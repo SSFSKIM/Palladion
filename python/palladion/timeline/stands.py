@@ -97,13 +97,13 @@ class Stands:
         return [w.item for w in self.writes.get(id(node), ()) if w.how & {TILTED, DEEP}]
 
     # -- what may stand otherwise
-    def _play(self, item) -> int:
+    def play(self, item) -> int:
         """Which of the script's plays `item` is in, these being in turn: most writes are told apart by that alone."""
         got = self.plays.get(id(item))
         if got is None:
             place = self.compiler.places[id(item)]
             up = place.parent
-            got = self.plays[id(item)] = 0 if up is None else self._play(up) if self.compiler.places[id(up)].parent is not None \
+            got = self.plays[id(item)] = 0 if up is None else self.play(up) if self.compiler.places[id(up)].parent is not None \
                 else place.index if isinstance(up, (Sequential, Succession)) else 0
         return got
 
@@ -114,9 +114,9 @@ class Stands:
                 TILTED, DEEP, UNEVEN, STRETCHED, LEANED} | how
             return next((w for n in its if (w := _Write(None, (), None, how) if stands(n) & any_of else self._found(
                 item, by, None, n, any_of)) is not None), None)
-        mine = self._play(item)
+        mine = self.play(item)
         for w in self.writes.get(id(node), ()):
-            if not w.how & how or (its := self._play(w.item)) > mine:
+            if not w.how & how or (its := self.play(w.item)) > mine:
                 continue
             if its < mine or not (w.item is item and w.by == by) and not (chain is not None and w.chain is chain) \
                     and not self.compiler.before(item, w.item):

@@ -651,8 +651,8 @@ class Lens:
                 if read.drawing is not None:
                     continue  # a change of shape's, taken once as it begins
                 consumers.setdefault(id(read.node), []).append((node, item))
-                if taken or read.channel != "world" or read.captured or hasattr(node, CARRIER) or any(made(n) is read.node for x in (
-                        node, *vars(node).get("_moves", ())) for n in _above(x)):
+                if taken or read.channel != "world" or read.captured or hasattr(node, CARRIER) or any(
+                        made(n) is read.node for x in (node, *vars(node).get("_moves", ())) for n in _above(x)):
                     continue
                 if (play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
                     points[id(node), id(play)] = node, read.node, play

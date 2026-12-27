@@ -1042,6 +1042,12 @@ Straight drawn_by(const Paint& g, P2 p, const std::function<double()>* random, b
   if (g.kind == Paint::Kind::Image) return straight(g, imaged(g, to_own(g, once && !g.pixelated ? centre_of(p) : p), p, random, pixels));
   if (g.kind == Paint::Kind::Field) return fielded(g, p, once);
   if (g.kind == Paint::Kind::Form) return formed(g, p, random, pixels, draws);
+  if (g.kind == Paint::Kind::View) {  // drawn before: what is judged is where it shows and what lies on it
+    if (!g.seen || !pixels) throw Refused("a view in what isn't the frame's own pixels");
+    const std::size_t at = 3 * (std::size_t(p.y) * std::size_t(g.seen->width) + std::size_t(p.x));
+    return {{g.seen->rgb[at], g.seen->rgb[at + 1], g.seen->rgb[at + 2]}, clip(g.fade)};
+  }
+  if (g.kind == Paint::Kind::Code) return straight(g, g.code->at(through(g.to_gradient, p), {g.to_gradient[0], g.to_gradient[1]}, {g.to_gradient[2], g.to_gradient[3]}, g.box));
   return colour(g, p);
 }
 
@@ -1201,6 +1207,19 @@ struct Painter {
         if (!shows) continue;
         const Tilted there(f, d.tilt, this->p);
         const P2 p = there.own;
+        if (d.paint.kind == Paint::Kind::Code) {  // whose colour may be above its alpha
+          const auto& m = d.paint.to_gradient;
+          Rgba c = d.paint.code->at(through(m, p), {m[0], m[1]}, {m[2], m[3]}, d.paint.box);
+          double k = clip(d.alpha);
+          std::array<double, 3> of{1, 1, 1};
+          if (d.edge) {
+            const Straight e = ends(*d.edge, through(d.to_edge, p), {{1, 1, 1}, 1});
+            k *= e.a, of = {e.c[0], e.c[1], e.c[2]};
+          }
+          const double b = k * d.paint.bright;
+          on = laid(on, {c.r * of[0] * b, c.g * of[1] * b, c.b * of[2] * b, c.a * k}, Blend::Normal, white);
+          continue;
+        }
         Straight s = drawn_by(d.paint, p, random, pixels, draws);
         if (d.edge) s = ends(*d.edge, through(d.to_edge, p), s);
         const double a = s.a * clip(d.alpha);

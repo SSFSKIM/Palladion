@@ -35,7 +35,7 @@ from palladion.core import nodes as N
 from palladion.core.nodes import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
 
-from .composition import _called, _reads_live
+from .composition import _called, _is_live, _reads_live
 from .presence import _read_targets, _subtree
 from .view import carry_marks
 
@@ -1578,12 +1578,35 @@ class Maps:
     def __init__(self):
         self.offsets = []
         self.edits = {}  # id(interval) -> (interval, [(item, change, writer, fn)])
+        self.of, self.left = {}, {}  # (id(node), property) -> its edits as they were written, and what some of them leave
 
     def record(self, compiler, c, interval, fn, mode="MAP"):
         """An edit of a binding: "MAP" moves what it finds, "KEEP" leaves the value it ends at, "SET" is another
         binding from there on."""
         writer = None if mode != "MAP" else next(iter(c.by), compiler.current)
         self.edits.setdefault(id(interval), (interval, []))[1].append((compiler.current, c, writer, fn, mode))
+        self.of.setdefault((id(c.node), c.prop), []).append((compiler.current, c, writer, fn, mode))
+
+    def took_off(self, compiler, node, prop, item) -> bool:
+        """Whether the edits before `item` leave nothing of what `node`'s `prop` was to follow: a placement
+        (`x.animate.move_to(point)`) takes it off that. It is numbers from there on, and what changes it lasts."""
+        edits = [e for e in self.of.get((id(node), prop), ()) if compiler.before(e[0], item)]
+        if not edits:
+            return False
+        key = id(node), prop, *(id(c) for _, c, *_ in edits)
+        if key not in self.left:
+            now = _components(node.base(prop))
+            for _, c, writer, fn, mode in edits:
+                if mode != "MAP":
+                    now = tuple(map(X.lift, fn(1., *now)))
+                    continue
+                expr, inputs = Move(writer, c.chain, lambda n, p, now=now: now if n is node and p == prop else n.base(
+                    p)).expression(c, fn, 1.)
+                given = {i + 1: X.lift(_components(now if n is node and p == prop else n.base(p))[k])
+                         for i, (n, p, k) in enumerate(inputs)}
+                now = tuple(X.substitute(expr, given))
+            self.left[key] = not _reads_live([v for v in map(_Sum().left, now) if isinstance(v, X.Expr)])
+        return self.left[key]
 
     def leave_out(self, change, interval) -> tuple:
         """Takes off the record of `change` over `interval`."""

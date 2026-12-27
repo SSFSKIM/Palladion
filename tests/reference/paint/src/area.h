@@ -208,28 +208,76 @@ Rgba by_rule(const Trapezoid& t, const Rule& q, F&& f) {
   }
   return sum;
 }
+// The least and the most of what was met.
+struct Span {
+  std::array<double, 4> least{INFINITY, INFINITY, INFINITY, INFINITY}, most{-INFINITY, -INFINITY, -INFINITY, -INFINITY};
+  void take(const Rgba& c) {
+    const std::array<double, 4> v{c.r, c.g, c.b, c.a};
+    for (std::size_t q = 0; q < 4; ++q) least[q] = std::min(least[q], v[q]), most[q] = std::max(most[q], v[q]);
+  }
+  double outside(const Rgba& c) const {
+    const std::array<double, 4> v{c.r, c.g, c.b, c.a};
+    double out = 0;
+    for (std::size_t q = 0; q < 4; ++q) out = std::max({out, least[q] - v[q], v[q] - most[q]});
+    return out;
+  }
+};
+// Boole's rule and Simpson's on the same 5 by 5 places, which reach the sides: a jump that runs along beside one, inside or
+// just past it, parts the two, where points inside alone would all lie on one side of it.
+template <class F>
+std::pair<Rgba, Rgba> closed_rules(const Trapezoid& t, F&& f, Span& met) {
+  constexpr std::array<double, 5> boole{7 / 90.0, 32 / 90.0, 12 / 90.0, 32 / 90.0, 7 / 90.0}, simpson{1 / 6.0, 0, 4 / 6.0, 0, 1 / 6.0};
+  Rgba fine, less;
+  const double h = t.y1 - t.y0;
+  for (std::size_t i = 0; i < 5; ++i) {
+    const double v = double(i) / 4, l = t.l0 + v * (t.l1 - t.l0), w = t.r0 + v * (t.r1 - t.r0) - l;
+    for (std::size_t k = 0; k < 5; ++k) {
+      const Rgba c = f(l + double(k) / 4 * w, t.y0 + v * h);
+      met.take(c);
+      fine = fine + (h * w * boole[i] * boole[k]) * c;
+      if (i % 2 == 0 && k % 2 == 0) less = less + (h * w * simpson[i] * simpson[k]) * c;
+    }
+  }
+  return {fine, less};
+}
 inline constexpr double kMostPeriods = 12;  // of stripes in a pixel; with more its error is not known
 
 // The trapezoid is cut where the two rules differ most, until what they differ by adds up to the
 // level's tolerance. Where no cutting resolves a paint (stripes without end about a radial gradient's
 // focus) the count of parts ends it, and the difference between levels says what is left.
 // `periods`: of the finest detail to the pixel's side; `points`: the fewer of the first two rules' along a side; `least`: in
-// how many parts each side is looked at whatever its length.
+// how many parts each side is looked at whatever its length; `more`: how many it may be cut into, at level 0; `closed`: by the
+// closed rules.
 template <class F>
-Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int points, double part_of, int least = 1) {
+Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int points, double part_of, int least = 1, std::size_t more = 250, bool closed = false) {
   struct Part {
     double off;
     Trapezoid t;
     Rgba value;
     bool operator<(const Part& o) const { return off < o.off; }
   };
+  std::vector<Part> parts;
+  bool cutting = false;
+  std::uint64_t probed = std::uint64_t(level) * 1009;
   // Once the whole has been cut there is a jump or a bend in it, for which few points do as well as many.
   const auto part = [&](const Trapezoid& t, int n) {
+    if (closed) {
+      Span met;
+      const auto [fine, less] = closed_rules(t, f, met);
+      double off = apart(fine, less);
+      // Code may have a stripe that both rules miss: places off their grid (Roberts' sequence) that show what they didn't meet part it again.
+      const int probes = cutting ? 4 : 12;
+      for (int k = 0; k < probes; ++k) {
+        const double at = double(++probed), u = at * 0.7548776662466927 + 0.31, v = at * 0.5698402909980532 + 0.17, fu = u - std::floor(u), fv = v - std::floor(v);
+        const double l = t.l0 + fv * (t.l1 - t.l0), r = t.r0 + fv * (t.r1 - t.r0);
+        off = std::max(off, t.area() * met.outside(f(l + fu * (r - l), t.y0 + fv * (t.y1 - t.y0))));
+      }
+      return Part{off, t, fine};
+    }
     const Rgba fine = by_rule(t, rule(n + 1), f);
     return Part{apart(fine, by_rule(t, rule(n), f)), t, fine};
   };
   const double enough = part_of * integral_tolerance(level);
-  std::vector<Part> parts;
   double off = 0;
   // Few points can agree on a stripe that they all miss: parts of a fifth of a period, before anything is compared.
   const auto parts_of = [&](double length) { return std::max(least, int(std::ceil(5 * std::min(periods, kMostPeriods) * std::min(length, 1.0)))); };
@@ -254,7 +302,8 @@ Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int poin
     off = parts.front().off;
     if (off <= enough) return parts.front().value;
   }
-  const std::size_t most = parts.size() + (std::size_t(250) << std::min(level, 5));
+  const std::size_t most = parts.size() + (more << std::min(level, 5));
+  cutting = true;
   while (off > enough && parts.size() < most) {
     std::pop_heap(parts.begin(), parts.end());
     const Part p = parts.back();
@@ -320,11 +369,16 @@ struct Ready {
       const Ready& p = *pieces[n];
       const auto regions = std::uint32_t(picture.regions.size()), draws = std::uint32_t(picture.draws.size());
       first.push_back(draws);
+      const int tilted = int(tilts.size());  // of one that lies on the frame as it is
+      tilts.insert(tilts.end(), p.tilts.begin(), p.tilts.end());
       picture.regions.insert(picture.regions.end(), p.picture.regions.begin(), p.picture.regions.end());
       of_region.resize(picture.regions.size(), n);
+      for (std::size_t r = regions; tilted > 0 && r < picture.regions.size(); ++r)
+        if (picture.regions[r].tilt >= 0) picture.regions[r].tilt += tilted;
       for (Draw d : p.picture.draws) {
         d.region += regions;
         for (std::uint32_t& c : d.clips) c += regions;
+        if (d.tilt >= 0) d.tilt += tilted;
         picture.draws.push_back(std::move(d));
       }
       of_draw.resize(picture.draws.size(), n);
@@ -381,6 +435,8 @@ struct Stack {
     Blend blend = Blend::Normal;  // Normal, Plus or Multiply
     Means means = Means::Layer;
     std::array<double, 2> fades{0, 0};  // as Plane has them (world.h)
+    bool pixels = false;                // it lies on the frame as it is, and is read by the pixels of that; of a window whose cells those are
+    std::optional<Row> nearness;        // 1 / distance on the frame, by which it fades; nothing where that is asked for elsewhere
     double left(double nearness) const {  // of its opacity; in a cell whose middle lies past its horizon all that is drawn is far away
       if (!(nearness > 0)) return 1;
       const double z = 1 / nearness;
@@ -388,13 +444,25 @@ struct Stack {
     }
   };
   std::vector<Sheet> sheets;  // by piece of their Ready
-  std::optional<Row> nearness;  // 1 / distance, by which they fade; nothing where it is asked for elsewhere
+  /// What a sheet makes of what is behind it.
+  struct Turn {
+    std::array<double, 3> c{0, 0, 0}, t{1, 1, 1};
+  };
+  /// Of sheets that don't lie in one plane: the light at a place `q` of the cell about `middle`, both on the frame, where each
+  /// does what `of` says of it, by piece. The same all over each part of a cell that `divides`, 0 on their lines, leave whole, as
+  /// long as the sheets do the same there. In place of `through` and of the order of the pieces.
+  std::function<Rgba(P2 middle, P2 q, const std::vector<Turn>& of)> by_ray;
+  std::vector<Row> divides;
+  /// Whether more changes in a cell than the sheets do and by those lines (null: nowhere).
+  std::function<bool(P2 middle)> varies;
+  /// Whether nothing comes of a cell in which no sheet lies (null: that isn't known).
+  std::function<bool(P2 middle)> nothing;
   bool through = false;       // the three t are asked for, with 1 as alpha; or else c, and one less t, which is then one for all
   bool fades(P2 low, P2 high) const {
-    double most = -INFINITY, last = 0;
-    for (int k = 0; nearness && k < 4; ++k) most = std::max(most, at(*nearness, {k & 1 ? high.x : low.x, k >> 1 ? high.y : low.y}));
-    for (const Sheet& s : sheets) last = std::max(last, s.fades[1]);
-    return most * last > 1;
+    double most = -INFINITY;
+    for (const Sheet& s : sheets)
+      for (int k = 0; s.nearness && k < 4; ++k) most = std::max(most, s.fades[1] * at(*s.nearness, {k & 1 ? high.x : low.x, k >> 1 ? high.y : low.y}));
+    return most > 1;
   }
 };
 
@@ -461,6 +529,21 @@ struct Window {
     return std::pair(low, high);
   }
 
+  // Of a region that lies on the frame as it is, or by a tilt.
+  std::vector<Edge> own_edges(std::size_t r, int k) const {
+    const Region& region = picture.regions[r];
+    if (region.tilt < 0) return outline::edges(region, chord_tolerance(k), {{-1.0, -1.0, width + 1.0, height + 1.0}});
+    const Ready::Tilt& tilt = ready->tilts[std::size_t(region.tilt)];
+    std::array<double, 4> about{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    bool ahead = true;  // of the horizon lies all of the frame
+    for (int c = 0; c < 4; ++c) {
+      const P2 p{c & 1 ? width + 1.0 : -1.0, c >> 1 ? height + 1.0 : -1.0}, q = on(tilt.back, p);
+      ahead = ahead && reference::at(row_of(tilt.back, 2), p) > 0;
+      about = {std::min(about[0], q.x), std::min(about[1], q.y), std::max(about[2], q.x), std::max(about[3], q.y)};
+    }
+    return outline::edges(region, chord_tolerance(k) / tilt.large, ahead ? std::optional(about) : std::nullopt, tilt.lay);
+  }
+
   const Level& level(int k) const {
     std::scoped_lock lock(mutex);
     auto& at = levels[k];
@@ -469,20 +552,7 @@ struct Window {
       made->outlines.resize(picture.regions.size());
       parallel_for(int(picture.regions.size()), options.threads, [&](int r) {
         Outline& o = made->outlines[std::size_t(r)];
-        const Region& region = picture.regions[std::size_t(r)];
-        if (region.tilt < 0) {
-          o.edges = outline::edges(region, chord_tolerance(k), {{-1.0, -1.0, width + 1.0, height + 1.0}});
-        } else {
-          const Ready::Tilt& tilt = ready->tilts[std::size_t(region.tilt)];
-          std::array<double, 4> about{INFINITY, INFINITY, -INFINITY, -INFINITY};
-          bool ahead = true;  // of the horizon lies all of the frame
-          for (int c = 0; c < 4; ++c) {
-            const P2 p{c & 1 ? width + 1.0 : -1.0, c >> 1 ? height + 1.0 : -1.0}, q = on(tilt.back, p);
-            ahead = ahead && reference::at(row_of(tilt.back, 2), p) > 0;
-            about = {std::min(about[0], q.x), std::min(about[1], q.y), std::max(about[2], q.x), std::max(about[3], q.y)};
-          }
-          o.edges = outline::edges(region, chord_tolerance(k) / tilt.large, ahead ? std::optional(about) : std::nullopt, tilt.lay);
-        }
+        o.edges = own_edges(std::size_t(r), k);
         o.index(height);
       });
       at = std::move(made);
@@ -493,7 +563,7 @@ struct Window {
   struct Work {  // of one row
     explicit Work(const Window& i) : left(i.pieces(), 1), boxes(i.boxes()) {
       if (i.ready->pieces.empty()) mixers.emplace_back(i.picture, i.shaders, i.pixels);
-      for (const auto& p : i.ready->pieces) mixers.emplace_back(p->picture, p->shaders, i.pixels);
+      for (const auto& p : i.ready->pieces) mixers.emplace_back(p->picture, p->shaders, i.pixels && i.by_pixel(std::size_t(&p - i.ready->pieces.data())));
     }
     std::vector<mix::Mixer> mixers;  // by piece
     std::vector<double> left;        // and what is left of it in this cell, where they fade
@@ -507,11 +577,25 @@ struct Window {
     std::map<std::uint32_t, int> wind;
     std::vector<std::pair<std::uint32_t, double>> detail;  // the draws whose paint has detail that no seams name: its periods
     bool near = false;        // among the seams are chords, which leave slivers beside them that no cutting needs to find
+    bool varies = false;      // the stack says so of this cell
     bool unresolved = false;  // a pixel had detail too fine to be sure of
     std::vector<mix::Shader::Line> lines;
     std::vector<mix::Shader::Circle> circles;
     std::vector<std::pair<P2, P2>> chords;
+    P2 middle{0, 0};                       // of the cell, on the frame
+    std::vector<Stack::Turn> turns;        // by piece
+    // In place of the colour at each point, what this makes of it. And of the last pixel the integral over each of `cells` by
+    // `cells` parts of it, row by row, where there are more than one.
+    const std::function<Rgba(const Rgba&)>* gives = nullptr;
+    int cells = 1;
+    std::vector<Rgba> parts;
+    double loose = 1;  // so many times as much as else may its integrals be off by
   };
+
+  // Whether a piece is read by the picture's own pixels.
+  bool by_pixel(std::size_t piece) const { return pixels && (stack == nullptr || stack->sheets[piece].pixels); }
+  // Whether a cell on the frame is one of many to a pixel.
+  bool among() const { return stack != nullptr && !stack->by_ray; }
 
   // The cells of a blurred picture are many to a sigma, and their Gaussian mean is what counts.
   int points(int level) const { return pixels ? std::min(2 + level, 5) : 1; }
@@ -586,6 +670,8 @@ struct Window {
     w.near = false;
     for (std::uint32_t d : w.candidates) {
       const mix::Shader& shader = shaders[d];
+      if (shader.constant()) continue;
+      const bool pixels = by_pixel(piece(d));
       const auto& about = w.boxes[box_of(d)];
       const Nine *back = back_of(d), *forth = forth_of(d);
       if (!about) {
@@ -626,7 +712,7 @@ struct Window {
       std::optional<lit::Beside> beside;
       if (pixels && shader.has_beside()) beside = shader.beside(i, j, level);
       if (const double periods = shader.seams(about->first, about->second, level, painted(level), w.lines, w.circles, w.chords, beside ? &*beside : nullptr); periods > 0)
-        w.detail.emplace_back(d, stack != nullptr && picture.draws[d].paint.kind == Paint::Kind::Image ? periods / 3 : periods);
+        w.detail.emplace_back(d, among() && picture.draws[d].paint.kind == Paint::Kind::Image ? periods / 3 : periods);
       put(w.chords);
       seam_lines(w, i, j, back);
       for (const auto& c : w.circles) {
@@ -657,10 +743,14 @@ struct Window {
     // the mean of many: there points among them do.
     constexpr std::ptrdiff_t kMany = 24;
     const auto seam_cut = [](const Cut& c) { return c.region == kSeam; };
-    if (stack != nullptr && std::count_if(w.cell.begin(), w.cell.end(), seam_cut) > kMany) {
+    if (among() && std::count_if(w.cell.begin(), w.cell.end(), seam_cut) > kMany) {
       std::erase_if(w.cell, seam_cut);
       for (std::uint32_t d : w.candidates)
         if (!shaders[d].constant() && std::none_of(w.detail.begin(), w.detail.end(), [&](const auto& k) { return k.first == d; })) w.detail.emplace_back(d, 2);
+    }
+    if (stack != nullptr && stack->by_ray) {
+      for (const Row& l : stack->divides) w.lines.push_back({l[0], l[1], -l[2]});
+      seam_lines(w, i, j, nullptr);
     }
   }
   // The lines in w.lines, of the coordinates that `back` leads to from the frame, or of the window's own.
@@ -671,6 +761,7 @@ struct Window {
         in = {r[0], r[1], -r[2]};
       }
       const mix::Shader::Line l{in.a * cell_size.x, in.b * cell_size.y, in.c - in.a * corner.x - in.b * corner.y};
+      if (std::fabs(l.a * (i + 0.5) + l.b * (j + 0.5) - l.c) > 0.51 * (std::fabs(l.a) + std::fabs(l.b))) continue;
       // Its ends on the pixel's sides.
       std::vector<P2> on;
       for (int side = 0; side < 2; ++side) {
@@ -763,14 +854,14 @@ struct Window {
       if (back != nullptr) r = product(r, *back);
       return Row{r[0] * cell_size.x, r[1] * cell_size.y, r[2] + r[0] * corner.x + r[1] * corner.y};
     };
-    bool flat = true;  // each of the draws has one colour in a part
+    bool flat = !w.varies;  // each of the draws has one colour in a part
     for (std::uint32_t d : w.covering) {
       const Nine* back = back_of(d);
       if (shaders[d].squares()) {
         for (const auto& l : shaders[d].between_squares()) lines.push_back({in_cells({l.a, l.b, l.c}, back), in_cells({0, 0, 1}, back), l.first, l.last});
         flat = flat && shaders[d].even_squares();
       } else {
-        flat = flat && (shaders[d].constant() || (pixels && shaders[d].by_pixel()));
+        flat = flat && (shaders[d].constant() || (by_pixel(piece(d)) && shaders[d].by_pixel()));
       }
       flat = flat && !shaders[d].has_edge();
     }
@@ -808,7 +899,7 @@ struct Window {
           }
         }
         const Trapezoid part{ys[k], ys[k + 1], side[0][0], side[0][1], side[1][0], side[1][1]};
-        if (part.area() > 0) sum = sum + integral(part, level, mix, periods, points(level), enough, least);
+        if (part.area() > 0) sum = sum + integral(part, level, mix, periods, points(level), w.loose * enough, least);
       }
     };
     const std::function<void(std::vector<P2>, std::size_t)> cut = [&](std::vector<P2> q, std::size_t n) {
@@ -843,6 +934,7 @@ struct Window {
   // What the sheets that cover a point do together there.
   Rgba stacked(Work& w, double x, double y, int level) const {
     std::array<double, 3> c{0, 0, 0}, t{1, 1, 1};
+    if (stack->by_ray) w.turns.assign(stack->sheets.size(), {});
     for (std::size_t k = 0; k < w.covering.size();) {
       const std::uint32_t n = piece(w.covering[k]), first = ready->first.empty() ? 0 : ready->first[n];
       w.own.clear();
@@ -851,12 +943,15 @@ struct Window {
       const P2 p = place(x, y, n);
       const Rgba v = meant(w.mixers[n](w.own, p.x, p.y, false, painted(level)), s.means);
       const double some = s.opacity * w.left[n], left = 1 - some * v.a, color[3] = {some * s.brightness * v.r, some * s.brightness * v.g, some * s.brightness * v.b};
+      if (stack->by_ray) c = {0, 0, 0}, t = {1, 1, 1};
       for (std::size_t q = 0; q < 3; ++q) {
         const double by = s.blend == Blend::Plus ? 1 : s.blend == Blend::Multiply ? left + color[q] : left;
         c[q] = by * c[q] + (s.blend == Blend::Multiply ? 0 : color[q]);
         t[q] *= by;
       }
+      if (stack->by_ray) w.turns[n] = {c, t};
     }
+    if (stack->by_ray) return stack->by_ray(w.middle, corner + P2{x * cell_size.x, y * cell_size.y}, w.turns);
     return stack->through ? Rgba{t[0], t[1], t[2], 1} : Rgba{c[0], c[1], c[2], 1 - t[0]};
   }
 
@@ -867,8 +962,17 @@ struct Window {
     const auto mix = [&](double x, double y) {
       if (stack != nullptr) return stacked(w, x, y, level);
       const P2 p = place(x, y);
-      return meant(w.mixers.front()(w.covering, p.x, p.y, ground, painted(level)), means);
+      const Rgba v = meant(w.mixers.front()(w.covering, p.x, p.y, ground, painted(level)), means);
+      return w.gives != nullptr ? (*w.gives)(v) : v;
     };
+    if (w.cells > 1) {
+      w.parts.assign(std::size_t(w.cells) * std::size_t(w.cells), {});
+      for (int c = 1; c < w.cells; ++c) {
+        const double x = i + double(c) / w.cells, y = j + double(c) / w.cells;
+        w.cell.push_back({x, double(j), x, double(j + 1), 0, kSeam});
+        w.cell.push_back({left, y, right, y, 0, kSeam});  // which parts the bands alone
+      }
+    }
     w.ys.assign({double(j), double(j + 1)});
     for (const Cut& c : w.cell) {
       w.ys.push_back(c.y0);
@@ -927,13 +1031,24 @@ struct Window {
             double periods = 0;
             int least = 1;  // where many cells go to the pixel, in each of which a border of light may lie at the same place
             for (const auto& [d, n] : w.detail)
-              if (std::binary_search(w.covering.begin(), w.covering.end(), d)) periods = std::max(periods, n), least = std::max(least, !pixels || !shaders[d].torn() ? 1 : shaders[d].squares() ? 3 + 2 * level : 2 + level);
+              if (std::binary_search(w.covering.begin(), w.covering.end(), d)) periods = std::max(periods, n), least = std::max(least, shaders[d].code() ? 2 + level : !pixels || !shaders[d].torn() ? 1 : shaders[d].squares() ? 3 + 2 * level : 2 + level);
             const bool known = periods <= kMostPeriods;
             if (!known) w.unresolved = true, periods = 2;  // its value need not take long
+            const bool code = std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].code(); });
             const bool squares = known && std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].squares(); });
-            sum = sum + (constant(w.covering) ? t.area() * mix(0, 0)
+            const Rgba part = constant(w.covering) && !w.varies ? t.area() * mix(0.25 * (t.l0 + t.l1 + t.r0 + t.r1), 0.5 * (s0 + s1))
                          : squares            ? by_squares(w, t, level, mix, periods, least)
-                                              : integral(t, level, mix, periods, points(level), periods > 0 && stack != nullptr ? 20 * enough : w.near ? 5 * enough : enough, least));
+                                              : w.varies && constant(w.covering)
+                                                  // What changes is itself of small cells, which a rule that asked for more would only find: halving them tells what is left.
+                                                  // Each level looks at other places, so that what one misses the next finds.
+                                                  ? integral(t, level, mix, 0, 1, 10 * w.loose * enough, 1 + std::min(level, 3), 12)
+                                                  : integral(t, level, mix, periods, points(level), w.loose * (code ? 10 * enough : periods > 0 && among() ? 20 * enough : w.near ? 5 * enough : enough), least, 250, code);
+            sum = sum + part;
+            if (w.cells > 1) {
+              const auto of = [&](double at) { return std::size_t(std::clamp(int(at * w.cells), 0, w.cells - 1)); };
+              Rgba& in = w.parts[of(0.5 * (s0 + s1) - j) * std::size_t(w.cells) + of(0.25 * (t.l0 + t.l1 + t.r0 + t.r1) - i)];
+              in = in + part;
+            }
           }
           if (k == sides.size()) break;
           if (sides[k].cut->region != kSeam) w.wind[sides[k].cut->region] += sides[k].cut->dir;
@@ -997,25 +1112,40 @@ struct Window {
     }
   }
 
+  // `parts`: of w.cells, those of each pixel after those of the one before. `loose`: of each pixel, w.loose.
   void row(Work& w, int k, int j, bool ground, const std::uint8_t* wanted, Rgba* out,
-           const std::function<void(int)>& unsure = {}) const {
+           const std::function<void(int)>& unsure = {}, Rgba* parts = nullptr, const double* loose = nullptr) const {
     bool plain = false;
     Rgba flat;
+    const auto put_parts = [&](int i) {
+      if (parts != nullptr) std::copy(w.parts.begin(), w.parts.end(), parts + std::ptrdiff_t(i) * w.cells * w.cells);
+    };
     const bool fading = stack != nullptr && stack->fades(corner, corner + P2{width * cell_size.x, height * cell_size.y});
     walk(
         w, k, j, wanted,
         [&](int i) {
-          if (plain) out[i] = flat;
+          if (plain) out[i] = flat, put_parts(i);
           return plain;
         },
         [&](int i, bool edges) {
-          plain = constant(w.candidates);
+          const bool rays = stack != nullptr && stack->by_ray;  // what is behind a cell is then its own
+          plain = !rays && constant(w.candidates);
           w.detail.clear();
+          w.middle = corner + P2{(i + 0.5) * cell_size.x, (j + 0.5) * cell_size.y};
           if (fading)
-            for (std::size_t n = 0; n < w.left.size(); ++n) w.left[n] = stack->sheets[n].left(at(*stack->nearness, corner + P2{(i + 0.5) * cell_size.x, (j + 0.5) * cell_size.y}));
+            for (std::size_t n = 0; n < w.left.size(); ++n)
+              if (const auto& s = stack->sheets[n]; s.nearness) w.left[n] = s.left(at(*s.nearness, w.middle));
+          if (rays && w.candidates.empty() && stack->nothing && stack->nothing(w.middle)) {
+            out[i] = {}, w.parts.assign(std::size_t(w.cells) * std::size_t(w.cells), {});
+            put_parts(i);
+            return;
+          }
+          w.varies = rays && stack->varies && stack->varies(w.middle);
           if (!plain) {
-            for (std::size_t n = 0; n < w.boxes.size(); ++n) w.boxes[n] = box(i, j, n);
+            const bool boxed = !constant(w.candidates);
+            for (std::size_t n = 0; boxed && n < w.boxes.size(); ++n) w.boxes[n] = box(i, j, n);
             std::erase_if(w.candidates, [&](std::uint32_t d) {
+              if (!boxed) return false;
               const auto& about = w.boxes[box_of(d)];
               return about && shaders[d].nothing(about->first, about->second);
             });
@@ -1026,7 +1156,9 @@ struct Window {
             unsure(i);
             return;
           }
+          if (loose != nullptr) w.loose = loose[i];
           out[i] = flat = pixel(w, i, j, k, ground);
+          put_parts(i);
           if (w.unresolved && unsure) unsure(i);
           plain = plain && !edges && !fading;
         });

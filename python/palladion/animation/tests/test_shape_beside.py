@@ -541,8 +541,11 @@ def test_parts_that_go_one_after_the_other_come_to_where_the_line_reads_them_bes
     its = np.array(boxes(ev, last(ev), h))
     assert np.allclose([its[:, 0].min() + its[:, 2].max(), its[:, 1].min() + its[:, 3].max()], [1, 4], atol=1e-6)
 
-    s, h, y = P.Scene(fps=10), P.VGroup(sq(0.), sq(1.)), P.ValueTracker(0.)
-    h[0].bind(y=lambda: y.get_value()) if hasattr(h[0], "bind") else h[0].add_updater(lambda m: m)
+    s, h, v = P.Scene(fps=10), P.VGroup(sq(0.), sq(1.)), P.ValueTracker(0.)
+    h[0].always.set_x(v.value)
+    s.play(P.Transform(h, P.VGroup(sq(0., 2.), sq(1., 2.)), lag_ratio=.4), also(h))
+    with pytest.raises((DiagnosticError, SceneInvalid), match="Leave out lag_ratio"):
+        s.to_wire()
 
 
 def test_an_outline_is_drawn_as_the_last_change_left_it() -> None:

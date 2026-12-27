@@ -111,11 +111,11 @@ class Order:
         self._least(start, end, 0)
         for point, mine, edge in ((item._at, start, "at"), (item._until, end, "until")):
             if point is not None:
-                anchor, flicks = self._anchor(point)
+                anchor, flicks, most = self._anchor(point)
                 late = 0 if self.proved else T.to_flicks(item._waits.get(edge, (0,))[0])
                 self.waits = self.waits or late > 0
                 self._least(anchor, mine, flicks)
-                self._least(mine, anchor, -flicks - late)
+                self._least(mine, anchor, -most - late)
         if isinstance(item, Narration):
             if item.entry is not None:
                 f = self.core.frame
@@ -136,8 +136,8 @@ class Order:
             # overrun is no longer after it: that contradiction would prove both orders.
             overrun = False
             if self.proved and member._at is not None:
-                anchor, offset = self._anchor(member._at)
-                overrun = self.proved._least_after(anchor, last, offset + 1)
+                anchor, _, most = self._anchor(member._at)
+                overrun = self.proved._least_after(anchor, last, most + 1)
             if not overrun:
                 (self._same if joined and member._at is None else self._least)(last, a, 0)
             self._least(b, end, 0)
@@ -161,15 +161,16 @@ class Order:
         if hi is not None and _one_interval(item):  # a group's members are each put on whole frames
             self._least(end, start, -(hi + parts * self.core.frame))
 
-    def _anchor(self, point) -> tuple[tuple, int]:
+    def _anchor(self, point) -> tuple[tuple, int, int]:
+        """What `point` is held to, and how much later it is at the least and at the most."""
         if isinstance(point, TimePoint):
-            return (id(point.item), point.which), int(self.core.frame_offset(T.to_flicks(point.later)))
+            return (id(point.item), point.which), *(int(self.core.frame_offset(n)) for n in point._reach(self.core.frame))
         if isinstance(point, NarrationCue):
             at = T.to_flicks(point.later)
             if point.offset is None:  # not bound: only the same word is at the same time
-                return ("cue", id(point.narration), point.phrase, point.occurrence, at), 0
-            return (id(point.narration), "start"), int(self.core.frame_offset(point.offset + at))
-        return ("time",), int(self.core.frame_offset(T.to_flicks(point)))
+                return ("cue", id(point.narration), point.phrase, point.occurrence, at), 0, 0
+            return (id(point.narration), "start"), *(int(self.core.frame_offset(point.offset + n)) for n in point._reach(self.core.frame))
+        return ("time",), *(int(self.core.frame_offset(T.to_flicks(point))),) * 2
 
     # -- the question ----------------------------------------------------------------------
     def before(self, a, b) -> bool:

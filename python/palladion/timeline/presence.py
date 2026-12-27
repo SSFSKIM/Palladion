@@ -31,9 +31,9 @@ from palladion.core import Camera, Density, Node, Shader, Surface, object_of
 from palladion.core import rigs
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
-from palladion.core.finish import FrameFinish
 from palladion.core.nodes import Group, outline_exprs
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.ir.schema_fb import NodeKind
 from palladion.mobject.membership import SEAT
 
 from .animation import Animation, Item, Parallel, Sequential, played
@@ -41,6 +41,13 @@ from .composition import AnimationGroup, Succession, _called, _written
 from .members import WhichOne, which
 from palladion.expr import Expr, reads_in
 from .named_order import NamedOrder, is_flat, pairs_of, things_of
+
+# What stands among the scene's nodes and is no picture in their order: it lights them, looks at them, cuts them, is done
+# to the whole picture, or says a value. The engine refuses a place in the order of some of them (a finish, a shader).
+_NOT_PAINTED = frozenset({
+    NodeKind.Camera, NodeKind.Light, NodeKind.Cutter, NodeKind.FrameFinish, NodeKind.Shader, NodeKind.ShaderValue,
+    NodeKind.SampledField, NodeKind.FieldSet, NodeKind.Table, NodeKind.Inside, NodeKind.ColorScale, NodeKind.Rig, NodeKind.AudioStemNode,
+    NodeKind.Tracker})
 
 
 class PresenceRefused(DiagnosticError, NotImplementedError):
@@ -1604,7 +1611,7 @@ class PresenceMixin:
         authored = {id(p.owner): p.owner.base("z_index") for p in stack if p.owner is not None}
         for seq in (writes[nid] for nid in written):
             n = seq[0].node
-            if rerank and not isinstance(n, Shader):  # which is done to the picture, or worn, and lies nowhere in it
+            if rerank:
                 steps = [(p.edge, float(rank[p])) for p in seq if p.edge is not None]
                 self.write_ranks(n, float(rank[seq[0]]), steps)
             if id(n) in lent:
@@ -1823,7 +1830,7 @@ class PresenceMixin:
         the build's solve where the compile can read one, else the one the tree proves; a
         step whose frame neither gives keeps its instant (`canonical`). `skip_equal` leaves
         out a number equal to the value before it."""
-        if isinstance(n, FrameFinish):  # it stands among the others and is not painted
+        if prop == "paint_rank" and (n.KIND in _NOT_PAINTED or getattr(n, "space", None) is not None):  # a set beside the scene is no picture in it
             return
         two = getattr(type(n), prop).components == 2  # a tracker's
         setattr(n, prop, (base, 0.0) if two else base)
@@ -2170,7 +2177,7 @@ class PresenceMixin:
         shader that a surface is made of is one.
         Then keeps every other node the scene reads that nothing puts on it, off
         (`_keep_read_node`)."""
-        from palladion.core import Shader, Tracker
+        from palladion.core import Inside, Shader, Tracker
         from palladion.core.fields import SampledField
 
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
@@ -2218,7 +2225,7 @@ class PresenceMixin:
                 for x in (top, *brought):
                     stack.extend(r.node for r in _reads_in_scene(x, ()))
                 stack.extend(m for f in read if isinstance(f, SampledField) for m in f.makers())
-                if isinstance(top, (Shader, SampledField)):
+                if isinstance(top, (Shader, SampledField, Inside)):
                     stack.extend(top.makers())
         from palladion.animation.updaters import refuse_idle
 
@@ -2625,12 +2632,12 @@ def _changes(target, memo: dict) -> bool:
 
 
 def _materials(nodes) -> list:
-    """The shaders that surfaces among `nodes` are made of, that draw things in space and that paths are painted with, the scales
+    """The shaders that surfaces among `nodes` are made of, and what their bodies are inside, that draw things in space and that paths are painted with, the scales
     that colour surfaces, and what a camera's roll is found by (`Upright`)."""
     out = []
     for n in nodes:
         if isinstance(n, Surface):
-            out += [n.shader, n.color_scale]
+            out += [n.shader, n.color_scale, n.inside]
         elif isinstance(n, Density):
             out.append(n.shader)
         elif isinstance(n, Camera) and n.upright is not None:

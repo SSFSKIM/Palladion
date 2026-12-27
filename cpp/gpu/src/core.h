@@ -919,9 +919,15 @@ struct PassOpen {
     std::vector<SlotView> surfaces;  // HandOff: the surfaces' slots it names
     uint64_t srcOffset = 0, dstOffset = 0, size = 0;
     uint32_t level = 0, bytesPerRow = 0, value = 0;
+    // Slots filled with `pattern` before the pass's work and after it, each time between two full barriers
+    // (DeviceOptions::fillLives).
+    std::vector<SlotView> fillBefore, fillAfter;
+    uint32_t pattern = 0;
     // The texture objects whose contents are dead from the lowered dependency marked Barrier::queue on: the images its
     // recording has in the queue's memory, whose transition out of UNDEFINED is that dependency's.
     std::span<const uint64_t> dead;
+    // And those that begin at the one marked Barrier::begins: images in memory that other slots of the recording had before.
+    std::vector<uint64_t> begins;
 };
 
 // A Build pass's work as the backend records it (gpu.h, Rays), checked and resolved by the core. A structure is a
@@ -1015,6 +1021,7 @@ struct SegmentRec {
     std::vector<std::shared_ptr<NativeList>> native;  // per list: its native recording (null on the trace device)
     // Per slot, whether it is in the queue's memory (gpu.h); null: none is. For who reads what is recorded.
     std::shared_ptr<const std::vector<uint8_t>> inQueue;
+    std::shared_ptr<const Derivation> derived;  // for the same: with the dependencies that shared memory adds
 };
 
 // A staged copy recorded into a command buffer of its own at Staged::commit, on the caller's thread (NX3): a submission
@@ -1054,6 +1061,16 @@ struct SubmissionRec {
     std::vector<SegmentRec> segments;
 };
 
+// A recording as record placed it, for a backend that judges it (BackendImpl::judgePlaced).
+struct Placed {
+    uint64_t recording = 0;
+    const PassGraph& graph;
+    const Derivation& derived;        // with the dependencies that shared memory adds
+    std::span<const Location> places;  // per slot; buffer 0: not yet bound, or not the frame's
+    SyncMode sync = SyncMode::Derived;
+    Mutation mutation = Mutation::None;
+};
+
 class Core;
 
 class BackendImpl {
@@ -1062,6 +1079,8 @@ public:
     virtual DeviceFacts facts() const = 0;
     // True only for the trace device's backend, which runs no kernel (detail::waiveIndirectHangRule).
     virtual bool runsNoKernel() const { return false; }
+    // Every recording whose frame-local slots have their memory, under the device's lock: told only where runsNoKernel.
+    virtual void judgePlaced(const Placed&) {}
     // Whether it was opened to report a shader's access past the end of its memory (DeviceOptions::guard).
     virtual bool guards() const { return false; }
     // What a structure takes (Device::structureSizes), checked by the core; asked only where RayFacts::enabled.

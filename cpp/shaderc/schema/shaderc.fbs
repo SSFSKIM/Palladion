@@ -15,6 +15,9 @@ table Compile {
   material:bool;       // a surface's
   space:bool;          // something in space
   paint:bool;          // a shape's
+  matter:bool;         // what a body is made of
+  asks:uint = 1;       // then: which of the kernels that ask it are to be made, a bit for each of wrapper.h's kAskers
+  seed:uint;           // and its random numbers' source, which is in the code (scene/hashes.h, shader_seed)
 }
 
 table Field {
@@ -30,7 +33,7 @@ table Field {
 
 table Message { error:bool; file:string; line:uint; text:string; }
 
-table Code { metal:bool; entry:string; code:[ubyte]; }
+table Code { metal:bool; entry:string; code:[ubyte]; kernel:string; }  // kernel: of a Matter's, whose it is; else empty, Compiled's
 
 table Compiled {
   messages:[Message];
@@ -60,6 +63,10 @@ table CheckValues {
   reach:uint;       // in pixels of the check's extent
   textures:[CheckTexture];  // by the order of the fields that are textures
   samplers:[CheckSampler];  // likewise
+  inside:[float];   // of a Matter, by wrapper.h's kInsideFields: the time, and the way and the light that hold for the whole body
+  /// Likewise: places in the bodies that it is in then, four numbers each, x, y, z at rest in metres and how far below the skin.
+  /// None: how far they reach is not known, and a fault met at a place that is guessed is advice.
+  places:[float];
 }
 table CheckTexture {
   /// The shader that makes it, or none for an image.

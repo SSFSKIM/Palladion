@@ -195,7 +195,12 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     for (const std::string& c : f.capacities) o += " " + c;
     o += "\n";
   }
-  if (f.cpu) o += indent + "cpu\n";
+  if (f.cpu) o += indent + "cpu";
+  if (f.late) {
+    o += " late";
+    for (const SlotRef& r : *f.late) o += " " + fmt_ref(r);
+  }
+  if (f.cpu || f.late) o += "\n";
   if (f.abreast) o += indent + "abreast\n";
   if (f.row_quantum != 1) o += indent + "row-quantum " + std::to_string(f.row_quantum) + "\n";  // only where not 1
 }
@@ -247,14 +252,31 @@ std::string unread_input(const Fragment& f, std::span<const NodeShape> shapes, s
 /// element is element r in repetition r, as it is bound (element 0 of a list of one), and elements with one producer are
 /// one product (InputShape::first_same). How many bands or tiles there are is the frame's, so on those axes every
 /// element counts. An accumulator writes in the first repetition and reads in each later one. A use of every component
-/// reads both and names neither: a form written for another layout reads its input so.
-std::string undefined_read(const PassTemplate& pt, std::span<const NodeShape> shapes,
+/// reads both and names neither: a form written for another layout reads its input so. A copy hands the bytes on, defined
+/// or not, and can name no third slot: who reads the slot that it fills reads what it copied, and names the other.
+std::string undefined_read(const PassTemplate& pt, std::span<const PassTemplate> passes, std::span<const NodeShape> shapes,
                            std::span<const NodeKind* const> kinds, const RegistrySnapshot& reg) {
+  if (pt.kind == gpu::PassKind::Copy) return {};
   const auto reads = [](const UseTemplate& u, std::uint32_t rep) {
     return u.slot.space == SlotRef::Space::Input && u.slot.product == Port::Main &&
            (u.accumulate ? rep > 0 : u.access != gpu::Access::Write);
   };
-  for (const UseTemplate& u : pt.uses) {
+  // What the pass reads, and what was copied into that, over any number of copies.
+  std::vector<UseTemplate> uses = pt.uses;
+  std::vector<std::uint8_t> followed(passes.size());
+  for (std::size_t i = 0; i < uses.size(); ++i) {
+    const UseTemplate u = uses[i];
+    if (u.slot.space == SlotRef::Space::Input || u.access == gpu::Access::Write) continue;
+    for (std::size_t p = 0; p < passes.size(); ++p) {
+      const PassTemplate& copy = passes[p];
+      const auto is = [&](const UseTemplate& c) { return c.slot == u.slot && c.access == gpu::Access::Write; };
+      if (copy.kind != gpu::PassKind::Copy || followed[p] || std::ranges::none_of(copy.uses, is)) continue;
+      followed[p] = 1;
+      for (const UseTemplate& c : copy.uses)
+        if (c.access != gpu::Access::Write) uses.push_back(c);
+    }
+  }
+  for (const UseTemplate& u : uses) {
     if (u.slot.space != SlotRef::Space::Input) continue;
     const std::vector<InputShape>& port = shapes[u.slot.link].inputs[u.slot.index];
     const auto producer = [&](const SlotRef& r, std::uint32_t rep) {
@@ -317,6 +339,38 @@ std::string check_tables(const Fragment& f) {
     }
     if (pt.table && reads != 1)
       return where + " has " + std::to_string(reads) + " uses of its table, own slot " + std::to_string(*pt.table) + ", not one Read";
+  }
+  return {};
+}
+
+/// The fragment, told the handles of its inputs that have levels where it has CPU work (exec.h, Component::levels).
+Fragment told(Fragment f, std::span<const NodeShape> shapes, const RegistrySnapshot& reg) {
+  if (!f.cpu || f.late) return f;
+  std::vector<SlotRef> all;
+  for (std::uint32_t l = 0; l < shapes.size(); ++l)
+    for (std::uint32_t p = 0; p < shapes[l].inputs.size(); ++p)
+      for (std::uint32_t e = 0; e < shapes[l].inputs[p].size(); ++e)
+        if (const Form* form = shapes[l].inputs[p][e].form.empty() ? nullptr : reg.form(shapes[l].inputs[p][e].form))
+          for (std::uint32_t c = 0; c < form->components.size(); ++c)
+            if (form->components[c].levels) all.push_back(SlotRef::input(p, std::int32_t(e), c, Port::Main, l));
+  if (!all.empty()) f.late = std::move(all);
+  return f;
+}
+
+/// What late CPU work breaks of its declaration (exec.h, Fragment::late), or "".
+std::string check_late(const Fragment& f, std::span<const NodeShape> shapes) {
+  if (!f.late) return {};
+  if (!f.cpu) return "its CPU work is late, and it has none (Fragment::cpu)";
+  const auto kernel = [](const PassTemplate& p) {
+    return p.kind == gpu::PassKind::Compute || p.kind == gpu::PassKind::Render || p.kind == gpu::PassKind::Native;
+  };
+  if (std::ranges::none_of(f.passes, kernel)) return "its CPU work is late, and no pass of it has a kernel, whose recording it could run at";
+  for (const SlotRef& r : *f.late) {
+    const std::string where = "its late CPU work asks for the handle of " + slot_ref_name(f, r);
+    if (r.space != SlotRef::Space::Input || r.product != Port::Main || r.element < 0 || r.component == SlotRef::kAll)
+      return where + ", which is no one component of an element of an input";
+    if (r.link >= shapes.size() || r.index >= shapes[r.link].inputs.size() || std::size_t(r.element) >= shapes[r.link].inputs[r.index].size())
+      return where + ", which it has not";
   }
   return {};
 }
@@ -384,9 +438,13 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
       if ((u.parts != 0 || u.accumulate) && u.access == gpu::Access::Read)
         return where + " declares a read as a part or an accumulator";
     }
-    if (std::string e = undefined_read(pt, shapes, kinds, reg); !e.empty()) return where + " " + e;
   }
+  // Of what every pass names, which is held to be there by now: what one reads another may have copied.
+  for (std::size_t p = 0; p < f.passes.size(); ++p)
+    if (std::string e = undefined_read(f.passes[p], f.passes, shapes, kinds, reg); !e.empty())
+      return "pass " + std::to_string(p) + " '" + f.passes[p].name + "' " + e;
   if (std::string e = check_tables(f); !e.empty()) return e;
+  if (std::string e = check_late(f, shapes); !e.empty()) return e;
   for (const JudgedPoint& j : f.judged) {
     if (j.readbacks.empty()) return "judged point '" + j.name + "' reads no readback slot";
     if (j.readbacks.size() > kMaxReadbacksPerPoint)
@@ -1020,7 +1078,7 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
                          const std::vector<const NodeKind*>& kinds, const FusedForm* fusion) {
     if (!exec.plan) return;
     try {
-      const Fragment f = exec.plan(shapes, ctx);
+      const Fragment f = told(exec.plan(shapes, ctx), shapes, registry);
       if (std::string e = check_cost(f, exec.regional, cls); !e.empty()) out.push_back(who + ": " + e);
       if (fusion)
         if (std::string e = unread_input(f, shapes, kinds, *fusion); !e.empty()) out.push_back(who + ": " + e);
@@ -1163,9 +1221,9 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     if (sn.ids && impls[i][0]->forms.ids.empty())
       return fail(who(i) + ": its ids are demanded and implementation '" + impls[i][0]->id + "' names no ids form", i);
     if (sn.type.structure == Structure::Records)
-      if (const Form* f = reg.form(impls[i][0]->forms.main); !f || !bytes_only(*f))
+      if (const Form* f = reg.form(impls[i][0]->forms.main); !f || !read_whole(*f))
         return fail(who(i) + ": it writes Records, and implementation '" + impls[i][0]->id + "' stores it in form '" +
-                    impls[i][0]->forms.main + "': a table is stored in byte components only", i);
+                    impls[i][0]->forms.main + "': a table is stored in bytes, or in a texture with levels", i);
   }
   const auto main_form = [&](std::uint32_t i) -> const std::string& { return impls[i][0]->forms.main; };
 
@@ -1348,7 +1406,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       NodeShape shape = pn.shape;
       shape.ids = with_ids;
       for (const Implementation* impl : impls[i]) {
-        Fragment f = impl->exec.plan({&shape, 1}, P.context);
+        Fragment f = told(impl->exec.plan({&shape, 1}, P.context), {&shape, 1}, reg);
         const PortForms* forms = &impl->forms;
         if (std::string e = check_fragment(f, {&shape, 1}, {&k, 1}, {&forms, 1}, reg, nullptr); !e.empty())
           return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
@@ -1362,7 +1420,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     for (std::size_t m = 0; m < impls[i].size(); ++m) {
       const Implementation* impl = impls[i][m];
       if (!impl->exec.plan_published) continue;
-      Fragment f = impl->exec.plan_published({&pn.shape, 1}, P.context);
+      Fragment f = told(impl->exec.plan_published({&pn.shape, 1}, P.context), {&pn.shape, 1}, reg);
       const PortForms* forms = &impl->forms;
       std::string e = check_fragment(f, {&pn.shape, 1}, {&k, 1}, {&forms, 1}, reg, nullptr);
       if (e.empty()) e = check_cost(f, impl->exec.regional, cls);
@@ -1396,7 +1454,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       ks.push_back(kinds[v]);
       forms.push_back(&impls[v][0]->forms);
     }
-    c.fragment = F->exec.plan(shapes, P.context);
+    c.fragment = told(F->exec.plan(shapes, P.context), shapes, reg);
     if (std::string e = check_fragment(c.fragment, shapes, ks, forms, reg, F); !e.empty())
       return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e, c.nodes.back());
     if (std::string e = check_cost(c.fragment, F->exec.regional, cls); !e.empty())
@@ -1404,7 +1462,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     if (F->ids && any_ids) {
       for (std::size_t l = 0; l < c.nodes.size(); ++l) shapes[l].ids = P.nodes[c.nodes[l]].shape.ids;
       c.with_ids = true;
-      c.ids_fragment = F->exec.plan(shapes, P.context);
+      c.ids_fragment = told(F->exec.plan(shapes, P.context), shapes, reg);
       if (std::string e = check_fragment(c.ids_fragment, shapes, ks, forms, reg, F); !e.empty())
         return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e,
                     c.nodes.back());

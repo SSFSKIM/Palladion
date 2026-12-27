@@ -292,8 +292,7 @@ class ClearSky(SkyPicture):
         high = width // 2
         # In the picture the sun stands in the middle; `turn` brings it round.
         polar = (np.arange(high) + .5) * math.pi / high
-        light = air.sky(high // 2, elevation, haze, float(clouds), int(seed))
-        sun = air.sun_through(elevation, haze)
+        light, sun, glow = air.clear(high // 2, elevation, haze, float(clouds), int(seed))
         half = np.zeros_like(light)
         level = sky_suns.facing(np.concatenate([light, half])) + sun * max(math.sin(elevation), 0)
         below = np.array([float(v) for v in LightColor._linear(_color(ground))]) * level / math.pi
@@ -303,7 +302,6 @@ class ClearSky(SkyPicture):
         suns = []
         if float(sun.max()) > 1e-4:
             way = (0.0, math.cos(elevation), math.sin(elevation))
-            glow, _ = air.View(elevation, haze)(np.array([elevation + .012]), np.zeros(1))
             suns.append(sky_suns.Sun(way, math.radians(.8), float(glow[0] @ sky_suns.LUMINANCE), tuple(map(float, sun)), sky_suns.REAL_SUN))
         self._against, self._stood = (128 * math.pi / 180 if from_camera is None else from_camera) if azimuth is None else None, None
         super().__init__(np.ascontiguousarray(picture), strength=strength, color=color, diffuse=diffuse, specular=specular, seen=seen,
@@ -320,13 +318,30 @@ class ClearSky(SkyPicture):
         self._stood = self.node.angle
 
 
-def sky_of(said) -> Sky | None:
-    """What `P.Scene(sky=)` is given: a sky, the name of its picture, or a colour."""
+# The clear skies that go by a name: what is said to `ClearSky` for each.
+NAMED = {"clear": {}, "sunset": {"elevation": 3 * math.pi / 180}}
+
+
+def sky_of(said, light: str | None = None) -> Sky | None:
+    """What `P.Scene(sky=)` is given: a sky, a clear one's name, the name of its picture, or a colour. `light`: the named light that is
+    stated beside it."""
+    if isinstance(said, str) and said in NAMED:
+        said = ClearSky(**NAMED[said])
+    if isinstance(said, ClearSky) and light is not None:
+        raise ValueError(f"Scene(light={light!r}) beside a clear sky, which has its own sun: for another hour say its height, "
+                         f"`sky=P.ClearSky(elevation=8*P.DEGREES)`, or keep `light={light!r}` and give a colour as the sky")
     if said is None or isinstance(said, Sky):
         return said
     if isinstance(said, os.PathLike) or isinstance(said, str) and "." in said:
         return SkyPicture(said)
-    return Sky(said)
+    try:
+        return Sky(said)
+    except ValueError as e:
+        if not isinstance(said, str) or said.startswith("#"):
+            raise
+        raise ValueError(f"Scene(sky={said!r}): there is no such sky, and no colour of that name either. By name there are "
+                         f"{' and '.join(repr(k) for k in NAMED)}; any hour is `sky=P.ClearSky(elevation=30*P.DEGREES)`, by the sun's height, with "
+                         "thin high clouds `clouds=.4`") from e
 
 
 __all__ = ["ClearSky", "Sky", "SkyPicture", "sky_of"]

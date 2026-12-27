@@ -17,7 +17,7 @@ samples, and taken back to CIE XYZ here, by the standards' formulas and by nothi
 
     python3 cpp/media/tests/output_check.py --out DIR [--size 1920x1080] [--random 4096]
 
-At 3840x2160 NVENC encodes in cells. Runs a daemon of its own. Writes DIR/output-check.json. Exit 0 when everything holds.
+Runs a daemon of its own. Writes DIR/output-check.json. Exit 0 when everything holds.
 """
 
 from __future__ import annotations
@@ -91,6 +91,7 @@ dark.illuminance = 0.0
 camera = core.Camera(key="camera")
 camera.translation, camera.vertical_fov, camera.exposure = (0.0, 0.0, 10.0), 2 * math.atan(0.225), math.log2(1 / 1.2)
 s.add(P.Mobject(dark), P.Mobject(camera))
+s.camera.finish = None  # which a lit scene has by itself; the look alone is judged here
 s.timeline = P.Wait(0.1)
 if __name__ == "__main__":
     P.run(s)
@@ -306,7 +307,7 @@ def main() -> int:
                      f"{what}: messages in {sum(n for _, n, _ in units)} units over {sum(key for key, _, _ in units)} key frames, up to "
                      f"{max(s for _, _, s in units)} slices a picture")
                 if sys.platform == "linux" and height == 2160:
-                    hold({1} < {s for _, _, s in units}, f"{what}: whole pictures and pictures of cells")
+                    hold({s for _, _, s in units} <= {1, 2}, f"{what}: whole pictures, by one engine or two")
                 far = ciede2000(want, lab(shown(patches(video), stated)))
                 worst = int(far.argmax())
                 best = ciede2000(want, lab(shown(nearest(light, stated), stated)))

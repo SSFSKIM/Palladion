@@ -4,10 +4,12 @@
 opens our GPU layer (the daemon, the test batteries, the `*-times` programs):
 
 ```
-PALLADION_GPU_FIGURES=1 PALLADION_GPU_NO_VALIDATION=1 tools/env <program> 2>&1 | grep 'figures <kernel>'
-[gpu][vulkan] figures coverage_many: Register Count=80; Binary Size=80128; Stack Size=0; Local Memory Size=68719477776; Shared Memory Size=33792;
+PALLADION_GPU_FIGURES=1 PALLADION_GPU_NO_VALIDATION=1 tools/env <program> 2>&1 | grep 'figures <module> compute <entry>'
+[gpu][vulkan] figures coverage2d_fine compute coverage_many: made in 412 ms of 91264 bytes; Register Count=80; Binary Size=80128; Stack Size=0; Local Memory Size=68719477776; Shared Memory Size=33792;
 ```
 
+Before the driver's own figures stand the module, the stage and entry, the constants that this pipeline fixes, how long the
+driver took (nothing, where it had the pipeline in a cache of its own: `__GL_SHADER_DISK_CACHE=0`) and the module's SPIR-V.
 It needs no profiler and no held clocks, only an NVIDIA driver (`VK_KHR_pipeline_executable_properties`; Metal gives none).
 Being built says nothing about being used: take the figures only for a kernel whose time is known to matter.
 

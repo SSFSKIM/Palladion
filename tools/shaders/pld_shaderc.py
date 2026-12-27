@@ -74,6 +74,7 @@ OP_NAME, OP_EXTENSION, OP_MEMORY_MODEL, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_CA
 OP_DECORATE = 71
 OP_TYPE_INT, OP_CONSTANT, OP_FUNCTION, OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 21, 43, 54, 67, 70
 OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST, OP_SNEGATE, OP_ISUB, OP_IMUL, OP_SDIV = 83, 114, 124, 126, 130, 132, 135
+OP_IADD, OP_SHIFT_LEFT = 128, 196
 OP_TYPE_ARRAY, OP_TYPE_STRUCT, OP_TYPE_POINTER, OP_MEMBER_DECORATE = 28, 30, 32, 72
 OP_FUNCTION_PARAMETER, OP_FUNCTION_END, OP_FUNCTION_CALL, OP_VARIABLE = 55, 56, 57, 59
 OP_LOAD, OP_STORE, OP_COPY_MEMORY, OP_COPY_MEMORY_SIZED, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN = 61, 62, 63, 64, 65, 66
@@ -134,9 +135,10 @@ def spirv_interface(words: list[int]) -> dict[str, dict]:
 def check_pointer_steps(module: str, words: list[int]) -> None:
     """Refuses a step back from a pointer, `p - 4` or `p - n`, which Slang writes as an access chain whose Element is a
     negative constant or a negated value: valid SPIR-V, for which NVIDIA's driver reaches other memory (kernels hung an L4
-    by each)."""
+    by each). And a step by a signed number widened to 64 bits, which is written to go either way: the sign is the run's, and an
+    L4 drew wrong pictures once it was negative."""
     names = spirv_names(words)
-    widths, negative, zeros, function = {}, {}, set(), None
+    widths, negative, zeros, either, function = {}, {}, set(), set(), None
     for _, op, ops in spirv_instructions(words):
         if op == OP_ENTRY_POINT:
             names[ops[1]] = spirv_string(ops[2:])[0]
@@ -155,6 +157,9 @@ def check_pointer_steps(module: str, words: list[int]) -> None:
               or (op in (OP_IMUL, OP_SDIV) and (ops[2] in negative or ops[3] in negative))
               or (op in (OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST) and ops[2] in negative)):
             negative[ops[1]] = None  # by a number that only the run knows
+        elif ((op == OP_SCONVERT and widths.get(ops[0]) == 64)
+              or (op in (OP_IADD, OP_IMUL, OP_SHIFT_LEFT, OP_COPY_OBJECT, OP_BITCAST) and not either.isdisjoint(ops[2:]))):
+            either.add(ops[1])
         elif op == OP_FUNCTION:
             function = names.get(ops[1], f"%{ops[1]}")
         elif op in (OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN) and ops[3] in negative:
@@ -162,6 +167,10 @@ def check_pointer_steps(module: str, words: list[int]) -> None:
             raise ShaderError(f"{module}: {function} steps a pointer {by}: NVIDIA's driver reaches other memory for a "
                               f"negative step (p - n, p[-n]); subtract within one index that is not negative, p[m - n], or "
                               f"work the address out as a number, in bytes: (T*)(uint64_t(p) - 16ull)")
+        elif op in (OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN) and ops[3] in either:
+            raise ShaderError(f"{module}: {function} steps a pointer by a signed value: NVIDIA's driver reaches other memory "
+                              f"where it is negative; work the address out as a number, in bytes: (T*)(uint64_t(p) + "
+                              f"uint64_t(by)), or step by an unsigned one")
 
 
 def instruction(op: int, operands: list[int]) -> list[int]:
@@ -1006,6 +1015,20 @@ def gpu_struct_layout(t, path: str, out: list, seen: set, handles: list) -> None
         gpu_struct_layout(t.get("valueType"), path + "->", out, seen, handles)
 
 
+CONSTANT_TYPE = {"bool": "Bool", "uint32": "Uint", "int32": "Int", "float32": "Float"}
+
+
+def gpu_take_constants(module: str, refl: dict) -> list[dict]:
+    """Takes the module's specialisation constants from its parameters, which hold only pushed blocks then: name, id, type."""
+    is_constant = lambda p: (p.get("binding") or {}).get("kind") == "specializationConstant"
+    taken = [p for p in refl.get("parameters", []) if is_constant(p)]
+    refl["parameters"] = [p for p in refl.get("parameters", []) if not is_constant(p)]
+    for p in taken:
+        if p["type"].get("scalarType") not in CONSTANT_TYPE:
+            raise ShaderError(f"{module}: constant {p['name']!r} is no bool, int, uint or float of 32 bits")
+    return [{"name": p["name"], "id": p["binding"]["index"], "type": CONSTANT_TYPE[p["type"]["scalarType"]]} for p in taken]
+
+
 def gpu_push_blocks(module: str, refl: dict, target: str) -> list[dict]:
     """The module's pushed blocks, in declaration order (Metal buffer i is the i-th), refusing any other global."""
     blocks = []
@@ -1425,7 +1448,7 @@ def packed(pack: str, data: bytes) -> bytes:
 GPU_STAGE = {"vertex": "Vertex", "fragment": "Fragment", "compute": "Compute", "tile": "Tile"}
 
 
-def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: list, version: str, no_contract: bool,
+def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: list, constants: list, version: str, no_contract: bool,
                  mutation_safe: bool, pack: str) -> str:
     ns = namespace.replace(".", "::")
     out = [f"// Generated by tools/shaders/pld_shaderc.py (gpu) from {name}.slang (Slang {version}). Do not edit.",
@@ -1447,6 +1470,7 @@ def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: lis
     out += ["        };",
             f"        m->noContract = {'true' if no_contract else 'false'};",
             f"        m->mutationSafe = {'true' if mutation_safe else 'false'};",
+            *[f'        m->constants.push_back({{"{c["name"]}", {c["id"]}u, ShaderConstant::Type::{c["type"]}}});' for c in constants],
             "        return m;", "    }();", "    return module;", "}", f"}}  // namespace {ns}", ""]
     return "\n".join(out)
 
@@ -1521,6 +1545,9 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     version = run([slangc, "-version"]).strip()
     spv_refl = json.loads(refl.read_text())
     msl_refl = json.loads(mrefl.read_text()) if "metal" in targets else None
+    constants = gpu_take_constants(name, spv_refl)
+    if msl_refl is not None and gpu_take_constants(name, msl_refl) != constants:
+        raise ShaderError(f"{name}: its constants differ between SPIR-V and Metal")
     words = spirv_words(spv.read_bytes())
     check_pointer_steps(name, words)
     gpu_check_descriptors(name, words)
@@ -1562,7 +1589,7 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     if not push.exists() or push.read_text() != layout:
         push.write_text(layout)
     gen = out_dir / f"{name}.gen.cpp"
-    text = emit_gpu_cpp(name, namespace, spv.read_bytes(), msl_text, entries, version, no_contract,
+    text = emit_gpu_cpp(name, namespace, spv.read_bytes(), msl_text, entries, constants, version, no_contract,
                         bool(MUTATION_SAFE_RE.search(source)), pack)
     if not gen.exists() or gen.read_text() != text:
         gen.write_text(text)

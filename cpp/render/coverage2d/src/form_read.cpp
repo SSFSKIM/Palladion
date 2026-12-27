@@ -85,9 +85,9 @@ struct Reader {
   }
 
   // How much of a light from (lx, ly, lz), or along that where it is `far`, what stands before the place takes (package.fbs
-  // FormPaint). `there`: how much of that is there.
-  float shadow(const uint32_t* cell, float x, float y, float z, float lx, float ly, float lz, bool far, float& there) const {
-    const float per = real(FORM_CAST), left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
+  // FormPaint). `there`: how much of that is there. `hard`: form_at's.
+  float shadow(const uint32_t* cell, float x, float y, float z, float lx, float ly, float lz, bool far, float hard, float& there) const {
+    const float per = real(FORM_CAST) * hard, left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
     const float vx = far ? lx : lx - x, vy = far ? ly : ly - y, vz = far ? lz : lz - z, across = length(vx, vy);
     float left_of = 1, all = 0, whole = 0;
     for (uint32_t k = 0; k < cell[1]; ++k) {
@@ -105,7 +105,7 @@ struct Reader {
         const float dx = t * ux - (ox + s * bx), dy = t * uy - (oy + s * by), dz = t * uz - (oz + s * bz), dd = (dx * dx + dy * dy) + dz * dz;
         const float lx = ux - (ox + s * bx), ly = uy - (oy + s * by), lz = uz - (oz + s * bz), rr = r * r;
         const float free = far ? 1.f : std::clamp((((lx * lx + ly * ly) + lz * lz) - rr) * inverse(8.f * rr + 0x1p-60f), 0.f, 1.f);
-        const float in = rr - dd, back = in > 0.f ? in * inverse_root(in + 0x1p-60f) : 0.f, way = t * long_, wide = per * inverse(1.f + (way * flat) * v(CAST_SPREAD));
+        const float in = rr - dd, back = in > 0.f ? in * inverse_root(in + 0x1p-60f) : 0.f, way = t * long_, wide = per * inverse(1.f + (way * flat) * (v(CAST_SPREAD) * hard));
         const float share = (std::clamp((r - dd * inverse_root(dd + 0x1p-60f)) * wide + .5f, 0.f, 1.f) * std::clamp((2.f * r) * wide, 0.f, 1.f)) * std::clamp(way * per, 0.f, 1.f);
         return (share * free) * std::clamp(left - ((way - back) * flat) * less, 0.f, 1.f);
       };
@@ -158,13 +158,15 @@ struct Reader {
 };
 }  // namespace
 
-C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, const std::array<float, 4>& times, int pixel_x, int pixel_y,
-           const RestPlace& at_rest, const C4* under) {
+C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, const std::array<float, 4>& times, const PixelPlace& place,
+           const C4* under) {
+  const RestPlace& at_rest = place.at;
   const uint32_t* w = form.words.data();
   const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
-  const float px = float(pixel_x), py = float(pixel_y);
+  const float px = place.on.x, py = place.on.y;
+  const int pixel_x = int(std::floor(px)), pixel_y = int(std::floor(py));
   const float x = (real(FORM_TURN) * px + real(FORM_TURN + 2) * py) + real(FORM_FROM), y = (real(FORM_TURN + 1) * px + real(FORM_TURN + 3) * py) + real(FORM_FROM + 1);
-  const auto& turn = at_rest.turn;
+  const auto& turn = place.bent;
   const auto across = [&](size_t k) {
     return std::array{turn[0] * real(FORM_BACK + k) + turn[2] * real(FORM_BACK + k + 1), turn[1] * real(FORM_BACK + k) + turn[3] * real(FORM_BACK + k + 1)};
   };
@@ -177,6 +179,16 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   const float torn = real(FORM_TORN), torn_per = real(FORM_TORN_PER);
   // Back through the net to the output's pixels.
   const float det = turn[0] * turn[3] - turn[1] * turn[2], size = std::fabs(det);
+  // On a plane a pixel of the output covers so much of the drawing's frame, and so much of that of the strokes' picture. A shadow's
+  // edge, of which `edge_pixel` lies in the pixel, is no narrower than that: `hard` is its softness as form.cpp has it over that which it
+  // needs there.
+  float covers = 1, spans = size, hard = 1, edge_pixel = real(FORM_CAST_PIXEL);
+  if (place.leans) {
+    const auto &on = place.on.turn, &all = place.at.turn;
+    covers = std::fabs(on[0] * on[3] - on[1] * on[2]), spans = std::max(std::fabs(all[0] * all[3] - all[1] * all[2]), 0x1p-20f);
+    edge_pixel = edge_pixel * (covers * inverse_root(covers + 0x1p-60f));
+    hard = inverse(std::max(edge_pixel, 1.f)), edge_pixel = edge_pixel * hard;
+  }
   // The strokes in the pixel, as numbers of their picture, and for what is torn how far their hairs are apart, and their middles, in
   // pixels and one, where they are read as one. Two of them are told apart, for between their middles may lie another light than at
   // either: then `first` is how much of the pixel the first takes.
@@ -188,15 +200,16 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   float first = 1;
   if (w[FORM_STROKES]) {
     const PlacedPicture& strokes = pictures[(w[FORM_STROKES] - 1) / (PICTURE_WORDS / 4)];
-    const auto s = image_spread(strokes, at_rest.x, at_rest.y);
+    const auto s = image_spread(strokes, place);
     const float square = std::max(s[3] - s[2] * s[2], 0.f), spread = std::max(s[4] - (s[0] * s[0] + s[1] * s[1]), 0.f);
     read[0] = {s[0], s[1], s[2], 3.f * (square * inverse_root(square + 0x1p-60f)), 1};
     if (size > 0x1p-20f) {
-      const float middles = ((9.f * (real(FORM_WAY_WIDE) * real(FORM_WAY_WIDE))) * spread) * inverse(size);
+      const float middles = ((9.f * (real(FORM_WAY_WIDE) * real(FORM_WAY_WIDE))) * spread) * inverse(spans);
       const float over = 1.f + std::max(middles - 1.5f, 0.f);  // a stroke's own way is not even over a pixel: 1.5 is its share
       read[0].apart = over * inverse_root(over);
-      if (middles > FORM_TWO_APART && real(FORM_FAR) > FORM_TWO_FAR) {
-        const TwoStrokes two = image_two(strokes, at_rest.x, at_rest.y);
+      const float far = real(FORM_FAR);
+      if (middles > FORM_TWO_APART && (place.leans ? far * far > (FORM_TWO_FAR * FORM_TWO_FAR) * covers : far > FORM_TWO_FAR)) {
+        const TwoStrokes two = image_two(strokes, place, s[0], s[1]);
         read[0].apart = 1.f;  // it is of the one alone, or of two that are
         if (two.share > 1.f - FORM_TWO_MOST && two.share < FORM_TWO_MOST) {
           many = 2, first = two.share;
@@ -254,12 +267,12 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       if ((l[LIGHT_WHAT] & LIGHT_SHADED) && share > 0.f) {
         if (l[LIGHT_CAST] != cast) {
           cast = l[LIGHT_CAST];
-          taken = reader.shadow(w + cast + (c - (w + FORM_HEADER)), sx_, sy_, sz + real(FORM_CAST + 3), v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, there);
+          taken = reader.shadow(w + cast + (c - (w + FORM_HEADER)), sx_, sy_, sz + real(FORM_CAST + 3), v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, hard, there);
         }
         float takes = taken;
         if (torn_per != 0.f) {
           const float t = std::min(taken * inverse(there), 1.f) - .5f, room = 1.f - (4.f * t) * t, rough = (torn * v(LIGHT_GRAIN)) * room;
-          const float per_wide = std::max(std::min(torn_per, inverse(length((real(FORM_CAST_PIXEL) * apart) * room, rough * mixed) + 0x1p-20f)), 1.f);
+          const float per_wide = std::max(std::min(torn_per, inverse(length((edge_pixel * apart) * room, rough * mixed) + 0x1p-20f)), 1.f);
           takes = there * std::clamp((t + rough * grain) * per_wide + .5f, 0.f, 1.f);
         }
         share = share * (1.f - v(LIGHT_SHADOWED) * takes);
@@ -268,7 +281,9 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       const float q = (nx * lx + ny * ly) + nz * lz, q0 = (-(own.x * per) * lx + -(own.y * per) * ly) + per * lz;
       const float gx = q * (near * (lx + own.x * lz)) - turns * (per * (own.xx * lx + own.xy * ly) + bx * q0);
       const float gy = q * (near * (ly + own.y * lz)) - turns * (per * (own.xy * lx + own.yy * ly) + by * q0);
-      const float slope = length(real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy);
+      const float sx = real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, sy = real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy;
+      const auto& on = place.on.turn;
+      const float slope = place.leans ? length(on[0] * sx + on[1] * sy, on[2] * sx + on[3] * sy) : length(sx, sy);
       const float edge = inverse(std::max(std::max(v(LIGHT_SOFTNESS), 0.f), std::max(slope * 0x1p-10f, 0x1p-20f)));
       const ColourList& colours = *form.lists[k];
       const List list{colours.words.data(), colours.entries(), l[LIGHT_WHAT] >> 8};

@@ -66,8 +66,8 @@ class Cells {
   P2 cell(int level) const { return {size_.x / (1 << level), size_.y / (1 << level)}; }
   /// By region, in the cells' plane.
   const std::vector<std::vector<Edge>>& edges_at(int level) const { return made(level).of; }
-  /// A square of `side` by `side` cells, the first of them (cx, cy).
-  void draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int side) const;
+  /// A square of `side` by `side` cells, the first of them (cx, cy). `wanted`: which of them alone, row by row (null: all).
+  void draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int side, const std::uint8_t* wanted = nullptr) const;
   /// Whether it is seen that a box of the cells' plane has one colour.
   bool alike(int level, P2 low, P2 high) const;
   /// The box of all edges.

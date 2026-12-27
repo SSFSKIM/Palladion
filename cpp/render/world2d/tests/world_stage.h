@@ -100,10 +100,11 @@ class Stage {
     std::string why;
     device = gpu::testkit::open(gpu::testkit::options(), &why);
     if (!device) throw std::runtime_error("no device: " + why);
+    store->draw_on(device->deviceClass());
     registry = make({.alone = std::getenv("PLD_WORLD_ALONE") != nullptr}), exact = make({.exact = instants});
-    pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why, 4);
+    pipelines = graph::Pipelines::begin(*registry, *device, nullptr, &why, 0);
     if (!pipelines) throw std::runtime_error(why);
-    exact_pipelines = graph::Pipelines::warm(*exact, *device, nullptr, &why, 4);
+    exact_pipelines = graph::Pipelines::begin(*exact, *device, nullptr, &why, 0);
     if (!exact_pipelines) throw std::runtime_error(why);
     products = resolver(), exact_products = resolver();
   }
@@ -158,7 +159,7 @@ class Stage {
     const regions::FrameContext context(d, *p->settings, resources, std::move(data));
     std::optional<graph::WorldInputs> inputs;
     if (world) inputs = world_inputs(*world);
-    auto built = graph::build_today(*d, *reg, {{graph::OutputKind::Rgba8}, false, false}, read, {}, nullptr, {}, inputs ? &*inputs : nullptr);
+    auto built = graph::build_today(*d, *reg, {{graph::OutputKind::Rgba8}, false, false}, read, {}, {}, {}, inputs ? &*inputs : nullptr);
     must(built.graph.has_value(), built.errors.empty() ? "" : built.errors[0].to_string());
     const auto canonical = graph::canonical(*built.graph);
     const auto lowered = graph::lower(canonical.shape, *preset, *reg);
@@ -213,9 +214,8 @@ class Stage {
     register_capture(r);
     std::string why;
     for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-      if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-    for (const char* kind : {coverage2d::kLayerKind, coverage2d::kLayersKind, coverage2d::kCardsKind})
-      if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+      for (const char* kind : {coverage2d::kKind, coverage2d::kLayerKind, coverage2d::kLayersKind, coverage2d::kCardsKind})
+        if (!r.prefer(kind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
     auto out = r.freeze(&why);
     if (!out) throw std::logic_error(why);
     return out;

@@ -84,6 +84,7 @@ class Morphing(ManimAnimation):
     _takes_up = False  # whether a part that an earlier change of the object left as nothing may have a part in this one
     _moves = True  # whether its place goes the way there, as one move (`shapes.Shapes._way`)
     _repaints = True  # whether it takes the target's paint too
+    _stays_there = False  # whether the object changes where it stands, wherever it goes meanwhile (`become(b, match_center=True)`)
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
                  path_arc_centers=None, **kwargs):

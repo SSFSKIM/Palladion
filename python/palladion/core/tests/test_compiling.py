@@ -20,7 +20,7 @@ from palladion.core import timing as T
 from palladion.core.fields import Axis, SampledField
 from palladion.core.finish import FrameFinish
 from palladion.core.footage import Footage
-from palladion.core.shaders import Shader, ShaderValue
+from palladion.core.shaders import Inside, Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.mobject.own_time import Word
@@ -191,7 +191,8 @@ def one_of(cls: type) -> N.Node:
         Copies: lambda: Copies(Table(1)), Lines: lambda: Lines(Table(1), place="at"),
         ColorScale: lambda: ColorScale([((0, 0, 0), 0), ((1, 1, 1), 1)], missing=(1, 0, 0)),
         Rig: lambda: Rig(b"program", {0: E.time(), 2: 1.5}, [("hand", 3, (0,))]), BentSurface: lambda: BentSurface(Bent(Rig(b"program", {}), 0, b"skin"), mesh=(np.zeros(9), np.arange(3), np.zeros(0))),
-        ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
+        ShaderValue: lambda: ShaderValue("tint", 0, 3), Inside: lambda: Inside(Shader((("a.slang", "x"),), "A", matter=True), .1),
+        FrameFinish: lambda: FrameFinish(),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"
@@ -312,6 +313,7 @@ def test_a_bad_group_site_changes_nothing() -> None:
 def test_nested_payloads_and_children_of_outside_nodes_come_back() -> None:
     s = scene()
     surf = Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]])
+    surf.mesh = tuple(a.copy() for a in surf.mesh)  # its own can't be written to
     s.add(surf)
     before = s.to_wire()
     extra = Group(key="extra")

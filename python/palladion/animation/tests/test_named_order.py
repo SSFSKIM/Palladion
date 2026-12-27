@@ -725,6 +725,18 @@ def test_one_that_never_comes_is_said():
         s.to_wire()
 
 
+@pytest.mark.parametrize("times", [1, 2, 3])
+def test_what_comes_later_lies_behind_what_has_taken_the_place_by_then(film, times):
+    a, c, d = shapes("acd")
+    d.set_order(behind=a)
+    s = stage(a, c)
+    for k in range(times):
+        s.play(P.ReplacementTransform(a, a := shape(f"a{k}")), run_time=.1)
+    s.add(d)
+    s.wait(.1)
+    assert film(s)(times) == f"d a{times - 1} c"
+
+
 def test_where_none_is_said_nothing_is_written():
     from palladion.mobject import named_order
 
@@ -1014,7 +1026,7 @@ def objects():
     return its
 
 
-@pytest.mark.parametrize("seed", range(150))
+@pytest.mark.parametrize("seed", [*range(150), 191])
 def test_random_films_against_the_rules(seed, film):
     rng = random.Random(seed)
     its, tops = objects(), list("abcdeLM")

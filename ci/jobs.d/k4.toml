@@ -1,13 +1,15 @@
 # K4's jobs (C1 FD2): the reference harness of G5 (tests/reference/).
+#
+# The harness's own checks (the exact-area reference against independent areas and the F-axis definition, the comparison
+# measures, the OpenColorIO plumbing, the fixture generators' pinned bytes on each platform, the exact renderer's) are
+# ctest tests with no gpu label: `unit` and `unit-sanitize` run them on every host of theirs. `reference` ran them on
+# the same build a second time, 5.5 of its 6 minutes on the mini in the 51st, and no longer does. Children whose output
+# the harness judges add their own `reference` entries.
 
 [[job]]
-# The harness's own checks: the exact-area reference against independent areas and the
-# F-axis definition, the comparison measures, the OpenColorIO plumbing, and the fixture
-# generators' pinned bytes on each platform. Children whose output the harness judges add
-# their own `reference` entries.
-name = "reference"
+# Them alone, by name, for a change to the harness.
+name = "reference-harness"
 hosts = ["mac", "linux"]
 needs = ["build"]
 run = "ctest --preset release -L reference"
-groups = ["premerge"]
 timeout = 60
