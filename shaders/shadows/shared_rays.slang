@@ -11,11 +11,14 @@
 //   csThrough what is translucent takes of those rays, in the tiles where one of them met any
 //   csNeed    the tiles of 8 x 8 where first rays near by disagree
 //   csRest    the other rays there, and how wide the edges are, by 4 x 4
-//   csEdges   the tiles near an edge; and a second list one step taller, for the pass across that feeds the pass down
+//   csEdges   the tiles near an edge; and a second list one step taller, for the pass across that feeds the pass down; and the
+//             knots about them that want an outline
+//   csFit, csLess   the outlines of what stands before the lamps, fitted to these rays, and what the rays say otherwise (outline.slang)
 //   csAlone   the surfaces that too few neighbours lie on, or whose edge is too narrow to share. It only lists: writing
 //             here would make the answer hang on which thread came first
 //   csOwn     their own rays
-//   csAcross, csDown   the filter
+//   csAcross, csDown   the filter, for what no outline draws whole
+//   csAcrossLess, csDownLess   the shadows by the outlines, and the rays' difference from them over a wider filter
 //
 // A kernel that asks what something translucent takes (GLASS) holds a third more registers in every pixel, whatever that
 // pixel meets, and fewer threads run at once. So those rays have kernels of their own, csThrough and a second csRest and
@@ -30,14 +33,14 @@ import palladion.gpu.push;
 
 struct Push<Lights, Edges> {
     ShadowFrame* frame;
-    uint* tiles;   // five lists of tiles: kTileHead words, their dispatches' arguments first, and then the lists one after
+    uint* tiles;   // five lists of tiles, and one of knots: kTileHead words, their dispatches' arguments first, and then the lists one after
                    // another. Of a second view the words alone
-    uint* own;     // the surfaces that ask for themselves: kOwnHead words, then two words a surface, from the front those that
+    uint* own;     // in the outlines' passes, and csNeed and csEdges, the outlines; else the surfaces that ask for themselves: kOwnHead words, then two words a surface, from the front those that
                    // ask what is opaque alone and from the back those that ask what is translucent too
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
     [MayBeNullIn("csOwn")]  // of a second view
     uint* spare;   // of the same: the light between the two passes of the filter, and what `width` is of a first; two words each.
-                   // And after those csClear's
+                   // And after those marksAt's words, and csClear's
     uint4* others;  // Surfaces::rest
     // Textures, as a pass has them: to read alone, or to write.
     Lights light;    // the lamps' shares
