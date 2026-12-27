@@ -29,6 +29,8 @@ ROPE, HIGH, SHEET = .18, .025, .003
 STEEP = 1.0
 #: How much deeper than what a garment meets the figure's own skin lies under it.
 UNDER_IT = .005
+#: Over what height a hem may be one with the legs' skin, in metres.
+WELDED = .015
 #: How near a skirt a hand hangs that swings into it with every step.
 AGAINST = .06
 #: How far off it a thing that hangs over a garment may lie to go with it.
@@ -913,11 +915,13 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
         form, skirt = forms.caped(levels, mine), False
     open_, theirs = np.zeros((2, len(F)), bool)
     if skirt:  # what most of its legs is called, and what looks as they do
-        theirs = coloured = _as_the_legs(file, mesh, uv, form.wall & form.gone, form.limbs, size)
+        theirs = _as_the_legs(file, mesh, uv, form.wall & form.gone, form.limbs, size)
         if part is not None:
             much = np.bincount(of[form.limbs], size[form.limbs], len(named)) / max(size[form.limbs].sum(), 1e-12)
             theirs = theirs | np.isin(of, np.flatnonzero(much > .3)) & ~mine
         open_ = forms.opened(form, P, F, S, theirs)
+    if form.welded >= WELDED:  # freed of them it would leave a brim on each leg
+        raise Unfit("its hem is one with what is on the legs in the figure's mesh, and can't hang free of it")
     names = list(dict.fromkeys([*m.meta["groups"], *U.meta["groups"], *(g for n in meshes for g in K.meshes[n].meta["groups"]), *sorted(hands)]))
     W, never = _shares_of(m, names), _under(names, B, legs)
     arms = _under(names, B, {card.side(card.body[b], s) for b in ("arm", "forearm", "hand") if isinstance(card.body.get(b), str) for s in ("left", "right")})
@@ -942,9 +946,6 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
         bare = (c[:, 2] < form.low + .1) & (c[:, 2] < (share * Q[T[on]][..., 2]).sum(1) - .001) & ((share * rim[T[on]]).sum(1) > .99)
         gone &= ~(bare & theirs & (_over(form.cells, form.body)(c) < FREE))
         gone |= _scraps(P, F, gone, np.ones(len(F)), .004, ~(bare & mine & ~theirs))
-        if coloured.any():  # nor, where the two have colours of their own, what is welded to them
-            off = np.linalg.norm((share[..., None] * Q[T[on]]).sum(1) - c, axis=1)
-            gone |= bare & mine & ~theirs & (off < THICK)
     spacing = float(np.median(np.linalg.norm(Q[T[:, 0]] - Q[T[:, 1]], axis=1)))
     volume = any(q.get("volume") for q in m.meta["stages"] if q["kind"] == "skin")
 

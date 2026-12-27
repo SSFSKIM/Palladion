@@ -46,6 +46,7 @@ class Form:
     low: float
     high: float
     apart: np.ndarray | None = None  # of a sheet that hangs, what hangs by itself
+    welded: float = 0.0  # over what height its hem is one with the legs
 
 
 @dataclass
@@ -291,6 +292,11 @@ def skirted(L: Levels, tall: float) -> Form | None:
     low = _hem(L, got_, low)
     if low is None or hip - heights[low] < .18 * (hip - L.ankle):  # where trousers part
         return None
+    brims = 0  # levels just below it where the legs' own line has a thin brim, which is its hem, made as one with them
+    for k in range(low - int(.05 / CELL), low):
+        if k in L.at and (on := (L.at[k].turns > .5).all(1) & ~L.at[k].apart).any():
+            a = np.pad(_filled(cells, L.at[k].line[on[L.at[k].whose]], 0), 8)
+            brims += (a & ~ndimage.binary_opening(a, _disc(5))).sum() > .05 * a.sum()
     got_ = {k: a for k, a in got_.items() if k >= low}
     _between(got_)
     for k, a in got_.items():
@@ -313,17 +319,6 @@ def skirted(L: Levels, tall: float) -> Form | None:
             if long > .02 and abs(at.area[i]) < _THIN * long and (a & near).sum() > .3 * a.sum():
                 some |= ndimage.binary_closing(a)
                 arcs[k] = arcs.get(k, False) | (at.whose == i)
-        if (round_ := (np.abs(at.turns) > .5).any(1) & ~at.apart).any():  # a hem that is welded to a leg is one line with it: what of that is thin
-            q = at.line[on := round_[at.whose]]
-            a = _filled(cells, q, 0)
-            a &= ~ndimage.binary_opening(np.pad(a, 4), _disc(_THIN / CELL + .5))[4:-4, 4:-4]
-            name, n = ndimage.label(a, np.ones((3, 3)))
-            a &= (np.bincount(name.reshape(-1), (a & near).reshape(-1), n + 1) > .3 * np.maximum(np.bincount(name.reshape(-1), minlength=n + 1), .02 / CELL * 3))[name]
-            if a.any():
-                some |= a
-                i = cells.of(q.mean(1))
-                on[on] = ndimage.binary_dilation(a)[i[:, 0], i[:, 1]]
-                arcs[k] = arcs.get(k, False) | on
         if not some.any():
             if k < min([low, *arcs]) - 4:
                 break
@@ -379,7 +374,7 @@ def skirted(L: Levels, tall: float) -> Form | None:
     c = cells.of(L.P[L.S].mean(1))
     lowest_of = L.P[L.S][..., 2].min(1)
     gone = (wall > 0) & (lowest_of < heights[high]) | within[c[:, 0], c[:, 1], c[:, 2]] & (c[:, 2] < high) & (limbs <= 0)
-    return Form(cells, filled, wall > 0, _lumps(body), limbs > 0, gone, float(heights[lowest]), float(heights[high]))
+    return Form(cells, filled, wall > 0, _lumps(body), limbs > 0, gone, float(heights[lowest]), float(heights[high]), welded=brims * CELL)
 
 
 def joined(form: Form, P: np.ndarray, F: np.ndarray) -> bool:

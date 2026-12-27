@@ -279,6 +279,20 @@ def test_a_cape_beside_a_skirt():
     assert drawn.bent.mesh == _cut_out(plain.file, "figure", of.keep & skirt_.keep)
 
 
+def test_a_hem_that_is_one_with_the_trousers_stays_and_is_said():
+    """Wide trousers go out into thin tongues, level by level in one line with them, where the coat should end over them."""
+    n = 960
+    a = 2 * np.pi * np.arange(n) / n
+    x, y, out = np.cos(a), np.sin(a), 1 + .6 * (np.sin(12 * a) > .6)
+    ring = lambda z, k=1.0: np.stack([k * out * (np.sign(x) * .088 + .09 * x), k * out * .09 * y, np.full(n, z)], 1)  # noqa: E731
+    seat = garments._tube([ring(.37, .1), *(ring(z) for z in np.linspace(.375, .425, 6)), ring(.43, .1)])
+    legs = [turned([(x, z, r) for z, r in ((.1, .02), *((z, .088) for z in np.linspace(.11, .39, 12)), (.4, .02))]) for x in (.09, -.09)]
+    trousers = [(SKIN, leg) for leg in legs]
+    with pytest.warns(garments.GarmentWarning, match="GARMENT_NOT_CLOTH: .*'skirt'.* its hem is one with what is on the legs"):
+        assert not P.Figure(wearer((SKIRT, skirt(low=.44)), (SKIN, seat), *trousers)[0])._clothes
+    assert "skirt" in P.Figure(wearer((SKIRT, skirt(low=.44)), *trousers)[0])._clothes
+
+
 def test_what_nothing_holds_stays_as_it_was_and_is_said():
     ring = garments._tube([np.stack([.3 + .01 * np.cos(a := 2 * np.pi * np.arange(8) / 8), .01 * np.sin(a), np.full(8, z)], 1) for z in np.linspace(.6, .8, 5)])
     plain, *_ = wearer((CAPE, ring), cape=1)
