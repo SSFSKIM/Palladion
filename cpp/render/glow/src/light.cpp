@@ -190,7 +190,6 @@ void record(RecordContext& c) {
   const FrameData& data = data_of(c.frame);
   const Shining& g = *data.shining;
   const Node& n = *c.nodes[0];
-  const auto bytes_of = [&](U use) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + use].slot].bytes; };
   View v{};
   v.camera = camera_of(*data.view, n.params[1].u, c.width);
   const scene::Vec3d& origin = g.description->scene3->origin;
@@ -216,12 +215,13 @@ void record(RecordContext& c) {
       case List: v.list = e->address(its); break;
       case Own: v.own = e->address(its); break;
       case Sums: v.sums = e->address(its); break;
-      case kOthers: v.rest = e->address(its), v.rest_room = U(bytes_of(its) / view3d::kGlowLightBytes); break;
+      case kOthers: v.rest = e->address(its); break;
       default: textures[u.what == kLight ? kTextures - 1 : 3 + u.what - Whole] = e->handle(its);
     }
   }
   v.textures = row.address + sizeof v;
   v.room = g.room.cells, v.listed_room = U(c.sizes.slots[Listed] / 4), v.list_room = U(c.sizes.slots[List] / 8);
+  v.rest_room = U(c.sizes.output_bytes[0][view3d::GlowLightRest] / view3d::kGlowLightBytes);
   v.rays = kRays, v.rays_own = kRaysOwn;
   std::memcpy(row.bytes.data(), &v, sizeof v);
   std::memcpy(row.bytes.data() + sizeof v, textures.data(), sizeof textures);

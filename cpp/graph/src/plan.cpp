@@ -362,9 +362,9 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
             return where + " reads the ids of element " + std::to_string(r.element) + " of port '" +
                    kinds[r.link]->inputs[r.index].name + "', which kind '" + sh.kind + "' does not declare it reads";
           if (r.component != SlotRef::kAll && r.product == Port::Main)
-            for (const InputShape& in : port)
-              if (!in.form.empty() && r.component >= comps(in.form))
-                return where + " names component " + std::to_string(r.component) + " of form '" + in.form + "'";
+            for (std::size_t k = 0; k < port.size(); ++k)  // a list may hold products of several forms
+              if ((r.element == SlotRef::kStep || std::size_t(r.element) == k) && !port[k].form.empty() && r.component >= comps(port[k].form))
+                return where + " names component " + std::to_string(r.component) + " of form '" + port[k].form + "'";
           break;
         }
         case SlotRef::Space::Output: {

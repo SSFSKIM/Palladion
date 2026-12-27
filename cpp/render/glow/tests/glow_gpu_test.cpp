@@ -178,10 +178,6 @@ void expect_as_the_oracle(const Fixture& f, const std::vector<std::array<V, 3>>&
   const auto pairs = f.at<cells::abi::Pair>(l.tree.pairs, head.pairs);
 
   // The pieces are there each once, and the leaves and cells hold them one after another.
-  const auto sorted = [](std::vector<std::array<float, 12>> all) {
-    std::ranges::sort(all);
-    return all;
-  };
   std::vector<std::array<float, 12>> got, made;
   for (const abi::Piece& p : pieces) std::memcpy(got.emplace_back().data(), &p, sizeof p);
   for (const U k : want.tree.order) std::memcpy(made.emplace_back().data(), &want.pieces[k], sizeof(abi::Piece));
@@ -199,10 +195,11 @@ void expect_as_the_oracle(const Fixture& f, const std::vector<std::array<V, 3>>&
     if (c) ASSERT_EQ(tree_cells[c].first, tree_cells[c - 1].first + tree_cells[c - 1].count);
     ASSERT_GE(tree_cells[c].count, 1u);
     ASSERT_LE(tree_cells[c].count, 8u);
-    for (U k = 0; k < tree_cells[c].count; ++k, next += leaves[tree_cells[c].first + k].count) {
+    for (U k = 0; k < tree_cells[c].count; ++k) {
       const auto& leaf = leaves[tree_cells[c].first + k];
       ASSERT_EQ(leaf.first, next);
       ASSERT_EQ(leaf.cell, c);
+      next += leaf.count;
     }
   }
   ASSERT_EQ(next, head.items);
@@ -255,7 +252,7 @@ void expect_as_the_oracle(const Fixture& f, const std::vector<std::array<V, 3>>&
   double off = 0;
   for (U d = 0; d < kDirections; ++d) off = std::max(off, std::abs(mine[d] - theirs[d]) / most);
   std::printf("[glow] sent by direction, at most %.3f; it hides %.4f of itself, the oracle %.4f\n", off, hidden[0] / most, hidden[1] / most);
-  EXPECT_LT(off, .03);
+  EXPECT_LT(off, std::max(.03, 2 / std::sqrt(double(kMapRays) * head.cells)));  // four deviations of so many rays a direction
   EXPECT_NEAR(hidden[0], hidden[1], .03 * most * kDirections / 4);
 }
 
