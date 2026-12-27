@@ -11,6 +11,7 @@
 //   csFile    the same lists from the words alone, for a node that lays another overlay over given views
 //
 // The first five are asked for each view by itself; without a second one csNeed opens nothing and csKinds asks one.
+import palladion.gpu.push;
 #include "shutter_push.slang"
 #include "tile_class.slang"
 #include "overlay_record.slang"
@@ -37,8 +38,8 @@ struct NeedPush {
     List* own;
     List* lists;
     uint* kinds;
-    uint* second;    // the tiles of the second view that are wanted: a draw's four words, a dispatch's, the tiles (x | y << 16); null: there is none
-    uint* finished;  // the tiles that ALONG_GLASS ones read, tile_list.slang's with one class; null: nobody asks
+    [MayBeNull] uint* second;    // the tiles of the second view that are wanted: a draw's four words, a dispatch's, the tiles (x | y << 16); null: there is none
+    [MayBeNull] uint* finished;  // the tiles that ALONG_GLASS ones read, tile_list.slang's with one class; null: nobody asks
 };
 struct KindsPush {
     Params* p;
@@ -46,11 +47,12 @@ struct KindsPush {
     List* lists;
     uint* kinds;
     uint* queue;           // tile_list.slang's
-    OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
-    uint* cards;           // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
+    [MayBeNull] OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
+    [MayBeNull] uint* cards;  // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
     uint moments;
 };
-struct FilePush { Params* p; uint* kinds; uint* queue; OverlayRef* overlays; uint moments; };
+// `cards`: as KindsPush's, of tiles whose kinds were decided without them; `to` has the words with them, where they are kept.
+struct FilePush { Params* p; uint* kinds; uint* queue; [MayBeNull] OverlayRef* overlays; [MayBeNull] uint* cards; [MayBeNull] uint* to; uint moments; };
 [[vk::push_constant]] ConstantBuffer<SweepPush> forSweep;
 [[vk::push_constant]] ConstantBuffer<ClearPush> forClear;
 [[vk::push_constant]] ConstantBuffer<AgainPush> forAgain;
@@ -193,7 +195,7 @@ void csLists(uint3 id : SV_DispatchThreadID) {
 
 // ---------------------------------------------------------------- where the first view is enough
 // (As a tile that lists one motion mostly is in both: Params' tolerance is of half the shutter, and enoughIn's of all of it.)
-struct Met { float2 low, high; float most; bool out; };
+struct Met { float2 low, high; float most; bool out, changing; };
 // How far a surface with the motion `v` of a view, at `time` as Params has it, goes from there: the tiles that show it at some
 // time are visited, those within `more` px as well. With more than none of them no read along the way meets another tile:
 // between two of the places at which this looks the way may cross a corner of one.
@@ -225,6 +227,7 @@ struct Meeting : IVisit {
     }
     [mutating] void at(uint2 tile) {
         const List own = forNeed.own[layer * 2u * countOf(forNeed.p) + tile.y * forNeed.p->tiles.x + tile.x];
+        met.changing = met.changing || (own.n & kChanging) != 0u;
         for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) with(own.v[m]);
     }
     [mutating] void beyond() { met.out = true; }
@@ -270,7 +273,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     const uint layers = (forNeed.kinds[tile] & kSees) != 0u ? 2u : 1u;
     const float3 time = forNeed.p->time[0].xyz;
     Meeting meet;
-    meet.met = {float2(1e30), float2(-1e30), 0.0, false};
+    meet.met = {float2(1e30), float2(-1e30), 0.0, false, false};
     for (uint layer = 0; layer < layers; ++layer) {
         meet.layer = layer;
         const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
@@ -280,7 +283,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     }
     const float whole = 1.0 / (time.z - time.y);  // a view's motions are over its own part of the shutter
-    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out);
+    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out, meet.met.changing);
     if (enough != 0u) {
         InterlockedOr(forNeed.kinds[tile], enough);
         if (enough == kHeld || layers < 2u || forNeed.finished == nullptr) return;
@@ -345,6 +348,12 @@ void open(Params* p, uint* queue, uint tile) {
     if (tile == 0u)
         for (uint k = 0; k < kTileLists; ++k) openTileList(queue, k, kTileLists, countOf(p));
 }
+// A tile's word with what it has of the cards that are read as pictures: moment_cards.slang's CardWord, whose sixth bit says
+// that they are still, and the eighteenth that one is cut.
+uint amongCards(uint word, uint own) {
+    const uint cards = (own & (35u | 1u << 17u)) == 35u && (word & 0xffffu) == 0u ? 4u : own & 3u;
+    return (word & ~(0xfu << kKindAt)) | withCards(kindIn(word), cards) << kKindAt | (cards == 1u ? kOverCards : 0u);
+}
 // The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
 uint instantsOver(float way, uint least) { return max(uint(ceil(way / forKinds.p->apart)), min(uint(ceil(way / forKinds.p->close)), least)); }
 [shader("compute")]
@@ -382,10 +391,8 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
             word |= clamp(instantsOver(longest[k], forKinds.p->least), 1u, 255u) << (8u * k);
         }
     }
-    const uint own = forKinds.cards == nullptr ? 0u : forKinds.cards[tile];  // moment_cards.slang's CardWord, whose sixth bit says that they are still
-    const uint cards = (own & 35u) == 35u && (word & 0xffffu) == 0u ? 4u : own & 3u;
-    if (cards == 1u) word |= kOverCards;
-    word |= withCards(kindOf(word, still, alone), cards) << kKindAt;
+    word |= kindOf(word, still, alone) << kKindAt;
+    if (forKinds.cards != nullptr) word = amongCards(word, forKinds.cards[tile]);
     forKinds.kinds[tile] = word;
     file(forKinds.p, forKinds.queue, forKinds.overlays, forKinds.moments, tile, word);
 }
@@ -393,5 +400,10 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
 [numthreads(64, 1, 1)]
 void csFile(uint3 id : SV_DispatchThreadID) {
     open(forFile.p, forFile.queue, id.x);
-    if (id.x < countOf(forFile.p) && ofPicture(forFile.p, id.x)) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, id.x, forFile.kinds[id.x]);
+    if (id.x >= countOf(forFile.p)) return;
+    uint word = forFile.kinds[id.x];
+    const bool shown = ofPicture(forFile.p, id.x);
+    if (shown && forFile.cards != nullptr) word = amongCards(word, forFile.cards[id.x]);
+    if (forFile.to != nullptr) forFile.to[id.x] = word;
+    if (shown) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, id.x, word);
 }

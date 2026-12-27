@@ -16,7 +16,7 @@ struct Rows {
     float y[4], cb[4], cr[4];
     uint32_t size[4];
 };
-Rows rows(const VideoFormat& f, uint32_t pitch) {
+Rows rows(const VideoFormat& f, uint32_t pitch, bool chromaLeft) {
     const ColourTags& tags = videoTags(f.output);
     const double kr = tags.kr, kb = tags.kb, kg = 1.0 - kr - kb;
     const double ys = tags.fullRange ? 255.0 : 219.0, yo = tags.fullRange ? 0.0 : 16.0;
@@ -36,6 +36,7 @@ Rows rows(const VideoFormat& f, uint32_t pitch) {
     r.size[0] = f.width;
     r.size[1] = f.height;
     r.size[2] = pitch;
+    r.size[3] = chromaLeft;
     return r;
 }
 
@@ -47,7 +48,7 @@ BindGroupEntry entry(uint32_t binding) {
 
 }  // namespace
 
-Converter::Converter(Device& dev, const VideoFormat& format, uint32_t pitch) : dev_(dev), format_(format) {
+Converter::Converter(Device& dev, const VideoFormat& format, uint32_t pitch, bool chromaLeft) : dev_(dev), format_(format) {
     if (std::string why = validateEightBits(format); !why.empty()) {
         error = why;
         return;
@@ -72,7 +73,7 @@ Converter::Converter(Device& dev, const VideoFormat& format, uint32_t pitch) : d
         error = "the conversion's shader, layouts, pipelines or uniforms could not be created";
         return;
     }
-    const Rows r = rows(format, pitch);
+    const Rows r = rows(format, pitch, chromaLeft);
     dev.writeBuffer(uniforms_, 0, &r, sizeof r);
 }
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import math
 import os
 import struct
 import re
@@ -37,10 +38,11 @@ from . import meshes
 from . import nodes as N
 from . import fields as grids
 from . import footage
-from . import shaders, tables
+from . import rigs, scales, shaders, shapes, tables
 from . import timing as T
 from .invocation import scene_script
-from .pictures import together
+from .pictures import together as read_together
+from .pictures import trimmed
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -49,8 +51,9 @@ _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 
 
 class ClipMedia(NamedTuple):
-    """What a clip's file is (package.fbs `ClipFile`): its evenly spaced frames, their rate and
-    size, and its colour as H.273 code points, never 2 (unspecified)."""
+    """What a clip's file is (package.fbs `ClipFile`): its frames, their rate and size as they lie in the file, and its
+    colour as H.273 code points, never 2 (unspecified). `turned`: the quarter turns clockwise after which its picture is
+    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`."""
     frames: int
     rate: Fraction
     width: int
@@ -61,6 +64,8 @@ class ClipMedia(NamedTuple):
     chroma_location: int = 0
     full_range: bool = False
     sound: bool = False
+    turned: int = 0
+    uneven: bool = False
 
 
 class Blob(NamedTuple):
@@ -109,7 +114,7 @@ class Scene:
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
                  aspect=Fraction(16, 9), key: str | None = None, default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, _register: bool = True):
+                 look: str | None = None, fill_light: float | None = None, light: str | None = None, _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -122,10 +127,12 @@ class Scene:
         self.background_of = None  # the node whose fill colour is the background at each instant, where that changes
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
         self.look = lighting.look(look)  # None: the film's, else "film"
-        if fill_light not in (None, 0):
-            raise TypeError(f"Scene(fill_light={fill_light!r}): fill_light=0 leaves out the fill that a scene with a lamp gets; state one "
-                            'of your own as a Light(kind="fill", color=...)')
-        self.fill_light = fill_light  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
+        if fill_light is not None and (isinstance(fill_light, (bool, str)) or not math.isfinite(fill_light) or fill_light < 0):
+            raise ValueError(f"Scene(fill_light={fill_light!r}): how many times as strong the light from all round is, 1 as it is and 0 for none")
+        self.light = lighting.light(light)  # a set of `default_light`'s, or None: what `default_lamps` finds
+        self.film_light: str | None = None  # its film's, which it has where it states neither that nor a lamp
+        self.clean = False  # whether it is mathematics on a bare page, whose light is even
+        self.fill_light = None if fill_light is None else float(fill_light)  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
         self.default_lights = bool(default_lights)  # `lighting.default_lamps` where no Light is stated
         self.default_camera = None  # `f(tree)`: the camera to write for a tree of 3D content without one, or None
         self._default_lamps: list[N.Node] | None = None  # with that camera, once settled (`settle_light`)
@@ -142,13 +149,15 @@ class Scene:
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple] = []  # digest, leaf, duration, key, text, words, cue_grade (`narration`)
         self._generated: list[tuple] = []  # key, leaf, duration, file, interpolated, first, last (`generated_clip`)
-        self._sounds: list[tuple] = []  # digest, interval, at_end, offset, delay, gain_db, name (`sound`)
+        self._sounds: list[tuple] = []  # what `sound` was given
         self._claims: list[tuple] = []  # what the script claims, each with (node, column, name) of what shows it (`palladion/claims.py`)
         self._layout_poses: list[N.LayoutPose] = []
+        self._names: list[N.Names] = []
         self._view_group: N.Node | None = None
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         self.finish: finish.FrameFinish | None = None  # and before them (`finish.say`), by what the scene says and its film
-        self.own_finish, self.film_finish = {}, {}
+        self.own_finish, self.film_finish, self.lit_finish = {}, {}, {}
+        self.camera: N.Camera | None = None  # the scene's own, where views have others (package.fbs Composition.camera)
         self.in_frame: list[N.Node] = []  # the root's children that are fixed to the frame, and lie over the finish
         if _register:  # a private measurement wire is never a script to report or materialize
             _made.append(weakref.ref(self, _made.remove))
@@ -215,18 +224,22 @@ class Scene:
         return iv
 
     def sound(self, sha256: str, interval: T.Interval, *, size: int = 0, at_end: bool = False, offset_flicks: int = 0,
-              delay_flicks: int = 0, gain_db: float = 0., name: str = "") -> None:
+              delay_flicks: int = 0, gain_db: float = 0., name: str = "", from_flicks: int = 0, duration_flicks: int = 0,
+              levels: tuple[tuple[int, float], ...] = (), with_picture: bool = False) -> None:
         """A sound effect on the timeline (package.fbs `SoundClip`): its event is the solved start of
         `interval`, or its end with `at_end`, plus `offset_flicks`, and the blob plays from `delay_flicks` after
-        that. It reads the timeline and is no part of it. A blob the scene names already keeps its role."""
-        for flicks in (offset_flicks, delay_flicks):
+        that. It reads the timeline and is no part of it. A blob the scene names already keeps its role. Of the file
+        `duration_flicks` are played from `from_flicks` on, as loud at each moment as `levels` say, `(flicks since it
+        started, 0 to 1)`; `with_picture` is a video's own, which is heard while the picture is."""
+        for flicks in (offset_flicks, delay_flicks, from_flicks, duration_flicks):
             if isinstance(flicks, bool) or not isinstance(flicks, int):
-                raise TypeError(f"a sound's offset and delay are whole numbers of Flicks, not {flicks!r}")
+                raise TypeError(f"a sound's times are whole numbers of Flicks, not {flicks!r}")
         if not -100 <= gain_db <= 40:
             raise ValueError(f"a sound's gain is from -100 to 40 dB, got {gain_db!r}")
         held = self._blobs.get(bytes.fromhex(sha256)) if _DIGEST.match(str(sha256)) else None
         self.blob(sha256, size=size, role="sound" if held is None else "")
-        self._sounds.append((bytes.fromhex(sha256), interval, at_end, offset_flicks, delay_flicks, float(gain_db), name))
+        self._sounds.append((bytes.fromhex(sha256), interval, at_end, offset_flicks, delay_flicks, float(gain_db), name,
+                             from_flicks, duration_flicks, tuple(levels), with_picture))
 
     def generated_clip(self, key: str, interval: T.Interval, *, duration_flicks: int, sha256: str | None = None,
                        size: int = 0, media: ClipMedia | None = None,
@@ -404,6 +417,11 @@ class Scene:
         self._layout_poses.append(pose)
         return pose
 
+    def place_names(self, names: N.Names) -> N.Names:
+        """Has the build place `names` (package.fbs Names), clear of those handed over before."""
+        self._names.append(names)
+        return names
+
     def rechoice(self, node: N.Node, *, during: T.Interval, rate: Callable | None = None, site=None) -> N.LayoutPose:
         """Declares a re-choice of `node`, which states avoid (`Node.set_avoid`): a layout
         pose with no sets (package.fbs LayoutPose). At the solved end of `during` the build
@@ -445,8 +463,32 @@ class Scene:
         camera = None if self.default_camera is None else self.default_camera(order)
         if camera is not None:
             order.append((camera, 0))
-        lamps = lighting.default_lamps(order, self.fill_light) if self.default_lights else []
+        lamps = lighting.default_lamps(order, self.fill_light, self._when(), self.light, self.film_light, self.clean) if self.default_lights else []
         return lamps if camera is None else [camera, *lamps]
+
+    def _when(self) -> Callable:
+        """A function that gives where each interval of the timeline lies, by its id, and how long the scene is, in seconds:
+        worked out at the first call."""
+        @functools.cache
+        def when() -> tuple[dict, float]:
+            from palladion.timeline.solve import SolverMissing, solved_frames
+
+            from .reach import interval_frames
+            if self.timeline is None:  # one instant
+                return {}, 0.0
+            try:
+                spans, end = interval_frames(self, lambda: solved_frames(self.timing_wire()))
+            except (DiagnosticError, SolverMissing) as e:  # which the build says
+                raise lighting._Unknown from e
+            rate = float(self.frame_rate)
+            return {k: (a / rate, b / rate) for k, (a, b) in spans.items()}, end / rate
+        return when
+
+    def lamps_beside(self, order) -> list[N.Node]:
+        """The camera and the lamps that the wire adds to those stated in `order`, for who reads them before it is written: these are
+        then the ones."""
+        self._default_lamps = self._lamps_to_write(order)
+        return self._default_lamps
 
     def _fill_reads(self, lamp: N.Light) -> tuple | None:
         """What `lamp` reads of the scene's surfaces (`lighting.surfaces`) where it is an automatic fill: as settled."""
@@ -467,10 +509,10 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "background_of", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_view_group", "effects",
-                 "finish", "own_finish", "film_finish", "in_frame",
+                 "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_names", "_view_group", "effects",
+                 "finish", "own_finish", "film_finish", "lit_finish", "in_frame", "camera",
                  "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):
@@ -688,7 +730,11 @@ class Scene:
         screen then and no other (`core/reach.py`)."""
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
-        return _Emitter(self, at).emit()
+        made = _Emitter(self, at)
+        wire = made.emit()
+        if made.reads_blobs and made._fonts != made.fonts:  # its nodes named files by their places among those of the fonts, too
+            wire = _Emitter(self, at, fonts=made._fonts).emit()
+        return wire
 
     def intervals(self) -> tuple[T.Interval, ...]:
         """The scene's intervals in wire order: element i is interval i of the timing table
@@ -743,6 +789,12 @@ class Scene:
         with open(tmp, "wb") as f:
             f.write(data)
         os.replace(tmp, path)
+
+
+def _picks(node: N.Node | None, choice: int | None) -> int:
+    """How the package names the drawing of `node` that its `choice` shows: not at all where it has one alone."""
+    several = getattr(node, "drawings", ()) or isinstance(node, (N.Glyph, N.PathSwitch))
+    return int(choice) if several and choice is not None else _NONE
 
 
 def _site_path(file: str) -> str:
@@ -876,6 +928,7 @@ def layout_wire(slots: list[N.Node]) -> tuple[bytes, tuple[int, ...]]:
     scene.timeline = scene.beat(T.Flicks(scene.frame), site=scene.root.site)
     scene.root.children.append(slots[0])
     emitter = _Emitter(scene)
+    emitter.gathers = False  # one tree is measured, and nothing beside it
     wire = emitter._emit()
     return wire, tuple(emitter.node_index[id(n)] for n in slots)
 
@@ -893,7 +946,9 @@ WRITTEN_CHECKS: list = []
 
 
 class _Emitter:
-    def __init__(self, scene: Scene, at=None):
+    gathers = True  # writes the trackers that are worked out at a frame's opening in one group (`_emit`)
+
+    def __init__(self, scene: Scene, at=None, fonts=()):
         self.s, self.at = scene, at
         self.only = None  # what the frame `at` needs (`core/reach.py`), where the wire is that frame's alone
         self.b = builder(1 << 20)
@@ -904,10 +959,12 @@ class _Emitter:
         self.graph = Graph()
         self.resources: list[bytes] = []
         self._images: dict[int, int] = {}
+        self._pictures: dict[tuple[int, bool], tuple[int, tuple | None]] = {}
         self._resource_index: dict[bytes, int] = {}
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
         self._fonts: set[bytes] = set()  # the digests of the font files the styles name
+        self.fonts, self.reads_blobs = frozenset(fonts), False  # what they are taken to be, and whether a node named a blob by that
         self._footage: dict[bytes, int] = {}  # the videos' files its Footages name, with their sizes
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
@@ -915,6 +972,8 @@ class _Emitter:
         self._site_names: dict[str, str] = {}  # a site's file -> its name, for this build
         self.nodes: list[N.Node] = []
         self.node_index: dict[int, int] = {}
+        self.together: set[int] = set()  # those trackers: their group in the wire says it for them
+        self._bodies: dict[tuple, dict] = {}  # what the surfaces of one skin bound together (`body_of`)
         self.interval_index = {id(iv): i for i, iv in enumerate(scene._intervals)}
         self.cue_index = {id(c): i for i, c in enumerate(scene._cues)}
 
@@ -1042,19 +1101,97 @@ class _Emitter:
             fb.LinearPathAddVerbs(b, fb.CreateResourceRef(b, r))
             fb.LinearPathAddTerms(b, terms)
             return fb.PathSource.LinearPath, fb.LinearPathEnd(b)
+        if isinstance(n, N.MappedPath):
+            r = self.resource(self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd))
+            data = self.resource(self._flat_resource(
+                fb.LinearDataStart, [(fb.LinearDataAddRows, n.data.shape[0]), (fb.LinearDataAddColumns, n.data.shape[1]),
+                                     (fb.LinearDataAddNarrow if n.data.dtype == np.float32 else fb.LinearDataAddWide,
+                                      n.data.T.reshape(-1))], fb.LinearDataEnd))
+            ref = self.expr_ref(n.map)
+            keep = None if n.keep is None else self.expr_ref((n.keep,))
+            fb.MappedPathStart(b)
+            fb.MappedPathAddVerbs(b, fb.CreateResourceRef(b, r))
+            fb.MappedPathAddData(b, fb.CreateResourceRef(b, data))
+            fb.MappedPathAddMap(b, ref)
+            if keep is not None:
+                fb.MappedPathAddKeep(b, keep)
+            return fb.PathSource.MappedPath, fb.MappedPathEnd(b)
         if isinstance(n, N.PathSwitch):
-            alternates = []
-            for a in n.alternates:
-                kind, source = self.source(a)
-                fb.PathAlternateStart(b)
-                fb.PathAlternateAddSourceType(b, kind)
-                fb.PathAlternateAddSource(b, source)
-                alternates.append(fb.PathAlternateEnd(b))
-            alternates = self.vector(fb.PathSwitchStartAlternatesVector, alternates)
-            fb.PathSwitchStart(b)
-            fb.PathSwitchAddAlternates(b, alternates)
-            return fb.PathSource.PathSwitch, fb.PathSwitchEnd(b)
+            return self.path_switch([self.alternate(*self.source(a)) for a in n.alternates] + self.captured(n))
         return None
+
+    def alternate(self, kind: int, source: int, look: int | None = None) -> int:
+        b = self.b
+        fb.PathAlternateStart(b)
+        fb.PathAlternateAddSourceType(b, kind)
+        fb.PathAlternateAddSource(b, source)
+        if look is not None:
+            fb.PathAlternateAddLook(b, look)
+        return fb.PathAlternateEnd(b)
+
+    def path_switch(self, alternates: list[int]) -> tuple[int, int]:
+        b = self.b
+        alternates = self.vector(fb.PathSwitchStartAlternatesVector, alternates)
+        fb.PathSwitchStart(b)
+        fb.PathSwitchAddAlternates(b, alternates)
+        return fb.PathSource.PathSwitch, fb.PathSwitchEnd(b)
+
+    def switched(self, n: N.Node, source: tuple[int, int]) -> tuple[int, int]:
+        """A path that also draws outlines captured in the build (`nodes.draw`): its own is choice 1."""
+        if isinstance(n, N.PathSwitch):
+            return source
+        return self.path_switch([self.alternate(*source), *self.captured(n)])
+
+    def captured(self, n: N.Node) -> list[int]:
+        """The alternates a node draws from outlines the build captures and pairs (package.fbs OutlineCapture)."""
+        b, out = self.b, []
+        for d in n.drawings:
+            what = f"{_named(n)}'s change of shape"
+            if id(d.during) not in self.interval_index:
+                which = "no interval" if d.during is None else "an interval of another scene"
+                raise SceneInvalid(f"{what} runs during {which}", n.site)
+            ends = []
+            for role, end in (("source", d.source), ("target", d.target)):
+                if end.node is not None and id(end.node) not in self.node_index:
+                    raise SceneInvalid(self._absent(f"{what}'s {role}", end.node), n.site)
+                move = self.expr_ref([lift(x) for x in end.move]) if end.move else None
+                fb.OutlineEndStart(b)
+                fb.OutlineEndAddNode(b, _NONE if end.node is None else self.node_index[id(end.node)])
+                fb.OutlineEndAddChoice(b, _picks(end.node, end.choice))
+                fb.OutlineEndAddAtEnd(b, end.at_end)
+                fb.OutlineEndAddPoint(b, end.point)
+                if move is not None:
+                    fb.OutlineEndAddMove(b, move)
+                ends.append(fb.OutlineEndEnd(b))
+            fb.OutlineCaptureStart(b)
+            fb.OutlineCaptureAddSource(b, ends[0])
+            fb.OutlineCaptureAddTarget(b, ends[1])
+            fb.OutlineCaptureAddInterval(b, self.interval_index[id(d.during)])
+            fb.OutlineCaptureAddRule(b, d.rule)
+            fb.OutlineCaptureAddTurned(b, d.turned)
+            if d.place is not None:
+                fb.OutlineCaptureAddPlace(b, self.node_index[id(d.place)])
+            captured = fb.OutlineCaptureEnd(b)
+            u0, v0, u1, v1 = map(lift, d.mix)
+            zero = lift(0.0)
+            values = [x for c in ((u0, u1, v0, v1) if d.turned else (u0, u1)) for x in (c, zero, zero, c)]
+            ref = self.expr_ref(values)
+            fb.LinearTermStart(b)
+            fb.LinearTermAddValues(b, ref)
+            terms = self.vector(fb.LinearPathStartTermsVector, [fb.LinearTermEnd(b)])
+            fb.LinearPathStart(b)
+            fb.LinearPathAddTerms(b, terms)
+            fb.LinearPathAddCaptured(b, captured)
+            path = fb.LinearPathEnd(b)
+            look = None
+            if d.look is not None:
+                fb.PathLookStart(b)
+                for add, v in zip((fb.PathLookAddFillRule, fb.PathLookAddJoin, fb.PathLookAddCap,
+                                   fb.PathLookAddMiterLimit), d.look, strict=True):
+                    add(b, v)
+                look = fb.PathLookEnd(b)
+            out.append(self.alternate(fb.PathSource.LinearPath, path, look))
+        return out
 
     @staticmethod
     def widths_of(n: N.Node) -> list:
@@ -1089,26 +1226,13 @@ class _Emitter:
         equation = n.parent if isinstance(n, N.Glyph) else n
         if isinstance(equation, N.Equation) and (page := vars(equation).get("_tex_page")) is not None:
             n = page.path(equation, n)
-            if n is None:
-                fb.GroupStart(b)
-                return fb.NodeKind.Group, fb.GroupEnd(b)
+        if n is None or isinstance(n, N._Path2D) and n.bare:
+            fb.GroupStart(b)
+            return fb.NodeKind.Group, fb.GroupEnd(b)
         if (source := self.source(n)) is not None:
+            if n.drawings:
+                source = self.switched(n, source)
             return self.path2d(*source, n)
-        if isinstance(n, N.Morph):
-            for role, end in (("source", n.source), ("target", n.target)):
-                if id(end) not in self.node_index:
-                    raise SceneInvalid(self._absent(f"{_named(n)}'s {role}", end), n.site)
-            if id(n.during) not in self.interval_index:
-                which = "no interval" if n.during is None else "an interval of another scene"
-                raise SceneInvalid(f"{_named(n)} runs during {which}: give it `during=` an interval of this scene "
-                                   "(`scene.beat(...)`, placed on its timeline)", n.site)
-            fb.MorphStart(b)
-            fb.MorphAddSource(b, self.node_index[id(n.source)])
-            fb.MorphAddTarget(b, self.node_index[id(n.target)])
-            fb.MorphAddInterval(b, self.interval_index[id(n.during)])
-            fb.MorphAddPathArc(b, n.path_arc)
-            fb.MorphAddRule(b, n.rule)
-            return self.path2d(fb.PathSource.Morph, fb.MorphEnd(b), n)
         if isinstance(n, N.StepTrail):
             track, keep = self.trail(n)
             fb.StepTrailStart(b)
@@ -1163,7 +1287,14 @@ class _Emitter:
             members = {name: getattr(n, name) for name in N.LAYOUT_TABLES[n.TABLE]}
             return n.KIND, self.layout_table(n.TABLE, members)
         if isinstance(n, N.Surface):
-            if n.mesh is None:
+            first, turned = self.body_of(n) if n.skin is not None else (None, False)
+            if n.bent is not None:
+                if id(n.bent.rig) not in self.node_index:
+                    raise SceneInvalid(self._absent("the rig of a surface", n.bent.rig), n.site)
+                st, src = rigs.source(self, n)
+            elif n.shape is not None:
+                st, src = shapes.write(self, n)
+            elif n.mesh is None:
                 idx = [self.expr_index(e) for e in n.components[:3]]
                 fb.ParametricSurfaceStart(b)
                 for add, v in zip((fb.ParametricSurfaceAddX, fb.ParametricSurfaceAddY, fb.ParametricSurfaceAddZ), idx):
@@ -1177,19 +1308,21 @@ class _Emitter:
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
                 # What images and a shader lie by, where there are some: the same mesh without any keeps its bytes.
-                by_normal = [m for m in n.maps if m.kind == "normal"]
-                laid = n.maps or n.shader is not None
-                skin = (n.uvs, n.uvs2, n.tangents if by_normal or n.shader is not None else None) if laid else (None, None, None)
-                skin += (n.values if n.color_by is not None and n.color_by.value == "vertex" else None,
+                sets = [m.uv_set for m in n.maps if m.kind in N.LEANING] or [0] * (n.stored("anisotropy") is not None or bool(n.clips("anisotropy")))  # its tangents are of the first's
+                laid = n.maps or sets or n.shader is not None
+                skin = (n.uvs, n.uvs2, n.tangents if sets or n.shader is not None else None) if laid else (None, None, None)
+                skin += (n.values if n.shader is not None or n.color_by is not None and n.color_by.value == "vertex" else None,
                          None if n.colors is None else n.colors.astype(np.float32))
-                made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
+                made = bool(sets and n.tangents is None and (n.uvs, n.uvs2)[sets[0]] is not None)
                 # of arrays that the scene's nodes keep alive
-                shared = (*map(id, n.mesh), *(a is not None and id(a) for a in (*skin[:4], n.colors)), made and by_normal[0].uv_set + 1)
+                shared = (*map(id, n.mesh), *(a is not None and id(a) for a in (*skin[:4], n.colors)), made and sets[0] + 1, turned)
                 r = self._mesh_index.get(shared)
                 if r is None:
                     positions, indices, normals = n.mesh
                     if made:
-                        positions, indices, normals, *skin = meshes.with_tangents(n.mesh, skin, by_normal[0].uv_set)
+                        positions, indices, normals, *skin = meshes.with_tangents(n.mesh, skin, sets[0])
+                    if turned:
+                        indices, normals = indices.reshape(-1, 3)[:, ::-1].reshape(-1).copy(), -normals
                     fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
                     if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
                         fields.append((fb.MeshDataAddNormals, normals))
@@ -1202,6 +1335,8 @@ class _Emitter:
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
             by = self.color_by(n) if n.color_by is not None else None
+            if n.color_scale is not None and id(n.color_scale) not in self.node_index:
+                raise SceneInvalid(self._absent("the scale that colours a surface", n.color_scale), n.site)
             if n.shader is not None and id(n.shader) not in self.node_index:
                 raise SceneInvalid(self._absent("the material of a surface", n.shader), n.site)
             maps = None
@@ -1229,30 +1364,60 @@ class _Emitter:
                 fb.SurfaceLinesAddOpacity(b, n.lines.opacity)
                 fb.SurfaceLinesAddWidth(b, n.lines.width)
                 lines = fb.SurfaceLinesEnd(b)
+            around = None
+            if n.shuts and not n.double_sided and n.closed_box:
+                fb.SurfaceStartClosedBoxVector(b, 6)
+                for v in reversed(n.closed_box):
+                    b.PrependFloat64(float(v))
+                around = b.EndVector()
             fb.SurfaceStart(b)
             fb.SurfaceAddSourceType(b, st)
             fb.SurfaceAddSource(b, src)
             fb.SurfaceAddDoubleSided(b, n.double_sided)
+            if n.shuts and not n.double_sided:
+                fb.SurfaceAddClosed(b, True)
+                if around is not None:
+                    fb.SurfaceAddClosedBox(b, around)
             if by is not None:
                 fb.SurfaceAddColorBy(b, by)
             if lines is not None:
                 fb.SurfaceAddLines(b, lines)
             if not n.casts_shadows:
                 fb.SurfaceAddCastsShadows(b, False)
+            if n.lights_others != 1:
+                fb.SurfaceAddLightsOthers(b, n.lights_others)
             if maps is not None:
                 fb.SurfaceAddMaps(b, maps)
                 if n.cut:
                     fb.SurfaceAddCut(b, n.cut)
+            if first is n or first is None and n.says_body():
+                fb.SurfaceAddBody(b, True)
+            elif first is not None and id(first) in self.node_index:  # one that is not there leaves sheets
+                fb.SurfaceAddBodyWith(b, self.node_index[id(first)])
             if n.shader is not None:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
+        if isinstance(n, N.Cutter):
+            fb.CutterStart(b)
+            fb.CutterAddShape(b, n.shape)
+            return fb.NodeKind.Cutter, fb.CutterEnd(b)
         if isinstance(n, N.Camera):
+            upright = None
+            if (u := n.upright) is not None:
+                fb.UprightStart(b)
+                for name in ("Azimuth", "Elevation", "Home", "Said", "Lean", *(("Roll",) if u.roll is not None else ())):
+                    getattr(fb, "UprightAdd" + name)(b, self.node_index[id(getattr(u, name.lower()))])
+                fb.UprightAddTable(b, fb.CreateResourceRef(b, self.resource(u.table.resource_bytes())))
+                upright = fb.UprightEnd(b)
             fb.CameraStart(b)
             fb.CameraAddProjection(b, n.projection)
             if n.frame_distance != 20:
                 fb.CameraAddFrameDistance(b, float(n.frame_distance))
+            if upright is not None:
+                fb.CameraAddUpright(b, upright)
             return fb.NodeKind.Camera, fb.CameraEnd(b)
         if isinstance(n, N.Glyph):
+            outlines = self.vector(fb.GlyphStartOutlinesVector, self.captured(n)) if n.drawings else None
             alternates = None
             if n.alternates:  # none: no vector, so the node is byte for byte a glyph without them
                 fb.GlyphStartAlternatesVector(b, len(n.alternates))
@@ -1269,22 +1434,55 @@ class _Emitter:
             # ForceDefaults is on; don't grow every ordinary glyph.
             if n.trim_mode != fb.TrimMode.Proportion:
                 fb.GlyphAddTrimMode(b, n.trim_mode)
+            if outlines is not None:
+                fb.GlyphAddOutlines(b, outlines)
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
             return shaders.write(self, n)
         if isinstance(n, grids.SampledField):
             return grids.write(self, n)
+        if isinstance(n, scales.ColorScale):
+            return scales.write(self, n)
         if isinstance(n, footage.Footage):
             return footage.write(self, n, {g[0]: i for i, g in enumerate(self.s._generated)})
-        if isinstance(n, (tables.Table, tables.Copies)):
+        if isinstance(n, (tables.Table, tables.Copies, tables.Lines)):
             return tables.write(self, n)
+        if isinstance(n, rigs.Rig):
+            return rigs.write(self, n)
         if isinstance(n, finish.FrameFinish):
             return finish.write(b, sorted(self.node_index[id(x)] for x in self.s.in_frame if id(x) in self.node_index))
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
         if isinstance(n, N.Density):
+            if n.shader is not None and id(n.shader) not in self.node_index:
+                raise SceneInvalid(self._absent("the shader of a thing in space", n.shader), n.site)
+            cloud = None
+            if n.cloud is not None:
+                names, look = [c.name for c in n.table.columns], n.cloud
+                fb.CloudOfStart(b)
+                fb.CloudOfAddTable(b, self.node_index[id(n.table)])
+                for name in N.CloudLook.COLUMNS:
+                    if name in names:
+                        getattr(fb, f"CloudOfAdd{name.capitalize()}")(b, names.index(name))
+                fb.CloudOfAddHeadsWide(b, float(look.heads))
+                fb.CloudOfAddEdge(b, float(look.edge))
+                fb.CloudOfAddThick(b, float(look.thick))
+                fb.CloudOfAddRagged(b, float(look.ragged))
+                fb.CloudOfAddBase(b, bool(look.base))
+                fb.CloudOfAddWind(b, float(look.wind))
+                fb.CloudOfAddSeed(b, fb.CreateVec3(b, *look.seed))
+                cloud = fb.CloudOfEnd(b)
             fb.DensityStart(b)
+            if cloud is not None:
+                fb.DensityAddCloud(b, cloud)
+                fb.DensityAddDetail(b, n.detail)
+            if n.shader is not None:
+                fb.DensityAddShader(b, self.node_index[id(n.shader)])
+                fb.DensityAddDetail(b, n.detail)
+            if n.box is not None:
+                fb.DensityAddLow(b, fb.CreateVec3(b, *n.box[0]))
+                fb.DensityAddHigh(b, fb.CreateVec3(b, *n.box[1]))
             fb.DensityAddKind(b, n.density_kind)
             fb.DensityAddCovers(b, n.covers)
             if n.core is not None:
@@ -1294,6 +1492,12 @@ class _Emitter:
             return fb.NodeKind.Density, fb.DensityEnd(b)
         if isinstance(n, N.Light):
             surfaces, picture, caps = self.s._fill_reads(n), None, None
+            if n.stands_in is not None and id(n.stands_in) not in self.node_index:
+                raise SceneInvalid(self._absent("what a lamp stands in", n.stands_in), n.site)
+            lights = self.things(n, "what a lamp lights", n.only, n.exclude) if n.only or n.exclude else None
+            casts = self.things(n, "what throws a lamp's shadows", n.casters, None) if n.casters is not None else None
+            if here := [m for m in n.casts_not if id(m) in self.node_index]:  # a frame's wire holds what the frame needs
+                casts = self.things(n, "what throws no shadow of a lamp's", None, here)
             if n.picture is not None:
                 picture = self._images.get(id(n.picture))
                 if picture is None:
@@ -1318,6 +1522,12 @@ class _Emitter:
                 fb.LightAddTwoSided(b, True)
             if not n.casts_shadows:
                 fb.LightAddCastsShadows(b, False)
+            if n.stands_in is not None:
+                fb.LightAddStandsIn(b, self.node_index[id(n.stands_in)])
+            if lights is not None:
+                fb.LightAddLights(b, lights)
+            if casts is not None:
+                fb.LightAddCasts(b, casts)
             if surfaces is not None:
                 fb.LightAddAutomatic(b, True)
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
@@ -1354,9 +1564,32 @@ class _Emitter:
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
 
+    def things(self, n: N.Light, what: str, *lists) -> int:
+        """Of nodes by `only` and by `but`, each None or empty where it has none."""
+        for m in (m for nodes in lists for m in nodes or ()):
+            if id(m) not in self.node_index:
+                raise SceneInvalid(self._absent(what, m), n.site)
+        only, but = (self.b.CreateNumpyVector(np.asarray([self.node_index[id(m)] for m in nodes], dtype=np.uint32)) if nodes else None
+                     for nodes in lists)
+        fb.ThingsStart(self.b)
+        if only is not None:
+            fb.ThingsAddOnly(self.b, only)
+        if but is not None:
+            fb.ThingsAddBut(self.b, but)
+        return fb.ThingsEnd(self.b)
+
     def color_by(self, n: N.Surface) -> int:
         b, c = self.b, n.color_by
         formula = self.expr_index(n.components[3]) if c.value == "formula" else None
+        if n.color_scale is not None:
+            fb.ColorByStart(b)
+            fb.ColorByAddValue(b, getattr(fb.SurfaceValue, c.value.capitalize()))
+            if formula is not None:
+                fb.ColorByAddFormula(b, formula)
+            fb.ColorByAddScale(b, self.node_index[id(n.color_scale)])
+            if n.shape is not None and c.value == "vertex":
+                fb.ColorByAddOf(b, n.shape.names.index(n.shape_value))
+            return fb.ColorByEnd(b)
         fb.ColorByStartPaletteVector(b, len(c.stops))
         for (red, green, blue), place in reversed(c.stops):
             fb.CreatePaletteStop(b, place, red, green, blue)
@@ -1365,6 +1598,8 @@ class _Emitter:
         fb.ColorByAddValue(b, getattr(fb.SurfaceValue, c.value.capitalize()))
         if formula is not None:
             fb.ColorByAddFormula(b, formula)
+        if n.shape is not None and c.value == "vertex":
+            fb.ColorByAddOf(b, n.shape.names.index(n.shape_value))
         fb.ColorByAddPalette(b, palette)
         fb.ColorByAddInterpolation(b, fb.Interpolation.OkLab)
         if c.range is None:
@@ -1446,6 +1681,10 @@ class _Emitter:
         if use is None:
             return None
         b, of, place = self.b, self.named(n, use.node, "is painted with"), use.placed(n)
+        if isinstance(use.node, N.ImagePaint) and use.node.trims and (part := self.picture(use.node)[1]) is not None:
+            a, b_, c, d, x, y = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0) if place is None else place
+            wide, high, left, low = part
+            place = a * wide, b_ * wide, c * high, d * high, a * left + c * low + x, b_ * left + d * low + y
         fb.PaintUseStart(b)
         fb.PaintUseAddNode(b, of)
         if place is not None:
@@ -1485,12 +1724,7 @@ class _Emitter:
             fb.SoftPictureAddInterpolation(b, n.mix)
             return n.KIND, fb.SoftPictureEnd(b)
         seen = None if n.footage is None else self.named(n, n.footage, "shows")
-        r = None if n.pixels is None else self._images.get(id(n.pixels))  # one picture may paint many
-        if n.pixels is not None and r is None:
-            height, width, _ = n.pixels.shape
-            r = self._images[id(n.pixels)] = self.resource(self._flat_resource(fb.ImageDataStart, [
-                (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
-                (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
+        r = None if n.pixels is None else self.picture(n)[0]
         fb.ImagePaintStart(b)
         if seen is None:
             fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
@@ -1501,6 +1735,21 @@ class _Emitter:
         fb.ImagePaintAddWrapU(b, n.wrap[0])
         fb.ImagePaintAddWrapV(b, n.wrap[1])
         return n.KIND, fb.ImagePaintEnd(b)
+
+    def picture(self, n: N.ImagePaint) -> tuple[int, tuple[float, float, float, float] | None]:
+        """The resource of its pixels, and which part of the whole picture that has where it isn't all: its width, height, left and
+        lower side, the picture being 1 by 1."""
+        key = id(n.pixels), n.trims
+        if key not in self._pictures:  # one may paint many
+            pixels, part = n.pixels, None
+            if n.trims and (box := trimmed(pixels[:, :, 3])) is not None:
+                (high, wide, _), (left, top, right, bottom) = pixels.shape, box
+                pixels = np.ascontiguousarray(pixels[top:bottom, left:right])
+                part = (right - left) / wide, (bottom - top) / high, left / wide, 1 - bottom / high
+            self._pictures[key] = self.resource(self._flat_resource(fb.ImageDataStart, [
+                (fb.ImageDataAddWidth, pixels.shape[1]), (fb.ImageDataAddHeight, pixels.shape[0]),
+                (fb.ImageDataAddPixels, pixels.reshape(-1))], fb.ImageDataEnd)), part
+        return self._pictures[key]
 
     def layout_table(self, table: str, members: dict) -> int:
         """A FlexContainer, GridContainer or LayoutItem holding `members` (as
@@ -1589,6 +1838,9 @@ class _Emitter:
             stated = {p.pid: p.followed(n) for p in (N.Light.horizon, N.Light.ground)} | stated
         elif isinstance(n, N.Light) and isinstance(aimed := stated.get(N.Light.power.pid), lighting.AimedPower):
             stated = stated | {N.Light.power.pid: lighting.power_under(n, aimed)}
+        elif N.P.CutColor in stated and self.no_face(n):
+            stated = {pid: v for pid, v in stated.items() if pid != N.P.CutColor}
+        stated = n.written(stated)
         domain = n.domain
         if isinstance(n, N.Density) and n.of_background:
             sky = None if domain == fb.RadiometricDomain.DisplayReferred else self.sky
@@ -1607,6 +1859,7 @@ class _Emitter:
         avoid = self.avoid(n) if n.avoid is not None else None
         world = self.world(n) if n.world else None
         order_by = self.order_by(n) if n.order_by else None
+        cut_by = self.cut_by(n) if n.cut_by else None
         shown, own = (None if e is None else self.expr_ref([e]) for e in (n.shown_frame, n.own_time))
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
@@ -1639,8 +1892,12 @@ class _Emitter:
             fb.NodeAddOrderBy(b, order_by)
         if world is not None:
             fb.NodeAddWorld(b, world)
+        if cut_by is not None:
+            fb.NodeAddCutBy(b, cut_by)
         if shown is not None:
             fb.NodeAddShownFrame(b, shown)
+        if n.at_opening and id(n) not in self.together:
+            fb.NodeAddAtOpening(b, True)
         if own is not None:
             fb.NodeAddOwnTime(b, own)
         return fb.NodeEnd(b)
@@ -1655,6 +1912,30 @@ class _Emitter:
             fb.CreateOrderBy(self.b, self.node_index[id(o)], fb.OrderSide.Behind if behind else fb.OrderSide.InFront)
         return self.b.EndVector()
 
+    def body_of(self, n: N.Surface) -> tuple:
+        """`(the first of the surfaces that bound a body with `n`, whether its triangles are written the other way round)`."""
+        from .bodies import said
+
+        at = id(n.parent), id(n.skin)
+        if at not in self._bodies:
+            self._bodies[at] = said(n, self.s)
+        return self._bodies[at].get(id(n), (None, False))
+
+    def no_face(self, n: N.Node) -> bool:
+        """Whether what `n` states of its cut faces goes unsaid: it is no body, as one it bounds a body with goes its own way,
+        or another says how they look."""
+        return isinstance(n, N.Surface) and n.skin is not None and not n.alone() and self.body_of(n)[0] is not n
+
+    def cut_by(self, n: N.Node) -> int:
+        """The Cutters that take part of `n` and of what it holds away, by node index."""
+        for o in n.cut_by:
+            if id(o) not in self.node_index:
+                raise SceneInvalid(self._absent(f"a shape that cuts {_named(n)}", o), n.site)
+        fb.NodeStartCutByVector(self.b, len(n.cut_by))
+        for o in reversed(n.cut_by):
+            self.b.PrependUint32(self.node_index[id(o)])
+        return self.b.EndVector()
+
     def world(self, n: N.Node) -> int:
         """Node `n`'s ways to stand before the camera (Node.world)."""
         b, out = self.b, []
@@ -1662,6 +1943,8 @@ class _Emitter:
             table = self.cue_index if e.moment.kind == fb.TimeAnchorKind.Cue else self.interval_index
             if e.moment.kind != fb.TimeAnchorKind.SceneStart and id(e.moment.target) not in table:
                 raise SceneInvalid(f"{_named(n)} is laid out at a moment of another scene", n.site)
+            if e.on is not None and id(e.on) not in self.node_index:
+                raise SceneInvalid(self._absent(f"the ground of {_named(n)}", e.on), n.site)
             at = 0 if e.moment.kind == fb.TimeAnchorKind.SceneStart else table[id(e.moment.target)]
             fb.WorldLayerStart(b)
             fb.WorldLayerAddStands(b, N.STANDS[e.stands])
@@ -1670,6 +1953,10 @@ class _Emitter:
             if tuple(e.anchor) != (0, 0):
                 fb.WorldLayerAddAnchor(b, fb.CreateVec2(b, *map(float, e.anchor)))
             fb.WorldLayerAddShutter(b, fb.LayerShutter.Blurred if e.blurred else fb.LayerShutter.Sharp)
+            fb.WorldLayerAddPlane(b, N.PLANES[e.plane])
+            if e.on is not None:
+                fb.WorldLayerAddOn(b, self.node_index[id(e.on)])
+                fb.WorldLayerAddOnAs(b, fb.OnLayer.Lies if e.lies else fb.OnLayer.Stands)
             out.append(fb.WorldLayerEnd(b))
         return self.vector(fb.NodeStartWorldVector, out)
 
@@ -1767,9 +2054,8 @@ class _Emitter:
 
         nodes = [n for n in (self.nodes or [])]
         for n in nodes:
-            values = [x for v in n._props.values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
-            values += [x for attr in ("points", "components") if isinstance(getattr(n, attr, None), tuple)
-                       for x in getattr(n, attr)]
+            values = [x for v in n.written(n._props).values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
+            values += N.outline_exprs(n)
             values += [e for e in (n.shown_frame, n.own_time) if e is not None]
             if reaches(values):
                 return n.site
@@ -1833,29 +2119,51 @@ class _Emitter:
 
     def _emit(self) -> bytes:
         s, b, only = self.s, self.b, self.only
-        stack = [(s.root, -1)]
+        stack = [(s.root, -1, 0)]
         order: list[tuple[N.Node, int]] = []
+        at_opening: dict[int, list[N.Tracker]] = {}  # by the node whose time is around them, its place in the order
         while stack:  # preorder: parents before children, children in order
-            n, parent = stack.pop()
+            n, parent, around = stack.pop()
+            if n.keeps_time():
+                around = len(order)
+            elif self.gathers and n.at_opening and isinstance(n, N.Tracker) and not n.children and isinstance(order[around][0], N.Group):
+                at_opening.setdefault(around, []).append(n)
+                continue
             self.node_index[id(n)] = len(order)
             idx = len(order)
             order.append((n, parent))
-            stack.extend((c, idx) for c in reversed(n.children if only is None else only.children(n)))
+            stack.extend((c, idx, around) for c in reversed(n.children if only is None else only.children(n)))
+        # A tracker has no place, so where it stands says only whose time is around it. Those worked out at a frame's
+        # opening, a counting number's registers, are written in one group that says so for all of them: each node that says
+        # it costs the evaluator an array over the scene's reads. The group is the wire's alone; nothing of the scene knows it.
+        for around, trackers in at_opening.items():
+            together = N.Group(type_name="Numbers")
+            together.site, together.at_opening = trackers[0].site, True
+            order.append((together, around))
+            self.node_index[id(together)] = idx = len(order) - 1
+            for n in trackers:
+                self.node_index[id(n)] = len(order)
+                order.append((n, idx))
+        self.together = {id(n) for trackers in at_opening.values() for n in trackers}
         for lamp in s._lamps_to_write(order if only is None else None):
             self.node_index[id(lamp)] = len(order)
             order.append((lamp, 0))
+        self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface)
+                        for m in n.shape.samples}
         self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.
         tracks: dict[tuple[int, int], list[N.Clip]] = {}
         for n, _ in order:
             for c in n._clips if only is None else only.written(n):
+                if c.prop.pid == N.P.CutColor and self.no_face(n):
+                    continue
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
         self.tracks = tracks
         self.track_index = {k: i for i, k in enumerate(sorted(tracks))}
         # A video's file last, when every blob is known: it is written by its place among them.
         self._footage = {bytes.fromhex(n.file[0]): n.file[1] for n, _ in order if isinstance(n, footage.Footage) and n.file}
-        together([n.unread for n, _ in order if isinstance(n, N.ImagePaint) and n.unread is not None])
+        read_together([n.unread for n, _ in order if isinstance(n, N.ImagePaint) and n.unread is not None])
         node_offsets = [None if isinstance(n, footage.Footage) else self.node(n, parent) for n, parent in order]
         node_offsets = [self.node(*order[i]) if at is None else at for i, at in enumerate(node_offsets)]
 
@@ -1937,10 +2245,16 @@ class _Emitter:
             generated.append(fb.GeneratedClipEnd(b))
 
         sounds = []
-        for digest, iv, at_end, offset, delay, gain_db, name in s._sounds:
+        for digest, iv, at_end, offset, delay, gain_db, name, passed, lasts, levels, with_picture in s._sounds:
             if id(iv) not in self.interval_index:
                 raise ValueError(f"sound {name!r}: its interval is not one of this scene's")
             n_off = self.string(name) if name else None
+            levels_vec = None
+            if levels:
+                fb.SoundClipStartLevelsVector(b, len(levels))
+                for flicks, level in reversed(levels):
+                    fb.CreateSoundLevel(b, flicks, level)
+                levels_vec = b.EndVector()
             fb.SoundClipStart(b)
             fb.SoundClipAddBlob(b, digests.index(digest))
             fb.SoundClipAddInterval(b, self.interval_index[id(iv)])
@@ -1948,6 +2262,11 @@ class _Emitter:
             fb.SoundClipAddOffset(b, offset)
             fb.SoundClipAddDelay(b, delay)
             fb.SoundClipAddGainDb(b, gain_db)
+            fb.SoundClipAddFrom(b, passed)
+            fb.SoundClipAddDuration(b, lasts)
+            fb.SoundClipAddWithPicture(b, with_picture)
+            if levels_vec is not None:
+                fb.SoundClipAddLevels(b, levels_vec)
             if n_off is not None:
                 fb.SoundClipAddName(b, n_off)
             sounds.append(fb.SoundClipEnd(b))
@@ -1975,6 +2294,7 @@ class _Emitter:
             fb.ReadAddCaptured(b, r.captured)
             if r.frame is not None:
                 fb.ReadAddFrame(b, self.node_index[id(r.frame)])
+            fb.ReadAddDrawing(b, _picks(r.node, r.drawing))
             reads.append(fb.ReadEnd(b))
         column_reads = []
         for c in self.graph.columns:
@@ -2008,6 +2328,9 @@ class _Emitter:
         clips_vec = self.vector(fb.CompositionStartNarrationsVector, clip_offsets) if clip_offsets else None
         poses_vec = self.vector(fb.CompositionStartLayoutPosesVector, pose_offsets) if pose_offsets else None
         generated_vec = self.vector(fb.CompositionStartGeneratedVector, generated) if generated else None
+        # Of one frame alone, those whose words are in it: `of_frame` has then taken all that they need.
+        names = [self.names(n) for n in s._names if any(id(x.words) in self.node_index for x in n.names)]
+        names_vec = self.vector(fb.CompositionStartNamesVector, names) if names else None
         sounds_vec = self.vector(fb.CompositionStartSoundsVector, sounds) if sounds else None
         fb.CompositionStart(b)
         fb.CompositionAddNodes(b, nodes_vec)
@@ -2036,8 +2359,12 @@ class _Emitter:
             fb.CompositionAddClaims(b, claims_vec)
         if s.finish is not None:
             fb.CompositionAddFinish(b, self.node_index[id(s.finish)])
+        if names_vec is not None:
+            fb.CompositionAddNames(b, names_vec)
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
+        if s.camera is not None:
+            fb.CompositionAddCamera(b, self.node_index[id(s.camera)])
         if s.look not in (None, "film"):  # which a wire that states none reads as
             fb.CompositionAddLook(b, lighting.LOOKS[lighting.look(s.look)])
         composition = fb.CompositionEnd(b)
@@ -2078,6 +2405,12 @@ class _Emitter:
         b.Finish(fb.ScenePackageEnd(b), file_identifier=b"PLIR")
         return container.write_wire(bytes(b.Output()), self.resources)
 
+    def blob_of(self, digest: str) -> int:
+        """The place of a blob of the scene's in the package's table, which is ordered by the digests of all there are."""
+        if not self.reads_blobs:
+            self.reads_blobs, self._places = True, {d: k for k, d in enumerate(sorted({*self.fonts, *self._shapes, *self._footage, *self.s._blobs}))}
+        return self._places[bytes.fromhex(digest)]
+
     def clip_file(self, digest: bytes, media: ClipMedia | None) -> int:
         """A ClipFile: the blob, and what its file is."""
         b = self.b
@@ -2094,21 +2427,28 @@ class _Emitter:
             fb.ClipFileAddChromaLocation(b, media.chroma_location)
             fb.ClipFileAddFullRange(b, media.full_range)
             fb.ClipFileAddSound(b, media.sound)
+            fb.ClipFileAddTurned(b, media.turned)
+            fb.ClipFileAddUneven(b, media.uneven)
         return fb.ClipFileEnd(b)
 
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:
-        """The scene's blobs, its texts' font files and its videos', which are bytes the package reads like any other."""
+        """The scene's blobs, its shapes' samples, its texts' font files and its videos', which are bytes the package reads like any other."""
         if not self._fonts and not self._footage:
-            return self.s._blobs
+            return {**self._shapes, **self.s._blobs}
         from palladion import files
 
         return {**{d: (files.size(d.hex()), "font") for d in self._fonts},
-                **{d: (size, "footage") for d, size in self._footage.items()}, **self.s._blobs}
+                **{d: (size, "footage") for d, size in self._footage.items()}, **self._shapes, **self.s._blobs}
 
     def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
         b = self.b
         offs = []
         for c in clips:
+            if c.kind == "planned":
+                fb.StepClipStart(b)
+                fb.StepClipAddSource(b, fb.StepSource.Planned)
+                offs.append(self._clip(c, self.interval_index[id(self.root_interval())], fb.ClipContent.StepClip, fb.StepClipEnd(b)))
+                continue
             if id(c.interval) not in self.interval_index:
                 raise SceneInvalid(f"a clip on {c.prop.name} runs during an interval of another scene: give it an "
                                    "interval of this scene (`scene.beat(...)`, placed on its timeline)", c.site)
@@ -2154,23 +2494,80 @@ class _Emitter:
                 fb.SpringAddDamping(b, c.spring[1])
                 fb.SpringAddMass(b, c.spring[2])
                 ct, co = fb.ClipContent.Spring, fb.SpringEnd(b)
-            prov = self.provenance(c.site)
-            fb.ClipStart(b)
-            fb.ClipAddInterval(b, self.interval_index[id(c.interval)])
-            fb.ClipAddMode(b, fb.ClipMode.Additive if c.additive else fb.ClipMode.Absolute)
-            fb.ClipAddBlend(b, fb.ClipBlend.None_)
-            fb.ClipAddContentType(b, ct)
-            fb.ClipAddContent(b, co)
-            fb.ClipAddProvenance(b, prov)
-            if c.release:  # only when set: a scene with no released clip keeps its bytes
-                fb.ClipAddRelease(b, True)
-            offs.append(fb.ClipEnd(b))
+            offs.append(self._clip(c, self.interval_index[id(c.interval)], ct, co))
         clips_vec = self.vector(fb.TrackStartClipsVector, offs)
         fb.TrackStart(b)
         fb.TrackAddNode(b, node)
         fb.TrackAddProperty(b, pid)
         fb.TrackAddClips(b, clips_vec)
         return fb.TrackEnd(b)
+
+    def _clip(self, c: N.Clip, interval: int, content_type: int, content: int) -> int:
+        b = self.b
+        prov = self.provenance(c.site)
+        fb.ClipStart(b)
+        fb.ClipAddInterval(b, interval)
+        fb.ClipAddMode(b, fb.ClipMode.Additive if c.additive else fb.ClipMode.Absolute)
+        fb.ClipAddBlend(b, fb.ClipBlend.None_)
+        fb.ClipAddContentType(b, content_type)
+        fb.ClipAddContent(b, content)
+        fb.ClipAddProvenance(b, prov)
+        if c.release:  # only when set: a scene with no released clip keeps its bytes
+            fb.ClipAddRelease(b, True)
+        return fb.ClipEnd(b)
+
+    def names(self, names: N.Names) -> int:
+        b = self.b
+
+        def at(n, what: str) -> int:
+            if id(n) not in self.node_index:
+                raise SceneInvalid(self._absent(what, n), names.site)
+            return self.node_index[id(n)]
+
+        def place(p: N.NamePlace) -> int:
+            fb.NamePlaceStart(b)
+            for given, add, what in ((p.node, fb.NamePlaceAddNode, "what a name leads to"), (p.at, fb.NamePlaceAddAt, "a name's place"),
+                                     (p.there, fb.NamePlaceAddThere, "a name's place"), (p.end, fb.NamePlaceAddEnd, "a name's tracker"),
+                                     (p.seen, fb.NamePlaceAddSeen, "a name's tracker")):
+                if given is not None:
+                    add(b, at(given, what))
+            if p.point is not None:
+                fb.NamePlaceAddPoint(b, fb.CreateVec3(b, *map(float, p.point)))
+            if p.copy is not None:
+                fb.NamePlaceAddCopy(b, p.copy)
+            return fb.NamePlaceEnd(b)
+
+        def name(n: N.Name) -> int:
+            places = self.vector(fb.NameStartPlacesVector, [place(p) for p in n.places])
+            fb.NameStart(b)
+            fb.NameAddWords(b, at(n.words, "a name's words"))
+            fb.NameAddAt(b, at(n.at, "a name's tracker"))
+            fb.NameAddShow(b, at(n.show, "a name's tracker"))
+            fb.NameAddPlaces(b, places)
+            return fb.NameEnd(b)
+
+        held = self.vector(fb.NamesStartNamesVector, [name(n) for n in names.names])
+        around = b.CreateNumpyVector(np.asarray([at(n, "what names keep clear of") for n in names.around], np.uint32))
+        area = b.CreateNumpyVector(np.asarray(names.area, np.float64))
+        fb.NamesStart(b)
+        fb.NamesAddNames(b, held)
+        fb.NamesAddAround(b, around)
+        fb.NamesAddStand(b, N.Names.STANDS[names.stand])
+        fb.NamesAddKeepsHidden(b, names.keeps_hidden)
+        fb.NamesAddArea(b, area)
+        fb.NamesAddGap(b, names.gap)
+        fb.NamesAddBuff(b, names.buff)
+        fb.NamesAddFade(b, names.fade)
+        return fb.NamesEnd(b)
+
+    def root_interval(self):
+        s = self.s
+        if s.timeline is not None:
+            return s.timeline
+        roots = [iv for iv in s._intervals if id(iv) not in s._grouped]
+        if not roots:
+            raise SceneInvalid("names on things need a timeline: give the scene an interval", s._names[0].site)
+        return roots[0]  # that there is one is for `timing` to say
 
     def timing(self) -> int:
         s, b = self.s, self.b

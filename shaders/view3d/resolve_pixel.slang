@@ -31,15 +31,35 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
 #ifdef VIEW_AIR
 #include "air.slang"
 AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
+BodyAt* viewBodies() { return (BodyAt*)((uint64_t*)(gRes.shaded + 1) + viewAir()->bodies); }
 // A pixel's opaque samples, or the background's, seen through the air. Every kernel that shades has them in halves.
 uint4 shownWords(float3 c) { return uint4(packHalf2(c.r, c.g), packHalf2(c.b, 0.0), 0u, 0u); }
 struct WordsInAir : AirSamples {
     uint4 words[4];
     [mutating] void seen(uint those, AirSum sum) {
         AirHead* air = viewAir();
-        const bool mixes = airMixes(sum);
         uint lit = 0u;
         [ForceUnroll] for (uint i = 0; i < 4; ++i) lit |= uint(unpackHalf2(words[i].y).y > 0.5) << i;
+        // The light goes to the composite as light, with the cover at which it was sent, and is developed there. Only where
+        // light that is itself shown lies over it, as a screen does over a picture, is it developed here.
+        if (all(sum.hides == 1.0)) {
+            const float3 sent = sum.light + sum.adds;
+            const float sentC = sum.open * lightLuminance(sent);
+            [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+                if ((those >> i & 1u) == 0u) continue;
+                const uint4 w = words[i];
+                float3 o = sum.plain, l = sent;
+                float cover = sum.weight, c = sentC;
+                if ((lit >> i & 1u) == 0u) o += sum.left * float3(unpackHalf2(w.x), unpackHalf2(w.y).x);
+                else {
+                    const float3 own = sum.left * float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
+                    l += own, cover += sum.left, c += cover * lightLuminance(own);
+                }
+                words[i] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, cover), packHalf2(l.r, l.g), packHalf2(l.b, c));
+            }
+            return;
+        }
+        const bool mixes = airMixes(sum);
         AirOnShown shown;
         if ((those & ~lit) != 0u) shown = airOnShown(air, sum);
         const Air a = airOver(sum);
@@ -64,6 +84,7 @@ struct WordsInAir : AirSamples {
 };
 void wordsInAir(int2 p, inout uint4 words[4]) {
     AirHead* air = viewAir();
+    if (air->layers == 0u) return;
     float4 s;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
 #ifdef VIEW_LIT
@@ -76,9 +97,24 @@ void wordsInAir(int2 p, inout uint4 words[4]) {
     words = those.words;
 }
 #endif
+#include "its_own.slang"
+#ifdef VIEW_AIR
+#include "lines_over.slang"
+#endif
 #ifdef VIEW_CARDS
 #include "flat_walk.slang"
 #endif
+// A stack over what a sample has: (O, W), and its light with root I4's C, 0 where it keeps none. What is shown before the light
+// takes from its cover, and what is lit does not.
+uint4 stackOver(inout Acc acc, float4 ow, float3 light, float sent) {
+    const float own = lightLuminance(acc.S), open = acc.T + acc.W;
+    acc.O += acc.T * ow.rgb;
+    acc.W += acc.T * ow.w;
+    if (open < 1.0) overItsOwn(light, sent, ow, float4(acc.O, acc.W));
+    acc.S += acc.T * light;
+    const float c = sent > 0.0 ? acc.W * own + open * acc.T * sent : 0.0;
+    return uint4(packHalf2(acc.O.r, acc.O.g), packHalf2(acc.O.b, acc.W), packHalf2(acc.S.r, acc.S.g), packHalf2(acc.S.b, c));
+}
 // A sample's stack ended by what the pixel has stored: its opaque surface or the background, as endStack ends it. The
 // front stays unnamed where no layer is: its entity is stored already.
 uint4 endSample(inout Acc acc, int2 p, uint s) {
@@ -92,10 +128,23 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
         ow = gRes.outOW.Load(p);
         l = gRes.outS.Load(p);
     }
-    acc.O += acc.T * ow.rgb;
-    acc.S += acc.T * l.rgb;
-    acc.W += acc.T * ow.w;
-    return uint4(packHalf2(acc.O.r, acc.O.g), packHalf2(acc.O.b, acc.W), packHalf2(acc.S.r, acc.S.g), packHalf2(acc.S.b, 0.0));
+    const float sent = edge != 0u ? l.a : max(-l.a, 0.0);
+#ifdef VIEW_AIR
+    walkTo(acc, -1.0);
+    if (gWalk.count != 0u) {
+        uint4 w = stackOver(acc, ow, l.rgb, sent);
+        for (int i = int(gWalk.count) - 1; i >= 0; --i) {
+            lineOn(gWalk.which[i], gWalk.line[i], p, w);
+            Acc over = gWalk.over[i];
+            acc.T *= over.T * (1.0 - gWalk.line[i].cover);  // of what the sample had, all that lies over it
+            if (over.T == 1.0 && all(over.O == 0.0) && all(over.S == 0.0)) continue;
+            const float2 last = unpackHalf2(w.w);
+            w = stackOver(over, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), last.x), last.y);
+        }
+        return w;
+    }
+#endif
+    return stackOver(acc, ow, l.rgb, sent);
 }
 #else
 // A sample's stack ended by its opaque surface or the background.
@@ -106,25 +155,60 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
 }
 #endif
 
-void storeEnd(int2 p, float4 ow, float3 sm, uint edge, uint front, bool again) {
+void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, bool again) {
     gRes.outOW.Store(p, ow);
+    // Beside the light its C, less, where there is one. No frame of engine.shutter has such a pixel, and a view of light
+    // alone has the coverage for that there (regions/shutter.slang).
 #ifdef VIEW_LIT
-    gRes.outS.Store(p, float4(sm, ow.w));  // for a reader of light alone, the coverage beside it (regions/shutter.slang)
+    gRes.outS.Store(p, float4(sm, sent > 0.0 ? -sent : ow.w));
 #else
-    gRes.outS.Store(p, float4(sm, 0.0));
+    gRes.outS.Store(p, float4(sm, -sent));
 #endif
     gRes.outEdge.Store(p, edge);
     if (gRes.entities != nullptr && !(again && front == kNoDraw))
         ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
 }
 
-// The products of a pixel whose four samples end as `words`; `again` where it has stored its opaque samples before.
-void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
+#if defined(VIEW_IDS) && !defined(VIEW_GLASS)
+// Of a pixel whose opaque surfaces are stored by their areas (edges_store.slang) what the layers before them leave of that: the areas' mean is seen
+// through the layers as the samples' is, where they let as much through at each. Where they don't, a layer ends in the pixel, and what lies behind
+// it the samples tell. False: it is as the samples have it.
+bool areasBehind(uint edge, int2 p, float4 left, inout uint4 words[4], inout float4 ow, inout float3 sm) {
+    uint4* had = (uint4*)(gRes.store + 16u * (edge - 1u));
+    if ((had[3].w >> 16 & ~7u) != (0xc800u | 8u)) return false;  // place_picture.slang's kGapMark, by area
+    if (any(abs(left - left.x) > 1.0 / 512.0)) return false;
+    float4 own_ow = float4(0), new_ow = float4(0);
+    float3 own_s = float3(0), new_s = float3(0);
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
+        const uint4 h = had[j], n = words[j];
+        own_ow += 0.25 * float4(unpackHalf2(h.x), unpackHalf2(h.y)), own_s += 0.25 * float3(unpackHalf2(h.z), unpackHalf2(h.w).x);
+        new_ow += 0.25 * float4(unpackHalf2(n.x), unpackHalf2(n.y)), new_s += 0.25 * float3(unpackHalf2(n.z), unpackHalf2(n.w).x);
+    }
+    ow = roundHalf4(max(new_ow + left.x * (gRes.outOW.Load(p) - own_ow), 0.0));
+    sm = roundHalf3(max(new_s + left.x * (gRes.outS.Load(p).rgb - own_s), 0.0));
+    // And as much of what they show beside its picture.
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
+        const uint gap = had[j].w & 0xffff0000u;
+        words[j].w = (words[j].w & 0xffffu) | (j == 3u ? gap : 0x80000000u | packHalf2(0.0, left.x * unpackHalf2(gap & 0x7fff0000u).y));
+    }
+    return true;
+}
+#endif
+
+// The products of a pixel whose four samples end as `words`; `again` where it has stored its opaque samples before, and `left` what the layers
+// folded over them let through at each.
+void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 left = float4(0)) {
     float4 ow;
     float3 sm;
     bool differ;
     combineSamples(words[0], words[1], words[2], words[3], ow, sm, differ);
     uint edge = 0;
+#ifdef VIEW_IDS
+    if (again) {
+        const uint before = gRes.outEdge.Load(p);
+        if (before != 0u && left.x > 0.0 && areasBehind(before, p, left, words, ow, sm)) differ = true;
+    }
+#endif
     if (differ) {
         uint base = 0;
 #ifdef VIEW_IDS
@@ -140,6 +224,22 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
             edge = base / 16 + 1;
         }
     }
-    storeEnd(p, ow, sm, edge, front, again);
+    // The C of its samples (regions/compose_step.slang), where they keep one.
+    float sent = 0.0;  // the gap of areas has their place, below 0
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) sent += 0.25 * max(unpackHalf2(words[s].w).y, 0.0);
+    storeEnd(p, ow, sm, sent, edge, front, again);
 }
 #endif
+// A list's walk at a sample: what it starts from, and each of its layers from the front.
+Acc startSample(int2 p, uint s) {
+#if defined(VIEW_AIR) && defined(VIEW_IDS)
+    walkFrom(p, s);
+#endif
+    return emptyAcc();
+}
+void layerOn(inout Acc acc, Frag f) {
+#if defined(VIEW_AIR) && defined(VIEW_IDS)
+    walkTo(acc, f.z);
+#endif
+    under(acc, f);
+}

@@ -20,7 +20,7 @@ struct End {
 };
 End endOf(uint entry) {
     const uint4 e = ((uint4*)(g.paints + g.ends))[entry & 0x0FFFFFFFu];
-    return End(e.x, asfloat(e.y), e.z & 15u, (e.z >> 4) == 2u, e.w != 0u);
+    return End(e.x, asfloat(e.y), e.z & 255u, (e.z >> 8) == 2u, e.w != 0u);
 }
 uint luminanceOf(uint4 c) { return mulFixed(c.x, 13933u << 8) + mulFixed(c.y, 46871u << 8) + mulFixed(c.z, 4732u << 8); }
 uint readMask(uint4 c, End e) {
@@ -29,9 +29,19 @@ uint readMask(uint4 c, End e) {
 }
 
 // What an end does to the four positions below. `let`: what its mask lets through there.
-void endPoints(inout Points below, Points child, float4 let, End e) {
-    if (!BLEND_KEEPS(e.blend)) below.keep *= 1.0f - (1.0f - child.keep) * let * e.opacity;
-    if (child.entity != kNobody && let.x != 0.0f) below.entity = child.entity;
+void endPoints<let DRAWN : bool>(inout Points below, Points child, float4 let, End e) {
+    const float4 k = 1.0f - (1.0f - child.keep) * let * e.opacity;
+    if (DRAWN && BLEND_SUMS(e.blend)) below.keep = max(below.keep - (1.0f - k), 0.0f);
+    else if (!BLEND_KEEPS(e.blend)) below.keep *= k;
+    if (child.entity != kNobody && any(let != 0.0f)) below.entity = child.entity;
+}
+// What a draw does to the positions that it covers.
+void drawPoints<let DRAWN : bool>(inout Points at, uint bits, Drawn d, Row row) {
+    if (DRAWN && BLEND_SUMS(d.mode)) {
+        const bool4 on = bool4((bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 8u) != 0u);
+        at.keep = select(on, max(at.keep - (1.0f - d.keep), 0.0f), at.keep);
+        if (bits != 0u) at.entity = row.entity();
+    } else at.cover(bits, d.keep, row);
 }
 Points nobody() {
     Points p;
@@ -39,9 +49,6 @@ Points nobody() {
     p.entity = kNobody;
     return p;
 }
-
-// Where a kept layer shows nothing it is not picked either.
-bool unseen(Row row, Drawn d) { return ((row.what() & 15u) == PAINT_LAYER || (row.what() & PAINT_EDGE) != 0u) && all(d.color == 0u); }
 
 struct Simple {
     uint4 color;
@@ -75,7 +82,7 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
 #endif
             const uint entry = w.record[w.first + j];
             uint4 c;
-            uint mode;
+            uint mode, cover = 65536u;
             if ((entry >> 30) == 3u) {
                 const uint kind = (entry >> 28) & 3u;
                 if (kind != 2u) {
@@ -95,7 +102,7 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
                 }
                 const Simple child = top;
                 top = below[--depth];
-                endPoints(top.at, child.at, let, e);
+                endPoints<DRAWN>(top.at, child.at, let, e);
                 c = mulFixed4(mulFixed4(child.color, seen), e.fixed);
                 mode = e.blend;
             } else {
@@ -106,18 +113,26 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
 #endif
                 let row = rowOf(entry);
                 const Drawn d = drawnAt<RARE, DRAWN>(row, p);
-                if (RARE && unseen(row, d)) continue;
-                uint cover = 65536u, bits = 15u;
+                if (unseen(row, d)) continue;
+                uint bits = 15u;
                 if (hit != 1u) {
                     const uint v = w.record[hit];
                     cover = v & 0x1FFFFu;
                     bits = v >> 17;
                 }
+#ifdef LIGHT
+                c = d.color;
+#else
                 c = scaled(d.color, cover);
+#endif
                 mode = d.mode;
-                top.at.cover(bits, d.keep, row);
+                drawPoints<DRAWN>(top.at, bits, d, row);
             }
+#ifdef LIGHT
+            if (any(c != 0u)) top.color = mixedLight(top.color, blend<DRAWN>(mode, top.color, c), cover);
+#else
             if (any(c != 0u)) top.color = blend<DRAWN>(mode, top.color, c);
+#endif
         }
         const uint4 y5 = recordOf(top.color, top.at.keep);
         if (value) g.records[tile] = y5;
@@ -200,7 +215,7 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
                     }
                     top = below[--depth];
                 }
-                endPoints(below[depth - 1u].at, top.at, let, e);
+                endPoints<DRAWN>(below[depth - 1u].at, top.at, let, e);
             } else {
                 const uint hit = w.next(entry);
                 if (hit == 0u) continue;
@@ -209,10 +224,10 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
 #endif
                 let row = rowOf(entry);
                 d[5] = drawnAt<RARE, DRAWN>(row, p);
-                if (RARE && unseen(row, d[5])) continue;
+                if (unseen(row, d[5])) continue;
                 m[5] = uint2(0xFFFFFFFFu);
                 if (hit != 1u) m[5] = uint2(w.record[hit], w.record[hit + 1u]);
-                top.at.cover(pointBits(m[5]), d[5].keep, row);
+                drawPoints<DRAWN>(top.at, pointBits(m[5]), d[5], row);
             }
             for (; k < 12u; ++k) {
                 if (k == 6u) {  // the group's picture is whole: lay it down
@@ -226,7 +241,7 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
                 top.f.apply<DRAWN>(m[k % 6u], d[k % 6u]);
             }
         }
-        if (inside(p)) store<true>(tile, q, p, recordOf(top.f.mean(), top.at.keep), top.at.entity, opaqueTile(w.record));
+        if (inside(p)) store<true>(tile, q, p, recordOf(meanOf(top.f), top.at.keep), top.at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
         read += here;
         most = max(most, here);

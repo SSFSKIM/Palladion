@@ -49,12 +49,14 @@ import numpy as np
 
 from palladion.compat import idioms
 from palladion.core import Node
-from palladion.core.nodes import Morph, _Path2D
+from palladion.core.nodes import _Path2D
 
 from . import at_line, in_frame
 from . import manim_math as mm
+from . import cuts
+from .cuts import CutsMixin
 from .effects import EffectsMixin
-from .membership import linked
+from .membership import follow, link, linked, reading
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -71,7 +73,7 @@ def shown_base(value):
     return where(value, 1., 0.) if isinstance(value, Expr) else float(value)
 
 
-class Mobject(Placement, StyleMixin, EffectsMixin):
+class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
     A wrapped node's geometry is the build's: Python edits its transform (a shift
@@ -82,6 +84,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
     _VALUE = False  # a number the scene reads (`ValueTracker`): it belongs to what it is added to, and is no part of it
+    _draws_nothing: str | None = None  # of one that is never seen: what to write where an animation is to bring it on
+    _FOLLOWS: tuple = ()  # its attributes that name what it only follows, and its copy goes on following
     trackers: tuple = ()  # the values added to this object, in order: a copy of it has its own, which its parts follow
     # The attributes a read of its place may settle on it (a typeset's centring and ink),
     # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
@@ -92,7 +96,11 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _settle_form = None
     _base_warp_scene = None
     _layout_method = None
+    _takes_room = None  # of what is drawn to the room it is given, not scaled to it: `(area) -> itself`
     _held_handles = MappingProxyType({})
+    _PATH = LAYS_OUT = KEEPS_ROOM = False
+    _grows_within = None
+    _outlined = None
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
         """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
@@ -105,7 +113,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
             raise TypeError(f"Mobject(node) wraps a core node and takes nothing else, not {sorted(manim_kwargs)}")
         self.node = node
         self._init_family()
-        if isinstance(node, _Path2D) and not isinstance(node, Morph) and _is_zero(node.base("fill_opacity")):
+        if isinstance(node, _Path2D) and _is_zero(node.base("fill_opacity")):
             self._unfilled = True  # until a statement gives it a fill (`StyleMixin._unfilled`)
 
     def _init_family(self) -> None:
@@ -240,12 +248,10 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         _guard_edit(self, membership=True)
         MEMBERSHIP[0] += 1  # before and after: a read in between keys on neither count
         note_change(self)
-        if _EMITTING[0]:
+        if _EMITTING[0] and (not _QUIET[0] or is_taken(self)):  # what is settling works on copies of its own
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
                                "the hand-over, so every clip written after sees them: what needs them asks there")
-        from .membership import link
-
         old, self._submobjects = self._submobjects, members
         self._sync_members_view()  # the hook reads the members it settles, by either name
         link(self, old, members)
@@ -276,8 +282,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
             list.__setitem__(view, slice(None), self._submobjects)
     def _taken_with(self) -> list:
         """Handles that exist beside the members and are taken with this one when the
-        timeline takes it (a lazy equation's parts and glyphs); none by default."""
-        return []
+        timeline takes it (a lazy equation's parts and glyphs); by default what cuts it open."""
+        return cuts.cutters_of(self.node) if self.node is not None and self.node.cut_by else []
 
     def _held_with(self) -> list:
         """What the film holds where it holds this one, though it is no part of it: a joint's figure, which an edit of the
@@ -319,8 +325,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
         (`membership.follow`), so a member's node is under its owner at once."""
-        from .membership import follow
-
         follow(self)
 
     def _assert_valid_submobjects(self, mobjects) -> None:
@@ -329,6 +333,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
                 raise TypeError(f"a value is no part of an object: `group.add(tracker)` makes it belong to one (it is then in "
                                 f"`group.trackers`, and a copy of the group has its own), where {m!r} stands among the members "
                                 f"(at index {i})")
+            if getattr(m, "_draws_nothing", None):
+                raise TypeError(f"{m!r} is no part of an object: {m._draws_nothing}")
             if not isinstance(m, Mobject) or (self._VECTOR_MEMBERS and not m._VECTOR):
                 if isinstance(m, Node):
                     raise TypeError(f"{type(self).__name__} takes handles, not core nodes: wrap it as Mobject(node)")
@@ -403,25 +409,77 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
 
         return make_flat(self, "unfix_from_frame")
 
-    def at_distance(self, distance, seen_at=None, motion_blur: bool | None = None, *, bottom=None, top=None) -> Mobject:
+    def at_distance(self, distance=..., seen_at=None, motion_blur: bool | None = None, *, left=None, right=None, bottom=None, top=None,
+                    below=None, above=None, on=None) -> Mobject:
         """Stands the drawing in the world, `distance` units ahead of where the camera first stood: `hills.at_distance(60)`.
         What is drawn flat is at 20. It looks as it did before: as large, at the same place, its lines as wide. The distance
         shows as the camera travels (what is near passes faster), as `scene.camera.focus` picks what is sharp, and in what
         covers what: the nearer over the farther. One object, or a `VGroup`, is one flat picture at one distance.
-        `at_distance(None)` makes it flat again, over what stands in the world.
+        `at_distance(None)` makes it flat again, over what stands in the world. With a distance, `rotate(angle, axis=P.UP)` turns it in the
+        world as a card, a door by `about_edge=P.LEFT`; before it has one, that squashes the drawing, as in Manim.
+
+        A drawing in perspective is a plane, and looks as it did too: `houses.at_distance(left=6, right=60)` is a wall whose edges are so
+        far, `road.at_distance(bottom=3, top=80)` a floor or a ramp, `floor.at_distance(below=1.6)` level, 1.6 under the eye of the first
+        camera (`above=3` is a ceiling), and `shadow.at_distance(on=floor)` lies on another's plane. What is drawn as from above goes there
+        by `lay_flat`.
 
         It is laid out for the camera of the first frame, or, made after a play, of that line. On an object already on the
         film, the call keeps it where it is seen at that line. The distance is counted from where the camera first stood all
         the same: after `camera.travel(8)`, `at_distance(24)` is 16 ahead of it. `seen_at` names another moment, `move.end` or
         seconds, whose picture you lay it out in; its distance is counted from where the camera is then.
         `motion_blur`: whether motion blurs it; unless said, what only the camera moves blurs, and what moves or changes shape
-        by itself stays sharp.
+        by itself stays sharp. With `True` it is blurred by its own movement too, a group's as well as one object's: `True` on a card
+        with its lettering blurs both as the card turns. Parts that go each its own way are sharp in themselves.
 
         Half-transparent things in the world mix as light does, so mist or a glass pane looks lighter there than flat: give it
         less opacity."""
         from .world import at_distance
 
-        return at_distance(self, distance, seen_at, motion_blur, bottom, top)
+        return at_distance(self, distance, seen_at, motion_blur, left=left, right=right, bottom=bottom, top=top, below=below, above=above, on=on)
+
+    def lay_flat(self, below=None, *, above=None, near=0.0, motion_blur: bool | None = None) -> Mobject:
+        """Lays a plan down as level ground, `below` under the eye where the camera first stands, in true size: one unit drawn is one of
+        the world, and the plane puts it into perspective. `square = paving.lay_flat(below=1.6, near=2)`: its lower edge is 2 ahead of the
+        camera, its up leads away from it, and x = 0 is straight before it. `above=3` is a ceiling, whose letters read mirrored.
+
+        A plan keeps its own coordinates: `square.get_top()` and `lamp.next_to(...)` count in the drawing, and `lamp.animate.shift(P.UP)`
+        goes 1 ahead. Where a place of it is seen in the frame says `square.point_at((3, 12))`. What lies on it is laid by `lay_on`, who
+        stands on it by `stand_on`."""
+        from .planes import lay_flat
+
+        return lay_flat(self, below, above, near, motion_blur)
+
+    def lay_on(self, ground, *, motion_blur: bool | None = None) -> Mobject:
+        """Lays a plan on a ground, `cover.lay_on(square)`: drawn in the square's own coordinates, and over it by the order of drawing.
+        `ground` is one laid by `lay_flat` or `lay_on`, or a `P.Ground`."""
+        from .planes import lay_on
+
+        return lay_on(self, ground, motion_blur)
+
+    def stand_on(self, ground, at=None, *, foot=None, above=None, motion_blur: bool | None = None) -> Mobject:
+        """Stands the drawing upright on a ground, which never cuts it. `boy.stand_on(square)`: it looks as it did, and is as far away as the
+        ground under its foot. `boy.stand_on(square, at=(3, 12))`: at that place of the square's own drawing (of a `P.Ground(below=1.6)`, 3
+        to the right and 12 ahead), in true size: one unit drawn is one of the world, and a stroke of width 4 is .04 wide there. In a flat picture, `girl.stand_on(ground)` on a
+        painted `P.Ground(-2.6, horizon=.9)`, or on a `ground.level(1.1)`, says for her shadow and the light on her where she stands.
+
+        `foot`: the point of the drawing that is on the ground; the middle of its lower edge, if not said. Say it where a shadow or toes
+        reach lower: an object of it, `foot=heel`, or a place, as they are on the first frame; on a painted ground also two,
+        `foot=(left, right)`, followed at every moment. For one drawn with its 0
+        where it stands, `foot=P.ORIGIN`. `above`: with `at`, so high over the ground, a bird or a picture on a wall; it hangs there, and
+        the ground hides what of it is lower. So `above=0` is for what is painted down past the ground, as a sky or a far shore: without
+        it that lower part is drawn over the ground in front.
+        One who stands `at` a place walks: straight there, `scene.play(boy.animate.stand_on(square, at=(5, 20)))`; along a way drawn as
+        the ground is, from above, `P.MoveAlongPath(boy, P.Circle(2).move_to(table))`; or by values, `at=(x.value, y.value)`."""
+        from .planes import stand_on
+
+        return stand_on(self, ground, at, foot, above, motion_blur)
+
+    def point_at(self, place) -> np.ndarray:
+        """Where a place of a plan is seen in the frame, at each moment: `square.point_at((3, 12))`, in the coordinates it was drawn in.
+        A label follows it, `label.always.next_to(square.point_at((3, 12)), P.UP)`, and the lens, `camera.focus = ...`."""
+        from .planes import point_at
+
+        return point_at(self, place)
 
     def move_to_distance(self, distance) -> Mobject:
         """Moves an object that has an `at_distance` nearer or farther, as a thing that walks: it grows as it comes. The
@@ -524,6 +582,11 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         """An owner's members' nodes are its node's children: they come with it."""
         return False
 
+    def _room_box(self):
+        """The box (lo, hi) in its own coordinates of an object that an edit under `.animate` may size otherwise than by its node's
+        transform (a map, whose view opens it), as the edits made so far have it; None of every other."""
+        return None
+
     def _base_box(self, which: str):
         """`(lo, hi)`, two 3-lists of numbers in this handle's own coordinates (where its
         points are), that placement reads take in place of its points (`which`: "anchor"
@@ -555,8 +618,9 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         (`remove(collection)`), since an owner's node keeps its members' nodes while it
         holds them, so the collection's nodes are free to go elsewhere. The kernel cannot
         do this for it: only the container knows which owner stood for the collection.
-        The members by default."""
-        return self._submobjects
+        The members by default, and what goes along with it (`mobject/cuts.py`)."""
+        along = self.__dict__.get("_cut_along")
+        return [*self._submobjects, *along] if along else self._submobjects
 
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
@@ -719,6 +783,10 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         places the family, so the copy sits where the original is: a subclass whose
         attributes reach such a handle names it here. The values that belong to it are among them."""
         distance = self.__dict__.get("_distance")
+        if "_on_plane" in self.__dict__:
+            from .planes import companions
+
+            return [*self.trackers, *(() if distance is None else (distance,)), *companions(self)]
         return [*self.trackers, *(() if distance is None else (distance,))]
 
     def _copied(self) -> None:
@@ -873,14 +941,22 @@ def note_change(handle) -> None:
 _QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
 
 
-@contextlib.contextmanager
-def settling():
-    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
-    _QUIET[0] += 1
-    try:
-        yield
-    finally:
+class _Settling:
+    """`settling`: a class, as a generator's context costs more than what most of them hold."""
+
+    def __enter__(self) -> None:
+        _QUIET[0] += 1
+
+    def __exit__(self, *exc) -> None:
         _QUIET[0] -= 1
+
+
+_SETTLING = _Settling()  # it holds nothing: one for all
+
+
+def settling() -> _Settling:
+    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
+    return _SETTLING
 
 
 _EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
@@ -925,7 +1001,7 @@ def take(handles, item) -> None:
 
 # node -> every taken handle on it, in the order they were taken: weak both ways, so the
 # mark lives while any of them does (its item holds it) and never keeps a node or a dead
-# scene alive, as `_READ_ONLY_NODES`.
+# scene alive.
 _TAKEN_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 # The ids of the nodes that were ever marked, here or as read-only. A node whose id is not among them has no mark;
 # one whose id is may be another, made where a marked one died: the marks themselves say.
@@ -940,9 +1016,10 @@ def _register_taker(h) -> None:
     refs = _TAKEN_NODES.get(node)
     if refs is None:
         refs = _TAKEN_NODES[node] = []
-    refs[:] = [r for r in refs if r() is not None]
-    if any(r() is h for r in refs):
-        return
+    elif refs:
+        refs[:] = [r for r in refs if r() is not None]
+        if any([r() is h for r in refs]):
+            return
     node_ref = weakref.ref(node)
 
     def gone(r, refs=refs, node_ref=node_ref) -> None:
@@ -982,68 +1059,6 @@ def take_with(owner, *handles) -> None:
         take(handles, item)
 
 
-def read_only(handle, *, owner, why: str) -> None:
-    """`handle` and its family are `owner`'s (an item of the timeline) to write, and
-    everyone else's only to read (a transform's morph, which the transform draws):
-    READ_ONLY_HANDLE, naming `why`, refuses a base edit (`_guard_edit`), `.animate` at
-    its first method, and at the compile a clip on its nodes by any item but `owner`
-    (`Compiler._wrote`; presence and paint order are not the author's writes). Reads (a
-    box, an edge, `.live`, `always`) stay allowed. Base edits the SDK makes on the
-    author's behalf (`settling()`) pass, as they pass the timeline's guard.
-
-    The mark is on the handles and on their nodes (`read_only_node`), so a write that
-    reaches a node by another handle, or by a change naming the node itself, is refused
-    too. A copy of `owner` (`Item.copy`, the stand-in a wrapper plays) writes as it."""
-    seen, stack = set(), [handle]
-    while stack:  # the family as it stands, as `take` marks it
-        h = stack.pop()
-        if id(h) in seen or not isinstance(h, Mobject):
-            continue
-        seen.add(id(h))
-        h._read_only = (owner, why)
-        if h.node is not None:
-            _MARKED_NODES.add(id(h.node))
-            _READ_ONLY_NODES[h.node] = weakref.ref(h)
-        stack.extend(h._taken_with())
-        if not h.__dict__.get("_lazy"):
-            stack.extend(h._submobjects)
-
-
-# node -> the read-only handle that marked it: weak both ways, so the mark lives as long as
-# the handle (its owner holds it) and never keeps a node alive.
-_READ_ONLY_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-
-
-def read_only_by(handle):
-    """`(owner, why)` when `handle` is read-only (`read_only`), else None."""
-    return handle.__dict__.get("_read_only")
-
-
-def read_only_node(node):
-    """The read-only handle whose family holds `node` (`read_only`), else None."""
-    if id(node) not in _MARKED_NODES:
-        return None
-    ref = _READ_ONLY_NODES.get(node)
-    h = ref() if ref is not None else None
-    return h if h is not None and "_read_only" in h.__dict__ else None
-
-
-def refuse_read_only(handle, what: str, site=None) -> None:
-    """Raises READ_ONLY_HANDLE for `what` (the write, as the author wrote it) on the
-    read-only `handle`, at `site` (file, line), else at the author's line."""
-    from palladion.expr import call_site
-    from palladion.ir.diagnostics import DiagnosticError
-
-    owner, why = handle.__dict__["_read_only"]
-    file, line = site if site is not None else call_site()
-    name = type(owner).__name__ + (f" {owner.key!r}" if getattr(owner, "key", None) is not None else "")
-    osite = getattr(owner, "site", None)
-    at = f" at {osite[0]}:{osite[1]}" if osite is not None and osite[1] > 0 else ""
-    raise DiagnosticError(
-        "READ_ONLY_HANDLE",
-        f"{what} writes {handle!r}, which {name}{at} owns and others only read: {why}.", file, line)
-
-
 def _record_named(handle, membership: bool) -> None:
     """An edit `_guard_edit` lets through, of a handle an item names: kept for the hand-over,
     which refuses it where an item made before it plays (`edits`)."""
@@ -1068,31 +1083,30 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     `add` converts the incoming node's transform) passes."""
     if _IN_CALL and (call := CALL.get()) is not None:  # a base edit no primitive journals, in a baked call
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
+    if reading.groups:  # an asker's own way of a read edits something
+        reading.groups.clear()
     if _QUIET[0]:
         return
     at_line.stop(handle)
     held = handle.__dict__
-    if "_taken_by" not in held and "_read_only" not in held and (
-            (node := held.get("node")) is None or id(node) not in _MARKED_NODES):
-        ro = taken = None  # as `_marked` finds of a node that never was
+    if "_taken_by" not in held and ((node := held.get("node")) is None or id(node) not in _MARKED_NODES):
+        taken = None  # as `_marked` finds of a node that never was
     else:
-        ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
-    if ro is None and taken is None:
-        _record_named(handle, membership)
+        taken = _marked(handle, "_taken_by", _taken_node)
+    if taken is None:
+        if "_named" in held:
+            _record_named(handle, membership)
         return
     from .animate import FAMILY_METHODS
 
     if membership and not handle._owns_members():  # a change of its own members: only its own marks refuse
-        ro, taken = (ro if ro is handle else None), (taken if taken is handle else None)
-        if ro is None and taken is None:
+        if taken is not handle:
             _record_named(handle, membership)
             return
     method = _authored_method()  # words the message; what is written is the caller's to say (`membership`)
     members = membership or method in FAMILY_METHODS or method in ("set_members", "members_changed")
     prop = isinstance(getattr(type(handle), method, None), property)
     what = f"`.{method} = ...`" if prop else f"{method}(...)"
-    if ro is not None:
-        refuse_read_only(ro, what)
     at_line.stop()
     item = taken.__dict__["_taken_by"]
     from palladion.expr import call_site
@@ -1117,7 +1131,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     else:
         form = _RECORDED_AS.get(method, f"{method}(...)")
         over = "" if method in ("visible", "z_index", "set_z_index", "set_order", "at_distance", "fix_in_frame",
-                                "unfix_from_frame") else \
+                                "unfix_from_frame", "cut_by") else \
             f", or `mob.animate.{form}` to change it over a time"
         how = (f"to change it at a moment of that timeline, write `{at_once(form)}` there{over}; to change it from the "
                "start, edit it before the first animation of it is made")
@@ -1182,9 +1196,8 @@ def _marked(handle, mark: str, by_node):
 
 
 def guard_family(handle) -> None:
-    """Raises BASE_EDIT_AFTER_TIMELINE (READ_ONLY_HANDLE) before an edit of `handle`'s
-    family changes any of it, when the timeline has taken one of its members (one is
-    read-only)."""
+    """Raises BASE_EDIT_AFTER_TIMELINE before an edit of `handle`'s family changes any of it,
+    when the timeline has taken one of its members."""
     if _QUIET[0]:
         return
     for m in handle.get_family():
@@ -1200,7 +1213,7 @@ def _authored_method() -> str:
     while f is not None and _internal(f.f_code.co_filename):
         inner, f = f, f.f_back
     name = inner.f_code.co_name if inner is not None else "an edit"
-    if name == "update" and isinstance(inner.f_locals.get("name"), str):  # `.animate.<name>(...)`'s recorder
+    if name in ("update", "read") and isinstance(inner.f_locals.get("name"), str):  # `.animate.<name>(...)`'s recorder, `plain_reads`'s
         return inner.f_locals["name"]
     if name == "__init__":  # a constructor: the class the author made
         own = inner.f_locals.get("self")
@@ -1256,5 +1269,5 @@ def own_nodes(mobjects, what: str) -> list[Node]:
     return [n for n in family_nodes(mobjects, what) if n.casts is None]
 
 
-__all__ = ["Mobject", "family_nodes", "own_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
+__all__ = ["Mobject", "family_nodes", "own_nodes", "is_taken", "is_view", "take", "take_with",
            "settling"]

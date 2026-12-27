@@ -6,6 +6,7 @@ import collections
 import os
 import subprocess
 import sys
+import time
 import types
 import warnings
 
@@ -759,11 +760,15 @@ def test_several_are_made_at_once_and_those_that_do_not_fit_push_none_out(tmp_pa
     assert run("vwxyz", sizes=[9, 9, 9, 30, 1]) == [[0, 1], [2], [3], [4]]
     held = [Store(tmp_path / "cache" / "results") for _ in range(3)]  # of three scripts
     for store in held:
+        time.sleep(.02)  # a file's time goes by the kernel's clock, whose steps are a few ms
         store.beside("numbers", .25)._held = 0
         run([f"{id(store)}-{k}" for k in range(2)])
     assert sum(f.stat().st_size for f in (tmp_path / "cache" / "numbers").iterdir()) <= 2.5 * 8000
     monkeypatch.setenv("PALLADION_CACHED", "check")
     last = [f"{id(store)}-{k}" for k in range(2)]
-    assert run(last) == [[0, 1]]
+    assert run(last) == [[0, 1]] and run([*last, "one more"]) == [[0, 1, 2]] and run([*last, "one more"]) == [[0, 1, 2]]
     with pytest.raises(results.ResultDiffers):
         list(results.each_by_content("numbers", last[1:], make))
+    monkeypatch.delenv("PALLADION_CACHED")
+    with pytest.raises(ValueError, match="1 numbers were made of 2"):
+        list(results.each_by_content("numbers", ["p", "q"], lambda which: make(which)[:1]))

@@ -78,6 +78,20 @@ def test_parts_are_found_by_what_the_file_calls_them(fox) -> None:
     assert "g #arm layer 'left arm'" in tree and "path #smile  " not in tree and "hidden" in tree
 
 
+def test_the_tree_says_the_sizes_the_parts_say_themselves(fox) -> None:
+    fox["arm"].rotate(.5), fox["hand"].scale(1.3), fox.shift(P.RIGHT)
+    turn = P.ValueTracker(0)
+    fox["box"].add_updater(lambda m: m.move_to([turn.get_value(), 0, 0]))
+    tree = fox.parts()
+    lines = str(tree).splitlines()
+    for m, line in zip([fox, *tree], lines, strict=True):
+        try:
+            x, y = (float(v) for v in m.get_center()[:2])
+            assert line.endswith(f"  {float(m.width):.3g} x {float(m.height):.3g} at ({x:.3g}, {y:.3g})"), line
+        except (TypeError, ValueError):
+            assert line.endswith("  ")
+
+
 def test_a_part_moves_with_what_holds_it_and_alone(fox) -> None:
     assert 4 <= fox.height < 4.1  # a clip cuts what is seen, and no box
     arm, hand = fox["arm"], fox["hand"]
@@ -194,6 +208,7 @@ def test_the_pixels_of_a_file_are_read_when_they_are_asked_for_and_once(tmp_path
     assert np.array_equal(part.get_pixel_array(), many[0][1:4, 2:6])
     strip = P.ImageMobject(tmp_path / "0.png", crop=(0, 1, 9, 2)).get_pixel_array()  # it doesn't hold the whole sheet
     assert np.array_equal(strip, many[0][1:3]) and strip.flags.owndata and len(asked) == 5
+    assert P.ImageMobject(many[0], crop=(0, 1, 9, 2)).get_pixel_array().flags.owndata
     assert np.array_equal(other.get_pixel_array(), np.dstack([255 - many[0][:, :, :3], many[0][:, :, 3]]))
     assert len(asked) == 5 and np.array_equal(unseen.get_pixel_array(), many[4]) and len(asked) == 6
 

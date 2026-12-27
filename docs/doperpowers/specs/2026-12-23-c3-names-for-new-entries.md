@@ -132,7 +132,7 @@ scene.play(camera.animate(run_time=6).set(at=end), camera.animate(run_time=2).se
 
 `seen_at` is a point of the frame, its middle unless stated, a number of the camera's own like the others (it is animated, and takes an area's middle). Pace is the motion of the picture at the distance of what is looked at: `run_time` under the play's `rate_func`, or `picture_speed` at its fastest, from which the time follows. It is the rule of the zooms and distances (by ratio, even for the eye) for a whole way. How a glance and a travel overlap needs no word: two moves of one camera, each with a time of its own.
 
-**Drawings on planes** (agreed with C4 on 2026-12-24; C4's page `2026-12-24-c4-leaning-layers-design.md`; not built). One rule: `at_distance` and `stand_on` never change what is seen; `lay_flat` and `lay_on` take a plan and put it there in true size; a card turns by Manim's `rotate`.
+**Drawings on planes** (agreed with C4 on 2026-12-24; C4's page `2026-12-24-c4-leaning-layers-design.md`; built on `c4/planes-words` for the 53rd). One rule: `at_distance` and `stand_on` never change what is seen; `lay_flat` and `lay_on` take a plan and put it there in true size; a card turns by Manim's `rotate`.
 
 ```python
 houses.at_distance(left=6, right=60)            # as seen: a wall
@@ -147,7 +147,7 @@ ground = P.Ground(below=1.6)                    # a plane that shows nothing, to
 scene.play(door.animate.rotate(80 * P.DEGREES, axis=P.UP, about_edge=P.LEFT))
 ```
 
-A read of a thing on a plane is that of its picture in the frame, and `square.point_at((3, 12))` is a spot on it, which a label, an arrow or the focus can follow.
+`square.point_at((3, 12))` is where a spot on it is seen, which a label, an arrow or the focus can follow; `get_center()` and the other reads of a plan count in the plan's own drawing. `foot=` of `stand_on` is the point that touches the ground, `at=` a place of the ground's plan.
 
 **Light and mist that fill space** (words agreed with C12-densities and C5 on 2026-12-24; not built). `glow=True` or `P.Glow(...)` is the object's own word in 3D as in 2D, on a lamp too; `P.Halo(radius=, color=)` is light round a bare point; `P.Light(..., beam=True)` and `lamp.set_beam()` show its light in the air; `P.LightShaft(window, direction=, length=)`, `P.LightCone(at, to, radius)`; `P.Haze(half_at=40, color=)` covers half of what is 40 away; `P.Cloud(points, radius=)`. `unlit=True` gives a surface its colour as written.
 

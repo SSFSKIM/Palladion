@@ -16,7 +16,7 @@ constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min(), kMax = s
 /// What places a draw in its content's order, and fades its group as a whole.
 constexpr P kOrderProps[] = {P::ZIndex, P::PaintRank, P::LayerOpacity};
 // What of a layer's own node is said beside its picture, and not in it.
-constexpr P kOfTheLayer[] = {P::Visible, P::Opacity, P::Brightness, P::ZIndex, P::PaintRank, P::LayerOpacity, P::WorldChoice, P::Distance};
+constexpr P kOfTheLayer[] = {P::Visible, P::Opacity, P::Brightness, P::ZIndex, P::PaintRank, P::LayerOpacity, P::WorldChoice, P::Distance, P::PlaneTurn};
 /// What the linear part of a node's place is made of: a curve is sampled by the scale it stands at in the scene
 /// (run_geometry), and its other places do not reach it.
 constexpr P kLinearProps[] = {P::Rotation, P::Angle, P::Skew, P::Scale, P::Choice};
@@ -100,13 +100,12 @@ void StillFinder::follow(std::uint32_t slot) {
   if (const eval::PictureWaits* w = e_.waits_for_picture(v_.ever_[slot]))
     for (std::uint32_t s : w->steps) take_step(s);
   switch (step.kind) {
-    case Kind::Property:
-      if (p.morph && eval::is_morph_style(step.property)) take_properties(n, std::span<const P>({P::MorphProgress}));
-      break;
+    case Kind::Property: break;
     case Kind::Transform: break;  // what else places it: take_place, whoever takes it
     case Kind::Paint: break;      // likewise
     case Kind::Geometry:
       take_properties(n, kGeometryProps);
+      take_properties(n, std::span<const P>({P::Choice}));
       if (p.samples_curve())
         for (std::int32_t m = std::int32_t(n); m >= 0; m = e_.nodes[std::size_t(m)].parent)
           take_properties(std::uint32_t(m), kLinearProps);
@@ -152,7 +151,8 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
       if (alone_ && s.node == space_ && (s.kind == Kind::Paint || (s.kind == Kind::Property && among(s.property, kOfTheLayer)))) return false;
       return s.kind != Kind::Transform && !(s.kind == Kind::Property && among(s.property, kTransformProps));
     });
-    take_place(n, p.clipped_curve || p.lattice);  // one cut to the view and a lattice are made for where they stand in the scene
+    // One that a frame may cut to the view and a lattice are made for where they stand in the scene.
+    take_place(n, p.clipped_curve || p.lattice);
     take_paint(n);
     for (std::int32_t m = std::int32_t(n); m >= 0 && (alone_ || std::uint32_t(m) != space_); m = e_.nodes[std::size_t(m)].parent) {
       if (std::uint32_t(m) != space_) take_properties(std::uint32_t(m), kOrderProps);
@@ -186,7 +186,19 @@ StillTimes StillFinder::find_layer(std::span<const std::uint32_t> nodes, std::ui
   return found(nodes);
 }
 
+StillTimes StillFinder::find_card(std::span<const std::uint32_t> nodes, std::uint32_t card) {
+  space_ = card, scaled_ = eval::kWorldFrame, alone_ = false;
+  gather(nodes);
+  add_group(card);
+  return joined();
+}
+
 StillTimes StillFinder::found(std::span<const std::uint32_t> nodes) {
+  gather(nodes);
+  return joined();
+}
+
+void StillFinder::gather(std::span<const std::uint32_t> nodes) {
   out_.clear();
   if (!v_.presence_) {
     changes_of(nodes, nullptr);
@@ -197,7 +209,6 @@ StillTimes StillFinder::found(std::span<const std::uint32_t> nodes) {
     for (const auto& [frames, some] : together)
       if (!frames.empty()) changes_of(some, &frames);
   }
-  return joined();
 }
 
 StillTimes StillFinder::size(std::uint32_t node) {
@@ -211,14 +222,19 @@ StillTimes StillFinder::size(std::uint32_t node) {
 }
 
 StillTimes StillFinder::find_group(std::uint32_t node) {
+  out_.clear();
+  add_group(node);
+  return joined();
+}
+
+void StillFinder::add_group(std::uint32_t node) {
   ++search_;
   found_.clear();
   space_ = scaled_ = eval::kWorldFrame, alone_ = false;
   take_properties(node, std::span<const P>({P::LayerOpacity}));
   for (std::int32_t m = e_.nodes[node].mask; m >= 0; m = e_.nodes[std::size_t(m)].parent) take_properties(std::uint32_t(m), std::span<const P>({P::Visible}));
   walk();
-  out_ = found_.scene;
-  return joined();
+  out_.insert(out_.end(), found_.scene.begin(), found_.scene.end());
 }
 
 StillTimes StillFinder::size_of_layer(std::uint32_t layer) {
@@ -256,18 +272,24 @@ std::vector<StillTimes> card_times(const OpenedScene::Impl& o) {
     if (e.nodes[n].card >= 0 && e.nodes[n].draws_2d()) shows[std::uint32_t(e.nodes[n].card)].push_back(n);
   StillFinder finder(e, *o.varies);
   out.reserve(o.card_roots.size());
-  for (const std::uint32_t root : o.card_roots) out.push_back(finder.find(shows[root], root));
+  for (const std::uint32_t root : o.card_roots) out.push_back(finder.find_card(shows[root], root));
   return out;
 }
 
-Stretch StillTimes::about(std::int64_t frame, const eval::Shutter& shutter, std::int64_t reach) const {
+Stretch StillTimes::about(std::int64_t frame, const eval::Shutter& shutter, std::int64_t reach, std::int64_t* moves_to) const {
   const auto closes = [&](std::int64_t f) { return eval::step_time(grid_, f, shutter, shutter.steps - 1); };
   const std::int64_t opens = grid_.frame_start(frame);
   // The first change that is not over as the frame opens.
   const auto next = std::partition_point(changes_.begin(), changes_.end(), [&](const TimeChange& c) { return c.last <= opens; });
   Stretch out{frame - reach, frame + reach + 1};
   if (next != changes_.end() && next->first <= closes(out.end - 1)) {
-    if (next->first <= closes(frame)) return shutter.steps > 1 ? Stretch{frame, frame} : Stretch{frame, frame + 1};
+    if (next->first <= closes(frame)) {
+      if (moves_to) {  // the change goes on in every frame that opens before it is over
+        const std::int64_t last = std::min(next->last, grid_.frame_start(frame + reach)), at = grid_.frame_at(last);
+        *moves_to = std::max(frame + 1, grid_.frame_start(at) < last ? at + 1 : at);
+      }
+      return moving(frame, shutter);
+    }
     const std::int64_t at = grid_.frame_at(next->first);
     out.end = closes(at) < next->first ? at + 1 : at;
   }

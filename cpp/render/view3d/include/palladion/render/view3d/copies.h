@@ -8,7 +8,9 @@
 //   Output, form copies.v1, in bytes, by CopiesLayout: an indirect draw's four words for each of four kinds (opaque ones,
 //   those with holes, those that fade, glass); the chunks (shaders/view3d/shade.slang) of each kind
 //   from chunk Copies::first_chunk on, each an abi::Chunk whose place is one of these; and for every step the place of every copy that is shown,
-//   an abi::Place; and, where copies have colours or a finish of their own, an abi::Look for each place.
+//   an abi::Place; and, where copies have colours or a finish of their own, an abi::Look for each place; and where one of them
+//   wears a package's shader, CopyHead::own_stride words for each place: its draw, and then the numbers of the row that the
+//   shader is called with (scene::Copied::params), as the table has them. How many places there are is word kCopiesShown.
 //
 // A copy is left out where at no step any sample of the picture lies in its box. So the list is a view's own: another
 // camera's picture, a lamp's or a mirror's, asks for a list of its own.
@@ -48,7 +50,7 @@ struct Copies {
 
   std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0, steps = 1;
-  std::vector<std::shared_ptr<const eval::RowWork>> works;  // each once, in the order of the draws (rows::works_of)
+  std::vector<std::shared_ptr<const eval::RowWork>> works;  // each once, in the order of the draws (rows::copies_works_of)
   struct Draw {
     abi::CopyDraw draw;   // without its addresses
     std::uint32_t work;   // whose rows
@@ -58,7 +60,8 @@ struct Copies {
   abi::CopyHead head;
   std::vector<abi::CopyStep> places;  // draw after draw, each at every step
   std::uint32_t chunks() const { return head.first_chunk[4]; }  // the most there may be
-  std::uint64_t bytes() const { return 4 * (std::uint64_t(head.places_at)) + std::uint64_t(steps) * head.places * sizeof(abi::Place) + (looks ? head.places * sizeof(abi::Look) : 0); }
+  std::uint64_t bytes() const { return 4 * (std::uint64_t(head.places_at)) + std::uint64_t(steps) * head.places * sizeof(abi::Place) + (looks ? head.places * sizeof(abi::Look) : 0) + (4 * std::uint64_t(head.places) * head.own_stride + 15) / 16 * 16; }
+  std::vector<abi::CopyParam> params;  // draw after draw, in the order of scene::Copied::params
   bool looks = false;  // whether some copies have their own
 };
 
@@ -67,7 +70,8 @@ graph::NodeRef add_copies(graph::GraphBuilder&, const scene::FrameDescription&, 
 /// Declares the kind and its form.
 void register_copies_kind(graph::Registry&);
 void register_copies(graph::Registry&);
-/// What a view's list of surfaces is made of: engine.expr_surface's products, one for each group, and then engine.copies'.
+/// What a view's list of surfaces is made of: engine.expr_surface's products, one for each group, then engine.lines' and then
+/// engine.copies'.
 std::vector<std::string> surface_forms();
 void ensure_surface_forms(graph::Registry&);
 

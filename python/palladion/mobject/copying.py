@@ -22,10 +22,13 @@ from dataclasses import replace
 import numpy as np
 
 from palladion.core import Node, PaintUse
+from palladion.expr import Expr
 
+from . import cuts
 from . import stepping as _stepping
 from .stepping import CALL
 from .handle import Mobject, is_view
+from .named_order import HELD, said
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -41,6 +44,7 @@ def copy_node(node: Node, memo: dict) -> Node:
     new = node.copy()
     memo[id(node)] = new
     new.__dict__.pop("_palladion_owner", None)  # the copy's owner, if any, registers itself
+    cuts.node_copied(new)
     stack = list(zip(node.children, new.children, strict=True))
     while stack:
         a, b = stack.pop()
@@ -52,11 +56,17 @@ def copy_node(node: Node, memo: dict) -> Node:
             continue
         memo[id(a)] = b
         b.__dict__.pop("_palladion_owner", None)
+        cuts.node_copied(b)
         stack.extend(zip(a.children, b.children, strict=True))
     return new
 
 
+_PLAIN = frozenset((float, int, str, bool, type(None), Expr))  # what a copy shares, told by its type alone
+
+
 def _copy_value(v, memo: dict):
+    if type(v) in _PLAIN:
+        return v
     if isinstance(v, Mobject):
         return v if id(v) in memo.get(_SHARED, ()) and id(v) not in memo else _copy_handle(v, memo)
     if isinstance(v, Node):
@@ -70,8 +80,10 @@ def _copy_value(v, memo: dict):
     if isinstance(v, list):
         return [_copy_value(x, memo) for x in v]
     if isinstance(v, tuple):
-        values = tuple(_copy_value(x, memo) for x in v)
-        if all(a is b for a, b in zip(values, v, strict=True)):
+        if _PLAIN.issuperset(map(type, v)):
+            return v
+        values = tuple([_copy_value(x, memo) for x in v])
+        if all([a is b for a, b in zip(values, v, strict=True)]):
             return v
         return type(v)(*values) if hasattr(v, "_fields") else values
     if isinstance(v, dict):
@@ -96,8 +108,9 @@ def _authors(cls) -> bool:
         c is object or c.__module__ in ("typing", "abc") or _author_class(c) for c in cls.__mro__)
 
 
-# In a copy's memo: the ids of what is copied, and what the copies share (`_note_shared`), by id.
-_FAMILY, _SHARED = "family", "shared"
+# In a copy's memo: the ids of what is copied, what the copies share (`_note_shared`), by id, and the script state at the line of
+# an author's copy, or None (`plain_reads.deepcopy_at_line`).
+_FAMILY, _SHARED, LINE = "family", "shared", "line"
 
 
 @functools.lru_cache(maxsize=None)
@@ -127,8 +140,9 @@ def _codes(code) -> list:
 
 
 def _kept(handle) -> tuple[list, list]:
-    """What a figure of the author's class keeps in its attributes: what was made in its class's code, and the rest."""
-    own, others = [], []
+    """What a figure of the author's class keeps in its attributes: what was made in its class's code, and the rest, with
+    what any handle only follows (`Mobject._FOLLOWS`)."""
+    own, others = [], [getattr(handle, name) for name in type(handle)._FOLLOWS]
     written = _written(type(handle))
     if written is None:
         return own, others
@@ -157,7 +171,8 @@ def _kept(handle) -> tuple[list, list]:
 
 def _note_shared(handle, memo: dict) -> None:
     """What a figure of the author's class keeps as an attribute, and neither holds nor made in its class's code, is not its
-    own: a clock of the whole scene, the thing it looks at. Its copies keep that same one."""
+    own: a clock of the whole scene, the thing it looks at; nor are the rows that copies stand by. Its copies keep that same
+    one."""
     own, others = _kept(handle)
     family, shared = memo.get(_FAMILY, ()), memo.setdefault(_SHARED, {})
     for v in others:
@@ -200,13 +215,32 @@ def _name(memo: dict) -> None:
                 n.lit = lit.under(memo)
             if (edged := n.__dict__.get("edged")) is not None:
                 n.edged = edged.under(memo)
+            if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
+                n._palladion_lamp = new = memo.get(id(lamp), lamp)
+                if new is not lamp:
+                    new._lights_copies(memo)
+            if (worn := n.__dict__.get("shader")) is not None and worn.lamps and not SHADOW[0]:  # its lamps that were copied with it
+                had = {id(a): b for a, b in n.__dict__.get("_palladion_lamps", ())}
+                now = [(a, had.get(id(a), a)) for a in worn.lamps]
+                n._palladion_lamps = tuple((a, memo.get(id(b), b)) for a, b in now)
+            if (stood := n.__dict__.get("stood")) is not None:
+                n.stood = stood.under(memo)
             for name in n.NAMES:
                 use = getattr(n, name)
+                if isinstance(use, tuple):
+                    if any(isinstance(m, Node) and id(m) in memo for m in use):
+                        setattr(n, name, tuple(memo.get(id(m), m) if isinstance(m, Node) else m for m in use))
+                    continue
                 at = use.node if isinstance(use, PaintUse) else use
                 if at is not None and (new := memo.get(id(at))) is not None and new is not at:
                     setattr(n, name, replace(use, node=new) if isinstance(use, PaintUse) else new)
             if n.order_by:
                 n.order_by = tuple((memo.get(id(o), o), behind) for o, behind in n.order_by)
+            if not SHADOW[0] and (named := said(n)) is not None:
+                setattr(n, HELD, named.in_copy(memo))
+            if (course := n.__dict__.get("course")) is not None:
+                course.copied(n, memo)
+    cuts.copied(memo, SHADOW[0] > 0)
 
 
 def _prepare(handle, memo: dict, family=None):
@@ -233,6 +267,9 @@ def _copy_handle(handle, memo: dict):
     got = memo.get(id(handle))
     if got is not None:
         return got
+    if not SHADOW[0] and (frozen := getattr(handle, "_frozen", None)) is not None:  # what follows a formula is copied as it stands
+        new = memo[id(handle)] = frozen()
+        return new
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
     _note_shared(handle, memo)
@@ -240,10 +277,12 @@ def _copy_handle(handle, memo: dict):
     for name, v in list(vars(handle).items()):
         if name in ("_members_view", "_slot_owner", "_cut_view"):  # no cached views or external slot links
             continue
+        if name == "_lent" and not SHADOW[0]:  # by a hand (`figures.holding`), which has the original
+            continue
         if name == "_fill_said":  # by the timeline's statements of the original (`animate.fills`)
             continue
-        if name in ("_taken_by", "_read_only", "_named", "_edits", "_points_taken"):  # a copy is a new handle: not
-            # taken, named by no item, and the author's to write
+        if name in ("_taken_by", "_named", "_edits", "_points_taken"):  # a copy is a new handle: not taken, named
+            # by no item, and the author's to write
             new.__dict__.pop(name, None)
             continue
         if name == "_held_handles":  # keyed by node: the copies' nodes
@@ -257,11 +296,11 @@ def _copy_handle(handle, memo: dict):
             continue
         if name != "_parents":
             new.__dict__[name] = _copy_value(v, memo)
-    from .typeset import Typeset
+    from palladion.mobject.typeset import Typeset
 
     c = handle.__dict__.get("_correction") if isinstance(handle, Typeset) else None
     if c is not None:  # a typeset's centring is marked by the translation its node stores (identity): the copy's
-        from .frame import authored  # node stores its own, so the mark follows it when it was current
+        from palladion.mobject.frame import authored  # node stores its own, so the mark follows it when it was current
 
         current = c[1] is authored(handle.node, "translation")
         new.__dict__["_correction"] = (_copy_value(c[0], memo), authored(new.node, "translation")) if current else None
@@ -276,8 +315,8 @@ def _copy_handle(handle, memo: dict):
         from palladion.paint.node import copied
 
         copied(handle.node, new.node, memo, SHADOW[0] > 0)
-    if new.node is not None and new._owns_members():
-        from .membership import register_owner
+    if new.node is not None and (new._owns_members() or new.__dict__.get("_cut_along")):
+        from palladion.mobject.membership import register_owner
 
         register_owner(new)
     new._copied()
@@ -304,13 +343,13 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     copied leaves that owner, so the owners' mapping above it is baked into its own
     state (points, or its node's transform); a copied owner keeps its members, which it
     still maps. `memo` is `copy.deepcopy`'s, shared across one deep copy."""
-    from .frame import affine_vector
-    from .membership import held, owner_of, scene_affine, scene_edits, undone
-    from .owner import LayoutOwner
-    from .layer import line_scale, widen
-    from .slots import copy_slot, shifted
-    from .typeset import Typeset
-    from .values import fold, is_expr
+    from palladion.mobject.frame import affine_vector
+    from palladion.mobject.membership import held, owner_of, scene_affine, scene_edits, undone
+    from palladion.mobject.owner import LayoutOwner
+    from palladion.mobject.layer import line_scale, widen
+    from palladion.mobject.slots import copy_slot, shifted
+    from palladion.mobject.typeset import Typeset
+    from palladion.mobject.values import fold, is_expr
 
     memo = {} if memo is None else memo
     family = _handles(handle) if family is None else family
@@ -372,9 +411,14 @@ def own_values(handle, memo: dict, own: bool) -> list:
 
 
 def _alias(real, new, memo: dict):
+    from palladion.paint.node import alike_below, parts_below
+
     memo[id(real)] = new
     if real.node is not None and new.node is not None:
         memo[id(real.node)] = new.node
+        if parts := parts_below(real.node):  # which what goes by its light reads
+            alike_below(new.node, real.node)
+            memo.update(zip(map(id, parts), parts_below(new.node), strict=True))
 
 
 def _share_declarations(family, memo: dict):
@@ -391,7 +435,7 @@ def _share_declarations(family, memo: dict):
             continue
         new = memo[id(real)]
         if type(real) is not type(new) or real.node.source != new.node.source:
-            continue  # a morph's box may be read from its target, but their glyphs don't correspond
+            continue  # a box may be read from another object's, but their glyphs don't correspond
         new._resolve_for_view()
         for glyph, copied in zip(glyphs, new._glyphs, strict=True):
             _alias(glyph, copied, memo)
@@ -404,6 +448,15 @@ def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
     where the plays stand in the order the script made things."""
     from .animate import fills
     from .slots import copied_at_pose
+
+    # A clock, a field or rows that one of them only follows (`_note_shared`), and which a play has moved: the copy follows
+    # the thing itself, not what stands for it at this line.
+    ours, followed = {id(x) for h in family for x in (h, *h.trackers)}, {}
+    for v in (v for real in family for v in _kept(real)[1] if (v._VALUE or v._draws_nothing) and id(v) not in ours):
+        shadow = poses.get(id(v))
+        if shadow is not None and id(v) not in memo and id(shadow) not in memo:
+            followed.update({id(shadow): v, id(shadow.node): v.node})
+    memo.update(followed)
 
     for real in family:
         shadow = poses.get(id(real))
@@ -429,6 +482,8 @@ def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
         for name, v in vars(real).items():
             if name[0] != "_" and name != "node" and (name not in vars(new) or _holds_objects(v)):
                 vars(new)[name] = _copy_value(_as_posed(v, poses), memo)
+    for k in followed:  # a copy of them in the same `copy.deepcopy` is one
+        del memo[k]
     for real in () if SHADOW[0] else family:
         if (late := getattr(real, "_copied_late", None)) is not None and id(real) in poses:
             late(memo[id(real)], memo)
@@ -450,9 +505,10 @@ def _as_posed(v, poses: dict):
     return {k: _as_posed(x, poses) for k, x in v.items()} if type(v) is dict else v
 
 
-def read_in_copy(memo: dict):
+def read_in_copy(memo: dict, kept: bool = False):
     """For `expr.replace_leaves`: what stands in the copy for a read of something copied. A read names both a physical node
-    and, for a live box, the role that a Transform follows; both are the copy's."""
+    and, for a live box, the role that a Transform follows; both are the copy's. `kept`: the copies are of nodes alone, kept off
+    stage as a line of the script finds them (`timeline/mapped.py`), whose paths have the points that the originals are proved to have."""
     from dataclasses import replace
 
     from palladion import expr as X
@@ -483,7 +539,7 @@ def read_in_copy(memo: dict):
         r = e.owner
         node = memo.get(id(r.node), r.node)
         frame = memo.get(id(r.frame), r.frame)
-        if r.channel == "world" and node is not r.node and id(node) not in proved:
+        if r.channel == "world" and not kept and node is not r.node and id(node) not in proved:
             from .constant_points import copy_world_reads
 
             copy_world_reads(r.node, node, memo)
@@ -540,6 +596,7 @@ def rebind_reads(memo: dict) -> None:
     Internal shadows and compiler copies are not new authoring graphs.
     """
     from palladion import expr as X
+    from palladion.core.tables import Lines, Table, of_copies
     from palladion.expr.containers import PLAIN, expressions, mapped
 
     leaf = read_in_copy(memo)
@@ -548,12 +605,18 @@ def rebind_reads(memo: dict) -> None:
         if not (isinstance(obj, (Mobject, Node)) or hasattr(type(obj), "in_copy")) or id(obj) in seen or k == id(obj):
             continue
         seen.add(id(obj))
+        if isinstance(obj, Lines):  # what a line runs through is a formula in a table, which a line and its copy share
+            obj.table = obj.table.reading(leaf)
+        for name in obj._FOLLOWS if isinstance(obj, Mobject) else ():  # copied with it after all, by the same `copy.deepcopy`
+            vars(obj)[name] = memo.get(id(vars(obj)[name]), vars(obj)[name])
         for name, value in vars(obj).items():
             if name == "_goes_with":  # the nodes of what it was made about (`in_frame.goes_with`)
                 obj.__dict__[name] = tuple(tuple(tuple(memo.get(id(n), n) for n in nodes) for nodes in way) for way in value)
                 continue
             if type(value) in PLAIN or name[:1] == "_" and isinstance(obj, Node) and name != "_props":
                 continue
+            if name == "columns" and isinstance(obj, Table):
+                value = tuple(c.formula for c in value)
             before = len(roots)
             expressions(value, roots)
             if len(roots) != before:
@@ -561,15 +624,18 @@ def rebind_reads(memo: dict) -> None:
     if roots:
         now = X.replace_leaves(roots, leaf)
         if X.moments_made:
-            from .own_time import of_copies
+            from .own_time import of_copies as of_layers
 
-            now = [of_copies(e, memo) if X.holds(e, X.DRAWN) else e for e in now]
+            now = [of_layers(e, memo) if X.holds(e, X.DRAWN) else e for e in now]
+        if any(isinstance(n, Table) for n in memo.values()):
+            now = of_copies(now, memo)
         changes = {id(e): r for e, r in zip(roots, now, strict=True) if r is not e}
         if changes:
             # The typeset correction and the translation it marks share one tuple.
             containers = {}
             for obj, name, value in fields:
-                vars(obj)[name] = mapped(value, changes, containers)
+                new = mapped(value, changes, containers)
+                vars(obj)[name] = obj.with_formulas(new) if name == "columns" and isinstance(obj, Table) else new
 
 
 def _handles(handle) -> list:
@@ -599,16 +665,9 @@ def _bake(orig, memo: dict, edits: list, held) -> None:
 
     new = memo[id(orig)]
     if new._carries():
-        try:
-            for A, b in edits:
-                new._affine_own(lambda points, A=A: points @ A.T, A, np.zeros(3))
-                new._shift_own(point(b))
-        except TypeError as e:
-            if "shear" not in str(e):
-                raise
-            raise TypeError(f"{type(orig).__name__}.copy(): the composed transform of the owners above it and its "
-                            "own node has a shear, which a node's transform cannot hold: copy the outer owner "
-                            "instead") from e
+        for A, b in edits:
+            new._affine_own(lambda points, A=A: points @ A.T, A, np.zeros(3))
+            new._shift_own(point(b))
         note_shift(new)
     elif new._owns_members():  # a grouping owner holds no transform: its members take the mapping
         for h in held(orig):

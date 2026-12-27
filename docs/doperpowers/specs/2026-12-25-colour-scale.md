@@ -14,8 +14,8 @@ enum ScaleSpacing : ubyte { Even = 0, Ratio = 1 }
 
 /// A definition, as a gradient is. The colour of a value v is its StopList's at the place
 ///   t = (v - low) / (high - low),   with Ratio log(v / low) / log(high / low),
-/// held between 0 and 1; 1/2 where the range has no width. Where t is no number it is the scale's own FillColor with its own
-/// Opacity. ScaleRange alone may move: the stops and the scale's own colour are constants, and refused otherwise.
+/// held between 0 and 1; 1/2 where the range has no width. The number at a place where two stops lie has the colour on the side
+/// of the greater ones. Where t is no number, or v larger than 1e30, it is the scale's own FillColor with its own Opacity. ScaleRange alone may move: the stops and the scale's own colour are constants, and refused otherwise.
 table ColorScale {
   stops:uint = 4294967295 (id: 0);              // a StopList, its own or another's
   interpolation:Interpolation = OkLab (id: 1);
@@ -30,6 +30,7 @@ table ColorScale {
 
 - **Who mixes between places takes the number and the scale; who has one value a thing takes the leaf.** A surface between its corners, a line between its rows and a field between its places mix the *numbers*, and the colour comes after, or the way from cold to hot would lead through colours that aren't on the scale. (Of `Lines` with a scale the column `color` is therefore a Number one wide.) A dot, a label, a bar, a copy's `BaseColor` ask the leaf. A flat picture of a field, a gas and an author's shader (a field of its `Params`) take a scale by the same rule when somebody needs it.
 - **Classes and names need nothing of their own.** A colour that holds up to the next is two stops at one place, a hard edge, which every reader draws with a clean border already. The script gives whole numbers to names and puts each in the middle of its band.
+- **At an edge the numbers are told apart, not their places.** Each reader works a place out in its own way, and the last bit of it is its own. So the number at each edge, `low + t (high - low)` or `low (high / low)^t`, is worked out in 64 bits, brought to 32, and compared there with the value: a value of 5 has the colour that was put at 5 on the ground, on the dot and on ten thousand birds. A kernel is handed the edges of the moment, and a surface has them in its list; within a pixel, what of it lies beyond an edge is counted from the pixel's middle, in the values' own measure.
 - **What has no value.** Data with holes are refused at the build where the author gave no colour for them; a formula that gives no number there shows nothing (the script writes `Opacity` 0). On a surface that colour lies over its `BaseColor` by its opacity, so there is never a hole. By ratio, 0 lies below everything and takes the first colour, and what is below 0 has no value: both fall out of the formula.
 - **The range is stated,** or worked out by the script from the data in its hand. One that the build finds is `ColorBy`'s own affair (`automatic`) and no scale's: it hangs on everything that wears it.
 - **The same colour** means the same before light and look, to within half a step of a 10-bit picture. The same bits on the processor and on the card aren't asked for.

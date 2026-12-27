@@ -22,6 +22,7 @@ struct Box {
 struct Shot {
   std::vector<Box> boxes;
   bool overlay = false;
+  std::vector<Box> cards{};  // rectangles, which are read as pictures
 };
 
 // `times`: of the shutter.
@@ -42,6 +43,17 @@ std::shared_ptr<const scene::FrameDescription> frame(const Meshes& meshes, const
     d.material = {box.colour, 0, 1, {box.emits, box.emits, box.emits}};
     d.translucent = box.colour[3] < 1;
     b.draw3(d);
+  }
+  for (const Box& c : shot.cards) {
+    const float x = c.half[0], y = c.half[1];
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32(std::vector<std::uint8_t>{0, 1, 1, 1, 4}, std::vector<scene::Vec2>{{-x, -y}, {x, -y}, {x, y}, {-x, y}}));
+    d.transform = {1, 0, 0, 1, 0, 0};
+    d.color = c.colour, d.opacity = 1;
+    std::vector<scene::Mat4> plane;
+    for (const float t : times) plane.push_back({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c.at[0] + c.way[0] * t, c.at[1] + c.way[1] * t, c.at[2] + c.way[2] * t, 1});
+    if (c.way == scene::Vec3{}) plane.resize(1);
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, 0, true);
   }
   if (shot.overlay) b.overlay_step({scene::Draw2{}});
   return b.finish();
@@ -67,13 +79,14 @@ struct Drawer {
   std::vector<double> operator()(const Shot& shot, const std::vector<float>& times, const loop::Finish& f) {
     const bool two = times.size() > 1;
     const auto desc = frame(meshes, shot, times);
-    Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true};
-    ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen) {
+    Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true, .cards = shot.cards.empty() ? Ask::Cards::Paths : Ask::Cards::Pictures};
+    ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen, auto) {
       std::optional<NodeRef> source;
-      if (f.spreads()) {
+      if (f.spreads() || f.veils()) {
         EXPECT_TRUE(seen);
         source = add_glow_light(b, *seen, f, schema::Look::Film);
       }
+      // Without a look: a look is made of the light once it is summed, so only the light is the mean of its moments.
       return loop::add_finish(b, light, source, {}, f, {});
     };
     // The composite sees the light by the exposure that the description states.
@@ -100,11 +113,11 @@ struct Drawer {
     for (int k = 0; k < 8; ++k) times.push_back((float(k) + .5f) / 8);
     return (*this)(shot, times, f);
   }
-  std::vector<double> moments(const Shot& shot, const loop::Finish& f) {
+  std::vector<double> moments(const Shot& shot, const loop::Finish& f, U count) {
     std::vector<double> sum(std::size_t(kWidth) * kHeight * 3);
-    for (U k = 0; k < kMoments; ++k) {
-      const auto one = (*this)(shot, {(float(k) + .5f) / kMoments}, f);
-      for (std::size_t i = 0; i < sum.size(); ++i) sum[i] += one[i] / kMoments;
+    for (U k = 0; k < count; ++k) {
+      const auto one = (*this)(shot, {(float(k) + .5f) / float(count)}, f);
+      for (std::size_t i = 0; i < sum.size(); ++i) sum[i] += one[i] / count;
     }
     return sum;
   }
@@ -125,32 +138,15 @@ Apart apart(const std::vector<double>& a, const std::vector<double>& b) {
   return out;
 }
 
-constexpr scene::Vec4 kWhite{1, 1, 1, 1}, kBlack{0, 0, 0, 1};
+constexpr scene::Vec4 kBlack{0, 0, 0, 1};
 
-// Light goes with what it is of: the glow of a frame that moves is the mean of its moments'. A lamp that crosses the frame
-// before a wall and behind a post; one that comes in late in the shutter, from farther than a view's own half needs; a wide
-// one that goes away; what the overlay gives, which stands still over a wall that moves; a pane that stands still and glows
-// before one; and one that moves behind a still pane.
-TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
-  PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
-  Drawer draw(*dev);
-  loop::Finish f;
-  f.bloom = 1, f.bloom_from = .1f;
-  const Box wall{{-2, 0, -1}, {9, 5, .1f}, {4, 0, 0}, kBlack};
-  const std::pair<const char*, Shot> shots[] = {
-      {"a lamp crosses behind a post", {{{{-3.4f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kWhite}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}},
-      {"it comes in late", {{{{-9.4f, .5f, 0}, {.25f, .4f, .15f}, {3.4f, 0, 0}, kWhite}}}},
-      {"it goes away", {{{{0, 0, 0}, {1.6f, 1.6f, .1f}, {0, 0, -5}, kWhite}}}},
-      {"an overlay over a wall that moves", {{wall}, true}},
-      {"a pane that glows before a wall that moves", {{wall, {{1, .5f, 1}, {.8f, .5f, .05f}, {}, {1, .9f, .7f, .98f}}}}},
-      {"a lamp behind a pane", {{{{-1.5f, .5f, 0}, {.4f, .4f, .15f}, {3, 0, 0}, kWhite}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
-  };
+// Light goes with what it is of: what a finish spreads in a frame that moves is the mean of its moments'.
+void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<std::pair<const char*, Shot>> shots, U moments = kMoments, double most = .1) {
   for (const auto& [name, shot] : shots) {
     SCOPED_TRACE(name);
     // Where nothing but glow is, so that how well the frame itself is blurred is no matter here, nor what the finish takes
     // from a streak, which is less than from a lamp.
-    const auto with = draw.blurred(shot, f), bare = draw.blurred(shot, {}), all = draw.moments(shot, f), bares = draw.moments(shot, {});
+    const auto with = draw.blurred(shot, f), bare = draw.blurred(shot, {}), all = draw.moments(shot, f, moments), bares = draw.moments(shot, {}, moments);
     double off = 0, glow = 0;
     std::array<double, 2> sum{};
     for (std::size_t i = 0; i < with.size(); ++i)
@@ -159,8 +155,69 @@ TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
     std::printf("[glow] %s: %.3f of the glow is elsewhere, its sum %.1f for %.1f; the frame rms %.3f codes and at most %.1f, without it %.3f and %.1f\n", name, off / glow, sum[0], sum[1],
                 by.rms, by.most, blur.rms, blur.most);
     EXPECT_GT(glow, 20);
-    EXPECT_LT(off / glow, .1);
+    EXPECT_LT(off / glow, most);
   }
+}
+
+// A lamp that crosses the frame before a wall and behind a post; one that comes in late in the shutter, from farther than a view's
+// own half needs; a wide one that goes away; what the overlay gives, which stands still over a wall that moves; a pane that stands
+// still and glows before one; and one that moves behind a still pane.
+TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  loop::Finish bloom;
+  bloom.bloom = 1, bloom.bloom_from = .1f;
+  const Box wall{{-2, 0, -1}, {9, 5, .1f}, {4, 0, 0}, kBlack};
+  as_its_moments(draw, bloom, {
+      {"a lamp crosses behind a post", {{{{-3.4f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kBlack, 4}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}},
+      {"it comes in late", {{{{-9.4f, .5f, 0}, {.25f, .4f, .15f}, {3.4f, 0, 0}, kBlack, 4}}}},
+      {"it goes away", {{{{0, 0, 0}, {1.6f, 1.6f, .1f}, {0, 0, -5}, kBlack, 4}}}},
+      {"an overlay over a wall that moves", {{wall}, true}},
+      {"a pane that glows before a wall that moves", {{wall, {{1, .5f, 1}, {.8f, .5f, .05f}, {}, {.02f, .02f, .02f, .98f}, 4}}}},
+      {"a lamp behind a pane", {{{{-1.5f, .5f, 0}, {.4f, .4f, .15f}, {3, 0, 0}, kBlack, 4}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
+  });
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Cards that are read as pictures are in no view of a frame that moves: one hides a lamp in its turn, whether that moves or not,
+// one lets a part of it through, and one glows itself, as what is drawn does: from white on.
+TEST(GlowGpu, CardsHideWhatGlowsInTheirTurn) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  loop::Finish bloom;
+  bloom.bloom = 1, bloom.bloom_from = .1f;
+  as_its_moments(draw, bloom, {
+      {"a card passes before a lamp that stands", {{{{0, .5f, 0}, {.5f, .5f, .1f}, {}, kBlack, 4}}, false, {{{-2.5f, .5f, 1}, {1, 1.5f, 0}, {4, 0, 0}, kBlack}}}},
+      {"a lamp crosses behind a card that is seen through, and before another", {{{{-2.5f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kBlack, 4}}, false, {{{0, .5f, 1}, {.8f, 1.5f, 0}, {}, {0, 0, 0, .5f}}, {{1, .5f, -1}, {3, 2, 0}, {.5f, 0, 0}, kBlack}}}},
+  });
+  bloom.exposure = 4;
+  as_its_moments(draw, bloom, {
+      {"a card that glows, partly behind a post", {{{{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}, false, {{{-2, .5f, 0}, {.8f, .5f, 0}, {3, 0, 0}, {1, .9f, .7f, 1}}}}},
+  });
+  loop::Finish veil;
+  veil.glare = .02f;
+  as_its_moments(draw, veil, {
+      {"a card passes before an arc", {{{{0, .5f, 0}, {.3f, .3f, .1f}, {}, kBlack, 900}}, false, {{{-2.5f, .5f, 1}, {1, 1.5f, 0}, {4, 0, 0}, kBlack}}}},
+  }, 16, .15);
+  veil.glare = .1f, veil.bloom = 1, veil.bloom_from = 80, veil.exposure = 40;  // less than that is lost in the picture's steps of a code
+  as_its_moments(draw, veil, {
+      {"a card whose veil begins before its bloom", {{{{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}, false, {{{-2, .5f, 0}, {.8f, .5f, 0}, {3, 0, 0}, {1, .9f, .7f, 1}}}}},
+  }, 16, .15);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A veil starts from light that is hundreds of times brighter, which is summed apart.
+TEST(GlowGpu, AVeilOfWhatMovesIsTheMeanOfItsMoments) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  loop::Finish f;
+  f.glare = .02f;
+  as_its_moments(draw, f, {
+      {"an arc crosses behind a post and a pane", {{{{-3.4f, .5f, 0}, {.2f, .2f, .1f}, {4, 0, 0}, kBlack, 900}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}, {{.6f, .5f, 1}, {.7f, .8f, .05f}, {}, {.02f, .02f, .02f, .1f}}}}},
+  }, 16, .15);  // they lie 10 px apart, and a veil is steepest beside its light
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

@@ -246,7 +246,8 @@ def each_by_content(kind: str, keys: list[str], make, sizes: list[int] | None = 
         """`result` as later runs have it, kept where it fits."""
         nonlocal room, wrote
         known = there(k) if checks else None
-        if kept is None or not known and getattr(result, "nbytes", 0) > room:
+        # A check keeps nothing new, which could push out what it compares the next one with.
+        if kept is None or not known and (checks or getattr(result, "nbytes", 0) > room):
             return result
         with _hushed(), contextlib.suppress(Refused):  # of a store that can't be written to: then it is made each time
             pack = Packed.of(result, None)
@@ -265,6 +266,7 @@ def each_by_content(kind: str, keys: list[str], make, sizes: list[int] | None = 
         else:
             room -= found[0].size()
             yield k, found[1]
+            found = None  # not held while others are made
     try:
         while missing:
             some, size = [], 0
@@ -273,12 +275,14 @@ def each_by_content(kind: str, keys: list[str], make, sizes: list[int] | None = 
                 some.append(missing.pop(0))
             began = time.perf_counter()
             made = list(make(some))
+            if len(made) != len(some):
+                raise ValueError(f"{len(made)} {kind} were made of {len(some)}")
             seconds = (time.perf_counter() - began) / len(some)
             while some:  # each is let go before the next ones are made
                 k = some.pop()
                 yield k, packed(k, made.pop(), seconds)
     finally:
-        if wrote:
+        if wrote and len(keys) > 1:  # it reads the whole directory: too much for each of many that are made alone
             with _hushed():
                 kept.settle(.25 * holds())
 

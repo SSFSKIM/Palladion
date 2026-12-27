@@ -13,8 +13,43 @@ uint4 filmOver(uint4 words, float4 film) {
     if (film.a == 0.0) return words;
     const float through = 1.0 - film.a;
     const float4 o = float4(unpackHalf2(words.x), unpackHalf2(words.y)) * through;
-    const float3 l = float3(unpackHalf2(words.z), unpackHalf2(words.w).x) * through + film.rgb;
-    return uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + film.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
+    const float2 last = unpackHalf2(words.w);
+    const float3 l = float3(unpackHalf2(words.z), last.x) * through + film.rgb;
+    const float c = last.y > 0.0 ? through * last.y + (o.a + film.a) * lightLuminance(film.rgb) : 0.0;  // endSample's
+    return uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + film.a), packHalf2(l.r, l.g), packHalf2(l.b, c));
+}
+#endif
+
+#if defined(VIEW_IDS) && (defined(VIEW_AIR) || defined(VIEW_CARDS))
+// Over a pixel's words the lines, the farther of their two pictures first, and what is flat behind, between and before them. A pixel with
+// a list has them among its layers (lines_over.slang). `left`: of what each sample had, what all that lets through. False where there is
+// none. What is flat has one place here that asks for it: each is a kernel's worth of code, and three of them took a compiler most of an hour.
+bool laidOver(int2 p, bool lines, inout uint4 words[4], out float4 left) {
+    left = 1.0;
+    bool some = false;
+#ifdef VIEW_AIR
+    LineSpot light = (LineSpot)0, drawn = (LineSpot)0;
+    if (lines) light = lineAt(0u, p), drawn = lineAt(1u, p);
+    const uint far = light.area > 0.0 && (drawn.area <= 0.0 || light.z <= drawn.z) ? 0u : 1u;
+    [loop] for (uint k = 0; k < 3; ++k) {
+        const uint which = (k ^ far) & 1u;
+        const LineSpot l = which == 0u ? light : drawn;
+        if (k < 2u && l.area <= 0.0) continue;
+#ifdef VIEW_CARDS
+        float4 those;
+        flatTo = k < 2u ? l.z : 2.0;
+        if (flatsOver(p, words, those)) some = true;
+        left *= those, flatFrom = flatTo;
+#endif
+        if (k < 2u) lineOver(which, l, p, words, left), some = true;
+    }
+#ifdef VIEW_CARDS
+    flatFrom = -1.0;  // for the next pixel of this thread
+#endif
+#else
+    some = flatsOver(p, words, left);
+#endif
+    return some;
 }
 #endif
 
@@ -26,8 +61,13 @@ void resolvePixel(int2 p, bool alone = false) {
 #ifdef VIEW_AIR
     wordsInAir(p, words);
 #endif
-#ifdef VIEW_CARDS
-    if (alone) flatsOver(p, words);
+#if defined(VIEW_AIR) || defined(VIEW_CARDS)
+    float4 left;
+#ifdef VIEW_AIR
+    if (alone) laidOver(p, !linesLater(), words, left);
+#else
+    if (alone) laidOver(p, false, words, left);
+#endif
 #endif
 #ifndef VIEW_OPAQUE_ONLY
     if (filmed())
@@ -52,7 +92,7 @@ void resolvePixel(int2 p, bool alone = false) {
 [numthreads(64, 1, 1)]
 void csLeftPixels(uint3 t : SV_DispatchThreadID) {
     int2 p;
-    if (leftPixel(gRes.left, t.xy, p)) resolvePixel(p);
+    if (leftPixel(gRes.left, t.xy, gRes.width, gRes.firstRow, p)) resolvePixel(p);
 }
 #else
 // A kernel that asks what the air holds does every pixel itself.
@@ -77,7 +117,7 @@ bool resolveWhole(int2 p) {
 #ifndef VIEW_OPAQUE_ONLY
     w = filmOver(w, film);
 #endif
-    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
+    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), unpackHalf2(w.w).y, 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
     return true;
 }
 #endif
@@ -230,6 +270,30 @@ void csJoinCards(uint3 t : SV_DispatchThreadID) {
     if (links == 0u) return;
     const uint more = flatsJoin(int2(p), cell, links);
     if (more != 0u) gRes.heads[cells + cell] = links + more;
+}
+// After a resolve that knows of no cards, engine.lit3d's, and the edges cleaned: over what is stored of each pixel without a list,
+// with the frame's lines, which lie before some of them and behind others (kLinesLater).
+// A cleaned one has the areas of its surfaces, which show through a card as its samples do (areasBehind).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csCardsOver(uint3 t : SV_DispatchThreadID) {
+    const int2 p = int2(t.xy);
+    const uint2 size = gScene.step[0].size.xy;
+    if (any(t.xy >= size) || gRes.heads[cellCount(size) + cellOf(t.xy, size.x)] != 0u) return;
+    const bool cards = flatsNear(p);
+    bool lines = false;
+#ifdef VIEW_AIR
+    gWalk.count = gWalk.met = 0u;  // endSample's
+    lines = linesLater() && (lineAt(0u, p).area > 0.0 || lineAt(1u, p).area > 0.0);
+#endif
+    if (!cards && !lines) return;
+    uint4 words[4];
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        Acc acc = emptyAcc();
+        words[s] = endSample(acc, p, s);
+    }
+    float4 left;
+    if (laidOver(p, lines, words, left)) storePixel(words, p, kNoDraw, true, left);
 }
 #endif
 #endif

@@ -3,7 +3,9 @@
 // and what the GPU's own mixing of every row is tested against.
 #pragma once
 #include <array>
+#include <bit>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -62,6 +64,22 @@ struct GridTexture {
   }
 };
 
+/// The smaller copies beside a grid's numbers in its texture, for who reads the mean over many places: in level l a number for
+/// each 2^l x 2^l places, the mean of those that are there, up to one for them all. The levels follow one another below the
+/// numbers, or to the right of them where the grid is higher than wide. shaders/package/palladion/shader.slang and
+/// shaders/fields/held.slang have the same.
+struct GridCopies {
+  std::uint32_t levels = 0;             // 0: none, where the grid has three axes, is a single place, or has no room for them
+  std::uint32_t width = 1, height = 1;  // the texture's then, the numbers and their copies
+
+  static GridCopies of(const GridTexture& grid);
+  /// Where level `l`, 1 or more, begins: along the side on which they follow one another, `n` places long.
+  static std::uint32_t along(std::uint32_t n, std::uint32_t l) {
+    const std::uint32_t whole = std::bit_ceil(n);  // of which level l, (n - 1 >> l) + 1 long, has whole >> l
+    return whole - (2 * whole >> l);
+  }
+};
+
 /// A float of 16 bits.
 float half_value(std::uint16_t bits);
 
@@ -110,6 +128,8 @@ class RowTable {
   bool there(std::uint32_t row, Moment m) const { return samples() == 0 || place(m.k, row) != kNone; }
   /// The values of a Constant or a Sampled column at a row that is there, as many as it is wide.
   void value(std::uint32_t column, std::uint32_t row, Moment m, std::span<double> out) const;
+  /// The same at every row, one after another: not a number where it is not there.
+  void values(std::uint32_t column, Moment m, std::span<double> out) const;
 
   struct Numbers {  // a ColumnData's
     const float* f = nullptr;
@@ -190,13 +210,13 @@ class RowTable {
   std::unique_ptr<Kept> kept_ = std::make_unique<Kept>();
 };
 
-/// What decides the rows that a Copies draws, beside the tables' own numbers: the expressions of every column that it needs,
-/// of what its surfaces have by the row and of its tables' times, and those tables.
+/// What decides the rows that a Copies, a Lines or a Cloud draws, beside the tables' own numbers: the expressions of every column that
+/// it needs, of what a Copies' surfaces have by the row and of its tables' times, and those tables.
 struct RowSources {
   std::vector<std::uint32_t> outputs;
   std::vector<std::uint32_t> tables;
 };
-RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t copies);
+RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t user);
 
 /// What has to be worked out for every row, and in which order, so that some columns have values: for who works out all
 /// rows at once, on a GPU.
@@ -215,7 +235,9 @@ struct RowPlan {
     // Column leaves name one of `uses`, a component of an earlier value.
     std::shared_ptr<const Graph> graph;
     std::vector<std::uint32_t> outputs;
-    std::vector<std::uint32_t> leaves;  // a read of the composition, or kNone for time
+    std::vector<std::uint32_t> leaves;  // a read of the composition, kNone for time, or kAhead and which output of `ahead`
+    static constexpr std::uint32_t kAhead = 1u << 31;
+    std::shared_ptr<const Program> ahead;  // what one number says for every row, worked out on the CPU in 64 bits
     struct Use {
       std::uint32_t value = 0, component = 0;
       bool operator==(const Use&) const = default;
@@ -242,6 +264,9 @@ struct RowAsk {
   /// Where a copy stands and which child it is. Without it what was wanted is kept as it is.
   using Placing = eval::Placing;
   std::optional<Placing> placing;
+  /// Of what is kept as it is: which of the plan's `wanted` is a place counted from `origin`, kNone for none.
+  std::uint32_t counted = kNone;
+  std::array<double, 3> origin{};
 };
 class RowTables;
 /// What a frame asks of it.
@@ -256,49 +281,61 @@ struct RowWork {
   RowTable::Moment moment(std::uint32_t step, std::uint32_t table) const;
 };
 
-/// Every table of a package, with its columns' formulas. What a copied surface has by the copy's row is one more column of
-/// the table, after its own.
+/// Every table of a package, with its columns' formulas. What a copied node has by the copy's row is one more column of the
+/// table, after its own.
 class RowTables {
  public:
   /// Of a package that passed the checks; `graph` is package_graph's. An error for one that has not.
   static std::optional<RowTables> open(const schema::ScenePackage& package, const Graph& graph, const PackageResources& resources,
                                        std::string& error);
 
-  /// An instant of the scene: its time, and the value of every read there (Point::reads).
+  /// An instant of the scene: its time, the value of every read there (Point::reads), and of each table, in the order of
+  /// `nodes`, the seconds along its samples: its node's SampleTime. Without those each is at the scene's time.
   struct Instant {
     std::int64_t flicks = 0;
     std::span<const double> reads;
+    std::span<const double> along;
   };
+
+  /// The tables' nodes, ascending.
+  const std::vector<std::uint32_t>& nodes() const { return nodes_; }
 
   const RowTable* table(std::uint32_t node) const;
   /// Where the instant lies along the table's samples.
   RowTable::Moment moment(std::uint32_t node, const Instant& at) const;
   /// The values of any column at a row, as many as it is wide; false where there is no such row or it is not there.
   bool value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const;
+  /// The same at every row, one after another, worked out a row at a time: not a number where it is not there.
+  void values(std::uint32_t node, std::uint32_t column, const Instant& at, std::span<double> out) const;
+  /// take(row, values) of every row that is there: of these columns, one after another.
+  void each(std::uint32_t node, std::span<const std::uint32_t> columns, const Instant& at, const std::function<void(std::uint32_t, std::span<const double>)>& take) const;
   /// What decides the values of a column at every row, a formula's by its graph, its time where it has it, and what it reads.
   ir::Hash key(std::uint32_t node, std::uint32_t column, const Instant& at) const;
   /// What decides which rows are there.
   ir::Hash rows_key(std::uint32_t node, const Instant& at) const;
 
-  /// The column that holds a property of a copied surface that each copy has its own of, of its Copies' table; kNone where it
-  /// is one for all.
+  /// The column that holds a property of a copied node that each copy has its own of, or the ShaderElement of a value of a
+  /// copied surface's shader, of its Copies' table; kNone where it is one for all.
   std::uint32_t own(std::uint32_t node, schema::PropertyId property) const;
   /// `wanted`: tables and columns.
   /// `itself`: beside those, the row itself of this table (Of::Row), the last wanted.
   RowPlan plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted, std::uint32_t itself = kNone) const;
   /// What a Copies needs for its places, `children` of its children being content; and to keep some columns of a table.
   RowAsk placing(const schema::Copies& copies, std::uint32_t children) const;
-  RowAsk keeping(std::uint32_t table, std::span<const std::uint32_t> columns) const;
+  /// `place`: which of `columns` is a place to be counted from its table's origin (RowTable::origin), a formula's from 0.
+  RowAsk keeping(std::uint32_t table, std::span<const std::uint32_t> columns, std::uint32_t place = kNone) const;
   /// `ask` at the instants of a shutter's steps.
   static RowWork work(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask, std::span<const Instant> steps);
+  bool stored(std::uint32_t node, std::uint32_t column) const { return !tables_.at(node).formulas[column]; }  // constants or samples
   schema::ColumnKind kind(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).kinds[column]; }
   std::uint32_t width(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).widths[column]; }
 
  private:
   friend class RowWorking;
+  friend class RowColumns;  // cpp/eval/src/row_columns.h
   struct Leaf {
-    enum class Kind : std::uint8_t { Time, Read, Column, Table } kind;
-    std::uint32_t index = 0;  // Read, Column: the composition's
+    enum class Kind : std::uint8_t { Time, Read, Column, Table, Ahead } kind;
+    std::uint32_t index = 0;  // Read, Column: the composition's; Table: the graph's own name of it; Ahead: the output of `ahead`
     ir::Hash hash;            // Table: a sampled function's
   };
   struct Formula {
@@ -307,6 +344,7 @@ class RowTables {
     std::shared_ptr<const Graph> part;  // it: the index of a leaf is its place in `leaves`
     std::vector<std::uint32_t> outputs;
     std::vector<Leaf> leaves;
+    std::shared_ptr<const Program> ahead;  // of the moment alone, its leaves of Kind::Ahead (scales.h without_scales)
     bool numbers = false;  // it reads the author's number of the row
   };
   struct Held {
@@ -314,7 +352,7 @@ class RowTables {
     std::vector<std::optional<Formula>> formulas;  // by column
     std::vector<schema::ColumnKind> kinds;
     std::vector<std::uint32_t> widths;
-    std::shared_ptr<const Program> along;  // sample_time's
+    std::uint32_t nth = 0;  // among `nodes`
   };
   struct Values;   // what a formula's Column leaves read
   struct Working;  // of one instant: what was worked out for it already, since several leaves lead to one column
@@ -322,9 +360,14 @@ class RowTables {
   ir::Hash key(std::uint32_t node, std::uint32_t column, Working& w) const;
 
   std::map<std::uint32_t, Held> tables_;
+  std::vector<std::uint32_t> nodes_;
   std::vector<schema::ColumnReadT> reads_;
   std::map<std::pair<std::uint32_t, schema::PropertyId>, std::uint32_t> own_;
 };
+/// The instant at which a node's rows are asked for, `along` the node's own (EvaluatedNode::along), none where no sample is in them.
+inline RowTables::Instant rows_at(std::int64_t flicks, std::span<const double> reads, const std::shared_ptr<const std::vector<double>>& along) {
+  return {flicks, reads, along ? std::span<const double>(*along) : std::span<const double>{}};
+}
 
 /// RowTables::work step by step, for who has a step's reads only while it stands at that step. One step at least.
 class RowWorking {
