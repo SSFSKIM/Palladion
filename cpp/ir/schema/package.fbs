@@ -2914,9 +2914,10 @@ table SentLight {
   frames:[long] (id: 3);         // the moments, ascending. Of two that are neighbours the first holds until the second
   numbers:ResourceRef (id: 4);   // a ColumnData of singles: by moment, then light, then place, then colour, then a, b and c
   near:double = 1.2 (id: 5);     // above 0: what stands nearer to a surface than this keeps some of it off
-  /// Of each stretch in which nothing that they follow moves its first and its last frame, ascending and apart. There the
-  /// numbers keep still until the last one ends, and the way from a moment to the next is even in the time that is left.
-  rests:[long] (id: 6);
+  /// Of all that moves from a moment to the next, how much has by the start of each frame from the first moment to the last, 0 to
+  /// 1: that far the numbers have gone on from the one's to the next's. Between two frames evenly, but where the second one is
+  /// one of Baked.jumps: there not before it starts.
+  gone:[float] (id: 6);
 }
 
 /// What a field of a shader's Params holds.
@@ -2991,6 +2992,9 @@ table Baked {
   shaders:[BakedShader] (id: 9);
   shader_build:ShaderBuild (id: 10);     // present where `shaders` is
   sent_light:SentLight (id: 11);         // present where a light of the scene asks for it (an automatic Fill; a Sky or an Environment that casts)
+  /// Of a scene with a Camera and Surfaces, the frames at whose start something of it is not where it would be by going on evenly
+  /// from the frame before: it comes or goes, it steps, the camera cuts, a lamp is switched (cpp/eval watch.h). Ascending.
+  jumps:[long] (id: 12);
 }
 
 table BuildInfo {

@@ -1,0 +1,36 @@
+// Every frame of a 3D scene beside the one before it, by its values alone and without drawing anything: how much has moved, and
+// at which frames something doesn't go on evenly from the one before.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "palladion/ir/container.h"
+
+namespace palladion::eval {
+
+struct SceneWatch {
+  /// By frame: how much has moved since the frame before of all that light meets, about as a share of what is seen of it; 0 where
+  /// nothing has. The brightness of lamps and the camera are no part of it.
+  std::vector<float> moved;
+  /// Ascending: f is one where a thing comes or goes, or where one (the camera, a lamp and how bright it is, a surface, a cutter)
+  /// changes by far more from f - 1 to f than it does before and after that: a step of a track or of a formula, a cut. What moves
+  /// fast and evenly doesn't jump. A surface whose formula jumps within itself, and a shader's picture, are not looked into.
+  std::vector<std::int64_t> jumps;
+};
+/// Both empty for one frame, or where the scene has no camera.
+SceneWatch watch_scene(const ir::Container& package, unsigned threads = 0);
+
+/// The jumps that a built package holds (package.fbs, Baked.jumps).
+inline std::span<const std::int64_t> jumps(const schema::ScenePackage& package) {
+  const auto* held = package.baked() ? package.baked()->jumps() : nullptr;
+  return held ? std::span(held->data(), held->size()) : std::span<const std::int64_t>();
+}
+/// Whether one lies between two frames: what holds at one of them doesn't at the other.
+inline bool jumps_between(std::span<const std::int64_t> jumps, std::int64_t a, std::int64_t b) {
+  const auto first = std::ranges::upper_bound(jumps, std::min(a, b));
+  return first != jumps.end() && *first <= std::max(a, b);
+}
+
+}  // namespace palladion::eval

@@ -362,7 +362,7 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
     return ir::parse_container(file, ir::Verify::Full, d);
   };
   const auto same = [](const SentLight& a, const SentLight& b) {
-    return a.places == b.places && a.reaches == b.reaches && a.near == b.near && a.frames == b.frames && a.numbers == b.numbers && a.rests == b.rests && a.lights.size() == b.lights.size();
+    return a.places == b.places && a.reaches == b.reaches && a.near == b.near && a.frames == b.frames && a.numbers == b.numbers && a.gone == b.gone && a.lights.size() == b.lights.size();
   };
   for (const bool moves : {false, true}) {
     KeptSentLight kept;
@@ -437,6 +437,117 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
     for (const auto& g : got) EXPECT_TRUE(g && same(*got[0], *g));
     EXPECT_EQ(kept.counts().found, before + 3);
     EXPECT_EQ(kept.counts().held, held + 1);
+  }
+}
+
+// A jump is where a thing doesn't go on evenly from the frame before: a step of a formula or of a track, what comes or goes, a cut of
+// the camera, a lamp that is switched. An even way is none, however fast, nor where one begins or ends.
+TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
+  using Jumps = std::vector<std::int64_t>;
+  struct Case {
+    const char* what;
+    Jumps jumps;
+    bool moves;  // what the light meets
+    std::function<void(Package&, std::uint32_t thing, std::uint32_t sun)> make;
+  };
+  const auto from = [](Package& s, double frame, double before, double after) { return select(lt(s.b.time() * 60.0, s.b.constant(frame - .5)), s.b.constant(before), s.b.constant(after)); };
+  const std::vector<Case> cases{
+      {"nothing", {}, false, [](Package&, std::uint32_t, std::uint32_t) {}},
+      {"a formula steps", {40}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({from(s, 40, -1, 1).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"on its way", {33}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(from(s, 33, -1, 1) + s.b.time()).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"fast and even", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(s.b.time() * 20.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"it begins to move, and ends", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(min(max(s.b.time(), s.b.constant(.2)), s.b.constant(.7)) * 4.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"it comes, and goes", {20, 64}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({(from(s, 20, 0, 1) - from(s, 64, 0, 1)).id})); }},
+      {"it fades in", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({min(max(s.b.time() - .3, s.b.constant(0)), s.b.constant(1)).id})); }},
+      {"another colour", {65}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::BaseColor, expr({from(s, 65, .1, .8).id, s.b.constant(.2).id, s.b.constant(.2).id})); }},
+      {"the camera cuts", {32}, false, [&](Package& s, std::uint32_t, std::uint32_t) { s.base(1, P::Translation, expr({from(s, 32, 0, 2).id, s.b.constant(0).id, s.b.constant(5).id})); }},
+      {"the sun is switched on", {31}, false, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Illuminance, expr({from(s, 31, 0, 8).id})); }},
+      {"it grows light", {}, false, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Illuminance, expr({(s.b.time() * 8.0).id})); }}};
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    Package s;
+    s.camera();
+    s.base(1, P::Translation, constant({0, 0, 5}));
+    const auto thing = s.mesh(0);
+    s.base(thing, P::Translation, constant({0, 0, 1}));
+    s.t().root = s.frames(80);
+    const auto sun = s.light();
+    s.base(sun, P::Illuminance, constant({8}));
+    c.make(s, thing, sun);
+    const auto b = build(s);
+    ASSERT_TRUE(b) << refusal(s);
+    const auto held = jumps(*b->container->package());
+    EXPECT_EQ(Jumps(held.begin(), held.end()), c.jumps);
+    const SceneWatch by_one = watch_scene(*b->container, 1), by_more = watch_scene(*b->container, 5);
+    EXPECT_EQ(by_one.moved, by_more.moved);
+    EXPECT_EQ(by_one.jumps, by_more.jumps);
+    ASSERT_EQ(by_one.moved.size(), 80u);
+    EXPECT_EQ(std::ranges::any_of(by_one.moved, [](float x) { return x > 0; }), c.moves);
+  }
+  const std::vector<std::int64_t> at{4, 9};
+  EXPECT_TRUE(jumps_between(at, 3, 4));
+  EXPECT_TRUE(jumps_between(at, 4, 3));
+  EXPECT_FALSE(jumps_between(at, 4, 8));
+  EXPECT_FALSE(jumps_between(at, 9, 9));
+  EXPECT_FALSE(jumps_between(at, 9, 12));
+}
+
+// What a thing sends on is where the thing is: at a jump it goes over from one frame to the next, and before and after it keeps still.
+// A lamp's light is sent back from the frame at which it comes on.
+TEST(SentLight, WhatIsSentOnJumpsWithTheThing) {
+  const auto light = [](bool switched, double red) {
+    Package s;
+    s.camera();
+    s.base(1, P::Translation, constant({0, 0, 5}));
+    const auto floor = s.mesh(0), thing = s.mesh(0);
+    s.base(floor, P::Scale, constant({6, 6, 1}));
+    s.base(thing, P::BaseColor, constant({red, .1, .1}));
+    const E t = s.b.time() * 60.0, late = lt(s.b.constant(36.5), t);
+    s.base(thing, P::Translation, switched ? constant({0, 0, 1}) : expr({select(late, s.b.constant(2), s.b.constant(-2)).id, s.b.constant(0).id, s.b.constant(1).id}));
+    s.t().root = s.frames(64);
+    const auto sun = s.light();
+    s.base(sun, P::Illuminance, switched ? expr({select(late, s.b.constant(8), s.b.constant(0)).id}) : constant({8}));
+    automatic(s);
+    auto b = build(s);
+    EXPECT_TRUE(b) << (b ? "" : refusal(s));
+    return b;
+  };
+  {
+    const auto b = light(false, .9);
+    ASSERT_TRUE(b);
+    std::string error;
+    const auto sent = held_sent_light(*b->container, error);
+    ASSERT_TRUE(sent) << error;
+    ASSERT_GT(sent->frames.size(), 1u);
+    const auto e = evaluator(*b);
+    const auto at = [&](std::int64_t time) {
+      const auto [one, next, share] = sent->between(e->grid(), time);
+      std::vector<float> out;
+      for (std::size_t l = 0; l < sent->lights.size(); ++l)
+        for (std::size_t k = 0; k < sent->places.size(); ++k)
+          for (std::size_t c = 0; c < 3; ++c)
+            for (std::size_t x = 0; x < SentLight::kNumbers; ++x) {
+              const float a = sent->at(one, l, k)[c][x], z = sent->at(next, l, k)[c][x];
+              out.push_back(a + (z - a) * float(share));
+            }
+      return out;
+    };
+    const auto before = at(0), after = at(e->grid().frame_start(63));
+    EXPECT_NE(before, after);
+    for (const std::int64_t f : {1, 20, 35, 36}) EXPECT_EQ(at(e->grid().frame_start(f)), before) << f;
+    EXPECT_EQ(at(e->grid().frame_start(37) - 1), before);  // the last step of a shutter that is open all the while
+    for (const std::int64_t f : {37, 38, 50, 62}) EXPECT_EQ(at(e->grid().frame_start(f)), after) << f;
+  }
+  {
+    const auto b = light(true, .9);
+    ASSERT_TRUE(b);
+    std::string error;
+    const auto sent = held_sent_light(*b->container, error);
+    ASSERT_TRUE(sent) << error;
+    EXPECT_EQ(sent->frames.size(), 1u);  // for each lux it is the same all the while
+    float most = 0;
+    for (std::size_t k = 0; k < sent->places.size(); ++k) most = std::max(most, sent->at(0, 0, k)[0][0]);
+    EXPECT_GT(most, .01F);
   }
 }
 
