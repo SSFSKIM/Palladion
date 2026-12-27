@@ -297,26 +297,29 @@ def test_a_slow_turn_that_begins_in_a_change_goes_as_one_that_comes_to_it(pld_ir
 
 #: A lock that hangs before a head drawn from one side alone, by what it is drawn as and whether other hair is there.
 LOCKS = {"drawn": lambda: [tuft(.55)], "drawn, of a line": lambda: [tuft(.55, fill_opacity=0, stroke_width=4, stroke_color="#5a3020")],
-         "painted": lambda: [painted(tuft(.55), size=(1.2, 1.2), at=(.6, 1.4))], "two": lambda: [tuft(-.5), tuft(.55)], "beside the head": lambda: [flat([(1.0, .2), (1.35, .3), (1.3, -.9), (1.05, -.5)], "#5a3020")]}
+         "painted": lambda: [painted(tuft(.55), size=(1.2, 1.2), at=(.6, 1.4))],
+         "painted thin": lambda: [P.ImageMobject(np.full((12, 20, 4), (90, 48, 32, 95), np.uint8), height=.6).move_to((.55, 1.5, 0))], "a strand": lambda: [flat([(.5, 1.1), (.503, 1.1), (.703, 1.9), (.7, 1.9)], "#5a3020")],
+         "two": lambda: [tuft(-.5), tuft(.55)], "beside the head": lambda: [flat([(1.0, .2), (1.35, .3), (1.3, -.9), (1.05, -.5)], "#5a3020")]}
 
 
 def hair(v) -> list:
     return [p for p in v._front.get_family() if getattr(p, "_bent", None) is not None]
 
 
+@pytest.mark.parametrize("pose", [{}, {"nod": .3}, {"nod": -.3, "tilt": .25}])
 @pytest.mark.parametrize("on", [0, 1])
 @pytest.mark.parametrize("lock", LOCKS)
-def test_a_lock_that_one_view_alone_has_is_within_the_head_where_the_next_comes(lock, on) -> None:
-    """The next has no hair at all, so what stood out would be off the head at once."""
+def test_a_lock_that_one_view_alone_has_is_within_the_head_where_the_next_comes(lock, on, pose) -> None:
+    """The next has no hair at all, so what stood out would be off the head at once, however that is held."""
     made = lambda k, *hair: view((0, .6)[k]).add(*hair, over=1.25, loose=SWAY) if hair else view((0, .6)[k])  # noqa: E731
     h = P.Head(*(made(k, *LOCKS[lock]()) if k == on else made(k) for k in (0, 1)), mirrored=False)
     (at, *_), = h._met
     v, other = h.views[on], h.views[1 - on]
     for turn in (at, at + .02 * (1, -1)[on]):
-        h.set(turn=turn)._settle()
+        h.set(turn=turn, **pose)._settle()
         for path in hair(v):
             if now([path.node.base("visible")], "a lock")[0]:
                 assert np.mean(within(lies(path), lies(other._skin[0]))) > .9, turn
-    h.set(turn=(0, .6)[on])._settle()
+    h.set(turn=(0, .6)[on], nod=0, tilt=0)._settle()
     for path, drawn in zip(hair(v), hair(made(on, *LOCKS[lock]())), strict=True):
         assert np.allclose(lies(path).max(0), lies(drawn).max(0), atol=1e-6) and now([path.node.base("visible")], "a lock")[0]

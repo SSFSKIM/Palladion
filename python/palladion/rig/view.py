@@ -32,7 +32,7 @@ from .ending import ENDS, Ending, ended, ending
 from .face import LIP, LOWER, OPENING, OPENS, Run
 from .form import Form, Turn, _none
 from .head import MOST, POSES, Does, Face, _line, _ring
-from .meets import in_order, rows
+from .meets import Returning, in_order, rows
 from .neck import UnderJaw
 from .parts import Bent, bend
 from .reads import Pair, both, now, write
@@ -129,7 +129,8 @@ class Kept:
 
 class Beside(NamedTuple):
     """A view beside another in a head, the `nth`: `M`, `t` take its places to that one's; `swapped`: its left is that one's right. `toward`: for each way in which
-    something is laid on that one the `meets.Toward` by which it goes to this one, whether the values of that are this one's, and by which name. `turns`: how
+    something is laid on that one the `meets.Toward` by which it goes to this one, or `meets.Returning`, and by the values of which ways that is, whether those are
+    this one's, and by which name. `turns`: how
     that one and this are turned where the two change."""
 
     nth: int
@@ -222,8 +223,13 @@ class View:
         """Has what is laid on it go toward the views beside it. `made` keeps the outlines there are: its mirror picture goes the same ways."""
         self.beside = tuple(beside)
         for k, b in enumerate(self.beside):
+            (left, comes), its = self.opens_by(k), self.next(k)
+            opened = slice(OPENED, OPENED + len(its.own.opening)), comes
             if self.skin in b.toward:
-                b.toward[self.skin][0].opened = slice(OPENED, OPENED + len(self.next(k).own.opening)), self.opens_by(k)[1]
+                b.toward[self.skin][0].opened = opened
+            for goes, by in b.toward.values():
+                if isinstance(goes, Returning) and by[1:] == ((False, self.skin), (True, its.skin)):  # it lies on the skin, as much as that has of an open mouth then
+                    goes.mine.opened, goes.its.opened = (self._opened, 2 - left), opened
         for how, them in self.art.items():
             towards = [b.toward[how][0] for b in self.beside if how in b.toward]
             if not towards and how != self.skin:
@@ -361,8 +367,8 @@ class View:
 
     def _going(self, side: int, how: tuple) -> list[Pair]:
         """The values of the `Toward` by which what is laid on it so goes to a side."""
-        toward, others, what = self.beside[side].toward[how]
-        return [self._part_of("much", side, 0), self._part_of("much", side, 1), *(self._part_of("to", side, others, what, c) for c in range(len(toward) - 2))]
+        by = ((others, what, (self.next(side) if others else self).ways[what][0]) for others, what in self.beside[side].toward[how][1])
+        return [self._part_of("much", side, 0), self._part_of("much", side, 1), *(self._part_of("to", side, others, what, c) for others, what, way in by for c in range(len(way)))]
 
     def feature_by(self, whose: str, k: int) -> tuple[np.ndarray, list[Pair]]:
         """What moves the points of a feature's piece, and by which values. Where a view beside it has the same piece it goes into that one's shape, of a mouth
@@ -426,7 +432,7 @@ class View:
                     columns.append(np.c_[np.tile(middle[:, self.live[of]].mean(0), (len(rest), 1)), -matrix[:, live], at.mean(0) - rest])
                     values += [self._part_of("flat", side, name_, c) for name_, those in ((of, self.live[of]), (whose, live), (None, (0, 1))) for c in those]
                 if self.skin in b.toward:
-                    toward, others, what = b.toward[self.skin]
+                    toward, ((others, what),) = b.toward[self.skin]
                     goes = lambda way: rows(verbs, rest, way) if all_ is None else np.tile(rows(all_[0], all_[1], way)[all_[2]].mean(0), (len(rest), 1))  # noqa: E731
                     w, its_ = goes(toward), goes(self.own.way)
                     if whose == "mouth":  # the skin goes with that as it opens, and not the other way
@@ -551,7 +557,7 @@ class View:
                 out.append((np.concatenate([moved, *none]), _ring(points)))
         for k, b in enumerate(self.beside):
             its, theirs, (turn, turned) = self.next(k), b.called(part), b.turns
-            toward, others, what = b.toward.get(how, (None, False, None))
+            toward, ((others, what),) = b.toward.get(how, (None, ((False, None),)))
             has = its._opens(theirs) if theirs in its.pieces else {}
             for n, (jaw, places) in enumerate(opens.items()):
                 wide, them = list(has.items())[min(n, len(has) - 1)] if has else (Swung(0.0, 0.0), None)  # it opens as far in the one as in the other

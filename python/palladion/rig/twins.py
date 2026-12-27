@@ -12,7 +12,7 @@ import numpy as np
 from palladion.ir import schema_fb as fb
 
 from .bend import cubics
-from .meets import Lies, Met, drawn_back, looks
+from .meets import Lies, Met, Returning, drawn_back, looks
 from .parts import all_along
 from .sheet import _picture as picture_of
 
@@ -127,16 +127,12 @@ def small(them: Sequence) -> list[int]:
     return [k for k, (_, h, shape) in enumerate(them) if k != large(them) and picture_of(h) is None and np.sum(np.asarray(shape.verbs) == fb.PathVerb.MoveTo) == 1]
 
 
-def back(mine: Sequence, between: Met, way: int) -> dict:
-    """Where hair goes of which the other view has none that is drawn by itself, and what of it stands out of the head would be off that at once: back to its root,
-    within the outline that both heads have where they change. For the nth of mine as `onto` gives it."""
-    out = {}
+def back(mine: Sequence, goes: Returning, skins: Sequence[Lies], between: Met, way: int) -> None:
+    """Has hair of which the other view has none, and that is drawn by itself, go back each path to its own root, within the outline that both heads have where they
+    change: what of it stood out would be off that at once. The numbers of the paths are as `onto` has them; `skins` as `meets.returning`."""
     for k, (lies, _, shape) in enumerate(mine):
-        half = between.half(lies.there(shape.points), way)
-        if (goes := drawn_back(between.half(lies.there(all_along(shape.verbs, shape.points)), way), between.laid.outline)) is not None:
-            root, small = goes
-            out[k] = (small - 1) * (half - root) @ np.linalg.inv(lies.M).T
-    return out
+        if (within := drawn_back(between.half(lies.there(all_along(shape.verbs, shape.points)), way), between.laid.outline)) is not None:
+            goes.put(k, shape.points, skins, between, way, within)
 
 
 def onto(mine: Sequence, both: dict, between: Met, way: int, edges: Sequence[Met], near: float, hangs: bool) -> dict:
