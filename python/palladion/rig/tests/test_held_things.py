@@ -366,20 +366,22 @@ def test_a_hat_attached_to_a_figure_goes_by_its_acts(to, pld_ir, tmp_path) -> No
 
 
 def test_what_took_the_place_of_a_part_goes_on_with_the_figure(pld_ir, tmp_path) -> None:  # noqa: F811
-    """An act says values, whoever follows them: the star that stands for the face goes where that would have gone."""
-    def shown(replaced: bool) -> np.ndarray:
-        s, g = P.Scene(fps=FPS), girl()
-        face, star = P.Square(.4, key="face").move_to((0, 3.9, 0)), P.Square(.4, key="star").move_to((0, 3.9, 0))
-        g.add(face, on="head")
-        s.add(g)
-        s.play(P.Act(g, {.4: {"head": .4}}))
-        s.wait(.4)
-        s.play(P.ReplacementTransform(face, star) if replaced else P.Act(g, {.2: {"head": .4}}), run_time=.2)
-        s.play(P.Act(g, {.4: {"head": -.3, "body": .2}}))
-        s.play(g.animate.shift((.7, 0, 0)), run_time=.2)
-        s.wait(.1)
-        ev = Evaluated(pld_ir, s, tmp_path)
-        q = np.asarray(ev.points("star" if replaced else "face", len(ev.frames) - 1))[:, :2]
-        return (q.min(0) + q.max(0)) / 2
-
-    assert np.allclose(shown(True), shown(False), atol=2e-3)
+    """An act says values, whoever follows them: the star that stands for the face goes where that would have gone, as the patch does that lay with it."""
+    s, g = P.Scene(fps=FPS), girl()
+    face, patch, star = (P.Square(.4, key=key).move_to((0, 3.9, 0)) for key in ("face", "patch", "star"))
+    g.add(face, on="head")
+    g.add(patch, on="head")
+    s.add(g)
+    s.play(P.Act(g, {.4: {"head": .4}}))
+    s.wait(.4)
+    star.move_to(face)
+    s.play(P.ReplacementTransform(face, star), run_time=.2)
+    s.play(P.Act(g, {.4: {"head": -.3, "body": .2}}))
+    s.play(g.animate.shift((.7, 0, 0)), run_time=.2)
+    s.wait(.1)
+    ev, last = Evaluated(pld_ir, s, tmp_path), []
+    for k in range(round(1 * FPS) + 1, len(ev.frames)):
+        at = [(q.min(0) + q.max(0)) / 2 for name in ("star", "patch") for q in (np.asarray(ev.points(name, k))[:, :2],)]
+        assert np.allclose(*at, atol=2e-3), k
+        last.append(at[0])
+    assert np.linalg.norm(last[-1] - last[0]) > .5  # and it did go
