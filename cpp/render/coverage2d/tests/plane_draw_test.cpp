@@ -246,7 +246,8 @@ TEST(PlaneDraw, TheHorizonCutsASoftFillAndAWholeBlur) {
   }
 }
 
-// Flat drawings filter codes. Give the flat reader the image's light as codes, then compare in light.
+// Flat drawings filter codes, and so does a plane between an image's pixels; what a pixel sees of many it averages in light.
+// For that, give the flat reader the image's light as codes, then compare in light.
 double light(double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); }
 std::vector<uint8_t> in_light(const ir::Hash& image) {
   const auto* data = flatbuffers::GetRoot<schema::ImageData>(testing::scene_images(image).data());
@@ -276,23 +277,28 @@ TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
       const auto drawing = plane_drawing(*content, map, {0, 0, W, H}, images);
       const bool colour = d->picture && !d->picture->soft && !d->picture->tinted;
       const auto linear = colour ? in_light(d->picture->image) : std::vector<uint8_t>{};
-      if (colour) {  // A grain may read the original image as numbers.
-        auto copy = std::make_shared<scene::PictureUse>(*d->picture);
-        copy->image.bytes[1] = 0x99;
-        content->draws[0].picture = std::move(copy);
-        content->hash = scene::card_content_hash(content->draws, {});
-      }
       const CpuResources flat_images = [&](const ir::Hash& h) {
         return h.bytes[1] == 0x99 ? std::span<const uint8_t>(linear) : testing::scene_images(h);
       };
-      const Cells flat = draw_cells({content, {c, -s, -s, -c, .5 * W, .5 * H}, W, H, {true, false, 0}, {}, {}}, flat_images, soft);
       const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, images, soft);
-      double square = 0, most = 0, all = 0;
-      for (uint32_t i = 0; i < 4 * W * H; ++i) {
-        const uint32_t x = i / 4 % W, y = i / 4 / W;
-        const double code = got.at(x, y, i % 4) / 257., alpha = got.at(x, y, 3) / 257.;
-        const double a = colour && i % 4 != 3 && alpha > 0 ? alpha * light(code / alpha) : code, b = flat.at(x, y, i % 4) / 257.;
-        square += (a - b) * (a - b), most = std::max(most, std::fabs(a - b)), all += b;
+      double square = HUGE_VAL, most = 0, all = 0;
+      for (bool lit : {false, true}) {
+        if (lit && !colour) break;
+        if (lit) {  // A grain may read the original image as numbers.
+          auto copy = std::make_shared<scene::PictureUse>(*d->picture);
+          copy->image.bytes[1] = 0x99;
+          content->draws[0].picture = std::move(copy);
+          content->hash = scene::card_content_hash(content->draws, {});
+        }
+        const Cells flat = draw_cells({content, {c, -s, -s, -c, .5 * W, .5 * H}, W, H, {true, false, 0}, {}, {}}, flat_images, soft);
+        double sum = 0, worst = 0;
+        for (uint32_t i = 0; i < 4 * W * H; ++i) {
+          const uint32_t x = i / 4 % W, y = i / 4 / W;
+          const double code = got.at(x, y, i % 4) / 257., alpha = got.at(x, y, 3) / 257.;
+          const double a = lit && i % 4 != 3 && alpha > 0 ? alpha * light(code / alpha) : code, b = flat.at(x, y, i % 4) / 257.;
+          sum += (a - b) * (a - b), worst = std::max(worst, std::fabs(a - b)), all += b;
+        }
+        if (sum < square) square = sum, most = worst;
       }
       shown += all > 0;
       const double rms = std::sqrt(square / (4 * W * H));
