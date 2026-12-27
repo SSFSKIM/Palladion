@@ -1,0 +1,133 @@
+"""Two figures who do something together: hand in hand, and one who goes along with another's walk."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.figures import hand_in_hand
+from palladion.rig.tests.test_figure import values
+
+from .test_stage import FPS, file  # noqa: F401  (a fixture)
+
+
+def pair(file, small=.7, apart=.45):  # noqa: F811
+    mom, girl = P.Figure(file, alive=0), P.Figure(file, alive=0).scale(small, about_point=(0, 0, 0)).shift((apart, 0, 0))
+    s = P.Scene(fps=FPS)
+    s.add(mom, girl)
+    return s, mom, girl
+
+
+def joined(mom, girl, one="left hand", other="right hand"):
+    return {one: {"joins": girl[other]}}, {other: {"joins": mom[one]}}
+
+
+def watched(**parts) -> dict:
+    """Balls that go with parts of figures."""
+    out = {name: P.Sphere(radius=.01, key=name) for name in parts}
+    for name, part in parts.items():
+        part.add(out[name])
+    return out
+
+
+def palm(f, hand):
+    """Where the middle of a palm is and which way it looks, in the scene, at this line of the script."""
+    F, S, (A, b) = f.plain, f._state_now(), f._stands_at()
+    shape = F.hand(hand.split(" ")[0])
+    M = S.matrix(shape.bone)[0]
+    R = M[:3, :3] / np.linalg.norm(M[:3, 0]) @ np.asarray(F.rig.bones[shape.bone]["rest"], float)[:3, :3].T @ shape.frame
+    return A @ (M[:3, 3] + R @ shape.grip("palm", None)) + b, A @ R[:, 2] / np.linalg.norm(A[:, 0]), A @ R[:, 0] / np.linalg.norm(A[:, 0])
+
+
+@pytest.mark.parametrize("how", ["side by side", "a handshake"])
+def test_two_hands_lie_palm_to_palm_where_both_arms_reach(file, how):  # noqa: F811
+    s, mom, girl = pair(file)
+    hands = ("left hand", "right hand") if how == "side by side" else ("right hand", "right hand")
+    if how == "a handshake":
+        girl.shift((-.45, 0, 0)).rotate(math.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((0, -.6, 0))
+    a, b = joined(mom, girl, *hands)
+    s.play(P.Act(mom, {1: a}), P.Act(girl, {1: b}))
+    (p, n, along), (q, m, across) = palm(mom, hands[0]), palm(girl, hands[1])
+    long = float(np.linalg.norm(mom.plain.hand("left").knuckles - mom.plain.hand("left").wrist))
+    assert np.linalg.norm(p - q) < .4 * long and n @ m < -.98  # palm to palm
+    assert abs(along @ across) < .75  # and across each other, so that fingers come round edges
+    if how == "side by side":
+        assert n @ (0, 1, 0) > .8  # the taller one's looks back
+    at_rest = hand_in_hand.of(mom, hands[0], girl[hands[1]])
+    assert at_rest is hand_in_hand.of(girl, hands[1], mom[hands[0]])
+
+
+def test_they_stay_joined_as_both_walk_and_let_go(file, pld_ir, tmp_path):  # noqa: F811
+    s, mom, girl = pair(file)
+    a, b = joined(mom, girl)
+    parts = watched(one=mom["left hand"], other=girl["right hand"])
+    s.play(P.Act(mom, {1: a}), P.Act(girl, {1: b}))
+    go = P.Walk(mom, to=(.6, -2, 0))
+    s.play(go, P.Walk(girl, along=go))
+    s.play(P.Act(mom, {.7: {"left hand": {"at": None}}}), P.Act(girl, {.7: {"right hand": {"at": None}}}))
+    s.wait(.5)
+    rows = values(s, tmp_path, pld_ir)
+    far = np.linalg.norm(np.subtract(*(np.array([[float.fromhex(v) for v in r[k]["world"][12:15]] for r in rows]) for k in parts)), axis=1)
+    held = far[int(1.4 * FPS):int((1.4 + go.seconds) * FPS)]
+    assert np.ptp(held) < .012, (held.min(), held.max())
+    assert far[-1] > 1.5 * held.max()
+
+
+def test_it_goes_beside_another_a_little_after_it(file):  # noqa: F811
+    s, mom, girl = pair(file)
+    go = P.Walk(mom, to=(0, -2.5, 0))
+    with_ = P.Walk(girl, along=go)
+    off = girl._stands_at()[1] - mom._stands_at()[1]
+    t = np.linspace(0, go.seconds + 1, 200)
+    behind = np.array([with_.stands(x)[1][1] - go.stands(x)[1][1] for x in t])
+    fast = np.ptp([go.stands(x)[1][1] for x in t]) / go.seconds
+    assert .1 * fast < behind.max() < .5 * fast and behind.min() > -.01
+    assert np.allclose(with_.after[1] - go.after[1], off, atol=1e-6)
+    assert with_.steps > go.steps  # its legs are the shorter ones
+    s.play(go, with_)
+    assert np.allclose(girl._stands_at()[1] - mom._stands_at()[1], off, atol=1e-6)
+
+
+@pytest.mark.parametrize("first", ["the one who leads", "the one who comes along"])
+def test_a_walk_beside_another_is_worked_out_anew_with_it(file, first):  # noqa: F811
+    s, mom, girl = pair(file)
+    go = P.Walk(mom, to=(0, -2.5, 0))
+    with_ = P.Walk(girl, along=go)
+    s.play(P.Walk(mom, by=.5), P.Walk(girl, by=.5))  # both stand elsewhere than when those were made
+    off = girl._stands_at()[1] - mom._stands_at()[1]
+    s.play(*((go, with_) if first == "the one who leads" else (with_, go)))
+    assert np.allclose(mom._stands_at()[1], (0, -2.5, 0), atol=1e-6)
+    assert np.allclose(girl._stands_at()[1] - mom._stands_at()[1], off, atol=1e-6)
+
+
+def test_it_is_turned_as_the_one_it_goes_with_and_goes_back_with_it(file):  # noqa: F811
+    s, mom, girl = pair(file)
+    go = P.Walk(mom, to=(2, -1, 0))
+    with_ = P.Walk(girl, along=go)
+    assert np.allclose(with_.after[0] / .7, go.after[0], atol=1e-6)
+    assert np.allclose(np.linalg.solve(go.after[0], with_.after[1] - go.after[1]), np.linalg.solve(go.stood[0], with_.stood[1] - go.stood[1]), atol=.01)
+    _, mom, girl = pair(file)
+    back = P.Walk(mom, by=-1)
+    with_ = P.Walk(girl, along=back)
+    assert np.allclose(with_.after[1] - with_.stood[1], (0, 1, 0), atol=.01) and np.allclose(with_.after[0], with_.stood[0], atol=1e-6)
+
+
+def test_what_two_refuse(file):  # noqa: F811
+    s, mom, girl = pair(file)
+    go = P.Walk(mom, by=1)
+    with pytest.raises(ValueError, match="where that one does"):
+        P.Walk(girl, along=go, to=(1, 1, 0))
+    with pytest.raises(TypeError, match="of another figure"):
+        P.Walk(mom, along=go)
+    with pytest.raises(ValueError, match="nowhere to go"):
+        P.Walk(P.Figure(file), along=P.Walk(P.Figure(file), facing=2.0))
+    with pytest.raises(ValueError, match="hand of another figure"):
+        girl.pose({"right hand": {"joins": P.Dot()}})
+    with pytest.raises(ValueError, match="`palm` beside it"):
+        girl.pose({"right hand": {"joins": mom["left hand"], "palm": "up"}})
+    with pytest.raises(ValueError, match="say `at`"):
+        girl.pose({"right hand": {"joins": mom["left shoulder"]}})

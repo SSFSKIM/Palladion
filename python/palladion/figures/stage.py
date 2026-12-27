@@ -2080,6 +2080,8 @@ class Figure(Hands, Posable, SpaceHandle):
 
     def _state_there(self, still):
         values = {c: v for c, v in self._starts([]).items() if c[0] != "holds" and not (still and c[0] == "gaze")}
+        if still is True:  # where two are joined goes by where they are but for that
+            values = {c: v for c, v in values.items() if not (isinstance(c[1], tuple) and len(c[1]) > 1 and isinstance(c[1][1], Goal) and isinstance(c[1][1].at, Meets))}
         _looks_ahead(values)
         values, _ = self._numbered(values)
         values |= {("walk", n): v for n, v in self._turned_now().items()}
