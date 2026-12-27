@@ -39,7 +39,7 @@ struct BodyHead {
   std::uint32_t pad2;
 };
 static_assert(sizeof(BodyHead) == 80);
-inline constexpr std::uint32_t kGrid = 88, kSlices = 11, kLevels = 3, kCellVolumes = 6, kWays = 48, kLookBytes = 5 * 33 * 129 * 20 + 33 * 68;
+inline constexpr std::uint32_t kGrid = 88, kSlices = 11, kLevels = 3, kCellVolumes = 6, kWays = 48, kLookBytes = 5 * 33 * 129 * 20 + 33 * 68 + 33 * 129 * 12;
 inline constexpr std::uint32_t kVolumeWidth = kGrid * kSlices, kVolumeHeight = kGrid * (kGrid / kSlices), kLevelsHeight = kVolumeHeight + kVolumeHeight / 4 + kVolumeHeight / 16;
 }  // namespace abi
 

@@ -157,7 +157,7 @@ void csNear(uint3 t : SV_DispatchThreadID) {
     PointNear o = { packNear(float4(0, 0, 0, -8)), packNear(float4(0, 0, 0, -8)), 0xffffffffu };
     if (!placed(g.rows, i, here) || !placed(g.rows, k + 1u < each ? i + 1u : i - 1u, beside)) { g.near[i] = o; return; }
     const BodyHead h = *g.head;
-    const BodyOf b = { h.from, h.cell, h.least, h.most, nullptr, nullptr, g.cells, g.smooth };
+    const BodyOf b = { h.from, h.cell, h.least, h.most, nullptr, nullptr, nullptr, g.cells, g.smooth };
     const float3 at = (lerp(here, beside, 0.02) - h.from) / h.cell;
     // What it grows from is a plane under its root, as far as a few cells about that.
     float3 out_ = 0.0, foot = 0.0;

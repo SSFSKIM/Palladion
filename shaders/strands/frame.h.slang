@@ -71,7 +71,7 @@ struct StrandPoint {
     float near;                         // one over the distance along the view, in the middle
     uint goes;                          // two halves: near at the opening and at the close, over that, less 1
     uint wide;                          // two halves: px, and which share of that it covers; 0: nothing of it is seen
-    uint2 light;                        // three halves
+    uint2 light;                        // three halves; and how it lies over the strand's width (lay.slang), two bytes
     uint on;                            // 1: a piece goes from here to the next
 };
 

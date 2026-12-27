@@ -83,7 +83,7 @@ enum Port : U { RowsPort };
 enum Param : U { Which, RoundsParam };
 enum Capacity : U { CellsRoom, EntriesRoom };
 enum Pipeline : U {
-  CsLook, CsSmooth, CsRows, CsParts, CsHead, CsStrands, CsRoots, CsGround, CsVolumes, CsMark, CsList, CsCounts, CsScan, CsFinish, CsCount, CsFile, CsNear,
+  CsLook, CsSmooth, CsRows, CsSides, CsParts, CsHead, CsStrands, CsRoots, CsGround, CsVolumes, CsMark, CsList, CsCounts, CsScan, CsFinish, CsCount, CsFile, CsNear,
   CsClear, CsFirst, CsBegin, CsWhole, CsFar, CsRound, CsKeep
 };
 
@@ -333,7 +333,7 @@ void record(RecordContext& c) {
   const Address bin_blocks = bins + 4ull * kBins, bin_tops = bin_blocks + 4ull * kBinBlocks;
   switch (pass) {
     case Look: run(CsLook, LookPush{ask, address(out(BodyLook))}, over(129, 8), 33); break;
-    case Smooth: run(CsSmooth, LookPush{ask, address(out(BodyLook))}, over(129, 8), 33, 4), run(CsRows, LookPush{ask, address(out(BodyLook))}, 33); break;
+    case Smooth: run(CsSmooth, LookPush{ask, address(out(BodyLook))}, over(129, 8), 33, 4), run(CsRows, LookPush{ask, address(out(BodyLook))}, 33), run(CsSides, LookPush{ask, address(out(BodyLook))}, over(129, 8), 33); break;
     case Box: run(CsParts, cells, std::max(over(n.points, kPart), 1u)); break;
     case Head: run(CsHead, cells, 1); break;
     case Pieces: slices(CsStrands, cells, n.pieces, kPieces); break;
@@ -437,7 +437,7 @@ void register_body(Registry& r) {
   const auto add = [&](const auto& module, std::initializer_list<const char*> entries) {
     for (const char* entry : entries) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("strands.") + entry});
   };
-  add(look, {"csLook", "csSmooth", "csRows"});  // in Pipeline's order
+  add(look, {"csLook", "csSmooth", "csRows", "csSides"});  // in Pipeline's order
   add(cells, {"csParts", "csHead", "csStrands", "csRoots", "csGround", "csVolumes", "csMark", "csList", "csCounts"});
   add(sums, {"csScan", "csFinish"});
   add(near, {"csCount", "csFile", "csNear"});

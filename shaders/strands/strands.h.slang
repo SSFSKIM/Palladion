@@ -74,12 +74,14 @@ Told toldOf(Answer x) {
     const Told o = { most * float3(float(x.a >> 16 & 255u) / 255.0, c.z, float(x.a >> 24) / 255.0), float4(b.xyz * 2.0 - 1.0, b.w), c.xy };
     return o;
 }
-// `look`: tables of the look alone (look.slang), LookCell by the spread, the eye's cosine and the turn, then LookRow by the eye's cosine.
+// `look`: tables of the look alone (look.slang), LookCell by the spread, the eye's cosine and the turn, then LookRow by the eye's cosine, then LookSides by that
+// cosine and the turn.
 static const uint kCos = 33u, kTurns = 129u, kSmooth = 5u;
 static const float kSpread = 0.15;      // how much farther the turns are spread at each
 struct LookCell { float w0, w1, w2, m1, m2; };
+struct LookSides { uint a, b, c; };     // of parts 0 to 2, whereabouts over the width they come from: the means of h and of (3 h h - 1) / 2, as halves
 struct LookRow { float of[17]; };       // body.slang's Turns, one after another
-static const uint kLookCells = kSmooth * kCos * kTurns, kLookBytes = kLookCells * 20u + kCos * 68u;
+static const uint kLookCells = kSmooth * kCos * kTurns, kLookBytes = kLookCells * 20u + kCos * 68u + kCos * kTurns * 12u;
 
 // So many ways evenly round a place.
 float3 wayOf(uint k, uint n) {
