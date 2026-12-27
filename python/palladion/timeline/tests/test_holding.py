@@ -304,6 +304,15 @@ def test_until_its_own_change_begins_it_goes_along(kind, film) -> None:
     assert np.allclose(now[1][:6] - now[0][:6], (1, 0, 0), atol=1e-6) and np.allclose(now[1][10], (2, .5, 0), atol=1e-6)
 
 
+@pytest.mark.parametrize("group", [P.Succession, lambda *its: P.LaggedStart(*its, lag_ratio=1)], ids=["Succession", "LaggedStart"])
+def test_a_cup_that_changes_once_its_hand_has(group, film) -> None:
+    s, hand, cup, new, form = stage()
+    s.play(group(P.Transform(hand, new, run_time=.4), P.Transform(cup, form, run_time=.4)))
+    there, its = last(cup), film(s, "hand", "cup")
+    assert np.allclose(there, (3, 0, 0)) and np.allclose(its[1][-1], (3, 0, 0), atol=1e-6)
+    assert np.allclose(its[1][:5] - its[0][:5], (1, 0, 0), atol=1e-6)
+
+
 def test_one_after_the_other_in_one_play_are_not_beside_each_other(film) -> None:
     s, hand, cup, new, form = stage()
     s.play(P.Succession(P.Transform(cup, form, run_time=.4), P.Transform(hand, new, run_time=.4)))
@@ -395,3 +404,60 @@ def test_what_was_taken_out_of_a_layer_goes_with_it_no_more(back, film) -> None:
         s.play(layer.animate.shift(UP), run_time=.2)
     assert np.allclose(last(a), (0, 0, 0))
     assert np.allclose(film(s, "a")[-1], (0, 0, 0), atol=1e-6)
+
+
+def leave(s, layer, b, c, new, turn):
+    layer.remove(b)
+    s.wait(.1)
+
+
+def back_on(s, layer, b, c, new, turn):
+    leave(s, layer, b, c, new, turn)
+    s.play(P.FadeIn(b), run_time=.2)
+    turn(.8)
+    return b
+
+
+def back_after_the_turn(s, layer, b, c, new, turn):
+    leave(s, layer, b, c, new, turn)
+    turn(.8)
+    s.play(P.FadeIn(b), run_time=.2)
+    turn(.3)
+    return b
+
+
+def replaced(s, layer, b, c, new, turn):
+    leave(s, layer, b, c, new, turn)
+    s.play(R(b, new), run_time=.2)
+    turn(.8)
+    return new
+
+
+def moved_before_it_joins(s, layer, b, c, new, turn):
+    turn(.8)
+    s.play(c.animate.shift(UP), run_time=.2)
+    layer.add(c)
+    s.wait(.1)
+    turn(.3)
+    return c
+
+
+def moved_before_the_turn_too(s, layer, b, c, new, turn):
+    s.play(c.animate.shift(UP), run_time=.2)
+    turn(.8)
+    s.play(c.animate.rotate(.5), run_time=.2)
+    layer.add(c)
+    return c
+
+
+@pytest.mark.parametrize("line", [False, True])
+@pytest.mark.parametrize("what", [back_on, back_after_the_turn, replaced, moved_before_it_joins, moved_before_the_turn_too])
+def test_what_leaves_a_layer_that_turns_and_what_comes_into_it(what, line, film) -> None:
+    s, a, b, c, new = (P.Scene(fps=10), *(P.Polygon((x, y, 0), (x + 1, y, 0), (x, y + .6, 0), key=k) for k, x, y in (
+        ("a", 0, 0), ("b", 1, 1), ("c", -1, .5), ("new", -2, -1))))
+    layer = P.Layer(a, b)
+    s.add(layer)
+    s.wait(.1)
+    x = what(s, layer, b, c, new, layer.rotate if line else lambda by: s.play(layer.animate.rotate(by), run_time=.2))
+    said = last(x), last(a)
+    assert np.allclose([y[-1] for y in film(s, x.key, "a")], said, atol=1e-6)

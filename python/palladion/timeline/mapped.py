@@ -1275,6 +1275,10 @@ class _Before:
         core = self.compiler.core
         copy = top.copy(keep_clip=lambda c: c.prop is not Node.visible and not self._after(c.interval))
         copy.visible = False
+        for n in _subtree(copy) if self.compiler.brief else ():  # two steps of this frame, of which the original has yet to be made one
+            for clip in n.clips():
+                if id(clip.interval) in self.compiler.brief:
+                    _compose(n, clip, self.cuts)
         for n in _subtree(copy):  # the outlines it is yet to take, the last of them, are not drawn here
             while getattr(n, "drawings", ()) and self._after(n.drawings[-1].during):
                 N.undraw(n)

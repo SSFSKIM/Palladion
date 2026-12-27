@@ -159,6 +159,7 @@ class Members:
         self._of: dict[int, list[int]] = {}  # id of an object -> the moments at which it went or came
         self.named: set[int] = set()  # the ids of what ever went, and of what something joined or left
         self._grown: dict[int, list[int]] = {}  # id of what something joined or left -> the moments of that
+        self.left: set[int] = set()  # the ids of what left an object that draws it still, as the last change has it
         self.within: dict[int, object] = {}  # id of what joined an object -> that one, as the last change has it
 
     def begin(self) -> None:
@@ -233,6 +234,7 @@ class Members:
         for h in leaves:
             self.within.pop(id(h), None)
         self.within.update((id(h), into) for h in joins)
+        self.left = self.left - {i for h in joins for i in _family(h)} | {i for h in leaves for i in _family(h)}
 
     def grown(self, h) -> bool:
         """Whether something ever joined `h`, an object drawn as one, or left it."""

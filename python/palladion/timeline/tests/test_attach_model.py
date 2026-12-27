@@ -36,16 +36,16 @@ class Film:
             self.shape(x)
         self.names = {x: x for x in "hkcd"}  # what stands for each now
         self.parts = ["h", "k"]
-        self.beside = self.r.random() < .3  # whether `w` is there
-        if self.beside:
+        self.near = self.r.random() < .3  # whether `w` is there
+        if self.near:
             self.shape("w")
             self.names["w"] = "w"
             self.at["w"] = self.at["w"] @ self.next_to(TRIANGLE @ self.at["w"], TRIANGLE @ self.at["k"])
             self.made["w"].next_to(self.made["k"], P.RIGHT, buff=.25)
         self.layer = self.r.random() < .6
         self.made["L"] = (P.Layer if self.layer else P.VGroup)(self.made["h"], self.made["k"])
-        self.scene.add(self.made["L"], self.made["c"], self.made["d"], *([self.made["w"]] if self.beside else ()))
-        if self.beside:
+        self.scene.add(self.made["L"], self.made["c"], self.made["d"], *([self.made["w"]] if self.near else ()))
+        if self.near:
             self.made["w"].always.next_to(self.made["k"], P.RIGHT, buff=.25)
         if self.r.random() < .5:  # from the film's start
             self.step("attach")
@@ -210,6 +210,46 @@ class Film:
             self.frame += 1
         self.at.update(there)
 
+    def beside(self, x, shapes, puts, lasts, lag, first) -> None:
+        """Gives `x` and what it goes along with another shape each, or (`puts`) another in its place, in one play: `lasts`, how long
+        each does, and by how much of its time the second waits (`lag`); `first`: whether `x` is that. While the time of the two is
+        shared `x` goes there by itself, and before and after it goes along."""
+        its, news = [self.names[x], self.along[self.names[x]]], []
+        for shape in shapes:
+            self.new += 1
+            self.shape(new := f"n{self.new}", shape)
+            news.append(new)
+        items = [(P.ReplacementTransform if put else P.Transform)(self.made[a], self.made[b], run_time=n / 10, rate_func=P.linear)
+                 for a, b, put, n in zip(its, news, puts, lasts, strict=True)]
+        wait = round(lag * lasts[not first])
+        begins = (0, wait) if first else (wait, 0)
+        self.scene.play(P.LaggedStart(*(items if first else items[::-1]), lag_ratio=lag))
+        now, then = [self.at[a] for a in its], [self.at[b] for b in news]
+        a, b = (TRIANGLE @ m[1] for m in (now, then))
+        way = np.outer([0, 0, 1], ((b.min(0) + b.max(0)) - (a.min(0) + a.max(0))) / 2)
+
+        def share(k, f) -> float:
+            return min(max((f - begins[k]) / lasts[k], 0.), 1.)
+
+        after = begins[1] >= begins[0] + lasts[0]  # the second begins when `x` is there
+        for f in range(1, max(b + n for b, n in zip(begins, lasts, strict=True)) + 1):
+            goes = share(1, f) if after or f <= begins[0] else (1 - share(0, f)) * share(1, begins[0])
+            at = [(1 - share(k, f)) * now[k] + share(k, f) * then[k] for k in (0, 1)]
+            there = {**self.at, its[0]: at[0] + way * goes, its[1]: at[1]}
+            for name, new, put in zip(its, news, puts, strict=True):
+                if put:
+                    there[new] = there.pop(name)
+            self.frame += 1
+            if f < begins[0] + lasts[0] or f < begins[1] + lasts[1]:  # at the last frame it is as the next line leaves it
+                seen = [n for n, put, m in zip(its, puts, begins, strict=True) if put and (lag < 1 or m <= f)]  # (at 1 each by itself)
+                self.pictures.append((self.frame, {name: TRIANGLE @ there[name] for name in {
+                    n for n in (*self.names.values(), *(m for m, put in zip(news, puts, strict=True) if put)) if n in there} - {
+                    m for n, m, put in zip(its, news, puts, strict=True) if put and n not in seen}}))
+        went = {a: b for a, b, put in zip(its, news, puts, strict=True) if put}
+        self.at.update(there)
+        self.names = {k: went.get(n, n) for k, n in self.names.items()}
+        self.along = {went.get(a, a): went.get(b, b) for a, b in self.along.items()}
+
     def has_to_do(self, x, y) -> bool:
         """Whether one of the two goes along with the other, or both with a third, or one is in what the other goes along with."""
         def chain(z) -> set:
@@ -251,7 +291,7 @@ class Film:
 
     def step(self, how=None) -> None:
         r = self.r
-        how = how or r.choice(["move"] * 5 + ["change"] * 3 + ["two", "attach", "attach", "attach", "detach", "wait", "part"])
+        how = how or r.choice(["move"] * 5 + ["change"] * 3 + ["two", "attach", "attach", "attach", "detach", "wait", "part", "beside", "beside"])
         whole = r.choice(["h", "h", "c", "c", "d", "L", "k", "hc", "Lc"])
         if how == "wait":
             self.do("wait")
@@ -271,9 +311,16 @@ class Film:
         elif how == "two":
             other = r.choice([x for x in "hcdk" if x not in whole and not (whole[0] == "L" and x in "hk")])
             self.do("moved", self.move(whole), self.move(other), lasts=2)
+        elif how == "beside":
+            its = [x for x in "cd" if (y := self.along.get(n := self.names[x])) not in (None, "L", self.names["k"], self.names.get("w"))
+                   and n not in self.group and y not in self.along and not any(
+                       self.has_to_do(o, z) for o in self.names.values() if o not in (n, y) and not self.holds(o) for z in (n, y))]
+            if its:
+                self.do("beside", r.choice(its), [self.some() for _ in range(2)], [r.random() < .5 for _ in range(2)],
+                        [r.choice([2, 4]) for _ in range(2)], r.choice([0, .5, .5, 1]), r.random() < .5)
         elif how == "attach":
             self.do("attach", *r.choice([("c", "h"), ("c", "h"), ("d", "c"), ("d", "h"), ("c", "L"),
-                                         *([("c", "w"), ("d", "w")] if self.beside else ()), *([("d", "p")] if "p" in self.parts else ())]))
+                                         *([("c", "w"), ("d", "w")] if self.near else ()), *([("d", "p")] if "p" in self.parts else ())]))
         elif how == "detach":
             x = r.choice("cd")
             if self.said[-1:] and self.said[-1][0] == "change" and self.said[-1][1][4] == 0:
@@ -296,7 +343,7 @@ def check(film, pld_ir, tmp_path, steps: int, seed: int) -> None:
                     read = np.asarray(film.made[x].get_center(), float)[:2]
                 except DiagnosticError as e:
                     # by an `always`
-                    assert "PLAY_READ_UNKNOWN" in str(e) and film.beside or film.beside and "TIME_VARYING_READ" in str(e), (
+                    assert "PLAY_READ_UNKNOWN" in str(e) and film.near or film.near and "TIME_VARYING_READ" in str(e), (
                         seed, x, str(e), film.layer, film.said)
                     continue
                 assert np.abs(read - (has.min(0) + has.max(0)) / 2).max() < 1e-3, (seed, x, read, film.layer, film.said)

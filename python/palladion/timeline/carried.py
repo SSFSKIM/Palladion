@@ -195,11 +195,13 @@ class Carriers:
                     self._ends(now, got.drawn, own, False, True)
                 else:  # until its own begins it goes along still, and that takes it from where it was as the group began
                     if x.takes:
-                        for n, h in ((n, d) for d, _ in x.takes for n in _tops(d)):
-                            self._begin(now, n, h, got.by, got.its, got.site, own, False)
                         gone.append((got.drawn, own))
+                    else:
+                        self._goes_on(now, got, x, turns)
                     for n in {id(n): n for d, _ in x.takes for n in _tops(d)}.values() if x.takes else (got.drawn,):
-                        self._goes_on(now, now[id(n)], x, turns)
+                        if x.takes:
+                            self._begin(now, n, next(d for d, _ in x.takes if any(n is m for m in _tops(d))), x.now, x.its, got.site, own, False
+                                        ).turned = [(x.by_what, x.its, True, False)] * (x.now is not got.by) + [(y, x.its, False, False) for y in turns]
                         now[id(n)].back = own
                         self._ends(now, n, own, False, True)
                 if not x.ends:
@@ -265,12 +267,13 @@ class Carriers:
         return None if c._frames(need=False) is None else c._solved_pair(c._timed(a), c._timed(b))
 
     def _share(self, a, b) -> bool:
-        """Whether some of the time of `a` is of `b` too, or the two are at one moment."""
+        """Whether some of the time of `a` is of `b` too, or the two are at one moment; or `b` comes after `a` in a lagged group, as whose
+        start it finds all."""
         c, lens = self.compiler, self.compiler.lens
         if (got := self._frames(a, b)) is None:
             return lens.begun(a, b) is None or not (lens.over(a, b) or lens.over(b, a))
         (p, q), (r, s) = got
-        return max(p, r) < min(q, s) or p == r and not (c._before(a, b) or c._before(b, a))
+        return max(p, r) < min(q, s) or q <= r and lens.interval(a) is lens.interval(b) and self._later(b) or p == r and not (c._before(a, b) or c._before(b, a))
 
     def _ends_after(self, a, b) -> bool:
         """Whether `a` ends after `b`, or at one frame with it and is written after it."""
@@ -556,12 +559,17 @@ class Carriers:
         begin, end = self._moment(time, time.since, time.late, time.alone), None if time.until is None else self._moment(
             time, time.until, time.until_late, time.until_alone)
         A, at = _at(p, True)
-        self._put(time.inner, begin, _from(_at(by, True, gone), (A, [x + d for x, d in zip(at, (*time.jump, 0.0))])), flat)
+        there = _from(_at(by, True, gone), (A, [x + d for x, d in zip(at, (*time.jump, 0.0))]))
+        fresh = time.back is not None and time.since is not None and c.lens.interval(time.since) is c.lens.interval(time.back)
+        self._put(time.inner, begin, there if not fresh else _from(_at(by, True, gone), (A, at)), flat)
         now = _from(_at(p, False), _at(by, False, gone))
         self._put(time.node, begin, now, flat)
         if end is None or not self._no_time(time, begin, end):
             stop = c.core.timeline.end if end is None else end.start
-            self._put(time.node, self._beat(begin.end, stop, T.Flicks(T.INT64_MAX)), now, flat)
+            during = self._beat(begin.end, stop, T.Flicks(T.INT64_MAX))
+            self._put(time.node, during, now, flat)
+            if fresh:  # what `back` takes at that very moment is from before `by` jumps
+                self._put(time.inner, during, there, flat)
             if end is not None and (shaped or any(self._instant(x) for x in nodes)):  # until it is let go, it goes along at that frame too
                 self._put(time.node, self._point(time, stop, None, end), now, flat)
         if end is not None:
@@ -570,8 +578,10 @@ class Carriers:
             time.was = Group(type_name="Was")
             time.was.site = time.site
             B, at = _at(by, True, gone)
-            jump = (*time.jump, 0.0) if time.since is not None and c.lens.interval(time.since) is c.lens.interval(time.back) else (0.0,) * 3
-            self._put(time.was, self._moment(time, time.back, False, False), _from(_at(p, True), (B, [x - d for x, d in zip(at, jump)])), flat)
+            jump = (*time.jump, 0.0) if fresh else (0.0,) * 3
+            first = self._moment(time, time.back, False, False)
+            c.turns[id(first)] = time.back, .45  # once all that begins there has
+            self._put(time.was, first, _from(_at(p, True), (B, [x - d for x, d in zip(at, jump)])), flat)
             for prop in PLACING:
                 n = getattr(Group, prop).components
                 time.node.progress(prop, lambda p, *cur, prop=prop, n=n: tuple(a + (time.was.read(prop, k) - a) * time.back.alpha(p)

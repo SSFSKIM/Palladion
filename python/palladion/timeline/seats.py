@@ -19,6 +19,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.animation.attach import FIRST
 from palladion.core import Group, Node, Tracker
+from palladion.core import timing as T
 from palladion.core.properties import PLACING, linear_part
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import is_live, matrix_quaternion
@@ -68,7 +69,7 @@ class Seats:
         for moment in lens.members.moments:
             for change in moment.changes:
                 for source, target in reversed(change.went):
-                    if (owner := self._owner(source)) is not None:
+                    if (owner := self._owner(source)) is not None and not self._left(owner, source, change.item):
                         self._take(owner, change.item, source, target)
                 for target in change.joins:
                     self._take(change.into, change.item, None, target, change.before)
@@ -87,6 +88,14 @@ class Seats:
         its = [s.owner if (s := getattr(p, SEAT, None)) is not None else getattr(p, "_palladion_owner", None)
                for p in {id(n.parent): n.parent for n in _tops(h)}.values()]
         return its[0] if its and its[0] is not None and all(x is its[0] for x in its) and not getattr(its[0], "LAYS_OUT", False) else None
+
+    def _left(self, owner, h, item) -> bool:
+        """Whether a line took `h` out of `owner` before `item`."""
+        lens, left = self.compiler.lens, False
+        for change in (c for moment in lens.members.moments for c in moment.changes if c.into is owner):
+            if lens.begun(change.item, item) is not False:
+                left = left and all(id(h) not in _family(x) for x in change.joins) or any(id(h) in _family(x) for x in change.leaves)
+        return left
 
     def _take(self, owner, item, source, target, before=None) -> None:
         """`target` comes in the place of `source`, or (None) joins `owner` before its part `before` (None: last)."""
@@ -203,6 +212,8 @@ class Seats:
                 raise SeatRefused("MANIM_FORM_UNSUPPORTED",
                                   f"{_said(seat.item)} puts {which(seat.of)} into {which(seat.owner)}, which has no size then: do "
                                   "that once it has one", *seat.item.site[:2])
+            if self._moved_before(seat):  # each of these finds it in the scene's coordinates
+                self._until(seat, path)
             if all(None not in v.values() for v in own):
                 M, t = np.identity(3), np.zeros(3)
                 for v in own:  # the innermost first
@@ -255,16 +266,48 @@ class Seats:
         size = np.diag(U)
         lean = [float(c) for c in (U[0, 1] / size[1], U[0, 2] / size[2], U[1, 2] / size[2])]
         for node in seat.nodes:
-            node.translation = tuple(float(c) for c in -np.linalg.inv(M) @ t)
-            node.scale = tuple(float(c) for c in size)
+            told = {"translation": tuple(float(c) for c in -np.linalg.inv(M) @ t), "scale": tuple(float(c) for c in size)}
             if any(abs(c) > 1e-12 for c in lean):
-                node.skew = tuple(lean)
+                told["skew"] = tuple(lean)
             if abs(Q[2, 2] - 1.0) <= 1e-12:
-                node.angle = math.atan2(Q[1, 0], Q[0, 0])
+                told["angle"] = math.atan2(Q[1, 0], Q[0, 0])
             else:
-                node.rotation = matrix_quaternion(Q)
+                told["rotation"] = matrix_quaternion(Q)
+            if clips := list(node.clips()):  # `_until`: these are for after it
+                at = self._step(seat)
+                for prop in {c.prop.name for c in clips} | told.keys():
+                    v = _components(told.get(prop, node.base(prop)))
+                    node.progress(prop, lambda p, *_, v=v: v, during=at, site=seat.item.site)
+            else:
+                for prop, v in told.items():
+                    setattr(node, prop, v)
+
+    def _moved_before(self, seat: Seat) -> bool:
+        """Whether something moves what the seat holds before it is taken, while nothing is seen of that yet."""
+        from .presence import _subtree
+
+        c = self.compiler
+        return any(c.lens.begun(leaf, seat.item) for node in seat.nodes for n in _subtree(node) for prop in PLACING
+                   for leaf, *_ in c.written.get((id(n), prop), ()))
+
+    def _until(self, seat: Seat, path: list[Node]) -> None:
+        core = self.compiler.core
+        until = core.beat(0, min=0, max=T.Flicks(T.INT64_MAX), weight=0, label="seat", site=seat.item.site)
+        core.constrain(core.timeline.start, until.start, lo=0, hi=0, label="seat", site=seat.item.site)
+        core.constrain(self.compiler.lens.interval(seat.item).start, until.end, lo=0, hi=0, label="seat", site=seat.item.site)
+        self._takes_back(seat, path, until, captured=False)
+
+    def _step(self, seat: Seat):
+        core, site = self.compiler.core, seat.item.site
+        step = core.beat(0, label="seat", site=site)
+        core.constrain(self.compiler.lens.interval(seat.item).start, step.start, lo=0, hi=0, label="seat", site=site)
+        return step
 
     def _read(self, seat: Seat, path: list[Node]) -> None:
+        self._takes_back(seat, path, self._step(seat), captured=True)
+
+    def _takes_back(self, seat: Seat, path: list[Node], during, captured: bool) -> None:
+        """Over `during` the seat takes back where its owner stands, or (`captured`) stood as that began."""
         for n in path:
             q = [fold(c) for c in n.base("rotation")]
             if self.compiler.changed(n, "rotation") or not all(isinstance(c, (int, float)) and abs(c) <= 1e-12 for c in q[:2]):
@@ -273,18 +316,16 @@ class Seats:
                     f"{_said(seat.item)} puts {which(seat.of)} into {which(seat.owner)}, which is turned out of the plane of "
                     "the picture by a value then. Turn it after that, or replace the whole",
                     *seat.item.site[:2])
-        owner, iv = seat.owner.node, self.compiler.lens.interval(seat.item)
-        at = [[owner.read_world(4 * col + row, captured=True) for col in range(4)] for row in range(3)]
+        owner = seat.owner.node
+        at = [[owner.read_world(4 * col + row, captured=captured) for col in range(4)] for row in range(3)]
         (a, b, _, e), (c, d, _, f), (_, _, deep, z) = at
         det = X.where(X.eq(a * d - b * c, 0.0), 1.0, a * d - b * c)
         width = X.sqrt(c * c + d * d)
         angle = X.atan2(-c, d)
         values = {"translation": ((b * f - d * e) / det, (c * e - a * f) / det, -z / deep), "angle": (angle,),
                   "skew": (-(a * c + b * d) / det, 0.0, 0.0), "scale": (width / det, 1.0 / width, 1.0 / deep)}
-        step = self.compiler.core.beat(0, label="seat", site=seat.item.site)
-        self.compiler.core.constrain(iv.start, step.start, lo=0, hi=0, label="seat", site=seat.item.site)
         for node, (prop, v) in ((n, x) for n in seat.nodes for x in values.items()):
-            node.progress(prop, lambda p, *_, v=v: v, during=step, site=seat.item.site)
+            node.progress(prop, lambda p, *_, v=v: v, during=during, site=seat.item.site)
 
 
 def _known(compiler, n: Node, item) -> dict:
