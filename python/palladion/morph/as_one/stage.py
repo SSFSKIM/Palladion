@@ -183,9 +183,14 @@ def _code() -> bytes:
 class Way:
     """How drawing `of` goes, from its own coordinates, as a way of bending: x and y for each part of the lines."""
 
-    def __init__(self, curve: Curve, of: int, alone: bool = False):
+    def __init__(self, curve: Curve, of: int, alone: bool = False, sheet: bool = False):
         self.curve, self.of, self.alone = curve, of, alone
         self.inner = curve.one and not alone
+        # A component absent on this side is a point, not a patch of the drawing. Extrapolating its coordinates
+        # to the empty margin of the sheet magnifies that margin by 10,000 as it opens.
+        self.sheet, self.lines = sheet, curve.lines
+        if sheet:
+            self.lines = [line for line in curve.lines if np.ptp(line.ends[of], 0).max() > .001 * np.ptp(line.ends[1 - of], 0).max()] or curve.lines
 
     def __len__(self) -> int:
         return 2 * self.curve.lines[0].parts.shape[1]
@@ -194,16 +199,29 @@ class Way:
         """The same of places told about the middle, by the lines alone."""
         c = self.curve
         out, best = np.empty((len(p), len(self))), np.full(len(p), np.inf)
-        for line in c.lines:
+        for line in self.lines:
             its = line.ends[self.of]
-            if len(c.lines) > 1:
+            if len(self.lines) > 1:
                 off = _off(its[:line.counts[0]], p)
                 mine = np.flatnonzero(off < best)
                 best[mine] = off[mine]
             else:
                 mine = np.arange(len(p))
             if len(mine):
-                out[mine] = means(its, p[mine], line.counts) @ line.parts.reshape(len(its), -1)
+                weights = means(its, p[mine], line.counts)
+                out[mine] = weights @ line.parts.reshape(len(its), -1)
+                # Mean value coordinates can have poles outside a non-convex ring. Continue a nearby vertex's
+                # displacement where cancellation makes them ill-conditioned, preserving the rest pose exactly.
+                if not self.sheet:
+                    continue
+                far = mine[np.abs(weights).sum(1) > 4]
+                if len(far):
+                    from scipy.spatial import cKDTree
+
+                    _, k = cKDTree(its).query(p[far])
+                    moved = line.parts[k].copy()
+                    moved[:, :len(AT) if c.one else 2] += (p[far] - its[k])[:, None]
+                    out[far] = moved.reshape(len(far), -1)
         return out
 
     def weights(self, points) -> np.ndarray:
@@ -268,9 +286,9 @@ class _Bent:
     """What of a drawing goes along, in numbers: its outlines, the net its paints lie on, its gaps, and what it is from far."""
 
     def __init__(self, drawing: Drawn, curve: Curve, of: int):
-        way, side = Way(curve, of), curve.sides[of]
+        way, side = Way(curve, of, sheet=drawing.picture is not None), curve.sides[of]
         cell = side.cell
-        self.net = net([(ring_verbs(line.counts), line.ends[of] / side.size + side.middle) for line in curve.lines], way, moves=way.poses(), margin=2 * cell)
+        self.net = net([(ring_verbs(line.counts), line.ends[of] / side.size + side.middle) for line in way.lines], way, moves=way.poses(), margin=2 * cell)
         #: What it is from far, that on the way there, and what is beside its gaps; and the same as something paints it meanwhile.
         self.shades = [_shades(side)]
         if drawing.after is not None:

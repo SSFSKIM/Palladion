@@ -521,6 +521,47 @@ def test_a_picture_bends_what_has_no_bendable_paint(kind, tmp_path):
     assert np.array_equal(bent, film.picture(8, 1920)[..., :3])
 
 
+def test_a_piece_with_no_partner_does_not_pull_the_clear_border_across_the_frame(tmp_path):
+    s = scene_of(a := P.Text("Fine lines", font_size=42))
+    s.wait(.2)
+    s.play(P.Transform(a, P.MathTex("x^2+y^2"), as_one=True), run_time=1, rate_func=P.linear)
+    s.wait(.2)
+    film = Film(s, tmp_path, pictures_only=True)
+    for k in (5, 6, 8, 21, 22, 23):
+        rgb = film.picture(k, 1280)[..., :3]
+        assert not np.any(rgb[:250]) and not np.any(rgb[470:])  # no ink anywhere near these rows
+
+
+def test_the_light_moves_in_a_bent_drawing_and_its_frame_alone(tmp_path):
+    from fractions import Fraction
+
+    def made(moves):
+        lamp = P.Lamp(direction=(-1, .35, .5))
+        a = disc().set_light(lamp)
+        s = scene_of(a)
+        s.wait(.2)
+        light = [lamp.direction.animate.set_value((1, .35, .5))] if moves else []
+        s.play(P.Transform(a, disc(.4).set_light(lamp), as_one=True), *light, run_time=1, rate_func=P.linear)
+        s.wait(.2)
+        return s
+
+    static = Film(made(False), tmp_path, pictures_only=True).picture(12)
+    moving = Film(made(True), tmp_path, pictures_only=True)
+    frame = moving.picture(12)
+    assert np.abs(frame - static).max() > .1
+    moving.wire = made(True).to_wire(at=Fraction(12, 20))
+    assert np.array_equal(frame, moving.picture(12))
+
+
+def test_a_shadow_cast_on_another_drawing_is_not_silently_dropped():
+    lamp = P.Lamp((2, 1), front=1)
+    a = disc().set_light(lamp)
+    s = scene_of(disc(.4).set_light(lamp, casts=a), a)
+    s.play(P.Transform(a, disc(-1), as_one=True))
+    with pytest.raises(DiagnosticError, match="casts="):
+        s.to_wire()
+
+
 def _nothing(art):
     s = P.Scene()
     s.play(P.Transform(P.VGroup(), art(SHIP), as_one=True))
