@@ -3,8 +3,10 @@
 
 #include <functional>
 #include <limits>
+#include <stdexcept>
 #include <string>
 
+#include "../src/scene_impl.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "table_build.h"
@@ -45,6 +47,16 @@ struct Drawing : Rows {
     return *pkg->baked->shaders.front();
   }
 
+  std::unique_ptr<Built> built(const std::map<std::string, std::vector<S::ShaderFieldT>>& fields,
+                               const std::vector<S::ShaderFieldT>& outputs) {
+    return build(*this, [&](ir::PackageBuild& pb) {
+      add_shaders(pb, fields);
+      auto& row = *pb.object().baked->shaders.front();
+      row.run = 3;
+      for (const auto& f : outputs) row.outputs.push_back(std::make_unique<S::ShaderFieldT>(f));
+    });
+  }
+
   template <class T>
   U add_kind(T kind, std::string name, U parent = 0) {
     S::NodeKindUnion k;
@@ -69,11 +81,12 @@ struct Drawing : Rows {
     pkg->composition->reads.push_back(std::move(r));
     return b.read(U(pkg->composition->reads.size() - 1));
   }
-  void input(U by, E value) {
+  U input(U by, E value) {
     const U node = shader_value(by, "bend", {0});
     pkg->composition->nodes[node]->properties.clear();
     auto zero = b.constant(0).id;
     base(node, P::ShaderElement, expr({value.id, zero, zero, zero}));
+    return node;
   }
   std::string problem() {
     const auto& p = pack();
@@ -114,6 +127,127 @@ TEST(MadeRows, OrdinaryColumnsCanSurroundACompleteSetOfOutputs) {
   EXPECT_EQ(s.problem(), "");
   s.line.shown = 2;
   EXPECT_NE(s.problem().find("weight"), std::string::npos);
+}
+
+TEST(MadeRows, TheReaderTakesTheShaderOutputsWithoutAskingForStoredColumns) {
+  Drawing s;
+  s.camera();
+  std::swap(s.place.output, s.there.output);  // opposite to the order of the columns in Lines
+  const auto built = s.built({{"Crease", {}}}, {shader_field("there", Type::Uint), shader_field("tip", Type::Float, 3)});
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto& prep = impl_of(*e);
+  const auto& line = *prep.nodes[s.ink].space_lines;
+  EXPECT_TRUE(prep.materials);
+  EXPECT_EQ(line.maker, s.maker);
+  EXPECT_TRUE(line.made_shown);
+  EXPECT_FALSE(prep.rows->stored(s.data, 1));
+  EXPECT_FALSE(prep.rows->stored(s.data, 2));
+  EXPECT_THROW(prep.rows->keeping(s.data, std::array<U, 1>{1}), std::invalid_argument);
+  EXPECT_THROW(prep.rows->key(s.data, 1, {}), std::invalid_argument);
+  EXPECT_EQ(line.values[std::size_t(LineValue::Place)], 1u);
+  EXPECT_EQ(line.values[std::size_t(LineValue::Shown)], 0u);
+  std::vector<double> points;
+  EXPECT_THROW(line_points(*line.lines, *prep.rows, {}, 0, 1, points), std::invalid_argument);
+  ASSERT_TRUE(line.places);
+  EXPECT_TRUE(line.places->plan.values.empty());
+  EXPECT_TRUE(line.places->plan.wanted.empty());
+  const auto held = RowTables::work(prep.rows, line.places, std::array<RowTables::Instant, 2>{});
+  EXPECT_TRUE(held.of.empty());
+  EXPECT_TRUE(held.leaves.empty());
+  ASSERT_TRUE(line.looks);
+  const auto& looks = line.looks->plan;
+  EXPECT_EQ(looks.values.at(looks.wanted.at(line.values[std::size_t(LineValue::Line)])).column, 0u);
+  EXPECT_EQ(looks.values.at(looks.wanted.at(line.values[std::size_t(LineValue::Width)])).column, 3u);
+}
+
+TEST(MadeRows, AConstantPresenceAndChangingTrimStayInTheOrdinaryAsk) {
+  Drawing s;
+  s.camera();
+  s.of(s.data).columns.erase(s.of(s.data).columns.begin() + 2);
+  s.line.shown = 0, s.line.width = 2;
+  s.formula(s.data, "last", {s.b.time()});
+  s.line.end = 3;
+  const auto built = s.built({{"Crease", {}}}, {shader_field("tip", Type::Float, 3)});
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto& prep = impl_of(*e);
+  const auto& line = *prep.nodes[s.ink].space_lines;
+  EXPECT_EQ(line.maker, s.maker);
+  EXPECT_FALSE(line.made_shown);
+  ASSERT_TRUE(line.places);
+  const auto& plan = line.places->plan;
+  ASSERT_EQ(plan.wanted.size(), 2u);
+  EXPECT_EQ(plan.values.at(plan.wanted.at(line.values[std::size_t(LineValue::Shown)])).column, 0u);
+  EXPECT_EQ(plan.values.at(plan.wanted.at(line.values[std::size_t(LineValue::End)])).column, 3u);
+  EXPECT_EQ(line.values[std::size_t(LineValue::Start)], kNone);
+  EXPECT_TRUE(line.time);
+  const RowTables::Instant at[] = {{}, {kFlicksPerSecond / 4, {}, {}}};
+  const auto places = RowTables::work(prep.rows, line.places, at);
+  EXPECT_EQ(places.leaves, (std::vector<float>{0, .25f}));
+}
+
+TEST(MadeRows, EachLineTakesMakerAndTextureInputsAtItsOwnInstant) {
+  Drawing s;
+  s.camera();
+  const U map = s.shader(Point::DataTexel, "Map");
+  s.shader_texture(s.maker, "map", {}, map);
+  const U bend = s.input(s.maker, s.b.time() * 2.0);
+  const U stretch = s.input(map, s.b.time() + 1.0);
+  const U late = s.lines(s.data, 1);
+  s.of_lines(late).shown = 2;
+  auto& clock = s.pkg->composition->nodes[late]->own_time = std::make_unique<S::ExprRefT>();
+  clock->outputs = {(s.b.time() - 0.25).id};
+  const auto built = s.built({{"Crease", {shader_field("bend", Type::Float), shader_field("map", Type::Texture)}},
+                              {"Map", {shader_field("bend", Type::Float)}}},
+                             {shader_field("tip", Type::Float, 3), shader_field("there", Type::Uint)});
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t times[] = {kFlicksPerSecond / 2, kFlicksPerSecond / 2 + kStep / 4};
+  std::vector<EvaluatedScene> steps;
+  impl_of(*e).evaluate_steps(times, steps);
+  ASSERT_EQ(steps.size(), 2u);
+  for (const auto& scene : steps) {
+    for (U node : {s.ink, late}) {
+      const double seconds = FrameGrid::seconds(scene.time) - (node == late ? .25 : 0);
+      EXPECT_EQ(impl_of(*e).nodes[node].shader_values, (std::vector<U>{bend, stretch}));
+      const auto& paint = scene.nodes[node].paints;
+      ASSERT_TRUE(paint);
+      ASSERT_EQ(paint->shader.size(), 2u);
+      EXPECT_DOUBLE_EQ(paint->shader[0][0], 2 * seconds);
+      EXPECT_DOUBLE_EQ(paint->shader[1][0], seconds + 1);
+    }
+  }
+}
+
+TEST(MadeRows, TheLineDependsOnThePoseAndFrameButOnlyAnEyeTakesTheView) {
+  using K = EvalStep::Kind;
+  Drawing s;
+  const U camera = s.camera(), surface = s.surface(), frame = s.group();
+  s.points(surface);
+  s.shader_of(s.maker).frame = frame;
+  auto& row = s.reflect();
+  row.fields.push_back(std::make_unique<S::ShaderFieldT>(shader_field("skin", Type::Points)));
+  for (bool eye : {false, true}) {
+    if (eye) row.fields.push_back(std::make_unique<S::ShaderFieldT>(shader_field("view", Type::Eye)));
+    ir::Diagnostics d;
+    const auto graph = read_graph(s.pack(), s.b.graph, d);
+    ASSERT_TRUE(graph) << messages(d);
+    const auto waits = graph->waits[graph->position[step_index(s.ink, K::Geometry)]];
+    const auto follows = [&](U node, K kind, P id = {}) {
+      return std::ranges::find(waits, graph->position[step_index(node, kind, id)]) != waits.end();
+    };
+    EXPECT_TRUE(follows(frame, K::Transform));
+    EXPECT_TRUE(follows(surface, K::Transform));
+    EXPECT_TRUE(follows(surface, K::Geometry));
+    EXPECT_FALSE(follows(surface, K::Paint));
+    EXPECT_EQ(follows(camera, K::Transform), eye);
+    EXPECT_EQ(follows(camera, K::Property, P::VerticalFov), eye);
+    EXPECT_EQ(follows(camera, K::Property, P::LensShift), eye);
+  }
 }
 
 TEST(MadeRows, ExclusiveMakerAndOutputBindings) {
@@ -235,6 +369,17 @@ TEST(MadeRows, PointsAreOfASinglePosedSurface) {
     const auto n = s.surface();
     s.pkg->composition->nodes[n]->kind.AsSurface()->source.Set(S::SkinnedMeshT{});
     s.points(n);
+  });
+}
+
+TEST(MadeRows, AFrameMustNameASinglePlaceEvenWithoutPoints) {
+  Drawing s;
+  s.shader_of(s.maker).frame = s.group();
+  EXPECT_EQ(s.problem(), "");
+  refuses("frame", [](Drawing& s) { s.shader_of(s.maker).frame = 500; });
+  refuses("Copies", [](Drawing& s) {
+    const U copies = s.add_kind(S::CopiesT{}, "Copies");
+    s.shader_of(s.maker).frame = s.group(s.group(copies));
   });
 }
 
