@@ -837,7 +837,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
           external = st->source() != S::StepSource::Traced;
   // What goes by rows that a simulation gives: whether anything that the simulation reads does is seen by the steps (check_bake_reads).
-  const bool rows = comp && comp->column_reads() && comp->column_reads()->size() && std::ranges::any_of(*comp->nodes(), [](const S::Node* n) { return n->kind_as_Bake() && n->kind_as_Bake()->solver_as_StiffSolver(); });
+  const bool rows = comp && comp->nodes() && std::ranges::any_of(*comp->nodes(), [](const S::Node* n) { return n->kind_as_Bake() && n->kind_as_Bake()->solver_as_StiffSolver(); });
   bool stands = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
   for (std::uint32_t i = 0; i < count && !stands; ++i) stands = has_layers(*comp->nodes()->Get(i));
   if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && ordered.empty() &&

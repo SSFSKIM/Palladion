@@ -191,6 +191,6 @@ void stiffStay(uint i : SV_DispatchThreadID) {
     if (i >= G.bodyN) return;
     const Motion m = settled(G.bodies[i]);
     Motion p = G.placed[i];
-    if (free(i) && inPlace(i, m) && length(of(m.v)) + length(of(m.w)) * reachOf(i) < 60 * kSlow) p.quiet = 2 * kRest;
+    if (free(i) && G.stirred[i] == 0 && inPlace(i, m) && length(of(m.v)) + length(of(m.w)) * reachOf(i) < 60 * kSlow) p.quiet = 2 * kRest;
     G.bodies[i] = p;
 }

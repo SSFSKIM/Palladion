@@ -38,6 +38,33 @@ void turnBy(uint i, End e, float3 push, float3 twist, float part) {
     l += turned(-e.d, l);
     give(i, push * (e.b.im * part), l * of(e.b.ii) * (reachOf(i) * part));
 }
+uint easedAt(uint tie) { return G.jointN + G.tieN + 3 * tie; }
+float3 easedBy(uint tie) { const uint o = easedAt(tie); return float3(asfloat(G.holds[o]), asfloat(G.holds[o + 1]), asfloat(G.holds[o + 2])); }
+/// What a joint bears now, newtons, of what its ties pull with once they have eased; 0 of one that nothing breaks. Sa and Sb: how fast all its ties make either swing, squared.
+float borne(Joint q, End a, End b, out float Sa, out float Sb) {
+    const float3 way = of(q.way), apart = any(way != 0) ? rows(a.p.r, way + turned(a.d, way)) : float3(0);
+    float all = 0;
+    Sa = 0, Sb = 0;
+    for (uint k = q.from; k < q.from + q.n; k++) {
+        const Tie t = G.ties[k];
+        Sa += t.Sa, Sb += t.Sb;
+        if (!(q.most > 0)) continue;
+        float3 armA, armB, pull = between(a, b, t, armA, armB);
+        if (q.slack > 0) {
+            const float l = length(pull);
+            pull *= l > q.slack ? (l - q.slack) / l : 0;
+        }
+        if (q.eases > 0) {
+            const float3 left = pull - q.eases * easedBy(k);
+            pull = q.slack > 0 && dot(left, pull) <= 0 ? float3(0) : left;
+        }
+        float l = length(pull);
+        const float s = dot(pull, apart);
+        if (s < 0) l = sqrt(max(dot(pull, pull) - (1 - kPressed * kPressed) * s * s, 0));
+        all += t.K * l;
+    }
+    return all;
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -48,20 +75,9 @@ void stiffHold(uint2 id2 : SV_DispatchThreadID) {
     if (howOf(q.a) == 2 || (q.b != 0xFFFFFFFFu && howOf(q.b) == 2)) return;
     const End a = endOf(q.a), b = endOf(q.b);
     if (a.idle && b.idle) return;
-    float hurt = 0, Sa = 0, Sb = 0;
+    float Sa, Sb;
     float3 armA, armB;
-    const float3 way = of(q.way);
-    const float3 apart = any(way != 0) ? rows(a.p.r, way + turned(a.d, way)) : float3(0);
-    for (uint k = 0; k < q.n; k++) {
-        const Tie t = G.ties[q.from + k];
-        Sa += t.Sa, Sb += t.Sb;
-        const float3 off = between(a, b, t, armA, armB);
-        float l = max(length(off) - q.slack, 0);
-        const float s = dot(off, apart);
-        if (s < 0) l = sqrt(max(dot(off, off) - (1 - kPressed * kPressed) * s * s, 0));
-        hurt += t.K * l;
-    }
-    if (q.most > 0 && hurt > q.most && G.trying == 0) {
+    if (borne(q, a, b, Sa, Sb) > q.most && G.trying == 0) {
         G.holds[i] = 1;
         if (a.loose) InterlockedMax(G.stirred[q.a], 1u);
         if (b.loose) InterlockedMax(G.stirred[q.b], 1u);
@@ -81,9 +97,9 @@ void stiffHold(uint2 id2 : SV_DispatchThreadID) {
             off = more > 0 ? off * (max(more + tau * dot(v, off) / l, 0) / l) : float3(0), v = 0;
         }
         if (q.eases > 0) {  // it stretches at once and gives way more as it is pulled on: what goes up and down on it comes to rest, as on a rope that rubs in itself
-            const uint o = G.jointN + G.tieN + 3 * (q.from + k);
-            float3 slow = float3(asfloat(G.holds[o]), asfloat(G.holds[o + 1]), asfloat(G.holds[o + 2]));
+            float3 slow = easedBy(q.from + k);
             if (!rests) {
+                const uint o = easedAt(q.from + k);
                 slow += (off - slow) * min(h / kEases, 1);
                 G.holds[o] = asuint(slow.x), G.holds[o + 1] = asuint(slow.y), G.holds[o + 2] = asuint(slow.z);
             }
@@ -129,4 +145,18 @@ void stiffHoldBegin(uint2 id2 : SV_DispatchThreadID) {
 void stiffHoldBack(uint2 id2 : SV_DispatchThreadID) {
     const uint i = inRows(id2);
     if (i < G.holdN) G.holds[i] = G.held[i];
+}
+// What was tried broke nothing, as all of a thing's weight comes on it at once there. By now that is over: who hangs from a joint that bears less than it
+// has to is taken for stirred, and so doesn't rest (stiffStay).
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void stiffHoldStay(uint2 id2 : SV_DispatchThreadID) {
+    const uint i = inRows(id2);
+    if (i >= G.jointN || !(G.joints[i].most > 0)) return;
+    const Joint q = G.joints[i];
+    if (howOf(q.a) == 2 || (q.b != 0xFFFFFFFFu && howOf(q.b) == 2)) return;
+    float Sa, Sb;
+    if (!(borne(q, endOf(q.a), endOf(q.b), Sa, Sb) > q.most)) return;
+    InterlockedMax(G.stirred[q.a], 1u);
+    if (q.b != 0xFFFFFFFFu) InterlockedMax(G.stirred[q.b], 1u);
 }

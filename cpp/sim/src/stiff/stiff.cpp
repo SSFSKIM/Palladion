@@ -319,7 +319,7 @@ StiffGiven given_of(std::span<const std::uint8_t> in) {
 // ---- On the card ----------------------------------------------------------------------------------------------------
 
 struct Kernels {
-  std::shared_ptr<gpu::Pipeline> begin, widen, pairs, args, find, remember, recall, touch, move, end, back, stay, hold, hold_begin, hold_back;
+  std::shared_ptr<gpu::Pipeline> begin, widen, pairs, args, find, remember, recall, touch, move, end, back, stay, hold, hold_begin, hold_back, hold_stay;
 };
 Kernels kernels_on(gpu::Device& d) {
   const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
@@ -330,7 +330,7 @@ Kernels kernels_on(gpu::Device& d) {
   using namespace shaders;
   return {make(stiff_move(), "stiffBegin"), make(stiff_move(), "stiffWiden"), make(stiff_touch(), "stiffPairs"), make(stiff_touch(), "stiffArgs"), make(stiff_touch(), "stiffFind"), make(stiff_touch(), "stiffRemember"), make(stiff_touch(), "stiffRecall"),
           make(stiff_touch(), "stiffTouch"), make(stiff_move(), "stiffMove"), make(stiff_move(), "stiffEnd"), make(stiff_move(), "stiffBack"), make(stiff_move(), "stiffStay"),
-          make(stiff_hold(), "stiffHold"), make(stiff_hold(), "stiffHoldBegin"), make(stiff_hold(), "stiffHoldBack")};
+          make(stiff_hold(), "stiffHold"), make(stiff_hold(), "stiffHoldBegin"), make(stiff_hold(), "stiffHoldBack"), make(stiff_hold(), "stiffHoldStay")};
 }
 
 struct Course {
@@ -457,7 +457,7 @@ class StiffSolver final : public StiffPartner {
     Push p = of_period(j);
     p.at = (j - first_) * subs_ + 1, p.last = j == 0;
     push(k_.begin, p, {groups_});
-    if (holds_) push(k_.hold_begin, p, {(holds_ + 63) / 64});
+    if (holds_) push(k_.hold_begin, p, in_rows(holds_));
     p.last = 0, p.which = 1;
     push(k_.pairs, p, {n_}), push(k_.widen, p, {groups_});
     p.which = 2;
@@ -475,7 +475,7 @@ class StiffSolver final : public StiffPartner {
   }
   void touch(std::uint32_t j, std::uint32_t i) override {
     push(k_.touch, of_step(j, i), {1, 1});
-    if (joints_) push(k_.hold, of_step(j, i), {(joints_ + 63) / 64});
+    if (joints_) push(k_.hold, of_step(j, i), in_rows(joints_));
   }
   void move(std::uint32_t j, std::uint32_t i) override { push(k_.move, of_step(j, i), {groups_}); }
   void close(std::uint32_t j) override {
@@ -515,7 +515,7 @@ class StiffSolver final : public StiffPartner {
         if (done == f_.periods) break;
         if (v.finer) halved();
         card_->run(k_.back, Push{}, {groups_});
-        if (holds_) card_->run(k_.hold_back, Push{}, {(holds_ + 63) / 64});
+        if (holds_) card_->run(k_.hold_back, Push{}, in_rows(holds_));
         ready();
       }
     }
@@ -663,6 +663,8 @@ class StiffSolver final : public StiffPartner {
   }
   // Everything back to where it was put, what stayed there at rest.
   void stay() {
+    card_->fill(o_.stirred, 4ull * n_, 0);
+    if (joints_) push(k_.hold_stay, {}, in_rows(joints_));
     push(k_.stay, {}, {groups_});
     if (holds_) card_->fill(o_.holds, 4ull * holds_, 0);
     card_->fill(o_.count + 4 * kNow, 4, 0);
@@ -724,6 +726,12 @@ class StiffSolver final : public StiffPartner {
     if (!led_.empty()) std::memcpy(to.data() + sizeof s + (4ull * n_ + 15) / 16 * 16, led_.data(), led_.size() * sizeof(Led));
   }
 
+  /// The groups that go over so many, as stiff_scene.slang's inRows counts them: some cards take no more than kAcross along one axis.
+  static Card::Groups in_rows(std::uint32_t many) {
+    constexpr std::uint32_t kAcross = 65535;
+    const std::uint32_t groups = many / 64 + (many % 64 != 0);
+    return {.x = std::min(groups, kAcross), .y = groups / kAcross + (groups % kAcross != 0)};
+  }
   void push(const std::shared_ptr<gpu::Pipeline>& kernel, Push p, Card::Groups groups, bool turns = false) {
     p.turn = turn_;
     card_->run(kernel, p, groups, turns);
@@ -868,16 +876,17 @@ class StiffPlan final : public Plan {
 
 // ---- What reaches into what where they begin ------------------------------------------------------------------------
 
+/// Of what is told by its numbers.
+double far_from(StiffShape::Kind kind, const std::array<float, 3>& size, const V& x) {
+  if (kind == StiffShape::Kind::Ball) return std::hypot(x[0], x[1], x[2]) - size[0];
+  if (kind == StiffShape::Kind::Rod) return std::hypot(x[0], x[1], std::max(std::abs(x[2]) - size[1], 0.)) - size[0];
+  const V q = kind == StiffShape::Kind::Can ? V{std::hypot(x[0], x[1]) - size[0], -1e9, std::abs(x[2]) - size[1]} : V{std::abs(x[0]) - size[0], std::abs(x[1]) - size[1], std::abs(x[2]) - size[2]};
+  const double out = std::hypot(std::max(q[0], 0.), std::max(q[1], 0.), std::max(q[2], 0.));
+  return out > 0 ? out : std::max({q[0], q[1], q[2]});
+}
 /// How far a place is from a shape's skin, by its main axes: stiff_scene.slang's farFrom, as well as it is told near the skin and inside.
 double far_from(const Solid& s, const V& x) {
-  if (s.kind == StiffShape::Kind::Ball) return std::hypot(x[0], x[1], x[2]) - s.size[0];
-  if (s.kind == StiffShape::Kind::Rod) return std::hypot(x[0], x[1], std::max(std::abs(x[2]) - s.size[1], 0.)) - s.size[0];
-  if (s.kind != StiffShape::Kind::Mesh) {
-    const bool can = s.kind == StiffShape::Kind::Can;
-    const V q = can ? V{std::hypot(x[0], x[1]) - s.size[0], -1e9, std::abs(x[2]) - s.size[1]} : V{std::abs(x[0]) - s.size[0], std::abs(x[1]) - s.size[1], std::abs(x[2]) - s.size[2]};
-    const double out = std::hypot(std::max(q[0], 0.), std::max(q[1], 0.), std::max(q[2], 0.));
-    return out > 0 ? out : std::max({q[0], q[1], q[2]});
-  }
+  if (s.kind != StiffShape::Kind::Mesh) return far_from(s.kind, s.size, x);
   std::uint32_t piece[3], at[3], wide[3];
   double f[3];
   for (std::size_t k = 0; k < 3; ++k) {
@@ -983,6 +992,14 @@ StiffWeight stiff_weight(const StiffShape& shape) {
   const Solid s = solid_of(shape, false, true);
   if (!(s.volume > 0)) throw std::runtime_error("it has no inside");
   return {s.volume, s.middle};
+}
+std::function<double(const std::array<double, 3>&)> stiff_far(const StiffShape& shape) {
+  if (shape.kind != StiffShape::Kind::Mesh) return [kind = shape.kind, size = shape.size](const V& x) { return far_from(kind, size, x); };
+  struct Kept {
+    StiffShape shape;
+    gas::SkinFar far{shape.points, shape.faces, shape.open};
+  };
+  return [its = std::make_shared<Kept>(shape)](const V& x) { return its->far(x); };
 }
 
 }  // namespace palladion::sim

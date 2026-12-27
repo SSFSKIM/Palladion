@@ -504,6 +504,50 @@ TEST(Stiff, WhatBouncesOnATieThatEasesComesToRest) {
   EXPECT_LT(rests, .1 * bounces);
 }
 
+// What is hung on a joint stands to the bit where that bears it, and else falls, though nothing breaks while it is tried what stays.
+TEST(Stiff, WhatAJointCantBearFalls) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.bodies[0].start.place[2] = -9;
+  s.shapes.push_back(ball(.05f));
+  const auto hang = [&](std::uint32_t from, float below, float bears) {
+    const float x = float(s.bodies.size());
+    s.bodies.push_back({1, 1, .5f, 0, 0, {{from ? s.bodies[from].start.place[0] : x, 0, -below}}, {}});
+    StiffJoint q;
+    q.a = std::uint32_t(s.bodies.size() - 1), q.most = bears * 9.81f;
+    if (from) q.b = from, q.ties = {{{0, 0, .1f}, {0, 0, -.1f}}};
+    else q.ties = {{{0, 0, .1f}, {x, 0, .1f - below}}};
+    s.joints.push_back(q);
+  };
+  hang(0, .1f, 1.5f), hang(0, .1f, .5f), hang(0, .1f, 1.5f), hang(3, .3f, 1.5f);
+  s.steps = 30;
+  const auto plan = stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; });
+  const auto at = all_of(*plan, *d);
+  EXPECT_EQ(at.back()[1].at, at.front()[1].at) << "it bears what hangs from it";
+  EXPECT_NEAR(at.back()[2].at[2], -.1 - .5 * 9.81 * .25, .03) << "and this one doesn't";
+  EXPECT_LT(at.back()[3].at[2], -1) << "nor one from which two hang";
+  EXPECT_NEAR(at.back()[3].at[2] - at.back()[4].at[2], .2, 2e-3) << "which stay together";
+}
+
+// Whether a joint breaks is judged by what it pulls with: one that eases is stretched as far as three times that would stretch it.
+TEST(Stiff, WhatEasesBreaksByWhatIsLeftOfItsPull) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.bodies[0].start.place[2] = -9, s.tries = 0;
+  s.shapes.push_back(ball(.05f));
+  for (const float bears : {2.f, .9f}) {
+    const float x = float(s.bodies.size());
+    s.bodies.push_back({1, 1, .5f, 0, 0, {{x, 0, 0}}, {}});
+    StiffJoint q;
+    q.a = std::uint32_t(s.bodies.size() - 1), q.ties = {{{0, 0, 0}, {x, 0, 0}}}, q.most = bears * 9.81f, q.eases = .7f;
+    s.joints.push_back(q);
+  }
+  s.steps = 30;
+  const auto at = all_of(*stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; }), *d);
+  EXPECT_NEAR(at.back()[1].at[2], 0, 1e-3);
+  EXPECT_LT(at.back()[2].at[2], -1);
+}
+
 /// Twenty-seven blocks that are glued to one cube, which goes down with `speed` onto the floor; they bear a fall of 2 m/s.
 Stiff glued(float speed, std::uint32_t steps) {
   Stiff s = floor();

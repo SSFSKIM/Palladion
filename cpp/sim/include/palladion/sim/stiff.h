@@ -114,5 +114,7 @@ struct StiffWeight {
   std::array<double, 3> middle{};
 };
 StiffWeight stiff_weight(const StiffShape& shape);
+/// How far a place is from a shape's skin, both in its own space: below 0 inside, but of an open sheet never.
+std::function<double(const std::array<double, 3>&)> stiff_far(const StiffShape& shape);
 
 }  // namespace palladion::sim
