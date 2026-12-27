@@ -405,15 +405,19 @@ TEST(RasterOutputsGpu, TheFacesTurnedAwayAreTheSameWhoeverLeavesThemOut) {
         Ask ask = c.ask;
         ask.fused = way == std::string("fused");
         if (clear) ask.view = lists + (tile ? ".tile" : ""), ask.pools = {{"nodes", 1 << 20}};
+        LocalCapacityTable learned;  // of every node of the frame: panels have pools of their own
+        std::vector<std::pair<std::string, A>> short_of;
         U attempts = 0;
-        for (std::size_t known = ~std::size_t(0); known != ask.pools.size(); ++attempts) {
-          ASSERT_LT(attempts, 8u) << ask.pools.back().first << " " << ask.pools.back().second;
-          known = ask.pools.size();
+        do {
+          ASSERT_LT(attempts++, 8u) << short_of.back().first << " " << short_of.back().second;
+          short_of.clear();
           Frame f;
+          f.capacities = learned;
           ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, desc, meshes, store, ask, f));
           EXPECT_EQ(f.data->producers.view->mirrors, aside);
-          ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, aside ? p.fused : p.chain, nullptr, &ask.pools));
-        }
+          ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, aside ? p.fused : p.chain, nullptr, &short_of));
+          learned = f.capacities;
+        } while (!short_of.empty());
       }
       ASSERT_EQ(p.fused.size(), p.chain.size());
       EXPECT_TRUE(same(p));
