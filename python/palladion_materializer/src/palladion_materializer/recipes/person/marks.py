@@ -4,6 +4,7 @@ sides a little, each taken from where its skin is seen best, and brought back on
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Callable
 
 import numpy as np
 
@@ -20,10 +21,11 @@ class Marks:
     wide: float  # of the face, from side to side
     pixels: np.ndarray  # (478, 2) in the picture from in front
     view: View
+    back: Callable[[np.ndarray], np.ndarray] = lambda x: x  # noqa: E731 - from where the mesh lies now to where that picture was taken
 
-    def moved(self, go) -> "Marks":
+    def moved(self, go, back) -> "Marks":
         at = go(self.at)
-        return replace(self, at=at, wide=float(np.ptp(at[OVAL, 0])))
+        return replace(self, at=at, wide=float(np.ptp(at[OVAL, 0])), back=back)
 
 
 def found(s: Surface, where: tuple | None = None) -> Marks | None:

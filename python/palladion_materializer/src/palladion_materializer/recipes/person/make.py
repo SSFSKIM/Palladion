@@ -16,9 +16,8 @@ from ... import bodies
 from .. import Job, NotMade, bones, figure, thing, thin
 from ..clean import places
 from ..glb import Glb, Unread
-from ..rays import unit
 from . import detect, head, marks, paint, plain, whole, within
-from .surface import OURS, Surface, mean_of, normals, read, smoothed, step
+from .surface import OURS, Surface, normals, outside, read
 
 #: How the triangles are shared out, in thousandths; what lies in a face is small, and its edges show.
 SHARES = {"body": 455, "head": 215, "face": 240, "teeth": 60, "tongue": 8}
@@ -50,7 +49,9 @@ def make(job: Job) -> dict:
     if there is None:
         return _as_figure(job, "no face was found on the body")
     pictures = {r: _picture(job, r) for r in ("near_picture", "picture")}
+    shown = None
     if (p := pictures["near_picture"]) is not None and (seen := detect.face(p)) is not None:
+        shown = p, seen
         close = paint.as_in_picture(close, its.view, p, paint.between(its.pixels, seen), lambda t: log(f"of the head, {t}"))
     if (p := pictures["picture"]) is not None and (seen := detect.face(p)) is not None:
         low, high = body.points.min(0), body.points.max(0)
@@ -59,10 +60,10 @@ def make(job: Job) -> dict:
         body = paint.as_in_picture(body, v, p, paint.nearer(v, p, to), lambda t: log(f"of the body, {t}"))
     k, r, t = whole.laid_over(close, its, body, there, log)
     go = lambda x: k * x @ r.T + t  # noqa: E731
-    close, its = replace(close, points=go(close.points)), its.moved(go)
+    close, its = replace(close, points=go(close.points)), its.moved(go, lambda y: (y - t) @ r / k)
 
     face = plain.Face()
-    h = head.headed(face, close, its, log)
+    h = head.headed(face, close, its, log, None if shown is None else paint.Shown(its, *shown))
     inside = within.filled_in(face, h, pictures["near_picture"], log)
     tone, at = head.Skin(close, its), dict(zip(tree.names, tree.places))
     cut, far, far_body = whole.neck(close, body, its, at.get("neck", at["head"] - (0, 0, .5 * its.wide)), at["head"], tone.of, log)
@@ -70,7 +71,8 @@ def make(job: Job) -> dict:
     h.face.bones = np.eye(len(tree.names))[np.full(len(h.face.points), top)]
     (skin, rest), body = whole.joined([h.face, h.rest], body, its, cut, far, far_body, top, log)
 
-    parts = {"body": body, "head": rest, "face": skin, **inside.meshes}
+    rest = outside(rest, skin)
+    parts = {"body": outside(body), "head": rest, "face": skin, **inside.meshes}
     for side, ball in zip(plain.SIDES, inside.balls):
         name = f"{side}Eye"
         if name not in tree.names:
@@ -280,5 +282,3 @@ def _card(h: head.Head, inside: within.Within, its: marks.Marks, body: Surface, 
             "places": {"mouth": put([13, 14], .003), "chin": put([152, 175], .003), "forehead": put([151, 9], .004), "left cheek": put([425, 411], .003), "right cheek": put([205, 187], .003)},
             "face": {"browInnerLift": ["key:browInnerUp 1"], "mouthNarrow": ["key:mouthPucker .5"], "browIn": ["key:browDown* .4"], "mouthRollOut": ["key:mouthRollUpper -.5", "key:mouthRollLower -.6"]}}
 
-
-__all__ = ["make", "mean_of", "smoothed", "step", "unit"]

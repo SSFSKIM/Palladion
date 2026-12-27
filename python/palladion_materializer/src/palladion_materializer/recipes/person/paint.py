@@ -83,6 +83,36 @@ def as_in_picture(s: Surface, v: View, picture: np.ndarray, to: np.ndarray, log=
     return replace(s, pictures={**s.pictures, "colour": out.reshape(was.shape)})
 
 
+class Shown:
+    """A picture of a face laid over the mesh that was made from it, by the marks that a detector finds on both: it knows the skin, the brows
+    and the lips better than the mesh's own colours do. Told of places, it says what they wear there and how much that holds."""
+
+    def __init__(self, marks, picture: np.ndarray, seen: np.ndarray):
+        from scipy.interpolate import RBFInterpolator
+
+        self.marks, self.picture, self.v = marks, picture, marks.view
+        n, size = 129, self.v.size
+        a, first = marks.pixels[:468], between(marks.pixels, seen)
+        off = seen[:468, :2] - np.c_[a, np.ones(468)] @ first
+        g = np.linspace(0, size, n)
+        grid = np.stack(np.meshgrid(g, g), -1).reshape(-1, 2)
+        far = np.linalg.norm(grid[:, None] - a[None, ::4], axis=2).min(1) / size
+        bent = RBFInterpolator(a / size, off, kernel="thin_plate_spline", smoothing=1e-4, neighbors=80)(grid / size)
+        self.grid = (np.c_[grid, np.ones(len(grid))] @ first + bent * (1 - step(far, .04, .15))[:, None]).reshape(n, n, 2)
+
+    def __call__(self, x: np.ndarray, normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        x = self.marks.back(x)
+        px, size = self.v.pixels(x), self.v.size
+        uv = px[:, :2] / size
+        at = looked_up(self.grid, (uv * (self.grid.shape[0] - 1) + .5) / self.grid.shape[0])
+        h, w = self.picture.shape[:2]
+        colour = looked_up(self.picture, at / (w, h)) / 255
+        i, j = (np.clip(px[:, k].astype(int), 0, size - 1) for k in (0, 1))
+        behind = px[:, 2] - self.v.far[j * size + i]
+        holds = step(-(normal @ self.v.axes[1]), .30, .65) * (1 - step(np.nan_to_num(np.abs(behind), posinf=1, nan=1) / (self.v.size / self.v.k), .008, .02))
+        return colour, holds * ((uv > 0) & (uv < 1)).all(1)
+
+
 def led_into(s: Surface, share: np.ndarray, near, other: Surface) -> Surface:
     """The surface's picture turned into another's colours, by so much at each of its points. ``near``: the ``Near`` of the other."""
     from scipy.ndimage import distance_transform_edt
@@ -115,4 +145,4 @@ def led_into(s: Surface, share: np.ndarray, near, other: Surface) -> Surface:
     return replace(s, pictures={**s.pictures, "colour": im})
 
 
-__all__ = ["as_in_picture", "between", "led_into", "nearer", "step"]
+__all__ = ["Shown", "as_in_picture", "between", "led_into", "nearer", "step"]

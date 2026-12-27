@@ -164,7 +164,8 @@ def main(folder: Path) -> None:
     a, b = ring, np.roll(ring, -1, 0)
     inside = (((a[:, 1] > q[:, None, 1]) != (b[:, 1] > q[:, None, 1])) & (q[:, None, 0] < (b[:, 0] - a[:, 0]) * (q[:, None, 1] - a[:, 1]) / (b[:, 1] - a[:, 1] + 1e-15) + a[:, 0])).sum(1) % 2 == 1
     way = S.normals(p, t)
-    mask = is_skin & inside & (inner | (p[:, 1] < at[[234, 454], 1].max() + .01) & (way[:, 1] < -.1)) & (of["head"] + of["neck"] > .5)
+    lids = (np.linalg.norm(p[:, None] - balls[None, :, :3], axis=2) < 1.45 * balls[:, 3]).any(1)  # their edges look down and back
+    mask = is_skin & inside & (inner | lids | (p[:, 1] < at[[234, 454], 1].max() + .01) & (way[:, 1] < -.1)) & (of["head"] + of["neck"] > .5)
     faces = skin[..., 0]
     keep = mask[faces].all(1)
     of_ = connected_components(coo_matrix((np.ones(3 * keep.sum()), (faces[keep][:, :3].ravel(), faces[keep][:, 1:].ravel())), (n, n)), directed=False)[1]

@@ -88,7 +88,6 @@ class Lids:
         self.ends = a, b - a
         self.t = np.linspace(-.4, 1.4, 91)
         self.high, self.low = (self.rim(x) for x in (up, low))
-        self.rims = up, low  # their edges as one sees them, from the outer corner to the inner one
         marks = np.concatenate([face.marks_of(BROWS[SIDES[k]][1])])
         t, h, _ = self.polar(marks)
         o = np.argsort(t)
@@ -117,6 +116,21 @@ class Lids:
         o = np.argsort(t)
         return np.interp(self.t, t[o], h[o])
 
+    def lip(self, face: "Face", at: np.ndarray, upper: bool) -> tuple[np.ndarray, np.ndarray]:
+        """The outer lip of a lid's edge, where lashes stand, at places along the eye: between which two points of the skin, and how much of each."""
+        x, e, sign = face.points, edges(face.three), 1 if upper else -1
+        t, h, rho = self.polar(x)
+        e = e[((rho < 1.7 * self.r) & ((x - self.c) @ self.f > 0))[e].all(1)]
+        own, mid, out, share = np.interp(at, self.t, self.high if upper else self.low), np.interp(at, self.t, (self.high + self.low) / 2), [], []
+        ahead = sign * ((x - self.c) @ self.u) - .7 * ((x - self.c) @ self.f)
+        for s, high, middle in zip(at, own, mid):
+            i, j = e[(t[e[:, 0]] - s) * (t[e[:, 1]] - s) < 0].T
+            k = (s - t[i]) / (t[j] - t[i])
+            mix = lambda v: v[i] * (1 - k) + v[j] * k  # noqa: B023, E731
+            best = np.argmin(np.where((np.abs(mix(h) - high) < .3) & (sign * (mix(h) - middle) > 0), mix(ahead), np.inf))
+            out.append((i[best], j[best])), share.append((1 - k[best], k[best]))
+        return np.array(out), np.array(share)
+
     def made(self, face: "Face", name: str) -> None:
         """Takes up the skin that goes with its lids, at rest and shut."""
         x, shut = face.points, face.points + face.shape(f"eyeBlink{name}")
@@ -129,11 +143,27 @@ class Lids:
         lining = face.lining[on] > .5
         self.goes = step(face.lining[on], .1, .6)  # what lies behind a lid goes with its edge
         size = np.linalg.norm(self.x - self.c, axis=1) / self.r
-        self.least = np.where(lining, 1.004, np.clip(size, 1.012, 1.045))
+        self.least = np.where(lining, 0, np.clip(size, 1.012, 1.045))
+        self.sinks = step(face.lining[on], .3, .8)
         self.polar1 = self.polar(self.outside(shut[on], np.where(lining, 1.004, 1.045)))
+        self._closed(face)
         k = np.flatnonzero(np.abs(self.h0 - at(self.high)) < .06)  # the edge of the upper lid, shut
         k = k[~self.under[k]]
         self.meets = np.minimum(self._line(self.polar1[0][k], self.polar1[1][k]), self.high)
+
+    def _closed(self, face: "Face") -> None:
+        """The shut upper lid ends where the lower one begins, lip on lip: the shape as it was made goes on over it."""
+        t, number = np.linspace(.05, .93, 45), np.full(len(face.points), -1)
+        number[self.on] = np.arange(len(self.on))
+        lips = []
+        for upper in (True, False):
+            two, much = self.lip(face, t, upper)
+            lips.append([(v[number[two]] * much).sum(1) for v in self.polar1[1:]])
+        by = [np.interp(self.t0, np.r_[0, t, 1], np.r_[0, low - up, 0]) for up, low in zip(*lips)]
+        at = lambda v: np.interp(self.t0, self.t, v)  # noqa: E731
+        much = np.where(self.under, 0, 1 - step((self.h0 - at(self.high)) / np.maximum(at(self.brow - self.high), .1), 0, .8) * (1 - self.goes))
+        a, h, rho = self.polar1
+        self.polar1 = a, h + by[0] * much, rho + (by[1] + .004 * self.r) * much
 
     def _line(self, t, h):
         """The mean of angles along the lid."""
@@ -151,7 +181,9 @@ class Lids:
         t, h, rho = (p + a * (q - p) for p, q in zip((self.t0, self.h0, self.rho0), (t1, h1, rho1)))
         h = h + np.where(self.under, down, up) * self.soft
         x = self.back(t, h, rho)
-        return self.outside(x, self.least + (1.045 - self.least) * np.clip(a, 0, 1) * (self.least > 1.01))
+        x = self.outside(x, self.least + (1.045 - self.least) * np.clip(a, 0, 1) * (self.least > 0))
+        v = x - self.c  # what is behind a lid's edge goes into the ball: nothing is seen between them, and nothing of it through the lid
+        return x + v * (self.sinks * (.965 * self.r / np.maximum(np.linalg.norm(v, axis=1), 1e-9) - 1))[:, None]
 
     def outside(self, x, least):
         """Points kept out of the ball, ``least`` of its size from its middle."""

@@ -273,6 +273,23 @@ def seen(points: np.ndarray, faces: np.ndarray, rays: Rays | None = None, ways: 
     return out / ways
 
 
+def outside(s: Surface, *others: Surface, ways: int = 72) -> Surface:
+    """A surface without its inner walls: what a generator makes is often a shell of two, and the inner one comes through the outer as
+    both are thinned. What is seen from somewhere stays, with what lies next to it."""
+    points = np.concatenate([o.points for o in (s, *others)])
+    shift = np.cumsum([0, *(len(o.points) for o in (s, *others))])
+    rays = Rays(points, np.concatenate([o.faces + k for o, k in zip((s, *others), shift)]))
+    n, at = unit(across(s.points, s.faces)), s.points[s.faces].mean(1)
+    size, some = 1e-4 * float(np.ptp(s.points, axis=0).max()), np.zeros(len(s.faces), int)
+    for w in unit(np.random.default_rng(0).normal(size=(ways, 3))):
+        some += rays.free(at + n * size, unit(n * 1.02 + w))
+    point = np.zeros(len(s.points), bool)
+    point[s.faces[some > .03 * ways]] = True
+    for _ in range(3):
+        point[s.faces[point[s.faces].any(1)]] = True
+    return s.only(point[s.faces].any(1))
+
+
 def finer(s: Surface, where: np.ndarray, long: float, rounds: int = 6) -> tuple[Surface, np.ndarray]:
     """Every side longer than ``long`` that ends in a point of ``where`` halved, again and again: a line across large triangles needs points of its own.
     New points come after the old ones; also ``where`` for them."""

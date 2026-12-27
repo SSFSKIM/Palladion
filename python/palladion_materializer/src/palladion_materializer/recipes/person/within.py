@@ -61,7 +61,7 @@ def balls(face: plain.Face, head: Head, picture: np.ndarray | None, log) -> list
         y, x = np.mgrid[:picture.shape[0], :picture.shape[1]] + .5
         q, low = np.hypot(x - iris[0, 0], y - iris[0, 1]) / r, y - iris[0, 1]
         some = lab(picture[(q > .5) & (q < .85) & (low > -.2 * r)] / 255)
-        c = np.array([30., 5, 8]) if len(some) < 12 else np.median(some[(some[:, 0] < np.percentile(some[:, 0], 75)) & (some[:, 0] > np.percentile(some[:, 0], 8))], 0)
+        c = np.array([30., 5, 8]) if len(some) < 12 else np.median(some[(some[:, 0] <= np.percentile(some[:, 0], 75)) & (some[:, 0] >= np.percentile(some[:, 0], 8))], 0)
         c = np.array([np.clip(c[0], 17, 62), *(c[1:] * min(1.0, 34 / max(np.hypot(*c[1:]), 1e-6)))])
         beside = np.abs((np.c_[x.ravel(), y.ravel()] - ends[0]) @ (ends[1] - ends[0]) / ((ends[1] - ends[0]) ** 2).sum() - .5).reshape(q.shape)
         bright = lab(picture[(q > 1.12) & (beside < .4) & (np.abs(low) < .45 * r)] / 255)
@@ -136,30 +136,26 @@ def iris_picture(b: Ball, k: int, size: int = 768) -> np.ndarray:
 
 
 # -- lashes ---------------------------------------------------------------------------------------------------------------
-def lashes(face: plain.Face, head: Head, eyes: list[Ball], log, upper: int = 58, lower: int = 34) -> Surface:
+def lashes(face: plain.Face, head: Head, eyes: list[Ball], log, upper: int = 84, lower: int = 40) -> Surface:
     """Thin blades that stand on the lids' edges and turn with them about the ball, dark as the brows are."""
     room, rng = head.room, np.random.default_rng(5)
     points, faces, count, moved = [], [], 0, {n: [] for n in head.shapes}
-    skin = Surface(head.at_rest, face.three, np.zeros((len(face.three), 3, 2)))
-    front = face.three[face.lining[face.three].max(1) < .9]
-    near = Near(skin.points, front)
     along = np.linspace(0, 1, 4)
     for e, its, b in zip(face.eyes, room.eyes, eyes):
         a, u, f = (room.turn @ its.turn @ v for v in (e.a, e.u, e.f))
-        for many, rim, sign, long in ((upper, e.rims[0], 1, .52), (lower, e.rims[1], -1, .26)):
-            t = np.clip(np.linspace(.05, .93, many) + rng.normal(size=many) * .004, .04, .95)  # from the outer corner to the inner one
-            far = np.r_[0, np.cumsum(np.linalg.norm(np.diff(rim, axis=0), axis=1))]
-            found = Near(face.points, front)(np.stack([np.interp(t * far[-1], far, rim[:, i]) for i in range(3)], 1))
-            root = near.at(skin.points, found)
-            root = root + .012 * unit(root - b.middle) * b.size
+        for many, sign, long in ((upper, 1, .46), (lower, -1, .24)):
+            t = np.linspace(.03, .92, many) + rng.normal(size=many) * .003  # from the outer corner to the inner one
+            two, much = e.lip(face, t, sign > 0)
+            at_root = lambda v: (v[two] * much[..., None]).sum(1)  # noqa: B023, E731
+            root = at_root(head.at_rest)
             out = unit(root - b.middle - ((root - b.middle) @ a)[:, None] * a)
             up = unit(sign * np.cross(a, out) * np.sign(np.cross(a, f) @ u))
-            l = long * b.size * (.55 + .45 * np.sin(np.pi * np.clip(t * .8 + .35, 0, 1)) ** .8 * (1.15 - .5 * t)) * rng.uniform(.8, 1.08, many)
+            l = long * b.size * (.55 + .45 * np.sin(np.pi * np.clip(t * .8 + .35, 0, 1)) ** .8 * (1.15 - .5 * t)) * rng.uniform(.72, 1.1, many)
             fan = a * -1.0  # the outer corner lies there
-            aside = (fan[None] * (.55 * (.55 - t) + rng.normal(size=many) * .06)[:, None])
+            aside = (fan[None] * (.55 * (.55 - t) + rng.normal(size=many) * .11)[:, None])
             s = along[None, :, None]
             line_ = root[:, None] + l[:, None, None] * ((out + aside)[:, None] * s * (1 - .18 * s) + up[:, None] * (.08 * s + .45 * s ** 1.8))
-            wide = .012 * b.size * (1.0 if sign > 0 else .75) * (1 - along ** 1.6 * .85)[None, :, None] * a
+            wide = .0085 * b.size * (1.0 if sign > 0 else .75) * (1 - along ** 1.6 * .85)[None, :, None] * a
             blade = np.stack([line_ - wide, line_ + wide], 2).reshape(many, -1, 3)
             i = np.arange(3) * 2
             quads = np.stack([i, i + 1, i + 3, i + 2], 1)
@@ -177,9 +173,9 @@ def lashes(face: plain.Face, head: Head, eyes: list[Ball], log, upper: int = 58,
                 return ((v - on) * np.cos(by)[:, None, None] + w * np.sin(by)[:, None, None] + on + root[:, None] + d[:, None] - blade).reshape(-1, 3)
 
             for n, d in head.shapes.items():
-                at = near.at(d, found)
+                at = at_root(d)
                 if n.endswith(".mid"):
-                    half = near.at(head.shapes[n[:-4]], found)
+                    half = at_root(head.shapes[n[:-4]])
                     moved[n].append(gone(half / 2 + at) - gone(half) / 2)
                 else:
                     moved[n].append(gone(at) if np.abs(at).max() > 1e-6 else np.zeros((8 * many, 3)))
