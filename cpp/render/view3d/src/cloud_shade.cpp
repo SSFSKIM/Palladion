@@ -101,7 +101,16 @@ std::vector<U> shading_lamps(const scene::Scene3& s, U step) {
 struct Stands {
   D3 middle;
   std::array<D3, 3> half;
-  double round() const { return std::sqrt(dot(half[0], half[0]) + dot(half[1], half[1]) + dot(half[2], half[2])); }
+  double round() const {  // to its farthest corner, whose axes may lean toward each other
+    double most = 0;
+    for (const double x : {-1., 1.})
+      for (const double y : {-1., 1.}) {
+        D3 to;
+        for (std::size_t j = 0; j < 3; ++j) to[j] = x * half[0][j] + y * half[1][j] + half[2][j];
+        most = std::max(most, dot(to, to));
+      }
+    return std::sqrt(most);
+  }
 };
 Stands stands_of(const scene::Scene3& s, const Density& a, const CloudAtlas::Grid& g, U step) {
   const scene::Pose& p = pose_at(a, step);
@@ -250,7 +259,14 @@ CloudShades laid_out(const scene::FrameDescription& d, const CloudAtlas& atlas, 
   }
   if (all.size() > kMostCloudShades) {
     std::ranges::stable_sort(all, std::greater<>(), &One::large);
-    all.resize(kMostCloudShades);
+    std::size_t taken = 0;  // of those that a lamp can look at at all
+    for (std::size_t n = 0; n < all.size() && taken < kMostCloudShades; ++n) {
+      const One one = all[n];
+      const U lamp = lamps[one.lamp];
+      CloudShades::Map m{};
+      if (s.lamps[lamp].kind == schema::LightKind::Directional || look_from(s, atlas.grids[one.grid], own_of(d, s.densities[one.density], atlas.grids[one.grid], step), lamp, step, kFinestSide, m)) all[taken++] = one;
+    }
+    all.resize(taken);
     std::ranges::sort(all, {}, [](const One& one) { return std::array<U, 2>{one.density, one.lamp}; });
   }
   for (One& one : all) {

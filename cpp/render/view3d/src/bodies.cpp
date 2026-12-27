@@ -69,7 +69,7 @@ Alike alike(const scene::Scene3& s, const CloudAtlas& atlas, U step, bool apart)
       const Density& first = s.densities[o.density];
       if (apart || o.form != one.form || first.lit != d.lit || first.lamps != d.lamps || (d.lit && first.color != d.color)) return false;
       for (std::size_t c = 0; c < one.how.size(); ++c)
-        if (std::fabs(o.how[c] - one.how[c]) > 1e-4) return false;
+        if (std::fabs(o.how[c] - one.how[c]) > (c < 9 ? 1e-6 : 1e-4)) return false;  // a shadow falls far from its cloud, by the way this one's axes go
       return true;
     });
     out.of.push_back(U(same - out.all.begin()));
