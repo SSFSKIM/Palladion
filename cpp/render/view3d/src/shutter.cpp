@@ -1508,6 +1508,14 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   for (const auto& c : v.list->copied)  // where they stand the GPU alone knows
     unknown |= changes(f.source->scene3->draw(c.draw)) || !still(motions[0][c.draw]) || !still(motions[1][c.draw]);
   margin = margin_of(longest);
+  // A lookup can follow the first view's motion through the whole shutter, up to three times as far
+  // as through its own half. Where the margin was capped or the motion is unknown, assume no separation.
+  if (f.pictures && f.pictures->planes.size() > CardPictures::kPlaneBits && (unknown || longest > 0 || !f.source->scene3->lines.empty())) {
+    auto shared = std::make_shared<CardPictures>(*f.pictures);
+    const bool bounded = !unknown && margin < most_margin(f.height) && f.source->scene3->lines.empty();
+    allow_lookup(*shared, bounded ? 3 * margin : f.width + f.height + 2 * most_margin(f.height));
+    shared_bits = std::move(shared);
+  }
   if (unknown) margin = std::max(margin, usual_margin(f.height));
   if (wide) margin = margin <= usual_margin(f.height) ? usual_margin(f.height) : most_margin(f.height);
   // The same motions where the frame begins `margin` px in: with x = x' - margin, and all of it moved by as much.

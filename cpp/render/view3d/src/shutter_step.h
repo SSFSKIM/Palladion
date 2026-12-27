@@ -161,7 +161,8 @@ inline bool has_layer(const void* frame) {
 }
 // The frame's cards that no view has. Null too where none of them shows anything: then no product is an input.
 inline const CardPictures* pictures_of(const void* frame) {
-  const CardPictures* all = regions::FrameContext::from(frame).producers.view->pictures.get();
+  const auto& of = regions::FrameContext::from(frame).producers;
+  const CardPictures* all = of.shutter && of.shutter->shared_bits ? of.shutter->shared_bits.get() : of.view->pictures.get();
   return all && all->products() ? all : nullptr;
 }
 inline constexpr Address kCardsRef = (1 + 2 * (kViews + 1)) * kOverlayRef;  // shutter.slang's, after kRefsEnd

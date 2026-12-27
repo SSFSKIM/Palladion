@@ -13,10 +13,40 @@ namespace {
 constexpr U W = 640, H = 360;
 double of(const std::array<double, 3>& d, double x, double y) { return d[0] * x + d[1] * y + d[2]; }
 
+struct Lying {
+  Depth depth;
+  Outline at;
+};
 struct Scene {
-  std::vector<std::array<std::optional<Lying>, 2>> lying;
+  std::vector<std::array<Lying, 2>> lying;
   std::vector<U> upright, leaning;
-  Views views{W, H, {.25, .75}};
+  // Some cards go forward and back between the two views.
+  double bow = 0;
+  double extra(U c, double t) const { return c % 2 ? bow * std::min(.4375, .5 - std::fabs(t - .5)) : 0; }
+  // Each rectangle slides from where the views at .25 and .75 have it. The unit square is its drawing.
+  std::vector<Sweep> sweeps() const {
+    std::vector<Sweep> out;
+    for (const auto& [a, b] : lying) {
+      auto& s = out.emplace_back();
+      std::array<Back, 8> maps{};
+      for (std::size_t k = 0; k < 8; ++k) {
+        auto& m = maps[k];
+        const double f = (double(k) + .5) / 4 - .5;
+        for (std::size_t i = 0; i < 3; ++i) s.depth[k + 1][i] = std::lerp(a.depth[i], b.depth[i], f);
+        s.depth[k + 1][2] += extra(U(out.size() - 1), (double(k) + .5) / 8);
+        const double x = std::lerp(a.at[0][0], b.at[0][0], f), y = std::lerp(a.at[0][1], b.at[0][1], f);
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+          const auto& p = a.at[axis ? 3 : 1];
+          const double u = p[0] - a.at[0][0], v = p[1] - a.at[0][1], s2 = u * u + v * v;
+          m[axis] = u / s2, m[3 + axis] = v / s2, m[6 + axis] = -(x * u + y * v) / s2;
+        }
+        m[8] = 1;
+      }
+      s.extend();
+      s.at = swept({0, 0, 1, 1}, maps, W, H);
+    }
+    return out;
+  }
 };
 Outline turned(double x, double y, double a, double b, double angle) {
   Outline out;
@@ -31,32 +61,78 @@ bool inside(const Outline& o, double x, double y) {
   }
   return true;
 }
-// Of each view, a pixel's cards by depth, and by the order of the pieces that are there.
+// Throughout the shutter, a pixel's cards by depth, and by the order of the pieces that are there.
 void check(const Scene& s, const std::vector<Piece>& pieces, std::mt19937& rng, bool cut) {
   std::uniform_real_distribution<double> at(0, 1);
   std::size_t shared = 0, off = 0;
   for (int k = 0; k < 20000; ++k) {
-    const std::size_t v = k % 2;
-    const double x = at(rng) * W, y = at(rng) * H, t = s.views.times[v];
+    const double t = (k % 64 + .5) / 64, f = 2 * t - .5;
+    const double x = at(rng) * W, y = at(rng) * H;
     std::vector<U> want, got;
-    for (U c = 0; c < s.lying.size(); ++c)
-      if (s.lying[c][v] && inside(s.lying[c][v]->at, x, y)) want.push_back(c);
-    const auto depth = [&](U c) { return of(s.lying[c][v]->depth, x, y); };
+    for (U c = 0; c < s.lying.size(); ++c) {
+      const auto& [a, b] = s.lying[c];
+      if (inside(a.at, x - f * (b.at[0][0] - a.at[0][0]), y - f * (b.at[0][1] - a.at[0][1]))) want.push_back(c);
+    }
+    const auto depth = [&](U c) { return std::lerp(of(s.lying[c][0].depth, x, y), of(s.lying[c][1].depth, x, y), f) + s.extra(c, t); };
     std::ranges::stable_sort(want, [&](U a, U b) { return depth(a) > depth(b); });
     bool near = false;  // so near one another that the two differ
     for (std::size_t i = 1; i < want.size(); ++i) near = near || depth(want[i - 1]) - depth(want[i]) < 1e-3;
-    if (near || want.size() < 2) continue;
+    if (near || want.empty()) continue;
     for (const Piece& p : pieces) {
       bool there = std::ranges::find(want, p.card) != want.end();
-      for (const auto& c : p.cuts) there = there && (std::lerp(of(c.first, x, y), of(c.last, x, y), t) >= 0) == c.nearer;
+      for (const auto& c : p.cuts) {
+        double by = std::lerp(of(c.first, x, y), of(c.last, x, y), t);
+        if (!c.moments.empty()) {
+          const double step = t * 8 - .5;
+          const auto j = std::size_t(std::clamp(step, 0., 6.));
+          by = std::lerp(of(c.moments[j], x, y), of(c.moments[j + 1], x, y), step - double(j));
+        }
+        there = there && (by >= 0) == c.nearer;
+      }
       if (there) got.push_back(p.card);
     }
-    ++shared;
+    shared += want.size() > 1;
     ASSERT_EQ(got.size(), want.size()) << "a card is there once";
     off += got != want;
   }
   EXPECT_GT(shared, 300u);
   EXPECT_LE(off, cut ? shared / 500 : shared) << "slivers alone";
+}
+
+TEST(CardOrder, OverlapOnlyBetweenViews) {
+  Scene s;
+  s.lying.resize(2);
+  for (std::size_t v = 0; v < 2; ++v) {
+    s.lying[0][v] = Lying{{0, 0, .6}, turned(220, 180, 20, 180, 0)};
+    s.lying[1][v] = Lying{{.0001, 0, .4}, turned(170 + 100 * double(v), 180, 20, 180, 0)};
+  }
+  const auto pieces = arrange(s.sweeps(), {0}, {1}, W, H, 32);
+  ASSERT_EQ(pieces.size(), 2u);
+  EXPECT_EQ(pieces.front().card, 0u);
+}
+
+TEST(CardOrder, TheLaterCardOwnsTheLineWhereTheyMeet) {
+  std::vector<Sweep> pair(2);
+  for (auto& card : pair) card.at = turned(320, 180, 320, 180, 0);
+  pair[0].depth.fill({.001, 0, .5});
+  pair[1].depth.fill({0, 0, .75});
+  std::vector<U> here;
+  for (const auto& p : arrange(pair, {1}, {0}, W, H, 32))
+    if (std::ranges::all_of(p.cuts, [](const auto& cut) { return (of(cut.first, 250, 160) >= 0) == cut.nearer; })) here.push_back(p.card);
+  EXPECT_EQ(here, (std::vector<U>{1, 0}));
+}
+
+TEST(CardOrder, CutsExchangePlacesBeforeTheFirstView) {
+  Scene s;
+  s.lying.resize(3);
+  const auto all = turned(320, 180, 320, 180, 0);
+  for (std::size_t v = 0; v < 2; ++v) {
+    s.lying[0][v] = Lying{{0, 0, .5}, all};
+    s.lying[1][v] = Lying{{-.001, 0, .65}, all};
+    s.lying[2][v] = Lying{{-.002, 0, .81 + .1 * double(v)}, all};
+  }
+  std::mt19937 rng(17);
+  check(s, arrange(s.sweeps(), {0}, {1, 2}, W, H, 32), rng, true);
 }
 
 TEST(CardOrder, IsThatOfTheDepthsWhereverCardsLie) {
@@ -65,6 +141,7 @@ TEST(CardOrder, IsThatOfTheDepthsWhereverCardsLie) {
   for (int scene = 0; scene < 60; ++scene) {
     Scene s;
     const U n = 3 + U(scene % 20);
+    if (scene % 8 == 4) s.bow = .55;
     for (U c = 0; c < n; ++c) {
       const bool leans = c % 3 || scene % 4 == 0;
       const double x = W * (.5 + .4 * u(rng)), y = H * (.5 + .4 * u(rng)), a = 60 + 100 * std::fabs(u(rng)), b = 40 + 80 * std::fabs(u(rng)), z = 2 + u(rng);
@@ -76,8 +153,8 @@ TEST(CardOrder, IsThatOfTheDepthsWhereverCardsLie) {
       }
       (leans ? s.leaning : s.upright).push_back(c);
     }
-    std::ranges::sort(s.upright, [&](U a, U b) { return s.lying[a][0]->depth[2] > s.lying[b][0]->depth[2]; });
-    const auto pieces = arrange(s.lying, s.upright, s.leaning, s.views, 4096);
+    std::ranges::sort(s.upright, [&](U a, U b) { return s.lying[a][0].depth[2] > s.lying[b][0].depth[2]; });
+    const auto pieces = arrange(s.sweeps(), s.upright, s.leaning, W, H, 4096);
     SCOPED_TRACE(scene);
     ASSERT_NO_FATAL_FAILURE(check(s, pieces, rng, true));
     std::vector<U> up;
@@ -88,7 +165,7 @@ TEST(CardOrder, IsThatOfTheDepthsWhereverCardsLie) {
       EXPECT_TRUE(p.cuts.empty());
     }
     EXPECT_EQ(up, s.upright);
-    ASSERT_NO_FATAL_FAILURE(check(s, arrange(s.lying, s.upright, s.leaning, s.views, n), rng, false));  // whole, and none lost
+    ASSERT_NO_FATAL_FAILURE(check(s, arrange(s.sweeps(), s.upright, s.leaning, W, H, n), rng, false));  // whole, and none lost
   }
 }
 
@@ -107,7 +184,7 @@ TEST(CardOrder, WhatStandsOnAFloorIsNotCut) {
     (c % 2 ? s.upright : s.leaning).push_back(c);
   }
   std::ranges::reverse(s.upright);
-  const auto pieces = arrange(s.lying, s.upright, s.leaning, s.views, 1024);
+  const auto pieces = arrange(s.sweeps(), s.upright, s.leaning, W, H, 1024);
   EXPECT_LE(pieces.size(), 6u + 3);
   for (const Piece& p : pieces) EXPECT_TRUE(p.card == 0 || p.cuts.empty()) << p.card;
 }
@@ -128,7 +205,7 @@ TEST(CardOrder, ASheetGoesThroughARowOfUprightCards) {
   }
   s.leaning.push_back(0);
   for (U c = kRow; c > 0; --c) s.upright.push_back(c);
-  const auto pieces = arrange(s.lying, s.upright, s.leaning, s.views, 1024);
+  const auto pieces = arrange(s.sweeps(), s.upright, s.leaning, W, H, 1024);
   EXPECT_EQ(pieces.size(), 2 * kRow + 1);
   for (const Piece& p : pieces) EXPECT_LE(p.cuts.size(), 3u);
   ASSERT_NO_FATAL_FAILURE(check(s, pieces, rng, true));

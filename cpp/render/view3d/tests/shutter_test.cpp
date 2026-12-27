@@ -6,6 +6,8 @@
 #include "palladion/scene/moments.h"
 #include "../../../gpu/tests/builder.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
+#include "palladion/render/coverage2d/layer.h"
+#include "palladion/render/view3d/copies.h"
 #include "shutter_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -394,6 +396,71 @@ void ask_all(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg,
         const Work& w = f.inst.instance->works[p.work];
         passes.insert(w.implementation + ": " + w.fragment->passes[p.tmpl].name);
       }
+}
+
+// With more planes than bits, two can share one only if each is asked for everywhere its card may pass.
+TEST(Shutter, SharedBitsReachPastTheTwoViews) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {1920, 1080};
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -100, 1}, schema::Projection::Orthographic, 0, 1080, 1, 200});
+  b.view(v);
+  scene::Draw2 d;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-4, -4}, {4, -4}, {4, 4}, {-4, 4}}));
+  d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1;
+  for (U i = 0; i < 33; ++i) {
+    std::vector<scene::Mat4> plane;
+    for (float x : {-100.f, 100.f}) plane.push_back({1, 0, .01f, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 30 * float(i) - 480, float(i), 1});
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, i, false);
+  }
+  const Meshes meshes;
+  scene::Draw3 cube;
+  cube.mesh = meshes.cube, cube.material = {{1, 1, 1, 1}, 0, .5f, {}};
+  for (float x : {-20.f, 20.f}) cube.model.push_back(scene::Mat4{2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, x, 0, 40, 1});
+  b.draw3(cube);
+  const auto desc = b.finish();
+  const auto cards = card_pictures(*desc, 1920, 1080, {}, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true);
+  ASSERT_TRUE(cards);
+  ASSERT_EQ(cards->planes.size(), 33u);
+  for (const auto& plane : cards->planes) {
+    EXPECT_LE(plane.box[0], 960 - 175);
+    EXPECT_GE(plane.box[2], 960 + 175);
+  }
+  const auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  TestStore store(*device);
+  schema::PresetSettingsT s;
+  s.output_width = 1920, s.output_height = 1080, s.shutter_steps = 8, s.samples_3d = 4;
+  const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+  const ShutterData shutter(std::make_shared<const FrameData>(desc, s, resources, store, std::vector<loop::ResidentRequest>{}, cards));
+  const auto& planes = (shutter.shared_bits ? shutter.shared_bits : cards)->planes;
+  ASSERT_EQ(planes.size(), 33u);
+  for (const auto& plane : planes) {
+    EXPECT_LE(plane.box[0], 960 - 200 - 60);
+    EXPECT_GE(plane.box[2], 960 + 200 + 60);
+  }
+}
+
+// On a tie with a copied triangle the draw number comes through the address table.
+TEST(Slots, CardPassesReadWhatTheirAddressesPointTo) {
+  const auto reg = registry(false);
+  const auto* lit = reg->implementation(kLit, lit_implementation(gpu::DeviceClass::VulkanCore));
+  ASSERT_TRUE(lit);
+  NodeShape view;
+  view.kind = kLit;
+  for (const auto& forms : lit->forms.inputs) {
+    auto& port = view.inputs.emplace_back();
+    if (std::ranges::find(forms, kCopiesForm) != forms.end()) port.push_back({.form = kCopiesForm});
+    else if (std::ranges::find(forms, coverage2d::kLayerForm) != forms.end() || view.inputs.size() == 2) port.push_back({.form = forms.front()});
+  }
+  const auto plan = lit->exec.plan({&view, 1}, {});
+  const auto step = std::ranges::find(plan.slots, "step", &SlotTemplate::role);
+  ASSERT_NE(step, plan.slots.end());
+  for (const std::string name : {"sort cards", "join cards", "cards over"}) {
+    const auto pass = std::ranges::find(plan.passes, name, &PassTemplate::name);
+    ASSERT_NE(pass, plan.passes.end()) << name;
+    const auto want = name == "sort cards" ? SlotRef::own(U(step - plan.slots.begin())) : SlotRef::input(0);
+    EXPECT_TRUE(std::ranges::any_of(pass->uses, [&](const UseTemplate& u) { return u.slot == want && u.access == gpu::Access::Read && (u.stages & gpu::kStageCompute); })) << name;
+  }
 }
 
 TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {

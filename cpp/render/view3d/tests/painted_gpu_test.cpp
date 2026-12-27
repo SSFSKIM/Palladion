@@ -425,8 +425,15 @@ TEST(PaintedGpu, WhereverACardIsAndWithAShutterTheMeanOfItsMoments) {
     std::string name;
     std::vector<Way> cards;
     double rms;
+    bool ortho = false;
   };
   const std::vector<Case> cases{
+      {"upright exchange", {[&](double) { return turned(0, {-20, 0, 0}, .6); }, [&](double t) { return turned(0, {20, 0, 40 * t - 20}, .6); }}, 1, true},
+      {"upright exchange twice", {[&](double) { return turned(0, {-20, 0, 0}, .6); }, [&](double t) { return turned(0, {20, 0, std::abs(t - .5) < .125 ? 20. : -20.}, .6); }}, 1, true},
+      {"only in the middle", {[&](double t) { return turned(0, {0, 0, e - (std::abs(t - .5) < .125 ? 2. : .5)}, .5); }}, 1, true},
+      {"through near", {[&](double t) { return turned(0, {0, 0, e - 2 + 2 * t}, .5); }}, 1, true},
+      {"through far", {[&](double t) { return turned(0, {0, 0, e - 100010 + 20 * t}, .5); }}, 1, true},
+      {"sloping through near", {[&](double t) { return turned(.1, {0, 0, e - 5 + 8 * t}, .5); }}, 6, true},
       {"standing", {floor, [&](double t) { return turned(.5, {-30 + 6 * t, 0, -20}, .25); }, [&](double t) { return turned(0, {30, 0 + 4 * t, -30}, .25); }}, 2},
       {"through", {[&](double) { return turned(.6, {0, 0, 0}, .3); }, [&](double t) { return turned(-.6, {4 * t, 0, 0}, .3); }}, 2},
       {"through in time", {[&](double) { return turned(0, {0, 0, 0}, .3); }, [&](double t) { return turned(.01, {0, 0, -20 + 40 * t}, .3); }}, 2.5},
@@ -445,7 +452,7 @@ TEST(PaintedGpu, WhereverACardIsAndWithAShutterTheMeanOfItsMoments) {
       scene::DescriptionBuilder b;
       scene::View v;
       v.background = {.13f, .27f, .41f}, v.frame_size = {float(W), float(H)};
-      v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, float(-e), 1}, schema::Projection::Perspective, kFov, float(H), 1.f, 100000.f});
+      v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, float(-e), 1}, c.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, kFov, float(H), 1.f, 100000.f});
       b.view(v);
       for (const Way& way : c.cards) {
         scene::Card card;
