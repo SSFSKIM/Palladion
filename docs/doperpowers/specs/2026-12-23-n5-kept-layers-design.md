@@ -169,9 +169,9 @@ Read from the profiles of the same run, at parts of 126:
 So the store was never the problem: it has a limit, an eighth of the device, gives the oldest up first, and gives nothing up that a frame in work wants. The scratch was. Each part was a producer unit of its own, and units share none; most of the frame's 100 ms outside the layout went to the driver, for allocating it. Two things cure that, and one bounds the rest:
 - **A frame's own unit writes all the parts it makes** (`graph::Form::together`, which the frame loop heeds in a master too, where other products keep units of their own because other frames wait for them). Then the parts are made one after another in one pack of scratch: 0.27 GB in place of 3.4 for the first four frames at 1080p (lavapipe, which counts as the L4 does), in one unit in place of 42.
 - **Scratch in powers of two,** since the graph shares only slots that are equal in bytes. All sizes together then take at most twice the largest.
-- **A frame reads at most 1.5 GB of layers** (`read_layers`), counted by what their parts can take at the most. That leaves half of a 24 GB card's store to the frames beside it: under 2 GB, or counted by first sizes as until 2026-12-26, a zoom into twenty layers pushed out of the store what the next frame read, and took twice as long as without layers. Where the layers would take more, each that does so alone and then the lowest are drawn in the frame, so that they are one run below the others and nearly the same ones from frame to frame. It is a function of the package, the frame and its size.
+- **A frame reads at most 1.5 GB of layers** (`read_layers`), counted by what their parts are taken to need: a tile with an edge in or beside it is full, one of gradients alone is smooth. That leaves half of a 24 GB card's store to the frames beside it. Where the layers would take more, each that does so alone and then the lowest are drawn in the frame, so that they are one run below the others and nearly the same ones from frame to frame. It is a function of the package, the frame and its size. (On 2026-12-26 the limit counted the most that the parts could take, see "What parts hold at 4K".)
 - **A layer over the limit is drawn from its own draws:** the frame is described again without it (`scene::Worker::describe`, `drawn`). A layer that the scene split because it lies deep goes as a whole. Until 2026-12-26 its kept picture stayed in the frame, and the processor made pixels of it every time: `painted` at 4K under a limit of 384 MB took 280 s for 3.7.
-- **Its parts have the most room they can take from the start** (`LayerData::whole`). They began with what smooth tiles need, and one part that needed more had all the parts of its unit made again, each with the room of the largest: 48 to 64 times in that zoom. Layers in the world and cards still begin so, until `c4/world-store`.
+- **A part has a quarter more room than it is taken to need** (`LayerStore::room`). One that takes more is made again, and with it all that its unit makes; the other parts and sizes of its content then have as much for their size, so a zoom pays for that once a layer and not at every size. Until 2026-12-26 parts began with exactly what smooth tiles need: 48 to 64 units were made again in a push into twenty layers. The cure of that day, room for the most that they can take, held four times what was in them.
 
 **After that** (7fc1214cd, the L4 under its lock, 600 frames of `orbits`, two runs each):
 
@@ -309,6 +309,20 @@ No film was refused, and each gave one file in all its runs with the same settin
 | `push20` with `hub_gear` | 99.0 | 96.6 | 92.1 | 94.3 |
 
 None was refused, and each gave the same file in any company. They took at most 22.2 GB of the card.
+
+### What parts hold at 4K (2026-12-27)
+
+Of all parts that the first frame reads, MB (`LayerCells::words` on the processor, against the counts of the host):
+
+| film | layers | taken to need | the most they can take | hold |
+|---|---|---|---|---|
+| `iris8`, two shots of 8 planes | 16 | 524 | 1,718 | 333 |
+| `fade12`, its first shot | 12 | 497 | 1,337 | 324 |
+| `painted` | 12 | 480 | 1,410 | 424 |
+| `pan24` | 24 | 1,611 | 3,323 | 1,403 |
+| `orbits`, at 1080p | 4 | 230 | 230 | 98 |
+
+A painted plane is mostly tiles of one value: three in four in the back planes, one in three in the front ones. The count is too high where an edge makes the eight tiles around it full too, and too low where a gradient bends more than a smooth tile can follow. By layer the parts hold 0.2 to 1.24 of it, and by film less than it each time. So the limit counts it. Counted by the most, two shots of 8 planes were past it while they held a third of a gigabyte: some planes were drawn, in a run of their own, for longer than reading them takes.
 
 ## What is worth keeping (2026-12-25)
 
