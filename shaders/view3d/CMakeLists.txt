@@ -93,7 +93,7 @@ add_dependencies(pld_mirror_shaders pld_view3d_shaders)
 pld_gpu_shader_library(pld_mirror_layers_shaders NAMESPACE palladion::render::sky::shaders NO_CONTRACT SOURCES ${_layered_mirror} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_mirror_layers_shaders pld_view3d_shaders)
 # And all the light there is, by paths (cpp/render/traced/traced.h).
-pld_gpu_shader_library(pld_traced_shaders NAMESPACE palladion::render::traced::shaders SOURCES ${_traced} INCLUDES "${CMAKE_SOURCE_DIR}/shaders")
+pld_gpu_shader_library(pld_traced_shaders NAMESPACE palladion::render::traced::shaders SOURCES ${_traced} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_traced_shaders pld_view3d_shaders)
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
 get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)
