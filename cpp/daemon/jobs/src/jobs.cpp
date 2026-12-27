@@ -405,6 +405,10 @@ void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, 
                                                 (by_the_loop ? "this device traces no rays" : "the present renderer drew them"));
 }
 
+void refuse_open_lens(const PackageFacts& f) {
+  if (f.opens_lens) throw JobError("LENS_UNAVAILABLE: " + std::string(kOpensLens));
+}
+
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
 void require_frames(const dl::PackageFrames& pkg, const char* job) {
   if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames: its scene plays and waits for no time at all, and `scene.wait(1)` holds it for a second");
@@ -580,6 +584,7 @@ std::string frame_name(std::int64_t f) {
 enum class Painter { Present, Loop };
 
 std::unique_ptr<PicturePath> pictures(Painter by, const PictureAsk& a) {
+  if (by == Painter::Present && !a.opening) refuse_open_lens(known_facts(a.package));  // what stands where is the same without a lens
   return by == Painter::Loop ? loop_pictures(a) : present_pictures(a);
 }
 

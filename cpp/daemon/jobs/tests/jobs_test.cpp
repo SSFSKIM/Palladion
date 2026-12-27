@@ -894,6 +894,43 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
             }).find("a number of its own"), std::string::npos);
 }
 
+// The present renderer has no lens. What it would draw sharp is the loop's, and is refused where that renderer is asked by name.
+TEST(LoopOnly, AnOpenLensBeforeWhatIsIn3DIsTheLoopsOrRefusedByName) {
+  using namespace palladion::daemon::jobs::detail;
+  Daemon daemon;
+  const fs::path at = daemon.dir / "scene.pldn", out = daemon.dir / "frame.png";
+  const auto made = [&](std::vector<double> aperture, bool solid) {  // two numbers: it opens during the scene
+    et::Package p;
+    p.t().root = p.frames(6);
+    const std::uint32_t camera = p.camera();
+    if (solid) p.mesh(0);
+    else p.path(0, et::unit_square());
+    p.base(camera, S::PropertyId::FocusDistance, et::constant({4}));
+    p.base(camera, S::PropertyId::Aperture, et::constant({aperture.front()}));
+    if (aperture.size() > 1) p.tween(camera, S::PropertyId::Aperture, p.t().root, et::constant({aperture.front()}), et::constant({aperture.back()}));
+    ir::Diagnostics d;
+    const auto built = ir::build_package(p.wire(), d);
+    if (!built) throw std::runtime_error(et::messages(d));
+    const std::string hash = write_package(at, built->file);
+    const auto frames = dl::PackageFrames::open(opened_packages().open(at, d), d);
+    if (!frames) throw std::runtime_error(et::messages(d));
+    return std::pair(hash, facts_of(*frames));
+  };
+  EXPECT_EQ(made({0}, true).second.loop_only, "");
+  EXPECT_EQ(made({.2}, false).second.loop_only, "") << "nothing is before the lens";
+  for (const auto& aperture : {std::vector<double>{.2}, {0, .2}}) {
+    const auto [hash, facts] = made(aperture, true);
+    EXPECT_EQ(facts.loop_only, kOpensLens);
+    EXPECT_FALSE(facts.sooner_by_present);
+    flatbuffers::FlatBufferBuilder b, c;
+    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), at.c_str(), hash.c_str(), 0, 5, out.c_str(), false, "present"));
+    expect_refused([&] { daemon.call<W::FrameReply>("frame", b); }, "LENS_UNAVAILABLE");
+    c.Finish(W::CreateChunkPlanRequestDirect(c, schema_id(), at.c_str(), hash.c_str(), 0, "readback", "present"));
+    expect_refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", c); }, "LENS_UNAVAILABLE");
+    EXPECT_FALSE(fs::exists(out));
+  }
+}
+
 // Shadows are the loop's where its device traces rays, and nobody's elsewhere: a Mac draws the scene as it did.
 TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
   using namespace palladion::daemon::jobs::detail;

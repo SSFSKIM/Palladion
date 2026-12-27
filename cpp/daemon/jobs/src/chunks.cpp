@@ -73,6 +73,7 @@ void require_drawable(const ChunkAsk& a, bool by_loop) {
   for (const ChunkPackage& p : a.packages) {
     try {
       detail::require_drawable(a.settings, p.facts.frame_size, by_loop, by_loop);
+      if (!by_loop) refuse_open_lens(p.facts);
     } catch (const JobError& e) {
       throw JobError(at(a, p) + e.what());
     }

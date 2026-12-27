@@ -187,6 +187,8 @@ bool loop_traces_rays();
 struct PackageFacts;  // frame_keys.h
 /// A warning where a package's lamps cast shadows and its pictures show none.
 void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
+/// JobError where a package's lens is open before 3D, before the present renderer draws it: that one has no lens.
+void refuse_open_lens(const PackageFacts&);
 void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink

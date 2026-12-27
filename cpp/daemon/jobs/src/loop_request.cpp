@@ -150,11 +150,14 @@ std::string overlay_of(const W::RenderSettings* s) {
 // kFilmAngle and of 3D alone: a frame with nothing in the 3D pass stays sharp, and is drawn as ever. Every such video is
 // one drawing's, with 3D or without, so that a film of both is one job. A number of steps is just that, and one step is no
 // blur.
+// `lens`: a camera of it opens its lens in some frame. Then all its frames are drawn from one view and with their edges by area
+// (set_edges), those with the lens closed too, so that the shots of a film don't differ in how motion and edges are drawn; and one
+// view is to become the default. One step is a frame seen at one moment, which a lens takes too.
 constexpr std::uint32_t kFilmAngle = 180;
 LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s, bool lens) {
   if (light_samples(s)) return {};  // every sample has a moment of its own
-  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps())) return {};
-  if (what == LoopRequest::For::Openings) return {.two_views = lens, .one_view = lens};
+  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps() > (lens ? 1u : 0u))) return {};
+  if (what == LoopRequest::For::Openings || (s && s->shutter_steps())) return {.two_views = lens, .one_view = lens};
   const std::string asked = s && s->blur_views() ? s->blur_views()->str() : "";
   const ir::BlurViewsName* const views = asked.empty() ? &ir::kBlurViews[0] : ir::blur_views_of(asked);
   if (!views) throw JobError("no blur views \"" + asked.substr(0, 40) + "\": " + std::string(ir::kBlurViewsNames));

@@ -536,6 +536,7 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
                    package.evaluator().draws_3d(), package.evaluator().draws_3d() && opens_lens(scene)};
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
+  if (out.loop_only.empty() && out.opens_lens) out.loop_only = kOpensLens;
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
