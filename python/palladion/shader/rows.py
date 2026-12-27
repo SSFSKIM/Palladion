@@ -105,8 +105,8 @@ class ShaderRows(_Shader):
     `line`: which line each row is of, a whole number a row. A row is one point of one line for the whole film: where a drawing
     goes over from one line to another, give both rows of their own and let `there` choose.
 
-    `frame`: the thing in whose space the shader works, else the scene. Rows are in the coordinates of the `Lines` that draws them,
-    so give that the same place. Only the frame's own drawing knows the values: no script can ask one."""
+    `frame`: the thing in whose space the shader works, else the scene's. The `Lines` that draws the rows goes along with it.
+    Only the frame's own drawing knows the values: no script can ask one."""
 
     _draws_nothing = "ShaderRows draws nothing by itself: add P.Lines(rows)"
 

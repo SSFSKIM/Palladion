@@ -820,13 +820,14 @@ class Compiler(PresenceMixin):
         """How each object stands before the camera, and the lamps by the solids, once every clip is written (`mobject/world.py`,
         `light/lamp.py`)."""
         from palladion import light
-        from palladion.mobject import membership
+        from palladion.mobject import along, membership
         from palladion.mobject.world import place
 
         if membership.HELD[0]:
             from palladion.figures import holding
 
             holding.place(self)
+        along.place(self)
         place(self)
         light.stand(self)
 

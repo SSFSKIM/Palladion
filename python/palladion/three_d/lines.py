@@ -20,6 +20,7 @@ from palladion.core import Lines as LinesNode
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping
+from palladion.mobject.along import ANY as GOES_ALONG
 from palladion.mobject.frame import add, is_live, mul
 from palladion.mobject.handle import Mobject
 from palladion.mobject.style import STROKE_WIDTH_UNIT
@@ -292,6 +293,8 @@ class LineHandle(SurfaceHandle):
                     "which lies where it lies.")
         if not same:
             ours.table, ours.by, ours.closed = theirs.table, dict(theirs.by), theirs.closed
+            if "rows" in vars(self) or "rows" in vars(of):
+                self.__dict__["rows"] = vars(of).get("rows")
             self.__dict__.pop("_HULL", None)
         for prop in PLACING:
             setattr(ours, prop, theirs.base(prop))
@@ -332,10 +335,21 @@ def record_part(view, other, a, b) -> None:
 class Lines(LineHandle):
     """Draw successive points of Rows or ShaderRows, with the stroke and light options of Curve3D.
 
-    `place` names a three-component place column. A constant `line` column separates runs; `shown` on Rows or
-    `uint there` on ShaderRows breaks a line at every missing row. With `closed=True` only intact runs close.
-    Points are in the drawing's own coordinates, not transformed a second time by ShaderRows.frame.
+    Of `P.Rows` it reads the column that `place` names, three numbers a row, and `line`, `shown` and `along` where there are such;
+    of `P.ShaderRows` the output that `place` names, `there`, and the constant `line`. Any other column or output is for other
+    readers: a line has one colour and one width, `color=` and `stroke_width=`. Rows with the same `line` that follow one another
+    are one line; one whose `shown` or `there` is 0 parts it. With `closed=True` only lines without a gap close.
+
+    Lines of a shader that works in the space of a thing (`P.ShaderRows(..., frame=actor)`) go along with it, wherever it goes and
+    whatever it lies in, and are an object of their own: they come, fade and leave by themselves, also while the thing isn't seen.
+    It has to be in the scene. Give nothing its place a second time: `P.Group(actor, ink).shift(P.UP)` moves both once. The lines'
+    own place, turn and size are inside of the thing's: `ink.shift(P.UP)` moves them along its up.
+
+    `ink.copy()` goes along with the same thing by the same values. `P.Group(actor, ink).copy()` holds a copy of each, the lines
+    made from the copy of the actor by values of their own, `lines.rows.animate.set(smile=1)`; `lines.rows` is what they are of.
     """
+
+    _FOLLOWS = ("rows",)
 
     def __init__(self, rows, *, place: str = "place", color=None, stroke_width=None, closed: bool = False, opacity=None,
                  emission=None, emission_strength=1, unlit=None, blend=None, motion_blur=None, smears=None, cap_style=None,
@@ -344,7 +358,9 @@ class Lines(LineHandle):
         from palladion.shader import ShaderRows
         from palladion.theme.colors import PURE_YELLOW
 
+        self.__dict__["rows"] = rows
         if isinstance(rows, ShaderRows):
+            GOES_ALONG[0] = True
             rows = rows.rows
         if not isinstance(rows, Rows):
             raise TypeError(f"Lines: give P.Rows or P.ShaderRows, not {type(rows).__name__}")
