@@ -53,7 +53,7 @@ PLAIN = {"red": (0, .7), "green": (1, .5)}  # which channel, and how pure it has
 SPOT = "Turn this sheet of photographs into a sheet of black pictures, in exactly the same places: everything is plain black but for the tip of the nose, beak or snout, which is a plain white spot in each view where it is seen."
 SHEET_OF = [(0, 8), (60, 8), (-60, 8), (180, 15), (120, 8), (-120, 8)]  # from which sides, degrees round it and up
 SIDES_OF = [(0, 8), (50, 8), (-50, 8), (100, 8), (-100, 8), (145, 8), (-145, 8), (180, 25), (0, 60)]
-OF_KIND = {"animal": ["the eyes", "the bare inside of the ears"]}
+OF_KIND = {"animal": ["the eyes"]}  # one that a thing lacks is laid on something else
 
 
 def redrawn(text, view, models, mask, seed, prefix, wide, high, cut=True, keep=0):
@@ -303,9 +303,18 @@ class Painter:
         self.now, self.sure = self.photo.texture(self.under)
         self.say(f"{said}, {share * 100:.0f}% of the skin")
 
+    def head(self, half=.45, far=6.0):
+        """Six cameras round what lies behind the nose, from near by: no head is much larger than its animal is high, however long that is."""
+        nose, middle = np.array(self.places["nose"]), self.thing.points[np.unique(self.thing.faces)].mean(0)
+        ahead = (nose - middle) * [1, 1, 0]
+        ahead /= max(np.linalg.norm(ahead), 1e-6)
+        to = nose - .5 * half * ahead
+        way = lambda a, up: np.array([np.cos(a) * ahead[0] - np.sin(a) * ahead[1], np.sin(a) * ahead[0] + np.cos(a) * ahead[1], np.tan(up)]) * np.cos(up)  # noqa: E731
+        return [onto.looking(to + far * way(*np.radians(s)), to, half / far) for s in ((0, 8), (45, 8), (-45, 8), (0, 50), (85, 8), (-85, 8))]
+
     def parts(self, sides, words, cell=640, across=3):
-        """Where the parts named by `words` lie on the skin: one picture each, part-0.png ..., and the place of each part's middle."""
-        cameras = [onto.camera(self.thing.points, *s) for s in sides]
+        """Where the parts named by `words` lie on the skin: one picture each, part-0.png ..., and the place of each part's middle. `sides`: pairs of degrees, or cameras."""
+        cameras = [onto.camera(self.thing.points, *s) if len(s) == 2 else s for s in sides]
         page, there = Image.new("RGB", (across * cell, -(-len(sides) // across) * cell), (200, 202, 205)), []
         for k, c in enumerate(cameras):
             view, seen, _ = self.thing.drawn(c, self.now, cell)
@@ -322,7 +331,8 @@ class Painter:
             for n, (c, w) in enumerate(plain.items(), first):
                 channel, least = PLAIN[c]
                 own, others = flat[..., channel], np.delete(flat, channel, 2).max(2)
-                sure = np.clip(((own - others) / np.maximum(own, 1) - least) / .15, 0, 1) * np.clip((own - 80) / 40, 0, 1)
+                sure = np.clip(((own - others) / np.maximum(own, 1) - least) / .15, 0, 1)
+                sure *= np.clip((own / max(np.quantile(own[sure > .5], .99) if (sure > .5).any() else 255, 120) - .6) / .1, 0, 1)  # a dark one is no pure one
                 layers = onto.Layers(self.thing.points, self.thing.faces, self.thing.normals, self.thing.uv, 2048, broad=1)
                 for k, camera in enumerate(cameras):
                     x, y = k % across * cell, k // across * cell
@@ -354,6 +364,12 @@ class Painter:
             middle = found[np.argmin([np.sort(np.linalg.norm(found - p, axis=1))[len(found) // 2] for p in found[:: max(1, len(found) // 200)]]) * max(1, len(found) // 200)]
             self.places["nose"] = [round(float(v), 4) for v in np.median(found[np.linalg.norm(found - middle, axis=1) < .1], 0)]
         self.say("the nose is at", self.places.get("nose"))
+
+    def face(self, sides):
+        """The nose, and then the eyes once more, from near by."""
+        self.nose(sides)
+        if self.places.get("nose"):
+            self.parts(self.head(), ["the eyes"])
 
     def again(self, near):
         """Where the last painting ended: from its files. `near`: with the places painted from near by, else without them, for they are to be made anew."""
@@ -454,7 +470,9 @@ def relief(texture, points, faces, uv, deep=.0045, broad=.006):
     texel = np.sqrt(area / on.sum())  # how long one is on the thing
     luma, w = texture.astype(np.float32) @ np.array([.3, .59, .11], np.float32) / 255, on.astype(np.float32)
     soft = lambda x, s: g(x * w, s) / (g(w, s) + 1e-3)  # noqa: E731
-    fine = np.clip(soft(luma, .8) - soft(luma, broad / texel), -.15, .15) * deep / texel
+    fine = soft(luma, .8) - soft(luma, broad / texel)
+    usual = 2.5 * soft(np.sqrt(np.abs(fine)), 8 * broad / texel) ** 2 + 1e-4  # how strong it is round about: a speck alone on a smooth skin is a colour, not a pit
+    fine = np.clip(usual * np.tanh(fine / usual), -.15, .15) * deep / texel
     inner = binary_erosion(on, iterations=2)
     x, y = (np.where(inner & np.roll(on, 1, k) & np.roll(on, -1, k), (np.roll(fine, -1, k) - np.roll(fine, 1, k)) / 2, 0) for k in (1, 0))
     n = np.stack([-x, y, np.ones_like(x)], -1)  # y upwards in the picture
@@ -528,7 +546,7 @@ def main():
             if a.do != "shots" and (words := who[n].get("parts", OF_KIND.get(who[n]["kind"]))):
                 p.parts(SHEET_OF, words)
                 if who[n]["kind"] == "animal":
-                    p.nose(SHEET_OF)
+                    p.face(SHEET_OF)
             p.done()
     if a.do in ("all", "bare"):
         from apart import Apart

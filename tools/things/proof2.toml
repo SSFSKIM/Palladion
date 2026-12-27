@@ -13,3 +13,11 @@ gloss = "waxy"
 is = "a single brassy pyrite cube that lies on one flat face, its brassy yellow surface striated in fine parallel lines and catching a warm highlight along one edge"
 gloss = "polished"
 metal = true
+
+# The same words and picture on a bought form (Meshy 7.5, 30 credits), to stand beside the open generator's.
+[gecko-bought]
+is = "a tokay gecko that lies flat with legs splayed and toes spread, its mottled blue-grey and orange skin dotted with pale spots, head lifted toward the camera"
+kind = "animal"
+gloss = "satin"
+mesh = "bought/gecko.glb"
+picture = "bought/gecko.png"

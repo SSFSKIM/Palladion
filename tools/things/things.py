@@ -10,6 +10,8 @@
     gloss = "waxy"                                  or "polished", "wet", "satin"; without it dull
     parts = ["the red fruit", "the green leaves"]   what of it shines or lets light through in its own way, two at most
     seed = 1                                        another one of the same words
+    mesh = "bought/hare.glb"                        a mesh from elsewhere, its front towards +z, 200,000 triangles at most, with
+    picture = "bought/hare.png"                     the picture that it was made from: for a face, a bought one is better than ours
 
 In the scene: `from made import thing`, then `thing("made/hare", height=.5)`.
 Its steps: a picture (seconds), a mesh from it (two minutes), the mesh painted anew all round (five), the light taken out of the paint (four), the coat (half).
@@ -42,6 +44,9 @@ def shaped(comfy, name, words, again):
     first, glb = ROOT / f"tmp/th/{name}.png", HERE / "glb" / f"{name}.glb"
     first.parent.mkdir(parents=True, exist_ok=True), glb.parent.mkdir(exist_ok=True)
     seed = words.get("seed", 1)
+    if "mesh" in words:
+        first.exists() or shutil.copy(HERE / words["picture"], first), glb.exists() or shutil.copy(HERE / words["mesh"], glb)
+        return
     if again or not first.exists():
         shutil.copy(files_of(comfy.run(klein(said(words), 1280, 1024, [seed], f"pictures/{name}")))[-1], first)
     if again or not glb.exists():
@@ -62,7 +67,7 @@ def main():
     names = a.names or list(who)
     from repaint import OF_KIND, SHEET_OF, SIDES_OF, Painter, Thing, bare
     made = lambda n: HERE / "made" / n  # noqa: E731
-    asked = lambda n: who[n].get("parts", OF_KIND.get(who[n]["kind"]))  # noqa: E731
+    asked = lambda n: who[n].get("parts", OF_KIND.get(who[n]["kind"], []) + ["the bare inside of the ears"] * ("fur" in who[n].get("coat", "")))  # noqa: E731
     painted = lambda n: not a.again and (made(n) / "pictures.json").exists()  # noqa: E731
     sides = lambda n: len(json.loads((made(n) / "pictures.json").read_text()))  # noqa: E731
     todo = [n for n in names if not painted(n) or sides(n) < len(SIDES_OF) or (asked(n) and (made(n) / "parts.json").read_text() == "{}")]  # each step keeps what it made, should the machine stop it
@@ -90,7 +95,7 @@ def main():
             if parts := asked(n):
                 p.parts(SHEET_OF, parts)
             if w["kind"] == "animal":
-                p.nose(SHEET_OF)
+                p.face(SHEET_OF)
             p.done()
     for n in names if not a.shape else ():
         folder, w = made(n), who[n]
