@@ -66,11 +66,16 @@ def _hue(color, share: float) -> np.ndarray:
     return np.ones(3) if light < .02 else 1 + share * (np.minimum(color / light, 2.5) - 1)
 
 
+# The soft light in the room's ceiling: which way out from overhead and how far, half of its sides, how bright.
+OVERHEAD = 170, .45, (.4, .2), 1.3  # over what is seen and behind it: before it, it reads as a second lamp
+
+
 def _room(d: _Drawing, lamp, background) -> None:
     walls = .11 + .11 * np.clip(np.sin(np.radians(d.up)), 0, 1) + .14 * np.exp(-(d.beside(lamp.round) / 50) ** 2)
     d.light[:] = walls[..., None] * np.array([1.0, .96, .91]) * _hue(background, .5)
     d.lay(_soft(52 - d.up, 6), np.array([.3, .3, .306]) * _hue(background, .25))
-    d.lay(d.on_the_ceiling(10, .28, (.42, .21), .12), (2.2, 2.2, 2.25))
+    round, out, half, bright = OVERHEAD
+    d.lay(d.on_the_ceiling(round, out, half, .12), (bright, bright, 1.02 * bright))
     d.lay(_soft(d.up + 1.5, 4), (.08, .07, .058))
 
 
