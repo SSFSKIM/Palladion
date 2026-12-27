@@ -54,16 +54,11 @@ struct ManyKnown {
     uint2 lamps, open, slots, shares, rest;
     uint* near[4];  // the blocks about it
     float4 much;
-    // Whether it is one of the weak ones, told by blocks alone (many_rays.slang, kWeak).
-    bool byBlocks(uint lamp) {
-        bool named = hasLamp(open, lamp) || hasLamp(rest, lamp) || !hasLamp(lamps, lamp);
-        [ForceUnroll] for (uint k = 0; k < kSlots; ++k) named = named || slotLamp(slots, k) == lamp + 1u;
-        return !named;
-    }
-    // Of its light that a surface scatters (x) and that it mirrors (y).
-    float2 share(uint lamp) {
-        if (hasLamp(open, lamp)) return 1.0;
-        float2 o = 0.0;
+    // Of its light that a surface scatters (x) and that it mirrors (y), of a lamp that the surface knows by itself; else false.
+    bool told(uint lamp, out float2 o) {
+        o = 1.0;
+        if (hasLamp(open, lamp)) return true;
+        o = 0.0;
         bool named = false;
         [ForceUnroll] for (uint k = 0; k < kSlots; ++k)
             if (slotLamp(slots, k) == lamp + 1u) {
@@ -73,8 +68,17 @@ struct ManyKnown {
                 if (part != 2u) o.x = v;
                 if (part != 1u) o.y = v;
             }
-        if (named) return o;
-        if (hasLamp(rest, lamp)) return float(shares.y >> 20 & 1023u) * (1.0 / 1023.0);
+        if (!named && hasLamp(rest, lamp)) o = float(shares.y >> 20 & 1023u) * (1.0 / 1023.0), named = true;
+        return named;
+    }
+    // Whether it is one of the weak ones, told by blocks alone (many_rays.slang, kWeak).
+    bool byBlocks(uint lamp) {
+        float2 none;
+        return hasLamp(lamps, lamp) && !told(lamp, none);
+    }
+    float2 share(uint lamp) {
+        float2 own;
+        if (told(lamp, own)) return own;
         float sum = 0.0, all = 0.0;
         [ForceUnroll] for (uint c = 0; c < 4; ++c)
             if (much[c] > 0.0) {
@@ -108,6 +112,35 @@ void blocksAbout(uint* blocks, SurfaceCamera camera, uint2 count, int2 p, float3
         much[c] = seen.y >> 28 == 15u ? 0.0 : much[c] * liesAlike(at, flat, pixel, blockPoint(camera, b, seen), dot(fromOctahedral(seen.y & 0xfffffffu, 14), normal));
     }
 }
+ManyTile tileAt(ManyShares v, int2 p) { return v.tiles[uint(p.y >> 3) * v.across + uint(p.x >> 3)]; }
+// What a pixel's first surface knows of one lamp by itself, as manyAt has it: false where blocks or a record of its own are to be read.
+bool firstTold(ManyShares v, int2 p, uint lamp, out float2 o) {
+    const uint2 shares = v.first.Load(int3(p, 0));
+    const ManyTile t = tileAt(v, p);
+    ManyKnown k = {};
+    k.open = t.open, k.slots = t.slots, k.shares = shares, k.rest = t.rest;
+    return (k.told(lamp, o) || !hasLamp(t.part, lamp)) && shares.y < kAlone;
+}
+// What the tiles about a pixel say of all lamps at once. A weak one is told by blocks, which have no grain.
+struct ManyAbout {
+    uint2 open;  // the lamps of which all arrives in each of them
+    uint2 near;  // or some may, by blocks or all
+    uint2 some;  // of which something is told in one of them, but by blocks
+    uint2 weak;  // and those by blocks
+    // Whether they all say of it all or nothing as `here` does; `strict`: where one is weak is no answer.
+    bool alike(uint lamp, float here, bool strict) {
+        if (strict && hasLamp(weak, lamp)) return false;
+        return here == 1.0 ? hasLamp(strict ? open : near, lamp) : here == 0.0 && !hasLamp(some, lamp);
+    }
+};
+void aboutTile(inout ManyAbout o, ManyTile t) {
+    uint2 kept = t.open | t.rest;
+    [ForceUnroll] for (uint k = 0; k < kSlots; ++k) {
+        const uint name = slotLamp(t.slots, k);
+        if (name != 0u) kept |= lampBit(name - 1u);
+    }
+    o.open &= t.open, o.near &= t.open | t.part, o.some |= kept & ~t.part, o.weak |= t.part;
+}
 // `asked`: of which lamps it is to be known; the blocks are read only where one of those is told by them.
 ManyKnown manyAt(ManyShares v, SurfaceCamera camera, int2 p, Surface s, float3 at, uint2 asked = ~0u) {
     ManyKnown o = {};
@@ -118,7 +151,7 @@ ManyKnown manyAt(ManyShares v, SurfaceCamera camera, int2 p, Surface s, float3 a
         const ManyAlone a = ((ManyAlone*)(uint64_t(v.tiles) + uint64_t(v.alone)))[k];
         o.slots = a.slots, o.shares = a.shares, o.rest = a.rest;
     } else {
-        const ManyTile t = v.tiles[uint(p.y >> 3) * v.across + uint(p.x >> 3)];
+        const ManyTile t = tileAt(v, p);
         o.open = t.open, o.slots = t.slots, o.shares = shares, o.rest = t.rest;
         o.lamps = t.open | t.part;
         if (any((t.part & asked) != 0u)) blocksAbout((uint*)(uint64_t(v.tiles) + uint64_t(v.blocks)), camera, uint2(v.across, v.down) * 2u, p, at, s.flat, s.normal, camera.perspective != 0.0 ? camera.pixel * s.depth : camera.pixel, o.near, o.much);

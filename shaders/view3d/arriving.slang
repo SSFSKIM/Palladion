@@ -189,11 +189,20 @@ struct Near {
     bool found;
     SeenPlane plane;
     int2 last;
+    // Of each ring that was asked, a byte of `on` each: which of its eight are on the same surface; and in `whose` a bit each for one that has
+    // others than pixels' first among them. All lamps' shares ask the same.
+    uint on, asked, whose;
+    ManyAbout about;  // of a frame of many lamps
 }
 Near nearOf(Lit* lit) {
     Near n = (Near)0;
     n.last = int2(lit->camera->width, lit->camera->height) - 1;
     return n;
+}
+ManyAbout manyAbout(Lit* lit, int2 p, int2 last) {
+    ManyAbout o = { ~0u, ~0u, 0u, 0u };
+    for (uint k = 0u; k < 8u; ++k) aboutTile(o, tileAt(lit->many, clamp(p + ringAt(ringOf(1u), k), 0, last)));  // in these lie the nearer ring's, too
+    return o;
 }
 // Which of a ring's eight are on the same surface, a bit each; and which of their pixel's surfaces that is. All eight are read at
 // once and not each after the one before it: a kernel waits for what it reads far longer than it works on it.
@@ -219,6 +228,15 @@ uint ringOn(Surfaces v, Near n, int2 p, uint2 ring, out uint index[8]) {
         [ForceUnroll] for (uint j = 0u; j < 8u; ++j)
             if (j == k) index[j] = found;
     }
+    return on;
+}
+
+uint ringOnce(Surfaces v, inout Near n, int2 p, uint r, out uint index[8]) {
+    [ForceUnroll] for (uint k = 0u; k < 8u; ++k) index[k] = kFirstSurface;
+    if ((n.asked >> r & ~(n.whose >> r) & 1u) != 0u) return n.on >> (8u * r) & 255u;
+    const uint on = ringOn(v, n, p, ringOf(r), index);
+    [ForceUnroll] for (uint k = 0u; k < 8u; ++k) n.whose |= index[k] != kFirstSurface ? 1u << r : 0u;
+    n.asked |= 1u << r, n.on = n.on & ~(255u << (8u * r)) | on << (8u * r);
     return on;
 }
 
@@ -264,7 +282,7 @@ Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout N
         const uint2 ring = ringOf(r);
         const float held = 1.0 / (grain + 0.5 * so.change);
         uint index[8];
-        const uint on = ringOn(seen, near, p, ring, index);
+        const uint on = ringOnce(seen, near, p, r, index);
         float share[8];
         kept.eight(p, ring, near.last, s, on, index, share);
         [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
@@ -297,30 +315,26 @@ struct KeptShare : IQuick {
     bool shines;  // of what the surface mirrors, and not of what it scatters
     bool many;
     bool named;   // by the surface's shader
+    ManyAbout about;
     float at(int2 p, Surface s) { return share.at(p, s); }
     float first(int2 q) { return share.first(q); }
     float least() { return 1.5 / 1023.0; }
     bool alike(int2 p, int2 last, float here) {
         if (!many) return allAlike(this, p, last, here);
-        // Where the tiles about it say all or nothing of the lamp.
-        if (here != 0.0 && here != 1.0) return false;
-        for (uint k = 0u; k < 16u; ++k) {
-            const int2 q = clamp(p + ringAt(ringOf(k >> 3), k & 7u), 0, last);
-            const ManyTile t = lit->many.tiles[uint(q.y >> 3) * lit->many.across + uint(q.x >> 3)];
-            const bool open = hasLamp(t.open, lamp), weak = hasLamp(t.part, lamp);
-            bool kept = hasLamp(t.rest, lamp);
-            [ForceUnroll] for (uint j = 0u; j < kSlots; ++j) kept = kept || slotLamp(t.slots, j) == lamp + 1u;
-            if (weak ? named : here == 1.0 ? !open : open || kept) return false;
-        }
-        return true;
+        return about.alike(lamp, here, named);
     }
     void eight(int2 p, uint2 ring, int2 last, Surface s, uint on, uint index[8], out float share_[8]) {
         if (!many) {
             eightOf(this, p, ring, last, s, on, index, share_);
             return;
         }
-        // Of many each neighbour costs more to ask: only those that count, one after the other.
-        [ForceUnroll] for (uint k = 0u; k < 8u; ++k) share_[k] = 0.0;
+        // Of many what stands in two words and the tile is read of all eight at once; for the rest one is asked after the other.
+        [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
+            float2 both;
+            const bool told = firstTold(lit->many, clamp(p + ringAt(ring, k), 0, last), lamp, both);
+            share_[k] = shines ? both.y : both.x;
+            if (told && index[k] == kFirstSurface) on &= ~(1u << k);
+        }
         while (on != 0u) {
             const uint k = firstbitlow(on);
             on &= on - 1u;
@@ -337,7 +351,7 @@ struct KeptShare : IQuick {
 // Of many lamps those that are weak somewhere are told by blocks of pixels, which have no grain: such a one is fitted only if it is `named`.
 Amount lampShare<let Longer : bool>(Lit* lit, int2 p, Surface s, LitSpot spot, inout Near near, uint lamp, bool shines, bool named, float here, inout bool fits) {
     KeptShare kept;
-    kept.lit = lit, kept.lamp = lamp, kept.shines = shines, kept.many = (lit->kinds & kManyLit) != 0u, kept.named = named;
+    kept.lit = lit, kept.lamp = lamp, kept.shines = shines, kept.many = (lit->kinds & kManyLit) != 0u, kept.named = named, kept.about = near.about;
     const uint place = kept.many ? 1u : sharesPlace(lit, lamp);
     if (spot.stated || !s.lit || place == 0u) return Amount(here);
     kept.share = sharesOf(lit, place);
