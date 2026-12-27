@@ -1893,7 +1893,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
           if (!(std::ranges::min(by) > 1e-9)) continue;  // there is nothing of it
           double size = 1;
           if (std::ranges::max(by) - std::ranges::min(by) < 1e-6 * by[0]) size = by[0], by = {1, 1, 1};
-          else for (double& k : by) k = held(k, kPlace);
+          else for (double& k : by) k = held(k, std::ldexp(1., std::ilogb(k) - 22));  // as near for what is thin, whose turn is judged by it
           const auto [look, fresh] = looks.try_emplace(by);
           if (fresh) {
             sim::StiffShape s;
