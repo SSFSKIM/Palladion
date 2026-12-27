@@ -6,7 +6,7 @@
 // each: one after another, the time of each, the slowest first. THREADS: all of them as the daemon makes them, on that
 // many. On the device that $PALLADION_GPU_ADAPTER names, or the default one. $PLD_PIPELINE_CACHE: the directory of the
 // GPU layer's own cache, where each is kept as it is made; without it that cache is off. $PLD_OVERLAY: the
-// 2D function by name (Parts::overlay), where it is not the usual one.
+// 2D function by name (Parts::overlay), where it is not the usual one. $PLD_RAYS: with rays, lit from surfaces and through a shutter of two views, as a film is.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -28,6 +28,7 @@ int main(int argc, char** argv) try {
   const std::string how = argv[1];
   gpu::DeviceOptions options;
   options.validation = false;
+  const bool film = options.rays = std::getenv("PLD_RAYS") != nullptr;
   if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = asked;
   if (const char* dir = std::getenv("PLD_PIPELINE_CACHE")) options.pipelineCache = dir;
   std::string why;
@@ -36,6 +37,7 @@ int main(int argc, char** argv) try {
   if (!device) throw std::runtime_error(why);
   std::printf("device %.0f ms, ", ms(opened));
   render::source::Parts parts;
+  parts.rays = parts.lit = parts.two_views = film;
   if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;
   const auto registry = render::source::add_kernels(*render::source::make_registry(device->deviceClass(), parts),
                                                     std::make_shared<const render::exprnodes::Package>());

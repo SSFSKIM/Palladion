@@ -1,4 +1,4 @@
-"""A body of the study drawn by the engine: the same strands, solid, lamps, sky and camera.    N=rabbit2 [EXPOSURE=stops] [COAT=0] [ONLY=0,2: these lamps] [CASTS=0] [SKY=0] [SECONDS=s ORBIT=degrees] python3 scene.py --at 0 ..."""
+"""A body of the study drawn by the engine: the same strands, solid, lamps, sky and camera.    N=rabbit2 [FPS=24] [EXPOSURE=stops] [COAT=0] [ONLY=0,2: these lamps] [CASTS=0] [SKY=0] [SECONDS=s ORBIT=degrees] python3 scene.py --at 0 ..."""
 import os
 
 import numpy as np
@@ -13,7 +13,7 @@ c = z["cam"]
 light = lambda v: tuple(float(x) for x in np.asarray(v) @ np.linalg.inv(S.TO2020).T)  # noqa: E731  as three plain numbers of the SDK are: linear sRGB
 at, to = np.array(c["at"]), np.array(c["at"]) + c["ahead"] * np.linalg.norm(z["p"].reshape(-1, 3).mean(0) - c["at"])
 camera = P.Camera(at=tuple(map(float, at)), look_at=tuple(map(float, to)), fov=2 * float(np.arctan(c["tan"])))
-scene = P.Scene(fps=24, camera=camera, background="#000000", look=E("LOOK_") or None)
+scene = P.Scene(fps=int(E("FPS", "24")), camera=camera, background="#000000", look=E("LOOK_") or None)
 
 
 def lamp(at, to, size, colour, lux, casts):
