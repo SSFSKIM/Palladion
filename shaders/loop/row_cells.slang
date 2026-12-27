@@ -51,6 +51,9 @@ uint4 cellPart10(uint2 block, uint width, uint2 words[3]) {
     return uint4(hash, cellCodes((both & 0xffffu) + (both >> 16), cc & 0xffffu, cc >> 16));
 }
 
+// Who includes this names what its groups close: ROW_CELLS_ONE, ROW_CELLS_MANY, ROW_CELLS_PLANES. On Metal a kernel has all of
+// its module's groupshared memory, and what stands beside these in a module of squares leaves no room for the others.
+#ifdef ROW_CELLS_ONE
 // Called by every thread of the group, whose first BLOCKS have a block each, those past the picture a part of 0.
 // `cells`: null where nobody reads them.
 groupshared uint4 cellParts[64];
@@ -70,7 +73,9 @@ void closeCell<let BLOCKS : uint>(uint2* cells, uint4 part, uint thread, uint ce
     cells[2u * cell] = sum.xy;
     cells[2u * cell + 1u] = packedCodes(sum.zw);
 }
+#endif
 
+#ifdef ROW_CELLS_MANY
 // The same for a group that holds CELLS of them, one below the other, its threads in rows: the cells below the first are
 // `next` apart, and `there` is how many of them the picture has.
 groupshared uint4 manyParts[256];
@@ -91,7 +96,9 @@ void closeCells<let BLOCKS : uint, let CELLS : uint>(uint2* cells, uint4 part, u
     cells[at] = sum.xy;
     cells[at + 1u] = packedCodes(sum.zw);
 }
+#endif
 
+#ifdef ROW_CELLS_PLANES
 // Two textures instead of a linear plane: a group is one square of 16x16, a thread one 2x2 block. There is no
 // hash. Even a chunk starts at a square's top, so block gives the thread's place in its group too.
 groupshared uint2 planeParts[64];
@@ -104,3 +111,4 @@ void closePlane(uint2* cells, uint3 codes, uint2 block, uint width) {
     for (uint k = 0; k < 64; ++k) sum += planeParts[k];
     cells[block.y / 8u * ((width + 15u) / 16u) + block.x / 8u] = packedCodes(sum);
 }
+#endif

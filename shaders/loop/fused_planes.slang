@@ -30,6 +30,7 @@ struct FusedPlanesPush {
 };
 [[vk::push_constant]] ConstantBuffer<FusedPlanesPush> g;
 #include "fused_picture.slang"
+#define ROW_CELLS_PLANES
 #include "row_cells.slang"
 
 [shader("compute")]

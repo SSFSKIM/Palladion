@@ -37,6 +37,10 @@ struct FusedBytesPush {
 };
 [[vk::push_constant]] ConstantBuffer<FusedBytesPush> g;
 #include "fused_picture.slang"
+#define ROW_CELLS_ONE
+#if !defined(FUSED_SQUARES) && !defined(FUSED_SHADED)
+#define ROW_CELLS_MANY
+#endif
 #include "row_cells.slang"
 
 uint stride() { return g.flags >> 16; }

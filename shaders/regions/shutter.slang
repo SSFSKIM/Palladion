@@ -41,6 +41,7 @@ import palladion.gpu.push;
 #include "square_places.slang"
 #ifdef CODES
 #include "../loop/output_codes.slang"
+#define ROW_CELLS_ONE
 #include "../loop/row_cells.slang"
 struct Coding {  // after Params
     VideoRows rows;

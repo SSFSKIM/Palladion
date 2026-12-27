@@ -32,6 +32,9 @@
 // The arithmetic and the cut are output_codes.slang's, which a kernel that computes its picture itself includes too.
 import palladion.gpu.push;
 #include "output_codes.slang"
+#define ROW_CELLS_ONE
+#define ROW_CELLS_MANY
+#define ROW_CELLS_PLANES
 #include "row_cells.slang"
 
 #ifdef FINISHED
