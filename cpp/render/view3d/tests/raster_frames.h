@@ -26,6 +26,7 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shapes/shapes.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
@@ -107,7 +108,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
   shapes::register_kind(r), shapes::register_shapes(r);
-  if (air) register_lines_kind(r), register_lines(r);
+  if (air) rows::register_kind(r), register_lines_kind(r), register_lines(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   register_bodies(r);
