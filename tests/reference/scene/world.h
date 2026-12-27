@@ -277,7 +277,7 @@ struct Fill {
   static Vec along(const Sent& sent, const Vec& to);
   /// What an even surface of the colour `color` gets of both, times 1 / its colour: `open` of even light arrives there, and
   /// from about `toward`.
-  Vec even(const Sent* sent, double open, const Vec& toward, const Vec& color) const;
+  Vec even(const Sent* sent, double open, const Vec& toward, const Vec& color, const Vec& n) const;
 };
 
 struct Camera {

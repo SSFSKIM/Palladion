@@ -1,4 +1,6 @@
 #include "world.h"
+#include <cstdlib>
+#include <string>
 
 #include <atomic>
 #include <bit>
@@ -128,6 +130,8 @@ std::array<Vec, 3> Sky::as_three() const {
 
 Fill::Sent Fill::sent(const Vec& at) const {
   Sent out{};
+  static const bool none = std::getenv("EXACT_UNSENT") != nullptr;
+  if (none) return out;
   double all = 0;
   // Each reaches 4.5 times its reach; where none does, all of them count.
   for (const bool far : {false, true}) {
@@ -151,14 +155,16 @@ Vec Fill::along(const Sent& sent, const Vec& to) {
   return {one(0), one(1), one(2)};
 }
 
-Vec Fill::even(const Sent* sent, double open, const Vec& toward, const Vec& color) const {
+Vec Fill::even(const Sent* sent, double open, const Vec& toward, const Vec& color, const Vec& n) const {
+  static const bool second = std::getenv("EXACT_FILL") && std::string(std::getenv("EXACT_FILL")) == "2";
   const auto one = [&](std::size_t c, double stated, double color) {
     // What stands near is of the same colour and sends light on too, over and over.
     const double lifted = 1 / (1 - 0.9 * std::clamp(color, 0.0, 1.0) * (1 - open)), keeps = open * lifted;
     double out = stated * keeps;
     if (sent) {
       const auto& [all, x, y, z, lacks] = (*sent)[c];
-      out += std::min(open / 0.1, 1.0) * std::max(all + lifted * (x * toward.x + y * toward.y + z * toward.z) - (1 - keeps) * lacks, 0.1 * keeps * all);
+      if (second) out += std::min(open / 0.4, 1.0) * std::max(std::min(all + lifted * (x * toward.x + y * toward.y + z * toward.z) - (1 - keeps) * lacks, lifted * std::max(all + x * n.x + y * n.y + z * n.z, 0.0)), 0.0);
+      else out += std::min(open / 0.1, 1.0) * std::max(all + lifted * (x * toward.x + y * toward.y + z * toward.z) - (1 - keeps) * lacks, 0.1 * keeps * all);
     }
     return out;
   };
@@ -998,7 +1004,7 @@ Vec Stage::filled(const Spot& s, std::uint64_t seed) const {
     }
     return out;
   };
-  const auto answer = [&](const Sums& a) { return fill.even(sent ? &*sent : nullptr, a.open / a.ways, s.frame.z - a.lost * (1.5 / a.ways), s.sends); };
+  const auto answer = [&](const Sums& a) { return fill.even(sent ? &*sent : nullptr, a.open / a.ways, s.frame.z - a.lost * (1.5 / a.ways), s.sends, s.frame.z); };
   constexpr std::uint32_t kFew = 4, kMost = 16;  // of half a million no more is asked
   const double on = std::exp2(-1.5), lot = Point(seed, 0).pair(3).a;
   std::uint32_t times = 0;
@@ -1487,7 +1493,13 @@ namespace {
 std::uint64_t bits_of(const Pair& p) { return std::bit_cast<std::uint64_t>(p.a) ^ std::rotl(std::bit_cast<std::uint64_t>(p.b), 32); }
 }  // namespace
 
-Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Search& search, int steps) const {
+Vec Stage::shade(const Spot& whole, const Point& point, std::uint32_t k, const Search& search, int steps) const {
+  static const std::string part = std::getenv("EXACT_PART") ? std::getenv("EXACT_PART") : "";
+  thread_local int depth = 0;
+  struct Deeper { Deeper() { ++depth; } ~Deeper() { --depth; } } deeper;
+  Spot s = whole;
+  if (depth == 1 && part == "matte") s.f0 = s.bounce = {}, s.f90 = 0;
+  if (depth == 1 && part == "mirrored") s.matte = {};
   Vec out;
   if (s.alone) return out;
   // Pairs that nothing else at the point uses.
@@ -2182,7 +2194,7 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
       a.lamps[i] = {s.lamps[k][1] > 0 ? s.lamps[k][0] / s.lamps[k][1] : 0, lamps[k].facing, written(lamps[k].color * (lamps[k].falls / kPi)), lamps[k].middle};
     }
     a.together = strongest > 0 ? together / strongest : 0, a.shine = brightest > 0 ? y(s.highlight) / s.ways / brightest : 0;
-    const auto even = [&](double open, const Vec& toward) { return filled_ && !world_.all_light ? world_.fill.even(sent ? &*sent : nullptr, open, toward, sends) : Vec{}; };
+    const auto even = [&](double open, const Vec& toward) { return filled_ && !world_.all_light ? world_.fill.even(sent ? &*sent : nullptr, open, toward, sends, n) : Vec{}; };
     const Vec around = s.around / s.ways + even(s.open / s.ways, n - s.lost * (1.5 / s.ways)), bare = s.bare / s.ways + even(1, n);
     a.open = y(bare) > 0 ? y(around) / y(bare) : 1;
     a.around = written(around), a.rest = written(rest), a.unshaded = written(unshaded), a.highlight = written(s.highlight / s.ways);
