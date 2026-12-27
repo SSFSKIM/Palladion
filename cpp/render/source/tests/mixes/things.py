@@ -117,7 +117,7 @@ THINGS = {
                               refused={"metal": "draws in space (ShaderVolume), which this engine draws on Vulkan alone"}),
     "drawing": Thing(lambda: P.Circle(radius=.8, color="#ffffff").set_fill("#3355aa", .7).shift((2 + X.sin(2*T()), 1, 0)), "coverage2d"),
     "figure": Thing(figure, "coverage2d"),
-    "still drawings": Thing(lambda: P.Group(*(P.Circle(radius=2.5, color="#ffffff").set_fill("#aa3377", .3).shift((.02*k - 1, 0, 0)) for k in range(60))), "packLayer"),
+    "still drawings": Thing(lambda: P.Group(*(P.Circle(radius=2.5, color="#ffffff").set_fill("#aa3377", .3).shift((.01*k - 1, 0, 0)) for k in range(120))), "packLayer"),  # as much as is worth keeping (WorkerOptions::layer_least)
     "layer": Thing(lambda: P.Circle(radius=.8, color="#ffffff").set_fill("#33aa77", 1).at_distance(7), "world2d.lay"),
     "bloom": Thing(picture(bloom=1), "loop.finish"),
     "view": Thing(lambda: P.View(P.Camera(look_at=(0, 0, .8), distance=12, azimuth=.4), width=3, height=1.8).to_corner(P.UR), "coverage2d"),
