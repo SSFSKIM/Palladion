@@ -104,6 +104,8 @@ struct FrameStrands {
 
 /// The frame as one that a shutter is looked up in two views of, which strands are laid over: where nothing in it moves, with its camera at two moments.
 std::shared_ptr<const scene::FrameDescription> as_moving(std::shared_ptr<const scene::FrameDescription>);
+/// And without them.
+std::shared_ptr<const scene::FrameDescription> left_out(std::shared_ptr<const scene::FrameDescription>);
 /// `scene`: the node of what opaque things throw shadows, where there are some.
 graph::NodeRef add_strands(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::optional<graph::NodeRef> scene);
 /// The kind, its form and what makes it, for Vulkan. After register_body.

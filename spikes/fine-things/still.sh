@@ -1,7 +1,7 @@
 #!/bin/bash
 # still.sh: stills of scene.py by the engine, one a line of its input: <name> VAR=value ...; run under l4-run. ENGINE: a checkout with its build
 D=${ENGINE:-$HOME/fine-things/engine}; eval "$($D/tools/env --print)"; R=$D/build/release
-export PALLADION_DAEMON=$R/bin/palladiond PALLADION_RUNTIME_DIR=${RT:-$HOME/fine-things/run} PALLADION_CACHE_DIR=$HOME/fine-things/cache PALLADION_DAEMON_IDLE_EXIT=60 PYTHONDONTWRITEBYTECODE=1 PATH=$R/bin:$PATH
+export PLD_SAY=${PLD_SAY:-} PALLADION_DAEMON=$R/bin/palladiond PALLADION_RUNTIME_DIR=${RT:-$HOME/fine-things/run} PALLADION_CACHE_DIR=$HOME/fine-things/cache PALLADION_DAEMON_IDLE_EXIT=60 PYTHONDONTWRITEBYTECODE=1 PATH=$R/bin:$PATH
 cd "$(dirname "$0")"; export PYTHONPATH=$PWD:$PYTHONPATH PALLADION_FRAME_PATH=loop
 L=$(ls -d ~/.local/share/palladion-deps/linux-x86_64/pkgs/slang-*/lib 2>/dev/null | paste -sd:); export LD_LIBRARY_PATH=$L${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 mkdir -p out "$PALLADION_CACHE_DIR"; mkdir -p -m700 "$PALLADION_RUNTIME_DIR"

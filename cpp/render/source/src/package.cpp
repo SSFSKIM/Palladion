@@ -696,8 +696,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
+  if (roots_.measured) description = strands::left_out(std::move(description));  // for what they stand on; engine.meter reads a view in which they are not
   if (view3d::has_strands(*description)) {
-    if (roots_.ids || roots_.samples || roots_.measured) return refuse("STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn in a picture alone: not by entity ids, by paths of light or for a measure");
+    if (roots_.ids || roots_.samples) return refuse("STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn in a picture alone: not by entity ids nor by paths of light");
     if (!registry_->kind(strands::kStrandsDrawn) || !roots_.two_views) return refuse("STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn on Vulkan with rays alone");
     description = strands::as_moving(std::move(description));
   }

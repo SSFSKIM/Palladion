@@ -31,7 +31,7 @@ LampSeen lampSeen(StrandLamp l, float3 at) {
         [ForceUnroll] for (int k = 0; k < 9; ++k) {
             const int2 q = int2(k % 3, k / 3) - 1;
             const float3 p = to + l.x * (0.77459667 * float(q.x)) + l.y * (0.77459667 * float(q.y));
-            const float r = rsqrt(max(dot(p, p), 1e-12)), c = -dot(p, n);
+            const float r = rsqrt(max(dot(p, p), 1e-12)), c = dot(p, n);
             sum += (q.x == 0 ? 4.0 / 9.0 : 5.0 / 18.0) * (q.y == 0 ? 4.0 / 9.0 : 5.0 / 18.0) * ((l.flags & STRAND_TWO_SIDED) != 0u ? abs(c) : max(c, 0.0)) * r * r * r;
         }
         o.light = l.light * (4.0 * sum);

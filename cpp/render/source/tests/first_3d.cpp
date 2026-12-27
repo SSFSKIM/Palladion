@@ -161,8 +161,9 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     if (mode == "passes") source::rate::time_nodes(preset);
   };
   loop::EngineJob job = source::make_job(d, build, "preview", change, parts);
-  if (const auto shaders = source::brought_by(scene).shaders) {
-    job.registry = source::add_shaders(*job.registry, shaders);
+  if (const auto brought = source::brought_by(scene); brought.shaders || brought.rows) {
+    if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
+    if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
     job.preset = source::make_preset("preview", *job.registry, d, change);
     job.pipelines = source::warm_pipelines(*job.registry, *job.preset, d, job.pipelines.get());
   }

@@ -238,12 +238,20 @@ ALL = dict(
 
 
 def make(name):
-    """a scene by its name; NAME.evenly: white and in an even light of 1 from everywhere, so that all of it is 1; NAME.K: lit by its lamp K alone"""
+    """a scene by its name; NAME.evenly: white and in an even light of 1 from everywhere, so that all of it is 1; NAME.K: lit by its lamp K alone;
+    NAME.bare: with a strand in a thousand; NAME.sky: with no lamps; NAME.even: in an even light of 1"""
     name, _, how = name.partition(".")
     z = ALL[name]()
     if how == "evenly":
         z["root"][:] = z["tip"][:] = 1
         z["skin"], z["lamps"], z["sky"], z["exposure"] = np.ones(3), [], np.ones((3, 3)), 1.
+    elif how == "bare":
+        for k in ("p", "r", "root", "tip"):
+            z[k] = z[k][:len(z[k]) // 1000]
+    elif how == "even":
+        z["lamps"], z["sky"] = [], np.ones((3, 3))
+    elif how == "sky":
+        z["lamps"] = []
     elif how:
         z["lamps"], z["sky"] = [z["lamps"][int(how)]], SKY0
     z["name"] = name + ("." + how if how else "")

@@ -132,6 +132,7 @@ class LoopPictures final : public PicturePath {
         by_.lap("scene");
         source::Brought all = source::join(brought);
         all.measured = measured_;
+        all.strands = all.strands && !measured_;
         making_ = by_.make(all);
       } catch (const LoopRefusal& e) {
         if (!errors()) refuse_elsewhere(by_.in_job(e));

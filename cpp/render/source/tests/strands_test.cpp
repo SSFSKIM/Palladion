@@ -221,7 +221,7 @@ TEST_F(StrandsOnTheGpu, ALampIsAsDarkBehindThemAsTheyCover) {
   // How much of the light they stop: each as wide as it is across the light's way, over the sheet as that sees it.
   double seen = 0;
   for (int k = 0; k < 64; ++k) seen += std::sqrt(1 - .5 * std::pow(std::cos(kPi * (k + .5) / 64), 2)) / 64;
-  const double through = std::exp(-kMany * kLong * kWide / (4 * kHalf * kHalf) * seen * std::sqrt(2.));
+  const double through = std::exp(-kLong * kMany * kWide / (4 * kHalf * kHalf) * seen * std::sqrt(2.));
   std::vector<std::uint8_t> got, plain;
   ASSERT_NO_FATAL_FAILURE(draw(s, got));
   const D3 behind{0, 0, 0}, beside{3, 0, 0};
