@@ -850,12 +850,12 @@ void record_soft(RecordContext& c, const std::vector<Drawing>& all) {
       if (job.drawn) p.at_x = U(job.drawn->from[0]), p.at_y = U(job.drawn->from[1]), p.how |= job.drawn->halvings << SOFT_HALVINGS;
       // The one that `blurred` does first; where there is none, the cell alone.
       const std::vector<Tap>& taps = first == job.along.empty() ? job.across : job.along;
+      p.taps[0] = 65536;
       if (job.kept) {
         for (const Tap& t : taps) p.taps[size_t(std::abs(first ? t.x : t.y))] = t.weight;
         if (first) e->dispatch(c.pipelines[SoftAlong], &p, sizeof p, (job.width + 63) / 64, job.height);
         else e->dispatch(c.pipelines[SoftAcross], &p, sizeof p, (job.width + 1) / 2, (job.height + 31) / 32);
       } else {
-        p.taps[0] = 65536;
         U n = 0;
         for (const Tap& t : taps)
           if (!t.x && !t.y) p.taps[0] = t.weight;

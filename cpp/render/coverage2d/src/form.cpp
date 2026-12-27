@@ -293,10 +293,9 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
           add(*c.picture, *of);
           for (const auto& pic : c.softer)
             if (auto next = place_coverage(*pic, *q, c.inverse, resources, store)) add(*pic, *next);
-          // The author supplies blurs for a light, not for a camera. Continue the last
+          // The author supplies blurs for a light, not for a camera, and a low lamp over relief makes a pixel long. Continue the last
           // until its drawing fits in one cell: even a hard-edged window can be minified.
-          const double widest = c.stands ? INFINITY : .3 * net->covers * unit;  // what the longest pixel asks for (ground.h)
-          for (double factor = 2; last && more && !one.levels.empty() && one.levels.back()[LEVEL_WIDTH] < widest; factor *= 2) {
+          for (double factor = 2; last && more; factor *= 2) {
             auto next = place_coverage(*last, *q, c.inverse, resources, store, factor);
             if (!next) break;
             more = false;

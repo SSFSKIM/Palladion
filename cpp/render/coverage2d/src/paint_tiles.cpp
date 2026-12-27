@@ -49,7 +49,7 @@ uint8_t AlphaMap::in(double x0, double y0, double x1, double y1) const {
   uint8_t all = kAllSeen | kAllClear;
   for (uint32_t y = b >> (k + 3); y <= d >> (k + 3); ++y)
     for (uint32_t x = a >> (k + 3); x <= c >> (k + 3); ++x) all = joined(all, l.blocks[size_t(y) * l.columns + x]);
-  return all;
+  return uint8_t(all | (a >> 3 == c >> 3 && b >> 3 == d >> 3 ? kOneBlock : 0));
 }
 
 namespace {
@@ -116,7 +116,7 @@ void tell_image(const Paint& p, const PlacedPicture& picture, Teller& to) {
     const uint8_t all = map->in(low[0], low[1], high[0], high[1]), seen = inverse ? all >> 1 : all, clear = inverse ? all : all >> 1;
     if (!(seen & AlphaMap::kSeen)) return InTile::Nothing;
     if (solid && !(clear & AlphaMap::kSeen)) return InTile::Whole;
-    return seen & AlphaMap::kAllSeen && (!solid || clear & AlphaMap::kAllSeen) ? kNever : InTile::Some;
+    return all & AlphaMap::kOneBlock || (seen & AlphaMap::kAllSeen && (!solid || clear & AlphaMap::kAllSeen)) ? kNever : InTile::Some;
   });
 }
 
@@ -136,7 +136,7 @@ struct ToldPicture {
   }
   bool known() const { return (!kept || picture.alphas) && (!own || picture.own_alphas); }
   InTile operator()(const Pixels& q) const {
-    uint8_t all = AlphaMap::kAllSeen;
+    uint8_t all = AlphaMap::kAllSeen | AlphaMap::kOneBlock;
     bool seen = false;
     if (kept) {  // three cells from the place on, and one more for its rounding
       std::array<double, 2> low, high;
@@ -153,7 +153,7 @@ struct ToldPicture {
       const bool past = q[2] < corner[0] || q[3] < corner[1] || q[0] - corner[0] >= picture.own_alphas->width() || q[1] - corner[1] >= picture.own_alphas->height();
       seen = seen || (!past && in & AlphaMap::kSeen), all = out ? 0 : all & in;
     }
-    return !seen ? InTile::Nothing : all & AlphaMap::kAllSeen ? kNever : InTile::Some;
+    return !seen ? InTile::Nothing : all & (AlphaMap::kAllSeen | AlphaMap::kOneBlock) ? kNever : InTile::Some;
   }
 };
 void tell_picture(const Paint& p, const PlacedPicture& picture, Teller& to) {
@@ -167,6 +167,8 @@ void tell_grown(const Paint& p, std::span<const PlacedPicture> at, Teller& to) {
   if (p.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
   const auto& head = at[0].place;
   const int sharp = int(head[GROWN_SHARP]), last = int(head[GROWN_COUNT]) - 1;
+  const std::array<double, 3> over{real(head[GROWN_OVER]), real(head[GROWN_OVER + 1]), real(head[GROWN_OVER + 2])},
+      under{real(head[GROWN_UNDER]), real(head[GROWN_UNDER + 1]), real(head[GROWN_UNDER + 2])};
   std::vector<ToldPicture> steps;
   for (int k = 0; k <= last; ++k)
     if (!steps.emplace_back(at[size_t(1 + k)], at[size_t(1 + k)].place[PICTURE_WHAT]).known()) return;
@@ -175,13 +177,12 @@ void tell_grown(const Paint& p, std::span<const PlacedPicture> at, Teller& to) {
     double least = INFINITY, most = 0;
     for (const double x : {q[0], q[2]})
       for (const double y : {q[1], q[3]}) {
-        const double over = real(head[GROWN_OVER]) * x + real(head[GROWN_OVER + 1]) * y + real(head[GROWN_OVER + 2]);
-        const double under = real(head[GROWN_UNDER]) * x + real(head[GROWN_UNDER + 1]) * y + real(head[GROWN_UNDER + 2]);
-        const double wide = under > 0 ? std::max(over / under, 0.) : INFINITY;
+        const double above = over[0] * x + over[1] * y + over[2], below = under[0] * x + under[1] * y + under[2];
+        const double wide = below > 0 ? std::max(above / below, 0.) : INFINITY;
         least = std::min(least, wide), most = std::max(most, wide);
       }
     if (most == INFINITY) least = 0;
-    const auto step = [&](double wide) { return wide > 0 ? int(std::clamp(sharp + std::floor(2 * std::log2(wide)), 0., double(last))) : 0; };
+    const auto step = [&](double wide) { return wide > 0 ? std::clamp(sharp + std::ilogb(std::clamp(wide * wide, 0x1p-60, 0x1p60)), 0, last) : 0; };  // the steps' squares are the powers of two
     const int from = step(least * (1 - 1e-5)), upto = std::min(step(most * (1 + 1e-5)) + 1, last);
     bool some = false, never = true;
     for (int k = from; k <= upto; ++k) {

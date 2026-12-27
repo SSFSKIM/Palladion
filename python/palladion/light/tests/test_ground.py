@@ -662,7 +662,7 @@ def test_a_room_that_begins_small_is_as_soft_when_it_is_large(made) -> None:
     assert np.allclose(*got, rtol=.02) and len(got[0]) == 2
 
 
-@pytest.mark.parametrize("how", ["upright", "aside", "turning", "lit there"])
+@pytest.mark.parametrize("how", ["upright", "aside", "turning", "lit there", "lit aside"])
 def test_a_room_on_a_card_in_the_world_is_lit_as_it_is_drawn(made, how) -> None:
     """Whatever the card does in the scene, all that lies on it lies by its place on the card: as in the flat drawing."""
     def of(card: bool) -> tuple:
@@ -681,15 +681,15 @@ def test_a_room_on_a_card_in_the_world_is_lit_as_it_is_drawn(made, how) -> None:
         whole = P.VGroup(room, girl, cat, bulb, under)
         held = P.InWorld(whole) if card else P.VGroup(whole)
         lit = lambda: (room.set_light(far, beam, near, form={FLOOR: ground, WALL: ground.wall(-1.1)}, casts=[girl, cat]), girl.set_light(far))  # noqa: E731
-        if how != "lit there":
+        if not how.startswith("lit"):
             lit()
         if card and how in ("upright", "lit there"):
             held.rotate(P.PI / 2, axis=P.RIGHT).shift((3, 4, 5))
-        elif card and how == "aside":
+        elif card and how.endswith("aside"):
             held.scale(2).shift((3, 4, 0))
         elif card:
             held.rotate(P.PI / 2 + t.value, axis=P.RIGHT)
-        if how == "lit there":
+        if how.startswith("lit"):
             lit()
         scene = P.Scene(camera=P.Camera()) if card else P.Scene()
         scene.add(held)
