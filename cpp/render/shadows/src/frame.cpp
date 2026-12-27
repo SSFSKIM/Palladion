@@ -7,8 +7,11 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <variant>
 
 #include "palladion/render/rays/rays.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::shadows {
@@ -51,6 +54,20 @@ bool casts(const scene::FrameDescription& d) {
 }
 
 std::string group_of(const Rays& r) { return "shared_rays." + std::to_string(r.shared) + "." + std::to_string(r.own); }
+
+void by_sheets(graph::Executable& x) {
+  constexpr std::array kAsk{"csFirst", "csThrough", "csClear", "csRest", "csRestBehind", "csOwn", "csOwnBehind", "csSort", "csPlain"};
+  const std::size_t n = x.pipelines.size();
+  for (std::size_t k = 0; k < n; ++k) {
+    x.pipelines.push_back(x.pipelines[k]);
+    if (auto& p = std::get<gpu::ComputePipelineDesc>(x.pipelines[k]); std::ranges::find(kAsk, std::string_view(p.entry)) != kAsk.end()) p.constants = {{"kSheets", 0}};
+    else continue;
+    std::get<gpu::ComputePipelineDesc>(x.pipelines.back()).label += ".sheets";
+  }
+}
+gpu::Pipeline* of_sheets(const graph::RecordContext& c, std::size_t k) {
+  return c.pipelines[k + (view3d::has_sheet(*regions::FrameContext::from(c.frame).description->scene3) ? c.pipelines.size() / 2 : 0)];
+}
 
 CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
   // One that is out at a step is nowhere then: where it is at the first that it shines at.

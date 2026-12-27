@@ -46,6 +46,12 @@ struct Frame {
 };
 static_assert(sizeof(Frame) == 64 + 96 + 64 * 24 + 32 * 512);
 
+/// A second set of an implementation's pipelines after the first, for frames with a thin sheet that light goes through (view3d::has_sheet):
+/// the first leaves out what asks from a sheet's other side (trace.slang, kSheets). What sends no rays is the same one in both.
+void by_sheets(graph::Executable&);
+/// The `k`-th of the set that the frame needs.
+gpu::Pipeline* of_sheets(const graph::RecordContext&, std::size_t k);
+
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);
 

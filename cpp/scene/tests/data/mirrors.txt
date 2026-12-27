@@ -101,7 +101,7 @@ frame_snapshot.cpp	dffc64bc79ed4473ab361e674c2b9b73
 # C5 (schema 86): Translucency and TranslucentColor are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
 # C5 read (schema 86): the rows of a Copies of marks, and the PaintRank of what holds a mark, are read at the opening; varies.cpp asks
 # read_at_opening.
-static_path.cpp	8492844277262c990ae0019a2d49efde
+static_path.cpp	c7f41f1cb7180cc1dd7eb4a745cdbe5c
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a

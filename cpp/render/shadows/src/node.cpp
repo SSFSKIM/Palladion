@@ -340,12 +340,12 @@ void record(RecordContext& c) {
   if (more < c.uses.size() && !n.inputs.at(kCopies).empty()) p.between = e->address(c.uses[more++][0]);
   // Of csFirst too, which looks whether anything translucent is on a way.
   if (more < c.uses.size()) p.glass = e->handle(c.uses[more][0]);
-  gpu::Pipeline* pipeline = c.pipelines[some_moves(n) * steps().size() + mine[at]];
+  gpu::Pipeline* pipeline = of_sheets(c, some_moves(n) * steps().size() + mine[at]);
   const auto itself = [&] {
     const auto& d = *regions::FrameContext::from(c.frame).description;
     return std::string_view(s.entry) == "csOwn" && some_moves(n) && sheer_moves(movers(d, asked_of(*d.scene3, n).step), taken_by(*d.scene3));
   };
-  if (s.behind && behind(n, c.frame) && !itself()) pipeline = c.pipelines[2 * steps().size() + 3 * some_moves(n) + std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)];
+  if (s.behind && behind(n, c.frame) && !itself()) pipeline = of_sheets(c, 2 * steps().size() + 3 * some_moves(n) + std::size_t(std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)));
   const Over over = over_of(s);
   if (over != Over::Whole) {
     A& to = s.part == Of::Edge ? p.edge : s.part == Of::Seen ? p.seen : p.between;
@@ -462,7 +462,7 @@ void record(RecordContext& c) {
     p.light = handle(ULight), p.was_light = handle(UWasLight), p.k = handle(UK), p.s = handle(US), p.more = handle(UMore);
     p.was_k = handle(UWasK), p.was_more = handle(UWasMore), p.turn = address(U(c.uses.size() - 1));
     if (copies) p.copies = address(U(c.uses.size()) - 2);
-    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->dispatch(of_sheets(c, 0), &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   } else {
     shadows::Push p{};  // no `spare`: nothing is shared after these rays
     p.frame = address(UValues), p.own = address(UOwn), p.rest = address(URest), p.others = address(UOthers);
@@ -471,7 +471,7 @@ void record(RecordContext& c) {
     const U scenes = U(n.inputs.at(Scenes).size());
     if (scenes) p.scene = handle(UScene + copies), p.glass = handle(UScene + copies + scenes - 1);
     p.tiles = address(U(c.uses.size() - 1));
-    e->dispatchIndirect(c.pipelines[1 + variant(n)], &p, sizeof p, c.uses[UOwn][0], 0);
+    e->dispatchIndirect(of_sheets(c, 1 + variant(n)), &p, sizeof p, c.uses[UOwn][0], 0);
   }
   e->end();
 }
@@ -709,6 +709,7 @@ void register_shadows(Registry& r) {
     // Step::behind's.
     for (const auto& [module, entry] : {std::pair{1u, "csClear"}, {0u, "csRestBehind"}, {0u, "csOwnBehind"}, {3u, "csClear"}, {2u, "csRestBehind"}, {2u, "csOwnBehind"}})
       x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[module], entry, std::string("shadows.behind.") + entry});
+    by_sheets(x);
     x.plan = plan;
     x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     x.cpu = [asked](const CpuContext& c) { upload(c, asked, c.nodes[0]->inputs.at(kScenes).size(), U(Of::Own), kCopies); };
@@ -726,6 +727,7 @@ void register_shadows(Registry& r) {
     y.modules.insert(y.modules.begin(), shaders::from_first());
     y.pipelines = {gpu::ComputePipelineDesc{y.modules[0], "csFromFirst", "shadows.from_first"}};
     for (std::size_t v = 1; v < y.modules.size(); ++v) y.pipelines.push_back(gpu::ComputePipelineDesc{y.modules[v], "csOwn", "shadows.own"});
+    by_sheets(y);
     y.plan = second::plan;
     y.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     y.cpu = [asked](const CpuContext& c) {

@@ -95,6 +95,9 @@ CopiedPlaces* placesOf(ShadowFrame* f) {
     return (CopiedPlaces*)(uint64_t(moves) + uint64_t(moves->z));
 }
 #endif
+// Whether the frame has a thin sheet that light goes through (Surface.sheet): false leaves out of a pipeline all that asks from its
+// other side (frame.h, by_sheets).
+[SpecializationConstant] const bool kSheets = true;
 // A surface's point, as rays leave it.
 struct Spot {
     float3 at, flat, normal;  // the last as answering() has it
@@ -142,7 +145,7 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     Spot o;
     o.at = from.at, o.flat = from.flat, o.normal = from.normal, o.off = from.off, o.lift = from.lift, o.past = from.past;
     o.across = from.across, o.down = from.down, o.within = from.within;
-    o.own = s.sheet ? ownOf(f, s) : 0u, o.both = s.sheet || f->answers != 0u && answersLight(f, s);
+    o.own = kSheets && s.sheet ? ownOf(f, s) : 0u, o.both = kSheets && s.sheet || f->answers != 0u && answersLight(f, s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
@@ -521,7 +524,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
     const float3 from = s.leaves(at, side);
     const float3 dir = above(way, s.flat * side);
     float begins = 0.0;
-    if (side < 0.0 && s.own != 0u) {
+    if (kSheets && side < 0.0 && s.own != 0u) {
         const float upTo = min(ownNear(at - s.at, s.off), far);
         if (what != Asks::Glass && solid) begins = pastOwn(scene, s.own, rowOf(scene, 0u, s, mask), from, dir, upTo, mask);
 #ifdef GLASS

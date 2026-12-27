@@ -370,7 +370,7 @@ void record(RecordContext& c) {
     if (row.bytes.size() >= sizeof of) std::memcpy(row.bytes.data(), of, sizeof of);
     p.scenes = row.address;
   }
-  gpu::Pipeline* pipeline = c.pipelines[(some_glass(n) + 2 * some_moves(n)) * steps().size() + at];
+  gpu::Pipeline* pipeline = of_sheets(c, (some_glass(n) + 2 * some_moves(n)) * steps().size() + at);
   if (s.over >= kList) e->dispatchIndirect(pipeline, &p, sizeof p, sizes, 4 * (s.over - kList));
   else e->dispatch(pipeline, &p, sizeof p, (c.width + s.over - 1) / s.over, (c.height + s.over - 1) / s.over);
   e->end();
@@ -437,6 +437,7 @@ void register_many(Registry& r) {
     x.modules = variants();
     for (const auto& m : x.modules)
       for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{m, s.entry, std::string("many_lamps.") + s.name});
+    by_sheets(x);
     x.plan = plan;
     x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 8, ManyPlaces::of(c.width, c.height).alone + view3d::kManyAloneBytes * alone_room(c)}}; };
     x.cpu = [asked](const CpuContext& c) { upload(c, asked); };
