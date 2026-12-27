@@ -111,6 +111,23 @@ def test_a_view_on_a_stage_and_one_that_nothing_shows(pld_ir):
     assert unseen.camera is unseen.camera
 
 
+def test_a_view_that_comes_again_among_others(pld_ir):
+    """What comes and goes has a place in the order of the scene from moment to moment; the set itself is no picture in it."""
+    s = P.Scene(fps=60)
+    seen, dot = P.View(P.Stage(P.Sphere(radius=.6)), width=5), P.Dot()
+    s.add(seen, dot)
+    s.wait(.1)
+    s.remove(seen)
+    s.wait(.1)
+    s.add(seen)
+    s.wait(.1)
+    s.bring_to_front(dot)
+    s.wait(.1)
+    comp = composition(s)
+    assert len(spaces(comp)) == len(views(comp)) == 1
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
 def test_what_a_stage_is_refused_for():
     with pytest.raises(ValueError, match="on no other"):
         P.Stage(P.Stage(P.Dot()))

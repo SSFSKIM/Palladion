@@ -89,7 +89,7 @@ struct Given {
 /// path set. One that some path left unset is found by the run (part 3), at a pixel.
 std::vector<Fault> scan(const Module& module, const Given& given);
 
-/// Which leaves of its pushed block a module reads, by any way it may take; of one that scan() found nothing in.
+/// Which leaves of its pushed block a module reads to any purpose, by any way it may take; of one that scan() found nothing in.
 std::vector<bool> pushed_leaves_read(const Module& module, const Given& given);
 
 /// Whether an author's own lines draw by where a surface's point lies (MaterialPoint's own, position, uv, uv2, color and value, and a
