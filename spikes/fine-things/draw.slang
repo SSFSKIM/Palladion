@@ -232,5 +232,5 @@ void csGround(uint3 t : SV_DispatchThreadID) {
     const float2 at = (float2(t.xy) + .5) / float2(g.width, g.height) * 2.0 - 1.0;
     const float3 d = normalize(w.ahead + w.right * (at.x * w.tan_ * float(g.width) / float(g.height)) - w.up * (at.y * w.tan_));
     const Meets m = solid(w.eye, d, 1e6);
-    gGroundOut[t.y * g.width + t.x] = m.any ? float4(solidLit(w.eye + d * m.far, m.normal), m.far * dot(d, w.ahead)) : float4(0, 0, 0, 1e6);
+    gGroundOut[t.y * g.width + t.x] = m.any ? float4((g.part & 64u) != 0u ? 0.0 : solidLit(w.eye + d * m.far, m.normal), m.far * dot(d, w.ahead)) : float4(0, 0, 0, 1e6);
 }

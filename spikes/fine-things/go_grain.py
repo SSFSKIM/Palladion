@@ -36,7 +36,7 @@ for name in sys.argv[1].split(","):
             px = 2 * float(np.median(z["r"])) / (2 * float((mid - cam["at"]) @ cam["ahead"]) * cam["tan"] / h)
             d = Drawn(b, w, h)
             for wide, spread in wides:
-                a = d.draw(cam, kept=c.strands * min(1, px / wide), spread=spread, solids=False)
+                a = d.draw(cam, kept=c.strands * min(1, px / wide), spread=spread, dark=True)
                 print(f"   drawn, a strand {px:.2f} px at least {wide:.2f} over {spread}: {say(grain(a))}, alike {say(alike(a, t))}; {beside(a, t)}", flush=True)
                 rows.append(a)
         e = scenes.expose(t)
