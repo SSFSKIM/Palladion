@@ -274,6 +274,16 @@ def seen(points: np.ndarray, faces: np.ndarray, rays: Rays | None = None, ways: 
     return out / ways
 
 
+def trued(relief: np.ndarray) -> np.ndarray:
+    """A generator's relief, flat where its bake met another skin than its own, as in the fold of a collar: there it leans as no pore and no weave does."""
+    from scipy.ndimage import gaussian_filter, maximum_filter
+
+    v, wide = relief / np.float32(127.5) - 1, len(relief) / 512
+    k = gaussian_filter(maximum_filter((np.hypot(v[..., 0], v[..., 1]) > .45).astype("f4"), 2 * round(1.5 * wide) + 1), wide / 2)[..., None]
+    v = v * (1 - k) + np.array((0, 0, 1), "f4") * k
+    return np.round(unit(v) * 127.5 + 127.5).astype("u1")
+
+
 def outside(s: Surface, *others: Surface, ways: int = 72) -> Surface:
     """A surface without its inner walls: what a generator makes is often a shell of two, and the inner one comes through the outer as
     both are thinned. What is seen from somewhere stays, with what lies next to it."""

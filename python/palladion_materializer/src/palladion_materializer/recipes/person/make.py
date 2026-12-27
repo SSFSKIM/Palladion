@@ -18,7 +18,7 @@ from .. import Job, NotMade, bones, figure, thing, thin
 from ..clean import places
 from ..glb import Glb, Unread
 from . import detect, head, marks, paint, plain, wears, whole, within
-from .surface import OURS, Near, Surface, calmed, combed, lab, normals, outside, pictures, read
+from .surface import OURS, Near, Surface, calmed, combed, lab, normals, outside, pictures, read, trued
 
 #: How the triangles are shared out, in thousandths; what lies in a face is small, and its edges show.
 SHARES = {"body": 455, "head": 215, "face": 240, "teeth": 60, "tongue": 8, "glasses": 30}
@@ -338,8 +338,8 @@ def _placed(g: Glb, name: str, s: Surface) -> np.ndarray:
     if "rough" in s.pictures:
         rough = s.pictures["rough"]
         m["pbrMetallicRoughness"] |= {"metallicRoughnessTexture": {"index": _picture_of(g, np.stack([rough * 0, rough, rough * 0], -1), name + " rough")}, "roughnessFactor": 1.0}
-    if "relief" in s.pictures and name in ("body", "head"):  # what a generator has beyond its own triangles: pores, a weave
-        m["normalTexture"] = {"index": _picture_of(g, s.pictures["relief"], name + " relief")}
+    if "relief" in s.pictures and name in ("body", "head"):  # what a generator has beyond its own triangles: a weave; pores, by half, for the face beside them has none
+        m["normalTexture"] = {"index": _picture_of(g, trued(s.pictures["relief"]), name + " relief"), "scale": 1.0 if name == "body" else .5}
     if name == "lashes":
         m["doubleSided"] = True
     if name in CLEAR:

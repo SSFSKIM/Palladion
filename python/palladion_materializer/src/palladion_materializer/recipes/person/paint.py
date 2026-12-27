@@ -150,33 +150,38 @@ class Shown:
             off = light(there, size / 150) - light(mine, size / 60)
             self.lift -= .7 * np.clip(off - np.median(off[skin > .5]) - 4, 0, 30) * skin + .6 * np.clip(there[..., 0] - light(there, size / 150) - 4, 0, 30) * skin
         self.good = alike * step(distance_transform_edt(on) / size, .003, .014) * step(behind, .003, .014)
-        self.good *= step(np.minimum(at, (w, h) - at).min(2) / max(w, h), 0, .006)  # what lies past the picture's edge isn't in it
+        within, known = np.minimum(at, (w, h) - at).min(2) / max(w, h), self.good > .85
+        self.good = self.good * step(within, 0, .006)  # what lies past the picture's edge isn't in it
         self.clear = self.good
         self.light = there[..., 0]
         ears = marks.back(marks.at[[234, 454]])
         self.wide = marks.wide * float(np.linalg.norm(ears[0] - ears[1]) / np.linalg.norm(marks.at[234] - marks.at[454])) * self.v.k  # of the face, in points of it
-        self.stuffs = self._stuffs(soft(there), np.median(there[j, i], 0))
+        eyes = np.min([np.hypot(x - q[0], y - q[1]) for q in a[[33, 133, 263, 362]]], 0) < .17 * self.wide  # and what is worn before them
+        self.stuffs = self._stuffs(soft(there), np.median(there[j, i], 0), known, known & (within > 0) & ~eyes)
         if frame is not None:
             self.clear = self.good * step(distance_transform_edt(~(on & frame[np.maximum(self.v.face, 0)].reshape(size, size))) / size, .003, .008)
 
-    def _stuffs(self, c: np.ndarray, skin: np.ndarray, least: float = .06) -> list[tuple[np.ndarray, np.ndarray, float]]:
+    def _stuffs(self, c: np.ndarray, skin: np.ndarray, known: np.ndarray, plain: np.ndarray, least: float = .06) -> list[tuple[np.ndarray, np.ndarray, float]]:
         """What the head shows of its own, by colour: skin, hair, a beard; and how light the finer things are in the largest square of the picture that shows
         nothing else: strands, a weave, of skin the pores alone, for its folds have their places;
-        and which way these run, as an angle from its rows."""
+        and which way these run, as an angle from its rows. ``known``: where the colours are told from; ``plain``: where a square may lie."""
         from scipy.cluster.vq import kmeans2
-        from scipy.ndimage import distance_transform_cdt, gaussian_filter, uniform_filter
+        from scipy.ndimage import distance_transform_cdt, gaussian_filter, maximum_filter, uniform_filter
 
-        ok, out, wide = self.good > .85, [], self.wide
-        its = c[ok]
+        out, wide = [], self.wide
+        its = c[known]
         if len(its) < 5000:
             return out
         for m in kmeans2(its[np.random.default_rng(0).permutation(len(its))[:20000]], 9, minit="++", seed=1)[0]:
-            like = ok & (np.linalg.norm((c - m) * (.5, 1, 1), axis=2) < 9)
+            like = plain & (np.linalg.norm((c - m) * (.5, 1, 1), axis=2) < 9)
             far = distance_transform_cdt(np.pad(uniform_filter(like * 1.0, 9) > .7, 1), "chessboard")[1:-1, 1:-1]
             j, i = np.unravel_index(far.argmax(), far.shape)
-            half = int(far[j, i]) - 1
+            half, pores = int(far[j, i]) - 1, np.linalg.norm((m - skin) * (.4, 1, 1)) < 13
             if 2 * half > least * wide:
-                pores = np.linalg.norm((m - skin) * (.4, 1, 1)) < 13
+                if pores or np.linalg.norm(m[1:] - skin[1:] * (m[0] + 16) / (skin[0] + 16)) < 4:  # or it may be skin in shade: no more than is needed, where the deepest fold is the least deep
+                    half = min(half, int((.045 if pores else .08) * wide))
+                    folds = maximum_filter(np.abs(gaussian_filter(self.light, .003 * wide) - gaussian_filter(self.light, .02 * wide)), 2 * half)
+                    j, i = np.unravel_index(np.where(far > half, folds, np.inf).argmin(), far.shape)
                 there = self.light[j - half:j + half, i - half:i + half]
                 fine = there - gaussian_filter(there, (.005 if pores else .018) * wide)
                 most = min(5 if pores else 30, 3.5 * float(np.median(np.abs(fine))))  # what is everywhere there, not a freckle or a seam

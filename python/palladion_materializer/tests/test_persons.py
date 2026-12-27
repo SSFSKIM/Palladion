@@ -234,6 +234,13 @@ def test_what_is_painted_anew_goes_a_little_over_its_edge_and_not_onto_its_neigh
     assert (im[:, :22] == 255).all() and (im[:, 22:] == 9).all()
 
 
+def test_a_relief_is_flat_where_its_bake_met_another_skin():
+    relief = np.tile(np.array((128, 128, 255), "u1"), (512, 512, 1))
+    relief[:, 200:204], relief[300:310, 300:310] = (153, 128, 252), (240, 128, 180)  # a crease, and a fold of cloth that was met over it
+    made = S.trued(relief) / 127.5 - 1
+    assert made[100, 202, 0] > .15 and np.abs(made[295:315, 295:315, :2]).max() < .25 and np.abs(made[300:310, 300:310, :2]).max() < .02
+
+
 def test_a_pigtail_that_only_the_body_has_is_drawn_flat():
     s, its = other()
     size, middle = its.wide, its.at[1] + (0, .7 * its.wide, -.3 * its.wide)
