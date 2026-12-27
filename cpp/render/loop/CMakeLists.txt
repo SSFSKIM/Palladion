@@ -74,7 +74,7 @@ if(PALLADION_SANITIZE)
 else()
   set(_pld_loop_shard_env)
   string(APPEND _pld_loop_unset ";PLD_LOOP_MODEL_COVERAGE=unset:")
-  set(_pld_loop_shard_timeout 800)
+  set(_pld_loop_shard_timeout 1200)  # up to 750 s on four busy processors
   set(_pld_loop_weights "ctest.release")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/ci/shards.toml")
