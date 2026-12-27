@@ -105,6 +105,7 @@ struct LayerStore::Impl {
   std::mutex mutex;
   std::condition_variable made;
   std::set<Name> making;
+  std::map<ir::Hash, double> shares;  // of a content: the most that a part of it took, of what it was taken to need
   size_t most;
   Table now, before;
   std::atomic<uint64_t> laid_out{0};
@@ -116,6 +117,23 @@ LayerStore::LayerStore(size_t most) : impl_(std::make_unique<Impl>()) { impl_->m
 LayerStore::~LayerStore() = default;
 uint64_t LayerStore::laid_out() const { return impl_->laid_out; }
 const std::shared_ptr<LayerCells>& LayerStore::cells() const { return impl_->cells; }
+
+uint64_t LayerStore::room(const LayerName& name, const LayerFacts& of) const {
+  if (of.packed) return of.words;
+  double share = 1.25;
+  {
+    std::lock_guard lock(impl_->mutex);
+    if (const auto it = impl_->shares.find(name.content); it != impl_->shares.end()) share = std::max(share, it->second);
+  }
+  return std::min<uint64_t>(of.most_words, uint64_t(std::ceil(share * of.words - 1e-6)));
+}
+void LayerStore::found(const LayerName& name, const LayerFacts& of, uint64_t words) {
+  if (of.packed || !of.words) return;
+  std::lock_guard lock(impl_->mutex);
+  if (impl_->shares.size() >= impl_->most) impl_->shares.clear();
+  double& share = impl_->shares[name.content];
+  share = std::max(share, 1.1 * double(words) / of.words);  // its other parts and sizes a little more again
+}
 
 std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name) const {
   std::lock_guard lock(impl_->mutex);
@@ -180,15 +198,13 @@ LayerData::~LayerData() = default;
 std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
                                                  std::shared_ptr<LayerStore> store, std::shared_ptr<bin::PathStore> paths,
                                                  std::shared_ptr<SoftStore> soft, std::span<const std::shared_ptr<const LayerData>> from,
-                                                 const LayerResidents* lie, bool whole) {
+                                                 const LayerResidents* lie) {
   std::shared_ptr<LayerData> out(new LayerData);
   out->contents_ = std::move(contents), out->paths_ = std::move(paths);
   out->store_ = store ? std::move(store) : std::make_shared<LayerStore>();
   out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
-  if (whole) std::ranges::transform(out->contents_, std::back_inserter(out->whole_), [](const auto& c) { return c->hash; });
   for (const auto& other : from) {
     if (!other) continue;
-    out->whole_.insert(out->whole_.end(), other->whole_.begin(), other->whole_.end());
     std::lock_guard lock(other->mutex_);
     for (const auto& s : other->slots_)
       if (s->ready && std::ranges::none_of(out->slots_, [&](const auto& have) { return have->name == s->name; })) out->slots_.push_back(s);
@@ -203,7 +219,16 @@ std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<con
   return out;
 }
 
-bool LayerData::whole(const ir::Hash& content) const { return std::ranges::find(whole_, content) != whole_.end(); }
+uint64_t LayerData::room(const LayerName& name, const LayerFacts& of, std::optional<uint64_t> found) const {
+  if (found) {
+    store_->found(name, of, *found);
+    return std::min<uint64_t>(of.packed ? of.words : of.most_words, std::max<uint64_t>(of.words, *found));
+  }
+  std::lock_guard lock(mutex_);
+  for (const auto& [have, words] : rooms_)
+    if (have == name) return words;
+  return rooms_.emplace_back(name, store_->room(name, of)).second;
+}
 
 std::shared_ptr<const LayerFacts> LayerData::facts(const LayerName& name, const CpuResources& resources) const {
   return store_->facts(name, [&]() -> std::shared_ptr<const LayerFacts> {
@@ -334,7 +359,7 @@ void register_layers2d(graph::Registry& r, const Options& options) {
 }
 
 namespace {
-// The contents that a frame draws itself, as the parts that it reads would take more than `most` bytes: each that does
+// The contents that a frame draws itself, as the parts that it reads are taken to need more than `most` bytes: each that does
 // alone, and of the rest the lowest, so that they are one run of draws below those that are read, and nearly the same ones
 // from frame to frame. Whether there are any; they are added to `drawn`.
 bool too_much(const std::vector<std::shared_ptr<const scene::PictureContent>>& contents, const std::map<ir::Hash, uint64_t>& bytes, uint64_t most, std::vector<ir::Hash>& drawn) {
@@ -349,8 +374,7 @@ bool too_much(const std::vector<std::shared_ptr<const scene::PictureContent>>& c
     }
   return drawn.size() > before;
 }
-// The room that they have (LayerData::whole).
-uint64_t part_bytes(const LayerFacts& f) { return 4 * (uint64_t(f.place.first()) + std::max(f.words, f.most_words)); }
+uint64_t part_bytes(const LayerFacts& f) { return 4 * (uint64_t(f.place.first()) + f.words); }
 
 // Layers without parts: one of them is not for the front passes.
 FrameReads read_alone(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, LayerStore& store, bin::PathStore* paths,
@@ -402,7 +426,7 @@ FrameReads read_layers(const scene::FrameDescription& frame, int width, int heig
   for (;;) {
     FrameReads out{frame_layers(frame, width, height, resources, store->cells(), true, drawn), nullptr, nullptr, drawn};
     if (!out.layers) return out;
-    if (!data) data = LayerData::make(out.layers->contents, store, paths, soft, {}, nullptr, true);
+    if (!data) data = LayerData::make(out.layers->contents, store, paths, soft);
     out.data = data;
     std::vector<LayerName> names;  // once each: a product that two nodes read is held once
     const auto add = [&](const StepLayers& s) {
