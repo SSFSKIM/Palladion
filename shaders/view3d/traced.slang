@@ -25,7 +25,6 @@ import palladion.gpu.push;
 #define MET_TAKES g.frame->takes
 #define MET_ROWS g.rows
 #include "view3d/met.slang"
-#include "view3d/around_light.slang"
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> Things;
 
