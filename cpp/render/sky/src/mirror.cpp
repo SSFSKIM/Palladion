@@ -176,7 +176,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
       case OwnRays: of(Own, Read, indirect), of(More, Write); break;
       case Join: of(Own, Read, indirect), of(More, Read), of(Means, ReadWrite); break;
       case See: of(Own, Read, indirect), of(Tiles, ReadWrite), of(More, Write); break;
-      case Light: of(Tiles, Read, indirect), of(Own, ReadWrite), of(More, ReadWrite); break;
+      case Light: of(Tiles, Read, indirect), of(Own, ReadWrite), of(More, ReadWrite), of(Sides, Read); break;
       case Even: case Even + 1: case Even + 2: case Even + 3: case Mix: case Mix + 1: case Mix + 2: of(Own, Read, indirect), of(More, ReadWrite), of(Sides, Read); break;
       case Blend: of(Own, Read, indirect), of(More, ReadWrite); break;
       case Show: of(Own, Read, indirect), of(More, Read), of(Means, Read), of(Sides, Read), gives(ReadWrite); break;
