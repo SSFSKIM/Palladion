@@ -532,7 +532,7 @@ class Preparer {
   SameNodes same_{e_.graph};  // of the curves' formulas
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
-  std::vector<char> flat_copies_;                           // copies.h's
+  std::vector<char> flat_copies_, mark_copies_;             // copies.h's
   std::map<std::uint32_t, std::uint32_t> copied_children_;  // of a Copies: how many of its children that are content were met
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
@@ -679,7 +679,7 @@ bool Preparer::run() {
     auto rows = RowTables::open(pkg, e_.graph, resources, error);
     if (!rows) return invalid(error);
     e_.rows = std::make_shared<const RowTables>(std::move(*rows));
-    flat_copies_ = flat_copies(*comp_);
+    flat_copies_ = flat_copies(*comp_), mark_copies_ = mark_copies(*comp_);
   }
   {
     std::string error;
@@ -1015,14 +1015,16 @@ bool Preparer::marks(const S::ScenePackage& pkg) {
       if (t.way()) to.way = way(*t.way());
       std::ranges::sort(to.on);
     }
-    mark.sticks = m->sticks(), mark.sheer = m->sheer(), mark.multiplies = nodes.Get(i)->blend() == S::BlendMode::Multiply, mark.sides = m->sides();
+    mark.sticks = m->sticks() && !m->goes_along(), mark.sheer = m->sheer(), mark.multiplies = nodes.Get(i)->blend() == S::BlendMode::Multiply, mark.sides = m->sides();
+    mark.shades = mark.multiplies && !m->sticks();
     if (from.size()) mark.size = {from.size()->x(), from.size()->y()};
     mark.near = from.near(), mark.far = from.far(), mark.full = from.full(), mark.none = from.none(), mark.soft = m->soft();
     const NodePrep& p = e_.nodes[i];
     for (std::size_t k = 0; k < mark.kStates.size(); ++k) {
       const std::size_t id = std::size_t(mark.kStates[k]);
-      mark.states[k] = p.base.states(id) || p.track[id] >= 0;
+      mark.states[k] = p.base.states(id) || p.track[id] >= 0 || (e_.rows && e_.rows->own(i, mark.kStates[k]) != kNone);
     }
+    if (p.copied >= 0 && e_.nodes[std::size_t(p.copied)].copies->marks) mark.copies = std::uint32_t(p.copied);
     mark.states[0] = mark.states[0] || !p.maps.empty();
     const S::Things* on = m->on();
     const std::vector<bool> in = things(on);
@@ -1030,13 +1032,13 @@ bool Preparer::marks(const S::ScenePackage& pkg) {
     for (std::uint32_t j = 0; j < count; ++j) {
       NodePrep& s = e_.nodes[j];
       if (!in[j] || s.kind != S::NodeKind::Surface) continue;
-      if (p.copied >= 0 && (s.copied != p.copied || (p.child != kNone && s.child != p.child))) {
-        if (on && on->only()) refuse(i, " lies below what is copied, and is to lie on " + node_name(j) + ", which is not part of the same copy: marks by the rows of a table are not drawn yet");
+      if (p.copied >= 0 && mark.copies == kNone && (s.copied != p.copied || (p.child != kNone && s.child != p.child))) {
+        if (on && on->only()) refuse(i, " lies below what is copied, and is to lie on " + node_name(j) + ", which is not part of the same copy, and what is copied holds solids too; give the marks a Copies of their own");
         continue;
       }
       if (mark.sticks && (s.skin || s.bend || (s.shape && s.shape->blocks.size() > 1) || s.form_varies))
         refuse(i, " sticks to " + node_name(j) + ", whose shape changes, and what sticks to such a thing is not drawn yet; sticks=False lays it where the thing passes");
-      if (mark.sticks && s.copied >= 0 && p.copied < 0) {  // which row it lies on is told by the place alone, so none may go another way than the rest
+      if (mark.sticks && s.copied >= 0 && s.copied != p.copied) {  // which row it lies on is told by the place alone, so none may go another way than the rest
         const NodePrep::CopiesPrep& rows = *e_.nodes[std::size_t(s.copied)].copies;
         bool moves = rows.moves;  // and not by what colours them
         for (std::int32_t k = std::int32_t(j); k != s.copied; k = e_.nodes[std::size_t(k)].parent)
@@ -1263,7 +1265,7 @@ bool Preparer::node(std::uint32_t i) {
       if (const auto* shader = comp_->nodes()->Get(std::uint32_t(p.parent))->kind_as_Shader())
         p.at_hit = on_surface(shader->point()) || shader->point() == S::ShaderPoint::AlongRay;
     p.copied = up.copies ? p.parent : up.copied;
-    p.child = !up.copies ? up.child : is_definition(p.kind) || p.kind == S::NodeKind::Tracker || p.kind == S::NodeKind::SurfaceMark || n.part() != S::Part::Content ? kNone : copied_children_[std::uint32_t(p.parent)]++;
+    p.child = !up.copies ? up.child : is_definition(p.kind) || p.kind == S::NodeKind::Tracker || (p.kind == S::NodeKind::SurfaceMark && !up.copies->marks) || n.part() != S::Part::Content ? kNone : copied_children_[std::uint32_t(p.parent)]++;
   }
   p.blend = n.blend();
   e_.blends = e_.blends || p.blend != S::BlendMode::Normal;
@@ -1364,7 +1366,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
       auto made = std::make_shared<NodePrep::CopiesPrep>();
-      made->table = c.table(), made->flat = flat_copies_[i] != 0;
+      made->table = c.table(), made->flat = flat_copies_[i] != 0, made->marks = mark_copies_[i] != 0;
       p.copies = std::move(made);  // rows() has the rest
       return true;
     }
@@ -1788,7 +1790,7 @@ bool Preparer::rows() {
       wanted.push_back({made->table, column});
       return std::uint32_t(wanted.size() - 1);
     };
-    const bool worked = made->flat || boxed(i);
+    const bool worked = made->flat || made->marks || boxed(i);
     if (worked) made->place = want(c.place()), made->turn = want(c.turn()), made->size = want(c.size()), made->shown = want(c.shown()), made->which = want(c.which());
     if (made->flat) {
       for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
@@ -1809,7 +1811,11 @@ bool Preparer::rows() {
           for (const std::uint32_t v : values_of(*comp_, f->shader()))
             if (const std::uint32_t column = e_.rows->own(v, S::PropertyId::ShaderElement); column != kNone)
               columns.push_back(column), made->look_of.push_back({v, S::PropertyId::ShaderElement});
-      if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+      if (made->marks) {  // the writer lays each on what it lies on
+        for (const auto& [node, property] : std::exchange(made->look_of, {})) made->own.push_back({node, property, want(e_.rows->own(node, property))});
+      } else if (!columns.empty()) {
+        made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+      }
       for (const std::uint32_t k : {c.place(), c.turn(), c.size(), c.shown(), c.which()})
         if (k != kNone) columns.push_back(k);
       made->columns = std::move(columns);

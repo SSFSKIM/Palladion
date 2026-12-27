@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion.core import Copies as CopiesNode
-from palladion.core import Group
+from palladion.core import Group, Lines, Surface
 from palladion.expr import call_site
 from palladion.mobject import bending
 from palladion.mobject.collection import Group as Collection
@@ -16,6 +16,7 @@ from palladion.mobject.owner import Owner
 from palladion.mobject.values import point
 from palladion.rows import Row, Rows, of_a_row
 
+from .marks import Mark
 
 _WORDS = {"place": ({"place"}, (3,), "a point a row"), "turn": ({"turn"}, (4,), "an angle about z, what P.turn gives, or a 3 by 3 rotation matrix"),
           "size": ({"number"}, (1, 3), "one number a row, or one along each axis"),
@@ -133,6 +134,11 @@ class Copies(Owner):
                     "Give the rows which=, whole numbers from 0.")
         for m in things:
             refuse_copied(m)
+        family = [h for m in things for h in m.get_family() if h.node is not None]
+        if not any(isinstance(h.node, (Surface, Lines)) for h in family):
+            for h in family:
+                if isinstance(h, Mark):
+                    h._by_rows(rows)
         self.rows = rows
         node = CopiesNode(rows.table, key=key, type_name="Copies", **{name: name for name in _WORDS if name in names})
         if rows.lies_on:  # they go by the thing, whatever is done to them (`strewn.stand`)

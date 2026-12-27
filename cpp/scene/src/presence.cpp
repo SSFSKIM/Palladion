@@ -132,7 +132,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
   const auto unknown = [&] {
     if (parts)
       for (Parts3::Part& p : parts->parts)
-        for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= std::ranges::any_of(e_.nodes[parts->nodes[x]].marks, [&](std::uint32_t m) { return node_varies(e_.marks[m].node); }) || node_varies(parts->nodes[x]) || (e_.nodes[parts->nodes[x]].copied >= 0 && node_varies(std::uint32_t(e_.nodes[parts->nodes[x]].copied)));
+        for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= std::ranges::any_of(e_.nodes[parts->nodes[x]].marks, [&](std::uint32_t m) { return node_varies(e_.marks[m].node) || (e_.marks[m].copies != eval::kNone && node_varies(e_.marks[m].copies)); }) || node_varies(parts->nodes[x]) || (e_.nodes[parts->nodes[x]].copied >= 0 && node_varies(std::uint32_t(e_.nodes[parts->nodes[x]].copied)));
   };
   auto off = [&](std::string why) {
     presence_off_ = std::move(why);
@@ -703,6 +703,9 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       for (std::size_t m = 0; m < e_.marks.size(); ++m) mark_at.emplace(e_.marks[m].node, m);
       for (std::uint32_t j = 0; j < slots; ++j)
         if (const auto at = mark_at.find(e_.order[ever_[j]].node); at != mark_at.end()) items_of[at->second].push_back(opacity_of[j] >= 0 ? std::uint32_t(opacity_of[j]) : j);
+      for (std::size_t m = 0; m < e_.marks.size(); ++m)  // with the rows that it is there for
+        if (const std::uint32_t over = e_.marks[m].copies; over != eval::kNone)
+          if (const std::int32_t s = geometry_step[over]; s >= 0 && slot_of[std::size_t(s)] >= 0) items_of[m].push_back(std::uint32_t(slot_of[std::size_t(s)]));
       for (std::size_t x = 0; x < parts->parts.size(); ++x)
         for (std::uint32_t k = parts->parts[x].begin; k < parts->parts[x].end; ++k)
           for (const std::uint32_t m : e_.nodes[parts->nodes[k]].marks)

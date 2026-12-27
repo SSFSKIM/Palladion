@@ -545,6 +545,7 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
     for (const std::uint32_t m : lets_by(nodes[n]) ? std::span<const std::uint32_t>(e_.nodes[nodes[n]].marks) : std::span<const std::uint32_t>()) {
       const auto& of = looks[e_.marks[m].node];
       stack.insert(stack.end(), of.begin(), of.end());
+      if (const std::uint32_t over = e_.marks[m].copies; over != eval::kNone) stack.insert(stack.end(), own[over].begin(), own[over].end());
     }
     if (!own_cuts.empty() && !bodies.empty()) {
       const std::uint32_t with = e_.nodes[nodes[n]].body_with;

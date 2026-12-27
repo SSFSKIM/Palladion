@@ -455,7 +455,10 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
   for (const std::uint32_t i : o.parts3.nodes) {
     if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
-    for (const std::uint32_t m : e.nodes[i].marks) drawn_varying[i] |= varying[e.marks[m].node];
+    for (const std::uint32_t m : e.nodes[i].marks) {
+      drawn_varying[i] |= varying[e.marks[m].node];
+      if (e.marks[m].copies != eval::kNone) drawn_varying[i] |= varying[e.marks[m].copies];
+    }
   }
   o.parts3.part(drawn_varying);
   o.varies->index_presence(o.resident, &o.parts3);

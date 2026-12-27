@@ -67,6 +67,10 @@ class Mark(SpaceHandle):
     It is paint, and hides what is below: `roughness`, `metalness`, `coat`, `coat_roughness` and `emission` say of what it is made.
     `sheer=True` changes only what it states and lets the rest show: `Mark(P.WHITE, on=wall, at=q, width=2, sheer=True, coat=1)` is varnish
     where it lies if its colour is left out, `Mark(None, ...)`. `blend="multiply"` darkens what is below, as a stain or a drawn shadow does.
+    `Copies(P.Mark(sole, on=sand, width=.1), prints)` lays one for each row of a table, which says where by its columns `place` and `turn`:
+    the mark faces out along the row's z, its top to the row's y. `Copies(lambda r: P.Mark(spot, width=.1, color=r.tint), P.Rows.on(wall, 500))`
+    strews them over a thing and goes along with it, whatever it does; `on=` is that thing unless stated.
+
     `color=` tints a picture. `soft` is how far its edge fades. On an open sheet it lies on the side that it faces, or on `side="back"`, or "both"."""
 
     def __init__(self, what, *, on=None, at=None, facing=None, up=None, width=None, height=None, depth=None, color=None, opacity=None,
@@ -116,6 +120,8 @@ class Mark(SpaceHandle):
         if opacity is not None:
             node.opacity = opacity
         place, z = self._found(things, at, facing, size)
+        if place is None:
+            place, node.by_row = np.zeros(3), call_site()
         if is_live(*place) or any(place):
             node.translation = tuple(place)
         node.rotation, node.angle, _, _ = standing(np.stack([*_across(z, up), z], 1))
@@ -166,7 +172,7 @@ class Mark(SpaceHandle):
             z = z.astype(float) / np.linalg.norm(z.astype(float))
         if at is None:
             if z is None:
-                _refuse("Mark(...): where does it lie?", "Say at=, a point near its place on the thing, or facing=, the way it faces, or both.")
+                return None, np.array(C.OUT, float)  # rows say where (`Copies`), or `laid.lie` asks
             if size is None or not things:
                 return np.zeros(3), z
             try:
@@ -194,6 +200,14 @@ class Mark(SpaceHandle):
                 long = np.linalg.norm(z)
             z = z / long
         return shares @ corners[t], z
+
+    def _by_rows(self, rows) -> None:
+        """It is there once for each of `rows`: on what those are on, unless it says, and going along with that as they do."""
+        node = self.node
+        if rows.lies_on:
+            node.on = node.on or tuple(rows.lies_on)
+            node.goes_along = node.sticks
+            node.__dict__.pop("laid", None)
 
     # -- as an object ----------------------------------------------------------------------------------------------------
     _points = SurfaceHandle._points

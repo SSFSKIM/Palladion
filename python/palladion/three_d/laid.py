@@ -13,6 +13,7 @@ import numpy as np
 from palladion.core.lighting import _Start, _Unknown
 from palladion.core.nodes import LaidOn, Surface, SurfaceMark, TakenAlong
 from palladion.core.properties import PLACING
+from palladion.core.tables import Copies as Rowed
 from palladion.expr import call_site
 from palladion.mobject import at_line, plain_reads
 from palladion.mobject.frame import is_live
@@ -245,7 +246,18 @@ def lie(compiler) -> None:
     while stack:
         n = stack.pop()
         stack.extend(n.children)
-        if isinstance(n, SurfaceMark) and n.sticks:
+        if not isinstance(n, SurfaceMark):
+            continue
+        if n.by_row is not None:
+            up = n.parent
+            while up is not None and not isinstance(up, Rowed):
+                up = up.parent
+            if up is None:
+                from palladion.ir.diagnostics import DiagnosticError
+
+                raise DiagnosticError("MARK_INVALID", f"{n.type_name}: where does it lie?", *n.by_row,
+                                      fix="Say at=, a point near its place on the thing, or facing=, the way it faces, or both; in P.Copies(mark, rows) the rows say it.")
+        if n.sticks and not n.goes_along:
             marks.append(n)
     moves = _Moves(compiler)
     for n in marks:

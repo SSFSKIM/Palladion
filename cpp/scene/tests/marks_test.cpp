@@ -6,11 +6,12 @@
 #include "corpus.h"
 #include "palladion/scene/cutting.h"
 #include "program.h"
+#include "table_build.h"
 
 namespace palladion::scene::test {
 namespace {
 
-struct Painted : Package {
+struct Painted : eval::test::Rows {
   Spans span{*this, {}};
   Painted() { base(camera(), P::Translation, constant({0, 0, 10})); }
   std::uint32_t thing(std::uint32_t parent, double x, double y = 0, double z = 0) {
@@ -285,6 +286,56 @@ TEST(SceneMarks, WhatIsNotStatedIsPlainPaints) {
     EXPECT_EQ(got.roughness, .5f);
     EXPECT_EQ(got.coat, .7f);
     EXPECT_TRUE(on.layers);
+  }
+}
+
+// Once for each row of a table, whose places go along with the thing by themselves or stay as the table has them, below a group that is
+// moved within each: each with its own colour and opacity, a later over an earlier, and none for a row that isn't shown.
+TEST(SceneMarks, OneForEachRow) {
+  using Kind = eval::test::Kind;
+  for (const bool along : {true, false}) {
+    SCOPED_TRACE(along ? "rows that go along" : "rows that stay");
+    Painted s;
+    const auto box = s.thing(0, 1), other = s.thing(0, 0, 40);
+    s.slide(box, 0, 60, {1, 0, 0}, {7, 0, 2});
+    const auto rows = s.table(5);
+    const auto row = s.b.param(0) * .4;
+    if (along) s.formula(rows, "at", {row + read(s, box, C::World, 12), read(s, box, C::World, 13), read(s, box, C::World, 14)}, Kind::Place);
+    else s.formula(rows, "at", {row + 1, s.b.constant(0), s.b.constant(0)}, Kind::Place);
+    s.constants(rows, "shown", Kind::Number, 1, {1, 1, 0, 1, 1});
+    s.constants(rows, "tint", Kind::Color, 3, {1, 0, 0, 0, 1, 0, 0, 0, 1, .5, .5, 0, 0, .5, .5});
+    s.constants(rows, "there", Kind::Number, 1, {1, .5, 1, 0, .25});
+    S::CopiesT c;
+    c.table = rows, c.place = 0, c.shown = 1;
+    S::NodeKindUnion u;
+    u.Set(std::move(c));
+    const auto copies = s.add(std::move(u), 0, "Copies"), in = s.group(copies);
+    s.base(in, P::Translation, constant({0, .3, 0}));
+    const auto m = s.mark(in, {box, other}, {0, 0, 0}, {.2, .2});
+    s.of(m).goes_along = along;
+    s.of(m).source.AsThrown()->near = -1, s.of(m).source.AsThrown()->far = 1;
+    s.base(m, P::BaseColor, s.expr({s.b.column(s.reads(rows, 2, 0)).id, s.b.column(s.reads(rows, 2, 1)).id, s.b.column(s.reads(rows, 2, 2)).id}));
+    s.base(m, P::Opacity, s.expr({s.b.column(s.reads(rows, 3, 0)).id}));
+    const auto o = s.open(70);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    std::set<ir::Hash> digests;
+    for (const std::int64_t f : {0, 31, 59, 65}) {
+      SCOPED_TRACE(f);
+      const auto d = at(o, w, f, 3);
+      digests.insert(d->digest);
+      ASSERT_EQ(d->scene3->draw_count, 2u);
+      const Draw3& on = d->scene3->draw(0);
+      EXPECT_TRUE(d->scene3->draw(1).marks.empty()) << "they lie nowhere near it";
+      ASSERT_EQ(on.marks.size(), 3u);  // of five one isn't shown and one lets all through
+      const int which[] = {0, 1, 4};
+      for (std::size_t k = 0; k < 3; ++k) {
+        for (std::size_t step = 0; step < 3; ++step) near(asked(on, k, {.4 * which[k], .3, 0}, step), {0, 0, 0}, 1e-6);
+        EXPECT_EQ(on.marks[k].mark->opacity, (std::array{1.f, .5f, .25f})[k]);
+      }
+      EXPECT_EQ(on.marks[1].mark->color, (std::array<float, 3>{0, 1, 0}));
+    }
+    EXPECT_EQ(digests.size(), 4u);
   }
 }
 

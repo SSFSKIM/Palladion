@@ -1585,6 +1585,8 @@ table SurfaceMark {
   sides:MarkSides (id: 9);
   laid:[LaidOn] (id: 10);              // of those that `laid_at` doesn't say
   taken:[TakenAlong] (id: 11);
+  goes_along:bool (id: 12);            // what places it goes along with what it lies on, as the rows of a Copies above it do that stand on it:
+                                       // each place is asked where both are now, though it sticks
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }

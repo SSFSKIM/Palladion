@@ -2784,7 +2784,8 @@ class SurfaceMark(Node):
 
     `on`: the nodes whose surfaces it lies on, with what is below them; None: every surface. `laid_at`: the moment (`timing.TimePoint`)
     from which on it goes along with them; None: the scene's start. `maps` has the image of its colour. What of its look isn't stated
-    is plain paint's, or, of one that is `sheer`, that of what is below."""
+    is plain paint's, or, of one that is `sheer`, that of what is below. `goes_along`: it sticks, and what places it, the rows of a
+    Copies, goes along with what it lies on by itself, so nothing is remembered of when it was laid."""
 
     KIND = fb.NodeKind.SurfaceMark
     NAMES = ("maps", "on")
@@ -2798,6 +2799,8 @@ class SurfaceMark(Node):
     coat_roughness = Prop(P.CoatRoughness, 1)
     maps: tuple[SurfaceMap, ...] = ()
     shader: Node | None = None
+    goes_along: bool = False
+    by_row: tuple | None = None  # of one that says no place of its own: the line that made it (three_d/marks.py)
     laid_at: object = None
     laid_on: tuple[LaidOn, ...] = ()  # of those that the moment doesn't say
     taken: tuple[TakenAlong, ...] = ()

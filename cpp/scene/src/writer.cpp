@@ -482,7 +482,7 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
 }
 
 Writer::Marks3 Writer::marks(const Scene& sc, std::uint32_t i) {
-  Marks3 out{i, 0, 0, {}, {}};
+  Marks3 out{i, 0, 0, {}, {}, {}};
   struct Order {
     bool shades;
     double z;
@@ -500,7 +500,7 @@ Writer::Marks3 Writer::marks(const Scene& sc, std::uint32_t i) {
   std::vector<Order> order;
   for (const std::uint32_t k : prep(i).marks) {
     const auto& of = e_.marks[k];
-    if (const EvaluatedNode& n = node(sc, of.node); n.visible) order.push_back({of.multiplies && !of.sticks, number(n[P::ZIndex][0]), placed(of.node), k});
+    if (const EvaluatedNode& n = node(sc, of.node); n.visible) order.push_back({of.shades, number(n[P::ZIndex][0]), placed(of.node), k});
   }
   std::ranges::sort(order);
   for (const Order& at : order) {
@@ -508,8 +508,12 @@ Writer::Marks3 Writer::marks(const Scene& sc, std::uint32_t i) {
     const eval::NodePrep& p = prep(of.node);
     const EvaluatedNode& n = node(sc, of.node);
     const std::uint32_t both = holds_both(e_, of.node, i);
+    const eval::NodePrep::CopiesPrep* const by_row = of.copies == eval::kNone ? nullptr : prep(of.copies).copies.get();
+    const auto has = [&](P id) { return by_row ? by_row->own_column(of.node, id) : eval::kNone; };
+    const std::uint32_t fades = has(P::Opacity);
     double opacity = 1;  // what fades both is the surface's
-    for (std::uint32_t j = of.node; j != both; j = std::uint32_t(prep(j).parent)) opacity *= clamp01(node(sc, j)[P::Opacity][0]);
+    for (std::uint32_t j = of.node; j != both; j = std::uint32_t(prep(j).parent))
+      if (j != of.node || fades == eval::kNone) opacity *= clamp01(node(sc, j)[P::Opacity][0]);
     Mark m;
     m.opacity = f32(clamp01(opacity));
     if (!(m.opacity > 0)) continue;
@@ -525,14 +529,65 @@ Writer::Marks3 Writer::marks(const Scene& sc, std::uint32_t i) {
       const eval::NodePrep::MapPrep& map = p.maps[0];
       m.image = SurfaceMap{map.kind, shown(n.paints->maps[0]).picture, to_image(n.paints->maps[0].place), map.paint->wrap_u, map.paint->wrap_v, map.paint->pixelated, map.alpha, 0, 1};
     }
-    out.which.push_back(at.k);
-    out.marks.push_back({std::make_shared<const Mark>(std::move(m)), {}, prep(i).copied >= 0 && p.copied != prep(i).copied});
+    const bool from_scene = prep(i).copied >= 0 && p.copied != prep(i).copied;
+    const auto add = [&](std::shared_ptr<const Mark> made, std::uint32_t row) {
+      out.which.push_back(at.k), out.rows.push_back(row);
+      out.marks.push_back({std::move(made), {}, from_scene});
+    };
+    if (!by_row) {
+      add(std::make_shared<const Mark>(std::move(m)), eval::kNone);
+      continue;
+    }
+    // One for each row that shows it, a later over an earlier; what they have in common they share.
+    const eval::RowColumns::Kept& kept = mark_rows(sc, of.copies);
+    const eval::CopiedRows rows(*by_row, kept);
+    struct Own {
+      std::uint32_t column;
+      float Mark::*one;
+      std::array<float, 3> Mark::*three;
+    };
+    std::vector<Own> own;
+    for (const Own& o : {Own{has(P::BaseColor), nullptr, &Mark::color}, Own{has(P::Emission), nullptr, &Mark::emission}, Own{has(P::Metalness), &Mark::metalness, nullptr}, Own{has(P::Roughness), &Mark::roughness, nullptr}})
+      if (o.column != eval::kNone) own.push_back(o);
+    const auto common = std::make_shared<const Mark>(m);
+    for (std::uint32_t r = 0; r < rows.rows(); ++r) {
+      if (rows.child(r) != p.child) continue;
+      if (own.empty() && fades == eval::kNone) {
+        add(common, r);
+        continue;
+      }
+      Mark its = m;
+      bool finite = true;
+      const auto value = [&](std::uint32_t column, std::uint32_t k) {
+        const double v = by_row->rows->values(column, kept)[std::size_t(r) * by_row->rows->width(column) + k];
+        finite = finite && std::isfinite(v);
+        return v;
+      };
+      if (fades != eval::kNone) its.opacity = f32(clamp01(opacity * clamp01(value(fades, 0))));
+      for (const Own& o : own)
+        if (o.one) its.*o.one = f32(value(o.column, 0));
+        else its.*o.three = {f32(value(o.column, 0)), f32(value(o.column, 1)), f32(value(o.column, 2))};
+      if (finite && its.opacity > 0) add(std::make_shared<const Mark>(std::move(its)), r);
+    }
   }
   return out;
 }
 
-void Writer::lay_marks(const Scene& sc, Marks3& m) const {
+const eval::RowColumns::Kept& Writer::mark_rows(const Scene& sc, std::uint32_t copies) {
+  const Scene its = e_.seen_by(sc, copies);
+  const auto& along = node(sc, copies).along;
+  eval::RowColumns::Kept& kept = mark_rows_[copies];
+  prep(copies).copies->rows->at({its.time, its.reads, along ? std::span<const double>(*along) : std::span<const double>{}}, kept);
+  return kept;
+}
+
+void Writer::lay_marks(const Scene& sc, Marks3& m) {
   const auto local = [&](std::uint32_t j) -> const eval::Mat4& { return node(sc, j).local; };
+  const auto put = [&](DrawMark& to, const eval::Mat4& into) {
+    CutterPlace p = exact_of(into);
+    if (!std::ranges::all_of(p, [](double v) { return std::isfinite(v); })) p = {};  // flattened: it is nowhere
+    to.into.push_back(p);
+  };
   for (std::size_t x = 0; x < m.marks.size(); ++x) {
     const auto& of = e_.marks[m.which[x]];
     const std::uint32_t both = holds_both(e_, of.node, m.node);
@@ -548,9 +603,17 @@ void Writer::lay_marks(const Scene& sc, Marks3& m) const {
     if (lain && lain->still) into = lain->way;
     else into = eval::multiply(eval::inverse(among(e_, local, of.node, both)), lain ? lain->way : among(e_, local, on, both));
     if (copies) into = eval::multiply(into, eval::inverse(world(at(sc, on), Reader::W9)));
-    CutterPlace p = exact_of(into);
-    if (!std::ranges::all_of(p, [](double v) { return std::isfinite(v); })) p = {};  // flattened: it is nowhere
-    m.marks[x].into.push_back(p);
+    if (of.copies == eval::kNone) {
+      put(m.marks[x], into);
+      continue;
+    }
+    // Its rows, which follow one another. `into` leaves out where each stands between the Copies and what is below it there.
+    const eval::CopiedRows rows(*prep(of.copies).copies, mark_rows(sc, of.copies));
+    const eval::Mat4 below = among(e_, local, of.node, of.copies), above = eval::multiply(below, into), back = eval::inverse(below);
+    for (const std::uint32_t k = m.which[x];; ++x) {
+      put(m.marks[x], eval::multiply(back, eval::multiply(eval::inverse(rows.map(m.rows[x]).whole()), above)));
+      if (x + 1 == m.marks.size() || m.which[x + 1] != k) break;
+    }
   }
 }
 

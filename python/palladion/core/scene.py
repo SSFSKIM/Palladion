@@ -1655,6 +1655,8 @@ class _Emitter:
             fb.SurfaceMarkAddLaidAt(b, fb.CreateTimeAnchor(b, *laid))
         fb.SurfaceMarkAddSticks(b, n.sticks)
         fb.SurfaceMarkAddSheer(b, n.sheer)
+        if n.goes_along:
+            fb.SurfaceMarkAddGoesAlong(b, True)
         if maps is not None:
             fb.SurfaceMarkAddMaps(b, maps)
         fb.SurfaceMarkAddSoft(b, n.soft)

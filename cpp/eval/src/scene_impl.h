@@ -618,6 +618,7 @@ struct NodePrep : SourcePrep {
     /// may be absent, and what a node below it has by the row. No frame paints what is below it but through it. One of solids
     /// has `rows` too, of where the copies stand, where something reads a box that holds them.
     bool flat = false;
+    bool marks = false;  // of SurfaceMarks alone (copies.h mark_copies): it has `rows` too, and what each mark has by the row in `own`
     bool moves = false;  // where they are, how large and which show may change
     std::shared_ptr<const RowColumns> rows;
     std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
@@ -1404,7 +1405,9 @@ struct SceneEvaluator::Impl {
       std::vector<std::uint32_t> on;  // ascending
     };
     std::vector<Taken> taken;
-    bool sticks = true, sheer = false, multiplies = false;
+    bool sticks = true, sheer = false, multiplies = false;  // `sticks` is false too where what places it goes along with what it lies on
+    bool shades = false;                                    // it is no paint but takes from the light that leaves, after all paint
+    std::uint32_t copies = kNone;                           // the Copies that has it once a row, on what stands elsewhere
     S::MarkSides sides = S::MarkSides::Front;
     std::array<double, 2> size{};  // 0: it has no edge and no picture
     double near = 0, far = 0, full = 0, none = 0, soft = 0;

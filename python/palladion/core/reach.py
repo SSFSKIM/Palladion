@@ -492,7 +492,7 @@ class Reached:
                 self.need(n, t - 1)
             if e.on is not None:  # a ground is one whether it is shown or not
                 self.need(e.on, ALL)
-        if isinstance(n, N.SurfaceMark) and n.sticks:  # where its things stood as it was laid
+        if isinstance(n, N.SurfaceMark) and n.sticks and not n.goes_along:  # where its things stood as it was laid
             t = self._moment(n.laid_at or T.SCENE_START)
             told = {id(of.on) for of in n.laid_on}
             if not told or not told.issuperset(id(m) for top in n.on or (self.core.root,) for m in self._under(top) if isinstance(m, N.Surface)):

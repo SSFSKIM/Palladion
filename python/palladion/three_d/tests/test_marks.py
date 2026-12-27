@@ -255,7 +255,6 @@ def test_a_frame_by_itself_has_the_thing_as_it_stood_when_it_was_laid(scene) -> 
 
 @pytest.mark.parametrize("make, code, says", [
     (lambda b: P.Mark(P.ImagePaint(CLEAR), on=b, at=(0, 0, 0)), "MARK_INVALID", "how large"),
-    (lambda b: P.Mark(P.RED, on=b), "MARK_INVALID", "where does it lie"),
     (lambda b: P.Mark(P.RED, at=(0, 0, 0)), "MARK_INVALID", "which way it faces"),
     (lambda b: P.Mark(P.RED, on=b, at=(P.time(), 0, 0)), "MARK_INVALID", "follows a value"),
     (lambda b: P.Mark(P.RED, on=[], facing=P.UP), "MARK_INVALID", "names nothing"),
@@ -291,3 +290,32 @@ def test_it_is_not_drawn_on_bit_by_bit(scene) -> None:
 def test_the_core_names_its_sides() -> None:
     with pytest.raises(ValueError, match="sides"):
         SurfaceMark(sides="top")
+
+
+def test_without_a_place_it_is_for_the_rows_of_a_table(scene) -> None:
+    ball = P.Sphere(key="ball")
+    scene.add(ball, P.Mark(P.RED, on=ball))
+    with pytest.raises(DiagnosticError) as e:
+        scene.to_wire()
+    assert e.value.code == "MARK_INVALID" and "where does it lie" in str(e.value)
+
+
+def test_strewn_over_a_thing_they_lie_on_it_and_go_along(scene) -> None:
+    ball, wall = P.Sphere(key="ball"), P.Box(key="wall").shift(3 * P.RIGHT)
+    rows = P.Rows.on(ball, 40, tint=lambda r: r.random("tint"))
+    scene.add(ball, wall, P.Copies(lambda r: P.Mark(P.RED, width=.1, opacity=r.tint, key="spot"), rows),
+              P.Copies(P.Mark(P.BLUE, on=[ball, wall], width=.1, key="both"), rows), P.Copies(P.Mark(P.BLUE, width=.1, sticks=False, key="light"), rows))
+    comp, by = written(scene)
+    _, spot, _ = by["spot"]
+    assert keys(comp, spot) == {"ball"} and spot.GoesAlong() and spot.Sticks() and not spot.LaidLength() and spot.LaidAt() is None
+    assert keys(comp, by["both"][1]) == {"ball", "wall"} and by["both"][1].GoesAlong()
+    assert not by["light"][1].GoesAlong() and not by["light"][1].Sticks()
+
+
+def test_rows_of_ones_own_lay_marks_that_stick(scene) -> None:
+    sand = P.Box(8, 8, .2, key="sand")
+    prints = P.Rows(place=[(0, 0, .1), (1, 0, .1)], turn=[0, .3])
+    scene.add(sand, P.Copies(P.Mark(P.BLACK, on=sand, width=.2, height=.4, key="print"), prints))
+    comp, by = written(scene)
+    _, m, _ = by["print"]
+    assert keys(comp, m) == {"sand"} and m.Sticks() and not m.GoesAlong()
