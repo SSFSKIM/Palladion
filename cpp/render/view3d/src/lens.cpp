@@ -18,6 +18,7 @@
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/scene/moments.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
+#include "light_step.h"
 #include "shutter_step.h"
 
 namespace palladion::render::view3d {
@@ -60,7 +61,7 @@ struct Refs {
   Address out_ow = 0, out_s = 0, out_edge = 0;
   Address glass = 0, glass_display = 0, glass_near = 0, whole_ow = 0, whole_s = 0, pane = 0, pane_discs = 0, pane_sets = 0, pane_bounds = 0;
   Address tint = 0, turn0 = 0, turn1 = 0, pane_tint = 0, pane_turn0 = 0, pane_turn1 = 0, when = 0, pane_when = 0, motion = 0;
-  Address between = 0, glow = 0, shine = 0, lamps = 0;
+  Address between = 0, glow = 0, shine = 0, lamps = 0, out_store = 0;
 };
 struct Push { Address refs = 0; U which = 0, pane = 0; };
 static_assert(sizeof(Push) == shaders::push::lens::g::size);
@@ -203,7 +204,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         reads(p, {own(Lamps), own(Glow), own(Tiles), own(State), own(Disc), own(Near), own(Far), own(Sets), own(Come), in(Light, Ow), in(Light, S), in(Light, Edge), in(Light, Store), in(Need, ViewMotion)});
         if (panes) reads(p, {in(Glass, GlassNear), in(Glass, GlassOw), in(Glass, GlassS), own(PaneFocus), own(PaneCome)});
         for (U s = Near0; s <= FocusMore; ++s) reads(p, {own(s)});
-        writes(p, {SlotRef::output(graph::Port::Main, Ow), SlotRef::output(graph::Port::Main, S), SlotRef::output(graph::Port::Main, Edge)});
+        writes(p, {SlotRef::output(graph::Port::Main, Ow), SlotRef::output(graph::Port::Main, S), SlotRef::output(graph::Port::Main, Edge)}), p.uses.push_back(light_step::raised(gpu::kStageCompute, Store));
         pixel = 200'000;
         break;
       default: throw std::logic_error("lens: no such pass");
@@ -364,7 +365,7 @@ void record(RecordContext& c) {
   if (pass == Pass::ClearState) return void(c.list.fill(c.pass, 0, kState, 0));
   if (pass == Pass::ClearQueue) return void(c.list.fill(c.pass, 0, kQueueHead, 0));
   if (pass == Pass::ClearLamps) return void(c.list.fill(c.pass, 0, kLampHead + 4 * Address(tiles(c.width)) * tiles(c.height), 0));
-  if (pass == Pass::ClearStore) return void(c.list.fill(c.pass, 0, kRecord, 0));  // no pixel has samples of its own
+  if (pass == Pass::ClearStore) return light_step::record_clear(c, c.width, c.height);  // no pixel has samples of its own
   auto* e = c.open();
   if (!e) return;
   const Named by{c, e};
@@ -383,7 +384,7 @@ void record(RecordContext& c) {
                handle(out(Ow)), handle(out(S)), handle(out(Edge)),
                handle(in(Glass, GlassLight)), handle(in(Glass, GlassDisplay)), handle(in(Glass, GlassNear)), handle(in(Glass, GlassOw)), handle(in(Glass, GlassS)),
                handle(own(Pane)), handle(own(PaneDiscs)), handle(own(PaneSets)), handle(own(PaneBounds)),
-               handle(in(Mirrored, MirrorsTint)), handle(in(Mirrored, MirrorsTurn0)), handle(in(Mirrored, MirrorsTurn1)), handle(in(PaneMirrored, MirrorsTint)), handle(in(PaneMirrored, MirrorsTurn0)), handle(in(PaneMirrored, MirrorsTurn1)), handle(in(Mirrored, MirrorsWhen)), handle(in(PaneMirrored, MirrorsWhen)), handle(in(Need, ViewMotion)), c.device.samplerHandle({}), handle(own(Glow)), address(own(Shine)), address(own(Lamps))};
+               handle(in(Mirrored, MirrorsTint)), handle(in(Mirrored, MirrorsTurn0)), handle(in(Mirrored, MirrorsTurn1)), handle(in(PaneMirrored, MirrorsTint)), handle(in(PaneMirrored, MirrorsTurn0)), handle(in(PaneMirrored, MirrorsTurn1)), handle(in(Mirrored, MirrorsWhen)), handle(in(PaneMirrored, MirrorsWhen)), handle(in(Need, ViewMotion)), c.device.samplerHandle({}), handle(own(Glow)), address(own(Shine)), address(own(Lamps)), address(out(Store))};
   const U around = data_of(c.frame).margin;
   if (const Address lists = address(in(Need, ViewLists))) r.ways = lists + kAllThings * Address(tiles(c.width + 2 * around)) * tiles(c.height + 2 * around);
   if (pane) r.discs = r.pane_discs, r.sets = r.pane_sets, r.bounds = r.pane_bounds, r.own = r.pane_own, r.come = r.pane_come, r.first = r.pane_first;
@@ -484,7 +485,7 @@ void register_lens(Registry& r) {
   x.modules = {module};
   for (const char* entry : kEntries) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, "lens." + std::string(entry)});
   x.plan = plan;
-  x.outputs = [](const SizeContext&) { return std::vector<std::vector<Address>>{{0, 0, 0, kRecord}}; };
+  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Address>>{{0, 0, 0, light_records(c.width, c.height) * kRecord}}; };
   x.sizes = sizes;
   x.cpu = upload;
   x.record = record;
