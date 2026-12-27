@@ -188,7 +188,7 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   if (!half) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
-                             camera.perspective, shades && !asks_air(*f.source), graph::look_exposure(c.nodes.front()->params.back().u), peak, {}};
+                             camera.perspective, shades && !asks_air(*f.source), graph::look_exposure(c.nodes.front()->params.back().u), peak, c.width};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});

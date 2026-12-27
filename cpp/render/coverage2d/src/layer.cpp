@@ -314,12 +314,13 @@ void register_layers2d(graph::Registry& r, const Options& options) {
   const auto require = [&](bool ok) {
     if (!ok) throw std::logic_error("coverage2d: " + error);
   };
-  ensure_layer_form(r), regions::add_shader_paint(r);
+  ensure_layer_form(r), regions::add_shader_paint(r), regions::add_package_picture(r);
+  require(r.form(regions::kPicture) || r.add_form(regions::picture_form(), &error));
   Form form{kLayersForm, regions::overlay_tiled_form().components, ""};
   require(r.add_form(std::move(form), &error));
   NodeKind k;
   k.id = kLayersKind;
-  k.stage = Stage::Data;
+  k.stage = Stage::Data, k.conversion = Conversion::RenderToTexture;  // of the views that its drawings show
   ParamDecl p;
   p.name = "pictures", p.type = ParamType::Hash;
   k.params = {p};
@@ -329,7 +330,9 @@ void register_layers2d(graph::Registry& r, const Options& options) {
   in.name = "layers", in.domain = Domain::Data, in.structure = Structure::Records, in.coverage = graph::Coverage::None, in.list = in.optional = true;
   PortDecl paints = in;  // what shaders of the package make for the pictures' draws
   paints.name = "paints";
-  k.inputs = {in, paints};
+  PortDecl views = in;  // the frame's views on flat drawings, as engine.overlay2d has them
+  views.name = "views", views.domain = Domain::DisplayLinear, views.structure = Structure::PerPixel, views.other_contexts = true;
+  k.inputs = {in, paints, views};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.reuse = Reuse::Frame;
   require(r.add_kind(std::move(k), &error));
