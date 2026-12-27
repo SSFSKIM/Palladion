@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import shutil
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 
 import pytest
 from fake_services import FakeServices
 from helpers import Env, manifest, outcomes
-from test_assets_3d import asset, thing
+from test_assets_3d import thing
+from test_card import Card
 
 from palladion_materializer.blobstore.local import BlobStore
 from palladion_materializer.formats import dump_bytes, read_lock, validate_manifest
@@ -213,6 +216,30 @@ def test_what_it_costs_is_said_before_it_is_bought(env, shop):
     told = json.loads(env.cli("plan", "--manifest", m, "--lock-dir", lock).stdout)
     assert "0.90" in json.dumps(told) and not env.rows()
     assert "is asked for of hi3d, for 0.90 USD" in env.materialize(m, lock, "a/mesh").stderr
+
+
+def test_the_chain_that_the_sdk_writes_buys_nothing_before_the_picture_is_picked(tmp_path, shop):
+    at = Path(__file__).resolve().parents[2] / "palladion/assets/chains.py"
+    chains = module_from_spec(spec_from_file_location("chains", at))
+    chains.__spec__.loader.exec_module(chains)
+    card = Card(tmp_path)
+    card.extra_env |= shop.env()
+    said = {"way": "creature", "version": 1, "words": "sha256:" + 64 * "0"}
+    form = {"extent": ["0.3", "0.8", "0.4"], "exact": "z", "origin": "ground", "front": "-y", "parts": [{"name": "fox"}], "limits": {"triangles": 60000, "picture": 1024}, "card": "four-legged"}
+    m, lock = card.checkout("a", manifest(*chains.steps(
+        "creature", "fox", words="a fox", body="four-legged", wings=0, style=None, front=None, references=[], base=None, picture=None, mesh=None, form=form, tier="draft", takes=1,
+        seed=None, attempt_cap=None, stands={}, library=None, asked=lambda step, **its: said, by={"made_by": "hi3d", "unlit": True})))
+    p = card.materialize(m, lock)
+    first = outcomes(p)
+    assert first["fox/picture"]["outcome"] == "candidate" and first["fox/mesh"]["outcome"] == "waiting" and not shop.jobs, p.stdout
+    plan = json.loads(card.cli("plan", "--manifest", m, "--lock-dir", lock).stdout)
+    assert [i["estimate"]["amount"] for i in plan if i["id"] == "fox/mesh"] == ["0.90"]
+    card.approve(lock, "fox/picture", first["fox/picture"]["blob"])
+    p = card.materialize(m, lock)
+    got = {k: o["outcome"] for k, o in outcomes(p).items()}
+    assert [got[f"fox/{n}"] for n in ("shorn", "unlit", "mesh", "posed", "skeleton")] == ["locked"] * 5 and len(shop.jobs) == 1, p.stdout + p.stderr
+    sent = BlobStore(card.home / "blobs").get(read_lock(lock).assets["fox/unlit"]["blob"]).read_bytes()
+    assert shop.jobs[0]["what"]["images"] == sent  # and either picture may be the one that goes there
 
 
 def test_a_paid_mesh_goes_on_elsewhere_without_a_key_or_a_call(env, shop, tmp_path):
