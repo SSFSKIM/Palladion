@@ -168,10 +168,10 @@ def together(state, cuts, lengths) -> list | None:
 
 
 class Cut:
-    """An edit at full progress. Its rate end is proved by ScriptState."""
+    """An edit at full progress, whose rate end is proved by ScriptState, or on its way, `at` a share of its time."""
 
-    def __init__(self, state, leaf, writing):
-        self.writing, self.held = writing, leaf.held
+    def __init__(self, state, leaf, writing, at: float = 1.):
+        self.writing, self.held, self.at = writing, leaf.held, at
         self.state, self.item = state, leaf.item
         play = state._play
         self.first = leaf.place is play or type(play) is Parallel and leaf.place._at is None and any(
@@ -262,7 +262,7 @@ class Cut:
         return v
 
     def _end(self, h, change):
-        if change.destination is not None:
+        if change.destination is not None and self.at == 1.:
             return change.destination
         prop = change.prop
         pose = self.state.state(h)
@@ -274,7 +274,7 @@ class Cut:
         mark = self.state.unknown.get(id(h))
         if mark and prop in mark.fields:
             start = tuple(h.node.read(prop, i) if i in mark.fields[prop] else x for i, x in enumerate(start))
-        return change.value(1., start)
+        return change.value(self.at, start)
 
     def _map(self, h, change, item):
         """Resolve captures at this cut, but keep the map's input live."""
@@ -287,7 +287,7 @@ class Cut:
         def value(p, *cur):
             return change.value(p, cur)
 
-        edit, inputs = Move(item, change.chain, binding).expression(change, value, 1.)
+        edit, inputs = Move(item, change.chain, binding).expression(change, value, self.at)
 
         def substitute(e):
             if e.op == X.Op.Param:

@@ -91,6 +91,68 @@ def test_it_is_taken_from_what_another_moves_in_the_same_play(has, pld_ir, tmp_p
     assert np.allclose(x[-1, 0], there, atol=2e-3) and np.allclose(says, x[-1], atol=2e-3)
 
 
+@pytest.mark.parametrize("does", ["it is over by then", "it goes on", "one after the other", "the thing itself"])
+def test_it_is_taken_from_where_the_same_play_has_brought_it(does, pld_ir, tmp_path) -> None:  # noqa: F811
+    """By the edits beside the act, as far as they have come when the hand is there."""
+    s, g = P.Scene(fps=FPS), girl()
+    tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-1.2, 2.3, 0))
+    cup = P.Square(.12, key="cup").move_to(tray.live.get_center() + (.2, .09, 0) if does != "the thing itself" else (-1, 2.39, 0))
+    s.add(g, tray, cup, P.Dot(key="on").move_to(cup.live.get_center()))
+    of, lay = cup if does == "the thing itself" else tray, at(cup)
+    moves = {"it goes on": lambda: of.animate(run_time=3).shift((.3, .1, 0)), "one after the other": lambda: P.Sequential(of.animate(run_time=.5).shift((.2, 0, 0)), of.animate(run_time=.5).shift((.1, .1, 0)))}
+    s.play(moves.get(does, lambda: of.animate(run_time=1).shift((.3, .1, 0)))(), P.Act(g, {2.0: {R: {"at": cup, "holds": cup}}}))
+    there = np.add(lay, np.multiply((.3, .1), P.smooth(2 / 3) if does == "it goes on" else 1))
+    assert np.allclose(at(cup), there, atol=1e-6)
+    s.wait(.7)
+    s.play(P.Act(g, {.8: {R: {"at": (-1, 2.9)}}}))
+    assert np.allclose(at(cup), (-1, 2.9), atol=1e-6)
+    s.wait(1)
+    x = seen(s, tmp_path, pld_ir, "on")[:, 0]
+    assert np.allclose(x[round((3.6 if does == "it goes on" else 2.6) * FPS)], there, atol=2e-3) and np.allclose(x[-1], (-1, 2.9), atol=2e-3)
+    assert np.linalg.norm(np.diff(x, axis=0), axis=1).max() < .12
+
+
+def test_it_is_put_back_on_what_the_same_play_moves(pld_ir, tmp_path) -> None:  # noqa: F811
+    s, g = P.Scene(fps=FPS), girl()
+    tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-1.2, 2.3, 0))
+    cup = P.Square(.12, key="cup").move_to(tray.live.get_center() + (.2, .09, 0))
+    s.add(g, tray, cup, P.Dot(key="on").move_to(cup.live.get_center()))
+    s.play(P.Act(g, {.8: {R: {"at": cup, "holds": cup}}, 1.4: {R: {"at": (-1, 2.9)}}}))
+    s.play(tray.animate(run_time=2).shift((.4, 0, 0)), P.Act(g, {1: {R: {"at": (-.9, 2.39), "holds": None}}}))
+    assert np.allclose(at(cup), (-.7, 2.39), atol=1e-6)  # half the tray's way it goes along
+    tray.shift((0, .1, 0))
+    assert np.allclose(at(cup), (-.7, 2.49), atol=1e-6)
+    s.wait(1)
+    assert np.allclose(seen(s, tmp_path, pld_ir, "on")[-1, 0], (-.7, 2.49), atol=2e-3)
+
+
+@pytest.mark.parametrize("when", ["before", "in the hand", "put back", "put aside"])
+@pytest.mark.parametrize("by", ["a line", "a play"])
+def test_what_it_stood_on_is_moved_right_after_an_act(by, when, pld_ir, tmp_path) -> None:  # noqa: F811
+    """In the frame in which the film has the hand take it or let go: what comes after that in the script does so in the film."""
+    s, g = P.Scene(fps=FPS), girl()
+    tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-1.2, 2.4, 0))
+    cup = P.Square(.12, key="cup").move_to(tray.live.get_center() + (.2, .09, 0))
+    s.add(g, tray, cup, P.Dot(key="on").move_to(cup.live.get_center()))
+    go = lambda this: (tray.shift((.2, .1, 0)) if by == "a line" else s.play(tray.animate(run_time=.4).shift((.2, .1, 0)))) if when.startswith(this) else None  # noqa: E731
+    s.play(P.Act(g, {.3: {"left arm": .2}}))
+    go("before")
+    s.play(P.Act(g, {.8: {R: {"at": cup, "holds": cup}}}))
+    go("in the hand")
+    assert np.allclose(at(cup), (-1, 2.49) if when != "before" else (-.8, 2.59), atol=1e-6)
+    s.play(P.Act(g, {.8: {R: {"at": (-1, 2.9)}}}))
+    down = (-.5, 2.9) if when == "put aside" else (-1.1, 2.49)
+    s.play(P.Act(g, {.8: {R: {"at": down, "holds": None}}}))
+    go("put")
+    ends = np.add(down, (.2, .1) if when == "put back" else 0)
+    assert np.allclose(at(cup), ends, atol=1e-6)
+    s.wait(1)
+    x = seen(s, tmp_path, pld_ir, "on")[:, 0]
+    assert np.allclose(x[-1], ends, atol=2e-3)
+    steps = np.linalg.norm(np.diff(x, axis=0), axis=1)
+    assert np.sum(steps > .15) == (by == "a line" and when in ("before", "put back")), steps.round(3)
+
+
 def test_several_drawings_in_one_group_are_one_thing(pld_ir, tmp_path) -> None:  # noqa: F811
     s, g = P.Scene(fps=FPS), girl()
     a, b, c = P.Square(.2, key="a").move_to((-1.2, 2.6, 0)), P.Square(.1, key="b").move_to((-1.1, 2.7, 0)), P.Square(.1, key="c").move_to((-1.2, 2.45, 0))
@@ -132,6 +194,29 @@ def test_the_script_moves_it_like_any_other(does, has, tilt, pld_ir, tmp_path) -
     s.add(P.Dot(key="on").move_to(cup.live.get_center()))
     s.wait(1)
     assert np.allclose(at(cup), there, atol=1e-3) and np.allclose(seen(s, tmp_path, pld_ir, "on")[-1, 0], there, atol=1e-3)
+
+
+@pytest.mark.parametrize("parts", [1, 2])
+@pytest.mark.parametrize("since", [0, .6], ids=["at once", "later"])
+@pytest.mark.parametrize("by", ["a line", "a play"])
+def test_moved_in_the_hand_it_goes_as_far_as_it_is_told(by, since, parts, pld_ir, tmp_path) -> None:  # noqa: F811
+    """The hand that is on it doesn't go after it, which would take it along once more; and it stays so in the hand."""
+    s, g = P.Scene(fps=FPS), girl()
+    pen = P.VGroup(P.Rectangle(width=.5, height=.05).move_to((*LIES, 0)), P.Dot(radius=.02).move_to((LIES[0] + .1, LIES[1], 0)))
+    pen = pen if parts == 2 else pen[0]
+    s.add(g, pen, P.Dot(key="on").move_to((pen if parts == 1 else pen[0]).live.get_center()))
+    s.play(P.Act(g, {.8: {R: {"at": pen, "holds": pen}}}))
+    if since:
+        s.wait(since)
+    pen.shift((.1, .2, 0)) if by == "a line" else s.play(pen.animate(run_time=.5).shift((.1, .2, 0)))
+    assert np.allclose(at(pen), np.add(LIES, (.1, .2)), atol=1e-6)
+    s.wait(.5)
+    s.play(P.Act(g, {.8: {R: {"at": (-1, 2.9), "turn": .5}}}))
+    assert np.allclose(at(pen), np.add((-1, 2.9), turn((.1, .2), -.5)), atol=1e-6)
+    s.wait(1)
+    x = seen(s, tmp_path, pld_ir, "on")[:, 0]
+    k = round((.8 + since + (.5 if by == "a play" else 0) + .4) * FPS)
+    assert np.allclose(x[k], np.add(LIES, (.1, .2)), atol=2e-3) and np.allclose(x[-1], np.add((-1, 2.9), turn((.1, .2), -.5)), atol=2e-3)
 
 
 @pytest.mark.parametrize("how", ["a line", "a play"])

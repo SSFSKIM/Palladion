@@ -26,14 +26,19 @@ def _script():
     return None if state is None or state._scene() is None else state
 
 
-def on_stage(node) -> list:
-    """What this line of the script has on the stage by itself, in the scene that a node is in."""
+def on_stage(node=None) -> list:
+    """What this line of the script has on the stage by itself, in the scene that a node is in, or that is under way."""
+    return [h if (state := _script()) is None else state.state(h) for h in staged(node)]
+
+
+def staged(node=None) -> list:
+    """The handles of that, as the author has them."""
     from palladion.timeline.scene import scenes
 
     if (state := _script()) is not None:
         facts = state.facts
-        return [state.state(h) for k, h in list(facts.pinned.items()) if k in facts.put and facts.there(h)]
-    while node.parent is not None:
+        return [h for k, h in list(facts.pinned.items()) if k in facts.put and facts.there(h)]
+    while node is not None and node.parent is not None:
         node = node.parent
     made = scenes()
     return list(next((s for s in made if s.core.root is node), made[-1])._handles) if made else []
@@ -81,7 +86,7 @@ def once(key, make):
         return make()
     from . import holding
 
-    key = key, tuple((h.nth, h.bare, h.foreseen, *map(str, h.asked)) for h in sorted(holding._HELD, key=lambda h: h.nth) if h.bare or h.asked or h.foreseen) if holding._ANY[0] else ()
+    key = key, getattr(_script(), "ahead", None), tuple((h.nth, h.bare, h.foreseen, *map(str, h.asked)) for h in sorted(holding._HELD, key=lambda h: h.nth) if h.bare or h.asked or h.foreseen) if holding._ANY[0] else ()
     if key not in kept:
         kept[key] = make(), make  # which holds on to what the key names by its id
     return kept[key][0]
