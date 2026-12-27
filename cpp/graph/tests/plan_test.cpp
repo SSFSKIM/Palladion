@@ -1601,6 +1601,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// registry parts moved.
 /// And with y10.v3, a form more: the registry part alone.
 /// And with a fifth port of engine.overlay2d (`soft`): all but the preset and tuning parts, where there is an overlay.
+/// And with a fourth port of engine.layers2d (`soft`) beside its views: the registry part alone.
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
@@ -1622,9 +1623,9 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // `engine.view3d`'s stored view without its depth is another form of the registry (its part moved).
   // So is the one that begins with the light of its tiles.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view f724fece5c3e98c6 key f724fecef5002531a4681a6032f5fa6e e3ac3424efa4dfdb",
-                     "today 3d at eight steps 2be61626e9139c0d key 2be61626f5002531a4681a6032f5fa6e 45a39db1c5730625",
-                     "partial repeat 6708521a72d1ecf2 key 6708521af5002531a4681a6032f5fa6e 74508cc40b7d2991",
+                     "moving overlay, one view f724fece5c3e98c6 key f724fecef5002531a4681a60e87ed881 e3ac3424efa4dfdb",
+                     "today 3d at eight steps 2be61626e9139c0d key 2be61626f5002531a4681a60e87ed881 45a39db1c5730625",
+                     "partial repeat 6708521a72d1ecf2 key 6708521af5002531a4681a60e87ed881 74508cc40b7d2991",
                      "other frames, still 373907566b37022b key 373907565368d06ea4681a60f848a93c 839c7032862f8dd7",
                  }));
 }
