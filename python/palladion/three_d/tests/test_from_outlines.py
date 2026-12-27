@@ -4,11 +4,13 @@ should be, and what cannot be made refused by name."""
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 import pytest
 
 import palladion as P
+from palladion.ir import builder
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.three_d import outlines
 
@@ -194,3 +196,65 @@ def _at_two(e, u, v):
 
     e, = X.substitute((e,), {0: u, 1: v})
     return X.replace_leaves((e,), lambda leaf: X._lift(2.) if leaf.op == X.Op.Read else leaf)[0]
+
+
+def _one_by_one(cubics) -> tuple[np.ndarray, np.ndarray]:
+    """The points of `curved` before any is left out, and the ways into them, each curve by itself."""
+    points, ways = [], []
+    for c in cubics:
+        if np.linalg.norm(np.diff(c, axis=0), axis=1).max() <= 1e-9:
+            continue
+        bend = np.linalg.norm(np.diff(c, 2, axis=0), axis=1).max() * 6
+        n = min(200, max(1, math.ceil(math.sqrt(bend * outlines.PIXELS_PER_UNIT / (8 * outlines.OUTLINE_ERROR)))))
+        t = np.linspace(0, 1, n + 1)[:, None]
+        s = 1 - t
+        p = s**3 * c[0] + 3 * s * s * t * c[1] + 3 * s * t * t * c[2] + t**3 * c[3]
+        p[0], p[-1] = c[0], c[3]
+        d = 3 * (s * s * (c[1] - c[0]) + 2 * s * t * (c[2] - c[1]) + t * t * (c[3] - c[2]))
+        flat = np.linalg.norm(d, axis=1) <= 1e-9 * np.linalg.norm(np.ptp(c, 0))
+        d[flat] = np.vstack([np.diff(p, axis=0), np.diff(p, axis=0)[-1:]])[flat]
+        points.append(p[1:] if points else p)
+        ways.append(outlines._unit(d)[1:] if ways else outlines._unit(d))
+    return np.vstack(points), np.vstack(ways)
+
+
+def test_the_curves_of_an_outline_cut_up_at_once_are_cut_as_one_by_one(monkeypatch) -> None:
+    rng = np.random.default_rng(5)
+    monkeypatch.setattr(outlines, "_needed", lambda p, corner, error: np.ones(len(p), bool))
+    for _ in range(40):
+        k = int(rng.integers(1, 12))
+        ends = np.vstack([rng.normal(size=(k, 2)), [(9.0, 9.0)]])
+        c = np.stack([ends[:-1], rng.normal(size=(k, 2)), rng.normal(size=(k, 2)), ends[1:]], 1)
+        c[0, 1] = c[0, 0]  # a handle of no length
+        if k > 3:
+            c[2] = c[2, 0]  # a curve of no length
+            c[1, 3], c[3, 0] = c[2, 0], c[2, 0]
+        p, ways = _one_by_one(c)
+        line = outlines.curved(c, False)
+        assert line.points.tobytes() == p.tobytes() and line.arrive.tobytes() == ways.tobytes()
+
+
+def test_the_compiled_steps_of_an_outline_are_the_sdks_own(monkeypatch) -> None:
+    """What `outline_needed`, `outline_ears` and `outline_crossing` decide in the module the build made and in Python."""
+    if builder.compiled("outline_ears") is None:
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail(str(builder.report()))
+        pytest.skip("no compiled writer, or one built before outline_ears")
+    rng, compiled, crossed = np.random.default_rng(3), builder.compiled, 0
+    for case in range(80):
+        n = int(rng.integers(3, 90))
+        a = np.sort(rng.uniform(0, 2 * math.pi, n))
+        ring = np.column_stack([np.cos(a), np.sin(a)]) * rng.uniform(.5, 2, (n, 1))
+        if case % 4 == 0:
+            ring = np.round(ring * 4) / 4  # corners in one place, and many on a line
+        if case % 7 == 0:
+            ring = ring[rng.permutation(n)]  # it crosses itself
+        loops = [ring] if case % 3 else [ring, ring[::-1] * .1]
+        corner = rng.random(n) < .1
+        got = []
+        for of in (compiled, lambda name: None):
+            monkeypatch.setattr(builder, "compiled", of)
+            got.append((outlines._needed(ring, corner, .05).tolist(), outlines.crossing(loops), outlines.triangles(loops).tolist()))
+        assert got[0] == got[1], case
+        crossed += got[0][1]
+    assert 5 < crossed < 60

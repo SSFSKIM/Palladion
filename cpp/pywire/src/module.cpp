@@ -12,6 +12,9 @@
 //   smooth_normals(positions, triangles, angle)
 //                          core/meshes.py's normals for a mesh to be shaded smooth (smooth.h): (positions, triangles,
 //                          normals, source) as bytearrays, or None where no triangle has an area
+//   outline_needed(points, keep, error), outline_ears(points, tol), outline_crossing(from, to, tol)
+//                          three_d/outlines.py's steps over single points (outlines.h): the first changes `keep` in place,
+//                          the second gives the triangles as a bytearray of int64
 //   body_depth(corners), depths(body, places)
 //                          three_d/depth.py's depth in a body of triangles (eval/depth.h): what the first makes, asked for
 //                          places, gives a bytearray of numbers
@@ -37,6 +40,7 @@
 #include "palladion/pywire/expr_record.h"
 #include "palladion/eval/depth.h"
 #include "palladion/pywire/normals.h"
+#include "palladion/pywire/outlines.h"
 #include "palladion/pywire/smooth.h"
 
 namespace {
@@ -496,7 +500,8 @@ PyObject* finish(PyObject* self, PyObject* args, PyObject* kw) {
 
 PyObject* output(Builder& b, PyObject* const*) {
   const std::span<const std::uint8_t> s = b.output();
-  return PyByteArray_FromStringAndSize(reinterpret_cast<const char*>(s.data()), Py_ssize_t(s.size()));
+  // The Python Builder's is a bytearray. Of this `bytes(...)`, which every caller asks for, is no second copy.
+  return PyBytes_FromStringAndSize(reinterpret_cast<const char*>(s.data()), Py_ssize_t(s.size()));
 }
 
 #define PLD_METHOD(NAME, N, ...) \
@@ -650,6 +655,39 @@ PyObject* smooth_normals(PyObject*, PyObject* const* a, Py_ssize_t n) {
   });
 }
 
+PyObject* outline_needed(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (n != 3) return PyErr_Format(PyExc_TypeError, "outline_needed takes the points, the marks and the error");
+  return checked([&]() -> PyObject* {
+    const Numbers<double> points(a[0], 'd');
+    const Numbers<std::uint8_t> keep(a[1], '?', PyBUF_WRITABLE);
+    const double error = PyFloat_AsDouble(a[2]);
+    if (PyErr_Occurred()) return nullptr;
+    palladion::pywire::needed(points.all(), keep.all(), error);
+    return none();
+  });
+}
+
+PyObject* outline_ears(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (n != 2) return PyErr_Format(PyExc_TypeError, "outline_ears takes the points and what counts as straight");
+  return checked([&]() -> PyObject* {
+    const Numbers<double> points(a[0], 'd');
+    const double tol = PyFloat_AsDouble(a[1]);
+    if (PyErr_Occurred()) return nullptr;
+    const auto found = palladion::pywire::ears(points.all(), tol);
+    return PyByteArray_FromStringAndSize(reinterpret_cast<const char*>(found.data()), Py_ssize_t(found.size() * sizeof(std::int64_t)));
+  });
+}
+
+PyObject* outline_crossing(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (n != 3) return PyErr_Format(PyExc_TypeError, "outline_crossing takes where the sides begin, where they end and what counts as straight");
+  return checked([&]() -> PyObject* {
+    const Numbers<double> from(a[0], 'd'), to(a[1], 'd');
+    const double tol = PyFloat_AsDouble(a[2]);
+    if (PyErr_Occurred()) return nullptr;
+    return PyBool_FromLong(palladion::pywire::crossing(from.all(), to.all(), tol));
+  });
+}
+
 constexpr const char* kBody = "palladion.BodyDepth";
 
 PyObject* body_depth(PyObject*, PyObject* const* a, Py_ssize_t n) {
@@ -686,6 +724,9 @@ PyObject* depths(PyObject*, PyObject* const* a, Py_ssize_t n) {
 PyMethodDef module_methods[] = {{"install", install, METH_O, nullptr},
                                 {"unit_normals", as_method<unit_normals>(), METH_FASTCALL, nullptr},
                                 {"smooth_normals", as_method<smooth_normals>(), METH_FASTCALL, nullptr},
+                                {"outline_needed", as_method<outline_needed>(), METH_FASTCALL, nullptr},
+                                {"outline_ears", as_method<outline_ears>(), METH_FASTCALL, nullptr},
+                                {"outline_crossing", as_method<outline_crossing>(), METH_FASTCALL, nullptr},
                                 {"body_depth", as_method<body_depth>(), METH_FASTCALL, nullptr},
                                 {"depths", as_method<depths>(), METH_FASTCALL, nullptr},
                                 {nullptr, nullptr, 0, nullptr}};

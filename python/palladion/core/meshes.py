@@ -37,8 +37,9 @@ def numbers(values, what: str, each: int, of: str, holes: bool = False) -> np.nd
     if a.size % each or (a.ndim > 1 and a.shape[-1] != each):
         refuse(f"Surface({what}=...) has the shape {a.shape}: give {of}")
     a = a.astype(np.float64, order="C").reshape(-1, each)  # np.array would leave a Mac's longdouble
-    finite = np.isfinite(a) | holes & np.isnan(a)
-    if not finite.all():
+    with np.errstate(all="ignore"):
+        plain = math.isfinite(a.sum())  # where one is not finite no sum is: most meshes need no closer look
+    if not plain and not (finite := np.isfinite(a) | holes & np.isnan(a)).all():
         bad = np.flatnonzero(~finite.all(1))
         refuse(f"Surface({what}=...)[{bad[0]}] is {tuple(a[bad[0]].tolist())}, which is not finite")
     return a

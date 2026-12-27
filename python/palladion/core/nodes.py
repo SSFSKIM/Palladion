@@ -2613,6 +2613,9 @@ class Surface(Node):
                 skin = [None if a is None else a[source] for a in skin]
             self.mesh = (points.reshape(-1), corners.reshape(-1), n.reshape(-1))
             self.uvs, self.uvs2, self.tangents, self.values, self.colors = (None if a is None else a.reshape(-1) for a in skin)
+            for a in (*self.mesh, self.uvs, self.uvs2, self.tangents, self.values, self.colors):
+                if a is not None:
+                    a.flags.writeable = False  # so that a compile needs no copy of it (`Scene._copied`)
 
     def alone(self) -> bool:
         """Whether it bounds a body by itself."""

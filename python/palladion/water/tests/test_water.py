@@ -256,3 +256,30 @@ def test_a_sea_that_a_play_brings_in_has_its_sky_and_the_camera_is_left_as_it_wa
     s.to_wire()
     assert isinstance(s.sky, pl.ClearSky)
     assert s.camera.node.far == far and sea._story.asks[0][2].node.value[0] == 0.0 and len(asked) == 3
+
+
+def test_a_sea_kept_from_an_earlier_run_is_the_same_sea(tmp_path, monkeypatch) -> None:
+    from palladion import results
+    from palladion.results.store import Store
+
+    def mine(kx, ky):
+        k = np.hypot(kx, ky)
+        return .02 * np.exp(-((k - .3) / .12) ** 2) * (k > 0)
+
+    def wire(**kw):
+        sea = Sea(wind=7, **kw)
+        sea.add_wave(3, at=(4, 5), when=.5)
+        s = pl.Scene(fps=10, sky=pl.ClearSky(elevation=.3, clouds=.4, resolution=256))
+        s.add(sea, pl.Sphere(radius=.5).always.float_on(sea))
+        s.play(sea.animate(run_time=1).set(wind=12))
+        return s.to_wire()
+
+    monkeypatch.setattr(results, "_store", lambda f=None: None)
+    anew = [wire(foam=foam) for foam in (1.0, .3)] + [wire(spectrum=mine, size=(60, 40))]
+    store = Store(tmp_path / "results")
+    monkeypatch.setattr(results, "_store", lambda f=None: store)
+    first = [wire(foam=foam) for foam in (1.0, .3)] + [wire(spectrum=mine, size=(60, 40))]
+    monkeypatch.setattr(W, "figures", lambda *a, **k: pytest.fail("it was kept"))
+    monkeypatch.setattr(W, "squeezed", lambda *a, **k: pytest.fail("it was kept"))
+    again = [wire(foam=foam) for foam in (1.0, .3)] + [wire(spectrum=mine, size=(60, 40))]
+    assert first == anew and again == anew and len(set(anew)) == 3

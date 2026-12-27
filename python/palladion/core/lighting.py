@@ -5,6 +5,7 @@ a colour reads of the scene's surfaces; and the looks by name."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import math
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -14,7 +15,7 @@ import numpy as np
 from palladion.core import nodes as N
 from palladion.core.tables import NUMBER, ROW, Copies, Lines
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import MOMENTS, STOPS, Expr, Op, _Eval
+from palladion.expr import _EVAL, MOMENTS, STOPS, Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
 
 KEY = "palladion.default_light."
@@ -402,6 +403,10 @@ class _Start(_Eval):
         done, stack = set(), [e]
         while stack:
             x = stack[-1]
+            if id(x) in self.memo:
+                done.add(id(x))
+                stack.pop()
+                continue
             left = [a for a in (x.args if x.op != Op.Select or x.has_loop else self._chosen(x, done)) if id(a) not in done]
             if left:
                 stack.extend(left)
@@ -501,17 +506,19 @@ class _Start(_Eval):
     def linear(self, node: N.Node) -> np.ndarray:
         """`node`'s own transform without its translation: its rotation, its angle about Z, its skew and its scale, as
         the evaluator has it (cpp/eval/src/properties.cpp, linear_part)."""
-        with np.errstate(all="ignore"):
-            q = np.array([self.component(node, N.P.Rotation, k) for k in range(4)])
-            a = self.component(node, N.P.Angle, 0)
-            xy, xz, yz = (self.component(node, N.P.Skew, k) for k in range(3))
-            scale = np.array([self.component(node, N.P.Scale, k) for k in range(3)])
-            turn = _turned(q)
-            c, s = np.cos(a), np.sin(a)
-            turned = turn @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
-            if xy or xz or yz:
-                turned = turned @ np.array([[1, xy, xz], [0, 1, yz], [0, 0, 1]])
-            return turned * scale
+        return _linear(*(self.component(node, prop, k) for prop, n in ((N.P.Rotation, 4), (N.P.Angle, 1), (N.P.Skew, 3), (N.P.Scale, 3)) for k in range(n)))
+
+
+@functools.lru_cache(maxsize=1024)  # most of a scene's nodes are turned and scaled alike: not at all
+def _linear(x, y, z, w, a, xy, xz, yz, *scale) -> np.ndarray:
+    with np.errstate(all="ignore"):
+        c, s = np.cos(a), np.sin(a)
+        turned = _turned(np.array([x, y, z, w])) @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+        if xy or xz or yz:
+            turned = turned @ np.array([[1, xy, xz], [0, 1, yz], [0, 0, 1]])
+        out = turned * np.array(scale)
+    out.flags.writeable = False
+    return out
 
 
 def _facing(z: np.ndarray) -> tuple[float, float, float, float]:
@@ -795,12 +802,11 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
         domain = n.domain or (domains[parent] if parent >= 0 else 0)
         domains.append(domain)
         try:
-            place = np.eye(4)
-            place[:3, :3] = start.linear(n)
             try:
                 place = start.placed(n)
             except (_Unknown, RecursionError, TypeError):
-                pass
+                place = np.eye(4)
+                place[:3, :3] = start.linear(n)
             place = place if parent < 0 else _in(places[parent], place)
         except (_Unknown, RecursionError, TypeError):
             place = None
@@ -902,17 +908,95 @@ class _AtPoint(_Start):
         return self.point[e.index] if e.op == Op.Param else super().value(e, frame)
 
 
+def _least(a, b):
+    return np.where(np.isnan(a), a, np.where(np.isnan(b), b, np.where((a < b) | ((a == b) & np.signbit(a)), a, b)))
+
+
+def _most(a, b):
+    return np.where(np.isnan(a), a, np.where(np.isnan(b), b, np.where((a > b) | ((a == b) & ~np.signbit(a)), a, b)))
+
+
+# What `_Eval` gets of one number, of an array of them: the same bits. The C library's functions are not here, since NumPy has
+# its own of them.
+_OF_ARRAYS = {Op.Add: np.add, Op.Sub: np.subtract, Op.Mul: np.multiply, Op.Div: np.true_divide, Op.Neg: np.negative, Op.Sqrt: np.sqrt,
+              Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _least, Op.Max: _most,
+              Op.Lt: lambda a, b: (a < b) * 1.0, Op.Le: lambda a, b: (a <= b) * 1.0, Op.Eq: lambda a, b: (a == b) * 1.0,
+              Op.Not: lambda a: (a == 0) * 1.0, Op.And: lambda a, b: ((a != 0) & (b != 0)) * 1.0,
+              Op.Or: lambda a, b: ((a != 0) | (b != 0)) * 1.0, Op.Select: lambda c, a, b: np.where(c != 0, a, b)}
+_ONE_BY_ONE = {Op.Pow, Op.Sin, Op.Cos, Op.Tan, Op.Asin, Op.Acos, Op.Atan, Op.Atan2, Op.Sinh, Op.Cosh, Op.Tanh, Op.Exp, Op.Log, Op.Mod}
+
+
+def _sampled_at(t, c: int, x: np.ndarray) -> np.ndarray:
+    """`expr._sampled_value` at each of `x`."""
+    v, last = t._values[:, c], np.float64(len(t._values) - 1)
+    lo, hi = np.float64(t.domain_min), np.float64(t.domain_max)
+    inside = (x > lo) & (x < hi)
+    s = (np.where(inside, x, lo) - lo) / (hi - lo) * last
+    whole = np.minimum(np.floor(s), last - 1)
+    i = whole.astype(np.int64)
+    a, b = v[i], v[i + 1]
+    r, least, most = a + (s - whole) * (b - a), np.where(b < a, b, a), np.where(b > a, b, a)
+    r = np.where(least > r, least, r)
+    return np.where(inside, np.where(most < r, most, r), np.where(np.isfinite(x), np.where(x <= lo, v[0], v[-1]), np.nan))
+
+
+def _at_points(roots, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """What `_AtPoint` gives of each of `roots` at each of the points (u, v), a row for each point: all points at once, and what
+    does not depend on the point once."""
+    start, each = _Start(), None
+    got: dict[int, np.ndarray | None] = {}  # by node its values at the points; None of one that is the same at all of them
+    seen, stack = set(), [*roots]
+
+    def of(x: Expr):
+        return start.at_start(x) if (values := got[id(x)]) is None else values
+
+    while stack:
+        x = stack[-1]
+        if id(x) in got:
+            stack.pop()
+            continue
+        if id(x) not in seen:
+            seen.add(id(x))
+            stack.extend(a for a in x.args if id(a) not in got)
+            continue
+        stack.pop()
+        if x.op == Op.Param:
+            got[id(x)] = (u, v)[x.index]
+        elif all(got[id(a)] is None for a in x.args) or (x.op == Op.Field and x.owner.table.supposed(x.owner) is not None):
+            got[id(x)] = None
+        elif x.has_loop or x.op == Op.Loop:  # read by what the loop comes to
+            got[id(x)] = u
+        elif x.op == Op.Select and got[id(x.args[0])] is None:
+            chosen = x.args[1 if of(x.args[0]) != 0 else 2]
+            got[id(x)] = got[id(chosen)] if got[id(chosen)] is not None else np.full(len(u), of(chosen))
+        elif x.op in _OF_ARRAYS:
+            got[id(x)] = _OF_ARRAYS[x.op](*map(of, x.args))
+        elif x.op in _ONE_BY_ONE:
+            rule = _EVAL[x.op]
+            got[id(x)] = np.array([rule(*a) for a in zip(*np.broadcast_arrays(u, *map(of, x.args))[1:], strict=True)])
+        elif x.op == Op.Sampled:
+            got[id(x)] = _sampled_at(x.owner, x.index, of(x.args[0]))
+        elif x.op == Op.Field:
+            *place, seconds = map(of, x.args)
+            got[id(x)] = x.owner.table.values(x.owner.column, place, seconds)[..., x.owner.component]
+        else:
+            each = each or [*map(_AtPoint, u, v)]
+            got[id(x)] = np.array([here.at_start(x) for here in each])
+    return np.stack([np.broadcast_to(of(r), len(u)) for r in roots], axis=1).astype(np.float64)
+
+
 def _grid(n: N.Surface, cells: int = 8) -> tuple[np.ndarray, np.ndarray]:
     """A function's surface as triangles between a few of its points, enough for its size."""
-    points = []
+    v, u = (x.ravel() for x in np.meshgrid(np.linspace(*n.v_range, cells + 1), np.linspace(*n.u_range, cells + 1), indexing="ij"))
+    of = (n.whole or n.components)[:3]
     with np.errstate(all="ignore"):
-        for v in np.linspace(*n.v_range, cells + 1):
-            for u in np.linspace(*n.u_range, cells + 1):
-                here = _AtPoint(u, v)
-                points.append([float(here.at_start(c)) for c in (n.whole or n.components)[:3]])
+        try:
+            points = _at_points(of, u, v)
+        except Exception:  # of what no point may need, as an arm that none takes: point by point it is said, or not met
+            points = np.array([[float(here.at_start(c)) for c in of] for here in map(_AtPoint, u, v)])
     at = np.arange((cells + 1) ** 2).reshape(cells + 1, -1)
     a, b, c, d = (at[i:i - 1 or None, j:j - 1 or None].ravel() for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)))
-    return np.array(points), np.concatenate([np.stack([a, b, d], axis=1), np.stack([a, d, c], axis=1)])
+    return points, np.concatenate([np.stack([a, b, d], axis=1), np.stack([a, d, c], axis=1)])
 
 
 def curve_lengths(n: N.Surface, cells: int = 8) -> tuple[float, float, float]:

@@ -613,3 +613,40 @@ def test_a_word_that_nothing_draws_yet_is_refused_by_name():
             setattr(node, word, 1)
         with pytest.raises(TypeError):
             type(node)(**{word: 1})
+
+
+def _shapes():
+    table = E.SampledTable(-1.0, 1.0, np.array([0.3, -0.0, 2.0, 2.0, -5.0]))
+    field = P.Field(np.arange(12.0).reshape(3, 4) ** 1.5, x=(-1, 1), y=(-1, 1))
+    turned = P.ValueTracker(0.7).value
+    return {
+        "waves": lambda u, v: (u, v, 0.4 * E.sin(3 * u + turned) * E.cos(v) + E.exp(-u * u) * turned**2),
+        "steps": lambda u, v: (E.floor(4 * u), E.mod(u - v, 0.3), E.minimum(u, -u) + E.maximum(v, 0.0 * u) + abs(v)),
+        "choices": lambda u, v: (E.where(u * v > 0, u, -v), E.where(turned > 0, E.log(v + 1.5), E.sqrt(v)),
+                                 E.where(E.logical_and(u >= 0, E.logical_not(E.eq(v, 0.0))), E.arctan2(u, v), 7.0)),
+        "samples": lambda u, v: (E.sampled(table, u), E.sampled(table, 1.4 * v), E.sampled(table, E.log(u))),
+        "of a field": lambda u, v: (u, v, field(1.2 * u, v)),
+        "sums": lambda u, v: (E.summation(7, lambda k: E.sin(k * u) / (k + 1)), E.summation(40, lambda k: E.cos(k * v + u)), u ** 3),
+        "none": lambda u, v: (E.log(u), 1 / v, E.sqrt(u) * 0),
+        "even": lambda u, v: (1.0, turned, u),
+        "drawn": lambda u, v: (u, v, E.random(3, E.floor(5 * u), E.floor(5 * v))),
+    }
+
+
+@pytest.mark.parametrize("what", _shapes())
+def test_a_surfaces_points_at_once_are_the_same_numbers_as_one_by_one(what) -> None:
+    components = Surface(_shapes()[what]).components
+    v, u = (a.ravel() for a in np.mgrid[-1:1:9j, -1:1:9j])
+    with np.errstate(all="ignore"):
+        one_by_one = np.array([[float(at.at_start(c)) for c in components] for at in map(lighting._AtPoint, u, v)])
+        at_once = lighting._at_points(components, u, v)
+    np.testing.assert_array_equal(at_once, one_by_one)
+    np.testing.assert_array_equal(np.signbit(at_once), np.signbit(one_by_one), err_msg="and their zeros")
+
+
+def test_a_surface_is_measured_where_an_arm_that_no_point_takes_is_not_known() -> None:
+    unknown = E.param(7)
+    n = Surface(lambda u, v: (u, v, E.where(u > 9, 1.0, 0.0)))
+    n.components = (*n.components[:2], E.where(E.param(0) > 9, unknown, 2.0))
+    points, _ = lighting._grid(n)
+    assert (points[:, 2] == 2.0).all() and len(points) == 81

@@ -7,8 +7,10 @@ that of all further scatterings by Hillaire's sum ("A Scalable and Production Re
 
 from __future__ import annotations
 
+import hashlib
 import math
-from functools import lru_cache
+from functools import cache, lru_cache
+from pathlib import Path
 
 import numpy as np
 
@@ -107,9 +109,29 @@ class _Air:
         self.rest = np.stack([np.stack([np.interp(self.cosines, ms, row[:, k]) for row in full], 0) for k in range(3)], -1)
 
 
+@cache
+def _itself() -> tuple[bytes, str]:
+    return hashlib.sha256(Path(__file__).read_bytes()).digest(), np.__version__
+
+
+def _kept(what: str, said: tuple, make):
+    """What `make()` gives, which follows from these numbers and this file alone: kept between the runs of a script (`palladion/results`)."""
+    from palladion import results
+
+    return results.by_content("skies", hashlib.sha256(repr((_itself(), what, said)).encode()).hexdigest(), make)
+
+
 @lru_cache(maxsize=4)
 def _air(haze: float) -> _Air:
-    return _Air(haze)
+    air = _Air.__new__(_Air)
+    air.__dict__.update(_kept("air", (haze,), lambda: vars(_Air(haze))))
+    return air
+
+
+def clear(high: int, elevation: float, haze: float, cover: float, seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """`sky`, the sun's own light at the ground, and the glow about it at its edge."""
+    return _kept("clear", (high, elevation, haze, cover, seed), lambda: (
+        sky(high, elevation, haze, cover, seed), sun_through(elevation, haze), View(elevation, haze)(np.array([elevation + .012]), np.zeros(1))[0]))
 
 
 def _gathered(up, aside, elevation: float, haze: float, reach: float | None):

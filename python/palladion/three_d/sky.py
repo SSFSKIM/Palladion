@@ -292,8 +292,7 @@ class ClearSky(SkyPicture):
         high = width // 2
         # In the picture the sun stands in the middle; `turn` brings it round.
         polar = (np.arange(high) + .5) * math.pi / high
-        light = air.sky(high // 2, elevation, haze, float(clouds), int(seed))
-        sun = air.sun_through(elevation, haze)
+        light, sun, glow = air.clear(high // 2, elevation, haze, float(clouds), int(seed))
         half = np.zeros_like(light)
         level = sky_suns.facing(np.concatenate([light, half])) + sun * max(math.sin(elevation), 0)
         below = np.array([float(v) for v in LightColor._linear(_color(ground))]) * level / math.pi
@@ -303,7 +302,6 @@ class ClearSky(SkyPicture):
         suns = []
         if float(sun.max()) > 1e-4:
             way = (0.0, math.cos(elevation), math.sin(elevation))
-            glow, _ = air.View(elevation, haze)(np.array([elevation + .012]), np.zeros(1))
             suns.append(sky_suns.Sun(way, math.radians(.8), float(glow[0] @ sky_suns.LUMINANCE), tuple(map(float, sun)), sky_suns.REAL_SUN))
         self._against, self._stood = (128 * math.pi / 180 if from_camera is None else from_camera) if azimuth is None else None, None
         super().__init__(np.ascontiguousarray(picture), strength=strength, color=color, diffuse=diffuse, specular=specular, seen=seen,
