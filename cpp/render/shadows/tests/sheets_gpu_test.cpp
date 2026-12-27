@@ -32,6 +32,7 @@ struct Lamp {
 struct Bar {
   D3 at, half;
   double lean = 0;  // about z, in radians
+  D3 goes{};        // within the frame
 };
 struct Shot {
   std::vector<Lamp> lamps{{{.5, .6, 0}}};
@@ -41,6 +42,17 @@ struct Shot {
   double opacity = 1;
   D3 behind{.05, .06, .09};
   D3 eye{0, 0, 9};
+  D3 at{}, goes{}, eye_goes{};   // the card's place; and how far it and the camera go within the frame
+  double turns = 0;              // and by how much the card, about y
+  bool moves() const { return goes != D3{} || eye_goes != D3{} || turns != 0 || std::ranges::any_of(bars, [](const Bar& b) { return b.goes != D3{}; }); }
+  // As it stands after `t` of the frame.
+  Shot after(double t) const {
+    Shot o = *this;
+    const auto go = [t](D3& at, D3& by) { for (int a = 0; a < 3; ++a) at[a] += t * by[a], by[a] = 0; };
+    go(o.at, o.goes), go(o.eye, o.eye_goes), o.turn += t * turns, o.turns = 0;
+    for (Bar& b : o.bars) go(b.at, b.goes);
+    return o;
+  }
 };
 // Of a turn about y after one about x.
 std::array<double, 4> turned(double x, double y) {
@@ -52,7 +64,9 @@ struct Room : eval::test::Package {
   enum Sheet { Card, Mesh, None };
   std::shared_ptr<const scene::OpenedScene> open(const Shot& s, Sheet sheet) {
     pkg->composition->background = std::make_unique<S::Vec3>(s.behind[0], s.behind[1], s.behind[2]);
-    base(camera(), P::Translation, constant({s.eye[0], s.eye[1], s.eye[2]}));
+    const U whole = frames(1);
+    const Shot end = s.after(1);
+    place(camera(), s.eye, end.eye, whole);
     for (const Lamp& l : s.lamps) {
       const U n = light();
       pkg->composition->nodes[n]->kind.AsLight()->casts_shadows = l.casts;
@@ -61,23 +75,27 @@ struct Room : eval::test::Package {
       base(n, P::Rotation, constant({q[0], q[1], q[2], q[3]}));
       pkg->composition->nodes[n]->kind.AsLight()->angular_size = l.size;
     }
-    for (const Bar& b : s.bars) box(b);
-    const auto q = turned(0, s.turn);
+    for (std::size_t k = 0; k < s.bars.size(); ++k) box(s.bars[k], end.bars[k].at, whole);
+    const auto q = turned(0, s.turn), last = turned(0, end.turn);
+    const auto stand = [&](U n) {
+      place(n, s.at, end.at, whole), base(n, P::Rotation, constant({q[0], q[1], q[2], q[3]}));
+      if (s.turns != 0) tween(n, P::Rotation, whole, constant({q[0], q[1], q[2], q[3]}), constant({last[0], last[1], last[2], last[3]}));
+    };
     const std::vector<double> colour(s.colour.begin(), s.colour.end());
     if (sheet == Card) {
       const U n = path(0, eval::test::unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
       pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
       base(n, P::FillColor, constant({s.colour[0], s.colour[1], s.colour[2]})), base(n, P::StrokeOpacity, constant({0}));
       base(n, P::FillOpacity, constant({s.opacity}));
-      base(n, P::Rotation, constant({q[0], q[1], q[2], q[3]})), base(n, P::Scale, constant({4, 2.5, 1}));
+      stand(n), base(n, P::Scale, constant({4, 2.5, 1}));
     } else if (sheet == Mesh) {
       const U n = solid({-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, {0, 1, 2, 0, 2, 3}, false);
       base(n, P::BaseColor, constant({decoded(s.colour[0]), decoded(s.colour[1]), decoded(s.colour[2])}));
       base(n, P::Roughness, constant({1})), base(n, P::Metalness, constant({0})), base(n, P::Specular, constant({0}));  // a card's light is diffuse alone
       if (s.opacity < 1) base(n, P::Opacity, constant({s.opacity}));
-      base(n, P::Rotation, constant({q[0], q[1], q[2], q[3]})), base(n, P::Scale, constant({4, 2.5, 1}));
+      stand(n), base(n, P::Scale, constant({4, 2.5, 1}));
     }
-    t().root = frames(1);
+    t().root = whole;
     const auto built = eval::test::build(*this);
     EXPECT_TRUE(built);
     ir::Diagnostics d;
@@ -87,6 +105,10 @@ struct Room : eval::test::Package {
   }
 
  private:
+  void place(U n, const D3& at, const D3& to, U whole) {
+    base(n, P::Translation, constant({at[0], at[1], at[2]}));
+    if (to != at) tween(n, P::Translation, whole, constant({at[0], at[1], at[2]}), constant({to[0], to[1], to[2]}));
+  }
   U solid(const std::vector<double>& p, const std::vector<U>& t, bool casts) {
     S::MeshResourceT m;
     m.data = std::make_unique<S::ResourceRef>(ref(eval::test::mesh_data(p, t)));
@@ -96,12 +118,12 @@ struct Room : eval::test::Package {
     k.Set(std::move(s));
     return add(std::move(k), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
   }
-  void box(const Bar& b) {
+  void box(const Bar& b, const D3& to, U whole) {
     std::vector<double> p;
     for (int k = 0; k < 8; ++k)
       for (int a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? 1 : -1);
     const U n = solid(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5}, true);
-    base(n, P::Translation, constant({b.at[0], b.at[1], b.at[2]})), base(n, P::Scale, constant({b.half[0], b.half[1], b.half[2]}));
+    place(n, b.at, to, whole), base(n, P::Scale, constant({b.half[0], b.half[1], b.half[2]}));
     if (b.lean != 0) base(n, P::Rotation, constant({0, 0, std::sin(b.lean / 2), std::cos(b.lean / 2)}));
     base(n, P::BaseColor, constant({.4, .4, .4}));
   }
@@ -127,6 +149,7 @@ class Sheets : public ::testing::Test {
     if (!scene) return out;
     sky::test::FramesAsk ask{kWide, kHigh, 1};
     ask.pictures = pictures;
+    if (s.moves()) ask.steps = 8, ask.film = true, ask.angle = 360;
     ask.deliver = [&](U, std::span<const std::uint8_t> rgba) { out.assign(rgba.begin(), rgba.end()); };
     EXPECT_EQ(sky::test::make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask).failure, "") << name;
     if (const char* keep = std::getenv("PLD_KEEP"); keep && !out.empty())
@@ -234,6 +257,25 @@ class Sheets : public ::testing::Test {
     EXPECT_LE(sum / n, mean) << name;
     EXPECT_LE(wide, broad) << name;
   }
+  // A frame in which something moves is the mean of what is seen while it does, in light: of so many sharp ones.
+  void as_many(const Shot& s, const std::string& name, double mean, double past) {
+    constexpr U kMany = 48;
+    const auto got = draw(s, Room::Card, true, name + "-blurred");
+    std::vector<double> sum(got.size());
+    for (U k = 0; k < kMany; ++k) {
+      const auto one = draw(s.after((k + .5) / kMany), Room::Card, true, "one");
+      ASSERT_EQ(one.size(), got.size());
+      for (std::size_t i = 0; i < one.size(); ++i) sum[i] += decoded(one[i] / 255.) / kMany;
+    }
+    std::vector<std::uint8_t> want(sum.size());
+    std::ranges::transform(sum, want.begin(), [](double v) { return std::uint8_t(std::lround(255 * std::clamp(v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055, 0., 1.))); });
+    if (const char* keep = std::getenv("PLD_KEEP"))
+      if (std::FILE* f = std::fopen((std::string(keep) + "/" + name + "-many.rgba").c_str(), "wb")) std::fwrite(want.data(), 1, want.size(), f), std::fclose(f);
+    const Apart off = apart(got, want);
+    std::printf("[sheets] %s against %u sharp frames: %d codes at most, %.3f in the mean, %.3f%% of the pixels past 12\n", name.c_str(), kMany, off.most, off.mean, 100 * off.past);
+    EXPECT_LE(off.mean, mean) << name;
+    EXPECT_LE(off.past, past) << name;
+  }
   void as_exact(const Shot& s, const std::string& name, double mean, double broad) { as_exact(s, name, exact(s, kHigh / 2), mean, broad); }
   std::unique_ptr<gpu::Device> dev;
 };
@@ -282,6 +324,26 @@ TEST_F(Sheets, HaveTheExactShadow) {
   for (int k = 0; k < 30; ++k) net.push_back({{-1.5 + .1 * k, 0, .4}, {.02, 9, .01}});
   as_exact({.bars = threads}, "threads", .5, 1.5);
   as_exact({.bars = net}, "net", 1.5, 3);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// Over a shutter the light is asked where each thing is at eight moments of it.
+TEST_F(Sheets, AreTheMeanOfWhatIsSeenWhileThingsMove) {
+  const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 9, .25}}};
+  // A ball's worth of a thing beside it all that moves, so that the shadow on the card rests: nothing of it may change.
+  std::vector<Bar> beside = column, goes = column, thin = column;
+  beside.push_back({{-3.2, 1.8, .3}, {.1, .1, .1}, 0, {.3, 0, 0}});
+  as_many({.bars = beside}, "beside", .5, .003);
+  goes[0].goes = {.4, 0, 0};
+  as_many({.bars = goes}, "column", .6, .004);
+  as_many({.lamps = {{{.5, .6, 0}, 4, .12}}, .bars = goes}, "column-wide", .6, .004);
+  as_many({.bars = column, .goes = {.4, .1, 0}}, "card", .6, .004);
+  as_many({.bars = column, .goes = {0, 0, .5}}, "card-nearer", .6, .006);
+  as_many({.bars = column, .turn = .5, .turns = .3}, "card-turns", .6, .006);
+  as_many({.bars = column, .eye_goes = {.3, 0, 0}}, "camera", .6, .006);
+  // A narrow figure that crosses the column's shadow between the two views, and meets it.
+  thin.push_back({{-1.6, 0, .35}, {.03, .8, .03}, 0, {1.6, 0, 0}});
+  as_many({.bars = thin}, "figure", .7, .006);
+  as_many({.bars = goes, .opacity = .6}, "see-through", .6, .004);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 // Threads that lean every way: none of them is lost, wherever a lattice of rays has its wide strips.

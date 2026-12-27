@@ -3,6 +3,7 @@
 // nothing of lamps. The places are light_place.slang's, asked by shadows/placed.slang.
 import palladion.gpu.push;
 #define VIEW_LIT_THROUGH
+struct Shaded { uint pad; };  // a view's, which nothing here has
 #include "lamps_of.slang"
 #include "sheet.slang"
 
