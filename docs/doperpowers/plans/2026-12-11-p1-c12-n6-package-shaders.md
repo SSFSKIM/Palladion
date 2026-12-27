@@ -561,15 +561,14 @@ An `IDataRow` gives numbers for things drawn from a table, at each moment anew: 
 - **The eye is five rows of four numbers**, a projection and where it is (`rows.h`, `EyeInput`): `seen` and `ray` are both taken from the projection's rows, so a lens that stands beside the middle and a parallel view are cases of one rule.
 - **Refused at the line:** a field of `Row` that is no float, int or uint of 1 to 4; textures, samplers, grids and functions among `Params`; a loop without a limit; more than 1e8 operations in one call, which would hold a thread for a tenth of a second (above 1e7 it is advice). **The trial** calls the type on the mesh's points at rest, as they are and bent, from eyes before, beside, close by and parallel, at the film's own moments: no finite number, a value never set in a row that is there, a row past `run`, a whole number past 2^24 and a row left out without `there` are errors; a point past the last, and values that had to be held to their bounds, with how many, are advice. A row that is said not to be there is never told of.
 - **Dispatches** take 32 calls a group and are cut in calls, at any multiple of 32 (`rows_cut`, `rows_counts`): the bytes are the same however it is cut (`RowsGpu`).
+- **What a call takes** (`rows-cost`, on an L4 and the mini's M2 Pro, 1 to a million calls): an operation of one thread 0.35 to 0.76 ns and 1.1 to 3.0 ns, a point read 0.1 to 0.2 us and 0.2 to 0.4. A thousand calls take no longer than one; from some ten thousand on it is the sum that counts, 40 to 70 fs an operation on the L4. So a hair of 32 points with a hundred operations each costs what its 3000 operations in a row cost, 2 us, whether there are ten of them or a thousand.
 
-Held to: `ShadercRows.*`, `ShaderStage.WhatGivesRows*` and `AFaultOfWhatGivesRows*`, `PackageShader.WhatGivesRows*`, and `RowsGpu.*`, which runs a type of two meshes and both kinds of eye against the same rule in C++.
+Held to: `ShadercRows.*`, `ShaderStage.WhatGivesRows*` and `AFaultOfWhatGivesRows*`, `PackageShader.WhatGivesRows*`, and `RowsGpu.*`, which runs a type of two meshes and both kinds of eye against the same rule in C++, on lavapipe and on Metal with its validation.
 
 Left, with what each gives:
 
-- **The price of a call** (`rows_cost`) is a guess: 1 to 2 ns an operation of one thread. A fit on the L4 makes a plan's times true for heavy types; no picture depends on it.
 - **Textures, grids and functions of the script's in `Params`**: a stroke that follows a painted map or a solved flow. The struct is packed as any shader's, so it is the producer's binding of handles that is missing, and the trial's.
 - **Meshes that no pose moves by its points**, and points of a hard edge, which have a normal for each side: they need a number of their own in the mesh.
-- **Metal**: compiled and reflected for it; no run yet.
 
 ## Shaders and measured light
 

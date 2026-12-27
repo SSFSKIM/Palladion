@@ -59,13 +59,15 @@ bool supported(const Package& package, const RowsRun& run, std::string* why) {
 std::uint32_t rows_calls(const Shader& shader, std::uint32_t rows) { return rows / shader.row->run(); }
 
 /// Beside the price of an operation among all that a card does at once (operation_price) that of one among those of a single thread, which a
-/// dispatch takes however few calls it has: `longest`, of one call. Taken at 1 and 2 ns an operation and 100 ns a point that is read,
-/// which no row has been fitted to.
+/// dispatch takes however few calls it has: `longest`, of one call. Measured with rows-cost (../tests/rows_cost.cpp) from 1 call to a million:
+/// alone an operation took 0.35 to 0.76 ns on an L4 and 1.1 to 3.0 on an M2 Pro, a read 40 to 100 and 100 to 200; among many 40 to 70 fs and
+/// 360 to 570 an operation, a read near the last 4 ps and one far from it 20 to 50. An empty dispatch took 1.3 us and 5.
 Cost rows_cost(gpu::DeviceClass cls) {
-  const std::uint64_t op = operation_price(cls).value(), alone = cls == gpu::DeviceClass::AppleTile ? 2'000'000 : 1'000'000;
+  const bool apple = cls == gpu::DeviceClass::AppleTile;
+  const std::uint64_t op = operation_price(cls).value(), alone = apple ? 3'000'000 : 750'000, read = apple ? 150'000'000 : 100'000'000;
   Cost c;
   c.fixed = Cost::Fs::fs(5'000'000'000);
-  c.counts = {{"operations", Cost::Fs::fs(op)}, {"reads", read_price()}, {"longest", Cost::Fs::fs(alone)}, {"longest reads", Cost::Fs::fs(100'000'000)}};
+  c.counts = {{"operations", Cost::Fs::fs(op)}, {"reads", read_price()}, {"longest", Cost::Fs::fs(alone)}, {"longest reads", Cost::Fs::fs(read)}};
   return c;
 }
 /// What a write of an output counts for, as the builder has it for those that a call puts (shaderc Work); each row of a call is cleared first.
