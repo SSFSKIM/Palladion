@@ -12,6 +12,7 @@
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
 
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
@@ -810,7 +811,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   const U pixel = pixel_fs(apple);
   auto& resolve = f.passes[Resolve];
   resolve.cut = CutAxis{"rows", 1, std::nullopt};
-  resolve.cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}}, airy ? 2u : 1u};  // the tiles with something in their air, and the others
+  resolve.cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}}, airy ? 3u : 1u};  // the tiles with bodies in their air, those with something else there, and the others
   f.passes[Arguments].cut = CutAxis{"pages", 1, std::nullopt};
   // Provisional: the M2 Pro 4K × 64 pressure run (984a28be2) took
   // 9.959 us for 22 pages, above the generic dispatch overhead.
@@ -1180,13 +1181,14 @@ Bytes queues(const SizeContext& c, bool apple, bool shaded, Sizes& s, Bytes tran
 // abi::EdgeFrame's place among a view's records: after all else.
 Bytes edges_at(const FrameData& f, bool lit) { return ((lit ? numbered_records(f) + lit_step::bytes(f) : whole_records(f)) + 15) & ~Bytes(15); }
 // The air of a view of one step, behind its uniforms and before the tiles listed there. Of such a view every tile that it
-// resolves is listed: first those that have something in the air, which alone are worth the kernel that asks for it.
+// resolves is listed: first those that have a body in the air and those that have something else there, which alone are worth
+// the kernels that ask for it.
 AirPicture air_picture(const FrameData& f, U width, U height) { return {width, height, raster_step::target_of(f, width, height).margin}; }
 Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, air_picture(f, width, height)); }
 Bytes tile_bytes(const void* context, U width, U height, TileResolve choice) {
   const auto listed = listed_tiles(context, choice).size();
   if (!asks_air(*frame(context).source)) return listed_bytes(listed);
-  return listed_bytes(listed ? listed : std::size_t((width + 7) / 8) * ((height + 7) / 8)) + (abi::kTilesPerRow - 1) * sizeof(U);
+  return listed_bytes(listed ? listed : std::size_t((width + 7) / 8) * ((height + 7) / 8)) + 2 * (abi::kTilesPerRow - 1) * sizeof(U);  // three lists
 }
 
 // Films (see_through.slang) are blended where nothing asks which entity a pixel shows.
@@ -1236,8 +1238,12 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit,
     s.error = "clouds are not drawn yet by what draws this view";
     return s;
   }
-  if (air && (apple || !airy)) {
-    s.error = has_lines(*f.source) ? "lines in space are drawn by Vulkan alone as yet" : "light and mist in the air are not drawn yet by what draws this view";
+  if (apple && has_lines(*f.source)) {
+    s.error = "lines in space are drawn by Vulkan alone as yet";
+    return s;
+  }
+  if (air && !airy) {
+    s.error = "light and mist in the air are not drawn yet by what draws this view";
     return s;
   }
   if (apple && f.source->scene3 && has_layers(*f.source->scene3)) {
@@ -1329,7 +1335,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
     put_air(*f.source, picture, k, v.air_draw, v.air_look, U(table_words(f) - body_words(f)), behind.first(air));
     behind = behind.subspan(air), written += air;
     const auto split = air_tiles(*f.source, picture, k, tiles);
-    list(split.some), list(split.none);
+    list(split.bodies), list(split.some), list(split.none);
   } else {
     list(tiles);
   }
@@ -1533,10 +1539,18 @@ bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, ListedResolve, CutMesh, BlendFilms,
                     SortTiles, CardSurfaces, JoinLists, CardResolve,  // the last with its other, as ResolveLists, ListedResolve; a lit view's the one of CardsOver
                     OpaqueCutMesh = 3 };
-// How far on in a frame's pipelines (images_step::of_frame) those lie that know what the air holds: 0 where it holds nothing.
-// The lines' raster stands after both.
+// Of a frame whose air holds something, each of its pipelines (images_step::of_frame) is there three times (images_step::with_air):
+// `part` of them that don't ask the air, as many that do, and those that find bodies there as well. `all`: where those begin that
+// know everything that the frame's air holds. The lines' raster stands after all of them.
 constexpr U kLinePipelines = 1;
-U in_air(const FrameData& f, std::span<gpu::Pipeline* const> pipelines) { return asks_air(*f.source) ? U((pipelines.size() - kLinePipelines) / 2) : 0; }
+struct InAir {
+  U part, all;
+};
+InAir in_air(const FrameData& f, std::span<gpu::Pipeline* const> pipelines) {
+  if (!asks_air(*f.source)) return {U(pipelines.size()), 0};
+  const U part = U((pipelines.size() - kLinePipelines) / 3);
+  return {part, body_count(*f.source->scene3) ? 2 * part : part};
+}
 // engine.lit3d's resolves once more, before the last: whole, by tiles, for each of LitFor's frames past the first; and then what
 // does the pixels that they leave, for a frame without light from all round and for one with it. With a package's materials suns
 // alone save nothing: of those frames there is one, Around.
@@ -1605,7 +1619,7 @@ void join_cards(RecordContext& c, bool lit) {
   abi::Resolve push{};
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
   push.opaque_color = addr(5) + shaded_at(c, lit), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);
-  card_rows(c, *e, in_air(f, c.pipelines) + JoinLists, push);
+  card_rows(c, *e, in_air(f, c.pipelines).all + JoinLists, push);
   e->end();
 }
 
@@ -1655,7 +1669,7 @@ void cards_over(RecordContext& c, bool lines) {
   push.opaque_color = addr(4) + shaded_at(c, true), push.opaque_draw = tex(5, 0), push.opaque_depth = tex(6, 0);
   push.ow = tex(8, 0), push.s = tex(8, 1), push.edge = tex(8, 2), push.store = e->address(c.uses[8][3]), push.entity = ~Bytes{0};
   if (lines && !(push.lines = put_lines(c, *e, false, f.pictures != nullptr))) return;
-  card_rows(c, *e, in_air(f, c.pipelines) + CardResolve, push);
+  card_rows(c, *e, in_air(f, c.pipelines).all + CardResolve, push);
   e->end();
 }
 
@@ -1673,7 +1687,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   const auto pipelines = c.pipelines;
   c.pipelines = images_step::of_frame(c, !frame(c.frame).view3d.images.empty());
   switch (pass) {
-    case WriteAddresses: return id_step::record_addresses(c, airy ? c.pipelines[in_air(frame(c.frame), c.pipelines) - 1] : c.pipelines.back(), lit, pictures);
+    case WriteAddresses: return id_step::record_addresses(c, airy ? c.pipelines[in_air(frame(c.frame), c.pipelines).part - 1] : c.pipelines.back(), lit, pictures);
     case LightLines:
     case ShownLines: return draw_lines(c, lit, pass == ShownLines);
     case ClearBins: c.list.fill(c.pass, 0, bin_bytes(frame(c.frame)), 0); return;
@@ -1701,7 +1715,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
                                                    : gpu::RenderArea{};
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3}, {.use = 4}};  // where a kernel shades, no colour
-  const U air = in_air(f, c.pipelines);
+  const auto [part, air] = in_air(f, c.pipelines);
   targets[shaded ? 1 : 2].store = lists || air;  // the depth, for the build and for the air before it
   const gpu::Attachment film{.use = film_use};
   auto* e = films ? c.list.render(c.pass, {&film, 1}, blended ? area : gpu::RenderArea{})
@@ -1722,8 +1736,8 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   }
   auto* counts = regions::CounterScope::current();
   const U lit_for = (v.around.empty() ? 0 : Around) | (lit && !materials && !has_panel(*f.source->scene3) ? Suns : 0);
-  const auto lit_pipeline = [&](U from, U which) { return c.pipelines[(air ? from + air : U(c.pipelines.size())) - 1 - lit_resolves(materials) + which]; };
-  // Which of the resolves: whole, by tiles. `from`: 0, or `air`.
+  const auto lit_pipeline = [&](U from, U which) { return c.pipelines[from + part - 1 - lit_resolves(materials) + which]; };
+  // Which of the resolves: whole, by tiles. `from`: where its part begins (InAir).
   const auto resolver = [&](U from, U which) {
     if (pictures && !lit) return c.pipelines[from + CardResolve + which];
     if (lit && lit_for) return lit_pipeline(from, (materials ? 0 : lit_for - 1) * kResolves + which);
@@ -1784,24 +1798,24 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         // Those of the chunk's rows; one that two chunks share is in both, and each resolves its own rows of it.
         const U across = (c.width + 7) / 8;
         push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
-        const auto draw = [&](std::span<const U> of, Bytes place, U from_air, bool always) {
+        Bytes place = air_of(f, c.width, c.height);
+        const auto draw = [&](std::span<const U> of, U part_at, bool always) {
+          const Bytes here = std::exchange(place, place + listed_bytes(of.size()));
           const auto from = std::ranges::lower_bound(of, U(c.chunk.begin) / 8 * across);
           const auto to = std::ranges::lower_bound(of, (U(c.chunk.end) + 7) / 8 * across);
           if (from == to && !always) return;
           const U count = std::max(1u, U(to - from));  // with none, a tile outside the chunk's rows
-          push.first_row = U(from - of.begin()) + U(place / sizeof(U));
+          push.first_row = U(from - of.begin()) + U(here / sizeof(U));
           if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
-          e->dispatch(resolver(from_air, 1), &push, sizeof push, (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
+          e->dispatch(resolver(part_at, 1), &push, sizeof push, (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
                       (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
         };
         if (air) {
           const U k = c.nodes.front()->params[2].u;
           const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height), k, tiles);
-          const Bytes first = air_of(f, c.width, c.height);
-          draw(split.some, first, air, false);
-          draw(split.none, first + listed_bytes(split.some.size()), 0, false);
+          draw(split.bodies, 2 * part, false), draw(split.some, part, false), draw(split.none, 0, false);
         } else {
-          draw(tiles, 0, 0, true);
+          draw(tiles, 0, true);
         }
         e->end();
         return;
@@ -2658,7 +2672,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     return;
   }
   add(i, false, false);
-  if (shaded && !metal) add(i, false, true), add(i, true, true);  // a Mac draws no light or mist in the air yet
+  if (shaded && (lit || !metal)) add(i, false, true), add(i, true, true);  // of a Mac's forms the lit one alone asks the air (air_needs_lit)
   if (metal && layers == Layers::TileMemory && !r.add_implementation(tile_step::member(i, storage), &error)) throw std::logic_error(error);
   add(i, true, false);
   if ((!clean || *edges == kEdgeContrasts[0]) && !r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);

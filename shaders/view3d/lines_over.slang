@@ -4,7 +4,7 @@
 // and that is the part of the pixel that the line touches in the whole shutter. So a bright line neither frays at rest nor
 // greys in motion, though each of the shutter's steps knows of the others only how the line moves in its own.
 //
-// With gRes and viewAir().
+// With gRes, viewAir(), and in gLineAir the air before the line that is shown, by whoever has one laid over anything.
 #pragma once
 #include "lines_laid.slang"
 LineSpot lineAt(uint which, int2 p) {
@@ -29,7 +29,7 @@ uint lineSamples(inout LineSpot l, int2 p) {
     return those;
 }
 // Over one sample's words.
-void lineOn(uint which, LineSpot l, int2 p, inout uint4 w) {
+void lineOn(uint which, LineSpot l, inout uint4 w) {
     const float2 last = unpackHalf2(w.w);
     float3 O = float3(unpackHalf2(w.x), unpackHalf2(w.y).x), S = float3(unpackHalf2(w.z), last.x);
     float W = unpackHalf2(w.y).y, C = last.y;
@@ -37,7 +37,7 @@ void lineOn(uint which, LineSpot l, int2 p, inout uint4 w) {
     if (which == 1u) {
         AirHead* air = viewAir();
         if (air->layers != 0u) {  // what stands in the air is seen through it
-            const AirSum a = airSum(air, float2(p) + 0.5, l.away);
+            const AirSum a = gLineAir;
             its.light = l.cover * (a.light + a.adds), its.weight = l.cover * a.weight, its.sent = a.open;
             its.shown = l.light * a.left + l.cover * a.plain;
             its.shown = l.cover * (1.0 - a.hides) + its.shown * a.hides;
@@ -54,7 +54,7 @@ void lineOver(uint which, LineSpot l, int2 p, inout uint4 words[4], inout float4
     bool done = false;
     [ForceUnroll] for (uint i = 0; i < 4; ++i) {
         if ((those >> i & 1u) == 0u) continue;
-        if (!done || any(before != words[i])) before = after = words[i], done = true, lineOn(which, l, p, after);  // most often all four are one
+        if (!done || any(before != words[i])) before = after = words[i], done = true, lineOn(which, l, after);  // most often all four are one
         words[i] = after, left[i] *= 1.0 - l.cover;
     }
 }

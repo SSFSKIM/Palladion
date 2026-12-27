@@ -188,6 +188,8 @@ class ImageMobject(_Picture):
     pixels as squares. Cut it to a shape with `P.Layer(picture, clip=shape)`. `source=` says where it is from, as an
     `ImagePaint`'s does.
 
+    What `scene.image(...)` gave is a picture too, its plate until it is bought.
+
     `crop=(x, y, width, height)`, in pixels from the upper left, takes that much of it as if it were the whole: one part of a
     sheet of them. `arm.at_pixel(x, y)` is where a pixel of the whole picture is."""
 
@@ -197,13 +199,14 @@ class ImageMobject(_Picture):
                  width: float | None = None, crop=None, pixelated: bool = False, opacity: float = 1, source=None, unit=None, **kwargs):
         if height is not None and width is not None:
             raise ValueError("a picture keeps its proportions: give a height or a width, not both; `.stretch(...)` changes them")
-        if isinstance(filename_or_array, (str, bytes, os.PathLike)):
+        generated = filename_or_array if hasattr(filename_or_array, "as_picture") else None  # `scene.image`'s
+        if generated is None and isinstance(filename_or_array, (str, bytes, os.PathLike)):
             pixels, file = None, _found(filename_or_array)
             if (size := _size(file)) is None:
                 raise DiagnosticError("PICTURE_UNREADABLE", f"{file.name} cannot be read as a picture", *file.site)
             wide, high = size
         else:
-            pixels = _pixels(filename_or_array)
+            pixels = type(generated).as_picture(generated) if generated else _pixels(filename_or_array)
             high, wide = pixels.shape[:2]
         left, top = 0, 0
         if crop is not None:
@@ -221,7 +224,9 @@ class ImageMobject(_Picture):
         super().__init__(fill_opacity=opacity, stroke_width=0, stroke_opacity=0, **kwargs)
         self._name = None if isinstance(filename_or_array, np.ndarray) else str(filename_or_array)
         if height is None:
-            height = 8 * high / scale_to_resolution if width is None else width * high / wide
+            # Of a generated one its final's pixels count, so that nothing moves when that takes the place of its draft or its plate.
+            tall = high if generated is None or crop is not None else generated.size[1]
+            height = 8 * tall / scale_to_resolution if width is None else width * high / wide
         x, y = height * wide / high / 2, height / 2
         self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
         paint = ImagePaint(pixels, pixelated=pixelated, trims=True)
