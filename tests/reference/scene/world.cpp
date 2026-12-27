@@ -1282,7 +1282,7 @@ Stage::Around Stage::around(const Spot& s, const Vec& way, bool lamps, bool matt
   ++rays();
   Eye eye = s.eye;
   eye.matte = matte;
-  const double reach = world_.fill.reach;
+  const double reach = world_.fill.ends();
   double nearest = std::numeric_limits<double>::infinity();
   thread_local std::vector<std::pair<double, double>> thin;  // see-through ones: how far off, how opaque
   thin.clear();
@@ -1308,7 +1308,7 @@ Stage::Around Stage::around(const Spot& s, const Vec& way, bool lamps, bool matt
   std::erase_if(thin, [&](const auto& t) { return !(t.first < nearest); });
   std::sort(thin.begin(), thin.end());
   // What each thing met gives back of the fill by its distance, times what the ones before it let through.
-  const auto gives = [&](double at) { return at < reach ? at / (2 * reach) : 1; };
+  const auto gives = [&](double at) { return world_.fill.gives(at); };
   double fill = 0, through = 1, sky = nearest < 1e299 ? 0 : 1;
   if (clears.all.empty()) {
     for (const auto& [at, opacity] : thin) {
@@ -1451,7 +1451,15 @@ class Shining {
     double reach;    // as far as it is to its near side
   };
   Shining(const Lamp& l, const Vec& at) : lamp_(l), axis_({0, 0, 1}) {
-    if (l.kind == Lamp::Kind::Sun) {
+    if (l.kind == Lamp::Kind::Sun && l.wide > 0) {
+      // An even rectangle that faces the place from 1 away, upright: its sides are level and its other two go up.
+      const Vec side = unit(cross(std::abs(l.to.z) < 0.999 ? Vec{0, 0, 1} : Vec{0, 1, 0}, l.to));
+      const double a = std::tan(l.wide / 2), b = std::tan(l.high / 2), p = std::hypot(1, a), q = std::hypot(1, b);
+      Lamp seen;
+      seen.middle = l.to, seen.right = side * (2 * a), seen.up = cross(l.to, side) * (2 * b);
+      window_.emplace(Vec{}, seen), point_ = false, some_ = true;
+      radiance_ = l.lux / (2 * (a / p * std::atan(b / p) + b / q * std::atan(a / q)));  // `lux` on what faces it
+    } else if (l.kind == Lamp::Kind::Sun) {
       axis_ = Frame(l.to), half_ = l.across / 2, whole_ = 2 * std::pow(std::sin(half_ / 2), 2);  // 1 - cos(half)
       point_ = !(half_ > 1e-7), some_ = true;
       // Even over the disc, and `lux` on what faces it.
@@ -1481,7 +1489,7 @@ class Shining {
     if (window_) {
       const Vec q = window_->point(p);
       const double distance = length(q), density = window_->density(q);
-      return {window_->out(q) / distance, radiance_ / density, density, distance};
+      return {window_->out(q) / distance, radiance_ / density, density, lamp_.kind == Lamp::Kind::Sun ? 1e300 : distance};
     }
     const double c = p.a * whole_, side = point_ ? 0 : std::sqrt(c * (2 - c)), turn = 2 * kPi * p.b;
     return {axis_.out({side * std::cos(turn), side * std::sin(turn), 1 - (point_ ? 0 : c)}), light_, density_, lamp_.kind == Lamp::Kind::Sun ? 1e300 : near(side)};
@@ -1494,7 +1502,7 @@ class Shining {
       const double t = window_->z0 / down;
       const Vec q{t * dot(way, window_->x), t * dot(way, window_->y), window_->z0};
       if (!(q.x >= window_->x0 && q.x <= window_->x1 && q.y >= window_->y0 && q.y <= window_->y1)) return {};
-      return Way{way, radiance_, window_->density(q), t};
+      return Way{way, radiance_, window_->density(q), lamp_.kind == Lamp::Kind::Sun ? 1e300 : t};
     }
     const Vec w = axis_.in(way);
     if (lamp_.kind == Lamp::Kind::Sun) {
@@ -1618,8 +1626,9 @@ double Stage::near_to(const Met& m, const Ray& ray, bool eyes) const {
 
 void Stage::lay(const Ray& ray, bool eyes, std::vector<Met>& met) const {
   std::stable_sort(met.begin(), met.end(), [](const Met& a, const Met& b) { return a.at < b.at; });
-  // Of those that touch the first of a group, which isn't handed on from one to the next, the later draw is in front, and the later copy.
-  const auto above = [](const Met& a, const Met& b) { return a.order != b.order ? a.order > b.order : a.card && b.card && a.of > b.of; };
+  // Of those that touch the first of a group, which isn't handed on from one to the next, the later draw is in front, and the later copy; and
+  // cards before all solids.
+  const auto above = [](const Met& a, const Met& b) { return a.card != b.card ? a.card : a.order != b.order ? a.order > b.order : a.card && b.card && a.of > b.of; };
   for (std::size_t i = 0, last; i < met.size(); i = last) {
     last = i + 1;
     met[i].first = met[i].at;
@@ -3548,6 +3557,40 @@ Stage::Front Stage::front(double x, double y, double aspect) const {
   return {};
 }
 
+std::optional<std::array<double, 22>> Stage::terms(double x, double y, double aspect) const {
+  const Camera& cam = world_.camera;
+  const double across = ((2 * x - 1) * aspect / 2 - cam.shift[0]) * cam.height, up = ((1 - 2 * y) / 2 - cam.shift[1]) * cam.height;
+  Ray ray = cam.perspective ? Ray{cam.place.at, cam.place.direction({across, up, -1})} : Ray{cam.place.point({across, up, 0}), cam.place.direction({0, 0, -1})};
+  ray.from = ray.from + ray.along * cam.near;
+  const Eye eye{cam.place.at, cam.place.x, cam.place.y, cam.place.z};
+  std::vector<Met> met;
+  before_eye(ray, eye, met);
+  for (const Met& m : met) {
+    Spot s;
+    double opacity = 1;
+    bool display = false;
+    if (!shown(m, ray, -unit(ray.along), eye, s, opacity, display) || opacity < 1) continue;
+    if (display || world_.fill.places.empty()) break;  // what is seen has none
+    Vec open;
+    std::array<Vec, 3> toward{s.frame.z, s.frame.z, s.frame.z};
+    constexpr std::uint32_t kWays = 4096;
+    for (std::uint32_t j = 0; j < kWays; ++j) {
+      const Vec l = s.toward_dull(Point(1, 0).pair(2, j, kWays)), gives = around(s, s.way(l), false, true).fill, to = s.frame.out(l) * (1.5 / kWays);
+      open += gives / kWays, toward[0] = toward[0] - to * (1 - gives.x), toward[1] = toward[1] - to * (1 - gives.y), toward[2] = toward[2] - to * (1 - gives.z);
+    }
+    const Vec n = s.frame.z, t = toward[1];
+    const Fill::Sent sent = world_.fill.sent(s.at);
+    const Vec all = world_.fill.even(&sent, open, toward, n, s.sends);
+    std::array<double, 22> out{open.y, t.x, t.y, t.z, n.x, n.y, n.z};
+    for (std::size_t k = 0; k < 3; ++k) {
+      const Vec b{sent[k][1], sent[k][2], sent[k][3]};
+      out[7 + k] = sent[k][0], out[10 + k] = dot(b, toward[k]), out[13 + k] = dot(b, n), out[16 + k] = sent[k][4], out[19 + k] = all[int(k)];
+    }
+    return out;
+  }
+  return {};
+}
+
 Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, const Search& search, std::vector<Layer>* layers) const {
   const Camera& cam = world_.camera;
   const double across = ((2 * x - 1) * aspect / 2 - cam.shift[0]) * cam.height, up = ((1 - 2 * y) / 2 - cam.shift[1]) * cam.height;
@@ -3847,13 +3890,23 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   }
   // A surface's light counts with the ray's whole cover, and that of the air in full, but for what shown things before it take.
   for (std::size_t k = 0; k < of_surfaces; ++k) out.sent += (out.scene + wider[k]) * luminance(lit[k], world_.primaries);
+  // What the shown things that lie before each take, in the order of their middles.
+  struct Before {
+    double middle;
+    Vec veil;
+  };
+  thread_local std::vector<Before> before;
+  before.clear();
+  if (layered_) {
+    for (const Layer& l : own) if (l.veil != Vec{}) before.push_back({l.from + l.to, l.veil});
+    std::ranges::sort(before, {}, &Before::middle);
+    for (std::size_t k = 1; k < before.size(); ++k) before[k].veil += before[k - 1].veil;
+  }
   for (std::size_t k = of_surfaces; k < own.size(); ++k) {
     const double much = luminance(lit[k], world_.primaries);
     if (!(much > 0)) continue;
     Vec veil = glare + own[k].veil * 0.5;
-    if (layered_)
-      for (std::size_t i = 0; i < own.size(); ++i)
-        if (i != k && own[i].from + own[i].to < own[k].from + own[k].to) veil += own[i].veil;
+    if (const auto past = std::ranges::lower_bound(before, own[k].from + own[k].to, {}, &Before::middle); past != before.begin()) veil += std::prev(past)->veil;
     out.sent += (one - veil) * much;
   }
   out.much = luminance(out.light, world_.primaries);

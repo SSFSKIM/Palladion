@@ -794,7 +794,7 @@ void register_bodies(Registry& r) {
   NodeKind space = k;
   space.id = kSpace;
   PortDecl textures;
-  textures.name = "textures", textures.list = true;
+  textures.name = "textures", textures.list = textures.tables = true;
   space.inputs = {textures};
   space.params = {param("view", ParamType::Hash), param("of", ParamType::Hash), param("call", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true)};
   space.output = [data](const TypeArgs& a) { return data(Grid::frame(1, a.params[5].u)); };
