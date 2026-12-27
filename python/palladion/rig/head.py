@@ -909,7 +909,7 @@ class Face(Acting):
 
     def _throws(self, path) -> bool:
         """The inside of its hair lies under that and throws nothing."""
-        return not self._inside(path) and (self._as is None or path is not self._as.cut)
+        return not self._inside(path) and (self._as is None or path is not self._as.cut and not any(path is h for h, _ in self._as.unseen))
 
     def _layer(self, path) -> Laid | None:
         """What is laid before the head lies over it and its features, hair over a brow. Behind the head, and on what it stands on, are no layers."""

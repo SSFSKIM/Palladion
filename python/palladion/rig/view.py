@@ -85,7 +85,7 @@ class Own:
         self.way = stand.under(way, face._lowest) if isinstance(face._ways[how][0], UnderJaw) else way
         self.poses = {how: [face._pose(how, turn, jaw)[0] for turn, jaw in zip(POSES, self._jaws())] for how in face._ways}
         self.shapes = face._cut([drawn for *_, drawn in skin], self.way, self.poses[how]) if skin else []
-        self.pieces = {whose: [(k, verbs, matrix, rest, name) for k, (_, verbs, matrix, rest, _, name) in enumerate(them) if name != LIP] for whose, them in face._pieces.items()}
+        self.pieces = {whose: [(k, verbs, matrix, rest, name) for k, (_, verbs, matrix, rest, _, name) in enumerate(them)] for whose, them in face._pieces.items()}
         if (opens := face.features.opens_in_head) is not None:
             whose, verbs, outline, _, _, matrix, rest = face._outline_of(opens)
             self.pieces[whose] = [p if p[4] != OPENS else (p[0], verbs, outline @ matrix, outline @ rest, OPENS) for p in self.pieces[whose]]
@@ -169,10 +169,9 @@ class View:
         self.turned = Turn()  # how it stands against how it was drawn
         self.clip = self.cut = None  # what the skin is seen in where it ends before open lips, and its line where they cut it (`_line_cut`)
         self.hidden: list[tuple[VMobject, bool]] = []  # the locks that are gone where it changes, and whether nothing else is said of when each is there
-        layer = face._drawn_on
-        self.left_out = [(layer._submobjects.index(h), h) for h in face._called(LIP)]
-        if self.left_out:
-            layer.remove(*(h for _, h in self.left_out))
+        self.unseen = [(h, h.visible) for h in face._called(LIP)]  # the line of the skin goes on there; whoever colours the face or lights it reaches it as before
+        for h, _ in self.unseen:
+            h.visible = False
         face._as = self
 
     def undo(self) -> None:
@@ -187,8 +186,8 @@ class View:
         if self.cut is not None:
             face._skin.remove(self.cut)
             face._skin.node.isolate = False
-        for at, h in self.left_out:
-            face._drawn_on.insert(at, h)
+        for h, there in self.unseen:
+            h.visible = there
         face.trackers = tuple(t for t in face.trackers if id(t) not in its)
         them, face._art = face._art, {}
         for how, paths in them.items():

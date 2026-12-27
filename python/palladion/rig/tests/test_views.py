@@ -152,6 +152,16 @@ def test_a_view_that_comes_out_of_a_head_is_as_it_was_drawn(kind, way) -> None:
     s.to_wire()
 
 
+def test_what_a_head_does_not_show_of_a_view_is_painted_with_the_rest() -> None:
+    """A face seen from the side alone has a line along its upper lip, which in a head that of the skin is there for."""
+    h = P.Head(view(0), view(1.57)).set_color("#3060c0")
+    assert h.views[1]["upper lip's edge"].visible is False
+    alone = h.views[1].copy()
+    assert alone["upper lip's edge"].visible is True
+    for of in ("fill_color", "fill_opacity"):
+        assert alone["upper lip's edge"].node.base(of) == alone["upper lip"].node.base(of)
+
+
 @pytest.mark.parametrize("mirrored", [True, False])
 @pytest.mark.parametrize("way", WAYS)
 @pytest.mark.parametrize("kind", ["plain", "locks and dots"])
