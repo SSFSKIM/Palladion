@@ -422,7 +422,8 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
                     lines.front = { behind * float4(shown, lit.w), behind * lit.xyz };
                 }
                 if (cards) {
-                    const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, float2(xy), 1.0 / awayOf(lines)).w;
+                    float3 ofLight, ofAll;
+                    const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, float2(xy), 1.0 / awayOf(lines), ofLight, ofAll).w;
                     [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].sent = sent;
                 }
                 const Light lined = lightAt(uint2(on), uint2(xy), true, leastOf<VEIL>(), lines);

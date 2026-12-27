@@ -1282,14 +1282,6 @@ Samples samplesAmong(uint2 xy, uint tile) { return samplesOf<false>(xy); }
 static const bool kCards = true;
 // ---- cards that something of the views may lie before
 // What the cards up to a rank show, and what they let through: at up to four ranks. Of a fifth, as at the next one before.
-struct CardsFront {
-    float4 ow;  // what shows without the look, and how much of the pixel the scene's light is sent from
-    float3 s;
-    float left;
-    __init() { ow = 0.0, s = 0.0, left = 1.0; }
-    [mutating] void add(CardShown v) { v.under(left, ow, s), left *= 1.0 - v.hides(); }
-    bool same(CardsFront o) { return all(ow == o.ow) && all(s == o.s) && left == o.left; }
-};
 struct CardsTo {
     uint4 rank;  // ~0: none
     CardsFront of[4];

@@ -94,6 +94,7 @@ struct Panel {
   D3 goes{};  // over the shutter
   bool lit = false;  // it shows light of its own, as much as `colour` says, and no other
   bool card = false;  // a drawing that lies in the scene and faces the eye: `u` goes along x and `v` along y
+  bool paper = false;  // of a card: it stands in the light of the scene's lamp
 };
 struct Shot {
   std::vector<Strand> strands;
@@ -127,6 +128,7 @@ struct Drawing : eval::test::Rows {
       if (p.card) {
         const U on = group(0, S::Embedding::PlanarInWorld), n = path(on, eval::test::unit_square());
         const D3 middle = p.at + .5 * (p.u + p.v);
+        if (p.paper) pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
         base(n, P::FillColor, constant({srgb(p.colour[0]), srgb(p.colour[1]), srgb(p.colour[2])})), base(n, P::StrokeOpacity, constant({0}));
         base(n, P::Scale, constant({p.u[0] / 2, p.v[1] / 2, 1})), base(n, P::FillOpacity, constant({p.alpha}));
         if (p.goes == D3{}) base(on, P::Translation, constant({middle[0], middle[1], middle[2]}));
@@ -1135,6 +1137,31 @@ TEST_F(LinesOnTheGpu, AmongCards) {
       EXPECT_LT(o.mean, 6);
       EXPECT_NEAR(o.light, 0, .05);
     }
+}
+/// A card that stands in the scene's light lies before lines as it does before the ground: of the ground's colour they are not seen through it,
+/// neither in what it shows nor in how the look takes its light.
+TEST_F(LinesOnTheGpu, BehindACardInTheLight) {
+  Shot s = among_cards(false, 8), bare;
+  s.ground = {.13, .13, .13}, s.lamp = {4, 4};
+  for (Panel& p : s.panels) p.paper = true;
+  for (Strand& l : s.strands) l.colour = s.ground;
+  bare = s, bare.strands.clear();
+  Shot empty = bare;
+  empty.panels.clear();
+  std::vector<std::uint8_t> with, without, none;
+  ASSERT_NO_FATAL_FAILURE(draw(s, with, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(bare, without, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(empty, none, nullptr, true));
+  ASSERT_TRUE(with.size() == without.size() && none.size() == with.size());
+  double sum = 0, most = 0, cards = 0;
+  for (std::size_t i = 0; i < with.size(); ++i) {
+    const double off = std::fabs(double(with[i]) - without[i]);
+    sum += off, most = std::max(most, off), cards += std::abs(int(without[i]) - int(none[i])) > 20;
+  }
+  std::printf("lit cards before lines of the ground's colour: %.0f codes at most, %.3f in the mean; the cards are %.2f of the picture\n", most, sum / double(with.size()), cards / double(with.size()));
+  EXPECT_GT(cards / double(with.size()), .2);
+  EXPECT_LE(sum / double(with.size()), .2);
+  EXPECT_LE(most, 6);
 }
 /// The light of lines goes round the lens as it comes through the cards before them: two views and eight say the same.
 TEST_F(LinesOnTheGpu, AmongCardsWithAGlow) {

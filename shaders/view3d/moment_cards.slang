@@ -292,6 +292,15 @@ struct CardShown {
 #endif
     }
 };
+// What some of them show, the nearest first, and what they let through.
+struct CardsFront {
+    float4 ow;  // what shows without the look, and how much of the pixel the scene's light is sent from
+    float3 s;
+    float left;
+    __init() { ow = 0.0, s = 0.0, left = 1.0; }
+    [mutating] void add(CardShown v) { v.under(left, ow, s), left *= 1.0 - v.hides(); }
+    bool same(CardsFront o) { return all(ow == o.ow) && all(s == o.s) && left == o.left; }
+};
 // Of a pixel's cards that stand in the scene's light, where all cards lie over what the views show: the means of S, W and C.
 struct CardsLit {
     float3 s;
