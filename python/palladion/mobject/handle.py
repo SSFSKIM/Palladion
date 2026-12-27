@@ -749,7 +749,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         attributes (a glyph's typeset, V6). A copy places them where they are drawn, as it
         places the family, so the copy sits where the original is: a subclass whose
         attributes reach such a handle names it here. The values that belong to it are among them."""
-        distance = self.__dict__.get("_distance")
+        distance = self.__dict__.get("_world_distance")
         return [*self.trackers, *(() if distance is None else (distance,))]
 
     def _copied(self) -> None:

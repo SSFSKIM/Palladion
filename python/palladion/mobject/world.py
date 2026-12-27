@@ -6,8 +6,8 @@ focuses and blurs. The package says it by entries on one node (package.fbs `Node
 moment whose camera it was laid out for. The camera's arithmetic is the engine's, here as everywhere; what follows a
 place on the screen reads it (`Node.read_seen`).
 
-- **What a handle holds**, on itself, so that a group has it too and a copy has its own: `_stands`, how it stands from the
-  first frame, and `_distance`, a value like any other (`tracker.ValueTracker`), which `move_to_distance` sets, animates
+- **What a handle holds**, on itself, so that a group has it too and a copy has its own: `_world_stands`, how it stands from the
+  first frame, and `_world_distance`, a value like any other (`tracker.ValueTracker`), which `move_to_distance` sets, animates
   or lets follow another.
 - **What it was laid out at is what its distance is at the moment it was laid out for:** the record has no other place for
   it. So a copy goes by its original's distance up to the line that made it (`_Was`), and what no play has shown, which
@@ -138,7 +138,7 @@ def _holder(h):
         for ref in vars(stack.pop()).get("_parents", {}).values():
             if (up := ref()) is None or id(up) in seen:
                 continue
-            if up.__dict__.get("_stands") is not None or "_restood" in up.__dict__:
+            if up.__dict__.get("_world_stands") is not None or "_world_restood" in up.__dict__:
                 return up
             seen.add(id(up))
             stack.append(up)
@@ -182,9 +182,9 @@ def _came_to(scene, distance, method: str) -> float:
 
 def _told_behind(h, distance) -> None:
     """Warns of a number that puts `h` behind the camera."""
-    stands = h.__dict__.get("_stands")
+    stands = h.__dict__.get("_world_stands")
     if (state := at_line.script()) is None or is_expr(distance) or (
-            stands is not None and stands.from_there and "_restood" not in h.__dict__):
+            stands is not None and stands.from_there and "_world_restood" not in h.__dict__):
         return
     came = _come(state._scene())
     if came is not None and distance <= came:
@@ -230,12 +230,12 @@ def at_distance(h, distance, seen_at=None, motion_blur=None, bottom=None, top=No
         seen_at = state._scene()._plays[-1].end
     _ANY[0] = True
     in_frame.release(h)
-    h._stands = Standing(seen_at, motion_blur, call_site(), came, from_there)
+    h._world_stands = Standing(seen_at, motion_blur, call_site(), came, from_there)
     _forget(h)
-    if h.__dict__.get("_distance") is None:
-        h._distance = ValueTracker(distance)
+    if h.__dict__.get("_world_distance") is None:
+        h._world_distance = ValueTracker(distance)
     else:
-        h._distance.set_value(distance)
+        h._world_distance.set_value(distance)
     return h
 
 
@@ -248,12 +248,12 @@ def move_to_distance(h, distance):
     from .handle import is_view
 
     v = _distance(distance, "move_to_distance(...)")
-    tracker = h.__dict__.get("_distance")
+    tracker = h.__dict__.get("_world_distance")
     if tracker is None or _is_flat(h):
         if at_line.is_shadow(h):
             return h
         _whole(h, "move_to_distance")
-        within = next((m for m in h.get_family()[1:] if m.__dict__.get("_distance") is not None), None)
+        within = next((m for m in h.get_family()[1:] if m.__dict__.get("_world_distance") is not None), None)
         raise ValueError(f"move_to_distance({distance!r}): {h!r} is flat, and stands at no distance to move from: say where it is "
                          "laid out first, `x.at_distance(20)`" + (
                              f". {within!r} in it has a distance of its own: move that one" if within is not None else ""))
@@ -262,7 +262,7 @@ def move_to_distance(h, distance):
         h._vs.view(tracker).set_value(v)
         return h
     at_line.stop(h)
-    if not at_line.is_shadow(h) and h.__dict__.get("_was") is None:
+    if not at_line.is_shadow(h) and h.__dict__.get("_world_was") is None:
         said = "..." if is_expr(v) else f"{v:g}"
         raise ValueError(f"move_to_distance({said}) of what no play has shown: it stands where it is laid out as it first shows. Write "
                          f"x.at_distance({said}) for that place, or move it by a play: "
@@ -283,8 +283,8 @@ def make_flat(h, method: str):
     _fixed_only(h, method)
     in_frame.release(h)
     for m in h.get_family():
-        if "_stands" in m.__dict__:
-            m._stands = None
+        if "_world_stands" in m.__dict__:
+            m._world_stands = None
         _forget(m)
     return h
 
@@ -297,7 +297,7 @@ def _fixed_only(h, method: str) -> None:
 
 def _forget(h) -> None:
     """What `h` was a copy of says nothing any more of how it stands."""
-    for name in ("_restood", "_was", "_copy_of"):
+    for name in ("_world_restood", "_world_was", "_world_copy_of"):
         h.__dict__.pop(name, None)
 
 
@@ -311,28 +311,28 @@ def copied(handle, memo: dict) -> None:
     line = None if state is None else state._scene()._plays[-1].end
 
     def goes_on(m, new) -> None:
-        if state is not None and not (m._stands is not None and _same_point(m._stands.at, line)):
-            new._was = _Was(m._distance, m.__dict__.get("_was"), line, new._distance.base)
+        if state is not None and not (m._world_stands is not None and _same_point(m._world_stands.at, line)):
+            new._world_was = _Was(m._world_distance, m.__dict__.get("_world_was"), line, new._world_distance.base)
 
     held = False
     for m in handle.get_family():
         new = memo.get(id(m))
         if new is None or new is m:
             continue
-        held = held or m.__dict__.get("_stands") is not None or "_restood" in m.__dict__
-        if state is not None and "_restood" in m.__dict__:
+        held = held or m.__dict__.get("_world_stands") is not None or "_world_restood" in m.__dict__
+        if state is not None and "_world_restood" in m.__dict__:
             _forget(new)
-            new._stands, new._copy_of = None, (repr(m), call_site())
-        elif (tracker := m.__dict__.get("_distance")) is not None and new.__dict__.get("_distance") is not tracker:
+            new._world_stands, new._world_copy_of = None, (repr(m), call_site())
+        elif (tracker := m.__dict__.get("_world_distance")) is not None and new.__dict__.get("_world_distance") is not tracker:
             goes_on(m, new)
     new = memo.get(id(handle))
-    if held or new is None or new is handle or (whole := _holder(handle)) is None or whole.__dict__.get("_stands") is None:
+    if held or new is None or new is handle or (whole := _holder(handle)) is None or whole.__dict__.get("_world_stands") is None:
         return
-    if "_restood" in whole.__dict__:
-        new._copy_of = repr(whole), call_site()
+    if "_world_restood" in whole.__dict__:
+        new._world_copy_of = repr(whole), call_site()
         return
-    now = whole._distance if state is None else state.state(whole._distance)
-    new._stands, new._distance = replace(whole._stands, inherited=True), ValueTracker(now.base)
+    now = whole._world_distance if state is None else state.state(whole._world_distance)
+    new._world_stands, new._world_distance = replace(whole._world_stands, inherited=True), ValueTracker(now.base)
     goes_on(whole, new)
 
 
@@ -363,7 +363,7 @@ def _line(stands: str, method: str):
             alone = [] if stands == FIXED else _outermost(h)
             to = FLAT if stands == WORLD else stands
             for m in alone or [h]:
-                m.__dict__["_restood"] = to
+                m.__dict__["_world_restood"] = to
             items = [Stand(m, to) for m in alone or [h]]
             return items[0] if len(items) == 1 else Parallel(*items)
         distance = _distance(distance, f"{method}(...)")
@@ -373,9 +373,9 @@ def _line(stands: str, method: str):
         _drawing(h, method)
         state = at_line.script()
         stand = Stand(h, WORLD, motion_blur, 0.0 if state is None else _came_to(state._scene(), distance, method), distance)
-        h.__dict__["_restood"] = WORLD
-        if (tracker := h.__dict__.get("_distance")) is None:
-            h._distance = ValueTracker(distance)
+        h.__dict__["_world_restood"] = WORLD
+        if (tracker := h.__dict__.get("_world_distance")) is None:
+            h._world_distance = ValueTracker(distance)
             return stand
         return Parallel(at_line.change(tracker, "set_value", (distance,)), stand)
 
@@ -384,22 +384,22 @@ def _line(stands: str, method: str):
 
 def _outermost(h) -> list:
     """`h`, or the outermost parts of it, where they were given a way of standing."""
-    if h.__dict__.get("_stands") is not None or "_restood" in h.__dict__:
+    if h.__dict__.get("_world_stands") is not None or "_world_restood" in h.__dict__:
         return [h]
     return [x for m in h.submobjects for x in _outermost(m)]
 
 
 def _is_flat(h) -> bool:
     """Whether `h` stands nowhere in the world as far as the script has come."""
-    return h.__dict__.get("_restood", WORLD if h.__dict__.get("_stands") is not None else FLAT) != WORLD
+    return h.__dict__.get("_world_restood", WORLD if h.__dict__.get("_world_stands") is not None else FLAT) != WORLD
 
 
 def _move(h, distance):
-    if h.__dict__.get("_distance") is None or _is_flat(h):
+    if h.__dict__.get("_world_distance") is None or _is_flat(h):
         return move_to_distance(h, distance)  # refuses
     distance = _distance(distance, "move_to_distance(...)")
     _told_behind(h, distance)
-    return at_line.change(h._distance, "set_value", (distance,))
+    return at_line.change(h._world_distance, "set_value", (distance,))
 
 
 LINES = {"at_distance": _line(WORLD, "at_distance"),
@@ -470,11 +470,11 @@ class _Layer:
 
     @property
     def first(self) -> Standing | None:
-        return self.handle.__dict__.get("_stands")
+        return self.handle.__dict__.get("_world_stands")
 
     @property
     def tracker(self):
-        return self.handle.__dict__.get("_distance")
+        return self.handle.__dict__.get("_world_distance")
 
     @property
     def site(self) -> tuple:
@@ -503,7 +503,7 @@ def _laid_alike(x, y) -> bool:
 
 def _laid_by(h) -> ValueTracker:
     """What says the distance that `h` was laid out at: its own, or that of the first of those it is a copy of."""
-    tracker, was = h._distance, h.__dict__.get("_was")
+    tracker, was = h._world_distance, h.__dict__.get("_world_was")
     while was is not None:
         tracker, was = was.tracker, was.before
     return tracker
@@ -518,7 +518,7 @@ def wanted(scene) -> bool:
     from .membership import reachable
 
     return _ANY[0] and (any(isinstance(it, Stand) and it.stands == WORLD for it in scene._timeline_items()) or any(
-        h.__dict__.get("_stands") is not None for h in reachable([*scene._handles, *scene._timeline_handles()])))
+        h.__dict__.get("_world_stands") is not None for h in reachable([*scene._handles, *scene._timeline_handles()])))
 
 
 def place(compiler) -> None:
@@ -562,7 +562,7 @@ def _handles(compiler) -> list:
 def _layers(compiler) -> list:
     out, by = [], {}
     for h in _handles(compiler):
-        if h.__dict__.get("_stands") is not None and id(h) not in by:
+        if h.__dict__.get("_world_stands") is not None and id(h) not in by:
             out.append(by.setdefault(id(h), _Layer(h)))
     for item, interval in compiler.stood_at:
         h = item.mobject
@@ -671,12 +671,12 @@ def _refuse_turned(compiler, layers: list, of: dict, pairs: list) -> None:
         target, old = getattr(it, "target_mobject", None), getattr(it, "mobjects", ())
         if target is None or not old or any(new is target for new, _ in pairs) or not isinstance(target, Mobject):
             continue
-        y = target if target.__dict__.get("_stands") is not None else _holder(target)
-        if y is None or y.__dict__.get("_stands") is None:
+        y = target if target.__dict__.get("_world_stands") is not None else _holder(target)
+        if y is None or y.__dict__.get("_world_stands") is None:
             continue
         x = standing(old[0]) or by.get(id(old[0]))
         if x is None or not _seen_alike(x, y, False):
-            refuse(old[0], target, getattr(it, "site", None) or y._stands.site)
+            refuse(old[0], target, getattr(it, "site", None) or y._world_stands.site)
 
 
 def _seen_alike(x: _Layer, h, shown: bool) -> bool:
@@ -687,7 +687,7 @@ def _seen_alike(x: _Layer, h, shown: bool) -> bool:
     y = _Layer(h)
     if x.first is None or x.steps or not _laid_alike(x, y):
         return False
-    begins, was, clips = h._distance.base, h.__dict__.get("_was"), x.tracker.node.clips()
+    begins, was, clips = h._world_distance.base, h.__dict__.get("_world_was"), x.tracker.node.clips()
     ends = clips[-1].end if clips else x.tracker.base
     ends = fold(ends[0]) if isinstance(ends, tuple) else ends
     if not _still(begins) or not _still(ends):
@@ -744,7 +744,7 @@ def _refuse_lost(handles: list, of: dict, root: Node, off) -> None:
     from .handle import family_nodes
 
     for h in handles:
-        if (made := h.__dict__.get("_copy_of")) is not None and any(
+        if (made := h.__dict__.get("_world_copy_of")) is not None and any(
                 _shown(n, root, off) and _layer_of(n, of) is None for n in family_nodes([h], "at_distance")):
             _refuse(f"{_said(h)} is a copy of {made[0]}, whose place before the camera a line after a play had changed, and does not "
                     "take that place over. Say where the copy stands: copy.at_distance(20), copy.fix_in_frame() or "
@@ -1025,7 +1025,7 @@ def _write(compiler, x: _Layer, moves: bool) -> None:
         for k, c in enumerate(cames[1:], 2):
             if c != cames[k - 2]:
                 came, up = None, X.where(node.read("world_choice") >= float(k), c, up)
-        value = _through(x.tracker, x.handle.__dict__.get("_was"))
+        value = _through(x.tracker, x.handle.__dict__.get("_world_was"))
         node.distance = value - up if came is None else value - came if came else value
     marks = _marks_beside(x, node)
     for mark in marks:  # as what they stand beside: an order by name holds between what stands alike
