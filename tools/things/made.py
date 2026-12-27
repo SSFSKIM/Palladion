@@ -43,6 +43,15 @@ def pixels(path):
     return np.asarray(ImagePaint(str(path)).pixels)[..., :3]
 
 
+def eye(points, at, out, broad, colour, height=1.0, pupil=.45):
+    """An eye set into a form: the form's own lump goes in behind it, and a ball of its own looks `out`, .28 of it before the lids. For a face of any kind.
+    `broad`: how wide it is seen between the lids. The form's points anew, and the ball."""
+    at, out, r = np.array(at), np.array(out), .56 * broad
+    near = np.clip(1.6 - np.linalg.norm(points - at, axis=1) / (.5 * broad), 0, 1)
+    look = P.ShaderMaterial("made.slang", "Eye", iris=tuple(float(v) ** 2.2 for v in colour), ahead=tuple(float(v) for v in out), pupil=pupil)
+    return points - near[:, None] * out * .75 * r, P.Sphere(radius=r * height, material=look).move_to((at - .62 * r * out) * height)
+
+
 def steeper(n, much):
     n = n * [much, much, 1]
     return n / np.linalg.norm(n, axis=-1, keepdims=True) * .5 + .5
@@ -54,7 +63,7 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
     rough = GLOSS[words.get("gloss", "dull")] if rough is None else rough
     d = np.load(folder / "thing.npz")
     uv = np.stack([d["uv"][:, 0], 1 - d["uv"][:, 1]], 1)
-    look, parts = dict(roughness=rough), list(json.loads((folder / "parts.json").read_text())) if (folder / "parts.json").exists() else []
+    look, parts = dict(roughness=rough) | (dict(metallic=1.0) if words.get("metal") else {}), list(json.loads((folder / "parts.json").read_text())) if (folder / "parts.json").exists() else []
     if shines := {k: v for k, w in enumerate(parts) for said, v in (SHINES | (shine or {})).items() if said in w and (folder / f"part-{k}.png").exists()}:
         paper = np.full(pixels(f"{name}/part-0.png").shape[:2], float(rough))
         for k, v in shines.items():
@@ -66,13 +75,18 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
     else:
         look["color"] = P.ImagePaint(f"{name}/{colour}" if deep == 1 else (255 * (pixels(f"{name}/{colour}") / 255.) ** deep).astype(np.uint8))
     c = np.load(folder / "coat.npz") if coat and (folder / "coat.npz").exists() else None
+    relief *= float(np.clip((rough - .1) / .25, 0, 1))  # what is polished has none
     if c is None and relief and (folder / "relief.png").exists():
         look["normal"] = P.ImagePaint(pixels(f"{name}/relief.png") if relief == 1 else (255 * steeper(pixels(f"{name}/relief.png") / 127.5 - 1, relief) + .5).astype(np.uint8))
     form = d if c is None else c  # the form under a coat is calmer
-    skin = P.Mesh(form["points"] * height, d["faces"], normals=form["normals"], uvs=uv, **look | surface)
+    places, balls = form["points"], []
+    for e in json.loads((folder / "eyes.json").read_text()) if (folder / "eyes.json").exists() and not inside else ():
+        places, ball = eye(places, height=height, **e)
+        balls.append(ball)
+    skin = P.Mesh(places * height, d["faces"], normals=form["normals"], uvs=uv, **look | surface)
     down = height * float(form["points"][np.unique(d["faces"])][:, 2].min())  # it stands on its lowest point
     if c is None:
-        return P.Group(skin).shift((0, 0, -down))
+        return P.Group(skin, *balls).shift((0, 0, -down))
     if "along" in c.files:
         many = min(len(c["size"]), int(len(c["size"]) * min(1.0, float(np.median(c["size"])) * seen * high / 6)))  # one of six pixels at least
         points, faces = leaf()
@@ -82,7 +96,7 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
         rows = P.Rows(place=c["place"][:many] * height, turn=c["turn"][:many], size=c["size"][:many] * height,
                       **{f"{n}{i}": up(c[v][:many, i], v, i) for n, v, w in (("u", "uv", 2), ("v", "along", 2), ("w", "across", 2), ("n", "skin", 3)) for i in range(w)})
         print(f"{folder.name}: {many} leaves")
-        return P.Group(skin, P.Copies(wear, rows)).shift((0, 0, -down))
+        return P.Group(skin, *balls, P.Copies(wear, rows)).shift((0, 0, -down))
     own = 2 * thick * seen * high  # pixels
     wider = max(1.0, .7 / own)
     many = int(len(c["size"]) / wider)
@@ -98,4 +112,4 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
         rows = P.Rows(place=c["place"][one] * height, turn=c["turn"][one], size=c["size"][one] * height,
                       **{f"{n}{i}": c[v][one, i] if n == "n" else c[v][one, i] ** deep for n, v in (("a", "root"), ("b", "tip"), ("n", "skin")) for i in range(3)})
         coats.append(P.Copies(hair, rows))
-    return P.Group(skin, *coats).shift((0, 0, -down))
+    return P.Group(skin, *balls, *coats).shift((0, 0, -down))

@@ -28,9 +28,9 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "gen-things")]
 import onto  # noqa: E402
 from comfy import ROOT, Comfy, Graph  # noqa: E402
-from glbs import normals_of, one_piece, read, round_eyes, smoothed  # noqa: E402
+from glbs import eyes_of, normals_of, one_piece, read, smoothed  # noqa: E402
 
-EVEN = "Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."
+EVEN = "Cross-polarised photograph: no shine, no highlights, no reflections anywhere, only the plain colours of the surface. Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."
 HOLD = "exactly the same position, outline, pose, size and framing: nothing moves, nothing is added"
 SHEET = (
     "The first picture is a sheet with {n} views of one computer model of {what}, turned a little from view to view. Make each view a real photograph of the same single subject, in exactly the same place "
@@ -461,15 +461,21 @@ def relief(texture, points, faces, uv, deep=.0045, broad=.006):
     return picture((n / np.linalg.norm(n, axis=-1, keepdims=True) * .5 + .5) * 255 + .5)
 
 
-def balls(folder):
-    """The eyes as balls, where the words of a part say "eye"."""
-    words = json.loads((folder / "parts.json").read_text())
+def eyes(folder):
+    """eyes.json: where an eye goes, how broad, and the colour round its pupil; the generator's own are lumps with a painted glint. From the part whose words say "eye"."""
+    words, out = json.loads((folder / "parts.json").read_text()), []
+    d, photo = np.load(folder / "thing.npz"), np.asarray(Image.open(folder / "photo.png").convert("RGB"), np.float32) / 255
     for k, w in enumerate(words):
         if "eye" in w and (folder / f"part-{k}.png").exists():
-            d = dict(np.load(folder / "thing.npz"))
             much = onto.sampled(np.asarray(Image.open(folder / f"part-{k}.png").convert("L"), np.float32) / 255, *d["uv"].T)[:, 0]
-            d["points"], d["normals"] = round_eyes(d["points"], d["faces"], much)
-            np.savez(folder / "thing.npz", **d)
+            seen = onto.sampled(photo, *d["uv"].T)
+            for eye in eyes_of(d["points"], d["faces"], much, seen @ [.3, .59, .11]):
+                near = np.linalg.norm(d["points"] - eye["at"], axis=1) < .5 * eye["broad"]
+                c, l = seen[near], (seen[near] @ [.3, .59, .11])
+                lo, hi = np.quantile(l, [.25, .6])  # neither the pupil nor the glint
+                out.append(eye | dict(colour=np.median(c[(l >= lo) & (l <= hi)], 0).round(3).tolist()))
+    (folder / "eyes.json").write_text(json.dumps(out))
+    print("   eyes", [(e["at"], e["broad"], e["colour"]) for e in out], flush=True)
 
 
 def bare(folder, apart, size=4096):
@@ -493,7 +499,7 @@ def bare(folder, apart, size=4096):
         layers.add(camera, colours.clip(0, 255), there, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there), over=p["over"])
     texture, sure = layers.texture(np.asarray(Image.open(folder / "first.png")).astype(np.float32))
     picture(texture).save(folder / "texture.png"), picture(sure * 255).save(folder / "sure.png"), relief(texture, points, faces, uv).save(folder / "relief.png")
-    balls(folder)
+    eyes(folder)
     print(f"{folder.name} {time.time() - t0:4.0f} s  the light taken out", flush=True)
 
 
