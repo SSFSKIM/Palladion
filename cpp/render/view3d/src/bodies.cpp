@@ -69,6 +69,10 @@ using U = std::uint32_t;
 using Bytes = std::uint64_t;
 using enum gpu::Access;
 constexpr U cs = gpu::kStageCompute;
+using V3 = std::array<double, 3>;
+double dot(const V3& a, const V3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+V3 cross(const V3& a, const V3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+V3 operator*(double s, const V3& a) { return {s * a[0], s * a[1], s * a[2]}; }
 
 const FrameData& data_of(const void* frame) {
   const auto* v = regions::FrameContext::from(frame).producers.view.get();
@@ -240,11 +244,23 @@ constexpr U kGroup3 = 4;
 constexpr U kGrids = 3;                         // each half as fine as the one before
 constexpr std::array kSpreads{4, 6, 6};         // over the finest's blocks, half of them of either kind; between these what goes through the air
 constexpr std::array<U, kGrids> kFirst{0, 6, 8};  // and over the coarser ones', before
+constexpr double kSideways = 12;                // optical depths
 struct LightHead {
   Lamps lamps;
   U clouds, pad[3];
 };
 static_assert(sizeof(LightHead) == 352);
+struct CastFrame {  // cloud_light.slang's Cast
+  float middle[3], texel, across[3];
+  U size;
+  float down[3];
+  U at;
+  float way[3], metres;
+  U work;
+  float soft;
+  U pad[2];
+};
+static_assert(sizeof(CastFrame) == 80);
 struct LightPush {
   Bytes head, work;
   U cloud, colour;
@@ -252,8 +268,8 @@ struct LightPush {
   Bytes form, mood, noise, from, density, linear, to, pairs, moved;
 };
 static_assert(sizeof(LightPush) == shaders::push::cloud_light::g::size);
-enum LightEntry : U { Thick, Pairs, Reach, Coarse, Up, Down, Spread, Cross, First, Look };
-constexpr const char* kLightEntries[] = {"csThick", "csPairs", "csReach", "csCoarse", "csUp", "csDown", "csSpread", "csCross", "csFirst", "csLook"};
+enum LightEntry : U { Thick, Pairs, Reach, Coarse, Up, Down, Spread, Cross, First, Look, AsSeen, Soft };
+constexpr const char* kLightEntries[] = {"csThick", "csPairs", "csReach", "csCoarse", "csUp", "csDown", "csSpread", "csCross", "csFirst", "csLook", "csCast", "csSoft"};
 enum LightSlot : U { LightStream, Work, DensityPairs, PictureA };
 enum LightPart : U { LightPicture, ReachPicture };
 struct LightStep {
@@ -291,7 +307,7 @@ Sizes light_sizes(const SizeContext& c) {
   }
   const CloudLights lights = cloud_lights(scene, cloud_atlas(scene), step);
   const std::array<U, 2> all{lights.width, lights.height()};
-  s.slots = {sizeof(LightHead) + lights.grids.size() * sizeof(CloudRecord), lights.floats * sizeof(float), 0, 0};
+  s.slots = {sizeof(LightHead) + lights.grids.size() * sizeof(CloudRecord) + lights.casts.size() * sizeof(CastFrame), lights.floats * sizeof(float), 0, 0};
   s.extents = {{0, 0}, {0, 0}, all, all};
   s.counts = {{"cells", lights.floats, std::nullopt}};
   return s;
@@ -320,6 +336,16 @@ void light_cpu(const CpuContext& c) {
     r.moods |= not_its_own(scene, lamps, d) << 4;
     std::memcpy(to, &r, sizeof r), to += sizeof r;
   }
+  for (const auto& of : lights.casts) {
+    const auto put = [](float (&to)[3], const std::array<double, 3>& v) { std::ranges::transform(v, to, [](double x) { return float(x); }); };
+    CastFrame r{};
+    put(r.middle, of.middle), put(r.across, of.across), put(r.down, of.down), put(r.way, of.way);
+    r.texel = float(of.texel), r.metres = float(of.metres), r.size = of.width | of.height << 16, r.at = of.x | of.y << 16, r.work = U(of.work / 4);
+    // Light that is thrown about gets sideways by about so many throws' ways, as it goes on.
+    const double thick = scene.densities[lights.grids[of.grid].density].amount;
+    r.soft = float(std::clamp(kSideways / std::max(thick * of.metres * of.texel, 1e-9), 1., .2 * std::max(of.width, of.height)));
+    std::memcpy(to, &r, sizeof r), to += sizeof r;
+  }
 }
 void light_record(RecordContext& c) {
   const scene::Scene3& scene = *data_of(c.frame).source->scene3;
@@ -346,6 +372,7 @@ void light_record(RecordContext& c) {
   if (s.entry == First || s.entry == Look) handle(p.to);
   for (U k = 0; k < lights.grids.size(); ++k) {
     const auto& g = lights.grids[k];
+    if (g.bare && s.entry != Thick && !(s.entry == Pairs && !s.colour)) continue;
     p.cloud = k, p.work = work + g.work * sizeof(float);
     std::array<U, 3> n = g.cells;
     if (s.entry == Coarse || s.entry == Cross || s.entry == Up || s.entry == Down || s.entry == Spread) {
@@ -362,6 +389,11 @@ void light_record(RecordContext& c) {
       e->dispatch(c.pipelines[s.entry], &p, sizeof p, n[0], n[1], n[2]);
     }
   }
+  if (s.entry == Coarse || s.entry == Look)  // the clouds as the suns see them, beside what the pass does: in floats, then in the picture
+    for (U k = 0; k < lights.casts.size(); ++k) {
+      p.cloud = lights.casts[k].grid, p.colour = k, p.work = work;
+      e->dispatch(c.pipelines[s.entry == Coarse ? AsSeen : Soft], &p, sizeof p, (lights.casts[k].width + 7) / 8, (lights.casts[k].height + 7) / 8, 1);
+    }
   e->end();
 }
 
@@ -381,7 +413,7 @@ struct WalkHead {
   U size[2];
   U walked, clouds_at;
   float wide, shown;
-  U met_at, pad[3];
+  U met_at, casts_at, others_at, pad;
 };
 static_assert(sizeof(WalkHead) == 128);
 struct WalkPush {
@@ -396,10 +428,97 @@ enum Param : U { View, Clouds, Step, Set, Divide, Light };
 enum WalkPort : U { Shapes, Noise, Sent, InClouds };
 AirPicture picture_of(const FrameData& f) { return {f.width, f.height, 0}; }
 template <class Context>
-BodyArea area_of(const Context& c) {
+std::shared_ptr<const BodyArea> area_of(const Context& c) {
   const Node& n = *c.nodes.front();
-  auto all = body_areas(*data_of(c.frame).source, picture_of(data_of(c.frame)), n.params[Step].u);
-  return std::move(all.at(n.params[Set].u));
+  const auto all = body_areas(*data_of(c.frame).source, picture_of(data_of(c.frame)), n.params[Step].u);
+  return {all, &all->at(n.params[Set].u)};
+}
+// Which clouds of a frame stand between those of a walk and the suns.
+struct Others {
+  std::vector<CastRecord> casts;          // `suns` of each of the frame's clouds that stands in another's light
+  std::vector<U> of;                      // these, twice and 1 more for the second sun: first the first cloud's of the walk, and so on
+  std::vector<std::array<U, 2>> each;     // of the walk's: how many, and from which on
+};
+Others others_of(const scene::FrameDescription& d, const CloudAtlas& atlas, const CloudLights& lit, std::span<const U> walked, U step) {
+  Others out;
+  out.each.assign(walked.size(), {0, 0});
+  if (lit.casts.empty()) return out;
+  const scene::Scene3& s = *d.scene3;
+  const Chosen lamps = chosen(s, step);
+  struct Seen {
+    std::array<std::array<double, 4>, 3> to;  // CastRecord's
+    std::array<double, 3> long_;              // these rows' lengths
+    const CloudLights::Cast* cast;
+    const Density* of;
+    U record;                                 // of `casts`, once somebody asks; ~0: nobody has
+  };
+  std::vector<Seen> seen;
+  struct Stands {
+    V3 middle, half[3];
+    double round;
+  };
+  std::vector<Stands> stands;
+  std::size_t nth = 0;
+  for (const Density& o : s.densities) {
+    if (o.kind != Density::Kind::Cloud) continue;
+    const U grid = lit.of[nth];
+    const auto& form = atlas.grids[atlas.of[nth++]];
+    const auto& p = pose_at(o, step);
+    Stands one{};
+    for (std::size_t c = 0; c < 3; ++c) {
+      one.middle[c] = p.at[c] - s.origin[c];
+      for (std::size_t a = 0; a < 3; ++a) {
+        const double half = .5 * form.cells[a] * form.cell;
+        one.half[a][c] = half * p.turn[4 * a + c], one.middle[c] += (form.low[a] + half) * p.turn[4 * a + c];
+      }
+    }
+    one.round = std::sqrt(dot(one.half[0], one.half[0]) + dot(one.half[1], one.half[1]) + dot(one.half[2], one.half[2]));
+    stands.push_back(one);
+    const auto in = air_inverse(d, o, step);
+    const U left_out = not_its_own(s, lamps, o);
+    for (U k = 0; k < lit.suns; ++k) {
+      if (left_out >> k & 1) continue;
+      const auto& of = lit.casts[std::size_t(grid) * lit.suns + k];
+      Seen v{{}, {}, &of, &o, ~0u};
+      const V3* rows[3] = {&of.across, &of.down, &of.way};
+      for (std::size_t r = 0; r < 3; ++r) {
+        const double by = (r == 2 ? -1 : 1 / of.texel) / (form.cell * lit.grids[grid].across);
+        for (std::size_t j = 0; j < 4; ++j)
+          for (std::size_t c = 0; c < 3; ++c) v.to[r][j] += by * (*rows[r])[c] * (in[c][j] - (j == 3 ? form.low[c] + .5 * form.cells[c] * form.cell : 0));
+        v.long_[r] = std::sqrt(v.to[r][0] * v.to[r][0] + v.to[r][1] * v.to[r][1] + v.to[r][2] * v.to[r][2]);
+      }
+      v.to[0][3] += .5 * of.width, v.to[1][3] += .5 * of.height;
+      if (v.long_[0] > 0) seen.push_back(v);
+    }
+  }
+  for (std::size_t n = 0; n < walked.size(); ++n) {
+    const Density& c = s.densities[walked[n]];
+    out.each[n][1] = U(out.of.size());
+    if (!c.lit) continue;
+    const Stands& at = stands[std::size_t(std::count_if(s.densities.data(), &c, [](const Density& x) { return x.kind == Density::Kind::Cloud; }))];
+    const U left_out = not_its_own(s, lamps, c);
+    for (Seen& v : seen) {
+      if (v.of == &c || left_out >> v.cast->sun & 1) continue;
+      const auto apart = [&](std::size_t r, double low, double high) {  // whether all of it lies beside the picture, or before what it shows
+        const double m = dot({v.to[r][0], v.to[r][1], v.to[r][2]}, at.middle) + v.to[r][3];
+        if (m + v.long_[r] * at.round < low || m - v.long_[r] * at.round > high) return true;
+        double wide = 0;
+        for (const V3& h : at.half) wide += std::fabs(dot({v.to[r][0], v.to[r][1], v.to[r][2]}, h));
+        return m + wide < low || m - wide > high;
+      };
+      const auto& cells = lit.grids[v.cast->grid].cells;
+      if (apart(0, 0, v.cast->width) || apart(1, 0, v.cast->height) || apart(2, -.5 * std::hypot(cells[0], cells[1], cells[2]), INFINITY)) continue;
+      if (v.record == ~0u) {
+        v.record = U(out.casts.size());
+        CastRecord r{};
+        for (std::size_t i = 0; i < 3; ++i) std::ranges::transform(v.to[i], r.to[i], [](double x) { return float(x); });
+        r.at[0] = v.cast->x, r.at[1] = v.cast->y, r.size[0] = v.cast->width, r.size[1] = v.cast->height;
+        out.casts.push_back(r);
+      }
+      out.of.push_back(2 * v.record + v.cast->sun), ++out.each[n][0];
+    }
+  }
+  return out;
 }
 constexpr Bytes listed(std::size_t tiles) { return (tiles + kPerRow - 1) / kPerRow * kPerRow * sizeof(U); }
 
@@ -411,21 +530,25 @@ Sizes walk_sizes(const SizeContext& c) {
     s.error = "the bodies are not the frame's";
     return s;
   }
-  const BodyArea a = area_of(c);
+  const auto area = area_of(c);
+  const BodyArea& a = *area;
   if (a.width != c.width || a.height != c.height) {
     s.error = "the bodies' picture is " + std::to_string(c.width) + " by " + std::to_string(c.height) + ", and the view's asks for " + std::to_string(a.width) + " by " + std::to_string(a.height);
     return s;
   }
   if (const bool lit = lights(*f.source->scene3); lit != (n.inputs[InClouds][0].from == Input::From::Node) || (lit && n.params[Light].hash != scene::clouds_light_hash(*f.source->scene3, n.params[Step].u)))
     s.error = "the light in the bodies is not the frame's";
-  s.slots = {sizeof(WalkHead) + listed(a.list.size()) + a.clouds.size() * sizeof(CloudRecord) + sizeof(Lamps) + (a.of_tile.size() + a.met.size()) * sizeof(U)};
+  const CloudAtlas atlas = cloud_atlas(*f.source->scene3);
+  const Others others = others_of(*f.source, atlas, cloud_lights(*f.source->scene3, atlas, n.params[Step].u), a.clouds, n.params[Step].u);
+  s.slots = {sizeof(WalkHead) + listed(a.list.size()) + a.clouds.size() * sizeof(CloudRecord) + sizeof(Lamps) + others.casts.size() * sizeof(CastRecord) + (others.of.size() + a.of_tile.size() + a.met.size()) * sizeof(U)};
   s.counts = {{"tiles", (a.list.size() + kPerRow - 1) / kPerRow, 1}};
   return s;
 }
 void walk_cpu(const CpuContext& c) {
   const FrameData& f = data_of(c.frame);
   const scene::Scene3& scene = *f.source->scene3;
-  const BodyArea a = area_of(c);
+  const auto area = area_of(c);
+  const BodyArea& a = *area;
   const U step = c.nodes.front()->params[Step].u;
   const AirSight e = walk_sight(*f.source, picture_of(f), a);
   WalkHead h{};
@@ -439,29 +562,38 @@ void walk_cpu(const CpuContext& c) {
   h.size[0] = a.width, h.size[1] = a.height, h.walked = a.walked;
   h.wide = float(2. * a.divide / f.width * std::hypot(e.across[0], e.across[1], e.across[2])), h.shown = a.shown;
   h.clouds = U(a.clouds.size()), h.clouds_at = U((sizeof h + listed(a.list.size())) / sizeof(U));
-  h.met_at = h.clouds_at + U((a.clouds.size() * sizeof(CloudRecord) + sizeof(Lamps)) / sizeof(U));
+  const CloudAtlas atlas = cloud_atlas(scene);
+  const CloudLights lit = cloud_lights(scene, atlas, step);
+  const Others others = others_of(*f.source, atlas, lit, a.clouds, step);
+  h.casts_at = h.clouds_at + U((a.clouds.size() * sizeof(CloudRecord) + sizeof(Lamps)) / sizeof(U));
+  h.others_at = h.casts_at + U(others.casts.size() * sizeof(CastRecord) / sizeof(U));
+  h.met_at = h.others_at + U(others.of.size());
   std::byte* to = c.stream[0].data();
   std::memcpy(to, &h, sizeof h), to += sizeof h;
   std::memset(to, 0xff, listed(a.list.size()));
   std::memcpy(to, a.list.data(), a.list.size() * sizeof(U)), to += listed(a.list.size());
-  const CloudAtlas atlas = cloud_atlas(scene);
   const double exposure = 1 / (1.2 * std::exp2(double(f.source->view->exposure_ev100)));  // prepare.cpp's
-  const CloudLights lit = cloud_lights(scene, atlas, step);
   Lamps lamps{};
   const double level = lit.grids.empty() ? 0 : put_lamps(scene, step, {scene.origin[0], scene.origin[1], scene.origin[2]}, lamps);
   std::vector<U> which(scene.densities.size());  // of the frame's clouds each is
   U clouds = 0;
   for (std::size_t k = 0; k < which.size(); ++k) which[k] = clouds, clouds += scene.densities[k].kind == Density::Kind::Cloud;
-  for (const Density* const one : a.clouds) {
-    const Density& d = *one;
-    const U k = which[std::size_t(one - scene.densities.data())], own = lit.grids.empty() ? CloudLights::kNone : lit.of[k];
-    CloudRecord r = record_of(d, atlas.grids[atlas.of[k]], air_inverse(*f.source, d, step), lit, own == CloudLights::kNone ? nullptr : &lit.grids[own]);
+  for (std::size_t n = 0; n < a.clouds.size(); ++n) {
+    const Density& d = scene.densities[a.clouds[n]];
+    const U k = which[a.clouds[n]];
+    CloudRecord r = record_of(d, atlas.grids[atlas.of[k]], air_inverse(*f.source, d, step), lit, d.lit ? &lit.grids[lit.of[k]] : nullptr);
+    const auto& [many, first] = others.each[n];
+    r.others = many, r.others_at = first;
     const double shown = d.domain == schema::RadiometricDomain::DisplayReferred ? 1. : exposure;
     if (d.lit) r.level = float(level * shown);
     else for (float& v : r.colour) v = float(v * shown);
     std::memcpy(to, &r, sizeof r), to += sizeof r;
   }
   std::memcpy(to, &lamps, sizeof lamps), to += sizeof lamps;
+  if (!others.of.empty()) {
+    std::memcpy(to, others.casts.data(), others.casts.size() * sizeof(CastRecord)), to += others.casts.size() * sizeof(CastRecord);
+    std::memcpy(to, others.of.data(), others.of.size() * sizeof(U)), to += others.of.size() * sizeof(U);
+  }
   std::memcpy(to, a.of_tile.data(), a.of_tile.size() * sizeof(U)), to += a.of_tile.size() * sizeof(U);
   if (!a.met.empty()) std::memcpy(to, a.met.data(), a.met.size() * sizeof(U));
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += c.stream[0].size();
@@ -496,6 +628,7 @@ ParamDecl param(const char* name, ParamType type, bool shape = false) {
   return p;
 }
 constexpr U kWide = 4096, kMostSide = 16384, kMostAlong = 160;  // of pictures that hold grids, in texels; and of a cloud of soft balls, in cells
+constexpr double kMostSeen = 254;  // texels of a side of the picture of a cloud as a sun sees it
 constexpr double kMostCells = 3.5e6, kLeastCells = 2.5e4, kLongest = 480, kFinest = .25;  // of one form; and of a billow, below which there is nothing to see
 // Puts a form into the atlas, below those that are there: how long its cells are, how many it has, and where.
 void lay(CloudAtlas& out, CloudAtlas::Grid& g, const std::array<double, 3>& lo, const std::array<double, 3>& hi, double least, double most) {
@@ -516,6 +649,48 @@ void lay(CloudAtlas& out, CloudAtlas::Grid& g, const std::array<double, 3>& lo, 
   g.x = 0, g.y = out.height;
   out.width = std::max(out.width, g.per_row * g.cells[0]);
   out.height += (g.cells[2] + g.per_row - 1) / g.per_row * g.cells[1];
+}
+// How one stands toward the suns, and how thick it is for its size: what its light follows from.
+struct Stands {
+  U form;
+  const Density* of;
+  std::array<double, 10> how;
+};
+// The grids as each sun sees them, shelf by shelf below the others, and their floats after those of the others. A texel is a cell, if so
+// there are not too many of them.
+void put_casts(CloudLights& out, const CloudAtlas& atlas, std::span<const Stands> all, const Chosen& lamps, U step) {
+  U x = 0, high = 0;
+  for (U n = 0; n < out.grids.size(); ++n)
+    for (U k = 0; k < out.suns; ++k) {
+      const auto& g = out.grids[n];
+      const auto& p = pose_at(*all[n].of, step);
+      // The way to the sun in the grid's cells: its map's inverse, whose rows are these over its volume.
+      const auto column = [&](std::size_t c) { return V3{p.turn[4 * c], p.turn[4 * c + 1], p.turn[4 * c + 2]}; };
+      const V3 a = column(0), b = column(1), c = column(2), to = V3{lamps.suns[k]->value.at(step).direction[0], lamps.suns[k]->value.at(step).direction[1], lamps.suns[k]->value.at(step).direction[2]};
+      const double volume = dot(a, cross(b, c)), cell = atlas.grids[all[n].form].cell * g.across;
+      CloudLights::Cast of{.grid = n, .sun = k};
+      if (std::fabs(volume) > 0) {
+        V3 way{dot(cross(b, c), to) / volume, dot(cross(c, a), to) / volume, dot(cross(a, b), to) / volume};
+        const double cells = std::sqrt(dot(way, way)) / cell;  // a metre
+        way = 1 / (cells * cell) * way;
+        const V3 beside = std::fabs(way[2]) < .9 ? V3{0, 0, 1} : V3{1, 0, 0};
+        V3 across = cross(beside, way);
+        across = 1 / std::sqrt(dot(across, across)) * across;
+        const V3 down = cross(way, across);
+        const auto wide = [&](const V3& v) { return std::fabs(v[0]) * g.cells[0] + std::fabs(v[1]) * g.cells[1] + std::fabs(v[2]) * g.cells[2]; };
+        of.texel = std::max({1., wide(across) / kMostSeen, wide(down) / kMostSeen});
+        of.width = U(std::ceil(wide(across) / of.texel)) + 2, of.height = U(std::ceil(wide(down) / of.texel)) + 2;
+        of.across = across, of.down = down, of.way = way, of.metres = 1 / cells;
+      } else {
+        of.width = of.height = 2, of.texel = of.metres = 1, of.across = {1, 0, 0}, of.down = {0, 1, 0}, of.way = {0, 0, 1};
+      }
+      for (std::size_t i = 0; i < 3; ++i) of.middle[i] = .5 * g.cells[i];
+      if (x + of.width > kWide) x = 0, out.below += high, high = 0;
+      of.x = x, of.y = out.rows * std::max(out.suns, 1u) + out.below, of.work = out.floats;
+      x += of.width, high = std::max(high, of.height), out.width = std::max(out.width, x), out.floats += (4 * Bytes(of.width) * of.height + 63) / 64 * 64;
+      out.casts.push_back(of);
+    }
+  out.below += high;
 }
 }  // namespace
 
@@ -570,21 +745,16 @@ CloudLights cloud_lights(const scene::Scene3& s, const CloudAtlas& atlas, U step
   if (!lights(s)) return out;
   const Chosen lamps = chosen(s, step);
   out.suns = U(lamps.suns.size()), out.panels = U(lamps.panels.size());
-  // How one stands toward the suns, and how thick it is for its size: what its light follows from.
-  struct Stands {
-    U form;
-    const Density* of;
-    std::array<double, 10> how;
-  };
   std::vector<Stands> all;
   double cells = 0;
   std::size_t at = 0;
+  const bool others = std::ranges::count_if(s.densities, [](const Density& d) { return d.kind == Density::Kind::Cloud; }) > 1;
   for (U k = 0; k < s.densities.size(); ++k) {
     const Density& d = s.densities[k];
     if (d.kind != Density::Kind::Cloud) continue;
     const U form = atlas.of[at++];
     out.of.push_back(CloudLights::kNone);
-    if (!d.lit) continue;
+    if (!d.lit && !others) continue;
     const auto& turn = pose_at(d, step).turn;
     Stands one{form, &d, {}};
     double size = 0;
@@ -592,7 +762,7 @@ CloudLights cloud_lights(const scene::Scene3& s, const CloudAtlas& atlas, U step
     for (std::size_t c = 0; c < 9; ++c) one.how[c] = double(turn[c / 3 * 4 + c % 3]) / std::max(size, 1e-300);
     one.how[9] = std::log(std::max(double(d.amount) * size, 1e-300));
     const auto same = std::ranges::find_if(all, [&](const Stands& o) {
-      if (out.panels || o.form != form || o.of->lamps != d.lamps || o.of->color != d.color) return false;
+      if (out.panels || o.form != form || o.of->lit != d.lit || o.of->lamps != d.lamps || (d.lit && o.of->color != d.color)) return false;
       for (std::size_t c = 0; c < one.how.size(); ++c)
         if (std::fabs(o.how[c] - one.how[c]) > 1e-4) return false;
       return true;
@@ -600,11 +770,11 @@ CloudLights cloud_lights(const scene::Scene3& s, const CloudAtlas& atlas, U step
     out.of.back() = U(same - all.begin());
     if (same != all.end()) continue;
     const auto& of = atlas.grids[form];
-    all.push_back(one), out.grids.push_back({.density = k}), cells += double(of.cells[0]) * of.cells[1] * of.cells[2];
+    all.push_back(one), out.grids.push_back({.density = k, .bare = !d.lit}), cells += double(of.cells[0]) * of.cells[1] * of.cells[2];
   }
   // Light gets coarser together until there is room for all.
   for (U across = cells <= kFine ? 1 : cells <= kHalf ? 2 : 3;; ++across) {
-    out.width = out.rows = 0, out.floats = 0;
+    out.width = out.rows = out.below = 0, out.floats = 0, out.casts.clear();
     for (std::size_t n = 0; n < out.grids.size(); ++n) {
       CloudLights::Grid& g = out.grids[n];
       const auto& of = atlas.grids[all[n].form];
@@ -618,6 +788,7 @@ CloudLights cloud_lights(const scene::Scene3& s, const CloudAtlas& atlas, U step
       const Bytes many = Bytes(g.cells[0]) * g.cells[1] * g.cells[2];
       out.floats += ((many * (1 + out.suns + (out.panels ? 3 : 0)) + 3) / 4 * 4 + 20 * coarser + 63) / 64 * 64;
     }
+    if (others) put_casts(out, atlas, all, lamps, step);
     if (out.height() <= kMostSide) return out;
     if (across > 16) throw std::invalid_argument("the clouds of one frame that are lit are more than there is room for");
   }
@@ -632,8 +803,9 @@ std::array<Input, 2> add_cloud_shapes(GraphBuilder& b, const scene::Scene3& s, c
 std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& d, U step) {
   const scene::Scene3& s = *d.scene3;
   std::vector<NodeRef> out;
-  const auto areas = body_areas(d, {16, 16, 0}, step);  // whose size no kind asks
-  if (areas.empty() || areas[0].shader) return out;  // clouds come first
+  const auto all_of = body_areas(d, {16, 16, 0}, step);  // whose size no kind asks
+  const auto& areas = *all_of;
+  if (areas.empty() || areas[0].drawn()) return out;  // clouds come first
   const CloudAtlas atlas = cloud_atlas(s);
   const auto [shapes, noise] = add_cloud_shapes(b, s, atlas);
   const Input sent = Input::of(b.add(kCloudSent, {}));
@@ -642,9 +814,11 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
   if (lights(s)) {
     const CloudLights all = cloud_lights(s, atlas, step);
     lit = scene::clouds_light_hash(s, step);
-    in = Input::of(b.add(kCloudLight, {Value::of(lit), Value::u32(step), Value::u32(all.width), Value::u32(all.height())}, {{shapes}, {noise}}));
+    U first = 0;  // of the steps with this light, which is made once then
+    while (first < step && scene::clouds_light_hash(s, first) != lit) ++first;
+    in = Input::of(b.add(kCloudLight, {Value::of(lit), Value::u32(first), Value::u32(all.width), Value::u32(all.height())}, {{shapes}, {noise}}));
   }
-  for (U k = 0; k < areas.size() && !areas[k].shader; ++k)
+  for (U k = 0; k < areas.size() && !areas[k].drawn(); ++k)
     out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(areas[k].step), Value::u32(k), Value::u32(areas[k].divide), Value::of(lit)}, {{shapes}, {noise}, {sent}, {in}}));
   return out;
 }
@@ -801,7 +975,8 @@ void register_bodies(Registry& r) {
   };
   w.exec.sizes = walk_sizes, w.exec.cpu = walk_cpu, w.exec.record = walk_record;
   w.exec.outputs = [](const SizeContext& c) {
-    const BodyArea a = area_of(c);
+    const auto area = area_of(c);
+  const BodyArea& a = *area;
     return std::vector<std::vector<Bytes>>{{0, a.places() + a.walked * kBodyTileBytes}};
   };
   add(r, std::move(walk), std::move(w));

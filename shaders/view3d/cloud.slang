@@ -6,7 +6,9 @@
 //   mood    how torn it is there, 0 round heads to 1 threads, and how thin, that as its square root
 //   moved   of a cloud that grows: how far what is there has come from its place in the full-grown one, in cells; its own slice's
 //   noise   the heads that stand on that, and what frays their edges (cloud_noise.slang), the same for all clouds
-//   light   what the cloud's own mist sends on of the light that has been thrown about in it (cloud_light.slang)
+//   light   what the cloud's own mist sends on of the light that has been thrown about in it (cloud_light.slang), and how much of
+//           that came from the suns; and below all these, of a frame with more than one cloud, each as a sun sees it: how much of
+//           it lies on a line, from where to where, and what of light that is thrown about gets by there
 //   reach   how much cloud lies between a place and each sun, as an optical depth
 #pragma once
 struct Cloud {
@@ -27,7 +29,7 @@ struct Cloud {
     uint litRows;
     float soft;       // over how many billows below its surface it comes to its whole thickness
     float floor;      // where all of it ends below, in cells
-    uint pad0, pad1;
+    uint others, othersAt;  // how many clouds stand between it and a sun, and where the first of those is told
 };
 struct SliceGrid {
     uint3 cells;
@@ -211,6 +213,28 @@ struct CloudLamps {
         return max(mean + rise * d.z + fill * (1.0 + 1.5 * dot(lean, d)), 0.0);
     }
 };
+// A cloud that stands in others' light, for one sun: from the view's world to its picture as that sun sees it, in texels, and
+// away from the sun, in cells of its light's grid.
+struct CloudCast { float4 to[3]; uint2 at, size; };
+struct CloudShade {
+    float2 depth;  // toward each sun
+    float2 soft;   // what of light that is thrown about on that way comes, 0 to 1
+};
+// What the clouds between a place and the suns take of their light. `of`: which, one after the other, twice as much and 1 for the second sun.
+CloudShade cloudOthers(DescriptorHandle<Texture2D<float4>> light, DescriptorHandle<SamplerState> linear, float2 lit, CloudCast* casts, uint* of, uint many, float3 world) {
+    CloudShade o = {float2(0.0), float2(1.0)};
+    [loop] for (uint k = 0u; k < many; ++k) {
+        CloudCast* c = casts + (of[k] >> 1u);
+        const uint sun = of[k] & 1u;
+        const float4 p = float4(world, 1.0), row[3] = {c->to[0], c->to[1], c->to[2]};
+        const float2 size = float2(c->size), at = float2(dot(row[0], p), dot(row[1], p));
+        if (any(at <= 0.0) || any(at >= size)) continue;
+        const float4 v = light.SampleLevel(linear, (float2(c->at) + clamp(at, 0.504, size - 0.504)) * lit, 0.0);
+        const float past = saturate((dot(row[2], p) - v.y) / max(v.z - v.y, 1e-3));  // within it: as if it were as thick everywhere
+        o.depth[sun] += v.x * past, o.soft[sun] *= lerp(1.0, v.w, past);
+    }
+    return o;
+}
 // Where cloud_noise.slang's table has what a sun's light sends toward the eye: at an angle, by its cosine, and an optical depth.
 float2 cloudSentAt(float cosine, float depth) {
     return (float2(sqrt(acos(clamp(cosine, -1.0, 1.0)) / 3.14159265) * 255.0, pow(min(depth, 150.0) / 150.0, 1.0 / 3.0) * 159.0) + 0.5) / float2(256.0, 160.0);

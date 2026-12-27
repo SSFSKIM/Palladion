@@ -32,7 +32,7 @@ namespace palladion::render::view3d {
 inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudsGrown[] = "engine.clouds.grown", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
                       kCloudLight[] = "engine.clouds.light", kSpace[] = "engine.space";
 inline constexpr char kBodiesForm[] = "bodies.v4", kCloudShapesForm[] = "clouds.shape.v10", kCloudsGrownForm[] = "clouds.grown.v6", kCloudNoiseForm[] = "clouds.noise.v4", kCloudSentForm[] = "clouds.sent.v1",
-                      kCloudLightForm[] = "clouds.light.v3", kBodiesPort[] = "bodies";
+                      kCloudLightForm[] = "clouds.light.v4", kBodiesPort[] = "bodies";
 enum BodiesComponent : std::uint32_t { BodiesWhole, BodiesPlaces };
 
 /// How the grids of a frame's clouds lie in one picture: slice beside slice, `per_row` of them.
@@ -54,8 +54,9 @@ struct CloudAtlas {
 };
 CloudAtlas cloud_atlas(const scene::Scene3&);
 
-/// The grids of the light in those that are lit, a cell for 2 x 2 x 2 of their shapes', in one picture. Clouds of one shape that stand
-/// alike toward suns alone, and are as thick for their size, have one.
+/// The grids of the light in those that are lit, a cell for each of their shapes' or for 2 x 2 x 2 of them, in one picture. Clouds of
+/// one shape that stand alike toward suns alone, and are as thick for their size, have one, wherever they are: what others take of
+/// its light a cloud asks of the pictures of those that stand in its way, each as a sun sees it (`casts`).
 struct CloudLights {
   struct Grid {
     std::uint32_t density;  // which of the frame's densities, the first of them
@@ -63,14 +64,25 @@ struct CloudLights {
     std::uint32_t per_row, x, y;
     std::uint32_t across;   // cells of its shape that one of these is long
     std::uint64_t work;     // floats, from where its cells' numbers begin while it is worked out
+    bool bare = false;      // nobody asks how light it is: no lamp lights it, and it stands in others' light
   };
   std::vector<Grid> grids;
+  /// A grid as one of the suns sees it, below all of these in the light's picture. In cells of the grid: the middle of the picture, its
+  /// sides' ways and the one toward the sun.
+  struct Cast {
+    std::uint32_t grid, sun, x, y, width, height;
+    std::array<double, 3> middle, across, down, way;
+    double texel, metres;   // cells; and metres a cell on the way to the sun, for the first of its clouds
+    std::uint64_t work;     // floats, from the beginning of all
+  };
+  std::vector<Cast> casts;             // `suns` of each grid, by its place; none where a cloud is alone
   static constexpr std::uint32_t kNone = ~0u;
   std::vector<std::uint32_t> of;       // by the clouds' order in the frame; kNone: it is not lit
   std::uint32_t suns = 0, panels = 0;  // how many lamps are told apart
   std::uint32_t width = 0, rows = 0;   // and the rows once for each sun, below each other
+  std::uint32_t below = 0;             // the casts' rows
   std::uint64_t floats = 0;
-  std::uint32_t height() const { return rows * std::max(suns, 1u); }
+  std::uint32_t height() const { return rows * std::max(suns, 1u) + below; }
 };
 CloudLights cloud_lights(const scene::Scene3&, const CloudAtlas&, std::uint32_t step);
 

@@ -284,11 +284,18 @@ Hash clouds_hash(const Scene3& s) {
 Hash clouds_light_hash(const Scene3& s, std::size_t step) {
   Encoder e(kCloudsLightDomain, nullptr);
   std::uint64_t asked = 0;
+  for (const Density& d : s.densities)
+    if (d.kind == Density::Kind::Cloud && d.lit) asked |= d.lamps;
+  // Light from suns alone is the same wherever a cloud stands: what others take of it is asked where it is shown (bodies.h, CloudLights).
+  std::size_t suns = 0, lamps = 0;
+  for (std::size_t k = 0; k < s.lamps.size(); ++k)
+    if (asked >> k & 1) ++(s.lamps[k].kind == schema::LightKind::Directional ? suns : lamps);
+  const bool placed = lamps || suns > 2;
   for (const Density& d : s.densities) {
-    if (d.kind != Density::Kind::Cloud || !d.lit) continue;
-    asked |= d.lamps;
+    if (d.kind != Density::Kind::Cloud) continue;
     const Pose& p = d.pose.size() == 1 ? d.pose[0] : d.pose.at(step);
-    e.hash(d.cloud->hash).u64(d.lamps).f32s(d.color).f32(d.amount).f32s(p.turn).raw(p.at.data(), sizeof p.at);
+    e.hash(d.cloud->hash).u64(d.lamps).u8(d.lit).f32s(d.color).f32(d.amount).f32s(p.turn);
+    if (placed) e.raw(p.at.data(), sizeof p.at);
   }
   // The lamps that some cloud asks for, by where they stand in the scene: a camera that goes about changes none of it.
   for (std::size_t k = 0; k < s.lamps.size(); ++k) {

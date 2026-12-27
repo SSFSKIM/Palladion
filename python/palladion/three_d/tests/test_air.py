@@ -165,18 +165,23 @@ def test_a_cloud_is_a_kind_a_place_and_a_width():
 
 
 def test_a_sky_of_clouds_hides_as_much_as_it_says_and_leaves_blue_between():
-    for cover in (.08, .3):
+    for cover in (.08, .3, .5, .8):
         for seed in (1, 5):
             sky = P.Clouds(cover, at=(500, 0, 900), width=1200, seed=seed)
             at, wide = np.array([c.node.translation for c in sky]), np.array([c.node.scale[0] for c in sky])
-            assert wide[0] == 1200 == wide.max() and np.median(wide) < 600, "few are large"
-            assert (at[:, 2] == 900).all() and np.hypot(at[:, 0] - 500, at[:, 1]).max() <= 7 * 1200 + 1e-6
+            far = np.hypot(at[:, 0] - 500, at[:, 1])
+            assert (at[:, 2] == 900).all() and (np.diff((far > 7 * 1200 + 1e-6).astype(int)) >= 0).all(), "the rows round it come last"
+            rows, at, wide = far > 7 * 1200 + 1e-6, at[far <= 7 * 1200 + 1e-6], wide[far <= 7 * 1200 + 1e-6]
+            assert rows.sum() == int(150 * cover) + 6 and far.max() < 4.1 * 7 * 1200
+            assert wide[0] == 1200 == wide.max() and (cover > .3 or np.median(wide) < 720), "few are large"
             g = np.stack(np.meshgrid(*[np.linspace(-1, 1, 160)] * 2), -1).reshape(-1, 2)
             g = g[np.hypot(*g.T) < 1] * 8400 + (500, 0)
             hidden = (np.hypot(*(g[:, None] - at[None, :, :2]).transpose(2, 0, 1)) < .387 * wide).any(1).mean()  # a heap hides about .47 of its square
-            assert hidden == pytest.approx(cover, rel=.3), (cover, seed)
+            assert hidden == pytest.approx(cover, rel=.15), (cover, seed)
     made = [c.node.table for c in P.Clouds(.3)]
-    assert len({t.columns[0].values.tobytes() for t in made}) <= 22 < len(made), "so many shapes, each used again"
+    assert len({t.columns[0].values.tobytes() for t in made}) <= 22 + 6 < len(made), "so many shapes, each used again"
+    with pytest.raises(DiagnosticError, match="more than 960 clouds"):
+        P.Clouds(.5, reach=30000)
     assert [c.node.translation for c in P.Clouds(seed=3)] != [c.node.translation for c in P.Clouds(seed=4)]
     with pytest.raises(DiagnosticError, match="share of the sky"):
         P.Clouds(cover=2)

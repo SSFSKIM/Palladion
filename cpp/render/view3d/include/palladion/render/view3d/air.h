@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -45,12 +46,13 @@ inline constexpr std::uint32_t kBodySide = 8;  // texels of a tile
 inline constexpr std::uint64_t kBodyTileBytes = kBodySide * kBodySide * 32;
 /// Where in the picture of a view a body may show, and between which distances: the same for whoever walks through it and for
 /// whoever reads what that left.
-inline constexpr std::uint32_t kTileClouds = 128;  // the most that a tile of a walk has before it, the nearest of them: a bit each (bodies.slang)
 struct BodyArea {
   schema::RadiometricDomain domain = schema::RadiometricDomain::SceneReferred;
   bool covers = true;
-  const scene::Density* shader = nullptr;  // what a shader draws; null: clouds
-  std::vector<const scene::Density*> clouds;  // these, the nearest first
+  static constexpr std::uint32_t kNone = ~0u;
+  std::uint32_t shader = kNone;               // which of the scene's densities, that a shader draws; kNone: clouds
+  bool drawn() const { return shader != kNone; }
+  std::vector<std::uint32_t> clouds;          // these of the scene's densities, the nearest first
   std::vector<std::uint32_t> of_tile, met;    // of the clouds, which may show in each tile of `list`: met[of_tile[k] .. of_tile[k + 1]]
   std::uint32_t divide = 1;            // pixels a texel, along a side
   float shown = 1;                     // of clouds, how much of their picture there is to see
@@ -76,7 +78,9 @@ struct BodyArea {
 std::uint32_t body_count(const scene::Scene3&);
 /// Of a body, by its place among them: the step whose walk this one reads.
 std::uint32_t walk_of(const scene::FrameDescription&, std::uint32_t body, std::uint32_t step);
-std::vector<BodyArea> body_areas(const scene::FrameDescription&, const AirPicture&, std::uint32_t step);
+/// Null in a frame without a 3D scene. It is asked for many times a frame, and a sky takes a while to go through: what the last few
+/// frames got is kept, by their view's and their scene's hashes.
+std::shared_ptr<const std::vector<BodyArea>> body_areas(const scene::FrameDescription&, const AirPicture&, std::uint32_t step);
 
 /// The lines of sight of a step's camera, in the view's own world: at the distance s along the view and the place q of the
 /// picture, -1 to 1 and up, at eye + s (ahead + q.x across + q.y up) in perspective, and eye + s ahead + q.x across + q.y up else.

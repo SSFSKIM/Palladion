@@ -22,10 +22,16 @@ struct CloudRecord {
   float seed[3], level;
   U lit[3], lit_per_row, lit_at[2], suns, lit_rows;
   float soft, floor;
-  U pad[2];
+  U others, others_at;  // of a walk
 };
 static_assert(sizeof(CloudRecord) == 160);
 inline constexpr U kSuns = 2, kPanels = 4;
+// A cloud that stands in others' light, for one sun: cloud.slang's CloudCast.
+struct CastRecord {
+  float to[3][4];
+  U at[2], size[2];
+};
+static_assert(sizeof(CastRecord) == 64);
 
 inline const scene::Pose& pose_at(const Density& d, U step) { return d.pose.size() == 1 ? d.pose.front() : d.pose.at(step); }
 /// Whether any cloud is lit.

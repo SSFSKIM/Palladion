@@ -581,7 +581,7 @@ TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {
     s.width = 320, s.height = 180, s.steps = 8;
     const auto desc = describe(meshes, s);
     std::array<BodyArea, 8> of;
-    for (U k = 0; k < 8; ++k) of[k] = body_areas(*desc, {s.width, s.height}, k).at(0);
+    for (U k = 0; k < 8; ++k) of[k] = body_areas(*desc, {s.width, s.height}, k)->at(0);
     for (U k = 0; k < 8; ++k) {
       const BodyArea& walk = of[of[k].step];
       ASSERT_EQ(walk.step, of[k].step);

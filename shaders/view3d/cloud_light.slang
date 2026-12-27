@@ -11,6 +11,11 @@
 // would lead light round to the cloud's dark side. And what of a line is cut off counts as staying: a white cloud loses
 // nothing, so that a leak of a hundredth drains all of it.
 //   Then each cell of the grid itself looks round, along fourteen lines through the cloud to the sky.
+//   A grid stands for every cloud of its shape that stands alike toward the suns, wherever it is, so none of this knows of the
+// others in the sky. What they take is known of each once more, by a picture of it as a sun sees it: how much of it lies on a
+// line, from where to where, and how much of what light has been thrown about gets by there, which is a soft matter (csCast,
+// csSoft). Whoever shows a cloud asks the pictures of those that stand in its way (cloudOthers); for that, how much of the light
+// here came from the suns is carried along with it, the fourth number.
 #include "cloud.slang"
 
 struct LightHead { CloudLamps lamps; uint clouds, pad0, pad1, pad2; };  // the clouds follow it
@@ -30,6 +35,18 @@ struct Push {
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
 Cloud* clouds() { return (Cloud*)(g.head + 1); }
+// A cloud as a sun sees it, a texel after the other: in cells of its light's grid, from the middle of what the picture shows.
+struct Cast {
+    float3 middle; float texel;  // so many cells
+    float3 across; uint size;    // two halves: how wide and how high the picture is
+    float3 down; uint at;        // and where it begins, among those of light
+    float3 way; float metres;    // toward the sun; and a cell's length on it
+    uint work;                   // where in `work` its texels begin, four floats each
+    float soft;                  // texels: over which way light gets sideways
+    uint pad0, pad1;
+};
+Cast* casts() { return (Cast*)(clouds() + g.head->clouds); }
+uint2 halves(uint v) { return uint2(v & 0xffffu, v >> 16u); }
 CloudShapes shapes() { return {g.one, g.form, g.mood, g.noise, g.linear, g.moved}; }
 // ---- what stands in `work` ----
 uint count(uint3 n) { return n.x * n.y * n.z; }
@@ -50,12 +67,14 @@ float densityAt(Cloud c, float3 p) {  // of a place in the light's grid, 0 to 1
     const float2 at = lightGrid(c).place(p, t), v = g.density.SampleLevel(g.linear, at * g.lit, 0.0);
     return lerp(v.x, v.y, t);
 }
-float3 lightAt(Cloud c, float3 p) {
+float4 lightAt(Cloud c, float3 p) {
     float t;
     float2 next;
     const float2 at = lightGrid(c).place(p, t, next);
-    return lerp(g.from.SampleLevel(g.linear, at * g.lit, 0.0).rgb, g.from.SampleLevel(g.linear, next * g.lit, 0.0).rgb, t);
+    return lerp(g.from.SampleLevel(g.linear, at * g.lit, 0.0), g.from.SampleLevel(g.linear, next * g.lit, 0.0), t);
 }
+float mean(float3 v) { return dot(v, float3(1.0 / 3.0)); }
+float4 with(float3 v) { return float4(v, mean(v)); }  // what holds of the suns' part, whose colour isn't told
 // A line from a place of the light's grid out of it: cells a metre, and how many metres it is within.
 struct Line { float3 way; float metres, step; uint steps; };
 Line lineOf(Cloud c, float3 p, float3 world, float cells, float most = 1e30) {
@@ -131,7 +150,7 @@ void csPairs(uint3 t : SV_DispatchThreadID) {
     float* of = g.work + count(c.lit) * which;
     g.pairs.Store(to + uint2(0u, which != 0u ? (which - 1u) * c.litRows : 0u), float2(of[pair.x], of[pair.y]));
 }
-// How much cloud lies between a cell and each lamp, that of other clouds too; and what comes from the panels.
+// How much of its cloud lies between a cell and each sun; and what comes from the panels, past other clouds too.
 [shader("compute")]
 [numthreads(4, 4, 4)]
 void csReach(uint3 t : SV_DispatchThreadID) {
@@ -162,7 +181,7 @@ void csReach(uint3 t : SV_DispatchThreadID) {
         const float far = sun ? 1e30 : length(to);
         const float3 d = sun ? to : to / max(far, 1e-20);
         float depth = depthAlong(c, p, lineOf(c, p, d, 1.0, far));
-        for (uint o = 0u; o < h->clouds; ++o) {
+        for (uint o = sun ? h->clouds : 0u; o < h->clouds; ++o) {
             const Cloud other = clouds()[o];
             if (o == g.cloud || leavesOut(other, bit)) continue;
             const float3 there = lightPlace(other, cloudPlace(other, world)), way = cloudWay(other, d) / litCell(other), w = select(abs(way) < 1e-20, 1e-20, way);
@@ -186,20 +205,80 @@ bool unasked(Cloud c, uint i) {
     for (uint s = 0u; s < c.suns; ++s) if (asuint(reachOf(c, s)[i]) == asuint(kNobody)) return true;
     return g.head->lamps.panels != 0u && asuint(panelsOf(c)[3u * i]) == asuint(kNobody);
 }
-float3 direct(Cloud c, uint i) {  // what comes to a cell from the lamps
-    float3 sum = float3(0);
-    for (uint s = 0u; s < c.suns; ++s) sum += g.head->lamps.sunLight[s].rgb * exp(-reachOf(c, s)[i] * taken(c));
-    if (g.head->lamps.panels != 0u) { float* o = panelsOf(c) + 3u * i; sum += float3(o[0], o[1], o[2]); }
+float4 fromSuns(Cloud c, uint i) {
+    float4 sum = float4(0);
+    for (uint s = 0u; s < c.suns; ++s) sum += with(g.head->lamps.sunLight[s].rgb * exp(-reachOf(c, s)[i] * taken(c)));
+    return sum;
+}
+float4 direct(Cloud c, uint i) {  // what comes to a cell from the lamps
+    float4 sum = fromSuns(c, i);
+    if (g.head->lamps.panels != 0u) { float* o = panelsOf(c) + 3u * i; sum.rgb += float3(o[0], o[1], o[2]); }
     return sum;
 }
 
+// ---- a cloud as a sun sees it ----
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csCast(uint3 t : SV_DispatchThreadID) {
+    const Cast of = casts()[g.colour];
+    const Cloud c = clouds()[g.cloud];
+    const uint2 size = halves(of.size);
+    if (any(t.xy >= size)) return;
+    const float2 q = (float2(t.xy) + 0.5 - 0.5 * float2(size)) * of.texel;
+    const float3 from = of.middle + of.across * q.x + of.down * q.y, d = select(abs(of.way) < 1e-20, 1e-20, -of.way);
+    const float3 a = -from / d, b = (float3(c.lit) - from) / d, lo = min(a, b), hi = max(a, b);
+    const float in = max(lo.x, max(lo.y, lo.z)), out = min(hi.x, min(hi.y, hi.z));
+    float sum = 0.0, first = 0.0, last = 0.0;
+    if (in < out) {
+        const float step = (out - in) / ceil(out - in);
+        [loop] for (float at = in + 0.5 * step; at < out;) {
+            const float3 p = from + d * at;
+            const float m = densityAt(c, p);
+            if (m > 0.0) {
+                if (!(sum > 0.0)) first = at - 0.5 * step;
+                sum += m * step, last = at + 0.5 * step;
+            }
+            at += step;
+            if (!(m > 0.0)) at += max(shapes().free(c, shapePlace(c, p)) / litCell(c) - step, 0.0);
+        }
+    }
+    ((float4*)g.work)[of.work + t.y * size.x + t.x] = float4(min(sum * c.thick * of.metres, 1e3), first, last, 0.0);
+}
+// And how much of what is thrown about on its way gets by there: the mean of what does round it.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csSoft(uint3 t : SV_DispatchThreadID) {
+    const Cast of = casts()[g.colour];
+    const int2 size = int2(halves(of.size)), me = int2(t.xy);
+    if (any(me >= size)) return;
+    float4* from = (float4*)g.work + of.work;
+    float2 gets = float2(0), between = float2(0);
+    float has = 0.0;
+    static const uint kLooks = 48u;
+    for (uint k = 0u; k < kLooks; ++k) {  // evenly over a round place, as many as it takes to be smooth
+        const float a = 2.39996323 * float(k), r = sqrt((float(k) + 0.5) / float(kLooks));
+        const int2 at = me + int2(round(float2(cos(a), sin(a)) * r * of.soft));
+        const float weight = exp(-2.0 * r * r);
+        float depth = 0.0;
+        if (all(at >= 0) && all(at < size)) {
+            const float4 v = from[at.y * size.x + at.x];
+            depth = v.x;
+            if (depth > 0.0) between += weight * v.yz, has += weight;
+        }
+        gets += weight * float2(exp(-(1.0 - kThrown) * depth), 1.0);
+    }
+    const float4 own = from[me.y * size.x + me.x];
+    const float2 range = own.x > 0.0 ? own.yz : has > 0.0 ? between / has : float2(0.0, 1.0);
+    g.to.Store(halves(of.at) + t.xy, float4(own.x, range, gets.x / gets.y));
+}
+
 // ---- the spread, on a grid half as fine ----
-struct Coarse {  // twenty floats
-    float3 in; float thick;     // what comes from lamps and sky; how thick it is, 0 to 1
-    float3 light; float pad0;   // what is there
-    float3 away; float pad1;    // the share of all ways on which light gets to the air
-    float3 out; float pad2;     // and of those on which it gets out of the cloud
-    float3 across; float pad3;  // what comes from other parts of the cloud through the air
+struct Coarse {  // twenty floats; the fourth of light is the suns' part of it
+    float4 in;                  // what comes from lamps and sky
+    float4 light;               // what is there
+    float3 away; float thick;   // the share of all ways on which light gets to the air; how thick it is, 0 to 1
+    float3 out; float pad0;     // and of those on which it gets out of the cloud
+    float4 across;              // what comes from other parts of the cloud through the air
 };
 Coarse* coarseCells(Cloud c, uint grid) {
     Coarse* at = (Coarse*)coarseOf(c);
@@ -214,7 +293,7 @@ void csCoarse(uint3 t : SV_DispatchThreadID) {
     const uint3 n = coarse(c, 0u);
     if (any(t >= n)) return;
     Coarse o;
-    o.thick = o.pad0 = o.pad1 = o.pad2 = o.pad3 = 0.0, o.in = o.across = o.away = o.out = float3(0);
+    o.thick = o.pad0 = 0.0, o.in = o.across = float4(0), o.away = o.out = float3(0);
     float known = 0.0;
     for (uint k = 0u; k < 8u; ++k) {
         const uint3 at = min(2u * t + uint3(k & 1u, k >> 1u & 1u, k >> 2u), c.lit - 1u);
@@ -228,7 +307,7 @@ void csCoarse(uint3 t : SV_DispatchThreadID) {
         float sum = 0.0;
         for (uint k = 0u; k < 27u; ++k) sum += densityAt(c, p + 2.0 * (float3(uint3(k % 3u, k / 3u % 3u, k / 9u)) - 1.0));
         if (!(sum > 0.0)) {
-            o.in = o.light = float3(0), o.away = o.out = float3(1), coarseCells(c, 0u)[cell(n, t)] = o;
+            o.in = o.light = float4(0), o.away = o.out = float3(1), coarseCells(c, 0u)[cell(n, t)] = o;
             return;
         }
     }
@@ -244,7 +323,7 @@ void csCoarse(uint3 t : SV_DispatchThreadID) {
             if (all(left < 0.004)) { left = float3(0); break; }
             if (!(m > 0.0)) at += max(freeAlong(c, from, l, at) - l.step, 0.0);
         }
-        o.away += (past ? gap : left) / float(kWays), o.out += left / float(kWays), o.in += skyAt(d) * left * (4.0 * 3.14159265 / float(kWays));
+        o.away += (past ? gap : left) / float(kWays), o.out += left / float(kWays), o.in.rgb += skyAt(d) * left * (4.0 * 3.14159265 / float(kWays));
     }
     o.light = o.in;
     coarseCells(c, 0u)[cell(n, t)] = o;
@@ -257,7 +336,7 @@ void csCross(uint3 t : SV_DispatchThreadID) {
     if (any(t >= n)) return;
     Coarse* cells = coarseCells(c, 0u);
     const float3 p = 2.0 * (float3(t) + 0.5), lose = taken(c), sends = thrown(c) / float(kWays);
-    float3 sum = float3(0);
+    float4 sum = float4(0);
     const float3 away = cells[cell(n, t)].away, out = cells[cell(n, t)].out;
     if (all(away <= out)) return;  // what gets to the air gets out
     for (uint k = 0u; k < kWays; ++k) {
@@ -274,7 +353,7 @@ void csCross(uint3 t : SV_DispatchThreadID) {
                 continue;
             }
             const float3 on = exp(-m * c.thick * l.step * lose);
-            if (past) sum += left * (1.0 - on) * sends * cells[cell(n, min(uint3(0.5 * place), n - 1u))].light;
+            if (past) sum += with(left * (1.0 - on) * sends) * cells[cell(n, min(uint3(0.5 * place), n - 1u))].light;
             left *= on;
         }
     }
@@ -289,7 +368,7 @@ void csUp(uint3 t : SV_DispatchThreadID) {
     if (any(t >= n)) return;
     Coarse* from = coarseCells(c, g.colour - 1u);
     Coarse o;
-    o.thick = o.pad0 = o.pad1 = o.pad2 = o.pad3 = 0.0, o.in = o.away = o.out = o.across = float3(0);
+    o.thick = o.pad0 = 0.0, o.in = o.across = float4(0), o.away = o.out = float3(0);
     for (uint k = 0u; k < 8u; ++k) {
         const uint3 at = 2u * t + uint3(k & 1u, k >> 1u & 1u, k >> 2u);
         if (any(at >= fine)) continue;
@@ -311,18 +390,20 @@ void csDown(uint3 t : SV_DispatchThreadID) {
     if (!(to[cell(n, t)].thick > 0.0)) return;
     const float3 p = clamp(0.5 * (float3(t) + 0.5) - 0.5, 0.0, float3(wide) - 1.0), f = floor(p), s = p - f;
     float4 sum = float4(0);
+    float has = 0.0;
     for (uint k = 0u; k < 8u; ++k) {  // an empty one knows nothing
         const uint3 o = uint3(k & 1u, k >> 1u & 1u, k >> 2u);
         const Coarse a = coarseCells(c, g.colour + 1u)[cell(wide, min(uint3(f) + o, wide - 1u))];
         const float3 w = select(o == 1u, s, 1.0 - s);
-        sum += float4(a.light, 1.0) * (w.x * w.y * w.z * a.thick);
+        const float much = w.x * w.y * w.z * a.thick;
+        sum += a.light * much, has += much;
     }
-    if (sum.w > 0.0) to[cell(n, t)].light = sum.rgb / sum.w;
+    if (has > 0.0) to[cell(n, t)].light = sum / has;
 }
 // A block of 8 x 8 x 8 cells after the other, of those that touch no other of their kind; within a block red and black in turn.
 static const uint kSide = 10u;
 groupshared float gsEase[kSide * kSide * kSide];  // 0: an empty cell
-groupshared float3 gsLight[kSide * kSide * kSide];
+groupshared float4 gsLight[kSide * kSide * kSide];
 [shader("compute")]
 [numthreads(8, 8, 8)]
 void csSpread(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID) {
@@ -331,7 +412,6 @@ void csSpread(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     Coarse* cells = coarseCells(c, grid);
     const uint3 n = coarse(c, grid), block = group * uint3(2, 1, 1) + uint3((group.y + group.z + (g.colour & 1u)) & 1u, 0, 0), base = block * 8u;
     const float3 lose = taken(c);
-    const float mean = dot(lose, float3(1.0 / 3.0));
     // How long a cell is along each axis, in metres, and light's ease to go on: a third of the way between two throws.
     const float3 own = float3(length(c.own[0].xyz), length(c.own[1].xyz), length(c.own[2].xyz)), metres = float(2u << grid) * litCell(c) / own;
     const float air = min(metres.x, min(metres.y, metres.z));
@@ -339,12 +419,12 @@ void csSpread(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     for (uint k = tid.z * 64u + tid.y * 8u + tid.x; k < kSide * kSide * kSide; k += 512u) {
         const int3 at = int3(base) - 1 + int3(k % kSide, k / kSide % kSide, k / (kSide * kSide));
         float ease = 0.0;
-        float3 light = float3(0);
+        float4 light = float4(0);
         // The rim's own edges are nobody's to ask for, and belong to blocks that are worked on now.
         const int3 rim = int3(at < int3(base)) + int3(at > int3(base) + 7);
         if (rim.x + rim.y + rim.z < 2 && all(at >= 0) && all(at < int3(n))) {
             const Coarse o = cells[cell(n, uint3(at))];
-            ease = o.thick > 0.0 ? 1.0 / (3.0 * c.thick * mean * o.thick + 3.0 / air) : 0.0, light = o.light;
+            ease = o.thick > 0.0 ? 1.0 / (3.0 * c.thick * mean(lose) * o.thick + 3.0 / air) : 0.0, light = o.light;
         }
         gsEase[k] = ease, gsLight[k] = light;
     }
@@ -354,11 +434,12 @@ void csSpread(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     const uint i = (tid.z + 1u) * kSide * kSide + (tid.y + 1u) * kSide + tid.x + 1u;
     static const uint kNext[3] = {1u, kSide, kSide * kSide};
     Coarse o;
-    o.thick = 0.0, o.in = o.light = o.away = o.out = o.across = float3(0);
+    o.thick = 0.0, o.in = o.light = o.across = float4(0), o.away = o.out = float3(0);
     if (here) o = cells[cell(n, me)];
     // First as if across the air all were as light as here, which gives the whole cloud its light at once; after that it is known.
     const bool even = (g.colour & 2u) != 0u;
-    const float3 lost = even ? o.out : o.away, from = even ? o.in : o.in + o.across;
+    const float3 lost = even ? o.out : o.away;
+    const float4 from = even ? o.in : o.in + o.across;
     const float k = c.thick * o.thick;
     const bool empty = here && o.thick <= 0.0;
     const float3 share = 1.0 / (metres * metres);
@@ -370,17 +451,17 @@ void csSpread(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID) {
             side[2u * a + s] = !(theirs > 0.0) ? 0.0 : empty ? 1.0 : share[a] * 2.0 * mine * theirs / (mine + theirs);
             around += side[2u * a + s];
         }
-    float3 stays = k * lose * (1.0 - thrown(c) * (1.0 - lost)) + around, comes = k * lose * from;
+    float4 stays = with(k * lose * (1.0 - thrown(c) * (1.0 - lost))) + around, comes = with(k * lose) * from;
     float ease = 1.5;
     if (empty) {  // what goes through it: from afar, and from the mist beside it
-        const float3 beside = max(1.0 - lost, 1e-3);
-        ease = 1.0, stays = around > 0.0 ? around / beside : max(lost, 0.3), comes = around > 0.0 ? from * around / beside : from;
+        const float4 beside = with(max(1.0 - lost, 1e-3));
+        ease = 1.0, stays = around > 0.0 ? around / beside : with(max(lost, 0.3)), comes = around > 0.0 ? from * around / beside : from;
     }
     [ForceUnroll] for (uint sweep = 0u; sweep < 8u; ++sweep) {
         if (here && ((tid.x + tid.y + tid.z + sweep) & 1u) == 0u) {
-            float3 sum = comes;
+            float4 sum = comes;
             [ForceUnroll] for (uint a = 0u; a < 3u; ++a) sum += side[2u * a] * gsLight[i - kNext[a]] + side[2u * a + 1u] * gsLight[i + kNext[a]];
-            const float3 was = gsLight[i];
+            const float4 was = gsLight[i];
             gsLight[i] = max(was + ease * (sum / max(stays, 1e-30) - was), 0.0);
         }
         GroupMemoryBarrierWithGroupSync();
@@ -401,13 +482,13 @@ void csFirst(uint3 t : SV_DispatchThreadID) {
     }
     const uint3 n = coarse(c, 0u);
     const float3 p = clamp(0.5 * (float3(t) + 0.5) - 0.5, 0.0, float3(n) - 1.0), f = min(floor(p), max(float3(n) - 2.0, 0.0)), s = p - f;
-    float3 sum = float3(0);
+    float4 sum = float4(0);
     for (uint k = 0u; k < 8u; ++k) {
         const uint3 o = uint3(k & 1u, k >> 1u & 1u, k >> 2u);
         const float3 w = select(o == 1u, s, 1.0 - s);
         sum += coarseCells(c, 0u)[cell(n, min(uint3(f) + o, n - 1u))].light * w.x * w.y * w.z;
     }
-    g.to.Store(texel(c, t), float4(sum, 0.0));
+    g.to.Store(texel(c, t), sum);
 }
 [shader("compute")]
 [numthreads(4, 4, 4)]
@@ -422,17 +503,16 @@ void csLook(uint3 t : SV_DispatchThreadID) {
     // What the suns send is left out: the walk has it by itself. Where no way leads to the air, the coarse light is as good.
     const uint3 n = coarse(c, 0u);
     if (all(coarseCells(c, 0u)[cell(n, min(t / 2u, n - 1u))].away <= 0.0)) {
-        float3 all = g.from.Load(int3(int2(texel(c, t)), 0)).rgb;
-        for (uint s = 0u; s < c.suns; ++s) all -= g.head->lamps.sunLight[s].rgb * exp(-reachOf(c, s)[i] * taken(c));
-        g.to.Store(texel(c, t), float4(max(all, 0.0), 0.0));
+        g.to.Store(texel(c, t), max(g.from.Load(int3(int2(texel(c, t)), 0)) - fromSuns(c, i), 0.0));
         return;
     }
     const float3 p = float3(t) + 0.5, lose = taken(c), sends = thrown(c) / (4.0 * 3.14159265);
-    float3 sum = float3(0);
+    float4 sum = float4(0);
     for (uint k = 0u; k < kWays; ++k) {
         const float3 d = way(k);
         const Line l = lineOf(c, p, d, 1.0);
-        float3 left = float3(1), got = float3(0);
+        float3 left = float3(1);
+        float4 got = float4(0);
         [loop] for (float at = 0.5 * l.step; at < l.metres && any(left > 0.005);) {
             const float3 place = p + l.way * at;
             const float depth = densityAt(c, place) * c.thick * l.step;
@@ -442,11 +522,11 @@ void csLook(uint3 t : SV_DispatchThreadID) {
                 continue;
             }
             const float3 on = exp(-depth * lose);
-            got += left * (1.0 - on) * sends * lightAt(c, place), left *= on;
+            got += with(left * (1.0 - on) * sends) * lightAt(c, place), left *= on;
         }
-        sum += got + left * skyAt(d);
+        sum += got + float4(left * skyAt(d), 0.0);
     }
     sum *= 4.0 * 3.14159265 / float(kWays);
-    if (g.head->lamps.panels != 0u) { float* o = panelsOf(c) + 3u * i; sum += float3(o[0], o[1], o[2]); }
-    g.to.Store(texel(c, t), float4(sum, 0.0));
+    if (g.head->lamps.panels != 0u) { float* o = panelsOf(c) + 3u * i; sum.rgb += float3(o[0], o[1], o[2]); }
+    g.to.Store(texel(c, t), sum);
 }
