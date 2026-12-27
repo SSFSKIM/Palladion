@@ -124,7 +124,7 @@ TEST(GlowBodies, WhatBendsIsOneOfItsOwnWithRoomToGo) {
 TEST(GlowBodies, MoreThanThereIsRoomForIsInLargerCells) {
   Stage s;
   for (auto& p : s.pkg->composition->nodes[s.eye]->properties)
-    if (p->id == P::Translation) p->base = constant({0, 0, .5}).base;  // so near that the finest would be asked for
+    if (p->id == P::Translation) p->value = constant({0, 0, .5});  // so near that the finest would be asked for
   const U n = s.shining(0);
   s.base(n, P::Scale, constant({30, 30, 30}));
   const Made m(s);
