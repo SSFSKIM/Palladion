@@ -381,12 +381,12 @@ void stand_apart(World& world) {
     f.high = {std::max({a.x, b.x, c.x}), std::max({a.y, b.y, c.y}), std::max({a.z, b.z, c.z})};
     return f;
   };
-  // How far off the eye is from the box about it, and what is a hair there: 1/256 of a pixel, or 2^-20 of that.
+  // How far off the eye is from the box about it, and what is a hair there: 1/256 of a pixel, or 2^-18 of that.
   const auto hair = [&](const Flat& f) {
     const Vec& e = cam.place.at;
     const Vec off{std::max({f.low.x - e.x, e.x - f.high.x, 0.0}), std::max({f.low.y - e.y, e.y - f.high.y, 0.0}), std::max({f.low.z - e.z, e.z - f.high.z, 0.0})};
     const double far = std::max(length(off), cam.near), side = cam.pixel * cam.height * (cam.perspective ? far : 1);
-    return std::max({side * 0x1p-8, far * 0x1p-20, 1e-12 * std::max(largest(f.low), largest(f.high))});
+    return std::max({side * 0x1p-8, far * 0x1p-18, 1e-12 * std::max(largest(f.low), largest(f.high))});
   };
   // Whether two lie in one plane but for a hair, and over one another there by more than an edge.
   const auto touch = [](const Flat& a, const Flat& b, double hair) {
@@ -1585,7 +1585,7 @@ double Stage::near_to(const Vec& normal, const Ray& ray, double at, bool eyes) c
   if (eyes) along = std::fabs(dot(normal, cam.place.direction({1, 0, 0}))) + std::fabs(dot(normal, cam.place.direction({0, 1, 0})));
   else along = length(normal - ray.along * (dot(normal, ray.along) / (far * far)));
   const double slope = upright > 0 ? side * along / upright : std::numeric_limits<double>::infinity();
-  return std::max(slope * 0x1p-8, depth * 0x1p-20);
+  return std::max(slope * 0x1p-8, depth * 0x1p-18);
 }
 
 double Stage::near_to(const Met& m, const Ray& ray, bool eyes) const {

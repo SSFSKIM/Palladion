@@ -567,16 +567,16 @@ TEST(ExactScene, AStackOfGlass) {
   // Two opaque ones at one depth: the later is on top.
   w.bodies = {pane(0.01, a * 0.5, 1), pane(0.01, {0.1, 0.2, 0.3}, 1)};
   expect_code(one_code(w), {0.1, 0.2, 0.3}, "at one depth");
-  // A hair apart they touch, and the later is on top whichever is nearer; 2^-20 of the depth, here 38 nm, is such a hair, more is none.
+  // A hair apart they touch, and the later is on top whichever is nearer; 2^-18 of the depth, here 153 nm, is such a hair, more is none.
   const Vec under{0.4, 0.5, 0.1}, over{0.1, 0.2, 0.3};
-  w.bodies = {pane(0.01 + 3.5e-8, under, 1), pane(0.01, over, 1)};
+  w.bodies = {pane(0.01 + 1.4e-7, under, 1), pane(0.01, over, 1)};
   expect_code(one_code(w), over, "a hair deeper");
   w.bodies[1].opacity = 0.25;
   expect_code(one_code(w), over * 0.25 + under * 0.75, "see-through, a hair deeper");
-  w.bodies = {pane(0.01 + 4.2e-8, under, 1), pane(0.01, over, 1)};
+  w.bodies = {pane(0.01 + 1.65e-7, under, 1), pane(0.01, over, 1)};
   expect_code(one_code(w), under, "more than a hair deeper");
   // It isn't handed on: the third touches the second, but not the first.
-  w.bodies = {pane(0.01 + 6e-8, under, 1), pane(0.01 + 3e-8, over, 1), pane(0.01, {0.7, 0, 0}, 1)};
+  w.bodies = {pane(0.01 + 2.4e-7, under, 1), pane(0.01 + 1.2e-7, over, 1), pane(0.01, {0.7, 0, 0}, 1)};
   expect_code(one_code(w), over, "three, a hair from one to the next");
   // Seen at a slant it is 1/256 of a pixel measured across the surface.
   w.camera = looking(slanted(60), 1e-3);

@@ -529,7 +529,7 @@ class Stage {
   Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search, int steps) const;
   /// Puts the cards that `ray` meets, or those of them that surfaces mirror, as far as `end` to what it met, and all in the order in which it is seen.
   void put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met, bool eyes = false) const;
-  /// So near one another along a ray two surfaces touch: 1/256 of a pixel across the surface with this normal, or 2^-20 of the depth. Of a
+  /// So near one another along a ray two surfaces touch: 1/256 of a pixel across the surface with this normal, or 2^-18 of the depth. Of a
   /// ray that isn't the eye's the pixel is one of the same angle, seen from where the ray begins.
   double near_to(const Vec& normal, const Ray& ray, double at, bool eyes) const;
   double near_to(const Met& met, const Ray& ray, bool eyes) const;
