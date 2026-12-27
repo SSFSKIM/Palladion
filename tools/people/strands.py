@@ -103,7 +103,7 @@ def main():
     wide, mid = np.ptp(F.P[:, 0]), (F.P.min(0) + F.P.max(0)) / 2
     of_all = S.Parted(shown, [((0, mid[1], mid[2] + .04 * wide), 2.5 * wide, t, 1) for t in (0, 45, -45, 90, -90, 135, -135, 180)])
     with open(keep, "rb") as f:
-        under, _, dense, _ = pickle.load(f)
+        under, _, dense, *_ = pickle.load(f)
     HM = dense["head"]
     T = S.triangles(HM)[0]
     N, k = S.normals(HM.P, T), wide / .145  # sizes are those of a man's head

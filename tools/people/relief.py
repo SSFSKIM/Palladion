@@ -32,10 +32,11 @@ def _frame(P, T, uv, t, share, N):
     return n, along, np.cross(n, along) * side[t][:, None]
 
 
-def _drawn(T, uv, size):
-    """Which triangle and which place in it each pixel of the picture shows; those that none does are left out."""
-    V = np.concatenate([uv % 1.0001 * size, np.ones((*uv.shape[:2], 1))], 2).reshape(-1, 3)
-    t, at, share = _pieces(V, np.arange(len(V)).reshape(-1, 3), size, size)
+def _drawn(T, uv, size, high=None):
+    """Which triangle and which place in it each pixel of the picture shows, `size` wide and as high, or `high`; those that none does are left out."""
+    high = high or size
+    V = np.concatenate([uv % 1.0001 * (size, high), np.ones((*uv.shape[:2], 1))], 2).reshape(-1, 3)
+    t, at, share = _pieces(V, np.arange(len(V)).reshape(-1, 3), size, high)
     first = np.unique(at, return_index=True)[1]
     return t[first], at[first], share[first]
 
@@ -147,15 +148,15 @@ def filled(picture, on):
 
 def leaning(m, normals):
     """A normal map of a mesh for a surface whose `normals` lie in its picture, as bytes."""
-    size = len(normals)
+    high, size = normals.shape[:2]
     T, uv = S.triangles(m)
-    t, at, share = _drawn(T, uv, size)
+    t, at, share = _drawn(T, uv, size, high)
     n, along, over = _frame(m.P, T, uv, t, share, S.normals(m.P, T))
     want = unit(normals.reshape(-1, 3)[at])
     lean = np.stack([(want * along).sum(1), (want * over).sum(1), np.maximum((want * n).sum(1), .12)], 1)
-    out, on = np.tile(np.array([128, 128, 255], np.uint8), (size * size, 1)), np.zeros(size * size, bool)
+    out, on = np.tile(np.array([128, 128, 255], np.uint8), (high * size, 1)), np.zeros(high * size, bool)
     out[at], on[at] = np.clip(unit(lean) * 127.5 + 128, 0, 255).astype(np.uint8), True
-    return filled(out.reshape(size, size, 3), on.reshape(size, size))
+    return filled(out.reshape(high, size, 3), on.reshape(high, size))
 
 
 def thinned(m, triangles, keep=(), bones=.6, bends=.8, lock=None, picture=True):
@@ -198,7 +199,7 @@ def thinned(m, triangles, keep=(), bones=.6, bends=.8, lock=None, picture=True):
 
 #: How many triangles of a figure go to what: two thirds to the head, which is seen nearest, a third of them to the lids and the lips. Hair of many
 #: small locks has many triangles when it is generated, and so it keeps more: a share of what it had, no fewer and no more than so many.
-SHARE = {"face": 14000, "head": (.17, 12000, 28000), "figure": 12000, "hand.L": 1600, "hand.R": 1600, "teeth_base": 900, "cornea.L": 400, "cornea.R": 400}
+SHARE = {"face": 24000, "head": (.17, 12000, 28000), "figure": 12000, "hand.L": 1600, "hand.R": 1600, "teeth_base": 900, "cornea.L": 400, "cornea.R": 400}
 MOVES = ("eyeBlinkLeft", "eyeBlinkRight", "jawOpen", "mouthSmileLeft", "mouthSmileRight")
 
 
@@ -257,12 +258,16 @@ def light(meshes, much=1.0, size=2048, log=print):
         if k in SHARE and n > to:
             new = k in ("head", "figure")
             thin = thinned(m, to, MOVES if k == "face" else (), lock=getattr(m, "lock", None), picture=not new)
+            if hasattr(m, "upright"):
+                thin.upright = m.upright
             if new:
                 thin = baked(m, thin, size)
             elif k in ("face", "hand.L", "hand.R"):
-                thin.pictures = {**thin.pictures, "normal": leaning(thin, upright(m, size if k == "face" else 512))}
+                at = getattr(m, "upright", None)
+                thin.pictures = {**thin.pictures, "normal": leaning(thin, upright(m, size if k == "face" else 512) if at is None else at)}
             m = thin
-        m.pictures = {q: halved(p, size if k in ("face", "head", "figure") else size // 2) for q, p in m.pictures.items()}
+        most = 2 * size if hasattr(m, "upright") else size if k in ("face", "head", "figure") else size // 2
+        m.pictures = {q: halved(p, most) for q, p in m.pictures.items()}
         out[k] = m
         was, now = was + n, now + len(S.triangles(m)[0])
     log(f"{was} triangles become {now}")

@@ -67,8 +67,9 @@ def our_part(size=.985):
     return keep, ring
 
 
-def finer(F, uv):
-    """Each face in four, the new points smooth (Catmull and Clark's, the edge left as it is): a matrix from the old points to the new, the faces."""
+def finer(F, uv, smooth=True):
+    """Each face in four, the new points smooth (Catmull and Clark's, the edge left as it is; or only in the middle): a matrix from the old points to the
+    new, the faces."""
     n = F.max() + 1
     E = np.concatenate([np.stack([F[:, i], F[:, (i + 1) % 4]], 1) for i in range(4)])
     U, back, times = np.unique(np.sort(E, 1), axis=0, return_inverse=True, return_counts=True)
@@ -81,6 +82,8 @@ def finer(F, uv):
     G = np.concatenate([np.stack([F[:, i], back[:, i], mid, back[:, i - 1]], 1) for i in range(4)])
     cen = uv.mean(1)
     new = np.concatenate([np.stack([uv[:, i], (uv[:, i] + uv[:, (i + 1) % 4]) / 2, cen, (uv[:, i] + uv[:, i - 1]) / 2], 1) for i in range(4)])
+    if not smooth:
+        return M, G, new
     k = np.bincount(G.ravel(), minlength=m)
     A = coo_matrix((np.ones(G.size), (G.ravel(), np.repeat(np.arange(len(G)), 4))), (m, len(G))).tocsr()
     A = diags(1 / np.maximum(k, 1)) @ A @ (A.T / 4)

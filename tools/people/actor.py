@@ -28,6 +28,7 @@ import cloth
 import finish
 import glb
 import hands
+import one
 import paint
 import play
 import relief
@@ -908,6 +909,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     h.tucked()
     if "lashes" in p.meshes and p.meshes["lashes"].divide == 0:
         finish.before(p.meshes["lashes"], h.face.P, h.skin, balls, face.wide)
+    p.state = dict(Q=Q, D=D, names=list(p.rig[0]), shapes={k: OURS(d) for k, d in p.shapes.items()}, rest=rest, hair={"head": likes[0][0], "figure": likes[1][0]}, skin={"head": likes[0][1], "figure": likes[1][1]}, at=face.at, wide=face.wide, joints=joints, height=height, flesh=flesh, bare=list(sk.bare), look=dict(h.face.look), balls=balls)
     log(f"a face of {len(h.face.F)}, a head of {len(HM.F)}, a body of {len(body.F)} faces")
     return p, {"face": h.face, "head": HM, "figure": body, **{k: v.mesh for k, v in ours.items()}, **p.meshes}, sk, face
 
@@ -941,8 +943,11 @@ def main():
     surface = np.concatenate([meshes[k].P for k in ("face", "head", "figure")])
     if a.keep:
         with open(a.keep, "wb") as f:
-            pickle.dump((p.under, p.parts, meshes, names), f)
+            pickle.dump((p.under, p.parts, meshes, names, p.state, p.parts_near), f)
     was = {k: (of, meshes[k].P, S.triangles(meshes[k])[0]) for k, of in (("figure", p.parts), ("head", p.parts_near))}
+    meshes = one.one(meshes, p.state, sliced, pieces, log=say)
+    if hasattr(meshes["face"], "parts"):
+        was["face"] = meshes["face"].parts, meshes["face"].P, S.triangles(meshes["face"])[0]
     if a.much:
         meshes = relief.light(meshes, a.much, log=say)
     for k, (of, *old) in was.items():

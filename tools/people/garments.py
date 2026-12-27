@@ -16,7 +16,7 @@ from actor import face_colours
 from people import Mesh
 
 folder, kept, wear = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-under, _, meshes, _ = pickle.load(open(kept, "rb"))
+under, _, meshes, *_ = pickle.load(open(kept, "rb"))
 name, body, j = folder.name, meshes["figure"], np.load(folder / "joints.npz")
 joints, height = dict(zip(j["names"], j["at"])), float(max(m.P[:, 2].max() for m in meshes.values()) - body.P[:, 2].min())
 names, faces, found = cloth.parts(body, W._lab(face_colours(body)), paint.told(body, "flesh"), joints, height, wear)
