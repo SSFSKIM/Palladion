@@ -158,6 +158,8 @@ std::array<double, 3> background_of(const S::Composition& c, const eval::Evaluat
   return out;
 }
 
+CodeOfPaints paint_code;  // what code_of_paints was given
+
 struct Maker {
   const ir::Container& package;
   const eval::SceneEvaluator& evaluator;
@@ -619,7 +621,20 @@ struct Maker {
       case Kind::Field:
         if (!lies()) return std::nullopt;
         return fielded(i, *used, std::move(p));
-      case Kind::Shader: refuse(i, "a paint by a shader of the package");
+      case Kind::Shader: {
+        if (of == Of::Card || of == Of::Soft) refuse(i, "a paint by a shader of the package, on a card or in a picture of a drawing");
+        if (used->place != std::array<double, 6>{1, 0, 0, 1, 0, 0}) refuse(i, "a paint by a shader of the package that is laid down by a place of its own");
+        if (!paint_code) refuse(i, "a paint by a shader of the package");
+        p.code = paint_code(package, evaluator, scene, used->source, i);
+        if (!p.code) refuse(i, "a paint by a shader of the package");
+        const auto back = inverse(m);
+        if (!back) {
+          if (own == S::PropertyId::StrokeColor) refuse(i, "a stroke painted by a shader whose plane is seen edge on");
+          return std::nullopt;
+        }
+        p.kind = Paint::Kind::Code, p.to_gradient = *back, p.box = used->box;
+        return p;
+      }
       default: refuse(i, "a paint of a kind that isn't drawn here");  // which this schema may have or not
     }
     p.kind = used->kind == Kind::Linear ? Paint::Kind::Linear : Paint::Kind::Radial;
@@ -1541,6 +1556,8 @@ void refuse_finish(const ir::Container& package, const eval::EvaluatedScene& at)
   const auto now = eval::finish_at([&](S::PropertyId id, std::size_t k) { return at.nodes[c.finish()][id][k]; }, at.time, &fault);
   if (now || !fault.empty() || eval::may_shine(c) || eval::may_pass_white(c)) throw Refused("node " + std::to_string(c.finish()) + ": a finish on the whole frame");
 }
+
+void code_of_paints(CodeOfPaints gives) { paint_code = std::move(gives); }
 
 void refuse_effects(const ir::Container& package, const eval::EvaluatedScene& at) {
   if (const auto* effects = package.package()->composition()->effects())

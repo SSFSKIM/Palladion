@@ -16,6 +16,7 @@
 #include "effects.h"
 #include "frame.h"
 #include "package.h"
+#include "paints.h"
 #include "palladion/eval/opened_package.h"
 #include "palladion/reference/flat_frame.h"
 #include "palladion/reference/image.h"
@@ -320,6 +321,7 @@ int run(int argc, char** argv) {
   if (!package) refuse_with(said);
   const eval::SceneEvaluator* evaluator = package->evaluator(said);
   if (!evaluator) refuse_with(said);
+  const scene::ShaderPaints paints(ask.threads);
   if (frame >= evaluator->duration()) throw std::invalid_argument("the scene has " + std::to_string(evaluator->duration()) + " frames");
 
   if (crop[2] && (crop[0] < 0 || crop[1] < 0 || crop[0] + crop[2] > ask.width || crop[1] + crop[3] > ask.height))

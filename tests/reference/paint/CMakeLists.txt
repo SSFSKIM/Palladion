@@ -22,11 +22,11 @@ pld_library(pld_reference_paint_scene SOURCES src/standing.cpp src/leaning.cpp s
   PUBLIC_DEPS pld_reference_paint pld_eval pld_ir)
 add_executable(pld-exact-flat tools/pld_exact_flat.cpp)
 target_compile_options(pld-exact-flat PRIVATE -Wall -Wextra)
-target_link_libraries(pld-exact-flat PRIVATE pld_reference_paint_scene pld_reference)
+target_link_libraries(pld-exact-flat PRIVATE pld_reference_scene pld_reference_paint_scene pld_reference)
 set_target_properties(pld-exact-flat PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_executable(pld-exact-judge tools/pld_exact_judge.cpp)
 target_compile_options(pld-exact-judge PRIVATE -Wall -Wextra)
-target_link_libraries(pld-exact-judge PRIVATE pld_reference_paint_scene pld_reference_paint_points pld_reference)
+target_link_libraries(pld-exact-judge PRIVATE pld_reference_scene pld_reference_paint_scene pld_reference_paint_points pld_reference)
 set_target_properties(pld-exact-judge PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 pld_test(pld_reference_paint_layer_test SOURCES tests/layer_test.cpp tests/lit_test.cpp DEPS pld_reference_paint_scene pld_ir_build LABELS reference)

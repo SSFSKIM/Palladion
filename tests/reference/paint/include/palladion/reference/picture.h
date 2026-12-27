@@ -99,8 +99,17 @@ struct Net {
   bool operator==(const Net&) const = default;
 };
 
+/// A shape's paint that is code of the package's own (its shader). Whoever can run such code hands it in (scene_picture.h).
+class PaintCode {
+ public:
+  virtual ~PaintCode() = default;
+  /// Its colour at a place of the shape: premultiplied and encoded, each number within 0 to 1. `right` and `down`: the change to
+  /// the frame's next pixel, of which it is told a small part; `box`: the least x and y of the shape's box and the greatest.
+  virtual Rgba at(P2 place, P2 right, P2 down, const std::array<double, 4>& box) const = 0;
+};
+
 struct Paint {
-  enum class Kind : std::uint8_t { Solid, Linear, Radial, Soft, Image, Field, Form };
+  enum class Kind : std::uint8_t { Solid, Linear, Radial, Soft, Image, Field, Form, Code };
   enum class Spread : std::uint8_t { Pad, Reflect, Repeat };
   enum class Space : std::uint8_t { Encoded, Linear, OkLab };
   struct Stop {
@@ -217,6 +226,9 @@ struct Paint {
   // and where `pointwise` says so.
   std::shared_ptr<const Pixels> image;
   bool pixelated = false, pointwise = false;
+  // A Code: `to_gradient` gives the shape's own coordinates, in which its box is.
+  std::shared_ptr<const PaintCode> code;
+  std::array<double, 4> box{};
   std::array<Spread, 2> wrap{};   // past its ends along a row, and along a column
   bool operator==(const Paint& o) const;
 };
@@ -309,7 +321,7 @@ struct Picture {
 inline bool Paint::operator==(const Paint& o) const {
   const auto rest = [](const Paint& p) {
     return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from_rest, p.to_image, p.from, p.to, p.sigma, p.fade, p.bright, p.grain,
-                    p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap);
+                    p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap, p.code, p.box);
   };
   return rest(*this) == rest(o) && alike(source, o.source) && alike(net, o.net) && alike(image, o.image) && alike(field, o.field) && alike(form, o.form) && alike(base, o.base);
 }

@@ -204,6 +204,7 @@ Shader::Shader(const Draw& draw, double near, const Shader* like, const Nine* ba
     }
     return;
   }
+  if (code()) return;
   if (p.kind == Paint::Kind::Image) {
     image_ = std::make_shared<const image::Reader>(p);
     return;
@@ -349,6 +350,7 @@ Rgba Shader::fill(double x, double y, int level) const {
   if (field_) return painted(field_->at(in_paint(x, y), level));
   if (streak_) return painted(streak_->at(in_paint(x, y), level));
   if (image_) return painted(image_->at(in_paint(x, y)));
+  if (code()) return painted(draw_->paint.code->at(in_paint(x, y), {to_own_[0], to_own_[1]}, {to_own_[2], to_own_[3]}, draw_->paint.box));
   double t;
   return coordinate(x, y, t) ? color(x, y, t) : Rgba{};
 }
@@ -439,6 +441,7 @@ double Shader::grain_seams(P2 low, P2 high, int level, std::vector<std::pair<P2,
 
 double Shader::paint_seams(P2 low, P2 high, int level, std::vector<Line>& lines, std::vector<Circle>& circles, std::vector<std::pair<P2, P2>>& chords, const lit::Beside* beside) const {
   if (constant_) return 0;
+  if (code()) return 1e-3;  // the area renderer looks at it in parts, others at each level
   if (lit_) {
     const NetReader::Shown shown = lit_->net() ? lit_->net()->shown(low, high, draw_->paint.to_gradient) : NetReader::Shown{};
     if (shown.edges.size() <= kMostEdges)
