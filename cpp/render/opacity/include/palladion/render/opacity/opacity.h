@@ -10,8 +10,10 @@
 //   its own       that follow the rays, as many as it likes: ReadWrite of Work, whose address is the OpacityAsks* of the slang file.
 //                   const uint asked = asksOpacity(asks, draw);   // the hit's draw, as Takes finds it
 //                   if (asked != 0u) askOpacity(asks, asked, { word, triangle, corner, InstanceIndex + first, 0u, wide, way, moment });
-//                 0: a surface that says no opacity, which its look's alpha speaks for. What an image or a cutter takes away of a draw is no
-//                 place of it: who asks looks at that first, as at any other draw's (view3d/takes.h).
+//                 0: a surface that says no opacity, which its look's alpha speaks for. The kernels have multiplied a surface's own opacity
+//                 in where it isn't 0 (`says`), so there view3d::Takes has to give none, or it counts twice. What an image or a cutter
+//                 takes away of a draw is no place of it, and neither is a back that isn't drawn: who asks looks at that first, as at any
+//                 other draw's.
 //   groups()      how much there is on the lists; and they are empty again
 //   answers(...)  the authors' kernels. After it `min(word, kTakesAll)` is what the ray's places take together, and lets() of it what gets
 //                 through; what the asker adds to a word itself (let_by.slang's) stands beside it, in any order.
