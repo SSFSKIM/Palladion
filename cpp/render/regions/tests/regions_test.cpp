@@ -66,6 +66,28 @@ TEST_F(Motion, VaryingOverlayDoesNotInvalidateHeldGeometry) {
   EXPECT_EQ(c.composite, overlay);
 }
 
+TEST_F(Motion, WhatAStillSurfaceShowsMayChange) {
+  // Its shader's numbers are others at each step: as wide as it is.
+  auto call = std::make_shared<scene::ShaderCall>();
+  call->values = {0}, call->later = {{1}, {2}};
+  draws[1].shader = call;
+  hold(draws);
+  EXPECT_EQ(changes(frame, preset, {}).backdrop, full);
+  const Region own{{3, 1, 5, 6}};
+  EXPECT_EQ(changes(frame, preset, [&](size_t i, Region& out) {
+              EXPECT_EQ(i, 1u);
+              out = own;
+              return true;
+            }).backdrop, own);
+  // A cut that goes through it is known nowhere.
+  draws[1].shader = nullptr, draws[1].cut_by = {0};
+  hold(draws);
+  scene3->cutters.resize(1), scene3->cutters[0].place.resize(1);
+  EXPECT_TRUE(changes(frame, preset, {}).backdrop.empty());
+  scene3->cutters[0].place.resize(3);
+  EXPECT_EQ(changes(frame, preset, [](size_t, Region&) { return true; }).backdrop, full);
+}
+
 TEST_F(Motion, CameraMotionIsIndependentOfResidentDraws) {
   view->steps.resize(3);
   auto changes3d = changes(frame, preset, {});
