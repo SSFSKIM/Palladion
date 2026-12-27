@@ -99,7 +99,7 @@ int main(int argc, char** argv) try {
     std::vector<ir::Hash> over;
     FrameReads reads;
     for (bool again = true; again;) {
-      const auto frame = worker.describe(f, {1}, said, true, over);
+      const auto frame = worker.describe(f, {1}, said, true, false, over);
       if (!frame) throw std::runtime_error("frame " + std::to_string(f) + " can't be described");
       reads = read_layers(*frame, width, height, resources, store);
       again = false;
