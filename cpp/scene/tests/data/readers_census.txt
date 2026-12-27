@@ -13,6 +13,7 @@
 # evaluations of those and of what they wait for; shown.h's one is color_range.cpp's, moved there. on_screen.cpp's two are the frame's camera and the view group, for what of a thing is on the screen.
 # C5 (schema 68): the camera's world and a surface's, as W9 has them, for whether the camera is in what shuts a space in; writer.cpp's
 # two are fields of a Closed3, which keeps one.
+# C12 (light from key instants): range.cpp says of a node whose world stands over a span what it is, once for the span.
 cpp/eval/src/bake.cpp 0
 cpp/eval/src/captures.cpp 4
 cpp/eval/src/color_range.cpp 0
@@ -36,7 +37,7 @@ cpp/eval/src/path_ops.cpp 0
 cpp/eval/src/plot.cpp 0
 cpp/eval/src/polyline.h 0
 cpp/eval/src/properties.cpp 1
-cpp/eval/src/range.cpp 25
+cpp/eval/src/range.cpp 27
 cpp/eval/src/reads.cpp 10
 cpp/eval/src/resources.cpp 0
 cpp/eval/src/scene.cpp 28
