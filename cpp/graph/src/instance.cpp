@@ -445,6 +445,7 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   gpu::PassGraph out;
   out.slots = std::move(g.slots);
   out.segments = std::move(g.segments);
+  out.pieces = g.pieces;
   std::vector<UsePart> parts;
   std::vector<std::string> labels;
   std::vector<PassSite> sites;
@@ -777,7 +778,7 @@ class Build {
     return "node " + std::to_string(i) + " (" + ctx_.plan->nodes[i].shape.kind + ")";
   }
 
-  /// Every context that a node is of has data, and its pictures are of the frame's size.
+  /// Every context that a node is of has data, and its pictures are of the size that the node's hash holds.
   std::string check_contexts() {
     for (std::uint32_t i = 0; i < ctx_.plan->nodes.size(); ++i) {
       const PlanNode& n = ctx_.plan->nodes[i];
@@ -788,9 +789,10 @@ class Build {
       const InstanceContext::Context& c = ctx_.contexts[n.context - 1];
       if (n.frame && !c.frame_at)
         return refuse(Refusal::Kind::Defect, i, of + " and frame " + std::to_string(n.frame) + ", and it gives no neighbour's data");
-      if ((c.width && c.width != width_) || (c.height && c.height != height_))
+      const std::array<std::uint32_t, 2> own = gnode(i)->extent;
+      if ((c.width && c.width != (own[0] ? own[0] : width_)) || (c.height && c.height != (own[1] ? own[1] : height_)))
         return refuse(Refusal::Kind::Defect, i, of + ", whose pictures are " + std::to_string(c.width) + "x" + std::to_string(c.height) +
-                          " in a frame of " + std::to_string(width_) + "x" + std::to_string(height_) + ": not drawn so far");
+                          " and not of the size that the graph states");
     }
     return {};
   }
@@ -810,13 +812,14 @@ class Build {
     return frame_of(node);
   }
 
-  /// A node's raster: its grid over the preset's output size, every frame's extent, or its explicit extent.
+  /// A node's raster: its grid over the preset's output size, or over its context's own (Node::extent), or its explicit extent.
   std::pair<std::uint32_t, std::uint32_t> raster(std::uint32_t node) const {
     const Grid& g = ctx_.plan->nodes[node].shape.type.raster.grid;
     if (g.kind == Grid::Kind::Extent) return {g.width, g.height};
     const std::uint64_t num = g.num ? g.num : 1, den = g.den ? g.den : 1;
-    return {std::uint32_t((std::uint64_t(width_) * num + den - 1) / den),
-            std::uint32_t((std::uint64_t(height_) * num + den - 1) / den)};
+    const auto [w, h] = gnode(node)->extent;
+    return {std::uint32_t((std::uint64_t(w ? w : width_) * num + den - 1) / den),
+            std::uint32_t((std::uint64_t(h ? h : height_) * num + den - 1) / den)};
   }
 
   std::optional<std::uint32_t> producer(const ShapeInput& in) const {
@@ -835,7 +838,7 @@ class Build {
     d.caps.clear();
     const ir::Hash node = w.fragment->node_capacities ? w.nodes.back()->hash : ir::Hash{};
     for (const std::string& role : w.fragment->capacities)
-      d.caps.push_back({kind_name, w.implementation, role, ctx_.preset->key, node});
+      d.caps.push_back({kind_name, w.implementation, role, ctx_.preset->key, node, gnode(w.node)->extent});
   }
 
   /// A capacity's learned value: what a retry asked for, else (with `capacities` on) the table's, read once per
@@ -3861,6 +3864,7 @@ class Build {
           first_list = l;
         }
     }
+    g.pieces = !ctx_.submitted_whole && g.segments.size() > 1;
     const std::int32_t last_seg = g.segments.empty() ? 0 : std::int32_t(g.segments.size() - 1);
     for (std::uint32_t s = 0; s < a.slots.size(); ++s) {
       if (last_write[s] >= 0) u.slots[s].last_segment = std::int32_t(seg_of[std::size_t(last_write[s])]);
@@ -4749,10 +4753,11 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
     return "L5.reservation: the unit reserves " + std::to_string(have) + " bytes of " + what + " for slots of " +
            std::to_string(want);
   };
-  if (r.scratch < need.scratch) return below("scratch", r.scratch, need.scratch);
+  // What a frame shares of the queue's memory is beside its own (gpu::Reservation::queueScratch, queueTextures).
+  if (r.scratch + r.queueScratch < need.scratch) return below("scratch", r.scratch + r.queueScratch, need.scratch);
   if (r.stream < need.stream) return below("stream", r.stream, need.stream);
   if (r.readback < need.readback) return below("readback", r.readback, need.readback);
-  if (r.textures < need.textures) return below("textures", r.textures, need.textures);
+  if (r.textures + r.queueTextures < need.textures) return below("textures", r.textures + r.queueTextures, need.textures);
   if (!known) {
     std::lock_guard<std::mutex> l(memo_m);
     passed.insert(key);
@@ -5166,6 +5171,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
   std::optional<detail::CheckedList> checked;
   if (!u.no_header.empty() || ctx.lifetime_fill) checked.emplace(*list, u, ctx.lifetime_fill);
   gpu::List& handed = checked ? static_cast<gpu::List&>(*checked) : *list;
+  bool asked = false;  // for the instance's pipelines
   for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
     const PassSite& site = u.passes[p];
     if (site.kind == PassSite::Kind::HandOff) {
@@ -5210,8 +5216,12 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         if (!Pipelines::fill(now)) {
           std::vector<gpu::Pipeline*> used;
           (void)see_pass(u, p, work, now, device, used);
-          if (!used.empty())
+          // Whoever draws has asked for all of an instance's before it records (unmade). Where nobody has, they are asked
+          // for with the first that is missing, and made side by side.
+          if (!used.empty()) {
+            if (!std::exchange(asked, true)) inst.pipelines->first(unmade(inst, device), [](const std::string&) {});
             if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
+          }
           Pipelines::fill(now);
           for (gpu::Pipeline*& x : now)
             if (Pipelines::stands_in(x)) x = nullptr;  // none that the pass uses; the layer refuses a null one by name
@@ -5650,6 +5660,9 @@ std::string Instance::print() const {
     o += "\n  reservation scratch " + std::to_string(u.reservation.scratch) + " stream " +
          std::to_string(u.reservation.stream) + " readback " + std::to_string(u.reservation.readback) + " textures " +
          std::to_string(u.reservation.textures) + " surfaces " + std::to_string(u.reservation.surfaces.size()) + "\n";
+    if (u.reservation.queueScratch || u.reservation.queueTextures)
+      o += "  of the queue's memory scratch " + std::to_string(u.reservation.queueScratch) + " textures " +
+           std::to_string(u.reservation.queueTextures) + "\n";
     if (u.recycling.views)
       o += "  recycle " + std::to_string(u.recycling.views) + " views in " + std::to_string(u.recycling.groups) + " groups\n";
     if (!u.recycling.batches.empty()) o += "  recycle batches: " + u.recycling.batches + "\n";

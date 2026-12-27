@@ -120,8 +120,8 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
     if (linear(o) && loop::chroma_top_left(fused::output_of(o, c.frame)))
       return c.within("chroma at the top left of a view shaded in squares", 1, 0);
     if (!fused::fits(o, c)) return false;
-    if (const auto* s = regions::FrameContext::from(c.frame).description->scene3.get(); s && !s->densities.empty())
-      return c.within("light and mist in the air", 1, 0);
+    if (const auto* s = regions::FrameContext::from(c.frame).description->scene3.get(); s && !(s->densities.empty() && s->lines.empty()))
+      return c.within("light and mist in the air, or lines in space", 1, 0);
     return raster_step::fits(c) && (!c.hard_ceiling_ps || c.within(counts(o, c.frame, c.width, c.height)));
   };
   f.exec.sizes = [o, shaded](const SizeContext& c) {

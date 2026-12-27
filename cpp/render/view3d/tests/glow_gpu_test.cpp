@@ -60,7 +60,7 @@ struct Drawer {
     std::string why;
     reg = r.freeze(&why);
     EXPECT_TRUE(reg) << why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
   }
   // The picture in light, three numbers a pixel.
@@ -68,7 +68,7 @@ struct Drawer {
     const bool two = times.size() > 1;
     const auto desc = frame(meshes, shot, times);
     Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true};
-    ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen) {
+    ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen, auto) {
       std::optional<NodeRef> source;
       if (f.spreads() || f.veils()) {
         EXPECT_TRUE(seen);

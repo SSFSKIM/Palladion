@@ -182,6 +182,14 @@ class DrawnOutline:
         return LinearPath(self.shape.verbs, terms, pieces=self.shape.pieces, **kw)
 
 
+def switched(x, at: Sequence[float], values: Sequence[float]):
+    """The first of the values until `x` comes to `at[0]`, the second from there to `at[1]`, and so on: at once, and exactly."""
+    if len(values) == 1:
+        return lift(float(values[0]))
+    k = len(at) // 2
+    return where(lift(x) >= float(at[k]) - 1e-6, switched(x, at[k + 1:], values[k + 1:]), switched(x, at[:k], values[:k + 1]))
+
+
 def largest(weights: Sequence):
     """Which of the values is the largest, counted from 0; the first of several that are equal."""
     best, at = lift(weights[0]), lift(0.0)
@@ -189,6 +197,31 @@ def largest(weights: Sequence):
         more = lift(w) > best
         at, best = where(more, float(i), at), where(more, w, best)
     return at
+
+
+def changes_at(places: Sequence[float]) -> list[float]:
+    """Where along a row, by the drawings' places, each drawing comes to weigh more than the one before it (`along`): between places that
+    aren't evenly apart, and before the first and the last of them, that isn't halfway."""
+    slope, out = _row_slopes(np.asarray(places, float)), []
+    for j, (a, b) in enumerate(zip(places, places[1:])):
+        more = np.subtract(*(_piece(slope, j, w, b - a) for w in (j + 1, j)))
+        out.append(a + (b - a) * min(r.real for r in np.roots(more[::-1]) if abs(r.imag) < 1e-9 and 0 <= r.real <= 1))
+    return out
+
+
+def _row_slopes(k: np.ndarray) -> np.ndarray:
+    """Of every weight of a row at every place: the slope of the parabola through three neighbours."""
+    d, unit, slope = np.diff(k), np.eye(len(k)), np.zeros((len(k), len(k)))
+    chord = (unit[1:] - unit[:-1]) / d[:, None]
+    slope[1:-1] = (chord[:-1] * d[1:, None] + chord[1:] * d[:-1, None]) / (d[:-1] + d[1:])[:, None]
+    slope[0], slope[-1] = chord[0], chord[-1]
+    return slope
+
+
+def _piece(slope: np.ndarray, j: int, w: int, wide: float) -> tuple:
+    """The weight `w` between the places `j` and `j + 1`, `wide` apart: the cubic's numbers from the constant one on."""
+    a, b, m0, m1 = float(w == j), float(w == j + 1), slope[j, w] * wide, slope[j + 1, w] * wide
+    return a, m0, 3 * (b - a) - 2 * m0 - m1, 2 * (a - b) + m0 + m1
 
 
 def along(x, places: Sequence[float]) -> list:
@@ -202,11 +235,7 @@ def along(x, places: Sequence[float]) -> list:
     if not np.all(np.diff(k) > 0):
         raise ValueError(f"the drawings' places along the row must rise, not {tuple(places)}")
     d = np.diff(k)
-    slope = np.zeros((n, n))  # of every weight at every place: the slope of the parabola through three neighbours
-    unit = np.eye(n)
-    chord = (unit[1:] - unit[:-1]) / d[:, None]
-    slope[1:-1] = (chord[:-1] * d[1:, None] + chord[1:] * d[:-1, None]) / (d[:-1] + d[1:])[:, None]
-    slope[0], slope[-1] = chord[0], chord[-1]
+    slope, unit = _row_slopes(k), np.eye(n)
     x = lift(x)
     out = []
     for w in range(n):
@@ -215,8 +244,7 @@ def along(x, places: Sequence[float]) -> list:
 
         value = line(n - 1)
         for j in reversed(range(n - 1)):
-            a, b, m0, m1 = unit[j, w], unit[j + 1, w], slope[j, w] * d[j], slope[j + 1, w] * d[j]
-            c = (a, m0, 3 * (b - a) - 2 * m0 - m1, 2 * (a - b) + m0 + m1)
+            c = _piece(slope, j, w, d[j])
             if any(c):
                 u = (x - float(k[j])) / float(d[j])
                 part = ((float(c[3]) * u + float(c[2])) * u + float(c[1])) * u + float(c[0])

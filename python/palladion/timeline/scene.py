@@ -430,6 +430,8 @@ class Scene:
                 a.length = _length(run_time, "s.play(run_time=)")
             if rate_func is not None:
                 a.rate_func = rate_func
+            if hasattr(a, "_takes"):
+                a.length  # noqa: B018 -- of a camera's move by its pace: what is wrong with that is said at this line
         item = animations[0] if len(animations) == 1 else Parallel(*animations)
         if item._delay is not None:
             item = Sequential(item)
@@ -476,11 +478,11 @@ class Scene:
 
     def _append(self, item, site) -> None:
         from palladion.mobject.handle import take
-        from .animation import _take_tree
-        from .script_state import ScriptState
+        from palladion.timeline.animation import _take_tree
+        from palladion.timeline.script_state import ScriptState
 
         if self._script is not None and self._script.facts.unlisted:
-            from .regroup import list_anew
+            from palladion.timeline.regroup import list_anew
 
             for named in list_anew(self._script, item):
                 self._at_line(named)
@@ -1201,14 +1203,23 @@ class Scene:
         from palladion.mobject.membership import reachable
         from palladion.mobject.spin import stand_apart
 
+        from palladion.mobject import inset
         from palladion.mobject.world import wanted
 
+        from . import whole
+
+        whole.begin(self)
         layers = wanted(self)
         camera = self.camera if layers else self.__dict__.get("_camera_handle")
         if camera is not None:
             camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
+        if seen_by := inset.cameras(self):
+            self.camera._posed = True  # among several the package names the scene's own
+            self._handles.extend(c for c in seen_by if not any(m is c for m in self._handles))
+            for c in seen_by[1:]:
+                c._begin_beside(self, layers)
         from palladion.mobject.cuts import standing
 
         self._handles += standing(self._handles, self._timeline_handles())  # as is what cuts from where it stands
@@ -1217,6 +1228,8 @@ class Scene:
 
             if isinstance(sky, Sky) and not any(m is sky for m in self._handles):  # else it is an author's own `self.sky`
                 self._handles.insert(0, sky)
+            if (stand := getattr(sky, "_stand", None)) is not None:
+                stand(self.camera)
         with settling():
             if "palladion.tex.external" in sys.modules:
                 from palladion.tex.external import prepare
@@ -1529,15 +1542,17 @@ class _ManimLists:
                 self.members[key] = (h, members, len(h.__dict__.setdefault("_member_log", [])))
 
     def of(self, h) -> list:
-        from palladion.mobject import manim_math as mm
-        from palladion.mobject.handle import _without
-
         got = self.members.get(id(h))
         if got is None:
             return list(h._submobjects)
         members, since = list(got[1]), got[2]
         log = h.__dict__.get("_member_log", ()) if since is not None else ()
-        for op in log[since:] if since is not None else ():
+        if since is None or len(log) <= since:
+            return members
+        from palladion.mobject import manim_math as mm
+        from palladion.mobject.handle import _without
+
+        for op in log[since:]:
             if op[0] == "add":
                 members = mm.list_update(members, mm.remove_list_redundancies(list(op[1])))
             elif op[0] == "add_to_back":

@@ -81,11 +81,12 @@ needs = ["build"]
 # One GPU test at a time: watchdogs fire under eight sharing a GPU. NVIDIA's driver keeps what it compiles in one folder of 1 GB for
 # all of a user's programs, full on a machine that builds, and each program then compiles the 3D kernels anew, about 350 s: these have their own.
 run = '''
-export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/palladion/driver-tests" __GL_SHADER_DISK_CACHE_SIZE=8589934592
+export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/palladion/driver-tests" __GL_SHADER_DISK_CACHE_SIZE=17179869184
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH"
+export PALLADION_WARM_THREADS=8  # what makes a suite's pipelines, whose compiling is most of its time
 PALLADION_REQUIRE_GPU=1 PALLADION_REQUIRE_METAL_TOOLCHAIN=1 ctest --preset release -L gpu -j1'''
 groups = ["premerge"]
-timeout = 120
+timeout = 240  # an L4 whose driver has none of a landing's new shaders yet; 42 when it has them
 
 [[job]]
 # Every scene in examples/SUPPORTED, under the preview preset; scenes render, so

@@ -24,6 +24,7 @@ struct Surface {
     uint samples;   // which of the four are on it
     uint seen;      // those whose places are on its plane: all of them, or the one where the point is
     bool lit;       // not one that has its light already (display-referred), which asks for none
+    float lift;     // how far off its plane its rays begin, in pixels' sides
     bool back;      // the triangle is seen from behind
     uint triangle;  // its number (shade.slang), at the point or at the first sample: with that, the draw
     uint index;     // in `rest`; kFirstSurface for a pixel's first
@@ -58,14 +59,22 @@ float3 fromOctahedral(uint p, uint bits) {
     return normalize(n);
 }
 
+// A ray begins a tenth of a pixel off its surface, which is less than shows, or it would meet the triangle it leaves. A
+// surface that is shaded as a formula has it (formula_hits.slang) stands off its triangles: there a further eighth of that
+// distance, in two steps.
+float liftOf(uint step) { return step == 0u ? .1 : .7; }
+uint liftFor(float off) { return off <= 2.0 ? 0u : 1u; }
+
 // x of k: the depth; y: the flat normal in 28 bits, and the pixel's number of surfaces, 0 to 4, in the upper 4.
 // x of s: the shading normal in 22 bits, the samples in 4, and in 3 whose place the point is: 0 the mean of the samples',
-// else 1 + a sample's; and in the next two whether it is lit, and seen from behind. y: the triangle.
+// else 1 + a sample's; and in the next three whether it is lit, seen from behind, and liftOf's step. y: the triangle.
 uint2 packK(float depth, float3 flat, uint count) { return uint2(asuint(depth), octahedral(flat, 14) | count << 28); }
 uint2 packS(float3 normal, uint samples, uint at, bool lit, bool back, uint triangle) {
     return uint2(octahedral(normal, 11) | samples << 22 | at << 26 | (lit ? 1u << 29 : 0u) | (back ? 1u << 30 : 0u), triangle);
 }
 bool isLit(uint2 s) { return (s.x >> 29 & 1u) != 0u; }
+// Of a surface's x of s: the same with another normal and lift.
+uint withNormal(uint x, float3 normal, uint lift) { return x & 0x7fc00000u | octahedral(normal, 11) | lift << 31; }
 Surface unpackSurface(uint2 k, uint2 s, uint index) {
     Surface o;
     o.depth = asfloat(k.x);
@@ -73,6 +82,7 @@ Surface unpackSurface(uint2 k, uint2 s, uint index) {
     o.normal = fromOctahedral(s.x, 11);
     o.samples = s.x >> 22 & 15u;
     o.lit = isLit(s), o.back = (s.x >> 30 & 1u) != 0u;
+    o.lift = liftOf(s.x >> 31);
     const uint at = s.x >> 26 & 7u;
     float2 sum = 0.0;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)

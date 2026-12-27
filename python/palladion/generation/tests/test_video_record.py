@@ -110,7 +110,7 @@ def test_a_bound_video_states_what_its_file_is_and_what_it_was_conditioned_on(tm
 
 @pytest.mark.parametrize("media,why", [
     ({"irregular": ["a variable frame rate"]}, "the file has a variable frame rate"),
-    ({"colour": {**UNTAGGED_COLOUR, "transfer": "smpte2084"}}, "its transfer, 'smpte2084', is not one of bt709"),
+    ({"colour": {**UNTAGGED_COLOUR, "transfer": "smpte428"}}, "its transfer, 'smpte428', is not one of bt709"),
     ({"colour": {**UNTAGGED_COLOUR, "matrix": "gbr"}}, "its matrix, 'gbr', is not one of"),
 ])
 def test_a_file_the_engine_cannot_decode_is_refused_at_the_videos_line(tmp_path, media, why) -> None:

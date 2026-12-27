@@ -180,7 +180,7 @@ struct World {
     std::string why;
     registry = r.freeze(&why);
     EXPECT_TRUE(registry) << why;
-    pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+    pipelines = Pipelines::begin(*registry, d, nullptr, &why, 0);
     EXPECT_TRUE(pipelines) << why;
   }
 
@@ -214,7 +214,7 @@ struct World {
     const auto view = std::make_shared<const view3d::FrameData>(desc, *settings, resources, store);
     producers.view = view;
     const regions::FrameContext data(desc, *settings, resources, producers);
-    const auto others = lit.contexts(*built.graph, view, resources, {}, nullptr, nullptr, kept);
+    const auto others = lit.contexts(*built.graph, view, resources, {}, nullptr, nullptr, nullptr, kept);
     InstanceContext ctx;
     ctx.graph = &*built.graph, ctx.canonical = &canon, ctx.plan = lowered.plan.get();
     ctx.registry = registry, ctx.preset = &*preset, ctx.capacities = &capacities;

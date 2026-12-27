@@ -80,7 +80,10 @@ class Neighbours : public ::testing::Test {
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device) GTEST_SKIP() << "no device";
-    registry = add_shares(*make_registry(device->deviceClass()));
+    draw_by({});
+  }
+  void draw_by(const Parts& parts) {
+    registry = add_shares(*make_registry(device->deviceClass(), parts));
     preset = make_preset("preview", *registry, *device, [](schema::PresetT& p) {
       p.settings->output_width = kWide, p.settings->output_height = kHigh, p.settings->shutter_steps = 1;
       shares(p);
@@ -194,6 +197,33 @@ TEST_F(Neighbours, AStillViewUnderAMovingLabelHasItsRecordsOnce) {
   EXPECT_EQ(works[graph::kRecord], 5u);
   EXPECT_EQ(works[kReader], 9u);
   EXPECT_NE(all.front(), all.back()) << "the label moves";
+}
+
+// A view is drawn from its own rays alone, in a frame that shares its light and in one that has none to share.
+TEST_F(Neighbours, AViewInAFrameIsDrawnByItself) {
+  eval::test::Package p;
+  p.t().root = p.frames(9);
+  const auto first = U(p.pkg->composition->nodes.size());
+  under_a_lamp(p);
+  p.pkg->composition->camera = first;
+  p.tween(p.mesh(0), P::Translation, p.t().root, constant({-1, 0, 0}), constant({1, 0, 0}));
+  schema::ViewT v;
+  v.camera = p.camera();
+  p.base(v.camera, P::Translation, constant({1, 0, 6}));
+  const U inset = p.path(0, eval::test::unit_square());
+  p.base(inset, P::Translation, constant({2, 1, 0}));
+  p.base(inset, P::FillOpacity, constant({1}));
+  p.paint_with(inset, true, p.video_paint(p.view(std::move(v))), schema::PaintUnit::Box);
+  const Scene shown = opened(p);
+  ASSERT_TRUE(shown);
+  Parts parts;
+  parts.overlay = "coverage2d.front", parts.layers = true;  // which shows pictures
+  draw_by(parts);
+  std::map<std::string, U> works;
+  const auto all = drawn(shown, frames(0, 9), Positions::Frames, &works);
+  ASSERT_EQ(all.size(), 9u);
+  EXPECT_EQ(works[kReader], 18u) << "the frame's and the view's";
+  for (const std::int64_t f : {0, 4, 8}) EXPECT_EQ(drawn(shown, {f}).at(0), all[std::size_t(f)]) << f;
 }
 
 // Its cache name would say nothing of the frames beside it.

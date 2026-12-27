@@ -9,8 +9,8 @@
 
 namespace palladion::daemon::lint {
 
-/// By node, whether it, or something it holds, is drawn in the frame at that instant. A morph on screen shows what it
-/// comes from and what it becomes.
+/// By node, whether it, or something it holds, is drawn in the frame at that instant (a change of shape:
+/// Elements::each_shown).
 std::vector<char> drawn_nodes(const Elements& e, const eval::EvaluatedScene& s, Ink& ink);
 
 /// The storyboard's section of the claims, by what shows them: those with an open one first, then as they are first seen;
