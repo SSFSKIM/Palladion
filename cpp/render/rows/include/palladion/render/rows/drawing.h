@@ -27,6 +27,7 @@ struct Drawing {
 
 struct Drawings {
   std::vector<Drawing> work;
+  std::vector<std::uint32_t> of_line;  // index in work by line; UINT32_MAX for an ordinary line
   std::shared_ptr<const package::Package> shaders;   // frame's own package, not the registry's join
   std::shared_ptr<const loop::ResidentSet> set;
   std::map<ir::Hash, std::uint32_t> orders;          // by mesh hash, set->place for the inverse numbering
