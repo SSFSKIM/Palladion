@@ -26,11 +26,9 @@ TO_TABLE = 1.0, .5, .3
 #: By how much of the trunk's length above them the hips stay where they are as one who stands bows to a table with its elbows: they go back over the feet.
 OVER_HIPS = .35
 #: From how far it would have to lean for it on, in lengths of what it leans with, it gives up more and more, and over how much more: it goes along with what goes away, and at last stands by itself again.
-LEAVES = .50, .30
+LEAVES = .34, .45
 #: How far a part gives where it is pressed as hard as can be, in legs: of flesh and cloth, and of a head with its hair.
 GIVES, HAIR = .05, .03
-#: How hard it is pressed unless that is said.
-PRESSED = .3
 #: How large a part is about its joint, in lengths of the trunk: of a shoulder, of the hips and of a place of its own.
 ABOUT = {"shoulder": .34, "hips": .46, "chest": .55, "elbow": .13, "place": .13}
 #: The ways round the one straight out of a face in which more of its planes look: how far from it, in radians, and how many of them.
@@ -57,7 +55,7 @@ def names(figure) -> tuple:
     parts = [p for p in ("hips", "chest", "head") if p in c.body] + ["back"] * ({"hips", "chest"} <= set(c.body))
     parts += [f"{s} shoulder" for s in ("left", "right") if "arm" in c.body and "chest" in c.body]
     parts += [f"{s} elbow" for s in ("left", "right") if {"arm", "hand", "chest"} <= set(c.body) and {"forearm", "elbow"} & set(c.body)]
-    return (*parts, *(n for n, (bone, *_) in c.places.items() if bone and bone not in figure._in_limbs))
+    return tuple(dict.fromkeys((*parts, *(n for n, (bone, *_) in c.places.items() if bone and bone not in figure._in_limbs))))
 
 
 @functools.lru_cache(None)
@@ -120,8 +118,7 @@ def _of(figure, name, side) -> tuple:
         at = at + (numpy.mean([B[c.side(c.body["arm"], s)]["rest"][:3, 3] for s in ("left", "right")], 0) - at) * .7 if "arm" in c.body else at
     heads = {b for b, _ in c.body.get("head", ())}
     on_head = bool(heads & {bone, *limbs.above(bone, B)})
-    its = numpy.array([bool(heads & {b, *limbs.above(b, B)}) if b in B else False for b in dict.fromkeys(of)], bool)
-    of_head = dict(zip(dict.fromkeys(of), its))
+    of_head = {b: bool(heads & {b, *limbs.above(b, B)}) for b in dict.fromkeys(of)}
     middle = numpy.asarray(figure._goes(S, bone, at))[0] if middle is None else middle
     mine = numpy.array([of_head[b] == on_head for b in of], bool)
     arms = _of_arms(figure)
@@ -129,9 +126,10 @@ def _of(figure, name, side) -> tuple:
         mine &= numpy.linalg.norm(P - middle, axis=1) < ABOUT.get(what, ABOUT["place"]) * long
     if what != "shoulder" and not on_head:  # no arm that hangs before it
         mine &= numpy.isin(of, list(arms), invert=what != "elbow")
-    if not mine.any():
-        raise ValueError(f"nothing is drawn at {name!r} that could rest on a thing")
-    p, ways = P[mine], _out()
+    p, ways, its = P[mine], _out(), of[mine]
+    if len(p) < 8:  # hardly anything is drawn there: a ball about the joint, half as large as a part is
+        p = middle + .4 * ABOUT.get(what, ABOUT["place"]) * long * ways
+        its = numpy.array([bone] * len(p), object)
     if side == "back":  # up from the hips to the chest, or along from there of one on four legs, and what of that looks away from its front
         a, b = (B[c.body[k]]["rest"][:3, 3] for k in ("hips", "chest"))
         along = (b - a) / max(numpy.linalg.norm(b - a), 1e-9)
@@ -140,7 +138,7 @@ def _of(figure, name, side) -> tuple:
         ways = ways[ways @ out > .45 * numpy.linalg.norm(out)]
     rows = []
     for k in numpy.unique((p @ ways.T).argmax(0)):
-        M = numpy.asarray(S.matrix(b := of[mine][k]))[0] @ B[b]["back"]
+        M = numpy.asarray(S.matrix(b := its[k]))[0] @ B[b]["back"]
         rows.append((b, numpy.linalg.solve(M[:3, :3], p[k] - M[:3, 3])))
     part = "elbow" if what == "elbow" else "head" if on_head and name != "neck" else "hips" if name == "hips" or what != "shoulder" and name != "chest" and "hips" in c.body and "chest" in c.body and not {bone, *limbs.above(bone, B)} & {b for b, _ in c.shares["chest"]} else "chest"
     return part, rows, (HAIR if on_head else GIVES) * figure._leg
@@ -221,8 +219,8 @@ def _goals(values, n):
     """What rests on what: `[(part, goal, how much of it does, how hard)]`."""
     out = []
     for (name, w), v in values.items():
-        if isinstance(w, tuple) and w[0] == "against" and (name, ("face", w[1], 0)) in values:
-            out.append((name, w[1], np.clip(np.asarray(v, float) * np.ones(n), 0.0, 1.0), np.asarray(values.get((name, ("press",)), PRESSED), float) * np.ones(n)))
+        if isinstance(w, tuple) and w[0] == "against" and (name, ("along", w[1])) in values:
+            out.append((name, w[1], np.clip(np.asarray(v, float) * np.ones(n), 0.0, 1.0), np.asarray(values.get((name, ("press",)), 0.0), float) * np.ones(n)))
     return out
 
 
@@ -320,7 +318,9 @@ def rests(figure, out, values, n, sits, steps, late: bool) -> tuple:
     if on_feet:
         for x in F.legs:
             ground = ground + (np.asarray(x.end, float) * np.array([1.0, 1.0, 0.0]) + np.stack([steps.get((x.name, k), 0.0) + np.zeros(n) for k in ("x", "y")] + [np.zeros(n)], 1)) / len(F.legs)
-    whole = 0.0
+    legs = [(c.side(c.body["leg"], x.name.split(" ")[0]), np.asarray(x.end, float) + np.stack([steps.get((x.name, k), 0.0) + np.zeros(n) for k in "xyz"], 1), float(numpy.linalg.norm(numpy.asarray(x.top, float) - numpy.asarray(x.end, float))))
+            for x in F.legs if x.name in F._controls.feet and "leg" in c.body] if on_feet else []
+    whole, wants = 0.0, []
     for again in range(2):  # what the rig does with its bones is not all told by where they begin
         S = F._so_far(out, n)
         at = [S.matrix(bone)[:, :3, 3] for bone, *_ in rows]
@@ -336,7 +336,7 @@ def rests(figure, out, values, n, sits, steps, late: bool) -> tuple:
                 up_to = {"hips": ("hips",), "head": ("hips", "chest", "neck", "head")}.get(part, ("hips", "chest"))
                 last = max((j for j, (b, *_) in enumerate(rows) if parts[b] in up_to), default=-1)
                 touching.append((last, [F._goes(E, b, p) for b, p in P], place, planes, outs, v, -gives * press, part))
-        lean, turns, moved, wants = np.zeros((n, 3)), [np.zeros((n, 3)) for _ in rows], np.zeros((n, 3)), []
+        lean, turns, moved = np.zeros((n, 3)), [np.zeros((n, 3)) for _ in rows], np.zeros((n, 3))
         stays = OVER_HIPS * F._trunk_long * (stands if by_arms else np.zeros(n))[:, None] * up
         rounds, axes = 2 if again else 4, np.array(TO_TABLE if by_arms else (1.0, 1.0, 1.0))
         for k in range(rounds + 1):
@@ -365,9 +365,7 @@ def rests(figure, out, values, n, sits, steps, late: bool) -> tuple:
                 spot = sum(m[:, None] * q for m, q in zip(much, now_)) / sum(much)[:, None]
                 n_ = _out_of(*_above(spot, place, planes, outs), planes, SOFT * F._leg)
                 if len(wants) <= i:
-                    long = np.sqrt(dot(spot - (ground if on_feet else at[0]), spot - (ground if on_feet else at[0])) + 1e-9)
-                    if on_feet and sits is not None or not on_feet:
-                        long = long + (stands - 1.0) * (long - np.sqrt(dot(spot - at[0], spot - at[0]) + 1e-9))
+                    long = F._trunk_long + stands * F._leg
                     over = np.clip((np.maximum(gap - deep, 0.0) / long - LEAVES[0]) / LEAVES[1], 0.0, 1.0)
                     v = v * (1.0 - over * over * (3 - 2 * over))
                     wants.append(((1.0 - v) * gap + v * deep, v))
@@ -387,6 +385,16 @@ def rests(figure, out, values, n, sits, steps, late: bool) -> tuple:
                     else:
                         turns[j] = turns[j] + back(ways[j], by * axes)
                 moved = moved + (aside * f)[:, None] * n_ * level
+            if legs:  # and down as far as neither leg is too short for it
+                first = _rolled(lean)
+                p, G = ground + turn(first, at[0] - ground) + moved * level, first @ _rolled(turns[0])
+                low = 0.0
+                for top, foot, long_ in legs:
+                    d = p + turn(G, S.matrix(top)[:, :3, 3] - at[0]) - foot
+                    high = np.sqrt(np.maximum(long_ * long_ - d[:, 0] * d[:, 0] - d[:, 1] * d[:, 1], 0.0) + 1e-9)
+                    more = d[:, 2] - high
+                    low = np.maximum(low, .5 * (more + np.sqrt(more * more + 1e-7)))
+                moved = moved * level - (stands * low)[:, None] * up
         first = _rolled(lean)
         for j, (bone, *_) in enumerate(rows):
             R = _rolled(turns[j])

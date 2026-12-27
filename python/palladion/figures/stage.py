@@ -665,6 +665,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self._poses, self._all_takes, self._began = {}, [], start
         keys = F._past_shoulder(F._raised_for(keys, start, self._place_here, self._there_here, laden), start, self._place_here, self._there_here)
         plain, takes = self._takes_apart(keys)
+        plain = {t: dict(says) for t, says in plain.items()}  # an act may ask twice
         self._goes_with_seats(plain)
         self._holds_out(plain, takes, start, when)
         self._uses(plain, takes)
@@ -795,7 +796,7 @@ class Figure(Hands, Posable, SpaceHandle):
             stands = ahead.then(t)
             as_ = next(w[1] for n, w in stands[0] if n == name and isinstance(w, tuple) and w[0] == "against" and float(stands[0][n, w]) > .5)
             if (off := leaning.short(F, name, as_, stands[1], {**stands[0], (name, ("against", as_)): 1.0}, tris)) > SHORT * F._leg:
-                warnings.warn(ReachWarning(f"{self._itself!r}: its {name} stops {off * size:.2g} short of {goal.at.of!r}, which it is to rest against at {t:g} s: its feet, or its seat, stay where they are, so have it stand or sit nearer" + (", with the edge of that under the elbow" if name.endswith(" elbow") else "")), stacklevel=2)
+                warnings.warn(ReachWarning(f"{self._itself!r}: its {name} stop{'' if name == 'hips' else 's'} {off * size:.2g} short of {goal.at.of!r}, which it is to rest against at {t:g} s: its feet, or its seat, stay where they are, so have it stand or sit nearer" + (", with the edge of that under the elbow" if name.endswith(" elbow") else "")), stacklevel=2)
         return flat
 
     def _hand_in(self, S, hand: str) -> np.ndarray:
