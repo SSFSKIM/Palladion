@@ -15,6 +15,7 @@
 #include <span>
 #include <utility>
 
+#include "palladion/eval/view_scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/scene/clouds.h"
 #include "palladion/scene/frame_program.h"
@@ -306,6 +307,16 @@ bool OpenedScene::may_finish() const { return impl_->e->finish >= 0 || impl_->e-
 bool OpenedScene::may_layer() const { return impl_->e->overlaid; }
 bool OpenedScene::has_finish() const { return impl_->e->finish >= 0; }
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
+bool OpenedScene::shows_3d() const {
+  return draws_3d() || std::ranges::any_of(impl_->views, [](const View& v) { return v.scene->shows_3d(); });
+}
+std::vector<const schema::ScenePackage*> OpenedScene::packages() const {
+  std::vector<const schema::ScenePackage*> out{container().package()};
+  for (const View& v : impl_->views)
+    for (const schema::ScenePackage* p : v.scene->packages())
+      if (std::ranges::find(out, p) == out.end()) out.push_back(p);
+  return out;
+}
 bool OpenedScene::has_world() const { return impl_->e->in_world; }
 bool OpenedScene::has_planes() const { return impl_->e->planes; }
 bool OpenedScene::shows_world(std::int64_t frame) const {
@@ -404,7 +415,8 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned) {
 }  // namespace detail
 
 struct OpenedScene::Beside {
-  std::map<std::uint32_t, std::shared_ptr<const OpenedScene>> made;  // by the Footage
+  std::map<std::pair<const eval::OpenedPackage*, std::uint32_t>, std::shared_ptr<const OpenedScene>> made;  // by the package that it is a view of, and the Footage
+  std::map<std::uint32_t, std::shared_ptr<const OpenedScene>> shots;  // another scene's, by the resource that it is
 };
 
 std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval::OpenedPackage> package,
@@ -439,14 +451,18 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   }
 
   for (const std::uint32_t node : o.package->views()) {
-    auto& seen = beside.made[node];
+    auto& seen = beside.made[{o.package->whole(), node}];
     if (!seen) {
-      auto of = eval::OpenedPackage::view(o.package, node, diagnostics);
-      auto made = of ? open(std::move(of), diagnostics, options, beside) : nullptr;
+      const schema::View& v = *eval::view_of(*o.package->container().package()->composition(), node);
+      const std::shared_ptr<const OpenedScene> known = v.shot() ? beside.shots[v.shot()->index()] : nullptr;
+      auto of = known ? nullptr : eval::OpenedPackage::view(o.package, node, diagnostics);
+      Beside its;  // views of its own, where it is another package's
+      auto made = of ? open(std::move(of), diagnostics, options, v.shot() ? its : beside) : known;
       if (!made) return nullptr;
-      beside.made[node] = std::move(made);
+      if (v.shot()) beside.shots[v.shot()->index()] = made;
+      seen = std::move(made);
     }
-    o.views.push_back({node, beside.made[node]});
+    o.views.push_back({node, seen});
   }
 
   t = Clock::now();
@@ -513,6 +529,11 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     const detail::EvalStep& step = e.order[s];
     using P = schema::PropertyId;
     const eval::NodePrep& p = e.nodes[step.node];  // a clip's place and a mask's are fixed, and no frame paints a Source
+    // Follow the receiver, not the ShaderElement in isolation: its clock may be the receiver's own.
+    if (step.kind == detail::EvalStep::Kind::Gradient && o.varies->step_ever(s) &&
+        (p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density) &&
+        std::ranges::any_of(p.shader_values, [&](std::uint32_t v) { return e.nodes[v].at_hit && (p.shader_from != eval::kHere || o.varies->node_varies(v)); }))
+      o.shading_steps.push_back(s);
     if (step.kind == detail::EvalStep::Kind::Property && o.varies->step_ever(s) &&
         p.part == schema::Part::Content && !p.sourced &&
         (step.property == P::ZIndex || step.property == P::PaintRank || (step.property == P::Order && p.ordered)))

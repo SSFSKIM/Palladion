@@ -34,6 +34,12 @@ using fine_layout = shaders::push::coverage2d_fine::g;
 static_assert(sizeof(FinePush)==fine_layout::size && offsetof(FinePush,ids)==fine_layout::offset::ids);
 using U = uint32_t;
 using Words = std::vector<U>;
+// Metal can run these kernels with API validation alone. Shader instrumentation more than fills the
+// threadgroup (62,520 B in fineTiles, 31,264 B without it, on an M2 Pro); it is selected at process start.
+bool api_validation() {
+  const char* only = std::getenv("PALLADION_GPU_API_VALIDATION_ONLY");
+  return tk::options().validation || (tk::executor() == "metal" && only && std::strcmp(only, "1") == 0);
+}
 struct Result {
   Words work, report, color, ids;
 };
@@ -360,7 +366,7 @@ corpus::Picture stacked(corpus::Picture p, int copies) {
 TEST(Front, Fixtures) {
   PLD_GPU_OPEN(d,tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
-  ASSERT_EQ(d->validationState().api,tk::options().validation);
+  ASSERT_EQ(d->validationState().api,api_validation());
   Runner runner(*d);
   using namespace scene;
   auto draw = [](curve::Path p) {
@@ -448,7 +454,7 @@ TEST(Front, Corpus) {
   if (!paths) GTEST_SKIP() << "set PLD_BIN_CORPUS to the manifest's PDL paths (colon separated)";
   PLD_GPU_OPEN(d,tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
-  ASSERT_EQ(d->validationState().api,tk::options().validation);
+  ASSERT_EQ(d->validationState().api,api_validation());
   Runner runner(*d);
   std::istringstream input(paths);
   for (std::string file; std::getline(input,file,':');) {

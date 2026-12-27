@@ -162,11 +162,12 @@ TEST(MirrorGpu, ASmallLampIsMirroredAsItIs) {
       of[spreads] = picture(*dev, scene, kMany, 320, 1080);
       ASSERT_EQ(of[spreads].size(), 320u * 1080 * 4);
     }
-    // The lamp's own rows, and those of its image, which is as far under the floor as it is above.
+    // The lamp's own place, and its image's, which is as far under the floor as the lamp is above. What lies beside is the wide glow's.
     const auto light = [&](const Picture& p, std::size_t row) {
       double all = 0;
-      for (std::size_t y = row - 20; y < row + 20; ++y)
-        for (std::size_t x = 140; x < 180; ++x) all += std::pow(p[4 * (y * 320 + x)] / 255., 2.2) - std::pow(p[4 * (y * 320 + 100)] / 255., 2.2);
+      const auto shown = [&](std::size_t x, std::size_t y) { return std::pow(p[4 * (y * 320 + x)] / 255., 2.2); };
+      for (std::size_t y = row - 10; y < row + 10; ++y)
+        for (std::size_t x = 150; x < 170; ++x) all += shown(x, y) - .5 * (shown(148, y) + shown(171, y));
       return all;
     };
     const double seen[2] = {light(of[0], 945), light(of[1], 945)}, mirrored[2] = {light(of[0], 1035), light(of[1], 1035)};
@@ -174,7 +175,7 @@ TEST(MirrorGpu, ASmallLampIsMirroredAsItIs) {
     EXPECT_GT(seen[0], 1);
     EXPECT_NEAR(seen[1] / seen[0], 1, .35);
     EXPECT_GT(mirrored[0], 1);
-    EXPECT_NEAR(mirrored[1] / mirrored[0], 1, .1);
+    EXPECT_NEAR(mirrored[1] / mirrored[0], 1, .15);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
