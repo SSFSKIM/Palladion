@@ -35,7 +35,7 @@ from palladion.core import Scene as CoreScene
 from palladion.core.invocation import named, scene_scope, scene_script, script_frames
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import plain_reads
+from palladion.mobject import plain_reads, turn_to
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.named_order import HELD
 from palladion.mobject.style import drawn, refuse_solids
@@ -364,6 +364,8 @@ class Scene:
             item = played_again(item, played=False)
             if item._delay is not None:
                 item = Sequential(item)
+            with delays.settled(item, self.core.frame):
+                turn_to.beside(item, self.core)
             _take_tree(item)
         self._timeline = item
 
@@ -486,6 +488,7 @@ class Scene:
 
             for named in list_anew(self._script, item):
                 self._at_line(named)
+        turn_to.beside(item, self.core)
         stack = [item]
         while stack:  # each item of the play names it: an edit of what it took says so
             it = stack.pop()
