@@ -41,13 +41,13 @@ Look lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, fl
     float times;
 #ifdef GIVEN
     const uint2 its = r.near0.Load(p);
-    const float solid = its.y != 0u ? rasterAt(depth, 1.0 / asfloat(its.x)) : 0.0, code = its.y != 0u && its.y <= kCodedDraws ? drawCode(its.y - 1u, false) : 0.0;
-    const bool told = its.y <= kCodedDraws;
+    const bool some = its.y != 0u, told = its.y <= kCodedDraws;
+    const float solid = some ? rasterAt(depth, 1.0 / asfloat(its.x)) : 0.0, code = some && told ? drawCode(its.y - 1u, false) : 0.0;
     to.code = float(its.y);
 #else
     const float2 its = r.near0.Load(p);
     const float solid = depthOf(its.x, g.p->range[v]), code = its.y;
-    const bool told = true;
+    const bool some = code != 0.0, told = true;
     to.code = code;
 #endif
     const bool knows = goesAway(v, code, on, solid, past(r, t), times) && told;
@@ -86,7 +86,6 @@ Look lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, fl
     }
     if ((g.flags & DISPLAY_GLASS) != 0u) to.open = through;
     else to.light = through;
-#ifndef GIVEN
     if ((g.flags & CARDED) != 0u) {
         // What the cards before the line show and let through, and what those between it and the rest do.
         Cards* cards = cardsOf();
@@ -94,9 +93,9 @@ Look lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, fl
         const uint2 xy = pixel - g.p->margin;
         if (word.word != 0u && all(pixel >= g.p->margin) && all(xy < cards->size)) {
             const float z = rasterAt(depth, max(own, 1e-6));
-            const uint line = CardPlaces::key(cardRank(cards, v, z), cardsBehind(cards, v, on, z), 0u);
-            uint rest = CardPlaces::key(cards->count, 0u, 0u);
-            if (code != 0.0) rest = CardPlaces::key(cardRank(cards, v, solid), cardsBehind(cards, v, on, solid), 0u);
+            const uint atLine = cardRank(cards, v, z), atRest = some ? cardRank(cards, v, solid) : cards->count;
+            const uint2 line = CardPlaces::key(atLine, cardsBehind(cards, v, on - 0.5, z), atLine);
+            const uint2 rest = CardPlaces::key(atRest, some ? cardsBehind(cards, v, on - 0.5, solid) : 0u, atRest);
             const CardPlaces places = CardPlaces(cards, xy, word);
             float4 front = float4(0, 0, 0, 1), between = float4(0, 0, 0, 1);
             CardBits bits = CardBits(cards, xy);
@@ -115,7 +114,6 @@ Look lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, fl
             to.all_ = lightLuminance(front.xyz) + front.w * (among + between.w * to.all_);
         }
     }
-#endif
     return to;
 }
 // How long each sample sees the line from one look to the next: where the same thing is there at both and the line goes through its surface between them, up
@@ -140,12 +138,10 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
     const float going = (i.more.y + (i.z.y - i.z.x) * k.slides) / max(2.0 * i.more.w, 1e-4);
     const bool rests = k.goes < 0.1 && abs(going) * all_ <= 1e-6 * z;
     uint cardLooks = 0u;
-#ifndef GIVEN
     if ((g.flags & CARDED) != 0u) {
         const CardWord cards = CardWord(cardsOf()->tiles[tile]);
-        if (cards.word != 0u && !cards.still()) cardLooks = still || one ? cards.moments() : (cards.moments() + 1u) / 2u;
+        if (cards.word != 0u && (!cards.still() || cards.cut())) cardLooks = still || one ? cards.moments() : (cards.moments() + 1u) / 2u;
     }
-#endif
     float4 long = float4(0.0);
     float light = 0.0, open = 0.0, hidden = 0.0, shows = 0.0;
     [loop] for (uint v = 0; v < g.p->views; ++v) {

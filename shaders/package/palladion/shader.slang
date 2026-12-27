@@ -654,6 +654,12 @@ public struct Material {
         return m;
     }
 
+    // For the engine: with what a body sends inside, where it is cut open, on top.
+    public Material shiningBy(float3 more) {
+        Material m = this;
+        m.radiance += more;
+        return m;
+    }
     // For the engine: the 16 bytes a surface's material is handed on in, as light: turned to its primaries, and only then held
     // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
@@ -881,6 +887,85 @@ public struct LightPlace {
 public float3 ontoSurface(PlacePoint at, float3 middle, float step) {
     const float3 out = normalize(at.normal);
     return middle + out * (rint(dot(at.own - middle, out) / step) * step);
+}
+
+// ---- What a body is made of, inside ---------------------------------------------------------------------------------
+
+// What a solid is made of below its skin, place by place: the rings of a log, the layers of the ground, rust that eats its way in
+// from the rim. Everything that gets below the skin asks the one function: a cut face, a surface that was carved out of it, and
+// with a way the light that goes through it.
+//
+//     struct Rust : IMatter {
+//         struct Params { [Color] float3 iron, rust; float deep; }
+//         static Matter at(Params p, InsidePoint at, uint seed) {
+//             const float edge = p.deep * (0.6 + 0.8 * noise(seed, 20.0 * at.place, 20.0 * at.width, 4));
+//             return Matter(lerp(p.rust, p.iron, smoothstep(0.8 * edge, 1.2 * edge, at.depth)));
+//         }
+//     };
+//
+// A place asked for is one of the body at rest, before it was moved, bent or grew: so layers bend with a body that bends. What
+// moves through a body goes by at.seconds, or by a value of Params that moves.
+public struct InsidePoint {
+    public float3 place;   // in the body's own space at rest, in metres: of a solid from its middle, along its own axes
+    public float width;    // how wide what is asked for is there, a pixel or a step on the way, in metres: detail finer than that should
+                           // fade, as noise(seed, k * at.place, k * at.width, octaves) does. 0 where the exact line is asked for
+    public float seconds;  // the body's time, which is the film's for one that has none of its own
+    public float depth;    // how far below its skin, in metres at rest; 0 on it. Worked out only for a type that reads it
+}
+
+// What it is made of there. What a type never says stays as it is stated for the whole body: a type that says a colour alone is
+// opaque, unless the body states a way.
+public struct Matter {
+    internal float3 ofColor, ofWay, ofLight;
+    // Which of them the type says: apart, so that the build finds out which it can say at all.
+    internal bool colorSaid, waySaid, lightSaid;
+
+    // What a thick piece of it sends back of even light, by channel, 0 to 1. It alone says how much of the light goes on at each
+    // meeting: 0 is glass, which only swallows, and near 1 is milk.
+    public property float3 color {
+        get { return ofColor; }
+        set { ofColor = newValue; colorSaid = true; }
+    }
+    // How far light goes in it before it meets something, by channel, in metres of the body at rest: 0 is opaque, and there is no end
+    // to it where there is nothing, as in 1.0 / density.
+    public property float3 way {
+        get { return ofWay; }
+        set { ofWay = newValue; waySaid = true; }
+    }
+    // Light that it sends itself: of what is opaque in cd/m2 from its face, of what has a way so much from each metre of it.
+    public property float3 light {
+        get { return ofLight; }
+        set { ofLight = newValue; lightSaid = true; }
+    }
+
+    public __init() {
+        ofColor = ofWay = ofLight = 0.0;
+        colorSaid = waySaid = lightSaid = false;
+    }
+    public __init(float3 color) {
+        ofColor = color, ofWay = ofLight = 0.0;
+        colorSaid = true, waySaid = lightSaid = false;
+    }
+    public __init(float3 color, float3 way) {
+        ofColor = color, ofWay = way, ofLight = 0.0;
+        colorSaid = waySaid = true, lightSaid = false;
+    }
+    public __init(float3 color, float3 way, float3 light) {
+        ofColor = color, ofWay = way, ofLight = light;
+        colorSaid = waySaid = lightSaid = true;
+    }
+
+    // For the engine: with what is stated for the whole body where the type says nothing, and all of it held to what it can be.
+    public Matter over(float3 color, float3 way, float3 light) {
+        return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : max(light, 0.0));
+    }
+    public property bool saysWay { get { return waySaid; } }
+}
+static const float kNoEnd = 1e30;
+
+public interface IMatter {
+    associatedtype Params;
+    static Matter at(Params p, InsidePoint at, uint seed);
 }
 
 // ---- For the engine: a packed material read again ------------------------------------------------------------------
