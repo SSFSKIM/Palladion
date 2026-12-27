@@ -22,19 +22,9 @@ static const float LIGHT_FLOOR = 0.5;
 // The most that light can come to on a screen, `shown` without a look and `lit` through any; and a little, for the halves that hold it.
 float brightOf(float3 shown, float3 lit) { return 1.01 * (max(max(shown.x, shown.y), shown.z) + lookMost(lit)); }
 
-// Threads that run together and are of one tile write once between them.
+// Each pixel by itself: one write for all of a tile's threads that run together took longer than their own (study 10, section 10).
 void raiseLight(uint* store, uint2 p, uint width, float bright) {
-    if (!(bright > LIGHT_FLOOR)) return;
-    const uint at = lightTile(p, width);
-#ifndef LIGHT_ALONE
-    const uint2 ends = WaveActiveMax(uint2(at, ~at));
-    if (ends.x == ~ends.y) {
-        const float most = WaveActiveMax(bright);
-        if (WaveIsFirstLane()) InterlockedMax(store[at], asuint(most));
-        return;
-    }
-#endif
-    InterlockedMax(store[at], asuint(bright));
+    if (bright > LIGHT_FLOOR) InterlockedMax(store[lightTile(p, width)], asuint(bright));
 }
 // Of a tile's word: what no pixel of it is above.
 float lightUnder(uint word) { return max(asfloat(word), LIGHT_FLOOR); }
