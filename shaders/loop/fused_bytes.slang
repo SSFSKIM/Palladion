@@ -20,7 +20,8 @@ struct FusedBytesPush {
     [MayBeNull] uint4* overlay;  // HAS_OVERLAY
 #ifdef FUSED_FINISHED
     uint64_t finish;  // of a Finish, in the place of the three rows; an integer, since Metal allows no pointer to textures here
-    uint pads[6];
+    uint2 pad;
+    float4 pads;  // so that the block is as large as with the rows
 #else
     float4 yRow;
     float4 chromaRows;

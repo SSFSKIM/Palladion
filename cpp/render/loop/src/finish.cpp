@@ -53,6 +53,15 @@ struct StorePush {
   std::uint64_t output;
 };
 static_assert(sizeof(StorePush) == shaders::push::finish_store::g::size);
+// The blocks that fused_pass::record pushes, with a Finish's address in the place of the rows.
+static_assert(sizeof(abi::FusedBytes) == shaders::push::finished_bytes::g::size && sizeof(abi::FusedBytes) == shaders::push::finished_squares::g::size);
+static_assert(sizeof(abi::FusedPlanes) == shaders::push::finished_planes::g::size);
+static_assert(offsetof(abi::FusedBytes, rows) == shaders::push::finished_bytes::g::offset::finish);
+static_assert(offsetof(abi::FusedBytes, overlay_tiles) == shaders::push::finished_bytes::g::offset::overlayTiles);
+static_assert(offsetof(abi::FusedBytes, cells) == shaders::push::finished_bytes::g::offset::cells);
+static_assert(offsetof(abi::FusedPlanes, rows) == shaders::push::finished_planes::g::offset::finish);
+static_assert(offsetof(abi::FusedPlanes, cells) == shaders::push::finished_planes::g::offset::cells);
+static_assert(offsetof(abi::FusedPlanes, chroma) == shaders::push::finished_planes::g::offset::chroma);
 
 // finish_picture.slang's flags.
 enum Flag : U { kLight = 1, kFilm = 2, kSpread = 4, kGrade = 8, kWide = 16, kCorners = 32, kShoulder = 64 };
