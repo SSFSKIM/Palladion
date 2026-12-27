@@ -447,5 +447,5 @@ def test_a_plain_move_is_written_the_same_once_something_is_held(monkeypatch) ->
         monkeypatch.setattr(lowering, "HELD", [held])
         for of in (lambda x: x.shift((1, 0, 0)), lambda x: x.scale(2)):
             P.Scene().add(dot := P.Dot())
-            out.append([(c.prop, c.form, c.silent) for c in of(dot.animate).changes()])
-    assert out[:2] == out[2:] and all(form is None for one in out for _, form, _ in one)
+            out.append([(c.prop, c.form is None, c.silent) for c in of(dot.animate).changes()])
+    assert out[:2] == out[2:] and out[2] == [("translation", True, False)]
