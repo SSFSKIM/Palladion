@@ -432,6 +432,7 @@ class ShaderPoint(object):
     Paint = 5
     AlongRay = 6
     Matter = 7
+    DataRow = 8
 
 
 # What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -872,6 +873,8 @@ class ShaderFieldType(object):
     Field1 = 7
     Field2 = 8
     Field3 = 9
+    Points = 10
+    Eye = 11
 
 
 class ShaderTarget(object):
@@ -5312,6 +5315,58 @@ def ShaderFormulaEnd(builder):
 
 
 
+# A Points field of a DataRow's Params: a mesh after it has been posed, by the author's number of a point.
+# Its places and normals are in the surface's space. The map to Shader.frame is given alongside.
+class ShaderPoints(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderPoints()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderPoints(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderPointsBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderPoints
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderPoints
+    def Field(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ShaderPoints
+    def Surface(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def ShaderPointsStart(builder):
+    builder.StartObject(2)
+
+def ShaderPointsAddField(builder, field):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(field), 0)
+
+def ShaderPointsAddSurface(builder, surface):
+    builder.PrependUint32Slot(1, surface, 4294967295)
+
+def ShaderPointsEnd(builder):
+    return builder.EndObject()
+
+
+
 # A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
 # definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
 # another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers; and of a Matter
@@ -5320,7 +5375,7 @@ def ShaderFormulaEnd(builder):
 # Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
 # nothing should be, since every frame that holds it has a key of its own.
 #
-# Its values are those at the frame's own instant, whatever the shutter.
+# A DataRow takes its values at each moment its reader asks for. Other shaders take the frame's own instant.
 class Shader(object):
     __slots__ = ['_tab']
 
@@ -5509,8 +5564,39 @@ class Shader(object):
             return obj
         return None
 
+    # Shader
+    def Points(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ShaderPoints()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Shader
+    def PointsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Shader
+    def PointsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        return o == 0
+
+    # Shader
+    def Frame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def ShaderStart(builder):
-    builder.StartObject(12)
+    builder.StartObject(14)
 
 def ShaderAddPoint(builder, point):
     builder.PrependUint8Slot(0, point, 0)
@@ -5559,6 +5645,15 @@ def ShaderStartFormulasVector(builder, numElems):
 
 def ShaderAddFormulaKey(builder, formulaKey):
     builder.PrependStructSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(formulaKey), 0)
+
+def ShaderAddPoints(builder, points):
+    builder.PrependUOffsetTRelativeSlot(12, flatbuffers.number_types.UOffsetTFlags.py_type(points), 0)
+
+def ShaderStartPointsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ShaderAddFrame(builder, frame):
+    builder.PrependUint32Slot(13, frame, 4294967295)
 
 def ShaderEnd(builder):
     return builder.EndObject()
@@ -9742,7 +9837,7 @@ class Column(object):
         return 4294967295
 
     # Made: the node of the Shader whose texture it is, as wide and as high as the grid has places along its one or two axes,
-    # a component for each of the column's `width`.
+    # a component for each of the column's `width`; or, for rows, a DataRow of this table alone.
     # Column
     def Maker(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
@@ -9804,8 +9899,15 @@ class Column(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
         return o == 0
 
+    # Column
+    def Output(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def ColumnStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def ColumnAddName(builder, name):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
@@ -9842,6 +9944,9 @@ def ColumnAddGreatest(builder, greatest):
 
 def ColumnStartGreatestVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def ColumnAddOutput(builder, output):
+    builder.PrependUint32Slot(10, output, 0)
 
 def ColumnEnd(builder):
     return builder.EndObject()
@@ -16789,8 +16894,39 @@ class BakedShader(object):
             return obj
         return None
 
+    # BakedShader
+    def Run(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 1
+
+    # BakedShader
+    def Outputs(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ShaderField()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # BakedShader
+    def OutputsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # BakedShader
+    def OutputsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        return o == 0
+
 def BakedShaderStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(13)
 
 def BakedShaderAddSource(builder, source):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
@@ -16830,6 +16966,15 @@ def BakedShaderAddLamps(builder, lamps):
 
 def BakedShaderAddFormulaKey(builder, formulaKey):
     builder.PrependStructSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(formulaKey), 0)
+
+def BakedShaderAddRun(builder, run):
+    builder.PrependUint32Slot(11, run, 1)
+
+def BakedShaderAddOutputs(builder, outputs):
+    builder.PrependUOffsetTRelativeSlot(12, flatbuffers.number_types.UOffsetTFlags.py_type(outputs), 0)
+
+def BakedShaderStartOutputsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def BakedShaderEnd(builder):
     return builder.EndObject()

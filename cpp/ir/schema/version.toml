@@ -109,5 +109,7 @@
 #     that Params doesn't declare.
 # 82 (the number is given at the merge): a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and
 #     formula_key, BakedShader.formula_key.
-version = 82
-fingerprint = "188fd841c372565bd3eb436a53f8ef8b722bacae90a57543476ff6b4563bc62d"
+# 92 (the number is given at the merge): rows by a shader: DataRow, Points and Eye, Shader.points and
+#     frame, Column.output, BakedShader.run and outputs.
+version = 92
+fingerprint = "a3e5f22b12ffbdda9f1f732885987363fc3b14d735e9496260dedaa70fc26750"
