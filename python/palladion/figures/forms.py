@@ -31,7 +31,7 @@ _SOFT = 60
 @dataclass
 class Form:
     """`filled`: the garment and all within it; `wall`: which triangles of the figure's skin may be its outside; `body`: what is under it and beside it, filled; `limbs`: which
-    triangles are those of a limb under it; `gone`: those that the clean sheet stands for, and what lies within it; `low`, `high`: where it ends and where it is tightest."""
+    triangles are those of a limb, under it and a little below; `gone`: those that the clean sheet stands for, and what lies within it; `low`, `high`: where it ends and where it is tightest."""
 
     cells: Cells
     filled: np.ndarray
@@ -309,7 +309,11 @@ def skirted(L: Levels, tall: float) -> Form | None:
     ways = np.cross(L.P[L.S[:, 1]] - L.P[L.S[:, 0]], L.P[L.S[:, 2]] - L.P[L.S[:, 0]])[:, :2]
     ways /= np.maximum(np.linalg.norm(ways, axis=1, keepdims=True), 1e-300)
     for k, at in L.at.items():
-        if k < lowest or heights[k] > heights[high] + .2:
+        if k < lowest - int(.25 / CELL) or heights[k] > heights[high] + .2:
+            continue
+        limb = L.limb(k)[at.whose]
+        np.add.at(limbs, at.hit, np.where(limb, 1, -1))
+        if k < lowest:
             continue
         mid, way = at.line.mean(1), ways[at.hit]
         if k >= low:
@@ -321,9 +325,7 @@ def skirted(L: Levels, tall: float) -> Form | None:
             c = np.stack(L.centres(heights[k]))
             near = c[((mid[:, None] - c) ** 2).sum(2).argmin(1)]
             out = np.isin(at.whose, arcs[k]) & (((mid - near) * way).sum(1) > 0) if k in arcs else np.zeros(len(mid), bool)
-        limb = L.limb(k)[at.whose]
         np.add.at(wall, at.hit, np.where(out, 2, -1))
-        np.add.at(limbs, at.hit, np.where(limb, 1, -1))
 
     # Beside it, above and below, the figure as it is; and what is under it has a little room.
     for k, at in L.at.items():
@@ -397,7 +399,7 @@ def opened(form: Form, P: np.ndarray, F: np.ndarray, S: np.ndarray, named: np.nd
     if not len(some):
         return free
     off, _ = cKDTree(c[some]).query(c)
-    free[some] = True
+    free[some] = named[some] | (np.bincount(w, share, len(F))[some] > .8)
     free |= named & form.gone & (off < .04)
     form.wall &= ~free
     form.gone &= ~free
