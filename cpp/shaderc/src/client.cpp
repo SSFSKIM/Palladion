@@ -201,6 +201,7 @@ std::shared_ptr<Client::Link> Client::link() {
     throw std::runtime_error("the shader compiler " + program_ + " is of another build than this daemon: build both (cmake --build)");
   }
   version_ = l->ready.substr(kGenerator.size());
+  if (const std::string path = kept(kAsksVersion); !path.empty()) gpu::detail::writeCacheFile(path, {version_.begin(), version_.end()});
   link_ = l;
   return l;
 }
@@ -271,15 +272,13 @@ std::string Client::version() {
     const std::lock_guard lock(m_);
     if (!version_.empty()) return version_;
   }
-  const std::string path = kept(kAsksVersion);
-  if (!path.empty())
+  if (const std::string path = kept(kAsksVersion); !path.empty())
     if (const std::vector<char> had = gpu::detail::readCacheFile(path); !had.empty()) {
       const std::lock_guard lock(m_);
       return version_ = std::string(had.begin(), had.end());
     }
   link();
   const std::lock_guard lock(m_);
-  if (!path.empty() && kept(kAsksVersion) == path) gpu::detail::writeCacheFile(path, {version_.begin(), version_.end()});
   return version_;
 }
 
