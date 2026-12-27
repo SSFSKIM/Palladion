@@ -1967,7 +1967,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
     const std::uint32_t many_places = q.places() ? resource<S::ColumnData>(u.container, q.places())->singles()->size() / 6 : 0;
     const auto places = singles(u.container, q.places(), 6 * std::size_t(many_places), "where its things hold together");
     sim::StiffJoint j;
-    j.a = a->second.first, j.slack = float(q.slack() * told.unit), j.most = float(q.bears()), j.slows = float(q.slows()), j.meets = q.meets();
+    j.a = a->second.first, j.slack = float(q.slack() * told.unit), j.most = float(q.bears()), j.slows = float(q.slows()), j.eases = float(q.eases()), j.meets = q.meets();
     const auto at = [](const Mat4& m, const V3& p) { return V3{m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]}; };
     if (q.way()) j.way = three(less(at(own[a->second.second], {q.way()->x(), q.way()->y(), q.way()->z()}), at(own[a->second.second], {})), 1e-9);
     for (std::uint32_t i = 0; i < many_places; ++i) {

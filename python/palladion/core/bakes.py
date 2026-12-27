@@ -167,6 +167,7 @@ class Joint:
     area: float = 0.
     way: tuple[float, float, float] | None = None
     slows: float = 0.
+    eases: float = 0.
     meets: bool = False
     a_row: int | None = None  # of copies, which
     b_row: int | None = None
@@ -621,7 +622,7 @@ def _joint(emitter, n: Bake, q: Joint) -> int:
     if q.b is not None:
         fb.StiffJointAddB(b, at[id(q.b)])
     fb.StiffJointAddPlaces(b, fb.CreateResourceRef(b, places))
-    for add, v in ((fb.StiffJointAddSlack, q.slack), (fb.StiffJointAddBears, q.bears), (fb.StiffJointAddKnock, q.knock), (fb.StiffJointAddArea, q.area), (fb.StiffJointAddSlows, q.slows)):
+    for add, v in ((fb.StiffJointAddSlack, q.slack), (fb.StiffJointAddBears, q.bears), (fb.StiffJointAddKnock, q.knock), (fb.StiffJointAddArea, q.area), (fb.StiffJointAddSlows, q.slows), (fb.StiffJointAddEases, q.eases)):
         if v:
             add(b, v)
     if q.way is not None:

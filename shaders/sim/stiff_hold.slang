@@ -2,6 +2,7 @@
 // way, two are a hinge, several spread over a break are glue, and one that is slack is a rope. A joint breaks as a whole.
 #include "stiff_scene.slang"
 
+static const float kEases = .03;    // seconds in which a pull eases, where it does
 static const float kPressed = .15;  // how much less a joint is hurt by being pressed together than by being pulled apart
 
 struct End {  // of a joint, where it is
@@ -79,6 +80,16 @@ void stiffHold(uint2 id2 : SV_DispatchThreadID) {
             const float l = length(off), more = l - q.slack;
             off = more > 0 ? off * (max(more + tau * dot(v, off) / l, 0) / l) : float3(0), v = 0;
         }
+        if (q.eases > 0) {  // it stretches at once and gives way more as it is pulled on: what goes up and down on it comes to rest, as on a rope that rubs in itself
+            const uint o = G.jointN + G.tieN + 3 * (q.from + k);
+            float3 slow = float3(asfloat(G.holds[o]), asfloat(G.holds[o + 1]), asfloat(G.holds[o + 2]));
+            if (!rests) {
+                slow += (off - slow) * min(h / kEases, 1);
+                G.holds[o] = asuint(slow.x), G.holds[o + 1] = asuint(slow.y), G.holds[o + 2] = asuint(slow.z);
+            }
+            const float3 pulls = off - q.eases * slow;
+            off = q.slack > 0 && dot(pulls, off) <= 0 ? float3(0) : pulls;  // a slack one never pushes
+        }
         const float3 push = -t.K * (off + tau * v);
         const float all = length(push), was = asfloat(G.holds[G.jointN + q.from + k]);
         if (rests) {
@@ -106,7 +117,7 @@ void stiffHold(uint2 id2 : SV_DispatchThreadID) {
 [numthreads(64, 1, 1)]
 void stiffHoldBegin(uint2 id2 : SV_DispatchThreadID) {
     const uint i = inRows(id2);
-    if (i >= G.jointN + G.tieN || halted()) return;
+    if (i >= G.holdN || halted()) return;
     G.held[i] = G.holds[i];
     if (i >= G.jointN || G.holds[i] != 0) return;
     const Joint q = G.joints[i];
@@ -117,5 +128,5 @@ void stiffHoldBegin(uint2 id2 : SV_DispatchThreadID) {
 [numthreads(64, 1, 1)]
 void stiffHoldBack(uint2 id2 : SV_DispatchThreadID) {
     const uint i = inRows(id2);
-    if (i < G.jointN + G.tieN) G.holds[i] = G.held[i];
+    if (i < G.holdN) G.holds[i] = G.held[i];
 }

@@ -59,6 +59,7 @@ struct StiffJoint {
   float most = 0;              // newtons that it bears; what takes more breaks it, once and for all. 0: nothing does
   std::array<float, 3> way{};  // in a's shape's space, square to a break: pressed together it bears more than pulled apart. 0 0 0: no matter which way
   float slows = 0;             // how much of the spin that they have against each other is lost, a second
+  float eases = 0;             // 0 to below 1: by how much it gives way further when a pull lasts, within hundredths of a second, so that what bounces on it comes to rest
   bool meets = false;          // whether the two touch each other all the same
 };
 

@@ -46,7 +46,7 @@ struct Led {
 };
 struct Joint {
   std::uint32_t a, b, from, n;
-  float most, slack, slows;
+  float most, slack, slows, eases;
   V3 way;
   std::uint32_t low, high, next, meets;
 };
@@ -54,7 +54,7 @@ struct Tie {
   V3 a, b;
   float K, Sa, Sb;
 };
-static_assert(sizeof(Joint) == 56 && sizeof(Tie) == 36);
+static_assert(sizeof(Joint) == 60 && sizeof(Tie) == 36);
 static_assert(sizeof(Body) == 52 && sizeof(Shape) == 100 && sizeof(Motion) == 84 && sizeof(Pose) == 68 && sizeof(Touch) == 44 && sizeof(Led) == 140);
 
 struct Scene {
@@ -63,7 +63,7 @@ struct Scene {
   std::uint32_t bodyN, tableN, maxPairs, maxHits;
   V3 gravity;
   float dt, T, allow;
-  std::uint32_t most, wake, trying, jointN, tieN, namesN, none;
+  std::uint32_t most, wake, trying, jointN, tieN, namesN, holdN;
   float straight;
 };
 static_assert(sizeof(Scene) == 26 * 8 + 4 * 4 + 14 * 4);

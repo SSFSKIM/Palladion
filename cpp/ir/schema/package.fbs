@@ -1808,6 +1808,7 @@ table StiffJoint {
   meets:bool (id: 9);             // whether the two touch each other all the same
   a_row:uint = 4294967295 (id: 10);  // of copies, the row of the one that it holds; 0xFFFFFFFF where a thing has its row to itself
   b_row:uint = 4294967295 (id: 11);
+  eases:double (id: 12);          // 0 to below 1: how much further it gives way as a pull lasts, so that what bounces on it comes to rest: a rope's
 }
 
 /// One thing, or many that look alike. It weighs `mass`, or as much as what it is made of.

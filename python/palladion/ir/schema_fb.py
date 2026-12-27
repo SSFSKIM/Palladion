@@ -11182,8 +11182,15 @@ class StiffJoint(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # StiffJoint
+    def Eases(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def StiffJointStart(builder):
-    builder.StartObject(12)
+    builder.StartObject(13)
 
 def StiffJointAddA(builder, a):
     builder.PrependUint32Slot(0, a, 0)
@@ -11220,6 +11227,9 @@ def StiffJointAddARow(builder, aRow):
 
 def StiffJointAddBRow(builder, bRow):
     builder.PrependUint32Slot(11, bRow, 4294967295)
+
+def StiffJointAddEases(builder, eases):
+    builder.PrependFloat64Slot(12, eases, 0.0)
 
 def StiffJointEnd(builder):
     return builder.EndObject()

@@ -33,8 +33,8 @@ struct Led { uint how; V3 x0, v0, x1, v1; float q0[4], r0[4], q1[4], r1[4]; V3 p
 
 // Two that hold together at `n` places, a tie each, until that takes more than `most` newtons (0: for good). b: 0xFFFFFFFF where that is a place of the run's
 // own space. slack: metres by which the places may part before it pulls: a rope. way: which way a breaks from b, in a's space; 0 0 0: any way is alike. slows:
-// how much of a turn against each other is lost, a second. low and high: a and b, the smaller first; next: one more than the number of the next joint of these two.
-struct Joint { uint a, b, from, n; float most, slack, slows; V3 way; uint low, high, next, meets; };
+// how much of a turn against each other is lost, a second. eases: how much of a pull goes as it lasts. low and high: a and b, the smaller first; next: one more than the number of the next joint of these two.
+struct Joint { uint a, b, from, n; float most, slack, slows, eases; V3 way; uint low, high, next, meets; };
 struct Tie { V3 a, b; float K, Sa, Sb; };  // the places, from the bodies' middles along their main axes; how stiff it is; and how fast it makes each swing, squared
 
 struct StiffScene {
@@ -52,7 +52,7 @@ struct StiffScene {
     uint* pairs;      // two a pair
     uint* table;      // where each touch of the last period lies: a hash of its names gives its number + 1
     Motion* placed;   // as everything was put, for what stays there
-    uint* holds;      // of each joint, whether it broke; and then of each tie, how hard it pulled when both last moved, as Touch.was
+    uint* holds;      // of each joint, whether it broke; and then of each tie, how hard it pulled when both last moved, as Touch.was; and then of each, three, by what it has eased
     uint* held;       // that as the period began
     // What never changes.
     Body* body;
@@ -73,7 +73,7 @@ struct StiffScene {
     uint most;        // 1: steps are as short as they get, and are taken as they come
     uint wake;        // 1: what rests is stirred as the step begins
     uint trying;      // 1: before the story, to see what stays where it was put
-    uint jointN, tieN, namesN, none;
+    uint jointN, tieN, namesN, holdN;  // of joints and ties, of names, and of all that these keep
     float straight;   // metres: a cloth in the same run looks for what it may meet as if everything went straight on, and no place of a body goes further beside that in a period; 0: there is no cloth
 };
 

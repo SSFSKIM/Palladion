@@ -50,7 +50,7 @@ class Tether:
     def _joint(self, a: Mobject, b: Mobject | None) -> bakes.Joint:
         at, to = (np.array([float(v) for v in m.get_center()]) if p is None else p for p, m in ((self.at, a), (self.to, b)))
         far = float(np.linalg.norm(at - to))
-        return _joint(a, b, at[None], to[None], slack=max(far if self.length is None else self.length, 1e-9), bears=self.bears, meets=True)
+        return _joint(a, b, at[None], to[None], slack=max(far if self.length is None else self.length, 1e-9), bears=self.bears, eases=.6, meets=True)
 
 
 def _joint(a: Mobject, b: Mobject | None, at: np.ndarray, to: np.ndarray, *, bears: float | None, **kw) -> bakes.Joint:

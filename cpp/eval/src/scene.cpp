@@ -2872,7 +2872,7 @@ bool SceneEvaluator::Impl::mark_query_framed_box(std::uint32_t node) const {
 
 double SceneEvaluator::Impl::rig_number(std::uint32_t r, const StepScene& scene) const {
   const RigPrep& rig = *nodes[read_entries[r].node].rig;
-  return rig_row(rig, *rig_parts[r], FrameGrid::seconds(scene.time), scene.reads, scene.state.told)[rig.outputs[read_entries[r].component]];
+  return rig_row(rig, *rig_parts[r], scene.time, scene.reads, scene.state.told)[rig.outputs[read_entries[r].component]];
 }
 
 double SceneEvaluator::Impl::read_value(const ReadEntry& e, const StepScene& scene,
@@ -3730,6 +3730,7 @@ bool Preparer::rig(std::uint32_t i) {
     out->values = compile(outputs, 0, [&] { return node_name(i) + "'s inputs"; }, std::int32_t(i));
     if (!out->values) return false;
     out->timed = timed(outputs);
+    if (!column_reads_of(e_.graph, outputs).empty()) out->rows = e_.rows;
   }
   // A reading waits for all the inputs that reach it, or it would be taken before what it goes by.
   std::size_t at = 0;
@@ -4011,7 +4012,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     local_bounds = p.shape->box(n.geometry.along);
   } else if (p.skin) {
     const RigPrep& rig = *p.skin->rig;
-    n.geometry.bent = bent_by(*p.skin, rig_row(rig, p.skin->part, seconds, scene.reads, scene.state.told));
+    n.geometry.bent = bent_by(*p.skin, rig_row(rig, p.skin->part, t, scene.reads, scene.state.told));
     local_bounds = bent_box(*p.skin, *n.geometry.bent);
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads, p.surface_reads);
@@ -4318,7 +4319,7 @@ std::vector<float> SceneEvaluator::skin_inputs(std::uint32_t node, const Evaluat
   const NodePrep& p = impl_->nodes[node];
   if (!p.skin) return {};
   const auto [time, reads] = impl_->taken_by(node, scene);
-  return *bent_by(*p.skin, rig_row(*p.skin->rig, p.skin->part, FrameGrid::seconds(time), reads, scene.told));
+  return *bent_by(*p.skin, rig_row(*p.skin->rig, p.skin->part, time, reads, scene.told));
 }
 
 std::vector<float> SceneEvaluator::skin_points(std::uint32_t node, std::span<const float> inputs) const {

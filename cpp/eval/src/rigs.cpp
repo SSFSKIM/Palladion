@@ -181,12 +181,13 @@ Row& row_of(const RigPrep& rig) {
 }
 }  // namespace
 
-std::span<const double> rig_row(const RigPrep& rig, const RigPartOf& part, double seconds, std::span<const double> reads, double told) {
+std::span<const double> rig_row(const RigPrep& rig, const RigPartOf& part, std::int64_t time, std::span<const double> reads, double told) {
   Row& r = row_of(rig);
   static thread_local std::vector<double> now;
   static thread_local std::vector<std::uint32_t> which;
   now.resize(rig.told.size());
-  if (rig.values) rig.values->evaluate(Point{seconds, {}, reads}, now);
+  if (rig.values && rig.rows) rig.rows->evaluate(*rig.values, {time, reads}, now);
+  else if (rig.values) rig.values->evaluate(Point{FrameGrid::seconds(time), {}, reads}, now);
   const std::uint32_t known = rig.program.known();
   if (told != 1 && rig.rest != ~0u) now[rig.rest] *= told;
   // Of an input that nobody tells the number at rest stands there from the start.

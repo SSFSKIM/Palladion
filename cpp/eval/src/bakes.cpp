@@ -207,7 +207,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         if (q.b_row() != kNone && !has(q.b(), q.b_row())) wrong(which + "holds something to copy " + std::to_string(q.b_row()) + " of " + called(q.b()) + ", which is none of its things");
         if (q.b() != kNone && (q.b() >= count || (q.b() == q.a() && q.b_row() == q.a_row()))) wrong(which + "holds " + called(q.a()) + " to " + called(q.b()));
         if (!q.places()) wrong(which + "holds at no place");
-        if (!not_below(q.slack()) || !not_below(q.bears()) || !not_below(q.knock()) || !not_below(q.slows()) || !not_below(q.area()) || (q.knock() > 0 && !(q.area() > 0))) wrong(which + "has a slack, a strength, an area or a loss that is less than nothing");
+        if (!not_below(q.slack()) || !not_below(q.bears()) || !not_below(q.knock()) || !not_below(q.slows()) || !not_below(q.area()) || !(q.eases() >= 0 && q.eases() < 1) || (q.knock() > 0 && !(q.area() > 0))) wrong(which + "has a slack, a strength, an area or a loss that is less than nothing");
       }
       for (std::uint32_t k = 0; k < gives; ++k)
         if (std::ranges::count(had[k], 0)) wrong("gives " + called(b->gives()->Get(k)) + " samples of rows that are none of its things");

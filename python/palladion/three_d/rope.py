@@ -46,6 +46,9 @@ KINDS = {
 }
 
 
+_EASES = .7  # of a pull: what bounces on a rope comes to rest within a few times
+
+
 class Rope(Group):
     """A rope that hangs, swings, lies over things and pulls: `P.Rope((0, 0, 3), (0, 0, 1.2), ties=(True, bucket))`, worked out as part of
     `P.Loose(rope, bucket, touches=...)`.
@@ -95,7 +98,7 @@ class Rope(Group):
         x = tubes.frames(middles, d)
         self._turns = np.stack([x, np.cross(d, x), d], -1)
         starts = np.concatenate([middles, _quaternions(self._turns)], 1)
-        look = Surface(mesh=_rod(r, c / 2), closed=True, type_name="Rod")
+        look = Surface(**dict(zip(("positions", "indices"), _rod(r, c / 2), strict=True)), normals="smooth", type_name="Rod")
         look.visible = False
         self.rods = Copies(_Rod(look), Rows(place=starts[:, :3], turn=starts[:, 3:]))
 
@@ -109,7 +112,7 @@ class Rope(Group):
 
         # How stiffly it bends: E I over a rod's length, which three ties beside its middle make of how stiffly they pull (sim/stiff.cpp, joints_of).
         mass = K.density * math.pi * r * r * c
-        pulls = 2.5 * 3000**2 * mass / 8
+        pulls = 2.5 * 3000**2 * mass / 8 * (1 - _EASES)
         bends = stiff * K.stiff * math.pi / 4 * r**4 / c
         self._aside = min(math.sqrt(2 * bends / pulls), c)
 
@@ -138,7 +141,7 @@ class Rope(Group):
         a = 2 * math.pi * np.arange(3) / 3
         ring = np.stack([self._aside * np.cos(a), self._aside * np.sin(a)], 1)
         places = np.concatenate([ring, np.full((3, 1), h), ring, np.full((3, 1), -h)], 1)
-        out = [bakes.Joint(node, node, places, slows=3., a_row=i, b_row=i + 1) for i in range(n - 1)]
+        out = [bakes.Joint(node, node, places, slows=3., eases=_EASES, a_row=i, b_row=i + 1) for i in range(n - 1)]
         held = []
         for tie, row, at, own in ((self._ties[0], 0, self._knots[0], -h), (self._ties[1], n - 1, self._knots[-1], h)):
             if tie is None:
@@ -146,15 +149,15 @@ class Rope(Group):
             b = None if tie is True else named(tie)
             if isinstance(b, Rope):
                 other, other_row, there = b._rod_at(at)
-                out.append(bakes.Joint(node, other, np.array([[0, 0, own, *there]]), a_row=row, b_row=other_row))
+                out.append(bakes.Joint(node, other, np.array([[0, 0, own, *there]]), eases=_EASES, a_row=row, b_row=other_row))
                 continue
             there = _own(node.parent if b is None else b.node, at[None])[0]
-            out.append(bakes.Joint(node, None if b is None else b.node, np.array([[0, 0, own, *there]]), a_row=row))
+            out.append(bakes.Joint(node, None if b is None else b.node, np.array([[0, 0, own, *there]]), eases=_EASES, a_row=row))
             held.append((b, there))
         if len(held) == 2:  # so that something heavy hangs from it no lower than it is long
             (a, at), (b, to) = held if held[0][0] is not None and held[0][0].node.__dict__.get("loose") is not None else held[::-1]
             if a is not None and a.node.__dict__.get("loose") is not None and a is not b:
-                out.append(bakes.Joint(a.node, None if b is None else b.node, np.array([[*at, *to]]), slack=self.length, meets=True))
+                out.append(bakes.Joint(a.node, None if b is None else b.node, np.array([[*at, *to]]), slack=self.length, eases=_EASES, meets=True))
         return out
 
 
@@ -162,7 +165,7 @@ class _Rod(Owner):
     """What each rod is to the others: nothing of it is seen."""
 
 
-class _Drawn(Owner):
+class _Drawn(Mobject):
     """The rope as it is seen."""
 
 
@@ -257,7 +260,7 @@ def _rod(r: float, h: float) -> tuple:
     radii, z = np.r_[radii[:6], r, r, radii[6:]], np.r_[z[:6], -h, h, z[6:]]
     points, faces = _rings(np.broadcast_to(radii[:, None], (14, 24)), z, 24)
     points = np.concatenate([points, [[0, 0, -h - r], [0, 0, h + r]]]).astype(np.float32)
-    return points.reshape(-1), faces.astype(np.uint32).reshape(-1), np.zeros(0)
+    return points, faces
 
 
 def _skin(n: int, c: float, r: float, strands: int, lay: float) -> tuple:
