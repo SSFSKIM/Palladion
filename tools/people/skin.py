@@ -56,6 +56,19 @@ def encoded(c):
     return 255 * np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
 
 
+def about(X, v, wide, much=None):
+    """The mean of numbers `v` of places `X` over what lies about each, some `wide` across; each counts as `much`."""
+    much = np.ones(len(X)) if much is None else much + 1e-6
+    cell, v = wide / 2, v.reshape(len(X), -1) * much[:, None]
+    _, back, many = np.unique(np.floor(X / cell).astype(int), axis=0, return_inverse=True, return_counts=True)
+    back = back.reshape(-1)
+    x, y = (np.stack([np.bincount(back, a[:, j]) for j in range(a.shape[1])], 1) for a in (X, v))
+    m = np.bincount(back, much)
+    d, i = cKDTree(x / many[:, None]).query(X, min(24, len(x)), workers=8)
+    g = np.exp(-(d / wide) ** 2)
+    return np.squeeze(np.einsum("nk,nkj->nj", g, y[i]) / (g * m[i]).sum(1)[:, None])
+
+
 def bent(a, b, size):
     """The place in one picture for each pixel of another, from landmarks `a` there and `b` here: a thin plate that lets go of the points that are off."""
     keep = np.arange(468)
@@ -152,7 +165,7 @@ def main():
     N0 /= np.maximum(np.linalg.norm(N0, axis=-1, keepdims=True), 1e-6)
     fine, turn = N0 - soft(N0, .022 * wide, np.ones((h, w), np.float32)), None
 
-    def finer(name, T, uv, t, at, sh, q, k):
+    def finer(name, T, uv, t, at, sh, X, q, k):
         nonlocal turn
         m = meshes[name]
         n, along, over = relief._frame(m.P, T, uv, t, sh, S.normals(m.P, T))
@@ -164,7 +177,8 @@ def main():
             U, _, Vt = np.linalg.svd(got.T @ n0[sure])
             turn = U @ Vt
             print(f"the picture's normals lie {np.median(np.degrees(np.arccos(np.clip(((got @ turn) * n0[sure]).sum(1), -1, 1)))):.0f} degrees off ours", flush=True)
-        n1 = relief.unit(n0 + (look(fine, q) @ turn) * k[:, None])
+        # Its fine part takes the place of ours, which has the generator's dents.
+        n1 = relief.unit(n0 + (about(X, n0, .03 * wide_) - n0 + look(fine, q) @ turn) * k[:, None])
         write(f"{name}/normal", at, relief.unit(np.stack([(n1 * along).sum(1), (n1 * over).sum(1), np.maximum((n1 * n).sum(1), .12)], 1)) * 127.5 + 127.5)
 
     def write(name, at, c):
@@ -178,7 +192,7 @@ def main():
     T, uv, t, at, sh, X, n = texels(F, *L["face/color"].shape[:2])
     q, seen = seen_of(X, n)
     k = seen * one(share, q)
-    finer("face", T, uv, t, at, sh, q, k)
+    finer("face", T, uv, t, at, sh, X, q, k)
 
     # Colours: on the face the picture's. Elsewhere skin takes the tone of the face and keeps its own fine part, without the shadows painted into it.
     mine, theirs = L["face/color"][..., :3].reshape(-1, 3)[at].astype(float), look(albedo, q)
@@ -246,8 +260,10 @@ def main():
             continue
         is_ = of_all(X, n)
         skin = ease((is_[:, 2] - .35) / .3)
+        amid = about(X, skin, .014 * tall)  # a chip of skin on a helmet's rim isn't any; and in the middle of an arm all is skin, the darkest shade too
         far = np.linalg.norm((lab_ - flesh) / ((45, 16, 20) if name == "head" else (45, 12, 15)), axis=1)  # red cloth and copper hair next to skin
-        much = skin * ease(((1.5 if name == "head" else 1.3) - far) / .4) * ease((.5 - is_[:, 1]) / .3) * no_hair(lab_)
+        far *= 1 - .4 * ease((amid - .75) / .15) * (is_[:, 1] < .2)
+        much = skin * ease((amid - .3) / .2) * ease(((1.5 if name == "head" else 1.3) - far) / .4) * ease((.5 - is_[:, 1]) / .3) * no_hair(lab_)
         # A brown shade painted on a white shirt has the colour of the shirt that lies about it.
         cloth = np.nonzero((is_[:, 3] > .6) & (skin < .1))[0]
         if len(cloth) > 1000:
@@ -265,7 +281,9 @@ def main():
             pale = (tone_[:, 0] > 68) & (np.hypot(tone_[:, 1], tone_[:, 2]) < 16)
             most = good.sum(1) / np.maximum((d < .1 * tall).sum(1), 1)
             even = np.sqrt(np.einsum("nk,nk->n", good, (one_[i] - usual[:, None]) ** 2) / np.maximum(good.sum(1), 1))
-            k = ease((.8 - near_ / np.maximum(usual[back], 1e-3)) / .25) * ((usual > .6) & (usual < 1.35) & (most > .5) & (even < .15) & pale)[back]
+            stain = tone_[back] - lab_[cloth]  # and a bow tie is none either
+            stain = ease((40 - np.abs(stain[:, 0])) / 10) * ease((24 - np.hypot(stain[:, 1], stain[:, 2])) / 6)
+            k = stain * ease((.8 - near_ / np.maximum(usual[back], 1e-3)) / .25) * ((usual > .6) & (usual < 1.35) & (most > .5) & (even < .15) & pale)[back]
             c[cloth] = encoded(lin * (1 - k[:, None]) + tint[back] * k[:, None])
         c = toned(c, X, much)
         if name == "head":
@@ -279,13 +297,18 @@ def main():
                 k = ((1 - skin) * alike * (is_[:, 3] < .5))[:, None]
                 c = c * (1 - k) + 255 * paint.rgb(W._lab(c / 255) + go) * k
                 print(f"hair goes by {np.round(go)}", flush=True)
+            # Skin goes on as on the face, so that no line shows where that ends. Hair keeps its own tone and takes the picture's fine part, where both
+            # are hair; on what is worn the picture stops.
             round_ = ease(distance_transform_edt(drawn(W.OVAL, 1.3)) / (.05 * wide)) * (eyes > .1 * wide)
-            theirs, mine_ = look(raw, q), one(of_pic[..., 2], q)
-            same = 1 - ease((np.abs(mine_ - is_[:, 2]) - .25) / .25)
-            same *= 1 - ease((np.linalg.norm((W._lab(theirs / 255) - W._lab(np.clip(c, 0, 255) / 255)) / (34, 14, 14), axis=1) - 1) / .5)
-            k = seen * one(round_, q) * same
-            c = c * (1 - k[:, None]) + theirs * k[:, None]
-            finer("head", T, uv, t, at, sh, q, k)
+            by_skin = seen * one(share, q) * one(round_, q) * ease((much - .3) / .4)
+            c = c * (1 - by_skin[:, None]) + look(albedo, q) * by_skin[:, None]
+            locks = of_pic[..., 1] > .5
+            fine_ = (raw - soft(raw, .03 * wide, locks)) * np.minimum(distance_transform_edt(locks) / (.03 * wide), 1)[..., None]
+            by_hair = seen * one(round_, q) * ease((is_[:, 1] - .5) / .3) * (1 - by_skin) * ease((.5 - is_[:, 3]) / .3)
+            own = about(X, c, .012 * tall, by_hair)
+            c = c + (own + look(fine_, q) - c) * by_hair[:, None] * ease((one(locks * 1.0, q) - .5) / .4)[:, None]
+            k = np.maximum(by_skin, by_hair * one(locks * 1.0, q))
+            finer("head", T, uv, t, at, sh, X, q, k)
         write(f"{name}/color", at, c)
     if new != old:
         shutil.rmtree(new, ignore_errors=True)
