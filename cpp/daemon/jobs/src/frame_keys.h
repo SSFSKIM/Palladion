@@ -19,6 +19,7 @@
 #include "palladion/graph/neighbours.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
+#include "palladion/media/pictures.h"
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/render/source/package.h"
 #include "palladion/scene/frame_program.h"
@@ -90,6 +91,7 @@ struct PackageFacts {
   std::string wears = {};                 // the first surface that wears a shader (wears_a_shader below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
+  std::vector<media::PictureFile> pictures = {};  // the files that it names for its pictures
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand

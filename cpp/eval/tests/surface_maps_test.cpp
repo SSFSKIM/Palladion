@@ -88,6 +88,8 @@ TEST(SurfaceMaps, WhatCannotBeReadIsRefusedByName) {
       {"gives an alpha", [](Imaged& s) { s.put(K::Emission).alpha = true; }},
       {"lies by a set of coordinates", [](Imaged& s) { s.put(K::Color).uv_set = 2; }},
       {"has a cut and no Cut image", [](Imaged& s) { s.surface().cut = .5; }},
+      {"is a file: a surface's is its pixels",
+       [](Imaged& s) { s.blob("picture"), s.put(K::Color), s.paint().data = std::make_unique<S::ResourceRef>(s.ref(image_file(2, 1, 1, true))); }, "PACKAGE_INVALID"},
       {"no coordinates for its Color image", [](Imaged& s) { s.put(K::Color); }, "SURFACE_MAP_INVALID", false, false},
       {"no tangents for its Normal image", [](Imaged& s) { s.put(K::Normal); }, "SURFACE_MAP_INVALID", true, false},
   };

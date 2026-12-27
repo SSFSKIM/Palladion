@@ -163,6 +163,22 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   return out;
 }
 
+// Whether the files of its pictures are in the job's store: what a shot in the middle of a film lacks is said before the first frame.
+bool pictures_there(const JobRequest& q, const PackageFacts& facts, ir::Diagnostics& d) {
+  std::size_t missing = 0;
+  std::string first;
+  for (const media::PictureFile& f : facts.pictures) {
+    std::error_code ec;
+    const std::string id = "sha256:" + f.sha256.hex();
+    if (!q.roots.blobs.empty() && fs::is_regular_file(blob_path(q.roots.blobs, id), ec)) continue;
+    if (!missing++) first = f.said + ", blob " + id;
+  }
+  if (missing)
+    d.add(ir::code("LOCK_BLOB_MISSING"), "the picture " + first + ", is not in the blob store" + (q.roots.blobs.empty() ? ", which the job wasn't given" : " at " + q.roots.blobs.string()) +
+                                             (missing > 1 ? ", nor are " + std::to_string(missing - 1) + " others" : "") + "; build the scene again");
+  return !missing;
+}
+
 // One of a request's packages, which is not opened where its plan was made here: whoever describes or draws it opens the
 // file, and says so where that is another package's by then. `opened`: it, where it was. Nothing, with the reason, where
 // the file is not what the request says.
@@ -170,10 +186,11 @@ std::optional<ChunkPackage> package_of(const JobRequest& q, const flatbuffers::S
                                        ir::Diagnostics& d, std::unique_ptr<dl::PackageFrames>* opened = nullptr) {
   const fs::path file = resolve(q, path, "package");
   if (const std::optional<ir::Hash> h = hash ? ir::Hash::from_hex(hash->str()) : std::nullopt)
-    if (const std::optional<PackageFacts> known = facts_of(*h)) return ChunkPackage{{file, *h}, *known};
+    if (const std::optional<PackageFacts> known = facts_of(*h)) return pictures_there(q, *known, d) ? std::optional(ChunkPackage{{file, *h}, *known}) : std::nullopt;
   std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(opened_packages().open(file, d), d);
   if (!pkg || !same_package(hash, pkg->container().package_hash, d)) return std::nullopt;
   ChunkPackage out{{file, pkg->container().package_hash}, facts_of(*pkg)};
+  if (!pictures_there(q, out.facts, d)) return std::nullopt;
   if (opened) *opened = std::move(pkg);
   return out;
 }

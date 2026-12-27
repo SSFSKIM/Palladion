@@ -15375,7 +15375,7 @@ def ResourceEntryEnd(builder):
 
 
 
-# An external blob the package reads (narration audio, generated media), by its
+# An external blob the package reads (narration audio, generated media, a picture's file), by its
 # blob-store digest. The table is sorted by digest and unique.
 class Blob(object):
     __slots__ = ['_tab']
@@ -15423,8 +15423,15 @@ class Blob(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # Blob
+    def Name(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def BlobStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def BlobAddDigest(builder, digest):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(digest), 0)
@@ -15434,6 +15441,9 @@ def BlobAddSize(builder, size):
 
 def BlobAddRole(builder, role):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(role), 0)
+
+def BlobAddName(builder, name):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
 
 def BlobEnd(builder):
     return builder.EndObject()
@@ -20576,7 +20586,10 @@ def SkinDivideEnd(builder):
 # rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
 # Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel in the same order, a number n
 # being n / 65535. Or linear light, as 16-bit floats, `channels` a pixel in the same order, each finite and not below 0:
-# what a picture of the world around a scene is (package.fbs, Light.picture). One of the three is there.
+# what a picture of the world around a scene is (package.fbs, Light.picture). Or a file, by its digest, which is one of
+# ScenePackage.blobs: a PNG, JPEG, WebP or GIF file, whose pixels are those that the library of vectors reads
+# (palladion_vector.h) and are read when they are drawn: `width` by `height` of them, from `left` and `top` on, with `opaque`
+# as they are. An ImagePaint alone has one, and none that a SurfaceMap uses. One of the four is there.
 class ImageData(object):
     __slots__ = ['_tab']
 
@@ -20701,8 +20714,39 @@ class ImageData(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # ImageData
+    def File(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = BlobDigest()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ImageData
+    def Opaque(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # ImageData
+    def Left(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ImageData
+    def Top(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def ImageDataStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(10)
 
 def ImageDataAddWidth(builder, width):
     builder.PrependUint32Slot(0, width, 0)
@@ -20730,6 +20774,18 @@ def ImageDataAddHalves(builder, halves):
 
 def ImageDataStartHalvesVector(builder, numElems):
     return builder.StartVector(2, numElems, 2)
+
+def ImageDataAddFile(builder, file):
+    builder.PrependStructSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(file), 0)
+
+def ImageDataAddOpaque(builder, opaque):
+    builder.PrependBoolSlot(7, opaque, 0)
+
+def ImageDataAddLeft(builder, left):
+    builder.PrependUint32Slot(8, left, 0)
+
+def ImageDataAddTop(builder, top):
+    builder.PrependUint32Slot(9, top, 0)
 
 def ImageDataEnd(builder):
     return builder.EndObject()

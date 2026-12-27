@@ -885,7 +885,7 @@ P.run(scene)
 
 - PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It turns into another with `P.FadeTransform`.
 - `crop=(x, y, width, height)`, in pixels, takes one part of a sheet, and `.at_pixel(x, y)` is where a pixel of the picture is in the scene.
-- Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many. A frame of 1080p shows 135 pixels a unit, of 4K 270; what is finer isn't seen, and makes the film's package larger by 4 bytes a pixel. What is empty about a painting costs nothing.
+- Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many. A frame of 1080p shows 135 pixels a unit, of 4K 270; what is finer isn't seen, and takes time to read. What is empty about a painting costs nothing.
 - `arm.copy().fade_to("#3b2145", .4)` is the picture four tenths of the way to a colour, what is empty staying so: an arm or a leg on the far side. It has no pixels of its own.
 
 ### Your own video
@@ -996,7 +996,7 @@ P.run(scene)
 - **Files go in the order of the numbers in their names**, and are counted from 0. With names of your own, `P.Drawings({"up": P.ImageMobject("up.png", height=6), "hits": ...})`, write `P.Act(smith, ["up", ("hits", 1)])`; these change at their moments unasked. `smith.set(drawing="hits")` is one at once.
 - **Paint all of them on one size of page**, the feet in one place: then he stands still. Pictures of other sizes lie by their middles; shift each before you give them.
 - **It moves, grows and fades as one thing**, and has one shadow, glow or blur, of whichever picture is shown: `smith.animate.set_blur(.1)`. One light over him and the room is a gradient above both, as here.
-- **A package keeps pictures as plain pixels**, 4 bytes each, but none of a frame's empty margin. Ten that fill 700 x 1100 are 31 MB. Paint them as large as they are seen.
+- **A package names a picture's file**, which lies in the blob store as it was when the script ran; a renderer reads it when a frame first shows it. So a thousand paintings leave the package small, and an edit doesn't read them again. An array of pixels, and a picture with `invert=True`, are in the package itself, 4 bytes a pixel.
 - A figure of parts that you pose, in place of a painting for each moment, is [below](#a-figure-that-acts).
 
 ### A drawn picture as shapes

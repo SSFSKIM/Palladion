@@ -20,7 +20,7 @@ target_include_directories(pld_reference_paint_test PRIVATE src)  # soft.h: a bl
 
 # From a package. The evaluator's headers alone: nothing of cpp/curve, whose strokes the engine draws.
 pld_library(pld_reference_paint_scene SOURCES src/standing.cpp src/leaning.cpp src/scene_picture.cpp src/flat_frame.cpp
-  PUBLIC_DEPS pld_reference_paint pld_eval pld_ir)
+  PUBLIC_DEPS pld_reference_paint pld_eval pld_ir DEPS pld_typeset)
 add_executable(pld-exact-flat tools/pld_exact_flat.cpp)
 target_compile_options(pld-exact-flat PRIVATE -Wall -Wextra)
 target_link_libraries(pld-exact-flat PRIVATE pld_reference_paint_scene pld_reference)

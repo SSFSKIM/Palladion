@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
@@ -144,6 +145,11 @@ std::string image_data_problem(std::span<const std::uint8_t> bytes) {
   if (image->halves()) return "holds linear light in 16-bit floats, which only a sky's picture is read as";
   if (image->numbers() || image->channels()) return "holds numbers, which are no colours";
   const std::uint64_t w = image->width(), h = image->height(), pixels = image->pixels() ? image->pixels()->size() : 0;
+  if (image->file()) {
+    if (image->pixels()) return "holds pixels and a file of them";
+    if (!w || !h || w > 65535 || h > 65535) return "is " + std::to_string(w) + " x " + std::to_string(h) + " pixels of a file";
+    return {};
+  }
   if (w == 0 || h == 0 || pixels == 0 || pixels / 4 / w != h || pixels != w * h * 4)
     return "holds " + std::to_string(pixels) + " bytes for " + std::to_string(w) + " x " + std::to_string(h) + " pixels of four";
   return {};
@@ -194,7 +200,9 @@ std::string form_picture_problem(const S::FormPiece& piece, std::span<const std:
 
 std::string image_numbers_problem(std::span<const std::uint8_t> bytes) {
   if (std::string p = image_data_problem(bytes); !p.empty()) return p;
-  const auto* pixels = flatbuffers::GetRoot<S::ImageData>(bytes.data())->pixels();
+  const auto* image = flatbuffers::GetRoot<S::ImageData>(bytes.data());
+  const auto* pixels = image->pixels();
+  if (!pixels) return image->opaque() ? "" : "has alpha; an image that is read as numbers has none, since a hole would be one too";
   for (std::uint32_t k = 3; k < pixels->size(); k += 4)
     if (pixels->Get(k) != 255) return "has alpha; an image that is read as numbers has none, since a hole would be one too";
   return {};
@@ -231,6 +239,22 @@ bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t cou
     ok = false;
   }
   return ok;
+}
+
+/// Whether a blob is one of those that the package names.
+static bool names(const S::ScenePackage& package, const S::BlobDigest& blob) {
+  const auto order = [](const S::BlobDigest& a, const S::BlobDigest& b) {
+    return a.algorithm() != b.algorithm() ? int(a.algorithm()) - int(b.algorithm()) : std::memcmp(a.bytes()->data(), b.bytes()->data(), 32);
+  };
+  const auto* all = package.blobs();
+  std::uint32_t low = 0, high = all ? all->size() : 0;
+  while (low < high) {  // which are sorted (ir/build.cpp)
+    const std::uint32_t mid = (low + high) / 2;
+    const int o = order(*all->Get(mid)->digest(), blob);
+    if (o == 0) return true;
+    (o < 0 ? low = mid + 1 : high = mid);
+  }
+  return false;
 }
 
 bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t count,
@@ -295,7 +319,12 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
     } else if (const S::Rig* rig = n.kind_as_Rig()) {
       check(rig->program(), "program", rig_program_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
-      if (image->footage() == 0xFFFFFFFFu) check(image->data(), "image", image_data_problem);
+      if (image->footage() == 0xFFFFFFFFu) {
+        check(image->data(), "image", image_data_problem);
+        const auto* data = image->data() && image->data()->index() < count ? verified<S::ImageData>(resource(image->data()->index())) : nullptr;
+        if (data && data->file() && !names(package, *data->file()))
+          refuse((n.type_name() ? n.type_name()->str() : "ImagePaint") + " (node " + std::to_string(i) + "): its picture's file is not in the package's blob table");
+      }
     } else if (const S::Light* light = n.kind_as_Light(); light && light->picture()) {
       const std::uint32_t at = light->picture()->index();
       if (const std::string p = at < count ? sky_picture_problem(resource(at)) : "is out of range";
@@ -339,7 +368,10 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       check(shader->source(), "shader source", shader_source_problem);
       if (shader->textures())
         for (const S::ShaderTexture* t : *shader->textures())
-          if (t->image()) check(t->image(), "image", image_data_problem);
+          if (t->image()) check(t->image(), "image", [](std::span<const std::uint8_t> bytes) {
+            std::string p = image_data_problem(bytes);
+            return p.empty() && flatbuffers::GetRoot<S::ImageData>(bytes.data())->file() ? std::string("is a file, which an ImagePaint alone has") : p;
+          });
     }
   }
   return ok;

@@ -92,6 +92,7 @@ struct BlobEntry {
   std::string id;           // "sha256:<64 hex>", as C6 names blobs
   std::uint64_t size = 0;   // as the package states it; 0 is a size not stated
   std::string role;         // the package's non-semantic label ("narration", ...)
+  std::string name;         // what the script calls it, where the package says so (a picture's file)
   bool present = false;     // a file at its store path
   std::uint64_t stored = 0; // the stored file's size, when present
 };

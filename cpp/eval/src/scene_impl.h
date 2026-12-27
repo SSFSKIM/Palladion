@@ -1394,6 +1394,7 @@ struct SceneEvaluator::Impl {
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels, and skins whose faces are divided with their meshes
+  std::map<ir::Hash, std::uint32_t> picture_files;        // the resources of pictures that are files, by ir::picture_file_name
   std::map<ir::Hash, OpenedSkin> skins;                   // by the package's
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   bool blends = false;  // some node's blend is not Normal

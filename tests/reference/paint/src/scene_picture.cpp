@@ -3,9 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <utility>
+
+#include "palladion_vector.h"
 
 #include "palladion/eval/finish.h"
 #include "standing.h"
@@ -155,6 +161,26 @@ std::array<double, 3> background_of(const S::Composition& c, const eval::Evaluat
     out = {color[0], color[1], color[2]};
   }
   for (double& v : out) v = std::clamp(v, 0.0, 1.0);
+  return out;
+}
+
+/// Four bytes a pixel of an image that has them, or a file: that is read by the library of imports, as the builder reads one whose
+/// pixels it writes, from the store where it put the file.
+std::vector<std::uint8_t> pixels_of(const S::ImageData& data) {
+  if (data.pixels()) return {data.pixels()->begin(), data.pixels()->end()};
+  ir::Hash digest;
+  std::copy(data.file()->bytes()->begin(), data.file()->bytes()->end(), digest.bytes.begin());
+  const auto env = [](const char* name) { const char* v = std::getenv(name); return std::filesystem::path(v ? v : ""); };
+  std::filesystem::path root = env("PALLADION_BLOB_ROOT");
+  if (root.empty() && !env("PALLADION_HOME").empty()) root = env("PALLADION_HOME") / "blobs";
+  if (root.empty()) root = (env("XDG_DATA_HOME").empty() ? env("HOME") / ".local/share" : env("XDG_DATA_HOME")) / "palladion/blobs";
+  const auto path = root / "sha256" / digest.hex().substr(0, 2) / digest.hex();
+  std::ifstream f(path, std::ios::binary);
+  if (!f) throw Refused("a picture's file is not in the store: " + path.string());
+  const std::vector<std::uint8_t> file(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>{});
+  std::vector<std::uint8_t> out(std::size_t(data.width()) * data.height() * 4);
+  if (pld_vector_read_picture(file.data(), file.size(), data.left(), data.top(), data.width(), data.height(), out.data(), out.size()) != PLD_VEC_OK)
+    throw Refused("no picture with those pixels: " + path.string());
   return out;
 }
 
@@ -454,11 +480,11 @@ struct Maker {
   }
   std::pair<std::shared_ptr<const Pixels>, Affine> opaque(std::uint32_t i, const ir::Hash& hash, const Affine& place) const {
     const S::ImageData& data = image_data(i, hash);
-    if (!data.pixels()) refuse(i, "a grain or strokes in a picture of numbers");
+    if (!data.pixels() && !data.file()) refuse(i, "a grain or strokes in a picture of numbers");
     auto image = std::make_shared<Pixels>();
     image->width = int(data.width());
     image->height = int(data.height());
-    image->rgba.assign(data.pixels()->begin(), data.pixels()->end());
+    image->rgba = pixels_of(data);
     for (std::size_t k = 3; k < image->rgba.size(); k += 4)
       if (image->rgba[k] != 255) refuse(i, "a grain or strokes with an alpha");
     const auto back = inverse(place);
@@ -931,12 +957,12 @@ struct Maker {
     const auto bytes = evaluator.resource(used.image);
     if (!bytes) refuse(i, "its image is not in the package");
     const S::ImageData& data = *flatbuffers::GetRoot<S::ImageData>(bytes->data());
-    if (!data.pixels()) refuse(i, "painted with a picture of numbers");
+    if (!data.pixels() && !data.file()) refuse(i, "painted with a picture of numbers");
     auto image = std::make_shared<Pixels>();
     image->width = int(data.width());
     image->height = int(data.height());
     if (image->width < 1 || image->height < 1) return std::nullopt;
-    image->rgba.assign(data.pixels()->begin(), data.pixels()->end());
+    image->rgba = pixels_of(data);
     Paint p;
     p.kind = Paint::Kind::Image;
     const auto& v = scene.nodes[i][own];

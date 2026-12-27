@@ -7,17 +7,15 @@ from __future__ import annotations
 import os
 from collections import deque
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import numpy as np
 
 from palladion.expr import call_site
 from palladion.ir import schema_fb as fb
 
-from . import meshes
+from . import meshes, stored
 
 GROUP = 64
-kept: dict[str, Path] = {}  # by its digest in hex, each sample that this process has made, where the store has it
 MOST_VALUES = 4
 HEAD = np.dtype([("magic", "S24"), ("points", "<u4"), ("values", "<u4"), ("places", "<u4"), ("speeds", "<u4"), ("normals", "<u4"),
                  ("value_form", "<u4"), ("low", "<f4", 3), ("high", "<f4", 3), ("value_low", "<f4", 4), ("value_high", "<f4", 4),
@@ -304,17 +302,6 @@ class Shape:
         return min(s.values[k][0] for s in self.samples), max(s.values[k][1] for s in self.samples)
 
 
-def store():
-    """The blob store that this build's files go to, as far as it is known yet: `files.hand` sees to the rest."""
-    from palladion.core.invocation import build_scope
-    from palladion_materializer.blobstore import BlobStore
-
-    scope = build_scope.get()
-    if scope is not None and scope.blob_root is None and (own := getattr(scope.scene, "selected_blob_store", None)) is not None:
-        return own
-    return BlobStore.default(scope.blob_root if scope is not None else None)
-
-
 def write_blocks(moments, c: Constant, seconds: float, *, exact: bool, sliding: bool = False) -> list[Written]:
     """`moments` gives a dict for each: place, and velocity, normal and values where there are some. Each is a file of the store
     before many more are asked for. Where there are no velocities they are made from the moments beside it, but of a grid that
@@ -322,7 +309,7 @@ def write_blocks(moments, c: Constant, seconds: float, *, exact: bool, sliding: 
     import hashlib
     from concurrent.futures import ThreadPoolExecutor  # which brings `queue`: not before a script asks for this (test_preview.py)
 
-    where = store()
+    where = stored.store()
 
     def one(m: dict, before, after) -> Written:
         speed = m.get("velocity")
@@ -331,10 +318,7 @@ def write_blocks(moments, c: Constant, seconds: float, *, exact: bool, sliding: 
             speed = (b - a) / (seconds * ((before is not None) + (after is not None)))
         data, low, high, error, ranges = block(c, m["place"], speed, m.get("normal"), m["values"], exact=exact)
         digest = hashlib.sha256(data).hexdigest()
-        blob = where.get("sha256:" + digest) if where.has("sha256:" + digest) else None
-        if blob is None or blob.stat().st_size != len(data):
-            where.put_bytes(data, expect="sha256:" + digest)
-        kept[digest] = where.get("sha256:" + digest)
+        stored.put(where, digest, data)
         fastest = np.zeros(3) if speed is None else np.abs(speed).max(0) * 1.002  # as it is kept
         return Written(digest, len(data), tuple(map(float, low)), tuple(map(float, high)), error, ranges, tuple(map(float, fastest)))
 

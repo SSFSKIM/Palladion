@@ -208,6 +208,9 @@ TEST(Pictures, WhatAPictureCannotBeOfIsRefusedByName) {
     s.paint_with(n, true, image);
     s.base(image, P::Skew, constant({0, 0, 0})), s.base(n, P::Skew, constant({0.5, 0, 0}));
   });
+  says("is 0 x 1 pixels of a file", [&](Pkg& s, std::uint32_t n) { s.blob("picture"), s.paint_with(n, true, s.image_paint(image_file(0, 1, 1, true))); });
+  says("its picture's file is not in the package's blob table", [&](Pkg& s, std::uint32_t n) { s.blob("picture"), s.paint_with(n, true, s.image_paint(image_file(2, 1, 2, true))); });
+  says("", [&](Pkg& s, std::uint32_t n) { s.blob("picture"), s.blob("sound"), s.blob("picture"), s.paint_with(n, true, s.image_paint(image_file(2, 1, 2, false))); });
   says("4 bytes for 2 x 1 pixels", [&](Pkg& s, std::uint32_t n) { s.paint_with(n, true, s.image_paint(image_data(2, 1, {1, 2, 3, 4}))); });
   says("draws nothing in 2D", [&](Pkg& s, std::uint32_t) {
     const auto stops = s.stop_list({{0, kRed}});
@@ -262,6 +265,7 @@ TEST(Fields, WhatDoesNotFitTogetherIsRefusedByName) {
   says("which is no ImagePaint", [&](Pkg& s, std::uint32_t n, std::uint32_t f) { grain(s, f, n, 1); });
   says("its unit is User", [&](Pkg& s, std::uint32_t, std::uint32_t f) { grain(s, f, photo(s), 1).unit = S::PaintUnit::Box; });
   says("its grain's image has alpha", [&](Pkg& s, std::uint32_t, std::uint32_t f) { grain(s, f, s.image_paint(image_data(1, 1, {1, 2, 3, 254})), 1); });
+  says("its grain's image has alpha", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.blob("picture"), grain(s, f, s.image_paint(image_file(1, 1, 1, false)), 1); });
   says("holds colours, where numbers are read", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, image_data(1, 1, {1, 2, 3, 4}), ends); });
   says("holds numbers, which are no colours", [&](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.image_paint(line_data(8, 4, 2))); });
   says("8 numbers for 3 x 3 of 1", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, number_data(3, 3, 1, std::vector<std::uint16_t>(8)), ends); });

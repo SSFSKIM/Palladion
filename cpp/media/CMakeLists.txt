@@ -38,6 +38,11 @@ target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SO
 pld_library(pld_media_clip SOURCES src/clip.cpp src/conform.cpp src/placed_clip.cpp src/footage.cpp PUBLIC_DEPS pld_ir pld_media_io)
 target_compile_options(pld_media_clip PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
+# The pictures that a package names as files (resources.fbs ImageData.file), read by the library that reads an SVG's.
+pld_library(pld_media_pictures SOURCES src/pictures.cpp PUBLIC_DEPS pld_ir DEPS pld_typeset)
+target_compile_options(pld_media_pictures PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+pld_test(pld_media_pictures_test SOURCES tests/pictures_test.cpp DEPS pld_media_pictures)
+
 # Chunks and the store they are kept in (C7): the plan, the keys and the entries on disk, for the daemon that encodes
 # them and the client that joins them.
 pld_library(pld_media_chunks SOURCES src/chunks.cpp src/store.cpp PUBLIC_DEPS pld_ir pld_media_io)

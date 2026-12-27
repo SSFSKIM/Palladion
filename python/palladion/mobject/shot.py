@@ -28,7 +28,7 @@ class Shot:
     rate: float  # frames a second
     shape: tuple[float, float]  # its frame, in units
     package: bytes
-    blobs: tuple[tuple[bytes, int, str], ...]  # what it reads of the blob store: a digest, the size, what for
+    blobs: tuple[tuple[bytes, int, str, str], ...]  # what it reads of the blob store: a digest, the size, what for, and its name
     plate = None
 
     @property
@@ -96,8 +96,8 @@ def _run(script: Path, scene: str | None, site: tuple) -> Shot:
     for i in range(package.BlobsLength()):
         b = package.Blobs(i)
         role = (b.Role() or b"").decode()
-        if role in ("footage", "generated-video", "interpolated-video", "shape"):  # its pictures and moving forms; what is said and heard in it isn't here
+        if role in ("footage", "generated-video", "interpolated-video", "shape", "picture"):  # its pictures and moving forms; what is said and heard in it isn't here
             digest = b.Digest().BytesAsNumpy().tobytes()
-            blobs.append((digest, b.Size(), role))
+            blobs.append((digest, b.Size(), role, (b.Name() or b"").decode()))
             files.known(digest.hex(), BlobStore(built.blobs).get("sha256:" + digest.hex()))
     return Shot(script.name, float(Fraction(built.frames) / built.rate), float(built.rate), built.shape, data, tuple(blobs))

@@ -143,8 +143,8 @@ class SceneWorkers final {
   explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {}, Ahead ahead = {},
                         std::shared_ptr<const ir::PictureSource> footage = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
-  // The pictures of its videos (package.fbs Footage); null for a scene without, or who has no blob store: a frame that shows
-  // one then fails by name.
+  // The pictures that it has as files, and those of its videos (package.fbs Footage), where there is a blob store: a frame that
+  // shows one else fails by name.
   const std::shared_ptr<const ir::PictureSource> footage;
   const std::string name;
   // brought_by(scene), once.

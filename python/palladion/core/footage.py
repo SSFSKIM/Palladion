@@ -27,7 +27,7 @@ class View:
     lamps: bool = False
     given: tuple[tuple[Tracker, tuple], ...] = ()  # a Tracker, and the two values that it has there
     shot: bytes | None = None  # another scene's built package, shown whole: then `size` is its frame, and the rest is left out
-    blobs: tuple[tuple[bytes, int, str], ...] = ()  # what that reads of the blob store: a digest, the size, what for
+    blobs: tuple[tuple[bytes, int, str, str], ...] = ()  # what that reads of the blob store: a digest, the size, what for, and its name
 
 
 class Footage(Tracker):

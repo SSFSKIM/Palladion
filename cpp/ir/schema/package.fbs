@@ -2767,12 +2767,13 @@ table ResourceEntry {
   size:ulong (id: 1);
 }
 
-/// An external blob the package reads (narration audio, generated media), by its
+/// An external blob the package reads (narration audio, generated media, a picture's file), by its
 /// blob-store digest. The table is sorted by digest and unique.
 table Blob {
   digest:BlobDigest (id: 0);
   size:ulong (id: 1);
   role:string (id: 2, non_semantic);
+  name:string (id: 3, non_semantic);  // of a picture's file, what the script calls it
 }
 
 /// An entry of the entity table (FD5): what an entity-id buffer value names.
