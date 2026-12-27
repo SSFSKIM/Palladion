@@ -17,6 +17,7 @@ public struct RowsColumn {
     public uint stride;
     public float least[4];
     public float greatest[4];
+    public uint absent;  // the bits of what a row that is not there holds
 };
 
 float3 packed3(uint64_t at) {
@@ -53,11 +54,11 @@ public void writeOutput<let N : int>(RowsColumn* c, uint row, vector<float, N> v
         to[k] = a < high ? a : high;
     }
 }
-// Zeros in the rows of a call, before it puts any.
+// What a row that is not there holds, in those of a call before it puts any.
 public void clearOutput(RowsColumn* c, uint first, uint run, uint width) {
     if (c->base == 0) return;
     [loop] for (uint r = 0u; r < run; ++r) {
-        float* to = (float*)(c->base + uint64_t(first + r) * uint64_t(c->stride));
-        for (uint k = 0u; k < width; ++k) to[k] = 0.0;
+        uint* to = (uint*)(c->base + uint64_t(first + r) * uint64_t(c->stride));
+        for (uint k = 0u; k < width; ++k) to[k] = c->absent;
     }
 }

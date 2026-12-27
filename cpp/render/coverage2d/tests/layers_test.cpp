@@ -224,12 +224,12 @@ TEST(Layers, WhatNoLayerHoldsIsDrawnAsItIs) {
 // Laid about the runs of the other draws they show as one draw after another does, but for the rounding to halves between,
 // whether draws lie on them, add light, or multiply what is below.
 TEST(Layers, OnesAboutTheRunsOfOtherDrawsShowAsInTheirPlaces) {
-  size_t laid = 0, between = 0, about = 0;
+  size_t laid = 0, between = 0, about = 0, groups = 0;
   for (const auto& scene : KeptScenes::all()) {
     const auto cells = std::make_shared<LayerCells>();
     const auto layers = frame_layers(*scene.frame, scene.width, scene.height, testing::scene_images, cells);
     ASSERT_TRUE(layers) << scene.name;
-    if (const auto& s = layers->steps.at(0).stack) laid += s->paints.size(), about += !s->under.empty(), between += s->under.size() > 1;
+    if (const auto& s = layers->steps.at(0).stack) laid += s->paints.size(), about += !s->pieces.empty(), between += s->pieces.size() > 1, groups += s->groups;
     const Overlay a = draw(scene.frame, scene.width, scene.height, cells).overlay, b = draw(scene.frame, scene.width, scene.height, cells, false).overlay;
     // Where more than six fragments meet in a pixel some are taken together, by their colours, which differ here.
     const Off off = apart(a, b);
@@ -240,6 +240,7 @@ TEST(Layers, OnesAboutTheRunsOfOtherDrawsShowAsInTheirPlaces) {
   EXPECT_GT(laid, 60u);
   EXPECT_GT(about, 5u);
   EXPECT_GT(between, 5u);
+  EXPECT_GT(groups, 5u);
 }
 
 // A run's name is of its own draws: not of the layers about it, nor, where none of its draws is in the camera's view, of

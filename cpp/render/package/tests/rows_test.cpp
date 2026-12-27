@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -57,6 +58,15 @@ struct Still : IDataRow {
     static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
         Row row = { float(at.run) + 0.5 * random(seed, 1u, int3(int(at.run), 0, 0)) };
         rows.put(row);
+    }
+};
+struct Gaps : IDataRow {
+    struct Params {};
+    struct Row { float3 place; int nth; };
+    static const uint run = 2;
+    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
+        for (int i = 0; i < run; ++i)
+            if (at.run != 4321u || i == 0) rows.put(i, { float3(float(at.run), 1.0, 2.0), i });
     }
 };
 )";
@@ -346,6 +356,27 @@ TEST(RowsGpu, OneThatReadsNothingGivesItsRows) {
     sum += all[n] - float(n);
   }
   EXPECT_NEAR(sum / kRows, 0.25, 0.01);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(RowsGpu, ARowThatNoTryMissedIsStillKnownAsAGap) {
+  const auto package = package_of({"Gaps"});  // without a `there`: the build tries some calls and not each
+  ASSERT_TRUE(package);
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  constexpr U kRows = 2 * 5000, kGap = 2 * 4321 + 1;
+  std::vector<RowsColumn> bounds(2);
+  for (RowsColumn& b : bounds)
+    for (float& g : b.greatest) g = 1e6f;
+  bounds[0].absent = std::numeric_limits<float>::quiet_NaN();
+  RowsRun run;
+  run.rows = kRows;
+  const auto all = ran(*d, *package, run, {}, EyeInput{}, {}, {std::array<U, 2>{0, 12}, std::array<U, 2>{12 * kRows, 4}}, bounds, 16 * kRows, {0, 0});
+  ASSERT_EQ(all.size(), 4 * kRows);
+  for (U n = 0; n < kRows; ++n) {
+    for (U c = 0; c < 3; ++c) ASSERT_EQ(std::isnan(all[3 * n + c]), n == kGap) << n;
+    ASSERT_EQ(all[3 * kRows + n], n == kGap ? 0.0f : float(n % 2)) << n;
+  }
   EXPECT_TRUE(tk::noErrors(*d));
 }
 

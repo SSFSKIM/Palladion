@@ -164,7 +164,7 @@ struct EarthPicture : IPaint {
         float2 texels;
         float4 box;
     };
-    static const uint reads = 0;
+    static const uint reads = kAskedOnce;  // it looks at all that a pixel covers itself
 
     static float4 look(Params p, float2 uv, float level) {
         if (level > 0.0) return p.picture.SampleLevel(p.s, uv, level);
@@ -200,7 +200,7 @@ struct EarthRelief : IPaint {
         [Color] float3 shade, light;
         float2 strength;  // of the two
     };
-    static const uint reads = 0;
+    static const uint reads = kAskedOnce;  // it looks at all that a pixel covers itself
 
     static float look(Params p, float2 t, float level) {  // `t` in texels of the whole
         const int third = clamp(int(floor(3.0 * t.x / p.texels.x)), 0, 2);
@@ -248,7 +248,7 @@ struct EarthNumbers : IPaint {
         float nearest;
         float2 x, y;  // the part of it that is shown, in degrees
     };
-    static const uint reads = 0;
+    static const uint reads = kAskedOnce;  // it looks at all that a pixel covers itself
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
         const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest };
