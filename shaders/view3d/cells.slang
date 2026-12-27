@@ -8,15 +8,15 @@
 //   light    the cells that are marked, by the CellStop with the least ticket of each, so that a frame is the same
 //            whichever ray came first (the includer's: it has the lamps and the ways on)
 //   read     by who comes to the same cell
-// A cell has two places in the table, by two hashes. Where others hold the first, it is kept in the second; where both are taken, `read`
-// says that there is none.
+// A cell's place in the table is a hash, and where others have that, the next of a row of its own; whoever comes first takes it, and one looks
+// for a cell by its check along the same row, so that a frame is the same whoever was first. A table that is too full loses some: its
+// count tells, and the frame is made again with more room.
 #pragma once
 
 struct CellStop {
     float3 at;
     uint normal, flat;  // octahedral, 16 bits an axis
     uint draw;
-    uint check, place;  // of its cell, and the first of that's two places
 };
 struct CellLight {
     uint check;   // whose it is; 0: nobody's
@@ -25,22 +25,25 @@ struct CellLight {
     uint around;  // halves: how much of the sky is open there; and what of `light` comes from all round, and not from lamps
 };
 struct Cells {
-    uint* marks;      // the lighting's dispatch and its count, 8 words; by place a ticket, or 0; and the marked places
+    uint* marks;             // kCellsHead words, the first how many places are taken; by place the check that has it; by place its least ticket, inverted
+    uint* news;              // and of one turn, the lighting's dispatch, kCellsNew how many it has, and from kCellsHead on their places
     CellLight* kept;         // or null, for one who only reads
-    CellLight* before[4];    // others of this size that were lit before, or null: what they have isn't lit again
+    CellLight* before[4];    // others that were lit before, or null: what they have isn't lit again
     CellStop* stops;
-    uint size;        // places, a power of 2
+    uint size;               // places, a power of 2
+    uint had[4];             // of each of `before`
 };
-static const uint kCellsHead = 8u, kCellsCount = 3u, kTickets = 1u << 22;
+static const uint kCellsHead = 8u, kCellsNew = 3u, kCellTries = 24u;
 
 uint cellMix(uint a, uint b) {
     a = (a ^ b) * 0x9e3779b1u, a ^= a >> 15, a *= 0x85ebca77u, a ^= a >> 13, a *= 0xc2b2ae3du;
     return a ^ a >> 16;
 }
-struct CellAt { uint place[2], check; };
+struct CellAt { uint hash, check; };
+uint cellPlace(uint size, CellAt c, uint k) { return c.hash + k * (c.check | 1u) & size - 1u; }
 // `what`: whose the place is (met.slang's nameOf); `step`: as far as places may lie apart and be one, in metres. Two numbers `by` move the
 // place within a step, so that no edge of a cell shows where many read.
-CellAt cellAt(uint size, uint what, float3 normal, float3 at, float step, float2 by) {
+CellAt cellAt(uint what, float3 normal, float3 at, float step, float2 by) {
     CellAt o;
     const int level = int(ceil(log2(max(step, 1e-6))));
     const float3 across = normalize(cross(normal, abs(normal.z) < .7 ? float3(0, 0, 1) : float3(1, 0, 0))), down = cross(normal, across);
@@ -51,44 +54,51 @@ CellAt cellAt(uint size, uint what, float3 normal, float3 at, float step, float2
     const int3 cell = int3(floor((at + (across * (by.x - .5) + down * (by.y - .5)) * wide) / wide + float3(.3819, .3643, .3517)));
     uint h = cellMix(what, asuint(cell.x));
     h = cellMix(h, asuint(cell.y)), h = cellMix(h, asuint(cell.z)), h = cellMix(h, uint(level + 64) << 8 | side);
-    o.place[0] = h & (size - 1u), o.place[1] = cellMix(h, 0x9e3779b9u) & (size - 1u);
+    o.hash = h;
     o.check = cellMix(h, 0x27d4eb2fu ^ asuint(cell.x) ^ asuint(cell.z) << 8) | 1u;
     return o;
 }
 extension Cells {
-    void mark(CellAt c, uint ticket, CellStop s) {
-        if (ticket >= kTickets) return;
-        CellLight had;
-        if (read(c, had)) return;
-        for (uint k = 0u; k < 2u; ++k) InterlockedMax(marks[kCellsHead + c.place[k]], ~((c.check >> 23) << 23 | ticket << 1 | k));
-        s.check = c.check, s.place = c.place[0], stops[ticket] = s;
-    }
-    // Of the `place`th that is marked: the Stop that it is lit by.
-    CellStop marked(uint place) { return stops[~marks[kCellsHead + place] >> 1 & (kTickets - 1u)]; }
     bool read(CellAt c, out CellLight l) {
         l = (CellLight)0;
         for (uint n = 0u; n < 5u; ++n) {
             CellLight* from = n == 0u ? kept : before[n - 1u];
             if (uint64_t(from) == 0u) continue;
-            for (uint k = 0u; k < 2u; ++k) {
-                l = from[c.place[k]];
+            for (uint k = 0u; k < kCellTries; ++k) {
+                l = from[cellPlace(n == 0u ? size : had[n - 1u], c, k)];
                 if (l.check == c.check) return true;
+                if (l.check == 0u) break;
             }
         }
         return false;
     }
-    // Lists the marked places for the lighting's dispatch of 64 a group.
-    void list(uint place) {
-        if (place == 0u) marks[1] = marks[2] = 1u;
-        const uint word = marks[kCellsHead + place];
-        if (word == 0u) return;
-        if ((~word & 1u) != 0u) {  // the second place of one that has its first
-            const CellStop s = marked(place);
-            if (marked(s.place).check == s.check) return;
+    void mark(CellAt c, uint ticket, CellStop s) {
+        CellLight has;
+        if (read(c, has)) return;  // it has its light from an earlier turn
+        stops[ticket] = s;
+        for (uint k = 0u; k < kCellTries; ++k) {
+            const uint place = cellPlace(size, c, k);
+            uint was = marks[kCellsHead + place];
+            if (was == 0u) InterlockedCompareExchange(marks[kCellsHead + place], 0u, c.check, was);
+            if (was != 0u && was != c.check) continue;
+            InterlockedMax(marks[kCellsHead + size + place], ~ticket);
+            if (was == 0u) {
+                uint n;
+                InterlockedAdd(marks[0], 1u);
+                InterlockedAdd(news[kCellsNew], 1u, n);
+                news[kCellsHead + n] = place;
+                if (n == 0u) news[1] = news[2] = 1u;
+                InterlockedMax(news[0], n / 64u + 1u);
+            }
+            return;
         }
-        uint n;
-        InterlockedAdd(marks[kCellsCount], 1u, n);
-        marks[kCellsHead + size + n] = place;
-        InterlockedMax(marks[0], n / 64u + 1u);
+        InterlockedAdd(marks[0], 1u);
+    }
+    // The `i`th new place, whose it is, and the CellStop that it is lit by.
+    bool marked(uint i, out uint place, out uint check, out CellStop s) {
+        place = check = 0u, s = (CellStop)0;
+        if (i >= min(news[kCellsNew], size)) return false;
+        place = news[kCellsHead + i], check = marks[kCellsHead + place], s = stops[~marks[kCellsHead + size + place]];
+        return true;
     }
 }

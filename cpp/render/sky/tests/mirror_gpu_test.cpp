@@ -67,7 +67,7 @@ struct Room : eval::test::Rows {
     if (glow != V{}) base(n, P::Emission, constant({glow[0], glow[1], glow[2]}));
     return n;
   }
-  std::uint32_t floor(double rough) { return block({0, kFloor - .5, 0}, {6, .5, 6}, {1, 1, 1}, 1, rough); }
+  std::uint32_t floor(double rough, double wide = 6) { return block({0, kFloor - .5, 0}, {wide, .5, 6}, {1, 1, 1}, 1, rough); }
   /// Three blocks, each of its own colour and glow: things of their own, or copies of one.
   void three(bool copies) {
     const V half{.35, .3, .3};
@@ -92,7 +92,8 @@ struct Room : eval::test::Rows {
     const auto read = [&](std::uint32_t of_, std::uint32_t part) { return b.column(reads(rows, of_, part)).id; };
     base(n, P::BaseColor, eval::test::expr({read(1, 0), read(1, 1), read(1, 2)})), base(n, P::Emission, eval::test::expr({read(2, 0), read(2, 1), read(2, 2)}));
   }
-  explicit Room(bool even = true, double ev = 0, double angle = std::atan(1)) {
+  /// `even`: with a clear sky and a fill.
+  explicit Room(bool even, double ev = 0, double angle = std::atan(1)) {
     const auto eye = camera();
     base(eye, P::Translation, constant({0, .4, 6})), base(eye, P::ExposureEv100, constant({ev})), base(eye, P::VerticalFov, constant({angle}));
     if (!even) return;
@@ -100,6 +101,7 @@ struct Room : eval::test::Rows {
     base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.4, .5, .6})), base(sky, P::GroundColor, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({.6})), base(fill, P::Illuminance, constant({.2}));
   }
+  explicit Room(double ev = 0, double angle = std::atan(1)) : Room(true, ev, angle) {}
   /// The same light from every side.
   void grey() {
     const auto sky = light(0, S::LightKind::Sky);
@@ -215,7 +217,7 @@ TEST(MirrorGpu, AnEdgeInAFlatMirrorIsAsCleanAsOneSeenStraight) {
   PLD_MIRROR_OPEN(dev);
   Room room(false), behind(false);
   room.grey(), behind.grey(), behind.behind_all();
-  room.floor(.02), room.block({-.8, -.1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
+  room.floor(.02, 30), room.block({-.8, -.1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
   behind.block({-.8, 2 * Room::kFloor + .1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
   const auto shown = room.open(), there = behind.open();
   ASSERT_TRUE(shown && there);
@@ -235,7 +237,7 @@ TEST(MirrorGpu, AMirrorShowsAPaneAndWhatIsBehindIt) {
   PLD_MIRROR_OPEN(dev);
   Room room(false), behind(false);
   room.grey(), behind.grey(), behind.behind_all();
-  room.floor(.02);
+  room.floor(.02, 30);
   for (const auto& [to, up] : {std::pair{&room, -.1}, std::pair{&behind, 2 * Room::kFloor + .1}}) {
     const auto pane = to->block({-.6, up, .4}, {.5, .3, .02}, {0, 0, 0}, 0, 1, {.05, .3, .5});
     to->base(pane, P::Opacity, constant({.5}));
@@ -243,8 +245,9 @@ TEST(MirrorGpu, AMirrorShowsAPaneAndWhatIsBehindIt) {
   }
   const auto shown = room.open(), there = behind.open();
   ASSERT_TRUE(shown && there);
-  Picture got = picture(*dev, shown), want = picture(*dev, there);
-  ASSERT_EQ(got.size(), std::size_t(kWide) * kHigh * 4);
+  constexpr std::uint32_t wide = kWide / 2, high = kHigh / 2;  // on a processor's driver what goes through a pane takes long
+  const Picture got = picture(*dev, shown, {}, wide, high), want = picture(*dev, there, {}, wide, high);
+  ASSERT_EQ(got.size(), std::size_t(wide) * high * 4);
   ASSERT_EQ(want.size(), got.size());
   // By what shows there: the pane alone, the pane before the block, the block alone.
   struct Kind {
@@ -252,7 +255,7 @@ TEST(MirrorGpu, AMirrorShowsAPaneAndWhatIsBehindIt) {
     std::array<double, 3> off{};
   };
   std::map<std::array<int, 3>, Kind> kinds;
-  for (std::size_t k = kAbove; k < want.size(); k += 4) {
+  for (std::size_t k = kAbove / 4; k < want.size(); k += 4) {
     const std::array<int, 3> w{want[k], want[k + 1], want[k + 2]};
     auto& kind = kinds[w];
     ++kind.pixels;
@@ -260,7 +263,7 @@ TEST(MirrorGpu, AMirrorShowsAPaneAndWhatIsBehindIt) {
   }
   std::uint32_t seen = 0;
   for (const auto& [w, kind] : kinds) {
-    if (kind.pixels < 100 || w[0] == w[2]) continue;
+    if (kind.pixels < 30 || w[0] == w[2]) continue;
     ++seen;
     std::printf("[mirror] %3d %3d %3d on %u pixels: off by", w[0], w[1], w[2], kind.pixels);
     for (const double off : kind.off) {
@@ -285,7 +288,7 @@ TEST(MirrorGpu, ASmallLampIsMirroredAsItIs) {
     SCOPED_TRACE(form.name);
     Picture of[2];
     for (const bool spreads : {false, true}) {
-      Room room(true, 4, 2 * std::atan(.2));
+      Room room(4., 2 * std::atan(.2));
       room.floor(.02);
       room.base(room.block({0, -.5, 0}, {.0035, .0035, form.deep}, {0, 0, 0}, 0, 1, {9, 6, 4}), P::Rotation, constant({0, std::sin(form.turned / 2), 0, std::cos(form.turned / 2)}));
       room.base(room.picture_finish(), spreads ? P::Bloom : P::Contrast, constant({spreads ? .06 : 1.}));

@@ -93,7 +93,6 @@ struct MirrorFrame {
     uint throws;       // a float a draw: so many times what is seen of its own light it lights others; 0: each does as it is seen
     uint grid;         // one place in so many pixels, along and down, has rays, a record and a part in the filter: `pixelOf`
     uint mine;         // rays of its own that a view's surface has which the places say nothing of: a mirror's, an edge's; 8 at most
-    uint probes;       // of each of a mirror's, for what it meets: probesOf
     uint evens;        // passes of csEven
     float same;        // csEven takes for the same what differs by no more than so much of itself,
     float leans;       // and for near what mirrors another way by no more than this
@@ -101,7 +100,6 @@ struct MirrorFrame {
     uint tires;        // from this step on what things mirror of one another is followed by chance, as much of it as they mirror; 0: always
     uint pools;        // the first passes of csEven, in which how much one may be off by is that of all about it: few rays that all have missed what
                        // is bright don't say that there is such a thing
-    uint often;        // how often each thing that those meet is lit
     uint pieces;       // room for the things
     uint mixes;        // passes of csMix
     float narrow, wide, widePlain;  // from the first width of a lobe on what the places say comes in, at the second it is all there is; a metal's, and what is none's
@@ -118,6 +116,8 @@ struct MirrorFrame {
     float asks;        // csFirst takes the light of table()->of[0], another view's record of this moment's frame, where what that mirrors turns by no
                        // more than so many times the lobe from one of its places to the next; 0: there is none
     float cellLeast;   // and no smaller than so many times what places lie apart where they are seen
+    float quiet;       // csEven leaves alone what is off by less than so much of itself
+    uint stops;        // of a ray, how many things that it meets one after another mark cells; what it would meet after them sends what things there do
     uint pad0, pad1;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
@@ -149,10 +149,12 @@ struct MirrorTable {
     uint4* knots;
     uint* moved;         // where the view's hits were moved to (moved_place.slang), or null
     uint* marks;         // Cells
+    uint* news;
     CellLight* cells;
     CellStop* stops;
     CellLight* lit[4];   // the cells of the records of this moment's frame, which this node reads; where nothing moves, of those of other
                          // moments that are the same
+    uint had[4];         // and the room of each
     uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
 };
 struct Mirror {
@@ -248,7 +250,7 @@ LobeTableAt lobes() {
 }
 
 static const uint kOwnHead = 32u;  // words
-static const uint kCount = 4u, kRest = 5u, kGiven = 6u, kAsked = 8u, kPieces = 19u, kPiecesGiven = 20u;
+static const uint kCount = 4u, kRest = 5u, kGiven = 6u, kAsked = 8u, kPieces = 19u, kPiecesGiven = 20u, kCellsTaken = 21u, kCellsGiven = 22u;
 static const uint kTilesHead = 8u, kLit = 4u, kThings = 7u;  // words: csLight's dispatch, which csSee counts, and how many things
 
 uint2 size() { return uint2(camera()->width, camera()->height); }
@@ -621,7 +623,7 @@ static const float kHeard = 16.0;  // rays, its own and its neighbours', by whic
 // normal, `from` what comes along a way.
 void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 from) {
     facing = 0.0, from = 0.0;
-    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, way, 0.0, 1.0, 1.0, facing, from);
+    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, way, 1.0, 1.0, facing, from);
 }
 
 // How much of a thing's own light a surface shows in its lobe of this width: a polished one as the camera sees it, and one as
@@ -630,30 +632,6 @@ float thrown(uint draw, float width) {
     if (g.frame->throws == 0u) return 1.0;
     const float t = saturate((sqrt(width) - .1) / .3);
     return lerp(1.0, asfloat(words()[g.frame->throws + draw]), t * t * (3.0 - 2.0 * t));
-}
-
-// A mirror shows what it meets as sharp as that is, with no neighbour to share its rays with: so what lights that thing is asked for by
-// as many rays as it takes to be clean, up to this many, and by one where a place shares with those about it or little of it is seen:
-// `first`, what the surface mirrors of it.
-static const uint kProbes = 4u;
-uint probesOf(bool lone, float first) { return lone ? uint(1.5 + float(g.frame->probes - 1u) * saturate(4.0 * first)) : 1u; }
-// The `k`th of the numbers that lie evenly for one ray.
-Numbers probe(Numbers u, uint k) {
-    Numbers o = { u.i * kProbes + k, u.seed, u.pair };
-    return o;
-}
-// lampOpen by `probes` rays.
-float lampOpens(uint probes, Lamp l, uint lamp, uint part, Met m, Scattering s, float matte, inout Numbers u, uint moment) {
-    float open = 0.0;
-    uint n = 0u;
-    do {
-        Numbers one = u;
-        if (probes > 1u) one = probe(u, n);
-        open += lampOpen(l, lamp, part, m, s, matte, one, moment);
-        if (probes == 1u) u = one;
-    } while (++n < probes);
-    if (probes != 1u) u.pair += 5u;
-    return open / float(n);
 }
 
 // What the lamps send on by a matte thing, of one of them, drawn by how much it would give.
@@ -714,10 +692,6 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u, out
     return comes;
 }
 
-// What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long
-// as the things it meets are polished and what comes by them would be seen, no more than `steps` of them. After the last a lobe
-// finds the sky where that is open, and of a fill what the nearness of things leaves.
-// `width`: the lobe's that the way was taken from.
 // A thing met with what lies over it, whose glosses are its own, which may be drawn out one way, and a coat's.
 struct Worn {
     Scattering even;  // its own, of the mean of the two widths: what stands for a gloss drawn out under the light from all round
@@ -797,13 +771,6 @@ Worn wornOf(inout Met m) {
 #endif
     return o;
 }
-struct Stop {  // a thing met, for what it mirrors
-    Met m;
-    Worn worn;
-    float3 round;     // so much of what it sends counts
-    float mirrors;    // how often what it mirrors was asked for, and not the matte part
-    float wide;       // the square of what its glosses are wider by, as what comes next is seen in them
-};
 // What a neighbour needs to know of the light that a thing sends, to take it for its own.
 struct Lights {
     float3 tint;  // the thing's own colour
@@ -811,177 +778,22 @@ struct Lights {
     float past;   // how far off what the thing mirrors in turn stands; 0 for what is matte, whose light lies on it
     bool sure;    // all of it is known where the view shows it, and none by chance
 };
-float3 sentBy(Hit h, float3 from, float3 way, float width, bool lone, float3 share, uint moment, inout Numbers u, out Lights says) {
-    says.tint = 1.0, says.leans = g.frame->widely, says.past = 0.0, says.sure = true;
-    float clear = 0.0;  // how much of a mirror the thing is
-    const GlintLight c = *(GlintLight*)sky(), seen = glinting();
-    float3 light = 0.0, part = h.before;
-    const float first = max(share.r, max(share.g, share.b));
-    // What a mirror shows of a duller thing is asked for by several ways, each from that thing on.
-    uint forks = 1u;
-    Stop fork = (Stop)0;
-    Numbers after = u;
-    float3 lit = 0.0, before = 0.0, most = 0.0;  // before the first of them, before the present one, and by the one that brought the most
-    for (uint n = 0u; n < forks; ++n) {
-        for (uint step = 1u;; ++step) {
-            Stop o = fork;
-            if (n == 0u || step != 1u) {
-                Met m = metAt(h, from, way, h.far * width);
-                if (n == 0u && step == 1u) says.tint = max(m.shown ? m.colour : m.s.diffuse + m.s.f0, .02);
-                Worn worn = wornOf(m);
-                const Lobe lobe = worn.lobe;
-                if (n == 0u && step == 1u) {
-                    const float glint = dot(lobe.reflected * lobe.bounces, float3(1));
-                    clear = glint / max(glint + dot(lobe.matte, float3(1)), 1e-9) * (1.0 - smoothstep(.02, .15, m.s.width));
-                    says.leans = lerp(g.frame->widely, g.frame->leans, clear);
-                }
-                light += part * m.s.emitted * thrown(h.draw, width);
-                Surface shown;
-                int2 p;
-                const bool inView = (table()->has & 4u) != 0u && shownAt(m, shown, p);
-                // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, and as
-                // the thing's normal turns over what that lobe covers of it, so that a small bright one is not left to a few rays.
-                Scattering dull = m.s;
-                const float by = forks > 1u ? 2.0 : 1.0;  // the few that are asked for from a thing on lie wide apart
-                const float turns = 2.0 * h.far * width * m.bent * g.frame->bent * by;
-                const float more = g.frame->dulls * by * width * width + turns * turns;
-                const Worn bare = worn;
-                worn.widen(dull, more);
-                Lobe wider = lobeOf(dull);
-                shapeLobe(wider, dull, lobes());
-                // Its lamps: as they arrive in the view; else one of them, drawn by how much it gives, is asked by a ray, or each by several.
-                const float2 of = u.next();
-                float3 kept = 0.0;
-                float sum = 0.0;
-                uint which = ~0u;
-                ManyKnown known = {};
-                const bool many = g.frame->sets != 0u;
-                if (many && inView && shown.lit) known = manyAt(table()->many, *camera(), p, shown, m.s.position);
-                const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, h.draw) : uint2(~0u);
-                const uint count = g.frame->lamps, probes = forks > 1u || step > 2u ? 1u : probesOf(lone, first);
-                const bool sharp = probes > 1u;
-                for (uint k = 0; k <= count; ++k) {
-                    uint asked = k;
-                    float3 gives;
-                    if (k == count) {
-                        if (which == ~0u) break;
-                        asked = which, gives = kept * sum;
-                    } else {
-                        if (!hasLamp(mine, k)) continue;
-                        const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
-                        float3 above;
-                        const float under = worn.under(one, dull, lamps()[k], true, above);
-                        const float3 all = one.total() * under + above;
-                        const float weighs = dot(all, float3(1));
-                        if (weighs <= 0.0) continue;
-                        const uint cast = castsBy(k);
-                        if (cast != 0u && inView && many) {
-                            const float2 share = !shown.lit ? float2(1.0) : hasLamp(known.lamps, k) ? known.share(k) : float2(0.0);
-                            light += part * ((one.diffusePart() * share.x + one.mirroredPart() * share.y) * under + above * share.y);
-                            continue;
-                        }
-                        if (cast == 0u || inView) {
-                            light += part * all * (cast != 0u && shown.lit ? lampArrives(table()->shares.part[cast - 1u], table()->shares.room, lampPlace(g.frame->casts[k >> 2], k), p, shown) : 1.0);
-                            continue;
-                        }
-                        if (!sharp) {
-                            sum += weighs;
-                            if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
-                            continue;
-                        }
-                        gives = all;
-                    }
-                    says.sure = false;
-                    light += part * gives * lampOpens(sharp ? max(probes * 8u / max(count, 8u), 1u) : 1u, lamps()[asked], asked, castsBy(asked) - 1u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
-                }
-                const float3 round = part * (1.0 - m.shut);
-                const float2 a = u.next();
-                const float shines = worn.shines;
-                // What is not in the view gets its light from all round by one ray: a matte way or a mirrored one, as the two count.
-                float mirrors = 1.0;
-                if (inView) {
-                    const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, table()->roundSize, table()->knots };
-                    Round about = roundIn(at, p, shown, false, 0.0);
-                    about.part = leantSky(about.part, shown.normal.z, m.s.normal.z);
-                    if (shines <= 0.0) {
-                        light += round * allRound(sky(), mirrorsAnother(), glints(), worn.even, lobe, about, 0.0);
-                        break;
-                    }
-                    light += round * lobe.matte * evenAt(about, m.s);
-                } else {
-                    says.sure = false;
-                    const float matte = dot(lobe.matte, float3(1)), glint = dot(lobe.reflected * lobe.bounces, float3(1));
-                    mirrors = sharp || matte <= 1e-4 * glint ? 1.0 : clamp(glint / max(matte + glint, 1e-9), .1, shines > 0.0 ? 1.0 : .9);
-                    const uint ways = sharp ? matte <= 1e-4 * glint ? 0u : (probes + 1u) / 2u : u.next().x >= mirrors ? 1u : 0u;
-                    float3 comes = 0.0;
-                    for (uint i = 0u; i < ways; ++i) {
-                        Numbers one = u;
-                        float2 b = a;
-                        if (sharp) one = probe(u, i), b = one.next();
-                        float open;
-                        comes += lightsAbout(m, b, step, moment, one, open);
-                        if (!sharp) u = one;
-                    }
-                    if (ways != 0u) light += round * lobe.matte * comes / (float(ways) * (sharp ? 1.0 : 1.0 - mirrors));
-                    if (ways != 0u && !sharp) break;
-                    if (sharp) {
-                        u.pair += 8u;
-                        // As many as the thing's own lobe is wide, and as that is of what it sends.
-                        if (step == 1u) forks = 1u + uint(float(probes / 2u) * smoothstep(.005, .03, m.s.width) * saturate(4.0 * glint / max(matte + glint, 1e-9)) + .5);
-                    }
-                }
-                o.m = m, o.worn = bare, o.round = round, o.mirrors = mirrors, o.wide = more;
-                if (step == 1u && forks > 1u) o.round /= float(forks), fork = o, after = u, lit = before = light;
-            }
-            if (step == 1u && forks > 1u) u = probe(after, n);
-            float3 to;
-            float density;
-            float3 counts;
-            const Scattering gloss = o.worn.gloss(o.m.s, u, counts);
-            says.sure = says.sure && alone(gloss.width);
-            const float seenBy = min(sqrt(gloss.width * gloss.width + o.wide), 1.0);
-            if (!wayOf(mirrorsOf(gloss, o.m.flat), gloss, u.next(), to, share, density)) break;
-            share *= counts / o.mirrors;
-            const Hit next = hitOf(o.m.from, to, moment, gloss.width);
-            if (n == 0u && step == 1u) says.past = clear * min(next.far, 1e6);
-            const float3 left = o.round * share * next.before;
-            const float on = step < g.frame->steps && next.far < 1e6 ? o.worn.shines * saturate(first * float(forks) * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
-            light += o.round * share * (skyAlong(seen, to, seenBy, float(forks)) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
-            if (on < 1.0 && next.far < 1e6) {  // what it meets is lit as things there are, and less the nearer it is
-                float3 unused, comes;
-                sentOn(o.m.s.position, o.m.s.normal, to, unused, comes);
-                light += left * comes * ((1.0 - on) * (1.0 - .75 * (1.0 - next.fill)));
-            }
-            if (on <= 0.0) break;
-            part = left * on;
-            if (g.frame->tires != 0u && step >= g.frame->tires) {
-                const float3 kept = share * next.before;
-                const float stays = clamp(max(kept.r, max(kept.g, kept.b)), .25, 1.0);
-                if (u.next().x >= stays) break;
-                part /= stays;
-            }
-            width = seenBy, lone = alone(width), from = o.m.from, way = to, h = next;
-        }
-        if (dot(light - before, float3(1)) > dot(most, float3(1))) most = light - before;
-        before = light;
-    }
-    // One of several that alone has met something bright would be a dot in the picture: it counts no more than thrice what the others bring.
-    if (forks > 2u) light -= max(most - 3.0 / float(forks - 1u) * (light - lit - most), 0.0);
-    return light;
-}
 
 // ---- by light that is kept --------------------------------------------------------------------------------------------
 
 Cells cells() {
     Cells o;
-    o.marks = table()->marks, o.kept = table()->cells, o.stops = table()->stops, o.size = g.frame->cells;
-    for (uint k = 0u; k < 4u; ++k) o.before[k] = table()->lit[k];
+    o.marks = table()->marks, o.news = table()->news, o.kept = table()->cells, o.stops = table()->stops, o.size = g.frame->cells;
+    for (uint k = 0u; k < 4u; ++k) o.before[k] = table()->lit[k], o.had[k] = table()->had[k];
     return o;
 }
-static const uint kFirstStops = 2u, kOwnStops = 2u;  // of a ray, that mark cells; what it would meet after them sends what things there do
-// As sentBy, of a lobe that shares its rays with others: what a ray meets is lit by what is kept for the cell it lies in. `kReads`: else
-// it marks the cells alone, by tickets from `ticket` on, `stops` of them, and goes the same ways. `says.sure`: the first thing's cell is there.
-float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u, uint ticket, uint stops, out Lights says) {
+// What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long as the
+// things it meets are polished and what comes by them would be seen, no more than `stops` or `steps` of them. After the last a lobe
+// finds the sky where that is open, and of a fill what the nearness of things leaves. `width`: the lobe's that the way was taken from.
+// What it meets is lit as the view has it, or by what is kept for the cell it lies in. `kReads`: else
+// it marks the cells alone, by tickets from `ticket` on, `stops` of them, and goes the same ways. `apart`: the least
+// that is told apart on a thing as far off as the camera is from it, in pixels.
+float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u, uint ticket, uint stops, float apart, out Lights says) {
     says.tint = 1.0, says.leans = g.frame->widely, says.past = 0.0, says.sure = true;
     float clear = 0.0;
     const GlintLight seen = glinting();
@@ -1012,7 +824,8 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
         int2 p;
         const bool inView = (table()->has & 4u) != 0u && shownAt(m, shown, p);
         if (!inView) {
-            const CellAt at = cellAt(g.frame->cells, nameOf(h.draw, h.instance), m.flat, m.s.position, max(wide * g.frame->cellStep, g.frame->cellLeast * camera()->pixel * gone * float(g.frame->grid)), by);
+            const CellAt at = cellAt(nameOf(h.draw, h.instance), m.flat, m.s.position, max(wide * g.frame->cellStep, g.frame->cellLeast * camera()->pixel * gone * apart), by);
+            says.sure = false;
             if (!kReads) {
                 if (step <= stops && any(lobe.matte + mirrors > 0.0)) {
                     CellStop s;
@@ -1024,7 +837,7 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
                 if (!cells().read(at, l)) {  // others hold its places: it sends what things there do
                     float3 unused, comes;
                     sentOn(from, way, way, unused, comes);
-                    light += part * comes, says.sure = says.sure && step != 1u;
+                    light += part * comes;
                     break;
                 }
                 const float3 gets = fromSharedExponent(l.light);
@@ -1079,6 +892,7 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
         share *= counts * (inView ? 1.0 : shines);
         const Hit next = hitOf(m.from, to, moment, gloss.width);
         if (step == 1u) says.past = clear * min(next.far, 1e6);
+        says.sure = says.sure && alone(gloss.width);
         const float3 left = round * share * next.before;
         const float on = step < min(g.frame->steps, stops) && next.far < 1e6 ? saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) * (inView ? shines : 1.0) : 0.0;
         if (kReads) {
@@ -1104,14 +918,12 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csCells(uint3 id : SV_DispatchThreadID) { cells().list(id.x); }
-[shader("compute")]
-[numthreads(64, 1, 1)]
 void csKeep(uint3 id : SV_DispatchThreadID) {
     const Cells all = cells();
-    if (id.x >= all.marks[kCellsCount]) return;
-    const uint place = all.marks[kCellsHead + all.size + id.x];
-    const CellStop s = all.marked(place);
+    if (id.x == 0u) g.own[kCellsTaken] = all.marks[0];
+    uint place, check;
+    CellStop s;
+    if (!all.marked(id.x, place, check, s)) return;
     Met m = (Met)0;
     const float3 normal = fromOctahedral(s.normal, 16);
     m.flat = fromOctahedral(s.flat, 16);
@@ -1127,8 +939,8 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
     float open = 0.0, came[8], tried[8];
     for (uint k = 0u; k < 8u; ++k) came[k] = tried[k] = 0.0;
     for (uint j = 0u; j < keeps; ++j) {
-        Numbers u = { (s.check >> 8) * keeps + j, seedOf(g.frame->set, 64u), 0u };
-        const uint moment = momentOf(s.check + j);
+        Numbers u = { (check >> 8) * keeps + j, seedOf(g.frame->set, 64u), 0u };
+        const uint moment = momentOf(check + j);
         const float of = u.next().x;
         float sum = 0.0;
         uint which = ~0u;
@@ -1162,7 +974,7 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
     }
     const float3 light = (byLamps + comes) / float(keeps);
     CellLight o;
-    o.check = s.check, o.light = sharedExponent(light), o.around = packHalf2(open / float(keeps), greyOf(comes) / max(greyOf(byLamps + comes), 1e-9)), o.lamps = 0u;
+    o.check = check, o.light = sharedExponent(light), o.around = packHalf2(open / float(keeps), greyOf(comes) / max(greyOf(byLamps + comes), 1e-9)), o.lamps = 0u;
     for (uint k = 0u; k < 8u; ++k) o.lamps |= uint((tried[k] > 0.0 ? came[k] / tried[k] : 1.0 - unpackHalf2(o.around).y) * 15.0 + .5) << 4u * k;
     all.kept[place] = o;
 }
@@ -1232,7 +1044,7 @@ Ray rayFor<let kReads : bool>(Asking v, Mirrors m, uint2 p, uint i, uint ticket,
 #endif
     if (g.frame->steps != 0u && hit.far < 1e6) {
         Lights says;
-        sent = sentFar<kReads>(hit, from, way, v.s.width, share, moment, u, ticket, stops, says);
+        sent = sentFar<kReads>(hit, from, way, v.s.width, share, moment, u, ticket, stops, float(g.frame->grid), says);
     }
     o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
     o.sent = sharedExponent(sent);
@@ -1282,7 +1094,7 @@ uint2 tileAt(uint3 group, uint3 thread) {
     return uint2(word & 0xffffu, word >> 16) * 8u + thread.xy;
 }
 void begin(uint2 p) {
-    if (all(p == 0u)) g.own[1] = g.own[2] = g.tiles[kLit + 1u] = g.tiles[kLit + 2u] = 1u, g.own[kPiecesGiven] = g.frame->pieces, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
+    if (all(p == 0u)) g.own[1] = g.own[2] = g.tiles[kLit + 1u] = g.tiles[kLit + 2u] = 1u, g.own[kPiecesGiven] = g.frame->pieces, g.own[kCellsGiven] = g.frame->cells, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
 }
 void askedIn(uint2 group) {
     InterlockedAdd(g.own[kAsked], groupAsked);
@@ -1323,7 +1135,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
                 g.sides[here] = sideOf(f, v);
                 const Mirrors m = mirrorsOf(v.s, v.flat);
                 for (uint i = 0; i < g.frame->first; ++i)
-                    g.rays[to + i] = rayFor<false>(v, m, p, i, (to + i) * kFirstStops, kFirstStops);
+                    g.rays[to + i] = rayFor<false>(v, m, p, i, (to + i) * g.frame->stops, g.frame->stops);
             }
         }
     }
@@ -1341,7 +1153,7 @@ void csFirstLit(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
     const Asking v = askingOf(uint2(pixel), surfaceAt(surfaces, pixel, 0u));
     const Mirrors m = mirrorsOf(v.s, v.flat);
-    for (uint i = 0; i < g.frame->first; ++i) g.rays[rayAt(p) + i] = rayFor<true>(v, m, p, i, (rayAt(p) + i) * kFirstStops, kFirstStops);
+    for (uint i = 0; i < g.frame->first; ++i) g.rays[rayAt(p) + i] = rayFor<true>(v, m, p, i, (rayAt(p) + i) * g.frame->stops, g.frame->stops);
 }
 
 // Of a ray of a surface at `at`, for the one that `v` is.
@@ -1479,7 +1291,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     const Asking v = askingOf(p, f);
     const uint2 place = g.frame->records != 0u ? p : p / g.frame->grid;
     const uint i = g.frame->first + time * g.frame->own + id.x % g.frame->own;
-    rayFor<false>(v, mirrorsOf(v.s, v.flat), place, i, id.x * kOwnStops, kOwnStops);
+    rayFor<false>(v, mirrorsOf(v.s, v.flat), place, i, id.x * g.frame->stops, g.frame->stops);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -1489,7 +1301,7 @@ void csOwnLit(uint3 id : SV_DispatchThreadID) {
     uint time, times;
     if (!listedAt(id.x / g.frame->own, p, f, time, times)) return;
     const Asking v = askingOf(p, f);
-    g.more[id.x] = rayFor<true>(v, mirrorsOf(v.s, v.flat), p / g.frame->grid, g.frame->first + time * g.frame->own + id.x % g.frame->own, id.x * kOwnStops, kOwnStops);
+    g.more[id.x] = rayFor<true>(v, mirrorsOf(v.s, v.flat), p / g.frame->grid, g.frame->first + time * g.frame->own + id.x % g.frame->own, id.x * g.frame->stops, g.frame->stops);
 }
 float3 placeOf(SurfaceCamera v, int2 p, float depth) {
     const float2 at = float2(p) + .5;
@@ -1642,84 +1454,52 @@ float turnedBy(float3 lean, float3 way, float near, float its) {
     const float close = max(near, its);
     return 4.0 * dot(lean, lean) + dot(way, way) * close * close;
 }
-// How many pixels about one, of the eight two away, have the same thing in much the same place: they share what light it is found to send.
-float likeIt(uint2 p, Apart own, Piece s) {
-    const SurfaceCamera v = *camera();
-    const float3 normal = fromOctahedral(own.normal, 16), place = placeOf(v, int2(p), own.depth), side = sideOf(s);
-    const float near = nearOf(s), leans = leansOf(s);
-    float all = 0.0;
-    for (int i = 0; i < 9; ++i) {
-        const int2 q = int2(p) + (int2(i % 3, i / 3) - 1) * 2;
-        const uint j = i == 4 ? ~0u : apartAt(q);
-        if (j == ~0u) continue;
-        const Apart a = aparts()[j];
-        if (a.draw != own.draw) continue;
-        bool has = false;
-        for (uint n = firstOf(a), end = n + piecesOf(a); n < end && !has; ++n) has = sameSide(s.what, side, pieces()[n].what, sideOf(pieces()[n]));
-        if (has) all += exp(-turnedBy(fromOctahedral(a.normal, 16) - normal, placeOf(v, q, a.depth) - place, near, near) / (leans * leans));
-    }
-    return all;
+// The ray that stands for the `n`th thing that a surface was seen to mirror, and the numbers for what follows.
+struct Way {
+    Piece s;
+    Asking v;
+    Sent o;
+    Numbers u;
+};
+bool wayTo(uint n, out Way w) {
+    w = (Way)0;
+    if (g.frame->steps == 0u || n >= min(g.tiles[kThings], g.frame->pieces)) return false;
+    w.s = pieces()[n];
+    uint2 p;
+    Surface f;
+    uint time, times;
+    if (!listedAt(w.s.of, p, f, time, times)) return false;
+    w.v = askingOf(p, f);
+    Crossed all[kCrossed];
+    uint crossed;
+    if (!sendOwn(w.v, mirrorsOf(w.v.s, w.v.flat), p, w.s.ray & 15u, w.s.ray >> 4 & 15u, w.o, all, crossed, w.u) || w.o.hit.far >= 1e6) return false;
+    w.o.share *= unpackHalf2(w.s.ray).y;
+    w.u.i = turnOf(p), w.u.seed = seedOf(g.frame->set, 2u + n - firstOf(aparts()[w.s.of])), w.u.pair = 0u;
+    return true;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csMark(uint3 id : SV_DispatchThreadID) {
+    Way w;
+    Lights says;
+    if (wayTo(id.x, w)) sentFar<false>(w.o.hit, w.o.from, w.o.way, w.v.s.width, w.o.share, w.o.moment, w.u, id.x * g.frame->stops, g.frame->stops, 1.0, says);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csLight(uint3 id : SV_DispatchThreadID) {
     if (id.x == 0u) g.own[kPieces] = g.tiles[kThings];
     if (id.x >= min(g.tiles[kThings], g.frame->pieces)) return;
-    Piece s = pieces()[id.x];
-    uint2 p;
-    Surface f;
-    uint time, times;
-    if (!listedAt(s.of, p, f, time, times)) return;
-    const Asking v = askingOf(p, f);
-    const Mirrors m = mirrorsOf(v.s, v.flat);
-    const Apart own = aparts()[s.of];
-    const float share = unpackHalf2(s.ray).y;
-    const float3 side = sideOf(s);
-    uint often = g.frame->often;
-    float3 tint = 1.0, light = 0.0;
-    float squares = 0.0, n = 0.0;
-    bool sure = v.lone;
-    if (g.frame->steps != 0u)
-        for (uint i = 0u; i < min(often, g.frame->mine); ++i) {
-            const uint k = ((s.ray & 15u) + i) % g.frame->mine;
-            Sent o;
-            Crossed all[kCrossed];
-            uint crossed, which = s.ray >> 4 & 15u;
-            Numbers u = (Numbers)0;
-            if (i != 0u) {
-                if (!sendOwn(v, m, p, k, ~0u, o, all, crossed, u)) continue;
-                for (which = 0u; which < crossed && !sameSide(s.what, side, all[which].what, all[which].normal);) ++which;
-                if (which == crossed) continue;
-            }
-            if (i == 0u || which + 1u < crossed) {
-                if (!sendOwn(v, m, p, k, which, o, all, crossed, u)) continue;
-            }
-            if (o.hit.far >= 1e6) continue;
-            u.i = turnOf(p), u.seed = seedOf(g.frame->set, 2u + (id.x - firstOf(own)) + kMost * i), u.pair = 0u;
-            Lights its;
-            float3 sends = 0.0;
-            // What is seen in a lobe as wide as one that places share is lit by what is kept for their rays, where it is.
-            its.sure = false;
-            if (!v.lone) {
-                Numbers again = u;
-                sends = sentFar<true>(o.hit, o.from, o.way, v.s.width, o.share * share, o.moment, again, 0u, kFirstStops, its);
-            }
-            if (!its.sure) sends = sentBy(o.hit, o.from, o.way, v.s.width, v.lone, o.share * share, o.moment, u, its);
-            if (n == 0.0) {
-                // Once, where those about it will say the rest; else by several of the rays that met it.
-                tint = its.tint, s.normal |= packHalf2(0.0, 1.0 / max(o.hit.far + its.past, 1e-4)), s.ray |= sayLeans(its.leans);
-                often = clamp(uint(ceil(float(often) / (1.0 + likeIt(p, own, s)))), 1u, often);
-            }
-            const float grey = greyOf(sends / its.tint);
-            light += sends / its.tint, squares += grey * grey, n += 1.0, sure = sure && its.sure;
-            if (sure) break;  // another would say the same
-        }
-    n = max(n, 1.0);
-    const float mean = greyOf(light) / n;
-    s.tint = sharedExponent(tint);
-    pieces()[id.x] = s;
-    Says told;
-    told.light = sharedExponent(light / n), told.off = sure ? kSure : packHalf2(n > 1.0 ? sqrt(max(squares / n - mean * mean, 0.0) / (n - 1.0)) : 0.0, n);
+    Says told = { 0u, packHalf2(0.0, 1.0) };
+    Way w;
+    if (wayTo(id.x, w)) {
+        Lights its;
+        const float3 sends = sentFar<true>(w.o.hit, w.o.from, w.o.way, w.v.s.width, w.o.share, w.o.moment, w.u, id.x * g.frame->stops, g.frame->stops, 1.0, its);
+        Piece s = w.s;
+        s.tint = sharedExponent(its.tint), s.normal |= packHalf2(0.0, 1.0 / max(w.o.hit.far + its.past, 1e-4)), s.ray |= sayLeans(its.leans);
+        pieces()[id.x] = s;
+        told.light = sharedExponent(sends / its.tint);
+        if (its.sure && w.v.lone) told.off = kSure;
+    }
     says(0u)[id.x] = told;
 }
 bool besideOf(uint i, out uint2 p) {
@@ -1740,9 +1520,13 @@ void csEven(uint3 id : SV_DispatchThreadID) {
     const uint count = piecesOf(own), first = firstOf(own);
     if (count == 0u) return;
     Says* from = says(g.pass);
-    bool sure = true;
-    for (uint c = 0u; c < count; ++c) sure = sure && from[first + c].off == kSure;
-    if (sure) {
+    // What is off by less than is seen needs no neighbours.
+    bool still = true;
+    for (uint c = 0u; c < count; ++c) {
+        const Says o = from[first + c];
+        still = still && (o.off == kSure || g.pass != 0u && unpackHalf2(o.off).x <= g.frame->quiet * greyOf(fromSharedExponent(o.light)));
+    }
+    if (still) {
         for (uint c = 0u; c < count; ++c) says(g.pass + 1u)[first + c] = from[first + c];
         return;
     }
@@ -1781,6 +1565,16 @@ void csEven(uint3 id : SV_DispatchThreadID) {
         off[c] = those[c] > 0.0 ? errors[c] / those[c] : max(squares[c] - mean * sum[c], 0.0) / max(some[c] - 1.0, 1.0);
         grey[c] = g.pass == 0u ? mean : greyOf(fromSharedExponent(from[first + c].light));
         sum[c] = squares[c] = 0.0;
+    }
+    still = true;
+    for (uint c = 0u; c < count; ++c) still = still && some[c] > 2.0 && off[c] <= g.frame->quiet * grey[c] * g.frame->quiet * grey[c];
+    if (still) {
+        for (uint c = 0u; c < count; ++c) {
+            Says o = from[first + c];
+            if (o.off != kSure) o.off = packHalf2(sqrt(off[c]), unpackHalf2(o.off).y);
+            says(g.pass + 1u)[first + c] = o;
+        }
+        return;
     }
     const float lobe = g.frame->turns * own.width, wide = v.perspective != 0.0 ? v.pixel * own.depth : v.pixel, chance = g.frame->chance * g.frame->chance;
     for (int i = 0; i < 25; ++i) {
