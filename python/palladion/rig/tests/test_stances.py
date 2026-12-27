@@ -87,6 +87,37 @@ def test_in_its_own_stance_a_drawing_is_as_it_was_drawn(pld_ir, tmp_path, on) ->
             assert np.linalg.norm(p - corner, axis=1).min() < 2e-4, (n, corner)
 
 
+@pytest.mark.parametrize("on, hangs", [("back", 0), ("back", 1), ("head chest hips right knee", None), (("chest", "hips", "right hip", "pocket", "belt", "head"), None)])
+def test_a_limb_that_is_elsewhere_on_the_body_in_a_stance_bends_nothing_there(pld_ir, tmp_path, on, hangs) -> None:  # noqa: F811
+    """The drawings of it show the hips where they are; and from there the body goes with them as ever. What is told of it is where it is told."""
+    s, says = P.Scene(fps=24), {"right hip": {"shift": (.1, .05)}, "back": .1}
+    g = P.Rig(joints={**STANDS, "tie": (-.12, 1.6), "end": (-.2, 1.3)}, chains=CHAINS | {"sash": "hips tie end"}, sides=("leg",), profile="right", alive=0)
+    g.mark({"pocket": (-.1, 1.4), "belt": (.1, 1.55)}, on="hips")
+    told = {**SEATED, "right hip": (-.75, .7), "left hip": (-.3, .75), "tie": (-.7, .95), "end": (-.9, .7), "pocket": (-.7, .72)}
+    g.drawn("sit", told)
+    line = [(x, y) for x, y in zip(np.linspace(-1.2, .3, 40), np.linspace(.75, .85, 40))]  # across the hips
+    corners = {"stand": COATS["stand"], "sit": [*line, (-.15, 2.0), (-.65, 2.0)]}
+    g.add(P.Drawings({n: P.Polygon(*((*c, 0) for c in cs), color=P.WHITE, fill_opacity=1, stroke_width=0) for n, cs in corners.items()}), on=on, name="coat",
+          **{} if hangs is None else {"hangs": hangs})
+    s.add(g)
+    s.play(P.Act(g, {.5: "sit"}))
+    s.wait(1.5)
+    s.play(P.Act(g, {.5: g.pose("sit", says)}))
+    s.wait(1.5)
+    coat = g._staged["coat"].part._ones["sit"]
+    (h := coat[0] if len(coat) else coat).node.key = "seated"
+    names = ["right hip", "left hip", "tie", "end", "pocket", "belt"]
+    frames, at = played(s, g, tmp_path, pld_ir, *names)
+    k = round(1.9 * 24)
+    for n in ("right hip", "left hip", "tie", "end", "pocket"):
+        assert np.allclose(at[n][k], told[n], atol=1e-5), n
+    assert np.allclose(at["belt"][k], g._stances["sit"].rest["belt"], atol=1e-5)
+    p, q = (np.array([float.fromhex(v) for v in f["seated"]["geometry"]["points"]]).reshape(-1, 2) for f in (frames[k], frames[-1]))
+    assert max(np.linalg.norm(p - c, axis=1).min() for c in corners["sit"]) < 1e-4
+    near = np.argmin(np.linalg.norm(p - told["right hip"], axis=1))
+    assert np.linalg.norm(q[near] - p[near]) > .04
+
+
 def test_both_drawings_are_one_shape_where_they_change_places(pld_ir, tmp_path) -> None:  # noqa: F811
     g = sitter("sit")
     s = P.Scene(fps=24)

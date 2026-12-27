@@ -26,7 +26,7 @@ from palladion.mobject.values import fold
 from palladion.mobject.vmobject import VMobject
 from palladion.timeline.presence import _read_targets
 
-from .bend import Bendable, widths_cut
+from .bend import Bendable, four_of, widths_cut
 from .edge import Edge
 from .ending import ENDS, Ending, ended, ending
 from .face import LIP, LOWER, OPENING, OPENS, Run
@@ -263,7 +263,7 @@ class View:
             return
         self.endings = {e.side: e for e in openings}
         verbs, rest = ended(self.form, openings)
-        h, four = VMobject(fill_color="#000000", fill_opacity=1, stroke_width=0), _four(verbs)
+        h, four = VMobject(fill_color="#000000", fill_opacity=1, stroke_width=0), four_of(verbs)
         begins = 4 * np.cumsum(verbs == _V.CubicTo)[verbs == _V.MoveTo]
         self.face._skin.set_clip(h)
         h._set_points(np.c_[rest[four], np.zeros(len(four))], breaks=tuple(map(int, begins[1:])))  # in the coordinates of what it is in, turned or not
@@ -284,7 +284,7 @@ class View:
         rest, on = self.piece_of("mouth", name)[3], self._along_lips(name)
         each = 2 if name == OPENS else 5
         verbs = np.array([_V.MoveTo, *[_V.CubicTo] * each] * (len(on) // (3 * each + 1)), np.uint8)
-        four = _four(verbs)
+        four = four_of(verbs)
         h._set_points(np.c_[rest[on][four], np.zeros(len(four))], breaks=tuple(range(4 * each, len(four), 4 * each)))
         h.node.blend, self.face._skin.node.isolate = fb.BlendMode.Atop, True
         self.face._skin.add(h)
@@ -634,58 +634,18 @@ class View:
             by = way.weights(points)
         else:
             columns, pairs = self.feature_by(whose, k)
-            by = columns[_four(self.pieces[whose][k][1])]
+            by = columns[four_of(self.pieces[whose][k][1])]
         return points + by @ now([v for t in pairs for v in t.node.base("value")], f"where {path!r} is").reshape(-1, 2)
 
     def moved(self, path) -> np.ndarray:
         """`Posed._moved`: a path that is drawn by itself goes to its like in the view beside, and an ear behind the cheek, which where they lie does not say. So it
         is read by what bends the path itself."""
-        node = path.node
-        outline = np.asarray(node.terms[0][0], float)
-        goes = sum((np.asarray(m, float) @ now(values, f"where {path!r} is").reshape(-1, 2) for m, values in node.terms[1:]), np.zeros_like(outline))
-        return as_drawn(path._pts[:, :2], path._bent.shape, outline, goes)
-
-
-def as_drawn(points: np.ndarray, shape: Bendable, outline: np.ndarray, goes: np.ndarray) -> np.ndarray:
-    """How far the `points` of curves go, four each, that were cut as `shape` into an `outline` whose points go `goes`: the ends as that has them, and the handles so
-    that the curve is as near to all of its pieces as one can be."""
-    pieces, four = np.asarray(shape.pieces, int), _four(shape.verbs).reshape(-1, 4)
-    last = np.cumsum(pieces) - 1
-    first, of = last - pieces + 1, np.repeat(np.arange(len(pieces)), pieces)
-    s = np.linspace(0, 1, 8)[1:-1]
-    basis = lambda t: np.stack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3], -1)  # noqa: E731
-    a, b = shape.cuts.T
-    on, wide = basis(a[:, None] + s * (b - a)[:, None]), (b - a)[:, None, None]  # places on each piece, along the curve it is of
-    ends = np.stack([goes[four[first, 0]], goes[four[last, 3]]], 1)
-    left = basis(s) @ goes[four] - on[:, :, [0, 3]] @ ends[of]
-    normal, right = np.zeros((len(pieces), 2, 2)), np.zeros((len(pieces), 2, 2))
-    inner = on[:, :, 1:3]
-    np.add.at(normal, of, wide * inner.transpose(0, 2, 1) @ inner)
-    np.add.at(right, of, wide * inner.transpose(0, 2, 1) @ left)
-    out = np.concatenate([ends[:, :1], np.linalg.solve(normal, right), ends[:, 1:]], axis=1)
-    quads = np.asarray(points, float).reshape(-1, 4, 2)
-    if len(quads) == len(pieces):
-        return out.reshape(-1, 2)
-    # One that only closes the outline may be in the one and not in the other.
-    at = np.concatenate([outline[four[first, 0]], outline[four[last, 3]]], axis=1)
-    return out[[int(np.abs(at - (*q[0], *q[3])).sum(1).argmin()) for q in quads]].reshape(-1, 2)
+        return path._bent.goes(path)
 
 
 def _sum(row: np.ndarray, values: Sequence[tuple], i: int):
     """What the values, an x and a y each, come to by this row of how much there is of each."""
     return sum((float(w) * v[i] for w, v in zip(row, values) if w), 0.0)
-
-
-def _four(verbs) -> np.ndarray:
-    """Which points of an outline of cubics are the four of each."""
-    out, at = [], 0
-    for v in verbs:
-        if v == _V.CubicTo:
-            out += range(at - 1, at + 3)
-            at += 3
-        elif v == _V.MoveTo:
-            at += 1
-    return np.array(out, int)
 
 
 __all__ = ["Beside", "Kept", "Own", "View"]
