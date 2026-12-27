@@ -893,24 +893,22 @@ bool lightOfOne(uint tile, uint2 xy, inout bool moved, inout Exposure sum) {
     if (!any(abs(one.way) > kStill)) return true;  // as in a tile where nothing moves
     moved = true;
     if (!one.curved) {
-#ifdef AIRED
-        lightAlongInAir(g.views[0], xy, one.way, sum);
-#else
         lightAlong<false>(g.views[0], at, one.way, sum);
-#endif
         return true;
     }
     const ViewRef r = g.views[0];
     PoseRows* rows = rowsOf(posedOf(0u).posed);
     Moment moment = { 1.0 / float(kOverlays), 1.0, 0.0, one.way / float(kOverlays), length(one.way) };
     [loop] for (uint i = 0u; i < kOverlays; ++i) {
-        const PoseRows pose = poseAt(rows, one.set, (float(i) + 0.5) / float(kOverlays));
+        const float t = (float(i) + 0.5) / float(kOverlays), before = lined() ? seenOf(sum.all) : 0.0;
+        const PoseRows pose = poseAt(rows, one.set, t);
 #ifdef AIRED
-        airAt(xy, (float(i) + 0.5) / float(kOverlays));
+        airAt(xy, t);
 #endif
         float2 on = comes(pose, at, one.z);
         on = comes(pose, at, shownAt<0>(r, posedOf(0u), int2(floor(on))).z);
         expose<false, ONE_READ>(sourceOf(r, on, Over.Nothing, noLayer(), kNone, kAll), on, moment, kPixel, sum);
+        if (lined()) linesPass(xy, t, moment.share, seenOf(sum.all) - before, moment.share, r, on, Over.Nothing, noLayer());
     }
     return true;
 }
@@ -930,7 +928,7 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         const Source from = { r, kind == GLASS || kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, kAll };
         const float2 place = at - past(r, t) * starts.here;
         expose<kind == GLASS, places>(from, place, moment, of, sum);
-        if (lined()) linesPass(uint2(at), t, seenOf(sum.all) - before, share, r, place, from.over, noLayer());
+        if (lined()) linesPass(uint2(at), t, lasts, seenOf(sum.all) - before, share * through.x, r, place, from.over, noLayer());
         return true;
     }
     const bool ofPlace = places == PLACES || (places == BOTH && of != kPixel);
@@ -942,7 +940,7 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         float3 d;
         placeLight<kind == GLASS>(k, m, starts, then, lasts, kPlaces[of & 3u] - 0.5, c, d);
         gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
-        if (lined()) linesPass(uint2(at), t, seenOf(sum.all) - before, share, r, m.hit.at, m.over, m.layer);
+        if (lined()) linesPass(uint2(at), t, lasts, seenOf(sum.all) - before, share * through.x, r, m.hit.at, m.over, m.layer);
         return true;
     }
     if (!isWhole<kind>(k, tile, at, t, lasts, starts, m)) {
@@ -954,14 +952,14 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         float3 d;
         backgroundLight<kind == GLASS>(m.over, m.layer, c, d);
         gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
-        if (lined()) linesPass(uint2(at), t, seenOf(sum.all) - before, share, r, m.hit.at, m.over, m.layer);
+        if (lined()) linesPass(uint2(at), t, lasts, seenOf(sum.all) - before, share * through.x, r, m.hit.at, m.over, m.layer);
         return true;
     }
     const float2 motion = r.motion0.Load(clamped(m.hit.at));
     moment.way = interval * motion;
     moment.whole = length(motion) / (r.time.z - r.time.y);
     expose<kind == GLASS, ONE_READ>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kAll), m.hit.at, moment, kPixel, sum);
-    if (lined()) linesPass(uint2(at), t, seenOf(sum.all) - before, share, r, m.hit.at, m.over, m.layer);
+    if (lined()) linesPass(uint2(at), t, lasts, seenOf(sum.all) - before, share * through.x, r, m.hit.at, m.over, m.layer);
     return true;
 }
 #endif

@@ -26,11 +26,11 @@ struct SolidInAir : AirSamples {
     float4 ow[4], s[4];
     [mutating] void seen(uint those, AirSum a) {
         AirKnot k = AirKnot();
-        k.sent = a.light + a.adds, k.left = a.left, k.weight = a.weight, k.open = a.open * lightLuminance(k.sent), k.plain = a.plain, k.hides = a.hides;
+        k.sent = a.light + a.adds, k.left = a.left, k.weight = a.weight, k.open = a.open * lightLuminance(k.sent), k.plain = a.plain, k.hides = a.hides, k.look = viewAir()->look, k.mixed = airMixes(a) ? 1.0 : 0.0;
         [ForceUnroll] for (uint i = 0; i < 4; ++i) {
             if ((those >> i & 1u) == 0u) continue;
             s[i].w = ow[i].w * lightLuminance(s[i].xyz);
-            airOverSum(k, any(a.hides != 1.0), 1.0, ow[i], s[i]);
+            airOverSum(k, any(a.hides != 1.0) || any(a.plain != 0.0), 1.0, ow[i], s[i]);
         }
     }
 };
@@ -88,6 +88,7 @@ void storePixel(uint4 words[4], int2 p, uint front) {
             own = base / 16u + 1u;
         }
     }
+    raiseLight(g.store, uint2(p), gScene.step[0].size.x, brightOf(whole, ow.rgb, sm));
     g.outOW.Store(p, ow);
     g.outS.Store(p, float4(sm, ow.w));
     g.outEdge.Store(p, own);

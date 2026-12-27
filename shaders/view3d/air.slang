@@ -9,7 +9,7 @@
 // includes this says where the view's table has them: `BodyAt* viewBodies()`.
 #pragma once
 #include "palladion/light_colour.slang"
-#include "developed.slang"
+#include "air_meets.slang"
 #include "body.slang"
 struct AirHead {
     uint layers, covering;  // those that cover come first
@@ -637,23 +637,6 @@ Air airOver(AirSum a) {
 }
 Air airTo(AirHead* air, float2 place, float s) { return airOver(airSum(air, place, s)); }
 
-// Where scene light and what is shown as it is share a sample (root I4, the picture at a place of the pixel): `O` of the
-// latter, `S` of the light, whose content covers `W` of the sample and was sent at a cover of `o`; the light is developed as
-// before black and as before white, and what is there says how much of each.
-struct AirMeets {
-    float3 black, white;
-    float open;  // 1 / (1 - W)
-    float3 over(float3 O) { return O + lerp(black, white, saturate(O * open)); }
-};
-AirMeets airMeets(uint look, float3 S, float W, float o) {
-    AirMeets m;
-    m.black = m.white = float3(0), m.open = 1.0 / max(1.0 - W, 1e-6);
-    if (any(S > 0.0)) {
-        m.black = o * developed(look, S / max(o, 1e-6));
-        if (W > 1e-4) m.white = abs(o - W) < 1e-4 ? m.black : W * developed(look, S / W);
-    }
-    return m;
-}
 // What is shown as it is, a bare background, a card, a thing without light, seen through the air. A density's light counts in
 // full, but for what shown mist before it takes.
 struct AirOnShown {

@@ -71,7 +71,7 @@ add_custom_command(OUTPUT ${_modules} ${_layered} ${_edges} ${_mirror} ${_layere
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
-          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang traced.slang traced_show.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang around_light.slang arriving.slang lit_through.slang whole_lamps.slang air.slang ../package/palladion/body.slang developed.slang lines_over.slang lines_laid.slang its_own.slang motion.slang moves.slang moved.slang draw_code.slang
+          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang traced.slang traced_show.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang around_light.slang arriving.slang lit_through.slang whole_lamps.slang air.slang ../package/palladion/body.slang developed.slang air_meets.slang lines_over.slang lines_laid.slang its_own.slang motion.slang moves.slang moved.slang draw_code.slang
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
           ../../cpp/render/view3d/include/palladion/render/view3d/turning.h
@@ -87,14 +87,14 @@ pld_gpu_shader_library(pld_view3d_formula_shaders NAMESPACE palladion::render::v
 pld_gpu_shader_library(pld_view3d_layers_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_layered}
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_view3d_layers_shaders pld_view3d_shaders)
-pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
+pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact} INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")
 # What surfaces mirror of the light from all round (cpp/render/sky/mirror.h): rays along their lobes, which their own shading says.
 pld_gpu_shader_library(pld_mirror_shaders NAMESPACE palladion::render::sky::shaders NO_CONTRACT SOURCES ${_mirror} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_mirror_shaders pld_view3d_shaders)
 pld_gpu_shader_library(pld_mirror_layers_shaders NAMESPACE palladion::render::sky::shaders NO_CONTRACT SOURCES ${_layered_mirror} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_mirror_layers_shaders pld_view3d_shaders)
 # And all the light there is, by paths (cpp/render/traced/traced.h).
-pld_gpu_shader_library(pld_traced_shaders NAMESPACE palladion::render::traced::shaders SOURCES ${_traced} INCLUDES "${CMAKE_SOURCE_DIR}/shaders")
+pld_gpu_shader_library(pld_traced_shaders NAMESPACE palladion::render::traced::shaders SOURCES ${_traced} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_traced_shaders pld_view3d_shaders)
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
 get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)
@@ -102,7 +102,7 @@ pld_gpu_shader_library(pld_view3d_fused_shaders NAMESPACE palladion::render::vie
   SOURCES shaded_bytes.slang shaded_planes.slang shaded_bytes_images.slang shaded_planes_images.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${_gen}")
 add_dependencies(pld_view3d_fused_shaders pld_motion_shaders pld_view3d_shaders)
 pld_gpu_shader_library(pld_view3d_edge_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
-  SOURCES ${_edges} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/regions" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}")
+  SOURCES ${_edges} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/regions" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_view3d_edge_shaders pld_motion_shaders)
 
 pld_gpu_shader_library(pld_view3d_place_check_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT SOURCES ${_place_check}
@@ -110,4 +110,4 @@ pld_gpu_shader_library(pld_view3d_place_check_shaders NAMESPACE palladion::rende
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
   SOURCES control.slang way_of_check.slang air_line_check.slang "${_poison}" INCLUDES "${_old}" "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_control_exact_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
-  SOURCES "${_poison_shade}")
+  SOURCES "${_poison_shade}" INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")

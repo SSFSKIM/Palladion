@@ -70,7 +70,8 @@
 // step is not in the frame.
 //
 // Tier-1 coordinates: a view-relative world frame, the world's axes (Z-up, metres)
-// with its origin at the camera's position at the first step, so float32 holds precision.
+// with its origin next to the camera's position at the first step, a whole number of cells
+// from the world's own (eval/src/lens.h counted_from), so float32 holds precision.
 
 include "common.fbs";
 

@@ -274,7 +274,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     }
     footage_moved();
     tier1_opening(sc);
-    if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_);
+    if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_, [&](std::uint32_t n) { return view_of(n); });
     if (e_.finish >= 0) finish_ = eval::finish_at([&](S::PropertyId id, std::size_t x) { return sc.node(std::uint32_t(e_.finish))[id][x]; }, e_.grid.frame_start(ctx_.frame), &finish_fault_);
     if ((finish_rests_ = !finish_ && finish_fault_.empty() && e_.captions_over() && fixes())) finish_.emplace();
     gather(0, sc);
@@ -486,7 +486,7 @@ void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& 
   std::vector<double> tables;
   for (double v : eval::leaf_values(prep(i).kernel, its.time, its.reads, &tables)) params.push_back(f32(v));
   if (!prep(i).kernel.fields.empty())
-    surface_fields_at(*o_.shaders, i, prep(i).kernel, tables, [&](std::uint32_t n, S::PropertyId id, std::uint32_t x) { return sc.node(n)[id][x]; }, textures);
+    surface_fields_at(*o_.shaders, i, prep(i).kernel, tables, [&](std::uint32_t n, S::PropertyId id, std::uint32_t x) { return sc.node(n)[id][x]; }, textures, [&](std::uint32_t f) { return view_of(f); });
 }
 
 /// A mesh whose points are data over time, where it stands along its samples at each step.
@@ -1187,7 +1187,7 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
 std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const {
   return material_at(*o_.shaders, shader, [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
     return n.paints->shader[p.value_at(v)][x];
-  });
+  }, [&](std::uint32_t f) { return view_of(f); });
 }
 
 bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
@@ -1375,6 +1375,13 @@ void Writer::describe_view(Shown& s) const {
   const auto& size = prep(s.node).footage->size;
   s.picture = frame->digest;
   s.view = std::make_shared<const ViewUse>(ViewUse{std::move(frame), {f32(size[0]), f32(size[1])}});
+}
+
+std::shared_ptr<const ViewUse> Writer::view_of(std::uint32_t node) const {
+  const auto s = std::ranges::find(footage_, node, &Shown::node);
+  if (s == footage_.end()) return nullptr;
+  if (!s->view) describe_view(*s);
+  return s->view;
 }
 
 void Writer::footage_moved() {
@@ -1926,7 +1933,7 @@ void Writer::plane_eyes() {
   if (!ctx_.stand || !ctx_.stand->any_plane()) return;
   const std::vector<eval::FrameLayers::Seer> eyes = ctx_.stand->eyes();
   if (eyes.empty()) return;
-  for (std::size_t k = 0; k < 3; ++k) origin_[k] = eyes[0].pose[12 + k];
+  origin_ = eval::counted_from(eyes[0].pose, eval::nearest_height(S::Projection::Perspective, eyes[0].fov, eyes[0].near, 0));
   camera_steps_.clear();
   for (const eval::FrameLayers::Seer& e : eyes) {
     CameraStep step;
@@ -3912,7 +3919,7 @@ void Writer::tier1_first() {
   const Scene& s0 = *scenes_[0];
   const std::uint32_t camera = std::uint32_t(e_.camera);
   const eval::Mat4& cam = world(at(s0, camera), Reader::W9);
-  origin_ = {cam[12], cam[13], cam[14]};
+  origin_ = eval::counted_from(cam, eval::nearest_height(prep(camera).projection, node(s0, camera)));
   exposure_ = f32(node(s0, camera)[P::ExposureEv100][0]);
 }
 
@@ -4093,7 +4100,7 @@ std::shared_ptr<const ShaderCall> Writer::worn(std::uint32_t user, std::uint32_t
         return v.whose == ShaderPrep::Value::Scene && (prep(user).shader_from != eval::kHere || o_.varies->node_varies(v.node));
       }))
     moving = &shading3_.emplace_back(Shading{user, &p, {}});
-  return material_at(plan, shader, given, stated, moving);
+  return material_at(plan, shader, given, [&](std::uint32_t f) { return view_of(f); }, stated, moving);
 }
 
 std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool shared) {
@@ -4157,7 +4164,8 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
   for (std::size_t k = 0; k < p.maps.size(); ++k) {
     const eval::NodePrep::MapPrep& m = p.maps[k];
     if (unlit && m.kind != S::SurfaceMapKind::Color && m.kind != S::SurfaceMapKind::Cut) continue;
-    d.maps.push_back({m.kind, shown(n.paints->maps[k]).picture, to_image(n.paints->maps[k].place), m.paint->wrap_u, m.paint->wrap_v, m.paint->pixelated, m.alpha, m.uv_set, m.strength});
+    Shown is = shown(n.paints->maps[k]);
+    d.maps.push_back({m.kind, is.picture, to_image(n.paints->maps[k].place), m.paint->wrap_u, m.paint->wrap_v, m.paint->pixelated, m.alpha, m.uv_set, m.strength, std::move(is.view)});
     if (m.kind == S::SurfaceMapKind::Cut) d.cut = p.cut;
     d.translucent = d.translucent || m.alpha;
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in

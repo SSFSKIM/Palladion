@@ -47,7 +47,7 @@ static_assert(sizeof(SolidsRef) == 112);
 // Where they begin: behind the views' own, and with one view behind the PosedRefs too, as shutter.slang's kViewRefs.
 constexpr Address solids_at(bool middle) { return (middle ? kViews + 2 : kViews) * kGivenRef; }
 inline constexpr Address kRefs = solids_at(true) + kViews * sizeof(SolidsRef);
-inline constexpr U kParallel = 256, kBehind = 512;  // of the flags
+inline constexpr U kParallel = 256, kBehind = 512, kFirst = 2048;  // of the flags
 inline constexpr Address kQueueHead = 16;  // a dispatch, and the room
 
 // Of one view in the middle of the shutter, or of two; and how many surfaces the node is given: a view's each, and of the one what lies behind its nearest too.
@@ -309,6 +309,7 @@ void record(RecordContext& c) {
     p.tiles = by.address(SlotRef::input(Tiles, 0, SolidTilesOf));
     for (U k = 0; k < node.inputs[Readers].size(); ++k) {
       p.reader = by.address(SlotRef::input(Readers, std::int32_t(k), 0));
+      p.flags = k ? p.flags & ~kFirst : p.flags | kFirst;
       e->dispatch(c.pipelines[CsGather], &p, sizeof p, (size.tiles + 63) / 64);
     }
   } else {

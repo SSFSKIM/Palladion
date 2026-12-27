@@ -112,29 +112,26 @@ struct Drawn {
         }
         return is;
     }
-    bool ever(uint copy, uint row, uint step) {
-        float3 p;
-        return parts() ? there(copy, row) != 0u : seen(copy, row, step, p);
-    }
     // At a time of the shutter, 0 to 1: straight on through the two steps next to it.
     bool at(uint copy, uint row, float time, out float3 p) {
         const uint steps = head->given;
         if (steps == 1u) return seen(copy, row, 0u, p);
         const float x = time * float(steps) - 0.5;
         float3 q;
-        if (parts()) {
-            const uint2 two = about(copy, row, x);
-            p = float3(0.0);
-            if (two.x == LINE_NONE) return false;
-            placed(copy, row, two.x, p), placed(copy, row, two.y, q);
-            if (two.y != two.x) p += (q - p) * ((x - float(two.x)) / float(two.y - two.x));
-            return true;
+        bool is = true;
+        if (!parts()) {
+            const uint k = uint(clamp(floor(x), 0.0, float(steps - 2u)));
+            const bool a = seen(copy, row, k, p), b = seen(copy, row, k + 1u, q);
+            is = x - float(k) < 0.5 ? a : b;
+            if (a && b) p += (q - p) * (x - float(k));
+            if (a == b) return is;
         }
-        const uint k = uint(clamp(floor(x), 0.0, float(steps - 2u)));
-        const bool a = seen(copy, row, k, p), b = seen(copy, row, k + 1u, q);
-        if (a && b) p += (q - p) * (x - float(k));
-        else if (b) p = q;
-        return x - float(k) < 0.5 ? a : b;
+        const uint2 two = about(copy, row, x);  // where it comes or goes it is on its way
+        p = float3(0.0);
+        if (two.x == LINE_NONE) return false;
+        placed(copy, row, two.x, p), placed(copy, row, two.y, q);
+        if (two.y != two.x) p += (q - p) * ((x - float(two.x)) / float(two.y - two.x));
+        return is;
     }
     float look(uint of, uint row, float none) { return d->at[of] != LINE_NONE ? d->looks[d->at[of] + row] : none; }
     // Its width at a distance, px.
@@ -154,9 +151,7 @@ struct Drawn {
         return finite(w * scale) ? max(w * scale, 0.0) : 0.0;
     }
     bool follows(uint row) { return row != 0u && row < d->rows && look(LINE_LINE, row, 0.0) == look(LINE_LINE, row - 1u, 0.0); }  // the row before it on its line
-    bool joined(uint copy, uint row, uint step) {  // to the row before it, which is there
-        return (d->flags & LINE_DOTS) == 0u && follows(row) && ever(copy, row - 1u, step);
-    }
+    bool joined(uint row) { return (d->flags & LINE_DOTS) == 0u && follows(row); }  // to the row before it, where both are there
     bool whole(uint first, uint last) { return !follows(first) && !follows(last + 1u); }  // these are all rows of their line
 };
 float squared(float2 v) { return dot(v, v); }
@@ -215,11 +210,8 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     c = clamp(c, 0.0, 65504.0), o.light = max(o.light, 0.0);
     o.color = {packHalf2(c.r, c.g), packHalf2(c.b, min(c.a, 1.0))};
     o.blur = blur;
-    const uint now = givenAt(h, 0.5 + blur * (middle - 0.5));
-    const bool begins = !there || !l.joined(copy, row, now);
-    // Whether the next is joined to it says whether it ends its line.
-    const bool ends = !there || row + 1u >= d->rows || !l.joined(copy, row + 1u, now) || !l.ever(copy, row + 1u, now);
-    o.first = begins ? i + 1u : 0u, o.last = ends ? i : LINE_NONE;
+    // Whether its neighbours are there they say themselves (linesScan): each is seen at moments of its own.
+    o.first = !there || !l.joined(row) ? i + 1u : 0u, o.last = !there || !l.joined(row + 1u) ? i : LINE_NONE;
     o.arc = {0u, 0u};
     linePoints(h)[i] = o;
 }
@@ -243,7 +235,9 @@ void linesScan(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if (level == 0u) {
             const LinePoint p = linePoints(h)[i];
             s.first = p.first, s.last = p.last;
-            if (p.first == 0u) {
+            if (p.last == LINE_NONE && linePoints(h)[i + 1u].width < 0.0) s.last = i;
+            if (p.first == 0u && linePoints(h)[i - 1u].width < 0.0) s.first = i + 1u;
+            if (s.first == 0u) {
                 const LinePoint before = linePoints(h)[i - 1u];
                 const float near = lineCamera(h, i / h->points).near;
                 s.arc = {in256ths(pieceLength(h, v3(before.p0), v3(p.p0), near)), in256ths(pieceLength(h, v3(before.p1), v3(p.p1), near))};
@@ -423,6 +417,10 @@ void linesAlong(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             // Where it turns too much on the way the point keeps to its own place; so it does where the line goes about as far as its turns are wide,
             // for there is nothing on the other side of them.
             float stay = max(1.0 - smoothstep(0.45, 0.75, min(c0, c1)), smoothstep(0.5, 1.5, miss));
+            // At a corner of its own, too: what is past that is no part of the piece that ends there.
+            const float2 comes = m - pixelOf(h, v3(pb.pm)), on = pixelOf(h, v3(pa.pm)) - m;
+            const float both = length(comes) * length(on);
+            if (both > 0.25) stay = max(stay, smoothstep(0.35, 0.6, acos(clamp(dot(comes, on) / both, -1.0, 1.0))));
             const float goes = 0.5 * distance(a0, a1);
             if (stay < 1.0 && goes > 0.25) stay = max(stay, smoothstep(0.35, 0.6, max(L0.turns(s0, a0, goes), L1.turns(s1, a1, goes))));
             to = (1.0 - stay) * float2(s0 - own0, s1 - own1);
@@ -513,9 +511,9 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     const bool cut = any(part0 != float2(0.0, 1.0)) || any(part1 != float2(0.0, 1.0));
     if (!cut) {
-        const float from = closed ? kEndless : 0.0;
+        const float from = closed ? 65536.0 : 0.0, on = closed ? kEndless : 0.0;  // far from any end
         o.arc = {s0 + from, s1 + from};
-        o.whole = {L0.whole + 2.0 * from, L1.whole + 2.0 * from};
+        o.whole = {L0.whole + on, L1.whole + on};
     } else {
         const float lo0 = L0.reached(l, part0.x), hi0 = L0.reached(l, part0.y), lo1 = L1.reached(l, part1.x), hi1 = L1.reached(l, part1.y);
         o.arc = {s0 - lo0, s1 - lo1};

@@ -27,6 +27,12 @@ float haloSoft(uint k, float2 at, float radius) {
     }
     return min(airToWay(p[0], p[1]), airToWay(p[1], p[2])) * radius - 0.7072 * float(kSolidTile);
 }
+// The k-th of `often` instants over the shutter, as a power of two as many as there are moments or fewer: their middles lie between two moments, of which every other
+// takes the first, so that all of them are neither early nor late.
+uint momentOf(uint k, uint often) {
+    const uint step = g.air->moments / often;
+    return step <= 1u ? k : k * step + step / 2u - (1u - (k & 1u));
+}
 float airFar(AirHead* air, float near) { return near > 0.0 ? 1.0 / near : airDistance(air, 0.0); }
 
 [shader("compute")]
@@ -36,7 +42,7 @@ void csAirTiles(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= across)) return;
     const uint tile = id.y * across.x + id.x;
     g.words[tile] = 0u, g.other[tile] = 0u;
-    AirHead* middle = airMoment(g.air, g.air->moments / 2u);
+    AirHead* middle = airMoment(g.air, momentOf(0u, 1u));
     AirLayer* layer = (AirLayer*)(middle + 1);
     AirNeed* needs = airNeeds(g.air);
     const uint words = airWords(middle);
@@ -66,17 +72,21 @@ void csAirTiles(uint3 id : SV_DispatchThreadID) {
     if (apart) {
         apart = false;
         float4 first = float4(0);
-        [loop] for (uint i = 0; i < 15u && !apart; ++i) {  // at the middle and towards each corner, up to the nearest, the farthest, and the farthest there is something at
-            const uint c = i / 3u, far = i % 3u;
+        // At the middle and towards each corner, up to the nearest, the farthest, and the farthest there is something at; and where the air goes, at eight more
+        // instants towards two corners that lie across from one another: its edges may come in at any.
+        [loop] for (uint i = 0; i < (most <= 1.0 ? 15u : 63u) && !apart; ++i) {
+            const uint far = i % 3u, m = i < 15u ? 0u : (i - 15u) / 6u, c = i < 15u ? i / 3u : 1u + (((i - 15u) / 3u & 1u) != 0u ? 3u - (m & 1u) : m & 1u);
             if (far == 2u && stands.least > 0.0) continue;
             const float2 place = at + (c == 0u ? float2(0) : 0.4 * float(kSolidTile) * float2((c & 1u) != 0u ? 1.0 : -1.0, c > 2u ? 1.0 : -1.0));
-            const AirSum a = airSum(middle, place, airFar(middle, far == 0u ? stands.most : far == 1u ? stands.least : stands.farthest));
+            AirHead* air = i < 15u ? middle : airMoment(g.air, momentOf(m, 8u));
+            const AirSum a = airSum(air, place, airFar(air, far == 0u ? stands.most : far == 1u ? stands.least : stands.farthest));
             const float4 seen = float4(sqrt(max(a.light + a.adds + a.plain, 0.0)), a.left * dot(a.hides, float3(1.0 / 3.0)));
             if (far == 0u) first = seen;
             else apart = any(abs(seen - first) > 0.004);
         }
     }
-    const uint parts = !still && (hides || (apart && shines)) ? 2u : 0u, fars = apart ? 2u : 0u;
+    // Where the air changes within a few px of what goes by it with whatever stands before it, a quarter of the shutter has several states of both.
+    const uint parts = !still && (hides || (apart && shines)) ? (apart && most > 8.0 ? 3u : 2u) : 0u, fars = apart ? 2u : 0u;
     const bool each = parts != 0u || fars != 0u || (word & kSees) != 0u;
     uint often = most <= 1.0 ? 0u : firstbithigh(uint(ceil(min(most, 4096.0))) - 1u) + 1u;  // as a power of two
     often = clamp(often, parts, firstbithigh(g.air->moments));
@@ -156,21 +166,22 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
         const uint part = k / fars, far = k % fars;
         if (several && far == 0u) {
             float2 its = float2(0.0, 1e30);
-            [loop] for (uint m = parts == 1u ? 0u : max(2u * part, 1u) - 1u; m < (parts == 1u ? 8u : min(2u * part + 3u, 8u)); ++m) its = float2(max(its.x, moments[m]), min(its.y, moments[m]));
+            const uint lasts = 8u / parts;
+            [loop] for (uint m = max(part * lasts, 1u) - 1u; m < min((part + 1u) * lasts + 1u, 8u); ++m) its = float2(max(its.x, moments[m]), min(its.y, moments[m]));
             near = float4(stands.most, clamp(its, stands.least, stands.most), stands.least);
         }
         const float n = near[far];
         AirKnot to = last;
         if (far == 0u || abs(n - last.near) > 0.01 * last.near) {
             to = AirKnot();
-            to.left = 0.0, to.hides = float3(0);
+            to.left = 0.0, to.hides = float3(0), to.look = airMoment(g.air, 0u)->look;
             const float share = 1.0 / float(each);
             [loop] for (uint i = 0; i < each; ++i) {
-                AirHead* air = airMoment(g.air, ((part * each + i) * g.air->moments + g.air->moments / 2u) / often);
+                AirHead* air = airMoment(g.air, momentOf(part * each + i, often));
                 const AirSum a = airSum(air, float2(out) + 0.5, airFar(air, n));
                 const float3 sent = a.light + a.adds;
                 to.sent += share * sent, to.left += share * a.left, to.weight += share * a.weight, to.open += share * a.open * lightLuminance(sent);
-                to.plain += share * a.plain, to.hides += share * a.hides;
+                to.plain += share * a.plain, to.hides += share * a.hides, to.mixed += airMixes(a) ? share : 0.0;
             }
         }
         to.near = n, last = to;
