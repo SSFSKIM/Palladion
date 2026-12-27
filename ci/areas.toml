@@ -59,6 +59,11 @@ sanitize = ["exact", "exact-reads"]
 "films/check.py" = ["films", "unit@linux"]
 "tests/reference/portability/portability.py" = ["portability-order", "unit@linux"]
 "cpp/daemon/lint/tests/corpus.py" = ["lint-corpus", "unit"]
+# The exact renderer: its own tests, one of cpp/scene's, and perf/c11's of the pictures it drew. No other job runs its programs,
+# but tests/landing/frames.py, which first-pictures imports, names this one.
+"tests/reference/scene/" = ["unit", "unit-sanitize"]
+"tests/reference/paint/" = ["unit", "unit-sanitize"]
+"tests/reference/paint/tools/pld_exact_flat.cpp" = ["unit", "unit-sanitize", "first-pictures"]
 # Documents that tests read. What the guide's code gives is the same on every machine, so one role is enough.
 "docs/authoring.md" = ["unit@linux"]
 "docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/" = ["unit@linux"]

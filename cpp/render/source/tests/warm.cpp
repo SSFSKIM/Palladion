@@ -3,7 +3,7 @@
 // __GL_SHADER_DISK_CACHE_PATH says, Apple's for this program is the folder org.palladion.source-warm in
 // `getconf DARWIN_USER_CACHE_DIR`.
 //   pld-source-warm each | THREADS
-// each: one after another, the time of each, the slowest first; those of a second or more on stderr too, as they are made. THREADS: all of them as the daemon makes them, on that
+// each: one after another, the time of each and whether it was kept or compiled, the slowest first. THREADS: all of them as the daemon makes them, on that
 // many. On the device that $PALLADION_GPU_ADAPTER names, or the default one. $PLD_PIPELINE_CACHE: the directory of the
 // GPU layer's own cache, where each is kept as it is made; without it that cache is off. $PLD_OVERLAY: the
 // 2D function by name (Parts::overlay), where it is not the usual one.
@@ -40,17 +40,22 @@ int main(int argc, char** argv) try {
   const auto registry = render::source::add_kernels(*render::source::make_registry(device->deviceClass(), parts),
                                                     std::make_shared<const render::exprnodes::Package>());
   const auto preset = render::source::make_preset("master-1080p", *registry, *device);
-  std::vector<std::pair<double, std::string>> each;
+  struct One {
+    double ms;
+    bool kept;
+    std::string label;
+  };
+  std::vector<One> each;
   const auto start = Clock::now();
   if (how == "each") {
     const auto make = [&](const graph::Executable& e) {
       for (const auto& d : e.pipelines) {
+        const std::uint64_t kept = device->pipelineCounts().kept;
         const auto from = Clock::now();
         const bool made = graph::make_pipeline(*device, d) != nullptr;
         const std::string label = std::visit([](const auto& x) { return x.label; }, d);
         if (!made) throw std::runtime_error(label + " was refused");
-        each.emplace_back(ms(from), label);
-        if (each.back().first >= 1000) std::fprintf(stderr, "%8.1f  %s\n", each.back().first, label.c_str());
+        each.push_back({ms(from), device->pipelineCounts().kept != kept, label});
       }
     };
     for (const auto& i : registry->implementations())
@@ -66,8 +71,10 @@ int main(int argc, char** argv) try {
   }
   std::printf("%s: %s: %.0f ms", device->facts().adapter.c_str(), how.c_str(), ms(start));
   std::printf(how == "each" ? " for %zu pipelines\n" : "\n", each.size());
-  std::ranges::sort(each, std::greater{});
-  for (const auto& [t, label] : each) std::printf("%8.1f  %s\n", t, label.c_str());
+  const gpu::Device::PipelineCounts counts = device->pipelineCounts();
+  std::printf("%llu compiled, %llu as they were kept\n", (unsigned long long)counts.compiled, (unsigned long long)counts.kept);
+  std::ranges::sort(each, std::greater{}, &One::ms);
+  for (const One& x : each) std::printf("%8.1f  %s  %s\n", x.ms, x.kept ? "kept    " : "compiled", x.label.c_str());
   device->wait(device->mark());
   return 0;
 } catch (const std::exception& e) {

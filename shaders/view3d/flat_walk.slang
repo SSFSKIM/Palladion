@@ -232,6 +232,7 @@ bool flatsOver(int2 p, inout uint4 words[4], out float4 left) {
         float3 r = through * l;
         float glows = through * through * sent;
 #ifdef VIEW_SHEETS
+        glows += fold.sent[s].a * through * sent;  // a lit sheet leaves it its cover (stackOver)
         r += fold.sent[s].rgb;
         if (sent > 0.0) glows += weight * lightLuminance(fold.sent[s].rgb);  // as filmOver has it
 #endif

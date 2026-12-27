@@ -267,6 +267,7 @@ uint4 ranksAbout(Cards* cards, uint tile, bool see) {
     }
     return all_;
 }
+static const uint LIT_OVER_LINES = 1u;  // csCards' only flag
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csCards(uint3 id : SV_DispatchThreadID) {
@@ -350,7 +351,8 @@ void csCards(uint3 id : SV_DispatchThreadID) {
     // by a pixel is not as sharp as one at rest. What goes faster is a wider smear, which hides wider steps.
     const uint least = uint(clamp(ceil(min(2.0 * farthest / g.p->close, max(float(kMoments), farthest / g.p->apart))), 1.0, 64.0));
     const uint n = max(least == 1u ? 1u : 2u << firstbithigh(least - 1u), cut || turns ? kMoments : 1u);
-    const CardTile kind = among ? CardTile::AMONG : hides ? CardTile::COVER : CardTile::OVER;
+    // The kernels of what cards lie over read none that is lit; lines there have to know what lies before them.
+    const CardTile kind = among || (!hides && (g.flags & LIT_OVER_LINES) != 0u) ? CardTile::AMONG : hides ? CardTile::COVER : CardTile::OVER;
     cards->tiles[tile] = CardWord(kind, n, farthest < kStill, last + 1u, cut, turns).word;
     if (kind == CardTile::AMONG) return;
     uint place;
@@ -753,9 +755,8 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     Read all = reading();
     across = 0.0, down = 0.0, shows = false, bare = true;
     float3 first = float3(0);
-    // Row after row: with all sixteen texels waited for at once the kernels take longer.
-    [loop] for (uint row = 0; row < 4u; ++row) [ForceUnroll] for (uint col = 0; col < 4u; ++col) {
-        const uint j = 4u * row + col;
+    // All sixteen are asked for before the first is waited for: row after row is faster at 1080p, but takes half as long again at 2160p.
+    for (uint j = 0; j < 16u; ++j) {
         float4 a;
         float3 b;
         if (from.read<layered, false>(texel(q, j), 0u, a, b)) bare = false;

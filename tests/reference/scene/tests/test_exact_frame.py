@@ -357,6 +357,35 @@ def test_footage_on_a_surface(tmp_path, monkeypatch):
     assert np.allclose(picture, encoded(wanted), atol=8e-3), picture[2, 4]
 
 
+def test_footage_that_is_cut_out(tmp_path, monkeypatch):
+    """A file with an alpha, its own or another file's brightness, before a black ground: worn by a floor and laid on the screen."""
+    from palladion import Box, VideoMobject, VideoPaint, files
+
+    monkeypatch.setattr(files, "beside", lambda site: tmp_path / "home" / "scene.py")
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "palladion.json").write_text('{"format": "palladion.project/1", "project": "p"}\n')
+    def made(name, source, *codec):
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", source, *codec, home / name], check=True)
+        return str(home / name)
+    # The left half of every picture is there by 128 of 255, the right half whole.
+    own = made("own.mkv", "color=c=0x4080c0:s=64x64:r=2:d=2,format=gbrap,geq=r=64:g=128:b=192:a='if(lt(X,32),128,255)'", "-c:v", "ffv1")
+    matte = made("matte.mkv", "color=c=black:s=64x64:r=5:d=2,format=gray,geq=lum='if(lt(X,32),128,255)'", "-c:v", "ffv1")
+    whole = made("whole.mkv", "color=c=0x4080c0:s=64x64:r=2:d=2,format=gbrp", "-c:v", "ffv1")
+    multiplied = made("multiplied.mkv", "color=c=black:s=64x64:r=2:d=2,format=gbrp,geq=r='if(lt(X,32),32,64)':g='if(lt(X,32),64,128)':b='if(lt(X,32),96,192)'", "-c:v", "ffv1")
+    light, share = np.array(srgb_to_linear((0x40 / 255, 0x80 / 255, 0xc0 / 255))) * 2 / np.pi, 128 / 255
+    for name, options in ((own, {}), (whole, {"matte": matte}), (multiplied, {"matte": matte, "premultiplied": True})):
+        floor = Box(18, 18, .2, color=VideoPaint(name, **options)).shift((0, 0, -.1))
+        run, picture, _ = draw(tmp_path, floor, sun(), camera(), options=("--surface", "matte"))
+        assert run.returncode == 0, run.stderr
+        shown = [picture[2, 1], picture[2, 6]]
+        assert np.allclose(sorted(shown, key=sum), [encoded(light * (1 - (1 - share) ** 2)), encoded(light)], atol=8e-3), (name, shown)  # through its top its bottom shows
+        run, picture, _ = draw(tmp_path, VideoMobject(name, width=8, **options), size=WIDE)
+        assert run.returncode == 0, run.stderr
+        assert np.allclose(picture[9, 11], np.array([64, 128, 192]) / 255 * share, atol=5e-3) and np.allclose(picture[9, 21], np.array([64, 128, 192]) / 255, atol=5e-3), (name, picture[9, 11], picture[9, 21])
+
+
 def test_a_frame_without_3d(tmp_path):
     for options in ((), ("--shutter", "exact", "--instants", "2")):
         _, picture, record = draw(tmp_path, square(opacity=0.5), size=WIDE, options=options)
@@ -379,7 +408,7 @@ def test_a_lid_under_a_sky(tmp_path):
     _, picture, _ = room(False)  # everywhere, while nothing else comes from all round
     assert np.allclose(picture, encoded(0.4), atol=4e-3)
     _, picture, record = room(True)  # a black lid keeps all of it off, and what comes in from the sides brings next to nothing
-    assert picture.max() < encoded(0.01) and record["fill_rule"] == "measured-2" and "sky_sent_on" not in record
+    assert picture.max() < encoded(0.01) and record["fill_rule"] == "measured-3" and "sky_sent_on" not in record
 
 
 def test_the_daylight_of_an_automatic_fill(tmp_path):
