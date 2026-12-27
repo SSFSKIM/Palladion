@@ -139,7 +139,9 @@ struct ImageLine {
     }
 };
 float4 imageAlong(uint* row, float4 p) {
-    return ((p.x * imagePixel(row[0], false).c + p.y * imagePixel(row[1], false).c) + p.z * imagePixel(row[2], false).c) + p.w * imagePixel(row[3], false).c;
+    const float4 a = imagePixel(row, 0u, false, false, HOLDS_NUMBERS).c, b = imagePixel(row, 1u, false, false, HOLDS_NUMBERS).c;
+    const float4 c = imagePixel(row, 2u, false, false, HOLDS_NUMBERS).c, d = imagePixel(row, 3u, false, false, HOLDS_NUMBERS).c;
+    return ((p.x * a + p.y * b) + p.z * c) + p.w * d;
 }
 
 // What the pixel sees of it. `pixel` in 256ths, as a place at rest has parts.
