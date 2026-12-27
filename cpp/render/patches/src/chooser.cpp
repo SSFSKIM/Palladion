@@ -5,6 +5,7 @@
 #include <cstring>
 #include <list>
 #include <mutex>
+#include <optional>
 
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_program.h"
@@ -139,13 +140,34 @@ eval::Eye eye_of(const scene::View& view, double height) {
   return e;
 }
 
+eval::Eye eye_of(const scene::OpenedScene::Standpoint& s, double aspect, double height) {
+  eval::Eye e{s.at, s.ahead, 0, 0, s.perspective};
+  if (e.perspective) e.pixel = 2 * s.lens / height, e.corner = std::atan(s.lens * std::hypot(1., aspect));
+  else e.pixel = s.lens / height, e.corner = s.lens / 2 * std::hypot(1., aspect);
+  return e;
+}
+
 eval::Stand stand_of(const scene::Draw3& d, const scene::Vec3d& origin) {
   if (d.model.empty()) return eval::kAtRest;
   const scene::Mat4 m = seen_from(d.model[middle(d.model.size())], origin);
   return {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10], m[12], m[13], m[14]};
 }
 
-std::shared_ptr<const scene::Patches> chosen(const scene::Draw3& d, const eval::Eye& eye, const scene::Vec3d& origin, const Resources& resources, const Choice& choice) {
+// A surface that asked, at the instant of its frame, ready to be cut for whatever cameras.
+struct Ready {
+  std::shared_ptr<const Formula> of;
+  std::shared_ptr<Bounds> bounds;
+  Misses::Instant now;
+  Rule rule;
+  double numbers = 0;
+  ir::Hash name;  // all that a cut follows from beside where the surface and the cameras stand
+};
+std::shared_ptr<const scene::Patches> cut(const Ready& r, const eval::Stand& stand, std::span<const eval::Eye> eyes) {
+  return std::make_shared<const scene::Patches>(packed(grid_of(*r.of->misses, r.now, *r.bounds, stand, eyes, r.rule, r.numbers)));
+}
+
+/// Nothing where its formula can't be bounded.
+std::optional<Ready> ready(const scene::Draw3& d, const Resources& resources, const Choice& choice) {
   const scene::Kernel& k = d.kernel;
   std::vector<std::uint32_t> outputs = k.outputs;
   double numbers = 0;
@@ -158,14 +180,14 @@ std::shared_ptr<const scene::Patches> chosen(const scene::Draw3& d, const eval::
   }
   outputs.insert(outputs.end(), k.rest.begin(), k.rest.end());
   const auto of = formulas().get((Name() << k.kernel.bytes << outputs << least).done(), [&] { return std::make_shared<const Formula>(formula_of(k.kernel, outputs, least, resources)); });
-  if (!of->misses || of->leaves.size() != k.leaf_count || k.outputs.size() != 3) return nullptr;
+  if (!of->misses || of->leaves.size() != k.leaf_count || k.outputs.size() != 3) return {};
   double time = 0;
   std::vector<double> reads(of->reads);
   if (k.leaf_count) {
     const std::size_t step = middle(k.params.size() / k.leaf_count) * k.leaf_count;
     for (std::size_t i = 0; i < k.leaf_count; ++i) (of->leaves[i] < 0 ? time : reads[std::size_t(of->leaves[i])]) = double(k.params.at(step + i));
   }
-  if (!std::isfinite(time) || !std::ranges::all_of(reads, [](double x) { return std::isfinite(x); })) return nullptr;
+  if (!std::isfinite(time) || !std::ranges::all_of(reads, [](double x) { return std::isfinite(x); })) return {};
   Misses::Instant now;
   of->misses->at(time, reads, now);
   Range range{{k.domain[0], k.domain[1], k.domain[2], k.domain[3]}, k.bases, {}};
@@ -187,7 +209,52 @@ std::shared_ptr<const scene::Patches> chosen(const scene::Draw3& d, const eval::
   // pixel (view3d/src/formula_hits.cpp, kMostInstructions). Cells twice as wide would show there, as a rougher sea.
   constexpr double kBest = Rule{}.smallest;
   rule.smallest = choice.smallest > kBest && of->misses->steps() >= kWaves ? kBest : k.wide_cells ? std::max(choice.smallest, 2 * kBest) : choice.smallest;
-  return std::make_shared<const scene::Patches>(packed(grid_of(*of->misses, now, *kept, stand_of(d, origin), eye, rule, numbers)));
+  Name name;
+  name << k.kernel.bytes << outputs << least << numbers << range.domain << range.bases << range.closed << time << reads << rule.smallest;
+  return Ready{of, kept, std::move(now), rule, numbers, name.done()};
+}
+
+/// Frames that one cut may serve: at first so many, then halves of them, and no fewer than the last. Beyond it a frame has its own.
+constexpr std::int64_t kHeld = 24, kLeastHeld = 6;
+/// A cut for them all has at most so many times the patches that a frame would have by itself: what it costs the raster and the
+/// rays in every frame is then less than making the surface anew.
+constexpr double kHeldMost = 1.25;
+constexpr double kHeldMore = 4;  // and so many patches more, of small surfaces
+
+Kept<const scene::Patches>& cuts() {
+  static Kept<const scene::Patches> all(1024);
+  return all;
+}
+/// The cut that a frame shares with those about it; null where the surface changes about then, or the cameras are too far apart for one.
+std::shared_ptr<const scene::Patches> held(const scene::Draw3& d, const Ready& r, double aspect, const Choice& choice) {
+  if (!choice.scene || scene::leaf_steps(d.kernel) > 1 || d.model.size() > 1) return nullptr;
+  const auto stands = choice.scene->standpoints();
+  const eval::Stand stand = stand_of(d, {});
+  const auto eye = [&](std::int64_t f) { return eye_of(stands[std::size_t(std::min(f, std::int64_t(stands.size()) - 1))], aspect, choice.height); };
+  for (std::int64_t n = kHeld; n >= kLeastHeld; n /= 2) {
+    const std::int64_t first = choice.frame / n * n;
+    const auto [from, end] = choice.scene->rests(d.entity, choice.frame, first, first + n);
+    if (end - from < 2) continue;
+    Name name;
+    name << r.name.bytes << stand << aspect << choice.height << from << end;
+    for (std::int64_t f = from; f <= std::min(end, std::int64_t(stands.size()) - 1); ++f) {
+      const auto& s = stands[std::size_t(f)];
+      name << s.at << s.ahead << s.lens << s.perspective;
+    }
+    auto one = cuts().get(name.done(), [&]() -> std::shared_ptr<const scene::Patches> {
+      // Every other frame's, the last one's, and the one after it, which the last one's shutter may reach.
+      std::vector<eval::Eye> eyes;
+      for (std::int64_t f = from; f < end; f += 2) eyes.push_back(eye(f));
+      eyes.push_back(eye(end - 1)), eyes.push_back(eye(end));
+      auto all = cut(r, stand, eyes);
+      const std::array alone{eye(from), eye((from + end) / 2), eye(end - 1)};
+      double mean = 0;
+      for (const eval::Eye& e : alone) mean += double(cut(r, stand, {&e, 1})->count) / double(alone.size());
+      return double(all->count) <= kHeldMost * mean + kHeldMore ? all : nullptr;
+    });
+    if (one) return one;
+  }
+  return nullptr;
 }
 
 /// One with an image that lets light through keeps its grid: a ray that asks the image finds its place by the grid's numbers
@@ -214,7 +281,7 @@ std::shared_ptr<const scene::Around> with_keys(const scene::Around& from, const 
   bool changed = false;
   for (scene::KeyView& key : out->keys) {
     if (!key.seen || !key.seen->scene3 || !asks(*key.seen->scene3)) continue;
-    key.seen = key_views().get((Name() << key.seen->digest.bytes << choice.height << choice.smallest).done(), [&] { return by_the_picture(key.seen, resources, choice); });
+    key.seen = key_views().get((Name() << key.seen->digest.bytes << choice.height << choice.smallest).done(), [&] { return by_the_picture(key.seen, resources, {choice.height, choice.smallest}); });
     changed = true;
   }
   if (changed) out->hash = scene::around_hash(*out);
@@ -225,6 +292,7 @@ std::shared_ptr<const scene::Around> with_keys(const scene::Around& from, const 
 std::shared_ptr<const scene::FrameDescription> by_the_picture(std::shared_ptr<const scene::FrameDescription> frame, const Resources& resources, const Choice& choice) {
   if (!frame || !choice.height || !frame->scene3 || !frame->view || frame->view->steps.empty() || !asks(*frame->scene3)) return frame;
   const eval::Eye eye = eye_of(*frame->view, choice.height);
+  const double aspect = frame->view->frame_size[1] > 0 ? double(frame->view->frame_size[0]) / frame->view->frame_size[1] : 1;
   auto scene = std::make_shared<scene::Scene3>(*frame->scene3);
   Name all;
   all << scene->hash.bytes;
@@ -236,8 +304,10 @@ std::shared_ptr<const scene::FrameDescription> by_the_picture(std::shared_ptr<co
     bool changed = false;
     for (std::size_t i = 0; i < draws.size(); ++i) {
       if (!asked(draws[i])) continue;
-      auto patches = chosen(draws[i], eye, scene->origin, resources, choice);
-      if (!patches) continue;
+      const auto surface = ready(draws[i], resources, choice);
+      if (!surface) continue;
+      auto patches = held(draws[i], *surface, aspect, choice);
+      if (!patches) patches = cut(*surface, stand_of(draws[i], scene->origin), {&eye, 1});
       scene::Kernel& k = draws[i].kernel;
       k.u_samples = kSide, k.v_samples = kSide * patches->count;
       // What the draw was says all but its triangles.

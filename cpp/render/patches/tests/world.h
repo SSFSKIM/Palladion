@@ -44,7 +44,12 @@ struct Made {
   Grid grid(double time, const eval::Eye& eye, const Rule& rule = {}) const {
     const auto now = at(time);
     Bounds bounds(misses, now, range);
-    return grid_of(*misses, now, bounds, eval::kAtRest, eye, rule);
+    return grid_of(*misses, now, bounds, eval::kAtRest, {&eye, 1}, rule);
+  }
+  Grid grid(double time, std::span<const eval::Eye> eyes) const {
+    const auto now = at(time);
+    Bounds bounds(misses, now, range);
+    return grid_of(*misses, now, bounds, eval::kAtRest, eyes, {});
   }
   std::array<double, 3> place(std::array<float, 2> share, double time) const {
     const double uv[] = {std::lerp(range.domain[0], range.domain[1], double(share[0])), std::lerp(range.domain[2], range.domain[3], double(share[1]))};

@@ -101,7 +101,8 @@ class Patches : public ::testing::Test {
     range.closed = closes(*made.misses, made.at(of.times[of.times.size() / 2]), range.domain);
     Bounds bounds(made.misses, made.at(of.times[of.times.size() / 2]), range);
     d.kernel.bases = range.bases;
-    d.kernel.patches = std::make_shared<const scene::Patches>(packed(grid_of(*made.misses, made.at(of.times[of.times.size() / 2]), bounds, eval::kAtRest, eye_of(s.flight(0), of.height), {})));
+    const eval::Eye eye = eye_of(s.flight(0), of.height);
+    d.kernel.patches = std::make_shared<const scene::Patches>(packed(grid_of(*made.misses, made.at(of.times[of.times.size() / 2]), bounds, eval::kAtRest, {&eye, 1}, {})));
     d.kernel.u_samples = kSide, d.kernel.v_samples = kSide * d.kernel.patches->count;
     return d;
   }

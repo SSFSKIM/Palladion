@@ -256,8 +256,8 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
   return out;
 }
 
-std::shared_ptr<const scene::FrameDescription> Describer::cut(std::shared_ptr<const scene::FrameDescription> frame, const Blur& blur) const {
-  return patches::by_the_picture(std::move(frame), resources_of(scene_).bytes(), {blur.height, blur.cell});
+std::shared_ptr<const scene::FrameDescription> Describer::cut(std::shared_ptr<const scene::FrameDescription> made, const Blur& blur, std::int64_t frame) const {
+  return patches::by_the_picture(std::move(made), resources_of(scene_).bytes(), {blur.height, blur.cell, scene_.get(), frame});
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
@@ -267,7 +267,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
                               blur.middle ? scene::Worker::Shade::AtMiddle : scene::Worker::Shade::AtSteps);
   if (!two || later.has_errors()) return nullptr;
   if (scene::cutters_slide(*two)) return nullptr;  // each step has cut faces of its own
-  two = cut(std::move(two), blur);  // before its points are counted
+  two = cut(std::move(two), blur, frame);  // before its points are counted
   const bool still = scene::scene3_steps(*two) == 1;
   // Equal quarters cannot prove a shader held through the exposure. The single-view mode already
   // asked at its actual middle; a moving frame already has its two views.
@@ -323,7 +323,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   if (auto two = at_two(frame, blur)) return two;
-  return cut(worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards, drawn_), blur);
+  return cut(worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards, drawn_), blur, frame);
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {

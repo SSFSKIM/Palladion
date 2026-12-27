@@ -123,7 +123,7 @@ class Describer {
   // Null where the frame has to be described at every step.
   std::shared_ptr<const scene::FrameDescription> at_two(std::int64_t frame, const Blur&);
   std::shared_ptr<const scene::FrameDescription> blurred(std::int64_t frame, const Blur&, ir::Diagnostics&);
-  std::shared_ptr<const scene::FrameDescription> cut(std::shared_ptr<const scene::FrameDescription>, const Blur&) const;
+  std::shared_ptr<const scene::FrameDescription> cut(std::shared_ptr<const scene::FrameDescription>, const Blur&, std::int64_t frame) const;
   bool keeps(const Blur& b) const { return b.kept == Kept::All || (b.kept == Kept::Worlds && scene_->has_world()); }
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;

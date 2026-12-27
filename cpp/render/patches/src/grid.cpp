@@ -91,8 +91,8 @@ namespace {
 /// Makes the tables from the coarsest on.
 class Maker {
  public:
-  Maker(const Misses& m, const Misses::Instant& now, Bounds& bounds, const eval::Stand& stand, const eval::Eye& eye, const Rule& rule, double numbers)
-      : m_(m), now_(now), bounds_(bounds), stand_(stand), eye_(eye), rule_(rule), numbers_(numbers), scale_(eval::longest(stand)) {
+  Maker(const Misses& m, const Misses::Instant& now, Bounds& bounds, const eval::Stand& stand, std::span<const eval::Eye> eyes, const Rule& rule, double numbers)
+      : m_(m), now_(now), bounds_(bounds), stand_(stand), eyes_(eyes), rule_(rule), numbers_(numbers), scale_(eval::longest(stand)) {
     out_.range = bounds.range;
     out_.across = bounds.range.bases[0] << bounds.q, out_.down = bounds.range.bases[1] << bounds.q, out_.shift = kUnit - bounds.q;
     row_ = out_.across + (bounds.range.closed[0] ? 0 : 1), rows_ = out_.down + (bounds.range.closed[1] ? 0 : 1);
@@ -230,7 +230,6 @@ class Maker {
     std::vector<double> width(points.size());  // the widest cell, in bases
     std::vector<float> wide(points.size());    // how much too wide the tiles are for their distance
     for (std::size_t i = 0; i < points.size(); ++i) {
-      const V3 way = less(at[beside[i][0]], eye_.at);
       double side[2] = {INFINITY, INFINITY}, size = 0;
       for (std::size_t k = 0; k < 4; ++k) {
         if (beside[i][k + 1] == kNo) continue;
@@ -241,18 +240,25 @@ class Maker {
       for (double& s : side)
         if (!std::isfinite(s)) s = 0;
       const double small = std::min(size, std::max(side[0], side[1]));  // without a jump beside it, or a wall would count as width
-      const double from = length(way), far = std::isfinite(from) ? std::max(from, 1e-6) : 1e30;
-      double grown = 1, over = far;  // and how far the place is from where the picture is made, beside which a tile is wide
-      if (eye_.perspective && rule_.outside > 0) {
-        const double angle = std::acos(std::clamp(dot(way, eye_.ahead) / far, -1., 1.)) - eye_.corner - std::min(size / far, 1.);
-        grown = std::exp2(rule_.outside * std::clamp(angle / rule_.fades, 0., 1.));
-      } else if (!eye_.perspective && rule_.outside > 0 && eye_.corner > 0) {
-        // The same beside a frame that is as large at every distance; and as distance would make it, for as far as it goes.
-        const double along = dot(way, eye_.ahead), aside = std::sqrt(std::max(far * far - along * along, 0.)), past = (aside - size) / eye_.corner - 1;
-        over = aside + eye_.corner;
-        grown = std::exp2(rule_.outside * std::clamp(past / kFadesFlat, 0., 1.)) * std::max(1., past / kFadesFlat);
+      // Of several cameras the one to which a pixel there is the smallest, and the one it is nearest to.
+      double pixel = INFINITY, over = INFINITY;
+      bool fades = false;
+      for (const eval::Eye& eye : eyes_) {
+        const V3 way = less(at[beside[i][0]], eye.at);
+        const double from = length(way), far = std::isfinite(from) ? std::max(from, 1e-6) : 1e30;
+        double grown = 1, away = far;  // and how far the place is from where the picture is made, beside which a tile is wide
+        if (eye.perspective && rule_.outside > 0) {
+          const double angle = std::acos(std::clamp(dot(way, eye.ahead) / far, -1., 1.)) - eye.corner - std::min(size / far, 1.);
+          grown = std::exp2(rule_.outside * std::clamp(angle / rule_.fades, 0., 1.));
+        } else if (!eye.perspective && rule_.outside > 0 && eye.corner > 0) {
+          // The same beside a frame that is as large at every distance; and as distance would make it, for as far as it goes.
+          const double along = dot(way, eye.ahead), aside = std::sqrt(std::max(far * far - along * along, 0.)), past = (aside - size) / eye.corner - 1;
+          away = aside + eye.corner;
+          grown = std::exp2(rule_.outside * std::clamp(past / kFadesFlat, 0., 1.)) * std::max(1., past / kFadesFlat);
+        }
+        pixel = std::min(pixel, eye.pixel * (eye.perspective ? far : 1) * grown), over = std::min(over, away);
+        fades = fades || eye.perspective || eye.corner > 0;
       }
-      const double pixel = eye_.pixel * (eye_.perspective ? far : 1) * grown;
       const double tolerance = rule_.tolerance * pixel, least = smallest_ * pixel / std::max(small, 1e-30) * w;
       const double may = std::log2(std::max(tolerance / scale_, 1e-30));
       double h = INFINITY, narrow = INFINITY;  // the logarithm of h
@@ -267,7 +273,7 @@ class Maker {
           h = std::min(h, std::exp2(cell) + (near ? 0 : rule_.grade * w)), narrow = near ? cell : std::log2(h);
         }
       width[i] = std::max(h, least);
-      wide[i] = (eye_.perspective || eye_.corner > 0) && j < rule_.deepest && kUnit - bounds_.q - j > 2 ? float(std::clamp(size / (rule_.tile * over) - 1, 0., 1.)) : 0;
+      wide[i] = fades && j < rule_.deepest && kUnit - bounds_.q - j > 2 ? float(std::clamp(size / (rule_.tile * over) - 1, 0., 1.)) : 0;
     }
     if (j == 0) graded(width, w);
     for (std::size_t i = 0; i < points.size(); ++i) {
@@ -459,7 +465,7 @@ class Maker {
   const Misses::Instant& now_;
   Bounds& bounds_;
   const eval::Stand& stand_;
-  const eval::Eye& eye_;
+  const std::span<const eval::Eye> eyes_;
   const Rule& rule_;
   const double numbers_, scale_;
   double smallest_ = 0;
@@ -473,8 +479,8 @@ class Maker {
 };
 }  // namespace
 
-Grid grid_of(const Misses& m, const Misses::Instant& now, Bounds& bounds, const eval::Stand& stand, const eval::Eye& eye, const Rule& rule, double numbers) {
-  Maker maker(m, now, bounds, stand, eye, rule, numbers);
+Grid grid_of(const Misses& m, const Misses::Instant& now, Bounds& bounds, const eval::Stand& stand, std::span<const eval::Eye> eyes, const Rule& rule, double numbers) {
+  Maker maker(m, now, bounds, stand, eyes, rule, numbers);
   // A picture that asks for more patches than a frame should hold gets wider cells, by how many more it asked for, so that they
   // grow as evenly as the camera moves.
   for (double smallest = rule.smallest;;) {

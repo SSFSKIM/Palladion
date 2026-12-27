@@ -44,7 +44,86 @@ double distance(const std::vector<eval::Bounds>& boxes, const D3& at) {
   return all > 0 ? sum / all : 0;
 }
 
+// The frames of a scene of `frames` that a change from `first` to `last` touches, [first, end), and equal where all of it lies at
+// the opening of one; the end before the beginning where it touches none.
+std::pair<std::int64_t, std::int64_t> frames_of(const eval::FrameGrid& grid, std::int64_t first, std::int64_t last, std::int64_t frames) {
+  const std::int64_t over = grid.frame_start(frames);
+  if (last < 0 || first >= over) return {0, -1};
+  const std::int64_t from = first <= 0 ? 0 : grid.frame_at(first);
+  std::int64_t to = frames;
+  if (last < over) {
+    to = grid.frame_at(last);
+    if (grid.frame_start(to) < last) ++to;
+  }
+  return {from, std::max(from, to)};
+}
+
 }  // namespace
+
+CameraPath::CameraPath(const OpenedScene::Impl& o, std::uint32_t node)
+    : o_(o), node_(node), perspective_(o.e->nodes[node].projection == S::Projection::Perspective), steps_(o.varies->placing(node)), scene_(o.resident) {
+  scene_.waited = false;  // of the rest it holds another instant
+  for (const std::uint32_t s : steps_) reads_.insert(reads_.end(), o.e->order[s].reads.begin(), o.e->order[s].reads.end());
+}
+Camera CameraPath::at(std::int64_t frame) {
+  const std::int64_t t = o_.evaluator->grid().frame_start(frame);
+  o_.e->stand_at(scene_, t);
+  for (const std::uint32_t r : reads_)
+    if (r < scene_.has_read.size()) scene_.has_read[r] = 0;
+  scene_.in_frame.clear();
+  const Scene view(scene_);
+  for (const std::uint32_t s : steps_) o_.e->run_step(view, s, t, {});
+  const eval::EvaluatedNode& n = scene_.nodes[node_];
+  const eval::Mat4& m = world(NodeRef{n, node_}, Reader::W9);
+  Camera c;
+  const auto axis = [&](int k) {
+    const D3 v{m[4 * k], m[4 * k + 1], m[4 * k + 2]};
+    const double l = length(v);
+    return l > 0 ? D3{v[0] / l, v[1] / l, v[2] / l} : v;
+  };
+  c.at = {m[12], m[13], m[14]};
+  c.right = axis(0), c.up = axis(1), c.back = axis(2);
+  c.lens = perspective_ ? std::tan(n[P::VerticalFov][0] / 2) : n[P::OrthoHeight][0];
+  return c;
+}
+
+RestTimes::RestTimes(const OpenedScene::Impl& o) {
+  const eval::FrameGrid& grid = o.evaluator->grid();
+  const std::int64_t frames = std::max<std::int64_t>(o.evaluator->duration(), 1);
+  if (o.e->camera >= 0) {
+    const std::uint32_t node = std::uint32_t(o.e->camera);
+    CameraPath camera(o, node);
+    for (std::int64_t f = 0; f < frames; ++f) {
+      if (f && !camera.steps()) {
+        at_.push_back(at_.front());
+        continue;
+      }
+      const Camera c = camera.at(f);
+      at_.push_back({c.at, {-c.back[0], -c.back[1], -c.back[2]}, c.lens, o.e->nodes[node].projection == S::Projection::Perspective});
+    }
+  }
+  place_.assign(o.e->nodes.size(), -1);
+  for (std::size_t k = 0; k < o.parts3.nodes.size(); ++k) place_[o.parts3.nodes[k]] = std::int32_t(k);
+  for (const Varies::Changes& c : o.varies->changes_of(o.parts3.nodes)) {
+    Of& of = of_.emplace_back();
+    of.always = c.always;
+    for (const Varies::Change& x : c.at)
+      if (const auto [from, to] = frames_of(grid, x.first, x.last, frames); to >= from) of.at.push_back({from, to});
+  }
+}
+
+OpenedScene::Frames RestTimes::rests(std::uint32_t node, std::int64_t frame, std::int64_t first, std::int64_t end) const {
+  first = std::max<std::int64_t>(first, 0), end = std::min(end, std::int64_t(at_.size()));
+  if (node >= place_.size() || place_[node] < 0 || frame < first || frame >= end) return {frame, frame};
+  const Of& of = of_[std::size_t(place_[node])];
+  if (of.always) return {frame, frame};
+  for (const Changing& c : of.at) {
+    if (frame < c.first) end = std::min(end, c.first);
+    else if (frame >= c.end) first = std::max(first, c.end);
+    else return {frame, frame};
+  }
+  return {first, end};
+}
 
 AroundTimes::AroundTimes(const OpenedScene::Impl& o, const AroundRules& rules) : rules_(rules) {
   const eval::FrameGrid& grid = o.evaluator->grid();
@@ -64,22 +143,16 @@ AroundTimes::AroundTimes(const OpenedScene::Impl& o, const AroundRules& rules) :
 void AroundTimes::cut(const OpenedScene::Impl& o, std::int64_t frames) {
   const eval::FrameGrid& grid = o.evaluator->grid();
   const std::vector<Varies::Changes> changes = o.varies->changes_of(surfaces_);
-  const std::int64_t last = grid.frame_start(frames);
   std::vector<std::vector<Changing>> of(surfaces_.size());
   std::vector<std::int64_t> cuts{0, frames};
   for (std::size_t n = 0; n < surfaces_.size(); ++n) {
     if (changes[n].always) continue;
     for (const Varies::Change& c : changes[n].at) {
-      if (c.last < 0 || c.first >= last) continue;
-      const std::int64_t from = c.first <= 0 ? 0 : grid.frame_at(c.first);
-      std::int64_t to = frames;
-      if (c.last < last) {
-        to = grid.frame_at(c.last);
-        if (grid.frame_start(to) < c.last) ++to;
-      }
+      const auto [from, to] = frames_of(grid, c.first, c.last, frames);
+      if (to < from) continue;
       if (to == from && (from == 0 || from == frames)) continue;
-      of[n].push_back({from, std::max(from, to)});
-      cuts.push_back(from), cuts.push_back(std::max(from, to));
+      of[n].push_back({from, to});
+      cuts.push_back(from), cuts.push_back(to);
     }
   }
   std::ranges::sort(cuts);
@@ -130,37 +203,10 @@ void AroundTimes::place_keys(const OpenedScene::Impl& o) {
   for (Stretch& s : stretches_) s.keys = {s.first};
   if (o.e->camera < 0) return;
   const std::uint32_t node = std::uint32_t(o.e->camera);
-  const std::vector<std::uint32_t> steps = o.varies->placing(node);
-  camera_steps_ = steps.size();
-  if (steps.empty()) return;
+  CameraPath camera(o, node);
+  camera_steps_ = camera.steps();
+  if (!camera.steps()) return;
 
-  const eval::FrameGrid& grid = o.evaluator->grid();
-  const bool perspective = o.e->nodes[node].projection == S::Projection::Perspective;
-  EvaluatedScene scene = o.resident;
-  scene.waited = false;  // of the rest it holds another instant
-  const Scene view(scene);
-  std::vector<std::uint32_t> reads;
-  for (const std::uint32_t s : steps) reads.insert(reads.end(), o.e->order[s].reads.begin(), o.e->order[s].reads.end());
-  const auto camera = [&](std::int64_t frame) {
-    const std::int64_t t = grid.frame_start(frame);
-    o.e->stand_at(scene, t);
-    for (const std::uint32_t r : reads)
-      if (r < scene.has_read.size()) scene.has_read[r] = 0;
-    scene.in_frame.clear();
-    for (const std::uint32_t s : steps) o.e->run_step(view, s, t, {});
-    const eval::EvaluatedNode& n = scene.nodes[node];
-    const eval::Mat4& m = world(NodeRef{n, node}, Reader::W9);
-    Camera c;
-    const auto axis = [&](int k) {
-      const D3 v{m[4 * k], m[4 * k + 1], m[4 * k + 2]};
-      const double l = length(v);
-      return l > 0 ? D3{v[0] / l, v[1] / l, v[2] / l} : v;
-    };
-    c.at = {m[12], m[13], m[14]};
-    c.right = axis(0), c.up = axis(1), c.back = axis(2);
-    c.lens = perspective ? std::tan(n[P::VerticalFov][0] / 2) : n[P::OrthoHeight][0];
-    return c;
-  };
   std::vector<eval::Bounds> boxes;
   for (const std::uint32_t i : surfaces_)
     if (const eval::Bounds& b = world_bounds(NodeRef{o.resident.nodes[i], i}, Reader::W9); !b.empty()) boxes.push_back(b);
@@ -172,7 +218,7 @@ void AroundTimes::place_keys(const OpenedScene::Impl& o) {
   for (Stretch& s : stretches_) {
     if (!s.any) continue;
     at.clear();
-    for (std::int64_t f = s.first; f < s.end; ++f) at.push_back(camera(f));
+    for (std::int64_t f = s.first; f < s.end; ++f) at.push_back(camera.at(f));
     const auto of = [&](std::int64_t f) -> const Camera& { return at[std::size_t(f - s.first)]; };
     const auto goes = [&](std::int64_t f) { return f >= s.first && f + 1 < s.end && !(of(f) == of(f + 1)); };
     const bool last = &s == &stretches_.back();
@@ -269,6 +315,11 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
 const AroundTimes& AroundCache::times(const OpenedScene::Impl& o) const {
   std::call_once(once_, [&] { times_ = std::make_unique<const AroundTimes>(o); });
   return *times_;
+}
+
+const RestTimes& AroundCache::rests(const OpenedScene::Impl& o) const {
+  std::call_once(rests_once_, [&] { rests_ = std::make_unique<const RestTimes>(o); });
+  return *rests_;
 }
 
 std::shared_ptr<const KeyScene> AroundCache::find(std::size_t stretch, std::int64_t frame) const {

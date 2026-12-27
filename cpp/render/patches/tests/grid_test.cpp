@@ -219,9 +219,9 @@ TEST(Grid, TheTrialsErrorsAndCounts) {
         const auto now = m.at(s.time);
         Bounds bounds(m.misses, now, m.range);
         const auto t0 = std::chrono::steady_clock::now();
-        Grid g = grid_of(*m.misses, now, bounds, eval::kAtRest, eye, {.smallest = smallest});
+        Grid g = grid_of(*m.misses, now, bounds, eval::kAtRest, {&eye, 1}, {.smallest = smallest});
         const auto t1 = std::chrono::steady_clock::now();
-        g = grid_of(*m.misses, now, bounds, eval::kAtRest, eye, {.smallest = smallest});
+        g = grid_of(*m.misses, now, bounds, eval::kAtRest, {&eye, 1}, {.smallest = smallest});
         const auto t2 = std::chrono::steady_clock::now();
         const Off o = off(m, g, s.time, eye, std::max<std::size_t>(1, g.patches.size() / 100));
         printf("%-12s %-5g %-5g | %8zu %6zu | %6.2f %6.2f | %6zu %6zu | %6.1f %6.1f\n", s.name.c_str(), height, smallest, o.triangles, g.patches.size(), o.most, o.most_999, g.tiles.size(), g.points.size(),
@@ -299,7 +299,10 @@ TEST(Grid, DISABLED_Times) {
       std::size_t patches = 0;
       const auto frames = [&](int n) {
         const auto t0 = std::chrono::steady_clock::now();
-        for (int f = 0; f < n; ++f) patches = packed(grid_of(*made.misses, now, bounds, eval::kAtRest, eye_of(s.flight(.2 + .01 * (f % 20)), height), {})).count;
+        for (int f = 0; f < n; ++f) {
+          const eval::Eye eye = eye_of(s.flight(.2 + .01 * (f % 20)), height);
+          patches = packed(grid_of(*made.misses, now, bounds, eval::kAtRest, {&eye, 1}, {})).count;
+        }
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n;
       };
       frames(20);

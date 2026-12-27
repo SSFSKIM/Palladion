@@ -117,7 +117,7 @@ struct Grid {
 };
 
 /// `m` and `now` (of one instant) say where the surface is; `bounds` how it bends.
-Grid grid_of(const eval::Misses& m, const eval::Misses::Instant& now, Bounds& bounds, const eval::Stand& stand, const eval::Eye& eye, const Rule& rule, double number_range = 0);
+Grid grid_of(const eval::Misses& m, const eval::Misses::Instant& now, Bounds& bounds, const eval::Stand& stand, std::span<const eval::Eye> eyes, const Rule& rule, double number_range = 0);
 
 /// Whether the surface's ends meet, along u and along v: every pair of places at the two ends lies closer together than what
 /// 32 bits may lose on the way round.

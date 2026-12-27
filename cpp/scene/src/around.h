@@ -40,6 +40,26 @@ struct AroundRules {
   double loose = 30;   // the frames in which what moves passes from one manner of taking light to the other (Around::Box)
 };
 
+struct Camera {
+  std::array<double, 3> at{}, right{}, up{}, back{};
+  double lens = 0;
+  bool operator==(const Camera&) const = default;
+};
+/// The scene's camera at frames of one's choosing: only what moves it is run again.
+class CameraPath {
+ public:
+  CameraPath(const OpenedScene::Impl&, std::uint32_t node);
+  std::size_t steps() const { return steps_.size(); }  // none: it stands still
+  Camera at(std::int64_t frame);
+
+ private:
+  const OpenedScene::Impl& o_;
+  const std::uint32_t node_;
+  const bool perspective_;
+  std::vector<std::uint32_t> steps_, reads_;
+  EvaluatedScene scene_;
+};
+
 class AroundTimes {
  public:
   explicit AroundTimes(const OpenedScene::Impl&, const AroundRules& = {});
@@ -67,11 +87,6 @@ class AroundTimes {
   std::size_t camera_steps() const { return camera_steps_; }  // run again at each frame to find where the camera is
 
  private:
-  struct Camera {
-    std::array<double, 3> at{}, right{}, up{}, back{};
-    double lens = 0;
-    bool operator==(const Camera&) const = default;
-  };
   void cut(const OpenedScene::Impl&, std::int64_t frames);
   void place_keys(const OpenedScene::Impl&);
   const AroundRules rules_;
@@ -81,6 +96,26 @@ class AroundTimes {
   std::vector<std::uint32_t> surfaces_;
   std::vector<Stretch> stretches_;
   std::size_t camera_steps_ = 0;
+};
+
+/// Where the camera stands at each frame, and when each surface changes: OpenedScene::standpoints and rests.
+class RestTimes {
+ public:
+  explicit RestTimes(const OpenedScene::Impl&);
+  std::span<const OpenedScene::Standpoint> standpoints() const { return at_; }
+  OpenedScene::Frames rests(std::uint32_t node, std::int64_t frame, std::int64_t first, std::int64_t end) const;
+
+ private:
+  struct Changing {
+    std::int64_t first = 0, end = 0;  // frames; equal where it changes all at once as frame `first` opens
+  };
+  struct Of {
+    bool always = false;
+    std::vector<Changing> at;
+  };
+  std::vector<OpenedScene::Standpoint> at_;
+  std::vector<std::int32_t> place_;  // by node, among of_
+  std::vector<Of> of_;
 };
 
 /// A key view as the frames about it take it.
@@ -98,14 +133,16 @@ inline constexpr double kRim = 1 + 2 * 48. / 1080;
 class AroundCache {
  public:
   const AroundTimes& times(const OpenedScene::Impl&) const;
+  const RestTimes& rests(const OpenedScene::Impl&) const;
   std::shared_ptr<const KeyScene> find(std::size_t stretch, std::int64_t frame) const;
   /// `made`, or what was kept of it before.
   std::shared_ptr<const KeyScene> keep(std::size_t stretch, std::int64_t frame, std::shared_ptr<const KeyScene> made) const;
 
  private:
   static constexpr std::size_t kKept = 8;
-  mutable std::once_flag once_;
+  mutable std::once_flag once_, rests_once_;
   mutable std::unique_ptr<const AroundTimes> times_;
+  mutable std::unique_ptr<const RestTimes> rests_;
   mutable std::mutex m_;
   struct Entry {
     std::size_t stretch;

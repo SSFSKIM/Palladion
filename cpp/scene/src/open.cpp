@@ -212,6 +212,10 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
 bool OpenedScene::may_finish() const { return impl_->e->finish >= 0 || impl_->e->above_white; }
 bool OpenedScene::may_layer() const { return impl_->e->overlaid; }
 bool OpenedScene::has_finish() const { return impl_->e->finish >= 0; }
+std::span<const OpenedScene::Standpoint> OpenedScene::standpoints() const { return impl_->around->rests(*impl_).standpoints(); }
+OpenedScene::Frames OpenedScene::rests(std::uint32_t node, std::int64_t frame, std::int64_t first, std::int64_t end) const {
+  return impl_->around->rests(*impl_).rests(node, frame, first, end);
+}
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
 bool OpenedScene::shows_3d() const {
   return draws_3d() || std::ranges::any_of(impl_->views, [](const View& v) { return v.scene->shows_3d(); });

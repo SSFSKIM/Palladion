@@ -244,6 +244,54 @@ TEST(SceneAround, AThingIsStillWhileItRests) {
   EXPECT_NE(d[0]->around->keys[0].seen->digest, d[179]->around->keys[0].seen->digest) << "it stands elsewhere";
 }
 
+// The camera of every frame, asked for apart from a frame's description, is the one that the frame is described with.
+TEST(SceneAround, WhereTheCameraStandsIsWhatAFrameSays) {
+  for (const bool perspective : {true, false}) {
+    Room s;
+    s.pkg->composition->nodes[s.eye]->kind.AsCamera()->projection = perspective ? S::Projection::Perspective : S::Projection::Orthographic;
+    s.slide(s.eye, 10, 20, {0, 0, 10}, {3, 1, 6});
+    s.tween(s.eye, perspective ? P::VerticalFov : P::OrthoHeight, s.span(20, 20), constant({.5}), constant({.9}));
+    const auto o = s.open(50);
+    const auto at = o->standpoints();
+    ASSERT_EQ(at.size(), 50u);
+    Worker w(o);
+    for (std::int64_t f = 0; f < 50; ++f) {
+      ir::Diagnostics d;
+      const auto made = w.describe(f, {1}, d);
+      ASSERT_TRUE(made && made->view) << messages(d);
+      const CameraStep& c = made->view->steps.at(0);
+      const auto& m = c.view_from_world;
+      for (std::size_t k = 0; k < 3; ++k) {
+        const double from = -(double(m[4 * k]) * m[12] + double(m[4 * k + 1]) * m[13] + double(m[4 * k + 2]) * m[14]) + made->scene3->origin[k];
+        EXPECT_NEAR(at[std::size_t(f)].at[k], from, 1e-5) << f;
+        EXPECT_NEAR(at[std::size_t(f)].ahead[k], -m[4 * k + 2], 1e-6) << f;
+      }
+      EXPECT_EQ(at[std::size_t(f)].perspective, perspective);
+      EXPECT_NEAR(at[std::size_t(f)].lens, perspective ? std::tan(double(c.vertical_fov) / 2) : double(c.ortho_height), 1e-6) << f;
+    }
+  }
+}
+
+// The frames over which a surface is what it is in one of them: up to what changes it next, and from where that is over.
+TEST(SceneAround, ASurfaceRestsFromOneChangeToTheNext) {
+  using F = OpenedScene::Frames;
+  Room s;
+  const auto n = s.thing(-3, 0, 1);
+  s.slide(n, 20, 10, {-3, 0, 1}, {3, 0, 1});
+  s.slide(s.eye, 0, 50, {0, 0, 10}, {3, 0, 10});
+  s.slide(n, 40, 0, {3, 0, 1}, {3, 0, 2});  // all at once
+  const auto o = s.open(60);
+  EXPECT_EQ(o->rests(n, 5, 0, 60), (F{0, 20}));
+  EXPECT_EQ(o->rests(n, 5, 4, 12), (F{4, 12}));
+  EXPECT_EQ(o->rests(n, 20, 0, 60), (F{20, 20}));
+  EXPECT_EQ(o->rests(n, 29, 0, 60), (F{29, 29}));
+  EXPECT_EQ(o->rests(n, 30, 0, 60), (F{30, 40}));
+  EXPECT_EQ(o->rests(n, 39, 24, 48), (F{30, 40}));
+  EXPECT_EQ(o->rests(n, 40, 24, 48), (F{40, 48}));
+  EXPECT_EQ(o->rests(s.floor, 25, 0, 99), (F{0, 60})) << "another's changes, and the camera's, are not its own";
+  EXPECT_EQ(o->rests(s.eye, 25, 0, 60), (F{25, 25})) << "no surface";
+}
+
 /// A floor and a thing with an image on it, all of whose texels say `value`; `wanders`: the image goes over it from frame 60 to 120.
 std::vector<std::shared_ptr<const FrameDescription>> with_image(S::SurfaceMapKind kind, std::uint8_t value, bool wanders) {
   Room s;
