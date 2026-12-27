@@ -27,6 +27,7 @@ struct OverlayImage {
   int width = 0, height = 0;
   std::vector<double> rgba;   // four a pixel: the mean over its square, premultiplied and encoded
   std::vector<float> error;   // four a pixel, in codes
+  std::vector<float> of_views;  // the part of it that comes from its views' own errors, one a pixel; empty without a view
   std::vector<std::uint8_t> level;  // the one its value is of
 };
 

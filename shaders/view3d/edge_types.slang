@@ -17,7 +17,8 @@ struct EdgeFrame {
     float perspective;  // its
     float exposure;     // the finish's, by which the look sees the light (graph::look_param)
     float peak;         // the brightest that the display shows, in multiples of white
-    uint pad[2];
+    uint width;         // of the view, px
+    uint pad;
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {

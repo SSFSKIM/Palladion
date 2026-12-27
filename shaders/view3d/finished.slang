@@ -1,5 +1,5 @@
 // What a pixel's samples show, from what a view has stored of them: for the passes that look at a picture after its light
-// (edges_pick.slang, edges_store.slang). The stored form and what it comes to on the screen are place_picture.slang's.
+// (edges_pick.slang, edges_keep.slang). The stored form and what it comes to on the screen are place_picture.slang's.
 //
 // The includer has `uint shownLook()`, a view transform's number as the composite has it, 1 its own curve, its tables as
 // ocioTableAt, `float exposureOfLook()`, the finish's exposure, and `float peakOfLook()`, the brightest that the display shows,

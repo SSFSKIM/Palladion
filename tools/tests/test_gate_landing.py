@@ -317,7 +317,7 @@ def test_the_gate_goes_on_from_a_precheck_of_the_same_commit(cards, tmp_path):
     (bindir / "gh").write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$GH_LOG"\n')
     (bindir / "gh").chmod(0o755)
     gh_log = tmp_path / "gh.log"
-    env = {**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(gh_log)}
+    env = {**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(gh_log), "PALLADION_GATE_RECONNECT_S": "120"}
 
     def go(*args):
         return run_group([str(checkout / "tools/gate"), "run", *args], cwd=checkout, env=env, timeout=300)
