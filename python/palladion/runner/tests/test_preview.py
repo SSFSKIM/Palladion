@@ -128,7 +128,7 @@ class Bench:
 
     def close(self) -> None:
         self.run(PALLADION, "daemon", "stop")
-        end = time.monotonic() + 10
+        end = time.monotonic() + 60  # a busy machine takes its time over ending the daemon
         while list(self.runtime.glob("spare-*.sock")) and time.monotonic() < end:
             time.sleep(.05)
         left = list(self.runtime.glob("spare-*.sock"))
@@ -254,32 +254,54 @@ B._LoaderBasics.exec_module = lambda self, module: (read.append(module.__name__)
 
 
 def test_the_scipy_a_script_uses_is_loaded_by_the_next_spare(bench):
-    """And by the one after a run that failed; and gone once a script that used none has ended well."""
+    """And by the one after a run that failed; and gone once a script that used none has ended well. Each step stands on
+    what the spare of the one before it left: where one was a fresh run, as on a machine that is too busy, all begin again."""
     script = bench.script("scipy", "")
     used = lambda: [name for p in bench.runtime.glob("spare-*.used") for name in p.read_text().split()]
 
+    class Fresh(Exception):
+        pass
+
     def run(line, end=""):
         script.write_text(SCIPY_READ.replace("IMPORT", line).replace("END", end))
-        code, out, said = bench.in_spare(lambda: bench.preview(script, "--build"))
+        before = bench.runs()
+        code, out, said = bench.preview(script, "--build")
         assert code == (1 if end else 0), said
+        until = time.monotonic() + 2  # the keeper writes its line beside the script's start
+        while bench.runs() != before + 1:
+            if time.monotonic() > until:
+                raise Fresh
+            time.sleep(.01)
         return [line for line in out.splitlines() if line.startswith(("read", "["))]
 
-    run("from scipy.spatial import cKDTree")
-    assert "scipy.spatial" in used() and "scipy.ndimage" not in used()
-    fresh = bench.run("python3", script, "--build")[1].splitlines()
-    assert "scipy" in fresh[0] and run("from scipy.spatial import cKDTree") == ["read []", fresh[1]]
-    run("import scipy.ndimage", "raise ValueError")
-    assert {"scipy.spatial", "scipy.ndimage"} <= set(used())
-    assert run("from scipy.spatial import cKDTree") == ["read []", fresh[1]]  # and not ndimage, which is loaded
-    for line in ("0", "import scipy.sparse"):  # it sets a filter of `warnings`: there once a script imports it, and not before
-        run("import scipy.sparse")
-        assert "scipy.sparse" in used()
-        line = f"import warnings; warnings.filterwarnings('error', 'mine'); {line}; print([str(f) for f in warnings.filters])"
-        got = run(line)
-        assert ("matrix subclass" in got[0]) == ("sparse" in line) and got[1] == "read []"
-        assert got[0] == bench.run("python3", script, "--build")[1].splitlines()[0]
-    run("pass")
-    assert used() == []
+    def fresh():
+        return bench.run("python3", script, "--build")[1].splitlines()
+
+    def steps():
+        run("from scipy.spatial import cKDTree")
+        assert "scipy.spatial" in used() and "scipy.ndimage" not in used()
+        alone = fresh()
+        assert "scipy" in alone[0] and run("from scipy.spatial import cKDTree") == ["read []", alone[1]]
+        run("import scipy.ndimage", "raise ValueError")
+        assert {"scipy.spatial", "scipy.ndimage"} <= set(used())
+        assert run("from scipy.spatial import cKDTree") == ["read []", alone[1]]  # and not ndimage, which is loaded
+        for line in ("0", "import scipy.sparse"):  # it sets a filter of `warnings`: there once a script imports it, and not before
+            run("import scipy.sparse")
+            assert "scipy.sparse" in used()
+            line = f"import warnings; warnings.filterwarnings('error', 'mine'); {line}; print([str(f) for f in warnings.filters])"
+            got = run(line)
+            assert ("matrix subclass" in got[0]) == ("sparse" in line) and got[1] == "read []"
+            assert got[0] == fresh()[0]
+        run("pass")
+        assert used() == []
+
+    for _ in range(8):
+        bench.spare_ready()
+        try:
+            return steps()
+        except Fresh:
+            pass
+    pytest.fail(f"it never ran in spares alone: {bench.log()}")
 
 
 def test_a_list_of_scipy_that_nobody_can_read_costs_no_spare(bench):
