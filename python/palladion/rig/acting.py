@@ -137,8 +137,9 @@ class Act(Animation):
 
     A pose names only what it moves, so another play can move the other arm at the same time.
 
-    **What a pose moves stands still until it has to go** and arrives on the pose's moment: a figure's limb sets out by how far it goes, its back
-    sooner, a part's other drawing is there at the moment (`setting_out`). `within`: how long a change takes at most, in seconds or as a dict by
+    **What a pose of a figure moves stands still until it has to go** and arrives on the pose's moment: a limb sets out by how far it goes, the back
+    sooner, a part's other drawing is there at the moment (`setting_out`). What has no limbs on a body, an arm by itself or a row of drawings, is on its way
+    from pose to pose all the time. `within`: how long a change takes at most, in seconds or as a dict by
     part (`...` for all others); `float("inf")`: all the time since the pose before, as what goes round and round does; 0: it changes at the
     moment. A moment that is a pair, `{(5.2, 6.4): UP}`, says when the way to a pose begins and when it is there.
 

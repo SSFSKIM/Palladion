@@ -99,11 +99,14 @@ _PLACED = ("gradient placed in the scene (start and end, at, across)",
            "give it one that lies in its own box (direction, center)")
 
 
-def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True, number: Callable | None = None) -> tuple:
+def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True, number: Callable | None = None,
+                      sheet: bool = False) -> tuple:
     """The map from the coordinates `node` is drawn in to the scene's (or to those of the card it lies on), as six
     numbers, where its owners stand before the timeline: what follows a value, as that begins. Not `placed`: only how they turn
-    and scale it, and what follows a value does neither. `number`: how that is read, if not as it begins."""
+    and scale it, and what follows a value does neither. `number`: how that is read, if not as it begins. `sheet`: to those
+    of its card in the world also where that lies in the plane of the scene."""
     from palladion.ir import schema_fb as fb
+    from palladion.mobject.embed import _card_above
     from palladion.mobject.frame import linear_of
     from palladion.rig.reads import as_it_begins, is_scene
 
@@ -118,8 +121,8 @@ def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], p
             raise NotImplementedError(f"a {what} on {_named(node)}, whose place follows what is not known before the film ({e}): "
                                       f"{instead}") from None
 
-    m, n = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), node
-    while n is not None and not is_scene(n):
+    m, n, card = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), node, _card_above(node) if sheet else None
+    while n is not None and n is not card and not is_scene(n):
         if placed and n.parent is not None and n.parent.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer):
             raise NotImplementedError(f"a {what} on {_named(node)}, which a layout places: {instead}")
         if not placed and any(isinstance(v, Expr) for p in LINEAR for v in _base(n, p)):
