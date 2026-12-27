@@ -96,7 +96,7 @@ void csApart(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
 [numthreads(64, 1, 1)]
 void csApartLeft(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     int2 p;
-    const bool some = leftPixel(g.triangles, t.xy, 0u, 0u, p);
+    const bool some = leftPixel((uint*)g.read, t.xy, 0u, 0u, p);
     apart(lane, p, some && has(p) ? g.edge.Load(int3(p, 0)) : 0u);
 }
 // The tiles with such pixels in them or beside them: a thread each.
@@ -120,5 +120,32 @@ void csOpen(uint3 t : SV_DispatchThreadID) {
     }
     const uint2 most = ~0x80808080u, least = ~0x01010101u;  // all but the last pixel of each row, and all but the first
     const uint2 open = column[1] | (column[1] & most) << 1u | (column[1] & least) >> 1u | (column[0] & ~most) >> 7u | (column[2] & ~least) << 7u;
-    if (any(open != 0u)) openTiles()[listed(g.open, 1u, 1u)] = {t.x, 0u, open};
+    if (any(open != 0u)) ((EdgeTile*)(g.write + 1))[listed(g.write, 1u, 1u)] = {t.x, 0u, open};
+}
+// Of those pixels the ones whose samples and the nearest round them see more than one triangle: a tile's lie together in the list.
+groupshared uint groupMore[2], groupFrom;
+static const uint kEach = 32u;  // csEach's threads
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csPick(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint entry = gid.y * kEdgeRow + gid.x;
+    EdgeTile tile = {};
+    if (entry < g.read->count) tile = ((EdgeTile*)(g.read + 1))[entry];
+    const int2 p = cornerOf(tile.tile) + int2(lane & 7u, lane >> 3u);
+    if (lane < 2u) groupMore[lane] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (has2(tile.open, lane) && has(p)) {
+        uint id[16];
+        [ForceUnroll] for (uint k = 0; k < 16; ++k) id[k] = has(p + kNear[k].xy) ? loadMS(g.ids, p + kNear[k].xy, kNear[k].z) : ~0u;
+        bool more = false;
+        [ForceUnroll] for (uint k = 1; k < 16; ++k) more = more || (id[k] != id[0] && id[k] != ~0u);
+        if (more) InterlockedOr(groupMore[lane >> 5u], 1u << (lane & 31u));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint2 more = uint2(groupMore[0], groupMore[1]);
+    if (all(more == 0u)) return;
+    if (lane == 0u) groupFrom = listed(g.write, count2(more), kEach);
+    GroupMemoryBarrierWithGroupSync();
+    const uint to = groupFrom + rank2(more, lane);
+    if (has2(more, lane) && to < g.frame->pixels) pixelsOf(g.write)[to] = uint(p.x) | uint(p.y) << 16u;
 }

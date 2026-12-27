@@ -5,13 +5,13 @@
 // pixel gets the light of every surface in it by its area, as shares of 64 places, in the place of what four samples see:
 //
 //   1. "apart" takes the pixels whose samples show colours that a viewer tells apart, "open" the tiles of 8 x 8 pixels with
-//      such ones or beside them;
-//   2. "tile" does all the rest of a tile in one group and its own memory (edges_tile.slang): it lists the triangles there, those that its
-//      samples see and their neighbours in the mesh, finds which of them is nearest at each place of each pixel, and of whom each surface
-//      has its light: of the pixel's own samples that see it, or of the nearest that does. It keeps with the pixel's samples how much each
-//      one's surface has of it, and what no sample sees: five lights with their shares, for whoever reads the pixel
-//      (regions/area_record.slang). "tile many" does so for the few tiles with more triangles than that memory holds;
-//   3. "publish" says so in the view's textures.
+//      such ones or beside them, "pick" of their pixels those round which more than one triangle is seen;
+//   2. "each" finds in one thread which places of a pixel each surface has (edges_pixel.slang): it goes through the triangles there, those
+//      that the samples see and their neighbours in the mesh, and finds which of them is nearest at each place. "crowded" does so with a
+//      group for each of the few pixels with more triangles than a thread keeps;
+//   3. "lend" finds the light of a surface that no sample of its pixel sees: that of the nearest sample round it that does;
+//   4. "keep" puts it together. With the pixel's samples lies then which places each one's surface has, and what no sample sees: five lights
+//      with their places, for whoever reads the pixel (regions/area_record.slang).
 //
 // Nothing is lit again, and shaded only what no sample near sees, so the passes are the same for every kind of view: they
 // read its triangles, and which of them its samples see, and work on what it has stored. Glass and cards are folded over
@@ -37,10 +37,10 @@ using U = std::uint32_t;
 inline constexpr char kHalfLayout[] = "view3d.edges.half";
 
 /// Own slots after all of the node's, of which the first is `first`; and capacities after the node's.
-enum Slot : U { Tiles, Open, Many, Cleaned, Triangles, kSlots };
+enum Slot : U { Tiles, Open, Pixels, Crowded, Kept, Borrows, kSlots };
 std::vector<graph::SlotTemplate> slots();
 std::vector<std::string> capacities();
-inline constexpr U kCapacities = 2;
+inline constexpr U kCapacities = 1;
 
 /// Where the node keeps what the passes read. `counts`: the bytes before the passes' own part of the node's counters, which
 /// is sent to the GPU and read back with them; `report`: how many of them lie before the shaders' report.
@@ -52,7 +52,7 @@ struct Own {
   bool lit = false;
 };
 /// How many follow the resolve in the fragment, one after another.
-inline constexpr U kPasses = 9;
+inline constexpr U kPasses = 13;
 /// `resolve`: the uses that read surfaces, light and pictures are the resolve's own.
 std::vector<graph::PassTemplate> passes(const graph::NodeShape&, const Own&);
 
@@ -69,7 +69,7 @@ void put_counts(const graph::Sizes&, std::byte* to);
 void judge(graph::Judgement&, std::span<const std::byte> counts, U first);
 
 /// The pipelines, one after another in the executable. The modules are of a library of their own. `shades`: as put_frame's.
-inline constexpr U kPipelines = 6;
+inline constexpr U kPipelines = 8;
 void add_pipelines(graph::Executable&, bool shades);
 /// Of a frame: the bytes of the records before abi::EdgeFrame; whether it has films, and whether its resolve leaves pixels to Own::left.
 struct Now { std::uint64_t frame; bool films, left; };

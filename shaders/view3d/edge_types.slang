@@ -8,16 +8,16 @@ struct EdgeFrame {
     uint2* half;        // half planes over the 64 places, by the way they face and by how far the pixel's middle lies in
     float apart;        // from how much on what a pixel's samples show differs visibly (OKLab times 100)
     uint look;
-    uint triangles, pixels;  // the pools' room
+    uint pixels;        // the lists' room
     uint together;      // words from the end of this to the EdgeTogethers
     uint tables;        // words from the end of this
+    uint shades;        // whether a surface that no sample sees may be shaded as shade.slang does
     float2 depth;       // Lit::depth's
     float pixel;        // SurfaceCamera::pixel, and
     float perspective;  // its
-    uint shades;        // whether a surface that no sample sees may be shaded as shade.slang does
     float exposure;     // the finish's, by which the look sees the light (graph::look_param)
     float peak;         // the brightest that the display shows, in multiples of white
-    uint pad;
+    uint pad[2];
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
@@ -63,12 +63,13 @@ uint listed(EdgeList* list, uint more, uint per) {
     return n;
 }
 
-// After a view's report, and read back with it: how much of the pools was asked for.
+// After a view's report, and read back with it.
 struct EdgeCounts {
-    uint2 asked;  // of triangles and pixels
-    uint2 room;   // of the two
-    uint cut;     // tiles that have more triangles in reach than they may name
-    uint pad[3];
+    uint asked;    // the longest list of pixels,
+    uint room;     // where there is room for so many;
+    uint crowded;  // of them, those with more triangles than one thread keeps,
+    uint cut;      // and those with more than a group does: they stay as their samples have them
+    uint pad[4];
 };
 
 // For each tile of the view which of its pixels, row after row, have samples that differ visibly, two words. Then the open
@@ -77,29 +78,25 @@ struct EdgeTile {
     uint tile, pad;
     uint2 open;    // its pixels that may have to be cleaned
 };
-// The pixels that are cleaned, after their list and this:
-struct EdgeNamed { uint triangles, cut, pad[2]; };
-struct EdgeCleaned {
-    uint at;       // x | y << 16
-    uint edge;     // what the view's textures are to hold of it: where its record is,
-    uint2 ow, s;   // and its mean light, in halves
-    uint2 pad;
+// The pixels that get a record (regions/area_record.slang), after their list:
+struct EdgeKept {
+    uint at;    // x | y << 16
+    uint base;  // of the record, in words; ~0: the pool refused it
 };
-// A triangle over its tile: a side is a function of (x, y, 1), in pixels from the tile's corner, not below zero inside,
-// and `z` the raster's depth.
-struct EdgePlane {
-    float3 a;
-    uint id;
-    float3 b;
+EdgeKept* keptOf(EdgeList* list) { return (EdgeKept*)(list + 1); }
+// Their surfaces that none of their samples sees, after their list:
+struct EdgeBorrow {
+    uint2 places;  // of the pixel
+    uint at;
+    uint id;       // the triangle that has most of it, 0 for what lies behind all,
+    float3 z;      // its depth, a function of (x, y, 1) from the pixel's corner,
     uint draw;
-    float3 c;
-    uint flat;   // its own normal in 28 bits, on the side that its corners wind for: a tube's far wall faces the other way
-    float3 z;
-    uint flags;  // kPlane...
+    uint way;      // and its normal in 28 bits
+    uint base;
+    uint k;        // which of the pixel's
+    uint pad;
 };
-static const uint kPlaneOpen = 2u;    // the one across its side c is not named; twice this: a; four times: b
-static const uint kPlaneLast = 16u;   // there is none across its side c, where the mesh ends; and twice and four times this
-static const uint kPlaneLeaves = 1u;  // an image cuts holes into it, or it is a card's: a pixel with it stays as it is
+EdgeBorrow* borrowsOf(EdgeList* list) { return (EdgeBorrow*)(list + 1); }
 
 // The four words of each sample of a pixel that has no record of them: O.r O.g, O.b W, S.r S.g, S.b C (place_picture.slang).
 uint4 wordsOfPixel(float4 ow, float4 s) { return uint4(packHalf2(ow.r, ow.g), packHalf2(ow.b, ow.w), packHalf2(s.r, s.g), packHalf2(s.b, max(-s.a, 0.0))); }

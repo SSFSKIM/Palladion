@@ -59,79 +59,53 @@ TriangleRead readOf(uint id) {
     return r;
 }
 
-struct SetUp {
-    EdgePlane plane;   // `id` 0: it isn't drawn here
-    uint2 touch;       // the tile's pixels that it may touch
+// A triangle over a pixel: a side is a function of (x, y, 1), from the pixel's upper left corner on, not below zero inside.
+struct Tri {
+    float3 a, b, c;  // the sides across from its first corner, its second and its third
+    float3 z;        // the raster's depth
+    float3 way;      // its own normal, on the side that its corners wind for: a tube's far wall faces the other way
+    uint id, draw;
+    bool there;      // it is drawn and touches the pixel
     bool front;
+    bool leaves;     // an image cuts holes into it, or it is a card's: a pixel with it stays as it is
+    // The function of one of its sides, by the order in which the mesh has its neighbours.
+    float3 side(uint s) { return s == 0u ? c : s == 1u ? a : b; }
 };
-// A corner about a pixel's upper left corner, in pixels times w, so that a small or thin triangle keeps its sides.
+// The most that a side's function comes to in the pixel, and the least.
+float mostOf(float3 side) { return side.z + max(side.x, 0.0) + max(side.y, 0.0); }
+float leastOf(float3 side) { return side.z + min(side.x, 0.0) + min(side.y, 0.0); }
+// A corner about the pixel's, in pixels times w, so that a small or thin triangle keeps its sides.
 float3 aboutPixel(float4 q, int2 p) {
     const float2 px = 2.0 / pictureSize();
     return float3((q.xy - (float2(p) * px * float2(1.0, -1.0) + float2(-1.0, 1.0)) * q.w) * float2(1.0, -1.0) / px, q.w);
 }
-// Whether a triangle's corners wind as a front face's do.
-bool frontOf(TriangleRead r, int2 corner) {
-    float3 v[3];
-    [ForceUnroll] for (uint k = 0; k < 3; ++k) v[k] = aboutPixel(clipAt(g.shaded->step, r.place.point(r.p[k])), corner);
-    return dot(v[0], cross(v[1], v[2])) < 0.0;
-}
-SetUp setUp(uint id, TriangleRead r, int2 corner) {
-    const Numbered n = r.n;
-    SetUp o = {};
-    o.plane.id = 0u, o.touch = 0u;
-    if (!hasSides(n.chunk)) {
-        o.plane.id = id, o.plane.draw = n.chunk.draw, o.plane.flags = kPlaneLeaves;
-        o.plane.a = o.plane.b = o.plane.c = float3(0.0, 0.0, 1.0), o.plane.z = 0.0;
-        o.touch = ~0u;
-        return o;
+Tri over(uint id, TriangleRead r, int2 pixel) {
+    const Chunk chunk = r.n.chunk;
+    Tri t = {};
+    t.id = id, t.draw = chunk.draw;
+    if (!hasSides(chunk)) {
+        t.there = t.leaves = true;
+        return t;
     }
-    const Placed place = r.place;
-    const float3 p[3] = r.p;
-    float3 v[3];
-    float3 z;
+    float3 v[3], z;
     [ForceUnroll] for (uint k = 0; k < 3; ++k) {
-        const float4 q = clipAt(g.shaded->step, place.point(p[k]));
-        v[k] = aboutPixel(q, corner), z[k] = q.z;
+        const float4 q = clipAt(g.shaded->step, r.place.point(r.p[k]));
+        v[k] = aboutPixel(q, pixel), z[k] = q.z;
     }
-    float3 a = cross(v[1], v[2]), b = cross(v[2], v[0]), c = cross(v[0], v[1]);
+    const float3 a = cross(v[1], v[2]), b = cross(v[2], v[0]), c = cross(v[0], v[1]);
     const float all3 = dot(v[0], a);
-    // y runs down here, so what winds as a front face does has its sign turned.
-    const bool front = all3 < 0.0;
-    if (all3 == 0.0) return o;
-    o.front = front;
-    if ((n.chunk.places & kFlagDoubleSided) == 0u && front == place.mirrored) return o;
-    const float3 flat = place.normal(cross(p[1] - p[0], p[2] - p[0]));
-    const float3 own = flat / max(length(flat), 1e-30);
+    t.front = all3 < 0.0;  // y runs down here, so what winds as a front face does has its sign turned
+    if (all3 == 0.0 || ((chunk.places & kFlagDoubleSided) == 0u && t.front == r.place.mirrored)) return t;
     const float by = 1.0 / all3;
-    a *= by, b *= by, c *= by;
-    o.plane.a = a, o.plane.b = b, o.plane.c = c, o.plane.z = a * z.x + b * z.y + c * z.z;
-    o.plane.id = id, o.plane.draw = n.chunk.draw, o.plane.flat = octahedral(own, 14), o.plane.flags = (n.chunk.looks >> 2u & kCutKind) != 0u ? kPlaneLeaves : 0u;
-
-    // Where the corner of a pixel that lies furthest in is inside each side.
-    uint2 columns = uint2(0u, 7u), rows = columns;
+    t.a = a * by, t.b = b * by, t.c = c * by, t.z = t.a * z.x + t.b * z.y + t.c * z.z;
+    t.there = mostOf(t.a) >= 0.0 && mostOf(t.b) >= 0.0 && mostOf(t.c) >= 0.0;
+    // A thin one's sides meet far out: no further than its corners.
     if (min(v[0].z, min(v[1].z, v[2].z)) > 0.0) {
         const float2 e = v[0].xy / v[0].z, f = v[1].xy / v[1].z, h = v[2].xy / v[2].z;
-        const float2 low = min(e, min(f, h)) - 1e-3, high = max(e, max(f, h)) + 1e-3;
-        if (any(high < 0.0) || any(low >= 8.0)) return o;
-        const uint2 from = uint2(clamp(low, 0.0, 7.0)), last = uint2(clamp(high, 0.0, 7.0));
-        columns = uint2(from.x, last.x), rows = uint2(from.y, last.y);
+        t.there = t.there && all(max(e, max(f, h)) >= -1e-3) && all(min(e, min(f, h)) <= 1.0 + 1e-3);
     }
-    const float3 most = float3(a.z + max(a.x, 0.0) + max(a.y, 0.0), b.z + max(b.x, 0.0) + max(b.y, 0.0), c.z + max(c.x, 0.0) + max(c.y, 0.0));
-    // Row by row: from where on and up to where every side lets a pixel in.
-    const float3 across = float3(a.x, b.x, c.x), down = float3(a.y, b.y, c.y), by_x = -1.0 / across;
-    uint2 touch = 0u;
-    [ForceUnroll] for (uint y = 0; y < 8; ++y) {
-        const float3 row = most + down * float(y), at_x = row * by_x;
-        const float low = max(across.x > 0.0 ? at_x.x : 0.0, max(across.y > 0.0 ? at_x.y : 0.0, across.z > 0.0 ? at_x.z : 0.0));
-        const float high = min(across.x < 0.0 ? at_x.x : 7.0, min(across.y < 0.0 ? at_x.y : 7.0, across.z < 0.0 ? at_x.z : 7.0));
-        if (any(across == 0.0 && row < 0.0) || !(low <= 7.0) || !(high >= 0.0)) continue;
-        const uint from = uint(ceil(max(low - 1e-3, 0.0))), last = uint(min(high + 1e-3, 7.0));
-        if (from <= last) touch[y >> 2u] |= ((2u << last) - (1u << from)) << (8u * (y & 3u));
-    }
-    // A thin one's sides meet far out: no further than its corners.
-    const uint row = ((2u << columns.y) - (1u << columns.x)) * 0x01010101u;
-    const uint2 to8 = uint2(rows.y >= 3u ? ~0u : (1u << (8u * rows.y + 8u)) - 1u, rows.y >= 7u ? ~0u : rows.y >= 4u ? (1u << (8u * rows.y - 24u)) - 1u : 0u);
-    const uint2 from8 = uint2(rows.x >= 4u ? 0u : ~0u << (8u * rows.x), rows.x >= 4u ? ~0u << (8u * rows.x - 32u) : ~0u);
-    o.touch = touch & row & to8 & from8;
-    return o;
+    const float3 flat = r.place.normal(cross(r.p[1] - r.p[0], r.p[2] - r.p[0]));
+    t.way = flat / max(length(flat), 1e-30);
+    t.leaves = (chunk.looks >> 2u & kCutKind) != 0u;
+    return t;
 }

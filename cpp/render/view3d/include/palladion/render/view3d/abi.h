@@ -218,11 +218,9 @@ static_assert(sizeof(Resolve) == 120);
 struct EdgeFrame {
   std::uint64_t half;
   float apart;
-  std::uint32_t look, triangles, pixels, together, tables;
-  float depth[2], pixel, perspective;
-  std::uint32_t shades;
-  float exposure, peak;
-  std::uint32_t pad;
+  std::uint32_t look, pixels, together, tables, shades;
+  float depth[2], pixel, perspective, exposure, peak;
+  std::uint32_t pad[2];
 };
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {
@@ -236,18 +234,18 @@ struct EdgeTogether {
 };
 static_assert(sizeof(EdgeTogether) == 16);
 struct EdgeCounts {
-  std::uint32_t asked[2], room[2], cut, pad[3];  // of triangles and pixels
+  std::uint32_t asked, room, crowded, cut, pad[4];
 };
 static_assert(sizeof(EdgeCounts) == 32);
 struct Edges {
-  std::uint64_t shaded, frame, tiles, open, many, cleaned, triangles, report;
+  std::uint64_t shaded, frame, tiles, read, write, kept, borrows, counts, report;
   std::uint32_t from, to;
   std::uint64_t films, store, ow, s, edge, ids;
 };
-static_assert(sizeof(Edges) == 120);
-struct EdgesPublish {
-  std::uint64_t frame, counts, cleaned, ow, s, edge;
+static_assert(sizeof(Edges) == 128);
+struct EdgesKeep {
+  std::uint64_t frame, kept, store, ow, s, edge;
 };
-static_assert(sizeof(EdgesPublish) == 48);
+static_assert(sizeof(EdgesKeep) == 48);
 
 }  // namespace palladion::render::view3d::abi

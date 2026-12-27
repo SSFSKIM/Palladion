@@ -165,7 +165,7 @@ void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, b
 }
 
 #ifdef VIEW_AREAS
-// The same of a pixel by area, whose lights end as these (edges_store.slang has stored it, and what it shows beside its mean light is
+// The same of a pixel by area, whose lights end as these (edges_pixel.slang has stored it, and what it shows beside its mean light is
 // no longer so).
 void storeAreas(uint4 words[4], uint4 fifth, uint edge, int2 p, uint front) {
     uint4* record = recordAt(edge);
@@ -189,7 +189,7 @@ void storeAreas(uint4 words[4], uint4 fifth, uint edge, int2 p, uint front) {
     if (differ) {
         [ForceUnroll] for (uint k = 0; k < 4; ++k) record[k] = words[k];
         record[kAreaFifth] = fifth;
-        record[kAreaShares].z &= ~kHasGap;
+        record[kAreaGap].w &= ~kHasGap;
         ow = roundHalf4(ow / all), sm = roundHalf3(sm / all), sent /= all;
     } else {
         const float2 last = unpackHalf2(first.w);

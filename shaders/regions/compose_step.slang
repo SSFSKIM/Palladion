@@ -156,7 +156,7 @@ bool wholeWithGap(View view, uint2 xy, StoredPlaces stored, bool even, out Parts
     if (!even) return false;
     if (stored.lights == 5u) {
         const uint4 w = stored.samples[kAreaGap];
-        if ((stored.samples[kAreaShares].z & kHasGap) == 0u) return false;
+        if ((w.w & kHasGap) == 0u) return false;
         gap = asfloat(w.xyz);
     } else if (!gapOf(stored.samples, gap)) return false;
     p = wholeOf(view, xy);

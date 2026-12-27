@@ -1,18 +1,25 @@
-// A pixel whose edges are drawn by area (view3d/edges_store.slang). Its four samples stay what they see. Beside them stands how
-// much of the pixel each one's surface has, shared among the samples that see it, and as a fifth light what no sample sees, with
-// its own share. That is all there is to know of such a pixel: whoever wants its light or its picture, whatever look he has and
-// whatever lies over it, adds up five lights by their shares, and an ordinary pixel is one whose shares are a quarter each.
+// A pixel whose edges are drawn by area (view3d/edges_pixel.slang). Its four samples stay what they see. Beside them stands which places of
+// the pixel each one's surface covers, and as a fifth light what no sample sees, with the places that are left. That is all there is to know
+// of such a pixel: whoever wants its light or its picture, whatever look he has and whatever lies over it, adds up five lights by their
+// shares, and an ordinary pixel is one whose shares are a quarter each. Whoever looks at a place of it takes the light whose surface is there.
 //
-// Its record is as long as two others, and its `edge` has the top bit: a reader of ordinary records alone finds none there, and
+// Its record is as long as three others, and its `edge` has the top bit: a reader of ordinary records alone finds none there, and
 // takes the pixel's mean, which is that of the areas.
 #pragma once
 static const uint kByArea = 1u << 31u;
-static const uint kAreaWords = 32u;
-// By four words: the four samples, the fifth light in their form, the shares, and:
-static const uint kAreaFifth = 4u, kAreaShares = 5u;
+static const uint kAreaWords = 48u;
+// By four words: the four samples, the fifth light in their form, and two of places: 64 bits for each sample, by coverage2d's
+// sample_layout.h, none for one whose surface an earlier sample sees too. Then:
+static const uint kAreaFifth = 4u, kAreaPlaces = 5u;
 // what the pixel shows beside the picture of its mean light under the frame's look, for whoever shows it as it stands
-// (place_picture.slang). Whoever changes the lights takes the mark for it away.
-static const uint kAreaGap = 6u, kHasGap = 1u << 18u;
+// (place_picture.slang). Whoever changes the lights takes the mark for it away. After its three numbers a word of bits: for each of the four
+// samples the first of them that sees the same surface, two each; the sample nearest to what none sees; and that mark.
+static const uint kAreaGap = 7u, kAreaNearest = 8u, kHasGap = 1u << 10u;
+// And whose each light is, for whoever takes one to where its surface was at another moment: of the four samples the draw they see, and one,
+// or 0 for what lies behind all; the raster's depth there; and both of the fifth light, in the middle of its places.
+static const uint kAreaDraws = 8u, kAreaDepths = 9u, kAreaFifthOf = 10u;
+// While it is made: which of its samples' surfaces has most, and which lights have been lent (view3d/edges_pixel.slang, `list`).
+static const uint kAreaLargest = 11u, kAreaLent = 11u;
 
 struct AreaShares {
     float4 own;    // of the four samples
@@ -20,12 +27,19 @@ struct AreaShares {
     uint nearest;  // and the sample that is nearest to that
     uint surface;  // for each of the four the first of them that sees the same surface, two bits each
 };
-AreaShares areaShares(uint4* record) {
-    const uint4 w = record[kAreaShares];
-    const AreaShares s = { float4(unpackHalf2(w.x), unpackHalf2(w.y)), unpackHalf2(w.z).x, w.z >> 16u & 3u, w.z >> 19u & 255u };
-    return s;
+AreaShares sharesOf(uint4 a, uint4 b, uint bits) {
+    const uint4 places = uint4(countbits(a.x) + countbits(a.y), countbits(a.z) + countbits(a.w), countbits(b.x) + countbits(b.y), countbits(b.z) + countbits(b.w));
+    // Of a surface that several samples see each has as much.
+    const uint4 whose = bits >> uint4(0u, 2u, 4u, 6u) & 3u;
+    uint4 users = 0u;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) users += select(whose == whose[s], uint4(1u), uint4(0u));
+    AreaShares to;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) to.own[s] = float(places[whose[s]]) / float(64u * users[s]);
+    to.fifth = float(64u - min(places.x + places.y + places.z + places.w, 64u)) / 64.0;
+    to.nearest = bits >> kAreaNearest & 3u, to.surface = bits & 255u;
+    return to;
 }
-uint4 packShares(AreaShares s, bool gap) { return uint4(packHalf2(s.own.x, s.own.y), packHalf2(s.own.z, s.own.w), packHalf2(s.fifth, 0.0) | s.nearest << 16u | (gap ? kHasGap : 0u) | s.surface << 19u, 0u); }
+AreaShares areaShares(uint4* record) { return sharesOf(record[kAreaPlaces], record[kAreaPlaces + 1u], record[kAreaGap].w); }
 
 // What of each is let through by an overlay that covers `b` at the samples and `a` of the pixel. It lies over the surfaces of the
 // samples that it covers, over what no sample sees as it does over the sample nearest to that, and over no more of them than `a`.

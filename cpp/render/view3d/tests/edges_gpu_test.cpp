@@ -290,7 +290,7 @@ TEST_F(Edges, TheirLightIsTheAreasToWhoeverReadsIt) {
     };
     std::array<double, 2> rms{};
     double ground = 0, sheet_light = 0;
-    for (const float contrast : {0.f, 16.f}) {
+    for (const float contrast : {0.f, 2.f}) {  // what the film adds takes contrast away
       std::vector<Picture> p;
       ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth, .height = kHeight, .edges = contrast, .measured = true}, {0}, p));
       if (IsSkipped()) return;
