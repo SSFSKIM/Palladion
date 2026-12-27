@@ -111,5 +111,6 @@ The regular picture raster makes the three pictures, at most 32 cells along the 
 
 - Figures as givers: a red dress on a white wall.
 - A form that isn't flat as a giver (a vault, a lampshade): it is cut into planes.
+- The haze that `set_glow` draws round a sign, in the light the sign gives: by itself that is the sign's own colours, and `strength=` says the rest.
 - Air: a shaft of light between the window and the patch, glow round a sign in fog. The field is worked out over surfaces; over sheets that stand in the air it is the same sum.
 - Drawings on C4's planes, and solids and drawings that light one another: a giver is a picture on a plane in space, whoever drew it.
