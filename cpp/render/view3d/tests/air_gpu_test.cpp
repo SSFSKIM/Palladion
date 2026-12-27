@@ -340,7 +340,7 @@ struct Drawer {
   std::shared_ptr<const Pipelines> pl;
   Drawer(gpu::Device& device, const Meshes& m) : d(device), meshes(m), store(device) {
     std::string why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
   }
   void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const Ask& ask, std::vector<std::uint8_t>& out) {
@@ -647,7 +647,7 @@ TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
   std::string why;
   draw.reg = with.freeze(&why);
   ASSERT_TRUE(draw.reg) << why;
-  draw.pl = Pipelines::warm(*draw.reg, *dev, nullptr, &why);
+  draw.pl = Pipelines::begin(*draw.reg, *dev, nullptr, &why, 0);
   ASSERT_TRUE(draw.pl) << why;
   AirShot s{{{{2.2, 1.4, -1}, .8, .9, {0, 0, 0, 1}, true, {.9f, .5f, .2f}}},
             {density(Kind::Haze, true, kScene, {.1f, .12f, .16f}, .05f, {}), density(Kind::Halo, false, kScene, {1, .7f, .3f}, 2, placed({-1.2, .2, 1}, {3, 3, 3}), .1f)},
