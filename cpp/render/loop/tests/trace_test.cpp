@@ -5329,7 +5329,7 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
 }
 
 // A frame may be drawn again once for each of its stages, eight times (Config::retryLimit). One that shows another frame has
-// that one's stages too, so twice as often.
+// that one's stages too, so twice as often, and one that never fits ends by name then.
 TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
   struct Showing : JobSource {
     std::shared_ptr<ShotSource> of;
@@ -5340,14 +5340,15 @@ TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
       return d;
     }
   };
-  for (const std::size_t pictures : {1u, 2u}) {
-    SCOPED_TRACE(pictures);
+  struct Case { std::size_t pictures; std::uint32_t short_of, draws; Failure end; };
+  for (const auto [pictures, short_of, drawn, end] : {Case{1, 11, 9, Failure::RetryLimit}, Case{2, 11, 12, Failure::None}, Case{2, UINT32_MAX, 17, Failure::RetryLimit}}) {
+    SCOPED_TRACE(testing::Message() << pictures << " frames, too small " << short_of << " times");
     std::atomic<std::uint32_t> draws{0};
     ShotRig w;
-    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+    w.r.gpu->decide = [&, short_of](const std::vector<SubmittedSegment>&) {
       Decision d;
       const std::uint32_t n = draws++;
-      d.overflow = n < 11;
+      d.overflow = n < short_of;
       d.scale = 64 * (n + 1);
       return d;
     };
@@ -5359,8 +5360,8 @@ TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
     j.source = source;
     w.r.engine->add(std::move(j));
     ASSERT_TRUE(w.r.engine->wait(1, 30s));
-    EXPECT_EQ(w.r.engine->failure(1), pictures == 1 ? Failure::RetryLimit : Failure::None) << w.r.engine->failureText(1);
-    EXPECT_EQ(draws, pictures == 1 ? 9u : 12u);
+    EXPECT_EQ(w.r.engine->failure(1), end) << w.r.engine->failureText(1);
+    EXPECT_EQ(draws, drawn);
   }
 }
 
