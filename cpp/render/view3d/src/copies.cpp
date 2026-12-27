@@ -56,9 +56,9 @@ Fragment plan(const NodeShape& node) {
   };
   pass("copies.test", with_rows({in(Input), in(Draws), {SlotRef::own(Scratch), Write, cs}}), "units", 48'000'000);
   pass("copies.blocks", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
-  pass("copies.starts", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, nullptr, 0);
+  pass("copies.starts", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}, {SlotRef::output(Port::Main), Write, cs}}, nullptr, 0);
   pass("copies.before", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
-  pass("copies.write", with_rows({in(Input), in(Scratch), in(Draws), {SlotRef::output(Port::Main), Write, cs}}), "units", 48'000'000);
+  pass("copies.write", with_rows({in(Input), in(Scratch), in(Draws), {SlotRef::output(Port::Main), ReadWrite, cs}}), "units", 48'000'000);
   pass("copies.arguments", {in(Input), in(Scratch), {SlotRef::output(Port::Main), ReadWrite, cs}}, nullptr, 0);
   f.passes[Pass::Test].table = f.passes[Pass::Write].table = Draws;
   return f;
@@ -200,7 +200,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   }
   for (; kind < 4; ++kind) h.first_unit[kind + 1] = U(units), h.first_chunk[kind + 1] = U(chunks);
   h.draws = U(out->draws.size()), h.units = U(units), h.places = U(places);
-  h.chunks_at = 20;  // after the arguments of four draws and kCopiesShown
+  h.chunks_at = abi::kCopiesChunks;
   const Bytes at = (h.chunks_at + chunks * (sizeof(abi::Chunk) / 4) + 3) & ~Bytes(3);
   if (at > UINT32_MAX) throw std::invalid_argument("copies: too many triangles to list");
   h.places_at = U(at);

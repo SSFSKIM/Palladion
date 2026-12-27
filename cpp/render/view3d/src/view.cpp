@@ -1522,11 +1522,21 @@ void draw_copies(const RecordContext& c, gpu::PassEncoder& e, const raster_step:
   const Copies& all = Copies::of_frame(c.frame, f);
   const U product = c.uses[surface_uses(c, first).back()][0];
   std::swap(push.chunks, push.others);
+  const bool turned = std::ranges::any_of(f.view3d.steps, &StepUniforms::mirrored);
   for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::Fading, Kind::Glass}) {
     if (all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1] || !drawn(which, kind)) continue;
-    const bool images = std::ranges::any_of(f.view3d.list->copied, [&](const auto& d) { return d.kind == kind && f.view3d.list->images(d.draw) != DrawList::Images::None; });
+    const auto any = [&](auto&& is) { return std::ranges::any_of(f.view3d.list->copied, [&](const auto& d) { return d.kind == kind && is(d.draw); }); };
+    const bool images = any([&](U draw) { return f.view3d.list->images(draw) != DrawList::Images::None; });
     push.first = (f.chunk_count() + all.head.first_chunk[U(kind)]) << push.bits;
-    e.drawIndirect(kind == Kind::Holes ? pipelines.cut : images ? pipelines.images : pipelines.whole, &push, sizeof push, product, U(kind) * 16);
+    gpu::Pipeline* const asking = kind == Kind::Holes ? pipelines.cut : images ? pipelines.images : pipelines.whole;
+    if (pipelines.facing && !turned && !any([&](U draw) { return (f.view3d.list->flags[draw] & kFlagDoubleSided) != 0; })) {  // whether a copy mirrors the GPU knows: one of the two draws nothing
+      e.cull(gpu::CullFaces::Back);
+      e.drawIndirect(kind == Kind::Holes ? pipelines.cut : images ? pipelines.facing_images : pipelines.facing, &push, sizeof push, product, 4 * abi::kCopiesFacing + U(kind) * 16);
+      e.cull(gpu::CullFaces::None);
+      e.drawIndirect(asking, &push, sizeof push, product, 4 * abi::kCopiesAsking + U(kind) * 16);
+    } else {
+      e.drawIndirect(asking, &push, sizeof push, product, U(kind) * 16);
+    }
     if (auto* counts = regions::CounterScope::current()) ++counts->view_draws;
   }
 }
