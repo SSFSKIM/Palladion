@@ -103,6 +103,7 @@ TEST(SoundClip, ItsGainIsBaked) {
     kind.Set(S::TrackerT{});
     const std::uint32_t door = p.add(std::move(kind), 0, "Tracker");
     p.pkg->composition->sounds[0]->gain_of = door;
+    p.base(door, S::PropertyId::Value, et::constant({-120, 0}));
     p.tween(door, S::PropertyId::Value, 1, et::constant({-120, 0}), et::constant({most, 0}));
     return ir::build_package(p.wire(), d);
   };

@@ -410,7 +410,8 @@ TEST_F(Assembly, AStemGoesRound) {
     ASSERT_TRUE(mix({ramp}, 2 * kS, {}, &m, &error)) << error;
     EXPECT_EQ(m.played[0], 0.25);
     for (const int64_t k : {0, 1, 1439, 1440, 6239, 6240, 11999}) EXPECT_NEAR(m.samples[size_t(48000 + k)], double((3360 + k) % kHeld) / 9600, 1e-5) << k;
-    EXPECT_EQ(m.samples[47999], 0), EXPECT_EQ(m.samples[60000], 0) << "it is over where it is said to be";
+    EXPECT_EQ(m.samples[47999], 0);
+    EXPECT_EQ(m.samples[60000], 0) << "it is over where it is said to be";
     // Begun later in its file by a whole number of rounds it is the same: an effect whose start lies before the film.
     Mix later;
     ramp.from += 3 * kS / 10;
