@@ -164,7 +164,7 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # P3 (schemas 87 to 89; N1's read of it is owed): a scene with loose things has a read graph even where no node reads another, for whether
 # anything that a run reads is seen by the steps (check_bake_reads); a property may have a value of a table's named row, which changes as the
 # time goes (validate.cpp rows_that_move), and its step waits for where the table stands. A mesh of samples that a run gives is a mesh of samples.
-read_graph	4c7d7078b32e14de3a4ef440a2f63a8f
+read_graph	69a894ab11ee958627cf641735f364cb
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
