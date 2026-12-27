@@ -2,15 +2,17 @@
 # docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md, M3). They were compiled when the package was built; the
 # engine registers their code over its own kinds when the package opens, by the route expression surfaces take
 # (cpp/render/exprnodes), and nothing here compiles any.
-pld_library(pld_render_package SOURCES src/package.cpp src/node.cpp src/fields.cpp src/held.cpp
+pld_library(pld_render_package SOURCES src/package.cpp src/node.cpp src/fields.cpp src/held.cpp src/rows.cpp
   PUBLIC_DEPS pld_graph pld_gpu pld_scene pld_render_context pld_render_pictures DEPS pld_shaderc_code pld_shaderc_messages pld_fields_shaders)
 
 # Its scene is built as an author's is. Those of PackageGpu draw it: on lavapipe, a Linux GPU or Metal.
 pld_test(pld_render_package_test SOURCES tests/package_test.cpp DEPS pld_render_package pld_daemon_build pld_shaderc pld_shaderc_code pld_eval_testing pld_motion_composite pld_gpu_testkit
   LABELS gpu)
 target_include_directories(pld_render_package_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
+# Rows by a shader, whose kernel is run on buffers alone.
+pld_test(pld_render_rows_test SOURCES tests/rows_test.cpp DEPS pld_render_package pld_shaderc pld_motion_composite pld_gpu_testkit LABELS gpu)
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_render_package_test PROPERTIES ENVIRONMENT
+  set_tests_properties(pld_render_package_test pld_render_rows_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 

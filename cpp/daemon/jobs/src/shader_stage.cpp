@@ -33,9 +33,10 @@ using Reply = std::shared_ptr<const W::ReplyT>;
 
 // The messages' numbers are the schema's (shaderc.fbs).
 static_assert(int(S::ShaderFieldType::Float) == 0 && int(S::ShaderFieldType::Bool) == 3 && int(S::ShaderFieldType::Texture) == 4 &&
-              int(S::ShaderFieldType::TextureUint) == 5 && int(S::ShaderFieldType::Sampler) == 6 && int(S::ShaderFieldType::Field1) == 7 && int(S::ShaderFieldType::Field3) == 9);
+              int(S::ShaderFieldType::TextureUint) == 5 && int(S::ShaderFieldType::Sampler) == 6 && int(S::ShaderFieldType::Field1) == 7 && int(S::ShaderFieldType::Field3) == 9 &&
+              int(S::ShaderFieldType::Points) == 10 && int(S::ShaderFieldType::Eye) == 11);
 static_assert(int(S::ShaderPoint::DataTexel) == 0 && int(S::ShaderPoint::FrameEffect) == 1 && int(S::ShaderPoint::FrameFilter) == 2 &&
-              int(S::ShaderPoint::SurfaceMaterial) == 3 && int(S::ShaderPoint::PaintedSurface) == 4 && int(S::ShaderPoint::Paint) == 5 && int(S::ShaderPoint::AlongRay) == 6 && int(S::ShaderPoint::Matter) == 7);
+              int(S::ShaderPoint::SurfaceMaterial) == 3 && int(S::ShaderPoint::PaintedSurface) == 4 && int(S::ShaderPoint::Paint) == 5 && int(S::ShaderPoint::AlongRay) == 6 && int(S::ShaderPoint::Matter) == 7 && int(S::ShaderPoint::DataRow) == 8);
 static_assert(int(S::TexelFormat::Half) == 0 && int(S::TexelFormat::Half4) == 2 && int(S::TexelFormat::Float) == 3 && int(S::TexelFormat::Uint) == 6 && int(S::TexelFormat::Uint4) == 8);
 
 std::atomic<std::uint64_t> g_asked{0};
@@ -246,17 +247,17 @@ std::uint64_t ShaderStage::asked() { return g_asked.load(std::memory_order_relax
 
 ShaderStage::ShaderStage(ir::PackageBuild& build) {
   const S::Composition& comp = *build.view().composition();
-  std::set<std::tuple<ir::Hash, std::string, ir::Hash, bool, bool, bool, bool, bool, bool>> had;
+  std::set<std::tuple<ir::Hash, std::string, ir::Hash, bool, bool, bool, bool, bool, bool, bool>> had;
   std::optional<eval::Graph> whole;
   keys_.resize(comp.nodes()->size());
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i) {
     const S::Shader* s = comp.nodes()->Get(i)->kind_as_Shader();
     if (!s) continue;
-    const bool texel = s->point() == S::ShaderPoint::DataTexel, material = is_material(s->point()), space = s->point() == S::ShaderPoint::AlongRay, matter = s->point() == S::ShaderPoint::Matter, paint = s->point() == S::ShaderPoint::Paint;
+    const bool texel = s->point() == S::ShaderPoint::DataTexel, material = is_material(s->point()), space = s->point() == S::ShaderPoint::AlongRay, matter = s->point() == S::ShaderPoint::Matter, paint = s->point() == S::ShaderPoint::Paint, rows = s->point() == S::ShaderPoint::DataRow;
     const ir::Hash hash = ir::blake3(build.resource(s->source()->index()));  // two nodes may hold one text twice
     const std::vector<eval::FieldFormula> formulas = eval::formulas_of(comp, i, whole);
     const ir::Hash key = keys_[i] = eval::formula_key(formulas);
-    if (!had.insert({hash, s->type_name()->str(), key, texel, texel && full(s->format()), material, paint, space, matter}).second) continue;
+    if (!had.insert({hash, s->type_name()->str(), key, texel, texel && full(s->format()), material, paint, space, matter, rows}).second) continue;
     Source& x = sources_.emplace_back();
     x.source = s->source()->index();
     x.hash = hash;
@@ -264,7 +265,7 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
     x.formulas = key;
     x.texel = texel;
     x.full = texel && full(s->format());
-    x.material = material, x.space = space, x.matter = matter, x.paint = paint;
+    x.material = material, x.space = space, x.matter = matter, x.paint = paint, x.rows = rows;
     x.node = i;
     auto q = std::make_shared<W::RequestT>();
     q->compile = std::make_unique<W::CompileT>();
@@ -282,6 +283,7 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
     q->compile->paint = x.paint;
     q->compile->space = x.space;
     q->compile->matter = x.matter;
+    q->compile->rows = x.rows;
     if (matter) q->compile->seed = scene::shader_seed(hash, x.type);
     q->compile->frame_height = comp.frame_size() ? comp.frame_size()->y() : 8;
     q->compile->metal = true;
@@ -372,11 +374,13 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
       r.texture_reads = c.texture_reads;
       r.reads = c.reads;
       r.lamps = c.lamps;
-      for (const auto& f : c.fields) {
-        auto& o = *r.fields.emplace_back(std::make_unique<S::ShaderFieldT>());
-        o.name = f->name, o.type = S::ShaderFieldType(f->type), o.size = f->size, o.elements = f->elements, o.color = f->color;
-        if (f->ranged) o.range = std::make_unique<S::Vec2>(f->low, f->high);
-      }
+      r.run = c.run;
+      for (const auto& [from, to] : {std::pair{&c.fields, &r.fields}, {&c.outputs, &r.outputs}})
+        for (const auto& f : *from) {
+          auto& o = *to->emplace_back(std::make_unique<S::ShaderFieldT>());
+          o.name = f->name, o.type = S::ShaderFieldType(f->type), o.size = f->size, o.elements = f->elements, o.color = f->color;
+          if (f->ranged) o.range = std::make_unique<S::Vec2>(f->low, f->high);
+        }
     }
     for (const auto& code : c.codes) {
       auto& o = *rows[at->second]->codes.emplace_back(std::make_unique<S::ShaderCodeT>());
@@ -401,7 +405,7 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
     const ir::Hash hash = ir::blake3(build.resource(s->source->index()));
     const auto x = std::find_if(sources_.begin(), sources_.end(), [&](const Source& y) {
       return y.hash == hash && y.type == s->type_name && y.formulas == keys_[i] && y.texel == (s->point == S::ShaderPoint::DataTexel) && y.full == (y.texel && full(s->format)) &&
-             y.space == (s->point == S::ShaderPoint::AlongRay) && y.matter == (s->point == S::ShaderPoint::Matter) && y.material == is_material(s->point) && y.paint == (s->point == S::ShaderPoint::Paint);
+             y.space == (s->point == S::ShaderPoint::AlongRay) && y.matter == (s->point == S::ShaderPoint::Matter) && y.material == is_material(s->point) && y.paint == (s->point == S::ShaderPoint::Paint) && y.rows == (s->point == S::ShaderPoint::DataRow);
     });
     const W::CompiledT& c = *x->got->compiled;
     s->source = std::make_unique<S::ResourceRef>(x->source);  // the one its row names
@@ -424,7 +428,7 @@ const ShaderStage::Source* ShaderStage::source_of(const ir::Container& package, 
   const S::BakedShader& row = *package.package()->baked()->shaders()->Get(c.shader);
   const auto i = std::find_if(sources_.begin(), sources_.end(), [&](const Source& x) {
     return x.type == row.type_name()->string_view() && x.formulas == eval::key_of(row.formula_key()) && x.texel == (c.point == S::ShaderPoint::DataTexel) && x.full == (x.texel && full(c.format)) &&
-           x.material == is_material(c.point) && x.space == (c.point == S::ShaderPoint::AlongRay) && x.matter == (c.point == S::ShaderPoint::Matter) && x.paint == (c.point == S::ShaderPoint::Paint) &&
+           x.material == is_material(c.point) && x.space == (c.point == S::ShaderPoint::AlongRay) && x.matter == (c.point == S::ShaderPoint::Matter) && x.paint == (c.point == S::ShaderPoint::Paint) && x.rows == (c.point == S::ShaderPoint::DataRow) &&
            x.hash == package.resources[row.source()->index()].hash;
   });
   return i == sources_.end() ? nullptr : &*i;

@@ -23,6 +23,7 @@ table Compile {
   seed:uint;           // and its random numbers' source, which is in the code (scene/hashes.h, shader_seed)
   paint:bool;          // a shape's
   formulas:[Formula];  // for each field of Params that is a formula and is given
+  rows:bool;           // what gives rows of a table
 }
 
 table Field {
@@ -60,6 +61,11 @@ table Compiled {
   /// for any other.
   places:[Code];
   examined_place:[ubyte];
+  /// Of what gives rows: how many a call gives, the fields of its Row, and whether it says itself which are there (`there`); else the
+  /// engine does.
+  run:uint = 1;
+  outputs:[Field];
+  says_there:bool;
 }
 
 /// What a shader is tried on.
@@ -118,7 +124,19 @@ table Check {
                             // coordinates and its greatest; none: everywhere
   tables:[CheckTable];
   extent_known:bool = true;  // of a Matter: whether `box` holds all the bodies that it is in
+  /// Of what gives rows: Compiled's; the calls that the longest table takes; its meshes by the fields that are Points, and what each
+  /// output is held between by the scene.
+  run:uint = 1;
+  outputs:[Field];
+  says_there:bool;
+  calls:uint = 1;
+  points:[CheckPoints];
+  bounds:[CheckBounds];     // by output; none where nobody wants it
 }
+/// A mesh: how many points it has, and the box that it lies in in the space of the rows, its least three coordinates and its greatest;
+/// none where that isn't known.
+table CheckPoints { count:uint; box:[float]; }
+table CheckBounds { least:[float]; greatest:[float]; }
 table Checked { messages:[Message]; steps:ulong; runs:uint; }
 
 table Request { compile:Compile; check:Check; }

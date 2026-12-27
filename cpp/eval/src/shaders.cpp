@@ -58,6 +58,8 @@ const char* type_word(S::ShaderFieldType t) {
     case S::ShaderFieldType::Field1: return "Field1";
     case S::ShaderFieldType::Field2: return "Field2";
     case S::ShaderFieldType::Field3: return "Field3";
+    case S::ShaderFieldType::Points: return "Points";
+    case S::ShaderFieldType::Eye: return "Eye";
   }
   return "";
 }
@@ -98,6 +100,7 @@ class Check {
           add(ir::code("SHADER_INVALID"), of, "the scene's effect " + std::to_string(k) + " is " + name_of(comp_, of) +
                                                   (s ? s->point() == P::DataTexel ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
                                                                                    : s->point() == P::AlongRay ? ", which draws in space; an effect is a FrameEffect or a FrameFilter"
+                                                                                   : s->point() == P::DataRow ? ", which gives rows of a table; an effect is a FrameEffect or a FrameFilter"
                                                                                    : s->point() == P::Matter ? ", which is what a body is made of; an effect is a FrameEffect or a FrameFilter"
                                                        : s->point() == P::Paint   ? ", which is a shape's paint; an effect is a FrameEffect or a FrameFilter"
                                                                                    : ", which is a surface's material; an effect is a FrameEffect or a FrameFilter"
@@ -180,6 +183,19 @@ class Check {
         once(text(f->field()));
         formula(i, *f);
       }
+    const bool rows = s.point() == P::DataRow;
+    if (s.points())
+      for (const S::ShaderPoints* p : *s.points()) {
+        once(text(p->field()));
+        if (p->surface() >= nodes_.size() || !nodes_.Get(p->surface())->kind_as_Surface())
+          field(i, "gives its Points " + in_quotes(text(p->field())) + " the points of " + name_of(comp_, p->surface()) + ", which is no Surface");
+      }
+    if (!rows && s.points() && s.points()->size()) wrong(i, "reads the points of a mesh, and gives no rows: only a DataRow does");
+    if (!rows && s.frame() != kNoNode) wrong(i, "names a frame, and gives no rows: only a DataRow stands in one");
+    if (rows && s.frame() != kNoNode && (s.frame() >= nodes_.size() || nodes_.Get(s.frame())->kind_as_Shader() || nodes_.Get(s.frame())->kind_as_ShaderValue()))
+      wrong(i, "stands in the space of " + name_of(comp_, s.frame()) + ", which has none");
+    if (rows && ((s.textures() && s.textures()->size()) || (s.samplers() && s.samplers()->size()) || (s.formulas() && s.formulas()->size())))
+      wrong(i, "gives rows, and is given a texture, a sampler or a formula: it reads numbers, Points and the Eye so far");
     std::set<std::uint32_t> lamps;
     if (s.lamps())
       for (const std::uint32_t l : *s.lamps()) {
@@ -194,7 +210,7 @@ class Check {
       const S::ShaderValue& x = *nodes_.Get(v)->kind_as_ShaderValue();
       const std::string_view f = text(x.field());
       if (f.empty() || x.size() < 1 || x.size() > 4) field(v, f.empty() ? "gives a field without a name" : "gives " + in_quotes(f) + " in " + std::to_string(x.size()) + " numbers; an element has 1 to 4");
-      else if (named.count(f)) field(v, "gives " + in_quotes(f) + ", which its shader has as a texture or a sampler, or as a formula");
+      else if (named.count(f)) field(v, "gives " + in_quotes(f) + ", which its shader has as a texture or a sampler, as a formula or as Points");
       else if (!given.insert({f, x.element()}).second) field(v, "gives " + in_quotes(element_name(f, x.element(), x.element() > 0)) + " a second time");
     }
     if (const std::int64_t row = baked_shader(pkg_, i); row >= 0) against(i, s, *pkg_.baked()->shaders()->Get(std::uint32_t(row)));
@@ -270,6 +286,9 @@ class Check {
       for (const S::ShaderTexture* t : *s.textures()) textures[text(t->field())] = t;
     if (s.samplers())
       for (const S::ShaderSampler* t : *s.samplers()) samplers.insert(text(t->field()));
+    std::set<std::string_view> points;
+    if (s.points())
+      for (const S::ShaderPoints* p : *s.points()) points.insert(text(p->field()));
     std::string fields;
     if (b.fields())
       for (const S::ShaderField* f : *b.fields()) {
@@ -279,6 +298,9 @@ class Check {
         const std::string is = in_quotes(name) + ", a " + type_name(*f);
         if (f->type() == S::ShaderFieldType::Sampler) {
           if (!samplers.erase(name)) field(i, "gives no sampler for " + is);
+        } else if (is_engines(f->type())) {  // and one that the scene gives is told below
+        } else if (f->type() == S::ShaderFieldType::Points) {
+          if (!points.erase(name)) field(i, "gives no mesh for " + is);
         } else if (!holds_numbers(f->type())) {
           const auto at = textures.find(name);
           if (at == textures.end()) {
@@ -347,6 +369,27 @@ class Check {
       if (b.point() != P::Matter || f != kSecondsField) unknown(list.front().node, f, "value");
     for (const auto& [f, t] : textures) unknown(i, f, "texture");
     for (const std::string_view f : samplers) unknown(i, f, "sampler");
+    for (const std::string_view f : points) unknown(i, f, "mesh");
+    made_rows(i, b);
+  }
+
+  /// What the build says of a type that gives rows; and of any other that it says none of that.
+  void made_rows(std::uint32_t i, const S::BakedShader& b) {
+    const std::uint32_t outputs = b.outputs() ? b.outputs()->size() : 0;
+    if (b.point() != P::DataRow) {
+      if (outputs || b.run() != 1) wrong(i, "gives no rows, and was built with outputs or a run");
+      return;
+    }
+    if (!outputs) wrong(i, "gives rows, and was built without outputs");
+    if (!b.run()) wrong(i, "gives rows, and was built with a run of 0");
+    std::set<std::string_view> named;
+    for (std::uint32_t k = 0; k < outputs; ++k) {
+      const S::ShaderField& f = *b.outputs()->Get(k);
+      const std::string_view name = text(f.name());
+      if (name.empty() || !named.insert(name).second) field(i, "was built with an output without a name of its own");
+      if (f.size() < 1 || f.size() > 4 || f.elements() != 1 || !holds_numbers(f.type()) || f.type() == S::ShaderFieldType::Bool)
+        field(i, "was built with the output " + in_quotes(name) + ", a " + type_name(f) + "; an output is 1 to 4 of float, int or uint");
+    }
   }
 
   /// A texture made by a shader that reads it, directly or through others.

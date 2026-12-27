@@ -11,4 +11,8 @@ const char* painted_kernel();
 /// The same of what a body is made of, where a face of it shows.
 const char* matter_kernel();
 
+/// What gives rows (data_row.v1) runs a call to a thread: so many to a group, and so many groups in a line of a dispatch, below every
+/// device's limit; the calls go on in the next line.
+constexpr unsigned kRowsGroup = 32, kRowsAcross = 1 << 14;
+
 }  // namespace palladion::shaderc

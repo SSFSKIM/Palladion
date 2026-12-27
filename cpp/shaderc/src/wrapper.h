@@ -11,8 +11,8 @@ namespace palladion::shaderc {
 
 /// The values of schema::ShaderFieldType, ShaderPoint and TexelFormat (cpp/ir/schema/package.fbs), which the build job
 /// asserts are these.
-enum FieldType : std::uint8_t { kFloat, kInt, kUint, kBool, kTexture, kTextureUint, kSampler, kField1, kField2, kField3 };
-enum Point : std::uint8_t { kDataTexel, kFrameEffect, kFrameFilter, kMaterial, kPainted, kPaint, kAlongRay, kMatter };
+enum FieldType : std::uint8_t { kFloat, kInt, kUint, kBool, kTexture, kTextureUint, kSampler, kField1, kField2, kField3, kPoints, kEye };
+enum Point : std::uint8_t { kDataTexel, kFrameEffect, kFrameFilter, kMaterial, kPainted, kPaint, kAlongRay, kMatter, kDataRow };
 constexpr bool on_surface(std::uint8_t point) { return point == kMaterial || point == kPainted; }
 enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, kUint1, kUint2, kUint4 };
 
@@ -44,11 +44,17 @@ enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, k
 /// the first pixel, one of how that share goes with x and y; the picture's width, how many rows and from which, the seed;
 /// the address of the values, with the handles of the samplers and the grids; those of its textures; the picture's address.
 ///
+/// What gives rows too: the one that is shipped (palladion/graph/made_rows.slang) runs a call to a thread and is pushed the addresses of the
+/// numbers, of its meshes' records, of the eye's and of the columns', then the first call, how many, of how many, the seed. The one that is
+/// examined makes one call. It is pushed RowsWord, reads its points from textures as wide as a mesh has points (PointsRow), and writes each
+/// output of a row it puts into a picture, at (the row's place in the call, the output): numbers into the first, whole ones as bits into the
+/// second.
+///
 /// A field that is numbers on a grid is given in words, which follow those of the numbers (scene::field_words), and four
 /// textures, whose handles stand with the samplers': the package holds them, so a frame knows them before it is recorded.
 constexpr std::uint32_t kPushedWords = 32;
 constexpr std::uint32_t kGridTextures = 4;
-constexpr std::uint32_t grid_axes(std::uint8_t type) { return type >= kField1 ? type - kField1 + 1u : 0u; }
+constexpr std::uint32_t grid_axes(std::uint8_t type) { return type >= kField1 && type <= kField3 ? type - kField1 + 1u : 0u; }
 constexpr std::uint32_t grid_words(std::uint8_t type) { return 3 * grid_axes(type) + 4; }
 enum RepeatWord : std::uint32_t { kOwnExtent = 4, kResultExtent, kRepeatSeed, kBeforeExtent, kPassIndex, kPassCount, kRepeatWords };
 constexpr struct {
@@ -101,12 +107,22 @@ inline bool engines(const wire::FieldT& f) {
 constexpr const char* kGivenField = ".given";
 inline bool given(const wire::FieldT& f) { return f.name.ends_with(kGivenField); }
 
+/// Which call, of how many, the seed, a 1 where the kernel is to say its `run`; how many points each mesh has; the eye's rows and its place.
+constexpr std::uint32_t kMostPoints = 16, kEyeRows = 5;
+enum RowsWord : std::uint32_t { kRowsCall = 0, kRowsCalls, kRowsSeed, kRowsAsks, kRowsCounts, kRowsEye = kRowsCounts + kMostPoints, kRowsWords = kRowsEye + 4 * kEyeRows };
+/// The rows of a mesh's texture: in the space of the rows, and in its own.
+enum PointsRow : std::uint32_t { kPointsPlace = 0, kPointsNormal, kPointsOwnPlace, kPointsOwnNormal, kPointsRows };
+/// Written by the examined kernel in place of an output's number, the second coordinate: at the mesh's place, the number of a point that it
+/// doesn't have; and the `run`.
+constexpr std::uint32_t kPastPoints = 0xffff, kSaysRun = 0xfffe;
+constexpr const char* kThere = "there";
+
 struct Block {
-  bool repeats = false, surface = false, painted = false, paint = false, space = false, inside = false;
+  bool repeats = false, surface = false, painted = false, paint = false, space = false, inside = false, rows = false;
   std::uint32_t words = 0;    // of numbers, with one unused where their count is odd
   std::uint32_t handles = 0, textures = 0;  // the textures among them that a frame may have made
   bool far = false;
-  std::uint32_t wrapper_words() const { return painted ? kPointWords + kArrivingWords : surface ? kPointWords : paint ? kPaintWords : space ? kRayWords : inside ? kInsideWords : repeats ? kRepeatWords : 8; }
+  std::uint32_t wrapper_words() const { return painted ? kPointWords + kArrivingWords : surface ? kPointWords : paint ? kPaintWords : space ? kRayWords : inside ? kInsideWords : rows ? kRowsWords : repeats ? kRepeatWords : 8; }
   std::uint32_t wrapper_handles() const { return repeats ? 3 : 2; }
   std::uint32_t most_bytes() const { return 4 * (kPushedWords - wrapper_words() - 2 * wrapper_handles()); }
   std::uint32_t most_textures() const { return most_bytes() / 8 - 1; }  // beside an address
@@ -137,6 +153,8 @@ struct Kernel {
   bool placed = false;                  // an ILitAtPlace
   std::uint32_t seed = 0, reads = 0;    // a Matter's: its random numbers' source, and kReadsDepth
   std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
+  const std::vector<std::unique_ptr<wire::FieldT>>* outputs = nullptr;  // of what gives rows, the fields of its Row
+  bool says_there = false;                                              // and whether it says which are there
   std::string formulas, asked;          // the code of its formulas, and the statements that give its Params theirs; or nothing (formula_code)
 };
 /// A field of Params that is a formula (palladion.shader's Formula1 to Formula4): which of the request's it is, or below 0 where none is given:
