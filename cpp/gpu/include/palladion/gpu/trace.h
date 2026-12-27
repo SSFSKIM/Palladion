@@ -125,6 +125,15 @@ public:
     // slots name and the allocations an 8-byte word of a pushed block addresses. The last one, described.
     uint64_t lifetimeViolations() const;
     std::string lastLifetimeViolation() const;
+    // Every recording is judged as its slots get their memory (cpp/gpu/trace/sharing.h): no two slots that live at once have
+    // bytes in common, and where one takes over another's, each of its uses waits for each of the other's. A fault ends the
+    // process by name, whatever the test looks at; on a device made with a mutation it is counted here instead. `pairs`: the
+    // pairs of slots with bytes in common, so that a test can say it judged some.
+    struct Sharing {
+        uint64_t recordings = 0, pairs = 0, faults = 0;
+        std::string last;
+    };
+    Sharing sharing() const;
     // Native lists not yet destroyed, wherever they are held (a recording, a submission, a record this device keeps).
     uint64_t nativeListsAlive() const;
     // The delivery watchdog the GPU backends always run, on from this call with `bound`: a submission made and not

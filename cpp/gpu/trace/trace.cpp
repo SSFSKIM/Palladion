@@ -2,9 +2,12 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
+#include "sharing.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -248,6 +251,17 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::vector<TraceDevice::QueueHead> queueHeads, begins;
     uint64_t freedUnderLock = 0;      // frees made by a thread holding a lock of the layer's
     std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
+    TraceDevice::Sharing sharing;
+    void judgePlaced(const detail::Placed& r) override {
+        const SharingVerdict v = judgeSharing(r, [this](const TextureDesc& d) { return std::max(footprint(d).bytes, textureBytes(d)); });
+        if (!v.fault.empty() && r.mutation == Mutation::None) {
+            std::fprintf(stderr, "[palladion] recording %llu: %s\n", static_cast<unsigned long long>(r.recording), v.fault.c_str());
+            std::abort();
+        }
+        std::lock_guard<std::mutex> l(m);
+        ++sharing.recordings, sharing.pairs += v.pairs;
+        if (!v.fault.empty()) ++sharing.faults, sharing.last = v.fault;
+    }
     uint64_t violations = 0;
     std::string lastViolation;
     bool named(uint64_t object, const char* what);  // under m: counts a violation if an active list names `object`
@@ -944,6 +958,11 @@ uint64_t TraceDevice::nativeListsAlive() const {
 uint64_t TraceDevice::placedTextures() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->placed.size();
+}
+
+TraceDevice::Sharing TraceDevice::sharing() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->sharing;
 }
 
 uint64_t TraceDevice::lifetimeViolations() const {

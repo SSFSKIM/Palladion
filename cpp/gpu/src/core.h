@@ -1061,6 +1061,16 @@ struct SubmissionRec {
     std::vector<SegmentRec> segments;
 };
 
+// A recording as record placed it, for a backend that judges it (BackendImpl::judgePlaced).
+struct Placed {
+    uint64_t recording = 0;
+    const PassGraph& graph;
+    const Derivation& derived;        // with the dependencies that shared memory adds
+    std::span<const Location> places;  // per slot; buffer 0: not yet bound, or not the frame's
+    SyncMode sync = SyncMode::Derived;
+    Mutation mutation = Mutation::None;
+};
+
 class Core;
 
 class BackendImpl {
@@ -1069,6 +1079,8 @@ public:
     virtual DeviceFacts facts() const = 0;
     // True only for the trace device's backend, which runs no kernel (detail::waiveIndirectHangRule).
     virtual bool runsNoKernel() const { return false; }
+    // Every recording whose frame-local slots have their memory, under the device's lock: told only where runsNoKernel.
+    virtual void judgePlaced(const Placed&) {}
     // Whether it was opened to report a shader's access past the end of its memory (DeviceOptions::guard).
     virtual bool guards() const { return false; }
     // What a structure takes (Device::structureSizes), checked by the core; asked only where RayFacts::enabled.

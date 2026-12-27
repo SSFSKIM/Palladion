@@ -31,7 +31,7 @@ endif()
 
 # The trace device: every state machine of pld_gpu over a backend that runs nothing. Linked by tests only (this
 # directory's and other children's); pld_gpu does not link it.
-pld_library(pld_gpu_trace SOURCES trace/trace.cpp PUBLIC_DEPS pld_gpu)
+pld_library(pld_gpu_trace SOURCES trace/trace.cpp trace/sharing.cpp PUBLIC_DEPS pld_gpu)
 target_compile_options(pld_gpu_trace PRIVATE ${_pld_gpu_prefix_map})
 
 # The battery's harness (palladion/gpu/testkit.h), linked by GPU tests only: a device of the process's executor under

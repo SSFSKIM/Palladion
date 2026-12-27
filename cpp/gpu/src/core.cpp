@@ -8701,6 +8701,11 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         r->whole = !g.pieces;
                         queueHeadsOf(*r);
                     }
+                    if (backend_->runsNoKernel()) {
+                        std::vector<Location> at;
+                        for (const SlotBind& sb : r->slots) at.push_back({sb.buffer, sb.offset});
+                        backend_->judgePlaced({r->id_, g, dv, at, opts_.sync, opts_.mutation});
+                    }
                     // Committed: products, surfaces, seeds, the frame's kept slots.
                     auto conservative = Obligations{kStageCompute | kStageVertex | kStageFragment | kStageColorTarget |
                                                         kStageDepthTarget | kStageCopy | kStageTile,

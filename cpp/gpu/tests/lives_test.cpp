@@ -5,6 +5,7 @@
 
 #include "../src/core.h"
 #include "../src/lives.h"
+#include "../trace/sharing.h"
 #include "builder.h"
 #include "random_graph.h"
 
@@ -377,6 +378,118 @@ TEST(SharedMemory, ALaterGraphOfTheFrameLeavesWhatIsKeptAlone) {
     EXPECT_EQ(second[carried].offset, first[kept].offset);
     EXPECT_TRUE(second[v].offset + 2 * MiB <= second[carried].offset || second[carried].offset + MiB <= second[v].offset);
     a.frame->release();
+}
+
+// ---- What the trace device judges of every recording (trace/sharing.h), each fault planted ----------------------------------
+
+uint64_t texels(const TextureDesc& d) { return textureBytes(d); }
+
+// Two slots of 1 KiB, the first read at the fragment stage, the second written at the copy stage, with a slot between that
+// orders the passes and not those stages.
+struct TwoLives {
+    PassGraph g;
+    uint32_t s, t;
+    explicit TwoLives(bool texture = false) {
+        Builder b;
+        s = b.scratch(KiB);
+        const uint32_t other = b.scratch(KiB);
+        t = texture ? b.texture(kTexStorage | kTexSampled | kTexCopyDst, Format::RGBA8Unorm, 16, 16) : b.scratch(KiB);
+        b.compute({{s, W, kStageCompute}, {other, W, kStageCompute}});
+        b.render({{s, R, kStageFragment}});
+        b.compute({{other, RW, kStageCompute}});
+        b.compute({{t, W, kStageCompute}});
+        b.compute({{t, R, kStageCompute}});
+        g = b.build();
+    }
+    // Every slot in one buffer, a KiB apart, but `t` at `at`.
+    std::vector<Location> places(uint64_t at) const {
+        std::vector<Location> p;
+        for (uint32_t i = 0; i < g.slots.size(); ++i) p.push_back({9, i * KiB});
+        p[t].offset = at;
+        return p;
+    }
+    std::string judged(Api api, const std::vector<Location>& p, bool waits, uint64_t* pairs = nullptr) const {
+        std::vector<std::vector<uint32_t>> earlier(g.slots.size());
+        if (waits) earlier[t] = {s};
+        const auto d = derive(g, api, earlier);
+        const trace::SharingVerdict v = trace::judgeSharing({1, g, *d, p}, texels);
+        if (pairs) *pairs = v.pairs;
+        return v.fault;
+    }
+};
+
+TEST(SharingJudged, TwoThatLiveAtOnceAreFound) {
+    for (const Api api : {Api::Vulkan, Api::Metal}) {
+        const TwoLives x;
+        uint64_t pairs = 9;
+        EXPECT_EQ(x.judged(api, x.places(2 * KiB), false, &pairs), "") << "apart";
+        EXPECT_EQ(pairs, 0u);
+        std::vector<Location> p = x.places(2 * KiB);
+        p[1].offset = p[x.s].offset + KiB - 1;  // the last byte of `s`: the first pass writes both
+        const std::string e = x.judged(api, p, true, &pairs);
+        EXPECT_NE(e.find("live at once"), std::string::npos) << e;
+        EXPECT_EQ(pairs, 1u);
+        p[1].buffer = 10;
+        EXPECT_EQ(x.judged(api, p, false), "") << "in another buffer";
+    }
+}
+
+TEST(SharingJudged, ATakerThatDoesNotWaitIsFound) {
+    for (const Api api : {Api::Vulkan, Api::Metal}) {
+        const TwoLives x;
+        uint64_t pairs = 0;
+        const std::string e = x.judged(api, x.places(0), false);
+        EXPECT_NE(e.find("does not wait for pass 1 "), std::string::npos) << e;
+        EXPECT_EQ(x.judged(api, x.places(0), true, &pairs), "");
+        EXPECT_EQ(pairs, 1u);
+    }
+}
+
+TEST(SharingJudged, ATextureThatBeginsBeforeItMayIsFound) {
+    const TwoLives x(true);
+    auto d = std::make_shared<Derivation>(*derive(x.g, Api::Vulkan, std::vector<std::vector<uint32_t>>{{}, {}, {x.s}}));
+    const std::vector<Location> p = x.places(0);
+    EXPECT_EQ(trace::judgeSharing({1, x.g, *d, p}, texels).fault, "");
+    d->begins.clear();
+    const std::string e = trace::judgeSharing({1, x.g, *d, p}, texels).fault;
+    EXPECT_NE(e.find("does not begin"), std::string::npos) << e;
+}
+
+// A slot's first use is a Write on every device (rule 3), so nothing declared reads what another left in its bytes.
+TEST(SharingJudged, ASlotReadFirstIsNoGraph) {
+    for (const Access first : {R, RW}) {
+        Builder b;
+        const uint32_t s = b.scratch();
+        b.compute({{s, first, kStageCompute}});
+        b.compute({{s, W, kStageCompute}});
+        EXPECT_NE(validate(b.build()).find("rule 3"), std::string::npos);
+    }
+}
+
+// Whoever records on a trace device is judged, without asking.
+TEST(SharingJudged, EveryRecordingOfATraceDeviceIs) {
+    for (const DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+        Fixture f(false, true, c);
+        const PassGraph g = chain({4 * MiB, 1 * MiB, 3 * MiB, 2 * MiB, 1 * MiB});
+        Admission a = f.d().admit(f.d().frameBudget(), f.d().need(g));
+        ASSERT_TRUE(a.frame) << a.what;
+        auto r = f.record(a.frame, g);
+        EXPECT_EQ(f.t->sharing().recordings, 1u);
+        EXPECT_GE(f.t->sharing().pairs, 2u);
+        EXPECT_EQ(f.t->sharing().faults, 0u);
+        a.frame->release();
+    }
+}
+
+TEST(SharingJudgedDeathTest, AFaultEndsTheProcess) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    Fixture f;
+    const TwoLives x;
+    const auto d = derive(x.g, Api::Vulkan);
+    const std::vector<Location> p = x.places(0);
+    EXPECT_DEATH(backendOf(f.d()).judgePlaced({7, x.g, *d, p}), "recording 7: slot 0 .* does not wait for pass 1 ");
+    backendOf(f.d()).judgePlaced({7, x.g, *d, p, SyncMode::Derived, Mutation::SharedMemory});
+    EXPECT_EQ(f.t->sharing().faults, 1u) << "a mutated device's is counted";
 }
 
 }  // namespace
