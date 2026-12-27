@@ -147,17 +147,29 @@ struct File {
     return std::int64_t(best);
   }
   ClipFrame frame(std::int64_t n, int width, int height) const {
-    ClipFrame f{.width = width, .height = height, .y = {}, .cb = {}, .cr = {}};
-    const auto has = [&](const char* what) { return format.find(what) != std::string::npos; };
-    if (has("420p")) f.half_across = f.half_down = true;
-    else if (has("422p")) f.half_across = true, f.half_down = false;
-    else if (has("444p")) f.half_across = f.half_down = false;
-    else throw Refused("footage whose pixels are held as " + format);
-    if (has("10le")) f.bits = 10;
-    else if (format != "yuv420p" && format != "yuvj420p" && format != "yuv422p" && format != "yuvj422p" && format != "yuv444p" && format != "yuvj444p") throw Refused("footage whose pixels are held as " + format);
-    const std::string raw = said_by({"ffmpeg", "-hide_banner", "-loglevel", "error", "-noautorotate", "-i", "file:" + path, "-map", "0:v:0", "-vf", "select=eq(n\\," + std::to_string(n) + ")", "-fps_mode", "passthrough", "-frames:v", "1", "-f", "rawvideo", "-"});
+    ClipFrame f{.width = width, .height = height, .y = {}, .cb = {}, .cr = {}, .alpha = {}};
+    // Its planes as they are; what is packed is asked for by planes, of the same numbers.
+    std::string held_as = format, name = format;
+    static const std::array<const char*, 7> packed{"rgb24", "bgr24", "rgba", "bgra", "argb", "abgr", "rgb0"};
+    if (std::find(packed.begin(), packed.end(), format) != packed.end()) held_as = name = format.find('a') != std::string::npos ? "gbrap" : "gbrp";
+    if (format == "rgb48le" || format == "rgba64le" || format == "rgb48be" || format == "rgba64be") held_as = name = format.find('a') != std::string::npos ? "gbrap16le" : "gbrp16le";
+    if (name.ends_with("le")) {
+      std::size_t from = name.size() - 2;
+      while (from > 0 && name[from - 1] >= '0' && name[from - 1] <= '9') --from;
+      f.bits = from < name.size() - 2 ? std::stoi(name.substr(from)) : 0, name.resize(from);
+    }
+    const bool grey = name == "gray", rgb = name == "gbrp" || name == "gbrap", alpha = name.starts_with("yuva") || name == "gbrap";
+    f.half_across = f.half_down = false;
+    if (name == "yuv420p" || name == "yuvj420p" || name == "yuva420p") f.half_across = f.half_down = true;
+    else if (name == "yuv422p" || name == "yuvj422p" || name == "yuva422p") f.half_across = true;
+    else if (!grey && !rgb && name != "yuv444p" && name != "yuvj444p" && name != "yuva444p") throw Refused("footage whose pixels are held as " + format);
+    if (f.bits < 8 || f.bits > 16) throw Refused("footage whose pixels are held as " + format);
+    std::vector<std::string> ask{"ffmpeg", "-hide_banner", "-loglevel", "error", "-noautorotate", "-i", "file:" + path, "-map", "0:v:0", "-vf", "select=eq(n\\," + std::to_string(n) + ")", "-fps_mode", "passthrough", "-frames:v", "1"};
+    if (held_as != format) ask.insert(ask.end(), {"-pix_fmt", held_as});
+    ask.insert(ask.end(), {"-f", "rawvideo", "-"});
+    const std::string raw = said_by(ask);
     const std::size_t w = std::size_t(width), h = std::size_t(height), cw = f.half_across ? (w + 1) / 2 : w, ch = f.half_down ? (h + 1) / 2 : h, wide = f.bits > 8 ? 2 : 1;
-    if (raw.size() != (w * h + 2 * cw * ch) * wide) throw Refused("footage whose frame " + std::to_string(n) + " is of another size than the package says");
+    if (raw.size() != (w * h * (alpha ? 2 : 1) + (grey ? 0 : 2 * cw * ch)) * wide) throw Refused("footage whose frame " + std::to_string(n) + " is of another size than the package says");
     std::size_t at = 0;
     const auto plane = [&](std::vector<std::uint16_t>& to, std::size_t count) {
       to.resize(count);
@@ -167,20 +179,40 @@ struct File {
         at += wide;
       }
     };
-    plane(f.y, w * h), plane(f.cb, cw * ch), plane(f.cr, cw * ch);
+    plane(f.y, w * h);
+    if (!grey) plane(f.cb, cw * ch), plane(f.cr, cw * ch);
+    if (alpha) plane(f.alpha, w * h);
     return f;
   }
 };
 }  // namespace
 
-std::vector<double> colours(const ClipFrame& f, const ClipColour& c) {
-  const double scale = f.bits > 8 ? 4 : 1, most = f.bits > 8 ? 1023 : 255;
-  const double black = c.full ? 0 : 16 * scale, luma = c.full ? most : 219 * scale, chroma = c.full ? most : 224 * scale, middle = 128 * scale;
+namespace {
+/// Where black lies in a frame's numbers, how far white from it, and how much a colour's difference may be.
+struct Range {
+  double black, luma, chroma, middle, most;
+  Range(int bits, bool full) {
+    const double scale = double(1 << (bits - 8));
+    most = double((1 << bits) - 1), black = full ? 0 : 16 * scale, luma = full ? most : 219 * scale, chroma = full ? most : 224 * scale, middle = 128 * scale;
+  }
+};
+}  // namespace
+
+std::vector<double> brightness(const ClipFrame& f, const ClipColour& c) {
+  const Range r(f.bits, c.full);
+  std::vector<double> out;
+  const bool rgb = c.matrix == 0 && !f.cb.empty();
+  for (std::size_t p = 0; p < f.y.size(); ++p) out.push_back(held(((rgb ? 0.7152 * f.y[p] + 0.0722 * f.cb[p] + 0.2126 * f.cr[p] : double(f.y[p])) - r.black) / r.luma));
+  return out;
+}
+
+std::vector<double> colours(const ClipFrame& f, const ClipColour& c, const std::vector<double>& under) {
+  const auto [black, luma, chroma, middle, most] = Range(f.bits, c.full);
   double kr = 0, kb = 0;
   if (c.matrix == 1) kr = 0.2126, kb = 0.0722;
   else if (c.matrix == 5 || c.matrix == 6) kr = 0.299, kb = 0.114;
   else if (c.matrix == 9) kr = 0.2627, kb = 0.0593;
-  else throw Refused("footage by matrix " + std::to_string(c.matrix) + " of H.273");
+  else if (c.matrix == 0 ? f.half_across || f.half_down : !f.cb.empty()) throw Refused("footage by matrix " + std::to_string(c.matrix) + " of H.273");
   const bool pq_file = c.transfer == 16, hlg = c.transfer == 18;
   if (!pq_file && !hlg && c.transfer != 1 && c.transfer != 2 && c.transfer != 6 && c.transfer != 13 && c.transfer != 14 && c.transfer != 15) throw Refused("footage by transfer " + std::to_string(c.transfer) + " of H.273");
   const auto from = places(c.primaries), own = places(1);
@@ -206,8 +238,18 @@ std::vector<double> colours(const ClipFrame& f, const ClipColour& c) {
   out.reserve(f.y.size() * 3);
   for (int y = 0; y < f.height; ++y)
     for (int x = 0; x < f.width; ++x) {
-      const double l = (double(f.y[std::size_t(y) * std::size_t(f.width) + std::size_t(x)]) - black) / luma, cb = spread(f.cb, x, y), cr = spread(f.cr, x, y);
-      const double r = l + 2 * (1 - kr) * cr, b = l + 2 * (1 - kb) * cb, g = (l - kr * r - kb * b) / (1 - kr - kb);
+      const std::size_t p = std::size_t(y) * std::size_t(f.width) + std::size_t(x);
+      const double l = (double(f.y[p]) - black) / luma;
+      double r = l, g = l, b = l;
+      if (c.matrix == 0 && !f.cb.empty()) r = (double(f.cr[p]) - black) / luma, b = (double(f.cb[p]) - black) / luma;
+      else if (!f.cb.empty()) {
+        const double cb = spread(f.cb, x, y), cr = spread(f.cr, x, y);
+        r = l + 2 * (1 - kr) * cr, b = l + 2 * (1 - kb) * cb, g = (l - kr * r - kb * b) / (1 - kr - kb);
+      }
+      if (!under.empty()) {
+        const double by = under[p] > 0 ? 1 / under[p] : 0;
+        r *= by, g *= by, b *= by;
+      }
       std::array<double, 3> v{held(r), held(g), held(b)};
       if (pq_file || hlg) shown_flat(v, hlg);
       else if (other)
@@ -268,10 +310,13 @@ struct Clips::Store {
     const auto n = clip ? clip->frame_of(name) : std::nullopt;
     if (!n) throw Refused("footage without a file, or without a time");
     const schema::ClipFile& f = *clip->file;
-    if (f.alpha() != schema::ClipAlpha::None || f.matte()) throw Refused("footage with an alpha");
-    const std::string which = digest(package, f.blob());
-    File& file = files.try_emplace(which, path(which)).first->second;
-    const ClipColour colour{f.primaries(), f.transfer(), f.matrix(), f.full_range(), f.chroma_location()};
+    const auto opened = [&](const schema::ClipFile& of) -> File& {
+      const std::string which = digest(package, of.blob());
+      return files.try_emplace(which, path(which)).first->second;
+    };
+    const auto told = [](const schema::ClipFile& of) { return ClipColour{of.primaries(), of.transfer(), of.matrix(), of.full_range(), of.chroma_location()}; };
+    File& file = opened(f);
+    const ClipColour colour = told(f);
     const int w = int(f.width()), h = int(f.height());
     const auto of = [&](std::int64_t k) {
       if (f.uneven()) k = file.frame_near(double(k) * double(f.rate()->den()) / double(f.rate()->num()));
@@ -292,7 +337,19 @@ struct Clips::Store {
     }
     const std::array<double, 12>& m = matches.at(clip->name);
     const ClipFrame frame = of(*n);
-    const std::vector<double> v = colours(frame, colour);
+    std::vector<double> alpha;
+    if (const schema::ClipFile* m = f.alpha() != schema::ClipAlpha::None ? f.matte() : nullptr) {
+      // The frame nearest to the moment that the picture's stands for, both after their first; of two as near the earlier.
+      if (m->width() != f.width() || m->height() != f.height() || m->turned() != f.turned()) throw Refused("footage whose matte is of another size, or turned otherwise");
+      File& other = opened(*m);
+      const double seconds = double(*n) * double(f.rate()->den()) / double(f.rate()->num());
+      const std::int64_t k = m->uneven() ? other.frame_near(seconds) : std::clamp<std::int64_t>(std::int64_t(std::ceil(seconds * double(m->rate()->num()) / double(m->rate()->den()) - 0.5 - 1e-6)), 0, m->frames() - 1);
+      alpha = brightness(other.frame(k, w, h), told(*m));
+    } else if (f.alpha() != schema::ClipAlpha::None) {
+      if (frame.alpha.empty()) throw Refused("footage whose alpha its file does not hold where it is read: " + file.format);
+      for (const std::uint16_t a : frame.alpha) alpha.push_back(a / double((1 << frame.bits) - 1));
+    }
+    const std::vector<double> v = colours(frame, colour, f.alpha() == schema::ClipAlpha::Premultiplied ? alpha : std::vector<double>{});
     const int turned = f.turned() & 3;
     auto out = std::make_shared<reference::Pixels>();
     out->width = turned & 1 ? h : w, out->height = turned & 1 ? w : h;
@@ -304,6 +361,7 @@ struct Clips::Store {
         for (int bit = 0; bit < 3; ++bit) bayer |= unsigned((x ^ y) >> bit & 1) << (5 - 2 * bit) | unsigned(y >> bit & 1) << (4 - 2 * bit);
         const double up = frame.bits > 8 ? (bayer + 0.5) / 64 : 0.5;
         const int px = turned == 0 ? x : turned == 1 ? h - 1 - y : turned == 2 ? w - 1 - x : y, py = turned == 0 ? y : turned == 1 ? x : turned == 2 ? h - 1 - y : w - 1 - x;
+        if (!alpha.empty()) out->rgba[(std::size_t(py) * std::size_t(out->width) + std::size_t(px)) * 4 + 3] = std::uint8_t(alpha[std::size_t(y) * std::size_t(w) + std::size_t(x)] * 255 + 0.5);
         for (std::size_t q = 0; q < 3; ++q)
           out->rgba[(std::size_t(py) * std::size_t(out->width) + std::size_t(px)) * 4 + q] = std::uint8_t(held(m[4 * q] * c[0] + m[4 * q + 1] * c[1] + m[4 * q + 2] * c[2] + m[4 * q + 3]) * 255 + up);
       }

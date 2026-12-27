@@ -143,6 +143,9 @@ Vec slanted(double degrees, double turn = 0.3) {
 }
 const Paper kGloss{{0.8, 0.5, 0.2}, 0.0, 0.45}, kMetal{{0.9, 0.6, 0.3}, 1.0, 0.4}, kMixed{{0.6, 0.6, 0.7}, 0.5, 0.7};
 
+/// What of the fill an opaque thing `t` metres off leaves, of a reach of 1.2: the light page of the 54th.
+double left_of_fill(double t) { return t < 0.84 ? t / 2.4 : std::min(1.0, 0.35 + 0.65 * (t - 0.84) / (1.2 * (16 / 13.0 - 0.7))); }
+
 // The page for the 53rd, one place alone, by numbers that C9 worked out by hand.
 TEST(ExactScene, WhatAnEvenSurfaceGetsOfWhatIsSentOn) {
   Fill fill;
@@ -467,7 +470,7 @@ TEST(ExactScene, TheFillBesideAWall) {
   const Vec v = slanted(30, 2.5);
   World w;
   w.bodies = {floor_of(p), quad("wall", {0.5, 0, 0}, {0, 1e5, 0}, {0, 0, 1e5})};
-  w.fill = {.radiance = {0.5, 0.5, 0.6}, .reach = 1.2};
+  w.fill = {.radiance = {0.5, 0.5, 0.6}, .reach = 1.2, .rule = Fill::Rule::Second};
   w.sky = {{0.1, 0.2, 0.3}, {0.1, 0.2, 0.3}, {}};
   w.camera = looking(v, 1e-6);
   const auto off = [](const Vec& l) { return l.x > 0 ? 0.5 / l.x : 1e300; };
@@ -927,7 +930,7 @@ TEST(ExactScene, AFilmThatFadesInEndsAsAnOpaqueThing) {
     w.camera = looking(v, 1e-6);
     const Vec want = of_fill(p, v, w.fill.radiance, [&](const Vec& l) {
       const double t = l.x > 0 ? 0.5 / l.x : 1e300;
-      return t < 1.2 ? 1 - opacity * (1 - t / 2.4) : 1;
+      return 1 - opacity * (1 - left_of_fill(t));
     });
     expect_everywhere(w, want, "opacity " + std::to_string(opacity), 0.05);
     // A second one behind it, given first, takes of what the first lets through.
@@ -936,7 +939,7 @@ TEST(ExactScene, AFilmThatFadesInEndsAsAnOpaqueThing) {
     w.bodies = {floor_of(p), second, wall};
     const Vec both = of_fill(p, v, w.fill.radiance, [&](const Vec& l) {
       const double t = l.x > 0 ? 0.5 / l.x : 1e300, u = l.x > 0 ? 0.8 / l.x : 1e300;
-      const auto gives = [](double at) { return at < 1.2 ? at / 2.4 : 1; };
+      const auto gives = left_of_fill;
       return gives(t) * opacity + (1 - opacity) * (gives(u) * 0.6 + 0.4);
     });
     expect_everywhere(w, both, "two, opacity " + std::to_string(opacity), 0.05);
@@ -1457,11 +1460,11 @@ TEST(ExactScene, LayersInAMirror) {
   // Of what a second mirror would show it shows the sky's and the fill's share, as everything did before.
   w.bodies = {w.bodies[0], pane(1, {}, 1)}, w.cards.clear();
   w.bodies[1].color = {1, 1, 1}, w.bodies[1].metalness = 1, w.bodies[1].roughness = 0, w.bodies[1].emission = glow;
-  expect_code(one_code(w), (glow + fill * (1 / 2.4)) * 2, "a mirror over a mirror", 0.2);
+  expect_code(one_code(w), (glow + fill * left_of_fill(1)) * 2, "a mirror over a mirror", 0.2);
   // With more steps it goes on: the floor shows itself in the ceiling, and in that the ceiling's glow once more.
   for (const auto& [steps, times] : {std::pair{0, 0}, {2, 1}, {3, 2}, {4, 2}}) {
     w.steps = steps;
-    expect_code(one_code(w), (glow * times + fill * (1 / 2.4)) * 2, std::to_string(steps) + " steps", 0.2);
+    expect_code(one_code(w), (glow * times + fill * left_of_fill(1)) * 2, std::to_string(steps) + " steps", 0.2);
   }
 }
 
