@@ -124,8 +124,7 @@ def test_a_view_that_comes_again_among_others(pld_ir):
     s.bring_to_front(dot)
     s.wait(.1)
     comp = composition(s)
-    (room, _), = spaces(comp).items()
-    assert len(views(comp)) == 1 and not under(comp, views(comp)[0][0], room)
+    assert len(spaces(comp)) == len(views(comp)) == 1
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 

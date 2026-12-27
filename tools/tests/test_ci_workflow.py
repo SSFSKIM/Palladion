@@ -19,6 +19,8 @@ ON_MAIN = "github.ref == 'refs/heads/main'"
 # a pull request of this repository's own branch: a fork may name its branch as it likes
 LANDING = ("github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') "
            "&& endsWith(github.head_ref, '-landing')")
+# the pull requests whose jobs run: a landing's, and one that carries the label
+HOSTED = f"github.event_name != 'pull_request' || ({LANDING}) || contains(github.event.pull_request.labels.*.name, 'hosted')"
 
 
 def workflow(name: str = "gate") -> str:
@@ -360,8 +362,8 @@ def test_the_check_land_reads_is_the_last_job_and_judges_every_lane():
     verdict = js["premerge-linux"]
     assert "    name: premerge (linux)\n" in verdict
     assert f"    needs: [{', '.join(lane_jobs())}]\n" in verdict
-    # a failed or skipped lane reaches the judge, which fails naming it; a cancelled run is no verdict
-    assert "    if: ${{ !cancelled() }}\n" in verdict
+    # a failed or skipped lane reaches the judge, which fails naming it; a cancelled run is no verdict, nor one of no lane
+    assert f"    if: ${{{{ !cancelled() && ({HOSTED}) }}}}\n" in verdict
     [judge] = [s for s in steps("premerge-linux") if "ci-verify" in s["run"]]
     assert judge["run"] == 'tools/gate ci-verify --host linux "$RUNNER_TEMP/lanes"'
     assert "          PALLADION_CI_NEEDS: ${{ toJSON(needs) }}" in judge["lines"]
@@ -490,19 +492,23 @@ def advisory_text(**keys) -> str:
     return gate.render_advisory("mac-hosted", {k: v for k, v in spec.items() if v is not None})
 
 
-def test_an_advisory_role_runs_on_the_pull_requests_of_its_head_branches_alone():
-    lanes_if = re.findall(r"^    if: (.*)$", advisory_text(), re.M)
-    assert len(lanes_if) == 2 and set(lanes_if) == {  # every lane, and no lane by another rule
-        f"github.event_name != 'pull_request' || ({LANDING})"}
-    text = advisory_text()
-    assert "  push:\n    branches: [main]\n" in text and "  workflow_dispatch:\n" in text
-    assert not re.search(r"^    if: ", advisory_text(ci_pull_requests=None), re.M)
+@pytest.mark.parametrize("name", ["gate", "mac-hosted"])
+def test_the_hosted_jobs_run_for_a_landing_a_labelled_pull_request_main_and_by_hand(name):
+    lanes = {j: t for j, t in jobs(name).items() if not j.startswith("premerge-")}
+    assert len(lanes) == (5 if name == "gate" else 2)
+    for job, text in lanes.items():  # at the job: skipped there, it takes no runner
+        assert re.findall(r"^    if: (.*)$", text, re.M) == [HOSTED], job
+    on = workflow(name).split("\nconcurrency:")[0].split("\non:\n")[1]
+    assert on == "  pull_request:\n  push:\n    branches: [main]\n    paths-ignore: ['docs/**', 'CLAUDE.md']\n  workflow_dispatch:"
+
+
+def test_what_a_push_to_main_starts_nothing_for_is_what_a_landing_lets_main_move_by():
+    gate = gate_module()
+    assert [p for p in ("docs/a/b.md", "CLAUDE.md", "cpp/CLAUDE.md", "docs.md", "CLAUDE.md.in", "tools/docs/x", "README.md")
+            if gate.is_document(p)] == ["docs/a/b.md", "CLAUDE.md"]
 
 
 @pytest.mark.parametrize("role, line, says", [
-    ("mac-hosted", 'ci_pull_requests = "c1/*-landing*"', "ci_pull_requests"),
-    ("mac-hosted", 'ci_pull_requests = "c1/x"', "ci_pull_requests"),
-    ("linux", 'ci_pull_requests = "c1/*"', "ci_pull_requests"),  # a required check that a pull request skips
     ("linux", 'ci_advisory = "xcode-27"', "name one"),
     ("linux", 'ci_test_timeouts = { t = "600" }', "ci_test_timeouts"),
     ("linux", "ci_job_timeouts = { unit = 90 }", "ci_job_timeouts"),
@@ -510,7 +516,7 @@ def test_an_advisory_role_runs_on_the_pull_requests_of_its_head_branches_alone()
 ])
 def test_a_malformed_advisory_key_is_refused(role, line, says):
     gate = gate_module()
-    text = (REPO / "ci/hosts.toml").read_text().replace('ci_pull_requests = "c1/*-landing"\n', "")
+    text = (REPO / "ci/hosts.toml").read_text()
     sources = {"ci/hosts.toml": text.replace(f"[host.{role}]\n", f"[host.{role}]\n{line}\n")}
     for p in sorted((REPO / "ci/jobs.d").glob("*.toml")):
         sources[f"ci/jobs.d/{p.name}"] = p.read_text()
@@ -562,6 +568,15 @@ def test_named_test_bounds_replace_the_builds_on_that_runner_and_name_real_tests
     assert configure("slow=1800").returncode == 0 and bounds() == {"other": None, "slow": 1800.0}
     assert "names gone, which is no test" in " ".join(configure("slow=9 gone=9").stderr.split())
     assert "is not <test>=<whole" in " ".join(configure("slow=0").stderr.split())
+
+
+def test_a_trunk_that_still_says_which_pull_requests_is_read():
+    """tools/land reads the trunk's ci/hosts.toml with the candidate's gate."""
+    gate = gate_module()
+    text = (REPO / "ci/hosts.toml").read_text()
+    sources = {"ci/hosts.toml": text.replace("[host.mac-hosted]\n", '[host.mac-hosted]\nci_pull_requests = "c1/*-landing"\n')}
+    sources |= {f"ci/jobs.d/{p.name}": p.read_text() for p in (REPO / "ci/jobs.d").glob("*.toml")}
+    assert gate.load_config(REPO, sources).hosts["mac-hosted"]["ci_pull_requests"] == "c1/*-landing"
 
 
 def test_an_older_gate_reads_an_advisory_role_past_its_lanes():
