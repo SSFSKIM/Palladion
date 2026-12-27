@@ -575,7 +575,6 @@ void record(RecordContext& c, const Member& member, U lines_first) {
       PosedRef p;
       const Address lists = by.address(moved(0, ViewLists)), all = Address(tiles(width)) * tiles(height);
       p.posed = by.address(SlotRef::own(Motions)), p.shown = by.handle(moved(0, ViewNear));
-      p.blocks = lists + 5 * kThings * all;
       if (shapes) p.ways = lists + kAllThings * all;
       put_record(*e, c.pipelines[CsRefs], refs + kViews * kGivenRef, p);
       p.shown = asked.below ? by.handle(SlotRef::own(BelowNear)) : 0, p.ways = 0;

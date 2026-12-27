@@ -1729,13 +1729,8 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         hidden = (moved || (g.kinds[tile] & 0xffffu) != 0u) && !alongCards<again>(tile, xy, 1u, moved, mean);
         sum.all = mean.all;
     } else if (kind != AMONG_STILL && (g.kinds[tile] & 0xffffu) != 0u) {
-#ifdef POSED
-        if (kind != GENERAL || !lightOfOne(tile, xy, moved, sum))
-#endif
-        {
-            Starts starts;
-            sum = exposed<kind, again, ONE_READ>(tile, xy, kPixel, 0u, kOverlays, starts, moved, hidden);
-        }
+        Starts starts;
+        sum = exposed<kind, again, ONE_READ>(tile, xy, kPixel, 0u, kOverlays, starts, moved, hidden);
     }
     if (!again && hidden) {
         hide(xy);
@@ -1946,10 +1941,6 @@ void shadePlaces<let kind : uint>(uint first, uint i) {
     const uint2 xy = uint2(word & (kNoneMoved - 1u), word >> 16u), out = xy - g.p->margin;
     const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile;
     if (j == 0u) placeHidden[mine] = 0u;
-#ifdef POSED
-    const bool byWays = kind == GENERAL && is && (word & kNoneMoved) == 0u && goesByWays(0u, tile);
-    if (byWays) for (uint m = j; m < kMost; m += 4u) keepWay(0u, tile, float2(xy) + 0.5, mine, m);
-#endif
     GroupMemoryBarrierWithGroupSync();
     float3 shown = float3(0);
     OverlayRec ov;
@@ -1958,11 +1949,6 @@ void shadePlaces<let kind : uint>(uint first, uint i) {
         float share = sampleShares(ov)[j];
         Parts own;
         if ((word & kNoneMoved) != 0u) own = shareOf(stillPlaces(kind == GLASS, tile, xy, cardsLieOver<kind>(tile)), j, sampleShares(ov), share);
-#ifdef POSED
-        else if (byWays) {
-            if (share > 0.0) own = lightOfPlace(0u, tile, xy, j, mine, startsOf<GENERAL>(0u, tile, xy));
-        }
-#endif
         else if (share > 0.0) {
             Starts starts;
             bool moved = false, hidden = false;
