@@ -16,7 +16,7 @@ V3 to(float3 v) { V3 o; o.x = v.x, o.y = v.y, o.z = v.z; return o; }
 struct Shape { uint kind, open; V3 size; float cell; V3 low; uint across[3]; uint coarse, table, fine; };  // of a mesh: where in `grids` its distances are
 struct Pose { float own[12], rate[12]; float scale, none; };  // takes the scene to the shape's space; from a place in the scene its point's speed there, metres a second
 struct Brick { int at[3]; uint near, up, nb[27]; };           // near: a bit for each shape that comes near it within the step
-struct Particle { V3 x; float free; V3 v; float c[9]; };      // free: 1 where it flies by itself, out of the surface that is kept; c: how its speed changes, a row for each component
+struct Particle { V3 x; float free; V3 v; float c[9]; };      // free: 1 where it flies by itself, out of the surface that is kept, 2 where it has been let go; c: how its speed changes, a row for each component
 struct Said { int full, parts, rim; uint tied[3], none[2]; };  // of a brick: how much is in it by the surface, 1/4096 cells, and by its particles, 1/256 of one; places at the surface; the slots below it along each axis, where they hang together with it
 
 struct Point { V3 x, n, v; };
@@ -76,6 +76,7 @@ struct Scene {
     float drag;                      // how thick it is by its density, square metres a second
     float dense, cfl;
     uint turn;                       // which half of the particles is the one that is
+    V3 low, high;                    // what goes beyond these is let go
 };
 struct Push {
     Scene* scene;
@@ -87,8 +88,8 @@ static const uint NONE = 0xffffffff;
 static const uint kAcross = 65535;  // groups along one axis of a dispatch: some cards take no more
 uint inRows(uint2 id) { return id.x + kAcross * id.y; }
 
-// Counts: 0 the fastest particle, float bits; 1 to 6 the cells between which they are, plus 2^30; 7 numbers that are none; 8 and on: of each level its first slot, and behind the last how many there are
-static const uint FAST = 0, LOW = 1, WRONG = 7, SLOTS = 8, BLIND = 20;
+// Counts: 0 the fastest particle, float bits; 1 to 6 the cells between which they are, plus 2^30; 7 numbers that are none; 8 and on: of each level its first slot, and behind the last how many there are; 21 the particles let go
+static const uint FAST = 0, LOW = 1, WRONG = 7, SLOTS = 8, BLIND = 20, GONE = 21;
 
 float share(int3 o, float3 f) { return (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) * (o.z != 0 ? f.z : 1 - f.z); }
 int3 corner(int i) { return int3(i & 1, i >> 1 & 1, i >> 2 & 1); }

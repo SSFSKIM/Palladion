@@ -47,10 +47,21 @@ A jug that pours through a gutter: a stream, a sheet over the lip, drops; 1.0 l 
 
 On the card (first on the software driver) it does the same: .0004 to .0012 at rest with the vessel as a mesh.
 
+## On the card, 2026-12-27 and 28
+
+**Two solves that never ended** were one fault: a cell with walls all round was asked something and had nobody to press on. Asked nothing, the solve of density takes 8 to 10 rounds from the first spill on (it had run to its limit of 200).
+
+**Tension** (the curvature of the kept surface, as pressure at the surface in the same solve; with walls, the distance goes on into them at the angle in which the liquid wets them). A long drop of 2 cm radius that nothing pulls swings through a ball's shape and back in .75 s; Lord Rayleigh has .736. Steps are held to .4 of the time in which a ripple goes a cell: 5 ms at 2.5 mm, 1.3 ms at 1 mm. It is what turned needles and grain into sheets and drops.
+
+**Drag** (a variational solve on the faces after Batty and Bridson, 2008, conjugate gradients prepared by the diagonal; for thick liquids in three turns with the pressure, each asked what the other left). The same drop at .05 Pa s swings .76 to .85 as far at its half turn as the thin one, by cell; Lamb has .79. Pressure and drag one after the other alone let no rope of honey stand.
+
+**Films thinner than a cell** have no pressure of their own and once stood still where they were, as nothing told them to fall. Now they go by their weight, are held back by 3 nu / t^2 of the wall they lie on (t: how thick they are), and their rims are drawn in by what more surface costs. Where a resolved surface ends at a wall it holds on there, by .3 of its tension: without that, beads on a level table slid about for ever.
+
+**What is let go:** what comes further than 3 m, or twice as far as all that it fills and goes round is wide, beyond the box of those.
+
 ## Next
 
 1. On a card: how long each part takes; cells of 2.5 and 1.25 mm.
 2. The picture's mesh, closed, a little way into the glass.
-3. Tension; honey; how it wets.
-4. A pool shut in with no surface; a budget where a thin stream hangs together with a large pool.
-5. Particles that come in (a tap) and go out (below a floor).
+3. A pool shut in with no surface; a budget where a thin stream hangs together with a large pool.
+4. Particles that come in: a tap.

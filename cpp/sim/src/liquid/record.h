@@ -35,8 +35,9 @@ struct Scene {
   std::uint32_t levels, particles, most, pool, flows, was, shape_n, solids, steps;
   float h, dt, sheet, ppc, to_int, to_speed, gravity, middle, sigma, wets, drag, dense, cfl;
   std::uint32_t turn;
+  V3 low, high;
 };
-static_assert(sizeof(Scene) == 50 * 8 + 94 * 4);
+static_assert(sizeof(Scene) == 50 * 8 + 100 * 4);
 struct Push {
   std::uint64_t scene = 0;
   std::uint32_t a = 0, b = 0, c = 0, d = 0;

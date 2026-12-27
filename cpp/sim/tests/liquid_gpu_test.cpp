@@ -177,6 +177,32 @@ TEST(Liquid, ItStandsStillAndLevel) {
   EXPECT_LT(fast, 5e-3);
 }
 
+// With nothing beneath it, it falls out of all that matters: then there is none of it, and the run goes on to its end.
+TEST(Liquid, WhatFallsForeverIsLetGo) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Liquid l;
+  l.cell = kCell, l.steps = 10;
+  l.shapes = {turned({{0, -.03}, {.03, -.03}, {.03, .03}, {0, .03}}, 32, .003f)}, l.fills = {{.shape = 0}};
+  const auto plan = liquid_plan(l, [](std::uint32_t) {
+    LiquidGiven g;
+    g.gravity = 60, g.poses.resize(1), g.poses[0].at0 = g.poses[0].at1 = tipped(0, 0, 0, 0);
+    return g;
+  });
+  const Folder whole, parts;
+  EXPECT_TRUE(go(whole.at, *plan, *d).whole);
+  for (int turns = 0; turns < 60; ++turns) {
+    int asked = 0;
+    if (go(parts.at, *plan, *d, [&] { return ++asked > 3; }).whole) break;
+  }
+  std::vector<Digest> a, b;
+  const auto meshes = drawn(whole.at, *plan, a);
+  drawn(parts.at, *plan, b);
+  EXPECT_EQ(a, b);
+  ASSERT_EQ(meshes.size(), 11u);
+  EXPECT_GT(held(meshes.front()), .1);
+  EXPECT_EQ(meshes.back().faces.size(), 1u);
+}
+
 TEST(Liquid, NothingHangsOnWhatTheMemoryHeld) {
   std::vector<Digest> digests[2];
   int i = 0;

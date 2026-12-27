@@ -8,7 +8,7 @@ float3 xOf(uint i) { return of(parts(0)[min(i, G.particles - 1)].x); }
 [numthreads(64, 1, 1)]
 void lqMark(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint i = inRows(gid.xy) * 64 + li;
-    if (i >= G.particles) return;
+    if (i >= G.particles || parts(0)[i].free >= 2) return;
     const float3 x = xOf(i) / G.h;
     const float far = parts(0)[i].free >= 1 ? 1 : 2;
     int3 last = int3(0x7fffffff);
@@ -36,8 +36,9 @@ void lqMarkUp(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
 }
 
 // A running sum of what stands before: of the table's marks (P.a 0), or of the bricks' particles (1), of which there are P.b. In blocks
-// of 1024 first; then over the blocks; then both together.
+// of 1024 first; then over the blocks, whose sum of all stands behind them; then both together.
 groupshared uint gS[256];
+static const uint kTops = 32768;
 uint given(uint i) { return P.a == 0 ? (table(0)[i] != 0 ? 1 : 0) : G.sums[i]; }
 [shader("compute")]
 [numthreads(256, 1, 1)]
@@ -64,10 +65,9 @@ void lqSumBlocks(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void lqSumTops(uint li : SV_GroupIndex) {
-    const uint n = (P.b + 1023) / 1024;  // 4096 at most
-    uint v[16];
+    const uint n = min((P.b + 1023) / 1024, kTops), each = (n + 255) / 256, end = min(li * each + each, n);
     uint s = 0;
-    for (uint k = 0; k < 16; k++) v[k] = li * 16 + k < n ? G.tops[li * 16 + k] : 0, s += v[k];
+    for (uint k = li * each; k < end; k++) s += G.tops[k];
     gS[li] = s;
     GroupMemoryBarrierWithGroupSync();
     for (uint w = 1; w < 256; w *= 2) {
@@ -77,11 +77,11 @@ void lqSumTops(uint li : SV_GroupIndex) {
         GroupMemoryBarrierWithGroupSync();
     }
     uint before = gS[li] - s;
-    for (uint k = 0; k < 16; k++) {
-        if (li * 16 + k < n) G.tops[li * 16 + k] = before;
-        before += v[k];
+    for (uint k = li * each; k < end; k++) {
+        const uint v = G.tops[k];
+        G.tops[k] = before, before += v;
     }
-    if (li == 255) G.tops[4096] = gS[255];
+    if (li == 255) G.tops[kTops] = gS[255];
 }
 /// The table's slots, and what is on record of each: its place. P.b: places of the table.
 [shader("compute")]
@@ -93,7 +93,7 @@ void lqSlots(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     uint l = 0;
     while (l + 1 < G.levels && i >= G.level[l + 1]) l++;
     if (i == G.level[l]) G.count[SLOTS + l] = slot;
-    if (i == 0) G.count[SLOTS + G.levels] = G.tops[4096];
+    if (i == 0) G.count[SLOTS + G.levels] = G.tops[kTops];
     if (table(0)[i] == 0) { table(0)[i] = NONE; return; }
     table(0)[i] = slot;
     if (slot >= G.pool) return;
@@ -130,6 +130,7 @@ void lqBeside(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
 void lqTally(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint i = inRows(gid.xy) * 64 + li;
     if (i >= G.particles) return;
+    if (parts(0)[i].free >= 2) { G.key[i] = NONE; return; }
     const int3 c = int3(floor(xOf(i) / G.h));
     const uint s = min(slotAt(0, 0, c >> 2), G.flows - 1), k = s * 64 + in4(c);  // there always is one: it marked it
     G.key[i] = k;
@@ -163,6 +164,7 @@ void lqCells(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
 void lqPlace(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint i = inRows(gid.xy) * 64 + li;
     if (i >= G.particles) return;
+    if (G.key[i] == NONE) return;
     const uint k = min(G.key[i], G.flows * 64 - 1);
     uint n;
     InterlockedAdd(G.tally[k], 1, n);

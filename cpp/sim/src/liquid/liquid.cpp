@@ -40,7 +40,8 @@ constexpr std::uint32_t kMostRounds = 200;
 constexpr double kLeast = 5e-3, kThick = .05;  // how far drag reaches in a step, by a cell's area, from which on it is solved for; and in turns with the pressure
 constexpr std::uint32_t kTurns = 3;
 constexpr std::uint64_t kChunk = 8u << 20;
-constexpr std::uint32_t kMostParts = 16, kMostTable = 4096u * 1024;
+constexpr std::uint32_t kMostParts = 16, kMostTops = 32768, kMostTable = kMostTops * 1024;
+constexpr double kBeyond = 3;  // metres beyond the box of all that it fills and goes round, where what comes there is let go; or twice as much as that box is wide
 constexpr std::uint32_t kAcross = 65535;
 constexpr std::uint32_t kNone = ~0u;
 constexpr double kOne = 1048576;
@@ -217,7 +218,7 @@ std::uint64_t words_of(std::uint32_t a, const Room& r) {
     case First: return f * 64 + 1;
     case Key: return n;
     case Sums: return std::max(t, f);
-    case Tops: return 4097;
+    case Tops: return kMostTops + 1;
     case Dots: return f + 1100;
     case Num: return 16;
     case Count: return 32;
@@ -260,7 +261,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     constant_->retire();
   }
 
-  void begin() override { given_ = {}, ready_ = begun_ = false, half_ = turn_ = 0, n_ = 0, fastest_ = bias_ = 0; }
+  void begin() override { given_ = {}, ready_ = begun_ = false, half_ = turn_ = 0, n_ = gone_ = 0, fastest_ = bias_ = 0; }
 
   bool step(std::span<const std::uint8_t> bytes, const Stop&) override {
     LiquidGiven now = given_of(bytes);
@@ -279,9 +280,15 @@ class LiquidSolver final : public Solver, public LiquidState {
       for (int i = 0; i < 3; ++i) want = std::min(want, kCfl * h() / std::max(fastest_ + given_.gravity * want + wall, .05));
       dt_ = left / std::ceil(left / want - 1e-9);
       parts_ = std::clamp(std::uint32_t(std::ceil((fastest_ + given_.gravity * dt_ + wall) * dt_ / (kPart * h()))), 1u, kMostParts);
+      if (n_ == 0) break;
       pose(t, dt_, parts_);
       push_out();
       move();
+      if (gone_ == n_) {  // all of it is gone
+        n_ = gone_ = 0, lay_.flows = 0, lay_.start = {};
+        said_.clear();
+        break;
+      }
       settle();
       t += dt_;
       most = std::max(most, fastest_), measures_.shortest = std::min(measures_.shortest, dt_);
@@ -440,7 +447,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     s.h = float(h()), s.dt = float(dt_), s.sheet = float(sheet()), s.ppc = 8;
     const double fast = 1.5 * fastest_ + given_.gravity * dt_ + .1;
     s.to_int = float(kOne / fast), s.to_speed = float(fast);
-    s.gravity = float(given_.gravity), s.middle = float(.5 * (low_[2] + high_[2]) * h()), s.sigma = float(f_.l.tension / f_.l.weight), s.wets = float(f_.l.wets), s.drag = float(f_.l.thick / f_.l.weight), s.dense = float(kDense), s.cfl = float(kCfl), s.turn = turn_;
+    s.gravity = float(given_.gravity), s.middle = float(.5 * (low_[2] + high_[2]) * h()), s.sigma = float(f_.l.tension / f_.l.weight), s.wets = float(f_.l.wets), s.drag = float(f_.l.thick / f_.l.weight), s.dense = float(kDense), s.cfl = float(kCfl), s.turn = turn_, s.low = least_, s.high = most_;
     return s;
   }
   void send(std::uint32_t array, std::uint64_t at, std::span<const std::uint8_t> bytes) {
@@ -508,8 +515,27 @@ class LiquidSolver final : public Solver, public LiquidState {
         p.scale = float(w.scale), p.none = 0;
       }
     parts_ = parts, dt_ = dt;
+    beyond(t);
     send(Poses, 0, raw(poses));
     use();
+  }
+  // A shape's eight corners in the scene.
+  std::array<D3, 8> corners(std::uint32_t k, const Where& w) const {
+    std::array<D3, 8> x;
+    const auto& b = f_.boxes[k];
+    for (std::size_t c = 0; c < 8; ++c) x[c] = gas::rows(w.to, {b[c & 1][0], b[c >> 1 & 1][1], b[c >> 2 & 1][2]});
+    return x;
+  }
+  void beyond(double t) {
+    D3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9};
+    for (std::uint32_t k = 0; k < f_.shapes.size(); ++k) {
+      const Where w = gas::where(given_.poses[k], std::min(t / f_.l.step, 1.), f_.l.step);
+      if (w.scale == 0) continue;
+      for (const D3& x : corners(k, w))
+        for (std::size_t a = 0; a < 3; ++a) lo[a] = std::min(lo[a], x[a]), hi[a] = std::max(hi[a], x[a]);
+    }
+    const double wide = std::max(kBeyond, 2 * std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]}));
+    for (std::size_t a = 0; a < 3; ++a) least_[a] = float(lo[a] > hi[a] ? -1e9 : lo[a] - wide), most_[a] = float(lo[a] > hi[a] ? 1e9 : hi[a] + wide);
   }
   // Of the things near the liquid the fastest place, now and a while on.
   double fastest_wall(double t) const {
@@ -518,13 +544,10 @@ class LiquidSolver final : public Solver, public LiquidState {
       for (const double s : {t, std::min(t + kLongest, f_.l.step)}) {
         const Where w = gas::where(given_.poses[k], s / f_.l.step, f_.l.step);
         if (w.scale == 0) continue;
-        std::array<D3, 8> x;
+        const std::array<D3, 8> x = corners(k, w);
         D3 lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
-        for (std::size_t c = 0; c < 8; ++c) {
-          const auto& b = f_.boxes[k];
-          x[c] = gas::rows(w.to, {b[c & 1][0], b[c >> 1 & 1][1], b[c >> 2 & 1][2]});
-          for (std::size_t a = 0; a < 3; ++a) lo[a] = std::min(lo[a], x[c][a]), hi[a] = std::max(hi[a], x[c][a]);
-        }
+        for (const D3& c : x)
+          for (std::size_t a = 0; a < 3; ++a) lo[a] = std::min(lo[a], c[a]), hi[a] = std::max(hi[a], c[a]);
         bool near = true;
         for (std::size_t a = 0; a < 3; ++a) near = near && lo[a] < (high_[a] + 8) * h() && hi[a] > (low_[a] - 8) * h();
         if (!near) continue;
@@ -618,7 +641,9 @@ class LiquidSolver final : public Solver, public LiquidState {
     float fast;
     std::memcpy(&fast, &c[0], 4);
     fastest_ = fast;
-    for (std::size_t a = 0; a < 3; ++a) low_[a] = std::int32_t(c[1 + a] - (1u << 30)), high_[a] = std::int32_t(c[4 + a] - (1u << 30));
+    gone_ = c[21];
+    if (gone_ < n_)
+      for (std::size_t a = 0; a < 3; ++a) low_[a] = std::int32_t(c[1 + a] - (1u << 30)), high_[a] = std::int32_t(c[4 + a] - (1u << 30));
   }
   // The particles in the order of their cells.
   void order() {
@@ -628,7 +653,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     sum(1, lay_.flows);
     run(k_.cells, {.a = 1}, lay_.flows);
     run(k_.place, {}, by64(n_));
-    turn_ ^= 1;
+    n_ -= std::exchange(gone_, 0), turn_ ^= 1;
     use();
   }
   // Where the walls are, at the step's part `when`.
@@ -678,14 +703,14 @@ class LiquidSolver final : public Solver, public LiquidState {
         measures_.touching = std::max(measures_.touching, rounds_);
         break;
       }
-      now = 4;
+      now = std::min(4u, kMostRounds - rounds);
     }
   }
 
   void drag() {
     const std::uint32_t f = lay_.flows;
     run(k_.drag, {.a = 0}, f), all(0);
-    for (std::uint32_t rounds = 0, now = dragged_;; now = 8) {
+    for (std::uint32_t rounds = 0, now = dragged_;; now = std::min(8u, kMostRounds - rounds)) {
       for (std::uint32_t i = 0; i < now; ++i) {
         run(k_.drag, {.a = 1}, f), all(1);
         run(k_.drag, {.a = 4}, f);
@@ -867,7 +892,7 @@ class LiquidSolver final : public Solver, public LiquidState {
 
   // The state, beside what is on the card.
   bool begun_ = false, ready_ = false, moved_ = false;
-  std::uint32_t half_ = 0, turn_ = 0, n_ = 0;
+  std::uint32_t half_ = 0, turn_ = 0, n_ = 0, gone_ = 0;  // particles; and of those what the last move let go
   Layout lay_, was_;
   double fastest_ = 0, bias_ = 0;
   Place low_{}, high_{};  // the cells between which its particles are
@@ -879,6 +904,7 @@ class LiquidSolver final : public Solver, public LiquidState {
   std::uint32_t parts_ = 1, likely_ = 10, dragged_ = 12, rounds_ = 0;
   double left_ = 0;
   Measures measures_;
+  V3 least_{}, most_{};  // beyond which it is let go
 };
 
 // ---- The plan -------------------------------------------------------------------------------------------------------
