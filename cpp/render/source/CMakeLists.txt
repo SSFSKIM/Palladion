@@ -15,7 +15,7 @@ pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp tests/paints_te
   LABELS gpu)
 target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests")
 pld_test(pld_lines_gpu_test SOURCES tests/lines_test.cpp
-  DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
+  DEPS pld_package_source pld_view3d pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
   LABELS gpu)
 target_include_directories(pld_lines_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 if(APPLE)  # Metal reads its validation switches when the process starts
