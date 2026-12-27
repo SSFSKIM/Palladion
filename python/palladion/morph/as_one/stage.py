@@ -11,9 +11,12 @@ over into the other's at once."""
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import math
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Sequence
+from typing import Callable, Sequence
 
 import numpy as np
 
@@ -25,6 +28,7 @@ from palladion.rig.bend import cubics
 from palladion.rig.net import net
 
 from palladion.morph import laid as L
+from palladion.morph.laid import kept
 
 from .contour import TOLD, Silhouette, _within, means, pair
 from .drawn import Drawn, Piece, copied, cover
@@ -86,12 +90,14 @@ class Curve:
         self.lines = pair(*self.sides, marks, AT if self.one else None)
         #: The rings of all lines, a row a place: x and y of each part.
         self.rings = [r for line in self.lines for r in np.split(line.parts.reshape(len(line.parts), -1), np.cumsum(line.counts)[:-1])]
-        #: The two as the lines alone take them halfway, laid on each other again.
-        self.met = self._met() if self.one else None
-        if self.one and self.met.left > LEFT:
-            self.weak = "inside", self.met.worst
+        self.kept = _Kept(self.sides, marks)
+        if self.one:
+            left, *worst = self.kept(np.array([-1.0]), lambda: np.array([self.met.left, *self.met.worst]))
+            if left > LEFT:
+                self.weak = "inside", np.array(worst)
         #: What each goes with, found once however often a stage is made.
         self.bent = [_Bent(d, self, of) for of, d in enumerate((first, second))]
+        self.kept.close()
 
     def _sure(self) -> float:
         """How sure it is, on the mean over what both show, that what is painted there is the same."""
@@ -104,7 +110,8 @@ class Curve:
         there = self.laid.back(low + np.stack([x + .5, y + .5], 1) * cell, 0)
         return float(self.laid.sure(there, 0).mean()) if len(there) else 0.0
 
-    def _met(self) -> Inside:
+    @functools.cached_property
+    def met(self) -> Inside:
         """The two halfway, and how what is painted in the one is brought onto the same of the other."""
         half = slice(2 * (len(AT) // 2), 2 * (len(AT) // 2) + 2)
         cut = lambda f: [ring for line in self.lines for ring in np.split(f(line), np.cumsum(line.counts)[:-1])]  # noqa: E731
@@ -137,12 +144,44 @@ def shares(r) -> list:
     return out
 
 
+class _Kept:
+    """What of a pair is long in the making, kept between runs beside what `laid` keeps: the answers in the order they are asked for, each with what was asked."""
+
+    def __init__(self, sides: Sequence[Silhouette], marks: Sequence[tuple]):
+        h = hashlib.blake2b(_code(), digest_size=20)
+        for s in sides:
+            h.update(np.ascontiguousarray(s.look).tobytes() + np.array([*s.low, s.cell, *s.middle, s.size], float).tobytes())
+        h.update(np.asarray(marks, float).tobytes())
+        self.key, self.next, self.new = h.digest(), 0, False
+        self.numbers = kept.read(self.key) or {}
+
+    def __call__(self, asked: np.ndarray, answer: Callable[[], np.ndarray]) -> np.ndarray:
+        k, name = self.next, np.frombuffer(hashlib.blake2b(np.ascontiguousarray(asked).tobytes(), digest_size=16).digest(), np.uint8)
+        self.next += 1
+        if (got := self.numbers.get(f"{k}")) is None or not np.array_equal(self.numbers[f"{k} asked"], name):
+            self.numbers[f"{k}"], self.numbers[f"{k} asked"], self.new = (got := answer()), name, True
+        return got.copy()
+
+    def close(self) -> None:
+        if self.new:
+            kept.write(self.key, self.numbers)
+            self.new = False
+
+
+@functools.cache
+def _code() -> bytes:
+    h = hashlib.blake2b(digest_size=20)
+    for file in sorted(Path(__file__).parent.glob("*.py")):
+        h.update(file.read_bytes())
+    return h.digest()
+
+
 class Way:
     """How drawing `of` goes, from its own coordinates, as a way of bending: x and y for each part of the lines."""
 
     def __init__(self, curve: Curve, of: int, alone: bool = False):
-        self.curve, self.of = curve, of
-        self.inner = curve.met if not alone else None
+        self.curve, self.of, self.alone = curve, of, alone
+        self.inner = curve.one and not alone
 
     def __len__(self) -> int:
         return 2 * self.curve.lines[0].parts.shape[1]
@@ -166,11 +205,14 @@ class Way:
     def weights(self, points) -> np.ndarray:
         side = self.curve.sides[self.of]
         p = (np.asarray(points, float).reshape(-1, 2) - side.middle) * side.size
+        return self._along(p) if self.alone else self.curve.kept(p, lambda: self._along(p))
+
+    def _along(self, p: np.ndarray) -> np.ndarray:
         out = self._means(p)
-        if self.inner is not None:
+        if self.inner:
             half = 2 * (len(AT) // 2)
             much = [2 * (a if self.of == 0 else 1 - a) for a in AT]
-            for k, (q, m) in enumerate(zip(self.inner.slid(p, out[:, half:half + 2], self.of, much), much)):
+            for k, (q, m) in enumerate(zip(self.curve.met.slid(p, out[:, half:half + 2], self.of, much), much)):
                 if m:
                     out[:, 2 * k:2 * k + 2] = self._means(q)[:, 2 * k:2 * k + 2]
         return out
