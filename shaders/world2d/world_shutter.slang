@@ -79,6 +79,7 @@ struct Path {
     uint cols, rows, blocks, each;  // `each`: reads for a column
     bool shared;           // by the grid; else each pixel reads
     uint steps;            // 2, 4, 8 or 16: into how many parts of the shutter its reads tell it apart
+    bool whole;            // its rows are the picture's own (world_planes.slang)
 };
 groupshared Path sPath[8];              // of each piece: working one out costs as much as a read or two, so one lane does it for all
 // The same in all of a tile's lanes. `grain`: px, the finest that can be seen of the layer.

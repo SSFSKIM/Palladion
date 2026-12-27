@@ -169,7 +169,7 @@ bool onPixels(MovingPlane m, float2 corner, float grain, inout Path p) {
     p.cols = min(uint(ceil((s.y - p.s0) / p.ds + 0.499f)), fits);
     p.blocks = (p.cols + kBlock - 1u) / kBlock;
     p.each = min(uint(p.ds), max(2u * kMostReads / (p.rows * p.cols), 1u));
-    p.shared = true;
+    p.shared = p.whole = true;
     return true;
 }
 // A path whose reads lie nowhere but over the picture, as finely as so many allow.
@@ -208,9 +208,15 @@ void meanOfPlane<let SMEARS : bool>(uint p, uint2 pixel, uint2 corner, uint lane
         MovingPlane moves;
         moves.P = P, moves.set = 0u, moves.whole = false;
         const float grain = max(0.5f * min(least, disc.w), 1.0f);
-        Path path = pathOf(moves, float2(corner), grain);
-        moves.whole = onPixels(moves, float2(corner), grain, path);
-        if (!moves.whole) onlyOver(P, grain, path);
+        GroupMemoryBarrierWithGroupSync();  // the one before may still be read
+        if (lane == 0u) {
+            Path way = pathOf(moves, float2(corner), grain);
+            if (!onPixels(moves, float2(corner), grain, way)) onlyOver(P, grain, way);
+            sPath[0] = way;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        const Path path = sPath[0];
+        moves.whole = path.whole;
         const float2 back = planeGain(P, 0u, q), on = planeGain(P, 1u, q);
         [loop] for (uint set = 0u; set < ((flags & PLANE_IS_COLOURED) != 0u ? 2u : 1u); ++set) {
             moves.set = set;

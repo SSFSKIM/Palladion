@@ -85,7 +85,10 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
             const bool fine = (is & SEEN_FINE) != 0u;
             Layers<TURNS, BLURS> moves;
             moves.top = top, moves.mask = mask;
-            p = pathOf(moves, float2(corner), asfloat(L[WORLD_SHARE / 4].y));
+            GroupMemoryBarrierWithGroupSync();  // the one before may still be read
+            if (lane == 0u) sPath[0] = pathOf(moves, float2(corner), asfloat(L[WORLD_SHARE / 4].y));
+            GroupMemoryBarrierWithGroupSync();
+            p = sPath[0];
             p.shared = fine && p.shared, reads = fine ? p.steps : 4u;  // the same in the tile
             if (p.shared) readShared(moves, p, lane);
             if (open) {
