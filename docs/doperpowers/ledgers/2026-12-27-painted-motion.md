@@ -53,3 +53,14 @@ A still tile can have changing paint. Keeping the second view is necessary but i
 The [materials regressions](../../../cpp/render/source/tests/materials_test.cpp) in the 53rd candidate exercise that chain, including visibility of a line and a card through a changing sheet. Before the last correction the covered sample gave red and green both at 137 instead of 0 and 188, the entering pane was absent, and the two samples behind glass reached 225 instead of 188. On `cef5c5aa0c` the three targeted materials cases and 56 shutter cases passed on the L40S. The CPU scene, package source and shutter suites passed 147 active cases. These results are for Vulkan, not a Metal measurement.
 
 A second check on the L4 used 48 frames of motion with fixed shader numbers. Every raw frame digest was unchanged from the baseline through the first tile correction. In `open_sea` frame 72, the single-step pictures before and after the core change were identical. At eight steps the moving foam, previously sharp on a blurred wave, streaked with it. Inspection at 39 and 103 showed the same direction, less strongly. This checks the appearance at those instants, not the continuity of the foam across a change of texture index.
+
+## Cost of the per-instant values
+
+To isolate the effect on the existing moving meshes, compare the same release sources (`4f64e711f5`) with and without the timing change adapted from `6a25f86fc7`, before the later two-view changes. For each pair the packages differ only in schema number and package hash. On a shared L4, six alternating AB/BA pairs, eight plain steps at 180 degrees, an identical frame to warm each measurement, union of GPU timestamp intervals from `pld-frame-stages`. Both builds warm pipelines on demand as in production; warming every unused pipeline up front exhausted the first slot before a measurement. No outlier was removed.
+
+| Motion | Before, median ms | After, median ms | Median paired difference ms | Median absolute deviation of differences ms |
+|---|---:|---:|---:|---:|
+| Posed close-up, 1280 × 720 | 27.385 | 27.265 | −0.070 | 9.760 |
+| Four moving plates with animated origins, direction, gloss and width, 960 × 540 | 7.112 | 7.088 | −0.018 | 2.387 |
+
+Three pairs for each scene were within 1.1%; the other three fluctuated on the same side across both scenes. The two scenes do not show a consistent regression. The spread rules out claiming either a speedup or equivalence. The constant-input control's 48 frames retained all their raw digests and both versions took a median 1.427 s from the warm command line on a separate, exclusive L4 run. These are not timings of the later tile changes.
