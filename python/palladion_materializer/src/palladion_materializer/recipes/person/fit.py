@@ -121,7 +121,7 @@ class Room:
 
     def eyed(self, x: np.ndarray) -> list[np.ndarray]:
         """How much each place goes with either eye."""
-        return [1 - step(np.linalg.norm(x - e.c, axis=1) / e.r, 1.45, 2.4) for e in self.plain.eyes]
+        return [1 - step(np.linalg.norm(x - e.c, axis=1) / e.r, 1.3, 2.8) for e in self.plain.eyes]
 
     def __call__(self, x: np.ndarray, rest: np.ndarray | None = None, deep: np.ndarray | float = 0.0) -> np.ndarray:
         """Places of the plain face's room, here. ``rest``: where what moved was at rest, which says what it goes with; ``deep``: how much of the

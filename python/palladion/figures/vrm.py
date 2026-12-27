@@ -70,6 +70,12 @@ class Glb:
         return np.frombuffer(run("ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "rawvideo", "-pix_fmt", "rgba", "-"), np.uint8).reshape(int(size[1]), int(size[0]), 4)
 
 
+def _halfway(key, keys):
+    """The key whose way `key` bends: `eyeBlinkLeft.mid` says what `eyeBlinkLeft` lacks where it is at a half."""
+    of = key.removesuffix(".mid")
+    return of if of != key and any(k == of for k, _ in keys) else None
+
+
 def _matrix(n):
     if "matrix" in n:
         return np.array(n["matrix"], float).reshape(4, 4).T
@@ -267,7 +273,7 @@ class Source:
         bones, A, meta, looks, pictures = self.bones(), {}, {}, {}, {}
         keys = {}
         for n, m in self.meshes.items():
-            keys |= {k: 0.0 for k, d in m["keys"] if np.abs(d).max() > 1e-6}
+            keys |= {k: 0.0 for k, d in m["keys"] if np.abs(d).max() > 1e-6 and not _halfway(k, m["keys"])}
         at_rest = np.eye(4).tolist()
         bones.append(dict(bones[0], name="keys", parent=None, rest=at_rest, deform=False, props=keys))
         drivers = []
@@ -284,8 +290,9 @@ class Source:
             for i, (k, d) in enumerate(mine):
                 at = np.nonzero(np.abs(d).max(1) > 1e-7)[0]
                 a[f"key{i}.at"], a[f"key{i}.by"] = at.astype(np.int32), d[at]
-                drivers.append(dict(owner="keys:" + n, path=f'key_blocks["{k}"].value', index=0, type="SCRIPTED", expr="x", mute=False, mods=[], keys=dict(extend="CONSTANT", k=[]),
-                                    vars=[dict(name="x", type="SINGLE_PROP", targets=[dict(id=None, path=f'pose.bones["keys"]["{k}"]', bone="keys", channel=None, space=None, mode=None)])]))
+                of = _halfway(k, m["keys"])  # a lid that turns about its ball: how far it is off the straight way at half
+                drivers.append(dict(owner="keys:" + n, path=f'key_blocks["{k}"].value', index=0, type="SCRIPTED", expr="x * (1 - x) * 4" if of else "x", mute=False, mods=[], keys=dict(extend="CONSTANT", k=[]),
+                                    vars=[dict(name="x", type="SINGLE_PROP", targets=[dict(id=None, path=f'pose.bones["keys"]["{of or k}"]', bone="keys", channel=None, space=None, mode=None)])]))
             meta[n] = dict(groups=[self.names[b] for b in used], stages=[dict(kind="skin", volume=False)], keys=[(k, 0.0, 0.0, 1.0) for k, _ in mine], materials=[m["material"].get("name", "")], matrix=at_rest)
             A |= {f"{n}/{k}": v for k, v in a.items()}
             looks[n] = self._look(m["material"], pictures)

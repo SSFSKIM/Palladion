@@ -103,12 +103,13 @@ def _anchors() -> np.ndarray:
     return np.concatenate([grid(16, 2), grid(8, 6)])
 
 
-def faces(picture: np.ndarray, least: float = 0.3) -> list[tuple[float, np.ndarray, float, float]]:
-    """The faces in a picture, the surest first: how sure, the middle, the side of the square about it, how it is turned."""
+def faces(picture: np.ndarray, least: float = 0.3, part: tuple | None = None) -> list[tuple[float, np.ndarray, float, float]]:
+    """The faces in a picture, the surest first: how sure, the middle, the side of the square about it, how it is turned. ``part``: the middle and side of
+    a square that is looked at alone, for the detector misses faces much smaller than a tenth of what it sees."""
     net = _nets("face")["face_detector.tflite"]
     high, wide = picture.shape[:2]
-    side = max(high, wide)
-    small, back = _cut(picture, (wide / 2, high / 2), side, 0.0, net.size)
+    middle, side = part or ((wide / 2, high / 2), max(high, wide))
+    small, back = _cut(picture, middle, side, 0.0, net.size)
     a, b = net(small * 2 - 1)
     boxes, sure = (a, b) if a.shape[-1] == 16 else (b, a)
     sure = 1 / (1 + np.exp(-np.clip(sure[:, 0], -80, 80)))
@@ -126,11 +127,20 @@ def faces(picture: np.ndarray, least: float = 0.3) -> list[tuple[float, np.ndarr
     return out
 
 
+def _parts(high: int, wide: int):
+    """The whole picture, then squares of it, smaller and smaller, the upper ones first."""
+    yield None
+    for share in (.5, .28):
+        side = share * max(high, wide)
+        rows, columns = (np.linspace(side / 2, v - side / 2, max(int(np.ceil(2 * v / side)) - 1, 1)) if v > side else [v / 2] for v in (high, wide))
+        yield from (((x, y), side) for y in rows for x in columns)
+
+
 def face(picture: np.ndarray, near: tuple | None = None, least: float = 0.5) -> np.ndarray | None:
     """The 478 marks of a face: that in the square ``near`` (its middle, side and turn), or the surest one there is."""
     net = _nets("face")["face_landmarks_detector.tflite"]
     best = None
-    for where in ([near] if near is not None else [f[1:] for f in faces(picture, .15)[:2]]):
+    for where in ((near,) if near is not None else (f[1:] for part in _parts(*picture.shape[:2]) for f in faces(picture, .15 if part is None else .4, part)[:2])):
         for _ in range(3):
             small, back = _cut(picture, *where, net.size)
             out = net(small)
@@ -145,6 +155,8 @@ def face(picture: np.ndarray, near: tuple | None = None, least: float = 0.5) -> 
             where = middle, 1.5 * float((high - low).max()), turn
         if best is None or sure > best[0]:
             best = sure, marks
+        if best[0] > .8:
+            break
     return best[1] if best is not None and best[0] >= least else None
 
 

@@ -88,6 +88,7 @@ class Lids:
         self.ends = a, b - a
         self.t = np.linspace(-.4, 1.4, 91)
         self.high, self.low = (self.rim(x) for x in (up, low))
+        self.rims = up, low  # their edges as one sees them, from the outer corner to the inner one
         marks = np.concatenate([face.marks_of(BROWS[SIDES[k]][1])])
         t, h, _ = self.polar(marks)
         o = np.argsort(t)
@@ -181,7 +182,7 @@ class Face:
         self.mean = mean_of(quads, len(self.points))
         # The bag of the mouth goes whole with the teeth from some way behind the lips on.
         lips = self.points[:, 2] < d["balls"][0, 2] - 1.6 * d["balls"][0, 3]
-        self.deep = step(self._behind(self.inner & lips), .004, .012)
+        self.deep = step(self._behind(self.inner & lips), .008, .028)
         self.marks = d["marks"], d["marks_share"].astype(float)
         self.eyes = [Lids(self, k) for k in (0, 1)]
         for e, name in zip(self.eyes, ("Left", "Right")):
