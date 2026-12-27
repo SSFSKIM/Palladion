@@ -307,7 +307,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     const std::uint32_t f = lay_.flows;
     use();
     drawn();
-    run(k_.shape, {}, f);
+    run(k_.shape, {}, f * 8ull);
     run(k_.count, {}, f);
     std::vector<std::array<std::uint32_t, 4>> of(f);
     back(Known0, 0, std::uint64_t(f) * 16, reinterpret_cast<std::uint8_t*>(of.data()));
@@ -321,7 +321,7 @@ class LiquidSolver final : public Solver, public LiquidState {
       grow(r);
     }
     send(Known0, 0, raw(of));
-    run(k_.points, {}, f);
+    run(k_.points, {}, f * 8ull);
     run(k_.sides, {}, f);
     if (drops) run(k_.drops, {.a = points, .b = 2 * sides}, f);
     std::vector<Point> dots(std::max<std::uint32_t>(all, 3));
@@ -670,13 +670,13 @@ class LiquidSolver final : public Solver, public LiquidState {
   // Where the walls are, at the step's part `when`.
   void walls(std::uint32_t when) {
     const std::uint32_t f = lay_.flows;
-    run(k_.solid, {.a = when}, f);
+    run(k_.solid, {.a = when}, f * 8ull);
     run(k_.links, {.a = when, .b = 3, .c = 8}, std::uint64_t(f) * 8);
     for (const std::uint32_t g : {0u, 1u, 2u, 4u}) run(k_.links, {.a = when, .b = g, .c = 1}, f);
     run(k_.open, {.a = when}, std::uint64_t(f) * 3);
   }
   void into_walls(std::uint32_t when) {
-    run(k_.into, {.a = when}, lay_.flows);
+    run(k_.into, {.a = when}, lay_.flows * 8ull);
     run(k_.take, {}, std::uint64_t(lay_.flows) * 8);
   }
 
@@ -735,10 +735,10 @@ class LiquidSolver final : public Solver, public LiquidState {
   void push_out() {
     const std::uint32_t f = lay_.flows;
     pools();
-    run(k_.give, {}, f);
+    run(k_.give, {}, f * 8ull);
     into_walls(0);
-    run(k_.distance, {.a = 0}, f);
-    for (std::uint32_t i = 0; i < kRounds; ++i) run(k_.distance, {.a = i % 2 == 0 ? 2u : 1u}, f);
+    run(k_.distance, {.a = 0}, f * 8ull);
+    for (std::uint32_t i = 0; i < kRounds; ++i) run(k_.distance, {.a = i % 2 == 0 ? 2u : 1u}, f * 8ull);
     run(k_.own, {.a = 0}, f);
     clear(Pushes, std::uint64_t(f) * 192), clear(Mass, std::uint64_t(f) * 192);
     run(k_.to_faces, {.a = 0}, f);
@@ -773,7 +773,7 @@ class LiquidSolver final : public Solver, public LiquidState {
   // The surface follows; then what crowds goes apart, and each of the two is put right by the other.
   void settle() {
     const std::uint32_t f = lay_.flows;
-    run(k_.carry, {}, f);
+    run(k_.carry, {}, f * 8ull);
     order();
     walls(parts_);
     into_walls(parts_);

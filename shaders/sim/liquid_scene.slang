@@ -16,7 +16,7 @@ V3 to(float3 v) { V3 o; o.x = v.x, o.y = v.y, o.z = v.z; return o; }
 struct Shape { uint kind, open; V3 size; float cell; V3 low; uint across[3]; uint coarse, table, fine; };  // of a mesh: where in `grids` its distances are
 struct Pose { float own[12], rate[12]; float scale, none; };  // takes the scene to the shape's space; from a place in the scene its point's speed there, metres a second
 struct Brick { int at[3]; uint near, up, nb[27]; };           // near: a bit for each shape that comes near it within the step
-struct Particle { V3 x; float free; V3 v; float c[9]; };      // free: 1 where it flies by itself, out of the surface that is kept, 2 where it has been let go; c: how its speed changes, a row for each component
+struct Particle { V3 x; float free; V3 v; float c[9]; };      // free: 1 where it flies by itself, out of the surface that is kept, 2 where it has been let go; c: how its speed changes, a row for each component; of one that flies by itself, c[0]: how large a drop it is drawn as, from 0 to 1
 struct Said { int full, parts, rim; uint tied[3], none[2]; };  // of a brick: how much is in it by the surface, 1/4096 cells, and by its particles, 1/256 of one; places at the surface; the slots below it along each axis, where they hang together with it
 
 struct Point { V3 x, n, v; };
@@ -87,6 +87,12 @@ struct Push {
 static const uint NONE = 0xffffffff;
 static const uint kAcross = 65535;  // groups along one axis of a dispatch: some cards take no more
 uint inRows(uint2 id) { return id.x + kAcross * id.y; }
+/// Of a group of 4 x 4 x 4 places, eight to a brick: whose it is and which of its places; false behind the last. A Mac's cards take no 512 threads in a group.
+bool anEighth(uint2 id, uint3 l, out uint slot, out int3 c) {
+    const uint n = inRows(id);
+    slot = n / 8, c = int3(n & 1, n >> 1 & 1, n >> 2 & 1) * 4 + int3(l);
+    return slot < G.flows;
+}
 
 // Counts: 0 the fastest particle, float bits; 1 to 6 the cells between which they are, plus 2^30; 7 numbers that are none; 8 and on: of each level its first slot, and behind the last how many there are; 21 the particles let go
 static const uint FAST = 0, LOW = 1, WRONG = 7, SLOTS = 8, BLIND = 20, GONE = 21;

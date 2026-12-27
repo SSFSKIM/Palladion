@@ -117,41 +117,44 @@ void lqDown(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     }
     G.r[b.up * 64 + in4(2 * (inRegion(b, l) & 1) + o)] = s;
 }
-/// The first level P.a that has no more than eight bricks, all at once: there and back until little is left to do. P.c as above.
+/// The first level P.a that has no more than eight bricks, all at once, two cells a thread: there and back until little is left to do. P.c as above.
 [shader("compute")]
-[numthreads(512, 1, 1)]
+[numthreads(256, 1, 1)]
 void lqBottom(uint li : SV_GroupIndex) {
-    const uint l = min(P.a, 10), from = G.start[l], all = min(G.start[l + 1] - from, 8) * 64, me = from * 64 + li;
+    const uint l = min(P.a, 10), from = G.start[l], all = min(G.start[l + 1] - from, 8) * 64;
     if (done()) return;
-    const bool there = li < all;
-    uint at[6];
-    float s = 0, d = 0;
-    if (there) {
+    uint at[12];
+    float s[2], d[2];
+    for (uint j = 0; j < 2; j++) {
+        const uint i0 = li + 256 * j, me = from * 64 + i0;
+        s[j] = 0, d[j] = 0, gZ[i0] = 0;
+        if (i0 >= all) continue;
         if (P.c != 0) on(me);
-        const Cross k = cross(from + li / 64, li & 63);
-        for (int i = 0; i < 6; i++) at[i] = k.at[i] == NONE ? NONE : k.at[i] - from * 64;
-        s = G.r[me], d = G.d[me];
-        gX[li] = G.a[0][me], gY[li] = G.a[1][me], gA[li] = G.a[2][me];
+        const Cross k = cross(from + i0 / 64, i0 & 63);
+        for (uint i = 0; i < 6; i++) at[6 * j + i] = k.at[i] == NONE ? NONE : k.at[i] - from * 64;
+        s[j] = G.r[me], d[j] = G.d[me];
+        gX[i0] = G.a[0][me], gY[i0] = G.a[1][me], gA[i0] = G.a[2][me];
     }
-    gZ[li] = 0;
     GroupMemoryBarrierWithGroupSync();
     const int3 c = un4(li & 63);
     const int colour = (c.x + c.y + c.z) & 1;
     for (int n = 0; n < 48; n++) {
-        const int now = n < 24 ? n & 1 : (47 - n) & 1;
-        if (there && colour == now && d > 0) {
-            float v = s;
-            if (at[0] < 512) v += gX[at[0]] * gZ[at[0]];
-            if (at[1] < 512) v += gX[li] * gZ[at[1]];
-            if (at[2] < 512) v += gY[at[2]] * gZ[at[2]];
-            if (at[3] < 512) v += gY[li] * gZ[at[3]];
-            if (at[4] < 512) v += gA[at[4]] * gZ[at[4]];
-            if (at[5] < 512) v += gA[li] * gZ[at[5]];
-            gZ[li] = v / d;
-        }
+        if (colour == (n < 24 ? n & 1 : (47 - n) & 1))
+            for (uint j = 0; j < 2; j++) {
+                if (!(d[j] > 0)) continue;
+                const uint i0 = li + 256 * j, k = 6 * j;
+                float v = s[j];
+                if (at[k] < 512) v += gX[at[k]] * gZ[at[k]];
+                if (at[k + 1] < 512) v += gX[i0] * gZ[at[k + 1]];
+                if (at[k + 2] < 512) v += gY[at[k + 2]] * gZ[at[k + 2]];
+                if (at[k + 3] < 512) v += gY[i0] * gZ[at[k + 3]];
+                if (at[k + 4] < 512) v += gA[at[k + 4]] * gZ[at[k + 4]];
+                if (at[k + 5] < 512) v += gA[i0] * gZ[at[k + 5]];
+                gZ[i0] = v / d[j];
+            }
         GroupMemoryBarrierWithGroupSync();
     }
-    if (there) G.y[me] = gZ[li];
+    for (uint j = 0; j < 2; j++) if (li + 256 * j < all) G.y[from * 64 + li + 256 * j] = gZ[li + 256 * j];
 }
 
 groupshared float3 gS[64];

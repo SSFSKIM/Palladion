@@ -58,11 +58,11 @@ void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
 /// The liquid's shape at the surface's places: in its surface, and no further into a wall than a hair. At the rim of all bricks there is none, so
 /// that what is drawn is closed.
 [shader("compute")]
-[numthreads(8, 8, 8)]
+[numthreads(4, 4, 4)]
 void lqShape(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
-    const uint slot = inRows(gid.xy);
-    if (slot >= G.flows) return;
-    const int3 c = int3(l);
+    uint slot;
+    int3 c;
+    if (!anEighth(gid.xy, l, slot, c)) return;
     const uint k = slot * 512 + in8(c);
     float v = max(G.work[k], -(G.solid[k] + hair()));
     if (v < 0 && (any(c == 0) || any(c == 7))) {
@@ -79,12 +79,12 @@ uint beside8(uint slot, int3 c) {
 float shapeAt(uint slot, int3 c) { const uint s = beside8(slot, c); return s < G.flows ? shape()[s * 512 + in8(c)] : G.h; }
 
 groupshared uint gIn[27];     // of the 9 x 9 x 9 places which are in it, a bit each
-groupshared uint gMask[16], gQuads, gOf[512];
+groupshared uint gMask[16], gQuads, gOf[512];  // two places a thread, so that a group is no more than 256
 bool isIn(int3 c) { const int i = c.x + 9 * (c.y + 9 * c.z); return (gIn[i >> 5] >> (i & 31) & 1) != 0; }
 void readIn(uint slot, uint li) {
     if (li < 27) gIn[li] = 0;
     GroupMemoryBarrierWithGroupSync();
-    for (uint i = li; i < 729; i += 512) if (shapeAt(slot, int3(i % 9, i / 9 % 9, i / 81)) < 0) InterlockedOr(gIn[i >> 5], 1u << (i & 31));
+    for (uint i = li; i < 729; i += 256) if (shapeAt(slot, int3(i % 9, i / 9 % 9, i / 81)) < 0) InterlockedOr(gIn[i >> 5], 1u << (i & 31));
     GroupMemoryBarrierWithGroupSync();
 }
 int quadsAt(int3 c) {
@@ -95,19 +95,21 @@ int quadsAt(int3 c) {
 }
 /// How many points and faces each brick has, and lone drops.
 [shader("compute")]
-[numthreads(8, 8, 8)]
+[numthreads(8, 8, 4)]
 void lqCount(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_GroupIndex) {
     const uint slot = inRows(gid.xy);
     if (slot >= G.flows) return;
     if (li < 16) gMask[li] = 0;
     if (li == 0) gQuads = 0;
     readIn(slot, li);
-    const int3 c = int3(l);
-    int in_ = 0;
-    for (int i = 0; i < 8; i++) in_ += isIn(c + corner(i)) ? 1 : 0;
-    if (in_ != 0 && in_ != 8) InterlockedOr(gMask[in8(c) >> 5], 1u << (in8(c) & 31));
-    const int q = quadsAt(c);
-    if (q != 0) InterlockedAdd(gQuads, uint(q));
+    for (int half = 0; half < 2; half++) {
+        const int3 c = int3(l) + int3(0, 0, 4 * half);
+        int in_ = 0;
+        for (int i = 0; i < 8; i++) in_ += isIn(c + corner(i)) ? 1 : 0;
+        if (in_ != 0 && in_ != 8) InterlockedOr(gMask[in8(c) >> 5], 1u << (in8(c) & 31));
+        const int q = quadsAt(c);
+        if (q != 0) InterlockedAdd(gQuads, uint(q));
+    }
     GroupMemoryBarrierWithGroupSync();
     if (li < 16) masks()[slot * 16 + li] = gMask[li];
     if (li != 0) return;
@@ -147,11 +149,11 @@ float3 goes(float3 x) {
 }
 /// The points.
 [shader("compute")]
-[numthreads(8, 8, 8)]
+[numthreads(4, 4, 4)]
 void lqPoints(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
-    const uint slot = inRows(gid.xy);
-    if (slot >= G.flows) return;
-    const int3 c = int3(l);
+    uint slot;
+    int3 c;
+    if (!anEighth(gid.xy, l, slot, c)) return;
     const uint cube = in8(c);
     if ((masks()[slot * 16 + (cube >> 5)] >> (cube & 31) & 1) == 0) return;
     const Brick b = bricks(0)[slot];
@@ -225,26 +227,29 @@ void lqPoints(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
 }
 /// The faces.
 [shader("compute")]
-[numthreads(8, 8, 8)]
+[numthreads(8, 8, 4)]
 void lqSides(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_GroupIndex) {
     const uint slot = inRows(gid.xy);
     if (slot >= G.flows) return;
     readIn(slot, li);
-    const int3 c = int3(l);
-    gOf[li] = quadsAt(c);
+    for (int half = 0; half < 2; half++) gOf[li + 256 * half] = quadsAt(int3(l) + int3(0, 0, 4 * half));
     GroupMemoryBarrierWithGroupSync();
     for (uint w = 1; w < 512; w *= 2) {  // of each its own and all before it
-        const uint got = li >= w ? gOf[li - w] : 0;
+        uint got[2];
+        for (uint j = 0; j < 2; j++) got[j] = li + 256 * j >= w ? gOf[li + 256 * j - w] : 0;
         GroupMemoryBarrierWithGroupSync();
-        gOf[li] += got;
+        for (uint j = 0; j < 2; j++) gOf[li + 256 * j] += got[j];
         GroupMemoryBarrierWithGroupSync();
     }
-    const bool me = isIn(c);
-    uint at_ = counts()[slot * 4 + 1] + gOf[li] - quadsAt(c);
-    for (int a = 0; a < 3; a++) {
+    for (int j = 0; j < 6; j++) {
+        const int a = j % 3;
+        const int3 c = int3(l) + int3(0, 0, 4 * (j / 3));
+        const bool me = isIn(c);
         int3 e = c;
         e[a]++;
         if (isIn(e) == me) continue;
+        uint at_ = counts()[slot * 4 + 1] + gOf[in8(c)] - quadsAt(c);
+        for (int i = 0; i < a; i++) { int3 o = c; o[i]++; at_ += isIn(o) != me ? 1 : 0; }
         uint q[4];
         for (int i = 0; i < 4; i++) {
             int3 o = c;
@@ -255,7 +260,7 @@ void lqSides(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_Gr
         }
         const float3 d0 = of(G.point[q[0]].x) - of(G.point[q[2]].x), d1 = of(G.point[q[1]].x) - of(G.point[q[3]].x);
         const uint by = dot(d1, d1) < dot(d0, d0) ? 1 : 0;  // along the shorter way through
-        uint* f = G.face + 6 * at_++;
+        uint* f = G.face + 6 * at_;
         const uint p0 = q[by], p1 = q[by + 1], p2 = q[by + 2], p3 = q[(by + 3) & 3];
         f[0] = p0, f[1] = me ? p1 : p2, f[2] = me ? p2 : p1;
         f[3] = p0, f[4] = me ? p2 : p3, f[5] = me ? p3 : p2;
@@ -275,12 +280,13 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint slot = inRows(gid.xy);
     if (slot >= G.flows) return;
     const uint lo = G.first[slot * 64], hi = min(G.first[slot * 64 + 64], G.particles);
-    const float r = 1.06 * G.h * pow(.2387324 / G.ppc, 1. / 3);
+    const float mean = 1.06 * G.h * pow(.2387324 / G.ppc, 1. / 3);
     for (uint i = lo + li; i < hi; i += 64) {
         if (lone()[i] == 0) continue;
         uint n = counts()[slot * 4 + 2];
         for (uint j = lo; j < hi; j++) if (j != i && lone()[j] != 0 && before(j, i)) n++;
         const Particle p = parts(0)[i];
+        const float r = mean * (p.free >= 1 ? .55 * pow(2.6, p.c[0]) : 1);  // as much in all as if each had its own share
         const uint first = P.a + kBall * n;
         for (uint k = 0; k < kBall; k++) {
             float3 d = 0;

@@ -174,12 +174,13 @@ void lqPlace(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
 // ---- Walls ----------------------------------------------------------------------------------------------------------------
 /// How far the walls are from the surface's places, as they stand at the step's part P.a.
 [shader("compute")]
-[numthreads(8, 8, 8)]
+[numthreads(4, 4, 4)]
 void lqSolid(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
-    const uint slot = inRows(gid.xy);
-    if (slot >= G.flows) return;
+    uint slot;
+    int3 at_;
+    if (!anEighth(gid.xy, l, slot, at_)) return;
     const Brick b = bricks(0)[slot];
-    G.solid[slot * 512 + in8(int3(l))] = min(wallFar(b.near, P.a, placeOf(3, place(b) * 8 + int3(l))), 100 * G.h);
+    G.solid[slot * 512 + in8(at_)] = min(wallFar(b.near, P.a, placeOf(3, place(b) * 8 + at_)), 100 * G.h);
 }
 /// `links` of a grid P.b, with the walls at the step's part P.a: of 64 places in a group; P.c times as many groups a brick.
 [shader("compute")]
