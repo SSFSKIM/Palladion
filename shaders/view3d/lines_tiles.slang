@@ -29,7 +29,7 @@ struct LineRoom {
     float x0, x1, va;   // from there on along that, and to either side
     uint times;         // how many it is cut into, in the first one's
     float b, c, slides; // where its two ends are along it, and how far they go
-    uint pad;
+    float wide;         // how far from the line a pixel may lie that it covers
     float4 near;        // one over the distance, the least and the most, at either end
 };
 
@@ -107,9 +107,12 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
     const float long = max(length(bc), 1e-3);
     if (times == 1u && to == k) o.on.xyz = float3(alongOf(i.lm.xy), i.lm.w) / max(i.ja.w, 1e-3);
     else o.on.xyz = float3(bc, dot(bc, pb)) / (long * long);
+    // How much of its own length it goes along itself in the shutter: that part of it is beside a pixel later.
+    const float slide = clamp(dot(bc, (q.b + q.c) - (p.b + p.c)) * 0.5 * over / (long * long), -65024.0, 65024.0);
+    o.on.z += slide * 0.5 * (during.x + during.y - ta - tb);
     const Box box = square(middleN);
     o.box = float3(box.p, box.q, box.k), o.bend = packHalf2(bends.x, bends.y);
-    o.more = float4(i.more.y, 1.0 / focal, i.z.w - i.z.z, 2.0 * i.more.w), o.during = during, o.first = first;
+    o.more = float4(i.more.y, 1.0 / focal, i.z.w - i.z.z, asfloat(packHalf2(2.0 * i.more.w, slide))), o.during = during, o.first = first;
     o.part = packHalf2(i.light.z, i.light.w);
     const float4 ca = colorAt(i, i.light.z), cb = colorAt(i, i.light.w);
     o.color = uint4(packHalf2(ca.x, ca.y), packHalf2(ca.z, ca.w), packHalf2(cb.x, cb.y), packHalf2(cb.z, cb.w));
@@ -167,6 +170,7 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
     }
     const float middle = 0.5 * (lo.y + hi.y);
     room.at = at + n * middle, room.u = u, room.x0 = lo.x - hw, room.x1 = hi.x + hw, room.va = 0.5 * (hi.y - lo.y) + hw;
+    room.wide = R + 0.5;
     room.b = dot(u, pb - at), room.c = dot(u, pc - at), room.slides = 0.5 * (hi.x - lo.x - long);
     const float turn = 0.5 * abs(i.more.y);
     const float2 far = i.z.xy + turn, close = max(i.z.xy - turn, 1e-3 * i.z.xy);
@@ -212,7 +216,8 @@ void laid(uint k, uint time, LineRoom r, bool fill) {
             const SolidTile solid = g.solids[tile];
             const float2 at = saturate((dot(r.u, float2(x, y) * float(kSide) + 8.0 - r.at) + float2(-wide, wide) - r.b) * over);
             const float2 low = lerp(r.near.xx, r.near.zz, at), high = lerp(r.near.yy, r.near.ww, at);
-            if (max(high.x, high.y) * 1.0001 < solid.least) continue;
+            // The line itself may lie beside the tile, where a floor in it goes on.
+            if (max(high.x, high.y) * 1.0001 < solid.least * max(1.0 - solid.lean * r.wide, 0.5)) continue;
             const bool hidden = min(low.x, low.y) < solid.most * 1.0001;
             uint place;
             InterlockedAdd(g.ends[tile], 1u, place);

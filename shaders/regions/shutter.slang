@@ -114,15 +114,16 @@ struct LookupPush {  // cpp's solids.cpp
     List* lists;
     uint* kinds;
     DrawMotion* draws[2];  // each view's, which say how near its things are at another moment
+    uint* chunks;          // view3d::chunk_draws' words, which say whose a triangle is
     float scale;  // of those motions
-    uint flags;
-    float2* spans;     // [view][tile of the views]
+    uint flags;        // from bit 12 on for how many tiles there is room
+    float4* spans;     // [view][tile of the views]
     SolidTile* tiles;  // [tile of the picture]
     uint* asked;       // [tile of the picture]
     uint* reader;      // the same, of one of the readers
     uint* queue;       // the tiles that are asked for
-    DescriptorHandle<RWTexture2D<float4>> solid;
-    DescriptorHandle<RWTexture2D<float4>> veil;
+    SolidPixel* solid;
+    VeilPixel* veil;
 };
 #else
 struct LookupPush {
