@@ -1,6 +1,7 @@
 """A small VRM made here (bones, a face of nine points, two keys), read, drafted a card, and told to do things."""
 import copy
 import json
+import math
 import shutil
 import struct
 import tomllib
@@ -815,3 +816,18 @@ def test_a_foot_on_a_step_stays_flat_as_the_body_goes_for_a_hand(figure):
 def test_a_palm_may_be_said_where_fingers_are_usual(figure):
     at = [figure.state({"right hand": {"at": "chin", **how}}).matrix("rightHand")[0, :3, 3] for how in ({}, {"with": "fingers"}, {"with": "palm"})]
     assert np.allclose(at[0], at[1], atol=1e-6) and np.linalg.norm(at[2] - at[0]) > .03
+
+
+def test_a_hand_that_holds_and_is_relaxed_holds_as_much_as_is_said(figure):  # noqa: F811
+    pose = lambda **how: figure.pose({"right hand": {"at": "right side", **how}})  # noqa: E731
+    assert dict(pose(relaxed=1, hold=1)) == dict(pose(hold=1)) and dict(pose(relaxed=1, hold=.4)) == dict(pose(hold=.4))
+
+
+@pytest.mark.parametrize("deg", [100, 140])
+def test_one_who_walks_looks_back_over_its_shoulder(figure, deg):  # noqa: F811
+    a, t = math.radians(deg), np.array([2.0])
+    values = figure.act({.3: {"gaze": (30 * math.sin(a), -30 * math.cos(a), 1.5)}}, alive=0, seconds=4).inputs(t) | {("walk", ("held", "")): 1.0}
+    S = figure.rig(figure.said(values, 1), 1)
+    way = figure.middle(S)[1] @ [0.0, -1.0, 0.0]
+    head = S.matrix(figure.card.body["head"][-1][0])[0, :3, :3] @ figure.rig.bones[figure.card.body["head"][-1][0]]["rest"][:3, :3].T @ [0.0, -1.0, 0.0]
+    assert math.degrees(math.atan2(way[0, 0], -way[0, 1])) > 30 and math.degrees(math.atan2(head[0], -head[1])) > .6 * deg

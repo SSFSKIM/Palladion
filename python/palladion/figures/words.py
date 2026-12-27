@@ -455,6 +455,12 @@ class SolidControls(Controls):
                 out[name, ("curl", k)] = number(name, v.pop(k))
         return out | (self._drawing(name, v, number) if v else {})
 
+    def _drawing(self, part, v, number) -> dict:
+        """A hand that is told to hold something and to be relaxed too holds it as much as is said: easy is what is left of it."""
+        if isinstance(v, Mapping) and self.drawings.get(part, ("",))[0] == "relaxed" in v and len(v) > 1:
+            v = {k: x for k, x in v.items() if k != "relaxed"}
+        return super()._drawing(part, v, number)
+
     @staticmethod
     def mirror(says: Mapping) -> dict:
         """What a pose says, on the other side: hands, feet, eyes and brows change sides, and so do places of the figure's own; what is in the middle turns
