@@ -241,6 +241,13 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 l
     float3 sm;
     bool differ;
     combineSamples(words[0], words[1], words[2], words[3], ow, sm, differ);
+#if defined(VIEW_IDS) && defined(VIEW_AIR) && defined(VIEW_LIT)
+    // Two things of one colour are two all the same where the air between them is laid over them later.
+    if (gBare) {
+        const float2 ends = float2(max(max(gNear.x, gNear.y), max(gNear.z, gNear.w)), min(min(gNear.x, gNear.y), min(gNear.z, gNear.w)));
+        differ = differ || ends.x - ends.y > 0.05 * ends.x;
+    }
+#endif
     uint edge = 0;
     float bright = brightOf(ow.rgb, sm);
 #ifdef VIEW_IDS
@@ -272,6 +279,7 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 l
         gRes.outOW.Store(p, ow);
         gRes.outS.Store(p, float4(sm, dot(gNear, float4(0.25))));
         gRes.outEdge.Store(p, edge);
+        raiseLight(gRes.store, uint2(p), gScene.step[0].size.x, bright);
         if (gRes.entities != nullptr) ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
         return;
     }

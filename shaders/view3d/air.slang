@@ -686,7 +686,7 @@ void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float4 s, inout S 
 // The air while a shutter is open (air.h's AirShutter): `moments` heads, each with its layers and rows, `stride` words from one to the next, the k-th at
 // (k + 1/2) / moments of the shutter. All have one table of tiles, with what any of them has there, and `needs` words from here on is what each layer
 // asks of whoever sums over the shutter.
-struct AirShutter { uint moments, stride, layers, needs; };
+struct AirShutter { uint moments, stride, layers, needs, overlays, pad0, pad1, pad2; };  // `overlays`: how many different ones lie over the picture meanwhile
 struct AirNeed {
     float way;   // how far it goes in the picture while the shutter is open, px, at the most
     float soft;  // and within how many px it changes there, at the least

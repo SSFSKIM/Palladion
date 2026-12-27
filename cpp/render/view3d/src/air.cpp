@@ -275,7 +275,8 @@ Tiles tiles_of(const Box& b, const Sight& e, const AirPicture& p) {
   const auto [y0, y1] = range(-b.hi[1] - e.moved[1], -b.lo[1] - e.moved[1], p.height);
   return x0 < x1 && y0 < y1 ? Tiles{x0, y0, x1, y1} : Tiles{};
 }
-Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture& p) {
+// Where a density may show, over the picture's half width and height, whether that is in the picture or beside it.
+Box box_of(const Density& a, const Map& m, const Sight& e, const AirPicture& p) {
   Box box;
   if (a.kind == Density::Kind::Haze) box.whole();
   else bounds(a, m, e, box);
@@ -284,8 +285,9 @@ Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture&
       const double more = kWidth / (c ? p.height : p.width);
       box.lo[c] -= more, box.hi[c] += more;
     }
-  return tiles_of(box, e, p);
+  return box;
 }
+Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture& p) { return tiles_of(box_of(a, m, e, p), e, p); }
 
 // ---- One walk for several steps of the shutter ----
 // A step's lines of sight are other ones than those of the walk that it reads, and the thing may stand elsewhere. A place of the
@@ -1135,7 +1137,7 @@ void AirShutter::put(U own, U look, U bodies, std::span<std::byte> to, const Air
   const Meanwhile all(d, p, order);
   const U walked = layers_ - U(order.size()), across = tiles(p.width), words = (layers_ + 31) / 32;
   const std::uint64_t needs = sizeof(abi::AirShutter) + moments_ * stride(), table = needs + layers_ * sizeof(abi::AirNeed);
-  const abi::AirShutter head{moments_, U(stride() / sizeof(U)), layers_, U(needs / sizeof(U))};
+  const abi::AirShutter head{moments_, U(stride() / sizeof(U)), layers_, U(needs / sizeof(U)), U(d.overlay.size())};
   std::memcpy(to.data(), &head, sizeof head);
   std::memcpy(to.data() + needs, needs_.data(), needs_.size() * sizeof(abi::AirNeed));
   std::vector<std::shared_ptr<const std::vector<BodyArea>>> areas(walked ? all.steps : 1);
@@ -1154,23 +1156,29 @@ void AirShutter::put(U own, U look, U bodies, std::span<std::byte> to, const Air
   for (std::size_t i = 0; i < order.size(); ++i) {
     const Density& a = *order[i];
     const bool still = !camera && a.pose.size() == 1;
-    Tiles last;
+    Box last;  // where it was at the end before, over the picture's half width and height and as the lens is moved; it may be beside the picture
     for (U k = 0; k < (still ? 1 : ends.size()); ++k) {
+      const Sight& eye = ends[k].eye;
       Map m = all.place(a, i, double(k) / kParts);
-      const Density drawn = resolved(a, m, ends[k].eye, p).a;
-      Tiles now = tiles_of(drawn, m, ends[k].eye, p);
-      if (spread && now.x0 < now.x1) {
+      const Density drawn = resolved(a, m, eye, p).a;
+      Box now = box_of(drawn, m, eye, p);
+      const bool there = now.lo[0] <= now.hi[0];
+      if (spread && there) {
         double near = INFINITY, far = -INFINITY;
         std::array<V3, 8> corners;
         for (int c = 0; c < 8; ++c) corners[std::size_t(c)] = {c & 1 ? 1. : -1., c & 2 ? 1. : -1., c & 4 ? 1. : drawn.one_way() ? 0. : -1.};
         Box none;
-        corner_bounds(corners, m, ends[k].eye, none, &near, &far);
-        const U more = U(std::ceil(std::clamp(spread(std::max(near, 0.), std::max(far, 0.)), 0., double(std::max(p.width, p.height))) / abi::kAirTile));
-        now = {now.x0 - std::min(now.x0, more), now.y0 - std::min(now.y0, more), std::min(now.x1 + more, across), std::min(now.y1 + more, tiles(p.height))};
+        corner_bounds(corners, m, eye, none, &near, &far);
+        const double more = std::clamp(spread(std::max(near, 0.), std::max(far, 0.)), 0., double(std::max(p.width, p.height)));
+        for (int c = 0; c < 2; ++c) now.lo[c] -= 2 * more / (c ? p.height : p.width), now.hi[c] += 2 * more / (c ? p.height : p.width);
       }
-      Tiles both = now;
-      if (last.x0 < last.x1 && now.x0 < now.x1) both = {std::min(last.x0, now.x0), std::min(last.y0, now.y0), std::max(last.x1, now.x1), std::max(last.y1, now.y1)};
-      mark(bits, words, across, U(walked + i), both);
+      for (int c = 0; c < 2; ++c) now.lo[c] += eye.moved[c], now.hi[c] += eye.moved[c];
+      Box both = now;
+      if (there && last.lo[0] <= last.hi[0])
+        for (int c = 0; c < 2; ++c) both.lo[c] = std::min(last.lo[c], now.lo[c]), both.hi[c] = std::max(last.hi[c], now.hi[c]);
+      Sight unmoved = eye;
+      unmoved.moved = {};
+      mark(bits, words, across, U(walked + i), there ? tiles_of(both, unmoved, p) : Tiles{});
       last = now;
     }
   }

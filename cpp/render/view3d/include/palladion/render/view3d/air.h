@@ -25,7 +25,7 @@ struct AirHead {
 };
 // Of a shutter (air.slang): a frame's air at `moments` instants.
 struct AirShutter {
-  std::uint32_t moments, stride, layers, needs;
+  std::uint32_t moments, stride, layers, needs, overlays, pad[3];
 };
 struct AirNeed {
   float way, soft;
@@ -38,7 +38,7 @@ struct AirLayer {
 struct AirRow {
   float p[3], at, px[3], inv, py[3], pad0, d[3], pad1;
 };
-static_assert(sizeof(AirHead) == 80 && sizeof(AirShutter) == 16 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
+static_assert(sizeof(AirHead) == 80 && sizeof(AirShutter) == 32 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
 inline constexpr std::uint32_t kAirTile = 16;  // px
 inline constexpr std::uint32_t kBareView = 1;   // AirHead::bare
 }  // namespace abi
