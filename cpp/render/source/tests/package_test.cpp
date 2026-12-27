@@ -896,6 +896,7 @@ std::shared_ptr<const scene::OpenedScene> moving_layer(bool stands, double shine
     p.edge_with(more, p.edge(.3));
     p.base(more, P::FillOpacity, constant({1}));
     p.base(more, P::Translation, constant({.1 * i - 1, .05 * i, 0}));
+    if (!stands) p.base(more, P::Scale, constant({3, 3, 1}));
   }
   p.tween(layer, P::Translation, whole, constant({0, 0, 0}), constant({3, 0, 0}));
   if (stands) {
