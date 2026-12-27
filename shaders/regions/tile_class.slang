@@ -34,7 +34,7 @@ static const float kFarthest = 500.0;
 // Whether one view is enough for a tile: kHeld, kOne or 0. Of all that its reads meet in it at every moment of the shutter:
 // the longest motion and how far two of them are apart, px over all of it; and whether a read goes past the view's edge.
 uint enoughIn(float longest, float apart, bool leaves, bool changing = false) {
-    // A deforming surface can turn towards a lamp without travelling on screen.
+    // A surface can change its paint or turn towards a lamp without travelling on screen.
     if (changing) return 0u;
     if (longest < kHolds) return kHeld;
     return !leaves && apart < kAlike && longest <= kFarthest ? kOne : 0u;
