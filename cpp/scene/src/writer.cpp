@@ -267,7 +267,9 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       Shown& s = footage_.emplace_back(Shown{f.node, here ? eval::view_name(f.node, eval::FrameGrid::seconds(e_.grid.frame_start(ctx_.frame)))
                                                           : eval::footage_picture(o_.e->nodes, f.node, at), 0, {}});
       if (!is.view) continue;
-      s.frame = here ? ctx_.frame : is.view_frame(at[P::SampleTime][0], e_.grid, e_.duration);
+      const auto shot = is.view->shot() ? std::ranges::find(o_.views, f.node, &OpenedScene::View::node) : o_.views.end();
+      const EvalImpl& its = shot != o_.views.end() ? *shot->scene->impl().e : e_;  // whose frames they are
+      s.frame = here ? ctx_.frame : is.view_frame(at[P::SampleTime][0], its.grid, its.duration);
       if (std::ranges::any_of(f.users, [&](std::uint32_t n) { return sc.node(n).visible; })) describe_view(s);
     }
     footage_moved();
@@ -279,6 +281,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     ctx_.counts->sections_ns +=
         std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
   }
+  if (ctx_.shading && !shading3_.empty()) shade_at(*ctx_.shading(), 0);
   const std::size_t once = unresolved_.size(), once_incomplete = incomplete_.size();
   std::vector<std::uint32_t> guess;  // the guess only chooses whether the frame is written again
   if (m > 1 && ctx_.inline_guess) guess = *ctx_.inline_guess;
@@ -311,7 +314,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
         inline_moved();
         tier1_first();
       }
-      sections_at(*sc);
+      sections_at(*sc, k);
       ctx_.counts->sections_ns +=
           std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
       gather(u, *sc);
@@ -537,7 +540,14 @@ bool Writer::sees_sky(const Scene& sc) const {
   return e_.sees_sky() && node(sc, std::uint32_t(e_.sky_picture)).visible;
 }
 
-void Writer::sections_at(const Scene& sc) {
+void Writer::shade_at(const Scene& sc, std::size_t moment) {
+  for (Shading& s : shading3_) {
+    const auto& paint = node(sc, s.user).paints;
+    s.take(moment, [&](std::uint32_t v, S::PropertyId, std::uint32_t x) { return paint->shader[prep(s.user).value_at(v)][x]; });
+  }
+}
+
+void Writer::sections_at(const Scene& sc, std::size_t moment) {
   for (std::uint32_t i : own3_) poses3_.push_back(pose(sc, i));
   if (!o_.cutters.empty())
     for (std::uint32_t i : own3_) exacts3_.push_back(prep(i).cut_by.empty() ? CutterPlace{} : exact_of(placed(sc, i)));
@@ -545,6 +555,7 @@ void Writer::sections_at(const Scene& sc) {
     boxes3_.resize(own3_.size());
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
+  if (!ctx_.shading) shade_at(sc, moment);
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params, kd.textures);
   for (Shape3& s : shapes3_) {
     const auto& g = node(sc, s.node).geometry;
@@ -3728,7 +3739,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
     for (std::uint32_t k = p.begin; k < p.end; ++k) {
       const std::uint32_t i = o_.parts3.nodes[k];
       if (!node(sc, i).visible) continue;
-      std::optional<Draw3> d = draw3d(sc, i);
+      std::optional<Draw3> d = draw3d(sc, i, true);
       if (!d) continue;
       d->model.push_back(pose(sc, i));
       if (!d->cut_by.empty()) d->exact.push_back(exact_of(placed(sc, i)));
@@ -3803,8 +3814,8 @@ const Standing<CardContent>* Writer::shared_card(const Scene& s0, std::size_t k)
 }
 
 void Writer::tier1_opening(const Scene& s0) {
-  // Which nodes draw, their materials and the cards' content; each own draw's and card's transform per step, a kernel's
-  // parameters and the light are taken at each step (sections_at), and sealed in tier1(). A run that frames share has
+  // Which nodes draw, their material bindings and the cards' content. Transforms, kernel parameters and the
+  // light are taken at each step; shader numbers at each shading moment. These are sealed in tier1(). A run that frames share has
   // transforms in it, which `s0` may not have (Varies::opening_steps): it is taken at the first step (tier1_first).
   // Nothing of it changes in the frame.
   scene3_ = std::make_shared<Scene3>();
@@ -3919,6 +3930,7 @@ bool shows_light(const Scene3& s) {
 std::shared_ptr<const Scene3> Writer::tier1() {
   Scene3& t = *scene3_;
   const std::size_t m = scenes_.size(), n = own3_.size();
+  for (Shading& s : shading3_) seal(*s.call);
   for (Kernel3& kd : kernels3_) {
     std::vector<float>& params = kd.params;
     const std::size_t leaves = prep(kd.node).kernel.leaves.size();
@@ -4072,7 +4084,19 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   return std::move(scene3_);
 }
 
-std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
+std::shared_ptr<const ShaderCall> Writer::worn(std::uint32_t user, std::uint32_t shader, const PropertyAt& given, const Stated& stated, bool shared) {
+  const ShaderPlan& plan = *o_.shaders;
+  const ShaderPrep& p = plan.shaders[std::size_t(plan.place(shader))];
+  // A shared run is known to hold across the shutter and is already taken at the first step.
+  Shading* moving = nullptr;
+  if (!shared && (scenes_.size() > 1 || ctx_.opens != times_.front()) && std::ranges::any_of(p.values, [&](const ShaderPrep::Value& v) {
+        return v.whose == ShaderPrep::Value::Scene && (prep(user).shader_from != eval::kHere || o_.varies->node_varies(v.node));
+      }))
+    moving = &shading3_.emplace_back(Shading{user, &p, {}});
+  return material_at(plan, shader, given, stated, moving);
+}
+
+std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool shared) {
   // At the opening; its model and a kernel's parameters per step are added by tier1().
   const eval::NodePrep& p = prep(i);
   const EvaluatedNode& n = node(sc, i);
@@ -4146,7 +4170,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   const auto rest = [&] { return eval::at_rest_of(p.at_rest, size[0], size[1], size[2]); };
   if (p.shader >= 0) {
     d.material.emission = {0, 0, 0};
-    d.shader = material_at(*o_.shaders, std::uint32_t(p.shader), given, {.light = {emission[0], emission[1], emission[2]}, .rest = rest()});
+    d.shader = worn(i, std::uint32_t(p.shader), given, {.light = {emission[0], emission[1], emission[2]}, .rest = rest()}, shared);
     if (d.shader->point == S::ShaderPoint::SurfaceMaterial) d.material.metalness = 0, d.material.roughness = 1;  // the shader's to say
   }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
@@ -4178,7 +4202,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
         // A skin that glows by an image says nothing of what its body sends inside.
         const bool pictured = std::ranges::any_of(p.maps, [](const auto& m) { return m.kind == S::SurfaceMapKind::Emission; });
         const std::array<double, 3> skin = pictured ? std::array<double, 3>{} : std::array{emission[0], emission[1], emission[2]};
-        d.cut_shader = material_at(*o_.shaders, std::uint32_t(p.matter), given, {.light = light.value_or(skin), .rest = rest()});
+        d.cut_shader = worn(i, std::uint32_t(p.matter), given, {.light = light.value_or(skin), .rest = rest()}, shared);
       }
     }
   }
@@ -4207,9 +4231,9 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
     a.color = {}, a.amount = f32(clamp01(n[P::Strength][0]) * opacity), a.shape[0] = float(p.density.divide);
     a.boxed = p.density.boxed, a.low = p.density.low, a.high = p.density.high;
     if (!(a.amount > 0)) return std::nullopt;
-    a.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+    a.shader = worn(i, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
       return n.paints->shader[p.value_at(v)][x];
-    });
+    }, {}, false);
     return a;
   }
   if (a.kind == Density::Kind::Cloud) {

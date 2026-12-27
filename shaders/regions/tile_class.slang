@@ -36,7 +36,7 @@ static const float kFarthest = 500.0;
 // the longest motion and how far two of them are apart, px over all of it; and whether a read goes past the view's edge. `unit`: the
 // picture's px in one of 1080 lines (shutter_push.slang's).
 uint enoughIn(float longest, float apart, bool leaves, bool changing = false, float unit = 1.0) {
-    // A deforming surface can turn towards a lamp without travelling on screen.
+    // A surface can change its paint or turn towards a lamp without travelling on screen.
     if (changing) return 0u;
     if (longest < kHolds * unit) return kHeld;
     return !leaves && apart < kAlike * unit && longest <= kFarthest * unit ? kOne : 0u;

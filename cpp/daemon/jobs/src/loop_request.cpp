@@ -107,8 +107,11 @@ LoopGpu& loop_gpu() {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = kept_pipelines();
-  // A build's whole set is 161 MB on an L4, and two builds share most of theirs.
-  if (!o.pipelineCache.empty()) let_go_of_old(o.pipelineCache, std::uintmax_t(2) << 30);
+  // A preview's set is 1.4 GB on an L4, a master's more and the 2D functions' and packages' own come to it: a limit that one build's
+  // sets don't fit under has each new daemon compile for minutes what the last one threw out. Two builds share most of theirs.
+  if (!o.pipelineCache.empty())
+    if (const std::size_t went = let_go_of_old(o.pipelineCache, std::uintmax_t(8) << 30))
+      std::fprintf(stderr, "palladiond: %zu kept pipelines longest not used were let go: %s had more than 8 GB\n", went, o.pipelineCache.c_str());
   o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
@@ -137,6 +140,14 @@ bool loop_traces_rays() {
   }
 }
 
+bool loop_draws_materials() {
+  try {
+    return loop_gpu().device->deviceClass() != gpu::DeviceClass::AppleTile;
+  } catch (const JobError&) {
+    return false;
+  }
+}
+
 namespace {
 
 // The request's 2D function, by its name in make_registry's Parts.
@@ -160,13 +171,14 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
 }
 
 // Whether what stands still in a space that moves is kept as a picture, which the preset decides and the size it is asked
-// for, not the job. At 1080p a video that keeps some is faster, up to 2.5 times, and one that keeps none within 2%. At 4K the frames that make the pictures take 6 to 8 GB and it
-// is slower; and a preview is the exact drawing, in half the time that a picture with its layers takes
+// for, not the job. A finished video that keeps some is faster, up to 2.5 times, and one that keeps none within 3%. A
+// preview is the exact drawing, in half the time that a picture with its layers takes
 // (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
 bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
-  constexpr std::uint64_t kMostPixels = 1920 * 1088;
-  return device.deviceClass() == gpu::DeviceClass::VulkanCore && overlay_of(s) == render::coverage2d::kGroup &&
-         preset_name(s) == "master-1080p" && std::uint64_t(s->width()) * s->height() <= kMostPixels;
+  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || overlay_of(s) != render::coverage2d::kGroup) return false;
+  const std::string preset = preset_name(s);
+  const std::uint64_t most = preset == "master-1080p" ? 1920 * 1088 : preset == "master-4k" ? 4096 * 2176 : 0;
+  return most && std::uint64_t(s->width()) * s->height() <= most;
 }
 
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
