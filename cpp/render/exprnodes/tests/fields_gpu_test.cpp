@@ -185,8 +185,10 @@ class SurfaceFields : public testing::Test {
     }
   }
 
-  /// The slope along axis `a` at the places about `at`, each of the two beside it, mixed as the values are.
+  /// The slope along axis `a` at the places about `at`, each of the two beside it, mixed as the values are; 0 past an end that is held.
   static double slope_at(const eval::GridField& f, const std::function<double(const std::vector<double>&)>& value, const std::vector<double>& at, U a) {
+    const double from = (at[a] - f.axis(a).first) / f.axis(a).step;
+    if (f.axis(a).past == S::Spread::Pad && (from < 0 || from > f.axis(a).count - 1)) return 0;
     double sum = 0;
     for (U corner = 0; corner < 1u << f.axes(); ++corner) {
       double share = 1;

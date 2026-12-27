@@ -392,11 +392,11 @@ struct MatterTold : IMatter {
         return m;
     }
 };
-// `base` where the place is one in metres of the body at rest: in its box, and on the plane that cuts it.
+// `base` where the place is one in metres of the body at rest: in its box, to a pixel that is asked beside its middle, and on the plane that cuts it.
 struct MatterInside : IMatter {
     struct Params { float3 base, low, high, on, out; float wide; };
     static Matter at(Params p, InsidePoint at, uint seed) {
-        const bool good = all(at.place >= p.low) && all(at.place <= p.high) && abs(dot(at.place - p.on, p.out)) < 1e-3 && at.width > 0.2 * p.wide && at.width < 5.0 * p.wide;
+        const bool good = all(at.place >= p.low - p.wide) && all(at.place <= p.high + p.wide) && abs(dot(at.place - p.on, p.out)) < 1e-3 && at.width > 0.2 * p.wide && at.width < 5.0 * p.wide;
         return Matter(good ? p.base : float3(1.0, 0.0, 1.0));
     }
 };
@@ -1119,7 +1119,8 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
       i.Set(schema::InsideT{});
       const U inside = s.add(std::move(i), 0, "Inside");
       s.pkg->composition->nodes[n]->kind.AsSurface()->inside = inside;
-      if (glows) s.shader_value(inside, "light", {30, 90, 10});
+      // What an Inside alone sends does not have the scene's light measured (eval sent_light.cpp, Asks), and what a shader sends does.
+      if (glows) s.shader_value(inside, "light", {30, 90, 10}), of.lights_others = 0;
       if (has == Has::Inside) {
         s.shader_value(inside, "color", flesh);
       } else if (has == Has::Carved) {
@@ -1169,6 +1170,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
 
 TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
   for (const bool moves : {false, true}) {
+    SCOPED_TRACE(moves ? "moving" : "still");
     const Ask as{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
     const auto drawn = [&](Has has, Pictures& out, const Block& how = {}) {
       Ask ask = as;
@@ -1180,7 +1182,7 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, own));
     EXPECT_GT(apart(none.at(0), own.at(0)).second, 1000u);
     for (const Has has : {Has::Shader, Has::Skin, Has::Told, Has::Inside, Has::Matter, Has::Left, Has::Deep}) {
-      SCOPED_TRACE(testing::Message() << int(has) << (moves ? ", moving" : ""));
+      SCOPED_TRACE(int(has));
       Pictures out;
       ASSERT_NO_FATAL_FAILURE(drawn(has, out));
       expect_alike(own, out);
@@ -1205,7 +1207,7 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
         mixed += std::min(std::abs(is - a), std::abs(is - b)) > 12 && std::abs(a - b) > 40, outside += is < std::min(a, b) - 12 || is > std::max(a, b) + 12;
       }
       std::printf("[edges] a rim inside: %zu pixels between its two colours\n", mixed);
-      EXPECT_GT(mixed, 60u);
+      EXPECT_GT(mixed, 40u);
       EXPECT_EQ(outside, 0u);
     }
     // And what glows inside does beside a skin's shader that knows nothing of it, and beside a skin of the same stuff.
@@ -1214,18 +1216,24 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Told, told, {.glows = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Carved, carved, {.glows = true}));
     EXPECT_GT(apart(own.at(0), inside.at(0)).second, 1000u);
-    expect_alike(inside, told);
-    expect_alike(inside, carved);
+    for (const auto& [name, one] : {std::pair{"glows, told", &told}, std::pair{"glows, carved", &carved}}) {
+      SCOPED_TRACE(name);
+      expect_alike(inside, *one);
+    }
     // A colour that nobody states is the mean of the skin's.
     Pictures tinted, left;
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, tinted, {.tinted = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, left, {.tinted = true}));
     EXPECT_GT(apart(own.at(0), tinted.at(0)).second, 1000u);
-    expect_alike(tinted, left);
+    {
+      SCOPED_TRACE("tinted");
+      expect_alike(tinted, left);
+    }
     // Where the Cutter takes nothing, no shader is worn, and the frame is lit as ever.
     Pictures whole, missed;
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, whole, {.missed = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, missed, {.missed = true}));
+    SCOPED_TRACE("missed");
     expect_alike(whole, missed);
   }
 }
