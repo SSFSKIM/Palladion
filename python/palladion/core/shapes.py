@@ -1,6 +1,6 @@
 """A mesh whose points are data over time (package.fbs SampledMesh): the order its points and triangles are kept in, and each
 moment as a block that the card reads as it lies (cpp/ir/include/palladion/ir/shape_block.h), written into the blob store as
-it comes."""
+it comes. Where each moment has triangles of its own, those are a file beside it (resources.fbs ShapeMesh)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import numpy as np
 
 from palladion.expr import call_site
 from palladion.ir import schema_fb as fb
+from palladion.ir.builder import builder
 
 from . import meshes
 
@@ -222,6 +223,7 @@ class Written:
     error: float  # metres
     values: tuple[tuple[float, float], ...]  # the least and the greatest of each
     fastest: tuple[float, float, float]  # along each axis, a second
+    faces: tuple[str, int, int, int] | None = None  # of a moment with triangles of its own: their digest and size, how many points and how many of them
 
 
 def block(c: Constant, place: np.ndarray, speed: np.ndarray | None, normal: np.ndarray | None, values: list[np.ndarray], *,
@@ -298,7 +300,7 @@ def spoken_size(n: float) -> str:
 class Shape:
     """The record of a surface whose points are data over time: `core.Surface.shape`."""
 
-    constant: Constant
+    constant: Constant | None  # None: each moment has triangles of its own
     samples: list[Written]
     step: int  # flicks
     carried: bool
@@ -324,43 +326,131 @@ def store():
     return BlobStore.default(scope.blob_root if scope is not None else None)
 
 
+def _put(where, data: bytes) -> str:
+    """The digest of a file, which is then in the store."""
+    import hashlib
+
+    digest = hashlib.sha256(data).hexdigest()
+    blob = where.get("sha256:" + digest) if where.has("sha256:" + digest) else None
+    if blob is None or blob.stat().st_size != len(data):
+        where.put_bytes(data, expect="sha256:" + digest)
+    kept[digest] = where.get("sha256:" + digest)
+    return digest
+
+
+def _in_turn(work, moments) -> list:
+    """What `work` makes of each, in their order, by some threads, few of them ahead."""
+    from concurrent.futures import ThreadPoolExecutor  # which brings `queue`: not before a script asks for this (test_preview.py)
+
+    workers, out = max(1, min(6, (os.cpu_count() or 2) // 2)), []
+    with ThreadPoolExecutor(workers) as pool:
+        running: deque = deque()
+        for m in moments:
+            running.append(pool.submit(work, m))
+            while len(running) >= workers + 1:
+                out.append(running.popleft().result())
+        out.extend(r.result() for r in running)
+    return out
+
+
 def write_blocks(moments, c: Constant, seconds: float, *, exact: bool, sliding: bool = False) -> list[Written]:
     """`moments` gives a dict for each: place, and velocity, normal and values where there are some. Each is a file of the store
     before many more are asked for. Where there are no velocities they are made from the moments beside it, but of a grid that
     the thing slides through, whose points' ways are not its own."""
-    import hashlib
-    from concurrent.futures import ThreadPoolExecutor  # which brings `queue`: not before a script asks for this (test_preview.py)
-
     where = store()
 
-    def one(m: dict, before, after) -> Written:
+    def one(of) -> Written:
+        m, before, after = of
         speed = m.get("velocity")
         if speed is None and not sliding and (before is not None or after is not None):
             a, b = before if before is not None else m["place"], after if after is not None else m["place"]
             speed = (b - a) / (seconds * ((before is not None) + (after is not None)))
-        data, low, high, error, ranges = block(c, m["place"], speed, m.get("normal"), m["values"], exact=exact)
-        digest = hashlib.sha256(data).hexdigest()
-        blob = where.get("sha256:" + digest) if where.has("sha256:" + digest) else None
-        if blob is None or blob.stat().st_size != len(data):
-            where.put_bytes(data, expect="sha256:" + digest)
-        kept[digest] = where.get("sha256:" + digest)
-        fastest = np.zeros(3) if speed is None else np.abs(speed).max(0) * 1.002  # as it is kept
-        return Written(digest, len(data), tuple(map(float, low)), tuple(map(float, high)), error, ranges, tuple(map(float, fastest)))
+        return _written(where, c, m, speed, exact)
 
-    out: list[Written] = []
-    workers = max(1, min(6, (os.cpu_count() or 2) // 2))
-    with ThreadPoolExecutor(workers) as pool:
-        running: deque = deque()
-        moments = iter(moments)
-        last, now = None, next(moments)
+    def beside():
+        last, now, rest = None, None, iter(moments)
+        now = next(rest)
         while now is not None:
-            after = next(moments, None)
-            running.append(pool.submit(one, now, None if last is None else last["place"], None if after is None else after["place"]))
-            while len(running) >= workers + 1:
-                out.append(running.popleft().result())
+            after = next(rest, None)
+            yield now, None if last is None else last["place"], None if after is None else after["place"]
             last, now = now, after
-        out.extend(r.result() for r in running)
-    return out
+
+    return _in_turn(one, beside())
+
+
+def _written(where, c: Constant, m: dict, speed, exact: bool, faces: tuple | None = None) -> Written:
+    data, low, high, error, ranges = block(c, m["place"], speed, m.get("normal"), m["values"], exact=exact)
+    fastest = np.zeros(3) if speed is None else np.abs(speed).max(0) * 1.002  # as it is kept
+    return Written(_put(where, data), len(data), tuple(map(float, low)), tuple(map(float, high)), error, ranges, tuple(map(float, fastest)), faces)
+
+
+def write_own(moments, *, normals: str, crease: float | None, exact: bool) -> list[Written]:
+    """The same of moments that each have triangles of their own, `faces`, n x 3. Every point brings its normal."""
+    where = store()
+
+    def one(m: dict) -> Written:
+        place, tri, normal = m["place"], m["faces"].astype(np.int64), m.get("normal")
+        if normal is None:
+            m = dict(m)
+            if normals == "flat":
+                source, normal = tri.reshape(-1), np.repeat(_across(place, tri), 3, 0)
+                tri = np.arange(len(source)).reshape(-1, 3)
+            elif crease is not None:
+                _, t, normal, source = meshes.smoothed(place, tri.astype(np.uint32), crease)
+                tri = t.astype(np.int64)
+            else:
+                source, normal = None, _round(place, tri)
+            if source is not None:
+                m["values"] = [v[source] for v in m["values"]]
+                place = m["place"] = place[source]
+                if m.get("velocity") is not None:
+                    m["velocity"] = m["velocity"][source]
+            m["normal"] = normal
+        numbers = near_order(place, GROUP)
+        at = np.empty(len(place), np.int64)
+        at[numbers] = np.arange(len(place))
+        tri = at[tri]
+        tri = tri[np.argsort(tri.min(1), kind="stable")]
+        c = Constant(numbers, tri, np.arange(len(place)), None, None, None)
+        side = np.sqrt(((place[numbers][tri] - place[numbers][np.roll(tri, 1, 1)]) ** 2).sum(2)).max(1)
+        c.spacing = np.full(-(-len(place) // GROUP), np.inf)
+        np.minimum.at(c.spacing, tri[:, 0] // GROUP, side)
+        data = _own_faces(len(place), tri)
+        return _written(where, c, m, m.get("velocity"), exact, (_put(where, data), len(data), len(place), len(tri)))
+
+    return _in_turn(one, moments)
+
+
+def _across(place: np.ndarray, tri: np.ndarray, unit: bool = True) -> np.ndarray:
+    """What stands on each triangle: a unit, or as long as twice its area."""
+    a, b, c = (place[tri[:, k]] for k in range(3))
+    n = np.cross(b - a, c - a)
+    return n / np.maximum(np.sqrt((n * n).sum(1, keepdims=True)), 1e-300) if unit else n
+
+
+def _round(place: np.ndarray, tri: np.ndarray) -> np.ndarray:
+    """At each point the mean of its triangles' normals, by their areas; upward where there is none."""
+    n, each = _across(place, tri, False), np.zeros_like(place)
+    for k in range(3):
+        for a in range(3):
+            each[:, a] += np.bincount(tri[:, k], n[:, a], len(place))
+    long = np.sqrt((each * each).sum(1, keepdims=True))
+    return np.where(long > 0, each / np.maximum(long, 1e-300), (0., 0., 1.))
+
+
+def _own_faces(points: int, tri: np.ndarray) -> bytes:
+    b = builder(1024 + 4 * tri.size)
+    b.ForceDefaults(True)
+    indices = b.CreateNumpyVector(tri.reshape(-1).astype(np.uint32))
+    fb.ShapeMeshStart(b)
+    fb.ShapeMeshAddPoints(b, points)
+    fb.ShapeMeshAddIndices(b, indices)
+    fb.ShapeMeshAddBare(b, True)
+    b.Finish(fb.ShapeMeshEnd(b))
+    return bytes(b.Output())
+
+
+NOTHING = dict(place=np.zeros((3, 3)), normal=np.tile((0., 0., 1.), (3, 1)), faces=np.arange(3).reshape(1, 3), values=[])  # one triangle without a size
 
 
 def write(emitter, n) -> tuple[int, int]:
@@ -368,7 +458,7 @@ def write(emitter, n) -> tuple[int, int]:
     b, shape = emitter.b, n.shape
     key = "shape", id(shape.constant)
     r = emitter._mesh_index.get(key)
-    if r is None:
+    if r is None and shape.constant is not None:
         r = emitter._mesh_index[key] = emitter.resource(mesh_bytes(emitter, shape.constant))
     names = [emitter.string(v) for v in shape.names]
     samples = []
@@ -377,17 +467,23 @@ def write(emitter, n) -> tuple[int, int]:
         fb.ShapeSampleAddPoints(b, emitter.blob_of(s.digest))
         fb.ShapeSampleAddLow(b, fb.CreateVec3(b, *s.low))
         fb.ShapeSampleAddHigh(b, fb.CreateVec3(b, *s.high))
-        if shape.carried:
+        if shape.carried or s.faces is not None:
             fb.ShapeSampleAddFastest(b, fb.CreateVec3(b, *s.fastest))
+        if s.faces is not None:
+            fb.ShapeSampleAddMesh(b, emitter.blob_of(s.faces[0]))
+            fb.ShapeSampleAddCount(b, s.faces[2])
+            fb.ShapeSampleAddTriangles(b, s.faces[3])
         samples.append(fb.ShapeSampleEnd(b))
     samples = emitter.vector(fb.SampledMeshStartSamplesVector, samples)
     names = emitter.vector(fb.SampledMeshStartValuesVector, names) if names else None
     fb.SampledMeshStart(b)
-    fb.SampledMeshAddMesh(b, fb.CreateResourceRef(b, r))
+    if r is not None:
+        fb.SampledMeshAddMesh(b, fb.CreateResourceRef(b, r))
     fb.SampledMeshAddSamples(b, samples)
     fb.SampledMeshAddSampleStep(b, shape.step)
     fb.SampledMeshAddBetween(b, fb.ShapeBetween.Carried if shape.carried else fb.ShapeBetween.Mixed)
     if names is not None:
         fb.SampledMeshAddValues(b, names)
-    fb.SampledMeshAddUvArea(b, min(shape.constant.uv_area, 1e30))
+    if shape.constant is not None:
+        fb.SampledMeshAddUvArea(b, min(shape.constant.uv_area, 1e30))
     return fb.SurfaceSource.SampledMesh, fb.SampledMeshEnd(b)

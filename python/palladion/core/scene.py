@@ -2218,8 +2218,9 @@ class _Emitter:
             self.node_index[id(lamp)] = len(order)
             space = vars(lamp).get("_stands_on")
             order.append((lamp, 0 if space is None else self.node_index[id(space)]))
-        self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface)
-                        for m in n.shape.samples}
+        moments = [m for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface) for m in n.shape.samples]
+        self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for m in moments}
+        self._shapes |= {bytes.fromhex(m.faces[0]): (m.faces[1], "faces") for m in moments if m.faces is not None}
         if any(isinstance(n, N.Density) and n.smoke is not None for n, _ in order):
             digest, size = bakes.no_smoke()
             self._shapes[digest] = size, "field"

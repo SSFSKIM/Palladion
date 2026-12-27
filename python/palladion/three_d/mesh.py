@@ -109,16 +109,13 @@ class Mesh(SurfaceHandle):
         what = f"{cls.__name__}.from_samples"
         if material is not None and vertex_colors is not None:
             refuse_beside(what, "vertex_colors", material)
-        step = Fraction(fps).limit_denominator(1001)
-        if not step > 0:
-            raise ValueError(f"{what}({fps!r}, ...): how many moments there are a second, above 0")
-        step = round(FLICKS_PER_SECOND / step)
+        step = _step(what, fps)
         if normals not in ("smooth", "flat"):
             raise ValueError(f'{what}(normals={normals!r}): "smooth" or "flat"; normals of your own are among the samples, dict(place=..., normal=...)')
         if crease is not None and normals != "smooth":
             raise TypeError(f'{what}: crease= is how sharp an edge normals="smooth" still shades as round')
         if isinstance(samples, (list, tuple)) and samples and isinstance(samples[0], tuple):
-            raise NotImplementedError(f"{what}: faces of their own at each moment (a flip book) are not drawn yet; give the faces once, for all moments")
+            shapes.refuse(f"{what}: its moments have faces of their own. That is `{cls.__name__}.flip_book`: flip_book({fps!r}, [(points, faces), ...])")
         moments = _moments(what, samples)
         first = next(moments, None)
         if first is None:
@@ -163,9 +160,53 @@ class Mesh(SurfaceHandle):
         SurfaceHandle.__init__(self, node)
         return self
 
+    @classmethod
+    def flip_book(cls, fps, moments, *, time=None, exact: bool = False, normals: str = "smooth", crease: float | None = None, color=None,
+                  color_by=None, palette=None, color_range=None, opacity=None, metalness=0.0, roughness=0.5, double_sided: bool = False,
+                  casts_shadows: bool = True, material=None, key: str | None = None, **over) -> Mesh:
+        """A mesh that is another one at each moment, as water that parts and joins is, or what an artist sculpted anew for each:
+        `Mesh.flip_book(24, [(points, faces), (points, faces), ...])`, `fps` moments a second from the scene's start on, or a generator
+        of them, which is read as it comes. A frame shows the moment that is nearest to it, and after the last that one stays.
+
+        For more, a dict in place of the points: `(dict(place=points, velocity=v, foam=foam), faces)`. No point is any of the next
+        moment's, so only `velocity`, metres a second, says how each goes on from there: motion blur shows it, and so does slow
+        motion, in which a thing without it jumps from one moment to the next. `normal` and numbers of your own at each point are as
+        in `from_samples`, and so are `time`, `exact`, `normals` and `crease`. Where nothing is there give one triangle without a size."""
+        what = f"{cls.__name__}.flip_book"
+        step = _step(what, fps)
+        if normals not in ("smooth", "flat"):
+            raise ValueError(f'{what}(normals={normals!r}): "smooth" or "flat"; normals of your own are among the moments, (dict(place=..., normal=...), faces)')
+        if crease is not None and normals != "smooth":
+            raise TypeError(f'{what}: crease= is how sharp an edge normals="smooth" still shades as round')
+        each = _with_faces(what, moments)
+        first = next(each, None)
+        if first is None:
+            shapes.refuse(f"{what}: there is no moment")
+        names = tuple(first["names"])
+
+        def all_of():
+            yield first
+            for k, m in enumerate(each, 1):
+                if tuple(m["names"]) != names or ("velocity" in m) != ("velocity" in first):
+                    shapes.refuse(f"{what}: moment {k} says {', '.join(n for n in m if n in _OWN)} and {', '.join(m['names']) or 'no values'}, and the first "
+                                  f"{', '.join(n for n in first if n in _OWN)} and {', '.join(names) or 'none'}")
+                yield m
+
+        own = shapes.write_own(all_of(), normals=normals, crease=None if crease is None else crease_angle(crease), exact=exact)
+        node = Surface(mesh=(first["place"].reshape(-1), first["faces"].reshape(-1).astype(np.uint32), np.zeros(0)), double_sided=double_sided, casts_shadows=casts_shadows, key=key, type_name="Mesh")
+        node.shape = shapes.Shape(None, own, step, False, names)
+        node.sample_time = X.time() if time is None else time
+        surface_look(node, what, material=material, color=color, default=BLUE, color_by=color_by, palette=palette, color_range=color_range,
+                     metalness=metalness, roughness=roughness, **over)
+        if opacity is not None:
+            node.opacity = opacity
+        self = cls.__new__(cls)
+        SurfaceHandle.__init__(self, node)
+        return self
+
     @property
     def rounding(self) -> float:
-        """Of `from_samples`: by how many metres a point may lie beside where it was given."""
+        """Of `from_samples` and `flip_book`: by how many metres a point may lie beside where it was given."""
         return 0.0 if self.node.shape is None else self.node.shape.error
 
 
@@ -191,6 +232,22 @@ def _strayed(before: dict, now: dict, seconds: float) -> float | None:
     return float(np.median(told[moved]) / max(np.median(went[moved]), 1e-30))
 
 
+def _step(what: str, fps) -> int:
+    each = Fraction(fps).limit_denominator(1001)
+    if not each > 0:
+        raise ValueError(f"{what}({fps!r}, ...): how many moments there are a second, above 0")
+    return round(FLICKS_PER_SECOND / each)
+
+
+def _with_faces(what: str, moments):
+    """Each moment of what `flip_book` was given, checked."""
+    for k, pair in enumerate(moments):
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            shapes.refuse(f"{what}: moment {k} is no pair (points, faces)")
+        m = _moment(what, k, pair[0])
+        yield {**m, "faces": triangles(pair[1], len(m["place"]))}
+
+
 def _moments(what: str, samples):
     """Each moment of what `from_samples` was given: its arrays by name, checked, and `values` with their `names`."""
     if isinstance(samples, dict):
@@ -201,25 +258,29 @@ def _moments(what: str, samples):
     else:
         each = iter(samples)
     for k, m in enumerate(each):
-        m = m if isinstance(m, dict) else {"place": m}
-        if "place" not in m:
-            shapes.refuse(f"{what}: moment {k} says no place; dict(place=points, ...)")
-        out, count = {}, len(m["place"])
-        for name, a in m.items():
-            a = np.asarray(a)
-            wide = _OWN.get(name)
-            if a.dtype.kind not in "biuf" or a.shape != ((count, wide) if wide else (count,)):
-                shapes.refuse(f"{what}: {name} at moment {k} has the shape {a.shape} for {count} points: give " +
-                              ("x, y, z for each" if wide else "one number for each"))
-            if a.dtype.kind == "f" and not (good := np.isfinite(a) & (np.abs(a) < 1e30)).all():
-                at = int(np.flatnonzero(~(good.all(1) if wide else good))[0])
-                shapes.refuse(f"{what}: {name} at moment {k}, point {at}, is {a[at].tolist()}, which is not finite")
-            out[name] = a.astype(np.float64) if wide else a.copy()  # whoever gives it may go on in the same array
-        names = [n for n in out if n not in _OWN]
-        if (taken := [n for n in names if n in ("height", "x", "y", "z")]):
-            shapes.refuse(f"{what}: a value is named {taken[0]}, which color_by= has for the surface's own: give it another name")
-        if len(names) > shapes.MOST_VALUES:
-            shapes.refuse(f"{what}: {len(names)} values at each point ({', '.join(names)}); there can be {shapes.MOST_VALUES}")
-        if count == 0:
-            shapes.refuse(f"{what}: moment {k} has no points")
-        yield {**{n: a for n, a in out.items() if n in _OWN}, "values": [out[n] for n in names], "names": names}
+        yield _moment(what, k, m)
+
+
+def _moment(what: str, k: int, m) -> dict:
+    m = m if isinstance(m, dict) else {"place": m}
+    if "place" not in m:
+        shapes.refuse(f"{what}: moment {k} says no place; dict(place=points, ...)")
+    out, count = {}, len(m["place"])
+    for name, a in m.items():
+        a = np.asarray(a)
+        wide = _OWN.get(name)
+        if a.dtype.kind not in "biuf" or a.shape != ((count, wide) if wide else (count,)):
+            shapes.refuse(f"{what}: {name} at moment {k} has the shape {a.shape} for {count} points: give " +
+                          ("x, y, z for each" if wide else "one number for each"))
+        if a.dtype.kind == "f" and not (good := np.isfinite(a) & (np.abs(a) < 1e30)).all():
+            at = int(np.flatnonzero(~(good.all(1) if wide else good))[0])
+            shapes.refuse(f"{what}: {name} at moment {k}, point {at}, is {a[at].tolist()}, which is not finite")
+        out[name] = a.astype(np.float64) if wide else a.copy()  # whoever gives it may go on in the same array
+    names = [n for n in out if n not in _OWN]
+    if (taken := [n for n in names if n in ("height", "x", "y", "z")]):
+        shapes.refuse(f"{what}: a value is named {taken[0]}, which color_by= has for the surface's own: give it another name")
+    if len(names) > shapes.MOST_VALUES:
+        shapes.refuse(f"{what}: {len(names)} values at each point ({', '.join(names)}); there can be {shapes.MOST_VALUES}")
+    if count == 0:
+        shapes.refuse(f"{what}: moment {k} has no points")
+    return {**{n: a for n, a in out.items() if n in _OWN}, "values": [out[n] for n in names], "names": names}
