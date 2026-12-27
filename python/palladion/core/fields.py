@@ -97,10 +97,6 @@ class SampledField(tables.Table):
     def type_of(self) -> str:
         return self.type_name
 
-    def makers(self) -> list:
-        """The shaders that make columns of it (`Shader.makers`)."""
-        return [c.maker for c in self.columns if c.maker is not None]
-
     def _flat(self, values, width: int | None, count: int, what: str) -> np.ndarray:
         a, own = np.asarray(values), self.shape
         if count > 1 or (count and a.ndim > len(own) and a.shape[:-1] != own):
@@ -122,10 +118,7 @@ class SampledField(tables.Table):
         held to it."""
         if len(self.axes) > 2 or maker.size != (self.axes[0].count, self.axes[1].count if len(self.axes) > 1 else 1):
             raise ValueError(f"column {name!r}: a shader makes a grid of one or two axes, of its texture's size {maker.size}, not {self.shape}")
-        low, high = (tuple(float(x) for x in np.atleast_1d(np.asarray(v, float))) for v in (least, greatest))
-        if len(low) != len(high) or not 1 <= len(low) <= 4 or not all(math.isfinite(a) and math.isfinite(b) and a <= b for a, b in zip(low, high, strict=True)):
-            raise ValueError(f"column {name!r}: its least and greatest are finite numbers, as many of each as a place has, and the least comes first; not {least!r} and {greatest!r}")
-        return self._with(tables.Column(name, kind, len(low), maker=maker, least=low, greatest=high))
+        return super().made(name, maker, least, greatest, kind)
 
     def formula(self, name, value, kind="number"):
         raise TypeError("a grid's columns are arrays; a formula reads the field, and is not in it")

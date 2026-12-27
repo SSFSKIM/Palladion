@@ -1989,12 +1989,11 @@ class PresenceMixin:
         Then keeps every other node the scene reads that nothing puts on it, off
         (`_keep_read_node`)."""
         from palladion.core import Shader, Tracker
-        from palladion.core.fields import SampledField
 
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
-        fields = [t for t in _bring_tables(self.core.root, self.extra_exprs + mine)[1] if isinstance(t, SampledField)]
+        tables = [t for t in _bring_tables(self.core.root, self.extra_exprs + mine)[1] if isinstance(t, row_tables.Table)]
         from palladion.theme.tokens import Writing
 
         tokens = Writing(self.s._tokens)
@@ -2004,7 +2003,7 @@ class PresenceMixin:
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
             stack = [r.node for r in reads] + [n for n, _ in self.touched.values()] + _materials(_subtree(self.core.root))
-        stack += [m for f in fields for m in f.makers()]
+        stack += [m for t in tables for m in t.makers()]
         seen, others, trackers = set(), [], []
         pane = self.s.__dict__.get("_glass")  # the frame in a value (`mobject/world.py`): a node of no tree
         while stack:
@@ -2035,8 +2034,8 @@ class PresenceMixin:
                 brought, read = _bring_tables(self.core.root, (), top)
                 for x in (top, *brought):
                     stack.extend(r.node for r in _reads_in_scene(x, ()))
-                stack.extend(m for f in read if isinstance(f, SampledField) for m in f.makers())
-                if isinstance(top, (Shader, SampledField)):
+                stack.extend(m for t in read if isinstance(t, row_tables.Table) for m in t.makers())
+                if isinstance(top, (Shader, row_tables.Table)):
                     stack.extend(top.makers())
         from palladion.animation.updaters import refuse_idle
 

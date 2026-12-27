@@ -721,8 +721,9 @@ def _along_line(n: Lines, most: int = 64) -> np.ndarray:
     """Points of a line in space, enough to tell how far it reaches: the corners of the box about its rows, or where a formula says
     them, some of the rows; without those that the authored values do not give."""
     place = next(k for k, c in enumerate(n.table.columns) if c.name == n.by["place"])
-    if (values := n.table.columns[place].values) is not None:
-        low, high = values.min(axis=0), values.max(axis=0)
+    column = n.table.columns[place]
+    if column.maker is not None or column.values is not None:
+        low, high = (column.least, column.greatest) if column.maker is not None else (column.values.min(axis=0), column.values.max(axis=0))
         return np.array([[(low, high)[i >> k & 1][k] for k in range(3)] for i in range(8)], float)
     out = []
     for r in np.unique(np.linspace(0, n.table.rows - 1, min(n.table.rows, most)).astype(int)):

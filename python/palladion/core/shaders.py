@@ -13,7 +13,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 
 from .fields import FieldColumn
-from .nodes import Prop, Tracker
+from .nodes import Node, Prop, Tracker
 
 P = fb.PropertyId
 
@@ -47,20 +47,21 @@ class Shader(Tracker):
     ShaderValues, `<field>.given`, give). With a `size` it makes a texture, with `material` it is
     what surfaces are made of, a painted one told apart of `lamps`, Light nodes, with `paint` what paths are painted with (PaintUse); with `matter` what a body is made of inside, with
     `space` it draws something in space (Density); else it is done to a picture, and `value` is then its reach, where it states one, in
-    `reach_unit`."""
+    `reach_unit`. A row maker reads `points` in the space of `frame` (None: the scene)."""
 
     KIND = fb.NodeKind.Shader
     value = Prop(P.ShaderReach, 1)
 
     def __init__(self, source: tuple, type_of: str, *values: ShaderValue, textures: dict | None = None,
                  samplers: dict | None = None, formulas: dict | None = None, size: tuple[int, int] | None = None, material: bool = False, paint: bool = False, space: bool = False, matter: bool = False, lamps=(),
-                 reach_unit: int = fb.ReachUnit.Frame, **kw):
+                 reach_unit: int = fb.ReachUnit.Frame, data_row: bool = False, points: dict | None = None, frame: Node | None = None, **kw):
         super().__init__(*values, **kw)
         self.source, self.type_of = tuple(source), type_of
         self.textures, self.samplers = dict(textures or {}), dict(samplers or {})
         self.formulas = dict(formulas or {})
         self.size, self.material, self.paint, self.space, self.matter, self.reach_unit = size, material, paint, space, matter, reach_unit
         self.lamps = tuple(lamps)
+        self.data_row, self.points, self.frame = data_row, dict(points or {}), frame
 
     def makers(self) -> list[Tracker]:
         """The nodes whose textures it reads: shaders, footage and numbers on a grid."""
@@ -93,7 +94,7 @@ def _refuse_drawn(scene, n: Shader) -> None:
     from palladion.core.scene import SceneInvalid
 
     what = f"{n.type_name} {n.type_of!r}"
-    if n.size is None and not n.material and not n.paint and not n.space and not n.matter and not any(n is e for e in scene.effects):
+    if n.size is None and not n.data_row and not n.material and not n.paint and not n.space and not n.matter and not any(n is e for e in scene.effects):
         raise SceneInvalid(f"{what} is done to a picture and draws nothing of its own: put it on the camera, "
                            "`scene.camera.add_effects(effect)`, in place of adding or playing it as an object", n.site)
     clip = next((c for c in n._clips if c.prop is not Shader.value), None)
@@ -169,9 +170,25 @@ def write(emitter, n) -> tuple[int, int]:
                 raise SceneInvalid(f"{n.type_name} {n.type_of!r} names a lamp that is not in the scene: add it, `scene.add(lamp)`", n.site)
             b.PrependUint32(emitter.node_index[id(lamp)])
         lamps = b.EndVector()
+
+    def scene_index(node: Node, what: str) -> int:
+        if id(node) not in emitter.node_index:
+            from palladion.core.scene import SceneInvalid
+            raise SceneInvalid(f"{n.type_name} {n.type_of!r}: {what} names {node.key or node.type_name!r}, which is not in the scene", n.site)
+        return emitter.node_index[id(node)]
+
+    points = []
+    for name, surface in n.points.items():
+        field = emitter.string(name)
+        fb.ShaderPointsStart(b)
+        fb.ShaderPointsAddField(b, field)
+        fb.ShaderPointsAddSurface(b, scene_index(surface, f"points[{name!r}]"))
+        points.append(fb.ShaderPointsEnd(b))
+    points = emitter.vector(fb.ShaderStartPointsVector, points) if points else None
     fb.ShaderStart(b)
-    fb.ShaderAddPoint(b, fb.ShaderPoint.SurfaceMaterial if n.material else fb.ShaderPoint.Paint if n.paint else fb.ShaderPoint.AlongRay if n.space else fb.ShaderPoint.Matter if n.matter else
-                      fb.ShaderPoint.FrameEffect if n.size is None else fb.ShaderPoint.DataTexel)
+    point = fb.ShaderPoint
+    fb.ShaderAddPoint(b, point.DataRow if n.data_row else point.SurfaceMaterial if n.material else point.Paint if n.paint else
+                      point.AlongRay if n.space else point.Matter if n.matter else point.FrameEffect if n.size is None else point.DataTexel)
     fb.ShaderAddSource(b, fb.CreateResourceRef(b, source))
     fb.ShaderAddTypeName(b, type_of)
     if textures is not None:
@@ -186,4 +203,8 @@ def write(emitter, n) -> tuple[int, int]:
     fb.ShaderAddReachUnit(b, n.reach_unit)
     if lamps is not None:
         fb.ShaderAddLamps(b, lamps)
+    if points is not None:
+        fb.ShaderAddPoints(b, points)
+    if n.frame is not None:
+        fb.ShaderAddFrame(b, scene_index(n.frame, "frame"))
     return n.KIND, fb.ShaderEnd(b)

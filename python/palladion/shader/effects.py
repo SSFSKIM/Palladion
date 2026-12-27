@@ -819,7 +819,7 @@ def refuse_as_object(what: str, mobjects) -> None:
                             "`scene.camera.remove_effects(effect)`")
         if isinstance(m, ShaderTexture):
             raise TypeError(f"{what}({m!r}): a texture draws nothing: give it to the shader that reads it")
-        if isinstance(m, Field):
+        if isinstance(m, Field) or isinstance(m, _Shader) and m.node.data_row:
             raise TypeError(f"{what}({m!r}): {m._draws_nothing}")
         if isinstance(m, (ShaderMaterial, ShaderMatter)):
             raise TypeError(f"{what}({m!r}): a material draws nothing of its own: give it to a surface, "

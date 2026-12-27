@@ -302,6 +302,17 @@ class Figure(Posable, SpaceHandle):
             p._parents[id(self)] = weakref.ref(self)
         self._unsettled = True
 
+    def mesh(self, name: str) -> rigs.BentSurface:
+        """One skinned mesh of the figure, for `ShaderRows(points={"skin": actor.mesh("face")}, ...)`.
+        `actor.meshes` gives the names. A mesh split across several draws has no single point numbering here."""
+        if name not in self.meshes:
+            raise KeyError(f"Figure.mesh({name!r}): the figure draws {', '.join(self.meshes) or 'no meshes'}")
+        part = self.meshes.index(name)
+        drawn = [s for s in self._drawn if s.bent.part == part]
+        if len(drawn) != 1:
+            raise ValueError(f"Figure.mesh({name!r}): split across {len(drawn)} draws; points need a single mesh")
+        return drawn[0]
+
     def __getitem__(self, name) -> Part:
         """What goes with a part of it: a place of its own, a word of its body ("head", "right hand"), or a bone by its rig's name. What is added to
         it lies there in the figure's own directions as it stands: x to its left, -y forward, z up."""

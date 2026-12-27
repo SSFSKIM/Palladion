@@ -3,5 +3,6 @@ made of, and an effect done to the picture. The language's side is shaders/packa
 
 from .field_paint import FieldPaint  # noqa: I001
 from .effects import PaintedMaterial, ShaderEffect, ShaderField, ShaderMaterial, ShaderMatter, ShaderPaint, ShaderSampler, ShaderTexture
+from .rows import ShaderRows
 
-__all__ = ["FieldPaint", "PaintedMaterial", "ShaderEffect", "ShaderField", "ShaderMaterial", "ShaderMatter", "ShaderPaint", "ShaderSampler", "ShaderTexture"]
+__all__ = ["FieldPaint", "PaintedMaterial", "ShaderEffect", "ShaderField", "ShaderMaterial", "ShaderMatter", "ShaderPaint", "ShaderRows", "ShaderSampler", "ShaderTexture"]

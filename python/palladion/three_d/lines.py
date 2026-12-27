@@ -15,7 +15,8 @@ import math
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import PLACING, Lines, Table
+from palladion.core import PLACING, Table
+from palladion.core import Lines as LinesNode
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping
@@ -105,7 +106,7 @@ def bind(node, shown=(0.0, 1.0)) -> tuple:
         return add(first, mul(s, add(last, mul(-1.0, first))))
 
     start, end = map(at, shown)
-    if isinstance(node, Lines):
+    if isinstance(node, LinesNode):
         node.trim_start, node.trim_end = start, end
     else:
         node.components = X.trace(node.tube(start, end), 2)
@@ -125,7 +126,7 @@ def _share(value, name: str):
 class LineHandle(SurfaceHandle):
     """A curve or a line in space, whichever it is drawn as."""
 
-    def _draw(self, table: Table, *, color, default, closed: bool = False, stroke_width=None, opacity=None, emission=None,
+    def _draw(self, table: Table, *, color, default, columns=None, closed: bool = False, stroke_width=None, opacity=None, emission=None,
               emission_strength=1, unlit=None, blend=None, motion_blur=None, smears: bool | None = None, cap_style=None, casts_shadows=None,
               key: str | None = None, **of_a_tube) -> None:
         """Makes this a line through the rows of `table`."""
@@ -136,8 +137,9 @@ class LineHandle(SurfaceHandle):
             of_a_tube = {"casts_shadows": True, **of_a_tube}
         if stated := [name for name, value in of_a_tube.items() if value is not None]:
             refuse_of_a_tube(what, stated[0])
-        named = {n: n for n in ("along", "line") if any(c.name == n for c in table.columns)}
-        Mobject.__init__(self, Lines(table, place="place", **named, closed=closed, domain="display", key=key, type_name=what))
+        if columns is None:
+            columns = {"place": "place", **{n: n for n in ("along", "line") if any(c.name == n for c in table.columns)}}
+        Mobject.__init__(self, LinesNode(table, **columns, closed=closed, domain="display", key=key, type_name=what))
         self.node.smears = None if smears is None else bool(smears)
         self.node.most_smear = smear(self.node, False)
         width = fold(STROKE_WIDTH if stroke_width is None else stroke_width)
@@ -195,6 +197,13 @@ class LineHandle(SurfaceHandle):
             refuse_of_a_line(type(getattr(self, "_real", self)).__name__, **{name: True})
 
     # -- where it is ------------------------------------------------------------------------------------------------------------
+    def _place_column(self):
+        name = self.node.by["place"]
+        c = next(c for c in self.node.table.columns if c.name == name)
+        if c.maker is not None:
+            raise TypeError(f"{self!r}: column {name!r} is made by a shader. Only the frame knows its points; place things by numbers")
+        return c
+
     def _points(self) -> np.ndarray:
         held = share_part(self.node)
         first, last = (0.0, 1.0) if held is None else map(fold, held.base("value"))
@@ -203,8 +212,8 @@ class LineHandle(SurfaceHandle):
                             "the curve itself where it is whole, or place things by numbers")
         if not self._is_line():
             return super()._points() if held is None else grid_points(self.node, X.trace(self.node.tube(first, last), 2))
-        column = {c.name: c.values for c in self.node.table.columns}
-        points, along = column["place"], column.get("along")
+        points = self._place_column().values
+        along = next((c.values for c in self.node.table.columns if c.name == self.node.by["along"]), None)
         if points is None:
             raise TypeError(f"{self!r} changes shape as the scene plays, so it has no one place or size: read it at each "
                             "moment, `curve.live.get_center()`, or place things by numbers")
@@ -216,8 +225,8 @@ class LineHandle(SurfaceHandle):
 
     def _at_share(self, share: int) -> np.ndarray:
         """The point where the part that is there starts (`share` 0) or ends (1), in its own coordinates."""
-        held, column = share_part(self.node), {c.name: c.values for c in self.node.table.columns}
-        points, along = column["place"], column.get("along")
+        held, points = share_part(self.node), self._place_column().values
+        along = next((c.values for c in self.node.table.columns if c.name == self.node.by["along"]), None)
         at = float(share) if held is None else fold(held.base("value")[share])
         if points is not None and self.node.closed:
             points = np.vstack([points, points[:1]])
@@ -231,7 +240,7 @@ class LineHandle(SurfaceHandle):
     def _middle(self) -> tuple:
         """The point half way along the whole of a line, in its own coordinates."""
         table = self.node.table
-        place, at = next(c for c in table.columns if c.name == "place"), (table.rows - 1) / 2
+        place, at = self._place_column(), (table.rows - 1) / 2
         if place.values is None:
             return tuple(fold(v) for v in X.substitute(tuple(map(X.lift, place.formula)), {0: X.const(at)}))
         return tuple(float(v) for v in (place.values[math.floor(at)] + place.values[math.ceil(at)]) / 2)
@@ -320,4 +329,42 @@ def record_part(view, other, a, b) -> None:
     vars(view).setdefault("_cast_ends", {})[id(held), "value"] = held, "value", part
 
 
-__all__ = ["LineHandle", "table_of"]
+class Lines(LineHandle):
+    """Draw successive points of Rows or ShaderRows, with the stroke and light options of Curve3D.
+
+    `place` names a three-component place column. A constant `line` column separates runs; `shown` on Rows or
+    `uint there` on ShaderRows breaks a line at every missing row. With `closed=True` only intact runs close.
+    Points are in the drawing's own coordinates, not transformed a second time by ShaderRows.frame.
+    """
+
+    def __init__(self, rows, *, place: str = "place", color=None, stroke_width=None, closed: bool = False, opacity=None,
+                 emission=None, emission_strength=1, unlit=None, blend=None, motion_blur=None, smears=None, cap_style=None,
+                 casts_shadows=None, key: str | None = None):
+        from palladion.rows import Rows
+        from palladion.shader import ShaderRows
+        from palladion.theme.colors import PURE_YELLOW
+
+        if isinstance(rows, ShaderRows):
+            rows = rows.rows
+        if not isinstance(rows, Rows):
+            raise TypeError(f"Lines: give P.Rows or P.ShaderRows, not {type(rows).__name__}")
+        columns = {c.name: c for c in rows.table.columns}
+        if not isinstance(place, str) or place not in columns or (columns[place].kind, columns[place].width) != ("place", 3):
+            raise ValueError(f"Lines(place={place!r}): name a 'place' column of three numbers; these rows have {', '.join(columns)}")
+        named = {"place": place}
+        if "line" in columns:
+            c = columns["line"]
+            if c.kind != "whole" or c.width != 1 or c.values is None:
+                raise ValueError("Lines: 'line' is a constant whole number for each row")
+            named["line"] = "line"
+        if rows.table.makers():
+            if "there" in columns:
+                named["shown"] = "there"
+        else:
+            named.update({n: n for n in ("shown", "along") if n in columns})
+        self._draw(rows.table, columns=named, closed=closed, color=color, default=PURE_YELLOW, stroke_width=stroke_width,
+                   opacity=opacity, emission=emission, emission_strength=emission_strength, unlit=unlit, blend=blend,
+                   motion_blur=motion_blur, smears=smears, cap_style=cap_style, casts_shadows=casts_shadows, key=key)
+
+
+__all__ = ["LineHandle", "Lines", "table_of"]

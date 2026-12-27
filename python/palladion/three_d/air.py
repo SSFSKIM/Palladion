@@ -416,6 +416,8 @@ def _built(what: str, kind, wide, width, seed: int, blows: float) -> tuple:
         low, high = c.box()
         size = high - low
         return (_table(columns), _look(c, float(max(size[0], size[1])), blows, [low + size * k for k in corners]), None), 1 if wide is None else wide / float(size[0])
+    if rows.table.makers():
+        raise TypeError(f"{what}: a table made by a shader is read only by P.Lines, not by clouds")
     for name, k in CloudLook.COLUMNS.items():
         if name in rows.columns():
             is_a, has = rows._column(name)

@@ -28,7 +28,6 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
-from .fields import SampledField
 from .rigs import Bent, Rig
 from .scales import ColorScale
 from .shaders import Shader
@@ -411,13 +410,18 @@ class Reached:
         self._read(n, [x for v in n.written(n._props).values() for x in _exprs(v)], t, t)
         self._read(n, N.outline_exprs(n), t, t)
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
-            for c in (*n.children, *((*n.makers(), *n.lamps) if isinstance(n, Shader) else ())):
+            for c in n.children:
                 self._need_seen(n, c, t)
+        if isinstance(n, Shader):
+            for c in (*n.makers(), *n.lamps, *n.points.values()):
+                self._need_seen(n, c, t)
+            if n.frame is not None:
+                self._need_seen(n, n.frame, t)
         if isinstance(n, ColorScale):
             self.need(n.children[0], t, inside=True)  # its colours
         if isinstance(n, Table):  # which is written whole, a column that nothing reads too
             self._read(n, n.expressions(), t, t)
-            for c in n.makers() if isinstance(n, SampledField) else ():
+            for c in n.makers():
                 self._need_seen(n, c, t)
         elif isinstance(n, (Copies, Lines)):  # and worked out at the time of what copies by it, or is a line through it
             self._read(n, n.table.expressions(), t, t)

@@ -27,7 +27,7 @@ ROW, NUMBER = 0xFFFFFFFE, 0xFFFFFFFF  # in place of a component: the row itself,
 @dataclass(frozen=True, eq=False)
 class Column:
     """A value of each row: `values`, rows by width; `formula`, an expression a component; or, with neither, of the samples.
-    `rate`: the sampled column of its change per second. `maker`: the Shader node whose texture it is, its numbers held from
+    `rate`: the sampled column of its change per second. `maker`: the Shader that makes it (a texel or Row field `output`), its numbers held from
     `least` to `greatest`, one a component."""
 
     name: str
@@ -39,6 +39,7 @@ class Column:
     maker: Node | None = None
     least: tuple[float, ...] | None = None
     greatest: tuple[float, ...] | None = None
+    output: int = 0
 
 
 @dataclass(frozen=True, eq=False)
@@ -123,6 +124,22 @@ class Table(Tracker):
             raise ValueError(f"column {name!r} has {len(values)} rows, and the table {self.rows}")
         return self._with(Column(name, kind, values.shape[1], values=values))
 
+    def makers(self) -> list[Node]:
+        """Each shader that makes columns of the table or field, once."""
+        return list({id(c.maker): c.maker for c in self.columns if c.maker is not None}.values())
+
+    def made(self, name: str, maker: Node, least, greatest, kind: str = "number", *, output: int = 0) -> Column:
+        """One output of a shader, bounded per component: a number or a vector at every row or grid place."""
+        try:
+            low, high = (tuple(float(x) for x in np.atleast_1d(np.asarray(v, float))) for v in (least, greatest))
+            if len(low) != len(high) or not 1 <= len(low) <= 4 or not all(
+                    math.isfinite(a) and math.isfinite(b) and a <= b for a, b in zip(low, high, strict=True)):
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"column {name!r}: its least and greatest are finite numbers, one per component (1 to 4), "
+                             f"least first; not {least!r} and {greatest!r}") from None
+        return self._with(Column(name, kind, len(low), maker=maker, least=low, greatest=high, output=output))
+
     def sampled(self, name: str, width: int = 1, kind: str = "number", rate: str | None = None) -> Column:
         """A column whose values `sample` gives."""
         return self._with(Column(name, kind, int(width), rate=rate))
@@ -177,6 +194,8 @@ class Table(Tracker):
             at = next((i for i, c in enumerate(self.columns) if c.name == name), None)
             if at is None:
                 raise ValueError(f"the table has no column {name!r}: it has {', '.join(c.name for c in self.columns) or 'none'}")
+            if self.columns[at].maker is not None:
+                raise ValueError(f"column {name!r} is made by a shader: only the frame can read it, not a script or a row formula")
             target = ColumnTarget(self, at, int(component))
         return Expr(Op.Column, Type.F64, () if row is None else (X.lift(row),), 0.0, 0, target)
 
@@ -453,6 +472,8 @@ def columns_and_samples(emitter, n: Table) -> tuple[list, list]:
             fb.ColumnAddFormula(b, formula)
         if c.maker is not None:
             fb.ColumnAddMaker(b, emitter.node_index[id(c.maker)])
+            if c.output:
+                fb.ColumnAddOutput(b, c.output)
             fb.ColumnAddLeast(b, between[0])
             fb.ColumnAddGreatest(b, between[1])
         if c.rate is not None:
