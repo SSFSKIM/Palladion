@@ -1015,9 +1015,8 @@ TEST(Loose, WhereCopiesInTheWayAreGoesByNoRun) {
   const std::string shown = said([&](Blocks& f, const Pegs& p) { copies(f, p).shown = formula(f, p.rows, {f.row(0, 2)}, S::ColumnKind::Number); });
   EXPECT_NE(shown.find("goes by the rows of Loose"), std::string::npos) << shown;
   const std::string clock = said([](Blocks& f, const Pegs& p) {
-    auto e = std::make_unique<S::ExprRefT>();
-    e->outputs = {f.row(0, 2).id};
-    f.pkg->composition->nodes[p.rows]->kind.AsTable()->sample_time = std::move(e);
+    std::erase_if(f.pkg->composition->nodes[p.rows]->properties, [](const auto& q) { return q->id == P::SampleTime; });
+    f.base(p.rows, P::SampleTime, expr({f.row(0, 2).id}));
   });
   EXPECT_NE(clock.find("goes by the rows of Loose"), std::string::npos) << clock;
   const std::string own = said([&](Blocks& f, const Pegs& p) { copies(f, p).table = f.table; });

@@ -98,6 +98,7 @@ TEST(SceneCopies, AFrameHoldsThePrototypesOnceAndWhatDecidesTheRows) {
 // What a run of loose things gives: a node that is no copy goes by one row of the table, while nothing else about it changes.
 TEST(SceneCopies, WhatGoesByARowMovesAsItsRowDoes) {
   Field s;
+  s.along(s.rocks, s.b.time());  // a row that a node goes by is of the scene's own time
   const auto one = s.group(0);
   s.mesh(one);
   s.base(one, P::Translation, expr({s.b.column(s.reads(s.rocks, 0, 0), s.b.constant(1)).id, s.b.column(s.reads(s.rocks, 0, 1), s.b.constant(1)).id, s.b.constant(0).id}));

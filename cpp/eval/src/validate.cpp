@@ -3377,10 +3377,21 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
 }
 
 namespace {
-/// A value of a named row changes by itself as the time goes, where its table has samples: no Read tells of it.
+/// A value of a named row that a property has changes by itself as the time goes, where its table has samples: no Read tells of it.
+/// What a table's formula reads of another is followed by where that one stands (RowSources).
 void rows_that_move(const schema::Composition& comp, const Graph& graph, std::vector<NodeFacts>& facts) {
   if (!comp.column_reads() || !comp.column_reads()->size()) return;
+  std::vector<char> of_property(graph.nodes.size(), 0);
+  for (const schema::Node* n : *comp.nodes())
+    for (std::uint32_t k = 0; n->properties() && k < n->properties()->size(); ++k)
+      if (const auto* e = n->properties()->Get(k)->value_as_ExprRef(); e && e->outputs())
+        for (const std::uint32_t o : *e->outputs())
+          if (o < of_property.size()) of_property[o] = 1;
+  for (std::size_t i = graph.nodes.size(); i-- > 0;)  // operands come before what they are of
+    if (of_property[i])
+      for (const std::uint32_t o : graph.nodes[i].operands()) of_property[o] = 1;
   for (std::size_t i = 0; i < graph.nodes.size(); ++i) {
+    if (!of_property[i]) continue;
     const ExprNode& n = graph.nodes[i];
     if (n.op == ExprOp::Column && n.a != kNone) {
       const schema::Table* t = comp.nodes()->Get(comp.column_reads()->Get(n.index)->table())->kind_as_Table();

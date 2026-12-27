@@ -242,8 +242,8 @@ def _name(memo: dict) -> None:
                 now = [(a, had.get(id(a), a)) for a in worn.lamps]
                 n._palladion_lamps = tuple((a, memo.get(id(b), b)) for a, b in now)
             for simulated in ("cloth", "smoke", "piece"):
-                if (said := n.__dict__.get(simulated)) is not None:
-                    setattr(n, simulated, bakes.among(said, memo))
+                if (about := n.__dict__.get(simulated)) is not None:
+                    setattr(n, simulated, bakes.among(about, memo))
             for name in n.NAMES:
                 use = getattr(n, name)
                 if isinstance(use, tuple):

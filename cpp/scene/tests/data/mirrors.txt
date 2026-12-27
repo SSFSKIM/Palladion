@@ -146,7 +146,10 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # C2 read (ground): a sheet's marks and placement and the further blurs of its picture are waits of the Gradient
 # step. PictureWaits carries them to varies.cpp as it does a caster's form, placement and first picture.
 # C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
-read_graph	5d4285367e7dd9f7e1eb66e1ebbe023f
+# P3 (schemas 82 to 84; N1's read of it is owed): a scene with loose things has a read graph even where no node reads another, for whether
+# anything that a run reads is seen by the steps (check_bake_reads); a property may have a value of a table's named row, which changes as the
+# time goes (validate.cpp rows_that_move), and its step waits for where the table stands. A mesh of samples that a run gives is a mesh of samples.
+read_graph	4c7d7078b32e14de3a4ef440a2f63a8f
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -180,7 +183,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # the memo's value holds as it does the tight one; which of the two is known at the opening.
 # PC read (schema 76): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
 # through no memo, and what a frame says of it is writer.cpp's bent_at.
-run_geometry	b977e477d1e296e8c0906e487181cf92
+run_geometry	cd41c555643749eb8e075eb5e5bb7078
 # C12-densities (schema 77): and so does a Cloud's; a Cloud draws nothing in 2D either.
 run_step's geometry case	c2904eb7028a9f95b6de50bbd0c26253
 warp	4f932bc16783ca59422dd96c69fcdee8
