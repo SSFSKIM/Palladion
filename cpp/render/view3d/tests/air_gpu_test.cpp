@@ -343,7 +343,8 @@ struct Drawer {
     pl = Pipelines::warm(*reg, d, nullptr, &why);
     EXPECT_TRUE(pl) << why;
   }
-  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const Ask& ask, std::vector<std::uint8_t>& out) {
+  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, Ask ask, std::vector<std::uint8_t>& out) {
+    ask.lit = ask.lit || d.deviceClass() == gpu::DeviceClass::AppleTile;  // the form that asks the air there
     Frame known;
     for (U attempts = 1;; ++attempts) {
       ASSERT_LE(attempts, 4u);
@@ -384,7 +385,6 @@ std::vector<Cube> with_shining() {
 
 TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   const auto glow = [](auto domain, double x, double z) { return density(Kind::Ball, false, domain, {1, .6f, .2f}, .9f, placed({x, .4, z}, {2.2, 1.6, 2.2}, .3)); };
@@ -507,7 +507,6 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
 // One walk through a cloud serves as many steps of the shutter as it may: against the mean of frames that each have their own.
 TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   const std::vector<scene::Cloud::Ball> kHeap{{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}, {{.6f, 1.3f, 0}, 1.1f}, {{-.7f, .9f, .8f}, .9f}, {{2.6f, -.5f, -1}, .8f}};
@@ -613,7 +612,6 @@ TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {
 // Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.
 TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   const std::vector<scene::Density> air{density(Kind::Halo, false, kScene, {1, .55f, .2f}, 6, placed({-1.6, .3, 1}, {4, 4, 4}), .1f),
@@ -638,7 +636,6 @@ TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
 // and beside what shines itself.
 TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   Registry with(*registry(false));
@@ -689,7 +686,6 @@ TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
 // holds as much light as the thing sends, and its brightest pixel stays alike.
 TEST(AirGpu, WhatIsThinnerThanAPixelHoldsStill) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   const double px = 2 * std::tan(kFov / 2) * kEye / 90;  // in the plane through the scene's middle, which these stand in
@@ -737,7 +733,6 @@ TEST(AirGpu, WhatIsThinnerThanAPixelHoldsStill) {
 // A star is the same from near and from far, and in its middle as bright as it says.
 TEST(AirGpu, APointOfLightIsTheSameAtEveryDistance) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   const auto star = [&](double away, float size, float strength) {  // beside the middle of a pixel
@@ -777,6 +772,8 @@ struct CloudShot {
   std::uint64_t lamps = ~std::uint64_t{0};
   bool another = false;  // of which half shows, out of sight
   std::vector<scene::Cloud::Ball> beside;  // a second cloud's
+  float tall = 0;  // where the lines of sight are parallel: how high the picture is
+  std::array<float, 2> shift{};  // of the lens, in heights of the picture
 };
 std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   const auto unit = [](D3 v) { return 1 / std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * v; };
@@ -789,7 +786,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   v.exposure_ev100 = float(-std::log2(1.2));
   const double far = 100 * std::sqrt(s.eye[0] * s.eye[0] + s.eye[1] * s.eye[1] + s.eye[2] * s.eye[2]);
   v.steps.push_back({{float(x[0]), float(y[0]), float(z[0]), 0, float(x[1]), float(y[1]), float(z[1]), 0, float(x[2]), float(y[2]), float(z[2]), 0, 0, 0, 0, 1},
-                     schema::Projection::Perspective, float(s.fov), 0, float(far * 1e-6), float(far)});
+                     s.tall ? schema::Projection::Orthographic : schema::Projection::Perspective, s.tall ? 0 : float(s.fov), s.tall, float(far * 1e-6), float(far), s.shift});
   b.view(v);
   b.light({{float(s.sun_at[0]), float(s.sun_at[1]), float(s.sun_at[2])}, s.sun, 1});
   for (const auto& sun : s.more_suns) b.light({{float(sun.at[0]), float(sun.at[1]), float(sun.at[2])}, {1, 1, 1}, sun.strength});
@@ -838,7 +835,6 @@ void walked(Drawer& draw, CloudShot s, std::vector<std::array<float, 4>>& out) {
 // light in it, once and many times thrown, comes to exactly that.
 TEST(AirGpu, NobodySeesAWhiteCloudInAnEvenSky) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   CloudShot s;
@@ -864,7 +860,6 @@ TEST(AirGpu, NobodySeesAWhiteCloudInAnEvenSky) {
 // with the cloud's own light: under a sky of the light that the look shows as the page's colour nobody sees the cloud either.
 TEST(AirGpu, ThroughACloudsEdgeThePageKeepsItsColour) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   CloudShot s;
@@ -899,7 +894,6 @@ TEST(AirGpu, ThroughACloudsEdgeThePageKeepsItsColour) {
 // Every ball counts, however many are in one place: thousands of thin ones are what one of all their mist is, and the same each time.
 TEST(AirGpu, ACloudHasAllOfItsBalls) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   for (const float billow : {0.f, .45f}) {
@@ -930,7 +924,6 @@ TEST(AirGpu, ACloudHasAllOfItsBalls) {
 // Clouds of which not as much shows are walked apart, each walk with its own alone.
 TEST(AirGpu, ACloudIsTheSameBesideOneThatFades) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   CloudShot s;
@@ -949,7 +942,6 @@ TEST(AirGpu, ACloudIsTheSameBesideOneThatFades) {
 // Lines of sight that go through two clouds' grids look at each past its own: there is nothing, though its heads be higher than room for them.
 TEST(AirGpu, ACloudIsTheSameWhereAnothersGridGoesOn) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   CloudShot s;
@@ -974,11 +966,42 @@ TEST(AirGpu, ACloudIsTheSameWhereAnothersGridGoesOn) {
   EXPECT_GT(shown, 1000u);
   EXPECT_LT(off, shown / 50) << "steps are other ones, so an edge may be a little other";
 }
+// What a lens that is shifted by whole pixels shows of a cloud is what an unshifted one does, so many pixels on.
+TEST(AirGpu, ACloudIsTheSameThroughAShiftedLens) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
+  s.cloud.billow = .25f, s.cloud.floor = -.55f, s.amount = 40;
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45, s.sun_at = {.6, 0, .8}, s.sun = {1, .9f, .8f}, s.overhead = {.1f, .15f, .3f};
+  constexpr int kRight = 48, kUp = -16;
+  for (const float tall : {0.f, 4.2f})
+    for (const float divide : {1.f, .5f}) {
+      s.tall = tall, s.divide = divide, s.shift = {};
+      std::vector<std::uint8_t> straight, shifted;
+      ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, straight));
+      s.shift = {float(kRight) / float(s.height), float(kUp) / float(s.height)};
+      ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, shifted));
+      double sum = 0;
+      int most = 0, shown = 0;
+      for (int y = 0; y < int(s.height) + kUp; ++y)
+        for (int x = 0; x + kRight < int(s.width); ++x) {
+          const auto* a = &straight[4 * std::size_t(y * int(s.width) + x)];
+          const auto* b = &shifted[4 * std::size_t((y - kUp) * int(s.width) + x + kRight)];
+          shown += a[1] > 40;
+          for (int c = 0; c < 3; ++c) sum += std::abs(int(a[c]) - int(b[c])), most = std::max(most, std::abs(int(a[c]) - int(b[c])));
+        }
+      std::printf("[air] a cloud through a shifted lens, %s, by %g: %.3f codes apart, %d at most, %d pixels of it\n", tall ? "parallel" : "perspective", double(divide), sum / (3. * (int(s.height) + kUp) * (int(s.width) - kRight)), most, shown);
+      EXPECT_GT(shown, 1500);
+      EXPECT_LT(sum / (3. * (int(s.height) + kUp) * (int(s.width) - kRight)), .1);
+      EXPECT_LE(most, 3);
+    }
+}
 // A cloud tells two suns apart, and what more there is it takes for light from a place (a third sun, a panel, a bulb); and none of
 // a lamp that is told to leave it out.
 TEST(AirGpu, ACloudHasTheLampsThatAreToldToLightIt) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   CloudShot s;

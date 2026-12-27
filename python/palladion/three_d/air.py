@@ -306,7 +306,8 @@ class Cloud(InTheAir):
     mist of it, that more light comes through, and 3 denser. `unlit=True` shows it flat, in its colour. It is moved, turned,
     scaled and faded as solids are, and `age` is how far its life has come: its puffs rise out of its base one after another,
     boil, and fray away. 0 is nothing yet, 1 full grown, as it is made, and 2 gone, so a sky seen in time lapse is clouds
-    whose ages differ, all going on. It throws no shadow on other things yet."""
+    whose ages differ, all going on. Its shadow falls on solids and
+    land where the lamp casts one, though not yet on another cloud."""
 
     def __init__(self, kind="cumulus", at=C.ORIGIN, width=None, height=None, color=WHITE, *, seed: int = 1, wind=None, density=1, age=1,
                  detail: float = .5, opacity=None, unlit: bool = False, key: str | None = None):

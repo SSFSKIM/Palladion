@@ -763,6 +763,16 @@ private:
     // disjoint from hitBuildNs and missBuildNs: a hit costs its lookup plus its build by the compiler.
     std::atomic<uint64_t> frontEnds{0}, frontEndNs{0}, hitBuilds{0}, hitBuildNs{0}, missBuilds{0}, missBuildNs{0};
     std::atomic<uint64_t> archiveLookups{0}, archiveLookupNs{0};
+    // PALLADION_GPU_FIGURES=1 (watchdog.h, figuresAsked): a line for each library and pipeline as it is made.
+    const bool figuresOn = figuresAsked();
+    void printFigures(const ShaderModule& m, const std::string& what, const Constants& of, uint64_t ns, uint64_t threads = 0, uint64_t shared = 0) const {
+        if (!figuresOn) return;
+        std::string line = "[gpu][metal] figures " + m.id + " " + what;
+        for (const ConstantValue& c : of) line += " " + c.name + "=" + std::to_string(c.value);
+        line += ": made in " + std::to_string((ns + 500000) / 1000000) + " ms of " + std::to_string(m.msl.size()) + " bytes;";
+        if (threads) line += " Most Threads=" + std::to_string(threads) + "; Shared Memory Size=" + std::to_string(shared) + ";";
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
     // A module's library, by module id: compiled once per device whatever the threads asking. The first asker compiles
     // with no lock held; an asker for the same module waits for that compile (bounded by it), one for another module
     // does not; a failed compile is not kept, and every waiter gets its error.
@@ -1554,7 +1564,9 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
         NSError* err = nil;
         const uint64_t t0 = nowNs();
         lib = [compiler newLibraryWithDescriptor:ld error:&err];
-        ++frontEnds, frontEndNs += nowNs() - t0;
+        const uint64_t ns = nowNs() - t0;
+        ++frontEnds, frontEndNs += ns;
+        printFigures(mod, "library", {}, ns);
         if (!lib)
             why = "module '" + mod.id + "' does not compile: " + (err ? err.localizedDescription.UTF8String : "unknown");
     }
@@ -1570,6 +1582,28 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
     c->cv.notify_all();
     if (!lib) error = why;
     return lib;
+}
+
+// A library's function, with the pipeline's values for its module's constants.
+MTL4FunctionDescriptor* functionOf(id<MTLLibrary> lib, const ShaderModule& m, const std::string& entry, const Constants& of) {
+    MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
+    fd.library = lib, fd.name = str(entry);
+    if (m.constants.empty()) return fd;  // one that reads any is specialised, though every value be the module's own
+    MTLFunctionConstantValues* values = [MTLFunctionConstantValues new];
+    for (const ConstantValue& c : of) {
+        const auto it = std::ranges::find(m.constants, c.name, &ShaderConstant::name);
+        if (it == m.constants.end()) continue;  // the core has refused it
+        const bool on = c.value != 0;
+        switch (it->type) {
+            case ShaderConstant::Type::Bool: [values setConstantValue:&on type:MTLDataTypeBool atIndex:it->id]; break;
+            case ShaderConstant::Type::Uint: [values setConstantValue:&c.value type:MTLDataTypeUInt atIndex:it->id]; break;
+            case ShaderConstant::Type::Int: [values setConstantValue:&c.value type:MTLDataTypeInt atIndex:it->id]; break;
+            case ShaderConstant::Type::Float: [values setConstantValue:&c.value type:MTLDataTypeFloat atIndex:it->id]; break;
+        }
+    }
+    MTL4SpecializedFunctionDescriptor* sd = [MTL4SpecializedFunctionDescriptor new];
+    sd.functionDescriptor = fd, sd.constantValues = values;
+    return sd;
 }
 
 uint32_t entrySlots(const ShaderEntry& e) { return e.pushMask ? e.pushMask : 1u << e.pushIndex; }
@@ -1588,12 +1622,9 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
         error = "compute pipeline '" + d.label + "': " + error;
         return nullptr;
     }
-    MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
-    fd.library = lib;
-    fd.name = str(d.entry);
     MTL4ComputePipelineDescriptor* pd = [MTL4ComputePipelineDescriptor new];
     pd.label = str(d.label);
-    pd.computeFunctionDescriptor = fd;
+    pd.computeFunctionDescriptor = functionOf(lib, mod, d.entry, d.constants);
     NSError* err = nil;
     bool hit = false;
     if (serializer) {
@@ -1606,7 +1637,9 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
     id<MTLComputePipelineState> s = [compiler newComputePipelineStateWithDescriptor:pd
                                                                compilerTaskOptions:taskOptions
                                                                              error:&err];
-    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
+    const uint64_t ns = nowNs() - t0;
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += ns;
+    if (s) printFigures(mod, "compute " + d.entry, d.constants, ns, s.maxTotalThreadsPerThreadgroup, s.staticThreadgroupMemoryLength);
     if (!s) {
         error = "compute pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
@@ -1637,14 +1670,8 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
     }
     MTL4RenderPipelineDescriptor* pd = [MTL4RenderPipelineDescriptor new];
     pd.label = str(d.label);
-    MTL4LibraryFunctionDescriptor* vf = [MTL4LibraryFunctionDescriptor new];
-    vf.library = lib, vf.name = str(d.vertex);
-    pd.vertexFunctionDescriptor = vf;
-    if (!d.fragment.empty()) {
-        MTL4LibraryFunctionDescriptor* ff = [MTL4LibraryFunctionDescriptor new];
-        ff.library = lib, ff.name = str(d.fragment);
-        pd.fragmentFunctionDescriptor = ff;
-    }
+    pd.vertexFunctionDescriptor = functionOf(lib, mod, d.vertex, d.constants);
+    if (!d.fragment.empty()) pd.fragmentFunctionDescriptor = functionOf(lib, mod, d.fragment, d.constants);
     pd.rasterSampleCount = std::max(1u, d.samples);
     pd.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
     static const MTLBlendFactor bf[] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSourceAlpha,
@@ -1676,7 +1703,9 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
     id<MTLRenderPipelineState> s = [compiler newRenderPipelineStateWithDescriptor:pd
                                                              compilerTaskOptions:taskOptions
                                                                            error:&err];
-    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
+    const uint64_t ns = nowNs() - t0;
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += ns;
+    if (s) printFigures(mod, d.vertex + " " + d.fragment, d.constants, ns);
     if (!s) {
         error = "render pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
@@ -1712,11 +1741,9 @@ std::shared_ptr<Pipeline> MtlBackend::tilePipeline(const TilePipelineDesc& d, st
         error = what + ": " + error;
         return nullptr;
     }
-    MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
-    fd.library = lib, fd.name = str(d.entry);
     MTL4TileRenderPipelineDescriptor* pd = [MTL4TileRenderPipelineDescriptor new];
     pd.label = str(d.label);
-    pd.tileFunctionDescriptor = fd;
+    pd.tileFunctionDescriptor = functionOf(lib, mod, d.entry, d.constants);
     pd.rasterSampleCount = d.samples;
     pd.threadgroupSizeMatchesTileSize = YES;
     for (size_t i = 0; i < d.colors.size(); ++i) pd.colorAttachments[i].pixelFormat = toMtl(d.colors[i]);
@@ -1732,7 +1759,9 @@ std::shared_ptr<Pipeline> MtlBackend::tilePipeline(const TilePipelineDesc& d, st
     id<MTLRenderPipelineState> s = [compiler newRenderPipelineStateWithDescriptor:pd
                                                              compilerTaskOptions:taskOptions
                                                                            error:&err];
-    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
+    const uint64_t ns = nowNs() - t0;
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += ns;
+    if (s) printFigures(mod, "tile " + d.entry, d.constants, ns, s.maxTotalThreadsPerThreadgroup);
     if (!s) {
         error = what + " rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
