@@ -45,7 +45,7 @@ struct Waves : et::Package {
     scene = scene::OpenedScene::open(made->file, d);
     ASSERT_TRUE(scene) << et::messages(d);
   }
-  std::shared_ptr<const scene::FrameDescription> frame(std::int64_t f, bool alone = false, double height = 540) const {
+  std::shared_ptr<const scene::FrameDescription> frame(std::int64_t f, bool alone = false, std::uint32_t height = 540) const {
     scene::Worker w(scene);
     ir::Diagnostics d;
     const auto made = w.describe(f, {1}, d);

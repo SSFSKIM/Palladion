@@ -227,13 +227,14 @@ Kept<const scene::Patches>& cuts() {
 }
 /// The cut that a frame shares with those about it; null where the surface changes about then, or the cameras are too far apart for one.
 std::shared_ptr<const scene::Patches> held(const scene::Draw3& d, const Ready& r, double aspect, const Choice& choice) {
-  if (!choice.scene || scene::leaf_steps(d.kernel) > 1 || d.model.size() > 1) return nullptr;
+  if (!choice.scene || !d.entity || scene::leaf_steps(d.kernel) > 1 || d.model.size() > 1) return nullptr;
+  // An entity is its node's place in the scene, from 1.
   const auto stands = choice.scene->standpoints();
   const eval::Stand stand = stand_of(d, {});
   const auto eye = [&](std::int64_t f) { return eye_of(stands[std::size_t(std::min(f, std::int64_t(stands.size()) - 1))], aspect, choice.height); };
   for (std::int64_t n = kHeld; n >= kLeastHeld; n /= 2) {
     const std::int64_t first = choice.frame / n * n;
-    const auto [from, end] = choice.scene->rests(d.entity, choice.frame, first, first + n);
+    const auto [from, end] = choice.scene->rests(d.entity - 1, choice.frame, first, first + n);
     if (end - from < 2) continue;
     Name name;
     name << r.name.bytes << stand << aspect << choice.height << from << end;
