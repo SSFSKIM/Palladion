@@ -34,6 +34,20 @@ struct Ink : IDataRow {
         }
     }
 };
+struct Taper : IDataRow {
+    struct Params { float hue; };
+    struct Row { float4 color; float3 place; float width; };
+    static const uint run = 3;
+    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
+        for (int i = 0; i < 3; ++i) {
+            Row r;
+            r.color = float4(1, p.hue, 0, .5);
+            r.place = float3(i, 0, 0);
+            r.width = i == 1 ? 1 : 0;
+            rows.put(i, r);
+        }
+    }
+};
 struct Path : IDataRow {
     struct Params { float amount; };
     struct Row { float3 tip; };
@@ -222,9 +236,81 @@ def test_a_made_place_is_not_a_host_value_a_formula_input_or_a_copy_position(fil
         P.Lines(rows)
 
 
+@pytest.mark.parametrize("kind", ["ordinary", "color", "light"])
+def test_lines_take_the_taper_and_ink_from_the_rows_without_tinting_them_yellow(file, kind):
+    if kind == "ordinary":
+        rows = P.Rows(color=[P.RED, P.BLUE, P.WHITE], place=np.eye(3), width=[0, 1, 0])
+    else:
+        rows = P.ShaderRows(file, "Taper", count=3, kinds={"color": kind}, hue=.25,
+                            range={"color": ((0,) * 4, (1,) * 4), "place": PLACE, "width": (0, 1)})
+    plain, tinted = P.Lines(rows), P.Lines(rows, color=P.BLUE, stroke_width=2)
+    s = P.Scene()
+    s.add(plain, tinted)
+    s.wait(1)
+    w = Wire(s)
+    (table,) = indices(w, fb.NodeKind.Table)
+    lines = [w.table(i, fb.Lines) for i in indices(w, fb.NodeKind.Lines)]
+    assert [(l.Table(), l.Color(), l.Place(), l.Width()) for l in lines] == [(table, 0, 1, 2)] * 2
+    color = w.table(table, fb.Table).Columns(0)
+    assert color.Kind() == (fb.ColumnKind.Light if kind == "light" else fb.ColumnKind.Color)
+    assert color.Width() == (3 if kind == "ordinary" else 4)
+    assert plain.get_color() == P.WHITE and tinted.get_color() == P.BLUE and tinted.get_stroke_width() == 2
+
+
+def test_taper_alone_keeps_the_default_stroke():
+    stroke = P.Lines(P.Rows(place=np.eye(3), width=lambda r: r.number))
+    assert stroke.get_color() == P.PURE_YELLOW
+    s = P.Scene()
+    s.add(stroke)
+    s.wait(1)
+    w = Wire(s)
+    (i,) = indices(w, fb.NodeKind.Lines)
+    line = w.table(i, fb.Lines)
+    assert (line.Width(), line.Color()) == (1, NONE)
+
+
+def test_lines_diagnose_numbers_in_place_of_colours():
+    with pytest.raises(ValueError, match="Lines.*color.*P.RED"):
+        P.Lines(P.Rows(place=np.eye(3), color=[1, 2, 3]))
+
+
+@pytest.mark.parametrize("opacity", [[0, 1, .5], lambda r: r.number / 2], ids=["array", "formula"])
+@pytest.mark.parametrize("ink", [None, [P.RED, P.BLUE, P.WHITE]], ids=["white", "ink"])
+def test_an_opacity_column_of_ordinary_rows_is_the_fourth_component_of_the_ink(ink, opacity):
+    rows = P.Rows(place=np.eye(3), opacity=opacity, **({} if ink is None else {"color": ink}))
+    first, second = P.Lines(rows), P.Lines(rows)
+    assert first.get_color() == (P.PURE_YELLOW if ink is None else P.WHITE)
+    s = P.Scene()
+    s.add(first, second)
+    s.wait(1)
+    w = Wire(s)
+    t = w.table(indices(w, fb.NodeKind.Table)[0], fb.Table)
+    a, b = (w.table(i, fb.Lines).Color() for i in indices(w, fb.NodeKind.Lines))
+    c = t.Columns(a)
+    assert a == b == t.ColumnsLength() - 1 and (c.Kind(), c.Width()) == (fb.ColumnKind.Color, 4)
+    if callable(opacity):
+        assert c.Source() == fb.ColumnSource.Formula
+    else:
+        data = fb.ColumnData.GetRootAs(w.wire.resources[c.Data().Index()][1])
+        held = data.DoublesAsNumpy().reshape(3, 4)
+        assert held[:, 3].tolist() == opacity
+        assert np.allclose(held[:, :3], 1 if ink is None else [k.to_rgb() for k in ink])
+
+
+@pytest.mark.parametrize("columns, says", [
+    ({"stroke_width": [0, 1, 0]}, "stroke_width=.*'width'"),
+    ({"opacity": np.ones((3, 2))}, "'opacity' is one number"),
+    ({"width": [0, np.nan, 1]}, "'width'.*nan.*shown"),
+    ({"opacity": [0, np.nan, 1]}, "'opacity'.*nan.*shown"),
+])
+def test_lines_say_what_an_ordinary_column_cannot_be(columns, says):
+    with pytest.raises(ValueError, match=f"Lines.*{says}"):
+        P.Lines(P.Rows(place=np.eye(3), **columns))
+
+
 @pytest.mark.parametrize("name, span, option", [
-    ("width", (0, 3), "stroke_width="),
-    ("color", ((0, 0, 0), (1, 1, 1)), "color="),
+    ("width", ((0, 0), (1, 1)), "number"),
+    ("stroke_width", (0, 1), "width"),
     ("opacity", (0, 1), "opacity="),
     ("shown", (0, 1), "there"),
 ])

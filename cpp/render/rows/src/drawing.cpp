@@ -65,7 +65,9 @@ Drawing drawing_of(const scene::FrameDescription& frame, const scene::Lines& lin
   key.u32(layout.rows).u32(layout.steps).count(m.columns);
   for (U i = 0; i < m.columns.size(); ++i) {
     const auto& c = m.columns[i];
-    const bool keep = i == line.values[scene::Lines::Place] || (line.made_shown && i == line.values[scene::Lines::Shown]);
+    bool keep = false;
+    for (U field = 0; field < scene::Lines::kOf; ++field)
+      if (line.from_shader(field) && i == line.values[field]) keep = true;
     key.u8(keep).u32(c.width).f32s(c.least).f32s(c.greatest);
     layout.kept.push_back(keep ? layout.words : UINT64_MAX);
     if (keep) layout.words += std::uint64_t(layout.rows) * layout.steps * c.width;
