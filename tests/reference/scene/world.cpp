@@ -1166,7 +1166,7 @@ bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
   const auto& corner = shape.triangles[m.triangle->index];
   const auto &a = shape.places[corner[0]], &b = shape.places[corner[1]], &c = shape.places[corner[2]];
   const auto place = [&](std::size_t k) { return a[k] * (1 - m.b - m.c) + b[k] * m.b + c[k] * m.c; };
-  const double u0 = place(0), v0 = place(1);
+  const double u0 = place(0), v0 = place(1), rise = std::fabs(dot(way, s.g));
   for (const double far : {1.0, 2.0, 4.0, 8.0}) {
     double u = s.place[0] + (u0 - s.place[0]) * far, v = s.place[1] + (v0 - s.place[1]) * far, t = m.at * far;
     for (int i = 0; i < 12; ++i) {
@@ -1175,6 +1175,9 @@ bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
       const Vec off = s.at + way * t - p, side = cross(du, dv);  // du δu + dv δv − way δt = off
       const double det = -dot(side, way);
       if (!(std::fabs(det) > 0) || !finite(off)) break;
+      // The ray rises from its start over the surface there. Where it is still half as far over the surface as that rise makes, or more, the surface
+      // hasn't come back to it, and there's nothing to be looked for from here.
+      if (i == 0 && !in && std::fabs(dot(side, off)) >= 0.5 * t * rise * length(side) && dot(side, off) * dot(side, s.g) * dot(way, s.g) > 0) break;
       const double dt = dot(side, off) / det;
       u -= dot(cross(off, dv), way) / det, v -= dot(cross(du, off), way) / det, t += dt;
       if (!(std::fabs(dt) < 1e-12 * (1 + largest(p)))) continue;
@@ -1282,7 +1285,7 @@ Stage::Around Stage::around(const Spot& s, const Vec& way, bool lamps, bool matt
   ++rays();
   Eye eye = s.eye;
   eye.matte = matte;
-  const double reach = world_.fill.reach;
+  const double reach = world_.fill.ends();
   double nearest = std::numeric_limits<double>::infinity();
   thread_local std::vector<std::pair<double, double>> thin;  // see-through ones: how far off, how opaque
   thin.clear();
@@ -1308,7 +1311,7 @@ Stage::Around Stage::around(const Spot& s, const Vec& way, bool lamps, bool matt
   std::erase_if(thin, [&](const auto& t) { return !(t.first < nearest); });
   std::sort(thin.begin(), thin.end());
   // What each thing met gives back of the fill by its distance, times what the ones before it let through.
-  const auto gives = [&](double at) { return at < reach ? at / (2 * reach) : 1; };
+  const auto gives = [&](double at) { return world_.fill.gives(at); };
   double fill = 0, through = 1, sky = nearest < 1e299 ? 0 : 1;
   if (clears.all.empty()) {
     for (const auto& [at, opacity] : thin) {
@@ -1618,8 +1621,9 @@ double Stage::near_to(const Met& m, const Ray& ray, bool eyes) const {
 
 void Stage::lay(const Ray& ray, bool eyes, std::vector<Met>& met) const {
   std::stable_sort(met.begin(), met.end(), [](const Met& a, const Met& b) { return a.at < b.at; });
-  // Of those that touch the first of a group, which isn't handed on from one to the next, the later draw is in front, and the later copy.
-  const auto above = [](const Met& a, const Met& b) { return a.order != b.order ? a.order > b.order : a.card && b.card && a.of > b.of; };
+  // Of those that touch the first of a group, which isn't handed on from one to the next, the later draw is in front, and the later copy; and
+  // cards before all solids.
+  const auto above = [](const Met& a, const Met& b) { return a.card != b.card ? a.card : a.order != b.order ? a.order > b.order : a.card && b.card && a.of > b.of; };
   for (std::size_t i = 0, last; i < met.size(); i = last) {
     last = i + 1;
     met[i].first = met[i].at;
@@ -3544,6 +3548,40 @@ Stage::Front Stage::front(double x, double y, double aspect) const {
     if ((m.card ? world_.cards[m.of].sheet->at(m.x, m.y).alpha : m.opacity) < 1) continue;
     const Vec n = m.card ? unit(cross(world_.cards[m.of].place.x, world_.cards[m.of].place.y)) : on(world_.bodies[m.of], m.surface).g;
     return {cam.near + m.at, dot(n, ray.along) > 0 ? -n : n};
+  }
+  return {};
+}
+
+std::optional<std::array<double, 22>> Stage::terms(double x, double y, double aspect) const {
+  const Camera& cam = world_.camera;
+  const double across = ((2 * x - 1) * aspect / 2 - cam.shift[0]) * cam.height, up = ((1 - 2 * y) / 2 - cam.shift[1]) * cam.height;
+  Ray ray = cam.perspective ? Ray{cam.place.at, cam.place.direction({across, up, -1})} : Ray{cam.place.point({across, up, 0}), cam.place.direction({0, 0, -1})};
+  ray.from = ray.from + ray.along * cam.near;
+  const Eye eye{cam.place.at, cam.place.x, cam.place.y, cam.place.z};
+  std::vector<Met> met;
+  before_eye(ray, eye, met);
+  for (const Met& m : met) {
+    Spot s;
+    double opacity = 1;
+    bool display = false;
+    if (!shown(m, ray, -unit(ray.along), eye, s, opacity, display) || opacity < 1) continue;
+    if (display || world_.fill.places.empty()) break;  // what is seen has none
+    Vec open;
+    std::array<Vec, 3> toward{s.frame.z, s.frame.z, s.frame.z};
+    constexpr std::uint32_t kWays = 4096;
+    for (std::uint32_t j = 0; j < kWays; ++j) {
+      const Vec l = s.toward_dull(Point(1, 0).pair(2, j, kWays)), gives = around(s, s.way(l), false, true).fill, to = s.frame.out(l) * (1.5 / kWays);
+      open += gives / kWays, toward[0] = toward[0] - to * (1 - gives.x), toward[1] = toward[1] - to * (1 - gives.y), toward[2] = toward[2] - to * (1 - gives.z);
+    }
+    const Vec n = s.frame.z, t = toward[1];
+    const Fill::Sent sent = world_.fill.sent(s.at);
+    const Vec all = world_.fill.even(&sent, open, toward, n, s.sends);
+    std::array<double, 22> out{open.y, t.x, t.y, t.z, n.x, n.y, n.z};
+    for (std::size_t k = 0; k < 3; ++k) {
+      const Vec b{sent[k][1], sent[k][2], sent[k][3]};
+      out[7 + k] = sent[k][0], out[10 + k] = dot(b, toward[k]), out[13 + k] = dot(b, n), out[16 + k] = sent[k][4], out[19 + k] = all[int(k)];
+    }
+    return out;
   }
   return {};
 }
