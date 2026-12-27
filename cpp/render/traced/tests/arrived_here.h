@@ -62,7 +62,6 @@ struct ArrivedWorld {
     register_arrived(r);
     register_arrived_reader(r);
     std::string why;
-    EXPECT_TRUE(r.prefer(kLightArrived, gpu::DeviceClass::VulkanCore, {paths_group(32)}, &why)) << why;
     registry = r.freeze(&why);
     EXPECT_TRUE(registry) << why;
     pipelines = Pipelines::begin(*registry, d, nullptr, &why, 0);
@@ -75,6 +74,11 @@ struct ArrivedWorld {
     using namespace graph;
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
+    // The engine leaves it out; which group it is doesn't matter here, where the ways are the node's own parameter.
+    std::erase_if(p->class_preferences, [](const auto& line) { return line->node == kLightArrived; });
+    auto line = std::make_unique<schema::ClassPreferenceT>();
+    line->node = kLightArrived, line->device_class = schema_class(d.deviceClass()), line->implementations = {paths_group(32)};
+    p->class_preferences.push_back(std::move(line));
     p->settings->output_width = width, p->settings->output_height = height, p->settings->shutter_steps = 1, p->settings->samples_3d = 4;
     std::string why;
     const auto preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
