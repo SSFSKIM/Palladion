@@ -20,6 +20,7 @@
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/shapes/faces.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/pictures/pictures.h"
 #include "palladion/render/regions/worker.h"
 #include "edge_step.h"
@@ -28,6 +29,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "lit_step.h"
 #include "tile_step.h"
+#include "light_step.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/bodies.h"
@@ -308,7 +310,8 @@ std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const Re
   std::map<ImageRead, std::vector<ir::Hash>> shown;
   for (const auto& placed : s.runs)
     for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
-      for (const scene::Draw3& d = placed.run->draws[i]; const scene::SurfaceMap& m : d.maps) shown[read_as(d, m)].push_back(m.image);
+      for (const scene::Draw3& d = placed.run->draws[i]; const scene::SurfaceMap& m : d.maps)
+        if (!m.view) shown[read_as(d, m)].push_back(m.image);
   for (auto& [read, images] : shown) {
     std::ranges::sort(images);
     images.erase(std::ranges::unique(images).begin(), images.end());
@@ -404,20 +407,29 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     heads_.push_back({on.first, skin_at, head});
     std::uint32_t entry = on.first;
     for (const scene::SurfaceMap& m : draw.maps) {
-      const ImageRead read = read_as(draw, m);
-      const auto at = residence->textures.find({pictures::layout_name(read.first, read.second), m.image});
-      if (at == residence->textures.end()) throw std::invalid_argument("view3d: image " + m.image.hex() + " is none of the frame's");
-      const gpu::TextureDesc& t = residents()->layout(at->second).texture;
+      std::uint32_t place = 0, across = 0, down = 0;
+      if (m.view) {
+        if (m.alpha || m.kind == schema::SurfaceMapKind::Cut) throw std::invalid_argument("view3d: a view has no alpha to cut or fade a surface by");
+        const scene::ViewMap& map = source->maps[place = scene::map_of(*source, m)];
+        across = map.width, down = map.height;
+      } else {
+        const ImageRead read = read_as(draw, m);
+        const auto at = residence->textures.find({pictures::layout_name(read.first, read.second), m.image});
+        if (at == residence->textures.end()) throw std::invalid_argument("view3d: image " + m.image.hex() + " is none of the frame's");
+        const gpu::TextureDesc& t = residents()->layout(place = at->second).texture;
+        across = t.width, down = t.height;
+      }
       const auto wrap = [](schema::Spread s) {
         return s == schema::Spread::Repeat ? gpu::Wrap::Repeat : s == schema::Spread::Reflect ? gpu::Wrap::Mirror : gpu::Wrap::Clamp;
       };
-      images_.push_back({++entry, at->second, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (t.width - 1) << 2 | (t.height - 1) << 16,
+      images_.push_back({++entry, place, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (across - 1) << 2 | (down - 1) << 16, bool(m.view),
                          store_->sampler({wrap(m.wrap_u), wrap(m.wrap_v), m.pixelated})});
     }
   }
 }
 
-void FrameData::put_images(std::span<std::byte> records) const {
+void FrameData::put_images(std::span<std::byte> records, std::span<const std::uint64_t> maps) const {
+  if (maps.size() < source->maps.size()) throw std::logic_error("view3d: maps that nobody has made");
   for (const Head& h : heads_) {
     abi::ImageHead head = h.head;
     if (h.skin != Residence::kNowhere) head.skin = residents()->address(h.skin);
@@ -425,7 +437,7 @@ void FrameData::put_images(std::span<std::byte> records) const {
   }
   for (const Image& m : images_) {
     auto* to = records.data() + std::size_t(m.entry) * sizeof(abi::SurfaceImage);
-    const std::uint64_t handles[2] = {residents()->handle(m.place), m.sampler};
+    const std::uint64_t handles[2] = {m.map ? maps[m.place] : residents()->handle(m.place), m.sampler};
     std::memcpy(to + offsetof(abi::SurfaceImage, bits), &m.bits, sizeof m.bits);
     std::memcpy(to + offsetof(abi::SurfaceImage, image), handles, sizeof handles);
   }
@@ -510,7 +522,7 @@ regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
     std::size_t moving = 0;
     for (const auto& [run, first] : scene.runs)
       for (std::size_t k = 0; run->steps > 1 && k < run->draws.size(); ++k)
-        if (run->draws[k].model.size() > 1 && ++moving > limit) return first + k;
+        if ((run->draws[k].model.size() > 1 || scene::paint_changes(run->draws[k])) && ++moving > limit) return first + k;
     for (std::size_t k = 0; k < scene.cards.size(); ++k)
       if (scene.cards[k].plane.size() > 1 && ++moving > limit) return scene.draw_count + k;
     return view.draw_count;
@@ -687,10 +699,11 @@ constexpr U kSurfacePort = 0, kPicturePort = 1, kOpaqueUses = 6, kBuildUses = 12
 // Where a fragment stage draws them it reads the corners too, for the images on them.
 void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage, U port = kSurfacePort) {
   const auto& surfaces = view.inputs.at(port);
+  const U sampled = stage & ~U(gpu::kStageVertex) ? stage & ~U(gpu::kStageVertex) : U(gpu::kStageFragment);
   if (stage & gpu::kStageVertex) stage |= gpu::kStageIndirect;  // how many copies there are (copies.h)
   for (U e = 0; e < surfaces.size(); ++e)
     if (surfaces[e].first_same == e)
-      pass.uses.push_back({SlotRef::input(port, std::int32_t(e)), Read, stage});
+      pass.uses.push_back({SlotRef::input(port, std::int32_t(e)), Read, surfaces[e].form == pictures::kMapForm ? sampled : stage});
 }
 // On a depth tie flatAt follows a copied triangle's number into the last surface product.
 void use_copies(PassTemplate& pass, const NodeShape& view) {
@@ -973,16 +986,18 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     f.passes.insert(f.passes.begin() + at, std::make_move_iterator(passes.begin()), std::make_move_iterator(passes.end()));
     for (auto& name : edge_step::capacities()) f.capacities.push_back(std::move(name));
   }
+  std::ranges::find(f.passes, "resolve", &PassTemplate::name)->uses.push_back(light_step::raised(cs));
+  f.passes.insert(f.passes.begin(), light_step::clear());
   return f;
 }
 
 constexpr U kListRole = 6;  // the short lists' place in Fragment::capacities
 
-// One edge record at most per pixel. The graph may ask for the layout
+// One edge record at most per pixel, after those of the tiles' light. The graph may ask for the layout
 // before there is any view work; no CPU preparation or resident read here.
 Bytes edge_records(const SizeContext& c, U capacity, bool lit) {
-  const Bytes pixels = Bytes(c.width) * c.height;
-  return std::min(pixels, c.learned[capacity].value_or(lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16)));
+  const Bytes pixels = Bytes(c.width) * c.height, tiles = light_records(c.width, c.height);
+  return std::clamp(c.learned[capacity].value_or(tiles + (lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16))), tiles + 1, tiles + pixels);
 }
 
 const Count& count_of(const Sizes& s, std::string_view name) { return *std::ranges::find(s.counts, name, &Count::name); }
@@ -1065,7 +1080,7 @@ std::string mismatch(const SizeContext& c, const FrameData& f) {
   const U margin = raster_step::target_of(f, c.width, c.height).margin;
   if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps.size() &&
       light_of(*c.nodes.front()) < f.view3d.steps.size() && c.width >= f.width && c.width == f.width + 2 * margin && c.height == f.height + 2 * margin)
-    return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.list->products()
+    return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.products()
                ? "" : "the view's list of surfaces does not match the prepared description";
   return "view does not match the prepared description, step or preset";
 }
@@ -1355,7 +1370,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
     std::memcpy(c.stream[slot].data(), data.data(), data.size_bytes());
     written += data.size_bytes();
   };
-  SampleReport samples{{0, U(c.sizes.output_bytes[0][3] / 4)}, 0, 0};
+  SampleReport samples{light_step::pool(c.width, c.height, c.sizes.output_bytes[0][3]), 0, 0};
   if (lists) {
     Report report{{0, pool_words(c.sizes, Nodes)}, samples.samples, 0, 0, {}};
     const auto q = pages(c.sizes);
@@ -1365,7 +1380,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
   } else {
     put(Initial, std::span(&samples, 1));
   }
-  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
+  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws], c.handles);
   const U light = light_of(*c.nodes.front());
   if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
   auto behind = c.stream[Step].subspan(sizeof(StepUniforms));
@@ -1727,6 +1742,7 @@ void cards_over(RecordContext& c, bool lines) {
 }
 
 void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, bool materials, bool airy, TileResolve choice, Threads threads, U edges) {
+  if (c.template_index-- == 0) return light_step::record_clear(c, c.width, c.height);
   const U step = c.nodes.front()->params[2].u;
   const bool pictures = shaded && lists && reads_pictures(*c.nodes.front()), lines = airy && lists;
   if (const U from = edges_from(lists, lit, pictures, lines); edges && c.template_index >= from) {
@@ -2037,7 +2053,7 @@ Sizes sizes(const SizeContext& c, bool shades) {
 void upload(const CpuContext& c, bool shades) {
   const auto& f = frame(c.frame);
   const U k = c.nodes.front()->params[2].u;
-  upload(c.frame, k, target_of(f, c.width, c.height), c.stream[0], c.stream[1]);
+  upload(c.frame, k, target_of(f, c.width, c.height), c.stream[0], c.stream[1], c.handles);
   if (shades) put_whole(f, k, light_of(*c.nodes.front()), c.width, c.stream[0], c.stream[1]);
 }
 
@@ -2052,12 +2068,12 @@ void light_at(const void* context, U light, std::span<std::byte> uniforms) {
   std::memcpy(uniforms.data() + offsetof(StepUniforms, lightDir), from.lightDir, sizeof from.lightDir + sizeof from.lightE);
 }
 
-void upload(const void* context, U k, const Target& t, std::span<std::byte> uniforms, std::span<std::byte> to) {
+void upload(const void* context, U k, const Target& t, std::span<std::byte> uniforms, std::span<std::byte> to, std::span<const std::uint64_t> maps) {
   const auto& f = frame(context);
   const auto& v = f.view3d;
   StepUniforms step = v.steps[k];
   const auto records = std::as_bytes(std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
-  std::memcpy(to.data(), records.data(), records.size()), f.put_images(to);
+  std::memcpy(to.data(), records.data(), records.size()), f.put_images(to, maps);
   if (t.width != f.width || t.height != f.height) {
     // The viewport is the target's: the frame's box in it, `margin` px in from the upper left.
     step.size[0] = t.width, step.size[1] = t.height;
@@ -2379,7 +2395,7 @@ bool sizes(const SizeContext& c, U width, U height, U views, const Own& o, Sizes
   return true;
 }
 
-void upload(const CpuContext& c, U views, const Own& o, U sample_words) {
+void upload(const CpuContext& c, U views, const Own& o, gpu::BumpCounterWords samples) {
   const auto& v = frame(c.frame).view3d;
   std::uint64_t written = 0;
   const auto put = [&](Slot s, auto data) {
@@ -2388,8 +2404,7 @@ void upload(const CpuContext& c, U views, const Own& o, U sample_words) {
     std::memcpy(to.data(), data.data(), data.size_bytes());
     written += data.size_bytes();
   };
-  // Where no pixel keeps its samples the header's own pool for them stays empty.
-  Header header{{0, pool_words(c.sizes, o(Nodes))}, {0, sample_words ? sample_words : 16}, 0, 0, {}};
+  Header header{{0, pool_words(c.sizes, o(Nodes))}, samples, 0, 0, {}};
   const auto q = pages(c.sizes);
   for (U i = 0; i < 4; ++i) header.queues[i].capacity = 2 * q.deep.tickets[i];
   header.lists.capacity = 2 * q.lists.tickets;

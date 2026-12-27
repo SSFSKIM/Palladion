@@ -98,12 +98,14 @@ namespace palladion::render::loop {
 
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
-  // The data of the graph's contexts (graph.h), the frame's own first, each with its own settings. None: no node reads any.
+  // The data of the graph's contexts (graph.h), the frame's own first, each with its own settings. None: no node reads any. Null: of
+  // a context that only the frames beside it have.
   std::vector<std::shared_ptr<const regions::FrameContext>> contexts;
   // Of the graph's nodes that are made from another description than the frame's (graph::InstanceContext::node_frame), by
   // hash.
   std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>> others;
-  // By context, the data of the frames beside it whose nodes are in the graph, by their offset (graph/neighbours.h).
+  // By context, the data of the frames beside it whose nodes are in the graph, by their offset (graph/neighbours.h). A context is a
+  // frame's own first picture or a view that it shows, by that frame's count; one beside it may show more than it does.
   std::vector<std::map<std::int32_t, std::shared_ptr<const regions::FrameContext>>> neighbours;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
@@ -396,7 +398,6 @@ class Engine {
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
   std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
-  std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
   void dispatch(Effect e);
@@ -427,7 +428,13 @@ class Engine {
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
   std::uint64_t chargeOf(const gpu::Reservation&) const;
-  static std::uint64_t chargeOf(const gpu::Frame&);
+  // What a frame's units are charged together: what each has of its own, and beside it their shares of the queue's memory,
+  // the largest of each kind, since they use one chunk in turn (sharingOne).
+  struct Asks {
+    std::uint64_t own = 0, shared = 0;
+    std::uint64_t whole() const { return own + shared; }
+  };
+  Asks asksOf(const graph::Instance& frame) const;
   // Makes a fresh attempt's instance with the most views a pass that fit the job's memory, or with one view where a
   // refusal ends the job (the plan, "The composite's views per pass").
   struct Chosen {
@@ -443,10 +450,14 @@ class Engine {
   // Whether what keeps the frame's unit from hosting is over once what it reads is trusted, and it doesn't fit as it is.
   bool fitsLater(const graph::Instance& frame, JobId job, const Resolver&) const;
   // Instantiates; again, with every product hosted that may be, where the frame doesn't fit as it is.
+  static graph::Instantiated sharingOne(graph::Instantiated made, const std::vector<std::shared_ptr<gpu::Frame>>& carried = {});
   graph::Instantiated instantiate(const Effect& e, const graph::InstanceContext& ctx, Resolver&);
   // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
   // of one, 0 while nothing has measured it.
-  bool fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const;
+  bool fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) const;
+  // Event::enough, for a job whose frames take the GPU so long (0: not known). Under eM_.
+  static std::uint32_t enoughFrames(std::uint64_t gpuNs, const JobRt& job);
+  void worked(const Effect& e, std::uint64_t ns);  // a pool thread's time for one position
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
   // What is over and waits to be destroyed, outside every lock. Its memory is on its way back, so whoever finds no room
