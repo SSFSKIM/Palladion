@@ -1,6 +1,6 @@
 # Lines in space and points of light
 
-> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), section 3. Measured beforehand in [the study of the form](../ledgers/2026-12-25-3d-picture-study-lines.md), which says how a line is drawn and why. Owner: `C12-lines-3d`. The record is settled with the schema's owner and with `C3` (2026-12-25); what an exact picture of it is, [C9's definition](2026-12-24-3d-light-definition.md) says ("Lines and points in space"). Status: built, reviewed, in the 52nd; lines by tiles offered for the 54th.
+> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), section 3. Measured beforehand in [the study of the form](../ledgers/2026-12-25-3d-picture-study-lines.md), which says how a line is drawn and why. Owner: `C12-lines-3d`. The record is settled with the schema's owner and with `C3` (2026-12-25); what an exact picture of it is, [C9's definition](2026-12-24-3d-light-definition.md) says ("Lines and points in space"). Status: built, reviewed, in the 52nd; lines by tiles offered for the 54th; on Metal under way (`c12/lines-metal`).
 
 ## What it is for
 
@@ -100,6 +100,19 @@ A moving frame on Vulkan is drawn from two views and not from eight steps (`engi
 - **Among cards.** A card that is read as a picture (`moment_step.h`) is in no view and no solid thing, so a pixel with cards asks each that lies before the piece how much it lets through at that moment (`lines_lay_cards.slang`), in the order that the cards have in that half of the shutter. What comes through glass or a card takes of a line's light only: of what lies behind it the line hides as much as before. A drawn card lies over the look, so of a line of light behind one that lets half through, half is shown of what the look makes of all of it (`LineSpot::sent`). A line behind cards that let less than 1/1024 through is dropped.
 - **A frame without lines pays nothing for them.** The lookup's kernels know of lines by a constant that is fixed as a pipeline is made (`kLines`, `with_lines`): asked at run time, the code alone made a blurred frame's picture 0.4 ms slower on an L4 at 1080p.
 - **Its glow.** Bloom and halation begin from a view, and no view has the lines: `engine.finish.source3d` reads `engine.lines.drawn` beside it, and adds what they glow along all of their way.
+
+**What a frame costs** (2026-12-27, an L4 alone at 1080p, whole films by `pld-source-2d`, ms a frame; the strips are what tiles replace):
+
+| Scene | without lines | strips | tiles |
+|---|---|---|---|
+| 10,000 threads of rain, each 20 px within the shutter | 1.6 | 15.5 | 3.5 |
+| field lines round moving solids | 2.8 | 16.1 | 7.9 |
+| dense curves, 213,000 pieces | 1.6 | 90.1 | 15.5 |
+| a lit stage with solids, its lines behind and before them | 6.2 | 14.2 | 9.6 |
+| that with axes, ticks and a grid too, which lie on one another | 6.2 | 15.3 | 10.5 |
+| that with panes of glass | | 15.0 | 10.6 |
+
+The rain's own passes take 1.2 ms: 1.0 to lay the pieces, .2 to set, file and order them; the rest is the look-up of a picture that would else be none. On the stage a pixel's solids take .9, which the lines share with whoever else asks, and the picture's kernels .8 more than without lines. Dense curves spend 11.3 of their 15.5 in laying: a tile there holds some hundred pieces.
 
 Known there, each rare or a pixel wide:
 
