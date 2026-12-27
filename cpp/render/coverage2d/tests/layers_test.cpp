@@ -295,6 +295,8 @@ TEST(Layers, ShadesGiveWhatTheyDoAmongTheLayers) {
     same("two of one outline", {sheet(20, {1, 1, 1, 1}, Normal), sheet(20, {0, 0, 0, 1}, Multiply)});
     same("light in a shade", {sheet(20, {.5f, .5f, .5f, 1}, Plus)}, {{.first = 1, .last = 2, .blend = Multiply}});
     same("a shade on light", {sheet(30, {1, 1, 1, 1}, Plus), sheet(20, {1, 1, 1, 1}, Exclusion), sheet(10, {1, 1, 1, .5f}, Normal)});
+    same("two shades on light", {sheet(30, {1, 1, 1, 1}, Plus), sheet(20, {0, 0, 0, 1}, Multiply), sheet(20, {0, 0, 0, 1}, Multiply),
+                                 KeptScenes::layer(scene::make_picture_content({sheet(8, {.2f, .6f, .4f, 1}, Normal)}), KeptScenes::even(1, 0, false, 0, 0), 1, 9)});
     same("nothing between", {sheet(20, {.5f, .4f, .3f, 1}, Multiply), sheet(10, {.2f, .4f, .3f, .5f}, Normal)}, {{.first = 2, .last = 2, .isolate = true}});
     same("nothing after", {sheet(20, {.5f, .4f, .3f, 1}, Multiply)}, {{.first = 2, .last = 2, .isolate = true}});
   }

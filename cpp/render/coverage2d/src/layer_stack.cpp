@@ -201,11 +201,11 @@ struct Cut {
     std::vector<size_t> in;  // the groups that are laid about the draw, an outer one first
     size_t next = 0;
     std::vector<size_t> stretch;
-    // What lies on the draws up to the bar, and takes one factor of them, is one run with them.
+    // What lies on the draws up to the bar, with nothing between that is laid, is one run with them: it is drawn as in the frame.
     size_t from = bar;
     for (; bar && from < s.draws.size(); ++from) {
       if (what[from] == Nothing && !starts[from]) continue;
-      if (what[from] != Other || starts[from] || units[from].mix & kShades) break;
+      if (what[from] != Other || starts[from]) break;
       from = units[from].end - 1;
     }
     if (bar) runs.push_back({0, from}), pieces.push_back({LayerStack::Piece::Run, 0});
