@@ -52,6 +52,7 @@ struct Scene {
     Said* said;
     float* give;                     // of each brick how far its surface is to go outwards
     uint* shut;                      // and whether it belongs to a pool that has no surface
+    float* before;                   // 192 a brick, of a thick liquid: the speeds as its particles brought them; and as much again for its solve
     Point* point; uint* face;        // what is drawn: its points, and three numbers a face
     // What each step is given.
     Pose* poses;
@@ -72,6 +73,7 @@ struct Scene {
     float toInt, toSpeed;            // a speed to a whole number, and back
     float gravity, middle, sigma, wets;  // how hard it pulls downwards, metres a second squared; how high the liquid's middle is; tension by density; the cosine
                                      // of the angle in which its surface meets a wall: 1, it creeps over all; -1, it draws up into a ball
+    float drag;                      // how thick it is by its density, square metres a second
     float dense, cfl;
     uint turn;                       // which half of the particles is the one that is
 };
@@ -309,3 +311,10 @@ float3 stepped(uint o, float3 x, uint k, int n, uint mask, bool flies, float3 ow
     for (int i = 0; i < 2; i++) y = outside(mask, into, y);
     return y;
 }
+
+// ---- Of thick liquids (liquid_drag.slang) ----------------------------------------------------------------------------------
+// In each brick's 512 of `work`, while speeds are made: how full each cell is, by 64; of each edge along x, y, z what is about it; about each
+// face; and the pressure so far.
+static const uint kEdges = 64, kFaces = 256, kSoFar = 448;
+int3 along(int a) { int3 e = 0; e[a] = 1; return e; }
+float workAt(uint slot, uint from, int3 c) { const uint s = beside4(slot, c); return s < G.flows ? G.work[s * 512 + from + in4(c)] : 0; }

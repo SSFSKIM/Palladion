@@ -115,7 +115,80 @@ float atSurface(float3 q, uint mask) {
 }
 float ownAt(uint slot, int3 c) { const uint s = beside4(slot, c); return s < G.flows ? G.own[s * 64 + in4(c)] : G.h; }
 
-/// The equations. P.a 0: that nothing flows into or out of a cell; 1: that particles which crowd go apart.
+/// A film on a wall that is thinner than a cell has no pressure of its own, so what holds it is said here: its rim is drawn in by what more surface
+/// costs, as far as the liquid doesn't wet that wall, and all of it is held back by the wall it lies on.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void lqFilm(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
+    const uint id = inRows(gid.xy), slot = id / 3, a = id % 3;
+    if (slot >= G.flows) return;
+    const Brick b = bricks(0)[slot];
+    const int3 c = un4(li), o = c - along(int(a));
+    const uint me = slot * 192 + a * 64 + li, lo = beside4(slot, o);
+    if (b.near == 0 || G.known0[me] == 0 || lo >= G.flows || (G.faces[me] & (IN_WALL | ALL_WALL)) != 0) return;
+    if (G.own[slot * 64 + li] < 0 || G.own[lo * 64 + in4(o)] < 0) return;
+    const float3 x = placeOf(a, place(b) * 4 + c);
+    uint k;
+    const float d = wallFar(b.near, 0, x, k);
+    if (d > G.h) return;
+    const float t = max(float(G.mass[me]) / (kOne * G.ppc), .1) * G.h;  // how thick it is
+    const uint i1 = slot * 64 + li, i0 = lo * 64 + in4(o);
+    const int wet = (G.first[i1 + 1] != G.first[i1] ? 1 : 0) - (G.first[i0 + 1] != G.first[i0] ? 1 : 0);
+    const float w = speedOf(k, 0, x)[a], up = wayOut(b.near, 0, x)[a];
+    float v = G.u0[me] - w;
+    const float pull = G.sigma * max(1 - G.wets, 0) * (1 - up * up);
+    v += clamp(G.dt * pull / (t * G.h), 0, sqrt(2 * pull / t)) * wet;
+    G.u0[me] = w + v / (1 + G.dt * 3 * max(G.drag, 1e-6) / (t * t));
+}
+
+/// How much liquid is in each cell, about each edge and each face, by the surface's places; and no pressure yet.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void lqFull(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
+    const uint slot = inRows(gid.xy);
+    if (slot >= G.flows) return;
+    const int3 c = un4(li);
+    for (uint g = 0; g < 7; g++) {
+        // The first of the eight places about it: a cell's own, half a cell lower along what crosses an edge, and along what a face looks to.
+        const int3 low = g == 0 ? int3(0) : g < 4 ? along(int(g) - 1) - 1 : -along(int(g) - 4);
+        float s = 0;
+        for (int i = 0; i < 8; i++) {
+            const int3 n = 2 * c + low + corner(i);
+            const uint q = beside4(slot, n >> 1);
+            if (q < G.flows) s += saturate(.5 - phi(0)[q * 512 + in8(n)] / (.5 * G.h));
+        }
+        G.work[slot * 512 + 64 * g + li] = s / 8;
+    }
+    G.work[slot * 512 + kSoFar + li] = 0;
+}
+
+/// Of a thick liquid: P.a 0: the speeds that its particles brought are kept in `before`. 1: what its drag's solve is asked, by weight: those, and
+/// what the pressure so far does, that of the surface too. 2: the pressure that was found is added to it.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void lqAsk(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
+    const uint slot = inRows(gid.xy);
+    if (slot >= G.flows) return;
+    if (P.a == 2) { G.work[slot * 512 + kSoFar + li] += G.x[slot * 64 + li]; return; }
+    const int3 c = un4(li);
+    for (int a = 0; a < 3; a++) {
+        const uint me = slot * 192 + 64 * a + li;
+        if (P.a == 0) { G.before[me] = G.u0[me]; continue; }
+        float s = G.work[slot * 512 + kFaces + 64 * a + li] * G.before[me];
+        if (P.b != 0) {
+            const int3 o = c - along(a);
+            const float v1 = G.work[slot * 512 + li], v0 = workAt(slot, 0, o);
+            if (v0 > 0 || v1 > 0) {
+                const Brick b = bricks(0)[slot];
+                const float ps = v0 == v1 ? 0 : atSurface(placeOf(a, place(b) * 4 + c), b.near);
+                const float p1 = ownAt(slot, c) < 0 ? G.work[slot * 512 + kSoFar + li] : ps, p0 = ownAt(slot, o) < 0 ? workAt(slot, kSoFar, o) : ps;
+                s += v0 * (p0 - ps) - v1 * (p1 - ps);
+            }
+        }
+        ((float*)G.known0)[me] = s;
+    }
+}
+/// The equations. P.a 0: that nothing flows into or out of a cell (P.b 1: the surface's pressure has been at work already); 1: that particles which crowd go apart.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
@@ -150,7 +223,7 @@ void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
                 const float to_ = own / (own - e), th = clamp(to_, .05, 1);
                 diag += open / th;
                 const float3 x = placeOf(4, place(b) * 4 + c);
-                rhs += open / th * atSurface(x + (float3(other - c)) * (G.h * saturate(to_)), b.near);
+                if (P.b == 0) rhs += open / th * atSurface(x + (float3(other - c)) * (G.h * saturate(to_)), b.near);
             } else diag += open, rim = true;
         }
         if (P.a != 0) {
@@ -179,7 +252,7 @@ void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     G.d[me] = diag, G.r[me] = diag > 0 ? rhs : 0, G.x[me] = 0;  // one with walls all round has nobody to press on
     for (int a = 0; a < 3; a++) G.a[a][me] = next[a];
 }
-/// The speeds that the pressure leaves (P.a 0), or how far particles are to go (1).
+/// The speeds that the pressure leaves (P.a 0; P.b as above), or how far particles are to go (1).
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqProject(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
@@ -196,18 +269,27 @@ void lqProject(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         G.u0[k] = open > 0 && (d < 0 || e < 0) ? -(pe - pd) * G.h : 0;
         return;
     }
-    if (open <= 0 || (!(d < 0) && !(e < 0))) { G.known0[k] = 0; return; }
+    if (open <= 0) { G.known0[k] = 0; return; }
+    if (!(d < 0) && !(e < 0)) {  // no pressure is known there: what particles brought to it falls, where nothing beside it knows better
+        G.known0[k] = G.mass[k] > 0 ? 2 : 0;
+        if (a == 2 && P.b == 0 && G.mass[k] > 0) {
+            G.u0[k] -= G.gravity * G.dt;
+            if (G.drag > 0) G.before[k] -= G.gravity * G.dt;
+        }
+        return;
+    }
     float by = pe - pd;
     if (!(d < 0) || !(e < 0)) {
         const float to_ = d < 0 ? d / (d - e) : e / (e - d), th = clamp(to_, .05, 1);
         const Brick b = bricks(0)[slot];
         const float3 x = placeOf(4, place(b) * 4 + c);
-        const float ps = atSurface(d < 0 ? x + float3(one) * (G.h * (saturate(to_) - 1)) : x - float3(one) * (G.h * saturate(to_)), b.near);
+        const float ps = P.b != 0 ? 0 : atSurface(d < 0 ? x + float3(one) * (G.h * (saturate(to_) - 1)) : x - float3(one) * (G.h * saturate(to_)), b.near);
         by = d < 0 ? (ps - pd) / th : (pe - ps) / th;
     }
     G.u0[k] -= by, G.known0[k] = 1;
 }
-/// Speeds go on beyond the liquid, a place in each round, and round no wall. P.a: which half it reads.
+/// Speeds go on beyond the liquid, a place in each round, and round no wall; those that only particles say (2) where nothing beside them is
+/// known. P.a: which half it reads.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqSpread(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
@@ -219,17 +301,18 @@ void lqSpread(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint me = indexOf(g, slot, c), how = G.faces[me];
     float s = u[me];
     uint k = k0[me];
-    if (k == 0 && (how & ALL_WALL) == 0) {
+    if (k != 1 && (how & ALL_WALL) == 0) {
         int m = 0;
+        const float own = s;
         s = 0;
         for (int a = 0; a < 3; a++) {
             int3 one = 0;
             one[a] = 1;
             const uint n1 = beside4(slot, c + one), n0 = beside4(slot, c - one);
-            if (n1 < G.flows && (how >> a & 1) != 0) { const uint i = indexOf(g, n1, c + one); if (k0[i] != 0) s += u[i], m++; }
-            if (n0 < G.flows) { const uint i = indexOf(g, n0, c - one); if (k0[i] != 0 && (G.faces[i] >> a & 1) != 0) s += u[i], m++; }
+            if (n1 < G.flows && (how >> a & 1) != 0) { const uint i = indexOf(g, n1, c + one); if (k0[i] == 1) s += u[i], m++; }
+            if (n0 < G.flows) { const uint i = indexOf(g, n0, c - one); if (k0[i] == 1 && (G.faces[i] >> a & 1) != 0) s += u[i], m++; }
         }
-        if (m != 0) s /= m, k = 1; else s = 0;
+        if (m != 0) s /= m, k = 1; else if (k == 2) s = own, k = 1; else s = 0;
     }
     v[me] = s, k1[me] = k;
 }
@@ -248,7 +331,9 @@ void lqAlong(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         uint k;
         wallFar(b.near, 0, x, k);
         const float3 n = wayOut(b.near, 0, x), v = speedAt(0, x, b.near);
-        s = (v + n * dot(speedOf(k, 0, x) - v, n))[g];
+        const float3 w = speedOf(k, 0, x);
+        const float t = G.dt * G.drag / (G.h * G.h);  // a thick one stands with it altogether
+        s = lerp(v + n * dot(w - v, n), w, t / (t + 1))[g];
     }
     G.u1[me] = s;
 }

@@ -31,6 +31,18 @@ inline GasShape turned(const std::vector<std::array<double, 2>>& line, std::uint
   }
   return s;
 }
+/// The same of a line that nowhere meets the axis and comes back to where it began: a ring, a funnel.
+inline GasShape ringed(const std::vector<std::array<double, 2>>& line, std::uint32_t round, float cell) {
+  GasShape s;
+  s.kind = GasShape::Kind::Mesh, s.cell = cell;
+  const std::uint32_t rings = std::uint32_t(line.size());
+  for (const auto& [r, z] : line)
+    for (std::uint32_t j = 0; j < round; ++j) s.points.push_back({float(r * std::cos(2 * M_PI * j / round)), float(r * std::sin(2 * M_PI * j / round)), float(z)});
+  const auto at = [&](std::uint32_t i, std::uint32_t j) { return i % rings * round + j % round; };
+  for (std::uint32_t j = 0; j < round; ++j)
+    for (std::uint32_t i = 0; i < rings; ++i) s.faces.push_back({at(i, j), at(i, j + 1), at(i + 1, j + 1)}), s.faces.push_back({at(i, j), at(i + 1, j + 1), at(i + 1, j)});
+  return s;
+}
 /// A cup whose inside is `r` wide and `H` high, its floor's upper side at z = 0.
 inline GasShape cup(double r, double H, double wall, double lip = 0) {
   std::vector<std::array<double, 2>> line{{0, -wall}, {r * .5, -wall}, {r + wall, -wall}};

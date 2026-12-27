@@ -29,14 +29,14 @@ inline constexpr std::uint32_t kLevels = 11;
 struct Scene {
   std::uint64_t p0, p1, phi0, phi1, bricks0, bricks1, table0, table1, far0, far1;
   std::uint64_t u0, u1, known0, known1, push, mass, faces, cells, open, wall, solid, own, d, a[3], z, r, x, s, q;
-  std::uint64_t work, first, tally, key, sums, tops, dots, num, count, said, give, shut, point, face, poses, shapes, grids, out;
+  std::uint64_t work, first, tally, key, sums, tops, dots, num, count, said, give, shut, before, point, face, poses, shapes, grids, out;
   std::int32_t org0[3], org1[3];
   std::uint32_t dims[36], wide[3], half, level[12], start[12];
   std::uint32_t levels, particles, most, pool, flows, was, shape_n, solids, steps;
-  float h, dt, sheet, ppc, to_int, to_speed, gravity, middle, sigma, wets, dense, cfl;
+  float h, dt, sheet, ppc, to_int, to_speed, gravity, middle, sigma, wets, drag, dense, cfl;
   std::uint32_t turn;
 };
-static_assert(sizeof(Scene) == 49 * 8 + 92 * 4);
+static_assert(sizeof(Scene) == 50 * 8 + 94 * 4);
 struct Push {
   std::uint64_t scene = 0;
   std::uint32_t a = 0, b = 0, c = 0, d = 0;

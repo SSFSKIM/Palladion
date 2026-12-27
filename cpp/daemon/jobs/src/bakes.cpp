@@ -1305,7 +1305,7 @@ std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& sol
   const S::Bake& b = u.bake;
   if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
   sim::Liquid liquid;
-  liquid.cell = solver.cell(), liquid.weight = solver.weight(), liquid.tension = solver.tension(), liquid.wets = solver.wets();
+  liquid.cell = solver.cell(), liquid.weight = solver.weight(), liquid.tension = solver.tension(), liquid.wets = solver.wets(), liquid.thick = solver.thick();
   liquid.step = eval::FrameGrid::seconds(b.step()), liquid.steps = b.steps(), liquid.settle = b.settle();
   const S::Vec3* const g = b.gravity();
   if (g && (g->x() != 0 || g->y() != 0)) not_yet("is pulled sideways, which is not done yet; a liquid falls along z");

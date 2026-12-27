@@ -1,4 +1,4 @@
-"""Water, milk, wine and what else runs, falls, splashes and comes to rest level: `P.Liquid`.
+"""Water, milk, honey and what else runs, falls, splashes and comes to rest level: `P.Liquid`.
 
 It is stuff that the engine works out, moment after moment, from where it is as the scene begins and from how the things that hold it
 move. Metres and seconds."""
@@ -30,14 +30,17 @@ class _Kind:
     clear: tuple[float, str] | None = None  # its index, and what white light has become once through as much of it as there is
     color: str = "#ffffff"  # of one that nothing is seen through
     roughness: float = .12
+    thick: float = .001  # pascal seconds
     wets: float = .7  # the cosine of the angle in which it meets what it touches: 1, it creeps over all
 
 
 KINDS = {
     "water": _Kind(998, .0728, (1.333, "#f3f9fb")), "tea": _Kind(1000, .070, (1.333, "#c8701c")), "coffee": _Kind(1010, .065, (1.335, "#3a1a08")),
     "wine": _Kind(990, .052, (1.344, "#5c0512")), "white wine": _Kind(990, .052, (1.344, "#f0e2a0")), "beer": _Kind(1010, .045, (1.340, "#e0951e")),
-    "whisky": _Kind(940, .035, (1.36, "#e6a748"), wets=.95), "oil": _Kind(915, .032, (1.47, "#e8d256"), wets=.9), "milk": _Kind(1030, .047, None, "#f7f3e8"),
-    "juice": _Kind(1040, .050, None, "#f08c1c"), "ink": _Kind(1050, .045, None, "#0c0e16", .06), "blood": _Kind(1060, .056, None, "#6a0508", .08),
+    "whisky": _Kind(940, .035, (1.36, "#e6a748"), wets=.95), "oil": _Kind(915, .032, (1.47, "#e8d256"), thick=.07, wets=.9), "milk": _Kind(1030, .047, None, "#f7f3e8"),
+    "juice": _Kind(1040, .050, None, "#f08c1c"), "ink": _Kind(1050, .045, None, "#0c0e16", .06), "blood": _Kind(1060, .056, None, "#6a0508", .08, thick=.004),
+    "syrup": _Kind(1330, .075, (1.46, "#b4560e"), thick=1.2, wets=.9), "honey": _Kind(1420, .060, (1.49, "#d98a0b"), thick=8, wets=.9),
+    "chocolate": _Kind(1270, .045, None, "#3a1b0c", .2, thick=2.5, wets=.9), "cream": _Kind(1000, .045, None, "#fbf3e0", .2, thick=.1), "paint": _Kind(1300, .035, None, "#d8262c", .15, thick=.8, wets=.9),
 }
 _FINE, _DRAFT = 40, 14  # cells across what it fills
 _LEAST = .0008  # metres
@@ -48,8 +51,9 @@ class Liquid(SurfaceHandle):
     mesh, model or group of them with a hollow that holds it as it stands when the scene begins, and is poured where that is tilted, thrown
     where it is flung. Move the vessel, and the liquid goes by that alone.
 
-    `kind` is "water", "tea", "coffee", "wine", "white wine", "beer", "whisky" or "oil", which are clear, or "milk", "juice", "ink" or
-    "blood". `clear=` is another look of a clear one, a name or a `P.Clear`, `color=` the colour of one that nothing is seen through, and the
+    `kind` is "water", "tea", "coffee", "wine", "white wine", "beer", "whisky", "oil", "syrup" or "honey", which are clear, or "milk",
+    "cream", "juice", "ink", "blood", "chocolate" or "paint". Thick ones run slowly, fold and coil. `thick=` is another thickness than its kind's, pascal
+    seconds: water has .001, oil .07, honey 8. `clear=` is another look of a clear one, a name or a `P.Clear`, `color=` the colour of one that nothing is seen through, and the
     other words of a solid's look work as they do there.
 
     How much of it there is: `level`, from 0, the hollow's bottom, to 1, its brim, .8 if you say nothing; or `litres`. With `whole=True` it has no
@@ -63,7 +67,7 @@ class Liquid(SurfaceHandle):
     It lies in the scene: a place, a turn or a size of its own does nothing to it, so a group of a jug and its water may be moved whole. It fades by
     its `opacity`. A liquid that others act on, two liquids that mix, and one that carries what floats are not worked out yet."""
 
-    def __init__(self, fills, kind: str = "water", *, level=None, litres=None, whole: bool = False, touches=None, finest: float | None = None,
+    def __init__(self, fills, kind: str = "water", *, level=None, litres=None, whole: bool = False, touches=None, finest: float | None = None, thick: float | None = None,
                  settle: float = 0, color=None, clear=None, material=None, metalness=0.0, roughness=ROUGHNESS, opacity=None, casts_shadows: bool = True,
                  key: str | None = None, **over):
         bakes.made = True
@@ -72,7 +76,7 @@ class Liquid(SurfaceHandle):
             _refuse(f"P.{what}(kind={kind!r}): there are {', '.join(KINDS)}")
         k = KINDS[kind]
         for name, v, low, high, says in (("level", level, 0, 1, "from 0, the hollow's bottom, to 1, its brim"), ("litres", litres, 0, math.inf, "a number above 0"),
-                                         ("finest", finest, 0, math.inf, "metres, a number above 0")):
+                                         ("finest", finest, 0, math.inf, "metres, a number above 0"), ("thick", thick, 0, math.inf, "pascal seconds, a number above 0")):
             if v is not None and (is_expr(v) or isinstance(v, bool) or not (math.isfinite(v) and low < v <= high)):
                 _refuse(f"P.{what}({name}={v!r}): {says}")
         if is_expr(settle) or not (math.isfinite(settle) and settle >= 0):
@@ -91,7 +95,7 @@ class Liquid(SurfaceHandle):
         node.shape = shapes.Shape(None, shapes.write_own([shapes.NOTHING], normals="smooth", crease=None, exact=False), 1, False, ())
         node.sample_time = X.time()
         cell = max(size / (_DRAFT if invocation.draft() else _FINE), _LEAST) if finest is None else float(finest)
-        node.liquid = bakes.Liquid(cell=cell, fills=each, weight=k.weight, tension=k.tension, wets=k.wets, settle=float(settle), touches=tuple(touched), draft=invocation.draft() and finest is None)
+        node.liquid = bakes.Liquid(cell=cell, fills=each, weight=k.weight, tension=k.tension, wets=k.wets, thick=k.thick if thick is None else float(thick), settle=float(settle), touches=tuple(touched), draft=invocation.draft() and finest is None)
         if clear is None and color is None and material is None and k.clear is not None:
             clear = Clear(ior=k.clear[0], tint=k.clear[1], after=.6 * size)
         elif clear is not None and (clear := clear_of(clear)).after is None and not clear.thin:

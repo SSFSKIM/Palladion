@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -27,9 +28,10 @@ struct Folder {
   Folder() { fs::remove_all(at), fs::create_directories(at); }
   ~Folder() { fs::remove_all(at); }
 };
-/// Half a litre in a cup that is turned by `tip` within half a second, over a floor.
-std::unique_ptr<Plan> plan_of(double tip, std::uint32_t steps = kSteps) {
+/// Half a litre in a cup that is turned by `tip` within half a second, over a floor. As `thick` as it is said, pascal seconds.
+std::unique_ptr<Plan> plan_of(double tip, std::uint32_t steps = kSteps, double thick = 0) {
   Liquid l;
+  l.thick = thick, l.tension = thick > 0 ? .06 : 0;
   l.cell = kCell, l.steps = steps;
   l.shapes = {cup(.05, .1, .003), {}}, l.bodies = {0, 1};
   l.shapes[1].kind = GasShape::Kind::Box, l.shapes[1].size = {5, 5, .1f};
@@ -88,10 +90,10 @@ double held(const LiquidMesh& m) {
   return v * 1e3;
 }
 
-TEST(Liquid, WhatIsSpiltIsTheSameInOneGoStoppedAndGoneOnWith) {
+void the_same_stopped(double thick) {
   PLD_GPU_OPEN(d, gpu::testkit::options());
   const Folder whole, parts;
-  const auto plan = plan_of(1.9);
+  const auto plan = plan_of(1.9, kSteps, thick);
   EXPECT_TRUE(go(whole.at, *plan, *d).whole);
   EXPECT_EQ(d->errorCount(), 0u) << gpu::testkit::options().adapter;
   std::uint32_t turns = 0;
@@ -110,9 +112,51 @@ TEST(Liquid, WhatIsSpiltIsTheSameInOneGoStoppedAndGoneOnWith) {
   // Some of it falls, and none of it is below the floor.
   float low = 1, fast = 0;
   for (const auto& p : meshes.back().points) low = std::min(low, p.x[2]), fast = std::max(fast, -p.v[2]);
-  EXPECT_LT(low, .15);
+  EXPECT_LT(low, thick > 0 ? .19 : .15);
   EXPECT_GT(low, -.01);
-  EXPECT_GT(fast, .5);
+  EXPECT_GT(fast, thick > 0 ? .1 : .5);
+}
+TEST(Liquid, WhatIsSpiltIsTheSameInOneGoStoppedAndGoneOnWith) { the_same_stopped(0); }
+TEST(Liquid, AThickOneToo) { the_same_stopped(3); }
+
+/// A long drop that nothing pulls, two centimetres in radius: at each forty-eighth of a second how much longer it is than wide, by its own size.
+std::vector<double> swings(gpu::Device& d, double thick, std::uint32_t steps) {
+  constexpr double R = .02;
+  std::vector<std::array<double, 2>> line;
+  for (int i = 0; i <= 32; ++i) line.push_back({R / std::sqrt(1.2) * std::sin(M_PI * i / 32), -1.2 * R * std::cos(M_PI * i / 32)});
+  line.front()[0] = line.back()[0] = 0;
+  Liquid l;
+  l.cell = R / 8, l.step = 1. / 48, l.steps = steps, l.tension = .0728, l.thick = thick;
+  l.shapes = {turned(line, 64, float(R / 40))}, l.fills = {{.shape = 0}};
+  const auto plan = liquid_plan(l, [](std::uint32_t) {
+    LiquidGiven g;
+    g.gravity = 0, g.poses.resize(1), g.poses[0].at0 = g.poses[0].at1 = tipped(0, .001, .0007, 0);
+    return g;
+  });
+  const Folder f;
+  go(f.at, *plan, d);
+  std::vector<Digest> digests;
+  std::vector<double> out;
+  for (const LiquidMesh& m : drawn(f.at, *plan, digests)) {
+    double lo[3]{1, 1, 1}, hi[3]{-1, -1, -1};
+    for (const auto& p : m.points)
+      for (int a = 0; a < 3; ++a) lo[a] = std::min(lo[a], double(p.x[a])), hi[a] = std::max(hi[a], double(p.x[a]));
+    out.push_back((hi[2] - lo[2] - (hi[0] - lo[0] + hi[1] - lo[1]) / 2) / (2 * R));
+  }
+  return out;
+}
+// Lord Rayleigh's drop: its tension takes it through a ball's shape and back in 2 pi / sqrt(8 sigma / rho R^3) = .736 s; and by Lamb a thick one's
+// swing is less by exp(-5 nu t / R^2).
+TEST(Liquid, ItsTensionSwingsADropAndItsThicknessStillsIt) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const auto thin = swings(*d, 0, 38), thick = swings(*d, .05, 38);
+  const auto turn = [](const std::vector<double>& v) { return std::size_t(std::ranges::min_element(v) - v.begin()); };
+  std::fprintf(stderr, "[liquid] thin: %.3f at first, %.3f at %.3f s, %.3f at the end; thick: %.3f, %.3f at %.3f s, %.3f\n", thin.front(), thin[turn(thin)], turn(thin) / 48., thin.back(), thick.front(), thick[turn(thick)], turn(thick) / 48.,
+               thick.back());
+  EXPECT_NEAR(turn(thin) / 48., .368, .04);
+  EXPECT_LT(thin[turn(thin)], -.7 * thin.front());
+  const double less = std::exp(-5 * .05e-3 * .368 / 4e-4);  // .79
+  EXPECT_NEAR(thick[turn(thick)] / thin[turn(thin)], less, .1);
 }
 
 TEST(Liquid, ItStandsStillAndLevel) {

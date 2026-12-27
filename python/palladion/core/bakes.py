@@ -166,6 +166,7 @@ class Liquid:
     fills: tuple[Fill, ...]
     weight: float = 1000.
     tension: float = 0.
+    thick: float = 0.  # pascal seconds
     wets: float = .7  # the cosine of the angle in which it meets what it touches
     settle: float = 0.  # seconds before the scene begins
     touches: tuple[Node, ...] = ()
@@ -770,6 +771,7 @@ def _liquid(emitter, n: Bake, read) -> int:
     fb.LiquidSolverAddWeight(b, liquid.weight)
     fb.LiquidSolverAddTension(b, liquid.tension)
     fb.LiquidSolverAddWets(b, liquid.wets)
+    fb.LiquidSolverAddThick(b, liquid.thick)
     fb.LiquidSolverAddFills(b, fills)
     return fb.LiquidSolverEnd(b)
 

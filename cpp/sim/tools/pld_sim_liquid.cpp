@@ -132,7 +132,7 @@ void picture(const std::string& name, const Grid& g, const std::vector<Cup>& cup
 int main(int argc, char** argv) try {
   if (argc < 5) return std::fprintf(stderr, "pld_sim_liquid SCENE CELL SECONDS DIR [key=value ...]\n"), 2;
   const std::string scene = argv[1], dir = argv[4];
-  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}, {"mesh", 0}, {"g", 9.81}, {"R", .02}, {"wets", .7}};
+  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}, {"mesh", 0}, {"g", 9.81}, {"R", .02}, {"wets", .7}, {"thick", 0}, {"weight", 1000}, {"hole", .005}, {"high", .1}};
   if (scene == "jug") o["tip"] = 105, o["tipping"] = 3;
   for (int i = 5; i < argc; ++i) {
     const std::string a = argv[i];
@@ -141,7 +141,7 @@ int main(int argc, char** argv) try {
     o[a.substr(0, eq)] = std::atof(a.c_str() + eq + 1);
   }
   sim::Liquid l;
-  l.cell = std::atof(argv[2]), l.steps = std::uint32_t(std::lround(24 * std::atof(argv[3]))), l.tension = o["tension"], l.wets = o["wets"];
+  l.cell = std::atof(argv[2]), l.steps = std::uint32_t(std::lround(24 * std::atof(argv[3]))), l.tension = o["tension"], l.wets = o["wets"], l.thick = o["thick"], l.weight = o["weight"];
   const double wall = o["wall"], deg = M_PI / 180;
   std::vector<std::function<std::array<float, 12>(double)>> way;
   std::vector<Cup> cups;
@@ -181,6 +181,14 @@ int main(int argc, char** argv) try {
     if (scene == "bead") l.bodies = {1};
     way = {[R, bead = scene == "bead"](double) { return tipped(0, .001, .0007, bead ? .9 * R : 0); }, [](double) { return tipped(0, 0, 0, -.1); }};
     view = {{0, 0, scene == "bead" ? R / 2 : 0}, 8 * R, .5, .2, .7}, floor = scene == "bead" ? 0 : -1;
+  } else if (scene == "funnel") {  // honey that runs out of a funnel onto a floor: its thread coils
+    const double r = o["hole"], z = o["high"], R = 4 * r, e = std::max(.003, 1.6 * l.cell);
+    l.shapes = {sim::testing::ringed({{r, z}, {r + e, z}, {R + e, z + 1.5 * R}, {R + e, z + 5 * R}, {R, z + 5 * R}, {R, z + 1.5 * R}}, 96, float(l.cell / 2)),
+                sim::testing::turned({{0, z + .8 * r}, {r * .9, z + .8 * r}, {R * .97, z + 1.55 * R}, {R * .97, z + 4.4 * R}, {0, z + 4.4 * R}}, 96, float(l.cell / 2)), {}};
+    l.shapes[2].kind = sim::GasShape::Kind::Box, l.shapes[2].size = {5, 5, .1f};
+    l.fills = {{.shape = 1}}, l.bodies = {0, 2};
+    way = {[](double) { return tipped(0, .0007, .0004, 0); }, [](double) { return tipped(0, .0007, .0004, 0); }, [](double) { return tipped(0, 0, 0, -.1); }};
+    view = {{0, 0, .5 * z}, 2.6 * z, .5, .12, .6}, floor = 0;
   } else return std::fprintf(stderr, "no scene %s\n", scene.c_str()), 2;
   const auto plan = sim::liquid_plan(l, [&](std::uint32_t n) {
     sim::LiquidGiven q;

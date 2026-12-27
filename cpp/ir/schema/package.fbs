@@ -2122,6 +2122,7 @@ table LiquidSolver {
   tension:double (id: 2);         // newtons a metre: what pulls it into drops
   fills:[LiquidFill] (id: 3);     // where it is as it begins
   wets:double = 0.7 (id: 4);      // the cosine of the angle in which its surface meets what it touches: 1, it creeps over all; -1, it draws up into a ball
+  thick:double (id: 5);           // pascal seconds: how hard its parts drag on each other. Oil .07, honey 8
 }
 table LiquidFill {
   of:[uint] (id: 0);              // Surfaces, one at least

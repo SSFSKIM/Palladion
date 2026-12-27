@@ -25,6 +25,7 @@ struct LiquidFill {
 struct Liquid {
   double cell = .005;    // metres: of the flow. The surface is kept twice as fine
   double tension = 0;    // newtons a metre
+  double thick = 0;      // pascal seconds: how hard its parts drag on each other; water .001, oil .07, honey 8
   double wets = .7;      // the cosine of the angle in which its surface meets a wall: 1, it creeps over all; -1, it draws up into a ball
   double weight = 1000;  // kilograms a cubic metre
   std::uint32_t bricks = 200000;     // so many at most, of 64 cells
