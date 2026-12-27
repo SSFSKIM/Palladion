@@ -23,7 +23,7 @@ struct Head {
   U cut[kMostCodes + 2][2] = {};
   U counts[2][kMostCodes + 2] = {};
 };
-static_assert(sizeof(Head) == 1344);
+static_assert(sizeof(Head) == 1360);
 struct GroupsPush {
   Bytes asks, groups;
   U turn, across;
@@ -37,7 +37,7 @@ static_assert(kMostSlabs >= kMostCodes);
 constexpr Bytes even(Bytes v) { return (v + 15) & ~Bytes(15); }
 
 struct Lie {
-  Bytes draws = 0, told = 0, heads = 0, insides = 0, deeps = 0, looks = 0, values = 0, runs = 0, given = 0;  // to `given` it is uploaded
+  Bytes draws = 0, told = 0, heads = 0, insides = 0, looks = 0, deeps = 0, values = 0, runs = 0, given = 0;  // to `given` it is uploaded
   Bytes points = 0, answers = 0, lists = 0, own = 0, bytes = 0;
   U stride = 0;  // words of a point
   std::vector<std::array<U, 2>> cut;  // of each shader, and one more
@@ -58,7 +58,7 @@ Lie lie(const FrameData& d, Asked::Room room, Bytes bound_ps, gpu::DeviceClass c
   l.cut.push_back({0, slabs});
   l.draws = sizeof(Head), l.told = l.draws + d.view().source->scene3->draw_count * sizeof(U);
   l.heads = even(l.told + looks * sizeof(U)), l.insides = l.heads + looks * sizeof(view3d::abi::ImageHead);
-  l.deeps = even(l.insides + looks * sizeof(Inside)), l.looks = l.deeps + (d.deep() ? looks * sizeof(Deep) : 0), l.values = l.looks + looks * sizeof(Look);
+  l.looks = even(l.insides + looks * sizeof(Inside)), l.deeps = l.looks + looks * sizeof(Look), l.values = l.deeps + (d.deep() ? looks * sizeof(Deep) : 0);
   l.runs = even(l.values + d.value_words() * sizeof(U)), l.given = l.runs + slabs * sizeof(Run);
   l.points = even(l.given), l.answers = even(l.points + room.slots * l.stride * sizeof(U)), l.lists = l.answers + room.slots * 4 * sizeof(U);
   l.own = even(l.lists + 2 * (codes + 1) * room.slots * sizeof(U)), l.bytes = l.own + room.slots * room.own * sizeof(U);
@@ -138,7 +138,7 @@ void Asked::put(const CpuContext& c, Room room, U step) const {
     View& v = h.view[turn] = view_of(d, camera);
     v.through = kAsked, v.steps = kFiner, v.asked = words(l.points), v.stride = l.stride, v.room = h.slots;
     v.heads = words(l.heads - l.draws), v.copies = U(d.looks().size());
-    v.deeps = d.deep() ? words(l.deeps - offsetof(Head, view) - turn * sizeof(View)) : 0;
+    v.deeps = d.deep() ? words(l.deeps - l.looks) : 0;
     v.lists = words(l.lists) + turn * (h.codes + 1) * h.slots;
     v.listed = words(offsetof(Head, counts) + turn * sizeof h.counts[0] - offsetof(Head, view) - turn * sizeof(View));
   }

@@ -6,6 +6,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/eval/surface_answers.h"
 #include "palladion/ir/container.h"
 
 namespace palladion::eval {
@@ -22,8 +23,9 @@ struct SceneWatch {
   /// of, where `says` knows its shader, that it is another.
   std::vector<std::int64_t> jumps;
 };
-/// Both empty for one frame, or where the scene has no camera.
-SceneWatch watch_scene(const ir::Container& package, unsigned threads = 0, const OpensShaderSays* says = nullptr);
+/// Both empty for one frame, or where the scene has no camera. `answers`: of the shaders that surfaces wear; with them what one is asked
+/// with, its numbers, tables and images, counts as a part of its surface. `says`: of what bodies are made of, the same.
+SceneWatch watch_scene(const ir::Container& package, unsigned threads = 0, const OpenSurfaceAnswers& answers = {}, const OpensShaderSays* says = nullptr);
 
 /// The jumps that a built package holds (package.fbs, Baked.jumps).
 inline std::span<const std::int64_t> jumps(const schema::ScenePackage& package) {

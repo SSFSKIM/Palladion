@@ -18,19 +18,21 @@ namespace S = schema;
 struct View {
   float origin[3], perspective, ahead[3], exposure, across[3];
   float high = 0;
-  float down[3], steps = 1;
+  float down[3];
+  U again = 0;
   float scene[3];
-  U asked = 0;
+  U again_room = 0;
   U heads = 0, copies = 0, through = 0, none = 0;
-  U lists = 0, room = 0, listed = 0, deeps = 0;
-  U stride = 0, pad[3]{};
+  U lists = 0, room = 0, listed = 0, again_listed = 0, pairs = 0, deeps = 0;
+  float steps = 1;
+  U asked = 0, stride = 0, pad = 0;
 };
-static_assert(sizeof(View) == 128);
+static_assert(sizeof(View) == 136);
 struct Look {
   float own[3][4]{};  // its last column the surface's own colour
   U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
                                         // Matter's face its metal and its roughness, sixteen each
-  U cut = 0;                            // kCut, kInsideGiven, kInsideLit
+  U cut = 0;                            // kCut, kInsideGiven, kInsideLit; and of a painted one from bit 8 on the lamps' shares that it needn't have
 };
 static_assert(sizeof(Look) == 64);
 struct Run {
@@ -52,19 +54,22 @@ static_assert(sizeof(Deep) == 80);
 struct Slab {
   U x = 64, y = 0, z = 1, runs = 0;
 };
-// cpp/shaderc/src/wrapper.cpp's, for painted_surface.v3, and for surface_material.v2.
+// cpp/shaderc/src/wrapper.cpp's, for painted_kernel() and surface_kernel().
 struct ShadePush {
-  Bytes points, runs, looks, view, rest, slab, first;
+  Bytes points, runs, looks, view, rest, slab, asked = 0;
+  U size = 0, asking = 0;
+  Bytes first = 0;
 };
 struct FoundPush {
-  Bytes points, runs, looks, view, rest, slab, shaded, draws, surfaces, moved, k, s, more, first;
+  Bytes points, runs, looks, view, rest, slab, shaded, draws, surfaces, moved, asked = 0;
+  U size = 0, asking = 0;
+  Bytes k, s, more, first;
 };
 static_assert(sizeof(FoundPush) <= gpu::kPushBytes);
-constexpr U kRunPoints = 64, kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8, kPainted = 1u << 31, kLampsFrom = 8;
-using eval::kReadsDepth;
+constexpr U kRunPoints = 64, kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8, kAskedOnce = 16, kPainted = 1u << 31, kLampsFrom = 8;
 constexpr U kPacked = 1u << 30;  // of a Run's count
 /// The words of a point as writeMaterialPoint writes it.
-constexpr U written_words(U reads) { return 13 + (reads & kReadsUv ? 5 : 0) + (reads & kReadsUv2 ? 4 : 0) + (reads & kReadsColor ? 2 : 0) + (reads & kReadsValue ? 1 : 0); }
+constexpr U written_words(U reads) { return 13 + (reads & kReadsUv ? 5 : 0) + (reads & kReadsUv2 ? 4 : 0) + (reads & kReadsColor ? 6 : 0) + (reads & kReadsValue ? 3 : 0); }
 
 /// What a frame's surfaces wear; throws std::invalid_argument where the context has none.
 const FrameData& data_of(const void* frame);
@@ -79,6 +84,8 @@ std::string too_dear(const FrameData&, U code);
 /// asked for), its ImageHead, of a cut face its Inside, a Deep where the frame has one that asks, and its Look; and the calls' values, not behind 4 GB of the looks.
 struct LooksAt {
   Bytes draws, codes, lamps, heads, insides, deeps, looks, values;
+  bool tiles = false;  // of flat copies: nothing is read of their meshes
+  bool casts = false;  // whether a painted one is told which lamps' shares it doesn't look at
 };
 /// Of the shutter's step `k`.
 void put_looks(const FrameData&, U k, const LooksAt& at, std::byte* to);
