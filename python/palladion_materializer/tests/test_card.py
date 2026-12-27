@@ -267,9 +267,12 @@ def test_a_card_that_is_told_wrong_is_refused(tmp_path, card, why):
     (lambda r: r[1]["spec"].update(fov=200), "120"),
     (lambda r: r[1]["spec"].update(prompt="a kettle"), "prompt"),
     (lambda r: r[2]["spec"].update(body="plant"), "person"),
+    (lambda r: r[3]["spec"].update(prompt="flat light"), "prompt"),
+    (lambda r: r[0]["spec"].pop("prompt"), "prompt"),
 ])
 def test_what_a_model_does_not_take_is_refused_before_anything_is_sent(edit, why):
-    r = [picture(), solid("a/mesh", "pixal3d", "view_front", "a/picture"), solid("a/bones", "skintokens", "mesh", "a/mesh")]
+    r = [picture(), solid("a/mesh", "pixal3d", "view_front", "a/picture"), solid("a/bones", "skintokens", "mesh", "a/mesh"),
+         solid("a/unlit", "marigold-v2-albedo", "base", "a/picture")]
     validate_manifest(manifest(*r))
     edit(r)
     with pytest.raises(MaterializerError, match=why):

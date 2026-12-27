@@ -176,7 +176,7 @@ requests = schema(
                 **CHAIN,
             },
             "allOf": [
-                {"if": {"properties": {"kind": {"enum": ["image", "video"]}}}, "then": {"properties": {"spec": {"required": ["prompt"]}}}},
+                {"if": {"properties": {"kind": {"const": "video"}}}, "then": {"properties": {"spec": {"required": ["prompt"]}}}},
                 {"if": {"properties": {"kind": {"const": "video"}}},
                  "then": {"properties": {"spec": {"required": ["duration_s"], "properties": {
                      "duration_s": {"type": "integer", "minimum": 2, "maximum": 30}}}}}}],

@@ -113,6 +113,9 @@ OPEN: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
         kind="image", max_inputs={"base": 1, "reference": 3}, image_area=896 * 1536, as_is=True, renditions=_ONE,
         allowed_renditions={"draft": {}, "final": {}},
         spec_fields={**_BASE_FIELDS, "prompt": "string", "aspect": "aspect", "seed": "integer"}),
+    # The picture ``base`` without its light: the own colour of each thing in it, point on point. It takes no words.
+    ("open", "marigold-v2-albedo"): ModelCapabilities(
+        kind="image", max_inputs={"base": 1}, as_is=True, renditions=_ONE, allowed_renditions={"draft": {}, "final": {}}, spec_fields=_BASE_FIELDS),
     # ``fov``: how many degrees the picture is wide, as a camera would have taken it (40 for a whole figure, 34 near).
     ("open", "pixal3d"): ModelCapabilities(
         kind="mesh", max_inputs={"view_front": 1}, as_is=True, renditions=_ONE, allowed_renditions={"draft": {}, "final": {}},

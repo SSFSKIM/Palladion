@@ -39,7 +39,7 @@ class Models:
             time.sleep(0.6)
             raise RuntimeError("the card is out of memory")
         seed = hashlib.sha256(json.dumps([job["seed"], job["spec"], job["inputs"]]).encode()).digest()
-        if job["model"] == "flux-2-klein-4b":
+        if job["model"] in ("flux-2-klein-4b", "marigold-v2-albedo"):
             from palladion_materializer.pngio import pattern
 
             (folder / "out/picture.png").write_bytes(pattern(64, 48, seed))

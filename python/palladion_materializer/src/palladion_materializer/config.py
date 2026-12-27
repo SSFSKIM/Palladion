@@ -20,7 +20,7 @@ relay: ``PALLADION_RELAY_URL`` and ``PALLADION_RELAY_TOKEN_FILE``.
 
 ``card`` is the machine for the models that we run ourselves (``adapters.open_models``; without it they aren't offered).
 ``reach`` is ``null`` for this machine; ``folder`` is where the models and the jobs lie there (``palladion-materializer
-card setup`` fills it, about 26 GB); ``per_hour`` and ``unit`` are the machine's price, from which each job's cost is
+card setup`` fills it, about 48 GB); ``per_hour`` and ``unit`` are the machine's price, from which each job's cost is
 booked. A lane is one way of getting at the card, with one worker at most: for which ``kinds``, the command line that
 ``run`` puts before it (a queue's, or nothing), how many ``minutes`` it lasts at most, all told (a job that
 isn't done by then is stopped and fails; a mesh takes 2 to 4), and how many GB of the card it may take
