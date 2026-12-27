@@ -13,7 +13,8 @@ namespace palladion::render::view3d::images_step {
 /// After all of an executable's pipelines, each of them once more: from the module with images where there is one.
 /// `more`: those of another library, each with its own.
 void with_images(graph::Executable&, std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>> more = {});
-/// The same with the modules that ask the air, where there is one; before with_images.
+/// The same with the modules that ask the air, where there is one, and after those each once more for air with bodies in it;
+/// before with_images.
 void with_air(graph::Executable&, std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>> more = {});
 /// The same with the modules that draw whole_lamps.slang's lamps, where there is one; before with_images.
 void with_lamps(graph::Executable&);

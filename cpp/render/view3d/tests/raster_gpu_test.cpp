@@ -65,10 +65,10 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
     if (linear(form) && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     const auto reg = registry(linear(form));
     std::string why;
-    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+    const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
     ASSERT_TRUE(pl) << why;
     const auto tiled = registry(linear(form), true, true);
-    const auto tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
+    const auto tiled_pl = Pipelines::begin(*tiled, *dev, nullptr, &why, 0);
     ASSERT_TRUE(tiled_pl) << why;
     U shown = 0;  // frames in which the overlay's or the scene's many colours reach the bytes
     for (const char* output : outputs_of(form)) for (const Look& look : looks)
@@ -106,7 +106,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
     if (one_plane && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     const auto reg = registry(one_plane, true, false, {}, false, output != std::string("sRGB"));
     std::string why;
-    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+    const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
     ASSERT_TRUE(pl) << why;
     // The linear plane's rows without padding at either depth: nobody writes it, and here every byte is compared.
     const Ask size{.width = one_plane ? 256u : 130u, .height = 74, .output = output};
@@ -153,7 +153,7 @@ TEST(RasterOutputsGpu, AMovingCameraOverTrianglesSmallerThanAPixel) {
   TestStore store(*dev);
   const auto reg = registry(dev->deviceClass() == gpu::DeviceClass::VulkanCore);
   std::string why;
-  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
   ASSERT_TRUE(pl) << why;
   for (const auto& [width, height] : {std::pair{640u, 360u}, {1920u, 1080u}}) {
     if (!hardware && width > 640) continue;
@@ -196,7 +196,7 @@ TEST(WholeLampsGpu, APanelFarOffIsASunAndADarkOneIsNothing) {
                         {"at another step", {.hills = true, .steps = 4, .matte = true}, false}};
   const auto reg = registry(false, true, false, {}, true);
   std::string why;
-  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
   ASSERT_TRUE(pl) << why;
   constexpr U width = 256, height = 144;
   // By a picture of every form that shades: the output's own where nothing is transparent, for each output, and the view's.
@@ -265,7 +265,7 @@ TEST(TransparentListsGpu, EitherSortGivesOnePicture) {
   TestStore store(*dev);
   const auto reg = registry(false, false, false, {}, true);
   std::string why;
-  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
   ASSERT_TRUE(pl) << why;
   constexpr U width = 128, height = 72;
   for (const U pile : {30u, 128u}) {
@@ -309,7 +309,7 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
   TestStore store(*dev);
   const auto reg = registry(false, false);
   std::string why;
-  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
   ASSERT_TRUE(pl) << why;
   struct Case {
     const char* what;

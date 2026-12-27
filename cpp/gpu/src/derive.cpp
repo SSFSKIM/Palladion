@@ -37,7 +37,7 @@ struct Group {
 struct SlotState {
     Group group[kOrigins];
     bool seedWrites = false, seedReads = false;
-    int32_t lastWrite = -1, lastUse = -1;  // the last passes that wrote and used it
+    int32_t lastWrite = -1, lastUse = -1;  // the last passes that wrote and used it (or a slot that had its memory)
     // Coverage: (stages, access) pairs a dependency naming every write so far has reached, in the current scope.
     struct Visible {
         uint32_t stages, access;
@@ -67,7 +67,9 @@ struct SlotState {
 class Recorded {
 public:
     void add(int32_t pass, const Dep& d) {
-        if (d.any()) last_[next_++ % last_.size()] = {pass, d};
+        if (!d.any()) return;
+        last_[next_++ % last_.size()] = {pass, d};
+        all_.push_back({pass, d});
     }
     // Whether one of them, recorded after pass `after`, does what `d` asks.
     bool does(const Dep& d, int32_t after) const {
@@ -77,11 +79,20 @@ public:
                 return true;
         return false;
     }
+    // The same of all of them, for memory that changes hands: its last user may be long past. The latest such pass, or -1.
+    int32_t since(const Dep& d, int32_t after) const {
+        for (size_t i = all_.size(); i-- > 0 && all_[i].first > after;)
+            if (const Dep& r = all_[i].second; !(d.srcStages & ~r.srcStages) && !(d.srcAccess & ~r.srcAccess) &&
+                                               !(d.dstStages & ~r.dstStages) && !(d.dstAccess & ~r.dstAccess))
+                return all_[i].first;
+        return -1;
+    }
     void clear() { *this = {}; }
 
 private:
     std::array<std::pair<int32_t, Dep>, 16> last_ = none();
     size_t next_ = 0;
+    std::vector<std::pair<int32_t, Dep>> all_;
     static std::array<std::pair<int32_t, Dep>, 16> none() {
         std::array<std::pair<int32_t, Dep>, 16> out;
         out.fill({-1, {}});
@@ -102,7 +113,7 @@ Encoder encoderOf(EncoderUse u, bool& shareable) {
 
 }  // namespace
 
-std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
+std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api, std::span<const std::vector<uint32_t>> earlier) {
     auto out = std::make_shared<Derivation>();
     Derivation& d = *out;
     d.api = api;
@@ -114,6 +125,9 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
     d.segmentHost.resize(g.segments.size());
     d.listOfPass.resize(g.passes.size());
     d.segmentOfList.resize(g.lists.size());
+    d.step.resize(g.passes.size());
+    uint32_t step = 0;
+    std::vector<std::pair<int32_t, uint32_t>> begins;  // (the pass whose barrier it is, the slot)
     for (uint32_t s = 0; s < g.segments.size(); ++s)
         for (uint32_t l = g.segments[s].firstList; l < g.segments[s].firstList + g.segments[s].listCount; ++l)
             d.segmentOfList[l] = s;
@@ -168,7 +182,9 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
             for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i) {
                 const UseDecl& u = g.uses[i];
                 SlotFacts& f = d.slots[u.slot];
-                if (f.firstPass < 0) f.firstPass = int32_t(p), f.firstSegment = int32_t(seg);
+                const bool first = f.firstPass < 0;
+                if (first) f.firstPass = int32_t(p), f.firstSegment = int32_t(seg);
+                f.lastPass = int32_t(p);
                 if (f.segments.empty() || f.segments.back() != seg) f.segments.push_back(seg);
                 if (u.access == Access::ReadWrite && u.stages == kStageCompute) f.bumpHeader = true;
                 if (u.stages == 0) continue;  // a hand-off's use: its reader is outside the queue
@@ -195,11 +211,50 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
                     if (s.seedWrites) d.seeds.push_back({u.slot, true, false, u.stages, access});
                     s.addVisible(u.stages, access);
                 }
+                if (first && !earlier.empty() && !earlier[u.slot].empty()) {
+                    // Memory that others had. What each of them leaves is waited for here, and stays among the slot's own
+                    // obligations.
+                    const bool texture = api == Api::Vulkan && g.slots[u.slot].kind == SlotKind::Texture;
+                    int32_t used = -1, begin = texture ? int32_t(p) : -1;
+                    Dep whole[kOrigins], open[kOrigins];
+                    for (uint32_t e : earlier[u.slot]) {
+                        const SlotState& had = st[e];
+                        used = std::max(used, had.lastUse);
+                        for (int o = 0; o < kOrigins; ++o) {
+                            const Group& left = had.group[o];
+                            if (!left.any()) continue;
+                            const Dep need{left.writeStages | left.readStages, left.writeAccess, u.stages, access};
+                            const bool prior = api == Api::Metal && o != kSameEncoder;
+                            whole[o].merge(need);
+                            if (alone || (prior ? before : inside).since(need, prior ? -1 : had.lastUse) < 0) open[o].merge(need);
+                            s.group[o].writeStages |= left.writeStages, s.group[o].writeAccess |= left.writeAccess;
+                            s.group[o].readStages |= left.readStages;
+                        }
+                    }
+                    bool waits = false;
+                    for (const Dep& x : open) waits |= x.any();
+                    if (texture && !waits) {
+                        // A texture begins from nothing in a barrier that waits for all who had its memory: one recorded
+                        // since, where one does, else this pass's own.
+                        Dep all;
+                        for (const Dep& x : whole) all.merge(x);
+                        // Not one of an earlier segment: other work may go between the two, and have the memory.
+                        const int32_t head = int32_t(g.lists[g.segments[seg].firstList].firstPass);
+                        const int32_t at = inside.since(all, std::max(used, head - 1));
+                        if (at >= 0) begin = at;
+                        else waits = true, std::copy(whole, whole + kOrigins, open);
+                    }
+                    if (waits)
+                        for (int o = 0; o < kOrigins; ++o) ps.dep[o].merge(open[o]);
+                    if (begin >= 0) begins.push_back({begin, u.slot});
+                }
             }
             ps.seedCount = uint32_t(d.seeds.size()) - ps.firstSeed;
             Dep prior = ps.dep[kEarlierEncoder];
             prior.merge(ps.dep[kEarlierList]);
             if (api == Api::Vulkan) prior.merge(ps.dep[kSameEncoder]);
+            step += prior.any() || ps.dep[kSameEncoder].any();
+            d.step[p] = step;
             inside.add(int32_t(p), api == Api::Vulkan ? prior : ps.dep[kSameEncoder]);
             if (api == Api::Metal) before.add(int32_t(p), prior);
             for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i) {
@@ -232,6 +287,12 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
                 d.segmentHost[seg].merge({w, wa, kStageHost, kAccHostRead});
             }
         }
+    }
+    std::stable_sort(begins.begin(), begins.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [p, slot] : begins) {
+        PassSync& ps = d.passes[size_t(p)];
+        if (!ps.beginCount++) ps.firstBegin = uint32_t(d.begins.size());
+        d.begins.push_back(slot);
     }
     for (uint32_t s = 0; s < nSlots; ++s) {
         Obligations& f = d.slots[s].final;
@@ -342,6 +403,7 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
     if (mode == SyncMode::Oracle) {
         if (d.api == Api::Vulkan) {
             out.push_back(barrierCommand(Barrier::Pipeline, kFullDep, true));
+            out.back().barrier.begins = ps.beginCount != 0;
         } else if (ps.encoder != Encoder::None) {
             out.push_back(barrierCommand(Barrier::Consumer, kFullDep, true));
             if (!ps.beginsEncoder) out.push_back(barrierCommand(Barrier::Encoder, kFullDep, true));
@@ -356,7 +418,10 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
             Dep all = same;
             all.merge(earlierEncoder);
             all.merge(outside);
-            if (all.any()) out.push_back(computeSrc(all));
+            if (all.any() || ps.beginCount) {
+                out.push_back(computeSrc(all));
+                out.back().barrier.begins = ps.beginCount != 0;
+            }
         } else {
             // Metal: what earlier encoders and lists did, before this encoder; what this encoder did, inside it.
             Dep prior = earlierEncoder;
@@ -375,11 +440,15 @@ void lowerQueueHead(std::vector<Command>& out, size_t from, Api api, Mutation mu
     const Barrier::Kind kind = api == Api::Vulkan ? Barrier::Pipeline : Barrier::Consumer;
     const bool dropped = mutation == Mutation::QueueMemory;
     const auto own = [&](const Command& c) { return c.kind == Command::Barrier && c.barrier.kind == kind && !c.barrier.full; };
-    if (!dropped) out.erase(std::remove_if(out.begin() + std::ptrdiff_t(from), out.end(), own), out.end());
+    bool begins = false;  // the pass's own textures begin in the one that takes its place
+    if (!dropped) {
+        for (size_t i = from; i < out.size(); ++i) begins |= own(out[i]) && out[i].barrier.begins;
+        out.erase(std::remove_if(out.begin() + std::ptrdiff_t(from), out.end(), own), out.end());
+    }
     size_t at = from;
     while (at < out.size() && out[at].kind == Command::BeginEncoder) ++at;
     Command c = barrierCommand(kind, dropped ? Dep{} : kFullDep);
-    c.barrier.queue = true;
+    c.barrier.queue = true, c.barrier.begins = begins;
     out.insert(out.begin() + std::ptrdiff_t(at), c);
 }
 

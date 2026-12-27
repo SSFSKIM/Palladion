@@ -10,6 +10,8 @@ import pytest
 
 import palladion as P
 from palladion.animation.tests.golden import Evaluated
+from palladion.layout.tests.test_number_items import measured  # noqa: F401
+from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.timeline.late_cues import LateCueWarning
@@ -131,6 +133,49 @@ def test_a_read_goes_on_answering_as_the_words_come_closer(pld_ir, tmp_path, say
         voice.cue("w1")))
     np.testing.assert_allclose(a.get_center(), (1, 1, 0), atol=1e-9)
     assert a.get_fill_opacity() == pytest.approx(.3)
+
+
+@pytest.mark.parametrize("first, second, read", [(.01, 0, None), (0, .01, .6), (.2, 0, .3), (0, .2, .6)])
+def test_two_paints_on_one_frame_are_read_as_the_film_takes_them(pld_ir, tmp_path, first, second, read):
+    """The one written later, where neither has a frame of its own; the read of the first case is refused."""
+    s, a, *_ = _scene()
+    s.play(a.animate(run_time=first).set_fill(opacity=.3), a.animate(run_time=second).set_fill(opacity=.6))
+    if read is None:
+        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+            a.get_fill_opacity()
+    else:
+        assert a.get_fill_opacity() == read
+    s.wait(.1)
+    assert Evaluated(pld_ir.exe, s, tmp_path).prop("a", "fill_opacity", -1)[0] == pytest.approx(read or .6)
+
+
+@needs_daemon
+@pytest.mark.usefixtures("measured")
+@pytest.mark.parametrize("held", [P.VGroup, P.Flex])
+def test_a_shift_in_a_group_that_an_edit_before_it_sized_is_as_long_as_said(pld_ir, tmp_path, held):
+    """The turn overlaps both, so all three are taken as one; the shift starts in a group that is larger by then."""
+    a, b = P.Square(1, key="a"), P.Square(1, key="b").shift(2 * P.RIGHT)
+    s, g = P.Scene(fps=10), held(a, b)
+    s.add(g)
+    s.play(P.Sequential(g.animate(run_time=.2).scale(2), a.animate(run_time=.2).shift(P.UP)), a.animate(run_time=.3).rotate(.5))
+    at = a.get_center()
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    pts = ev.points("a", -1)
+    np.testing.assert_allclose(at, (pts.min(0) + pts.max(0)) / 2, atol=1e-6)
+    assert at[1] == pytest.approx(1)
+
+
+def test_a_place_that_follows_a_value_is_compared_for_each_way_the_times_may_fall():
+    """The group's move may start on either of two frames: the line of the play stopped on the comparison."""
+    s, t = P.Scene(fps=24), P.ValueTracker(.25)
+    a, b = P.Square(1, key="a").move_to((t.value, 0, 0)), P.Square(1, key="b").shift(P.RIGHT)
+    g = P.VGroup(a, b)
+    s.add(g, t)
+    s.play(b.animate(run_time=.2).set_stroke(P.BLUE), P.Sequential(b.animate(run_time=.2).move_to((0, 1, 0)), g.animate(
+        run_time=.37).next_to(b, P.UP)))
+    s.wait(.1)
+    s.to_wire()
 
 
 def test_where_nothing_says_when_two_that_overlap_start_a_read_is_refused():

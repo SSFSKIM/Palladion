@@ -12,7 +12,10 @@ A serial run is unchanged.
 
 `--shard K/N` runs the K-th of N disjoint slices of the tests collected, as one runner of a sharded
 hosted lane does (ci/hosts.toml `ci_lanes`, tools/lib/shard.py), and writes what it ran into
-$PALLADION_ARTIFACTS for `tools/gate ci-verify`, which proves the N slices are the whole suite."""
+$PALLADION_ARTIFACTS for `tools/gate ci-verify`, which proves the N slices are the whole suite.
+
+In a gate job a test that fails is named as it fails, not only in the summary after the last one: the
+gate prints such a line on its screen at once (tools/lib/gate.py Faults)."""
 
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ from pathlib import Path
 import pytest
 
 _made: Path | None = None  # this worker's directory, when it made one
+_screen = None  # the terminal's reporter, in a gate job's own process (not its workers)
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -53,6 +57,17 @@ def pytest_configure(config):
         rt = Path(tempfile.mkdtemp(prefix=f"pldrt-{worker}-", dir="/tmp"))
     os.environ["PALLADION_RUNTIME_DIR"] = str(rt)
     _made = rt
+
+
+def pytest_sessionstart(session):
+    global _screen
+    if os.environ.get("PALLADION_GATE_JOB") and not os.environ.get("PYTEST_XDIST_WORKER"):
+        _screen = session.config.pluginmanager.get_plugin("terminalreporter")
+
+
+def pytest_runtest_logreport(report):
+    if _screen is not None and report.failed:
+        _screen.write_line(f"\nFAILED {report.nodeid}", flush=True)  # after the row of dots, which -q leaves open
 
 
 def pytest_unconfigure(config):
