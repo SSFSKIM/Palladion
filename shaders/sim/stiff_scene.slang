@@ -23,7 +23,6 @@ uint inRows(uint2 id) { return id.x + 64 * kAcross * id.y; }
 // Whether something went wrong before the small step `at`: the rest of what was sent does nothing then.
 bool halted() { return P.at > min(G.count[HARD], min(G.count[STRAY], G.count[OVER])); }
 
-bool dbg(uint k) { return (G.wake >> 1 & k) != 0; }
 Touch* list() { return P.turn != 0 ? G.hits1 : G.hits0; }
 Touch* last() { return P.turn != 0 ? G.hits0 : G.hits1; }
 
@@ -152,15 +151,6 @@ bool holdTogether(uint a, uint b) {
         for (; k != 0; k = G.joints[k - 1].next)
             if (G.joints[k - 1].meets == 0 && G.holds[k - 1] == 0) return true;
         return false;
-    }
-    return false;
-}
-/// Whether they were joined and have parted. Neither met the other until then, so they may reach into each other as they do.
-bool haveParted(uint a, uint b) {
-    if (G.namesN == 0) return false;
-    for (uint h = nameOf(a, b) & (G.namesN - 1); G.names[h] != 0; h = (h + 1) & (G.namesN - 1)) {
-        const uint k = G.names[h] - 1;
-        if (G.joints[k].low == min(a, b) && G.joints[k].high == max(a, b)) return true;
     }
     return false;
 }

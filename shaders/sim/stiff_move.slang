@@ -49,7 +49,7 @@ void stiffBegin(uint i : SV_DispatchThreadID) {
         m.X = l.x0, m.u = to(0), m.d = to(0), m.v = l.v0, m.S = 0, m.quiet = 0;
         m.w = to(2 * times(float4(l.q0[0], -l.q0[1], -l.q0[2], -l.q0[3]), float4(l.r0[0], l.r0[1], l.r0[2], l.r0[3])).yzw);
     } else if (b.im == 0) m.v = to(0), m.w = to(0);
-    else if (((G.wake & 1) != 0 && P.last != 0) || (role != 0 && (any(of(G.led[role - 1].push) != 0) || any(of(G.led[role - 1].twist) != 0)))) m.quiet = min(m.quiet, .5 * kRest);  // `last`: the step's first period
+    else if ((G.wake != 0 && P.last != 0) || (role != 0 && (any(of(G.led[role - 1].push) != 0) || any(of(G.led[role - 1].twist) != 0)))) m.quiet = min(m.quiet, .5 * kRest);  // `last`: the step's first period
     G.bodies[i] = m, G.before[i] = m;
     Pose p;
     const float4 q = turnOf(m);

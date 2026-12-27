@@ -236,7 +236,7 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
         t.held = knocks > 0 && !into ? 0 : 1, t.back = 2 + max(e * e, .004), t.rub = to(0);
     }
     t.held = min(t.held + h / kSettle, 1);
-    const float lies = t.held * t.held, S = max(a.S, Sa) + max(b.S, Sb), w = sqrt(S), tau = fresh || dbg(4) ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length; and how much is right hangs on how stiffly all that touch push, which is known a step later
+    const float lies = t.held * t.held, S = max(a.S, Sa) + max(b.S, Sb), w = sqrt(S), tau = fresh ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length; and how much is right hangs on how stiffly all that touch push, which is known a step later
     float f = base * r * kGive * (soft - 1), loses = lies;
     if (t.back >= 2) {  // they turn round once it has taken their speed, which may be within the step
         const float turns = vn < 0 ? -vn / (f * (ya + yb) * h) : 0;
@@ -248,7 +248,6 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     if (into) {  // each does its share of it, by how much of all that touch the two it is, which is known a step later
         const float share = min(fa ? Sa / max(a.S, Sa) : 1, fb ? Sb / max(b.S, Sb) : 1);
         f = fresh ? 0 : max(kPart - vn, 0) / ((ya + yb) * h) * share;
-        if (dbg(2)) f = 0;
     }
     // It rubs: a spring from where it took hold, and past the friction's limit that goes along.
     const float3 vt = v - n * vn;
@@ -258,11 +257,10 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     const float most = sqrt(ba.mu * bb.mu) * f, much = length(drag0);
     float3 drag = drag0;
     if (much > most) drag *= most / much, rub *= most / much;
-    if (dbg(1)) drag = 0, rub = 0;
     t.rub = to(rub);
     // It rolls and turns on the spot less and less.
     float3 twist = 0;
-    const float roll = dbg(32) ? 0 : ba.roll + bb.roll;
+    const float roll = ba.roll + bb.roll;
     if (roll > 0) {
         const float3 rel = rows(pa.r, wa) - rows(pb.r, wb);
         const float l = length(rel);
