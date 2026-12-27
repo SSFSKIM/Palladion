@@ -247,6 +247,7 @@ Hash view_hash(const View& v, Bytes* preimage) {
   if (v.middle != Vec2{}) e.f32s(v.middle);
   if (std::ranges::any_of(v.steps, &CameraStep::lens))  // after the steps, whose number says that it follows
     for (const CameraStep& s : v.steps) e.f32(s.shift[0]).f32(s.shift[1]).f32(s.aperture).f32(s.focus);
+  if (v.whole) e.u8(1).hash(v.whole->hash);  // the one byte sets it apart from a lens
   return e.done();
 }
 

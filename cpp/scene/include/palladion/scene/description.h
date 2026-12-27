@@ -952,6 +952,9 @@ struct View {
   /// not in `hash`: another look draws no 3D view again.
   schema::Look look = schema::Look::Film;
   Hash hash;
+  /// Of a part of a picture (render/source part_of), the whole one; else null. An author's shader that asks where something is
+  /// seen is told by the whole one: how much of a view is drawn follows from where it stands on the screen.
+  std::shared_ptr<const View> whole{};
 };
 
 using ir::LampValue;
