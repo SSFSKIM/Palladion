@@ -91,7 +91,7 @@ struct Film : eval::test::Rows {
     c.table = rows, c.place = 0;
     S::NodeKindUnion u;
     u.Set(std::move(c));
-    if (how != How::None) halves(how, add(std::move(u), 0, "Copies"), {0, 0, 0}, .12, .9, .5, b.column(reads(rows, 1)));
+    if (how != How::None) halves(how, group(add(std::move(u), 0, "Copies")), {0, 0, 0}, .12, .9, .5, b.column(reads(rows, 1)));
     ir::Diagnostics d;
     std::shared_ptr<const scene::OpenedScene> out;
     if (auto package = daemon::jobs::build_package(wire(), d)) out = scene::OpenedScene::open(std::move(package->file), d);

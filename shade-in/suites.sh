@@ -1,5 +1,5 @@
 # suites.sh NAME...: each GPU suite of shade-out, a line for each
-D=$PWD/shade-out; mkdir -p gpu-logs; nvidia-smi --query-gpu=name,driver_version --format=csv,noheader; export LD_LIBRARY_PATH=$D:$LD_LIBRARY_PATH
+mkdir -p build/release/bin; cp shade-out/pld-shaderc build/release/bin/; D=$PWD/shade-out; mkdir -p gpu-logs; nvidia-smi --query-gpu=name,driver_version --format=csv,noheader; export LD_LIBRARY_PATH=$D:$LD_LIBRARY_PATH
 for n in "$@"; do L=gpu-logs/$n.log; s=$SECONDS; timeout --foreground 1500 tools/env $D/$n > $L 2>&1
  echo "$n exit $?: $(grep -ac "^\[       OK" $L) ok, $(grep -ac "^\[  SKIPPED" $L) skipped, $((SECONDS-s)) s; $(grep -a "^\[  FAILED  \]" $L | sort -u | grep -v listed | cut -c14-130 | tr "\n" ";")"; done
 sudo -n dmesg 2>/dev/null | grep -i xid | tail -3; true

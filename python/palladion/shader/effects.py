@@ -505,7 +505,7 @@ class ShaderMaterial(_Shader):
     its neighbours is asked of it as the package is built. A `color=` beside it is that light's one colour where it has no answer
     (over a clip's pictures); left out, that is the mean of the material's colours.
     The surface keeps its shape. It is opaque unless the material says otherwise (`.withOpacity(share)`) or the surface has an
-    `opacity` below 1. One whose material can let light through throws no shadow.
+    `opacity` below 1. Where the material lets light through, so does its shadow.
 
     An IPaintedSurface in its place answers the light itself: it is told how much arrives at each point, and says what the
     picture shows there. `lamps=` names those that it is told of apart, one `P.Lamp` far away or a panel, or a core `Light` that is
