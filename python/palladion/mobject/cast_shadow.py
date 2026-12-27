@@ -6,11 +6,9 @@ whatever the object does the shadow does. What turns the object into its shadow 
 about the lamp, or flat along the ground. The picture's own turn, size and shift, in the coordinates of a path that is
 itself turned, make any such map: the path's turn `U` gives `U R S U^-1 = M`. `U` is the path's turn in the scene, so
 whatever a group of all of it does to the shadow's layer, the path itself undoes. On a card in the world the card is the
-scene: each thing counts by its place on the card that it lies on, and how the card stands does not (`_on_its_card`)."""
+scene: each thing counts by its place on the card that it lies on, and how the card stands does not (`on_its_card`)."""
 
 from __future__ import annotations
-
-from dataclasses import replace
 
 import numpy as np
 
@@ -20,7 +18,7 @@ from palladion.core.properties import LINEAR
 from palladion.ir import schema_fb as fb
 
 from . import effects
-from .embed import _card_above
+from .embed import on_its_card
 from .frame import standing
 from .handle import Mobject
 from .layer import Layer
@@ -43,15 +41,6 @@ def _point(what: str, v) -> tuple:
     except (TypeError, ValueError):
         raise TypeError(f"{what} is an object or a point, not {v!r}") from None
     return x, y
-
-
-def _on_its_card(e):
-    """A read of where a node lies in the scene, as one of where it lies on its card in the world, as the engine places what is
-    on two sheets for one another (package.fbs SoftPicture); None for any other expression."""
-    if e.op != fb.ExprOp.Read or e.owner.channel not in ("world", "anchor_box", "points_box") or e.owner.frame is not None:
-        return None
-    card = _card_above(e.owner.node)
-    return None if card is None else X.read(replace(e.owner, frame=card))
 
 
 class CastShadow(Layer):
@@ -111,7 +100,7 @@ class CastShadow(Layer):
 
         for part in list(self):
             first = part.node
-            replace_reads(first, _on_its_card)
+            replace_reads(first, on_its_card)
             old = first.fill_paint.node
             blur = old.base("blur_sigma")
             for other in of[1:]:

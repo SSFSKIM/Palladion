@@ -9,6 +9,7 @@ import palladion as P
 from palladion.core import nodes as N
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.mobject.tests.test_cast_shadow import AT, ev
 from palladion.paint import edge as E
 from palladion.paint.grain import grains
 
@@ -54,6 +55,19 @@ def test_its_places_lie_in_the_box_it_was_said_in() -> None:
     assert np.allclose(at(first, 0), (-1, 0)) and np.allclose(at(first, 1), (5, 1))
     assert np.allclose(at(second, 1) + two[1].node.base("translation")[:2], (5, 1))
     assert [float(c.base("soft")) for c in first.children] == [0, .3]
+
+
+def test_a_thing_it_softens_by_counts_by_its_place_on_their_card() -> None:
+    def place(*card) -> list[float]:
+        thing, leaf = P.Dot((1.5, .5, 0)), P.Square(2, fill_opacity=1).shift(P.RIGHT)
+        AT[id(thing.node)] = thing
+        leaf.set_edge([(thing, 0), (P.LEFT, .3)])
+        for how in card:
+            how(P.InWorld(thing, leaf))
+        return [ev(v) for v in made(leaf).children[0].base("translation")[:2]]
+
+    assert np.allclose(place(), (.5, .5))
+    assert np.allclose(place(lambda c: c.scale(2).rotate(P.PI / 2, axis=P.RIGHT).shift((3, 1, 2))), (.5, .5))
 
 
 def test_it_grows_with_its_shape() -> None:
