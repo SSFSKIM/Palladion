@@ -1,5 +1,6 @@
 """A row shader and its readers, as written for the build (not the build's reflection of the shader)."""
 
+from dataclasses import replace
 from fractions import Fraction
 
 import numpy as np
@@ -12,8 +13,9 @@ from palladion.ir import schema_fb as fb
 
 from .test_effects import NUMBERS, Wire
 
-PLACE = ("place", (-1, -2, -3), (4, 5, 6))
-THERE = ("whole", 0, 1)
+PLACE = ((-1, -2, -3), (4, 5, 6))
+THERE = (0, 1)
+TIP = {"range": {"tip": PLACE}, "kinds": {"tip": "place"}}
 NONE = 2**32 - 1
 
 
@@ -57,8 +59,8 @@ def test_a_table_in_row_order_and_its_inputs_survive_whole_and_one_frame_wires(f
     s, cloth = P.Scene(), mesh()
     actor = P.Figure(str(vrm.Source(small(file.with_suffix(".vrm"))).write(file.parent / "actor")), alive=0)
     skin = actor.mesh("face")
-    ink = P.ShaderRows(file, "Ink", count=4, columns={"there": THERE, "place": PLACE},
-                       points={"skin": skin, "cloth": cloth}, frame=actor, line=[3, 3, 5, 5], amount=.25)
+    ink = P.ShaderRows(file, "Ink", count=4, range={"there": THERE, "place": PLACE}, skin=skin, cloth=cloth, frame=actor,
+                       line=[3, 3, 5, 5], amount=.25)
     a = P.Lines(ink, color=P.RED, stroke_width=2, closed=True)
     assert a.get_color() == P.RED and a.get_stroke_width() == 2
     s.add(actor, cloth, a, P.Lines(ink, color=P.BLUE))
@@ -89,7 +91,7 @@ def test_a_table_in_row_order_and_its_inputs_survive_whole_and_one_frame_wires(f
 
 def test_without_a_surface_a_frame_or_presence_and_with_a_copy(file):
     s = P.Scene()
-    path = P.ShaderRows(file, "Path", count=2, columns={"tip": PLACE}, amount=0)
+    path = P.ShaderRows(file, "Path", count=2, **TIP, amount=0)
     other = path.copy().set(amount=1)
     s.add(P.Lines(path, place="tip"), P.Lines(other, place="tip"))
     s.wait(1)
@@ -112,36 +114,102 @@ def test_the_same_lines_read_ordinary_rows():
     assert (l.Place(), l.Shown(), l.Line()) == (0, 1, 2) and not indices(w, fb.NodeKind.Shader)
 
 
+def test_an_output_means_what_its_name_means_and_kinds_says_the_others(file):
+    turn = ((-1,) * 4, (1,) * 4)
+    ink = P.ShaderRows(file, "Path", count=2, kinds={"tip": "place", "bend": "turn"},
+                       range={"place": PLACE, "turn": turn, "color": ((0, 0, 0), (1, 1, 1)), "light": ((0,) * 4, (9,) * 4), "shown": (0, 1),
+                              "which": (0, 7), "there": THERE, "radius": (0, .5), "tip": PLACE, "bend": turn})
+    assert [(c.name, c.kind, c.width, c.output) for c in ink.rows.table.columns] == [
+        ("place", "place", 3, 0), ("turn", "turn", 4, 1), ("color", "color", 3, 2), ("light", "light", 4, 3), ("shown", "whole", 1, 4),
+        ("which", "whole", 1, 5), ("there", "whole", 1, 6), ("radius", "number", 1, 7), ("tip", "place", 3, 8), ("bend", "turn", 4, 9)]
+
+
 @pytest.mark.parametrize("given, says", [
-    (dict(count=0), "count"), (dict(count=2.5), "count"), (dict(columns={}), "columns"),
-    (dict(columns={"tip": ("place", 0, 1)}), "tip"),
-    (dict(columns={"tip": ("number", (0, 1), (2,))}), "tip"),
-    (dict(columns={"tip": ("number", 2, 1)}), "tip"), (dict(columns={"tip": ("number", 0, np.inf)}), "tip"),
-    (dict(columns={"tip": ("unknown", 0, 1)}), "unknown"),
-    (dict(columns={"there": ("whole", 1, 1)}), "there"), (dict(columns={"there": ("number", 0, 1)}), "there"),
-    (dict(line=[0, 1, 1]), "line"), (dict(line=[0, 1.5]), "line"), (dict(frame=0), "frame"),
-    (dict(points={"skin": None}), "skin"),
+    (dict(count=0), "count"), (dict(count=2.5), "count"), (dict(count=(2, 4)), "count"), (dict(count=True), "count"),
+    (dict(range={}), "range"), (dict(range=[PLACE]), "range"), (dict(range={"a tip": PLACE}), "a tip"),
+    (dict(range={"tip": ("place", *PLACE)}), "tip.*least.*greatest"), (dict(range={"tip": 1}), "tip.*least.*greatest"),
+    (dict(range={"tip": (0, 1)}), "tip.*'place' takes 2 or 3"),
+    (dict(range={"tip": ((0, 1), (2,))}, kinds=None), "tip"), (dict(range={"tip": (2, 1)}, kinds=None), "tip"),
+    (dict(range={"tip": (0, np.inf)}, kinds=None), "tip"),
+    (dict(kinds={"tip": "unknown"}), "unknown"), (dict(kinds={"tpi": "place"}), "tpi.*tip"), (dict(kinds="place"), "kinds"),
+    (dict(kinds={"tip": ["place"]}), "tip"),
+    (dict(range={"there": (1, 1)}, kinds=None), "there"), (dict(range={"there": THERE}, kinds={"there": "number"}), "there"),
+    (dict(range={"which": (0, .5)}, kinds=None), "which"),
+    (dict(line=[0, 1, 1]), "line"), (dict(line=[0, 1.5]), "line"), (dict(range={"line": THERE}, kinds=None, line=[0, 1]), "line"),
+    (dict(frame=0), "frame"),
 ])
 def test_unsupported_declarations_name_the_problem(file, given, says):
     with pytest.raises((ValueError, TypeError), match=says):
-        P.ShaderRows(file, "Path", **dict(count=2, columns={"tip": PLACE}) | given)
+        P.ShaderRows(file, "Path", **dict(count=2) | TIP | given)
 
 
-def test_points_are_named_once_and_have_a_pose_in_this_scene(file):
+def ink(file, **given):
+    return P.ShaderRows(file, "Ink", count=2, range={"place": PLACE}, **given)
+
+
+def test_a_mesh_is_a_field_like_any_other_and_holds_for_the_film(file):
     skin = mesh()
-    with pytest.raises(TypeError, match="skin"):
-        P.ShaderRows(file, "Ink", count=2, columns={"place": PLACE}, points={"skin": P.Mesh(np.eye(3), [(0, 1, 2)])})
-    with pytest.raises(ValueError, match="skin"):
-        P.ShaderRows(file, "Ink", count=2, columns={"place": PLACE}, points={"skin": skin}, values={"skin": 1})
+    rows = ink(file, skin=skin, values={"cloth": skin}, amount=1)
+    assert rows.node.points == {"skin": skin.node, "cloth": skin.node} and list(rows.fields) == ["amount"]
+    other = rows.copy()
+    assert other.node is not rows.node and other.node.points == rows.node.points and other.rows.table.makers() == [other.node]
+    with pytest.raises(ValueError, match="skin.*whole film"):
+        rows.set(skin=mesh())
+    with pytest.raises(ValueError, match="skin.*whole film"):
+        rows.skin = mesh()
+    with pytest.raises(AttributeError, match="skin.*mesh.*shader alone"):
+        rows.value("skin")
+    with pytest.raises(AttributeError, match="skin.*mesh.*shader alone"):
+        rows.skin
+
+
+def test_a_mesh_is_named_once_and_has_a_pose_in_this_scene(file):
+    skin = mesh()
+    with pytest.raises(ValueError, match="skin.*twice"):
+        ink(file, skin=skin, values={"skin": 1})
     s = P.Scene()
-    s.add(P.Lines(P.ShaderRows(file, "Ink", count=2, columns={"place": PLACE}, points={"skin": skin})))
+    s.add(P.Lines(ink(file, skin=skin)))
     s.wait(1)
     with pytest.raises(ValueError, match="skin.*scene"):
         s.to_wire()
 
 
+@pytest.mark.parametrize("wrong, says", [
+    (lambda: P.Mesh(np.eye(3), [(0, 1, 2)]), "from_samples"), (P.Sphere, "from_samples"), (P.Dot, "mesh"),
+    (lambda: P.VGroup(P.Dot()), "mesh"), (lambda: P.Group(mesh()), "one mesh"), (lambda: [mesh(), mesh()], "one mesh"),
+    (lambda: mesh().live, "itself"),
+    (lambda: None, "NoneType"),
+])
+def test_what_has_no_posed_points_is_refused_by_the_name_of_its_field(file, wrong, says):
+    with pytest.raises(TypeError, match=rf"ShaderRows\(skin=.*{says}"):
+        ink(file, skin=wrong())
+
+
+def test_an_actor_is_refused_with_the_skins_to_choose_from_and_a_divided_skin_with_what_undoes_it(file):
+    made = str(vrm.Source(small(file.with_suffix(".vrm"))).write(file.parent / "actor"))
+    actor = P.Figure(made, alive=0)
+    with pytest.raises(TypeError, match=r"skin=.*mesh\(\"face\"\)"):
+        ink(file, skin=actor)
+    skin = actor.mesh("face")
+    skin.node.bent = replace(skin.node.bent, mesh=None)  # as of a file whose artist divides its faces
+    with pytest.raises(ValueError, match="skin=.*levels=0"):
+        ink(file, skin=skin)
+
+
+def test_the_words_of_the_table_beside_fields_of_the_same_names(file):
+    file.write_text(file.read_text().replace("Points skin; Points cloth; Eye eye; float amount;", "Points frame; float count, kinds; float range[2]; float line; Points key;"))
+    skin, thing = mesh(), P.Sphere()
+    for word, given in dict(count={}, range={}, frame=dict(frame=thing), line=dict(line=[0, 0]), kinds=dict(kinds={})).items():
+        others = {n: 1 for n in ("count", "range", "frame", "line", "kinds") if n != word}
+        with pytest.raises(ValueError, match=rf"ShaderRows\({word}=.*values="):
+            ink(file, values=others, **given)
+    rows = ink(file, frame=thing, line=[4, 4], kinds={}, key=skin, values=dict(frame=skin, count=1, kinds=2, range=(3, 4), line=5))
+    assert rows.node.frame is thing.node and rows.node.points == {"frame": skin.node, "key": skin.node} and rows.node.key is None
+    assert sorted(rows.fields) == ["count", "kinds", "line", "range"] and len(rows) == 2
+
+
 def test_a_made_place_is_not_a_host_value_a_formula_input_or_a_copy_position(file):
-    rows = P.ShaderRows(file, "Path", count=2, columns={"tip": PLACE}, amount=1)
+    rows = P.ShaderRows(file, "Path", count=2, **TIP, amount=1)
     with pytest.raises(ValueError, match="tip.*shader"):
         rows[0].tip
     with pytest.raises(ValueError, match="tip.*shader"):
@@ -155,25 +223,25 @@ def test_a_made_place_is_not_a_host_value_a_formula_input_or_a_copy_position(fil
 
 
 def test_the_maker_is_not_drawable(file):
-    ink = P.ShaderRows(file, "Path", count=2, columns={"tip": PLACE}, amount=1)
+    ink = P.ShaderRows(file, "Path", count=2, **TIP, amount=1)
     with pytest.raises(TypeError, match="Lines"):
         P.Scene().add(ink)
 
 
 def test_clouds_cannot_treat_made_columns_as_samples(file):
-    ink = P.ShaderRows(file, "Path", count=2, columns={"place": PLACE, "radius": ("number", 0, 1)})
+    ink = P.ShaderRows(file, "Path", count=2, range={"place": PLACE, "radius": (0, 1)})
     with pytest.raises(TypeError, match="shader"):
         P.Cloud(ink.rows)
 
 
 def test_eye_belongs_to_the_view_not_the_director(file):
     with pytest.raises(TypeError, match="Eye"):
-        P.ShaderRows(file, "Ink", count=2, columns={"place": PLACE}, camera=P.Camera())
+        ink(file, camera=P.Camera())
 
 
 def test_the_frame_must_exist_in_the_scene(file):
     s = P.Scene()
-    path = P.ShaderRows(file, "Path", count=2, columns={"tip": PLACE}, frame=P.Sphere(), amount=.5)
+    path = P.ShaderRows(file, "Path", count=2, **TIP, frame=P.Sphere(), amount=.5)
     s.add(P.Lines(path, place="tip"))
     s.wait(1)
     with pytest.raises(ValueError, match="frame.*scene"):
