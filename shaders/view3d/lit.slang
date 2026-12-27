@@ -172,8 +172,14 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
 #endif
     float3 light = 0.0;
     float some = 0.0;
-    [loop] for (uint i = 0u; i < places; ++i) {
-        if (places != 1u) {
+    [loop] for (uint i = 0u; i <= places; ++i) {
+        if (i == places) {  // normals that look away from the eye all over the pixel, as on a cap that shares its corners' with a side
+            if (some > 0.0) break;
+            one = s;
+#ifdef VIEW_LAYERS
+            over = sHeld;
+#endif
+        } else if (places != 1u) {
             const float2 at = placeIn(i) * spread;
             if (!bentTo(s, at, one)) continue;
             one.width = widthInPixel(sBent.width, apart, 0.0);

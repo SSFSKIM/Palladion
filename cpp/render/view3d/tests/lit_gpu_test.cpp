@@ -661,6 +661,33 @@ TEST(LitGpu, AGlintNarrowerThanAPixelIsAsBrightAsItsPlaces) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A polished cap whose corners have its side's normals, which all look away from the eye: it is lit as one that doesn't turn there is.
+TEST(LitGpu, WhatIsPolishedIsLitWhereAllItsNormalsLookAway) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Reader read(*dev);
+  U lit[2] = {}, seen[2] = {};
+  for (const float rough : {.12f, .9f}) {
+    const std::function<void(scene::Draw3&)> cap = [&, rough](scene::Draw3& d) {
+      if (d.kind == scene::Draw3::Kind::Mesh) d.mesh = meshes.away, d.material.metalness = 0, d.material.roughness = rough;
+    };
+    Scene one;
+    one.dress = &cap;
+    const Case ask{.width = 128, .height = 72};
+    std::vector<Pixel> got;
+    ASSERT_NO_FATAL_FAILURE(read(describe(meshes, one, ask.width, ask.height), meshes, ask, got));
+    for (const Pixel& p : got)
+      for (U j = 0; j < 4; ++j)
+        if (p.surface[j] != 0) ++seen[rough > .5f], lit[rough > .5f] += p.samples[j][4] + p.samples[j][5] + p.samples[j][6] > 0;
+  }
+  std::printf("[lit] a cap with its side's normals: %u of %u samples have light, rough %u of %u\n", lit[0], seen[0], lit[1], seen[1]);
+  EXPECT_GT(seen[0], 200u);
+  EXPECT_EQ(seen[0], seen[1]);
+  EXPECT_EQ(lit[0], lit[1]);
+  EXPECT_GT(lit[1], 0u);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
   PLD_GPU_OPEN(dev, tk::options());
   const Meshes meshes;
