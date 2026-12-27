@@ -42,7 +42,7 @@ class Along:
     # -- a play ------------------------------------------------------------------------------------
     def begin(self, play, leaves, order) -> None:
         """Before `play` is taken: what goes along from the film's start, and what goes where updaters take it."""
-        self._leaves, self._order, self._done = leaves, order, set()
+        self._leaves, self._order, self.done = leaves, order, set()
         if len(FIRST) > len(self.begun):  # of whatever film: those of this one have to do with what it plays
             state = self.state
             its = {id(x) for leaf in leaves for h in _operands(leaf.item) for x in reachable([h])}
@@ -235,14 +235,14 @@ class Along:
         """What all that takes another's place, or another shape, with `leaf` makes of who goes along with what (`holding.after`)."""
         state, moments = self.state, self.state.facts.members.moments
         its = [x for x in self._leaves if x is leaf or x.item._reshapes is not None and self._together(x, leaf)]
-        shaped = [x for x in its if x.item._reshapes is not None and id(x) not in self._done]
+        shaped = [x for x in its if x.item._reshapes is not None and id(x) not in self.done]
         items = {id(leaf.item)} if swaps(leaf.item) or leaf.item._reshapes is None else {
             id(x.item) for x in self._leaves if swaps(x.item) and self._together(x, leaf)}
         changes = [c for m in moments if any(c.went and id(c.item) in items for c in m.changes) for c in m.changes
-                   if c.went and id(c) not in self._done]
+                   if c.went and id(c) not in self.done]
         if not changes and not shaped:
             return
-        self._done.update(map(id, (*changes, *shaped)))
+        self.done.update(map(id, (*changes, *shaped)))
         ids = [(x.item, {id(h) for h in reachable([state.stands(x.item._reshapes)])}) for x in shaped]
         held = [(h, x) for h in self.all for x in h.what]
         got = after([(x, h.to, h.its) for h, x in held], changes, ids)
