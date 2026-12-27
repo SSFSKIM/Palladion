@@ -529,10 +529,10 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
 float3 widthNear(int2 p) {
     const int2 t = (p - 2) >> 2, last = int2(blocks()) - 1;
     float3 sum = 0.0, all = 0.0;
-    for (int y = 0; y < 2; ++y)
-        for (int x = 0; x < 2; ++x) {
+    for (int y = -1; y < 3; ++y)
+        for (int x = -1; x < 3; ++x) {
             const int2 q = clamp(t + int2(x, y), 0, last);
-            const float2 d = 1.0 - abs((float2(p) + .5) / 4.0 - (float2(q) + .5));
+            const float2 d = saturate(1.0 - abs((float2(p) + .5) / 4.0 - (float2(q) + .5)));
             const float3 v = edgeAt(q), w = max(d.x * d.y, 1e-3) * select(v > 0.0, float3(1.0), float3(0.0));
             sum += v * w, all += w;
         }
