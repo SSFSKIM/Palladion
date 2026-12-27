@@ -133,7 +133,7 @@ class LastScene {
     }
     if (here) try {
         auto open = opened_scene(from.file);
-        auto footage = media::openFootage(*open->container().package(), blobs_);
+        auto footage = media::openFootage(open->packages(), blobs_);
         opened.set_value(std::make_shared<source::SceneWorkers>(std::move(open), brought, scene_name(from.file.path), std::move(ahead), std::move(footage)));
       } catch (...) {
         opened.set_exception(std::current_exception());

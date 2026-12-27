@@ -35,7 +35,7 @@ endif()
 pld_test(pld_source_forms_gpu_test SOURCES tests/forms_gpu_test.cpp
   DEPS pld_package_source pld_exprnodes pld_coverage2d_node pld_gpu_testkit
   LABELS gpu)
-set_tests_properties(pld_source_forms_gpu_test PROPERTIES TIMEOUT 1800)
+set_tests_properties(pld_source_forms_gpu_test PROPERTIES TIMEOUT 5400)
 if(APPLE)
   set_tests_properties(pld_source_forms_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")

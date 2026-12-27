@@ -15,6 +15,7 @@
 
 #include "../../tools/cli.h"
 #include "palladion/eval/opened_package.h"
+#include "palladion/reference/scene_picture.h"
 #include "palladion/reference/flat_frame.h"
 #include "palladion/reference/image.h"
 #include "palladion/reference/picture.h"
@@ -60,6 +61,7 @@ int main(int argc, char** argv) {
       if (only.size() != std::size_t(width) * std::size_t(height)) throw std::runtime_error("--only has another size");
     }
     const auto start = std::chrono::steady_clock::now();
+    refuse_effects(opened->container(), evaluator->evaluate(evaluator->grid().frame_start(frame)));
     const FlatFrame f = draw_flat(opened->container(), *evaluator, frame, shutter, width, height, tolerance,
                                   only.empty() ? nullptr : only.data(), threads);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

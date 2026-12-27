@@ -28,11 +28,14 @@ class Formula {
   struct At {
     Vec point, normal;  // the normal towards the front, unit
     double value = 0;   // the number its colour is read by, where it has one
+    Vec lit{};          // the normal that it is lit by, on the same side, where that is another
+    const Vec& lit_by() const { return dot(lit, lit) > 0 ? lit : normal; }
   };
   virtual ~Formula() = default;
   virtual At at(double u, double v) const = 0;
   /// The point and its two derivatives.
   virtual std::array<Vec, 3> moves(double u, double v) const = 0;
+  virtual Vec point(double u, double v) const { return moves(u, v)[0]; }
   /// Whether the surface has the place (u, v).
   virtual bool has(double, double) const { return true; }
 };
@@ -295,17 +298,25 @@ struct Fill {
     Sent sent{};
   };
   std::vector<Place> places;
+  /// How much of it a surface gets: by the page as it was until 27 December 2026 (`measured-1`), or as it is since (`measured-2`), by which a
+  /// surface never gets more than would arrive with all of it open, and may get nothing.
+  enum class Rule : std::uint8_t { First, Second } rule = Rule::Second;
   bool some() const { return largest(radiance) > 0 || !places.empty(); }
   /// The places' numbers at a point, the nearer ones' most.
   Sent sent(const Vec& at) const;
-  /// What of them comes along the way `to`, to what mirrors.
+  /// What of them comes along the way `to`, to what mirrors: at least 0.3 of what comes from all round alike, as the first rule has it of all
+  /// and the second of threads and mists.
   static Vec along(const Sent& sent, const Vec& to);
+  /// By the second rule, to a lobe of the width `alpha` about the normal `n`.
+  static Vec along(const Sent& sent, const Vec& to, const Vec& n, double alpha);
+  /// And the share of that by how much of even light arrives there at all.
+  static double opened(double open) { return std::clamp(open / 0.4, 0.0, 1.0); }
   /// What an even surface of the colour `color` gets of both, times 1 / its colour: `open` of even light arrives there, and
-  /// from about `toward`.
-  Vec even(const Sent* sent, double open, const Vec& toward, const Vec& color) const;
+  /// from about `toward`; `normal` is the surface's.
+  Vec even(const Sent* sent, double open, const Vec& toward, const Vec& normal, const Vec& color) const;
   /// The same where of each colour another share arrives, as past clear things that are dyed.
-  Vec even(const Sent* sent, const Vec& open, const std::array<Vec, 3>& toward, const Vec& color) const {
-    return {even(sent, open.x, toward[0], color).x, even(sent, open.y, toward[1], color).y, even(sent, open.z, toward[2], color).z};
+  Vec even(const Sent* sent, const Vec& open, const std::array<Vec, 3>& toward, const Vec& normal, const Vec& color) const {
+    return {even(sent, open.x, toward[0], normal, color).x, even(sent, open.y, toward[1], normal, color).y, even(sent, open.z, toward[2], normal, color).z};
   }
 };
 
@@ -344,6 +355,7 @@ struct World {
   /// lights surfaces too, and takes from what lights them; else it does neither.
   std::vector<Density> air;
   std::vector<Line> lines;  // seen by the eye alone
+  bool stands_apart = false;  // stand_apart has seen to it
   Sky sky;
   Fill fill;
   /// What surfaces mirror of the two, where that is other light than what their matte parts are given.
@@ -369,6 +381,11 @@ struct World {
     std::uint64_t seed = 0;
   } thrown;
 };
+
+/// What stands on something else has air under it: where the faces of a clear body lie on a thing that is none, but for a hair, they are taken
+/// back into it by about as much. So light comes out before it meets the thing, whatever rounding makes of the two. What a clear body
+/// wets lies in it. Two clear ones that share a face stay joined.
+void stand_apart(World& world);
 
 /// What several instants of a scene have in common: a tree for each shape that moves, and one of all that never does.
 class Trees {
@@ -431,6 +448,13 @@ class Stage {
   static constexpr std::uint32_t kStores = 32;
   /// Of the picture's point (x, y), both 0 to 1 from its top left corner, `aspect` its width over its height.
   Seen see(double x, double y, double aspect, const Point& point, const Search& search, std::vector<Layer>* layers = nullptr) const;
+  /// The first opaque thing that the eye sees at a place of the picture, by a lens without width: how deep it lies, and its true
+  /// surface's normal; at 0 there is none.
+  struct Front {
+    double depth = 0;
+    Vec normal;
+  };
+  Front front(double x, double y, double aspect) const;
   /// Whether something that shows a colour of its own may stand before light.
   bool layered() const { return layered_; }
 
@@ -449,6 +473,7 @@ class Stage {
     Meeting surface;
     double x, y;     // of a card's own space
     double opacity;  // of a body
+    double first = 0;    // where the nearest of those that it touches lies, itself perhaps
     int face = kNoFace;  // of a clear body: which of the faces along the ray; or that the ray begins in one
     static constexpr int kNoFace = -1, kWithin = -2;
   };
@@ -516,11 +541,17 @@ class Stage {
   /// With so many mirrored steps, of World::steps.
   Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search, int steps) const;
   /// Puts the cards that `ray` meets, or those of them that surfaces mirror, as far as `end` to what it met, and all in the order in which it is seen.
-  void put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const;
+  void put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met, bool eyes = false) const;
+  /// So near one another along a ray two surfaces touch: 1/256 of a pixel across the surface with this normal, or 2^-18 of the depth. Of a
+  /// ray that isn't the eye's the pixel is one of the same angle, seen from where the ray begins.
+  double near_to(const Vec& normal, const Ray& ray, double at, bool eyes) const;
+  double near_to(const Met& met, const Ray& ray, bool eyes) const;
+  /// By depth, and of those that touch the later draw in front.
+  void lay(const Ray& ray, bool eyes, std::vector<Met>& met) const;
   /// All that a ray from the camera's near clip meets as far as the nearest opaque thing, in the order in which it is seen, and how far that is.
   /// And, with `faces`, the clear faces before that, as far as one that turns the way.
   double before_eye(const Ray& seen, const Eye& eye, std::vector<Met>& met, Faces* faces = nullptr) const;
-  bool hides(const Met& met, const Strip& strip) const;
+  bool hides(const Met& met, const Ray& seen, const Strip& strip) const;
   /// What the surfaces before a line let through of it, along the ray from the near clip to its own place.
   double lets(const Ray& seen, const Eye& eye, const Strip& strip) const;
   /// What shows of `met` towards `v`: `opacity` is a card's too, and with `display` only the spot's colour counts. False
@@ -607,7 +638,14 @@ class Stage {
   };
   Around around(const Spot& spot, const Vec& way, bool lamps = false, bool matte = false) const;
   /// What a surface's even part gets of the fill and of what surfaces send on.
-  Vec filled(const Spot& s, std::uint64_t seed) const;
+  struct Filled {
+    Vec even;             // in the place of a radiance from all round
+    Vec stated;           // of that what isn't sent on by surfaces, where a cloth asks
+    Vec opened{1, 1, 1};  // Fill::opened, for what mirrors
+  };
+  Filled filled(const Spot& s, std::uint64_t seed) const;
+  /// The longest edge of a triangle that is met, in the world.
+  double edge(const Meeting& meeting) const;
   bool own_grain(const Spot& spot, const Vec& way, const Meeting& meeting) const;
   /// Calls `met(Meeting, reach)` for all that a ray meets of every body, as Tree::walk does, with the body's place among
   /// the world's bodies; and for the faces of those that are cut.

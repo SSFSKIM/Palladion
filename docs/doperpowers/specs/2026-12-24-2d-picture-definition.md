@@ -61,6 +61,19 @@ A segment with a point that is not finite is left out and the rest is drawn. The
 
 `LatticeLines` is drawn as the schema's text says, from the node's and the view's transforms, and not from the path that `evaluate()` gives, which is what reads are taken on.
 
+## An author's effects on the whole picture
+
+What a package's own shaders do to the frame (`Composition.effects`), step 5 of [the finish](2026-12-26-c4-finish.md)'s order. The module that they are written against (`palladion.shader`, in every package) says what each is given; these are the numbers it leaves open (`C12-package-shaders`, 2026-12-26).
+
+- *An effect is a function of the finished picture's pixels,* asked once for each, at its centre, and not at points in it. `FramePoint.step` is that frame's pixel, so what `resolved` fades it fades here too. It gets the pixel's mean as linear light over sRGB's primaries, held to nothing, on PQ too; the colour goes on to the bend as it answers.
+- *Which and when:* those whose `Visible` isn't 0 at the frame's opening, one after another in the list's order, with the values of that instant for the whole shutter. A field with a `[Range]` is held to it, an integer takes the nearest, a `[Color]` arrives as light.
+- *Alpha* is 1 on the way into the first; its answer's alpha goes on to the next pass and the next effect, and the last one's counts nowhere.
+- *Between two effects and between two passes* nothing is rounded (the engine keeps 16-bit floats there), but a number past 65504 on either side of 0 is held there, which is their largest.
+- *A filter's reach* is `ceil(p − 0.0001)` pixels, 0 to 16384, where `p` is `ShaderReach` in pixels, or in the frame's units over a pixel's side. A `load` farther off reads at the reach's edge, each axis for itself, and then at the frame's.
+- *`Picture.sample`, and a `Tex2D` read at a place:* the four nearest texels in straight lines, exactly, with the sampler's rule past an edge, and no smaller copies. A `[Color]` texture is made light before it is mixed.
+- *In a scene that never has a finish* what is fixed to the frame lies under the effects with all else. In one that has a finish at some time it lies over them in every frame.
+- An answer that is no finite number is undefined and not judged. In the exact picture it stays none.
+
 ## Over 3D
 
 As root `I4` says, with its bound where `Plus` leaves more colour than alpha.

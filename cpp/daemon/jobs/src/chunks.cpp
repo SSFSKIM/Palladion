@@ -244,7 +244,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
                    " are not all of this package, which has " + std::to_string(facts.frames));
   const Drawn drawn = path_of({q, "chunk_plan", packages, r.settings(), sink, r.bits(), mixing, r.passages()}, r.renderer(), r.cache_write(), true);
   if (!drawn.refused.empty()) d.add(ir::code("FRAME_LOOP_REFUSED"), drawn.refused);
-  tell_shadows(q, facts, drawn.by == kLoop, d);
+  tell_shadows(q, facts, drawn.by == kLoop, d), tell_looks(facts, drawn.by == kLoop, d);
   const ChunkMaker& maker = drawn.path->maker();
   const media::VideoFormat& format = maker.format;
   std::vector<PackagePlan> plans;
@@ -523,7 +523,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   }
   if (!unfinished) {  // once, whatever the film made room for
     plan->report_loose(d);
-    for (const ChunkPackage& p : *packages) tell_shadows(q, p.facts, true, d);
+    for (const ChunkPackage& p : *packages) tell_shadows(q, p.facts, true, d), tell_looks(p.facts, true, d);
   }
   const auto hurt = fbb.CreateVectorOfStrings(damaged);
   const auto by = W::CreateChunkMakerDirect(fbb, epoch.c_str(), maker.preset_key.hex().c_str(), maker.format.width, maker.format.height,
