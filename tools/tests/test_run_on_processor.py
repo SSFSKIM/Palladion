@@ -16,6 +16,7 @@ if "--gtest_list_tests" in sys.argv:
 case = sys.argv[-1].removeprefix("--gtest_filter=")
 assert os.environ["PALLADION_GPU_EXECUTOR"] == "lavapipe" and os.environ["PALLADION_GPU_SHARE_MEMORY"] == "1" and os.environ["OWN"] == "a=b"
 if case == "Rays.Miss" or case.startswith("Formula"): sys.exit(1)
+if case == "Rays.Meet" and os.environ.get("PALLADION_GPU_FILL_LIVES") not in (None, "0xDEADBEEF"): sys.exit(1)
 if case == "Rays.Hang": time.sleep(60)
 if case == "Rays.Fault": os.abort()
 if case == "Forms/Of.Each/0": print("[  SKIPPED ] 1 test, listed below:")
@@ -24,7 +25,7 @@ if case == "Forms/Of.Each/0": print("[  SKIPPED ] 1 test, listed below:")
 
 def run(tmp_path, *more):
     build = tmp_path / "bin"
-    build.mkdir()
+    build.mkdir(parents=True)
     suite, ctest, icd = build / "suite", build / "ctest", build / "icd.json"
     suite.write_text(SUITE.format(python=sys.executable))
     tests = [{"name": "pld_rays_gpu_test", "command": [str(suite)], "properties": [{"name": "ENVIRONMENT", "value": ["OWN=a=b", "PALLADION_GPU_EXECUTOR=vulkan"]}]}, {"name": "not built"}]
@@ -51,6 +52,11 @@ def test_the_cases_asked_for_alone(tmp_path):
     r = run(tmp_path, "-T", "Meet|Of")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "2 of 2 well" in r.stdout
+
+
+def test_a_fill_reaches_the_cases(tmp_path):
+    assert run(tmp_path, "-T", "Meet", "--fill").returncode == 0
+    assert "failed: pld_rays_gpu_test Rays.Meet" in run(tmp_path / "other", "-T", "Meet", "--fill", "7").stdout
 
 
 def test_a_case_nobody_has_is_no_success(tmp_path):
