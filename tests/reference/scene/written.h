@@ -145,10 +145,11 @@ class Code {
     std::string path, text;  // the path as an import finds it
   };
   struct Field {
-    enum class Type : std::uint8_t { Float, Int, Uint, Bool, Texture, Whole, Sampler, Grid, Points, Eye } type = Type::Float;  // Whole: a texture of whole numbers; the last two only of what makes rows
+    enum class Type : std::uint8_t { Float, Int, Uint, Bool, Texture, Whole, Sampler, Grid, Points, Eye, Formula } type = Type::Float;  // Whole: a texture of whole numbers; Points and Eye only of what makes rows
     std::string name;
     unsigned size = 1, elements = 1;
-    unsigned axes = 0;  // of a Grid
+    unsigned axes = 0;  // of a Grid; of a Formula how many numbers it takes
+    bool color = false;  // of a Formula: it gives colours, encoded, which arrive as light
   };
   struct Sampler {
     bool smooth = true;
@@ -159,11 +160,14 @@ class Code {
     bool color = false;  // its colours arrive as light
     std::shared_ptr<const Numbers> numbers = {};  // in place of the image
   };
+  /// What a Formula answers, up to four numbers, at the four that it is asked at.
+  using Formula = std::function<void(const double* at, double* out)>;
   struct Values {
     std::vector<double> numbers;  // of the fields of numbers, in their order
     std::vector<Texture> textures;
     std::vector<Sampler> samplers;
     std::vector<std::shared_ptr<const Grid>> grids;
+    std::vector<Formula> formulas = {};  // in the order of the fields
   };
   /// What a texture's texel is stored as.
   struct Texel {

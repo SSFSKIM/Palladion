@@ -1422,6 +1422,133 @@ def test_lines_in_space(tmp_path):
         assert np.allclose(moving(blur, smear), shown(.5 * share.reshape(8, 200).mean(1)), atol=8e-3), (blur, smear)
 
 
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_a_shader_that_asks_a_formula(tmp_path):
+    # What the script says once, and what the same rule makes of the same numbers in the shader's own words.
+    (tmp_path / "look.slang").write_text("""
+import palladion.shader;
+struct Asks : IPaintedSurface {
+    struct Params { [Color] Formula2<float3> tint; Formula4<float> much; Formula1<float2> unused; float x; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        return shown(p.unused.given ? float3(1.0, 0.0, 1.0) : p.tint.at(at.own.xy) * p.much.at(float4(at.own.xy, 3.0, 4.0)));
+    }
+};
+struct Says : IPaintedSurface {
+    struct Params { float x; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const float2 o = at.own.xy;
+        return shown(linear(float3(0.5 + 0.1 * p.x * o.x, 0.5 + 0.1 * o.y, 0.25)) * (0.5 + 0.05 * sin(o.x + 3.0) * p.x + 0.01 * (4.0 - o.y)));
+    }
+};
+""")
+    seen = []
+    for name, more in (("Asks", "tint=lambda a, b: (.5 + .1 * x.value * a, .5 + .1 * b, .25), much=lambda a, b, c, d: .5 + .05 * P.expr.sin(a + c) * x.value + .01 * (d - b), unused=None, "), ("Says", "")):
+        package = built(tmp_path / name, f"""
+import palladion as P
+x = P.ValueTracker(0)
+scene = P.Scene(fps=4, background="#000000")
+scene.camera.finish = None
+scene.add(P.Box(5, 5, .1, material=P.ShaderMaterial("../look.slang", "{name}", {more}x=x.value)))
+scene.play(x.animate.set_value(1), run_time=1, rate_func=P.linear)
+P.run(scene)
+""")
+        out = tmp_path / ("of " + name)
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "2", "--shutter", "8", "--size", "32x18", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+        seen.append(np.fromfile(out / "picture.f32", "<f4").reshape(18, 32, 3))
+    assert seen[0].max() > .4 and seen[0].std() > .05 and np.allclose(*seen, atol=1e-4), np.abs(seen[0] - seen[1]).max()
+
+
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_rows_that_a_shader_makes(tmp_path, monkeypatch):
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    (tmp_path / "ink.slang").write_text("""
+import palladion.shader;
+// A line that stands off a sheet, one point of which goes while x passes a half.
+struct Crease : IDataRow {
+    struct Params { Points skin; float x; float lift; };
+    struct Row { float3 place; float width; uint there; };
+    static const uint run = 3;
+    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
+        for (int i = 0; i < run; ++i) {
+            const int k = int(at.run * run) + i;
+            const PosedPoint q = p.skin.at(k);
+            Row r;
+            r.place = q.place + p.lift * q.normal; r.width = 1.0 + float(k % 2); r.there = k == 4 && p.x > 0.5 ? 0u : 1u;
+            if (k == 1) { r.there = 0u; r.place = float3(0.0); rows.put(i, r); r.there = 1u; r.place = q.place + p.lift * q.normal; }
+            rows.put(i, r);
+        }
+    }
+};
+// Dots that stand at places of the frame, before the eye by three metres and more, as bright as x.
+struct Seen : IDataRow {
+    struct Params { Eye eye; float x; };
+    struct Row { float3 place; float4 color; uint there; };
+    static const uint run = 1;
+    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
+        if (at.run == 2u) return;
+        const float2 to = at.run == 0u ? float2(0.5, 0.25) : float2(-1.25, -0.5);
+        const EyeRay ray = p.eye.ray(to);
+        Row r;
+        r.place = ray.from + (3.0 + float(at.run)) * ray.towards; r.color = float4(float3(p.x), 1.0);
+        r.there = all(abs(p.eye.seen(r.place).xy - to) < 1e-3) ? 1u : 0u;
+        rows.put(r);
+    }
+};
+""")
+    scene = """
+import numpy as np
+import palladion as P
+x = P.ValueTracker(0)
+scene = P.Scene(fps=4, background="#000000")
+scene.camera.finish = None
+scene.camera.set(look_at=(0, 0, 0), distance=8, azimuth=-50 * P.DEGREES, elevation=60 * P.DEGREES)
+at = np.array([(k - 2.5, (-1.) ** k * .5, 0) for k in range(6)])
+def cloth():
+    # Uncovered by its own number: the packed mesh has an order of its own.
+    c = P.Mesh.from_samples(1, dict(place=np.stack([at, at + (0, 1, 0)]), velocity=np.tile((0., 1., 0.), (2, 6, 1)), normal=np.tile((0., 0., 1.), (2, 6, 1))),
+                            [(0, 2, 1), (1, 2, 3), (2, 4, 3), (3, 4, 5)], exact=True, color="#101010", roughness=1)
+    return c.rotate(.4, axis=(1, 2, 3)).shift((.3, -.2, .5))
+%s
+scene.play(x.animate.set_value(1), run_time=.25, rate_func=P.linear)
+scene.wait(1)
+P.run(scene)
+"""
+
+    def picture(name, content, *options):
+        package = built(tmp_path / name, scene % content)
+        out = tmp_path / ("of " + name)
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--size", "32x18", "--threads", "2", "--out", out, "--look", "none", "--unchecked", "--blobs", str(tmp_path / "blobs"), *options],
+                             capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+        return np.fromfile(out / "picture.f32", "<f4").reshape(18, 32, 3)
+
+    exact = ("--shutter", "exact", "--angle", "360", "--tolerance", ".5")
+    lines = "stroke_width=40, color=P.WHITE"
+    by_shader = f"""c = cloth(); scene.add(c)
+scene.add(P.Lines(P.ShaderRows("../ink.slang", "Crease", count=6, range={{"place": ((-9,) * 3, (9,) * 3), "width": (0, 1.5), "there": (0, 1)}}, skin=c, frame=c, x=x.value, lift=.25), {lines}))"""
+    by_hand = f"""c = cloth(); scene.add(c)
+l = P.Lines(P.Rows(6, place=lambda r: (r.number - 2.5, P.expr.where(r.number % 2 < 1, .5, -.5) + P.expr.time(), .25), width=[1, 1.5] * 3,
+                   shown=lambda r: P.expr.where((r.number > 3.5) & (r.number < 4.5) & (x.value > .5), 0, 1)), {lines})
+scene.add(l.rotate(.4, axis=(1, 2, 3), about_point=P.ORIGIN).shift((.3, -.2, .5)))"""
+    for frame in ("0", "2"):
+        a, b = (picture(name, content, "--frame", frame, *exact) for name, content in (("made", by_shader), ("hand", by_hand)))
+        assert a.max() > .5 and np.allclose(a, b, atol=6e-3), (frame, np.abs(a - b).max())
+    # In the half heights of the frame that a script of the frame has: the pixels nine high from the middle, and what shines in them the mean of x.
+    seen = picture("eye", """rows = P.ShaderRows("../ink.slang", "Seen", count=3, range={"place": ((-99,) * 3, (99,) * 3), "color": ((0,) * 4, (1,) * 4), "there": (0, 1)}, kinds={"color": "light"},
+                    line=[0, 1, 2], x=x.value)
+scene.add(P.Lines(rows, stroke_width=60))""", "--frame", "0", *exact)
+    y, x = 9 - .25 * 9, 16 + .5 * 9
+    assert np.allclose(seen[int(y), int(x)], encoded(.5), atol=1e-2) and np.allclose(seen[int(9 + .5 * 9), int(16 - 1.25 * 9)], encoded(.5), atol=1e-2)
+    light = np.where(seen <= .04045, seen / 12.92, ((seen + .055) / 1.055) ** 2.4)[:, :, 0]
+    places = np.arange(32) + .5
+    assert np.isclose((light[:, 16:] * places[None, 16:]).sum() / light[:, 16:].sum(), x, atol=.05) and np.isclose((light[:, 16:].sum(1) * places[:18]).sum() / light[:, 16:].sum(), y, atol=.05)
+
+
 def test_the_finish(tmp_path):
     # An even sheet: twice the light, and more contrast about a middle grey. What is fixed to the frame lies over it as it is.
     import palladion as P

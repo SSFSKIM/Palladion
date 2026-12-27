@@ -76,6 +76,21 @@ struct Given {
   void* const* textures;
   void* const* samplers;
   const void* beside;  // of a painted surface what arrives; of a pass the texture of the one before, and of a frame's then the frame
+  const void* formulas;
+};
+/// The formulas of a shader, by whose first member its code asks them.
+struct Asks {
+  void (*call)(const void*, int, const float*, float*) = [](const void* self, int which, const float* x, float* out) {
+    const Asks& a = *static_cast<const Asks*>(self);
+    const std::array<double, 4> at{x[0], x[1], x[2], x[3]};
+    std::array<double, 4> v{};
+    a.of[std::size_t(which)](at.data(), v.data());
+    if (a.color[std::size_t(which)])
+      for (std::size_t k = 0; k < 3; ++k) v[k] = decode(v[k]);
+    for (std::size_t k = 0; k < 4; ++k) out[k] = float(v[k]);
+  };
+  std::vector<Code::Formula> of;
+  std::vector<char> color;
 };
 
 // The answer's fields as they are, which the module keeps from other modules.
@@ -109,7 +124,7 @@ Arriving arriving(ArrivingWords* w) {
     return a;
 }
 )";
-constexpr const char* kGiven = "struct Given { uint* words; Tex2D* textures; Sampler* samplers; void* beside; };\n";
+constexpr const char* kGiven = "struct Given { uint* words; Tex2D* textures; Sampler* samplers; void* beside; uint* formulas; };\n";
 // In place of the module's: our own two textures, one that is asked by a place, in its bits, and one by a sample's number.
 constexpr const char* kGrid = R"(public struct FieldGrid {
     internal Tex2D places, samples;
@@ -182,6 +197,20 @@ constexpr const char* kRowsCaller = R"(
 struct Told { uint run, runs, seed, asks; };
 struct Answered { uint4 v; };
 )";
+// In place of the module's: a formula is worked out by who holds it, `of`. One that isn't given has none.
+constexpr const char* kFormula = R"(float4 exact_formula(uint* of, int which, float4 x) { __target_switch { case cpp: __intrinsic_asm "exact_formula"; } }
+public struct FormulaCall {
+    internal uint* of;
+    internal int held;  // one more than which, so that nothing is none
+    internal property int which { get { return held - 1; } }
+    public __init(int which) { this.held = which + 1; this.of = nullptr; }
+    public __init(int which, uint* of) { this.held = which + 1; this.of = of; }
+    internal float4 at(float4 x) { return held > 0 ? exact_formula(of, held - 1, x) : float4(0.0); }
+}
+public void exact_give<T : IFieldValue>(inout Formula1<T> f, int k, uint* of) { f = Formula1<T>(FormulaCall(k, of)); }
+public void exact_give<T : IFieldValue>(inout Formula2<T> f, int k, uint* of) { f = Formula2<T>(FormulaCall(k, of)); }
+public void exact_give<T : IFieldValue>(inout Formula3<T> f, int k, uint* of) { f = Formula3<T>(FormulaCall(k, of)); }
+public void exact_give<T : IFieldValue>(inout Formula4<T> f, int k, uint* of) { f = Formula4<T>(FormulaCall(k, of)); })";
 constexpr const char* kPaintCaller = R"(
 struct Told { float2 at, at_x, at_y, box, box_x, box_y; uint seed; };
 struct Answered { uint4 v; };
@@ -231,6 +260,13 @@ struct Ours : ITexture {
   void Sample(SamplerState s, const float* at, void* out, size_t size) override { SampleLevel(s, at, 0, out, size); }
   void SampleLevel(SamplerState s, const float* at, float, void* out, size_t size) override { float o[4]; read(of, s.state, at[0], at[1], o); memcpy(out, o, size < 16 ? size : 16); }
 };
+static Vector<float, 4> exact_formula(uint32_t* of, int which, Vector<float, 4> x) {
+  float at[4] = {x.x, x.y, x.z, x.w}, o[4];
+  (*reinterpret_cast<void (*const*)(const void*, int, const float*, float*)>(of))(of, which, at, o);
+  Vector<float, 4> v;
+  v.x = o[0], v.y = o[1], v.z = o[2], v.w = o[3];
+  return v;
+}
 #define Texture2D Whole2D
 #include "code.cpp"
 #undef Texture2D
@@ -441,6 +477,7 @@ struct Code::Held {
   std::vector<std::unique_ptr<const Read>> reads;
   std::vector<Sampler> samplers;
   std::vector<void*> textures, states;
+  Asks asks;
   Held() = default;
   Held(const Held&) = delete;
   ~Held() {
@@ -452,7 +489,7 @@ struct Code::Held {
     textures.push_back(texture(*reads.back()));
   }
   void ask(const void* beside, void* told, void* answered) const {
-    Given given{words.data(), textures.data(), states.data(), beside};
+    Given given{words.data(), textures.data(), states.data(), beside, &asks};
     code->ask(&given, told, answered);
   }
 };
@@ -519,6 +556,27 @@ struct AskedWithin : Written {
 };
 }  // namespace
 
+namespace {
+/// The fields of the type's Params that a formula may be given for, by its declaration.
+std::vector<std::string> formulas_named(const std::vector<Code::File>& files, const std::string& type) {
+  std::vector<std::string> out;
+  for (const Code::File& f : files) {
+    std::smatch at;
+    if (!std::regex_search(f.text, at, std::regex("\\bstruct\\s+" + type + "\\b"))) continue;
+    const std::size_t params = f.text.find("struct Params", std::size_t(at.position())), end = params == std::string::npos ? params : f.text.find('}', params);
+    if (end == std::string::npos) continue;
+    const std::string body = std::regex_replace(f.text.substr(params, end - params), std::regex("//[^\n]*"), "");
+    const std::regex declares("\\bFormula[1-4]\\s*<\\s*float[2-4]?\\s*>\\s*([\\w\\s,]+);"), word("\\w+");
+    for (std::sregex_iterator k(body.begin(), body.end(), declares), none; k != none; ++k) {
+      const std::string names = (*k)[1];
+      for (std::sregex_iterator n(names.begin(), names.end(), word); n != none; ++n) out.push_back(n->str());
+    }
+    return out;
+  }
+  return out;
+}
+}  // namespace
+
 std::string Code::compiler() {
   static const std::string version = [] {
     std::string said;
@@ -546,6 +604,13 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
     const std::size_t from = text.find("public struct FieldGrid {"), to = from == std::string::npos ? from : text.find("\n}", from);
     if (to == std::string::npos) throw Refused("a shader that reads numbers on a grid, by a module that keeps them in another way");
     text.replace(from, to + 2 - from, kGrid);
+  }
+  // A field for a formula may be left without one, which the package then says nothing of.
+  const bool asks = std::ranges::any_of(files, [](const File& f) { return std::regex_search(f.text, std::regex("\\bFormula[1-4]\\s*<")); });
+  if (asks) {
+    const std::size_t from = text.find("public struct FormulaCall {"), to = from == std::string::npos ? from : text.find("\n}", from);
+    if (to == std::string::npos) throw Refused("a shader that asks a formula, by a module that asks it in another way");
+    text.replace(from, to + 2 - from, kFormula);
   }
   if (rows) {
     const auto other = [] { return Refused("a shader that makes rows, by a module that gives them in another way"); };
@@ -602,9 +667,16 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   if (kind == Kind::Passes || kind == Kind::FramePasses)
     caller += "int2 sized<T : IPassSize>(T.Params p, Pass pass, int2 extent) { return T.size(p, pass, extent); }\n";
   caller += "export __extern_cpp void exact_call(Given* g, Told* t, Answered* o) {\n    " + type + ".Params p;\n";
-  std::size_t word = 0, textures = 0, samplers = 0, meshes = 0;
+  if (asks)  // one that isn't given answers so
+    for (const std::string& name : formulas_named(files, type))
+      if (std::ranges::none_of(fields_, [&](const Field& f) { return f.type == Field::Type::Formula && f.name == name; })) caller += "    exact_give(p." + name + ", -1, g.formulas);\n";
+  std::size_t word = 0, textures = 0, samplers = 0, meshes = 0, formulas = 0;
   if (rows) caller += "    if (t.asks == 1u) { o.v = uint4(uint(" + type + "::run), 0u, 0u, 0u); return; }\n    Beside* beside = (Beside*)g.beside;\n";
   for (const Field& f : fields_) {
+    if (f.type == Field::Type::Formula) {
+      caller += "    exact_give(p." + f.name + ", " + std::to_string(formulas++) + ", g.formulas);\n";
+      continue;
+    }
     if (f.type == Field::Type::Points || f.type == Field::Type::Eye) {
       const std::string k = std::to_string(meshes);
       if (!rows || f.elements != 1) throw Refused("a shader that is given the points of a mesh or the eye, and makes no rows");
@@ -750,6 +822,7 @@ void Code::hold(Held& out, Values values) const {
       out.words.push_back(grid->weighed);
       out.reads_by(std::make_unique<const Gridded>(grid, true)), out.reads_by(std::make_unique<const Gridded>(grid, false));
     } else if (f.type == Field::Type::Sampler) samplers += f.elements;
+    else if (f.type == Field::Type::Formula) out.asks.color.push_back(f.color);
     else if (f.type != Field::Type::Points && f.type != Field::Type::Eye)
       for (unsigned k = 0; k < f.size * f.elements; ++k) {
         if (at == values.numbers.size()) throw std::runtime_error("a shader given fewer numbers than it has");
@@ -760,6 +833,8 @@ void Code::hold(Held& out, Values values) const {
         else out.words.push_back(v != 0);
       }
   }
+  out.asks.of = std::move(values.formulas);
+  if (out.asks.of.size() != out.asks.color.size()) throw std::runtime_error("a shader given other formulas than it has");
   if (at != values.numbers.size() || textures != values.textures.size() || samplers != values.samplers.size()) throw std::runtime_error("a shader given other fields than it has");
   out.samplers = std::move(values.samplers);
   for (Sampler& s : out.samplers) out.states.push_back(&s);

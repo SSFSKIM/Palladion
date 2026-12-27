@@ -1617,7 +1617,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       std::vector<bool> had(mesh.points());
       for (std::uint32_t v = 0; v < (named && named->size() ? named->size() : mesh.points()); ++v) {
         const std::uint32_t point = named && named->size() ? named->Get(v) : v;
-        if (std::exchange(had[point], true)) continue;  // one that lies in several faces of their own has one answer (rows-from-performance)
+        if (had[point]) continue;  // one that lies in several faces of their own has one answer (rows-from-performance)
+        had[point] = true;
         const Vec p = shape->points[v], n = shape->normals[v], q = to.point(p), m = to.normal(n);
         const std::array<Vec, 4> said{q, dot(m, m) > 0 ? unit(m) : m, p, n};
         float* o = &all[std::size_t(numbers && numbers->size() ? numbers->Get(point) : point) * 12];

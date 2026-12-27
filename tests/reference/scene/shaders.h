@@ -28,7 +28,7 @@ inline eval::PackageResources resources_of(const ir::Container& package) {
 /// The package's shaders, with the values that `nodes` gives them at an instant.
 struct Shaders {
   struct Kept {
-    std::map<std::pair<std::uint32_t, std::string>, std::shared_ptr<const Code>> codes;  // by source and type
+    std::map<std::pair<std::uint32_t, std::string>, std::shared_ptr<const Code>> codes;  // by source and type, with the formulas it is given
     std::map<std::uint32_t, std::shared_ptr<const eval::RowTable>> grids;                // by node
     struct Made {
       std::string by;  // the values that it was made with
@@ -38,6 +38,8 @@ struct Shaders {
     std::map<std::uint32_t, Made> made;  // by node, as at the last instant read
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::pair<std::shared_ptr<const Numbers>, std::shared_ptr<const std::vector<double>>>> made_numbers;  // of a field's column: its texture as numbers
     std::map<ir::Hash, std::shared_ptr<const Numbers>> numbers;
+    std::map<std::uint32_t, std::vector<eval::FieldFormula>> formulas;  // by node
+    std::optional<eval::Graph> whole;                                   // which those are parts of
   };
   const schema::ScenePackage& package;
   const std::vector<eval::EvaluatedNode>& nodes;  // as they stand while the shutter is open: what textures and grids hold
@@ -119,10 +121,12 @@ struct Shaders {
     for (const schema::ShaderFile* f : files)
       for (const char* function : {"resolved", "random", "random3", "noise", "encoded", "linear", "tangentNormal", "tones", "held", "power", "between"})
         if (std::regex_search(f->text()->str(), std::regex("\\b" + std::string(function) + "\\s*\\("))) told.shared.insert(function);
-    std::shared_ptr<const Code>& code = kept.codes[{s.source()->index(), type}];
+    std::string by = type;
+    if (s.formulas())
+      for (const schema::ShaderFormula* f : *s.formulas()) by += " " + f->field()->str();
+    std::shared_ptr<const Code>& code = kept.codes[{s.source()->index(), by}];
     if (code) return *code;
     using Type = Code::Field::Type;
-    if (s.formulas() && s.formulas()->size()) throw Refused("a shader that asks a formula of the scene's");
     std::vector<Code::Field> fields, row;
     const auto put = [](std::vector<Code::Field>& to, const auto* all) {
       if (!all) return;
@@ -146,10 +150,17 @@ struct Shaders {
           }
           throw Refused("a shader with a field of a kind this renderer does not know");
         }();
-        to.push_back({is, f->name()->str(), f->size(), f->elements(), axes});
+        to.push_back({.type = is, .name = f->name()->str(), .size = f->size(), .elements = f->elements(), .axes = axes});
       }
     };
     put(fields, b.fields()), put(row, b.outputs());
+    if (s.formulas())
+      for (const schema::ShaderFormula* f : *s.formulas()) {
+        bool color = false;  // which the package does not say beside the source
+        for (const schema::ShaderFile* file : files)
+          if (std::regex_search(file->text()->str(), std::regex(R"(\[\s*Color\s*\]\s*Formula[1-4]\s*<[^>]*>\s+(\w+\s*,\s*)*)" + f->field()->str() + R"(\s*[;,=])"))) color = true;
+        fields.push_back({.type = Type::Formula, .name = f->field()->str(), .axes = f->takes(), .color = color && s.point() != schema::ShaderPoint::Paint});
+      }
     using Kind = Code::Kind;
     Kind kind = Kind::Material;
     Code::Texel texel;
@@ -192,7 +203,7 @@ struct Shaders {
     std::vector<std::shared_ptr<const void>> of;
     const auto names = [&](std::shared_ptr<const void> p) { by += std::to_string(reinterpret_cast<std::uintptr_t>(p.get())) + ",", of.push_back(std::move(p)); };
     for (const Code::Texture& t : v.textures) t.numbers ? names(t.numbers) : names(t.image);
-    const bool grids = !v.grids.empty();  // a grid's moment is not looked into
+    const bool grids = !v.grids.empty() || !v.formulas.empty();  // a grid's moment is not looked into, nor what a formula goes by
     Kept::Made& at = kept.made[node];
     if (at.texture && !grids && at.by == by) return at.texture;
     at = {std::move(by), std::move(of), code(node).make(std::move(v), seed(s), s.width(), s.height(), threads)};
@@ -260,7 +271,29 @@ struct Shaders {
     const std::string type = s.type_name()->str();
     const bool encoded = s.point() == schema::ShaderPoint::Paint;  // its colours arrive as they are stated, and not as light
     Code::Values values;
-    if (rest_of) values = *rest_of, values.numbers.clear();
+    if (rest_of) values = *rest_of, values.numbers.clear(), values.formulas.clear();
+    if (s.formulas() && s.formulas()->size()) {
+      std::vector<eval::FieldFormula>& of = kept.formulas[node];
+      if (of.empty()) of = eval::formulas_of(*package.composition(), node, kept.whole);
+      for (const eval::FieldFormula& f : of) {
+        std::string error;
+        const std::optional<eval::Program> program = eval::Program::compile(f.graph, f.outputs, f.takes + f.given, error);
+        if (!program) throw std::runtime_error(type + "." + f.field + ": " + error);
+        std::vector<double> params(f.takes + f.given, std::nan(""));
+        std::size_t met = 0;
+        for (std::uint32_t i = node + 1; i < all.size(); ++i) {
+          const schema::ShaderValue* v = all.Get(i)->kind_as_ShaderValue();
+          if (!v || all.Get(i)->parent() != std::int64_t(node) || v->field()->str() != f.field + eval::kGivenField) continue;
+          for (std::uint32_t k = 0; k < v->size(); ++k) params.at(f.takes + v->element() * v->size() + k) = given(i, s.point())[k], ++met;
+        }
+        if (met != f.given) throw std::runtime_error(type + "." + f.field + ": not all that it goes by is given");
+        values.formulas.push_back([program = std::make_shared<const eval::Program>(*program), params, takes = f.takes](const double* at, double* out) {
+          std::vector<double> p = params;
+          std::copy_n(at, takes, p.begin());
+          program->evaluate(eval::Point{.params = p}, std::span(out, program->output_count()));
+        });
+      }
+    }
     if (!b.fields()) return values;
     for (const schema::ShaderField* f : *b.fields()) {
       const std::string name = f->name()->str();
