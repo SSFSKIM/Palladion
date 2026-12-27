@@ -15,17 +15,11 @@
 struct CardPlaces {
     Cards* cards;
     uint* at;
-    uint2 pixel;
     uint words, until;
-    bool still;
-    __init(Cards* all_, uint2 of, CardWord tile) {
-        cards = all_, pixel = of;
+    __init(Cards* all_, uint2 pixel, CardWord tile) {
+        cards = all_;
         at = cards->bins + cards->stride() * (pixel.y / 8u * ((cards->size.x + 7u) / 8u) + pixel.x / 8u);
-        words = cards->words, until = tile.until(), still = tile.still();
-    }
-    bool shows(uint k, float t) {
-        CardReader card = CardReader(cards, k);
-        return any(card.time(cards, pixel, still ? 0.5 : t, still) != 0.0);
+        words = cards->words, until = tile.until();
     }
     // `behind`: of the planes of those that lean the ones behind it. The number is how many of the pixel's cards lie before
     // it, or as above.
@@ -45,13 +39,6 @@ struct CardPlaces {
         const uint own = cards->of[k].leans;
         return own != 0u ? (key.y >> (own - 1u) & 1u) != 0u : k >= key.x;
     }
-    // For what stands still with all its cards: the next card behind it that shows at `t`.
-    uint of(uint rank, uint behind, float t) {
-        uint k = next(kMayLean ? 0u : rank);
-        if (kMayLean)
-            [loop] while (k < until && !(under(k, key(rank, behind, 0u)) && shows(k, t))) k = next(k + 1u);
-        return k;
-    }
     uint next(uint rank) {
         if (rank >= until) return until;
         const uint word = rank / 32u, from = ~0u << (rank & 31u);
@@ -70,7 +57,7 @@ struct CardPlaces {
         return min(32u * k + firstbitlow(at[1u + k]), until);
     }
 };
-#ifndef THREADS
+#ifndef SOLIDS
 // Light, with its own share of the pixel in it, and how much of what lies behind goes on.
 struct Part {
     float4 ow;
@@ -266,7 +253,8 @@ struct MeanLight : ILight {
 };
 struct LightOfSteps : ILight {
     float3 at[kOverlays];
-    [mutating] void add(uint step, Parts of, float share) { at[step] += share * float(kOverlays) * of.ow.xyz; }
+    uint steps;
+    [mutating] void add(uint step, Parts of, float share) { at[step] += share * float(steps) * of.ow.xyz; }
 };
 #else
 struct MeanLight : ILight {

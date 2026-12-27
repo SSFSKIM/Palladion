@@ -2,6 +2,8 @@
 // into frame-local textures in place of a surface's (a two-plane surface on a real device is the hardware sinks'), and
 // a pass after it copies them into Readback memory, one word a byte.
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
@@ -147,12 +149,48 @@ inline std::vector<std::uint8_t> cells_of(const std::vector<std::uint8_t>& plane
       if (wide == 1) mix(words[top], words[bottom]), mix(words[chroma], 0);
       else for (const std::size_t w : {top, bottom, chroma}) mix(words[w], words[w + 1]);
       mix(0, 0);
-      const std::size_t cell = 2 * (pair / of.pairs() * across + block / (of.width / 4));
+      const std::size_t cell = 4 * (pair / of.pairs() * across + block / (of.width / 4));
       out[cell] += x, out[cell + 1] += y;
+      const auto code = [&](std::size_t row, U i) {
+        if (wide == 1) return ((words[row] >> (8 * i)) & 255u) * 4;
+        return (words[row + i / 2] >> (6 + (i % 2) * 16)) & 1023u;
+      };
+      std::uint64_t sums = 0;
+      for (U i = 0; i < 4 && block * 4 + i < e.width; ++i) {
+        sums += code(top, i) + code(bottom, i);
+        sums += std::uint64_t(code(chroma, i)) << (i % 2 ? 40 : 21);
+      }
+      const std::uint64_t total = (std::uint64_t(out[cell + 3]) << 32 | out[cell + 2]) + sums;
+      out[cell + 2] = U(total), out[cell + 3] = U(total >> 32);
     }
   std::vector<std::uint8_t> bytes(out.size() * 4);
   std::memcpy(bytes.data(), out.data(), bytes.size());
   return bytes;
+}
+
+/// The mean of the samples the encoder sees, straight from a linear plane's bytes or a capture's words. Count the
+/// even extent the encoder reads, never the rest of a block that ends in the pitch's padding.
+inline SmallPicture small_of(const std::vector<std::uint8_t>& bytes, std::uint32_t width, std::uint32_t height,
+                             std::uint32_t bits, bool captured = false) {
+  using U = std::uint32_t;
+  const Extent e = even_extent(width, height);
+  const U size = captured ? 4 : bits == 8 ? 1 : 2, pitch = captured ? size * e.width : surface_pitch(width, bits);
+  SmallPicture out;
+  for (U channel : {0u, 1u, 2u})
+    for (U top = 0; top < e.height; top += 16)
+      for (U left = 0; left < e.width; left += 128) {
+        double sum = 0;
+        U count = 0;
+        const U step = channel ? 2 : 1;
+        for (U y = top; y < std::min(top + 16, e.height); y += step)
+          for (U x = left; x < std::min(left + 128, e.width); x += step) {
+            const std::size_t at = channel ? (e.height + y / 2) * pitch + (x + channel - 1) * size : y * pitch + x * size;
+            sum += bits == 8 ? bytes.at(at) : ((bytes.at(at) | bytes.at(at + 1) << 8) >> 6) / 4.0;
+            ++count;
+          }
+        out.push_back(std::uint8_t(std::min(255.0, std::round(sum / count))));
+      }
+  return out;
 }
 
 /// The capture's words of 16-bit planes: every luma sample, then every Cb and Cr.
