@@ -332,7 +332,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
 #endif
             const float less = max(float(min(shone, all - shone)) / float(all), .02);
             o.counts = 1.0;
-            o.trust = saturate(2.0 - 8.0 * float(groupWrong) / float(all) / less);
+            o.trust = saturate(2.0 - 5.0 * float(groupWrong) / float(all) / less);
             // An edge far sharper on the surface than one of its width, or that no lamp's point moves, is a chance of few rays.
             const float2 middle = float2(fittedSum[kNearSums + 1u], fittedSum[kNearSums + 2u]) / max(fittedSum[kNearSums], 1e-9);
             const float2 bends = float2(2.0 * w[5] * middle.x + w[6] * middle.y, w[6] * middle.x + 2.0 * w[7] * middle.y), over = float2(w[2], w[3]) + bends;
