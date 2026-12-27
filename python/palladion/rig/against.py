@@ -29,13 +29,16 @@ from .places import GROUND, Follow
 from .points import Place
 from .reads import NONE3, _script, goes_by, now, world_of
 from .skeleton import SIDES, Moves, Placed, _up_from
+from .sheet import in_reach
 from .skin import Added
 from .under import Under
 
 #: How hard something is pressed that nobody says it of.
 PRESS = .3
-#: How many places a skin has for each drawing; and what is a corner there, in radians.
-PLACES, CORNER = 16, .5
+#: How many places a skin has for each drawing at the most, one that a joint carries whole and one that bends; and by how much of its size they may fall short of the outline.
+PLACES, NEAR = (18, 28), .003
+#: By what how deep a place is is multiplied, for the deepest to count alone for how deep a part is, and for those beside it to count for where it touches: over its size.
+DEEPEST, ABOUT_IT = 2500.0, 45.0
 #: How near to a shoulder or a hip something is that belongs to it, against how near to the elbow or the knee: the ball of the joint alone, for the limb turns about that.
 BALL = .45
 #: What it costs a body whose legs are 1 long to lean from the feet by a radian; to turn at the hips alone; to bend at a joint of the back that carries limbs, and at
@@ -48,8 +51,8 @@ RIGHTS = .7
 DOWN, FORWARD, BACK, LIFTED, SOON = .16, .22, .5, .07, .4
 #: How often it is looked at anew how far the parts are from their faces.
 STEPS = 3
-#: How far it leans to stay on what goes away from it, in radians; from here to twice that it comes to stand by itself.
-LIMIT = .44
+#: From how far it comes to what it is against, in lengths of its legs; from here to twice that it comes to stand by itself.
+LIMIT = .7
 #: An edge that something rests on is straight for at least so much of how large the part is.
 STRAIGHT = .8
 
@@ -98,76 +101,33 @@ def told(name: str, says: Mapping, number: Callable) -> dict:
 
 # -- skins -----------------------------------------------------------------------------------------------------------------
 class Patch(NamedTuple):
-    """Places of one drawing at a part: on which joint, or on which way of bending and by which weights of its values; and what is added to how deep each is."""
+    """Places of one drawing at a part: on which joint, or on which way of bending and by which weights of its values."""
 
     on: str | tuple
     points: np.ndarray
     weights: np.ndarray | None
-    more: np.ndarray
 
 
 class Skin(NamedTuple):
-    """The outline round a part. `sharp`: by what how deep a place is is multiplied, for the deepest to count alone."""
+    """The outline round a part, and how large that is."""
 
     patches: tuple[Patch, ...]
-    sharp: float
     size: float
 
 
-def hull(points: np.ndarray) -> np.ndarray:
-    """The corners of the smallest outline without a dent that holds the points, against the clock."""
-    p = np.unique(np.round(points, 9), axis=0)
-    if len(p) < 3:
-        return p
-    out = []
-    for them in (p, p[::-1]):
-        side: list = []
-        for q in them:
-            while len(side) > 1 and (side[-1][0] - side[-2][0]) * (q[1] - side[-2][1]) - (side[-1][1] - side[-2][1]) * (q[0] - side[-2][0]) <= 0:
-                side.pop()
-            side.append(q)
-        out += side[:-1]
-    return np.array(out)
-
-
-def spread(round_it: np.ndarray, count: int = PLACES) -> tuple[np.ndarray, float]:
-    """Places round an outline without a dent, its corners and more where it bends more, and by what how deep each is is multiplied for the log of the sum of their
-    exponentials to be how far the outline goes, any way."""
-    size = float(np.ptp(round_it, axis=0).max(initial=0)) or 1.0
-    if len(round_it) < 3:
-        return round_it, 200.0 / size
-    way = np.roll(round_it, -1, 0) - round_it
-    long, a = np.linalg.norm(way, axis=1), np.arctan2(way[:, 1], way[:, 0])
-    turn, near = np.abs(np.angle(np.exp(1j * (a - np.roll(a, 1))))), (long + np.roll(long, 1)) / 2
-    corners = round_it[turn > CORNER][:count // 2]
-    turn = np.where(turn > CORNER, 0.0, turn)
-    step, count = np.sqrt(turn * near) + .15 * near / math.sqrt(size), count - len(corners)
-    at, whole = np.cumsum(step) - step / 2, float(step.sum())
-    s = np.r_[at[-1] - whole, at, at[0] + whole]
-    want = (np.arange(count) + .5) * whole / count
-    places = np.r_[corners, np.stack([np.interp(want, s, np.r_[round_it[-1, k], round_it[:, k], round_it[0, k]]) for k in (0, 1)], 1)]
-    first = 2 * math.pi * count ** 2 / whole ** 2  # what is right on a round
-    return places, min((first * k for k in (1, 2, 4, 8)), key=lambda sharp: off_by(places, counted(places, round_it, sharp), round_it, sharp) + 2e-4 * size * sharp / first)
-
-
-#: The ways by which a skin is made.
-_WAYS = np.stack([f(np.linspace(0, 2 * math.pi, 128, endpoint=False)) for f in (np.cos, np.sin)])
-
-
-def counted(places: np.ndarray, round_it: np.ndarray, sharp: float) -> np.ndarray:
-    """What is added to how deep each place is, for `spread`'s sum to be right every way."""
-    by = np.exp(np.clip(sharp * (places @ _WAYS - (round_it @ _WAYS).max(0)), -60, 60)).T  # what each place adds to each way's sum, which is to be 1
-    counts = np.ones(len(places))
-    for _ in range(200):
-        counts *= (by.T @ (1 / np.maximum(by @ counts, 1e-30))) / np.maximum(by.sum(0), 1e-30)
-    return np.log(np.maximum(counts, 1e-9)) / sharp
-
-
-def off_by(places: np.ndarray, more: np.ndarray, round_it: np.ndarray, sharp: float) -> float:
-    """How far that is from right at the most."""
-    d = places @ _WAYS + more[:, None]
-    most = d.max(0)
-    return float(np.abs(most + np.log(np.exp(sharp * (d - most)).sum(0)) / sharp - (round_it @ _WAYS).max(0)).max())
+def farthest(points: np.ndarray, goes: Sequence[np.ndarray] = ()) -> np.ndarray:
+    """Which of many places are enough to say how far they all go, any way: as they lie, and as each of `goes` has them."""
+    every, u = np.array([points, *(points + g for g in goes)]), np.linspace(0, 2 * math.pi, 48, endpoint=False)
+    out = every @ np.stack([np.cos(u), np.sin(u)])  # poses x places x ways
+    size = float(np.ptp(points, axis=0).max()) or 1.0
+    less = np.moveaxis(out.max(1, keepdims=True) - out, 1, 2).reshape(-1, len(points)) / size  # how far each falls short, a row for each way in each pose
+    left, chosen = np.full(len(less), 1.0), []
+    while len(chosen) < PLACES[bool(len(goes))] and left.max() > NEAR:
+        chosen.append(int((np.minimum(left[:, None], less) ** 2).sum(0).argmin()))
+        if (now := np.minimum(left, less[:, chosen[-1]])).sum() > left.sum() - 1e-9:
+            break
+        left = now
+    return np.array(sorted(set(chosen)))
 
 
 # -- faces -----------------------------------------------------------------------------------------------------------------
@@ -285,8 +245,8 @@ def _holds(line: np.ndarray, at: np.ndarray) -> bool:
 
 # -- the body --------------------------------------------------------------------------------------------------------------
 class _Contact(NamedTuple):
-    """A part on a face: the joint that it is of, its skin, where the face is, by how much it is on that, how hard it is pressed and how much it works at it; and to
-    which side of the figure that lies."""
+    """A part on a face: the joint that it is of, its skin, where the face is, by how much it is on that, how hard it is pressed and how much it works at it; to which
+    side of the figure that lies; and whether it lies there, or is only not to go into it, as what is between two parts of a chain that do."""
 
     joint: str
     skin: Skin
@@ -295,6 +255,7 @@ class _Contact(NamedTuple):
     press: object
     pushes: object
     toward: int
+    lies: bool = True
 
 
 class _Way(NamedTuple):
@@ -308,6 +269,18 @@ class _Way(NamedTuple):
 def _ease(u):
     u = X.clip(u, 0.0, 1.0)
     return u * u * (3 - 2 * u)
+
+
+def _deepest(places: Sequence[tuple], size: float, face: Plane) -> tuple:
+    """How deep the deepest of some places is in a face, and where about that is: with those beside it, so that where a round thing touches goes on evenly as it rolls."""
+    deep = [face.depth(p) for p in places]
+    most = deep[0]
+    for d in deep[1:]:
+        most = X.maximum(most, d)
+    counts = [X.exp(ABOUT_IT / size * (d - most)) for d in deep]
+    whole, sharp = sum(counts[1:], counts[0]), DEEPEST / size
+    alone = [X.exp(sharp * (d - most)) for d in deep]
+    return most + X.log(sum(alone[1:], alone[0])) / sharp, tuple(sum((w * p[k] for w, p in zip(counts[1:], places[1:])), counts[0] * places[0][k]) / whole for k in (0, 1))
 
 
 def _about(p: tuple, at: tuple, turn) -> tuple:
@@ -325,9 +298,16 @@ class Rests:
         self._set_back: dict = {}  # by how much it sets a foot back to push
         self._reached_for: Mapping = {}  # what its hands and feet reach for in the pose that was worked out last
 
-    def _joints_of(self, name: str) -> tuple[str, ...]:
-        """The joints whose drawings are the part of that name."""
-        return (name,) if name in self.skeleton.rest else tuple(self.skeleton.find(name))
+    def _joints_of(self, name: str) -> dict[str, bool]:
+        """The joints whose drawings are the part of that name, and whether each lies there or only keeps out: a back lies on its hips and its shoulders, for between them it goes in or out,
+        and a head is told to lie by its own name."""
+        s = self.skeleton
+        if name in s.rest:
+            return {name: True}
+        them = [j for j in s.chains[name] if j not in self._loose]
+        if firm := [j for j in them if j == s.root or j in s.carriers]:
+            return {j: j in firm for j in them[:them.index(firm[-1]) + 1]}
+        return dict.fromkeys(s.find(name), True)
 
     def _face_to(self, name: str, of: Against) -> None:
         """Finds the side of a thing that a part is to rest on: the one that is towards it at the line of the script that first says so."""
@@ -338,7 +318,7 @@ class Rests:
             raise NotImplementedError(f"{name!r}: a figure that is drawn from several sides can't rest on anything yet")
         joints = real._joints_of(name)
         at = now([v for j in joints for v in real._places[j].get_center()[:2]], f"where {name!r} is").reshape(-1, 2).mean(0)
-        face = face_of(of.of, at, max(real._skin(j).size for j in joints) * real._size(), repr(name))
+        face = face_of(of.of, at, max(real._skin(j).size for j, lies in joints.items() if lies) * real._size(), repr(name))
         way = now([face.there(lambda p: real._inwards(p, captured=False, live=True)).out[0]], f"where {of!r} is")[0]
         real._faces[name, of] = face._replace(toward=1 if way <= 0 else -1)
 
@@ -388,11 +368,19 @@ class Rests:
                 keep(joint, _carried(h, s.rest[joint]), [joint])
         if not found:
             return None
-        rounds = {on: hull(np.concatenate(them)) for on, them in found.items()}
-        places = {on: spread(line) for on, line in rounds.items()}
-        sharp = max(k for _, k in places.values())
-        patches = tuple(Patch(on, p, None if isinstance(on, str) else np.asarray(self._own_way(on).weights(p), float), counted(p, rounds[on], sharp)) for on, (p, _) in places.items())
-        return Skin(patches, sharp, float(np.ptp(np.concatenate([*rounds.values()]), axis=0).max()))
+        out = []
+        for on, them in found.items():
+            points = np.concatenate(them)
+            points = points[::max(1, len(points) // 800)]
+            if isinstance(on, str):
+                out.append(Patch(on, points[farthest(points)], None))
+                continue
+            way = self._own_way(on)
+            weights = np.asarray(way.weights(points), float)
+            poses = way.poses((.7, 1.9) if self._moved_by[on][0][-1] in limbs else (.4, .9)) if isinstance(way, Chain) else in_reach(way)
+            these = farthest(points, [weights @ np.asarray(m, float) for m in poses])
+            out.append(Patch(on, points[these], weights[these]))
+        return Skin(tuple(out), float(np.ptp(np.concatenate([p for them in found.values() for p in them]), axis=0).max()))
 
     def _own_way(self, how):
         """A way of bending without what the body does besides."""
@@ -402,12 +390,12 @@ class Rests:
         return way
 
     def _skin_at(self, skin: Skin, placed: Mapping[str, Placed]) -> list[tuple]:
-        """Where the places of a skin are in a pose, `placed` its joints, and what is added to how deep each is."""
+        """Where the places of a skin are in a pose, `placed` its joints."""
         out = []
-        for on, points, weights, more in skin.patches:
+        for on, points, weights in skin.patches:
             if weights is None:
                 j, c, k = placed[on], X.cos(X.lift(placed[on].turn)), X.sin(X.lift(placed[on].turn))
-                out += [(j.x + c * dx - k * dy, j.y + k * dx + c * dy, m) for (dx, dy), m in zip((points - self.skeleton.rest[on]).tolist(), more.tolist())]
+                out += [(j.x + c * dx - k * dy, j.y + k * dx + c * dy) for dx, dy in (points - self.skeleton.rest[on]).tolist()]
                 continue
             way, (names, tip, turned) = self._own_way(on), self._moved_by[on]
             if isinstance(way, Chain):
@@ -419,9 +407,9 @@ class Rests:
                 values = way.moves(at)
             else:
                 values = [tuple(a - float(b) for a, b in zip(self._mark_in(n, placed), rest)) for n, rest in zip(names, way.rest)]
-            for p, row, m in zip(points.tolist(), weights.tolist(), more.tolist()):
+            for p, row in zip(points.tolist(), weights.tolist()):
                 mine = [(w, v) for w, v in zip(row, values) if abs(w) > 1e-6]
-                out.append((*(sum((w * v[k] for w, v in mine), p[k]) for k in (0, 1)), m))
+                out.append(tuple(sum((w * v[k] for w, v in mine), p[k]) for k in (0, 1)))
         return out
 
     def _mark_in(self, name: str, placed: Mapping[str, Placed]) -> tuple:
@@ -446,22 +434,13 @@ class Rests:
             face = self._faces[name, what[1]].there(lambda p: self._inwards(p, captured=False, live=True))
             much = read(name, "rests") * read(name, what)
             toward = self._faces[name, what[1]].toward
-            out += [_Contact(j, self._skin(j), face, much, read(name, "press"), read(name, "pushes"), toward) for j in self._joints_of(name)]
+            out += [_Contact(j, skin, face, much, read(name, "press"), read(name, "pushes"), toward, lies)
+                    for j, lies in self._joints_of(name).items() if (skin := self._skin(j, or_none=not lies)) is not None]
         return out
 
     def _touch(self, contact: _Contact, placed: Mapping[str, Placed]) -> tuple:
         """How deep a part is in its face, below 0 for how far away it is, and where it is deepest or nearest."""
-        return self._deepest(self._skin_at(contact.skin, placed), contact.skin.sharp, contact.face)
-
-    @staticmethod
-    def _deepest(places: Sequence[tuple], sharp: float, face: Plane) -> tuple:
-        deep = [face.depth(p) + p[2] for p in places]
-        most = deep[0]
-        for d in deep[1:]:
-            most = X.maximum(most, d)
-        counts = [X.exp(sharp * (d - most)) for d in deep]
-        whole = sum(counts[1:], counts[0])
-        return most + X.log(whole) / sharp, tuple(sum((w * p[k] for w, p in zip(counts[1:], places[1:])), counts[0] * places[0][k]) / whole for k in (0, 1))
+        return _deepest(self._skin_at(contact.skin, placed), contact.skin.size, contact.face)
 
     def _rested(self, posed: Mapping, own: Moves, row) -> dict:
         """The joints' part of what its poses say, with what the body does for the parts of it that are to rest on something."""
@@ -471,7 +450,7 @@ class Rests:
         long, legs = self._legs_there()
         posed = self._pushing(contacts, posed, long, legs)
         carry = {j for c in contacts for j in _up_from(s, c.joint)}
-        spine = [j for j in s.order if j != s.root and j in carry and j not in s.limbs()]
+        spine = [j for j in s.order if j != s.root and j not in s.limbs() and any(j in _up_from(s, c.joint)[1:] for c in contacts)]
         ways = [_Way("lean", None, LEANS * long ** 2)] if legs else []
         ways += [_Way("turn", s.root, TURNS * long ** 2), *(_Way("turn", j, (BENDS if j in s.carriers else NODS) * long ** 2) for j in spine),
                  _Way("across", None, SHIFTS if legs else 1.0), _Way("up", None, RISES if legs else 1.0)]
@@ -483,19 +462,17 @@ class Rests:
         limbs = {n for c in contacts for p in c.skin.patches if not isinstance(p.on, str) for n in self._moved_by[p.on][0]} & s.limbs()
         limbs |= {n for them in arms for j, _ in them for n in s._down(j)} & s.limbs()
 
-        def keeps_off(those, placed, times: int, by=()) -> dict:
+        def keeps_off(those, placed, by=()) -> dict:
             """Turns arms and the head out of the way, and gives the joints as they then are."""
             placed, c = dict(placed), contacts[0]
             for them in those:
-                turns = self._clears(them, c, placed, times, lambda at: sum((self._comes(w, c, at, placed, about) * v for w, v in zip(ways, by)), 0.0))
+                turns = self._clears(them, c, placed, kept, lambda at, on=them[0][0]: sum((self._comes(w, on, c.face, at, placed, about) * v for w, v in zip(ways, by)), 0.0))
                 for j, turn in turns.items():
-                    turn = turn * self._hangs_free(j)
                     x, y, _ = placed[j]
                     for n in s._down(j):
                         p = placed[n]
                         placed[n] = Placed(*_about((p.x, p.y), (x, y), turn), p.turn + turn)
-                    turn = turn if s.side[j] > 0 else -turn
-                    kept[j], said[j, "turn"] = kept.get(j, 0.0) + turn, said.get((j, "turn"), 0.0) + turn
+                    kept[j], said[j, "turn"] = kept.get(j, 0.0) + turn, said.get((j, "turn"), 0.0) + s.side[j] * turn
             return placed
 
         def brings(placed) -> list:
@@ -503,9 +480,13 @@ class Rests:
             touches = [self._touch(c, placed) for c in contacts]
             if not was:
                 was.extend(d for d, _ in touches)
-            # Out of what it is in it is sooner than it comes to what it is away from.
-            short = [first - c.much * X.minimum(first, 0.0) - _ease(3.0 * c.much) * X.maximum(first, 0.0) - deep for c, first, (deep, _) in zip(contacts, was, touches)]
-            return least([[self._comes(w, c, at, placed, about) for w in ways] for c, (_, at) in zip(contacts, touches)], [w.cost for w in ways], short)
+            short, firm = [], []
+            for c, first, (deep, _) in zip(contacts, was, touches):
+                if c.lies:  # out of what it is in it is sooner than it comes to what it is away from
+                    short.append(first - c.much * X.minimum(first, 0.0) - _ease(3.0 * c.much) * X.maximum(first, 0.0) - deep), firm.append(c.much)
+                else:
+                    short.append(-_ease(3.0 * c.much) * X.maximum(deep, 0.0)), firm.append(_ease(.5 + 25.0 * deep / c.skin.size))
+            return least([[self._comes(w, c.joint, c.face, at, placed, about) for w in ways] for c, (_, at) in zip(contacts, touches)], [w.cost for w in ways], short, firm)
 
         for step in range(STEPS):
             placed = s.placed(self._all_of(said, Moves.said(said) + own, own, row, limbs=limbs))
@@ -513,17 +494,20 @@ class Rests:
                 start = placed[s.root]
                 about = self._between_feet(legs) if legs else start[:2]
             elif step < STEPS - 1:  # an arm that goes out of the way takes with it what lies there of the shoulder
-                placed = keeps_off(arms, placed, 2)
+                placed = keeps_off([*arms, head], placed)
             by = brings(placed)
             if step == 0 and legs:  # what goes farther away than it leans is let go of
-                stays = 1.0 - _ease(X.sqrt(by[0] * by[0] + 1e-12) / LIMIT - 1.0)
-                for d in was:
-                    stays = stays + (1.0 - stays) * _ease(20.0 * d / long)
+                stays = 1.0
+                for c, d in zip(contacts, was):
+                    if c.lies:
+                        stays = X.minimum(stays, 1.0 - _ease(-d / (LIMIT * long) - 1.0))
+                for c, d in zip(contacts, was):
+                    if c.lies:
+                        stays = stays + (1.0 - stays) * _ease(20.0 * d / long)
                 by, contacts = [stays * v for v in by], [c._replace(much=c.much * stays) for c in contacts]
             if step == STEPS - 1:
-                if arms:
-                    by = brings(keeps_off(arms, placed, 1, by))
-                keeps_off([head], placed, 2, by)
+                there = keeps_off([*arms, head], placed, by)
+                keeps_off([*arms, head], there, by := brings(there))
             does = [a + b for a, b in zip(does, by)]
             turns, x, y, bent = 0.0, 0.0, 0.0, 0.0
             for w, v in zip(ways, does):
@@ -538,7 +522,7 @@ class Rests:
                     turns = turns + v
                 else:
                     bent, said[w.joint, "turn"] = bent + v, posed.get((w.joint, "turn"), 0.0) + v
-            said |= {(j, "turn"): posed.get((j, "turn"), 0.0) + kept.get(j, 0.0) - RIGHTS / len(above) * (turns + bent) for j in above}
+            said |= {(j, "turn"): posed.get((j, "turn"), 0.0) + s.side[j] * kept.get(j, 0.0) - RIGHTS / len(above) * (turns + bent) for j in above}
             said |= {(s.root, what): posed.get((s.root, what), 0.0) + v for what, v in (("turn", turns), ("x", x), ("y", y))}
         return said
 
@@ -551,10 +535,10 @@ class Rests:
             return []
         return [arm for arm in arms if s.profile or side * (s.rest[arm[0]][0] - s.rest[s.root][0]) > 0]
 
-    def _clears(self, them: Sequence[tuple[str, Skin]], contact: _Contact, placed: Mapping[str, Placed], times: int, more: Callable) -> dict:
+    def _clears(self, them: Sequence[tuple[str, Skin]], contact: _Contact, placed: Mapping[str, Placed], kept: Mapping, more: Callable) -> dict:
         """How far a head turns on its neck, or an arm at its shoulder and then at its elbow, for that not to go into what the body leans on, whose face goes on past the part.
-        `them`: joints, one beyond the other, and the skin of what each is to keep off; `times`: how often that is worked out, for a round thing turns another side to the face; `more(place)`: how
-        much deeper a place there comes by what the body has yet to do."""
+        `them`: joints, one beyond the other, and the skin of what each is to keep off; `kept`: how far they have turned for it already as they are `placed`, for this gives how much more;
+        `more(place)`: how much deeper a place there comes by what the body has yet to do."""
         (nx, ny), out, went = contact.face.out, {}, []
 
         def goes(x, y, by):
@@ -563,19 +547,23 @@ class Rests:
             return x, y
 
         for joint, skin in them:
-            (x, y), turn, free, soft = goes(*placed[joint][:2], went), 0.0, None, .04 * skin.size
-            places, high = [(*goes(px, py, went), more) for px, py, more in self._skin_at(skin, placed)], contact.face.depth((x, y)) + more((x, y))
-            for _ in range(times):
-                deep, at = self._deepest(places if free is None else [(*goes(px, py, [((x, y), turn)]), more) for px, py, more in places], skin.sharp, contact.face)
+            (x, y), had, free, soft = goes(*placed[joint][:2], went), kept.get(joint, 0.0), None, .04 * skin.size
+            places, high = [goes(*p, went) for p in self._skin_at(skin, placed)], contact.face.depth((x, y)) + more((x, y))
+            for turn in (-had, 0.0):  # as if it had not turned, for how deep it may be; and then from where it is, for a round thing has turned another side to the face
+                if free is not None and joint not in kept:
+                    turn = goes_on
+                deep, at = _deepest(places if isinstance(turn, float) and not turn else [goes(*p, [((x, y), turn)]) for p in places], skin.size, contact.face)
                 deep = deep + more(at)
-                if free is None:  # as deep as it may be, below 0
+                if free is None:
                     near = X.maximum(deep + soft, 0.0)
                     free = deep - X.where(deep < soft, near * near / (4 * soft), deep)
+                    if joint in kept:
+                        continue
                 into, aside = deep - high, (at[0] - x) * ny - (at[1] - y) * nx  # from the joint towards the face, and to the left of that
                 long = X.sqrt(into * into + aside * aside + 1e-12)
                 to = X.arccos(X.clip((free - high) / long, -1.0, 1.0)) - X.arccos(X.clip(into / long, -1.0, 1.0))
-                turn = turn + X.where(aside < 0, -to, to)
-            out[joint] = _ease(2.0 * contact.much) * turn
+                goes_on = turn + X.where(aside < 0, -to, to)
+            out[joint] = _ease(2.0 * contact.much) * self._hangs_free(joint) * (had + goes_on) - had
             went.append(((x, y), out[joint]))
         return out
 
@@ -604,12 +592,13 @@ class Rests:
         read = lambda what: posed.get((s.root, what), 0.0)  # noqa: E731
         return {**posed, (s.root, "y"): read("y") - DOWN * long * much, (s.root, "turn"): read("turn") - side * FORWARD * much}
 
-    def _comes(self, way: _Way, contact: _Contact, at: tuple, placed: Mapping[str, Placed], about: tuple):
-        """How much deeper a part comes into its face by one of the ways, for as much of that as 1."""
-        nx, ny = contact.face.out
+    def _comes(self, way: _Way, on: str, face: Plane, at: tuple, placed: Mapping[str, Placed], about: tuple):
+        """How much deeper a place of what is drawn at the joint `on` comes into a face by one of the ways, for as much of that as 1. A joint's own turn takes what is drawn there half along and half
+        not, which is left out."""
+        nx, ny = face.out
         if way.kind in ("across", "up"):
             return -nx if way.kind == "across" else -ny
-        if way.joint is not None and way.joint not in _up_from(self.skeleton, contact.joint):
+        if way.joint is not None and way.joint not in _up_from(self.skeleton, on)[0 if on == self.skeleton.root else 1:]:
             return 0.0
         x, y = about if way.joint is None else placed[way.joint][:2]
         return nx * (at[1] - y) - ny * (at[0] - x)
@@ -639,10 +628,12 @@ class Rests:
         return tuple(sum(p[k] for p in them) / len(them) for k in (0, 1))
 
 
-def least(rows: Sequence[Sequence], costs: Sequence[float], short: Sequence) -> list:
-    """Of all that makes each row's sum what it falls `short`, what costs least."""
+def least(rows: Sequence[Sequence], costs: Sequence[float], short: Sequence, firm: Sequence | None = None) -> list:
+    """Of all that makes each row's sum what it falls `short`, what costs least. `firm`: how much each row counts, 1 altogether; one that counts for little gives way to the others."""
     n = len(rows)
     a = [[sum((x * y / c for x, y, c in zip(p, q, costs)), 1e-9 if i == j else 0.0) for j, q in enumerate(rows)] for i, p in enumerate(rows)]
+    for i, f in enumerate(firm or ()):
+        a[i][i] = a[i][i] * (1.0 + .3 * (1.0 - f) / (f + 1e-3))
     b = list(short)
     for i in range(n):  # the rows in their order: such a matrix, its own mirror picture, needs no larger one looked for
         for k in range(i + 1, n):

@@ -11,7 +11,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.light.form import flattened
-from palladion.rig.against import Against, counted, face_of, hull, least, off_by, spread, straight
+from palladion.rig.against import PLACES, Against, face_of, farthest, least, straight
 from palladion.rig.places import through
 from palladion.rig.pose import mix
 
@@ -49,7 +49,7 @@ def test_a_shoulder_lies_on_a_wall_and_not_in_it(x) -> None:
     P.Scene().add(w, g)
     before = {n: np.array(g[n].get_center()[:2], float) for n in ("left foot", "right foot")}
     g.set_pose({"left shoulder": {"against": w}, "left elbow": -.4})
-    assert abs(at_shoulder(g)[:, 0].max() - x) < PIXEL and drawn(g, "left arm", "left hand")[:, 0].max() < x + 2.5 * PIXEL
+    assert abs(at_shoulder(g)[:, 0].max() - x) < PIXEL and drawn(g, "left arm", "left hand")[:, 0].max() < x + PIXEL
     assert all(np.allclose(g[n].get_center()[:2], p, atol=1e-3) for n, p in before.items())  # her feet stay
     lean = g["head"].get_center()[0]
     assert lean < 0 if x < .5 else lean > 0 or x < .9  # to it, or out of its way
@@ -145,8 +145,42 @@ def test_her_head_and_her_arm_keep_off_what_she_leans_on(arm) -> None:
     g, w = girl(), wall(1.4)
     P.Scene().add(w, g)
     g.set_pose({"left shoulder": {"against": w, "pushes": .6}, **arm})
-    assert drawn(g, "head")[:, 0].max() < 1.4 + 2 * PIXEL
-    assert drawn(g, "left arm", "left hand")[:, 0].max() < 1.4 + 3 * PIXEL
+    assert drawn(g, "head")[:, 0].max() < 1.4 + PIXEL
+    assert drawn(g, "left arm", "left hand")[:, 0].max() < 1.4 + PIXEL
+
+
+def side(**kw):
+    """One who looks to the right."""
+    g = P.Rig(joints={"hips": (0, 1.9), "chest": (.02, 2.75), "neck": (0, 3.2), "head": (.08, 3.7), "shoulder": (0, 2.95), "elbow": (-.05, 2.3), "hand": (.05, 1.65), "hip": (0, 1.8), "knee": (.05, 1.0),
+                      "foot": (0, .15), "toe": (.3, .08)},
+              chains={"back": "hips chest neck head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot toe"}, sides=("arm", "leg"), profile="right", **kw)
+    for s in ("left", "right"):
+        g.add(P.Limb(width=(.36, .3, .2, .16)), on=f"{s} leg").add(P.Limb(width=(.28, .24, .17)), on=f"{s} arm")
+    return g.add(P.Limb(width=(.62, .7, .4, .24)), on="back").add(P.Circle(.45).move_to((.1, 3.85, 0)), on="head")
+
+
+@pytest.mark.parametrize("more", ({}, {"hips": {"shift": (0, -.6)}}, {"hips": {"shift": (0, -1.4)}}, {"chest": .3, "head": .4, "left arm": -.9}))
+def test_a_back_lies_along_a_wall_with_its_hips_and_its_shoulders(more) -> None:
+    g, w = side(), wall(-1.85)
+    P.Scene().add(w, g)
+    feet = [np.array(g[f"{s} foot"].get_center()[:2], float) for s in ("left", "right")]
+    g.set_pose({"back": {"against": w}, **more})
+    back = drawn(g, "back")
+    hips, chest = (np.array(g[n].get_center()[:2], float) for n in ("hips", "chest"))
+    for at in (hips, chest):
+        assert abs(back[np.abs(back[:, 1] - at[1]) < .3][:, 0].min() + .85) < PIXEL
+    assert min(drawn(g, "back", "head", "left arm", "right arm")[:, 0]) > -.85 - PIXEL  # and nothing beside it goes in
+    assert all(np.allclose(g[f"{s} foot"].get_center()[:2], p, atol=1e-3) for s, p in zip(("left", "right"), feet))
+
+
+def test_an_inside_corner_is_two_parts() -> None:
+    """She sits down on what is there: how low that is no pose says."""
+    g, w = side(), wall(-1.6)
+    floor = P.Rectangle(width=8, height=1).move_to((0, -.42, 0))
+    P.Scene().add(w, floor, g)
+    g.set_pose({"back": {"against": w}, "hips": {"against": floor, "shift": (0, -1.5)}, "right foot": {"at": (.75, .15)}, "left foot": {"at": (.9, .15)}})
+    back = drawn(g, "back")
+    assert abs(back[:, 0].min() + .6) < PIXEL and abs(back[:, 1].min() - .08) < PIXEL
 
 
 def test_what_a_pose_says_of_it() -> None:
@@ -193,14 +227,14 @@ def test_a_film_without_it_has_the_nodes_it_had() -> None:
 
 
 # -- skins and faces ---------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("shape", ("round", "long", "box"))
-def test_a_skin_goes_as_far_as_the_outline_every_way(shape) -> None:
+@pytest.mark.parametrize("shape", ("round", "long", "box", "star"))
+def test_a_few_places_go_as_far_as_the_outline_every_way(shape) -> None:
     t = np.linspace(0, 2 * math.pi, 400, endpoint=False)
-    line = {"round": np.c_[np.cos(t), np.sin(t)], "long": np.c_[2 * np.cos(t), .5 * np.sin(t)],
-            "box": np.array([(x, y) for x in np.linspace(-1, 1, 40) for y in (-.6, .6)] + [(x, y) for y in np.linspace(-.6, .6, 24) for x in (-1, 1)])}[shape]
-    h = hull(line)
-    places, sharp = spread(h)
-    assert off_by(places, counted(places, h, sharp), h, sharp) < {"round": 1e-3, "long": .008, "box": .008}[shape] * np.ptp(line, axis=0).max()
+    r = 1 + .3 * np.cos(5 * t) if shape == "star" else 1
+    line = {"long": np.c_[2 * np.cos(t), .5 * np.sin(t)], "box": np.array([(x, y) for x in np.linspace(-1, 1, 40) for y in (-.6, .6)] + [(x, y) for y in np.linspace(-.6, .6, 24) for x in (-1, 1)])}.get(
+        shape, np.c_[r * np.cos(t), r * np.sin(t)])
+    these, u = farthest(line), np.stack([np.cos(t), np.sin(t)])
+    assert len(these) <= PLACES[0] and np.abs((line[these] @ u).max(0) - (line @ u).max(0)).max() < .008 * np.ptp(line, axis=0).max()
 
 
 def test_the_side_of_a_thing_that_is_towards_it() -> None:
