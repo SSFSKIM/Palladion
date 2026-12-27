@@ -823,7 +823,7 @@ static std::vector<char> bright_of(const Tree& t) {
   for (std::uint32_t i = 0; i < count; ++i) {
     const S::Node& n = t.node(i);
     domain[i] = n.domain() != S::RadiometricDomain::Inherit || n.parent() < 0 ? n.domain() : domain[std::size_t(n.parent())];
-    const bool solid = n.kind_as_Surface() || n.kind_as_Density();
+    const bool solid = n.kind_as_Surface() || n.kind_as_Density() || n.kind_as_Lines();
     bright[i] = (bright[i] || t.stands[i] || domain[i] == S::RadiometricDomain::SceneReferred || (solid && domain[i] == S::RadiometricDomain::Inherit)) && draws(n);
   }
   return bright;

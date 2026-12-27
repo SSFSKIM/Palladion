@@ -73,6 +73,24 @@ def test_each_has_its_own_light(pld_ir):
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 
+def test_the_light_that_a_scene_is_named_is_for_a_stage_without_lamps_of_its_own():
+    def suns(stage):
+        s = P.Scene(fps=60, light="evening")
+        s.add(P.Box(1, 1, 1), P.View(stage, width=4))
+        s.wait(1)
+        comp = composition(s)
+        [room] = spaces(comp)
+        lamps = 0
+        for i in of_kind(comp, fb.NodeKind.Light):
+            light = fb.Light()
+            light.Init(comp.Nodes(i).Kind().Bytes, comp.Nodes(i).Kind().Pos)
+            lamps += under(comp, i, room) and light.Kind() in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball)
+        return lamps
+
+    assert suns(P.Stage(P.Box(1, 1, 1), sky="clear")) == len(P.ClearSky().suns) == 1  # the sun of its sky alone
+    assert suns(P.Stage(P.Box(1, 1, 1), sky="#88aacc")) == suns(P.Stage(P.Box(1, 1, 1))) > 1
+
+
 def test_a_window_on_a_flat_one(pld_ir):
     s = P.Scene(fps=60)
     thing, window = P.Dot((1, 0, 0)), P.Rectangle(width=4, height=2)
