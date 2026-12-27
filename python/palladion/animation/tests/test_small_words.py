@@ -373,6 +373,25 @@ def test_an_animation_begins_a_share_of_the_way_into_another(pld_ir, tmp_path, m
     assert begins(pld_ir, tmp_path, make, **kw) == first
 
 
+@pytest.mark.parametrize("k, first", [(0, 0), (.5, 2), (2 / 3, 2), (1, 3)])
+def test_a_share_is_one_of_the_frames_that_an_action_takes(pld_ir, tmp_path, k, first) -> None:
+    def make(a, b):
+        walk = P.Wait(.24).until(.3)  # three frames, where its length alone would have two
+        return a.animate(run_time=1).shift(P.UP), walk, b(walk.start + k * (walk.end - walk.start))
+
+    assert begins(pld_ir, tmp_path, make) == first
+
+
+def test_shares_of_a_row_of_lengths_between_two_frames(pld_ir, tmp_path) -> None:
+    def make(k):
+        def made(a, b):
+            row = P.Sequential(*(P.Wait(.16) for _ in range(6))).until(.9)
+            return a.animate(run_time=2).shift(P.UP), row, b(row.start + k * (row.end - row.start) + .4)
+        return made
+
+    assert [begins(pld_ir, tmp_path, make(k)) for k in (1 / 3, 1)] == [7, 13]
+
+
 def test_a_share_of_a_row_whose_actions_overlap(pld_ir, tmp_path) -> None:
     def make(a, b):
         row = P.Sequential(P.Wait(1), a.animate(run_time=1).shift(P.UP).delay(-.4))  # 1.6 s
