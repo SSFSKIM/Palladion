@@ -1558,6 +1558,7 @@ struct SceneEvaluator::Impl {
   bool in_world = false, planes = false;  // some entry stands in the world, and some on a plane there
   /// What a frame's layers are placed by (frame_layers.h): positions in ReadGraph::order.
   std::vector<std::uint32_t> layer_steps;
+  std::vector<std::uint32_t> layer_run;  // steps_of(layer_steps): positions in `order`
   double frame_distance = 20;  // package.fbs Camera.frame_distance
   /// How entry `entry` of layer `layer` is laid out; computed when first asked.
   const LayoutMemo& layout_of(std::uint32_t layer, std::uint32_t entry) const;

@@ -792,6 +792,15 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       o.owned.push_back(i);
     }
   detail::check_place(o.place, o.owned.size());
+  if (!e.layers.empty()) {
+    o.layer_place.assign(count, -1);
+    std::vector<std::uint32_t> steps;
+    o.varies->layer_steps(steps);
+    for (std::uint32_t s : steps)
+      if (std::int32_t& place = o.layer_place[e.order[s].node]; place < 0)
+        place = std::int32_t(o.layer_owned.size()), o.layer_owned.push_back(e.order[s].node);
+    detail::check_place(o.layer_place, o.layer_owned.size());
+  }
   o.resident.in_frame.clear();  // the scene maps' framed products: published empty (D6)
   o.resident_set = o.empty_generation();
   o.stages.records_ms = ms_since(t);

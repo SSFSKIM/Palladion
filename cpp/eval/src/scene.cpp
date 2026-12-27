@@ -1047,6 +1047,7 @@ void Preparer::layers(const S::ScenePackage& pkg) {
   }
   std::sort(e_.layer_steps.begin(), e_.layer_steps.end());
   e_.layer_steps.erase(std::unique(e_.layer_steps.begin(), e_.layer_steps.end()), e_.layer_steps.end());
+  e_.layer_run = e_.steps_of(e_.layer_steps);
 }
 
 /// The curves of one formula over one range at one time, as the strokes that draw it one over the other, keep what is sampled of it together.
