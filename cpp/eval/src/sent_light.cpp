@@ -15,7 +15,6 @@
 #include <tuple>
 
 #include "palladion/eval/scene.h"
-#include "palladion/eval/shaders.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/light_colour.h"
 #include "frame_light.h"
@@ -529,20 +528,6 @@ class Gatherer {
     return std::ranges::any_of(lamps_, [&](std::uint32_t l) { return e_.nodes[l].stands_in >= 0 && is_under(e_.nodes, i, e_.nodes[l].stands_in); });
   }
 
-  /// Of the shader that a surface is made of: whether it is a Matter, and what of its look that leaves as the body states it.
-  struct Left {
-    bool matter = false, color = false, light = false;
-  };
-  Left left_by(std::uint32_t shader) {
-    const auto [at, fresh] = left_.try_emplace(shader);
-    if (!fresh) return at->second;
-    const S::ScenePackage& pkg = *package_.package();
-    const std::int64_t row = pkg.composition()->nodes()->Get(shader)->kind_as_Shader()->point() == S::ShaderPoint::Matter ? baked_shader(pkg, shader) : -1;
-    if (row < 0) return at->second;
-    const S::BakedShader& code = *pkg.baked()->shaders()->Get(std::uint32_t(row));
-    at->second = {true, (code.reads() & kUsesBase) != 0, code.fields() && std::ranges::any_of(*code.fields(), [](const auto* f) { return f->name()->string_view() == kInsideLightField; })};
-    return at->second;
-  }
   Look look(std::uint32_t i, const NodePrep& p, const EvaluatedNode& n) {
     Look out;
     const auto mine = std::ranges::find(shines_, i);
@@ -556,12 +541,9 @@ class Gatherer {
     strong_[i] = std::max(strong_[i], luminance(to_light(out.glow)));
     if (out.shine >= 0) out.glow = {1, 1, 1};
     if (p.color_by) out.palette = true, out.share = std::clamp(float(n[P::ColorByShare][0]), 0.f, 1.f);
-    if (p.shader >= 0) {  // what a shader draws isn't known here: as bright as its stand-in, and no colour; but what a Matter leaves unsaid is
-      const Left left = left_by(std::uint32_t(p.shader));
+    if (p.shader >= 0) {  // what a shader draws isn't known here: as bright as its stand-in, and no colour
       const float grey = luminance(to_light(out.color));
-      if (!left.color) out.color = {grey, grey, grey};
-      if (!left.light) out.glow = {};
-      if (!left.matter) out.metal = 0;
+      out.color = {grey, grey, grey}, out.glow = {}, out.metal = 0;
     }
     auto& pressed = pressed_[i];
     if (pressed.size() != p.maps.size()) {
@@ -721,7 +703,6 @@ class Gatherer {
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> surfaces_, lights_, lamps_, shines_;
   std::vector<float> strong_;  // by node: the most that it shone so far
-  std::map<std::uint32_t, Left> left_;  // by the Shader node
   std::map<std::uint32_t, std::size_t> bounding_;  // by the first Surface of a body that is cut: how many bound it
   std::vector<std::unique_ptr<Shape>> shapes_;  // all of them stay: an instant's bodies name them
   std::vector<Shape*> fresh_;
