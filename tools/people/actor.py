@@ -414,6 +414,32 @@ def crumbless(m, h, wide, log=print):
     return m
 
 
+def outermost(m, deep):
+    """Which points of a mesh have none of its own surface above them, looking the same way, within so far."""
+    N = S.normals(m.P, S.triangles(m)[0])
+    d, i = cKDTree(m.P).query(m.P, 48, distance_upper_bound=deep, workers=8)
+    ok, i = np.isfinite(d), np.minimum(i, len(m.P) - 1)
+    v = m.P[i] - m.P[:, None]
+    up = np.einsum("nkj,nj->nk", v, N)
+    side = np.linalg.norm(v - up[..., None] * N[:, None], axis=2)
+    return ~(ok & (up > .13 * deep) & (side < .5 * up) & (np.einsum("nkj,nj->nk", N[i], N) > .3)).any(1)
+
+
+def lined(m, others, deep, log=print):
+    """A generated mesh without its inner side where that lies close under the outer one and nobody can look at it: thinned, the one would stick out
+    of the other."""
+    T = S.triangles(m)[0]
+    N, seen = S.normals(m.P, T), S.outside(m.P, T, extra=[(x.P, S.triangles(x)[0]) for x in others], size=700)
+    hid = np.nonzero(~seen)[0]
+    d, i = cKDTree(m.P).query(m.P[hid], 48, distance_upper_bound=deep, workers=8)
+    ok, i = np.isfinite(d), np.minimum(i, len(m.P) - 1)
+    inner = np.zeros(len(m.P), bool)
+    inner[hid] = (ok & (np.einsum("nkj,nj->nk", N[i], N[hid]) < -.4)).mean(1) > .1
+    gone = inner[m.F].all(1)
+    log(f"{int(gone.sum())} faces of an inner side taken away")
+    return gone
+
+
 def without(m, gone):
     """A mesh without some of its faces."""
     F, uv = m.F[~gone], m.uv[~gone]
@@ -736,11 +762,19 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     kinds = [worn._skin(W._lab(face_colours(m))) for m in (HM, M)]
     kinds = smooth(HM, np.clip(1.6 - 2.4 * np.abs(kinds[0] - (kinds[1][c] * s).sum(1)), 0, 1), 3)
     ok = (np.linalg.norm(there - HM.P, axis=1) < .035 * height) & (kinds > .5)
-    HM.P = HM.P + drawn_over(HM, there - HM.P, ok & (np.einsum("ni,ni->n", (S.normals(M.P, TM)[c] * s[..., None]).sum(1), S.normals(HM.P, S.triangles(HM)[0])) > .3), (fH <= .02) & (fH > -.4), (fH > .02) & (fH < 1)) * calm
+    # What lies near the line goes with it, all that lies on each other by the same way: a collar's flap stays on its shirt.
+    outer = outermost(HM, .006 * height)
+    ring = ok & outer & (fH <= .02) & (fH > -.4) & (np.einsum("ni,ni->n", (S.normals(M.P, TM)[c] * s[..., None]).sum(1), S.normals(HM.P, S.triangles(HM)[0])) > .3)
+    if ring.sum() > 30:
+        near = np.nonzero((fH < 1) & (fH > -1.5))[0]
+        go = bust.field(HM.P[ring], (there - HM.P)[ring], np.ones(ring.sum()), HM.P[near], .012 * height)
+        HM.P[near] += go * bust.ease(1 - np.maximum(fH[near], 0))[:, None] * calm[near]
     to = W.nearest(M.P, TM, HM.P)
     there, NT = ((x[to[0]] * to[1][..., None]).sum(1) for x in (M.P, S.normals(M.P, TM)))
     w = (np.clip(1 - np.maximum(fH, 0) / .1, 0, 1) * (fH > -.4) * (np.linalg.norm(there - HM.P, axis=1) < .004 * height) * kinds)[:, None]
-    HM.P = HM.P + (there - HM.P) * w * calm
+    snap = (there - HM.P) * w * calm
+    snap[~outer] = snap[outer][cKDTree(HM.P[outer]).query(HM.P[~outer])[1]]
+    HM.P = HM.P + snap
     NH = S.normals(HM.P, S.triangles(HM)[0])  # and it is lit as one skin across it
     w = (np.clip(1.2 - np.maximum(fH, 0) / .5, 0, 1) * (fH > -.4) * np.clip((np.einsum("ni,ni->n", NH, NT) - .3) / .3, 0, 1) * (np.linalg.norm(there - HM.P, axis=1) < .006 * height) * kinds)[:, None]
     NH = NH * (1 - w) + NT * w
@@ -818,7 +852,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     shows = past & ~led & (out > -.3 * mm) & (calm[:, 0] > .5)
     M.P = MP - NM * sunk[:, None]
     lock = np.abs(line) < 1e-9
-    HM = pieces(HM, (line[HM.F[:, :3]].max(1) < -.2 * unit) | shows[HM.F].any(1), 60, lit, lock)
+    HM = pieces(HM, (line[HM.F[:, :3]].max(1) < -.2 * unit) | shows[HM.F].any(1) | lined(HM, [h.face, M], .005 * height, log), 60, lit, lock)
     # What is worn ends where it was cut, the skin a little further in, under the head's.
     ends = smooth(M, fM - .06 - .18 * np.clip(M.W["#skin"] * 1.5 - .25, 0, 1), 8)
     ends = np.where((of_line < .24 * unit) & (M.W["#skin"] > .5), np.minimum(ends, -.01), ends)

@@ -168,10 +168,27 @@ def neck(under, face, shown, colour):
     up = W_[:, [at[n] for n in ("neck01", "neck02", "neck03")]].sum(1)
     chin = face.at[152]
     on = (up > .25) & (X[:, 2] < chin[2] - .04 * face.wide + .3 * np.maximum(X[:, 1] - chin[1] - .5 * face.wide, 0)) & (X[:, 1] > chin[1] + .12 * face.wide)
-    T = T[_inside(X, on, shown, .012 * face.wide)[T].all(1)]
+    used = np.nonzero(on)[0]
+    if len(used) < 30:
+        return None
+    # What of it would stick out is drawn in towards its middle line.
+    z, X = X[used, 2], X.copy()
+    cuts = np.linspace(z.min(), z.max(), 9)
+    middle = np.stack([np.interp(z, cuts, [X[used, j][np.argsort(np.abs(z - q))[:40]].mean() for q in cuts]) for j in (0, 1)] + [z], 1)
+    share, ok = np.full(len(used), .45), np.zeros(len(used), bool)
+    for f in (1.0, .92, .84, .76, .68, .6, .52, .45):
+        Y = np.zeros_like(X)
+        Y[used] = middle + (X[used] - middle) * (f, f, 1)
+        now = _inside(Y, on, shown, .012 * face.wide)[used] & ~ok
+        share[now], ok = f, ok | now
+    near = cKDTree(X[used]).query(X[used], 12)[1]
+    for _ in range(3):
+        share = np.minimum(share, share[near].mean(1))
+    X[used] = middle + (X[used] - middle) * np.c_[share, share, np.ones(len(used))]
+    T = T[on[T].all(1)]
     if len(T) < 40:  # a large head sits on the shoulders
         return None
-    return _own(under, T, colour)
+    return _own(dict(under, points=X), T, colour)
 
 
 def scalp(under, face, shown, colour):
