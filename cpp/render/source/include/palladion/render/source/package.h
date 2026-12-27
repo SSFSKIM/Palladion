@@ -157,10 +157,11 @@ class SceneWorkers final {
   std::vector<Describer> idle_;
 };
 
-// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, and the cut faces of solids, named by content alone: a
-// program that lives on keeps one set for all its sources, of any package and size, beside each other too, and then an edit's first picture
-// makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images; 640 MB for faces), what was not used lately leaving first. The same bytes with or
-// without them.
+// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, the cut faces of solids, and the plans
+// of the graphs' shapes, named by content alone: a program that lives on keeps one set for all its sources, of any package and size, beside each other too, and then an
+// edit's first picture makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images; 640 MB for faces; kPlansKept plans), what was not used lately
+// leaving first. The same bytes with or without them.
+inline constexpr std::size_t kPlansKept = 128;  // a shot has a few shapes, each planned anew for another preset or size
 struct OverlayStores {
   std::shared_ptr<coverage2d::OutlineStore> outlines;
   std::shared_ptr<coverage2d::bin::PathStore> paths;
@@ -168,6 +169,7 @@ struct OverlayStores {
   std::shared_ptr<coverage2d::LayerStore> layers;
   std::shared_ptr<cuts::Faced> cuts;
   std::shared_ptr<coverage2d::ProcessorTally> refused = {};  // not kept but told: one job's, or null
+  std::shared_ptr<graph::PlanMemo> plans = {};  // null: each source has its own
   std::uint64_t layer_bytes = 0;  // that a frame's overlay may read of kept pictures; 0: coverage2d::most_layer_bytes, less what the world's layers take
   static OverlayStores make();
   std::size_t bytes() const;  // held now

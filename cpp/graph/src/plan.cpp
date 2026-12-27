@@ -1554,7 +1554,8 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
     std::lock_guard<std::mutex> l(m_);
     if (auto it = ordered_.find(key); it != ordered_.end()) {
       ++order_hits_;
-      return it->second;
+      it->second.asked = ++asked_;
+      return it->second.plan;
     }
   }
   probe::Span walked("plan: canonical");
@@ -1564,7 +1565,11 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
   ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error), l.refusal};
   if (out.plan) {
     std::lock_guard<std::mutex> lock(m_);
-    ordered_.emplace(key, out);
+    ordered_.insert_or_assign(key, Ordered{out, ++asked_});
+    if (most_ && ordered_.size() > most_) {
+      ordered_.erase(std::ranges::min_element(ordered_, {}, [](const auto& x) { return x.second.asked; }));
+      std::erase_if(plans_, [](const auto& x) { return x.second.use_count() == 1; });  // no built graph's any more, nor a frame's
+    }
   }
   return out;
 }
