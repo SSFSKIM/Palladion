@@ -30,7 +30,7 @@ from palladion.rig.pose import Pose, Way
 from palladion.rig.posed import Posable
 from palladion.rig.reads import NONE3, _script, at_one_line, current_value, now, on_stage, once, write
 from palladion.rig.spring import SETTLED, Spring, behind, over
-from palladion.three_d.coloring import SpaceHandle, surface_look
+from palladion.three_d.coloring import SpaceHandle, SurfaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
 from palladion.timeline.stepped import Stepped
 
@@ -413,6 +413,23 @@ class Figure(Hands, Posable, SpaceHandle):
         if not isinstance(name, str):
             return super().__getitem__(name)
         return self._itself._part(name)
+
+    def mesh(self, name: str) -> SurfaceHandle:
+        """The drawn surface of one skin, for example `actor.mesh("face").material = ink` before the first play.
+
+        Use a name from `actor.meshes`; where several materials divide it, name one draw as "mesh/slot".
+        This is the surface itself, not a copy or another object to add to the scene.
+        """
+        actor = self._itself
+        draws = [s for s in actor.node.children if isinstance(s, rigs.BentSurface) and s.bent.rig is actor.rig]
+        parts = [s for s in draws if actor.meshes[s.bent.part] == name]
+        if len(parts) == 1:
+            return SurfaceHandle(parts[0])
+        for s in draws:
+            if not parts and s.key == name:
+                return SurfaceHandle(s)
+        choices = [s.key for s in parts] if parts else actor.meshes
+        raise KeyError(f"Figure.mesh({name!r}): choose one of {', '.join(choices) or 'no meshes'}")
 
     def control(self, name: str, shape: str | None = None) -> X.Expr:
         """A live number for a drawing: `actor.control("blink")`, `actor.control("left eye", "narrow")`,
