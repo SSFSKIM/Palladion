@@ -47,6 +47,7 @@ class Shader {
     double a, b, c, first, last;
   };
   bool squares() const { return (image_ && draw_->paint.pixelated) || (lit_ && lit_->torn() && !lit_->net()); }  // not on a net: there they are seams
+  bool lit() const { return lit_ != nullptr; }  // a Field or a Form
   /// Whether, where its seams come back with detail, it is of cells in each of which more is to be found by many points alone.
   bool torn() const { return lit_ && lit_->torn(); }
   /// Whether it is code, of which nobody knows where it jumps: many points alone find that, others at each level.
