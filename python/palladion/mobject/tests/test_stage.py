@@ -124,7 +124,9 @@ def test_a_view_that_comes_again_among_others(pld_ir):
     s.bring_to_front(dot)
     s.wait(.1)
     comp = composition(s)
-    assert len(spaces(comp)) == len(views(comp)) == 1
+    (room, _), = spaces(comp).items()
+    (shown,) = of_kind(comp, fb.NodeKind.Footage)
+    assert len(views(comp)) == 1 and not under(comp, shown, room)
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 
