@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -76,6 +77,7 @@ class Air {
     const Density* density;
     Vec from, along;  // in its own space; of a Haze with a height, z in metres above it
     double scale;     // from a sum over the ray's distance to a share
+    double first = -std::numeric_limits<double>::infinity(), last = std::numeric_limits<double>::infinity();  // it lies between these
   };
   struct Sum {
     Stretch stretch;

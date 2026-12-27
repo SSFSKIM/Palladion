@@ -1,5 +1,6 @@
 #include "lobe.h"
 
+#include <array>
 #include <atomic>
 #include <bit>
 #include <optional>
@@ -50,21 +51,44 @@ double Lobe::shape(const Vec& v, double nv, const Vec& l) const {
 }
 
 namespace {
-/// The slope's normal for a place on the unit disc.
-Vec normal_at(const Vec& v, double along, double across, double t1, double t2) {
-  const Vec vh = unit({along * v.x, across * v.y, v.z});
-  const double side = vh.x * vh.x + vh.y * vh.y;
-  const Vec x = side > 0 ? Vec{-vh.y, vh.x, 0} / std::sqrt(side) : Vec{1, 0, 0}, y = cross(vh, x);
-  const double s = 0.5 * (1 + vh.z);
-  t2 = (1 - s) * std::sqrt(std::max(0.0, 1 - t1 * t1)) + s * t2;
-  const Vec n = x * t1 + y * t2 + vh * std::sqrt(std::max(0.0, 1 - t1 * t1 - t2 * t2));
-  return unit({along * n.x, across * n.y, std::max(1e-12, n.z)});
+/// The slopes that are seen from `v`, by their places on the unit disc.
+struct Seen {
+  double along, across, s;
+  Vec vh, x, y;
+  Seen(const Vec& v, double along, double across) : along(along), across(across), vh(unit({along * v.x, across * v.y, v.z})) {
+    const double side = vh.x * vh.x + vh.y * vh.y;
+    x = side > 0 ? Vec{-vh.y, vh.x, 0} / std::sqrt(side) : Vec{1, 0, 0}, y = cross(vh, x), s = 0.5 * (1 + vh.z);
+  }
+  /// The slope's normal.
+  Vec operator()(double t1, double t2) const {
+    const double left = std::max(0.0, 1 - t1 * t1);
+    t2 = (1 - s) * std::sqrt(left) + s * t2;
+    const Vec n = x * t1 + y * t2 + vh * std::sqrt(std::max(0.0, left - t2 * t2));
+    return unit({along * n.x, across * n.y, std::max(1e-12, n.z)});
+  }
+};
+/// Over the unit disc, `sectors` even turns from `from` to `to`: calls back with a place and its share, the disc's being 1.
+template <class F>
+void over_disc(int rings, int sectors, double from, double to, F&& at) {
+  std::vector<std::array<double, 2>> turns;
+  for (int j = 0; j < sectors; ++j) {
+    const double turn = from + (j + 0.5) / sectors * (to - from);
+    turns.push_back({std::cos(turn), std::sin(turn)});
+  }
+  // Its radius is a sine, so that its rim is smooth; and closer together towards the rim, where a narrow lobe's steepest slopes send light under the surface.
+  const auto radius = [&](double k) { return std::sin((1 - std::pow(1 - k / rings, 3)) * kPi / 2); };
+  double within = 0;
+  for (int i = 0; i < rings; ++i) {
+    const double r = radius(i + 0.5), rim = radius(i + 1), weight = (rim * rim - within) / sectors;
+    within = rim * rim;
+    for (const auto& [c, s] : turns) at(r * c, r * s, weight);
+  }
 }
 }  // namespace
 
 Vec Lobe::direction(const Vec& v, Pair p) const {
   const double r = std::sqrt(p.a), turn = 2 * kPi * p.b;
-  const Vec h = normal_at(v, along_, alpha_, r * std::cos(turn), r * std::sin(turn));
+  const Vec h = Seen(v, along_, alpha_)(r * std::cos(turn), r * std::sin(turn));
   return h * (2 * dot(v, h)) - v;
 }
 
@@ -79,49 +103,35 @@ double Lobe::density(const Vec& v, const Vec& l) const {
 }
 
 Lobe::Sent Lobe::integrate(double nv, int rings, int sectors) const {
-  // Over the slopes seen from v: the integrand is what the density leaves, G2 / G1. The disc's radius is a sine, so that
-  // its rim is smooth, and its two halves in t1 are alike.
+  // Over the slopes seen from v: the integrand is what the density leaves, G2 / G1. The disc's two halves in t1 are alike.
   const Vec v{std::sqrt(std::max(0.0, 1 - nv * nv)), 0, nv};
+  const Seen seen(v, along_, alpha_);
+  const double from = std::sqrt(nv * nv * (1 - a2_) + a2_);
   Sent out;
-  for (int i = 0; i < rings; ++i) {
-    // Closer together towards the rim, where a narrow lobe's steepest slopes send light under the surface.
-    const auto radius = [&](double k) { return std::sin((1 - std::pow(1 - k / rings, 3)) * kPi / 2); };
-    const auto inside = [&](int k) { return radius(k) * radius(k); };
-    const double r = radius(i + 0.5), weight = (inside(i + 1) - inside(i)) / sectors;
-    for (int j = 0; j < sectors; ++j) {
-      const double turn = ((j + 0.5) / sectors - 0.5) * kPi;
-      const Vec h = normal_at(v, along_, alpha_, r * std::cos(turn), r * std::sin(turn));
-      const double vh = dot(v, h);
-      const Vec l = h * (2 * vh) - v;
-      if (!(l.z > 0)) continue;
-      const double g = 2 * l.z * (nv + std::sqrt(a2_ + (1 - a2_) * nv * nv)) /
-                       (2 * (l.z * std::sqrt(nv * nv * (1 - a2_) + a2_) + nv * std::sqrt(l.z * l.z * (1 - a2_) + a2_)));
-      const double e = 1 - vh, e2 = e * e;
-      out.all += weight * g, out.edge += weight * g * e2 * e2 * e;
-    }
-  }
+  over_disc(rings, sectors, -kPi / 2, kPi / 2, [&](double t1, double t2, double weight) {
+    const Vec h = seen(t1, t2);
+    const double vh = dot(v, h), lz = 2 * vh * h.z - nv;
+    if (!(lz > 0)) return;
+    const double g = lz * (nv + from) / (lz * from + nv * std::sqrt(lz * lz * (1 - a2_) + a2_)), e = 1 - vh, e2 = e * e;
+    out.all += weight * g, out.edge += weight * g * e2 * e2 * e;
+  });
   return out;
 }
 
 Lobe::Sent Lobe::integrate(const Vec& towards, double nv, int rings, int sectors) const {
   const double flat = std::hypot(towards.x, towards.y), side = std::sqrt(std::max(0.0, 1 - nv * nv));
   const Vec v = flat > 0 ? Vec{towards.x / flat * side, towards.y / flat * side, nv} : Vec{side, 0, nv};
+  const Seen seen(v, along_, alpha_);
   const double from = root(v, nv, along_, alpha_);
   Sent out;
-  for (int i = 0; i < rings; ++i) {
-    const auto radius = [&](double k) { return std::sin((1 - std::pow(1 - k / rings, 3)) * kPi / 2); };
-    const auto inside = [&](int k) { return radius(k) * radius(k); };
-    const double r = radius(i + 0.5), weight = (inside(i + 1) - inside(i)) / sectors;
-    for (int j = 0; j < sectors; ++j) {
-      const double turn = (j + 0.5) / sectors * 2 * kPi;
-      const Vec h = normal_at(v, along_, alpha_, r * std::cos(turn), r * std::sin(turn));
-      const double vh = dot(v, h);
-      const Vec l = h * (2 * vh) - v;
-      if (!(l.z > 0)) continue;
-      const double g = l.z * (nv + from) / (l.z * from + nv * root(l, l.z, along_, alpha_)), e = 1 - vh, e2 = e * e;
-      out.all += weight * g, out.edge += weight * g * e2 * e2 * e;
-    }
-  }
+  over_disc(rings, sectors, 0, 2 * kPi, [&](double t1, double t2, double weight) {
+    const Vec h = seen(t1, t2);
+    const double vh = dot(v, h);
+    const Vec l = h * (2 * vh) - v;
+    if (!(l.z > 0)) return;
+    const double g = l.z * (nv + from) / (l.z * from + nv * root(l, l.z, along_, alpha_)), e = 1 - vh, e2 = e * e;
+    out.all += weight * g, out.edge += weight * g * e2 * e2 * e;
+  });
   return out;
 }
 
