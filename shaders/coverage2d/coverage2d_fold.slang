@@ -249,7 +249,7 @@ bool linear(uint blend) { return BLEND_LINEAR(blend); }
 uint row_of(uint d, uint taken) { return taken == 0u ? d : gDraws[tGroupOf+2u*d+1u]+taken-1u; }
 
 // What P6 and the composite's kernels ask of a draw that is shown.
-static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u, A_DRAWN = 16u, A_LEAN = 32u;
+static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u, A_DRAWN = 16u, A_LEAN = 32u, A_GROWS = 64u;
 // Whether every pixel of a tile has its centre's colour, though the gradient is PAINT_RARE (paint_layout.h EVEN_*): the same
 // bits as `even_gradient`. `row`: its row in the paint table.
 bool evenGradient(uint what, uint row, uint tile) {
@@ -292,7 +292,7 @@ uint asks(uint flags, uint row, uint tile) {
   const uint what = G2_WHAT(flags), kind = what&15u;
   const bool even = (kind == PAINT_LINEAR || kind == PAINT_RADIAL) && evenGradient(what,row,tile);
   return ((flags&G2_PAINTED) != 0u ? A_HELD : 0u)|(!linear(PAINT_BLEND(what)) ? A_SAMPLED : 0u)|(EVEN_PAINT(what) ? 0u : A_GRADED)
-       | DIRECT_FORM(what) | (PAINT_DRAWN(what) ? A_DRAWN : (what&PAINT_RARE) == 0u ? 0u : PAINT_LEAN(what) || even ? A_LEAN : A_RARE);
+       | DIRECT_FORM(what) | (PAINT_GROWS(what) ? A_GROWS|A_LEAN : PAINT_DRAWN(what) ? A_DRAWN : (what&PAINT_RARE) == 0u ? 0u : PAINT_LEAN(what) || even ? A_LEAN : A_RARE);
 }
 
 // The folded list, to where its reader is.
@@ -342,7 +342,7 @@ void put_steps(uint tile, uint first, Folding f) {
   const bool fits = take(B_STEP_WORDS,n+2u*(edged+clips),steps) && take(B_COVERS,own+clips,covers) && take(B_HELD,1u,slot);
   if (!fits) return;
   const bool value = edged == 0u && (all&A_GRADED) == 0u;
-  const uint kind = (all&A_DRAWN) != 0u || cU(C_ABOVE) != 0u ? 3u : (all&A_RARE) != 0u ? 2u : (all&A_LEAN) != 0u || levels > 1u ? 1u : 0u;
+  const uint kind = (all&A_DRAWN) != 0u || cU(C_ABOVE) != 0u || (all&(A_GROWS|A_RARE)) == (A_GROWS|A_RARE) ? 3u : (all&A_RARE) != 0u ? 2u : (all&A_LEAN) != 0u || levels > 1u ? 1u : 0u;
   const uint h = at(R_HELD,G2_HELD_WORDS,slot,0u), to = regOff(R_STEPS)+steps, list = at(R_COVERS,G2_COVER_WORDS,covers,0u);
   gWork[h] = tile;
   gWork[h+1u] = steps;

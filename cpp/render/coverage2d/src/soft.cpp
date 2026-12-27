@@ -292,7 +292,7 @@ ir::Hash CellsJob::name() const {
   };
   add(along), add(across);
   if (points) add(points->along), add(points->across), e.u32(points->sharp);
-  if (drawn) e.raw(drawn->to.data(), sizeof drawn->to).u32(drawn->width).u32(drawn->height).u32(drawn->from[0]).u32(drawn->from[1]).u32(drawn->halved);
+  if (drawn) e.raw(drawn->to.data(), sizeof drawn->to).u32(drawn->width).u32(drawn->height).u32(uint32_t(drawn->from[0])).u32(uint32_t(drawn->from[1])).u32(drawn->halvings);
   return e.done();
 }
 
@@ -308,25 +308,31 @@ bool passes_blur(const CellsJob& job) {
 }
 
 Cells taken(const Cells& drawn, const CellsJob& job) {
-  const auto [x0, y0] = job.drawn->from;
   Cells out;
   out.width = job.width, out.height = job.height, out.colour = drawn.colour;
   out.words.assign(size_t(out.pitch()) * out.height, 0);
   static_assert(std::endian::native == std::endian::little);
-  const size_t each = drawn.colour ? 4 : 1, n = job.width * each, row = size_t(drawn.pitch()) * 2;
+  const int64_t each = drawn.colour ? 4 : 1, row = int64_t(drawn.pitch()) * 2, by = int64_t(1) << job.drawn->halvings;
+  const int64_t x0 = job.drawn->from[0], y0 = job.drawn->from[1], W = drawn.width, H = drawn.height;
   const auto* from = reinterpret_cast<const uint16_t*>(drawn.words.data());
   auto* to = reinterpret_cast<uint16_t*>(out.words.data());
-  for (size_t y = 0; y < job.height; ++y, to += size_t(out.pitch()) * 2) {
-    if (!job.drawn->halved) {
-      std::memcpy(to, from + (y0 + y) * row + x0 * each, 2 * n);
+  // Of its cells those that lie in the drawing with any of theirs.
+  const auto first = [&](int64_t at) { return at < 0 ? -at / by : 0; };
+  const int64_t a = std::min<int64_t>(first(x0), job.width), b = std::clamp<int64_t>((W - x0 + by - 1) / by, a, job.width);
+  const int64_t last = std::clamp<int64_t>((H - y0 + by - 1) / by, 0, job.height);
+  std::vector<uint32_t> sums;
+  for (int64_t y = first(y0); y < last; ++y) {
+    auto* own = to + y * int64_t(out.pitch()) * 2;
+    if (by == 1) {
+      std::memcpy(own + a * each, from + (y0 + y) * row + (x0 + a) * each, size_t(2 * (b - a) * each));
       continue;
     }
-    const uint16_t *a = from + (y0 + 2 * y) * row + x0 * each, *b = a + row;
-    for (size_t x = 0; x < job.width; ++x)
-      for (size_t k = 0; k < each; ++k) {
-        const size_t i = 2 * x * each + k;
-        to[x * each + k] = uint16_t((uint32_t(a[i]) + a[i + each] + b[i] + b[i + each] + 2) >> 2);
-      }
+    sums.assign(size_t((b - a) * each), 0);
+    for (int64_t v = std::max<int64_t>(0, y0 + y * by), end = std::min(H, y0 + (y + 1) * by); v < end; ++v)
+      for (int64_t x = a; x < b; ++x)
+        for (int64_t u = std::max<int64_t>(0, x0 + x * by), stop = std::min(W, x0 + (x + 1) * by); u < stop; ++u)
+          for (int64_t k = 0; k < each; ++k) sums[size_t((x - a) * each + k)] += from[v * row + u * each + k];
+    for (size_t i = 0; i < sums.size(); ++i) own[size_t(a * each) + i] = uint16_t((sums[i] + uint32_t(by * by / 2)) >> (2 * job.drawn->halvings));
   }
   return out;
 }
@@ -883,28 +889,52 @@ PlacedPicture ask(Asked of, const CpuResources& resources, SoftStore& store) {
   return std::move(of.at);
 }
 
-// A picture of several that may share the cells their content is drawn on: `by` of those cells to one of its own a side.
+// A picture of several that may share the cells their content is drawn on: `halvings` of those cells to its own.
 struct Sharing {
   CellsJob* job;
-  uint32_t by;  // 1 or 2
+  uint32_t halvings;
 };
-// The content is drawn once, over all of their windows, where that is no larger than a window may be.
-void share(std::vector<Sharing>& all) {
-  if (std::ranges::all_of(all, [](const Sharing& s) { return s.by == 2; }))
-    for (Sharing& s : all) s.by = 1;
-  if (all.size() < 2) return;
-  Box window{INFINITY, INFINITY, -INFINITY, -INFINITY};
-  const auto at = [](const Sharing& s) { return std::array{-s.job->to[4] * s.by, -s.job->to[5] * s.by}; };  // where its own begin
-  for (const Sharing& s : all) {
-    const auto [x, y] = at(s);
-    window = {std::min(window[0], x), std::min(window[1], y), std::max(window[2], x + s.job->width * s.by), std::max(window[3], y + s.job->height * s.by)};
+// The content is drawn on the finest of their cells, wherever any of them shows it and not beside what it takes, `box`; in several
+// drawings, each for steps one after another, where one would be of many more cells: the finest may show little of a large content.
+void share(std::span<const Sharing> all, const Box& box) {
+  constexpr double kMostCells = 1 << 22, kDrawing = 1 << 18;  // what a drawing costs by itself, in cells
+  const size_t n = all.size();
+  const auto by = [&](size_t i, size_t k) { return double(1u << (all[k].halvings - all[i].halvings)); };
+  // In the cells of `i` from its own first one on, and in whole ones: where those of `k` begin, and what they show of the content.
+  const auto at = [&](size_t i, size_t k) {
+    const auto on = [&](size_t c) { return std::round(all[i].job->to[4 + c] - all[k].job->to[4 + c] * by(i, k)); };
+    return std::array{on(0), on(1)};
+  };
+  struct Drawing {
+    size_t upto = 0;
+    double cells = INFINITY;  // and of all after it
+    Box window{};
+  };
+  std::vector<Drawing> best(n + 1);
+  best[n].cells = 0;
+  for (size_t i = n; i-- > 0;) {
+    const Box content = widened(mapped(all[i].job->to, box), 1, 1);
+    Box window{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    for (size_t k = i; k < n && all[k].halvings - all[i].halvings <= kMostHalvings; ++k) {
+      const auto [x, y] = at(i, k);
+      const Box own{std::max(x, std::floor(content[0])), std::max(y, std::floor(content[1])), std::min(x + all[k].job->width * by(i, k), std::ceil(content[2])),
+                    std::min(y + all[k].job->height * by(i, k), std::ceil(content[3]))};
+      if (own[0] < own[2] && own[1] < own[3])
+        window = {std::min(window[0], own[0]), std::min(window[1], own[1]), std::max(window[2], own[2]), std::max(window[3], own[3])};
+      const bool any = window[0] < window[2];
+      const double W = any ? window[2] - window[0] : 1, H = any ? window[3] - window[1] : 1, cells = W * H + kDrawing + best[k + 1].cells;
+      if (k > i && (W > 65535 || H > 65535 || W * H > kMostCells)) break;
+      if (cells < best[i].cells) best[i] = {k + 1, cells, any ? window : Box{0, 0, 1, 1}};
+    }
   }
-  const double W = window[2] - window[0], H = window[3] - window[1];
-  if (W > 65535 || H > 65535 || W * H > 0x1p26) return;
-  for (const Sharing& s : all) {
-    const auto [x, y] = at(s);
-    const Affine2d& t = s.job->to;
-    s.job->drawn = {{t[0] * s.by, t[1] * s.by, t[2] * s.by, t[3] * s.by, -window[0], -window[1]}, uint32_t(W), uint32_t(H), {uint32_t(x - window[0]), uint32_t(y - window[1])}, s.by == 2};
+  for (size_t i = 0; i < n; i = best[i].upto) {
+    const auto& [upto, cells, window] = best[i];
+    const Affine2d t = all[i].job->to;
+    for (size_t k = i; k < upto; ++k) {
+      const auto [x, y] = at(i, k);
+      all[k].job->drawn = {{t[0], t[1], t[2], t[3], t[4] - window[0], t[5] - window[1]}, uint32_t(window[2] - window[0]), uint32_t(window[3] - window[1]),
+                           {int32_t(x - window[0]), int32_t(y - window[1])}, all[k].halvings - all[i].halvings};
+    }
   }
 }
 
@@ -986,18 +1016,15 @@ bool place_grown(const Blurred& of, std::vector<PlacedPicture>& pictures, Box& r
     const double cell = width_of(k & ~1) / ir::kSoftCells;
     add({one[0] * width_of(k), one[1] * width_of(k)}, {{one[0] * cell, one[1] * cell}, bool(k & 1)}, k > first ? width_of(k - 1) : 0, k < last ? width_of(k + 1) : INFINITY);
   }
-  // The content is drawn once for those on the frame's own pixels, and once for every four of the others, whose cells are of
-  // two sizes: the wider two, which are read further out, take the means of the finer cells. Four together are about as many
-  // cells as each on its own; more would be ever more of them, which none but the narrowest needs.
-  std::vector<Sharing> narrow;
-  std::map<int, std::vector<Sharing>> kept;
+  // The content is drawn once for those on the frame's own pixels, and once or a few times for the others, whose cells are twice
+  // as large with every second step: the wider ones take means of what a narrower one is drawn on.
+  std::vector<Sharing> narrow, kept;
   for (size_t i = 0; i < steps.size(); ++i) {
     const int k = first + int(i) - int(sharp);
-    if (auto& job = steps[i].narrow; job && !(job->mean.colour && job->mean.linear)) narrow.push_back({&*job, 1});  // (in linear light each is a mean of its own)
-    if (auto& job = steps[i].kept) kept[k >> 2].push_back({&*job, k & 2 ? 2u : 1u});
+    if (auto& job = steps[i].narrow; job && !(job->mean.colour && job->mean.linear)) narrow.push_back({&*job, 0});  // (in linear light each is a mean of its own)
+    if (auto& job = steps[i].kept) kept.push_back({&*job, uint32_t((k >> 1) - (first >> 1))});
   }
-  share(narrow);
-  for (auto& [k, all] : kept) share(all);
+  share(narrow, of.box), share(kept, of.box);
   for (Asked& step : steps) pictures.push_back(ask(std::move(step), of.resources, of.store));
 
   auto& w = pictures[at].place;
@@ -1082,7 +1109,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     // A step wider than the blur reaches further than it does, with less than a code there: no tile is told of it (picture_box).
     const Box all = widened(mapped(m, ir::soft_box(*box, soft.sigma, soft.growth)), 4, 4);
     for (size_t k = 0; k < 2; ++k) reach[k] = std::max(reach[k], std::ceil(all[k])), reach[k + 2] = std::min(reach[k + 2], std::floor(all[k + 2]));
-    p.what |= PICTURE_GROWN | PAINT_RARE;
+    p.what |= PICTURE_GROWN;
   }
   PlacedPicture& at = pictures[first];
   if (net) at.reach = {0, 0, width, height};
@@ -1090,7 +1117,8 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
               int(std::clamp(std::ceil(reach[2]), 0., of.frame[2])), int(std::clamp(std::ceil(reach[3]), 0., of.frame[3]))};
   if (!use.inverse && (at.reach[0] >= at.reach[2] || at.reach[1] >= at.reach[3])) return pictures.resize(first), nothing();
   if (points) p.what |= PICTURE_POINTS;
-  if (at.place[PICTURE_READS] != 1 || points) p.what |= PAINT_RARE;
+  const auto of_more = [](const PlacedPicture& p) { return p.place[PICTURE_READS] > 1; };
+  if (points || std::any_of(pictures.begin() + ptrdiff_t(first), pictures.end(), of_more)) p.what |= PAINT_RARE;
   p.gradient = uint32_t(first);
   return p;
 }

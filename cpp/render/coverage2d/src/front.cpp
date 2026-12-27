@@ -68,7 +68,7 @@ struct SoftPush {
   uint64_t pixels, tiles, from, to;
   U width, height, at_x, at_y, across, how;
   std::array<U, kMostTaps> taps;
-  U pad = 0;
+  U down = 0;
 };
 static_assert(sizeof(SoftPush) == SoftLayout::size && offsetof(SoftPush, taps) == SoftLayout::offset::taps);
 constexpr U kPatternWords = 65, kConstantWords = C_WORDS + kPatternWords;  // P6's sample pattern behind the constants
@@ -707,13 +707,12 @@ std::vector<Drawing> drawings(const void* frame, std::span<const Node* const> no
   return out;
 }
 
-// The same of a node of several, once for all of its passes, which one thread records.
+// The same of a node of several pictures, once for all of its passes, which one thread records.
 std::shared_ptr<const std::vector<Drawing>> drawings_once(const void* frame, std::span<const Node* const> nodes, const Sizes& sizes, U width, U height) {
   const std::string_view kind = nodes.front()->kind->id;
-  if (kind != kLayersKind && kind != kSoftKind && kind != kCardsKind && kind != kPartsKind) return std::make_shared<const std::vector<Drawing>>(drawings(frame, nodes, sizes, width, height));
+  if (kind != kLayersKind && kind != kSoftKind) return std::make_shared<const std::vector<Drawing>>(drawings(frame, nodes, sizes, width, height));
   struct Last {
     uint64_t frame = 0;
-    const void* owner = nullptr;
     std::string kind;
     ir::Hash name;
     std::shared_ptr<const std::vector<Drawing>> all;
@@ -721,11 +720,10 @@ std::shared_ptr<const std::vector<Drawing>> drawings_once(const void* frame, std
   thread_local Last last;  // it points into its frame's data, and is read for that frame alone
   const auto& ctx = regions::FrameContext::from(frame);
   const uint64_t serial = frame_data(ctx).serial();
-  const void* owner = kind == kCardsKind ? static_cast<const void*>(&drawn_cards(frame)) : kind == kPartsKind && ctx.producers.parts ? static_cast<const void*>(&*ctx.producers.parts) : nullptr;
   const ir::Hash& name = nodes.front()->params[0].hash;
-  if (last.frame != serial || last.owner != owner || last.kind != kind || !(last.name == name)) {
+  if (last.frame != serial || last.kind != kind || !(last.name == name)) {
     last.frame = 0, last.all = std::make_shared<const std::vector<Drawing>>(drawings(frame, nodes, sizes, width, height));
-    last.frame = serial, last.owner = owner, last.kind = kind, last.name = name;
+    last.frame = serial, last.kind = kind, last.name = name;
   }
   return last.all;
 }
@@ -893,8 +891,8 @@ void record_soft(RecordContext& c, const std::vector<Drawing>& all) {
       if (first) p.pixels = at(0, slot(LayerPixels)), p.tiles = at(1, slot(LayerTiles)), p.to = at(2, mid), p.from = at(3, d.at[Report]);
       else p.from = at(0, mid), p.to = at(1, made.first);
       mid += half_blurred_bytes(job);
-      p.width = job.width, p.height = job.height, p.across = d.width, p.how = job.mean.colour ? SOFT_COLOUR : 0;
-      if (job.drawn) p.at_x = job.drawn->from[0], p.at_y = job.drawn->from[1], p.how |= job.drawn->halved ? SOFT_HALVED : 0;
+      p.width = job.width, p.height = job.height, p.across = d.width, p.down = d.height, p.how = job.mean.colour ? SOFT_COLOUR : 0;
+      if (job.drawn) p.at_x = U(job.drawn->from[0]), p.at_y = U(job.drawn->from[1]), p.how |= job.drawn->halvings << SOFT_HALVINGS;
       // The one that `blurred` does first; where there is none, the cell alone.
       const std::vector<Tap>& taps = first == job.along.empty() ? job.across : job.along;
       if (job.kept) {

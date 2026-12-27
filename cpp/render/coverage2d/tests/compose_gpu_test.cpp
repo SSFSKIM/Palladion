@@ -612,7 +612,7 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
             for (const auto& p : soft->pictures())
               for (const auto& made : p.made) {
                 const CellsJob& job = made.of->job;
-                ++(job.mean.colour ? colours : alphas), narrow += !job.kept, shared += p.made.size() > 1, halved += job.drawn && job.drawn->halved;
+                ++(job.mean.colour ? colours : alphas), narrow += !job.kept, shared += p.made.size() > 1, halved += job.drawn && job.drawn->halvings;
               }
           }
         });

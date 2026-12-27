@@ -45,7 +45,10 @@
 // form, a soft edge, and a gradient with a light of its own or a grain. And of any draw a blend that few have (BLEND_FURTHER).
 #define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & (PAINT_BENT | PAINT_EDGE | PAINT_PLACED)) != 0u || BLEND_FURTHER(PAINT_BLEND(what)))
 // Those that `coverage_few` knows, which draws the tiles that have no other: a solid, a gradient or a blurred picture that is
-// not PAINT_RARE, and an image with IMAGE_ROWS.
+// not PAINT_RARE, and an image with IMAGE_ROWS. A picture whose blur grows (PICTURE_GROWN) is one of them, and PAINT_RARE where
+// a step of it isn't one of one read; `coverage_many` doesn't know it, so a tile that has it beside other rare paints is a
+// PAINT_DRAWN one's.
+#define PAINT_GROWS(what) (((what) & (15u | PAINT_PLACED | PAINT_RARE | PAINT_BENT | PAINT_EDGE)) == (PAINT_PICTURE | PAINT_PLACED) && !BLEND_FURTHER(PAINT_BLEND(what)))
 #define PAINT_LEAN(what) (((what) & PAINT_RARE) == 0u || (((what) & 15u) == PAINT_IMAGE && ((what) & (IMAGE_ROWS | PAINT_BENT | PAINT_EDGE)) == IMAGE_ROWS))
 // A PAINT_RARE gradient may be as one that is not, all over a tile: with EVEN_NEEDS and none of EVEN_BUT, where the cells are
 // plain that lie within EVEN_REACH times its reach of the tile's middle, as every pixel's centre does: EVEN_CELLS at most.

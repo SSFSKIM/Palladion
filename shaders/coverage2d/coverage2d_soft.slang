@@ -14,11 +14,11 @@ struct Soft {
     uint* from;  // of the first pass the front passes' report: once they have failed, what the overlay says is not to be followed
     uint* to;
     uint width, height;
-    uint2 at;      // the picture's first cell in the drawing
+    int2 at;       // the picture's first cell in the drawing
     uint across;   // the drawing's width
     uint how;      // SOFT_*
     uint taps[TAPS + 1];  // the middle's weight, 2^-16, then one side's; or SOFT_TAPs
-    uint pad;
+    uint down;     // the drawing's height
 };
 [[vk::push_constant]] ConstantBuffer<Soft> g;
 
@@ -37,11 +37,17 @@ uint2 drawn(uint2 at) {
     const uint q = in.y * OVERLAY_TILE + in.x;
     return r.x == OVERLAY_OPAQUE ? ((uint2*)(g.pixels + r.y))[q] : g.pixels[r.y + q].xy;
 }
+// A cell of the picture before its blur: of what the drawing has of it, with nothing beside that.
 uint2 drawnAt(int x, int y) {
     if (x < 0 || x >= int(g.width) || y < 0 || y >= int(g.height)) return uint2(0u);
-    if ((g.how & SOFT_HALVED) == 0u) return drawn(g.at + uint2(int2(x, y)));
-    const uint2 at = g.at + 2u * uint2(int2(x, y));
-    return narrow((wide(drawn(at)) + wide(drawn(at + uint2(1u, 0u))) + wide(drawn(at + uint2(0u, 1u))) + wide(drawn(at + 1u)) + 2u) >> 2);
+    const uint halvings = (g.how >> SOFT_HALVINGS) & 7u;
+    const int2 all_ = int2(int(g.across), int(g.down)), from = g.at + int2(x, y) * (1 << halvings), end = min(from + (1 << halvings), all_), first = max(from, int2(0));
+    if (first.x >= end.x || first.y >= end.y) return uint2(0u);
+    if (halvings == 0u) return drawn(uint2(from));
+    uint4 sum = uint4((1u << (2u * halvings)) >> 1);
+    const uint across = uint(end.x - first.x), count = across * uint(end.y - first.y);
+    [loop] for (uint i = 0u; i < count; ++i) sum += wide(drawn(uint2(first) + uint2(i % across, i / across)));
+    return narrow(sum >> (2u * halvings));
 }
 bool failed() {
     uint any = 0u;

@@ -82,6 +82,7 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
     if (entry >= kBorder)
       return ((entry & ~kBorder) >> kBorderShift) == 2 && BLEND_FURTHER(paints.groups->ends[entry & kEndMask].blend) ? 3 : 0;
     const Paint& p = paints[entry & kIndexMask];
+    if (PAINT_GROWS(p.what)) return 1;
     if (PAINT_DRAWN(p.what)) return 3;
     if (!(p.what & PAINT_RARE)) return 0;
     const bool gradient = p.kind() == PAINT_LINEAR || p.kind() == PAINT_RADIAL;
@@ -111,8 +112,10 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
                                   std::to_string(kMostLevels) + " can be drawn");
     const Record r = v.tile(t);
     size_t kind = paints.above ? 3 : c.levels > 1;
+    bool grows = false;
     if (some)
-      for (const uint32_t entry : r.subspan(r[1] & kHasComplex ? 10 : 2, r[0])) kind = std::max(kind, kind_of(entry, t));
+      for (const uint32_t entry : r.subspan(r[1] & kHasComplex ? 10 : 2, r[0])) kind = std::max(kind, kind_of(entry, t)), grows |= entry < kBorder && PAINT_GROWS(paints[entry & kIndexMask].what);
+    if (kind == 2 && grows) kind = 3;
     const uint32_t lit = kind == 3 && c.entries == 1 && !c.edged && r[2] < kBorder ? DIRECT_FORM(paints[r[2] & kIndexMask].what) : 0;
     auto& list = with_edges[lit == FORM_SIMPLE ? 4 : lit == FORM_BRUSH ? 5 : kind];
     list.insert(list.end(), {uint32_t(t), ix.offset});

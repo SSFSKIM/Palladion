@@ -501,7 +501,7 @@ TEST(Soft, WhatIsDrawnForSeveralIsWhatEachWouldDraw) {
         for (uint32_t x = 0; x < got->width; ++x)
           for (uint32_t k = 0; k < 4; ++k) most = std::max(most, std::abs(int(got->at(x, y, k)) - int(want->at(x, y, k))));
       EXPECT_LE(most, 65535 / 255 / 2) << got->width << " x " << got->height;
-      ++shared, halved += later->job.drawn->halved;
+      ++shared, halved += later->job.drawn->halvings > 0;
     }
   EXPECT_GE(shared, 6);
   EXPECT_GE(halved, 2);

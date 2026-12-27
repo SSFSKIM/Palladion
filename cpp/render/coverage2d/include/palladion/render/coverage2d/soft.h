@@ -39,6 +39,7 @@ struct Tap {
 std::vector<Tap> bell_pass(double variance, bool down, double slope = 0);
 
 // All that a picture's cells depend on.
+constexpr uint32_t kMostHalvings = 5;
 struct CellsJob {
   std::shared_ptr<const scene::PictureContent> content;
   scene::Affine2d to{};  // the content's space (y up) to cells, y down, from the first one's corner
@@ -52,13 +53,14 @@ struct CellsJob {
   };
   std::optional<Points> points;  // instead of the picture, its alphas at the four positions of 3D samples (points_of)
   // The cells that its content is drawn on where several pictures share them, as the steps of a blur that grows do: a
-  // window that holds this one's, whose first cell is its cell `from`. `halved`: a cell of this one is the mean of two by
-  // two of its. None: the content is drawn on the picture's own cells.
+  // window that holds all of the content that any of them shows, with nothing outside. A cell of this one is the mean of
+  // 2^halvings by as many of its, the first one's from its cell `from` on. None: the content is drawn on the picture's own
+  // cells.
   struct Drawn {
     scene::Affine2d to{};
     uint32_t width = 0, height = 0;
-    std::array<uint32_t, 2> from{};
-    bool halved = false;
+    std::array<int32_t, 2> from{};
+    uint32_t halvings = 0;  // at most kMostHalvings
   };
   std::optional<Drawn> drawn;
   ir::Hash name() const;

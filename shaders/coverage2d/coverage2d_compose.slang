@@ -109,7 +109,7 @@ Row rowOf(uint entry) {
     uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
     return Row(at[0], at[1]);
 }
-Drawn drawnAt<let RARE : bool, let DRAWN : bool>(Row row, uint2 pixel) { return drawnBy<RARE, DRAWN>(g.paints, g.places, g.products, row, pixel); }
+Drawn drawnAt<let RARE : bool, let DRAWN : bool, let GROWN : bool>(Row row, uint2 pixel) { return drawnBy<RARE, DRAWN, GROWN>(g.paints, g.places, g.products, row, pixel); }
 // Where what isn't one colour shows nothing it is not picked. One with alphas of its own at the four positions may show
 // something there.
 bool unseen(Row row, Drawn d) {
@@ -265,7 +265,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             if (hit != 1u) ++read;
 #endif
             let row = rowOf(entry);
-            const Drawn d = drawnAt<false, false>(row, p);
+            const Drawn d = drawnAt<false, false, false>(row, p);
             if (unseen(row, d)) continue;
 #if PAINTS
             const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
@@ -383,7 +383,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
             here += hit == 1u ? 0u : 2u;
 #endif
             let row = rowOf(entry);
-            const Drawn d = drawnAt<false, false>(row, p);
+            const Drawn d = drawnAt<false, false, false>(row, p);
             if (unseen(row, d)) continue;
 #if PAINTS
             const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : uint2(w.record[hit], w.record[hit + 1u]);

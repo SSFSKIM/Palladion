@@ -32,17 +32,28 @@ uint4 softAt(uint at, float3 along) {
     return uint4(clamp(v, float4(0.0f), float4(1.0f)) * 16777216.0f + 0.5f);
 }
 uint4 leanAt(Row row, uint2 p) {
-    if ((row.what() & 15u) == PAINT_PICTURE) return pictureAt<false, false>(g.places, row, p, float2(p));
+    if ((row.what() & 15u) == PAINT_PICTURE) return pictureAt<false, true>(g.places, row, p, float2(p));
     return gradientAt<false, false>(g.paints, g.places, row, float2(p));
 }
 // Whether its points, four pixels apart, show all it has: of a gradient a place at which it bends always is seen by the third
 // differences where it is the only one in the tile; of more, up to one between two points, each has to be too slight to be seen.
-bool mayBeSoft(Row row) {
+bool mayBeSoft(Row row, uint2 corner) {
     if ((g.base & COMPOSE_EXACT) != 0u) return false;
     const uint what = row.what();
     if ((what & 15u) == PAINT_PICTURE) {
-        if ((what & PICTURE_OWN) != 0u) return false;
-        const float4 turn = abs(asfloat(g.places[row.at() + PICTURE_TURN / 4]));
+        uint at = row.at(), of = what;
+        if ((what & PICTURE_GROWN) != 0u) {  // the narrowest step in the tile, which lies at one of its corners
+            uint least = GROWN_MOST;
+            [loop] for (uint k = 0u; k < 4u; ++k) {
+                const Between b = Between(g.places + at, float2(corner + 16u * uint2(k & 1u, k >> 1)));
+                if (b.next < 0.0f) return false;
+                least = min(least, b.step);
+            }
+            at += (1u + least) * (PICTURE_WORDS / 4);
+            of = g.places[at + PICTURE_WHAT / 4][PICTURE_WHAT % 4];
+        }
+        if ((of & PICTURE_OWN) != 0u) return false;
+        const float4 turn = abs(asfloat(g.places[at + PICTURE_TURN / 4]));
         return all(turn <= 0.5f);
     }
     const float reach = asfloat((what & 15u) == PAINT_RADIAL ? g.paints[row.more() + PLACE_REACH] : row.more());
@@ -97,7 +108,7 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
                 paint = P_IMAGE, room = IMAGE_HEAD + 16u * rows.rows;
                 InterlockedOr(sImages, 1u << q);
             } else if (kind != PAINT_SOLID) {
-                if (mayBeSoft(row)) {
+                if (mayBeSoft(row, corner)) {
                     paint = P_SOFT, room = SOFT_ROOM;
                     InterlockedOr(sSoft, 1u << q);
                 } else {

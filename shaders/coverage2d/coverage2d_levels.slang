@@ -158,7 +158,7 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
                 if (hit != 1u) ++read;
 #endif
                 let row = rowOf(entry);
-                const Drawn d = drawnAt<RARE, DRAWN>(row, p);
+                const Drawn d = drawnAt<RARE, DRAWN, DRAWN>(row, p);
                 if (unseen(row, d)) continue;
                 uint cover = 65536u, bits = 15u;
                 if (hit != 1u) {
@@ -261,7 +261,7 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
                 if (hit != 1u) here += 2u;
 #endif
                 let row = rowOf(entry);
-                d[5] = drawnAt<RARE, DRAWN>(row, p);
+                d[5] = drawnAt<RARE, DRAWN, RARE>(row, p);
                 if (unseen(row, d[5])) continue;
                 m[5] = uint2(0xFFFFFFFFu);
                 if (hit != 1u) m[5] = uint2(w.record[hit], w.record[hit + 1u]);

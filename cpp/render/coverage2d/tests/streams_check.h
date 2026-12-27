@@ -230,7 +230,7 @@ inline Seen check_streams(const CpuStep& step) {
     const auto lean = [&](const Paint& p) {
       return PAINT_LEAN(p.what) || ((p.kind() == PAINT_LINEAR || p.kind() == PAINT_RADIAL) && even_gradient(p.what, draws.gradients[p.gradient], t % lists.tiles_x, t / lists.tiles_x));
     };
-    const bool rare = some([](uint32_t what) { return (what & PAINT_RARE) != 0; }), other = std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) { return e < kBorder && !lean(draws[e & kIndexMask]); }), drawn = some([](uint32_t what) { return PAINT_DRAWN(what); }) ||
+    const bool grows = some([](uint32_t what) { return PAINT_GROWS(what); }), rare = grows || some([](uint32_t what) { return (what & PAINT_RARE) != 0; }), other = std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) { return e < kBorder && !lean(draws[e & kIndexMask]); }), drawn = (grows && other) || some([](uint32_t what) { return PAINT_DRAWN(what) && !PAINT_GROWS(what); }) ||
         std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) { return e >= (kBorder | 2u << kBorderShift) && BLEND_FURTHER(draws.groups->ends[e & kEndMask].blend); });
     const auto lit = r[0] == 1 && !(r[1] & kHasComplex) && r[2] < kEdged ? DIRECT_FORM(draws[r[2] & kIndexMask].what) : 0;
     hold(kind == (lit == FORM_SIMPLE ? 4 : lit == FORM_BRUSH ? 5 : drawn || draws.above ? 3 : other ? 2 : rare || levels > 1 ? 1 : 0), "a tile in the list of other levels");
