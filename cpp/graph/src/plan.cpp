@@ -247,14 +247,26 @@ std::string unread_input(const Fragment& f, std::span<const NodeShape> shapes, s
 /// element is element r in repetition r, as it is bound (element 0 of a list of one), and elements with one producer are
 /// one product (InputShape::first_same). How many bands or tiles there are is the frame's, so on those axes every
 /// element counts. An accumulator writes in the first repetition and reads in each later one. A use of every component
-/// reads both and names neither: a form written for another layout reads its input so.
-std::string undefined_read(const PassTemplate& pt, std::span<const NodeShape> shapes,
+/// reads both and names neither: a form written for another layout reads its input so. A copy hands the bytes on, defined
+/// or not, and can name no third slot: who reads the slot that it fills reads what it copied, and names the other.
+std::string undefined_read(const PassTemplate& pt, std::span<const PassTemplate> passes, std::span<const NodeShape> shapes,
                            std::span<const NodeKind* const> kinds, const RegistrySnapshot& reg) {
+  if (pt.kind == gpu::PassKind::Copy) return {};
   const auto reads = [](const UseTemplate& u, std::uint32_t rep) {
     return u.slot.space == SlotRef::Space::Input && u.slot.product == Port::Main &&
            (u.accumulate ? rep > 0 : u.access != gpu::Access::Write);
   };
+  std::vector<UseTemplate> uses = pt.uses;
   for (const UseTemplate& u : pt.uses) {
+    if (u.slot.space == SlotRef::Space::Input || u.access == gpu::Access::Write) continue;
+    for (const PassTemplate& copy : passes) {
+      const auto is = [&](const UseTemplate& c) { return c.slot == u.slot && c.access == gpu::Access::Write; };
+      if (copy.kind != gpu::PassKind::Copy || std::ranges::none_of(copy.uses, is)) continue;
+      for (const UseTemplate& c : copy.uses)
+        if (c.access != gpu::Access::Write) uses.push_back(c);
+    }
+  }
+  for (const UseTemplate& u : uses) {
     if (u.slot.space != SlotRef::Space::Input) continue;
     const std::vector<InputShape>& port = shapes[u.slot.link].inputs[u.slot.index];
     const auto producer = [&](const SlotRef& r, std::uint32_t rep) {
@@ -384,7 +396,7 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
       if ((u.parts != 0 || u.accumulate) && u.access == gpu::Access::Read)
         return where + " declares a read as a part or an accumulator";
     }
-    if (std::string e = undefined_read(pt, shapes, kinds, reg); !e.empty()) return where + " " + e;
+    if (std::string e = undefined_read(pt, f.passes, shapes, kinds, reg); !e.empty()) return where + " " + e;
   }
   if (std::string e = check_tables(f); !e.empty()) return e;
   for (const JudgedPoint& j : f.judged) {
