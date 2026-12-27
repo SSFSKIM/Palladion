@@ -47,6 +47,7 @@ import sys
 import tempfile
 import time
 import types
+import warnings
 
 FRESH: set  # the keeper's line gives it
 CHANNEL: int  # only a film's line gives these two
@@ -137,6 +138,7 @@ class _Kept:
         self.group_of = {}
         self.loading = None  # the SDK's groups asked for by the import under way
         self.specs = {}
+        self.filters = {}  # by the group's name, those of `warnings` that its load set: set again when it is given
 
     def load(self, name, use=None):
         """Imports `name`, calls `use` with it, and puts what that loaded away."""
@@ -187,6 +189,9 @@ class _Kept:
             sys.modules.setdefault(n, m)
         for above, attribute, m in binds:
             setattr(above, attribute, m)
+        if self.loading is None:
+            for action, message, category, module, line in reversed(self.filters.pop(name, ())):
+                warnings.filterwarnings(action, message.pattern if message else "", category, module.pattern if module else "", line)
 
     def _others(self, name):
         """The top-level modules of other packages that `name`'s group would give, by name."""
@@ -259,12 +264,19 @@ class _Used:
         try:
             with open(self.path, encoding="utf-8") as f:
                 names = set(f.read().split())
-        except OSError:
+        except (OSError, ValueError):
+            return self._write("w", [])
+        if not names or not self._write("w", []):
             return
-        self._write("w", [])
         for name in SCIPY:
             if name in names:
-                kept.load(name)
+                with warnings.catch_warnings(module=warnings):  # by its name it is found no more
+                    before = warnings.filters[:]
+                    kept.load(name)
+                    after = warnings.filters[:]
+                while before and after and before[-1] == after[-1]:
+                    del before[-1], after[-1]
+                kept.filters[name] = after
                 self.loaded.append(name)
         sys.stdout.flush()
         if not (os.fstat(1).st_size or os.fstat(2).st_size):
@@ -285,8 +297,9 @@ class _Used:
         try:
             with open(self.path, mode, encoding="utf-8") as f:
                 f.write("".join(f"{name}\n" for name in names))
-        except OSError:
-            pass  # the runtime directory is gone: so is the next spare
+            return True
+        except OSError:  # the runtime directory is gone, and so is the next spare; or the disk is full
+            return False
 
 
 def _load(channel, used=None):
@@ -509,7 +522,7 @@ if __name__ == "__main__":  # the keeper's line; imported by whatever walks the 
         exec(compile(_code, _scene["__file__"], "exec", dont_inherit=True), _scene)
         _whole[0] = True
     except SystemExit as _end:
-        _whole[0] = not _end.code
+        _whole[0] = _end.code is None or isinstance(_end.code, int) and _end.code == 0
         raise
     except BaseException:
         _hide_these_frames()

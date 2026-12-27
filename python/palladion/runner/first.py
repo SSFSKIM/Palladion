@@ -24,6 +24,8 @@ import threading
 import time
 import warnings
 
+DRAWN_WITHIN = 60.  # seconds, once this process has nothing else to do: a copy that takes longer hangs
+
 
 def _quiet():
     """Without the warning of a fork with threads: they are the libraries', which provide for it. Nothing where it is
@@ -137,15 +139,18 @@ class FirstFrame:
 
     def result(self) -> dict:
         """The copy's report, once it is over. It has less to do than this process, so one that takes as long
-        again to write its scene as this one took is stopped. One that waits for the daemon isn't: this
-        process would only ask for the same picture again, and wait as long."""
+        again to write its scene as this one took is stopped. One that waits for the daemon has `DRAWN_WITHIN`:
+        this process would only ask for the same picture again, and wait as long."""
         if not self._pid:
             return self.report
-        end, stopped, status = time.monotonic() + max(1., time.monotonic() - self._since), False, None
+        end, drawing = time.monotonic() + max(1., time.monotonic() - self._since), False
+        stopped, status = False, None
         poll = select.poll()
         poll.register(self._read, select.POLLIN | select.POLLHUP)
         while True:
-            if not self._got and not poll.poll(max(0., 1e3 * (end - time.monotonic()))):
+            if self._got and not drawing:
+                drawing, end = True, time.monotonic() + DRAWN_WITHIN
+            if not poll.poll(max(0., 1e3 * (end - time.monotonic()))):
                 stopped = True
                 self._kill()
                 break

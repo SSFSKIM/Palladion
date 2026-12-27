@@ -271,8 +271,25 @@ def test_the_scipy_a_script_uses_is_loaded_by_the_next_spare(bench):
     run("import scipy.ndimage", "raise ValueError")
     assert {"scipy.spatial", "scipy.ndimage"} <= set(used())
     assert run("from scipy.spatial import cKDTree") == ["read []", fresh[1]]  # and not ndimage, which is loaded
+    for line in ("0", "import scipy.sparse"):  # it sets a filter of `warnings`: there once a script imports it, and not before
+        run("import scipy.sparse")
+        assert "scipy.sparse" in used()
+        line = f"import warnings; warnings.filterwarnings('error', 'mine'); {line}; print([str(f) for f in warnings.filters])"
+        got = run(line)
+        assert ("matrix subclass" in got[0]) == ("sparse" in line) and got[1] == "read []"
+        assert got[0] == bench.run("python3", script, "--build")[1].splitlines()[0]
     run("pass")
     assert used() == []
+
+
+def test_a_list_of_scipy_that_nobody_can_read_costs_no_spare(bench):
+    script = bench.script("unread", DOT)
+    bench.in_spare(lambda: bench.preview(script, "--build"))
+    (path,) = bench.runtime.glob("spare-*.sock")
+    for left in (b"\xff\xfe scipy", b"scipy.nothing of this name\n"):
+        path.with_name(path.name + ".used").write_bytes(left)
+        for _ in range(3):
+            assert bench.in_spare(lambda: bench.preview(script, "--build"))[0] == 0
 
 
 @pytest.mark.parametrize("spelled", ["scene.py", "./scene.py", "../process/scene.py", "link.py"])
