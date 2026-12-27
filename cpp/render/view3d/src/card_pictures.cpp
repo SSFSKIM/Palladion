@@ -8,6 +8,7 @@
 #include <ranges>
 
 #include "card_order.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/plane_draw.h"
 #include "palladion/render/view3d/mesh.h"
@@ -380,7 +381,7 @@ void put_planes(CardPictures& p, double away) {
 using Barred = std::vector<bool>;  // those drawn from their paths whatever they are
 std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                          const std::shared_ptr<coverage2d::LayerCells>& cells, coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft,
-                                         bool ordered, bool shutter, const Barred& barred) {
+                                         bool ordered, bool shutter, const Barred& barred, U step) {
   const auto& scene_cards = d.scene3->cards;
   const std::size_t n = scene_cards.size();
   const U steps = U(scene::scene3_steps(d));
@@ -413,7 +414,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
   for (U c = 0; c < n; ++c) {
     const auto& content = *scene_cards[c].content;
     alone[c] = scene_cards[c].domain == schema::RadiometricDomain::DisplayReferred && only_as_picture(content.draws, content.groups);
-    for (U s = 0; s < (shutter ? steps : 1); ++s) at[c].push_back(placed(d, c, s, width, height));
+    for (U s = 0; s < (shutter ? steps : 1); ++s) at[c].push_back(placed(d, c, shutter ? s : step, width, height));
     leans[c] = !std::ranges::all_of(at[c], &Placed::parallel);
     if (!leans[c] && shutter && alone[c]) {  // it has no other form
       const auto moments = moments_of(c);
@@ -464,7 +465,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
   std::erase_if(order, [&](U c) { return bool(leans[c]); });
   // One of these that is parallel to the picture all the same keeps its place among those that are read as such.
   const auto leaning_at = [&](U c, std::size_t v) {
-    auto lean = leaning(d, c, seen_at[v], width, height);
+    auto lean = leaning(d, c, shutter ? seen_at[v] : step, width, height);
     if (lean && depths[v][c] > 0) lean->depth = {0, 0, depths[v][c]};
     return lean;
   };
@@ -715,16 +716,16 @@ void allow_lookup(CardPictures& p, double pixels) { put_planes(p, pixels + 4); }
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                                   const std::shared_ptr<coverage2d::LayerCells>& cells, std::shared_ptr<coverage2d::bin::PathStore> paths,
                                                   std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, bool shutter, loop::ResidentStore* store,
-                                                  const FormulaBox& about) {
-  if (!d.scene3 || d.scene3->cards.empty() || (!shutter && scene::moving_steps(d) != 1)) return nullptr;  // lamps alone may change
+                                                  const FormulaBox& about, U step) {
+  if (!d.scene3 || d.scene3->cards.empty()) return nullptr;
   Barred barred;
-  auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+  auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred, step);
   if (!shutter) {
     // Of cards that lean in one plane all are pictures or none is: a picture's depth and that of paths don't tie to the bit.
     std::vector<std::pair<U, std::array<double, 3>>> lean;
     for (U c = 0; c < d.scene3->cards.size(); ++c)
-      if (!d.scene3->cards[c].content->draws.empty() && !placed(d, c, 0, width, height).parallel)
-        if (const auto at = leaning(d, c, 0, width, height)) lean.push_back({c, at->depth});
+      if (!d.scene3->cards[c].content->draws.empty() && !placed(d, c, step, width, height).parallel)
+        if (const auto at = leaning(d, c, step, width, height)) lean.push_back({c, at->depth});
     for (const auto& [paths, plane] : lean) {
       if (out->has(paths)) continue;
       for (const auto& [c, own] : lean)
@@ -733,7 +734,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     if (!barred.empty()) {
       for (const auto& [c, own] : lean)
         if (!out->has(c)) barred[c] = true;  // one that had no room before may have it now
-      out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+      out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred, step);
     }
   }
   if (shutter) {
@@ -828,11 +829,50 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
         // Those that had no room are parts of the sheet by now.
         for (U c = 0; c < cards.size(); ++c)
           if (!out->has(c)) barred[c] = true;
-        out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+        out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred, step);
       }
     }
   }
   return out->cards.empty() ? nullptr : out;
+}
+
+CardFrames card_frames(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
+                       const std::shared_ptr<coverage2d::LayerCells>& cells, std::shared_ptr<coverage2d::bin::PathStore> paths,
+                       std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, graph::Views views, loop::ResidentStore* store,
+                       const FormulaBox& about) {
+  CardFrames out;
+  if (!d.scene3 || d.scene3->cards.empty()) return out;
+  // The drawing is the frame's. When only other things move there is just one set to prepare.
+  const bool moves = d.view->steps.size() > 1 || std::ranges::any_of(d.scene3->cards, [](const auto& c) { return c.plane.size() > 1; });
+  const U count = views == graph::Views::Each && moves ? U(scene::scene3_steps(d)) : 1;
+  for (U k = 0; k < count; ++k)
+    out.steps.push_back(card_pictures(d, width, height, resources, cells, paths, soft, ordered, views == graph::Views::Two, store, about, k));
+  if (std::ranges::all_of(out.steps, [](const auto& p) { return !p; })) out.steps.clear();
+  return out;
+}
+
+U CardFrames::chunks() const {
+  U count = 0;
+  for (const auto& p : steps)
+    if (p) count = std::max(count, U(p->cards.size()));
+  return count;
+}
+
+std::vector<std::shared_ptr<const scene::PictureContent>> CardFrames::contents() const {
+  std::vector<std::shared_ptr<const scene::PictureContent>> all;
+  for (const auto& p : steps)
+    if (p) all.insert(all.end(), p->contents.begin(), p->contents.end());
+  return all;
+}
+
+void CardFrames::inputs(graph::TodayRoots& roots, std::vector<graph::Params>& kept, std::vector<graph::Params>& drawn) const {
+  if (steps.size() > 1) roots.card_steps.resize(steps.size());
+  for (std::size_t k = 0; k < steps.size(); ++k) {
+    if (!steps[k]) continue;
+    auto& names = steps.size() > 1 ? roots.card_steps[k].kept : kept;
+    std::ranges::transform(steps[k]->layers.names, std::back_inserter(names), coverage2d::layer_params);
+    if (steps[k]->drawn) (steps.size() > 1 ? roots.card_steps[k].drawn : drawn) = steps[k]->drawn->params();
+  }
 }
 
 }  // namespace palladion::render::view3d

@@ -1239,7 +1239,7 @@ namespace {
 bool display_cards(const void* frame) {
   const auto& f = regions::FrameContext::from(frame);
   const auto& cards = f.description->scene3->cards;
-  const CardPictures* all = f.producers.view->pictures.get();
+  const CardPictures* all = f.producers.view->pictures.at(0);
   for (U c = 0; c < cards.size(); ++c)
     if (cards[c].domain == schema::RadiometricDomain::DisplayReferred && !(all && all->has(c))) return true;
   return false;
@@ -1510,8 +1510,8 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   margin = margin_of(longest);
   // A lookup can follow the first view's motion through the whole shutter, up to three times as far
   // as through its own half. Where the margin was capped or the motion is unknown, assume no separation.
-  if (f.pictures && f.pictures->planes.size() > CardPictures::kPlaneBits && (unknown || longest > 0 || !f.source->scene3->lines.empty())) {
-    auto shared = std::make_shared<CardPictures>(*f.pictures);
+  if (const auto* pictures = f.pictures.at(0); pictures && pictures->planes.size() > CardPictures::kPlaneBits && (unknown || longest > 0 || !f.source->scene3->lines.empty())) {
+    auto shared = std::make_shared<CardPictures>(*pictures);
     const bool bounded = !unknown && margin < most_margin(f.height) && f.source->scene3->lines.empty();
     allow_lookup(*shared, bounded ? 3 * margin : f.width + f.height + 2 * most_margin(f.height));
     shared_bits = std::move(shared);
