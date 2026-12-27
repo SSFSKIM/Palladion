@@ -287,9 +287,10 @@ def _ground(thing, roots: np.ndarray) -> np.ndarray:
     return out * depth[:, None]
 
 
-def _skin(thing) -> tuple[np.ndarray, np.ndarray]:
-    """The triangles of all the surfaces that `thing` holds, in the scene as it stands now: points, and the numbers of three a row."""
-    held, first, many = [], 0, thing if isinstance(thing, (list, tuple)) else [thing]
+def _surfaces(thing) -> list[tuple]:
+    """Of every surface that `thing` holds its node, and its triangles in the scene as it stands now: points, the numbers of three a row, and whether it
+    stands mirrored, so that they face the other way."""
+    held, many = [], thing if isinstance(thing, (list, tuple)) else [thing]
     for h in many:
         if not isinstance(h, Mobject):
             _refuse(f"Strands(ground={h!r}): what they grow out of", "Give a mesh, a solid or a surface, or an array of the way out at each root.")
@@ -309,8 +310,16 @@ def _skin(thing) -> tuple[np.ndarray, np.ndarray]:
                 M = frame.linear_of(node).astype(float)
                 at = at @ M.T + np.array(node.base("translation"), float)
                 turned, node = turned != (np.linalg.det(M) < 0), node.parent
-            held.append((at, (corners[:, ::-1] if turned else corners) + first))
-            first += len(at)
+            held.append((m.node, at, corners, turned))
+    return held
+
+
+def _skin(thing) -> tuple[np.ndarray, np.ndarray]:
+    """The triangles of all of them: points, and the numbers of three a row."""
+    held, first = [], 0
+    for _, at, corners, turned in _surfaces(thing):
+        held.append((at, (corners[:, ::-1] if turned else corners) + first))
+        first += len(at)
     if not held:
         _refuse(f"Strands(ground={thing!r}): it holds no mesh, no solid and no surface", "Give what they grow out of, or an array of the way out at "
                 "each root, n by 3.")

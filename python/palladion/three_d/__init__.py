@@ -8,6 +8,7 @@ from .camera import Camera
 from .copies import Copies
 from .curve import Curve3D
 from .cutting import HalfSpace
+from .fur import Fur
 from .mesh import Mesh
 from .model import Model
 from .polyhedra import ConvexHull3D, Dodecahedron, Icosahedron, Octahedron, Polyhedron, Tetrahedron
@@ -19,4 +20,4 @@ from .surface import ParametricSurface, SurfaceLines
 __all__ = ["Camera", "Mesh", "Model", "ParametricSurface", "SurfaceLines", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
            "SolidOfRevolution", "Arrow3D", "Curve3D", "HalfSpace", "ThreeDAxes", "Polyhedron", "Tetrahedron", "Octahedron", "Dodecahedron",
            "Icosahedron", "ConvexHull3D", "Copies", "Cloud", "Puffs", "ClearSky", "SkyPicture", "Halo", "Haze", "LightCone", "LightShaft", "PointSource",
-           "ShaderVolume", "Strands"]
+           "ShaderVolume", "Strands", "Fur"]
