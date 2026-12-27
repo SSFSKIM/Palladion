@@ -51,6 +51,8 @@ struct Head {
 };
 struct Param { uint at, width; };  // a number of the first row, a word in the draw's `values`; and the words to the next row's
 static const uint kShown = 16;     // the word of the product that says how many places there are
+static const uint kTurned = 17;    // and the one with a bit for each kind of which some copy mirrors
+static const uint kFacing = 20, kAsking = 36;  // where the arguments of copiesArguments' second and third four are
 struct Push {
     Draw* draws;
     Head* head;     // then the steps, at 16 bytes' places
@@ -171,6 +173,7 @@ void copiesStarts(uint3 thread : SV_GroupThreadID) {
     if (thread.x == kBlock - 1) {
         all += gCounts[kBlock - 1];
         before()[2 * units] = all.x, before()[2 * units + 1] = all.y;
+        gPush.out[kTurned] = 0;
     }
 }
 [numthreads(kBlock, 1, 1)]
@@ -197,7 +200,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint row = (unit - d.firstUnit) * 64 + thread.x, place = before()[2 * unit] + rank;
     Place* places = (Place*)(gPush.out + head.placesAt);
     Place start = {};
-    bool moves = false;
+    bool moves = false, mirrors = false;
     for (uint s = 0; s < head.steps; ++s) {
         Place p = {};
         p.word = row << 2;
@@ -216,13 +219,14 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 p.turn[k] = at[0][k], p.turn[3 + k] = at[1][k], p.turn[6 + k] = at[2][k];
                 p.high[k] = t.place.high[k], p.low[k] = t.place.low[k] + at[3][k];
             }
-            if (dot(cross(at[0], at[1]), at[2]) < 0) p.word |= 1;
+            if (dot(cross(at[0], at[1]), at[2]) < 0) p.word |= 1, mirrors = true;
         }
         places[s * head.places + place] = p;
         if (s == 0) start = p;
         for (uint k = 0; k < 9; ++k) moves = moves || p.turn[k] != start.turn[k];
         for (uint k = 0; k < 3; ++k) moves = moves || p.high[k] != start.high[k] || p.low[k] != start.low[k];
     }
+    if (mirrors) InterlockedOr(gPush.out[kTurned], 1u << d.kind);
     for (uint s = 0; moves && s < head.steps; ++s) places[s * head.places + place].word |= 2;
     if (((d.chunk.looks ^ d.chunk.places) >> kRunFrom) == 0) {  // it has a look of its own, by its place
         Look look = d.look;
@@ -263,13 +267,17 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     }
 }
 
-// An indirect draw's four words for each kind.
+void drawOf(uint at, uint corners) { gPush.out[at] = corners, gPush.out[at + 1] = 1, gPush.out[at + 2] = 0, gPush.out[at + 3] = 0; }
+// An indirect draw's four words for each kind. Then the same twice more, of which one draws nothing: of a kind of which no copy
+// mirrors, so that a raster can leave out the faces turned away, and of one of which some do.
 [numthreads(1, 1, 1)]
 void copiesArguments() {
     const Head head = *gPush.head;
     for (uint k = 0; k < 4; ++k) {
         const uint chunks = before()[2 * head.firstUnit[k + 1] + 1] - before()[2 * head.firstUnit[k] + 1];
-        gPush.out[4 * k] = 3 * (chunks << head.bits), gPush.out[4 * k + 1] = 1, gPush.out[4 * k + 2] = 0, gPush.out[4 * k + 3] = 0;
+        const uint corners = 3 * (chunks << head.bits);
+        const bool turned = (gPush.out[kTurned] >> k & 1u) != 0u;
+        drawOf(4 * k, corners), drawOf(kFacing + 4 * k, turned ? 0 : corners), drawOf(kAsking + 4 * k, turned ? corners : 0);
     }
     gPush.out[kShown] = before()[2 * head.units];
 }

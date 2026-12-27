@@ -136,7 +136,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   parts.under = !arm.ends_with("views2-");
   parts.two_views = !parts.under || arm.ends_with("2");
   parts.lit = arm.ends_with("lit") || arm.ends_with("given2");
-  if (arm.ends_with("tiles")) parts.tile_layers = true;
+  parts.tile_layers = arm.ends_with("tiles");
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // Every view stored and read back, whatever a frame of one step could do without it.
   if (arm.ends_with("stored"))

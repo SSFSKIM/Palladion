@@ -6,6 +6,7 @@
 
 #include "id_step.h"
 #include "images_step.h"
+#include "lit_step.h"
 #include "palladion/render/loop/fused_pass.h"
 #include "palladion/render/regions/composite_step.h"
 #include "palladion/render/view3d/raster_step.h"
@@ -78,8 +79,9 @@ void take_colours(FusedForm& f, FusedOutput o) {
   enum Pass : std::uint32_t { Raster, Compose };
   const auto kernel = fused::raster_module(o);
   f.exec.modules = {shaders::view_opaque(), kernel};
-  f.exec.pipelines = {raster_step::pipeline(f.id + ".view"), raster_step::cut(raster_step::pipeline(f.id + ".view"))};
+  f.exec.pipelines = {raster_step::pipeline(f.id + ".view"), raster_step::cut(raster_step::pipeline(f.id + ".view")), raster_step::facing(raster_step::pipeline(f.id + ".view"))};
   for (auto& p : fused::pipelines(o, kernel, f.id)) f.exec.pipelines.push_back(std::move(p));
+  images_step::with_lamps(f.exec);
   images_step::with_images(f.exec);
   f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment g;
@@ -92,8 +94,8 @@ void take_colours(FusedForm& f, FusedOutput o) {
     return g;
   };
   f.exec.record = [o](RecordContext& c) {
-    if (c.template_index == Raster) raster_step::record(c, images_step::of_draws(c.pipelines, 0, 1));
-    else fused::record(o, c, 2, step::raster_inputs);
+    if (c.template_index == Raster) raster_step::record(c, images_step::of_draws(c.pipelines, lit_step::whole(*regions::FrameContext::from(c.frame).producers.view), 0, 1, 2));
+    else fused::record(o, c, 3, step::raster_inputs);
   };
 }
 
