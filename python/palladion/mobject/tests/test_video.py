@@ -436,3 +436,83 @@ def test_its_end_is_as_long_after_its_beginning_as_it_plays_and_two_ends_have_no
     assert float(two.end.later) == pytest.approx(two.duration) and two.duration < one.duration
     with pytest.raises(TypeError, match="between two points"):
         one.end - two.end
+
+
+def test_a_cut_out_has_its_alpha_from_its_own_file(files):
+    """Whatever holds it: beside its colours (ProRes 4444), in red, green and blue (PNG), in a second layer (HEVC) or a second stream (WebM)."""
+    from palladion.ir import schema_fb as fb
+    from palladion.ir.container import read
+
+    ffmpeg("-f", "lavfi", "-i", "color=red@.5:s=64x36:r=30:d=1,format=yuva444p10le", "-c:v", "prores_ks", files / "cut.mov")
+    ffmpeg("-f", "lavfi", "-i", "color=red@.5:s=64x36:r=30:d=1,format=rgba", "-c:v", "png", files / "cut_png.mov")
+    for name in ("half_red_vp9.webm", "half_red_hevc.mov"):
+        (files / name).write_bytes((HERE / "data" / name).read_bytes())
+    for name, matrix, kept_apart in (("cut.mov", 6, False), ("cut_png.mov", 0, False), ("half_red_hevc.mov", None, False), ("half_red_vp9.webm", None, True)):
+        s = P.Scene(fps=60)
+        cut = P.VideoMobject(name, width=4)
+        s.add(cut)
+        s.wait(.5)
+        m = cut.playing.file.media
+        assert (m.alpha, m.width, m.height, m.frames) == (fb.ClipAlpha.Straight, 64, 36, 30), name
+        assert matrix in (None, m.matrix) and (m.matte is not None) == kept_apart, name
+        comp = fb.ScenePackage.GetRootAs(read(s.to_wire()).ir)
+        assert comp.BlobsLength() == 1 + kept_apart, name
+        if kept_apart:
+            assert m.matte[2].full_range and (m.matte[2].width, m.matte[2].frames) == (64, 30)
+
+
+def test_a_webms_alpha_is_taken_out_at_its_own_times():
+    from palladion.video_files import alpha_stream
+
+    webm = (HERE / "data" / "half_red_vp9.webm").read_bytes()
+    pictures = lambda ivf: int.from_bytes(ivf[24:28], "little")  # noqa: E731
+    clock = lambda ivf: (int.from_bytes(ivf[16:20], "little"), int.from_bytes(ivf[20:24], "little"))  # noqa: E731
+    whole = alpha_stream(webm)
+    assert (pictures(whole), clock(whole)) == (30, (1000, 1))
+    milliseconds = bytes.fromhex("2ad7b1830f4240")
+    assert webm.count(milliseconds) == 1
+    assert clock(alpha_stream(webm.replace(milliseconds, bytes.fromhex("2ad7b1832dc6c0")))) == (1000, 3)  # ticks of 3 ms
+    named_last, at = bytearray(webm), 0  # an addition's number may follow what it is
+    while (at := named_last.find(b"\xee\x81\x01\xa5", at)) >= 0:
+        size, first = (named_last[at + 4] & 0x7F, at + 5) if named_last[at + 4] & 0x80 else (int.from_bytes(named_last[at + 4:at + 6], "big") & 0x3FFF, at + 6)
+        named_last[at:first + size] = named_last[at + 3:first + size] + named_last[at:at + 3]
+        at = first + size
+    assert named_last != webm and alpha_stream(bytes(named_last)) == whole
+    cut_short = [alpha_stream(webm[:n]) for n in range(len(webm))]  # what came before the cut is read, and nothing fails
+    assert [pictures(c) for c in cut_short if c] == sorted(pictures(c) for c in cut_short if c) and 0 < pictures(cut_short[-200]) < 30
+
+
+def test_a_cut_out_has_its_alpha_from_a_matte(files, seconds):
+    from palladion.ir import schema_fb as fb
+
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=64x36:r=30:d=4,hue=s=0", "-c:v", "mpeg4", files / "matte.mp4")
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=32x18:r=30:d=4", "-c:v", "mpeg4", files / "small.mp4")
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=64x36:r=30:d=4,format=gray", "-c:v", "ffv1", files / "grey.mkv")
+    assert P.VideoMobject("lake.mp4", matte="grey.mkv").playing.file.media.matte[2].matrix == 0
+    s = P.Scene(fps=60)
+    cut = P.VideoMobject("lake.mp4", matte="matte.mp4", premultiplied=True, width=4)
+    s.add(cut)
+    s.wait(1)
+    m = cut.playing.file.media
+    assert m.alpha == fb.ClipAlpha.Premultiplied and m.sound and not m.matte[2].sound
+    assert np.allclose(seconds(s, [0, .5]), [0, .5])
+    assert not P.VideoMobject("lake.mp4").playing.file.media.alpha  # the same file without one is as opaque as it was
+    with pytest.raises(ValueError, match="both are of one size"):
+        P.VideoMobject("lake.mp4", matte="small.mp4")
+    with pytest.raises(ValueError, match="this one is opaque"):
+        P.VideoMobject("lake.mp4", premultiplied=True)
+    with pytest.raises(FileNotFoundError, match="matte='none.mp4'"):
+        P.VideoMobject("lake.mp4", matte="none.mp4")
+    with pytest.raises(TypeError, match="white is there"):
+        P.VideoMobject("lake.mp4", matte=P.Square())
+
+
+def test_a_cut_out_on_a_surface_lets_through_what_is_behind_it(files, pld_ir):
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=64x36:r=30:d=4,hue=s=0", "-c:v", "mpeg4", files / "matte.mp4")
+    for cutoff in (None, .5):
+        s = P.Scene(fps=60)
+        s.add(P.Box(4, .1, 2.2, color=P.VideoPaint("lake.mp4", matte="matte.mp4", alpha_cutoff=cutoff)))
+        s.wait(.5)
+        Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    with pytest.raises(DiagnosticError):
+        P.Box(4, .1, 2.2, color=P.VideoPaint("lake.mp4", alpha_cutoff=.5))

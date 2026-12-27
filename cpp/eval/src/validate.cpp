@@ -3669,6 +3669,11 @@ bool is_asset_id(std::string_view id) {
   }
 }
 
+// Its colour is stated, as code points of H.273; a matrix of 0 is of a file in red, green and blue.
+bool colour_stated(const schema::ClipFile& f) {
+  return f.primaries() != 0 && f.primaries() != 2 && f.transfer() != 0 && f.transfer() != 2 && f.matrix() != 2;
+}
+
 bool check_generated(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
   const schema::Composition* comp = pkg.composition();
   const auto* clips = comp ? comp->generated() : nullptr;
@@ -3708,8 +3713,8 @@ bool check_generated(const schema::ScenePackage& pkg, ir::Diagnostics& diagnosti
       if (!f.rate() || f.rate()->num() <= 0 || f.rate()->den() <= 0 || f.rate()->num() > 0xFFFFFFFFll ||
           f.rate()->den() > 0xFFFFFFFFll)
         fail(what + " file's frame rate is not positive, in 32-bit terms");
-      if (f.primaries() == 2 || f.transfer() == 2 || f.matrix() == 2 || f.primaries() == 0 || f.transfer() == 0 ||
-          f.matrix() == 0)
+      if (f.alpha() != schema::ClipAlpha::None || f.matte()) fail(what + " file has an alpha, and a generated clip's picture is opaque");
+      if (!colour_stated(f))
         fail(what + " file's colour is not specified, or not that of video planes (H.273 code points; what an untagged "
              "file holds is resolved before the package)");
     };
@@ -3792,17 +3797,27 @@ bool check_footage(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics
         fail("the generated clip " + std::to_string(f->clip()) + (c.key() ? " \"" + c.key()->str() + "\"" : "") + " has no file yet; what stands in for it is a still picture");
         continue;
       }
-    } else {
+    }
+    // `whose`: "its file", or its matte.
+    const auto check_file = [&](const schema::ClipFile* file, const std::string& whose) {
       if (!pkg.blobs() || file->blob() >= pkg.blobs()->size()) fail("its blob " + std::to_string(file->blob()) + " is not in the package's blob table");
       else if (!pkg.blobs()->Get(file->blob())->role() || !shown(pkg.blobs()->Get(file->blob())->role()->string_view())) fail("its blob's role is not \"footage\", nor that of a generated video or a sound");
-      if (file->frames() <= 0) fail("its file has no frames");
+      if (file->frames() <= 0) fail(whose + " has no frames");
       if (!file->rate() || file->rate()->num() <= 0 || file->rate()->den() <= 0 || file->rate()->num() > 0xFFFFFFFFll || file->rate()->den() > 0xFFFFFFFFll)
-        fail("its file's frame rate is not positive, in 32-bit terms");
-      for (const std::uint8_t c : {file->primaries(), file->transfer(), file->matrix()})
-        if (c == 0 || c == 2) {
-          fail("its file's colour is not specified, or not that of video planes (H.273 code points)");
-          break;
-        }
+        fail(whose + "'s frame rate is not positive, in 32-bit terms");
+      if (!colour_stated(*file))
+        fail(whose + "'s colour is not specified, or not that of video planes (H.273 code points)");
+    };
+    if (f->file()) {
+      check_file(file, "its file");
+      if (const schema::ClipFile* matte = file->matte()) {
+        check_file(matte, "its matte");
+        if (matte->alpha() != schema::ClipAlpha::None || matte->matte()) fail("its matte has an alpha or a matte of its own; its brightness is the alpha");
+        if (file->alpha() == schema::ClipAlpha::None) fail("it has a matte, and says that it has no alpha");
+        if (matte->width() != file->width() || matte->height() != file->height() || matte->turned() != file->turned())
+          fail("its matte is " + std::to_string(matte->width()) + " x " + std::to_string(matte->height()) + ", turned by " + std::to_string(matte->turned()) + " quarters, and its picture " +
+               std::to_string(file->width()) + " x " + std::to_string(file->height()) + ", by " + std::to_string(file->turned()) + "; both are alike");
+      }
     }
     if (file->turned() > 3) fail("its picture is turned by " + std::to_string(file->turned()) + " quarters; one is by 0 to 3");
     if (file->width() == 0 || file->height() == 0 || file->width() > 16384 || file->height() > 16384)

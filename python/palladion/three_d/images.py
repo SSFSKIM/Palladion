@@ -54,7 +54,7 @@ def _node(image: ImagePaint, what: str, pixels: np.ndarray, closes: tuple[bool, 
 
 def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False), pixels=None, uv_set: int = 0) -> None:
     """Puts `image` on the surface `node` as its `kind`."""
-    if isinstance(image, VideoPaint) and (kind != "color" or image.alpha_cutoff is not None):
+    if isinstance(image, VideoPaint) and (kind != "color" or image.alpha_cutoff is not None and (image.pixels[..., 3] == 255).all()):
         _refuse(f"{what}: {image!r} is a video, which is a surface's colour and nothing else of it yet", "Give it as color=, and a "
                 "picture or a number here.")
     if node.mesh is not None and node.uvs is None:

@@ -855,6 +855,7 @@ P.run(scene)
 - While it plays: `lake.animate.set(speed=0)` stops it softly and `speed=1` goes on from there; `lake.animate.set(time=3.2)` runs to that second of the file. `lake.set(time=4 + 2*x.value)` shows the second that a value says, so a diagram and a film can move as one.
 - Its sound plays with it, fades with it and is silent while it is off screen. `gain=-12` lays it under a voice, `sound=False` leaves it out. It is heard at its own speed alone; the build says where that leaves it out.
 - **On a thing:** `P.Box(4, .1, 2.2, color=P.VideoPaint("film/lake.mov"))` is a screen in a 3D scene, `P.Circle(fill_color=P.VideoPaint(...), fill_opacity=1)` a round window. It takes `trim`, `speed`, `loop`, `delay` and `time` and is silent.
+- **Something cut out** shows what is behind it. A video with an alpha is read as it is: ProRes 4444, WebM, HEVC with alpha, PNG or Animation. For one without, `matte="dancer_matte.mp4"` is a second video of the same size, white where the dancer is and black where not. If the edge has a dark rim, the colours were multiplied by the alpha: `premultiplied=True`. The same words go into a `P.VideoPaint`, where `alpha_cutoff=.5` makes real holes, so that the thing has a cut-out's shadow.
 
 ### A picture in the picture
 
