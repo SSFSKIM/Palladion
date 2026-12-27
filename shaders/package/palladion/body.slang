@@ -144,11 +144,12 @@ struct BodyTexels {
 // `N`: how many are in hand, more than the eight that are written; ten or twelve.
 struct BodyWalk<let N : int> {
     BodyPlace place[N];
-    float2 lost[N];  // of each but the first and the last: how much the way between its neighbours misses, of light and of cover
+    float2 lost[N];  // of each but the first and the last: how much the way between its neighbours misses of it, of light and of cover
+    float2 over[N];  // of each but the first: what the way to it from the one before misses already of those that were between them
     uint count;
     [mutating] void begin(float s) {
         count = 1u;
-        [ForceUnroll] for (int k = 0; k < N; ++k) place[k].at = s, place[k].grown = float4(0), lost[k] = float2(0.0);
+        [ForceUnroll] for (int k = 0; k < N; ++k) place[k].at = s, place[k].grown = float4(0), lost[k] = over[k] = float2(0.0);
     }
     // How far the way from a to c misses b: light by its root, since the eye sees dark differences first; and by how long that
     // way is.
@@ -158,19 +159,30 @@ struct BodyWalk<let N : int> {
         const float3 light = abs(sqrt(b.grown.rgb) - sqrt(max(between.rgb, 0.0)));
         return float2(max(light.r, max(light.g, light.b)), abs(b.grown.a - between.a)) * sqrt(way);
     }
+    // What the way between the neighbours of k would miss: those that are gone have to be counted, since of each step alone, right after the
+    // one before it, hardly anything is ever missed, and a way would go on until it is off by many times as much.
+    float2 without(int k) { return lost[k] + (k + 1 < N ? max(over[k], over[k + 1]) : over[k]); }
     // The one that is missed least, of those before `end` that have both neighbours. `all`: the light so far.
     uint least(float4 all, uint end) {
         const float root = 1.0 / sqrt(max(max(all.r, max(all.g, all.b)), 1e-12));
         float by = 1e30;
         uint which = 1u;
         [ForceUnroll] for (int k = 1; k < N; ++k) {
-            const float of = max(lost[k].x * root, lost[k].y);
+            const float2 off = without(k);
+            const float of = max(off.x * root, off.y);
             if (uint(k) < end && of < by) by = of, which = uint(k);
         }
         return which;
     }
     // Takes it away. The two that were beside it are asked again, once those in hand are `count`.
     [mutating] void take(uint which) {
+        float2 off = float2(0.0);
+        [ForceUnroll] for (int k = 1; k < N; ++k)
+            if (uint(k) == which) off = without(k);
+        [ForceUnroll] for (int k = 1; k < N; ++k) {
+            if (uint(k) >= which) over[k] = k + 1 < N ? over[k + 1] : float2(0.0);
+            if (uint(k) == which) over[k] = off;
+        }
         [ForceUnroll] for (int k = 1; k < N - 1; ++k)
             if (uint(k) >= which) place[k] = place[k + 1], lost[k] = lost[k + 1];
     }
