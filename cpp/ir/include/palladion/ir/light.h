@@ -187,6 +187,7 @@ struct Within {
 /// What a snapshot holds of a sky or a fill: what matte surfaces get, in the one form for that.
 template <class V>
 Within<V> matte_part(const Within<V>& of) {
+  if (std::ranges::none_of(of.values, [](const V& v) { return v.apart != 0; })) return of;
   std::vector<V> each;
   for (std::size_t k = 0; k < std::max<std::size_t>(of.steps.size(), 1); ++k) each.push_back(of.at(k)), each.back().mirrored = {}, each.back().apart = 0;
   return Within<V>::of(each);
