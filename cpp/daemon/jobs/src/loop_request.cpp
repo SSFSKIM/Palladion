@@ -156,7 +156,7 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
   if ((s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
   const bool views = device.deviceClass() == gpu::DeviceClass::VulkanCore;
   if (s && s->shutter_angle()) return {.two_views = views};
-  const bool film = what == LoopRequest::For::Video && finished(s);
+  const bool film = what == LoopRequest::For::Video && blurred_unasked(s);
   return {.two_views = film && views, .only_3d = film};
 }
 

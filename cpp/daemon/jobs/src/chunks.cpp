@@ -88,6 +88,13 @@ std::uint8_t blur_steps(const ChunkMaker& maker, std::span<const ChunkPackage> p
   return std::ranges::any_of(packages, [](const ChunkPackage& p) { return p.facts.draws_3d || p.facts.in_world; }) ? std::uint8_t(maker.unasked) : 0;
 }
 
+// The first of what is wrong with a frame, as a reason.
+std::string reason(const ir::Diagnostics& said) {
+  for (const ir::Diagnostic& i : said.items())
+    if (i.severity() == ir::Severity::Error) return "a moment of its blurred frames cannot be drawn: " + i.message;
+  return "a moment of its blurred frames cannot be drawn";
+}
+
 std::string drawn_sharp(const std::string& why) { return "the whole video is drawn sharp: " + why; }
 
 // Into the log, one line for each video: a run over many scenes counts them.
@@ -135,7 +142,8 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
     return !the_loops_alone(p.facts, [&] { return loop_traces_rays(); }).empty();
   });
   const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
-  const bool sooner = !its_overlay && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
+  // A present renderer's shot would be a sharp one beside the loop's that are blurred.
+  const bool sooner = !its_overlay && !blurred_unasked(a.settings) && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
                       std::ranges::all_of(a.packages, [](const ChunkPackage& p) { return p.facts.sooner_by_present; });
   const bool by_loop = by == kLoop || loop_alone || a.mixed ||
                        (by.empty() && the_loops({.needed = deep || needed, .cache_write = cache_write, .sooner_by_present = sooner, .passages = a.passages}));
@@ -256,8 +264,21 @@ JobReply chunk_plan_job(const JobRequest& q) {
   std::vector<PackagePlan> plans;
   for (const ChunkPackage& p : packages) {
     PackagePlan plan = planned(p.file.hash, maker.blur);
-    if (!plan && mixing) plan = plan_of(p.file, maker.blur, d);
-    if (!plan && !mixing && (pkg || (pkg = open_package(q, r, d)))) plan = plan_of(*pkg, maker.blur, d);  // known, but not under this shutter
+    ir::Diagnostics said;
+    if (!plan && !mixing && !pkg && !(pkg = open_package(q, r, d))) return refused();
+    if (!plan) plan = mixing ? plan_of(p.file, maker.blur, said) : plan_of(*pkg, maker.blur, said);  // known, but not under this shutter
+    if (!plan && maker.unasked) {  // where the shutter opens it may well be drawn, which is all that a sharp frame shows
+      const std::string why = reason(said);
+      d.add(ir::code("DRAWN_SHARP"), drawn_sharp(why));
+      const auto oc = outcome(fbb, true, d);
+      const auto text = fbb.CreateString(why);
+      W::ChunkPlanReplyBuilder b(fbb);
+      b.add_outcome(oc);
+      b.add_refused(text);
+      b.add_refused_blur(true);
+      return reply_of(fbb, b.Finish());
+    }
+    d.add(said);
     if (!plan) return refused();
     plans.push_back(std::move(plan));
   }
@@ -494,16 +515,17 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   std::optional<PlanAhead> plan;
   plan.emplace(PlanAhead::With{.packages = *packages, .parts = parts, .blur = maker.blur, .rule = rule, .name = name, .there = there,
                                .give_way = loop_draws_for_authors});
+  const auto sharp = [&](const std::string& why) {
+    d.add(ir::code("DRAWN_SHARP"), drawn_sharp(why));
+    const auto text = fbb.CreateString(why);
+    return short_reply(true, [&](auto& b) { b.add_refused(text), b.add_refused_blur(true); });
+  };
   PlannedFiles files(*plan, parts, shelf, [&] { return makes_room(q, start); });
   ChunkCounts counts;
   try {
     counts = path.draw_planned(files, d);
   } catch (const LoopRefusal& e) {
-    if (e.of_blur) {
-      d.add(ir::code("DRAWN_SHARP"), drawn_sharp(e.what()));
-      const auto why = fbb.CreateString(e.what());
-      return short_reply(true, [&](auto& b) { b.add_refused(why), b.add_refused_blur(true); });
-    }
+    if (e.of_blur) return sharp(e.what());
     // Every part's plan is asked for next, and then the loop again, which refuses it by name and says whose frames it is about.
     const bool shorter = e.of_bits && drawn.may_shorten;
     if (!shorter && !drawn.may_refuse) throw;
@@ -512,7 +534,17 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   plan->stop();  // it may have made room, and be planning yet
   const bool over = plan->over();
   std::optional<std::uint32_t> failed;
-  if (over) failed = plan->failed(d);
+  if (over && maker.unasked) {
+    ir::Diagnostics said;
+    try {
+      failed = plan->failed(said);
+    } catch (const JobError& e) {
+      return sharp(e.what());
+    }
+    if (failed) return sharp(reason(said));
+  } else if (over) {
+    failed = plan->failed(d);
+  }
   if (failed) return short_reply(false, [&](auto& b) { b.add_failed_part(std::int32_t(*failed)); });
 
   std::vector<flatbuffers::Offset<W::ChunkDone>> done;

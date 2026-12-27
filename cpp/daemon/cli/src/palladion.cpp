@@ -587,10 +587,10 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   const cli::Picture p = cli::together(*pictures);
   std::uint64_t made = 0, frames = 0;
   for (const cli::Picture::Chunk& k : p.chunks) made += k.made, frames += std::uint64_t(k.count);
-  std::printf("{\"chunks\": %zu, \"made\": %llu, \"frames\": %llu, \"drawn\": %llu, \"seconds\": %.3f, %s, \"renderer\": %s, \"bits\": %u}\n",
+  std::printf("{\"chunks\": %zu, \"made\": %llu, \"frames\": %llu, \"drawn\": %llu, \"seconds\": %.3f, %s, \"renderer\": %s, \"bits\": %u, \"blur_steps\": %u, \"blur_refused\": %s}\n",
               p.chunks.size(), (unsigned long long)made, (unsigned long long)frames, (unsigned long long)p.rendered,
               std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), what.c_str(),
-              escape(p.renderer).c_str(), p.bits);
+              escape(p.renderer).c_str(), p.bits, p.blur_steps, p.blur_refused.empty() ? "null" : escape(p.blur_refused).c_str());
   return kOk;
 }
 

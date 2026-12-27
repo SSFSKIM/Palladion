@@ -158,8 +158,8 @@ struct Shoot {
 };
 
 // The shot as one renderer draws it, or the daemon's choice for an empty `renderer`, with every chunk that is there
-// already. Nothing, the reason printed, when it is refused.
-std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, const std::string& renderer) {
+// already. Nothing when it is refused, the reason printed, or in `blur` where it is to be had without its blur.
+std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, const std::string& renderer, std::string& blur) {
   auto made = std::make_unique<Shoot>();
   Shoot& shoot = *made;
   shoot.o = options, shoot.renderer = renderer;
@@ -178,6 +178,7 @@ std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, co
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
     if (!print_outcome(r->outcome())) return nullptr;
+    if (r->refused_blur()) return blur = text(r->refused()), nullptr;
     if (!r->frame_keys() || !r->chunks()) throw DaemonError("the daemon's chunk plan is empty");
     p.render_epoch = text(r->render_epoch()), p.preset_key = text(r->preset_key()), p.device = text(r->device());
     p.renderer = text(r->renderer()), p.loop_refused = text(r->refused());
@@ -544,8 +545,8 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
       o.range = {options.range->first - part.at, options.range->second - part.at};
       if (o.range->second <= 0 || (shot_of(i).end && o.range->first >= part.frames)) return true;
     }
-    shoots[i] = planned(client, o, by);
-    if (!shoots[i] && !called(i).empty()) std::fprintf(stderr, "palladion: that was %s\n", called(i).c_str());
+    shoots[i] = planned(client, o, by, without.blur);
+    if (!shoots[i] && without.blur.empty() && !called(i).empty()) std::fprintf(stderr, "palladion: that was %s\n", called(i).c_str());
     return shoots[i] != nullptr;
   };
   // The film in one request, where the loop makes all of it and into this run's own directory.
@@ -587,7 +588,8 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
   for (const bool passages : {false, true})
     for (std::size_t i = 0; i < parts.size(); ++i) {
       if (parts[i].passage != passages) continue;
-      if ((passages && !stands(i)) || !of_part(i, [&] { return plan(i, renderer); })) return std::nullopt;
+      if (passages && !stands(i)) return std::nullopt;
+      if (!of_part(i, [&] { return plan(i, renderer); })) return without.blur.empty() ? std::nullopt : give_up(without.blur, std::string(without.blur));
       if (!shoots[i]) continue;
       const Picture& p = shoots[i]->p;
       const Picture& first = (before = before ? before : shoots[i].get())->p;

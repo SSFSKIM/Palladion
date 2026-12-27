@@ -551,6 +551,7 @@ table ChunkPlanReply {
   // Of how many separate pictures each frame with 3D is made, where the video is blurred without being asked to and this device
   // blurs so, which takes as many times longer. Else 0.
   blur_steps: ubyte;
+  refused_blur: bool;    // as ChunkEncodeReply's, with `refused`: a moment of a frame can't be drawn. Nothing is planned then
 }
 
 // A part of a film (chunk_encode's `parts`): a shot's frames, or a passage's.

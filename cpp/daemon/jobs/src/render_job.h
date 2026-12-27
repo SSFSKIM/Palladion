@@ -105,6 +105,8 @@ ir::OutputTransform output_name(const W::RenderSettings* s);  // JobError for a 
 /// Whether the preset is a finished video's, and not a quick look's. Where the request does not say, a finished video's
 /// samples have 10 bits, and its frames of 3D motion blur (owner's rulings, 2026-12-22).
 bool finished(const W::RenderSettings* s);
+/// Whether a video by these settings is blurred without being asked to: a finished one of whose shutter nothing is said.
+bool blurred_unasked(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
 std::uint32_t light_samples(const W::RenderSettings* s);  // 0: without all the light
 bool quick_light(const W::RenderSettings* s);  // whether without what is mirrored; JobError for a word there is none of
