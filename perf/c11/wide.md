@@ -39,3 +39,13 @@ Written 2026-12-26, before the second. In the first our films were their authors
 - **Authors see their pictures drawn on a GPU,** as every user does. Six took soft light out because a processor couldn't draw it in time.
 - **Each film's page row says how its people, animals and natural things were made:** by words, from what the library has, or built by hand in the script. The first round lost where they were built by hand, and against the strongest opponents; this tells the two causes apart.
 - **How often ours is preferred over the first opponent is no result any more,** only over the second, by at least two of the three judges.
+
+## Changed for the third round
+
+Written 2026-12-27, before the second was read. Of the seventeen fields fifteen take their films from channels that explain something. Palladion is an engine for animation and visual effects of every kind, with mathematics and science as one kit in it, so the set was asking mostly about the kit.
+
+- **Eight of a round's twelve films are now kinds of shot, and four are of the seventeen subjects.** The nine kinds: acting in 3D, acting that is drawn, action, a creature, an effect, a place, motion design, a product, and a music video without a story. Within each group two in three stay from the round before, as before.
+- **Their films** are [the better-seen half](wide/works.json) of what thirteen channels have: short films that studios and film schools made, music videos, makers' films of their products, studios for motion design. The lot draws them as it draws the others, and no film twice in a round.
+- **The author of a story film is told what its makers say happens in it,** in their own one to three sentences, since a name like "Plum" says nothing. A film whose makers say nothing is passed over. Beside it stands one sentence on the kind of shot, the same in every round; [`wide.py`](wide.py) has all nine.
+- **Their second opponents come from [the same kind of free films](wide/free.json),** picked before any of ours exists, with how strong each is.
+- **What the set still leaves out:** sound and speech, cuts between shots, people from a photograph or a video clip, and films longer than eight seconds.
