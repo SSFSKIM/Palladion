@@ -9,8 +9,8 @@ struct ArrivedCells {
     SurfaceCamera* camera;
     DescriptorHandle<Texture2D<uint2>> k, s;  // of the view's surfaces
     uint* found;             // kArrivedWords a cell, by rows
-    [MayBeNull] uint* kept;  // of those that `asked` doesn't list, where something is known from elsewhere; null: nothing is
-    [MayBeNull] uint* asked;
+    uint* kept;              // of those that `asked` doesn't list, where something is known from elsewhere; null: nothing is
+    uint* asked;
     uint cell;               // pixels on a cell's side
 
     uint2 wide() { return (uint2(camera->width, camera->height) + cell - 1u) / cell; }
@@ -35,12 +35,12 @@ struct ArrivedCells {
 // cells to each side are asked.
 static const float kArrivedApart = .4;
 static const int kArrivedAsks = 2;
-Arrived joinedAt(ArrivedCells all, uint2 at, out uint pixel) {
-    const Arrived mine = all.one(at, pixel);
+Arrived joinedAt(ArrivedCells of, uint2 at, out uint pixel) {
+    const Arrived mine = of.one(at, pixel);
     if (pixel == 0u) return mine;
-    const int2 wide = int2(all.wide()), p = all.pixelIn(at, pixel);
-    const Surface f = all.surface(p);
-    const float3 here = surfacePoint(all.camera, p, f);
+    const int2 wide = int2(of.wide()), p = of.pixelIn(at, pixel);
+    const Surface f = of.surface(p);
+    const float3 here = surfacePoint(of.camera, p, f);
     const float3x3 axes = openFrame(f.normal);
     const float4 lobe = float4(mul(mine.lobe.xyz, axes), mine.lobe.w);
     Arrived o = mine;
@@ -50,7 +50,7 @@ Arrived joinedAt(ArrivedCells all, uint2 at, out uint pixel) {
         for (int x = -kArrivedAsks; x <= kArrivedAsks; ++x) {
             const int2 q = int2(at) + int2(x, y);
             if (any(q < 0) || any(q >= wide)) continue;
-            uint* w = all.wordsOf(uint2(q));
+            uint* w = of.wordsOf(uint2(q));
             if (arrivedPixel(w[3]) != 0u) close += f16tof32(w[2] & 65535u), some += 1.0;
         }
     o.close = close / some;
@@ -59,12 +59,12 @@ Arrived joinedAt(ArrivedCells all, uint2 at, out uint pixel) {
             const int2 q = int2(at) + int2(x, y);
             if (all(int2(x, y) == 0) || any(q < 0) || any(q >= wide)) continue;
             uint which;
-            Arrived a = all.one(uint2(q), which);
+            Arrived a = of.one(uint2(q), which);
             if (which == 0u) continue;
-            const int2 there = all.pixelIn(uint2(q), which);
-            const Surface other = all.surface(there);
+            const int2 there = of.pixelIn(uint2(q), which);
+            const Surface other = of.surface(there);
             a.close = max(a.close, o.close);
-            const float by = standsFor(a, surfacePoint(all.camera, there, other) - here, f.normal, other.normal, kArrivedApart);
+            const float by = standsFor(a, surfacePoint(of.camera, there, other) - here, f.normal, other.normal, kArrivedApart);
             if (by <= 0.0) continue;
             sum += by, o.matte += by * matteAt(a, other.normal, f.normal);
             if (mine.lobe.w >= 0.0 && a.lobe.w >= 0.0) shines += by, o.gloss += by * glossAt(a, other.normal, lobe);

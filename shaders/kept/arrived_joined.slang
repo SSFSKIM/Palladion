@@ -20,17 +20,17 @@ struct Push {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csArrivedJoined(uint3 id : SV_DispatchThreadID) {
-    const ArrivedCells all = { g.camera, g.k, g.s, g.found, g.kept, g.asked, g.cell };
-    const uint2 wide = all.wide();
+    const ArrivedCells of = { g.camera, g.k, g.s, g.found, g.kept, g.asked, g.cell };
+    const uint2 wide = of.wide();
     if (any(id.xy >= wide)) return;
     uint* to = g.to + kArrivedWords * (id.y * wide.x + id.x);
     uint w[kArrivedWords] = {};
-    if (all.known(id.xy)) {
-        uint* from = all.wordsOf(id.xy);
+    if (of.known(id.xy)) {
+        uint* from = of.wordsOf(id.xy);
         for (uint k = 0u; k < kArrivedWords; ++k) w[k] = from[k];
     } else {
         uint pixel;
-        const Arrived a = joinedAt(all, id.xy, pixel);
+        const Arrived a = joinedAt(of, id.xy, pixel);
         if (pixel != 0u) packArrived(a, pixel, w);
     }
     for (uint k = 0u; k < kArrivedWords; ++k) to[k] = w[k];
