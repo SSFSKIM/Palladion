@@ -8,7 +8,8 @@ with whatever lies there, ends the process here. Slots share memory by their liv
 
 -R picks suites by a regular expression over ctest's names, -T cases by one over theirs. A line for each case that
 failed, died or took too long, one for each suite, and the exit code says whether all is well; a case that took too long
-isn't well, and says so. The validation layer crashes under --guard where a kernel traces rays: those cases need a card.
+isn't well, and says so. What this driver can't show right is in KNOWN, and is no failure. The validation layer crashes
+under --guard where a kernel traces rays: those cases need a card.
 """
 import argparse
 import collections
@@ -22,6 +23,14 @@ import sys
 import time
 
 THREADS = 4  # the driver's, for each case
+
+# Cases that fail here and pass on cards, by a regular expression over their names, and why. Dying is never known.
+KNOWN = {
+    r"ShutterGpu\.(WiresThatCrossThePictureLeaveNoComb|WhatAppearsDoesNotGrowOutOfAPoint|AFenceKeepsItsBars|WhatComesOutFromUnderAThingIsNotThatThing)/Given": "a store of more than the 2 GB that the driver gives as one",
+    r"ShutterGpu\.WhatComesOutFromBehindAPaneLeavesItsColour/Given": "a bound that was taken on cards",
+    r"ShutterCodesGpu\.AreTheSamplesOfThePassesTheyReplace/": "two kernels round apart by more than one code",
+    r"FormulaPlaceGpu\.BothEvaluatorsAnswerWithTheFormulasPlaceAndSlopes": "the driver's own arcsine",
+}
 
 
 def driver_environment(guard: bool) -> dict[str, str]:
@@ -125,9 +134,11 @@ def main() -> int:
     with concurrent.futures.ThreadPoolExecutor(asked.jobs) as pool:
         for done in concurrent.futures.as_completed([pool.submit(run, *w) for w in work]):
             name, case, what, seconds = done.result()
+            if what == "failed" and any(re.search(k, case or "") for k in KNOWN):
+                what = "known to fail"
             tally[name][what] += 1
             took[name] += seconds
-            if what not in ("ok", "skipped"):
+            if what not in ("ok", "skipped", "known to fail"):
                 bad += 1
                 print(f"{what}: {name} {case or ''} after {seconds:.0f} s", flush=True)
     for name in sorted(tally):

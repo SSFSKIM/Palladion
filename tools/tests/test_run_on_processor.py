@@ -11,11 +11,11 @@ TOOL = Path(__file__).resolve().parents[2] / "cpp/gpu/testkit/run_on_processor.p
 SUITE = '''#!{python}
 import os, sys, time
 if "--gtest_list_tests" in sys.argv:
-    print("Running main() from x.cc\\nRays.\\n  Meet\\n  Miss\\n  Hang\\n  Fault\\n  DISABLED_Slow\\nForms/Of.\\n  Each/0  # GetParam() = 1")
+    print("Running main() from x.cc\\nRays.\\n  Meet\\n  Miss\\n  Hang\\n  Fault\\n  DISABLED_Slow\\nForms/Of.\\n  Each/0  # GetParam() = 1\\nFormulaPlaceGpu.\\n  BothEvaluatorsAnswerWithTheFormulasPlaceAndSlopes")
     sys.exit(0)
 case = sys.argv[-1].removeprefix("--gtest_filter=")
 assert os.environ["PALLADION_GPU_EXECUTOR"] == "lavapipe" and os.environ["PALLADION_GPU_SHARE_MEMORY"] == "1" and os.environ["OWN"] == "a=b"
-if case == "Rays.Miss": sys.exit(1)
+if case == "Rays.Miss" or case.startswith("Formula"): sys.exit(1)
 if case == "Rays.Hang": time.sleep(60)
 if case == "Rays.Fault": os.abort()
 if case == "Forms/Of.Each/0": print("[  SKIPPED ] 1 test, listed below:")
@@ -40,11 +40,11 @@ def run(tmp_path, *more):
 def test_each_case_is_judged_by_itself(tmp_path):
     r = run(tmp_path)
     assert r.returncode == 1, r.stderr
-    assert "5 cases" in r.stdout and "2 of 5 well" in r.stdout
+    assert "6 cases" in r.stdout and "3 of 6 well" in r.stdout
     assert "failed: pld_rays_gpu_test Rays.Miss" in r.stdout
     assert "too long: pld_rays_gpu_test Rays.Hang" in r.stdout
     assert "died of signal 6: pld_rays_gpu_test Rays.Fault" in r.stdout
-    assert "1 died of signal 6, 1 failed, 1 ok, 1 skipped, 1 too long" in r.stdout
+    assert "1 died of signal 6, 1 failed, 1 known to fail, 1 ok, 1 skipped, 1 too long" in r.stdout
 
 
 def test_the_cases_asked_for_alone(tmp_path):
