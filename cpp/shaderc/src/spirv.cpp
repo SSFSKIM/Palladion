@@ -663,7 +663,10 @@ bool draws_by_place(const Module& m, const Given& given) {
           if (o[0] != m.standard || leaps.count(o[1])) return true;
           mark(i.result);
           break;
-        case OpBranch: case OpLoopMerge: case OpSelectionMerge: break;
+        case OpCompositeInsert:
+          if (place[o[0]] || place[o[1]]) mark(i.result);
+          break;
+        case OpLine: case OpNoLine: case OpVariable: case OpFunction: case OpLabel: case OpBranch: case OpLoopMerge: case OpSelectionMerge: break;  // no value among their numbers
         default:
           if (from(0)) return true;
       }
