@@ -395,6 +395,7 @@ struct Frame {
   std::shared_ptr<const regions::FrameContext> data;
   std::unique_ptr<LocalResolver> resolver;
   LocalCapacityTable capacities;
+  std::map<CapacityId, std::uint64_t> demands;  // of this frame, by the attempts before
   InstanceContext ctx;
   tail_control::Pick pick;
   Instantiated inst;
@@ -533,6 +534,7 @@ inline void try_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapsh
   f.ctx.preset = &*f.preset;
   f.ctx.resolver = f.resolver.get();
   f.ctx.capacities = &f.capacities;
+  f.ctx.demands = f.demands;
   f.ctx.pipelines = pl;
   f.ctx.device = &d;
   f.ctx.frame = f.data->context();
@@ -572,9 +574,12 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
           for (const auto& [i, demand] : verdict.demands) {
-            const auto& of = f.inst.instance->capacities.at(i);
+            const CapacityId& of = f.inst.instance->capacities.at(i);
             if (verdict.retry) asked += of.kind + "'s " + of.role + " (" + of.implementation + "): " + std::to_string(demand) + "; ";
-            if (demands) demands->emplace_back(of.role, demand), f.capacities.learn(of, demand);
+            if (demands) {
+              demands->emplace_back(of.role, demand), f.capacities.learn(of, demand);
+              f.demands[of] = std::max(f.demands[of], demand);
+            }
           }
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)

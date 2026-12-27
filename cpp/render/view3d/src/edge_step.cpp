@@ -190,7 +190,10 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const auto& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (std::size_t m = 0; m < at.rings.size(); ++m) put(abi::EdgeRing{residents.address(at.rings[m]), at.piece_of[m][0], at.piece_of[m][1]});
-  for (const auto& s : f.view3d.list->surfaces) put(abi::EdgeRing{0, f.source->scene3->draw(s.draw).kernel.u_samples - 1, s.layout.cells});
+  for (const auto& s : f.view3d.list->surfaces) {
+    const scene::Kernel& k = f.source->scene3->draw(s.draw).kernel;
+    put(abi::EdgeRing{0, k.u_samples - 1, 2 * s.layout.cells + ((k.domain[1] < k.domain[0]) != (k.domain[3] < k.domain[2]))});
+  }
   U first = U(there.first / 4);
   for (const auto& t : at.together) put(abi::EdgeTogether{residents.address(t.place), first, 0}), first += U(t.draws.size());
   for (const auto& t : at.together)

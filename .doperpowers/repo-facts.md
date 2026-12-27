@@ -87,6 +87,10 @@ requirements and never relaxes a plan.
     encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
     by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
     `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
+  - `tools/env python3 cpp/gpu/testkit/run_on_processor.py [-R SUITES] [-T CASES]` runs a build's GPU tests on Mesa's processor
+    driver, each case in a process of its own, on any pool machine (`devcloud run --cores 32 …`): no card, no queue for one. Use it
+    before a kernel's first run on a card: a read by a bad address, which hangs a card, ends one process there. It judges what
+    is drawn, not NVIDIA's compiler or its times.
   - `PALLADION_REQUIRE_GPU=1` on every GPU suite run by hand: without it a suite whose device doesn't open skips all of its
     tests and exits 0. On Metal validation is asked for unless told otherwise, and then needs `MTL_DEBUG_LAYER=1` and
     `MTL_SHADER_VALIDATION=1`; with `PALLADION_GPU_API_VALIDATION_ONLY=1` the first alone, which the lit view needs, since
@@ -97,6 +101,9 @@ requirements and never relaxes a plan.
     set it for a diagnosis, never for a timed run. `cpp/gpu/src/watchdog.h` (`marksAsked`) says more.
   - `PALLADION_GPU_FIGURES=1`, for a slow kernel on Vulkan: a line for each pipeline built, with its registers
     and what the driver spilled. `docs/gpu-figures.md` says how to read them and what to try.
+  - A pointer that a kernel moves by a wrong index reads 0 and writes nothing on an NVIDIA GPU, and nobody is told
+    (`DeviceFacts::strayReach`), so something missing in a picture may be one. The guard (`DeviceOptions::guard`) on the
+    software driver names it. `PALLADION_GPU_MOAT=0` makes it lose the device again, and hold the card for all who share it.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
@@ -126,7 +133,7 @@ requirements and never relaxes a plan.
     order and at once, so one that needs a fixed path, a port or the tree is not parallel-safe.
   - A gate job writes Python bytecode under the run's runtime directory (`PYTHONPYCACHEPREFIX`),
     never into the checkout; the gate's own scripts write none (`tools/lib/py`).
-  - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 600 s in
+  - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 1200 s in
     the release build, and 1800 s in the sanitize build and for every test labelled `gpu`
     (`cmake/Palladion.cmake`). ctest ends a
     test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
