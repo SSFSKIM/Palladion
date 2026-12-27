@@ -146,6 +146,16 @@ void packArrived(Arrived a, uint pixel, out uint w[kArrivedWords]) {
     }
 }
 uint arrivedPixel(uint fourth) { return fourth >> 25; }
+// Which pixel of a cell of n x n its place is: the middle one if that has a surface that is lit, else the first of the others; by rows
+// from 1, or 0: the cell has none.
+uint arrivedPlace(DescriptorHandle<Texture2D<uint2>> k, DescriptorHandle<Texture2D<uint2>> s, uint2 size, uint n, uint2 cell) {
+    for (uint i = 0u; i <= n * n; ++i) {
+        const uint at = i == 0u ? n / 2u * n + n / 2u : i - 1u;
+        const uint2 p = cell * n + uint2(at % n, at / n);
+        if (all(p < size) && k.Load(int3(p, 0)).y >> 28 != 0u && isLit(s.Load(int3(p, 0)))) return at + 1u;
+    }
+    return 0u;
+}
 Arrived unpackArrived(uint w[kArrivedWords]) {
     Arrived o;
     o.matte = radianceOf(w[0]), o.gloss = radianceOf(w[1]);

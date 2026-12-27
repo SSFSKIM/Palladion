@@ -70,6 +70,7 @@ struct LightScenes::Impl {
     bool always = false;
     std::vector<std::pair<std::int64_t, std::int64_t>> changes;  // frames, both of them
   };
+  const LightOf what;
   std::shared_ptr<const OpenedScene> scene;
   eval::Shutter whole, shutter;  // the job's, and its middle
   LightKeys keys;
@@ -92,8 +93,8 @@ struct LightScenes::Impl {
   std::map<std::int64_t, ir::Hash> key_names;
   std::map<std::pair<std::int64_t, std::int64_t>, ir::Hash> pair_names;
 
-  Impl(std::shared_ptr<const OpenedScene> s, const eval::Shutter& of, const LightKeyRules& rules)
-      : scene(std::move(s)), whole(of), shutter(of.at_middle()), keys(LightKeys::of_scene(*scene, rules)), over(std::shared_ptr<const ir::Container>(scene, &scene->container())) {
+  Impl(std::shared_ptr<const OpenedScene> s, const eval::Shutter& of, const LightKeyRules& rules, LightOf w)
+      : what(w), scene(std::move(s)), whole(of), shutter(of.at_middle()), keys(LightKeys::of_scene(*scene, rules)), over(std::shared_ptr<const ir::Container>(scene, &scene->container())) {
     const OpenedScene::Impl& o = scene->impl();
     const eval::FrameGrid& grid = o.evaluator->grid();
     const std::int64_t last = std::max<std::int64_t>(scene->duration(), 1) - 1;
@@ -214,8 +215,8 @@ struct LightScenes::Impl {
     if (s) to.hash(sections_digest(*s->seen)).raw(s->origin.data(), sizeof s->origin);
   }
   ir::Hash name(const LightKeysOf& of) {
-    Encoder to("palladion.scene.light-keys.v1");
-    to.u32(of.levels);
+    Encoder to("palladion.scene.light-keys.v2");
+    to.u8(std::uint8_t(what)).u32(of.levels);
     for (std::uint32_t l = 0; l < of.levels; ++l) to.hash(name(of.at[l])).f32(of.at[l].weight);
     return to.done();
   }
@@ -231,6 +232,7 @@ struct LightScenes::Impl {
     return named(pair_names, std::pair{pair.before, pair.after}, [&] {
       Encoder to("palladion.scene.light-span.v1");
       to.hash(key_name(pair.before)).hash(key_name(pair.after)).u64(std::uint64_t(pair.after - keys.begins(pair.before, pair.after)));
+      if (what == LightOf::Arriving) return to.done();
       // Whoever draws looks at the instants between where something goes far enough: by how far each goes, and where.
       const auto goes = between(pair.before, pair.after);
       to.count(goes->all);
@@ -262,16 +264,17 @@ struct LightScenes::Impl {
     }
     if (!by) by.emplace(scene);
     ir::Diagnostics unsaid;  // the frame that asks says it of itself
-    auto out = by->describe_light(frame, shutter, dark(frame), unsaid);
+    auto out = by->describe_light(frame, shutter, what, what == LightOf::Shares ? dark(frame) : std::vector<std::uint32_t>{}, unsaid);
     const std::lock_guard lock(mutex);
     idle.push_back(std::move(*by));
     return out ? std::make_shared<const LightScene>(std::move(*out)) : nullptr;
   }
 };
 
-LightScenes::LightScenes(std::shared_ptr<const OpenedScene> scene, const eval::Shutter& shutter, const LightKeyRules& rules)
-    : i_(std::make_unique<Impl>(std::move(scene), shutter, rules)) {}
+LightScenes::LightScenes(std::shared_ptr<const OpenedScene> scene, const eval::Shutter& shutter, const LightKeyRules& rules, LightOf what)
+    : i_(std::make_unique<Impl>(std::move(scene), shutter, rules, what)) {}
 LightScenes::~LightScenes() = default;
+LightOf LightScenes::what() const { return i_->what; }
 
 const LightKeys& LightScenes::keys() const { return i_->keys; }
 std::uint64_t LightScenes::made() const {
@@ -289,10 +292,11 @@ std::int64_t LightScenes::asked(std::int64_t frame) const {
 }
 ir::Hash LightScenes::name(std::int64_t frame) const { return i_->name(i_->keys.of(asked(frame))); }
 
-std::shared_ptr<const LightScenes> LightScenes::of(const std::shared_ptr<const OpenedScene>& scene, const eval::Shutter& shutter) {
+std::shared_ptr<const LightScenes> LightScenes::of(const std::shared_ptr<const OpenedScene>& scene, const eval::Shutter& shutter, LightOf what) {
   struct Held {
     std::weak_ptr<const OpenedScene> scene;
     eval::Shutter shutter;
+    LightOf what;
     std::weak_ptr<const LightScenes> lights;
   };
   static std::mutex mutex;
@@ -300,10 +304,10 @@ std::shared_ptr<const LightScenes> LightScenes::of(const std::shared_ptr<const O
   const std::lock_guard lock(mutex);
   std::erase_if(all, [](const Held& h) { return h.lights.expired(); });
   for (const Held& h : all)
-    if (h.shutter == shutter && !h.scene.owner_before(scene) && !scene.owner_before(h.scene))
+    if (h.shutter == shutter && h.what == what && !h.scene.owner_before(scene) && !scene.owner_before(h.scene))
       if (auto out = h.lights.lock()) return out;
-  auto out = std::make_shared<const LightScenes>(scene, shutter);
-  all.push_back({scene, shutter, out});
+  auto out = std::make_shared<const LightScenes>(scene, shutter, LightKeyRules{}, what);
+  all.push_back({scene, shutter, what, out});
   return out;
 }
 std::shared_ptr<const Strays> LightScenes::between(std::int64_t from, std::int64_t to) const {

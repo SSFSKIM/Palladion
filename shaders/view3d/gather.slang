@@ -7,10 +7,14 @@
 //             how likely the two together were to take it, so that the matte part has the lobe's too and a bright spot in one is no dot.
 //   csJoin    and takes what those about it have found, as far as they stand for it
 //
+// Of a view whose light is known at most places from elsewhere (engine.arrived_kept) the first asks the others alone, by a list, and the
+// second leaves the known ones as they are: these too lend theirs.
+//
 // nearBy is all of the first for one place, whoever asks: it knows a place, how many rays, and the numbers that they begin at.
 #define SENDS_ONLY
 #include "mirror.slang"
 #include "arrived.slang"
+#include "../kept/asked_arrived.slang"
 
 struct Asker {
     Scattering s;
@@ -92,16 +96,7 @@ Surfaces surfaces() {
     const Surfaces o = { table()->others, table()->k, table()->s, table()->more };
     return o;
 }
-// Which pixel of a cell its place is: the middle one if that has a surface that is lit, else the first of the others; by rows from 1, or 0.
-uint placeIn(uint2 cell) {
-    const uint n = g.frame->grid;
-    for (uint i = 0u; i <= n * n; ++i) {
-        const uint at = i == 0u ? n / 2u * n + n / 2u : i - 1u;
-        const uint2 p = cell * n + uint2(at % n, at / n);
-        if (all(p < size()) && surfaceCount(surfaces(), int2(p)) != 0u && isLit(table()->s.Load(int3(p, 0)))) return at + 1u;
-    }
-    return 0u;
-}
+uint placeIn(uint2 cell) { return arrivedPlace(table()->k, table()->s, size(), g.frame->grid, cell); }
 uint* wordsOf(uint* all, uint2 cell) { return all + kArrivedWords * (cell.y * places().x + cell.x); }
 Arrived kept(uint* all, uint2 cell, out uint pixel) {
     uint w[kArrivedWords];
@@ -120,11 +115,7 @@ int2 pixelIn(uint2 cell, uint pixel) { return int2(cell * g.frame->grid + uint2(
 // A frame's cells in so many dispatches one after another, by rows, `pass` which: no one of them holds the card for long.
 static const uint kBands = 4u;
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csGather(uint3 id : SV_DispatchThreadID) {
-    const uint2 cell = id.xy + uint2(0u, g.pass * ((places().y + 7u) / 8u + kBands - 1u) / kBands * 8u);
-    if (any(cell >= places())) return;
+void gatherAt(uint2 cell) {
     const uint pixel = placeIn(cell);
     if (pixel == 0u) {
         wordsOf((uint*)g.rays, cell)[3] = 0u;
@@ -134,17 +125,32 @@ void csGather(uint3 id : SV_DispatchThreadID) {
     const uint count = g.frame->first, turn = spreadBits(cell.x) | spreadBits(cell.y) << 1;
     keepAt((uint*)g.rays, cell, nearBy(askerOf(p, surfaceAt(surfaces(), int2(p), 0u)), count, turn * count, seedOf(g.frame->set, 0x6a09u)), pixel);
 }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGather(uint3 id : SV_DispatchThreadID) {
+    const uint2 cell = id.xy + uint2(0u, g.pass * ((places().y + 7u) / 8u + kBands - 1u) / kBands * 8u);
+    if (all(cell < places())) gatherAt(cell);
+}
+ArrivedAsked asked() {
+    const ArrivedAsked o = { g.tiles, (places() + 7u) / 8u };
+    return o;
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGatherAsked(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    const ArrivedAsked of = asked();
+    const uint2 cell = of.tile(group.x) * 8u + lane.xy;
+    if (all(cell < places()) && of.here(cell)) gatherAt(cell);
+}
 
 // At what sum of how far apart they are, against what is near, and how differently they face one says nothing of another; and how many
 // cells to each side are asked.
 static const float kSaysNothing = .4;
 static const int kAsks = 2;
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csJoin(uint3 id : SV_DispatchThreadID) {
-    const uint2 cell = id.xy;
-    if (any(cell >= places())) return;
-    uint* from = (uint*)g.rays;
+// What a cell has found, or `goes`: what is known of it from elsewhere.
+uint* foundAt(uint2 cell, bool goes) { return goes && !asked().here(cell) ? (uint*)g.kept : (uint*)g.rays; }
+void joinAt(uint2 cell, bool goes) {
+    uint* from = foundAt(cell, goes);
     uint* to = (uint*)g.more;
     uint pixel;
     const Arrived mine = kept(from, cell, pixel);
@@ -163,8 +169,8 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
     for (int y = -kAsks; y <= kAsks; ++y)
         for (int x = -kAsks; x <= kAsks; ++x) {
             const int2 q = int2(cell) + int2(x, y);
-            if (any(q < 0) || any(q >= int2(places())) || arrivedPixel(wordsOf(from, uint2(q))[3]) == 0u) continue;
-            close += f16tof32(wordsOf(from, uint2(q))[2] & 65535u), some += 1.0;
+            if (any(q < 0) || any(q >= int2(places())) || arrivedPixel(wordsOf(foundAt(uint2(q), goes), uint2(q))[3]) == 0u) continue;
+            close += f16tof32(wordsOf(foundAt(uint2(q), goes), uint2(q))[2] & 65535u), some += 1.0;
         }
     o.close = close / some;
     for (int y = -kAsks; y <= kAsks; ++y)
@@ -172,7 +178,7 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
             const int2 q = int2(cell) + int2(x, y);
             if (all(int2(x, y) == 0) || any(q < 0) || any(q >= int2(places()))) continue;
             uint which;
-            const Arrived a = kept(from, uint2(q), which);
+            const Arrived a = kept(foundAt(uint2(q), goes), uint2(q), which);
             if (which == 0u) continue;
             const int2 there = pixelIn(uint2(q), which);
             const Surface other = surfaceAt(surfaces(), there, 0u);
@@ -191,6 +197,22 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
     o.matte /= sum, o.gloss = mine.lobe.w >= 0.0 ? o.gloss / shines : o.matte;
     for (uint k = 0u; k < kArrivedWays; ++k) o.way[k] /= sum;
     keepAt(to, cell, o, pixel);
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csJoin(uint3 id : SV_DispatchThreadID) {
+    if (all(id.xy < places())) joinAt(id.xy, false);
+}
+// `pass`: 1: what was asked is left as it was found.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csJoinAsked(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= places())) return;
+    const bool here = asked().here(id.xy);
+    if (here && g.pass == 0u) return joinAt(id.xy, true);
+    uint* from = wordsOf(foundAt(id.xy, true), id.xy);
+    uint* to = wordsOf((uint*)g.more, id.xy);
+    for (uint k = 0u; k < kArrivedWords; ++k) to[k] = from[k];
 }
 
 // ---- for a view's pixels ------------------------------------------------------------------------------------------------------------
