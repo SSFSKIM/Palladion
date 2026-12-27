@@ -26,6 +26,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/paint_order.h"
+#include "palladion/eval/view_scene.h"
 #include "palladion/eval/wide_selection.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
@@ -753,7 +754,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::int32_t up = nodes->Get(i)->parent();
     return up < std::int32_t(i) ? up : -1;
   };
-  std::vector<char> card(count, 0);
+  std::vector<char> card(count, 0), in_copies(count, 0);
   const std::vector<std::uint32_t> space = spaces_of(*comp);
   std::map<std::uint32_t, std::uint32_t> solid;  // by Space, or the scene itself: its first node with 3D content
   std::set<std::uint32_t> warped;
@@ -766,6 +767,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   for (std::uint32_t i = 0; i < count; ++i) {
     const schema::Node& n = *nodes->Get(i);
     const std::int32_t up = parent(i);
+    in_copies[i] = up >= 0 && (kind(std::uint32_t(up)) == K::Copies || in_copies[std::size_t(up)]);
     card[i] = n.embedding() == schema::Embedding::Inherit ? up >= 0 && card[std::size_t(up)]
                                                           : n.embedding() == schema::Embedding::PlanarInWorld;
     if (shows_in_3d(kind(i)) || (card[i] && draws(i))) solid.emplace(space[i], i);
@@ -1002,12 +1004,19 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         for (auto at : *list)
           if (at >= count || !shows_in_2d(kind(at)) || nodes->Get(at)->part() == schema::Part::Clip)
             bad("names " + named(at) + ", which draws nothing in 2D or is a clip");
+          else if (in_copies[at])
+            refuse(ir::code("PAINT_UNSUPPORTED"), at, name(at) + " is a child of Copies in a WideLight; name the Copies itself to use all rows with one share");
         const WideSelection selected(*comp, *list);
         for (std::uint32_t m = 0; m < count; ++m) {
           if (selected.of[m] < WideSelection::mask) continue;
           const auto* path = nodes->Get(m)->kind_as_Path2D();
           if (path && path->source_type() == schema::PathSource::LatticeLines)
             refuse(ir::code("PAINT_UNSUPPORTED"), m, name(i) + " holds LatticeLines, " + name(m) + ", drawn for the frame's view");
+          if (path) for (const auto* use : paint_uses_under(*comp, m)) {
+            const auto* image = use->node() < count ? nodes->Get(use->node())->kind_as_ImagePaint() : nullptr;
+            if (image && view_of(*comp, image->footage()))
+              refuse(ir::code("PAINT_UNSUPPORTED"), m, name(m) + " shows a View in a WideLight picture; use an image or a film");
+          }
           if (path && !shaders_worn(*comp, m).empty())
             refuse(ir::code("PAINT_UNSUPPORTED"), m, name(m) + " is painted by a shader, not drawn in a WideLight picture yet");
         }
@@ -1271,6 +1280,10 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which is told where a point lies in the shape and in its box; its unit is User");
       if (soft && use->unit() != schema::PaintUnit::User)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
+      // Copies place one prepared paint in every row. A room's receiver
+      // needs a different room-to-drawing transform for each placement.
+      if (form && in_copies[i] && nodes->Get(of)->kind_as_FormPaint()->wide() != kNone)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " uses WideLight on a child of Copies; light the drawings as separate objects");
       if (form && use->unit() == schema::PaintUnit::Box)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", whose form has a place of its own, in no box; its unit is User or Rest");
       if (form && use->unit() != schema::PaintUnit::Rest)

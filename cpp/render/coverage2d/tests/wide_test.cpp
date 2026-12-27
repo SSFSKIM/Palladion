@@ -397,16 +397,63 @@ TEST(WideReview, AHostNeedNotShine) {
   EXPECT_GT(s.red(),.1);
 }
 
+std::uint32_t row_picture(Room& s, uint32_t parent) {
+  S::TableT table;
+  table.rows=2, table.sample_step=s.frame;
+  S::NodeKindUnion k;
+  k.Set(std::move(table));
+  S::CopiesT copies;
+  copies.table=s.add(std::move(k),0,"Table");
+  k.Set(std::move(copies));
+  return s.add(std::move(k),parent,"Copies");
+}
+
+TEST(WideReview, NoCopiedReceiverUsesItsPrototypesPlace) {
+  Room s;
+  const auto row=row_picture(s,0);
+  const auto path=s.card(-1,-1,1,1,{},row);
+  s.lit(path,s.plane({0,0,1,0},false));
+  s.panel(0,0,1,1,1,{1,0,0});
+  s.finish_room();
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(),d));
+  EXPECT_NE(messages(d).find("WideLight on a child of Copies"),std::string::npos) << messages(d);
+}
+
+TEST(WideReview, NoViewCanDisappearFromALampsPicture) {
+  for(bool film : {true,false}) {
+    LitRoom s;
+    const auto source=s.card(-1,-1,1,1,{},s.source());
+    s.paint_with(source,true,s.video_paint(film ? s.footage() : s.view()),S::PaintUnit::Box);
+    s.screen(source);
+    s.finish_room();
+    ir::Diagnostics d;
+    const auto built=ir::build_package(s.wire(),d);
+    if (film) EXPECT_TRUE(built) << messages(d);
+    else {
+      EXPECT_FALSE(built);
+      EXPECT_NE(messages(d).find("View in a WideLight"),std::string::npos) << messages(d);
+    }
+  }
+}
+
+TEST(WideReview, NoPrototypeSilentlyGivesNothingOrItsParentsShare) {
+  for(bool both : {false,true}) {
+    LitRoom s;
+    const auto row=row_picture(s,s.source());
+    const auto child=s.card(-1,-1,1,1,{1,0,0},row);
+    if (both) s.surface({row,child},{1.,.3},s.plane({0,0,1,-2},true));
+    else s.screen(child);
+    s.finish_room();
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(),d));
+    EXPECT_NE(messages(d).find("a child of Copies in a WideLight"),std::string::npos) << messages(d);
+  }
+}
+
 TEST(WideReview, EveryCopyShines) {
   LitRoom s;
-  S::TableT t;
-  t.rows=2, t.sample_step=s.frame;
-  S::NodeKindUnion k;
-  k.Set(std::move(t));
-  S::CopiesT c;
-  c.table=s.add(std::move(k),0,"Table");
-  k.Set(std::move(c));
-  const auto copies=s.add(std::move(k),s.source(),"Copies");
+  const auto copies=row_picture(s,s.source());
   s.card(-1,-1,1,1,{1,0,0},copies);
   s.screen(copies);
   EXPECT_GT(s.red(),.1);
