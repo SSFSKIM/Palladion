@@ -677,6 +677,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (!s.cards.empty() && (width > 65536 || height > 65536)) throw std::invalid_argument("view3d: card anchor exceeds 16 bits");
   PreparedView p;
   p.steps3d = uint32_t(scene::scene3_steps(desc));
+  p.maps = uint32_t(desc.maps.size());
   if (p.steps3d > 2 && !s.middle && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
   p.lights = uint32_t(s.lamps.size());
   p.draw_count = s.draw_count + uint32_t(s.cards.size());

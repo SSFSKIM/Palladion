@@ -23,6 +23,7 @@ from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.paint.gradients import Paint
+from palladion.paint.videos import VideoPaint
 from palladion.theme.colors import Color, LiveColor, color
 
 from . import source
@@ -187,6 +188,8 @@ class _Shader(Mobject):
                 reads[name], textures[name] = value, value.column
             elif isinstance(value, ShaderTexture):
                 reads[name], textures[name] = value, value.node
+            elif isinstance(value, VideoPaint):
+                textures[name] = value.shown() if value.playing.file.plate is None else value.pixels
             elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
                 textures[name] = source.pixels(source.found(value, what, site), what)
             elif isinstance(value, np.ndarray) and (value.ndim == 3 or value.ndim == 2 and _reads_texture(made, type_name, name)):

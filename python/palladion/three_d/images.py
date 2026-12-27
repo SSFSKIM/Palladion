@@ -54,8 +54,8 @@ def _node(image: ImagePaint, what: str, pixels: np.ndarray, closes: tuple[bool, 
 
 def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False), pixels=None, uv_set: int = 0) -> None:
     """Puts `image` on the surface `node` as its `kind`."""
-    if isinstance(image, VideoPaint) and (kind != "color" or image.alpha_cutoff is not None and (image.pixels[..., 3] == 255).all()):
-        _refuse(f"{what}: {image!r} is a video, which is a surface's colour and nothing else of it yet", "Give it as color=, and a "
+    if isinstance(image, VideoPaint) and (kind not in image.SHOWS or image.alpha_cutoff is not None and (image.pixels[..., 3] == 255).all()):
+        _refuse(f"{what}: {image!r} is a video, which is a surface's {' or its '.join(image.SHOWS)} and nothing else of it yet", "Give it so, and a "
                 "picture or a number here.")
     if node.mesh is not None and node.uvs is None:
         _refuse(f"{what}: {image!r} has no place on it, as it has no u and v of its own",
@@ -175,7 +175,7 @@ def _pair(node, what: str, pair: tuple[str, str], given: dict, closes) -> None:
     images = {k: v for k, v in given.items() if isinstance(v, ImagePaint)}
     for k, v in images.items():
         if isinstance(v, VideoPaint):
-            _refuse(f"{what}({k}={v!r}): a video is a surface's colour and nothing else of it yet", f"Give {k}= a picture or a number.")
+            _refuse(f"{what}({k}={v!r}): a video is a surface's {' or its '.join(v.SHOWS)} and nothing else of it yet", f"Give {k}= a picture or a number.")
     kept = {k: shone(node, k) for k in pair if k not in given}
     kept = {k: v for k, v in kept.items() if v is not None}
     on = _map(node, kind)

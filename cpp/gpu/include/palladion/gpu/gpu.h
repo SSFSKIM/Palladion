@@ -1863,7 +1863,7 @@ public:
     // Refused on a device made with a mutation on an Apple GPU unless declared MutationSafe.
     virtual PassEncoder* native(uint32_t pass, NativeSafety = NativeSafety::Undeclared) = 0;
     // A Copy pass: `size` bytes from its Read use at srcOffset to its Write use at dstOffset (texture copies: the whole
-    // level `level`, rows of `bytesPerRow`).
+    // level `level`, rows of `bytesPerRow`; a texture whose other levels are to stay is a ReadWrite).
     virtual bool copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint64_t size, uint32_t level = 0,
                       uint32_t bytesPerRow = 0) = 0;
     // A Fill pass: `size` bytes (a multiple of 4) at `offset` (a multiple of 4) of its use, with a 32-bit value.

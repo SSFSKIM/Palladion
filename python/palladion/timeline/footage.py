@@ -87,7 +87,7 @@ def emit(compiler) -> None:
     solved, moments = compiler.require_solve(), _Moments(compiler)
     for n in videos:
         handle = handles.get(id(n))
-        clock = _Clock(compiler, moments, solved, n, n.parent.parent if isinstance(n, Footage) else handle.node, handle)
+        clock = _Clock(compiler, moments, solved, n, (n.parent.parent or n.parent) if isinstance(n, Footage) else handle.node, handle)  # one that a shader reads lies on the scene itself
         clock.write()
         if clock.handle is not None and getattr(clock.handle, "_heard", None) is not None and compiler.only is None:
             _Sound(clock).write()

@@ -194,6 +194,8 @@ bool well_formed(const NodeKind& k, std::string* error) {
     if (k.inputs[a].resampled && k.inputs[a].domain != Domain::Data)
       return fail("port '" + k.inputs[a].name + "' is resampled and not Data (a rendered image reaches another raster "
                   "as render-to-texture's Data)");
+    if (k.inputs[a].tables && (k.inputs[a].domain != Domain::Data || k.inputs[a].resampled))
+      return fail("port '" + k.inputs[a].name + "' takes tables and is not Data, or is resampled");
     for (std::size_t b = 0; b < a; ++b)
       if (k.inputs[a].name == k.inputs[b].name) return fail("two ports named '" + k.inputs[a].name + "'");
     if (k.inputs[a].structure == Structure::Records &&

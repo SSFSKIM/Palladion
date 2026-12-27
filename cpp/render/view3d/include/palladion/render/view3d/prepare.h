@@ -188,9 +188,6 @@ struct DrawList {
   std::vector<Copied> copied;
   static std::uint32_t rows_of(const scene::Draw3&);  // 0: it is no copied thing's
   bool lines = false;  // the frame has some (lines.h)
-  // The products that a view's list of surfaces has: the groups', then engine.lines' where there are lines, and last engine.copies'
-  // where something is copied.
-  std::uint32_t products() const { return surface_groups + lines + !copied.empty(); }
   const Surface* surface(std::uint32_t draw) const;  // null for a mesh that keeps its points and for an empty grid
 
   // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.
@@ -265,6 +262,10 @@ struct PreparedView {
   std::vector<Images> images;
 
   std::shared_ptr<const DrawList> list;
+  // The products that a view's list of surfaces has: the groups', then engine.lines' where there are lines, then the maps of the
+  // views that surfaces show (FrameDescription::maps), and last engine.copies' where something is copied.
+  std::uint32_t maps = 0;
+  std::uint32_t products() const { return list->surface_groups + list->lines + maps + !list->copied.empty(); }
   std::vector<std::uint32_t> entities;  // one slot per card Draw2, whose numbers follow those of the 3D draws, list->entities; and one for the air
   bool double_sided(std::uint32_t draw) const { return draw >= list->flags.size() || (list->flags[draw] & kFlagDoubleSided); }
 

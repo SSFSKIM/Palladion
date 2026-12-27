@@ -162,7 +162,7 @@ void upload(const CpuContext& c) {
   const auto& f = parts::frame(c.frame);
   const auto& v = f.view3d;
   const U k = c.nodes.front()->params[2].u;
-  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
+  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws], c.handles);
   const U light = parts::light_of(*c.nodes.front());
   if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
   parts::put_whole(f, k, light, c.width, c.stream[Step], c.stream[Draws]);

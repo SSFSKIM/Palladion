@@ -97,9 +97,12 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
 /// A component of a node's property at the instant asked about.
 using PropertyAt = std::function<double(std::uint32_t node, S::PropertyId property, std::uint32_t component)>;
 
+/// What a Footage node that is a view shows then. Without one a call names it by its moment, which is enough to try a shader.
+using ViewAt = std::function<std::shared_ptr<const ViewUse>(std::uint32_t node)>;
+
 /// What the frame whose first instant `value` tells of does to its whole picture. False in `finite` where a value or a reach is
 /// no finite number: a frame with one has no picture.
-std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite);
+std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite, const ViewAt& view = {});
 /// What holds for a whole body, for a Matter that leaves it unsaid (package.fbs, `inside.way`, `inside.light` and `inside.rest`): how far light goes in
 /// it, in metres of the body at rest, and the light it sends; and where the surface lies in the body at rest (eval::RestPlace). A Matter that never leaves it unsaid is given none of it, so that its call
 /// is the same whatever a body states. Its colour is not here: a surface's is its own BaseColor (Draw3::material).
@@ -119,11 +122,11 @@ struct Shading {
 
 /// The call that gives a surface its material then: that of Shader node `node`, which the plan holds. A value that is no finite
 /// number is said in the call (ShaderCall::finite).
-std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const Stated& stated = {}, Shading* shading = nullptr);
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const ViewAt& view = {}, const Stated& stated = {}, Shading* shading = nullptr);
 
 /// Adds what surface `node`'s kernel reads of fields then, eval::KernelInfo::texture_count of them. `tables` are the outputs of
 /// KernelInfo::values.
 void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
-                       std::vector<FrameTexture>& out);
+                       std::vector<FrameTexture>& out, const ViewAt& view = {});
 
 }  // namespace palladion::scene::detail
