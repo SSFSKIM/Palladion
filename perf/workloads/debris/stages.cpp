@@ -158,7 +158,7 @@ class Jobs {
     };
     job.preset = preset(g.steps);
     if (g.film) made.flat = preset(1);
-    if (pipelines) job.pipelines = pipelines_ = source::warm_pipelines(*job.registry, *job.preset, device_, pipelines_.get());
+    if (pipelines) job.pipelines = pipelines_ = source::begin_pipelines(*job.registry, *job.preset, device_, pipelines_.get(), 1, [] { return false; });  // those that a frame asks for, as a film's are
     job.renderEpoch = render::package::render_epoch(source::render_epoch(build_, *base, device_), brought.shaders.get());
     return made;
   }
