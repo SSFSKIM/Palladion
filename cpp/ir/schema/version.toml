@@ -109,4 +109,4 @@
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 89: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 version = 89
-fingerprint = "ab1665e9e727d45856d7ed07da6f9bec07489844a1af2eb334f4b3a38f723480"
+fingerprint = "0c2219a959e1f8d892c69e61703e5161cad971110e86ae12e74ba10b7cd8abf9"

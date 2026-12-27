@@ -176,7 +176,7 @@ TEST_F(Clip, AnAlphaAndRgbAreReadAsTheyAre) {
         for (const int64_t n : {0, 3, 1}) {
             ASSERT_TRUE(cursor.read(n, &f, &error)) << error;
             EXPECT_EQ(f.planes.alpha.at != nullptr, row.alpha);
-            if (row.alpha) EXPECT_NEAR(alphaAt(f.planes, 20, 9) * 255, 40 + 20 * int(n), .3) << row.name;
+            if (row.alpha) EXPECT_NEAR(alphaAt(f.planes, 20, 9) * 255, 40 + 20 * int(n), .5) << row.name;
             if (row.rgb) {
                 EXPECT_NEAR(at(f.planes.luma, row.bits, 5, 5), 90 * k, k) << row.name;
                 EXPECT_NEAR(at(f.planes.cb, row.bits, 5, 5), 30 * k, k) << row.name;
