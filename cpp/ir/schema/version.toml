@@ -114,4 +114,4 @@
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 86: clear solids: Surface.clear (ClearBody).
 version = 86
-fingerprint = "2d60a8a5487477efd3141f3b9c0c006e82d4dabe0e2517da1b9e2b193da54f13"
+fingerprint = "c70a37c77216ba71fe5a00c27abbc85de30817b313894d66547904894409033c"

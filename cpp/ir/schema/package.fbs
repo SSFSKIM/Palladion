@@ -1500,8 +1500,9 @@ table Surface {
   /// two are one. The place at rest of p is RestSize times (at_rest of p). What makes a thing is its shape, and is in here: a box's sides,
   /// a model's height; what is done to it later stretches it and isn't. One without a determinant is refused.
   at_rest:[double] (id: 17);
+  other_18:bool (id: 18, deprecated);  // `bend` (C5), whose head comes to the 54th by itself
   /// It is a clear solid. Not on display-referred content, nor beside color_by, lines, maps, shader, strand or a mesh's colours.
-  clear:ClearBody (id: 18);
+  clear:ClearBody (id: 19);
 }
 
 /// What a body is made of below its skin, by the place in the body at rest. A definition, as a Shader is: only what names it uses

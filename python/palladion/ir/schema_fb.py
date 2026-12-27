@@ -8356,7 +8356,7 @@ class Surface(object):
     # It is a clear solid. Not on display-referred content, nor beside color_by, lines, maps, shader, strand or a mesh's colours.
     # Surface
     def Clear(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
         if o != 0:
             x = self._tab.Indirect(o + self._tab.Pos)
             obj = ClearBody()
@@ -8365,7 +8365,7 @@ class Surface(object):
         return None
 
 def SurfaceStart(builder):
-    builder.StartObject(19)
+    builder.StartObject(20)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -8431,7 +8431,7 @@ def SurfaceStartAtRestVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
 
 def SurfaceAddClear(builder, clear):
-    builder.PrependUOffsetTRelativeSlot(18, flatbuffers.number_types.UOffsetTFlags.py_type(clear), 0)
+    builder.PrependUOffsetTRelativeSlot(19, flatbuffers.number_types.UOffsetTFlags.py_type(clear), 0)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
