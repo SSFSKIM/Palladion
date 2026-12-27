@@ -16,6 +16,7 @@
 #include <sstream>
 #include <string>
 
+#include "palladion/eval/tables.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/leaf4.h"
 #include "palladion/scene/rest.h"

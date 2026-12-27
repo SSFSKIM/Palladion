@@ -141,4 +141,5 @@ def test_strands_are_lines_with_what_strands_have(tmp_path) -> None:
     for strand in (0, 1, 2.0, True):
         with pytest.raises(ValueError, match="how many rows each has"):
             Strands(t, strand=strand, place="at")
-    assert "not a whole number of them" in build(scene(t, Strands(t, strand=3, place="at")), tmp_path)
+    odd = points()
+    assert "not a whole number of them" in build(scene(odd, Strands(odd, strand=3, place="at")), tmp_path)
