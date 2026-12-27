@@ -114,6 +114,7 @@ struct Look {
   float rough = .5f, metal = 0, opacity = 1, share = 0, cut = 0;
   bool unlit = false, shades = true, palette = false, alpha = false;
   float throws = 1;   // of its glow, over what is seen of it
+  float gloss = 1;    // how much white gloss it has (Specular)
   int shine = -1;     // which Shine its glow is counted with, for each unit of it: the glow is then 1
   float strong = 0;   // about how strongly it glows in the film
   std::shared_ptr<const Pressed> pressed, glows, metals, holes;
@@ -354,9 +355,9 @@ class Gatherer {
     to.put(origin_);
     to.put(in.looks.size());
     for (const Look& l : in.looks) {
-      const auto& [color, glow, rough, metal, opacity, share, cut, unlit, shades, palette, alpha, throws, shine, strong, pressed, glows, metals, holes, inner, inner_glow, skin, inside, at_rest, told, mute] = l;
+      const auto& [color, glow, rough, metal, opacity, share, cut, unlit, shades, palette, alpha, throws, gloss, shine, strong, pressed, glows, metals, holes, inner, inner_glow, skin, inside, at_rest, told, mute] = l;
       for (const V3 v : {color, glow, inner, inner_glow}) to.put(v);
-      for (const float v : {rough, metal, opacity, share, cut, throws, strong}) to.put(v);
+      for (const float v : {rough, metal, opacity, share, cut, throws, gloss, strong}) to.put(v);
       for (const bool v : {unlit, shades, palette, alpha, mute}) to.put(std::uint8_t(v));
       for (const Made* m : {&skin, &inside}) {
         const auto& [says, sends] = *m;  // `sends`, and `told`, come of the others (grow)
@@ -442,7 +443,7 @@ class Gatherer {
     bodies(now, out);
     for (const Lamp& l : out.lamps) out.stamp = stir(stir(stir(stir(stir(out.stamp, l.at), l.x), l.y), l.way), std::size_t(l.lit)), out.stamp = stir(out.stamp, V3{l.radius, l.angle, l.softness});
     for (const Look& l : out.looks)
-      out.stamp = stir(stir(stir(stir(stir(stir(stir(out.stamp, l.color), l.glow), l.inner), l.inner_glow), V3{l.metal, l.opacity, l.share}), l.cut), std::size_t(l.unlit) | std::size_t(l.shades) << 1);
+      out.stamp = stir(stir(stir(stir(stir(stir(stir(out.stamp, l.color), l.glow), l.inner), l.inner_glow), V3{l.metal, l.opacity, l.share}), V3{l.cut, l.rough, l.gloss}), std::size_t(l.unlit) | std::size_t(l.shades) << 1);
     for (const Look& l : out.looks) {
       if (!says_) break;
       for (const Made* m : {&l.skin, &l.inside})
@@ -586,7 +587,7 @@ class Gatherer {
       float most = 0;
       for (std::size_t i = 0; i < is.size(); ++i) {
         const Look &x = a.looks[was[i]->look], &y = b.looks[is[i]->look];
-        float off = moves(was[i]->to_world, is[i]->to_world) + size(x.color - y.color) + std::fabs(x.metal - y.metal) + std::fabs(x.rough - y.rough) + std::fabs(x.opacity - y.opacity) + std::fabs(x.share - y.share) + std::fabs(x.cut - y.cut) +
+        float off = moves(was[i]->to_world, is[i]->to_world) + size(x.color - y.color) + std::fabs(x.metal - y.metal) + std::fabs(x.rough - y.rough) + std::fabs(x.gloss - y.gloss) + std::fabs(x.opacity - y.opacity) + std::fabs(x.share - y.share) + std::fabs(x.cut - y.cut) +
                     part(size(x.glow - y.glow), std::max(size(x.glow), size(y.glow))) + size(x.inner - y.inner) + part(size(x.inner_glow - y.inner_glow), std::max(size(x.inner_glow), size(y.inner_glow))) + float(x.unlit != y.unlit) + float(x.shades != y.shades);
         const auto another = [](const Made& a, const Made& b) { return !a.says != !b.says || (a.says && a.says->hash != b.says->hash); };
         if (was[i]->shape != is[i]->shape) off += .02f;  // by how much isn't looked at
@@ -909,7 +910,7 @@ class Gatherer {
     const auto mine = std::ranges::find(shines_, i);
     if (mine != shines_.end()) out.shine = int(mine - shines_.begin());
     out.color = v3(n[P::BaseColor]), out.glow = v3(n[P::Emission]);
-    out.rough = std::clamp(float(n[P::Roughness][0]), 0.f, 1.f);
+    out.rough = std::clamp(float(n[P::Roughness][0]), 0.f, 1.f), out.gloss = std::max(float(n[P::Specular][0]), 0.f);
     out.metal = std::clamp(float(n[P::Metalness][0]), 0.f, 1.f), out.opacity = float(std::clamp(n.opacity, 0., 1.));
     out.unlit = n.domain == S::RadiometricDomain::DisplayReferred, out.shades = p.casts_shadows;
     out.throws = p.lights_others;
@@ -1192,9 +1193,80 @@ class Gatherer {
 // -- the rays ---------------------------------------------------------------------------------------------------------------
 
 struct Matter {
-  V3 matte, mirror, glow;
+  V3 matte, mirror, glow;  // `mirror`: of light that comes and goes straight
   float rough = .5f;
+  float grazing = 1;       // and of light that grazes it
   V3 told;  // light that its shader says, in the place of `glow` or of a share of it; not for a unit of a Shine, as that may be
+};
+
+/// How much of an even light a gloss gives back at one bounce (docs' 3d-light-definition, "The surface"), by its width and by the cosine of
+/// the way it is seen along: F is f0 + (f90 - f0) (1 - v.h)^5, so it is f0 straight + f90 grazing.
+class Gloss {
+ public:
+  struct Back {
+    float straight = 1, grazing = 0;
+  };
+  Back at(float width, float cosine) const {
+    const float x = std::sqrt(std::clamp(width, 0.f, 1.f)) * (kWide - 1), y = std::sqrt(std::clamp(cosine, 0.f, 1.f)) * (kAcross - 1);
+    const std::size_t i = std::min(std::size_t(x), kWide - 2), j = std::min(std::size_t(y), kAcross - 2);
+    const float u = x - float(i), v = y - float(j);
+    const auto of = [&](float Back::*part) { return (of_[i][j].*part * (1 - v) + of_[i][j + 1].*part * v) * (1 - u) + (of_[i + 1][j].*part * (1 - v) + of_[i + 1][j + 1].*part * v) * u; };
+    return {of(&Back::straight), of(&Back::grazing)};
+  }
+  static const Gloss& whole() {
+    static const Gloss made;
+    return made;
+  }
+
+  /// Of light from `l` seen from `v`, both unit and off the surface: D V at a width, where `z` is n.h.
+  static float lobe(float width, float z, float in, float out) {
+    const float square = width * width, round = z * z * (square - 1) + 1;
+    return square / (std::numbers::pi_v<float> * round * round) * between(width, in, out);
+  }
+  static float between(float width, float in, float out) {  // V
+    const float square = width * width;
+    return .5f / (in * std::sqrt(out * out * (1 - square) + square) + out * std::sqrt(in * in * (1 - square) + square));
+  }
+  /// The way that a slope lies which something sees along `v` (n is z), by how much of each it sees; Heitz 2018.
+  static V3 slope(V3 v, float width, float u1, float u2) {
+    const V3 h = unit(V3{width * v.x, width * v.y, v.z});
+    const float flat = h.x * h.x + h.y * h.y;
+    const V3 x = flat > 0 ? V3{-h.y, h.x, 0} * (1 / std::sqrt(flat)) : V3{1, 0, 0}, y = cross(h, x);
+    const float r = std::sqrt(u1), a = 2 * std::numbers::pi_v<float> * u2, p = r * std::cos(a), s = .5f * (1 + h.z);
+    const float q = (1 - s) * std::sqrt(std::max(0.f, 1 - p * p)) + s * r * std::sin(a);
+    const V3 at = x * p + y * q + h * std::sqrt(std::max(0.f, 1 - p * p - q * q));
+    return unit(V3{width * at.x, width * at.y, std::max(at.z, 1e-6f)});
+  }
+
+ private:
+  static constexpr std::size_t kWide = 24, kAcross = 24;
+  Gloss() {
+    constexpr int kSide = 24;
+    for (std::size_t i = 0; i < kWide; ++i)
+      for (std::size_t j = 0; j < kAcross; ++j) {
+        const float x = float(i) / (kWide - 1), y = float(j) / (kAcross - 1), width = std::max(x * x, .002f), z = std::max(y * y, 1e-3f);
+        const V3 v{std::sqrt(1 - z * z), 0, z};
+        double straight = 0, grazing = 0;
+        for (int a = 0; a < kSide; ++a)
+          for (int b = 0; b < kSide; ++b) {
+            const V3 h = slope(v, width, (float(a) + .5f) / kSide, (float(b) + .5f) / kSide), l = h * (2 * dot(v, h)) - v;
+            if (!(l.z > 0)) continue;
+            const float part = seen(width, l.z, z), far = std::pow(1 - std::clamp(dot(v, h), 0.f, 1.f), 5.f);
+            straight += double(part * (1 - far)), grazing += double(part * far);
+          }
+        of_[i][j] = {float(straight / (kSide * kSide)), float(grazing / (kSide * kSide))};
+      }
+  }
+
+ public:
+  /// Of the light along a way that `slope` gave, how much isn't kept off by the slopes on its way out: G2 / G1.
+  static float seen(float width, float in, float out) {
+    const float square = width * width, of_out = out + std::sqrt(square + (1 - square) * out * out);  // 2 out / it is G1
+    return 2 * in * between(width, in, out) * of_out;
+  }
+
+ private:
+  std::array<std::array<Back, kAcross>, kWide> of_;
 };
 
 class Tracer {
@@ -1286,7 +1358,7 @@ class Tracer {
       if (!l.mute) told = V3{s.light[0], s.light[1], s.light[2]};
       glow = glow * (1 - s.lights);
     }
-    return {color * (1 - metal), color * metal + V3{1, 1, 1} * (.04f * (1 - metal)), glow, rough, told};
+    return {color * (1 - metal), color * metal + V3{1, 1, 1} * (std::min(.04f * l.gloss, 1.f) * (1 - metal)), glow, rough, std::min(l.gloss, 1.f) * (1 - metal) + metal, told};
   }
 
   /// Whether something is partly open, which a ray meets by chance.
@@ -1483,7 +1555,9 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
         return std::tuple{much, to, far};
       };
       const double at_u = double(r()), at_v = double(r());
+      const std::uint64_t point = first + i;
       for (std::uint32_t k = 0; k < rays; ++k) {
+        r = Random(point * 1024 + k + (std::uint64_t(1) << 40));  // its own, so that where one ends says nothing of the next
         V3 n = p.n, o = p.x + n * off(p.x), left{1, 1, 1};
         // The first ways of a point lie evenly among each other: how open it is, and which way, is told by these few.
         const float u = float(at_u + k * .7548776662466927), v = float(at_v + k * .5698402909980532);
@@ -1536,11 +1610,22 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           const Matter m = tracer.matter(h, o + v * h.t);
           met(h, went + h.t);
           n = tracer.normal(h, v), o = o + v * h.t, o = o + n * off(o);
-          // Of what it sends on, a metal's part goes about the way that it mirrors: of a lamp's light as if it were no smoother than
-          // kDullest, or few would ever meet the bright spots that a polished one throws.
-          const float matte = luminance(m.matte), mirror = luminance(m.mirror) - .04f, share = mirror > .02f ? mirror / (matte + mirror) : 0;
-          const V3 evenly = share > 0 ? m.matte * .96f : m.matte * .96f + m.mirror;
-          if (!bounce && around < lights) e[around] = e[around] + left * (m.matte * .96f + m.mirror);
+          // What it sends on goes about the way that it mirrors by its gloss, which a rough floor has a good deal of where light grazes it, and
+          // the rest evenly. Of a lamp's light the gloss is as if it were no smoother than kDullest, or few would ever meet the bright
+          // spots that a polished one throws.
+          const float width = std::max(m.rough * m.rough, .002f), out = std::max(-dot(n, v), 1e-3f);
+          const Gloss::Back back = Gloss::whole().at(width, out);
+          const V3 once = m.mirror * back.straight + V3{1, 1, 1} * (m.grazing * back.grazing);
+          const float whole = back.straight + back.grazing, root = std::sqrt(whole);
+          const auto again = [&](float f0) { return 1 + f0 * (1 / whole - 1) * root / (1 - f0 * (1 - root)); };  // what bounces more than once between its slopes
+          const V3 more{again(m.mirror.x), again(m.mirror.y), again(m.mirror.z)};
+          const V3 evenly = m.matte * V3{std::max(1 - once.x, 0.f), std::max(1 - once.y, 0.f), std::max(1 - once.z, 0.f)};
+          const float matte = luminance(evenly), mirror = luminance(once * more), share = mirror > 0 ? mirror / (matte + mirror) : 0;
+          const auto fresnel = [&](float cosine) {
+            const float far = 1 - std::clamp(cosine, 0.f, 1.f), by = far * far * far * far * far;
+            return (m.mirror * (1 - by) + V3{1, 1, 1} * (m.grazing * by)) * more;
+          };
+          if (!bounce && around < lights) e[around] = e[around] + left * (evenly + once * more);
           for (std::size_t l = 0; l < L; ++l) {
             const Lamp& lamp = in.lamps[l];
             if (!lamp.lit || !tracer.lights(lamp.node, h)) continue;
@@ -1548,19 +1633,20 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
             if (!(much > 0)) continue;
             V3 on = evenly;
             if (share > 0) {
-              const float wide = std::max(m.rough * m.rough, kDullest), square = wide * wide, up = std::max(dot(n, to), 1e-3f), out = std::max(-dot(n, v), 1e-3f), z = dot(n, unit(to - v));
-              const float round = z * z * (square - 1) + 1, seen = .5f / (up * std::sqrt(out * out * (1 - square) + square) + out * std::sqrt(up * up * (1 - square) + square));
-              on = on + m.mirror * (square / (round * round) * seen);
+              const V3 half = unit(to - v);
+              on = on + fresnel(dot(half, to)) * (std::numbers::pi_v<float> * Gloss::lobe(std::max(width, kDullest), dot(n, half), std::max(dot(n, to), 1e-3f), out));
             }
             if (!tracer.meet(o, to, far * .9999f, Tracer::Of::Way, r, lamp.node).any()) e[l] = e[l] + left * on * much;
           }
           mirrored = share > 0 && r() < share;
           if (mirrored) {
-            left = left * m.mirror * (1 / share), dull = m.rough;
-            const float wide = m.rough * m.rough, u = r(), z = std::sqrt((1 - u) / (1 + (wide * wide - 1) * u)), s = std::sqrt(std::max(0.f, 1 - z * z)), a = 2 * std::numbers::pi_v<float> * r();
-            const V3 side = unit(cross(n, std::fabs(n.x) < .7f ? V3{1, 0, 0} : V3{0, 1, 0})), other = cross(n, side), half = n * z + side * (s * std::cos(a)) + other * (s * std::sin(a));
-            way = v - half * (2 * dot(v, half));
+            dull = m.rough;
+            const V3 side = unit(cross(n, std::fabs(n.x) < .7f ? V3{1, 0, 0} : V3{0, 1, 0})), other = cross(n, side);
+            const float u = r();
+            const V3 half = Gloss::slope({-dot(v, side), -dot(v, other), out}, width, u, r()), about = side * half.x + other * half.y + n * half.z;
+            way = v - about * (2 * dot(v, about));
             if (!(dot(way, n) > 0)) break;
+            left = left * fresnel(dot(way, about)) * (Gloss::seen(width, dot(way, n), out) / share);
           } else {
             left = left * evenly * (1 / (1 - share)), way = turned(n);
           }
