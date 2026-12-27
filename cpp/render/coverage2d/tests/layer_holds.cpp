@@ -19,7 +19,7 @@
 
 #include "palladion/render/coverage2d/cpu.h"
 #include "palladion/render/coverage2d/layer.h"
-#include "palladion/render/coverage2d/layer_stack.h"
+#include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/render/tier0/strips.h"
