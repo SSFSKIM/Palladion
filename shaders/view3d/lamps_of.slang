@@ -206,8 +206,10 @@ void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, bool mirr
     float shares = 0.0;
     float3 comes = 0.0;
     if (sides)
-        [loop] for (uint i = 0; i < kFillWays; ++i)
-            if (const float s = exp2(sharp * (dot(c->way[i].xyz, along.way) - 1.0)) - kFillLeast; s > 0.0) about |= 1u << i, shares += s;
+        [loop] for (uint i = 0; i < kFillWays; ++i) {
+            const float s = exp2(sharp * (dot(c->way[i].xyz, along.way) - 1.0)) - kFillLeast;
+            if (s > 0.0) about |= 1u << i, shares += s;
+        }
     uint2 left = placesNear(c, at);
     [loop] for (uint half = 0; half < 2u; ++half)
         [loop] for (uint bits = left[half]; bits != 0u; bits &= bits - 1u) {
