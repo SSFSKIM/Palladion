@@ -82,7 +82,9 @@ struct Push {
 };
 static_assert(sizeof(Push) == shaders::push::mirror::g::size && sizeof(Push) <= gpu::kPushBytes);
 constexpr A kOwnHead = 128;                                  // bytes
-constexpr U kCount = 4, kRest = 5, kGiven = 6, kLit = 16, kPieces = 19, kPiecesGiven = 20;  // words of it
+constexpr U kCount = 4, kRest = 5, kGiven = 6, kPieces = 19, kPiecesGiven = 20;  // words of it
+constexpr A kTilesHead = 32;                                // bytes
+constexpr U kLit = 4;                                       // the word of it where Light's dispatch is, which See counts
 
 // From these widths of a lobe on a metal and what is none ask nothing (mirror.slang's).
 constexpr float kNarrow = .15f, kWide = .3f, kWidePlain = .25f;
@@ -171,8 +173,8 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
       case List: of(Tiles, Read, indirect), of(Own, ReadWrite), of(Means, Read), of(Sides, Read); break;
       case OwnRays: of(Own, Read, indirect), of(More, Write); break;
       case Join: of(Own, Read, indirect), of(More, Read), of(Means, ReadWrite); break;
-      case See: of(Own, ReadWrite, indirect), of(More, Write); break;
-      case Light: of(Own, Read, indirect), of(More, ReadWrite); break;
+      case See: of(Own, Read, indirect), of(Tiles, ReadWrite), of(More, Write); break;
+      case Light: of(Tiles, Read, indirect), of(Own, ReadWrite), of(More, ReadWrite); break;
       case Even: case Even + 1: case Even + 2: case Even + 3: case Mix: case Mix + 1: case Mix + 2: of(Own, Read, indirect), of(More, ReadWrite), of(Sides, Read); break;
       case Blend: of(Own, Read, indirect), of(More, ReadWrite); break;
       case Show: of(Own, Read, indirect), of(More, Read), of(Means, Read), of(Sides, Read), gives(ReadWrite); break;
@@ -261,7 +263,7 @@ Sizes sizes(const SizeContext& c, const MirrorQuality& q) {
   const Grid grid = places_of(c.width, c.height);
   const A places_all = grid.count(), pixels = A(c.width) * c.height, own = own_room(c), rest = tells ? 0 : rest_room(c);
   if (f.view3d.around.size() <= c.nodes[0]->params[kLight].u) s.error = "sky mirror: the frame has no light from all round";
-  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, tells ? kRay * q.first * places_all : 16, std::max<A>(tells ? kRay * q.own * own : (kPiece + 2 * kSays) * pieces_room(c) + (kApart + 2 * kShown) * own, 16), kOwnHead, sizeof(MirrorTable) + sizeof(A) * c.nodes[0]->inputs[Rows].size(), (tells ? 1 : 2) * kKept * places_all, kSide * places_all + (tells ? 0 : 4 * pixels), view.slots[view3d::raster_step::kMeshes], 16 + 4 * ((A(grid.width) + 7) / 8) * ((A(grid.height) + 7) / 8)};
+  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, tells ? kRay * q.first * places_all : 16, std::max<A>(tells ? kRay * q.own * own : (kPiece + 2 * kSays) * pieces_room(c) + (kApart + 2 * kShown) * own, 16), kOwnHead, sizeof(MirrorTable) + sizeof(A) * c.nodes[0]->inputs[Rows].size(), (tells ? 1 : 2) * kKept * places_all, kSide * places_all + (tells ? 0 : 4 * pixels), view.slots[view3d::raster_step::kMeshes], kTilesHead + 4 * ((A(grid.width) + 7) / 8) * ((A(grid.height) + 7) / 8)};
   if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";
   else if (std::max(q.first * places_all, pixels + rest) > UINT32_MAX) s.error = "sky mirror: more surfaces than 32 bits count";
   else if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "sky mirror: a slot exceeds the contiguous byte limit";
@@ -337,7 +339,7 @@ void record(RecordContext& c, bool own) {
   switch (pass) {
     case WriteAddresses: return id_step::record_addresses(c, pipelines[0]);
     case Clear: c.list.fill(c.pass, 0, kOwnHead, 0); return;
-    case ClearTiles: c.list.fill(c.pass, 0, 16, 0); return;
+    case ClearTiles: c.list.fill(c.pass, 0, kTilesHead, 0); return;
     case Copy: c.list.copy(c.pass, 0, 0, kOwnHead); return;
     default: break;
   }
@@ -408,10 +410,10 @@ void record(RecordContext& c, bool own) {
   const Push p{address(SlotRef::own(Values)), address(SlotRef::own(Addresses)), address(SlotRef::own(Own)), address(SlotRef::own(Rays)), address(SlotRef::own(More)), row.address, address(SlotRef::own(Means)), address(SlotRef::own(Sides)), address(SlotRef::own(Tiles)), pass >= Mix ? pass - Mix : pass >= Even ? pass - Even : pass >= Over ? pass - Over : 0};
   gpu::Pipeline* pipeline = pipelines[1 + (glass ? kEntries : 0) + entry_of(pass)];
   const Grid grid = places_of(c.width, c.height);
-  const auto of_list = [](U p) { return p == OwnRays || p == Join || p == See || p == Light || p == Blend || p == Show || (p >= Even && p < Spread); };
-  if (of_list(pass)) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Own))].at(0), pass == Light ? 4 * kLit : 0);
+  const auto of_list = [](U p) { return p == OwnRays || p == Join || p == See || p == Blend || p == Show || (p >= Even && p < Spread); };
+  if (of_list(pass)) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Own))].at(0), 0);
   else if (pass == Spread) e->dispatch(pipeline, &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
-  else if (pass != First && pass != Find) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Tiles))].at(0), 0);
+  else if (pass != First && pass != Find) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Tiles))].at(0), pass == Light ? 4 * kLit : 0);
   else e->dispatch(pipeline, &p, sizeof p, (grid.width + 7) / 8, (grid.height + 7) / 8);
   e->end();
 }

@@ -215,7 +215,8 @@ LobeTableAt lobes() {
 }
 
 static const uint kOwnHead = 32u;  // words
-static const uint kCount = 4u, kRest = 5u, kGiven = 6u, kAsked = 8u, kLit = 16u, kPieces = 19u, kPiecesGiven = 20u;  // kLit: csLight's dispatch
+static const uint kCount = 4u, kRest = 5u, kGiven = 6u, kAsked = 8u, kPieces = 19u, kPiecesGiven = 20u;
+static const uint kTilesHead = 8u, kLit = 4u, kThings = 7u;  // words: csLight's dispatch, which csSee counts, and how many things
 
 uint2 size() { return uint2(camera()->width, camera()->height); }
 // What is mirrored in a lobe that is not a mirror's changes little from one pixel to the next: a place in the middle of so many pixels
@@ -871,13 +872,12 @@ Kept keptOf(Heard h, float times) {
 }
 groupshared uint groupRest, groupAsked;
 // The passes after the first go over the tiles of 8 x 8 where something asks.
-static const uint kTilesHead = 4u;
 uint2 tileAt(uint3 group, uint3 thread) {
     const uint word = g.tiles[kTilesHead + group.x];
     return uint2(word & 0xffffu, word >> 16) * 8u + thread.xy;
 }
 void begin(uint2 p) {
-    if (all(p == 0u)) g.own[1] = g.own[2] = g.own[kLit + 1u] = g.own[kLit + 2u] = 1u, g.own[kPiecesGiven] = g.frame->pieces, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
+    if (all(p == 0u)) g.own[1] = g.own[2] = g.tiles[kLit + 1u] = g.tiles[kLit + 2u] = 1u, g.own[kPiecesGiven] = g.frame->pieces, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
 }
 void askedIn(uint2 group) {
     InterlockedAdd(g.own[kAsked], groupAsked);
@@ -1179,8 +1179,8 @@ void csSee(uint3 id : SV_DispatchThreadID) {
     a.open = packHalf2(sent > 0.0 ? open / sent : 1.0, close / max(whole, 1e-6));
     uint first = 0u;
     if (count != 0u) {
-        InterlockedAdd(g.own[kPieces], count, first);
-        InterlockedMax(g.own[kLit], (min(first + count, g.frame->pieces) + 63u) / 64u);
+        InterlockedAdd(g.tiles[kThings], count, first);
+        InterlockedMax(g.tiles[kLit], (min(first + count, g.frame->pieces) + 63u) / 64u);
         if (first + count > g.frame->pieces) first = 0u, count = 0u;  // the frame is drawn again
     }
     a.first = first | count << 28;
@@ -1194,7 +1194,8 @@ void csSee(uint3 id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csLight(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= min(g.own[kPieces], g.frame->pieces)) return;
+    if (id.x == 0u) g.own[kPieces] = g.tiles[kThings];
+    if (id.x >= min(g.tiles[kThings], g.frame->pieces)) return;
     const Piece s = pieces()[id.x];
     uint2 p;
     Surface f;
