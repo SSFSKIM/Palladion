@@ -31,9 +31,11 @@
 // degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp. --moving-places says
 // where the edges of what moves in 3D are developed place by place (preset.fbs, MovingPlaces).
 //
-// LIGHT is [--light quick|full] or [--light all [--light-samples N]]. quick leaves out what polished surfaces mirror of the
+// LIGHT is [--light quick|full|keys] or [--light all [--light-samples N]]. quick leaves out what polished surfaces mirror of the
 // things beside them: metal and gloss then show the sky, the lamps and the light's mean at their place, as on a Mac. It is for
-// looks while working; its frames and chunks are never full's. full is what is drawn where nothing is said.
+// looks while working; its frames and chunks are never full's. full is what is drawn where nothing is said. keys finds what arrives of the
+// lamps and of the light from all round at a few instants of the scene, with many rays, and in the frames between asks again only where it
+// changed: for videos, on Linux with a GPU that traces rays (render/kept/kept.h).
 //
 // --light all draws 3D with all of its light: every way that light takes from surface to surface is
 // followed to its end, by N samples a pixel, 1024 where nothing is said. A picture takes seconds to minutes and has a grain that
@@ -180,7 +182,9 @@ const char* kUsageText =
     "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
     "       [--moving-places resting|full|none] whether the pixel at a bright edge in 3D is developed place by place: only where it\n"
     "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n"
-    "LIGHT: [--light quick|full] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
+    "LIGHT: [--light quick|full|keys] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
+    "       keys: light and shadow are found at a few instants of the scene and between them only where they change: faster videos, on Linux with\n"
+    "       a GPU that traces rays; what passes by a lamp within a few frames may leave no shadow there\n"
     "       [--light all [--light-samples N]] 3D with every way of its light followed to its end, by N samples a pixel (1024): seconds\n"
     "       to minutes a picture, on Linux with a GPU that traces rays; not for encode, master, chunks and pick\n";
 
@@ -200,7 +204,7 @@ struct Args {
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
   std::string moving_places;  // empty: the preset's
   std::string edges;          // empty: by samples (jobs.fbs)
-  std::string light;  // "full", as when empty, or "quick"
+  std::string light;  // "full", as when empty, "quick" or "keys"
   bool all_light = false;
   std::uint32_t light_samples = 0;  // 0: not given
   bool reuse = true, entity = false, preset_given = false;
@@ -303,7 +307,7 @@ Args parse(int argc, char** argv) {
       if (!palladion::ir::edges_of(a.edges)) throw Usage("--edges takes one of " + std::string(palladion::ir::kEdgesNames) + ", got " + a.edges);
     } else if (s == "--light") {
       const std::string v = value();
-      if (v != "all" && v != "quick" && v != "full") throw Usage("--light takes all, quick or full, got " + v);
+      if (v != "all" && v != "quick" && v != "full" && v != "keys") throw Usage("--light takes all, quick, full or keys, got " + v);
       a.all_light = v == "all", a.light = a.all_light ? "" : v;
     } else if (s == "--light-samples") a.light_samples = up_to(1 << 20, value(), s);
     else if (s == "--out") a.out = value();

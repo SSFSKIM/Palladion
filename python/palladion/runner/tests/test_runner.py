@@ -67,7 +67,7 @@ def test_how_edges_are_drawn_is_in_the_request():
 
 
 def test_the_light_asked_for_is_in_the_request():
-    for flags, light in (([], ""), (["--light", "full"], "full"), (["--light", "quick"], "quick")):
+    for flags, light in (([], ""), (["--light", "full"], "full"), (["--light", "quick"], "quick"), (["--light", "keys"], "keys")):
         b = flatbuffers.Builder(64)
         run = runner.Runner(Path(), "", Path(), light=runner.main_flags(flags).light or "")
         b.Finish(run._settings(b, "preview", (64, 36)))
