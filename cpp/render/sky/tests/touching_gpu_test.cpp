@@ -28,8 +28,8 @@ constexpr bool kFilms = true;
 #endif
 
 /// What lies on the floor, or in one plane with another.
-enum class Thing : std::uint8_t { Glass, Poster, Sheet, Copies, Boxes, Plate };
-constexpr const char* kNames[] = {"a glass box", "a poster", "a formula's sheet", "copies", "two boxes with level tops", "a plate"};
+enum class Thing : std::uint8_t { Glass, Poster, Sheet, Copies, Boxes, Plate, Drawing, OnWall };
+constexpr const char* kNames[] = {"a glass box", "a poster", "a formula's sheet", "copies", "two boxes with level tops", "a plate", "a drawing on the floor", "a drawing on a wall"};
 
 struct Ask {
   Thing thing = Thing::Glass;
@@ -66,6 +66,19 @@ struct Scene : eval::test::Rows {
   std::uint32_t quad(std::uint32_t parent, Vec at, Vec half, Vec color) { return body(parent, {-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0}, {0, 1, 2, 1, 3, 2}, true, at, half, color); }
   /// `n` turned about the vertical, so that its corners are rounded otherwise than the floor's.
   void turn(std::uint32_t n, double by) { base(n, P::Rotation, constant({0, 0, std::sin(by / 2), std::cos(by / 2)})); }
+
+  /// A sheet with a square on it, drawn in one plane, that lies in the world's or stands: two layers, each a card's.
+  std::uint32_t drawing(Vec at, double turn, bool stands) {
+    const auto n = group(0, S::Embedding::PlanarInWorld);
+    base(n, P::Translation, constant({at[0], at[1], at[2]}));
+    if (stands) base(n, P::Rotation, constant({std::numbers::sqrt2 / 2, 0, 0, std::numbers::sqrt2 / 2}));
+    else base(n, P::Rotation, constant({0, 0, std::sin(turn / 2), std::cos(turn / 2)}));
+    const auto sheet = path(n, eval::test::unit_square()), on = path(n, eval::test::unit_square());
+    for (const auto p : {sheet, on}) base(p, P::FillOpacity, constant({1})), base(p, P::StrokeOpacity, constant({0}));
+    base(sheet, P::FillColor, constant({.8, .35, .2})), base(sheet, P::Scale, constant({1.1, .8, 1}));
+    base(on, P::FillColor, constant({.15, .3, .8})), base(on, P::Scale, constant({.5, .4, 1}));
+    return n;
+  }
 
   std::uint32_t thing(const Ask& ask) {
     const double z = ask.lift;
@@ -104,6 +117,8 @@ struct Scene : eval::test::Rows {
         turn(n, .5);
         return n;
       }
+      case Thing::Drawing: return drawing({.1, .2, z}, .4, false);
+      case Thing::OnWall: return drawing({.1, .8 - z, .9}, 0, true);  // before the wall's side that faces the camera
       case Thing::Plate: return block({0, 0, ask.thick + z}, {.8, .5, ask.thick}, {.8, .35, .2});
     }
     return 0;
@@ -121,6 +136,7 @@ struct Scene : eval::test::Rows {
     std::uint32_t it = 0;
     if (!ask.after) it = thing(ask);
     block({0, 6, -.5}, {30, 60, .5}, {.7, .7, .7});
+    if (ask.thing == Thing::OnWall) block({0, 1.1, 1}, {3, .3, 1}, {.5, .55, .6});
     if (ask.after) it = thing(ask);
     const auto end = frames(kFrames), along = frames(48), fall = frames(20);
     t().root = par({end, seq({frames(4), along}), seq({frames(10), fall})});
@@ -200,7 +216,7 @@ Apart most(const Pictures& p) {
 // A camera goes along past a thing that lies on the floor: the film of the thing a millimetre higher, that is a tenth of a
 // pixel, where depth alone tells what is seen.
 TEST_F(TouchingSurfaces, TheLaterIsSeenInEachFrame) {
-  for (const Thing thing : {Thing::Glass, Thing::Poster, Thing::Sheet, Thing::Copies, Thing::Boxes})
+  for (const Thing thing : {Thing::Glass, Thing::Poster, Thing::Sheet, Thing::Copies, Thing::Boxes, Thing::Drawing, Thing::OnWall})
     for (const bool film : {false, true}) {
       if (film && !kFilms) continue;
       const Pictures lies = draw({.thing = thing}, 0, kFrames, film);
@@ -237,12 +253,13 @@ TEST_F(TouchingSurfaces, CloseBefore) {
   }
 }
 
-// Added before the floor, what lies on it is behind it.
+// Added before the floor, what lies on it is behind it, whether the shutter is open for a moment or for longer.
 TEST_F(TouchingSurfaces, TheOrderOfAddingSays) {
-  for (const Thing thing : {Thing::Poster, Thing::Sheet}) {
-    const Pictures under = draw({.thing = thing, .after = false}, 0, 12, false);
+  for (const auto& [thing, film] : {std::pair{Thing::Poster, false}, {Thing::Sheet, false}, {Thing::Drawing, false}, {Thing::OnWall, false}, {Thing::Drawing, true}, {Thing::OnWall, true}}) {
+    if (film && !kFilms) continue;
+    const Pictures under = draw({.thing = thing, .after = false}, 0, 12, film);
     if (IsSkipped() || HasFatalFailure()) return;
-    const Pictures none = draw({.thing = thing, .lift = -.3, .after = false}, 0, 12, false);
+    const Pictures none = draw({.thing = thing, .lift = -.3, .after = false}, 0, 12, film);
     for (std::size_t k = 0; k < under.size(); ++k) {
       const Apart a = apart(under[k], none[k]);
       EXPECT_LT(a.mean, .2) << kNames[std::size_t(thing)] << ", frame " << k;
