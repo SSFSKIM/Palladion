@@ -181,7 +181,7 @@ struct World {
     std::string why;
     registry = r.freeze(&why);
     EXPECT_TRUE(registry) << why;
-    pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+    pipelines = Pipelines::begin(*registry, d, nullptr, &why, 0);
     EXPECT_TRUE(pipelines) << why;
   }
 

@@ -177,7 +177,7 @@ struct Reader {
     std::string why;
     reg = r.freeze(&why);
     EXPECT_TRUE(reg) << why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
   }
   void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, const Case& ask, std::vector<Pixel>& out) {

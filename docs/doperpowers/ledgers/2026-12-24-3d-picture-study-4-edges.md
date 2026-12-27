@@ -24,7 +24,7 @@ NVIDIA L4, 1080p unless it says 4K, solids alone, one sharp view. Time is what t
 | **By more than 16** | as today | **+0.28 ms, 2.5%; 0.48, 1.6** | **+0.12 ms, 1.5%; 0.45, 1.6** | **+0.22 ms, 0.7%** | **+0.47 ms, 5.9%; 0.66, 2.2** |
 | By more than 32 | as today | +0.20 ms, 0.4%; 0.64, 2.6 | +0.12 ms, 1.0%; 0.55, 2.1 | +0.19 ms, 0.5% | +0.29 ms, 2.2%; 1.10, 3.9 |
 
-*How it was timed:* palladion-l4, 2026-12-24, under the lock and the guard, nothing else on the GPU, medians of 200 frames in one to four turns. The GPU ran at its power limit of 72 W, so the clock isn't held: medians of 1,350 to 1,550 MHz, 1,845 in one turn. `palladion-l4-spot` gives 8% less at 1,560 to 1,725 MHz. Errors of the forms with areas are those of the GPU's own pictures. The rows by contrast are corrected by the time of the raster and the search, which are the same work in each form.
+*How it was timed:* palladion-l4, 2026-12-24, under the lock and the guard, nothing else on the GPU, medians of 200 frames in one to four turns. The GPU ran at its power limit of 72 W, so the clock isn't held: medians of 1,350 to 1,550 MHz, 1,845 in one turn. an L4 gives 8% less at 1,560 to 1,725 MHz. Errors of the forms with areas are those of the GPU's own pictures. The rows by contrast are corrected by the time of the raster and the search, which are the same work in each form.
 
 More frames, in the same units, extra ms; RMS, worst hundredth at edges:
 
@@ -106,7 +106,7 @@ The 0.28 ms of `classroom` above 16 are: 0.07 for the test, 0.09 to name the tri
 
 - **Overlay and cards (`I4`).** The overlay's coverage is kept against the solids by place. If a solid's edge becomes exact and the label only knows the four places, the pixels where both have an edge get twice as bad as today (0.6 to 8.9 steps against 0.8 to 8.1). With the label's own mask at the same 64 places they fall to 0.1 to 0.9 (`disc_method` 2.3 to 3.5). So the 2D function has to hand over its mask, 8 bytes, at those pixels. A card is one more mask with one more half plane for its depth.
 - **Blur.** In tiles where everything moves as one, the edge is cleaned once and then moved. Where two views are needed, 0.2 to 25% of the tiles, each view's edges are cleaned in that view. Eight or sixteen places would double or quadruple that view's ids and depth as well.
-- **One view (study 9).** The areas above 16 are the cheap form it asks for. Its rays, twelve more at each edge pixel, add 0.38 ms in `kirchhoff` 1800, 0.40 in 2515 and 0.59 in `classroom` 90 by its own figures (`palladion-l4-spot`, 2,040 MHz), against 0.19, 0.15 and 0.28 here. They also can't find what the four places miss.
+- **One view (study 9).** The areas above 16 are the cheap form it asks for. Its rays, twelve more at each edge pixel, add 0.38 ms in `kirchhoff` 1800, 0.40 in 2515 and 0.59 in `classroom` 90 by its own figures (an L4, 2,040 MHz), against 0.19, 0.15 and 0.28 here. They also can't find what the four places miss.
 - **Apple.** At 32 bytes a sample, eight samples of 16 x 16 pixels don't fit its 32 KB of tile memory. Areas need 4 bytes a sample, and the samples of the tile itself name enough triangles (error 0.11 to 0.62 on 16 frames).
 - **Where nothing helps:** things that no place of the tile meets, and triangles smaller than a pixel, for which coarser meshes are the cure.
 

@@ -305,9 +305,9 @@ void same_film(int cut, bool dense = false) {
       std::fprintf(stderr, "[shapes] frame %zu: %.4f %% of the pixels are apart, %.4f of 255 in the mean\n", f, 100 * double(far) / pixels, sum / 3 / pixels);
       // Not the same bytes: soft shadows are asked for with a chance of their own.
       // And until the 53rd the light that surfaces send on, measured at build, has no body in it whose points are data: up to 1.15 in
-      // the mean, and with holes 1.42 and 1.2 % of the pixels. With them there (c5/sent-light-samples) it is .004 and .4 again.
-      EXPECT_LT(double(far) / pixels, cut > 0 ? .014 : .004) << "frame " << f << ", " << steps << " steps";
-      EXPECT_LT(sum / 3 / pixels, cut > 0 ? 1.6 : 1.3) << "frame " << f << ", " << steps << " steps";
+      // the mean, and with a map of normals 1.42 and 1.2 % of the pixels. With them there (c5/sent-light-samples) it is .004 and .4 again.
+      EXPECT_LT(double(far) / pixels, cut < 0 ? .014 : .004) << "frame " << f << ", " << steps << " steps";
+      EXPECT_LT(sum / 3 / pixels, cut < 0 ? 1.6 : 1.3) << "frame " << f << ", " << steps << " steps";
     }
   }
 }
