@@ -18,7 +18,7 @@ from functools import partial
 import numpy as np
 
 from palladion import expr as X
-from palladion.animation.attach import FIRST, AttachRefused, from_the_start, holder
+from palladion.animation.attach import FIRST, AttachRefused, from_the_start, goes_by_itself, holder
 from palladion.animation.follows import Follows, From
 from palladion.core import Group, Node, Tracker
 from palladion.core import timing as T
@@ -38,6 +38,7 @@ from .led import above as _above
 from .mapped import _Sum, ends_as_it_starts
 from .lens import _operands
 from .members import _said, each, which
+from .presence import _subtree
 from .seats import _tops as _all_tops
 from .seats import flat_between, flat_then
 
@@ -367,6 +368,13 @@ class Carriers:
     def _check(self, n: Node, h, by, site) -> None:
         def refuse(why: str):
             self._refuse(h, by, why, site)
+
+        if (how := goes_by_itself(by.node)) in ("cloth", "many"):
+            refuse("that is cloth, of which every point goes its own way. Attach to what it is pinned to" if how == "cloth" else
+                   "that is many things, a rope's rods or copies, of which each goes its own way. Attach to one that is a thing by itself")
+        if any(goes_by_itself(x) in ("loose", "many") for x in _subtree(n)):
+            refuse("it falls and rolls by itself, as a thing of a P.Loose. Name it in that one's held= and move it with `.animate` until "
+                   "`loose.release(x)`, or leave it out of the things and name it in touches=")
 
         own = next((x for x in h.get_family() if x.node is n), h)
         if is_held(n) is not is_held(by.node) or stands_by(own) is not stands_by(by):

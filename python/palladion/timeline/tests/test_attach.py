@@ -444,3 +444,35 @@ def test_a_line_does_not_say_where_it_is_once_what_the_other_follows_moves(stage
     s.play(new.animate.shift(RIGHT), run_time=.2)
     with pytest.raises(DiagnosticError, match="to a place that is not known here"):
         other.get_center()
+
+
+def test_what_moves_by_itself(monkeypatch) -> None:
+    """One goes along with a thing that falls, to a place that no line knows; with cloth or a rope nothing does, and what falls doesn't go along."""
+    from palladion.core import bakes
+
+    monkeypatch.setattr(bakes, "made", False)  # as it is again for the tests after these
+
+    def built(make, at):
+        s = P.Scene(fps=10)
+        floor, thing = P.Box(4, 4, .1), P.Box(.1, .1, .1).shift((0, 0, 1.2))
+        other = make(floor)
+        s.add(floor, thing, other)
+        thing.attach_to(at(other))
+        s.play(P.Wait(.5))
+        return s, thing
+
+    s, flag = built(lambda floor: P.Loose(P.Sphere(radius=.1).shift((0, 0, 1)), touches=floor), lambda loose: loose[0])
+    with pytest.raises(DiagnosticError, match="falls and rolls by itself"):
+        flag.get_center()
+    s.to_wire()
+    for make, why in ((lambda floor: P.Cloth(width=1, depth=1, spacing=.2).shift((0, 0, 1)), "every point goes its own way"),
+                      (lambda floor: P.Loose(P.Rope((0, 0, 2), (0, 0, 1)), touches=floor), "a rope's rods")):
+        with pytest.raises(AttachRefused, match=why):
+            built(make, lambda other: other)[0].to_wire()
+    s = P.Scene(fps=10)
+    tray, cup = P.Box(1, 1, .05), P.Box(.1, .1, .1).shift((0, 0, .1))
+    s.add(tray, P.Loose(cup, touches=tray))
+    cup.attach_to(tray)
+    s.play(tray.animate.shift(RIGHT))
+    with pytest.raises(AttachRefused, match="as a thing of a P.Loose"):
+        s.to_wire()
