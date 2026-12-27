@@ -48,11 +48,12 @@ def tools() -> dict[str, str]:
     return {**{k: version(k) for k in ("numpy", "scipy", "pillow", "embreex", "xatlas")}, "meshoptimizer": meshopt.VERSION}
 
 
-def pictured(g: Glb, job: Job) -> dict[str, str]:
-    """Lays the picture on the mesh that was made from it, where the job has one and the mesh is as a generator gives it."""
+def pictured(g: Glb, job: Job, living: bool = False) -> dict[str, str]:
+    """Lays the picture on the mesh that was made from it, where the job has one and the mesh is as a generator gives it. What it is of is settled
+    first (``matter.mended``), since what a picture shows of a metal is the room."""
     if not any(r == "picture" for r, _ in job.inputs) or thin.meant(g, thin.pieces(g)):
         return {}
-    return likeness.over(g, job.input("picture").read_bytes())
+    return matter.mended(g, living) | likeness.over(g, job.input("picture").read_bytes())
 
 
 def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any], living: bool = False) -> dict[str, str]:

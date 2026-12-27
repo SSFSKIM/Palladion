@@ -58,11 +58,11 @@ def picture(solid, colour, lamp=None):
     return out.reshape(500, 640, 3)
 
 
-def laid_on(folder, solid, worn, seen, rough=230):
+def laid_on(folder, solid, worn, seen, rough=230, metal=0):
     """The recipe's result: what it says of the picture, the colour of each triangle's middle, and where that is."""
     p, f, uv = solid
     folder.mkdir(exist_ok=True)
-    matter = np.full((8, 8, 3), (0, rough, 0), "u1")
+    matter = np.full((8, 8, 3), (0, rough, metal), "u1")
     source = file(folder / "in.glb", {"points": p, "faces": f, "uv": uv, "material": 0}, pictures=[worn, matter], materials=[
         {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 1}}}])
     (folder / "seen.png").write_bytes(png(seen))
@@ -115,6 +115,15 @@ def test_a_lamp_that_is_mirrored_in_enamel_is_not_painted_on_it(tmp_path, solid,
     under = (np.hypot(at[:, 0] - lamp[0], at[:, 1] - lamp[1]) < .03) & (at[:, 2] > 0)
     assert under.sum() > 5 and (off(c[under], np.full((under.sum(), 3), 255.0)) < 5) == stays
     assert stays or off(c[under], coloured(TRUE, at[under])) < 12
+
+
+def test_a_metal_keeps_its_own_light_since_the_picture_shows_the_room_that_it_mirrors(tmp_path, solid):
+    tin, dark = ((200, 200, 200), (150, 150, 150)), ((70, 55, 40), (45, 35, 25))
+    _, c, at = laid_on(tmp_path / "job", solid, coat(solid, lambda p: coloured(tin, p)), picture(solid, lambda p: coloured(dark, p, lined=True)), 60, 255)
+    front = at[:, 2] > .15
+    now, was = lab(c[front] / 255), lab(coloured(tin, at[front]) / 255)
+    assert abs(np.median(now[:, 0] - was[:, 0])) < 8 and np.median(now[:, 2]) > 6
+    assert np.corrcoef(now[:, 0] - was[:, 0], lines(at[front]))[0, 1] < -.3
 
 
 def test_what_is_alike_on_both_sides_wears_the_picture_on_the_other_too(tmp_path):

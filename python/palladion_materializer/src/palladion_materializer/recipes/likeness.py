@@ -38,9 +38,11 @@ def over(g: Glb, picture: bytes) -> dict[str, str]:
     uv = np.concatenate([g.table(d.primitive["attributes"][f"TEXCOORD_{paint.get('texCoord', 0)}"]).astype(float) for d in its])
     faces = np.concatenate([(d.faces[:, ::-1] if d.mirrored else d.faces) + s for d, s in zip(its, shift)])
     image = shown(g.doc["textures"][paint["index"]])
-    worn, matter = opened(g.picture(image)), None
-    if (use := uses.get("metallicRoughnessTexture")) and use.get("texCoord", 0) == paint.get("texCoord", 0):
+    worn, pbr, use = opened(g.picture(image)), material["pbrMetallicRoughness"], uses.get("metallicRoughnessTexture")
+    matter = np.array([[(0, 255, 0 if use else 255)]])
+    if use and use.get("texCoord", 0) == paint.get("texCoord", 0):
         matter = opened(g.picture(shown(g.doc["textures"][use["index"]])))[..., :3]
+    matter = matter * np.array([1, pbr.get("roughnessFactor", 1), pbr.get("metallicFactor", 1)])
     seen = opened(picture)
     if seen.shape[2] == 4:
         seen = whole(seen[..., :3] / 255 * (much := seen[..., 3:] / 255) + .8 * (1 - much))
@@ -110,10 +112,11 @@ class View:
         self.facing[self.on] = np.abs((unit(across(s.points, s.faces))[f] * self.way[self.on]).sum(1))
         self.colour = np.zeros((*self.shape, 3))  # sRGB
         self.colour[self.on] = looked_up(worn, uv) / 255
-        self.gloss = np.zeros(self.shape)  # how much it mirrors lamps, by what the generator says; a metal has no other colour than what it mirrors
+        self.gloss, self.metal = np.zeros(self.shape), np.zeros(self.shape)  # how much it mirrors lamps, by what the generator says; and all else
         if matter is not None:
             its = looked_up(matter, uv) / 255
-            self.gloss[self.on] = (1 - step(its[:, 1], .3, .5)) * (1 - step(its[:, 2], .3, .7))
+            self.metal[self.on] = step(its[:, 2], .3, .7)
+            self.gloss[self.on] = (1 - step(its[:, 1], .3, .5)) * (1 - self.metal[self.on])
 
     def pixels(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Where places are seen, and how far before the camera they lie."""
@@ -178,7 +181,7 @@ def placed(v: View, picture: np.ndarray, side: int = 176) -> tuple[np.ndarray, f
     its = lab(v.colour)
     _, *found = best(max(picture.shape[:2]) / FINE * np.geomspace(.3, 1.3, 36), its)
     led = np.zeros_like(its)
-    led[v.on] = through(_led(its[v.on], there_at(*found), np.zeros(v.on.sum()))[0], v.colour[v.on])
+    led[v.on] = through(_led(its[v.on], there_at(*found))[0], v.colour[v.on])
     alike, s, x, y = best(found[0] * np.geomspace(.94, 1.06, 13), led)
     return np.array([[s, 0], [0, s], [x, y]]), alike, led
 
@@ -264,7 +267,11 @@ class Shown:
         self.sure = v.on & inside & (ends > LOW) & (dull > .4) & ~((stands < 6) & (ends < 20))
         self.its = v.on & inside & (stands > 10)  # what stands out of the ground is the thing's own, though it isn't known just where
         mine, its = lab(v.colour), self.sure
-        self.table, self.by = _led(mine[its], self.there[its], v.gloss[its])
+        # A metal shows the room that it stands in: how light it is itself only the generator says, and its colour and its rust the picture.
+        its_own = _soft(np.stack([v.metal * (mine - self.there)[..., 0], v.metal], -1), 8)
+        self.lift = v.metal * its_own[..., 0] / (its_own[..., 1] + 1e-6)
+        self.there[..., 0] += self.lift
+        self.table, self.by = _led(mine[its], self.there[its])
         self.led = through(self.table, v.colour)
         self._unlit()
         self.led_soft = _soft(self.led * v.on[..., None], 2) / (_soft(v.on * 1.0, 2)[..., None] + 1e-6)
@@ -274,6 +281,13 @@ class Shown:
         near = (1 - step(ends, LOW, 4 * LOW)) * np.maximum(step(beside, 14, 28), 1 - step(stands, 4, 10))
         holds = inside * step(ends, 1, 4) * step(dull, .25, .5) * (1 - near)
         self.holds = np.clip(1.2 * _soft(holds, 1.5), 0, holds)
+
+    def apart(self, led: np.ndarray) -> np.ndarray:
+        """How far the picture's colours are from these round each place, most of all where they are alike: a spot that lies a little beside its own
+        isn't the light one that the picture has there."""
+        off = self.there - led
+        some = (self.sure / (1 + (off * off).sum(2) / 14 ** 2) ** 2)[..., None]
+        return _soft(off * some, 8) / np.maximum(_soft(some, 8), 1e-6)
 
     def _unlit(self) -> None:
         """Takes the lamps out that a polished thing mirrors. They lie on all three colours alike, in patches; what is small, a scratch or a speck, is
@@ -286,7 +300,7 @@ class Shown:
         more = (linear(rgb(self.there)) - linear(rgb(self.led))).min(2) * v.on
         self.white = np.clip(more, 0, maximum_filter(grey_opening(more, 7), 13)) * _soft(v.gloss, 2)
         hides = step(maximum_filter(self.white, 3), .04, .2)
-        some, off = v.on * (1 - hides) * (1 - step(self.white, 0, .04)), self.there - self.led
+        some, off = v.on * (1 - hides) * (1 - step(self.white, 0, .02)), self.there - self.led
         fill, sure = np.zeros_like(off), np.zeros(some.shape)
         for wide in (6, 20, 60):
             around = _soft(np.concatenate([off * some[..., None], some[..., None]], -1), wide)
@@ -312,6 +326,7 @@ class Shown:
         much[q] = _taken(self.holds, xy[q]) * step(np.abs((normal[q] * v.way[j, i]).sum(1)), .2, .42)
         q = q[much[q] > 0]
         c = _taken(self.sharp, self.lay.at(xy[q]), 3)
+        c[:, 0] += _taken(self.lift, xy[q])
         if self.white is not None:
             c = self._without(c, *(_taken(x, xy[q]) for x in (self.white, self.hides, self.under)))
         out[q] = c
@@ -324,15 +339,19 @@ def _sharp(picture: np.ndarray) -> np.ndarray:
     return np.stack(in_parts(lambda s: spline_filter(picture[..., s.start], order=3), 3, 1), -1)
 
 
-def _led(mine: np.ndarray, theirs: np.ndarray, gloss: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _led(mine: np.ndarray, theirs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """What leads the generator's colours to the picture's, as a table, and by how much each."""
     middle, of = tones(mine)
     often = np.bincount(of, minlength=len(middle))
     keep, by = np.flatnonzero(often > .002 * len(mine)), []
     for i in keep:
-        a, b, k = mine[of == i], theirs[of == i], gloss[of == i].mean()
-        dark = (b[:, 0] >= np.percentile(b[:, 0], 5)) & (b[:, 0] <= np.percentile(b[:, 0], 30))  # there a polished thing mirrors least
-        by.append((1 - k) * np.median(b - a, 0) + k * (np.median(b[dark], 0) - np.median(a, 0)))
+        # The two never lie quite alike, a polished thing mirrors lamps, and between hairs and leaves it is dark: so of all that the picture shows where
+        # the generator has this colour, what is many and most like it.
+        x, b = start = np.median(mine[of == i], 0), theirs[of == i]
+        for _ in range(8):
+            w = (1 + ((b - x) ** 2).sum(1) / 14 ** 2) ** -2
+            x = w @ b / w.sum()
+        by.append(x - start[0])
     return table(middle[keep], often[keep], np.array(by), else_nearest=1), np.array(by)
 
 
@@ -449,6 +468,7 @@ def led_on(s: Skin, at: np.ndarray, was: np.ndarray, now: np.ndarray, ground: np
     from scipy.spatial import cKDTree
 
     rng, size, off, left = np.random.default_rng(0), s.size, np.zeros_like(s.points), now - was
+    left = left * np.minimum(1, 12 / (np.linalg.norm(left, axis=1, keepdims=True) + 1e-6))  # more is another thing that lies there
     for far, tone, many, least in ((.3, 9, 3000, .5), (.08, 12, 12000, .5), (.025, 16, 40000, .7)):
         some = rng.permutation(len(at))[:many]
         a, b = np.c_[s.points / (far * size), s.led / tone], np.c_[at / (far * size), was / tone]
@@ -462,15 +482,21 @@ def led_on(s: Skin, at: np.ndarray, was: np.ndarray, now: np.ndarray, ground: np
     a, b, c, own = (v.astype("f4") for v in (s.points / (.12 * size), worn[0][some] / (.12 * size), worn[1][some], s.led + off))
     as_ground = (1 - step(np.linalg.norm((s.colour - ground) * (.5, 1, 1), axis=1), 7, 14)).astype("f4")[:, None]
 
-    def drawn(k: slice) -> np.ndarray:
-        near, x = (1 + _apart(a[k], b)) ** -1.5, own[k]
+    few = rng.permutation(len(a))[:8000]
+    these = np.union1d(few, np.flatnonzero(as_ground))
+
+    def drawn(s: slice) -> np.ndarray:
+        k = these[s]
+        far = _apart(a[k], b)
+        near, x = (1 + far) ** -1.5, own[k]
+        strange = step(np.sqrt(np.partition(_apart(x, c) + 9 * far, 4, 1)[:, 4:5]), 4, 10)
         for _ in range(3):
             w = near * np.exp((as_ground[k] - 2.2) * np.log1p(_apart(x, c) / 14 ** 2))
             x = w @ c / w.sum(1, keepdims=True)
-        return x - own[k]
+        return (x - own[k]) * np.maximum(strange, as_ground[k])
 
-    go = np.concatenate(in_parts(drawn, len(a), 1 << 13))
-    few = rng.permutation(len(a))[:8000]
+    go = np.zeros_like(off)
+    go[these] = np.concatenate(in_parts(drawn, len(these), 1 << 13))
     d, i = cKDTree(s.points[few]).query(s.points, k=min(48, len(few)), workers=CORES)
     w = np.exp(-(d / (.05 * size)) ** 2 / 2) * (1 - .9 * as_ground[few, 0][i]) + 1e-9
     broad = (w[..., None] * go[few][i]).sum(1) / w.sum(1)[:, None]
@@ -497,7 +523,7 @@ def painted(s: Solid, worn: np.ndarray, picture: np.ndarray, matter: np.ndarray 
     skin = skin_of(s, worn, picked.table)
     other = other_side(skin) if alike >= SURELY else None
     its = picked.sure
-    at, was, now = v.places[its[v.on]], picked.led[its], picked.there[its]
+    at, was, now = v.places[its[v.on]], picked.led[its], (picked.led + picked.apart(picked.led))[its]
     given, some, c, k = np.zeros(0), np.zeros(0, int), np.zeros((0, 3)), slice(None)
     if other is not None:
         other = other._replace(alike=other.alike * _agreed(picked, skin, other))
@@ -511,11 +537,6 @@ def painted(s: Solid, worn: np.ndarray, picture: np.ndarray, matter: np.ndarray 
 
     high, wide = worn.shape[:2]
     im, done = np.empty_like(worn), np.zeros((high, wide), bool)
-
-    def moved(r: slice) -> None:
-        im[r] = whole(rgb(through(picked.table, worn[r] / 255.0)))
-
-    in_parts(moved, high, 256)
     parts = covered((s.uv * (wide, high)).reshape(-1, 2), np.arange(3 * len(s.faces)).reshape(-1, 3), wide, high)
 
     def brush(r: slice) -> None:
@@ -533,7 +554,11 @@ def painted(s: Solid, worn: np.ndarray, picture: np.ndarray, matter: np.ndarray 
         im[y, x] = whole(rgb(out + (told - out) * much[:, None]))
         done[y, x] = True
 
+    def between(r: slice) -> None:
+        im[r][~done[r]] = whole(rgb(through(picked.table, worn[r][~done[r]] / 255.0)))
+
     in_parts(brush, len(parts), 1)
+    in_parts(between, high, 256)
     _rimmed(im, done)
     by, strayed = np.linalg.norm(picked.by, axis=1), np.linalg.norm(lay.off[v.on], axis=1)
     led_by = f"its colours were {by.mean():.0f} from the picture's in the mean, {by.max():.0f} at most (black to white is 100), and are led to them"
