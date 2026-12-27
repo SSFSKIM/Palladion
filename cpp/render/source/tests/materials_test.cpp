@@ -953,9 +953,10 @@ struct Block {
   bool hollow = false, glows = false;
   bool missed = false;  // the plane passes above it
   bool tinted = false;  // by its corners, and nothing says what colour it has inside
+  bool alone = false;   // it sends no light on
 };
 std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const Block& ask = {}) {
-  const auto [hollow, glows, missed, tinted] = ask;
+  const auto [hollow, glows, missed, tinted, alone] = ask;
   return [=](eval::test::Package& s, U, U) {
     constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1, kHollow = 0.6;
     const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, missed ? 9 : 1.25};
@@ -989,6 +990,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
     s.pkg->composition->nodes[n]->cut_by = {cutter};
     Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
     of.body = true;
+    if (alone) of.lights_others = 0;
     const bool wrong = has == Has::Inside || has == Has::Matter || has == Has::Deep;
     if (!tinted && has != Has::Shader) s.base(n, P::CutColor, constant(wrong ? std::vector<double>{0, 1, 0} : flesh));
     if (has >= Has::Inside || glows) {
@@ -1064,28 +1066,42 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, plain, {.hollow = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, deep, {.hollow = true}));
     {
-      SCOPED_TRACE("hollow");
+      SCOPED_TRACE(testing::Message() << "hollow" << (moves ? ", moving" : ""));
       expect_alike(plain, deep);
     }
     // And what glows inside does beside a skin's shader that knows nothing of it, and beside a skin of the same stuff.
-    Pictures inside, told, carved;
+    // Beside the skin's shader nothing sends light on: a skin whose shader isn't a Matter sends as much as its stand-in is bright, and no colour.
+    Pictures inside, told, carved, lone;
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Inside, inside, {.glows = true}));
-    ASSERT_NO_FATAL_FAILURE(drawn(Has::Told, told, {.glows = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Inside, lone, {.glows = true, .alone = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Told, told, {.glows = true, .alone = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Carved, carved, {.glows = true}));
     EXPECT_GT(apart(own.at(0), inside.at(0)).second, 1000u);
-    expect_alike(inside, told);
-    expect_alike(inside, carved);
+    {
+      SCOPED_TRACE(testing::Message() << "glows, told" << (moves ? ", moving" : ""));
+      expect_alike(lone, told);
+    }
+    {
+      SCOPED_TRACE(testing::Message() << "glows, carved" << (moves ? ", moving" : ""));
+      expect_alike(inside, carved);
+    }
     // A colour that nobody states is the mean of the skin's.
     Pictures tinted, left;
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, tinted, {.tinted = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, left, {.tinted = true}));
     EXPECT_GT(apart(own.at(0), tinted.at(0)).second, 1000u);
-    expect_alike(tinted, left);
+    {
+      SCOPED_TRACE(testing::Message() << "tinted" << (moves ? ", moving" : ""));
+      expect_alike(tinted, left);
+    }
     // Where the Cutter takes nothing, no shader is worn, and the frame is lit as ever.
     Pictures whole, missed;
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, whole, {.missed = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, missed, {.missed = true}));
-    expect_alike(whole, missed);
+    {
+      SCOPED_TRACE(testing::Message() << "missed" << (moves ? ", moving" : ""));
+      expect_alike(whole, missed);
+    }
   }
 }
 
