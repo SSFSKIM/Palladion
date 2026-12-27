@@ -12,6 +12,10 @@ import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.mobject.tests.test_svg import tool  # noqa: F401  (a fixture: what reads the file)
 from palladion.rig.acting import Act
+from palladion.rig.expressions import EXPRESSIONS
+from palladion.rig.face import BROWS
+from palladion.rig.far import TurnWarning
+from palladion.rig.misses import ReachWarning
 
 from .test_figure import FPS, keys, place, values, watched
 
@@ -41,6 +45,14 @@ def test_it_stands_as_it_was_said_and_shows_what_it_is_told() -> None:
     assert f["mouth"].get_center()[0] > .2 and f["right eye"].get_center()[0] > -.35 + .2  # what stands out goes farthest round
     f.set(left_brow={"up": 1})
     assert f["left brow"].get_center()[1] > f["right brow"].get_center()[1] + .04
+
+
+@pytest.mark.parametrize("shape", ["laugh", "grin", "oh", "yawn"])
+def test_a_tongue_ends_where_it_meets_the_lip(shape) -> None:
+    """From there to the corner of the mouth lies the dark, and no sliver of tongue."""
+    f = face()
+    f.set(mouth=shape)
+    assert f["tongue"].get_right()[0] < .72 * f["mouth inside"].get_right()[0] and f["tongue"].get_left()[0] < .8 * f["mouth inside"].get_left()[0]
 
 
 def test_its_features_are_painted_in_colours_or_gradients() -> None:
@@ -309,6 +321,30 @@ def test_a_drawn_face_gives_its_features_their_places(tmp_path, tool) -> None:  
     assert f["right brow"].get_center()[1] < at["right-brow"][1] - .05
 
 
+@pytest.mark.parametrize("arched", [0, .05, .08])
+def test_a_drawn_brow_keeps_its_own_thickness_in_every_expression(arched) -> None:
+    """As thick along its length as it was drawn, whatever its line does, but where two shapes of it are mixed that turn it far."""
+    x = np.linspace(-1, 1, 9)
+    line = lambda y: [(.38 + .25 * a, .42 + arched * (1 - a * a) + y, 0) for a in x]  # noqa: E731
+    drawn = P.VMobject(fill_color="#402010", fill_opacity=1, stroke_width=0).set_points_as_corners([*line(-.04), *line(.04)[::-1], line(-.04)[0]])
+    f = face(brows={"left": drawn, "right": drawn.copy().flip(about_point=P.ORIGIN)})
+
+    def thick(n: str) -> np.ndarray:
+        """Across the brow at places of its length, of its outline as it was drawn: the lower side first, then back along the upper one."""
+        p = f[n].points[::4, :2]
+        return np.linalg.norm(p[2:7] - p[11:16][::-1], axis=1)
+
+    for n in ("left brow", "right brow"):
+        f.set("calm")
+        assert np.allclose(thick(n), .08, atol=.004)
+        for b in BROWS:
+            f.set("calm", brows=b)
+            assert np.all(abs(thick(n) / .08 - 1) < .15), (b, thick(n))
+        for e in EXPRESSIONS:
+            f.set(e)
+            assert thick(n).min() > .06 and thick(n).max() < .1, (e, thick(n))
+
+
 def test_a_brow_drawn_as_a_line_stays_a_line(tmp_path, tool) -> None:  # noqa: F811
     brow = {s: P.VMobject(stroke_color="#402010", stroke_width=7, cap_style="round").set_points_smoothly([(x, y, 0) for x, y in at[::k]])
             for (s, at), k in zip(PLACES["brows"].items(), (1, -1))}
@@ -359,3 +395,48 @@ def test_a_figure_has_a_face_in_its_poses(pld_ir, tmp_path) -> None:  # noqa: F8
     assert low == pytest.approx(3.25, abs=.03)  # the foot of the drawing stays on the chest, the head's turn over it
     out = values(s, tmp_path, pld_ir)
     assert np.allclose(place(out[-1], dots[0]), seen, atol=1e-5)
+
+
+def test_a_head_of_one_drawing_goes_no_farther_than_that_holds(pld_ir, tmp_path) -> None:  # noqa: F811
+    """What is asked beyond it is taken as far as there and said, in a line, in an act and on a figure; a value that it follows stops there without a word."""
+    hair = lambda: P.Ellipse(width=2.3, height=1.4, color="#432", fill_opacity=1, stroke_width=0).shift((0, .5, 0))  # noqa: E731
+    made = lambda: face(view=.5).add(hair(), over=1.2)  # noqa: E731
+    (least, most), (down, up) = (f := made())._goes_to()
+    assert -.1 < least < .3 and .7 < most < 1.3 and -.7 < down < -.3 and .3 < up < .7
+    skull = lambda f: f._skin[0].get_all_points()  # noqa: E731
+    with pytest.warns(TurnWarning, match=rf"'turn' to -0\.30 stops at {least:.2f}.*goes from {least:.2f} to {most:.2f}.*count from the front.*drawn at 0\.50") as told:
+        f.set(turn=-.3)
+    assert len(told) == 1 and told[0].filename == __file__ and isinstance(told[0].message, ReachWarning)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        g = made().set(turn=least)
+        made().set(turn=.9 * most, nod=.9 * up)
+    assert np.allclose(skull(f), skull(g), atol=1e-6) and np.isclose(f.get_pose()["face", ("number", "turn")], least)
+    with pytest.warns(TurnWarning, match="'turn' to 2.00 stops at .*; 'nod' to -1.50 stops at"):
+        Act(h := made(), {.2: {"turn": 2.0}, .4: {"turn": .6, "nod": -1.5}})
+        act = Act(h, {.3: {"turn": 2.0}})
+    follows, t = made(), P.ValueTracker(.5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        follows.set(turn=t.value)
+    s = P.Scene(fps=10)
+    s.add(h, follows)
+    for v, name in ((h, "acts"), (follows, "follows"), (g.set(turn=most), "most")):
+        v._skin[0].node.key = name
+        s.add(v)
+    s.play(act, t.animate(run_time=.3).set_value(3.0))
+    s.wait(1)
+    frames = values(s, tmp_path, pld_ir)
+    points = lambda f, k: np.array([float.fromhex(v) for v in f[k]["geometry"]["points"]])  # noqa: E731
+    assert np.allclose(points(frames[-1], "follows"), points(frames[-1], "most"), atol=1e-6)
+    assert np.allclose(points(frames[-1], "acts"), points(frames[-1], "most"), atol=1e-6)
+    figure = P.Rig(joints={"hips": (0, -2), "neck": (0, -1.2), "head": (0, 0)}, chains={"back": "hips neck head"}, key="ana").add(made(), on="head", name="face")
+    with pytest.warns(TurnWarning, match="the head of <Rig"):
+        figure.set_pose({"face": {"turn": -2}})
+
+
+def test_a_head_of_several_drawings_goes_as_far_as_its_last() -> None:
+    front, quarter = face(), face(view=.6)
+    h = P.Head(front, quarter)
+    (_, most), _ = h._goes_to()
+    assert most == quarter._goes_to()[0][1] and h._goes_to()[0][0] == pytest.approx(-most)  # the other way round it is the mirror picture

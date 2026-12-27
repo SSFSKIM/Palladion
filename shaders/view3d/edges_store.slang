@@ -9,6 +9,7 @@ import palladion.gpu.bump;
 #include "half16.slang"
 #include "tier1_list.slang"
 #include "edge_types.slang"
+#include "palladion/tile_light.slang"
 struct EdgesStore {
     EdgeFrame* frame;
     EdgeCounts* counts;
@@ -42,6 +43,7 @@ void clean(int2 p, uint first, uint count) {
     // is not the mean of theirs, which is what the pixel shows.
     Parts mean = { float4(0), float4(0) };
     float3 shown = 0.0;
+    float bright = 0.0;
     bool sent = false, as_it_is = true;
     [loop] for (uint k = 0; k < count; ++k) {
         const EdgeShare share = shares[k];
@@ -52,7 +54,7 @@ void clean(int2 p, uint first, uint count) {
         uint left = share.by;
         do {
             const Parts v = partsOfWords(share.by == 0u ? ((uint4*)shares)[count + share.lent] : ownWords(p, edge, firstbitlow(left)));
-            gather(mean, v, each), shown += each * placePicture(v, 1.0);
+            gather(mean, v, each), shown += each * placePicture(v, 1.0), bright += each * brightOf(v.ow.rgb, v.s.rgb);
             sent = sent || abs(v.s.w - v.ow.w * lightLuminance(v.s.rgb)) > 0.0;
             left &= left - 1u;
         } while (left != 0u);
@@ -70,6 +72,8 @@ void clean(int2 p, uint first, uint count) {
         words.w = (words.w & 0xffffu) | gap[j];
         *(uint4*)(g.store + base + 4u * j) = words;
     }
+    // As much as the mean of what its surfaces can show, some of them perhaps a neighbour's.
+    raiseLight(g.store, uint2(p), g.frame->width, bright);
     g.ow.Store(p, ow), g.s.Store(p, s), g.edge.Store(p, base / 16u + 1u);
 }
 

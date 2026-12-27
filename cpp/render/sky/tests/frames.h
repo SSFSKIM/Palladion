@@ -16,6 +16,7 @@
 
 #include "choose.h"
 #include "exact.h"
+#include "palladion/gpu/fills.h"
 #include "palladion/graph/neighbours.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
@@ -85,10 +86,9 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   loop::EngineJob job;
   job.registry = source::make_registry(device.deviceClass(), parts);
   if (parts.formulas) job.registry = source::add_kernels(*job.registry, parts.formulas);
-  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);
-  job.renderEpoch = source::render_epoch(ir::blake3(std::span<const std::uint8_t>()), *job.registry, device);
   if (workers->scene->may_finish()) job.registry = source::add_finish(*job.registry);
-  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);  // over the finish too
+  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);  // once, over the finish too
+  job.renderEpoch = source::render_epoch(ir::blake3(std::span<const std::uint8_t>()), *job.registry, device);
   job.preset = source::make_preset(named ? named : "preview", *job.registry, device, change);
   // Only what its frames ask for: a test opens device after device, and the whole registry's take minutes on each.
   std::string why;
@@ -162,6 +162,17 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   lent.request_stop(), lent.join();
   if (engine.failure(1) != loop::Failure::None) out.failure = engine.failureText(1);
   return out;
+}
+
+/// Whether these frames show memory that nobody wrote, on a device opened with `fills.on` (palladion/gpu/fills.h).
+inline gpu::FillsJudged judge_frames(const gpu::Fills& fills, gpu::Device& device, const std::shared_ptr<source::SceneWorkers>& workers, const std::vector<std::int64_t>& frames, const FramesAsk& ask) {
+  return fills.judge([&] {
+    const FramesMade made = make_frames(device, workers, frames, ask);
+    if (!made.failure.empty()) throw std::runtime_error(made.failure);
+    std::string all;
+    for (const ir::Hash& h : made.bytes) all += h.hex();
+    return all;
+  });
 }
 
 }  // namespace palladion::render::sky::test
