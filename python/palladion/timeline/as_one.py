@@ -241,6 +241,9 @@ class One(Shape):
             copy = top.copy()
             for a, b in zip(_subtree(top), _subtree(copy), strict=True):
                 self.copies[id(a)] = b
+                if isinstance(a, N.ImagePaint) and a.footage is not None and b.footage is not a.footage:
+                    # The landing is present under the host even before the change; its movie is not.
+                    b.footage._movie_origin = id(a.footage), self.clock.interval
                 if isinstance(a, N.DRAWS):
                     if (seen := S.drawing(a, self.item)) == nothing(a):
                         b.choice = nothing(a)
@@ -352,6 +355,8 @@ class One(Shape):
         if node.type_name == "Unpaired" or seen != own and seen is not None:
             raise CantLay("an earlier change of shape, part by part, left it with an outline that only the build has",
                           "Give that one as_one=True too, or write it `ReplacementTransform(x, y)` and go on from y")
+        if hasattr(type(node), "trim_start") and (self.number(node, "trim_start")[0], self.number(node, "trim_end")[0]) != (0.0, 1.0):
+            raise CantLay(f"its {node.type_name} is drawn in part only", "Start the change when it is drawn whole")
         if isinstance(node, N.Glyph):
             from palladion.morph.as_one.picture import glyph
 
@@ -362,10 +367,7 @@ class One(Shape):
                 raise CantLay(f"its {node.type_name} is painted by a shader, which cannot be drawn inside a picture", _FADE)
         if self.amid is not None and any(n is self.amid.made for n in _above(node)):
             return Line(node.verbs, points_of(node.terms, self._values), node.widths)
-        line = line_of(node)
-        if hasattr(type(node), "trim_start") and (self.number(node, "trim_start")[0], self.number(node, "trim_end")[0]) != (0.0, 1.0):
-            raise CantLay(f"its {node.type_name} is drawn in part only", "Start the change when it is drawn whole")
-        return line
+        return line_of(node)
 
     def _later(self, node, prop: str) -> bool:
         """Whether something changes a property once this has begun."""
@@ -447,9 +449,7 @@ class One(Shape):
         from .as_one_picture import needs_picture, picture, refuse_cast_outside
 
         sheet = needs_picture(tops, self.room)
-        if sheet:
-            refuse_cast_outside(self, tops)
-        else:
+        if not sheet:
             self._refuse_casts(k)
         host = self.tops[0 if self.drawer == "source" else 1][0]
         arounds, rel = [self._around(t) for t in tops], [(0.0, 0.0)]
@@ -478,10 +478,15 @@ class One(Shape):
         strokes = [self._strokes(t) * (float(self.number(t, "stroke_scale")[0]) if holds else 1.0) for t in tops]
         its = [(t, (*m[:4], *at), w) for t, m, at, w in zip(tops, arounds, rel, strokes, strict=True)]
         drawn = Drawn(its, number, self._line, self._live, self._values).seen()
+
+        def make_picture():
+            refuse_cast_outside(self, tops)
+            return picture(self, its, number)
+
         if sheet:
-            drawn.picture = picture(self, its, number)
+            drawn.picture = make_picture()
         drawn.after = self._painted(drawn, lambda to: Drawn(its, lambda node, prop: to.get((id(node), prop)) or number(node, prop), self._line))
-        return SimpleNamespace(drawn=drawn, arounds=arounds, rel=rel, shown=shown, strokes=strokes, make_picture=lambda: picture(self, its, number))
+        return SimpleNamespace(drawn=drawn, arounds=arounds, rel=rel, shown=shown, strokes=strokes, make_picture=make_picture)
 
     def _painted(self, drawn, again) -> tuple | None:
         """The drawing as something paints it while the change runs, and how far that has come; None: nothing does."""

@@ -288,7 +288,7 @@ class _Bent:
     def __init__(self, drawing: Drawn, curve: Curve, of: int):
         way, side = Way(curve, of, sheet=drawing.picture is not None), curve.sides[of]
         cell = side.cell
-        self.net = net([(ring_verbs(line.counts), line.ends[of] / side.size + side.middle) for line in way.lines], way, moves=way.poses(), margin=2 * cell)
+        self.net = net([(ring_verbs(line.counts), line.ends[of] / side.size + side.middle) for line in way.lines], way, moves=way.poses(), margin=2 * cell + drawing.margin)
         #: What it is from far, that on the way there, and what is beside its gaps; and the same as something paints it meanwhile.
         self.shades = [_shades(side)]
         if drawing.after is not None:

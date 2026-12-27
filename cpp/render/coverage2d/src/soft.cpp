@@ -726,7 +726,16 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const bool even = std::max(sx, sy) <= kUneven * std::min(sx, sy) && sx > 0 && sy > 0;
   // To 2^-20, so that no rounding of a map asks for a picture that nothing is seen of.
   // At rest there are no pixels of the output's own to draw it on.
-  if (net && !(sx > 0 && sy > 0)) {
+  // Keep the blur's own grid for broad filters. By zero it would be arbitrarily finer than a pixel;
+  // use the same bounded windows and per-axis blur passes as a sharp or one-axis sheet instead.
+  const auto large = [&] {
+    if (!(sx > 0 && sy > 0)) return true;
+    constexpr double around = 2 * (ir::kSoftTaps + kEmptyAround + 1);
+    const double w = ((*box)[2] - (*box)[0]) * ir::kSoftCells / sx + around;
+    const double h = ((*box)[3] - (*box)[1]) * ir::kSoftCells / sy + around;
+    return w * h > std::min(0x1p22, std::max(0x1p18, 8. * width * height)) || std::max(w, h) > 16384;
+  };
+  if (net && large()) {
     p.gradient = uint32_t(pictures.size());
     if (!sheet(soft, *net, *back, *box, width, height, store, resources, pictures)) return everywhere();
     p.what |= PICTURE_SHEET | PICTURE_KEPT | (soft.alpha ? 0 : PICTURE_COLOUR) | (use.inverse ? PICTURE_INVERSE : 0);

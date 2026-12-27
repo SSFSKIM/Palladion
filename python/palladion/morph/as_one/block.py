@@ -79,9 +79,11 @@ class Blocks:
             # Two rows, following a single low-curvature arch. At the ends the net is exactly at rest.
             w, h = ink.size
             bend = (b.bow - a.bow) * float(h) if ink.thin else 0.
-            u = np.linspace(-1.25, 1.25, 17 if bend else 2)
+            margin = side.drawn.margin
+            end, top = max(1.25, 1. + 2 * margin / w), max(.7, .5 + margin / h)
+            u = np.linspace(-end, end, 17 if bend else 2)
             n = len(u)
-            p = np.array([(t * w / 2, v * h, (t*t - .5) * bend) for v in (-.7, .7) for t in u])
+            p = np.array([(t * w / 2, v * h, (min(t*t, 1.25**2) - .5) * bend) for v in (-top, top) for t in u])
             tris = [(i, i + 1, i + n) for i in range(n - 1)] + [(i + 1, i + n + 1, i + n) for i in range(n - 1)]
             moves = [(sx, 0.), (0., sy), (0., (r - float(k)) * sy)]
             net = N.RestMesh(p[:, :2] + ink.middle, np.asarray(tris, np.uint32), moving(p, moves))

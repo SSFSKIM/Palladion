@@ -521,6 +521,65 @@ def test_a_picture_bends_what_has_no_bendable_paint(kind, tmp_path):
     assert np.array_equal(bent, film.picture(8, 1920)[..., :3])
 
 
+def test_a_landed_light_survives_the_next_change(tmp_path):
+    s = scene_of(a := disc())
+    s.play(P.Transform(a, disc(1).set_light(P.Lamp(direction=(-1, 1, .5))), as_one=True), run_time=.5)
+    s.wait(.2)
+    s.play(P.Transform(a, disc(2), as_one=True))
+    film = Film(s, tmp_path, pictures_only=True)
+    before, first = [film.picture(k)[..., :3] for k in (13, 14)]
+    assert before.max() > .1 and np.abs(first - before).sum() < .08 * before.sum()
+
+
+def test_an_interrupted_block_keeps_its_captured_ink(tmp_path):
+    s = scene_of(a := P.Text("Fine lines"))
+    first = P.Transform(a, P.Text("Letters"), as_one=True, run_time=1, rate_func=P.linear)
+    second = P.Transform(a, P.Text("More words"), as_one=True, run_time=1, rate_func=P.linear)
+    s.play(P.AnimationGroup(first, P.Succession(P.Wait(.3), second)))
+    film = Film(s, tmp_path, pictures_only=True)
+    # The first stage would've switched its source off on frame 12.
+    ink = [film.picture(k, 960)[..., 0].sum() for k in (5, 6, 11, 12, 13)]
+    assert min(ink) > .65 * max(ink) > 0
+
+
+@pytest.mark.parametrize("block", [True, False])
+def test_the_sheet_margin_includes_a_soft_edge(tmp_path, block):
+    a = P.Square(side_length=1, fill_opacity=1, stroke_width=0).set_edge(soft=.9)
+    s = scene_of(a)
+    s.wait(.2)
+    s.play(P.Transform(a, P.Text("Fine lines") if block else disc(), as_one=True))
+    film = Film(s, tmp_path, pictures_only=True)
+    before, first = [film.picture(k, 1280)[..., :3] for k in (3, 4)]
+    assert before.max() > .1 and np.abs(first - before).max() < .05
+
+
+def test_a_caster_block_is_refused_too():
+    a = disc()
+    s = scene_of(disc(.4).set_light(P.Lamp((2, 1), front=1), casts=a), a)
+    s.play(P.Transform(a, P.Text("Fine lines"), as_one=True))
+    with pytest.raises(DiagnosticError, match="casts="):
+        s.to_wire()
+
+
+def test_a_trimmed_letter_is_refused():
+    s = scene_of(a := P.Text("Fine"))
+    a[0].node.trim_end = .5
+    s.play(P.Transform(a, disc(), as_one=True))
+    with pytest.raises(DiagnosticError, match="drawn in part"):
+        s.to_wire()
+
+
+def test_the_sheet_margin_includes_an_offset_shadow(tmp_path):
+    a = P.VGroup(disc().set_shadow([P.Shadow(color="#fa9000", opacity=1, offset=(1.5, 0), blur=.05)]))
+    s = scene_of(a)
+    s.wait(.2)
+    s.play(P.Transform(a, P.Text("Fine lines"), as_one=True))
+    film = Film(s, tmp_path, pictures_only=True)
+    before, first = [film.picture(k, 1280)[..., :3] for k in (3, 4)]
+    assert before[:, 790:, :].sum() > 50
+    assert np.abs(first - before).sum() < .05 * before.sum()
+
+
 def test_a_piece_with_no_partner_does_not_pull_the_clear_border_across_the_frame(tmp_path):
     s = scene_of(a := P.Text("Fine lines", font_size=42))
     s.wait(.2)

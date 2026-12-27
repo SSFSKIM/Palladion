@@ -85,7 +85,8 @@ def emit(compiler) -> None:
         return
     solved, moments = compiler.require_solve(), _Moments(compiler)
     for n in videos:
-        handle = handles.get(id(n))
+        original, _ = vars(n).get("_movie_origin", (id(n), None))
+        handle = handles.get(original)
         clock = _Clock(compiler, moments, solved, n, n.parent.parent if isinstance(n, Footage) else handle.node, handle)
         clock.write()
         if clock.handle is not None and getattr(clock.handle, "_heard", None) is not None and compiler.only is None:
@@ -129,7 +130,10 @@ class _Clock:
         if got is None:  # never on screen
             self._show(p.first)
             return
-        self.begins = got[1] * self.c.core.frame
+        first_frame = got[1]
+        if origin := vars(self.footage).get("_movie_origin"):
+            first_frame = max(first_frame, self.c._interval_frames(origin[1], self.solved)[0])
+        self.begins = first_frame * self.c.core.frame
         # In a layer with time of its own (`mobject/own_time.py`) it goes by that, from the moment of it at which it is first seen.
         first = own_time.first_seen(self.c, self.wearer, self.solved)
         if first is not None:

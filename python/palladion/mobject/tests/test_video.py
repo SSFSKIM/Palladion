@@ -85,6 +85,20 @@ def test_the_picture_bent_as_one_reads_the_movies_own_clock(files):
     assert any(n.KindType() == fb.NodeKind.SoftPicture for n in nodes)
 
 
+def test_a_target_movie_counts_from_the_change_not_the_host(files, pld_ir):
+    s = P.Scene(fps=20)
+    s.add(a := P.Circle(fill_opacity=1))
+    s.wait(5)
+    lake = P.VideoMobject("lake.mp4", width=3, sound=False)
+    lake.set(speed=.5)
+    s.play(P.Transform(a, lake, as_one=True), run_time=1)
+    s.wait(1)
+    film = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame, second in [(100, 0), (114, .35), (130, .75)]:
+        times = [float.fromhex(p[0]) for n in film.frames[frame].values() if (p := n["properties"].get("sample_time"))]
+        assert any(abs(t - second) < 1e-6 for t in times), times
+
+
 def test_a_trim_a_speed_a_delay_and_a_loop(files, seconds):
     def shown(at, **how):
         s = P.Scene(fps=60)

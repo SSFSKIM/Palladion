@@ -50,6 +50,7 @@ def refuse_cast_outside(one, tops):
 def picture(one, its, number):
     """The same unbent source at this instant, but never held back by the choice that takes the original off the stage."""
     import numpy as np
+    from palladion import expr as X
     from .as_one import _lay_out, nothing
     from .shapes import PAINT
 
@@ -75,7 +76,11 @@ def picture(one, its, number):
                 pending.extend(zip(a.children, b.children, strict=True))
     copies = {id(a): b for a, b in pairs}
     light_on_copies(copies, (a for a, _ in pairs))
+    takeover = one.amid is not None and its[0][0] is one.amid.made
     for a, b in pairs:
+        if takeover and isinstance(a, (N.LinearPath, N.RestMesh)):
+            # Both the carrier and its lookup must stand at the same pose. Node.copy shares expressions.
+            b.terms = tuple((m, tuple(map(X.lift, one._values(v)))) for m, v in a.terms)
         if isinstance(a, N.ImagePaint) and a.footage is not None:
             if a.footage.view is not None:
                 raise CantLay("a view needs the frame itself and cannot be drawn inside a picture")
@@ -90,11 +95,13 @@ def picture(one, its, number):
             continue
         if isinstance(a, N.DRAWS):
             choice = one.shapes.drawing(a, one.item)
-            if choice == nothing(a):
-                b.visible = 0.0
-                continue
+            # An empty choice hides its own ink, not its children: a previous landing can live under this path.
             if isinstance(b, N._Path2D):
-                b.switched = False
+                b.switched = choice == nothing(a)
+            if choice == nothing(a):
+                b.choice = choice
+        if takeover:
+            b.visible = number(a, "visible")[0]
         props = ("fill_color", "opacity", "offset") if isinstance(a, N.GradientStop) else (
             "translation", "scale", "angle", "rotation", "skew", "stroke_scale", "brightness", "layer_opacity", "opacity", *PAINT)
         for prop in props:

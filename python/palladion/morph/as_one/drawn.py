@@ -58,6 +58,7 @@ class Piece:
 
     def __init__(self, node, map_, thick: float, number: Callable, line_of: Callable):
         self.node, self.map, self.thick = node, map_, thick
+        self.parent_map = STILL
         self.number, self.value = number, lambda prop: number(node, prop)
         self.kids: list[Piece] = []
         self.clip = self.mask = None
@@ -77,6 +78,7 @@ class Piece:
             if self._number(number, c, "visible") == 0:
                 continue
             kid = Piece(c, gradients._through(map_, placed(c, number)), thick * float(number(c, "stroke_scale")[0]), number, line_of)
+            kid.parent_map = map_
             if c.group_part == fb.Part.Clip:
                 self.clip = kid if kid.line is not None else None
             elif c.group_part == fb.Part.Mask:
@@ -88,6 +90,25 @@ class Piece:
     @staticmethod
     def _number(number, node, prop) -> float:
         return float(number(node, prop)[0])
+
+    def margin(self) -> float:
+        """How far a clear carrier has to go past the matched outlines to keep their effects."""
+        edge = getattr(self.node, "edge", None)
+        if edge is not None:
+            amount = self.number(edge, "soft")[0]
+            places = [self.number(p, "soft")[0] for p in edge.children if isinstance(p, N.EdgePlace)]
+            return .5 * amount * max(places, default=1.) * np.linalg.norm(np.reshape(self.map[:4], (2, 2)), 2)
+        if isinstance(self.node, N.WholePicture):
+            use = self.node.fill_paint
+            sigma = self.number(use.node, "blur_sigma")
+            # A cast displaces its source by the translation of the paint in the cast's own axes.
+            dx, dy = (use.placed(self.node) or STILL)[4:]
+            a, b, c, d = self.map[:4]
+            offset = math.hypot(a * dx + c * dy, b * dx + d * dy)
+            source = gradients._through(self.parent_map, placed(use.node.source, self.number))
+            blur = max(sigma) * np.linalg.norm(np.reshape(source[:4], (2, 2)), 2)
+            return offset + 4 * blur
+        return 0.
 
     def paint(self, prop: str) -> tuple:
         return (None if self.live is None else self.live(self.node, prop)) or self.value(prop)
@@ -280,6 +301,15 @@ class Drawn:
         low = np.min([p.points.min(0) - p.wide / 2 for p in inked], 0)
         high = np.max([p.points.max(0) + p.wide / 2 for p in inked], 0)
         self.box = (*low, *high)
+
+        # Match on the shape, not on its shadow. An edge and a shadow can each spread past the other.
+        def pieces(t):
+            yield t
+            for child in t.kids:
+                yield from pieces(child)
+
+        self.margin = max((p.margin() for p in inked), default=0.) + max(
+            (p.margin() for t in self.tops for p in pieces(t) if isinstance(p.node, N.WholePicture)), default=0.)
 
     def seen(self) -> "Drawn":
         """Itself, if anything of it is seen."""
