@@ -18,6 +18,7 @@ struct Box {
   scene::Vec3 at, half, way{};
   scene::Vec4 colour{0, 0, 0, 1};
   float emits = 0;
+  scene::Vec3 hue{1, 1, 1};  // of what it emits
 };
 struct Shot {
   std::vector<Box> boxes;
@@ -40,7 +41,7 @@ std::shared_ptr<const scene::FrameDescription> frame(const Meshes& meshes, const
       d.model.push_back(scene::Mat4{box.half[0], 0, 0, 0, 0, box.half[1], 0, 0, 0, 0, box.half[2], 0, box.at[0] + box.way[0] * t, box.at[1] + box.way[1] * t, box.at[2] + box.way[2] * t, 1});
     if (box.way == scene::Vec3{}) d.model.resize(1);
     d.domain = box.emits ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
-    d.material = {box.colour, 0, 1, {box.emits, box.emits, box.emits}};
+    d.material = {box.colour, 0, 1, {box.emits * box.hue[0], box.emits * box.hue[1], box.emits * box.hue[2]}};
     d.translucent = box.colour[3] < 1;
     b.draw3(d);
   }
@@ -244,19 +245,19 @@ TEST(GlowGpu, AnExposureUnderOneIsAnotherLight) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
-  const auto lamp = [](float emits) { return Shot{{{{0, 0, 0}, {5, 3, .1f}, {}, kBlack, emits}}}; };
+  const auto lamp = [](float emits) { return Shot{{{{0, 0, 0}, {5, 3, .1f}, {}, kBlack, emits, {1, 0, 0}}}}; };  // the film makes 1.03 of a red of .54
   double most = 0;
-  for (const float from : {.5f, .62f, .7f}) {
+  for (const float from : {.5f, .99f}) {
     SCOPED_TRACE(from);
     loop::Finish f;
     f.bloom = 1, f.bloom_from = from;
-    const auto want = draw(lamp(.6f), {.5f}, f), bare = draw(lamp(.6f), {.5f}, {});
+    const auto want = draw(lamp(.539f), {.5f}, f), bare = draw(lamp(.539f), {.5f}, {});
     f.exposure = 1.f / 16;
-    const auto got = draw(lamp(.6f * 16), {.5f}, f);
+    const auto got = draw(lamp(.539f * 16), {.5f}, f);
     const double glows = apart(want, bare).most;
     std::printf("[glow] from %.2f: the glow's most %.1f codes, and %.2f between the two\n", from, glows, apart(got, want).most);
     EXPECT_LE(apart(got, want).most, 1.01);
-    if (from > .61f) most = std::max(most, glows);
+    if (from > .9f) most = std::max(most, glows);
   }
   EXPECT_GT(most, 3) << "nothing glows of a light that a look alone brings over the level";
   EXPECT_TRUE(tk::noErrors(*dev));
