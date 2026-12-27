@@ -62,6 +62,7 @@ struct Step {
   bool rays = false;
 };
 constexpr U kList = 1000;
+constexpr A kStakes = 73;  // many_rays.slang's
 const std::vector<Step>& steps() {
   using enum Of;
   static const std::vector<Step> all = [] {
@@ -69,7 +70,7 @@ const std::vector<Step>& steps() {
     const std::vector<Used> seen{{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}};
     return std::vector<Step>{
         {"sort", "csSort", 8, with(seen, {{Work, ReadWrite}, {Tiles, Write}, {Owns, Write}, {Tables, Write}, {SeenBy, Write}, {Pure, Write}}), true},
-        {"need", "csNeed", 8, {{Values, Read}, {Work, ReadWrite}, {Tiles, ReadWrite}, {Tables, ReadWrite}, {SeenBy, Read}}},
+        {"need", "csNeed", 8, {{Values, Read}, {K, Read}, {Work, ReadWrite}, {Tiles, ReadWrite}, {Tables, ReadWrite}, {SeenBy, Read}, {Pure, Read}}},
         {"blocks", "csBlocks", 32, {{Values, Read}, {K, Read}, {Tables, ReadWrite}, {Pure, Read}}},
         {"plain", "csPlain", 8, with(seen, {{Work, ReadWrite}, {Owns, ReadWrite}, {Tables, Read}, {Light, Write}, {Heft, Write}, {Rest, Write}}), true},
         {"rest", "csRest", kList, with(seen, {{Tiles, Read, true}, {Work, ReadWrite}, {Tables, Read}, {Light, ReadWrite}, {Heft, Write}, {Rest, ReadWrite}}), true},
@@ -162,7 +163,7 @@ Work work_of(const SizeContext& c) {
   Work w{};
   w.lists = (kHead + 4 * tiles + 15) / 16 * 16;
   w.stake = w.lists + 8 * own_room(c);
-  w.edges = (w.stake + 65 * 4 * tiles + 15) / 16 * 16;
+  w.edges = (w.stake + kStakes * 4 * tiles + 15) / 16 * 16;
   w.spare = w.edges + 2 * 16 * 4 * tiles;
   w.end = w.spare + 16 * rest_room(c);
   return w;
@@ -312,7 +313,7 @@ void upload(const CpuContext& c, const Rays& rays) {
   m.spare = U(c.sizes.slots[U(Of::Work)] - 16 * A(f.room));
   m.edges = U(m.spare - 2 * 64 * tiles);
   m.lists = U((kHead + 4 * tiles + 15) / 16 * 16);
-  m.stake = U((A(m.edges) - 65 * 4 * tiles) / 16 * 16);
+  m.stake = U((A(m.edges) - kStakes * 4 * tiles) / 16 * 16);
   f.list = (m.stake - m.lists) / 8;
   m.blocks = U(t.blocks), m.alone = U(t.alone), m.alone_room = U((c.sizes.output_bytes[0][view3d::ManyTables] - t.alone) / view3d::kManyAloneBytes);
   // The scenes' handles only the recording knows (record).
