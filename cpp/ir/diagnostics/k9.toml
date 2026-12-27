@@ -74,8 +74,8 @@ fix = "Nothing has to change. The message says what the loop refused; PALLADION_
 
 [DRAWN_SHARP]
 severity = "warning"
-summary = "A finished video has motion blur in its frames with 3D without being asked to. Here such a frame did not fit into the memory that frames have, or drawing it failed, so the whole video was drawn sharp: never a part of it, which would be seen where it changes. On a Mac a blurred frame is made of eight pictures and takes several times a sharp one's memory. The message says how much was needed and how much there is."
-fix = "Nothing has to change. For the blur, take one of the ways that the message names: a smaller size, or fewer steps of the shutter with --shutter-steps, which shows what is fast as separate edges. --shutter-steps 1 asks for a sharp video without the attempt."
+summary = "A finished video has motion blur in its frames with 3D without being asked to. Here such a frame did not fit into the memory that frames have, or drawing it failed, so the whole video was drawn sharp: never a part of it, which would be seen where it changes. On a Mac a blurred frame is made of eight pictures and takes about twice a sharp one's memory. The message says how much was needed and how much there is."
+fix = "Nothing has to change. For the blur, take the smaller size that the message names. --shutter-steps 1 asks for a sharp video without the attempt."
 
 [TEN_BITS_REFUSED]
 severity = "warning"

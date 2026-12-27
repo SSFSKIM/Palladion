@@ -190,8 +190,8 @@ class LoopRequest {
   bool let_go();
   // Of how many pictures one is made that is blurred by separate ones: 1 where it is sharp, or blurred from two views.
   std::uint32_t steps() const;
-  // What would take less than such a picture, which needs so many bytes and has no room: a size and a number of steps, as far as
-  // that can be told from here. A clause, or nothing.
+  // What would take less than such a picture, which needs so many bytes and has no room: a size, as far as that can be told
+  // from here. A clause, or nothing.
   std::string less(std::uint64_t needs) const;
   // `of`, a source of frames with the first so many of their sums, as the source of them made part by part (source/sums.h). `has`: by
   // frame, whether it has 3D.
