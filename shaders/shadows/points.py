@@ -8,10 +8,12 @@ cell of a grid on the lamp, so one of each k is even whichever runs they come fr
 times as fine. How neighbouring pixels share them is shared_rays.slang's. Of 200 scrambles the one whose points stand
 farthest apart is taken.
 
-The points are then moved over the lamp, once for a disc and once for a rectangle, until windows of 9 x 9 pixels, the filter's widest, with two,
-four and eight rays each, tell a straight edge best, whichever way it runs and however wide it is: even points make an edge
-along the rows come in steps, since the window's rows and the points' heights fall together. That is fitted to shareOf and
-pointOf of shared_rays.slang and many_rays.slang: change the two and this file together. The mean error of two rays falls by a third.
+The points are then moved over the lamp, once for a disc and once for a rectangle, until windows of 9 x 9 pixels, the
+filter's widest, with two, four and eight rays each, tell a straight edge best, whichever way it runs and up to 400 pixels
+wide: even points make an edge along the rows come in steps, since the window's rows and the points' heights fall together.
+That is fitted to shareOf and to pointOf, of which shared_rays.slang and many_rays.slang each has its own from the third
+ray on: change them and this file together. The mean error of two rays falls by a fifth under edges 30 pixels wide, by two
+fifths under wide ones.
 """
 
 import math
@@ -69,10 +71,12 @@ def on_square(t, normal):
     return np.clip((ramp(t + a + b) - ramp(t + a - b) - ramp(t - a + b) + ramp(t - a - b)) / (8 * a * b), 0, 1)
 
 
-def point_of(x, y, ray):  # shareOf and pointOf
+def point_of(x, y, ray, many):  # shareOf, and pointOf of many_rays.slang or of shared_rays.slang
     share = x & 1 | (y & 1) << 1 | (x >> 1 & 1) << 2 | (y >> 1 & 1) << 3 | (x >> 2 & 1) << 4 | (y >> 2 & 1) << 5
     two = ray >> 1
     turned = (two & 1) * 15 ^ (two >> 1 & 1) * 6 ^ (two >> 2 & 1) * 3
+    if not many:
+        return 64 * (share >> 4) + 32 * two + 2 * (share & 15) + (ray & 1)
     return (64 * ((share >> 4) + (ray >> 2)) + 32 * (two & 1) + 2 * ((share ^ turned) & 15) + (ray & 1)) & (RUN * RUNS - 1)
 
 
@@ -94,7 +98,7 @@ def fitted(d, pixel, seen, steps=12000):
     rng = np.random.default_rng(5)
     line = np.linspace(-1.5, 1.5, 3001)
     y, x = np.mgrid[0:SIDE, 0:SIDE]
-    asks = {rays: [point_of(x, y, k) for k in range(rays)] for rays in (2, 4, 8)}
+    asks = [[point_of(x, y, k, many) for k in range(rays)] for rays, many in ((2, True), (4, True), (4, False), (8, True))]
     inside = np.zeros((SIDE, SIDE))
     inside[8:-8, 8:-8] = 1
     mean, square = np.zeros_like(d), np.zeros_like(d)
@@ -102,18 +106,18 @@ def fitted(d, pixel, seen, steps=12000):
         slope = np.zeros_like(d)
         for _ in range(4):
             # An edge `width` pixels wide with its normal at `turn`, drawn soft enough to have a slope.
-            rays = int(rng.choice([2, 2, 4, 8]))
-            width = math.exp(rng.uniform(math.log(14), math.log(90)))
+            asked = asks[int(rng.choice([0, 0, 0, 1, 2, 3]))]
+            width = math.exp(rng.uniform(math.log(14), math.log(400)))
             turn = rng.random() * 2 * math.pi if rng.random() < 0.7 else rng.integers(4) * math.pi / 2 + rng.normal() * 0.02
             normal = np.array([math.cos(turn), math.sin(turn)])
             at = ((x + 0.5 - SIDE / 2) * normal[0] + (y + 0.5 - SIDE / 2) * normal[1]) / (width / 2) + rng.uniform(-1.2, 1.2)
             soft = max(0.35 / width, 0.004)
-            each = [1 / (1 + np.exp(-np.clip((at + pixel[k] @ normal / (width / 2) - d[k] @ normal) / soft, -30, 30))) for k in asks[rays]]
+            each = [1 / (1 + np.exp(-np.clip((at + pixel[k] @ normal / (width / 2) - d[k] @ normal) / soft, -30, 30))) for k in asked]
             true = filtered(seen(at, normal))
             # An error in the dark foot of an edge shows most.
-            off = filtered((filtered(sum(each) / rays) - true) * inside / (0.03 + 0.6 * true) ** 1.2)
-            for k, v in zip(asks[rays], each):
-                np.add.at(slope, k.ravel(), -(off * v * (1 - v) / soft).ravel()[:, None] * normal * width / inside.sum())
+            off = filtered((filtered(sum(each) / len(asked)) - true) * inside / (0.03 + 0.6 * true) ** 1.2)
+            for k, v in zip(asked, each):
+                np.add.at(slope, k.ravel(), -(off * v * (1 - v) / soft).ravel()[:, None] * normal * min(width, 60) / inside.sum())
         # What one surface asks by itself, a run or its beginning, stays even.
         for n, weight in ((64, 0.02), (16, 0.01), (8, 0.005), (4, 0.003)):
             for turn in rng.random(3) * math.pi:

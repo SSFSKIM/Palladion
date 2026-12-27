@@ -214,7 +214,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         o.m = float4(mx, my);
         if (all < 64u || shone == 0u || shone == all) {
             if (at == 0u) {
-                o.w[4] = shone == 0u ? -kLast : kLast, o.trust = all < 64u ? 0.0 : 1.0, o.counts = .05;
+                o.w[4] = shone == 0u ? -kLast : kLast, o.trust = all < 64u ? 0.0 : 1.0, o.counts = .005;
                 *outlineAt(knot, j) = o;
             }
             continue;
@@ -485,7 +485,7 @@ float2 ontoDisc(float2 on, out float2 by[2]) {
     by[0] = out2.yx, by[1] = out1.yx;
     return float2(s, c) * r;
 }
-static const uint kCells = 8u;  // of the lamp, a side
+static const uint kCells = 6u;  // of the lamp, a side
 // The part of a lamp's light that an outline lets by to a surface, a mean over the pixel.
 float partBy(Seen o, CastLamp l, Spot spot) {
     const bool round = pointsFor(l) == 0u;
