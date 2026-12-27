@@ -260,10 +260,22 @@ def main():
             continue
         is_ = of_all(X, n)
         skin = ease((is_[:, 2] - .35) / .3)
-        amid = about(X, skin, .014 * tall)  # a chip of skin on a helmet's rim isn't any; and in the middle of an arm all is skin, the darkest shade too
         far = np.linalg.norm((lab_ - flesh) / ((45, 16, 20) if name == "head" else (45, 12, 15)), axis=1)  # red cloth and copper hair next to skin
-        far *= 1 - .4 * ease((amid - .75) / .15) * (is_[:, 1] < .2)
-        much = skin * ease((amid - .3) / .2) * ease(((1.5 if name == "head" else 1.3) - far) / .4) * ease((.5 - is_[:, 1]) / .3) * no_hair(lab_)
+        lock = no_hair(lab_) * np.ones(len(X))
+        if name == "figure":  # in the middle of an arm all is skin, the darkest shade too, unless it is of a stronger colour than a shade can have
+            as_lit = lab_ * np.c_[np.ones(len(X)), np.tile((flesh[0] + 16) / (lab_[:, :1] + 16), 2)]
+            far = np.minimum(far, np.linalg.norm((as_lit - flesh) / (60, 22, 26), axis=1) + 1 - ease((about(X, skin, .014 * tall) - .75) / .15))
+        elif hairs is not None:  # and what glows pink in a white beard isn't
+            lock *= ease((about(X, lock, .014 * tall, skin) - .35) / .3)
+        much = skin * ease(((1.5 if name == "head" else 1.3) - far) / .4) * ease((.5 - is_[:, 1]) / .3) * lock
+        # A chip of skin on a helmet's rim isn't any, and a fleck of something else in the middle of a cheek is.
+        amid = about(X, much, .005 * tall)
+        much = np.maximum(much * ease((amid - .3) / .2), ease((amid - .75) / .15) * (is_[:, 3:].sum(1) < .3) * (is_[:, 1] < .3))
+        if name == "head" and hairs is not None:  # between locks nothing glows red
+            amid = ease((about(X, is_[:, 1], .014 * tall) - .55) / .25) * (1 - np.clip(much / .5, 0, 1)) * (is_[:, 3:].sum(1) < .3)
+            amid = amid * ease((np.hypot(*(lab_[:, 1:] - hairs[1:]).T) - 9) / 8)
+            to = np.c_[np.minimum(lab_[:, 0], hairs[0] + 8), np.tile(hairs[1:], (len(X), 1))]
+            c = c * (1 - amid[:, None]) + 255 * paint.rgb(to) * amid[:, None]
         # A brown shade painted on a white shirt has the colour of the shirt that lies about it.
         cloth = np.nonzero((is_[:, 3] > .6) & (skin < .1))[0]
         if len(cloth) > 1000:

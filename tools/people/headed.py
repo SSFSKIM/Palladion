@@ -414,6 +414,22 @@ class Headed:
         used, F = np.unique(m.F[~self.gone], return_inverse=True)
         return Mesh(P[used], F.reshape(-1, m.F.shape[1]), m.uv[~self.gone], {k: v[used] for k, v in m.W.items()}, {}, m.look, m.pictures, m.divide)
 
+    def tucked(self):
+        """The inner side of the lids led back behind the outer one, where the pose at rest lets it out: it shows as dark chips on the rim."""
+        Q, inside = self.face.P, self.lining >= .5
+        sheet = self.skin[~inside[self.skin].any(1)]
+        E = np.sort(np.concatenate([sheet[:, [0, 1]], sheet[:, [1, 2]], sheet[:, [2, 0]]]), 1)
+        E, many = np.unique(E, axis=0, return_counts=True)
+        i = np.nonzero(inside)[0]
+        to_rim = cKDTree(Q[E[many == 1]].reshape(-1, 3)).query(Q[i])[0]
+        t, s = W.nearest_of(Q, sheet, Q[i])
+        N = S.normals(Q, sheet)
+        at, n = ((X[sheet[t]] * s[..., None]).sum(1) for X in (Q, N))
+        over = ((Q[i] - at) * n).sum(1) + np.minimum(.0035 * self.wide, .4 * to_rim)
+        go = np.where(np.linalg.norm(Q[i] - at, axis=1) < .03 * self.wide, np.clip(over, 0, .012 * self.wide), 0)
+        self.face.P = Q.copy()
+        self.face.P[i] -= go[:, None] * n
+
     def edge(self, X):
         """How far places are from our skin's own edge, where the head goes on."""
         E = np.sort(np.concatenate([self.skin[:, [0, 1]], self.skin[:, [1, 2]], self.skin[:, [2, 0]]]), 1)

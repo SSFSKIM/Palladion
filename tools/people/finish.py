@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import numpy as np
+from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
@@ -75,6 +76,27 @@ def lashes(rims, go, balls, man=False, drawn=True, tint="#1d120c", n=121):
     k = {n_: np.concatenate([d.get(s, np.zeros_like(V[i])) for i, s in enumerate("LR")]) for n_, d in K.items()}
     V, F = np.concatenate(V), np.concatenate(F)
     return Mesh(V, F, np.zeros((len(F), 4, 2)), {"head": np.ones(len(V))}, k, dict(rough=.6, color=list(linear(hexed(tint)))), {}, divide=0)
+
+
+def before(m, P, T, balls, wide):
+    """Lashes led out of the skin `P`, `T` where a heavy lid hangs over them, or only their points come through it, as flakes."""
+    n = len(m.P) // 6  # three rows for each side, the first on the rim
+    for i, s in enumerate("LR"):
+        rows = [slice((3 * i + r) * n, (3 * i + r + 1) * n) for r in range(3)]
+        out = m.P[rows[1]] - balls[s][0]
+        out /= np.linalg.norm(out, axis=1, keepdims=True)
+        need = np.zeros(n)
+        for r in rows[1:]:
+            t, by = W.nearest_of(P, T, m.P[r])
+            a, b, c = (P[T[t, k]] for k in range(3))
+            N = np.cross(b - a, c - a)
+            N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+            at = (np.stack([a, b, c], 1) * by[..., None]).sum(1)
+            need = np.maximum(need, (.0035 * wide - ((m.P[r] - at) * N).sum(1)) / np.maximum((N * out).sum(1), .4))
+        need = np.clip(maximum_filter1d(need, 7), 0, .035 * wide)
+        need = gaussian_filter1d(need, 4, mode="nearest") * np.minimum(np.arange(n)[::-1] / 12, 1)
+        for r in rows[1:]:
+            m.P[r] += need[:, None] * out
 
 
 def teeth(m, size, drawn=False, tone="#ece5da"):

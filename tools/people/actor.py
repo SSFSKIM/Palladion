@@ -425,19 +425,22 @@ def outermost(m, deep):
     return ~(ok & (up > .13 * deep) & (side < .5 * up) & (np.einsum("nkj,nj->nk", N[i], N) > .3)).any(1)
 
 
-def lined(m, others, deep, on, log=print):
-    """A generated mesh without its inner side where that lies close under the outer one and nobody can look at it: thinned, the one would stick out
-    of the other. Only for its points `on`: a lock of hair is all inner sides, and shows them."""
+def lined(m, others, deep, far, log=print):
+    """How far each point of a generated mesh goes in where it is an inner side that lies close under an outer one, its own or one of `others`: thinned, the one would stick out of
+    the other as chips. It is led away and not taken away, for what no view shows is at times the back of a lock that the next turn of the head does."""
     T = S.triangles(m)[0]
     N, seen = S.normals(m.P, T), S.outside(m.P, T, extra=[(x.P, S.triangles(x)[0]) for x in others], size=700)
-    hid = np.nonzero(~seen & on)[0]
-    d, i = cKDTree(m.P).query(m.P[hid], 48, distance_upper_bound=deep, workers=8)
-    ok, i = np.isfinite(d), np.minimum(i, len(m.P) - 1)
-    inner = np.zeros(len(m.P), bool)
-    inner[hid] = (ok & (np.einsum("nkj,nj->nk", N[i], N[hid]) < -.4)).mean(1) > .3
-    gone = inner[m.F].all(1)
-    log(f"{int(gone.sum())} faces of an inner side taken away")
-    return gone
+    hid = np.nonzero(~seen)[0]
+    P, N_ = np.concatenate([m.P, *(x.P for x in others)]), np.concatenate([N, *(S.normals(x.P, S.triangles(x)[0]) for x in others)])
+    d, i = cKDTree(P).query(m.P[hid], 64, distance_upper_bound=deep, workers=8)
+    ok, i = np.isfinite(d), np.minimum(i, len(P) - 1)
+    ok &= np.einsum("nkj,nj->nk", N_[i], N[hid]) < -.4
+    ahead = np.einsum("nkj,nj->nk", P[i] - m.P[hid][:, None], N[hid]) / np.maximum(d, 1e-9)
+    room = np.where(ok & (ahead > .5), d, np.inf).min(1)  # to the inner side across, of a thin lock
+    go = np.zeros(len(m.P))
+    go[hid] = np.where((ok & (ahead < 0)).any(1), np.minimum(far, .35 * room), 0)
+    log(f"{int((go > 0).sum())} points of an inner side led further in")
+    return np.where(seen, 0, smooth(m, go, 3))[:, None] * N
 
 
 def without(m, gone):
@@ -852,8 +855,8 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     shows = past & ~led & (out > -.3 * mm) & (calm[:, 0] > .5)
     M.P = MP - NM * sunk[:, None]
     lock = np.abs(line) < 1e-9
-    throat = (HM.P[:, 2] < face.at[152][2]) & (HM.W["#skin"] > .5) & (HM.W["#hair"] < .3)
-    HM = pieces(HM, (line[HM.F[:, :3]].max(1) < -.2 * unit) | shows[HM.F].any(1) | lined(HM, [h.face, M], .005 * height, throat, log), 60, lit, lock)
+    HM = pieces(HM, (line[HM.F[:, :3]].max(1) < -.2 * unit) | shows[HM.F].any(1), 60, lit, lock)
+    HM.P = HM.P + lined(HM, [h.face, M], .005 * height, .0024 * height, log)
     # What is worn ends where it was cut, the skin a little further in, under the head's.
     ends = smooth(M, fM - .06 - .18 * np.clip(M.W["#skin"] * 1.5 - .25, 0, 1), 8)
     ends = np.where((of_line < .24 * unit) & (M.W["#skin"] > .5), np.minimum(ends, -.01), ends)
@@ -901,6 +904,9 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     p.parts = cloth.parts(body, W._lab(face_colours(body)), likes[1][1], joints, height, wear, log)
     p.parts_near = ["skin", "hair", "clothes"], np.where(hair_ > np.maximum(bare_, .4), 1, np.where(bare_ > .4, 0, 2))
     play.rested([h.face, HM, *(m for m in p.meshes.values() if m.keys)], rest)
+    h.tucked()
+    if "lashes" in p.meshes and p.meshes["lashes"].divide == 0:
+        finish.before(p.meshes["lashes"], h.face.P, h.skin, balls, face.wide)
     log(f"a face of {len(h.face.F)}, a head of {len(HM.F)}, a body of {len(body.F)} faces")
     return p, {"face": h.face, "head": HM, "figure": body, **{k: v.mesh for k, v in ours.items()}, **p.meshes}, sk, face
 
