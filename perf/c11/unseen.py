@@ -149,16 +149,17 @@ def load():
                      others=round(max(0, os.cpu_count() - (looks[-1][1]-looks[0][1])/wall - ours/wall), 2), thread=round(thread/wall, 2))
 
 
-def shot(source, directory, env, size, watched=False, flags=(), lean=False):
+def shot(source, directory, env, size, watched=False, flags=(), lean=False, once=False):
     """One shot's reading. What fails is its result, beside whatever came before it. At 4K only the videos: a heavy film is hours.
     With `watched` one more video like the timed two is made while load() looks on, and `lean` leaves out the video of 8 bits. `flags` go to `palladion master`.
+    `once`: only the first video, by a daemon that has made others, for a film whose every video takes many minutes.
     What is said over it nobody has recorded: `--rehearse` has silence of an estimated length for each sentence, and does nothing to a silent shot."""
     from . import film
     row, script = {}, directory/"scene.py"
     shutil.copytree(source, directory)
     whole = lambda r: {k: r[k] for k in ("wall_s", "plan_s", "draw_s", "join_s", "rendered", "kept")}
     try:
-        if size in WHOLE:
+        if size in WHOLE and not once:
             row["nothing"] = whole(film.finish(script, directory/"out", env, size, "--rehearse"))
         else:
             done = subprocess.run([sys.executable, script, "--build", "--rehearse", "--out", directory/"out"], env=env, capture_output=True, text=True, timeout=1800)
@@ -167,8 +168,10 @@ def shot(source, directory, env, size, watched=False, flags=(), lean=False):
         shutil.copytree(directory/"out", kept, ignore=shutil.ignore_patterns("*.mp4"))
         package, = [p for p in (kept/"scene.film.json", kept/"scene.pldn") if p.exists()][:1]
         row["package"] = package.name
-        if size not in WHOLE or flags:  # what the command made was made without them
+        if size not in WHOLE or flags or once:  # what the command made was made without them
             row["first"] = video(package, directory/"master.mp4", env, size, *flags)
+            if once:
+                return row
         # The command, or that one, made this very video in this daemon, so each of these is a later one.
         row["masters"] = [video(package, directory/"master.mp4", env, size, *flags) for _ in range(2)]
         if watched:
@@ -208,7 +211,7 @@ def warm(directory, size, blobs):
                 shutil.copytree(made, compiled, dirs_exist_ok=True)
 
 
-def read(which, directory, sizes, names=None, watched=False, sharp=False, lean=False, edges=None):
+def read(which, directory, sizes, names=None, watched=False, sharp=False, lean=False, edges=None, once=False):
     from . import film
     chosen = json.loads((SETS/which/"set.json").read_text())
     if names:
@@ -224,7 +227,7 @@ def read(which, directory, sizes, names=None, watched=False, sharp=False, lean=F
             for name in chosen["shots"]:
                 own = Path(env["TMPDIR"])/"own"/name  # a script may keep its work in the system's temporary directory: its first run finds nothing there
                 own.mkdir(parents=True)
-                rows[name] = shot(SETS/which/name, at/name, dict(env, TMPDIR=str(own)), size, watched, flags, lean)
+                rows[name] = shot(SETS/which/name, at/name, dict(env, TMPDIR=str(own)), size, watched, flags, lean, once)
                 save()
                 print(size, name, json.dumps(rows[name]), flush=True)
             made = [n for n, row in rows.items() if size in WHOLE and len(row.get("masters", ())) == 2]
@@ -535,6 +538,7 @@ if __name__ == "__main__":
     p.add_argument("--sharp", action="store_true", help="without the motion blur that a finished video's 3D has from the forty-eighth on: beside readings from before it")
     p.add_argument("--edges", choices=("samples", "areas", "every"), help="how sharp frames have the edges of solids, from the fifty-second on; a video's default is samples")
     p.add_argument("--lean", action="store_true", help="without the video of 8 bits and the one after all the other shots: half the time")
+    p.add_argument("--once", action="store_true", help="only the first video of each, by a daemon that has made others: for films of many minutes")
     p = sub.add_parser("pictures", help="untimed: a reading's flat pictures against the exact area")
     p.add_argument("directory", type=Path)
     p.add_argument("--jobs", type=int, default=6)
@@ -556,7 +560,7 @@ if __name__ == "__main__":
         for family, topics in draw(args.tree, args.used).items():
             print(family, *topics, sep="\n  ")
     elif args.command == "read":
-        read(args.set, args.directory.resolve(), args.sizes, args.shots, args.load, args.sharp, args.lean, args.edges)
+        read(args.set, args.directory.resolve(), args.sizes, args.shots, args.load, args.sharp, args.lean, args.edges, args.once)
     elif args.command == "pictures":
         pictures(args.directory.resolve(), args.jobs, args.shots)
     elif args.command == "pack":

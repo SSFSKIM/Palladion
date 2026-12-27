@@ -277,7 +277,7 @@ def test_a_shots_first_video_is_another_daemons_who_finds_what_stands_in_for_its
     monkeypatch.setattr(film, "finish", lambda *a: None)
     monkeypatch.setattr(executor, "stop_private", lambda program, env: stopped.append(env["PALLADION_RUNTIME_DIR"]))
 
-    def shot(source, directory, env, size, watched, flags, lean):
+    def shot(source, directory, env, size, watched, flags, lean, once):
         silence = Path(env["PALLADION_BLOB_ROOT"])/directory.name
         silence.parent.mkdir(exist_ok=True)
         silence.write_text("")
@@ -295,6 +295,15 @@ def test_a_shots_first_video_is_another_daemons_who_finds_what_stands_in_for_its
     assert [(r["used"]["seconds"], r["first"]["seconds"]) for r in rows.values()] == [(2., 5.), (4., 6.)]
     unseen.read("9", tmp_path/"lean", ["1920x1080"], lean=True)
     assert [name for name, _ in said[6:]] == ["a", "b"]  # only the other daemon's
+
+
+def test_a_film_of_many_minutes_can_be_read_by_its_first_video_alone(tmp_path, monkeypatch):
+    (tmp_path/"heavy").mkdir()
+    (tmp_path/"heavy/scene.py").write_text("import sys, pathlib\nassert '--build' in sys.argv\nout = pathlib.Path(sys.argv[sys.argv.index('--out')+1])\nout.mkdir()\n(out/'scene.pldn').write_text('')\n")
+    made = []
+    monkeypatch.setattr(unseen, "video", lambda package, out, env, size, *flags: made.append((package.parent.name, out.name)) or dict(seconds=617.))
+    assert unseen.shot(tmp_path/"heavy", tmp_path/"kept", dict(os.environ), "1920x1080", watched=True, once=True) == dict(package="scene.pldn", first=dict(seconds=617.))
+    assert made == [("written", "master.mp4")]
 
 
 def test_the_page_says_which_shots_the_others_before_them_slow():
