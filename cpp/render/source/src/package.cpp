@@ -643,7 +643,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
       cuts_(kept.cuts ? kept.cuts : std::make_shared<cuts::Faced>()) {
   if (!registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("a frame is made with a registry, preset settings and a resident store");
-  if (registry_->kind(kept::kLightKept) && !roots_.ids && !roots_.samples) lit_ = std::make_shared<LitScenes>(registry_, preset_, store_, cuts_);
+  if (registry_->kind(kept::kLightKept) && !roots_.ids && !roots_.sums) lit_ = std::make_shared<LitScenes>(registry_, preset_, store_, cuts_);
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
     outlines_ = kept.outlines ? std::move(kept.outlines) : std::make_shared<coverage2d::OutlineStore>();
     paths_ = kept.paths ? std::move(kept.paths) : std::make_shared<coverage2d::bin::PathStore>();
@@ -837,11 +837,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                        const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
         std::vector<std::array<std::optional<graph::NodeRef>, 2>> by_node;
         for (const shadows::CastScenes& s : add_casters(b)) by_node.push_back({s.opaque, s.translucent});
-        return ((*lit).*made)(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node);
+        return made(*lit, b, formulas, surfaces, shares, around, materials, step, light, whole, by_node);
       };
     };
-    if (registry_->kind(sky::kSkyMirror)) roots.mirrored = along(&sky::Lit::mirror);
-    if (const std::string by = registry_->kind(traced::kLightArrived) ? preset.group(traced::kLightArrived) : ""; !by.empty()) {
+    if (registry_->kind(sky::kSkyMirror)) roots.mirrored = along([](sky::Lit& l, auto&&... of) { return l.mirror(of...); });
+    if (const std::string_view by = registry_->kind(traced::kLightArrived) ? preset.group(traced::kLightArrived) : std::string_view(); !by.empty()) {
       things = traced::Things::of(description, mesh_bytes);
       if (!things->seen) things.reset();
       else roots.arrived = [&, ways = traced::paths_of(by)](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
@@ -852,7 +852,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         return lit->arrived(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node, found);
       };
     } else if (registry_->kind(sky::kGather)) {
-      roots.arrived = along(&sky::Lit::arrived);
+      roots.arrived = along([](sky::Lit& l, auto&&... of) { return l.arrived(of...); });
     }
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
