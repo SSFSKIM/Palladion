@@ -54,7 +54,7 @@ def probe_video(path: str | Path, *, decode: bool = True) -> dict:
                    if p["stream_index"] == video["index"] and "D" not in p.get("flags", "") and "pts_time" in p)
     frames = int(video.get("nb_read_frames") or video["nb_frames"]) if decode else len(times)
     irregular = irregularities(times, rate, video)
-    shown = {"turned": _turned(video), "square": Fraction(video.get("sample_aspect_ratio", "1:1").replace(":", "/").replace("0/1", "1")),
+    shown = {"turned": _turned(video), "square": _aspect(video),
              "uneven": _uneven(times, rate), "starts": times[0] if times else Fraction(0), "lasts": times[-1] - times[0] if times else Fraction(0),
              "steps": sorted(b - a for a, b in zip(times, times[1:])),
              "sound_starts": Fraction(audio["start_time"]) if audio is not None and "start_time" in audio else None}
@@ -87,6 +87,12 @@ def has_alpha(pix_fmt: str) -> bool:
 
 def _uneven(times: list[Fraction], rate: Fraction) -> bool:
     return any(abs((t - times[0]) * rate - n) > Fraction(45, 100) for n, t in enumerate(times))
+
+
+def _aspect(video: dict) -> Fraction:
+    """A pixel's width over its height; 0:1 is how a file says that it states none."""
+    stated = video.get("sample_aspect_ratio", "1:1")
+    return Fraction(1) if stated == "0:1" else Fraction(stated.replace(":", "/"))
 
 
 def _turned(video: dict) -> Fraction:
