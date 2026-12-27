@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import ast
+import importlib
 import inspect
 import json
 import math
 import subprocess
+import textwrap
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -76,6 +80,47 @@ def test_no_private_method_of_a_figure_has_the_name_of_one_of_every_object(kind)
     pairs = [(n, a, b) for n in names if (a := first(n, kind)) is not (b := first(n, P.Mobject)) and b is not None]
     methods = [(n, a, *f) for n, a, b in pairs if all(map(inspect.isfunction, f := (plain(vars(a)[n]), plain(vars(b)[n]))))]
     assert methods and not [f"{a.__name__}.{n}" for n, a, ours, theirs in methods if takes(ours) != takes(theirs)]
+
+
+def test_no_field_of_a_figure_has_the_name_of_one_that_the_core_keeps_on_any_object() -> None:
+    """It would be read in that one's place, without a word: what a head stands on as how it stands before the camera. The core puts its own on an object from outside,
+    or by the object's `__dict__`."""
+    here = Path(P.__file__).parent
+    for f in (here / "rig").glob("*.py"):
+        importlib.import_module(f"palladion.rig.{f.stem}")
+    kinds, todo = {}, [P.Mobject]
+    while todo:
+        todo += todo.pop().__subclasses__()
+        kinds |= {(c.__module__, c.__name__): c for k in todo for c in k.__mro__ if c.__module__.startswith("palladion.rig.") and ".tests." not in c.__module__}
+
+    def of(node) -> str:
+        return getattr(getattr(node, "value", None), "id", "")
+
+    def targets(tree) -> list:
+        return [t for n in ast.walk(tree) for t in (n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else ())]
+
+    def whose(node) -> bool:
+        return isinstance(node, ast.Attribute) and node.attr == "__dict__" or isinstance(node, ast.Call) and getattr(node.func, "id", "") == "vars"
+
+    ours, core = {}, {}
+    for c in kinds.values():
+        for t in targets(ast.parse(textwrap.dedent(inspect.getsource(c)))):
+            for x in t.elts if isinstance(t, ast.Tuple) else [t]:
+                if of(x) == "self":
+                    ours.setdefault(x.attr, c.__name__)
+    for f in (here / "mobject").glob("*.py"):
+        if f.name == "animate.py":  # which asks what is said in a chain, and not an object
+            continue
+        tree = ast.parse(f.read_text())
+        found = [x.attr for t in targets(tree) for x in (t.elts if isinstance(t, ast.Tuple) else [t]) if isinstance(x, ast.Attribute) and of(x) not in ("self", "")]
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Subscript) and whose(n.value):
+                found.append(getattr(n.slice, "value", None))
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "pop", "setdefault") and whose(n.func.value):
+                found.append(getattr(n.args[0], "value", None))
+        core |= {n: f.name for n in found if isinstance(n, str) and n.startswith("_") and not n.startswith("__")}
+    assert {"_stands", "_distance", "_was", "_copy_of", "_restood", "_edge"} <= core.keys() and "_carried_by" in ours
+    assert not [f"{ours[n]}.{n}, as in mobject/{core[n]}" for n in sorted(core.keys() & ours.keys())]
 
 
 def test_the_figure_stands_as_it_was_drawn() -> None:

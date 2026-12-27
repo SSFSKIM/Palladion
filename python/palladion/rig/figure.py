@@ -129,7 +129,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         self._aims: dict[str, ValueTracker] = {}  # and what each hand's own turn is told against, of those that hold something at some time
         self._on_held: dict[tuple, Pair] = {}  # where a hand is on a thing that some hand holds
         self._kept_as: dict[str, float] = {}  # and of a copy, what the hands are turned against in which the original has something
-        self._copy_of = weakref.ref(self)  # the figure that a copy was made of, until it is one of its own
+        self._copied_from = weakref.ref(self)  # the figure that a copy was made of, until it is one of its own
         self._turns: Mapping = {}  # how far each joint turns what hangs from it, as the expressions are made
         self._sole, self._limbs = sole if sole is None or isinstance(sole, Sole) else Sole(*sole), None
         super().__init__(key=key, **layer)
@@ -151,7 +151,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
 
     # -- what it is made of --------------------------------------------------------------
     _TYPE = "Rig"
-    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_lands", "_aims", "_on_held", "_kept_as", "_copy_of")
+    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_lands", "_aims", "_on_held", "_kept_as", "_copied_from")
 
     def _copied(self) -> None:
         super()._copied()

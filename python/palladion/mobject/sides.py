@@ -62,7 +62,7 @@ def gone_round(thing, camera) -> tuple | None:
     thing._seen_camera = weakref.ref(camera) if moves else None
     if not moves:
         return None
-    first, trackers = whole.__dict__.get("_world_stands"), thing.__dict__.get("_laid_out", ())
+    first, trackers = whole.__dict__.get("_stands"), thing.__dict__.get("_laid_out", ())
     laid = None
     if first is not None and first.at is None:  # as the film opens
         laid = starts([_far(whole, base=True), *_pose(camera)])
@@ -94,7 +94,7 @@ def _camera(thing):
 
 def _far(whole, base: bool = False):
     """How far off it is said to be, now or as the film opens."""
-    tracker = None if whole is None else whole.__dict__.get("_world_distance")
+    tracker = None if whole is None else whole.__dict__.get("_distance")
     return 0.0 if tracker is None else fold(tracker.base) if base else tracker.node.read("value", 0)
 
 

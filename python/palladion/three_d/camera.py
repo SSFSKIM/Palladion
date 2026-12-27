@@ -51,7 +51,7 @@ _PASSING = 40  # px, how wide a far light may grow while two things that are to 
 def _seen_point(of):
     """A point of the scene, as numbers or as it is at each moment: a point, or an object's centre."""
     if isinstance(of, Mobject):
-        if of.__dict__.get("_world_stands") is not None:
+        if of.__dict__.get("_stands") is not None:
             raise NotImplementedError(f"look_at={of!r}: the camera looks at a place in the world, and a drawing at a distance "
                                       "faces it wherever it looks. To move the picture over it, write `camera.frame.animate."
                                       "move_to(...)`; to go towards it, `camera.animate.travel(...)`; to have it sharp, focus=it")

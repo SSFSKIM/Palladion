@@ -113,7 +113,7 @@ class Head(Acting):
         size, form = math.sqrt(abs(np.linalg.det(s.M))), s.view.form
         self._eyes_at = np.mean([s.place(n, 0.0) for n in ("right eye", "left eye") if n in self._where and seen.index(s) in self._where[n]] or [s.M @ form.centre + s.t], axis=0)
         self._far = BESIDE * 2 * size * float(form.radii[0])
-        ends = (-100.0, 100.0) if any(abs(v.at) > math.pi / 2 + HOLDS for v in seen) else tuple(end(held_to(v.at, v.view._edge, HOLDS)[k] for v in seen) for k, end in enumerate((min, max)))
+        ends = (-100.0, 100.0) if any(abs(v.at) > math.pi / 2 + HOLDS for v in seen) else tuple(end(held_to(v.at, v.view._edge_at, HOLDS)[k] for v in seen) for k, end in enumerate((min, max)))
         self._round_by = ends, (-.4, .4)
         self._acts(first.features, {n: e for v in views[::-1] for n, e in v.expressions.items()}, s.M @ form.centre + s.t, size * form.radii, self._eyes_at,
                    max(v.alive for v in views) if alive is None else alive, turn=seen[0].at, nod=float(first.form.view[1]))
@@ -193,7 +193,7 @@ class Head(Acting):
     @property
     def _shows_sides(self) -> bool:
         """A head by itself does. One on a figure stays as that is drawn, from one side."""
-        return self._several and self._stands is None
+        return self._several and self._carried_by is None
 
     def _seen_middle(self) -> tuple:
         (x, y), read = self._centre, self.node.read_world
@@ -267,7 +267,7 @@ class Head(Acting):
         at, stands = self._kept("at", turn.x, turn.y), self._kept("stands", *stands)
         self._turn_body(Turn(yaw, pitch, roll, *at), stands)
         # Shoulders that are drawn in one with a view are as they are drawn when it is seen from its own side, and turn as far as the others do.
-        whole = self._body is None and self._stands is None and any(s.shoulders for s in self._sides)
+        whole = self._body is None and self._carried_by is None and any(s.shoulders for s in self._sides)
         body, = self._kept("body", fold(self._body_turned(own.yaw) + goes)) if whole else (0.0,)
         lean, = self._kept("lean", leaning(yaw, pitch, roll))
         # Straight ahead is the middle of an eye that is seen from the front and its front edge from the side, and between them in between.
@@ -379,10 +379,10 @@ class Head(Acting):
     # -- in a figure -----------------------------------------------------------------------
     def _stand_on(self, body: Place, head: Place) -> None:
         super()._stand_on(body, head)
-        M, t = self._stands[2:]
+        M, t = self._carried_by[2:]
         for s in self._sides:
             if s.view._collar is not None:
-                s.view._stands = body, head, M @ s.M, M @ s.t + t
+                s.view._carried_by = body, head, M @ s.M, M @ s.t + t
 
 
 class _Seen(NamedTuple):
