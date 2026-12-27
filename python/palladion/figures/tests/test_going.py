@@ -189,6 +189,38 @@ def test_one_that_walks_flies_where_its_way_goes_up(pld_ir, tmp_path):  # noqa: 
     values(s, tmp_path, pld_ir)
 
 
+def test_what_a_height_is_said_of_is_the_scene_and_the_ground_has_the_rest():
+    rises, high = lambda x, y: -.1 * y, lambda way: way.far[0][2]
+    f = walks_and_flies()
+    go = lambda to, f=f, **more: P.Walk(f.copy(), to=to, **{"ground": rises, **more})._way  # noqa: E731
+    assert high(go((0, -5, 1))) == pytest.approx(1) and high(go((0, -5), flies=True)) == pytest.approx(.5) and high(go((0, -5, .5), flies=True)) == pytest.approx(.5)
+    way = go((0, -8, .8), through=[(0, -4, 3)])
+    assert np.interp(4, -way.rows["place", "y"], way.rows["place", "z"]) == pytest.approx(3, abs=.02)
+    on = walks_and_flies().shift((0, 0, 1))  # one that begins on a post knows how high it stands on the ground
+    assert high(go((0, -5), on, flies=True, ground=lambda x, y: 0.0)) == pytest.approx(-1)
+    kite = lambda **more: P.Walk(bird().shift((0, 0, 1)), ground=rises, **more)._way  # noqa: E731  one that always flies goes on as high over the ground
+    assert high(kite(to=(0, -5, 1.2))) == pytest.approx(.2) and high(kite(to=(0, -5))) == pytest.approx(.5) and high(kite(by=5)) == pytest.approx(.5)
+    over = P.Walk(bird().shift((0, 0, .3)), to=(0, -6, .3), ground=lambda x, y: np.exp(-(y + 3) ** 2))._way
+    assert np.interp(3, -over.rows["place", "y"], over.rows["place", "z"]) + .3 > 1.1 and high(over) == pytest.approx(0)
+
+
+def test_places_on_the_way_may_come_one_by_one():
+    f = walks_and_flies()
+    through = [(0, -1, 1.5), (1, -3, 1.2)]
+    one, other = (P.Walk(f.copy(), to=(1, -5, 0), through=t)._way for t in (through, iter(through)))
+    assert one.rows["place", "z"].max() == pytest.approx(1.5, abs=.01) and np.array_equal(one.rows["place", "z"], other.rows["place", "z"])
+
+
+def test_one_that_stands_on_one_leg_takes_off_too():
+    bones = {"body": (0, 0, .5), "left wing": ("body", (.1, 0, .6)), "right wing": ("body", (-.1, 0, .6)), "thigh": ("body", (0, 0, .45)), "shin": ("thigh", (0, .06, .24)), "toe": ("shin", (0, 0, .02))}
+    parts = {"body": P.Sphere((0, 0, .5), .15), "toe": P.Box(.06, .1, .03).move_to((0, -.03, .015)), **{f"{s} wing": P.Box(.8, .3, .02).move_to((.5 * x, .05, .6)) for s, x in (("left", 1), ("right", -1))}}
+    f = P.Figure.made("weathercock", bones, parts=parts, limbs={"foot": {"bones": ("thigh", "shin", "toe"), "stands": True, "bends": "back"}}, sides=["left", "right"], body={"hips": "body"},
+                      own={"opens": ["* wing ~turn.y -.2"], "flaps": ["* wing ~turn.y -.6"]}, goes={"flies": {"opens": "opens", "pace": 3, "beats": {"flaps": {"seconds": .4}}}})
+    way = P.Walk(f.copy(), to=(0, -3, 1))._way
+    assert way.far[0] == pytest.approx((0, -3, 1)) and np.ptp(way.rows["word", "flaps"]) > 1.2 and not hasattr(way, "leaps")
+    assert len(P.Walk(f.copy(), to=(0, -3))._way.leaps) > 1  # on the ground it hops
+
+
 def test_a_card_that_says_what_is_not_there():
     for goes, says in ({"rolls": ["x"]}, "no bone 'x'"), ({"swims": 1}, "swims"), ({"beats": {"flaps": .3}}, "flaps"):
         f = P.Figure.made("one", {"a": (0, 0, 0)}, parts={"a": P.Box()}, goes=goes)

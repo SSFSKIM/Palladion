@@ -462,7 +462,7 @@ def posed(path, card, said):
 
 
 @pytest.mark.parametrize("body", WINGED)
-@pytest.mark.parametrize("seed, turned, root", [(0, 0, None), (1, -40, None), (2, -40, "tail 1")])
+@pytest.mark.parametrize("seed, turned, root", [(0, 0, None), (1, -40, None), (2, -40, "tail 1"), (3, 0, "left wing 5"), (4, 0, "right wing 3")])
 def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(tmp_path, body, seed, turned, root):
     b = held_out(body)
     c, s = np.cos(np.radians(turned)), np.sin(np.radians(turned))
@@ -485,6 +485,29 @@ def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(
     up, down = (posed(path, card, {"wings open": 1, "flaps": v})[0][wing > 0.9][:, 2] for v in (1, -1))
     assert up.max() > points[wing > 0.9][:, 2].max() + 0.1 * span and down.min() < points[wing > 0.9][:, 2].min() - 0.1 * span
     assert set(card["goes"]["flies"]) == {"opens", "with", "beats", "pace"} and card["places"]["left wing's tip"][1] == pytest.approx(span / 2, rel=0.25)
+
+
+@pytest.mark.parametrize("body, root", [("bird", None), ("four-legged", None), ("bird", "right wing 4")])
+def test_a_bone_that_both_wings_hang_from_is_the_trunks(tmp_path, body, root):
+    how = dict(extent=list(WINGED[body]), wings=2, parameters={"wings": 2, "level": "rest"})
+    without = places(tmp_path / "out" / run(tmp_path, rig(body, 5, stray=False, of=held_out(body)), body, **how)["main"])
+    b = held_out(body)
+    one, other = (np.array(b.bones[f"{s} wing 2"][1]) for s in ("left", "right"))
+    spine = b.bones["left wing 2"][0]
+    b.bones["girdle"] = spine, tuple((one + other) / 2 + (0, 0, 0.06))
+    for s in ("left", "right"):
+        b.bones[f"{s} wing 2"] = "girdle", b.bones[f"{s} wing 2"][1]
+    for s in b.skins.values():
+        for w in s.weights:
+            if spine in w:
+                w[spine], w["girdle"] = w[spine] / 2, w[spine] / 2
+    done = run(tmp_path, rig(body, 5, stray=False, of=b, root=root), body, **how)
+    assert done["ok"], done
+    g = Glb.read(tmp_path / "out" / done["main"])
+    above = {g.doc["nodes"][c].get("name"): n.get("name") for n in g.doc["nodes"] for c in n.get("children", ())}
+    assert above["left wing 1"] == above["right wing 1"] and above["left wing 1"].startswith(("spine", "hips"))
+    at = places(tmp_path / "out" / done["main"])
+    assert all(at[n] == pytest.approx(without[n], abs=0.04 if root else 0.01) for n in without if " wing " in n)  # as if there were none
 
 
 def test_what_has_wings_stands_on_its_feet_and_not_on_a_wing_too():

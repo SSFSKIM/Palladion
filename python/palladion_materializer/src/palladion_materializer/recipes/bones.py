@@ -465,14 +465,19 @@ def _on_legs(tree: Tree, body: str, wings: int = 0) -> tuple[Tree, dict[int, str
     nose = _foremost(tree, others) if others else -1
     if nose < 0 or P[nose, 1] > np.mean([P[f[0], 1] for f in two[-1]]) + 0.05 * tree.size:
         raise NotFound("none goes on to its head")
-    if wings:
-        tree = _hung_on(tree, tree.way(two[0][0][0], nose), tips, [f for pair in two for f in pair])
     hips = tree.between(two[0][0][0], two[0][1][0], nose)
     if any(hips in f for pair in two for f in pair) or hips == nose:
         raise NotFound("its hind legs meet nowhere")
     if pairs == 2 and all(tree.between(two[1][k][0], hips, nose) == hips for k in range(2)):
         raise NotFound("all four legs hang from one bone: no back between them")
+    root, inner = tree.parents.index(-1), set()
     tree = tree.hung_by(hips)
+    if wings:
+        neck = tree.path(hips, nose)
+        if tree.parents[root] in (hips, *neck) and any(root in tree.up(e) for e in tips):
+            tree.places[root] = P[root]  # a wing's own first bone begins at the shoulder still
+        inner = _inner(tree, neck, tips, root)
+        tree = _hung_on(tree, neck, inner, tips, [f for pair in two for f in pair])
     P = tree.places
     said = {hips: "hips"}
     legs = set()
@@ -518,6 +523,7 @@ def _on_legs(tree: Tree, body: str, wings: int = 0) -> tuple[Tree, dict[int, str
         for k, b in enumerate(its, 1):
             said[b] = f"{name} {k}"
     said[head] = "head"
+    legs |= inner - set(said)  # these get no name, so that they go to the trunk
     for (side, _), e in zip(SIDES, tips):
         its = [b for b in tree.up(e) if b not in said and b not in legs][::-1]
         if len(its) < 2:
@@ -572,14 +578,24 @@ def _beside(tree: Tree, e: int, tip: int, foot: int) -> bool:
     return bool(abs(tree.places[parts, 0] - (tree.low[0] + tree.high[0]) / 2) > 0.3 * out[-1])
 
 
-def _hung_on(tree: Tree, trunk: list[int], tips: list[int], feet: list[list[int]]) -> Tree:
-    """The same with what hangs from its trunk beside a wing (the feathers next to the body, which a rigger gives a bone by itself) on the wing's first bone."""
+def _inner(tree: Tree, neck: list[int], tips: list[int], root: int) -> set[int]:
+    """The bones between its trunk and its wings that are neither wing's: a girdle, which both hang from; and where the file has its ``root`` further out in a wing,
+    the first one off the trunk, which begins at the spine then and has the skin of the breast. ``neck``: from its hips, where the tree hangs, to its nose."""
+    out = set.intersection(*(set(tree.up(e)) for e in tips))
+    off = [b for b in tree.up(root) if b not in out and b not in neck]
+    return out | {b for b in off[-1:] if b != root and any(b in tree.up(e) for e in tips)}
+
+
+def _hung_on(tree: Tree, neck: list[int], inner: set[int], tips: list[int], feet: list[list[int]]) -> Tree:
+    """The same with what hangs from its trunk beside a wing (the feathers next to the body, which a rigger gives a bone by itself) on the wing's first bone. It hangs from
+    its hips already: in a file that has its root in a wing or behind the trunk these ways go otherwise."""
     P, parents, middle = tree.places, list(tree.parents), (tree.low[0] + tree.high[0]) / 2
     legs = {b for f in feet for e in f for b in tree.up(e)}
-    top, hips = max(P[trunk[-1], 2], P[trunk[-2], 2]), tree.between(feet[0][0], feet[1][0], trunk[-1])
+    hips = tree.parents.index(-1)
+    trunk, top = {hips, *neck, *inner}, max(P[b, 2] for b in [hips, *neck][-2:])
     for (_, sign), tip in zip(SIDES, tips):
         up = tree.up(tip)
-        way = up[: next((k for k, b in enumerate(up) if b in trunk), 0)][::-1]  # the root may lie behind the trunk
+        way = up[: next(k for k, b in enumerate(up) if b in trunk)][::-1]
         if not way:
             raise NotFound("a wing hangs from no part of its back")
         near = 0.4 * sign * (P[way[1], 0] - middle) if len(way) > 1 else 0

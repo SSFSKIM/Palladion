@@ -46,7 +46,7 @@ def scene_of(file: str | Path, body: str | None = None) -> P.Scene:
         from .figures import _made
 
         card = tomllib.loads(beside["card.toml"].read_text()) if "card.toml" in beside else {}
-        _figure(scene, P.Figure(str(_made("it", main.read_bytes(), card, 1.0, {}, None, "it")), alive=0, blinking=0), body)
+        _figure(scene, P.Figure(str(_made("it", main.read_bytes(), card, 1.0, {}, "it")), alive=0, blinking=0), body)
     return scene
 
 
