@@ -5,8 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
-from palladion.figures import grasp, laid
+from palladion.figures import grasp, laid, skin
 from palladion.figures.figure import Figure
 
 from .test_stage import file  # noqa: F401  (a fixture)
@@ -29,16 +30,46 @@ def test_it_goes_with_the_head_wherever_that_turns(file):  # noqa: F811
 
 @pytest.mark.parametrize("place", ["chin", "mouth", "right cheek", "forehead"])
 def test_skin_meets_skin_and_no_finger_goes_in(file, place):  # noqa: F811
+    """No finger goes through a skin from joint to joint, and something of the hand is on it."""
     f = Figure(file)
     if place not in f.card.places or (its := laid.lies(f, "right", place)) is None:
         pytest.skip("no such place, or no skin there")
     F, at, joints = its
     hand, p = f.hand("right"), np.array(f.card.places[place][1:], float)
-    tris = (laid.skin_there(f, f.card.places[place][0], p, laid.NEAR * grasp._long(hand)) - p) @ F + at
-    points = tris.reshape(-1, 3)
-    near = min(float(np.linalg.norm(points - s, axis=1).min()) for f_, a in joints.items() for part in grasp._spots(grasp.places(hand, f_, np.asarray(a)[None, :len(hand.bones[f_])])) for s in part[0])
-    inside = min(float(np.linalg.norm(points - s, axis=1).min()) for s in hand.inside)
-    assert min(near, inside) < .35 * grasp._long(hand)
+    long = grasp._long(hand)
+    tris = laid.skin_there(f, f.card.places[place][0], p, laid.NEAR * long)
+    tris = (tris - p) @ F + at
+    ways = {f_: grasp.places(hand, f_, np.asarray(a)[None, :len(hand.bones[f_])])[0] for f_, a in joints.items()}
+    field = skin.Field(tris, at, 3 * long)
+    assert not {f_ for f_, q in ways.items() if field.through(q[:-1], q[1:]).any()}
+    on = np.linalg.norm(tris[None].mean(2) - np.concatenate([hand.inside, *ways.values()])[:, None], axis=2).min()
+    assert on < .2 * long  # to the middles of triangles as large as a finger
+
+
+def test_a_program_is_made_of_one_that_nobody_has_looked_at(file, pld_ir, tmp_path, monkeypatch):  # noqa: F811
+    """With nothing kept from before, how a hand lies is found as the program is made."""
+    from palladion import results
+
+    monkeypatch.setenv("PALLADION_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(results, "_stores", {})
+    laid.lies.cache_clear()
+    s, girl = P.Scene(fps=24), P.Figure(file, alive=0)
+    s.add(girl)
+    s.play(P.Act(girl, {.5: {"right hand": {"at": "chin"}}}))
+    s.to_wire()
+
+
+def test_skin_is_where_the_rig_has_it_whatever_space_its_mesh_is_kept_in(file):  # noqa: F811
+    f, g = Figure(file), Figure(file)
+    bone, *p = f.card.places["chin"]
+    reach = laid.NEAR * grasp._long(f.hand("right"))
+    X = np.array([[0.0, -1, 0, .3], [1, 0, 0, -.2], [0, 0, 1, .1], [0, 0, 0, 1]])
+    for m in g.file.skins.meshes.values():
+        A = X if m.own is None else m.own[0] @ X
+        m.points, m.own = m.points @ np.linalg.inv(X)[:3, :3].T + np.linalg.inv(X)[:3, 3], (A, np.linalg.inv(A))
+        m.keys = [(*k[:-1], k[-1] @ np.linalg.inv(X)[:3, :3].T) for k in m.keys]
+    a, b = (laid.skin_there(h, bone, np.array(p, float), reach) for h in (f, g))
+    assert np.allclose(a, b, atol=1e-6)
 
 
 def test_a_face_is_left_free():
@@ -69,3 +100,13 @@ def test_a_hand_that_goes_to_another_place_is_held_as_is_usual_there(file):  # n
     act = f.act({0: {"right hand": {"at": "mouth", "point": 1}}, 1: {"right hand": {"at": "mouth", "tilt": .1}}, 2: {"right hand": {"at": "chin"}}})
     drawn = [{c[1][1]: round(float(v[0]), 6) for c, v in act.inputs(np.array([t])).items() if c[0] == "right hand" and isinstance(c[1], tuple) and c[1][0] == "drawing"} for t in (1.0, 2.0)]
     assert drawn[0]["point"] == 1.0 and drawn[1].get("point", 0.0) < .05 and drawn[1]["relaxed"] > .95
+
+
+def test_a_hand_that_was_let_go_comes_anew_and_a_finger_that_is_said_is_added(file):  # noqa: F811
+    f, R = Figure(file), "right hand"
+    hush, side = {R: {"at": "mouth", "point": 1}}, {R: {"at": "right side", "fist": 1}}
+    drawn = lambda act, t: {c[1][1]: float(v[0]) for c, v in act.inputs(np.array([t])).items() if c[0] == R and isinstance(c[1], tuple) and c[1][0] == "drawing"}  # noqa: E731
+    again = drawn(f.act({0: {R: {"at": "mouth"}}, 1: {R: None}, 2: side, 3: {R: {"at": "mouth"}}}, alive=0), 3.4)
+    assert again["relaxed"] > .95 and again.get("fist", 0.0) < .05
+    thumb = drawn(f.act({0: hush, 1: {R: {"at": "chin", "thumb": -.2}}}, alive=0), 1.4)
+    assert thumb["relaxed"] > .95 and thumb["point"] < .05

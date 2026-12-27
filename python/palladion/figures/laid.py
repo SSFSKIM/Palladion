@@ -11,7 +11,7 @@ import numpy
 
 from . import grasp, leaning, limbs, skin
 from . import turns as T
-from .words import HANDS
+from .tape import plainly
 
 #: Where the elbow of a hand is that comes to a place of its body, from the shoulder and by the arm's length: out, to the front, and down; and how much of how high the place is over the shoulder it goes up with it.
 ELBOW, GOES_UP = (.34, .10, -.42), .35
@@ -19,8 +19,8 @@ ELBOW, GOES_UP = (.34, .10, -.42), .35
 COVERS, CRADLES, POINTS = (.30, 0.0), (.10, .85), .72
 #: Places that stand out, which a hand has between its thumb and its forefinger, and how it is turned there: how much of its fingers' way is up, for as much to the other side, and how much of the palm looks up, for as much back.
 STAND_OUT, CRADLED = ("chin",), (.55, .75)
-#: How far around a place its skin says where it looks, and how far around it there may be skin that its fingers close on, and that the hand comes on, by hands' lengths; and how far a finger lies in it, by how thick it is, as flesh gives.
-AROUND, NEAR, MEETS, GIVES = .45, 2.6, 1.3, .22
+#: How far around a place its skin says where it looks, and how far around it there may be skin that its fingers close on, and that the hand comes on, by hands' lengths; how far a finger lies in it, by how thick it is, as flesh gives; and how far off it, by hands' lengths, one is that doesn't lie on it.
+AROUND, NEAR, MEETS, GIVES, OFF = .45, 2.6, 1.3, .22, .45
 
 #: How far a hand goes round about its place so that it is over neither an eye nor the mouth, in radians; how much of the lower arm counts for that, and how far from the hand's middle line one of them is wholly hidden and wholly free,
 #: by hands' lengths; and how much counts, against all of that way round: an eye that is hidden, a mouth, and an elbow that is an arm's length over its shoulder.
@@ -35,15 +35,18 @@ def skin_there(figure, bone: str, at, reach: float) -> numpy.ndarray | None:
     for name, m in figure.file.skins.meshes.items():
         if name in c.hidden:
             continue
-        P, (sizes, corners, _) = figure.file.skins.points(name, figure._at_rest, "cage")[0], figure.file.skins.cage(name)
+        with plainly():
+            P, (sizes, corners, _) = figure.file.skins.points(name, figure._at_rest, "cage")[0], figure.file.skins.cage(name)
+        P = P if m.own is None else P @ m.own[0][:3, :3].T + m.own[0][:3, 3]
         first = numpy.repeat(numpy.cumsum(sizes) - sizes, sizes)
         k = numpy.arange(len(corners))
         k = k[(k - first > 0) & (k - first < numpy.repeat(sizes, sizes) - 1)]
         these = numpy.stack([corners[first[k]], corners[k], corners[k + 1]], 1)
-        if m.n == len(P):
-            off = numpy.isin(m.weight_group, [i for i, g in enumerate(m.meta["groups"]) if g in arms or g in hangs])
-            much = numpy.bincount(m.weight_point[off], m.weight[off], m.n) / numpy.maximum(numpy.bincount(m.weight_point, m.weight, m.n), 1e-9)
-            these = these[much[these].max(1) < .5]
+        off = numpy.isin(m.weight_group, [i for i, g in enumerate(m.meta["groups"]) if g in arms or g in hangs])
+        much = numpy.bincount(m.weight_point[off], m.weight[off], m.n) / numpy.maximum(numpy.bincount(m.weight_point, m.weight, m.n), 1e-9)
+        much = much if len(P) % m.n == 0 else much[~m.hidden]
+        much = numpy.tile(much, len(P) // len(much))  # of cloth that has a thickness both sides
+        these = these[much[these].max(1) < .5]
         tris = P[these]
         out.append(tris[numpy.linalg.norm(tris - at, axis=2).min(1) < reach])
     out = numpy.concatenate(out) if out else numpy.zeros((0, 3, 3))
@@ -60,7 +63,11 @@ def lies(figure, side: str, place: str, drawing: str = "relaxed") -> tuple | Non
     """How a hand lies on a place of its own body: its own frame, from its wrist to the place in that, and the joints of its fingers, None of one that is held as a `drawing` says. All as the body is at rest."""
     from .stage import _kept
 
-    return _kept("laid", (figure.file.key, repr(sorted(figure.card.data.get("places", {}).items())), side, place, drawing), lambda: _found(figure, side, place, drawing), ("laid", "leaning", "grasp", "skin", "skins", "figure", "bones", "limbs", "card", "files", "turns"))
+    def found():
+        with plainly():  # numbers, though a program may be being made
+            return _found(figure, side, place, drawing)
+
+    return _kept("laid", (figure.file.key, repr(sorted(figure.card.data.get("places", {}).items())), side, place, drawing), found, ("laid", "leaning", "grasp", "skin", "skins", "figure", "bones", "limbs", "card", "files", "turns"))
 
 
 def _found(figure, side, place, drawing):
@@ -98,7 +105,7 @@ def _found(figure, side, place, drawing):
     if place not in STAND_OUT and drawing != "point":
         way = _leaves_free(_face(figure, place), p, palm, way, at, float(of(hand.flesh[middle][0])[0]), long, (p[2] - shoulder[2]) / arm)
     F = numpy.stack([way, numpy.cross(palm, way), palm], 1)
-    task = grasp.Task(skin.Field((tris - p) @ F, numpy.zeros(3), NEAR * long), at, at, numpy.array([0.0, 0.0, -1.0]) @ F)
+    task = grasp.Task(_field((tris - p) @ F, NEAR * long, .04 * long), at, at, numpy.array([0.0, 0.0, -1.0]) @ F)
     held = {f: grasp.row("flat" if drawing == "relaxed" and f != "thumb" else drawing, f, hand) for f in hand.bones}
     spots, thick = [hand.inside], [numpy.zeros(len(hand.inside))]
     for f in fingers:
@@ -111,7 +118,7 @@ def _found(figure, side, place, drawing):
     task.at = at
     joints = None
     if drawing == "relaxed":
-        joints = {f: numpy.concatenate([numpy.asarray(a, float), numpy.zeros(3)])[:3] for f, a in grasp.round_it(task, hand).items()}
+        joints = {f: numpy.concatenate([numpy.asarray(a, float), numpy.zeros(3)])[:3] for f, a in _rests(task, hand).items()}
     return F, at, joints
 
 
@@ -141,9 +148,16 @@ def _leaves_free(face, p, palm, way, at, tip: float, long: float, high: float) -
     return out
 
 
-def _comes_on(tris, spots, thick, fine: float) -> float:
-    """How far before a hand the place is, about which these triangles are, as it comes on them along its palm until the first of its spots meets the skin. By what is seen of them from there alone, so skins that are not
-    closed, that lie in each other or have an inner side do as well."""
+def _rests(task, hand) -> dict:
+    """The joints of the fingers, closed on the skin; one that something keeps off it, hair that hangs over a neck, is as in a loose hand."""
+    angles = grasp.round_it(task, hand)
+    one = grasp.Rows(task.at[None], numpy.eye(3)[None])
+    off = {f: float(one.far(task.field, numpy.concatenate(grasp._spots(grasp.places(hand, f, a[None])), 1)).min()) for f, a in angles.items()}
+    return {f: a if off[f] < OFF * grasp._long(hand) else grasp.row("relaxed", f, hand) for f, a in angles.items()}
+
+
+def _seen(tris, fine: float) -> tuple:
+    """What a hand sees of triangles from before them, along its palm: `(where across it, how far)` of the first skin in each cell that has some."""
     much = numpy.linalg.norm(tris - numpy.roll(tris, 1, 1), axis=2).max(1)
     many = numpy.clip(numpy.ceil(much / fine), 1, 24).astype(int)
     points = [tris.reshape(-1, 3)]
@@ -158,7 +172,13 @@ def _comes_on(tris, spots, thick, fine: float) -> float:
     first = numpy.full(int(wide.prod()), numpy.inf)
     numpy.minimum.at(first, (cell - low) @ numpy.array([wide[1], 1]), q[:, 2])
     here = numpy.nonzero(numpy.isfinite(first))[0]
-    at, z = (numpy.stack([here // wide[1], here % wide[1]], 1) + low) * fine, first[here]
+    return (numpy.stack([here // wide[1], here % wide[1]], 1) + low) * fine, first[here]
+
+
+def _comes_on(tris, spots, thick, fine: float) -> float:
+    """How far before a hand the place is, about which these triangles are, as it comes on them along its palm until the first of its spots meets the skin. By what is seen of them from there alone, so skins that are not
+    closed, that lie in each other or have an inner side do as well."""
+    at, z = _seen(tris, fine)
     out = -numpy.inf
     for s, r in zip(spots, thick):
         d = ((at - s[:2]) ** 2).sum(1)
@@ -166,6 +186,20 @@ def _comes_on(tris, spots, thick, fine: float) -> float:
         if near.any():
             out = max(out, float((s[2] + numpy.sqrt(numpy.maximum(r * r - d[near], 0.0)) - z[near]).max()))
     return out if numpy.isfinite(out) else 0.0
+
+
+def _field(tris, reach: float, fine: float) -> skin.Field:
+    """How far places are from the skin about a place, less than 0 behind what a hand sees of it from before it, whatever the skin's own sides say."""
+    from scipy.spatial import cKDTree
+
+    field = skin.Field(tris, numpy.zeros(3), reach)
+    field.round = []
+    at, z = _seen(tris, fine)
+    grid = numpy.stack(numpy.meshgrid(*(numpy.linspace(a, b, skin.CELLS) for a, b in zip(field.low, field.high)), indexing="ij"), -1).reshape(-1, 3) @ field.ways.T + field.middle
+    d, i = cKDTree(at).query(grid[:, :2])
+    behind = (d < fine) & (grid[:, 2] > z[i])
+    field.values = numpy.where(behind.reshape(field.values.shape), -1.0, 1.0) * numpy.abs(field.values)
+    return field
 
 
 def _looks(tris, p, around: float, inside) -> numpy.ndarray:

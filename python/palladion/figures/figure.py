@@ -2099,6 +2099,7 @@ class Figure:
                     places = {(h, (k, c[1][1], i)): 0.0 for c in {**goals, **usual} if isinstance(c[1], tuple) and c[1][0] == "on" for k, many in (("by", 3), ("held", 4)) for i in range(many)}
                     places = {c: v for c, v in places.items() if any(c in q for q in (first, *keys.values()))}
                     p = keys[t] = Pose({**{c: 0.0 for c in goals}, **places, **how, **usual, **{c: v for c, v in p._says.items() if c != (h, ("off",))}}, p.of)
+                    was[h] = None
                     continue
                 mine = [c for c in p if c in goals]
                 if mine:
@@ -2111,9 +2112,8 @@ class Figure:
                     shape = {}
                     to = next((c for c in mine if p[c] and isinstance(c[1][1].at, str) and c[1][1].at in self.card.places), None)
                     if h in self._controls.hands and to is not None and was.get(h) != to and not (laden is not None and laden(h, t)):  # and its fingers, as it comes there from elsewhere
-                        kind = lambda c: c[0] == h and isinstance(c[1], tuple) and c[1][0] in ("curl", "drawing", "joint")  # noqa: B023, E731
-                        if not any(kind(c) for c in p):
-                            shape = {c: self.stands.get(c, self._controls.value_at_rest(c)) for q in (first, *keys.values()) for c in q if kind(c)}
+                        kinds = {k for k in ("curl", "drawing", "joint") if k != "drawing" or not any(c[0] == h and isinstance(c[1], tuple) and c[1][0] == k for c in p)}  # a finger that is said is added to that
+                        shape = {c: self.stands.get(c, self._controls.value_at_rest(c)) for q in (first, *keys.values()) for c in q if c[0] == h and isinstance(c[1], tuple) and c[1][0] in kinds}
                     keys[t] = Pose({**{c: 0.0 for c in [*(g for g in goals if g not in mine), *usual]}, **shape, **p._says}, p.of)
                     was[h] = next((c for c in mine if p[c]), None)
 
