@@ -161,15 +161,14 @@ TEST_F(Neighbours, AFramesBytesAreTheSameHoweverItIsAskedFor) {
   std::set<std::pair<double, std::int64_t>> records;
   for (std::int64_t f = 0; f < n; ++f) {
     std::set<std::int64_t> own{f % graph::kRecordSets};
-    std::size_t outside = 0;
-    for (const std::int32_t o : graph::kRecordOffsets) {
-      const bool inside = f + o >= 0 && f + o < n;
-      outside += !inside;
-      if (!inside) continue;
-      if (x[std::size_t(f + o)] == x[std::size_t(f)]) own.insert((f + o) % graph::kRecordSets);
-      records.insert({x[std::size_t(f + o)], (f + o) % graph::kRecordSets});
+    std::size_t none = 0;
+    for (const std::int64_t at : frames_beside(*scene, f)) {
+      none += at == graph::kNoFrame;
+      if (at == graph::kNoFrame) continue;
+      if (x[std::size_t(at)] == x[std::size_t(f)]) own.insert(at % graph::kRecordSets);
+      records.insert({x[std::size_t(at)], at % graph::kRecordSets});
     }
-    for (std::int64_t k = 0; outside; ++k) outside -= own.insert(k).second;
+    for (std::int64_t k = 0; none; ++k) none -= own.insert(k).second;
     for (const std::int64_t k : own) records.insert({x[std::size_t(f)], k});
   }
   EXPECT_EQ(works[graph::kRecord], records.size()) << "each record is drawn once for all the frames that read it";
@@ -197,12 +196,40 @@ TEST_F(Neighbours, AnEditOfOneFrameReachesThoseThatReadIt) {
   std::vector<double> x;
   for (int f = 0; f < 12; ++f) x.push_back(-1 + .15 * f);
   const auto before = drawn(placed(x), frames(0, 12));
-  x[5] = 1;
+  x[5] += .1;  // no jump
   const auto after = drawn(placed(x), frames(0, 12));
   std::set<int> changed;
   for (int f = 0; f < 12; ++f)
     if (before.at(std::size_t(f)) != after.at(std::size_t(f))) changed.insert(f);
   EXPECT_EQ(changed, (std::set<int>{2, 4, 5, 6, 8}));
+}
+
+// What jumps shows nothing of where it was, nor before that of where it will be: each still is one picture up to the jump.
+TEST_F(Neighbours, NoFrameHasLightFromAcrossAJump) {
+  eval::test::Package p;
+  const U before = p.frames(8), step = p.frames(1);
+  p.t().root = p.seq({before, step, p.frames(7)});
+  under_a_lamp(p);
+  const U mesh = p.mesh(0);
+  p.base(mesh, P::Translation, constant({-.5, 0, 0}));
+  p.tween(mesh, P::Translation, step, constant({.5, 0, 0}), constant({.5, 0, 0}));
+  const Scene scene = opened(p);
+  ASSERT_TRUE(scene);
+  std::map<std::string, U> works;
+  const auto all = drawn(scene, frames(0, 16), Positions::Frames, &works);
+  ASSERT_EQ(all.size(), 16u);
+  EXPECT_EQ(works[graph::kRecord], 10u) << "each still's five sets";
+  for (std::size_t f = 0; f < 16; ++f) EXPECT_EQ(all[f], all[f < 8 ? 0 : 15]) << f;
+  EXPECT_NE(all[0], all[15]);
+  EXPECT_EQ(drawn(scene, {7}).at(0), all[0]) << "by itself";
+  U first = 0;
+  const auto runs = drawn([&](const auto& store) {
+    auto s = std::make_shared<PackageSource>(std::make_shared<SceneWorkers>(scene), frames(0, 16), registry, preset, store, roots);
+    first = s->frames(0, 0);
+    return s;
+  });
+  EXPECT_EQ(first, 8u) << "up to the jump they are one position";
+  EXPECT_TRUE(runs == all) << runs.size();
 }
 
 TEST_F(Neighbours, AStillViewUnderAMovingLabelHasItsRecordsOnce) {

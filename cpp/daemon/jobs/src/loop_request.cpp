@@ -107,11 +107,6 @@ LoopGpu& loop_gpu() {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = kept_pipelines();
-  // A preview's set is 1.4 GB on an L4, a master's more and the 2D functions' and packages' own come to it: a limit that one build's
-  // sets don't fit under has each new daemon compile for minutes what the last one threw out. Two builds share most of theirs.
-  if (!o.pipelineCache.empty())
-    if (const std::size_t went = let_go_of_old(o.pipelineCache, std::uintmax_t(8) << 30))
-      std::fprintf(stderr, "palladiond: %zu kept pipelines longest not used were let go: %s had more than 8 GB\n", went, o.pipelineCache.c_str());
   o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
@@ -243,6 +238,16 @@ void when_made(const LoopGpu& g, const graph::Pipelines& set, std::uint64_t befo
   });
 }
 
+// Room in the store, once this daemon has added to it: what it made or took is then the last used, and stays. A daemon that finds all
+// it needs takes nothing away. A build's sets for previews and masters are 70 MB on an L4, and two builds share most of theirs.
+void make_room() {
+  const std::string kept = kept_pipelines();
+  if (kept.empty()) return;
+  if (const std::size_t went = let_go_of_old(kept, std::uintmax_t(2) << 30, 24h * 14))
+    std::fprintf(stderr, "palladiond: %zu kept pipelines were let go: longest not used where %s had more than 2 GB, or an older build's not used for "
+                 "two weeks\n", went, kept.c_str());
+}
+
 // A preset's pipelines, on their way since the first request for them, and begun again where one of them was refused.
 std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, const graph::ResolvedPreset& preset) {
   const std::lock_guard l(g.m);
@@ -254,13 +259,23 @@ std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, c
   for (const auto& [_, drawing] : g.drawings)
     for (const auto& [__, other] : drawing.pipelines) base = other.get();
   const std::uint64_t before = g.device->errorCount();
+  const gpu::Device::PipelineCounts first = g.device->pipelineCounts();
   auto set = source::begin_pipelines(*by.plain, preset, *g.device, base, 0, [&g] { return g.presence.idle(); });
   when_made(
       g, *set, before,
-      [&g, size = set->size(), made = set->created(), overlay = std::string(preset.group("engine.overlay2d")),
+      [&g, first, size = set->size(), made = set->created(), overlay = std::string(preset.group("engine.overlay2d")),
        formulas = schema::EnumNameExprEvaluator(preset.table.settings->expr_evaluator)](double seconds) {
-        std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
-                     size, seconds, made, overlay.c_str(), formulas);
+        // The counts are the device's, so what other sets made meanwhile is in them too.
+        const gpu::Device::PipelineCounts now = g.device->pipelineCounts();
+        std::fprintf(stderr,
+                     "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s; the device compiled "
+                     "%llu meanwhile and took %llu from the store\n",
+                     size, seconds, made, overlay.c_str(), formulas, (unsigned long long)(now.compiled - first.compiled),
+                     (unsigned long long)(now.kept - first.kept));
+        if (const auto missed = now.missed - first.missed)
+          std::fprintf(stderr, "palladiond: the store of pipelines doesn't work with this driver: it was given %llu as kept, and compiled them again\n",
+                       (unsigned long long)missed);
+        if (now.compiled != first.compiled) make_room();
       });
   return by.pipelines[groups] = std::move(set);
 }
@@ -753,6 +768,16 @@ std::atomic<bool> next_video{true};  // whether it is expected to be the loop's
 }
 void loop_makes_videos(bool so) { next_video = so; }
 
-Beside loop_beside() { return loop_state().presence.videos() ? Beside::Now : next_video ? Beside::Soon : Beside::No; }
+namespace {
+std::atomic<std::uint32_t> computing{0};
+}  // namespace
+Computing::Computing()
+    : device(*loop_gpu().device),
+      name(std::string(gpu::backendName(device.facts().backend)) + " " + device.facts().adapter + " " + device.facts().driver) {
+  ++computing;
+}
+Computing::~Computing() { --computing; }
+
+Beside loop_beside() { return loop_state().presence.videos() || computing ? Beside::Now : next_video ? Beside::Soon : Beside::No; }
 
 }  // namespace palladion::daemon::jobs::detail

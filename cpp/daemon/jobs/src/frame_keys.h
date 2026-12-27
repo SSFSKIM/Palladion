@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "palladion/eval/loose_curves.h"
+#include "palladion/eval/watch.h"
 #include "palladion/graph/neighbours.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
@@ -58,9 +59,10 @@ struct Shown {
 };
 Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&, const render::source::Blur&);
 // What a picture is cached and drawn once by: `own` itself, unless it is made from the frames beside it (graph/neighbours.h).
-// Then by those too, in the places of graph::kRecordOffsets, one outside the scene (null), or that shares nothing, as the
-// frame itself. So the picture of a still stretch has one name but for its ends. Where they differ the name has the sets of
-// rays of each too (`sets`: render/source's RecordSets, around the frame).
+// Then by those too, in the places of graph::kRecordOffsets, one that it may not read (null, graph::frames_beside), or that
+// shares nothing, as the frame itself. So the picture of a still stretch has one name, but for the frames at its ends that read
+// what moves there. Where they differ the name has the sets of rays of each too (`sets`: render/source's RecordSets, around the
+// frame).
 using Near = std::array<const Shown*, palladion::graph::kRecordOffsets.size()>;
 ir::Hash named(const Shown& own, const Near&, const std::array<std::uint32_t, 5>& sets);
 
@@ -90,6 +92,9 @@ struct PackageFacts {
   std::string wears = {};                 // the first surface that wears a shader (wears_a_shader below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
+  std::string unfinished = {};            // the first simulation that isn't worked out to its end, and how far it is; "": none
+  std::string draft = {};                 // the first that is a draft (Bake.draft); "": none
+  std::vector<std::int64_t> jumps = {};   // eval/watch.h
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand
@@ -134,8 +139,9 @@ Layers3D layers_3d(const schema::ScenePackage&);
 class PlannedFrames {
  public:
   PlannedFrames(const std::shared_ptr<const scene::OpenedScene>& scene)
-      : brought(render::source::brought_by(scene)), sets_(*scene), keys_(std::size_t(scene->duration())), shown_(keys_.size()), told_(keys_.size()),
-        state_(keys_.size()) {}
+      : brought(render::source::brought_by(scene)), sets_(*scene),
+        jumps_(eval::jumps(*scene->container().package()).begin(), eval::jumps(*scene->container().package()).end()), keys_(std::size_t(scene->duration())),
+        shown_(keys_.size()), told_(keys_.size()), state_(keys_.size()) {}
   const render::source::Brought brought;  // render/source's brought_by
   // The name of every frame; one that is not known() is not to be read.
   std::span<const ir::Hash> keys() const { return keys_; }
@@ -156,6 +162,7 @@ class PlannedFrames {
 
   enum : std::uint8_t { kUnknown, kTelling, kKnown };
   const render::source::RecordSets sets_;
+  const std::vector<std::int64_t> jumps_;
   std::vector<ir::Hash> keys_;
   std::vector<Shown> shown_;
   std::vector<std::atomic<std::uint8_t>> told_, state_;  // of shown_, of keys_

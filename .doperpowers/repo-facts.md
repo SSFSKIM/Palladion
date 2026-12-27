@@ -87,6 +87,10 @@ requirements and never relaxes a plan.
     encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
     by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
     `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
+  - `tools/env python3 cpp/gpu/testkit/run_on_processor.py [-R SUITES] [-T CASES]` runs a build's GPU tests on Mesa's processor
+    driver, each case in a process of its own, on any pool machine (`devcloud run --cores 32 …`): no card, no queue for one. Use it
+    before a kernel's first run on a card: a read by a bad address, which hangs a card, ends one process there. It judges what
+    is drawn, not NVIDIA's compiler or its times.
   - `PALLADION_REQUIRE_GPU=1` on every GPU suite run by hand: without it a suite whose device doesn't open skips all of its
     tests and exits 0. On Metal validation is asked for unless told otherwise, and then needs `MTL_DEBUG_LAYER=1` and
     `MTL_SHADER_VALIDATION=1`; with `PALLADION_GPU_API_VALIDATION_ONLY=1` the first alone, which the lit view needs, since
@@ -126,7 +130,7 @@ requirements and never relaxes a plan.
     order and at once, so one that needs a fixed path, a port or the tree is not parallel-safe.
   - A gate job writes Python bytecode under the run's runtime directory (`PYTHONPYCACHEPREFIX`),
     never into the checkout; the gate's own scripts write none (`tools/lib/py`).
-  - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 600 s in
+  - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 1200 s in
     the release build, and 1800 s in the sanitize build and for every test labelled `gpu`
     (`cmake/Palladion.cmake`). ctest ends a
     test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
@@ -494,7 +498,9 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;
    - a head missing any green premerge context;
-   - a head that lacks a commit of `origin/main` touching anything outside `docs/` and the root's `CLAUDE.md`.
+   - a head that lacks a commit of `origin/main` touching anything outside `docs/` and the root's `CLAUDE.md`, unless
+     merging `origin/main` changes nothing in the head but documents that nobody reads (`ci/areas.toml` `[reads]`). So a
+     head that contains the landing before it needs no second run once that one is on `main`.
    It merges with a merge commit pinned to the tested head.
    If `tools/land` stops at `ci/hosts.toml: bad host … or keys ['announce_file']`,
    the checkout predates the gate's announcement on the mini. Merge `main`, which landing needs

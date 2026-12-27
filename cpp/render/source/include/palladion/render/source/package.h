@@ -18,6 +18,7 @@
 #include <tuple>
 #include <vector>
 
+#include "palladion/graph/neighbours.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/residency.h"
@@ -97,6 +98,8 @@ bool has_3d(const scene::FrameDescription&);
 // Whether the frame's picture is made from those at graph::kRecordOffsets too. By its description alone, since a frame that
 // is, is named by what those show as well: where one is outside the scene, by itself in its place.
 bool reads_beside(const scene::FrameDescription&, const Blur&);
+// Which those are, of frame `frame` of the scene (graph::frames_beside).
+std::array<std::int64_t, graph::kRecordOffsets.size()> frames_beside(const scene::OpenedScene&, std::int64_t frame);
 // The set of rays of each frame's record (graph/neighbours.h): the frame's place, modulo graph::kRecordSets, in the item of the
 // timeline that it lies in, so that an edit which lengthens a pause or a play changes the pictures of no other item. What lies
 // between two items counts on from the end of the one before, and so do items shorter than kCounted: each beginning anew, a row
@@ -241,8 +244,8 @@ class FrameMaker final {
 
   // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
   void tell_white(const scene::OpenedScene& scene) const;
-  // A frame it made that has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null outside the
-  // scene. `sets`: RecordSets::around the frame.
+  // A frame it made that has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null where
+  // frames_beside has none. `sets`: RecordSets::around the frame.
   std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames,
                                           const std::array<std::uint32_t, 5>& sets) const;
 
