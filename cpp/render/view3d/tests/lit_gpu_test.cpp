@@ -438,9 +438,7 @@ TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene, ask] : kCases) {
-    // What lies in the air is drawn on Vulkan alone.
-    if (scene.air && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
-    if (scene.air || (ask.margin && dev->deviceClass() != gpu::DeviceClass::VulkanCore)) continue;
+    if (scene.air) continue;
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, scene, ask.width, ask.height);
     const U things = desc->scene3->draw_count + U(desc->scene3->cards.size());
@@ -483,9 +481,7 @@ TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene, ask] : kCases) {
-    // What lies in the air is drawn on Vulkan alone.
-    if (scene.air && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
-    if (scene.air || scene.steps > 1 || (ask.margin && dev->deviceClass() != gpu::DeviceClass::VulkanCore)) continue;
+    if (scene.air || scene.steps > 1) continue;
     for (const bool round : {false, true}) {
       SCOPED_TRACE(std::string(name) + (round ? ", from all round" : ", a lamp"));
       const auto desc = describe(meshes, scene, ask.width, ask.height);
