@@ -30,7 +30,8 @@ def _wire(scene):
 
 
 ROOT = Path(__file__).resolve().parents[4]
-NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUPPORTED").read_text().splitlines()
+NAMES = list(dict.fromkeys(line.split()[0] for listing in ("SUPPORTED", "SUPPORTED_VULKAN")
+                           for line in (ROOT / "examples" / listing).read_text().splitlines()
                            if line.strip() and not line.startswith("#")))
 # sha256 of each scene's wire at the base f5d13d3a0, compiled from the repository's root;
 # None: compiled alone. Each digest is of the wire with schema_version's

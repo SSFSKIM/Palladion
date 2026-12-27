@@ -1827,7 +1827,7 @@ class PresenceMixin:
         the build's solve where the compile can read one, else the one the tree proves; a
         step whose frame neither gives keeps its instant (`canonical`). `skip_equal` leaves
         out a number equal to the value before it."""
-        if prop == "paint_rank" and n.KIND in _NOT_PAINTED:
+        if prop == "paint_rank" and (n.KIND in _NOT_PAINTED or getattr(n, "space", None) is not None):  # a set beside the scene is no picture in it
             return
         two = getattr(type(n), prop).components == 2  # a tracker's
         setattr(n, prop, (base, 0.0) if two else base)
