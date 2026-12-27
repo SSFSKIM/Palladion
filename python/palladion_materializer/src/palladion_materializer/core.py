@@ -1399,7 +1399,7 @@ class Materializer:
                                      shows=[(b, kinds[b]) for b in shows.get(rid, ())], bound_before=bound_now)
             if isinstance(prepared, Outcome):
                 item["would"] = prepared.outcome
-                if prepared.outcome == "waiting" and (costs := self._price(request.get("spec", {}))):
+                if prepared.outcome in ("waiting", "refused") and (costs := self._price(request.get("spec", {}))):
                     item["estimate"] = {"amount": costs, "unit": "USD"}  # what it will cost once what it waits for is there
                 if prepared.code:
                     item["code"] = prepared.code
