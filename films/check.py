@@ -8,7 +8,8 @@ and the loudness of a delivery, the captions say every spoken word once and in o
 seconds shows what the film's own pictures.png shows. DIR gets each film's report, its pictures and what its run
 printed, and films.json with the seconds; the videos stay out of it.
 
-A film with `stills` after its name in SUPPORTED would keep the card for an hour or more as a video. All its scenes are
+The words after a film's name in SUPPORTED are options of its command (`--shutter-angle 180`).
+A film with `stills` there would keep the card for an hour or more as a video. All its scenes are
 built and linted with --strict, and of each scene a picture is drawn every STEP seconds, and its last one: these are
 compared, in 15 to 25 s for seven minutes. No line of speech may have been rehearsed here either. Frames, sound and
 captions are the encoder's, which the films made whole go through. What a film reads from the blob store is put in its
@@ -114,12 +115,13 @@ def changed(small, old, at):
     return [(t, int(n)) for t, n in zip(at, off) if n > SOME]
 
 
-def check(name, whole, out, log, sheet):
+def check(name, how, out, log, sheet):
     """[what is wrong with the film], and its figures. What its run prints goes to `log`, its pictures to `sheet`."""
     lay([name])
     start = time.monotonic()
+    whole = "stills" not in how
     make = ["--encode"] if whole else ["--storyboard", "--every", str(STEP)]
-    run = subprocess.run([sys.executable, HERE/name/"film.py", "--strict", *make, "--out", out], text=True,
+    run = subprocess.run([sys.executable, HERE/name/"film.py", "--strict", *make, *(o for o in how if o != "stills"), "--out", out], text=True,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     row = dict(film=name, seconds=round(time.monotonic() - start, 1))
     log.write_text(run.stdout)
@@ -163,8 +165,8 @@ def check(name, whole, out, log, sheet):
 
 
 def supported():
-    """Each film of SUPPORTED, and whether it is made whole."""
-    return {name: how != ["stills"] for name, *how in map(str.split, (HERE/"SUPPORTED").read_text().splitlines())}
+    """Each film of SUPPORTED, and how it is made: the words after its name."""
+    return {name: how for name, *how in map(str.split, (HERE/"SUPPORTED").read_text().splitlines())}
 
 
 def main():
@@ -178,7 +180,7 @@ def main():
     for name in args.films:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)/name
-            wrong, row = check(name, supported().get(name, True), out, args.out/f"{name}.log", args.out/f"{name}.pictures.png")
+            wrong, row = check(name, supported().get(name, []), out, args.out/f"{name}.log", args.out/f"{name}.pictures.png")
             if (out/"report.json").exists():
                 (args.out/f"{name}.report.json").write_text((out/"report.json").read_text())
         if args.keep and (args.out/f"{name}.pictures.png").exists():

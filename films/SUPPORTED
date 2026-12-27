@@ -1,2 +1,3 @@
 unit_circle
 light_in_lumps stills
+disc_method stills --shutter-angle 180
