@@ -245,7 +245,7 @@ TEST(GlowGpu, AnExposureUnderOneIsAnotherLight) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
-  const auto lamp = [](float emits) { return Shot{{{{0, 0, 0}, {5, 3, .1f}, {}, kBlack, emits, {1, 0, 0}}}}; };  // the film makes 1.03 of a red of .54
+  const auto lamp = [](float emits) { return Shot{{{{0, 0, 0}, {5, 3, .1f}, {}, kBlack, emits, {1.6605f, -.1246f, -.0182f}}}}; };  // the light's own red, past sRGB's: the film makes 1.03 of .54
   double most = 0;
   for (const float from : {.5f, .99f}) {
     SCOPED_TRACE(from);
