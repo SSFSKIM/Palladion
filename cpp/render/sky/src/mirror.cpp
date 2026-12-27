@@ -286,11 +286,11 @@ void put(const CpuContext& c, const MirrorQuality& q) {
     std::ranges::copy(view3d::shares_where(s), f.casts);
   }
   if (const char* near = std::getenv("PLD_NEAR")) {  // STUDY: "rays,metres[,seed]"
-    U rays = 0, seed = 0;
+    U rays = 0, seed = 0, mode = 0;
     float metres = 0;
-    std::sscanf(near, "%u,%f,%u", &rays, &metres, &seed);
+    std::sscanf(near, "%u,%f,%u,%u", &rays, &metres, &seed, &mode);
     if (metres <= 0) metres = f.reach;
-    f.none[0] = rays, f.set = f.set * 31 + seed * 0x9e3779b9u;
+    f.none[0] = rays | mode << 16, f.set = f.set * 31 + seed * 0x9e3779b9u;
     std::memcpy(&f.none[1], &metres, 4);
     if (step == 0) std::fprintf(stderr, "near: %u rays, %.3f m of a reach of %.3f\n", rays, metres, f.reach);
   }

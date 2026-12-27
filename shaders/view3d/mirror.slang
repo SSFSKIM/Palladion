@@ -41,6 +41,7 @@ import palladion.gpu.push;
 #define MET_TAKES g.frame->takes
 #define MET_ROWS table()->rows
 #include "view3d/met.slang"
+#include "view3d/along.slang"
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 
@@ -1322,6 +1323,39 @@ float3 comesAlong(Hit h, float3 at, float3 from, float3 way, float wide, float3 
     if (counts > 0.0) light += sentBy(h, from, way, wide, share, moment, u) * counts;
     return light;
 }
+// Light by direction about a normal: four or nine numbers of the usual harmonics, or 16 ways of the half sphere (Clarberg's octahedron).
+float3 wayIn(float2 at) {
+    const float2 q = 2.0 * at - 1.0, e = float2(q.x + q.y, q.x - q.y) * .5;
+    return normalize(float3(e, 1.0 - abs(e.x) - abs(e.y)));
+}
+float2 whereIs(float3 way) {
+    const float2 e = way.xy / (abs(way.x) + abs(way.y) + abs(way.z));
+    return float2(e.x + e.y, e.x - e.y) * .5 + .5;
+}
+void harmonics(float3 d, out float y[9]) {
+    y[0] = .282094792, y[1] = .488602512 * d.y, y[2] = .488602512 * d.z, y[3] = .488602512 * d.x;
+    y[4] = 1.09254843 * d.x * d.y, y[5] = 1.09254843 * d.y * d.z, y[6] = .315391565 * (3.0 * d.z * d.z - 1.0), y[7] = 1.09254843 * d.x * d.z, y[8] = .546274215 * (d.x * d.x - d.y * d.y);
+}
+float3 keptBy(float3 kept[16], uint mode, float3 way, float sharp) {
+    float3 sum = 0.0;
+    float all = 0.0;
+    if (mode == 3u) {
+        for (uint k = 0u; k < 16u; ++k) {
+            const float w = exp(sharp * (dot(wayIn(float2(k & 3u, k >> 2) * .25 + .125), way) - 1.0));
+            sum += kept[k] * w, all += w;
+        }
+        return sum / max(all, 1e-12);
+    }
+    float y[9];
+    harmonics(way, y);
+    // What a light of one over the half sphere has, so that a lobe half under the plane is not half dark: only numbers 0 and 2 of the nine.
+    const float one = exp(-1.0 / sharp), two = exp(-3.0 / sharp);
+    for (uint k = 0u; k < (mode == 1u ? 4u : 9u); ++k) {
+        const float w = y[k] * (k == 0u ? 1.0 : k < 4u ? one : two);
+        sum += kept[k] * w, all += (k == 0u ? 1.77245385 : k == 2u ? 1.53499006 : 0.0) * w;
+    }
+    return max(sum, 0.0) / max(all, .1);
+}
 float3 nearLight(uint2 p, Surface f, uint n, float reach) {
     const LitRound around = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, table()->roundSize, table()->knots };
     Look d;
@@ -1341,6 +1375,41 @@ float3 nearLight(uint2 p, Surface f, uint n, float reach) {
     const float3x3 axes = openFrame(s.normal);
     const uint turn = spreadBits(p.x & 255u) | spreadBits(p.y & 255u) << 1;
     const GlintLight c = *glints();
+    const uint mode = g.frame->none[0] >> 16;
+    if (mode != 0u) {  // from what is kept by direction, and the sky as the view has it without rays
+        float3 kept[16];
+        float hits[16];
+        for (uint k = 0u; k < 16u; ++k) kept[k] = 0.0, hits[k] = 0.0;
+        float3 even = 0.0;
+        for (uint i = 0u; i < 2u * n; ++i) {
+            Numbers u = { turn * 2u * n + i + g.frame->set * 0x1f35a7u, 0u };
+            const float2 a = u.next(), place = u.next() - .5;
+            const uint moment = momentOf(u.i * 5u);
+            const float angle = 6.28318531 * a.y, z = mode == 3u ? sqrt(max(1.0 - a.x, 1e-6)) : 1.0 - a.x, r = sqrt(max(1.0 - z * z, 0.0));
+            const float3 local = float3(r * cos(angle), r * sin(angle), z), way = above(normalize(mul(local, axes)), f.flat);
+            const float3 from = at + across * place.x + down * place.y + lift;
+            const Hit h = hitOf(from, way, moment, .3);
+            const float3 light = comesAlong(h, at, from, way, .5, 1.0, reach, moment, u);
+            even += light * (mode == 3u ? 1.0 : 2.0 * z);
+            if (mode == 3u) {
+                const float2 w = whereIs(local) * 4.0;
+                const uint k = min(uint(w.x), 3u) + 4u * min(uint(w.y), 3u);
+                kept[k] += light, hits[k] += 1.0;
+            } else {
+                float y[9];
+                harmonics(local, y);
+                for (uint k = 0u; k < 9u; ++k) kept[k] += light * y[k] * (6.28318531 / float(2u * n));
+            }
+        }
+        if (mode == 3u)
+            for (uint k = 0u; k < 16u; ++k) kept[k] = hits[k] > 0.0 ? kept[k] / hits[k] : even / float(2u * n);
+        const Along to = alongLobe(float3(0, 0, 1), mul(axes, s.toEye), s.width);
+        const Round round = roundIn(around, int2(p), f, false, 0.0);
+        const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
+        const float3 opens = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b, s.f90);
+        const LampLight as = evenLight(s, lobe, 1.0);
+        return as.diffuse * even / float(2u * n) + as.mirrored * keptBy(kept, mode, to.way, to.sharp) + skyLight(s, lobe, c.overhead.rgb, c.horizon.rgb, c.ground.rgb).mirrored * opens;
+    }
     float3 matte = 0.0, gloss = 0.0;
     for (uint i = 0u; i < 2u * n; ++i) {
         Numbers u = { turn * n + i / 2u + g.frame->set * 0x1f35a7u + (i & 1u) * 0x5bd1e995u, 0u };
@@ -1386,7 +1455,7 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             if (k != 0u) InterlockedMax(groupRest, f.index + 1u);
             if (k != 0u && f.index >= g.frame->room) break;
             if (g.frame->none[0] != 0u) {
-                keep(p, f.index, f.lit ? float4(nearLight(p, f, g.frame->none[0], asfloat(g.frame->none[1])), 2.0) : 0.0);
+                keep(p, f.index, f.lit ? float4(nearLight(p, f, g.frame->none[0] & 0xffffu, asfloat(g.frame->none[1])), 2.0) : 0.0);
                 if (k == 0u) table()->near.Store(int2(p), 0.0);
                 continue;
             }
