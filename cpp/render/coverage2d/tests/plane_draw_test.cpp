@@ -6,6 +6,7 @@
 #include <random>
 
 #include "paint_scenes.h"
+#include "rest_scenes.h"
 #include "palladion/render/coverage2d/plane_draw.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/scene/hashes.h"
@@ -402,8 +403,8 @@ TEST(PlaneDraw, APaintIsThatOfThePlaceThatIsSeen) {
   }
 }
 
-// A drawing painted as a picture and bent on a net that lies on a leaning plane: through both maps it is the drawing whose
-// corners were moved by hand, and as sharp and as still as that one seen from there. On a plane that doesn't lean it is a sheet.
+// A drawing painted as a picture and bent on a net that lies on a leaning plane goes through both maps: it is where a picture of
+// the drawing whose corners were moved by hand is, and as sharp.
 TEST(PlaneDraw, APictureBentOnALeaningPlaneIsTheDrawingBentByHand) {
   const auto to = [](const testing::Point& p) { return p[0] < 0 ? testing::Point{p[0], p[1]} : testing::Point{1.6 * p[0], p[1] + .4 * p[0]}; };
   std::vector<scene::Draw2> source, moved;
@@ -418,16 +419,21 @@ TEST(PlaneDraw, APictureBentOnALeaningPlaneIsTheDrawingBentByHand) {
     source.push_back(bar), moved.push_back(by_hand);
   }
   for (const double sigma : {0., .001}) {
-    auto carrier = fill({0, 1, 1, 1, 4}, {{-60, -60}, {90, -60}, {90, 90}, {-60, 90}});
-    scene::paint_with(carrier, scene::make_soft_picture(scene::make_picture_content(source), {sigma, sigma}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
-    carrier.rest = testing::grid(4, 60, to);
-    Leaning is(std::array{carrier}, moved), hand(moved);
+    const auto painted = [&](const std::vector<scene::Draw2>& of) {
+      auto d = fill({0, 1, 1, 1, 4}, {{-60, -60}, {90, -60}, {90, 90}, {-60, 90}});
+      scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content(of), {sigma, sigma}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
+      return d;
+    };
+    auto bent = painted(source);
+    bent.rest = testing::grid(4, 60, to);
+    const auto as_it_is = painted(moved);
+    Leaning on_net(std::array{bent}, moved), without(std::array{as_it_is}, moved);
     for (const double pitch : {0., .8, 1.15}) {
-      double far = 0, far_by_hand = 0;
-      const std::string name = "sheet-" + std::to_string(sigma);
-      const double rms = is.off(pitch, name, far), by_hand = hand.off(pitch, name + "-by-hand", far_by_hand);
-      std::printf("[sheet] %.3f at %.2f: %.3f of 255 rms, by hand %.3f; %.1f %% off by more than 6, by hand %.1f %%\n", sigma, pitch, rms, by_hand, 100 * far, 100 * far_by_hand);
-      EXPECT_LT(rms, by_hand + 4) << sigma << " at " << pitch;
+      double far = 0, far_without = 0;
+      const std::string name = "bent-" + std::to_string(sigma);
+      const double rms = on_net.off(pitch, name, far), of_picture = without.off(pitch, name + "-by-hand", far_without);
+      std::printf("[bent] %.3f at %.2f: %.3f of 255 rms on a net, %.3f by hand; %.1f %% off by more than 6, %.1f %%\n", sigma, pitch, rms, of_picture, 100 * far, 100 * far_without);
+      EXPECT_LT(rms, 1.3 * of_picture + .7) << sigma << " at " << pitch;
     }
   }
 }
