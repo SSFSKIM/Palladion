@@ -597,7 +597,9 @@ struct Window {
     const std::function<Rgba(const Rgba&)>* gives = nullptr;
     int cells = 1;
     std::vector<Rgba> parts;
-    bool leaves = false;     // a cell with detail too fine for it isn't made, but told of as not sure
+    bool leaves = false;     // a cell with a torn light too fine for it isn't made, but told of as not sure, and is then `left_out`
+    bool left_out = false;
+    bool unknown = false;    // what is read once for all of the pixel, or beyond a horizon, can't be known
     std::size_t more = 250;  // into so many parts may an integral of it be cut, at level 0
     double loose = 1;  // so many times as much as else may its integrals be off by
   };
@@ -677,7 +679,7 @@ struct Window {
   void add_seams(Work& w, int i, int j, int level) const {
     w.lines.clear();
     w.detail.clear();
-    w.near = false;
+    w.near = w.unknown = false;
     const auto own = whose(i, j);
     const P2 middle{own[0] + 0.5, own[1] + 0.5};
     for (std::uint32_t d : w.candidates) {
@@ -687,7 +689,7 @@ struct Window {
       const auto& about = w.boxes[box_of(d)];
       const Nine *back = back_of(d), *forth = forth_of(d);
       if (!about) {
-        if (!shader.constant()) w.detail.emplace_back(d, INFINITY);
+        if (!shader.constant()) w.detail.emplace_back(d, INFINITY), w.unknown = true;
         continue;
       }
       const auto put = [&](const std::vector<std::pair<P2, P2>>& chords) {
@@ -708,14 +710,14 @@ struct Window {
         }
       };
       if (pixels && shader.by_pixel()) {
-        if (!shader.known(middle)) w.detail.emplace_back(d, INFINITY);
+        if (!shader.known(middle)) w.detail.emplace_back(d, INFINITY), w.unknown = true;
         w.chords.clear();
         if (const double periods = shader.edge_seams(about->first, about->second, painted(level), w.chords); periods > 0) w.detail.emplace_back(d, periods);
         put(w.chords);
         continue;
       }
       if (pixels && shader.has_beside() && !shader.known(middle)) {
-        w.detail.emplace_back(d, INFINITY);
+        w.detail.emplace_back(d, INFINITY), w.unknown = true;
         continue;
       }
       w.circles.clear();
@@ -1143,6 +1145,7 @@ struct Window {
           const bool rays = stack != nullptr && stack->by_ray;  // what is behind a cell is then its own
           plain = !rays && constant(w.candidates);
           w.detail.clear();
+          w.unknown = false;
           w.middle = corner + P2{(i + 0.5) * cell_size.x, (j + 0.5) * cell_size.y};
           if (fading)
             for (std::size_t n = 0; n < w.left.size(); ++n)
@@ -1163,9 +1166,12 @@ struct Window {
             });
             add_seams(w, i, j, k);
           }
-          // Of a torn light too much is also what the strokes' image has too many pixels in the cell for each to be named.
-          const bool fine = w.leaves && std::any_of(w.detail.begin(), w.detail.end(), [&](const auto& d) { return d.second > kMostPeriods || (d.second >= 1 && shaders[d.first].torn()); });
-          if ((w.cell.size() > crowded || fine) && unsure) {
+          // A torn light has too many of the strokes' image's pixels in the cell for each to be named. What smaller cells would not
+          // resolve, or by so few points that they may miss it, stays not sure.
+          const auto torn = [&](const auto& d) { return shaders[d.first].torn(); };
+          w.left_out = w.leaves && !w.unknown && std::any_of(w.detail.begin(), w.detail.end(), [&](const auto& d) { return d.second >= 1 && torn(d); }) &&
+                       std::all_of(w.detail.begin(), w.detail.end(), [&](const auto& d) { return d.second <= kMostPeriods || torn(d); });
+          if ((w.cell.size() > crowded || w.left_out) && unsure) {
             plain = false;
             unsure(i);
             return;
