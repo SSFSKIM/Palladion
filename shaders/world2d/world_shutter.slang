@@ -183,6 +183,8 @@ Half halfOf(Path p, float2 o, float2 a, float2 b) {
     h.w = float4(((-0.5f * f + 1.0f) * f - 0.5f) * f, (1.5f * f - 2.5f) * f * f + 1.0f, ((-1.5f * f + 2.0f) * f + 0.5f) * f, (0.5f * f - 0.5f) * f * f);
     return h;
 }
+// The rows' weights go below nought and past one beside an edge: none covers less than nothing, or more than all.
+float4 asLight(float4 v) { return float4(max(v.xyz, float3(0.0f)), clamp(v.w, 0.0f, 1.0f)); }
 // The sum of a pixel's line up to x columns.
 float4 upTo(Path p, Half h, float x) {
     const float c = clamp(x, 0.0f, float(p.cols));
@@ -201,5 +203,5 @@ float4 upTo(Path p, Half h, float x) {
 float4 meanOf(Path p, Half h, float a, float b) {
     const float u = lerp(h.from, h.to, a), v = lerp(h.from, h.to, b), less = 0.5f * max(1.0f - abs(v - u), 0.0f);
     const float low = min(u, v) - less, high = max(u, v) + less;
-    return max((upTo(p, h, high) - upTo(p, h, low)) * (1.0f / (high - low)), float4(0.0f));
+    return asLight((upTo(p, h, high) - upTo(p, h, low)) * (1.0f / (high - low)));
 }

@@ -221,6 +221,56 @@ TEST_F(World2dGpu, AnEdgeInASlowPanStandsInItsPlaceAndStaysAsSharp) {
   }
 }
 
+// Where layers go otherwise from one another a pixel holds what each part of the shutter lets through: more than white behind
+// one that multiplies brightly, and all of it where five of those show nothing.
+TEST_F(World2dGpu, WhatMultipliesBrightlyKeepsWhatIsBehindItWhereItIsnt) {
+  std::vector<scene::SeenLayer> stack;
+  for (int i = 0; i < 5; ++i) {
+    const float x = float((3 * i - 6) * kPx);
+    stack.push_back(standing(one(box(x, -.5f, x + float(kPx), .5f, {1, 1, 1, 1})), pan(4 + i, i - 2), 20 - float(i)));
+    stack.back().blend = schema::BlendMode::Multiply, stack.back().brightness = 16;
+  }
+  auto half = standing(one(box(-2, -2, 2, 2, {1, 1, 1, 1})), pan(9), 12), mark = standing(one(box(-.2f, -2, .2f, 2, kNight)), pan(-7, 2), 9);
+  half.blend = schema::BlendMode::Multiply, half.opacity = .5f, half.brightness = 4;
+  for (const auto& [what, f] : {std::pair{"five of 16 times", world(stack, {.4f, .4f, .4f})}, {"half of 4 times", world({half, mark}, {.4f, .4f, .4f})}}) {
+    const Picture p = drawn(f), by_hand = reference(*stage, *f, kWide, kHigh, {.instants = 256});
+    double most = 0, sum = 0, there = 0;
+    for (int y = 0; y < kHigh; ++y)
+      for (int x = 0; x < kWide; ++x) most = std::max(most, std::fabs(double(p(x, y)[1] / by_hand(x, y)[1]) - 1)), sum += double(p(x, y)[1]), there += double(by_hand(x, y)[1]);
+    std::printf("%s: at most %.1f %% off, all light %.4f of it\n", what, 100 * most, sum / there);
+    EXPECT_NEAR(sum, there, .003 * there) << what;
+    EXPECT_LE(most, .15) << what;
+  }
+}
+
+// The pixels of a tile about which a layer turns go far though its middle stands still.
+TEST_F(World2dGpu, AboutAPivotEachPixelIsReadAsFarAsItGoes) {
+  const double x = (168 - kWide / 2.) * kPx, y = (88 - kHigh / 2.) * kPx;  // the middle of a tile
+  std::vector<Affine2d> turn;
+  for (const double t : {-.45, 0., .45}) turn.push_back({std::cos(t), std::sin(t), -std::sin(t), std::cos(t), x - std::cos(t) * x + std::sin(t) * y, y - std::sin(t) * x - std::cos(t) * y});
+  std::vector<Draw2> rays;
+  for (int i = 0; i < 4; ++i) rays.push_back(line(float(x), float(y), float(x + 40 * kPx * std::cos(1.6 * i + .7)), float(y + 40 * kPx * std::sin(1.6 * i + .7)), float(1.2 * kPx), kNight));
+  const Frame f = world({standing(scene::make_picture_content(std::move(rays)), turn)}, {1, 1, 1});
+  const Picture p = drawn(f), by_hand = reference(*stage, *f, kWide, kHigh, {.instants = 256});
+  double most = 0;
+  for (int v = 80; v < 96; ++v)
+    for (int u = 160; u < 176; ++u) most = std::max(most, std::fabs(double(encoded(p(u, v)[1]) - encoded(by_hand(u, v)[1]))));
+  std::printf("about a pivot: at most %.1f codes off\n", 255 * most);
+  EXPECT_LE(255 * most, 24);
+}
+
+// Two layers that go the same way are read together, the front one's place the group's: a line out of focus behind it is
+// read as densely as its own copy asks, where the front one shows nothing too.
+TEST_F(World2dGpu, ANarrowLineIsWholeWhereItsNeighbourInFrontShowsNothing) {
+  const auto front = one(box(-6.8f, -3.8f, -6.4f, -3.4f, kNight)), slit = one(box(-.06f, -1, .06f, 1, kNight));
+  const Frame f = world({standing(slit, pan(150), 20, float(2 * kPx)), standing(front, pan(150), 20)}, {1, 1, 1});
+  const Picture p = drawn(f), by_hand = reference(*stage, *f, kWide, kHigh, {.instants = 600});
+  double most = 0;
+  for (int u = 40; u < kWide - 40; ++u) most = std::max(most, std::fabs(double(encoded(p(u, kHigh / 2)[1]) - encoded(by_hand(u, kHigh / 2)[1]))));
+  std::printf("a slit of 2.7 px over 150: at most %.1f codes off\n", 255 * most);
+  EXPECT_LE(255 * most, 4);
+}
+
 TEST_F(World2dGpu, AFrameAloneIsTheFrameInSequence) {
   for (const char* name : {"smears", "leaf", "lamp"}) {
     const auto scene = scene_named(name, *stage, float(kPx));

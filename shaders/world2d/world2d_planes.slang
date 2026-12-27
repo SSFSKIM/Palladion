@@ -110,7 +110,6 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
         if (open && !apart) s.lay(mean, multiplies);
         if (open && apart) {
             s.open();
-            const float most = multiplies ? max(asfloat(L[WORLD_FLAGS / 4].w) * decode1(asfloat(L[WORLD_MOST / 4].w)), 1.0f) : 1.0f;
             float3 factors = float3(0.0f);
             float4 before = float4(0.0f);  // the sum up to where the part begins
             for (uint i = 0u; i < reads; ++i) {
@@ -123,12 +122,12 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
                     const float from = h[half_].from, across = h[half_].to - from;
                     if (in == 0u) before = upTo(p, h[half_], from);
                     const float4 after = upTo(p, h[half_], from + across * (a + step));
-                    v = max((after - before) * (1.0f / (across * step)), float4(0.0f));
+                    v = asLight((after - before) * (1.0f / (across * step)));
                     before = after;
                 }
-                s.layPart(v, multiplies, i * kParts / reads, kParts / reads, most, factors);
+                s.layPart(v, multiplies, i * kParts / reads, kParts / reads, factors);
             }
-            s.close(multiplies, most, factors);
+            s.close(multiplies, factors);
         }
         planes.passed<TURNS, BLURS, SMEARS>(s, k);
         if ((is & SEEN_HIDES) != 0u) {

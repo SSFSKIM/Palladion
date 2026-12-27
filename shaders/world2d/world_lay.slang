@@ -35,14 +35,18 @@ uint across() { return (g.width + kTile - 1u) / kTile; }
 uint wordsEach() { return (g.layers + 7u) / 8u; }
 
 #include "world_shutter.slang"
-// How many cells of the finest of its copies a way crosses.
-float cellsOn(uint4* L, float way) {
+// How many cells a way crosses, of the finest copy that `together`'s layers have.
+float cellsOn(uint top, uint mask, float way) {
     float most = 0.0f;  // cells to a pixel, squared
-    for (uint c = 0u; c < 2u; ++c)
-        if ((L[WORLD_FLAGS / 4].x & (uint(WORLD_IS_COPY) << c)) != 0u) {
-            const float4 turn = asfloat(L[(WORLD_COPY + COPY_WORDS * c + COPY_TURN) / 4]);
-            most = max(most, 0.5f * dot(turn, turn));
-        }
+    while (mask != 0u) {
+        uint4* L = layerOf(top - firstbitlow(mask));
+        mask &= mask - 1u;
+        for (uint c = 0u; c < 2u; ++c)
+            if ((L[WORLD_FLAGS / 4].x & (uint(WORLD_IS_COPY) << c)) != 0u) {
+                const float4 turn = asfloat(L[(WORLD_COPY + COPY_WORDS * c + COPY_TURN) / 4]);
+                most = max(most, 0.5f * dot(turn, turn));
+            }
+    }
     return way * sqrt(most);
 }
 
@@ -159,7 +163,8 @@ uint* planeWords(uint tile) { return g.seen + (across() * ((g.height + kTile - 1
 //  * in a tile with two that move otherwise the shutter is so many parts. In each the layers lie on one another, by their
 //    means over it, and then the parts are averaged. One that moves alone, over what stands still, needs no parts.
 static const uint kParts = 16u;
-// What a pixel's layers so far let through in each part, 16 bits of it, two parts to a word. It lies here because a card has
+// What a pixel's layers so far let through in each part, a half float, two parts to a word: a layer that multiplies may let
+// through more than there was, or a thousandth. It lies here because a card has
 // no registers for sixteen numbers that are found by an index: they would halve how many tiles it works on at once.
 groupshared uint sPart[256u * kParts / 2u];
 
@@ -180,30 +185,29 @@ struct Laid {
     }
     [mutating] void open() {
         if (even)
-            for (uint i = 0u; i < kParts / 2u; ++i) sPart[256u * i + lane] = ~0u;
+            for (uint i = 0u; i < kParts / 2u; ++i) sPart[256u * i + lane] = 0x3C003C00u;  // 1
         even = false, mean = 0.0f;
     }
     // One read of a layer, for `many` parts from `from` on. The factors of one that multiplies are a colour for all parts and
-    // a grey for each. `most`: what the layer multiplies by at most; the parts are held as shares of it.
-    [mutating] void layPart(float4 v, bool multiplies, uint from, uint many, float most, inout float3 factors) {
+    // a grey for each.
+    [mutating] void layPart(float4 v, bool multiplies, uint from, uint many, inout float3 factors) {
         const float3 factor = v.xyz + (1.0f - v.w);
-        const float lets = multiplies ? min((1.0f / 3.0f) * (factor.x + factor.y + factor.z) / most, 1.0f) : 1.0f - v.w;
-        float before = 0.0f, after = 0.0f;  // in 65535ths
+        const float lets = multiplies ? (1.0f / 3.0f) * (factor.x + factor.y + factor.z) : 1.0f - v.w;
+        float before = 0.0f, after = 0.0f;
         for (uint i = from & ~1u; i < from + many; i += 2u) {
             const uint word = sPart[128u * i + lane];
-            const float2 was = float2(float(word & 0xFFFFu), float(word >> 16));
+            const float2 was = unpackHalf2(word);
             const bool2 is = uint2(i, i + 1u) >= from && uint2(i, i + 1u) < from + many;
-            const float2 now = select(is, floor(was * lets + 0.5f), was);
-            sPart[128u * i + lane] = uint(now.x) | uint(now.y) << 16;
+            const float2 now = select(is, min(was * lets, float2(65504.0f)), was);
+            sPart[128u * i + lane] = packHalf2(now.x, now.y);
             before += (is.x ? was.x : 0.0f) + (is.y ? was.y : 0.0f), after += (is.x ? now.x : 0.0f) + (is.y ? now.y : 0.0f);
         }
-        before *= 1.0f / 65535.0f, after *= 1.0f / 65535.0f;
         if (multiplies) factors += (1.0f / float(kParts)) * float(many) * factor;
         else light += (1.0f / float(kParts)) * before * left * veil * v.xyz;
         mean += (1.0f / float(kParts)) * after;
     }
-    [mutating] void close(bool multiplies, float most, float3 factors) {
-        if (multiplies) left *= most * factors * (3.0f / max(factors.x + factors.y + factors.z, 1e-9f));
+    [mutating] void close(bool multiplies, float3 factors) {
+        if (multiplies) left *= factors * (3.0f / max(factors.x + factors.y + factors.z, 1e-9f));
     }
 };
 

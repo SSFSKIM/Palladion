@@ -41,14 +41,14 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let SHARES :
             uint4* L = layerOf(top);
             const float2 back = gain(L, 0u, q), on = gain(L, 1u, q);
             const bool fine = (of.is & SEEN_FINE) != 0u, apart = fine && several;  // the same in the tile
-            const float grain = asfloat(L[WORLD_SHARE / 4].y), most = multiplies ? max(asfloat(L[WORLD_FLAGS / 4].w) * decode1(asfloat(L[WORLD_MOST / 4].w)), 1.0f) : 1.0f;
+            const float grain = asfloat(L[WORLD_SHARE / 4].y);
             if (!SHARES || !of.shares()) {
                 if (open) {
                     // Alone, along its own way: a picture itself in a few reads, and the lens's copies by the card's filter.
-                    const float way = length(back) + length(on), cells = cellsOn(L, way);
+                    const float way = length(back) + length(on), cells = of.pictures ? 0.0f : cellsOn(top, mask, way);
                     // A read of a copy takes sixteen cells along a straight line; on a very long way they lie further apart.
                     uint parts = 4u, reads = 1u;
-                    if (of.pictures) parts = fine ? stepsFor(min(pathIn(L, float2(corner) + 7.5f, grain), 8.0f)) : 4u;
+                    if (of.pictures) parts = fine ? stepsFor(way / grain) : 4u;  // near what it turns about a tile's pixels go far apart
                     else if (apart) parts = max(stepsFor(way / grain), 4u), reads = clamp(uint(ceil(cells / float(16u * parts))), 1u, 4u);
                     else if (fine) parts = clamp(uint(ceil(max(0.25f * cells, sqrt(2.0f * length(back + on) / grain)))), 1u, 32u);
                     const float step = 1.0f / float(parts * reads);
@@ -65,10 +65,10 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let SHARES :
                                 v += (1.0f / float(reads)) * togetherAlong(top, mask, 0.5f * (from + to), to - from);
                                 from = to;
                             }
-                        if (apart) s.layPart(v, multiplies, i * kParts / parts, kParts / parts, most, factors);
+                        if (apart) s.layPart(v, multiplies, i * kParts / parts, kParts / parts, factors);
                         else mean += v * (1.0f / float(parts));
                     }
-                    if (apart) s.close(multiplies, most, factors);
+                    if (apart) s.close(multiplies, factors);
                     else s.lay(mean, multiplies);
                 }
             } else {
@@ -106,13 +106,13 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let SHARES :
                             const float from = h[half_].from, across = h[half_].to - from;
                             if (in == 0u) before = upTo(p, h[half_], from);
                             const float4 after = upTo(p, h[half_], from + across * (a + step));
-                            v = max((after - before) * (1.0f / (across * step)), float4(0.0f));
+                            v = asLight((after - before) * (1.0f / (across * step)));
                             before = after;
                         }
-                        s.layPart(v, multiplies, (n * each + i) * kParts / parts, kParts / parts, most, factors);
+                        s.layPart(v, multiplies, (n * each + i) * kParts / parts, kParts / parts, factors);
                     }
                 }
-                if (opened) s.close(multiplies, most, factors);
+                if (opened) s.close(multiplies, factors);
                 else if (open) s.lay(mean, multiplies);
             }
         }
