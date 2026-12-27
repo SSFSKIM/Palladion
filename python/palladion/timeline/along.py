@@ -166,9 +166,11 @@ class Along:
             its = [went[id(n)] for n in _subtree(r.node) if id(n) in went] if went else ()
             return [r.node, *(x.node for x in facts.members.ever(its).values() if x.node is not None)]
 
-        its, by_time = led.goes_by(bases, by if isinstance(by, list) else (), said=self._lines.exprs, stands=stands, hands=lambda n: [
-            h.to.node for h in self.all for x in h.what if x.node is n])
-        read = its.keys() - {id(x) for n in bases for x in led.above(n)}
+        def hands(n) -> list:
+            return [h.to.node for h in self.all for x in h.what if x.node is n]
+
+        its, by_time = led.goes_by(bases, by if isinstance(by, list) else (), said=self._lines.exprs, stands=stands, hands=hands)
+        read = its.keys() - led.goes_by(bases, said=lambda n: (), hands=hands)[0].keys()  # what no value has a part in is worked out here
         return by_time or not moved.isdisjoint(read) or bool(read) and bool(self.state.updated or self.state._updater_seen)
 
     def after(self, unit: list) -> None:

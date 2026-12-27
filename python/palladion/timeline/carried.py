@@ -570,7 +570,7 @@ class Carriers:
             self._put(time.node, during, now, flat)
             if fresh:  # what `back` takes at that very moment is from before `by` jumps
                 self._put(time.inner, during, there, flat)
-            if end is not None and (shaped or any(self._instant(x) for x in nodes)):  # until it is let go, it goes along at that frame too
+            if end is not None:  # until it is let go, it goes along at that frame too
                 self._put(time.node, self._point(time, stop, None, end), now, flat)
         if end is not None:
             self._put(time.node, end, _from(_at(p, True), _at(by, True, gone)), flat)
@@ -638,11 +638,6 @@ class Carriers:
         """Whether what bends `by` says that it has passed over it by then (a wave)."""
         its = [item for item in self.compiler.writers(by, "geometry") if item.site[:2] == clip.site[:2]]
         return bool(its) and all(hasattr(item, "_passes") and item._passes() for item in its)
-
-    def _instant(self, n: Node) -> bool:
-        """Whether a change of no length places `n` anew."""
-        return any(self.compiler.lens.interval(leaf).max == 0 for prop in PLACING
-                   for leaf, *_ in self.compiler.written.get((id(n), prop), ()))
 
     def _moment(self, time: Carried, item, late: bool, alone: bool):
         """The moment that `item` begins, or ends (`late`), as an interval of no length; that of the film for None."""

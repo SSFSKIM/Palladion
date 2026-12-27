@@ -529,3 +529,17 @@ def test_an_updater_that_only_moves_the_cup_on(step, by, film) -> None:
     s.play(hand.animate(rate_func=P.linear).shift(UP), run_time=.4)
     its = film(s, "cup")
     assert np.allclose(its[1:6, 0] - its[1, 0], np.arange(5) * by, atol=1e-6) and np.allclose(its[1:6, 1], np.arange(5) / 4, atol=1e-6)
+
+
+def test_what_is_let_go_goes_along_until_then_with_what_follows_a_value(film) -> None:
+    """At one frame: what the hand follows is moved, a move of a group finds the cup where that took it, and the cup is let go."""
+    s, dot, hand, cup, other = P.Scene(fps=10), square("dot"), square("hand", 1), square("cup", 2), square("other", 0, -2)
+    s.add(dot, hand, cup, other)
+    hand.always.next_to(dot, RIGHT)
+    cup.attach_to(hand)
+    s.wait(.1)
+    dot.shift(2 * UP)
+    P.VGroup(other, cup).stretch(.5, 1)
+    cup.detach()
+    s.wait(.1)
+    assert np.allclose([x[-1] for x in film(s, "other", "cup")], [(0, -1, 0), (2, 1, 0)], atol=1e-6)
