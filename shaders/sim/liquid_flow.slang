@@ -1,6 +1,7 @@
 // Speeds: from the particles to the faces, what pressure has to do, from it to the faces again and on beyond the liquid, and the particles' way.
 #include "liquid_scene.slang"
 
+static const float kHolds = .3;      // of the two angles' cosines how much they differ by
 static const float kOne = 1048576;  // a particle's whole share, as a whole number
 groupshared int gV[648], gW[648];
 
@@ -116,7 +117,8 @@ float atSurface(float3 q, uint mask) {
 float ownAt(uint slot, int3 c) { const uint s = beside4(slot, c); return s < G.flows ? G.own[s * 64 + in4(c)] : G.h; }
 
 /// A film on a wall that is thinner than a cell has no pressure of its own, so what holds it is said here: its rim is drawn in by what more surface
-/// costs, as far as the liquid doesn't wet that wall, and all of it is held back by the wall it lies on.
+/// costs, as far as the liquid doesn't wet that wall, and all of it is held back by the wall it lies on. And wherever a surface ends at a wall it holds
+/// on there: a line that goes on meets it in a wider angle than one that goes back.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqFilm(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
@@ -126,7 +128,8 @@ void lqFilm(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const int3 c = un4(li), o = c - along(int(a));
     const uint me = slot * 192 + a * 64 + li, lo = beside4(slot, o);
     if (b.near == 0 || G.known0[me] == 0 || lo >= G.flows || (G.faces[me] & (IN_WALL | ALL_WALL)) != 0) return;
-    if (G.own[slot * 64 + li] < 0 || G.own[lo * 64 + in4(o)] < 0) return;
+    const float e1 = G.own[slot * 64 + li], e0 = G.own[lo * 64 + in4(o)];
+    if (min(e0, e1) < -G.h) return;
     const float3 x = placeOf(a, place(b) * 4 + c);
     uint k;
     const float d = wallFar(b.near, 0, x, k);
@@ -136,6 +139,10 @@ void lqFilm(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const int wet = (G.first[i1 + 1] != G.first[i1] ? 1 : 0) - (G.first[i0 + 1] != G.first[i0] ? 1 : 0);
     const float w = speedOf(k, 0, x)[a], up = wayOut(b.near, 0, x)[a];
     float v = G.u0[me] - w;
+    if (min(e0, e1) < 0) {
+        G.u0[me] = w + v * max(0, 1 - G.dt * G.sigma * kHolds / (G.h * G.h) / max(abs(v), 1e-9));
+        return;
+    }
     const float pull = G.sigma * max(1 - G.wets, 0) * (1 - up * up);
     v += clamp(G.dt * pull / (t * G.h), 0, sqrt(2 * pull / t)) * wet;
     G.u0[me] = w + v / (1 + G.dt * 3 * max(G.drag, 1e-6) / (t * t));
