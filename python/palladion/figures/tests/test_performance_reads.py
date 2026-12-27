@@ -177,3 +177,59 @@ def test_a_copy_after_a_play_can_have_its_own_later_act(pld_ir, tmp_path):  # no
     both = positions(values(s, tmp_path, pld_ir), "both")
     assert np.allclose(both[-1], (.6, -.3, 0))
     assert np.allclose(both[8], (.6, .6, 0))
+
+
+@pytest.mark.parametrize("late_part", [False, True])
+def test_a_copy_after_a_play_solves_its_own_frame_and_drive(late_part, pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=20)
+    f = P.Figure.made("switch", {"button": (0, 0, 0)}, parts={"button": P.Box()},
+                      own={"swing": ["button move.x 1", "button turn.z 1"]}, alive=0)
+    s.add(f)
+    if not late_part:
+        f["button"]
+    s.play(P.Act(f, {.4: {"swing": .6}}))
+    if late_part:
+        f["button"]  # declared after the first play took its account of the figure
+    other = f.copy()
+    frame = P.frame_of(other["button"])
+    s.add(other, marker("origin", frame.origin), marker("axis", frame.x),
+          marker("drives", (f.control("swing"), other.control("swing"), 0)))
+    s.play(P.Act(other, {.4: {"swing": -.5}}))
+    s.wait(.1)
+    rows = values(s, tmp_path, pld_ir)[8:]
+    original, copy, _ = positions(rows, "drives").T
+    assert np.allclose(original, .6)
+    assert np.allclose(copy[[0, -1]], (.6, -.5))
+    assert np.allclose(positions(rows, "origin")[:, 0], copy, atol=2e-6)
+    assert np.allclose(positions(rows, "axis")[:, :2].T, [np.cos(copy), np.sin(copy)], atol=2e-6)
+
+
+def test_a_line_cannot_change_an_offstage_drive_in_earlier_frames(pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=20)
+    f = arm(alive=0)[0]
+    s.add(marker("drive", (f.control("swing"), 0, 0)))
+    s.wait(.5)
+    f.set_pose({"swing": .8})
+    s.wait(.5)
+    rows = values(s, tmp_path, pld_ir)
+    assert "rig" not in rows[0]
+    swing = positions(rows, "drive")[:, 0]
+    assert np.allclose(swing[:10], 0)
+    assert np.allclose(swing[10:], .8)
+
+
+@pytest.mark.parametrize("animated", [False, True])
+def test_a_plain_read_sees_the_pose_edit_at_this_line(animated, pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=20)
+    f = arm(alive=0)[0]
+    moving = marker("drive", (f.control("swing"), 0, 0))
+    s.add(f, moving)
+    if animated:
+        s.play(f.animate.set_pose({"swing": .6}))
+    else:
+        s.wait(.5)
+        f.set_pose({"swing": .6})
+    here = moving.get_center()
+    s.wait(.1)
+    assert np.allclose(here, (.6, 0, 0))
+    assert np.allclose(positions(values(s, tmp_path, pld_ir), "drive")[-1], here)

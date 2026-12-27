@@ -374,6 +374,21 @@ class Figure(Hands, Posable, SpaceHandle):
     def _placed_members(self) -> list:
         return [*super()._placed_members(), *self.__dict__.get("_parts", {}).values()]
 
+    def _held_with(self) -> list:
+        # A drawing can keep the performance live without the figure being on stage.
+        return [*super()._held_with(), *self._drives.values()]
+
+    def _copied_late(self, new: Figure, memo: dict) -> None:
+        # The shadow owns a rig node, but the part expressions still name the original's.
+        # Make both names designate the same rig when the copy's reads are rebound.
+        memo[id(self.rig)] = new.rig
+        super()._copied_late(new, memo)
+        # Parts are declared in rig order. Those added since the shadow was taken
+        # were copied with the handles above, not with the shadow's node tree.
+        for part in new._parts.values():
+            if part.node.parent is None:
+                new.node.add(part.node)
+
     def _copied(self) -> None:
         super()._copied()
         self._walks = []  # those that are made and not played are the original's
