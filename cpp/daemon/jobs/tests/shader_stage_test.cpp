@@ -853,6 +853,83 @@ struct Large : IDataPasses {
   }
 }
 
+// A surface whose material a shader draws sends on what that draws, where light meets it: as one that states the same.
+TEST(ShaderStage, ASurfaceSendsOnWhatItsMaterialDraws) {
+  struct Of {
+    std::string draws = {};                    // the Material; none: no shader
+    std::array<double, 3> color{.9, .4, .05};
+    std::array<double, 3> glow{};
+    double opacity = 1;
+    bool dark = false;       // no sky
+    std::uint32_t fine = 1;  // squares along each side of the thing
+  };
+  const auto numbers = [](const Of& of) {
+    et::Package s;
+    s.base(s.camera(), P::Translation, et::constant({0, 0, 9}));
+    const auto add = [&](const std::vector<double>& points, const std::vector<std::uint32_t>& corners, const std::array<double, 3>& color) {
+      const auto n = s.mesh(0);
+      s.resources.back() = et::mesh_data(points, corners);
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, et::constant({color[0], color[1], color[2]}));
+      return n;
+    };
+    add({-6, -4, 0, 6, -4, 0, 6, 4, 0, -6, 4, 0}, {0, 1, 2, 0, 2, 3}, {.7, .7, .7});
+    // A wall across it, which looks towards +x and -x.
+    std::vector<double> points;
+    std::vector<std::uint32_t> corners;
+    for (std::uint32_t y = 0; y <= of.fine; ++y)
+      for (std::uint32_t x = 0; x <= of.fine; ++x) points.insert(points.end(), {0, 6. * x / of.fine - 3, 3. * y / of.fine});
+    for (std::uint32_t y = 0; y < of.fine; ++y)
+      for (std::uint32_t x = 0; x < of.fine; ++x) {
+        const std::uint32_t k = y * (of.fine + 1) + x, up = k + of.fine + 1;
+        corners.insert(corners.end(), {k, k + 1, up + 1, k, up + 1, up});
+      }
+    const auto wall = add(points, corners, of.color);
+    if (!of.dark) s.base(wall, P::Emission, et::constant({of.glow[0], of.glow[1], of.glow[2]}));
+    s.base(wall, P::Roughness, et::constant({.5}));
+    if (of.opacity < 1) s.base(wall, P::Opacity, et::constant({of.opacity}));
+    if (!of.draws.empty()) {
+      const auto shader = s.shader(At::SurfaceMaterial, "Drawn", "import palladion.shader;\nstruct Drawn : ISurfaceMaterial {\n    struct Params { float x; };\n    static const uint reads = 0u;\n    static Material eval(Params p, MaterialPoint at) { return " + of.draws + "; }\n};\n");
+      s.shader_value(shader, "x", {1});
+      s.pkg->composition->nodes[wall]->kind.AsSurface()->shader = shader;
+    }
+    if (!of.dark) s.base(s.light(0, S::LightKind::Sky), P::Illuminance, et::constant({1}));
+    s.t().root = s.frames(1);
+    ir::Diagnostics d;
+    jobs::BuildOptions o;
+    o.threads = 4;
+    const auto b = jobs::build_package(s.wire(), d, o);
+    EXPECT_TRUE(b) << said(d);
+    std::vector<float> out;
+    const auto c = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    if (!c || !c->package()->baked()->sent_light()) return out;
+    const auto* data = flatbuffers::GetRoot<S::ColumnData>(c->resource(c->package()->baked()->sent_light()->numbers()->index()).data())->singles();
+    return out.assign(data->begin(), data->end()), out;
+  };
+  const auto apart = [](const std::vector<float>& a, const std::vector<float>& b) {
+    double off = a.size() == b.size() && !a.empty() ? 0 : 1e9, all = 0;
+    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) off += std::abs(double(a[i]) - double(b[i])), all += std::abs(double(b[i]));
+    return off / all;
+  };
+  const std::string blue = "metalRough(float3(0.0, 0.0, 1.0), 0.0, 0.5)", shines = "metalRough(float3(0.9, 0.4, 0.05), 0.0, 0.5).emitting(float3(2.0, 0.0, 0.0))";
+  const auto plain = numbers({}), stated = numbers({.color = {0, 0, 1}});
+  EXPECT_GT(apart(stated, plain), .01);
+  EXPECT_LT(apart(numbers({.draws = blue}), stated), 5e-3);
+  EXPECT_LT(apart(numbers({.draws = "metalRough(at.base, 0.0, 0.5)"}), plain), 5e-3);
+  // Where it draws one colour and where another; by its place in the scene and on itself.
+  const auto low = numbers({.draws = "at.position.z < 1.0 ? metalRough(float3(0.0, 0.0, 1.0), 0.0, 0.5) : metalRough(float3(1.0, 0.0, 0.0), 0.0, 0.5)"});
+  EXPECT_GT(apart(low, stated), .01);
+  EXPECT_EQ(low, numbers({.draws = "at.own.z < 1.0 ? metalRough(float3(0.0, 0.0, 1.0), 0.0, 0.5) : metalRough(float3(1.0, 0.0, 0.0), 0.0, 0.5)"}));
+  // A light of its own, also where there is no other.
+  EXPECT_LT(apart(numbers({.draws = shines}), numbers({.glow = {2, 0, 0}})), 5e-3);
+  EXPECT_FALSE(numbers({.draws = shines, .dark = true}).empty());
+  EXPECT_TRUE(numbers({.draws = blue, .dark = true}).empty());
+  EXPECT_LT(apart(numbers({.draws = "metalRough(float3(0.9, 0.4, 0.05), 0.0, 0.5).withOpacity(0.5)"}), numbers({.opacity = .5})), 5e-3);
+  // A mesh of very many triangles is asked by patches of them, and says the same.
+  const std::string halves = "metalRough(at.position.y < 0.0 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0), 0.0, 0.5)";
+  EXPECT_LT(apart(numbers({.draws = halves, .fine = 128}), numbers({.draws = halves, .fine = 32})), .05);
+}
+
 /// What a shader of the scene says, asked at its first frame as a build does; nothing where it can't be asked.
 void told(et::Package& s, std::uint32_t shader, const std::function<void(const ev::ShaderSays*)>& with) {
   ir::Diagnostics d;

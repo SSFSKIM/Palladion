@@ -229,6 +229,7 @@ struct Shape {
   std::vector<std::array<std::uint32_t, 3>> triangles;
   std::vector<V3> colors;                               // per corner, linear, or empty
   std::array<std::vector<std::array<float, 2>>, 2> uvs;  // per corner, or empty
+  std::vector<float> values;                             // likewise: the number of the mesh
 
   struct Side {
     V3 a, ab, ac;
