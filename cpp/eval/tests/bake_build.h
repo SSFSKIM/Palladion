@@ -215,7 +215,9 @@ struct Blocks : Changing {
     }
     S::NodeKindUnion k;
     k.Set(std::move(t));
-    return add(std::move(k), 0, "Loose");
+    const std::uint32_t node = add(std::move(k), 0, "Loose");
+    along_time(node);
+    return node;
   }
   /// More of them, as copies of one block of .1 across, each so many times as large, beside each other along x; and their table.
   std::pair<std::uint32_t, std::uint32_t> more(std::vector<float> sizes, float high) {
