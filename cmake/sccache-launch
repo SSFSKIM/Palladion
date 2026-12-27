@@ -35,6 +35,14 @@ esac
 # (cmake/object_store.py), and off in CI (`CI` set) and with PALLADION_NO_OBJECT_STORE. An entry is <key>.o and
 # <key>.said: the object's checksum, which a hit verifies (a machine that lost power can hold a file of zeros), and
 # under it what the compiler said.
+#
+# In a job of the devcloud pool that misses there, the pool's common store is asked, at $DEVCLOUD_CACHE/object-2-<key> with
+# the bearer token $DEVCLOUD_CACHE_TOKEN: a zstd tar of the entry's two files, which go into the machine's own store. What
+# the job compiled itself is sent there in the background. Of what the pool's machines compiled in six hours, 59 % had been
+# compiled on another one (2026-12-27). Such a job's keys have a sum of the compiler and of every library it loads: another
+# machine's of the same name, size and time can still have another libLLVM behind it. So they are other keys than
+# everybody else's, and a gate, which never has the address, is given only what its own machine compiled. A compile for the
+# processor it happens to run on is shared with no other machine. Without a proper answer nobody here asks for two minutes.
 S=${PALLADION_SOURCE_DIR:-} B=${PALLADION_BINARY_DIR:-} U=${PALLADION_SOURCE_FROM_BINARY:-}
 case "${1##*/}" in *clang*) ;; *) S= ;; esac
 text=
@@ -98,21 +106,60 @@ if [ -z "${CI:-}${PALLADION_NO_OBJECT_STORE:-}" ]; then
     cxx=$xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang
     [ -x "$cxx" ] || cxx=$xcode/usr/bin/clang  # the command line tools
   fi
+  # Sets `compiler`, read from a file beside the store while none of what was summed has changed.
+  whose() {
+    local about=$store/compiler${cxx//\//-} where=${LD_LIBRARY_PATH:-}:${LD_PRELOAD:-} from= was= now= line files=()
+    compiler=
+    if { read -r compiler && IFS= read -r from && while IFS= read -r line; do was+=$line$'\n' files+=("${line%% *}"); done; } 2>/dev/null < "$about" &&
+       [ "$from" = "$where" ] && now=$(stat -Lc '%n %s %Y %Z' "${files[@]}" 2>/dev/null) && [ "$now"$'\n' = "$was" ]; then
+      return
+    fi
+    files=("$cxx") compiler=
+    while read -r line; do files+=("$line"); done < <(ldd "$cxx" 2>/dev/null | awk '$2 == "=>" && $3 ~ /^\// {print $3}')
+    [ ${#files[@]} -gt 1 ] && now=$(stat -Lc '%n %s %Y %Z' "${files[@]}" 2>/dev/null) &&
+      line=$(set -o pipefail; cat "${files[@]}" | sum) && compiler=${line%% *} && mkdir -p "$store" &&
+      printf '%s\n%s\n%s\n' "$compiler" "$where" "$now" > "$about.$$" && mv -f "$about.$$" "$about"
+  }
+  store=${PALLADION_OBJECT_STORE:-$HOME/.local/share/palladion-object-store} compiler=
+  if [ -n "${DEVCLOUD_CACHE:-}" ] && [[ " $* " != *=native\ * ]]; then whose; fi
   # The compiler by its file (stat of GNU, then of BSD), what of the environment changes a compile, and the options.
   file=$(stat -Lc '%s %Y' "$cxx" 2>/dev/null || stat -Lf '%z %m' "$cxx" 2>/dev/null) && read -r key _ < <({
-    printf '%s\0' 1 "$cxx" "$file" "${TOOLCHAINS:-}" "${SDKROOT:-}" "${MACOSX_DEPLOYMENT_TARGET:-}" "$@"
+    printf '%s\0' ${compiler:+"$compiler"} 1 "$cxx" "$file" "${TOOLCHAINS:-}" "${SDKROOT:-}" "${MACOSX_DEPLOYMENT_TARGET:-}" "$@"
     cat "$text"
   } | sum)
-  store=${PALLADION_OBJECT_STORE:-$HOME/.local/share/palladion-object-store}
   entry=$store/${key:0:2}/$key
-  if [ -n "$key" ] && [ -f "$entry.said" ] && cp "$entry.o" "$out" 2>/dev/null; then
-    read -r want < "$entry.said"
+  # Gives the object of a whole entry $1.o and $1.said, and ends here.
+  give() {
+    local want have
+    [ -n "$key" ] && [ -f "$1.said" ] && cp "$1.o" "$out" 2>/dev/null || return
+    read -r want < "$1.said"
     read -r have _ < <(sum "$out")
-    if [ "$want" = "$have" ]; then
-      tail -n +2 "$entry.said" >&2
+    [ "$want" = "$have" ] || return
+    tail -n +2 "$1.said" >&2
+    if [ "$1" = "$entry" ]; then
       touch -c "$entry.o" "$entry.said"
-      rm -f "$text"
-      exit 0
+    else
+      mv -f "$1.o" "$entry.o" && mv -f "$1.said" "$entry.said"
+      rm -rf "${1%/*}"
+    fi
+    rm -f "$text"
+    exit 0
+  }
+  give "$entry"
+  common=
+  if [ -n "$key" ] && [ -n "$compiler" ] && command -v curl > /dev/null && command -v zstd > /dev/null &&
+     [ -z "$(find "$store/common-away" -mmin -2 2>/dev/null)" ]; then
+    # Prints the status. The token by a file, not an argument, which every user of the machine could read.
+    common() { curl -s --connect-timeout 3 --max-time 30 -w '%{http_code}' -K <(printf 'header = "Authorization: Bearer %s"\n' "$DEVCLOUD_CACHE_TOKEN") "$@"; }
+    common=$DEVCLOUD_CACHE/object-2-$key
+    got=$entry.$$.d
+    if rm -rf "$got" && mkdir -p "$got" 2>/dev/null; then
+      case $(common -o "$got/zst" "$common") in
+        200) (set -o pipefail; zstd -dqc "$got/zst" | tar -xf - -C "$got") 2>/dev/null && give "$got/$key" ;;
+        404) ;;
+        *) touch "$store/common-away"; common= ;;
+      esac
+      rm -rf "$got"
     fi
   fi
 fi
@@ -124,6 +171,18 @@ if [ $r = 0 ] && [ -n "$store" ] && [ -n "$key" ] && ! grep -q '^sccache: ' "$te
   { sum "$out" | cut -d' ' -f1; cat "$text.said"; } > "$entry.$$.said" 2>/dev/null &&
     cp "$out" "$entry.$$.o" 2>/dev/null && mv -f "$entry.$$.o" "$entry.o" && mv -f "$entry.$$.said" "$entry.said" ||
     rm -f "$entry.$$.o" "$entry.$$.said"
+  if [ -n "$common" ] && [ -f "$entry.said" ]; then
+    (for slot in 1 2 3 4 5 6 7 8; do  # so many at a time from this machine; beyond that the object stays its own
+       exec 9> "$store/sending-$slot"
+       flock -n 9 || continue
+       set -o pipefail
+       if nice -n 19 tar -cf - -C "${entry%/*}" "$key.o" "$key.said" | nice -n 19 zstd -q -3 -o "$entry.$$.zst"; then
+         [ "$(common -o /dev/null -T "$entry.$$.zst" "$common")" = 201 ] || touch "$store/common-away"
+       fi
+       break
+     done
+     rm -f "$entry.$$.zst") < /dev/null > /dev/null 2>&1 &
+  fi
   [ -n "$(find "$store/bounded" -mmin -20 2>/dev/null)" ] ||
     (python3 "${BASH_SOURCE[0]%/*}/object_store.py" "$store" > /dev/null 2>&1 &)
 fi
