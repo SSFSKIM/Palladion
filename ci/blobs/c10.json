@@ -1395,6 +1395,11 @@
       "name": "disc_method-stacks-thin.wav",
       "blob": "sha256:95b8d13d6c7ba55c55cffd784f4d251c0208bfa205315eeb2b3fc254e899a883",
       "size": 755714
+    },
+    {
+      "name": "disc_method%pictures.png",
+      "blob": "sha256:dee79f32ba63ea808c0205a398b3126483b500c3b4bd0e8fefdcae6a335851ef",
+      "size": 8433591
     }
   ]
 }
