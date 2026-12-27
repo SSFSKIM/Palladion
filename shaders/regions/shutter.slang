@@ -255,7 +255,7 @@ static float gMore = 0.0;  // and by how much the cover at which its light was s
 void airOf(uint2 xy) {
     if (all(airPixel == xy)) return;
     const uint2 out = xy - g.p->margin, across = (g.p->size - 2u * g.p->margin + kTile - 1u) / kTile;
-    airPixel = xy, airPart = ~0u, airWord = airedRef()->words[out.y / kTile * across.x + out.x / kTile];
+    airPixel = xy, airPart = ~0u, airMixed = false, airWord = airedRef()->words[out.y / kTile * across.x + out.x / kTile];
 }
 void airAt(uint2 xy, float t) {
     airOf(xy);
@@ -268,7 +268,9 @@ bool airEach() { return (airWord & AIR_EACH) != 0u; }
 // Over one thing's light, with what is left to say of its cover in gMore.
 void airOver(inout float4 a, inout float3 b, float near) {
     float4 s = float4(b, a.w * lightLuminance(b));
-    airOverSum(airHere.at(near), airHere.wide, 1.0, a, s);
+    const AirKnot k = airHere.at(near);
+    airMixed = airMixed || k.mixed > 0.0;
+    airOverSum(k, airHere.wide, 1.0, a, s);
     b = s.xyz, gMore = max(s.w - a.w * lightLuminance(b), 0.0);
 }
 #endif
@@ -1324,6 +1326,7 @@ void airOver(inout Exposure e, float m, uint2 xy) {
     if (airWord == 0u || airEach()) return;
     sentAllAlong(e, m);
     const AirKnot k = airHere.at(0.0);
+    airMixed = airMixed || k.mixed > 0.0;
     airOverSum(k, airHere.wide, m, e.all.ow, e.all.s);
     e.across *= k.left, e.down *= k.left;
 #endif

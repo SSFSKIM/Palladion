@@ -46,6 +46,9 @@ struct Shot {
   std::vector<Box> bare{};  // what stands there without the air, where that is something else
   // A known limit: what is seen through glass has the air of its view's own instant, so what shines behind a pane is there twice instead of along its way.
   bool twice = false;
+  // Light that is shown as it is goes over what sends light, which many steps take for a thing that has gone meanwhile and so make brighter: then the exact
+  // picture is the mean of as many finished ones.
+  bool finished = false;
 };
 
 scene::Pose placed(D3 at, D3 s, double turn = 0) {
@@ -80,14 +83,15 @@ Mist cloud(scene::Vec3 colour, float amount, std::vector<scene::Cloud::Ball> bal
 }
 
 // The frame `nth` of the film, whose shutter is open for the half of a frame's time.
-std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, const Shot& s, U steps, double nth, bool air) {
+std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, const Shot& s, U steps, double nth, bool air, int only = -1) {
   scene::DescriptionBuilder b;
   scene::View v;
   v.background = {.13f, .27f, .41f};
   v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f};
   v.exposure_ev100 = float(-std::log2(1.2));  // a radiance of one is one
   std::vector<double> times;
-  for (U k = 0; k < steps; ++k) times.push_back((k + .5) / steps - .5 + 2 * nth);
+  for (U k = 0; k < steps; ++k)
+    if (only < 0 || int(k) == only) times.push_back((k + .5) / steps - .5 + 2 * nth);
   const bool goes = s.pan != 0 || s.dolly != D3{};
   for (double t : goes ? times : std::vector{times[0]}) {
     const double c = std::cos(t * s.pan), q = std::sin(t * s.pan);
@@ -138,11 +142,11 @@ struct Drawer {
     pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
   }
-  void operator()(const Shot& s, U steps, double nth, bool air, bool two_views, std::vector<std::uint8_t>& out) {
-    Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = two_views, .wide = true, .lit = true};
+  void operator()(const Shot& s, U steps, double nth, bool air, bool two_views, std::vector<std::uint8_t>& out, int only = -1) {
+    Ask ask{.width = kWidth, .height = kHeight, .steps = only < 0 ? steps : 1, .two_views = two_views, .wide = true, .lit = true};
     if (std::ranges::any_of(s.boxes, [](const Box& b) { return b.alpha < 1; }))
       ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
-    const auto desc = describe(meshes, s, steps, nth, air);
+    const auto desc = describe(meshes, s, steps, nth, air, only);
     Frame known;
     for (U attempts = 1;; ++attempts) {
       ASSERT_LE(attempts, 4u);
@@ -158,6 +162,19 @@ struct Drawer {
     }
     ASSERT_GE(out.size(), std::size_t(kWidth) * kHeight * 4);
     out.resize(std::size_t(kWidth) * kHeight * 4);
+  }
+  // The exact picture.
+  void exposed(const Shot& s, double nth, bool air, std::vector<std::uint8_t>& out) {
+    if (!air || !s.finished) return (*this)(s, kLong, nth, air, false, out);
+    std::vector<double> sum(std::size_t(kWidth) * kHeight * 4);
+    for (U k = 0; k < kLong; ++k) {
+      ASSERT_NO_FATAL_FAILURE((*this)(s, kLong, nth, air, false, out, int(k)));
+      for (std::size_t i = 0; i < sum.size(); ++i) {
+        const double v = out[i] / 255.;
+        sum[i] += (v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4)) / kLong;
+      }
+    }
+    for (std::size_t i = 0; i < sum.size(); ++i) out[i] = std::uint8_t(std::lround(255 * (sum[i] <= .0031308 ? 12.92 * sum[i] : 1.055 * std::pow(sum[i], 1 / 2.4) - .055)));
   }
 };
 
@@ -225,7 +242,7 @@ std::vector<Shot> shots() {
     out.push_back({"light through a window, the camera goes by", window, light, 0, {.6, 0, 0}});
   }
   out.push_back({"balls of mist between things", all(kRoom, posts(.5)), {ball(true, kScene, {.5f, .5f, .55f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kScene, {.1f, .5f, .9f}, 1, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}});
-  out.push_back({"shown mist, and light shown as it is", all(kRoom, posts(.5)), {ball(true, kShown, {.8f, .8f, .85f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kShown, {.1f, .5f, .9f}, .6f, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}});
+  out.push_back({"shown mist, and light shown as it is", all(kRoom, posts(.5)), {ball(true, kShown, {.8f, .8f, .85f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kShown, {.1f, .5f, .9f}, .6f, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}, 0, {}, false, {}, false, true});
   out.push_back({"a cloud goes by posts", all(kRoom, posts(.3)), {cloud({.9f, .92f, .95f}, .9f, {{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}}, goes({0, .2, 0}, {1, .2, 0}))}});
   out.push_back({"posts turn and go in thick air", {kFar, {goes({-1, 0, 1}, {1.6, 0, 0}), {.3, 2.4, .3}, {1.2f, .3f, .1f}, true, 1, 0, 1}, {goes({1.5, 0, 3}, {-1, .5, 0}), {.4, .4, .4}, {.02f, .02f, .02f}, true, 1, .3, .6}}, {haze({.35f, .4f, .5f}, .3f)}});
   return out;
@@ -254,9 +271,9 @@ TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
       const Shot& s = !air && !goes(shot) ? ordinary : shot;
       std::vector<std::uint8_t> ours, long_, later, longer, steps;
       ASSERT_NO_FATAL_FAILURE(draw(s, moments, 0, air, true, ours));
-      ASSERT_NO_FATAL_FAILURE(draw(s, kLong, 0, air, false, long_));
+      ASSERT_NO_FATAL_FAILURE(draw.exposed(s, 0, air, long_));
       ASSERT_NO_FATAL_FAILURE(draw(s, moments, 1, air, true, later));
-      ASSERT_NO_FATAL_FAILURE(draw(s, kLong, 1, air, false, longer));
+      ASSERT_NO_FATAL_FAILURE(draw.exposed(s, 1, air, longer));
       ASSERT_NO_FATAL_FAILURE(draw(s, 8, 0, air, false, steps));
       two[air] = off([&](std::size_t i) { return double(ours[i]) - long_[i]; });
       eight[air] = off([&](std::size_t i) { return double(steps[i]) - long_[i]; });
