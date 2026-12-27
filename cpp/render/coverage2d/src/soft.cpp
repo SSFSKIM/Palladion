@@ -932,6 +932,11 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const auto back = inverse(m);
   if (!back) return nothing();
   if (!std::ranges::all_of(m, [](double v) { return std::isfinite(v); })) return nothing();
+  if (!net) {  // seen from its edge: a line that covers less than a pixel shows, and whose pixels lie too far away from one another in it
+    const Box all = ir::soft_box(*box, soft.sigma, soft.growth);
+    constexpr double kThin = 0x1p-12;
+    if (widths(m[0], m[1], m[2], m[3])[1] * std::hypot(all[2] - all[0], all[3] - all[1]) < kThin) return everywhere();
+  }
 
   const Blurred of{soft, *box, m, *back, width, height, net ? net->box : Box{0, 0, double(width), double(height)}, net, points, resources, store};
   p.what |= (soft.alpha ? 0 : PICTURE_COLOUR) | (use.inverse ? PICTURE_INVERSE : 0);

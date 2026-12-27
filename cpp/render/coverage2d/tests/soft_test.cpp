@@ -314,7 +314,6 @@ TEST(Soft, AStrokeIsBentWithItsPicture) {
   EXPECT_NEAR(across, 48, .05);
 }
 
-// Shadows of a few things, wide and narrow, under all kinds of maps: the tiles where they show nothing are told.
 // The worst pixel of a blur that grows, in codes of 255, where it is `from` pixels wide and more, and where it is less.
 struct Grown {
   double wide = 0, narrow = 0;
@@ -467,6 +466,21 @@ TEST(Soft, OfABlurThatGrowsLittleIsMade) {
   }
 }
 
+TEST(Soft, SeenFromItsEdgeItIsNothingAndItsInverseAll) {
+  // A sheet on its way through edge on, as thin as a millionth of a pixel: its places lie further apart than an address goes.
+  SoftStore store;
+  for (const ir::Growth& growth : {ir::Growth{}, ir::Growth{{.9, .007, .017}, {-.01, .015}}})
+    for (const bool inverse : {false, true}) {
+      const Draw2 d = soft({box(-1.2f, -11.5f, 9.8f, 1.3f)}, {1.06, .52}, {.6, -.8, -9e-7, -7e-7, 31, 205}, Vec4{0, 0, 0, 1}, S::Interpolation::Encoded, inverse, growth);
+      std::vector<PlacedPicture> placed;
+      const Paint p = paint_picture(d, {1, 0, 0, -1, 96, 330}, 191, 245, {}, store, placed);
+      EXPECT_EQ(p.kind(), PAINT_SOLID);
+      EXPECT_TRUE(placed.empty());
+      EXPECT_EQ(p.color[3], inverse ? 1 : 0);
+    }
+}
+
+// Shadows of a few things, wide and narrow, under all kinds of maps: the tiles where they show nothing are told.
 TEST(Soft, TilesAreToldWhereItShowsNothing) {
   std::mt19937 rng(5);
   const auto within = [&](double a, double b) { return a + (b - a) * double(rng()) / 4294967296.; };
