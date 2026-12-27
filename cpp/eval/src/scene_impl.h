@@ -1527,7 +1527,9 @@ struct SceneEvaluator::Impl {
   bool scales = false, colourless = false;
   /// A surface is a clear solid, which none holds either.
   bool clears = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !clears && !shapes && !rows && !densities && !cutters && !scales && !planes && sky_picture < 0; }
+  /// A surface states its Specular or what lies over it, which none holds either.
+  bool glosses = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !clears && !shapes && !rows && !densities && !cutters && !scales && !glosses && !planes && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;

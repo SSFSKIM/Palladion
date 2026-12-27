@@ -101,7 +101,9 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
 
 float clear_takes(const Draw3& d) {
   if (!d.clear) return 0;
-  const float n = d.clear->ior, once = (n - 1) * (n - 1) / ((n + 1) * (n + 1)), even = once + (1 - once) * .0476f;  // Fresnel's by Schlick, over a cosine
+  const float n = d.clear->ior, once = (n - 1) * (n - 1) / ((n + 1) * (n + 1)), less = std::min(n - 1, .3f);
+  // Fresnel's over a cosine: by Schlick within .01 up to a diamond, and near air's index, where his rule leaves a twentieth, as little as it is.
+  const float even = once + (1 - once) * .0481f * less * (5.4f - 7 * less);
   const auto& c = d.material.base_color;
   // By the colour that it lets through best: what lies under it is mostly seen through it too, which takes the others.
   const float keeps = std::clamp(std::max({c[0], c[1], c[2]}), 0.f, 1.f);
