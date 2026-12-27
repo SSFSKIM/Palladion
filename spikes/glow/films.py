@@ -1,12 +1,15 @@
 """The study's scenes as films of the engine, a moment each.
 
-    films.py SCENE TIME [--dark] [the runner's flags]
+    films.py SCENE TIME [--dark] [--frames N] [the runner's flags]
 
+--frames N: of the neon sign alone, whose car drives on: so many frames of 30 a second from TIME, the car and the sign as one group that
+moves and all else at rest.
 --dark: every paint a twentieth as light and the exposure twenty times as long. Then what the scene sends on of the light is below
 1 % of what the glow sends it, and `--light all`, which follows every way to its end, is the exact form of the first arrival alone.
 Without it the scene has a measured fill as well. The fire is left out: it is a density and no surface.
 """
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -16,8 +19,9 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE)]
 import palladion  # noqa: E402
 from palladion import Mobject, Scene, Wait  # noqa: E402
-from palladion.core import Camera, Light, Surface  # noqa: E402
+from palladion.core import Camera, Group, Light, Surface  # noqa: E402
 from palladion.core.nodes import ImagePaint, PaintUse, SurfaceMap  # noqa: E402
+from palladion.expr import time  # noqa: E402
 import scenes  # noqa: E402
 
 LEVELS = 40
@@ -96,24 +100,45 @@ def shining(s, t):
                 out.append(q)
     for q in out:
         q.base_color, q.roughness, q.specular = (0, 0, 0), 1.0, 0.0
+        q.lights_others = float(os.environ.get("GLOW_THROWS", 1))
     return out
 
 
-def film(name, t, dark):
+def driving(s, t, frames, dark):
+    """The car, the sign on it and what rests, as an author has them: what moves is a group's place."""
+    (v, n, tr, m), later = s.rest(t), s.rest(t + 1)[0]
+    goes = np.linalg.norm(later - v, axis=1) > 1e-3
+    out, car = [], []
+    for name, on, to in (("rest", ~goes, out), ("car", goes, car)):
+        part = type("Part", (), dict(rest=lambda self, m=(v, n, tr[on[tr[:, 0]]], m[on[tr[:, 0]]]): m))()
+        for x in resting(part, t, dark):
+            x.key = f"{name}.{x.key}"
+            to.append(x)
+    group = Group(*car, *shining(s, t), key="car")
+    group.translation = ((s.x(t + 1) - s.x(t)) * time(), 0, 0)
+    return [*out, group]
+
+
+def film(name, t, dark, frames=1):
     s = scenes.SCENES[name]()
-    scene = Scene(fps=24, background="#000000", default_lights=False)
-    nodes = [*resting(s, t, dark), *shining(s, t), eye(s.look(t, 1920, 1080), s.exposure * (20 if dark else 1))]
+    scene = Scene(fps=30, background="#000000", default_lights=False)
+    nodes = [*(driving(s, t, frames, dark) if frames > 1 else [*resting(s, t, dark), *shining(s, t)]), eye(s.look(t, 1920, 1080), s.exposure * (20 if dark else 1))]
     if not dark:
         nodes.append(Light(kind="fill", key="fill"))
         if getattr(s, "sky", 0):
             nodes.append(Light(kind="environment", key="sky", color=(1, 1, 1), illuminance=math.pi * s.sky))
     scene.add(*(Mobject(n) for n in nodes))
-    scene.timeline = Wait(1 / 24, key="moment")
+    scene.timeline = Wait(frames / 30, key="moment")
     return scene
 
 
 if __name__ == "__main__":
     dark = "--dark" in sys.argv
     name, t = sys.argv[1], float(sys.argv[2])
-    sys.argv = [sys.argv[0], *(a for a in sys.argv[3:] if a != "--dark")]
-    palladion.run(film(name, t, dark))
+    rest, frames = [a for a in sys.argv[3:] if a != "--dark"], 1
+    if "--frames" in rest:
+        k = rest.index("--frames")
+        frames = int(rest[k + 1])
+        del rest[k:k + 2]
+    sys.argv = [sys.argv[0], *rest]
+    palladion.run(film(name, t, dark, frames))
