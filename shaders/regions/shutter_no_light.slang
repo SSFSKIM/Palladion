@@ -43,7 +43,7 @@ struct Way {
         const float way = b.x - a.x, least = 1.0 / 64.0, more = max(least - way, 0.0) * 0.5;
         slope = way > least ? (b.y - a.y) / way : 0.0;
         low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y);
-        first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + kColumns - 1);
+        first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + columns() - 1);
     }
     float weight(int column) { return (integral(high - float(column)) - integral(low - float(column))) / (high - low); }
     float across(int column) { return row + slope * (clamp(float(column), low, high) - low); }
