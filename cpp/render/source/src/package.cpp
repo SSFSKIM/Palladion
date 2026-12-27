@@ -693,6 +693,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     cuts::Faced::Frame faced = cuts_->of(std::move(d), resources, preset_->table.settings->output_height,
                                          [&](const scene::Kernel& k, std::size_t step) { return points_of(*brought.formulas, k, step); });
     if (roots_.ids_alone) faced.description = scene::without_light(scene::laid_flat(std::move(faced.description)));
+    // Metal's lit view runs no shader of a package yet: such a surface has its plain look there, and the job says so (the
+    // daemon's tell_looks). The day it does, its preset has the group and this line goes.
+    if (preset_->table.device_class == schema::DeviceClass::apple_tile && preset_->group(view3d::kMaterialLit).empty())
+      faced.description = scene::without_materials(std::move(faced.description));
     return faced;
   };
   try {

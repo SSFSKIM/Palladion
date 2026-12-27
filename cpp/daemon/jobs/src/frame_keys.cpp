@@ -462,6 +462,16 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
   return {};
 }
 
+std::string wears_a_shader(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (n.kind_as_Surface() && !eval::shaders_worn(*package.composition(), i).empty())
+      return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + " wears a shader";
+  }
+  return {};
+}
+
 std::string the_loops_alone(const PackageFacts& f, const std::function<bool()>& traces_rays) {
   if (!f.loop_only.empty() || f.casts.empty() || !traces_rays()) return f.loop_only;
   return f.casts + ", which only the frame loop draws";
@@ -536,8 +546,13 @@ static bool views_show_3d(const ir::Container& package) {
 PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
   PackageFacts out{package.frame_count(), package.frame_size(),
-                   rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), /*sooner_by_present=*/{},
+                   rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), wears_a_shader(scene), /*sooner_by_present=*/{},
                    package.evaluator().draws_3d() || views_show_3d(package.container())};
+  eval::each_shot(package.container(), [&](const ir::Container& shot) {
+    if (!out.wears.empty()) return;
+    out.wears = wears_a_shader(*shot.package());
+    if (!out.wears.empty()) out.wears = "in another scene that a view shows, " + out.wears;
+  });
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);
