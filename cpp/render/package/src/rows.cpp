@@ -68,9 +68,11 @@ Cost rows_cost(gpu::DeviceClass cls) {
   c.counts = {{"operations", Cost::Fs::fs(op)}, {"reads", read_price()}, {"longest", Cost::Fs::fs(alone)}, {"longest reads", Cost::Fs::fs(100'000'000)}};
   return c;
 }
+/// What a write of an output counts for, as the builder has it for those that a call puts (shaderc Work); each row of a call is cleared first.
+constexpr std::uint64_t kWrite = 24;
 graph::CutAxis rows_cut() { return {std::string(kRowsCalls), kGroup, std::nullopt}; }
 std::vector<graph::Count> rows_counts(const Shader& shader, std::uint32_t rows) {
-  const std::uint64_t calls = rows_calls(shader, rows), operations = shader.row->operations() + 32, reads = shader.row->texture_reads();
+  const std::uint64_t calls = rows_calls(shader, rows), operations = shader.row->operations() + 32 + kWrite * shader.row->run() * outputs_of(shader), reads = shader.row->texture_reads();
   std::vector<graph::Count> all{{std::string(kRowsCalls), calls, 1}, {"operations", operations * calls, operations}, {"reads", reads * calls, reads}, {"longest", operations, operations}, {"longest reads", reads, reads}};
   all[3].per_dispatch = all[4].per_dispatch = true;
   return all;

@@ -551,9 +551,9 @@ std::string zeros(std::uint32_t n, const char* zero) {
 }
 
 /// The call of what gives rows, with `rows` from its row `first` on.
-std::string row_call(const Kernel& k, const std::string& fill, const std::string& first, const std::string& runs, const std::string& call, const std::string& seed) {
+std::string row_call(const Kernel& k, const std::string& fill, const std::string& runs, const std::string& call, const std::string& seed) {
   return "    " + k.type_name + ".Params p;\n" + k.asked + fill + "    RunPlace at;\n    at.run = " + call + ";\n    at.runs = " + runs + ";\n" +
-         "    Rows<" + k.type_name + ".Row> rows = pldRowsFrom<" + k.type_name + ".Row>(" + first + ");\n    " + k.type_name + "::eval(p, at, rows, " + seed + ");\n";
+         "    Rows<" + k.type_name + ".Row> rows = pldRows<" + k.type_name + ".Row>();\n    " + k.type_name + "::eval(p, at, rows, " + seed + ");\n";
 }
 /// One call, whose points come from textures and whose rows go into pictures (RowsWord, PointsRow).
 std::string examined_rows(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::string& values, const std::string& fill) {
@@ -586,7 +586,7 @@ std::string examined_rows(const Kernel& k, const std::vector<std::unique_ptr<wir
   wire::FieldT four;
   four.type = kFloat, four.size = 4;
   for (std::uint32_t r = 0; r < kEyeRows; ++r) s += "        case " + std::to_string(r) + ": return " + value(four, "pldPush.pldPoint", kRowsEye + 4 * r) + ";\n";
-  s += "    }\n    return 0.0;\n  }\n  public static void put<T>(uint first, int i, T row) {\n    const " + k.type_name + ".Row r = bit_cast<" + k.type_name + ".Row>(row);\n";
+  s += "    }\n    return 0.0;\n  }\n  public static void put<T>(int i, T row) {\n    const " + k.type_name + ".Row r = bit_cast<" + k.type_name + ".Row>(row);\n";
   std::vector<std::size_t> order(k.outputs->size());
   for (std::size_t o = 0; o < order.size(); ++o) order[o] = o;
   const auto is_there = [&](std::size_t o) { return (*k.outputs)[o]->name == kThere; };
@@ -594,7 +594,7 @@ std::string examined_rows(const Kernel& k, const std::vector<std::unique_ptr<wir
   for (const std::size_t o : order) {
     const wire::FieldT& f = *(*k.outputs)[o];
     const bool real = f.type == kFloat;
-    s += std::string("    pldPush.") + (real ? "output" : "wholes") + "[uint2(first + uint(i), " + std::to_string(o) + "u)] = " + (real ? "float4(" + output_name(f) + zeros(4u - f.size, "0.0") : "uint4(asuint(" + output_name(f) + ")" + zeros(4u - f.size, "0u")) + ");\n";
+    s += std::string("    pldPush.") + (real ? "output" : "wholes") + "[uint2(uint(i), " + std::to_string(o) + "u)] = " + (real ? "float4(" + output_name(f) + zeros(4u - f.size, "0.0") : "uint4(asuint(" + output_name(f) + ")" + zeros(4u - f.size, "0u")) + ");\n";
     if (is_there(o)) s += "    if (r.there == 0u) return;\n";  // what else it holds nobody sees
   }
   return s + "  }\n};\n"
@@ -603,7 +603,7 @@ std::string examined_rows(const Kernel& k, const std::vector<std::unique_ptr<wir
              "    if (" + point(kRowsAsks) + " != 0u) {\n"
              "        pldPush.wholes[uint2(0u, " + std::to_string(kSaysRun) + "u)] = uint4(uint(" + k.type_name + "::run), 0u, 0u, 0u);\n"
              "        return;\n"
-             "    }\n" + row_call(k, fill, "0u", point(kRowsCalls), point(kRowsCall), point(kRowsSeed)) + "}\n";
+             "    }\n" + row_call(k, fill, point(kRowsCalls), point(kRowsCall), point(kRowsSeed)) + "}\n";
 }
 /// And every call of a dispatch, a thread for each. 32 to a group, as many as one instruction of a card runs for at once. A row is written
 /// as it is put, so that nothing of it is kept in registers, and one that is said not to be there holds zeros as one that nobody puts does; the numbers of the eye and of the meshes are read where they are used.
@@ -614,28 +614,28 @@ std::string shipped_rows(const Kernel& k, const std::vector<std::unique_ptr<wire
   std::string s = "import palladion.graph.made_rows;\nstruct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n"
                   "struct PldPush { PldValues* pldValues; PointsInput* points; float4* eye; RowsColumn* columns; uint first; uint calls; uint runs; uint seed; };\n"
                   "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
-                  "export public struct PldRows : IPldRows {\n"
+                  "static uint pldFirst;  // of the call that this thread runs\nexport public struct PldRows : IPldRows {\n"
                   "  public static PosedPoint point(int which, int i) { " + mesh + "return posedPoint(pldPush.points + which, i, false); }\n"
                   "  public static PosedPoint own(int which, int i) { " + mesh + "return posedPoint(pldPush.points + which, i, true); }\n"
                   "  public static float4 eye(int row) { " + (std::ranges::count(fields, std::uint8_t(kEye), &wire::FieldT::type) ? "return pldPush.eye[row]" : "return 0.0") + "; }\n"
-                  "  public static void put<T>(uint first, int i, T row) {\n"
+                  "  public static void put<T>(int i, T row) {\n"
                   "    if (uint(i) >= " + run + ") return;\n"
                   "    const " + k.type_name + ".Row r = bit_cast<" + k.type_name + ".Row>(row);\n";
   std::string clear;
   for (std::size_t o = 0; o < k.outputs->size(); ++o) clear += "    clearOutput(pldPush.columns + " + std::to_string(o) + ", pldAt, pldMany, " + std::to_string((*k.outputs)[o]->size) + "u);\n";
   s.insert(s.find("export public"), "void pldClear(uint pldAt, uint pldMany) {\n" + clear + "}\n");
-  if (std::ranges::count(*k.outputs, kThere, &wire::FieldT::name)) s += "    if (r.there == 0u) {\n        pldClear(first + uint(i), 1u);\n        return;\n    }\n";
+  if (std::ranges::count(*k.outputs, kThere, &wire::FieldT::name)) s += "    if (r.there == 0u) {\n        pldClear(pldFirst + uint(i), 1u);\n        return;\n    }\n";
   for (std::size_t o = 0; o < k.outputs->size(); ++o) {
     const wire::FieldT& f = *(*k.outputs)[o];
     const std::string n = std::to_string(f.size), at = std::to_string(o);
-    s += "    writeOutput<" + n + ">(pldPush.columns + " + at + ", first + uint(i), " + "vector<float, " + n + ">(" + output_name(f) + ")" + ");\n";
+    s += "    writeOutput<" + n + ">(pldPush.columns + " + at + ", pldFirst + uint(i), " + "vector<float, " + n + ">(" + output_name(f) + ")" + ");\n";
   }
   return s + "  }\n};\n"
              "[shader(\"compute\")] [numthreads(" + std::to_string(kRowsGroup) + ", 1, 1)]\n"
              "void " + kEntry + "(uint3 t : SV_DispatchThreadID) {\n"
              "    const uint nth = t.x + " + std::to_string(kRowsGroup * kRowsAcross) + "u * t.y;\n"
              "    if (nth >= pldPush.calls) return;\n"
-             "    const uint call = pldPush.first + nth, first = call * " + run + ";\n    pldClear(first, " + run + ");\n" + row_call(k, fill, "first", "pldPush.runs", "call", "pldPush.seed") + "}\n";
+             "    const uint call = pldPush.first + nth;\n    pldFirst = call * " + run + ";\n    pldClear(pldFirst, " + run + ");\n" + row_call(k, fill, "pldPush.runs", "call", "pldPush.seed") + "}\n";
 }
 
 std::string head(const Kernel& k) { return "import palladion.shader;\nimport palladion.graph.rounding;\nimport palladion.graph.tables;\nimport \"" + k.module_path + "\";\n" + kSetters + k.formulas; }
