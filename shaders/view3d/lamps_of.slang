@@ -179,10 +179,11 @@ struct AllArrives : IArriving {
 // the crowd, where the openness alone is 4 to 34 off, too dark.
 float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * saturate(color) * (1.0 - open)); }
 
+static const float kLobeMost = 3.0;
 // The places' light at a point, by how near each is: on a surface of that normal to which even light comes from `toward`, the normal
-// where all is open, `open` of it, and `keeps` with what stands near sends on; and in a lobe that wide about the way `r`. The rules
+// where all is open, `open` of it, and `keeps` with what stands near sends on; and in a lobe about the way `r`. The rules
 // and their numbers hold the least error at thousands of points of six scenes against many rays a point.
-void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, float3 r, float width, float open, float3 keeps, out float3 facing, out float3 from) {
+void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, float3 r, float open, float3 keeps, out float3 facing, out float3 from) {
     float all = 0.0;
     float4 red = 0.0, green = 0.0, blue = 0.0;
     float3 lacks = 0.0;
@@ -211,12 +212,15 @@ void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, float3 r,
     const float3 a = float3(red.x, green.x, blue.x), along = float3(dot(red.yzw, toward), dot(green.yzw, toward), dot(blue.yzw, toward));
     const float4 b = float4(1.0, r);
     // What stands near only takes from what would arrive with nothing there, however `toward` leans: a table under a ball doesn't
-    // light itself. And a lobe finds no more than arrives there on the whole, a narrow one up to twice that. In the bottom of a joint
-    // nothing arrives: the places are much larger than what lies about a contact, and would light it as the open table is.
+    // light itself. A lobe seen aslant may find a bright wall where little arrives on the whole, but the places tell four numbers a
+    // colour, which don't hold for more than kLobeMost times that. It is cut by one number for the three colours: each by its own,
+    // a shadow's floor lost its blue and green. In the bottom of a joint nothing arrives: the places are much larger than what lies
+    // about a contact, and would light it as the open table is.
     const float3 whole = max(a + float3(dot(red.yzw, normal), dot(green.yzw, normal), dot(blue.yzw, normal)), 0.0), lifted = keeps / max(open, 1e-4);
     const float reaches = min(open / kFillDeep, 1.0) / all;
     facing = max(min(a + along * lifted - lacks * (1.0 - keeps), whole * lifted), 0.0) * reaches;
-    from = clamp(float3(dot(red, b), dot(green, b), dot(blue, b)), 0.0, (2.0 - width) * whole) * reaches;
+    const float3 found = max(float3(dot(red, b), dot(green, b), dot(blue, b)), .1 * a);
+    from = found * min(1.0, kLobeMost * lightLuminance(whole) / max(lightLuminance(found), 1e-12)) * reaches;
 }
 
 // How much of what stands about a surface is near enough to keep off a fill's light, and by which way that light comes to it.
@@ -238,7 +242,7 @@ NearBy nearBy(Round round, float3 normal) {
 float3 filled(AroundLight* c, Round round, float3 at, float3 normal, float3 color) {
     const float3 keeps = openByBounces(round.part.w, color);
     float3 facing = 0.0, from;
-    if (c->overhead.w > 0.0) sentBack(c, at, normal, nearBy(round, normal).toward, normal, 1.0, round.part.w, keeps, facing, from);
+    if (c->overhead.w > 0.0) sentBack(c, at, normal, nearBy(round, normal).toward, normal, round.part.w, keeps, facing, from);
     return c->fill.rgb * keeps + facing;
 }
 
@@ -262,7 +266,7 @@ float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lo
     float3 fill = c->fill.rgb * keeps, glossy = stated * glossily;
     if (c->overhead.w > 0.0) {
         float3 facing, from;
-        sentBack(c, s.position, s.normal, close.toward, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, s.width, part.w, keeps, facing, from);
+        sentBack(c, s.position, s.normal, close.toward, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, part.w, keeps, facing, from);
         fill += facing, glossy += from * glossily;
     }
     const LampLight near = evenLight(s, lobe, 1.0);
