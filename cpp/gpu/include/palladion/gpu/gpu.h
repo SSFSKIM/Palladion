@@ -192,17 +192,20 @@ struct DeviceOptions {
     //  - an exportable surface's plane past its end, where its memory has no gap.
     bool guard = false;
     // Whether slots of one graph share memory where one's passes are over before the other's begin ("Slots that share
-    // memory"). Off, each lies in bytes of its own: the control in tests and timings, for the pictures are the same. Never
-    // under poison or guard: Device::options says what the device took. PALLADION_GPU_SHARE_MEMORY=0 or 1 in the
-    // environment sets it. In the queue's memory (queueMemory) every slot has bytes of its own whatever this says: with
-    // both, frames came out wrong on NVIDIA, now and then or always, for a reason not found yet.
-    bool shareMemory = true;
+    // memory"). Off, each lies in bytes of its own; the pictures are the same. It is off unless asked for: with it on, an L4
+    // hung (Xid 109) in pld_render_shadows_gpu_test, ShadowsGpu.TheSameBytesWhateverCameBefore, which runs clean with it off,
+    // and with it on where each slot is filled before its first use (fillLives). It stays off until the cause is found.
+    // PALLADION_GPU_SHARE_MEMORY=0 or 1 in the environment sets it. Never under poison or guard: Device::options says what the
+    // device took. In the queue's memory (queueMemory) every slot has bytes of its own whatever this says: with both, frames
+    // came out wrong on NVIDIA, now and then or always, for a reason not found yet.
+    bool shareMemory = false;
     // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). It takes less memory
     // and waits more: every frame's work there for the frame before it. None given: off, or on under
     // PALLADION_GPU_QUEUE_MEMORY=1 (to measure it). Never under poison or guard, whose memory is each slot's own.
     std::optional<bool> queueMemory;
     // How many chunks of each kind it has, 1 to 4, which the frames take in turn. With one, every frame's work there waits
-    // for the frame before it; with more, for the one that many before, which costs as many chunks' memory.
+    // for the frame before it; with more, for the one that many before, which costs as many chunks' memory. More than one is for
+    // measuring alone: the frame loop reckons with one, so it asks too early for a frame that brings the next turn its chunk.
     static constexpr uint32_t kMostQueueChunks = 4;
     uint32_t queueChunks = 1;
     // Acceleration structures and ray queries (Rays, below): asked for at open, since a device opened for them enables
@@ -994,6 +997,8 @@ struct SurfaceAnswer {
 //    class, an idle one or a new one, in the commit of its own admission (Room, below), and that chunk stands from then
 //    on. The one it replaces stays with the frames that hold it. One is made at a time: an admission that needs another
 //    than the chunk that stands while one is made waits as at the pool's bound, and is called as that make ends.
+//    A share joins a chunk that one of its asker's other frames for the same work holds (Reservation::beside) before
+//    any of this, standing or not, if it is as large: the work is then charged for one, whatever other frames come and go.
 //  - What it is charged: a share is charged its size class (Device::queueCharge, Frame::queued), beside what the frame
 //    reserved. The frames that hold one chunk use the same bytes in turn, so together they charge a budget only the most
 //    that one of them under it is charged: the root once, however many hold it, and nothing more for a frame that joins
@@ -1007,7 +1012,7 @@ struct SurfaceAnswer {
 //  - A frame admitted without loans (Reservation::noLoan) is never answered so. It joins, or takes from the idle, a chunk of
 //    its share's own size class alone. Where a larger one stands, its admission takes or makes one of that size class for
 //    this frame: it stands for no other share, and neither waits for another's make nor keeps one waiting. It is charged
-//    as any share is, and since no other frame holds it, that is in full. It is idle from the frame's finish on. Under a
+//    as any share is, and since only frames for the same work join it, that is in full. It is idle from the frame's finish on. Under a
 //    lowered limit of the system's ("The system's budget") it counts as any chunk of the frame's: with the request that asks
 //    for it, then among the memory in use, and as an asker's own where that names this frame (Reservation::beside).
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, with the chunk it makes of the
@@ -1194,8 +1199,8 @@ struct SurfaceAnswer {
 //  - What it holds as it begins is undefined, as any slot's is (rule 3). DeviceOptions::fillLives shows a kernel that
 //    counts on more, or that reaches a slot from a pass that does not declare it. Nothing else of a slot changes: it has its
 //    own index, place and textures, and a bump pool's header is told from every other by its slot.
-//  - DeviceOptions::shareMemory turns it off. Under poison and guard every slot has bytes of its own.
-//    Recording::sharedSlots counts those that share.
+//  - DeviceOptions::shareMemory asks for it, and says why it is off otherwise. Under poison and guard every slot has
+//    bytes of its own. Recording::sharedSlots counts those that share.
 // A graph that needs more than the frame holds, where its slots place, is a growth (Frame::grow(graph)).
 //
 // Growths cannot wait on each other for ever. A growth larger than its budget could ever hold fails by name at once. A
@@ -1243,7 +1248,7 @@ struct Reservation {
     // The frames that its asker holds for the same work: a picture made of several. Where the system leaves new frames less than
     // the limit, one that is larger waits until no other frame has memory (Room, "The system's budget"), and these are no
     // others: they come back only once this one is admitted. Nor is a chunk of the queue's memory that one of them holds,
-    // whoever else holds it. Read during the call alone; empty: every frame is another's.
+    // whoever else holds it; and a share joins such a chunk first. Read during the call alone; empty: every frame is another's.
     std::vector<std::shared_ptr<Frame>> beside = {};
     uint64_t total() const { return scratch + stream + readback + textures; }
     // Room for one more graph of the frame, whose need is `n`: the parts add up, and a share is the largest graph's, for
@@ -1255,10 +1260,12 @@ struct Reservation {
     }
 };
 
-// A frame's share of one chunk of the queue's memory: which chunk (0: none), and what the share is charged. The number is
-// the chunk's for as long as it is allocated, and no other's on the device.
+// A frame's share of one chunk of the queue's memory: which chunk (0: none), what the share is charged, the chunk's own
+// size, and whether the chunk stands now, for other frames' shares to join. The number is the chunk's for as long as it is
+// allocated, and no other's on the device.
 struct QueueShare {
-    uint64_t chunk = 0, bytes = 0;
+    uint64_t chunk = 0, bytes = 0, size = 0;
+    bool stands = false;
 };
 
 enum class Grow : uint8_t { Granted, Waiting, Refused };
