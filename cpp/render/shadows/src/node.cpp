@@ -770,6 +770,7 @@ void register_shadows(Registry& r) {
   require(r.add_implementation(std::move(of), &error));
   require(r.prefer(kLampChanges, gpu::DeviceClass::VulkanCore, {"rays"}, &error));
   register_many(r);
+  register_clouds(r);
   const std::string first = group_of(kRays[0]);
   // A second view's is Vulkan's alone, as the shutter of two views is.
   for (const char* kind : {kLampSharesKind, kLampSharesFromFirst}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {first}, &error));
