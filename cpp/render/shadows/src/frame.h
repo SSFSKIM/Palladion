@@ -91,6 +91,7 @@ bool lamps_move(const scene::FrameDescription&);
 graph::NodeRef add_many(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const CastScenes> scenes, std::uint32_t step,
                         bool whole, float opacity);
 void register_many(graph::Registry&);
+void shade_many(graph::Registry&, const std::shared_ptr<const package::Package>&, gpu::DeviceClass);  // add_shaded's part of it
 
 /// The draws that answer light by colours of their own (scene::answers_light): their colours step where a shadow's edge is, so
 /// what is left of its grain shows, and they may shine where the lamp stands behind them. Those are asked from its side.

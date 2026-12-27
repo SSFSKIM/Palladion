@@ -22,12 +22,12 @@ using enum gpu::Access;
 // rays/ray_asks.slang's, and opacity/heads.slang's.
 struct RayAsks {
   Bytes values, lists, words;
-  U phase, keys, room, instances;
+  U phase, keys, room, pad, instances[kMostScenes];
 };
 constexpr U kHead = 4, kThreads = 64;
 struct HeadsPush {
   Bytes writes, reads, values, lists, words;
-  U keys, room, across, first;
+  U keys, room, across, first, instances[kMostScenes];
 };
 static_assert(sizeof(HeadsPush) == shaders::push::heads::gHeads::size);
 
@@ -47,15 +47,21 @@ struct Shaded {
   U slot(U which) const { return rounds.slots + Asked::kSlots + which; }
   bool follows(const std::string& pass) const { return std::ranges::find(rounds.passes, pass) != rounds.passes.end(); }
 
-  const rays::Casters& casters(const Node& n, const void* frame) const {
+  // By RayAsks::instances, null where the node has none.
+  std::array<const rays::Casters*, kMostScenes> casters(const Node& n, const void* frame) const {
     const auto& data = regions::FrameContext::from(frame).producers.rays;
     if (!data) throw std::invalid_argument("opacity: a node that follows rays has no casters in its frame's data");
-    return data->casters(n.params.back().hash);
+    std::array<const rays::Casters*, kMostScenes> out{};
+    for (U k = 0; k < rounds.scenes; ++k)
+      if (const ir::Hash& key = n.params[n.params.size() - rounds.scenes + k].hash; key != ir::Hash{}) out[k] = &data->casters(key);
+    return out;
   }
   template <class F>
   auto with(const Node& n, const void* frame, Bytes entries, F&& f) const {
-    const std::array scene{&casters(n, frame)};
-    return f(Asked::Room{scene, entries});
+    std::vector<const rays::Casters*> scenes;
+    for (const rays::Casters* c : casters(n, frame))
+      if (c) scenes.push_back(c);
+    return f(Asked::Room{scenes, entries});
   }
 
   Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) const {
@@ -67,14 +73,21 @@ struct Shaded {
     f.cpu = true;
     for (SlotTemplate& s : Asked::slots()) f.slots.push_back(std::move(s));
     f.slots.insert(f.slots.end(), {SlotTemplate{"ray words"}, SlotTemplate{"rays write"}, SlotTemplate{"rays read"}, SlotTemplate{"ray words counted", gpu::SlotKind::Bytes, gpu::Memory::Readback}});
+    for (const U t : rounds.tables) f.slots.push_back(f.slots.at(t));  // each pass has one of its own
     f.capacities.insert(f.capacities.end(), {kEntries, kRayWords});
     f.judged.push_back({"opacity", {rounds.slots + Asked::Reported, slot(Counted)}});
 
     const SlotRef values = SlotRef::own(rounds.values), work = SlotRef::own(rounds.slots + Asked::Work), words = SlotRef::own(slot(Words));
     const auto stands_in = [&](PassTemplate p, Slot head) {
       const auto use = std::ranges::find(p.uses, values, &UseTemplate::slot);
-      if (use == p.uses.end() || p.table) throw std::logic_error("opacity: " + p.name + " reads no values, or has a table");
+      if (use == p.uses.end()) throw std::logic_error("opacity: " + p.name + " reads no values");
       use->slot = SlotRef::own(slot(head));
+      if (p.table && head == Writes) {
+        const auto at = std::ranges::find(rounds.tables, *p.table);
+        if (at == rounds.tables.end()) throw std::logic_error("opacity: " + p.name + " has a table that RoundsOf doesn't say");
+        const U other = slot(kOwn) + U(at - rounds.tables.begin());
+        std::ranges::find(p.uses, SlotRef::own(*p.table), &UseTemplate::slot)->slot = SlotRef::own(other), p.table = other;
+      }
       const gpu::Access access = head == Writes ? ReadWrite : Read;
       p.uses.insert(p.uses.end(), {{values, Read, cs}, {words, access, cs}, {work, access, cs}});
       return p;
@@ -115,6 +128,7 @@ struct Shaded {
       return s;
     }
     s.slots.insert(s.slots.end(), {4 * all, sizeof(RayAsks), sizeof(RayAsks), 4 * kHead});
+    for (const U t : rounds.tables) s.slots.push_back(Bytes(s.slots.at(t)));
     if (!s.extents.empty()) s.extents.resize(s.slots.size());
     s.counts.insert(s.counts.end(), {{kEntries, entries, 1}, {kAskers, askers, std::nullopt}});
     return s;
@@ -158,7 +172,12 @@ struct Shaded {
     if (!e) return;
     const auto address = [&](U use) { return e->address(c.uses[use][0]); };
     const Bytes keys = count(c.sizes, kAskers), groups = (kHead + keys + kThreads - 1) / kThreads, across = std::min<Bytes>(groups, 32768);
-    const HeadsPush push{address(1), address(2), address(3), address(4), address(0), U(keys), U(c.sizes.slots[slot(Words)] / 4), U(across * kThreads), U(c.tmpl.uses[0].access == Write)};
+    HeadsPush push{address(1), address(2), address(3), address(4), address(0), U(keys), U(c.sizes.slots[slot(Words)] / 4), U(across * kThreads), U(c.tmpl.uses[0].access == Write), {}};
+    U before = 0;
+    for (U k = 0; const rays::Casters* of : casters(*c.nodes.front(), c.frame)) {
+      push.instances[k++] = before;
+      if (of) before += of->instances;  // as Asked::first_instance has it
+    }
     e->dispatch(c.pipelines[heads], &push, sizeof push, U(across), U((groups + across - 1) / across));
     e->end();
   }
@@ -182,7 +201,7 @@ struct Shaded {
 };
 }  // namespace
 
-void register_shaded_kind(Registry& r, const std::string& kind) {
+void register_shaded_kind(Registry& r, const std::string& kind, U scenes) {
   const NodeKind* of = r.kind(kind);
   if (!of) throw std::logic_error("opacity: no kind " + kind);
   NodeKind k = *of;
@@ -195,11 +214,13 @@ void register_shaded_kind(Registry& r, const std::string& kind) {
   PortDecl textures;
   textures.name = "opacity textures", textures.list = true;
   k.inputs.push_back(textures);
-  for (const char* name : {"opacity view", "opacity scene", "opacity of"}) {
+  const auto param = [&](std::string name) {
     ParamDecl p;
-    p.name = name, p.type = ParamType::Hash;
+    p.name = std::move(name), p.type = ParamType::Hash;
     k.params.push_back(p);
-  }
+  };
+  param("opacity view"), param("opacity scene");
+  for (U s = 0; s < scenes; ++s) param("opacity of " + std::to_string(s));
   std::string error;
   if (!r.add_kind(std::move(k), &error)) throw std::logic_error("opacity: " + error);
 }
@@ -226,7 +247,11 @@ Implementation shaded(Implementation i, std::shared_ptr<const package::Package> 
 }
 
 // How wide a picture's pixel is counts to a line of so many of them, and all that a shader is given is the scene's.
-std::vector<Value> params_of(const scene::FrameDescription& d, const rays::Casters& c) { return {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::of(c.key)}; }
+std::vector<Value> params_of(const scene::FrameDescription& d, std::span<const std::shared_ptr<const rays::Casters>> scenes) {
+  std::vector<Value> out{Value::of(d.view->hash), Value::of(d.scene3->hash)};
+  for (const auto& c : scenes) out.push_back(Value::of(c ? c->key : ir::Hash{}));
+  return out;
+}
 
 bool asked(const rays::Casters& c) {
   const scene::Scene3& s = *c.description->scene3;

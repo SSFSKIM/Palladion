@@ -7,6 +7,7 @@
 
 #include "frame.h"
 #include "palladion/ir/light_colour.h"
+#include "palladion/render/opacity/rounds.h"
 #include "palladion/render/light/lamps.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
@@ -387,8 +388,39 @@ NodeRef add_many(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surf
   const Movers m = whole ? movers(d, step) : Movers{};
   if (m.copies && !scenes[0].copies) throw std::invalid_argument("shadows: copies that move, and no node that says where");
   if (m.copies) copies.push_back(Input::of(*scenes[0].copies));
-  return b.add(kManyLampsKind, {Value::of(d.scene3->hash), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::u32(solids), Value::u32(glasses), Value::boolean(m.any)},
-               {{Input::of(surfaces)}, asked, copies});
+  std::vector<Value> params{Value::of(d.scene3->hash), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::u32(solids), Value::u32(glasses), Value::boolean(m.any)};
+  std::vector<std::vector<Input>> inputs{{Input::of(surfaces)}, asked, copies};
+  if (std::ranges::none_of(scenes, &CastScenes::told)) return b.add(kManyLampsKind, std::move(params), std::move(inputs));
+  opacity::Inputs says = opacity::add_inputs(b, d);
+  inputs.insert(inputs.end(), {std::move(says.surfaces), std::move(says.rows), std::move(says.textures)});
+  std::array<std::shared_ptr<const rays::Casters>, kSets> veils;
+  for (U k = 0; k < scenes.size(); ++k) veils[k] = scenes[k].veils;
+  for (Value& v : opacity::params_of(d, veils)) params.push_back(std::move(v));
+  return b.add(std::string(kManyLampsKind) + opacity::kShaded, std::move(params), std::move(inputs));
+}
+
+void shade_many(Registry& r, const std::shared_ptr<const package::Package>& package, gpu::DeviceClass cls) {
+  static_assert(kSets == opacity::kMostScenes);
+  opacity::register_shaded_kind(r, kManyLampsKind, kSets);
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("shade_many: " + error); };
+  for (const Rays& asked : kRays) {
+    Implementation i = *r.implementation(kManyLampsKind, group_of(asked));
+    opacity::RoundsOf rounds{{}, U(Of::Values), kStep, U(slots().size()), 3, 1, {}, kSets,
+                             [](const SizeContext& c, const Sizes&) { return std::max(A(c.width) * c.height + rest_room(c), own_room(c)); }};
+    U table = U(Of::Table);
+    for (U k = 0; k < steps().size(); ++k) {
+      const Step& s = steps()[k];
+      const U at = table;
+      table += s.rays;
+      if (const std::string_view e = s.entry; e != "csSort" && e != "csRest" && e != "csOwn") continue;
+      rounds.passes.push_back(std::string("many_lamps.") + s.name), rounds.tables.push_back(at);
+      for (const U moves : {0u, 1u})
+        i.exec.modules.push_back(std::get<gpu::ComputePipelineDesc>(i.exec.pipelines.at((1 + 2 * moves) * steps().size() + k)).module = moves ? shaders::many_rays_shaded_moves() : shaders::many_rays_shaded());
+    }
+    require(r.add_implementation(opacity::shaded(std::move(i), package, cls, std::move(rounds)), &error));
+  }
+  require(r.prefer(std::string(kManyLampsKind) + opacity::kShaded, cls, {group_of(kRays[0])}, &error));
 }
 
 void register_many(Registry& r) {

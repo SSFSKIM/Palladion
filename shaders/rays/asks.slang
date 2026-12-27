@@ -10,26 +10,39 @@
 #include "ray_asks.slang"
 
 static RayAsks* sAsks;
-static uint sAsker, sRay, sRays;
+static uint sAsker, sPart, sParts, sRay, sRays, sScene;
 static bool sWaits;  // while it writes: a ray of the asker's has gone through such a surface, so nothing is known of it yet
 
-// `rays`: the most that the asker has, the same each time. The same names of the same ray both times.
-void asking(uint asker, uint ray, uint rays) { sAsker = asker, sRay = ray, sRays = rays; }
+// Its rays are of `parts` parts, each with words of its own once a ray of it needs them; `ray` counts within one, which has at most
+// `rays`, the same each time. The same names of the same ray both times. `sScene`: which of RayAsks::instances.
+void asking(uint asker, uint part, uint parts, uint ray, uint rays) { sAsker = asker, sPart = part, sParts = parts, sRay = ray, sRays = rays; }
 bool writesAsks() { return sAsks->phase == kAsksWrite; }
 
+// So many words more, or 0.
+uint moreWords(uint many) {
+    uint at;
+    InterlockedAdd(sAsks->words[0], many, at);
+    at += kAsksHead + sAsks->keys;
+    return at + many > sAsks->room ? 0u : at;  // cpp/render/opacity/rounds.cpp's judge sees it by the count
+}
 // Where the ray's two words are: what it loses, and how far off the last thing lies that it met, or that it wasn't asked. 0: nowhere.
 uint wordsOfRay(bool make) {
-    if (sAsker >= sAsks->keys) return 0u;
-    const uint named = kAsksHead + sAsker;
-    uint at = sAsks->words[named];
-    if (at == 0u && make) {
-        InterlockedAdd(sAsks->words[0], 2u * sRays, at);
-        at += kAsksHead + sAsks->keys;
-        if (at + 2u * sRays > sAsks->room) return 0u;  // cpp/render/opacity/rounds.h's judge sees it by the count
+    if (sAsker >= sAsks->keys || sRay >= sRays) return 0u;
+    uint named = kAsksHead + sAsker, at = sAsks->words[named];
+    if (sParts > 1u) {
+        if (at == 0u) {
+            if (!make || (at = moreWords(sParts)) == 0u) return 0u;
+            for (uint k = 0u; k < sParts; ++k) sAsks->words[at + k] = 0u;
+            sAsks->words[named] = at;
+        }
+        named = at + sPart, at = sAsks->words[named];
+    }
+    if (at == 0u) {
+        if (!make || (at = moreWords(2u * sRays)) == 0u) return 0u;
         for (uint k = 0u; k < sRays; ++k) sAsks->words[at + 2u * k] = 0u, sAsks->words[at + 2u * k + 1u] = kNotAsked;
         sAsks->words[named] = at;
     }
-    return at == 0u || sRay >= sRays ? 0u : at + 2u * sRay;
+    return at + 2u * sRay;
 }
 
 // What a ray has met so far while it writes.
@@ -47,7 +60,7 @@ extension<let F : RAY_FLAG> RayQuery<F> {
         if (a.words == 0u) return true;
         OpacityAsk e;
         e.word = a.words, e.triangle = CandidatePrimitiveIndex(), e.corner = CandidateTriangleBarycentrics();
-        e.instance = sAsks->instances + CandidateInstanceIndex(), e.look = 0u, e.wide = wide, e.way = way, e.moment = moment;
+        e.instance = sAsks->instances[sScene] + CandidateInstanceIndex(), e.look = 0u, e.wide = wide, e.way = way, e.moment = moment;
         askOpacity(sAsks->lists, asked, e);
         return true;
     }

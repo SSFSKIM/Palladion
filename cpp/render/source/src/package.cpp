@@ -785,7 +785,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (scenes.empty())
       for (const rays::Scenes& s : casters) {
         scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied;
-        if (s.translucent && registry_->kind(std::string(shadows::kLampSharesKind) + opacity::kShaded) && opacity::asked(*s.translucent)) scenes.back().told = s.translucent;
+        if (s.translucent && registry_->kind(std::string(shadows::kLampSharesKind) + opacity::kShaded) && opacity::asked(*s.translucent)) scenes.back().told = true;
       }
     return scenes;
   };

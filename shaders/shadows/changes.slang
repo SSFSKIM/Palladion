@@ -126,6 +126,9 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
     uint2 word = 0u;
     for (uint j = 0u; j < f->lamps; ++j) {
         if ((what >> (2u + j) & 1u) == 0u) continue;
+#ifdef SHADED
+        sWaits = false;
+#endif
         // Four points tell whether much goes past. Of what hardly does they say a quarter here and nothing there, right in the mean of
         // some pixels (painted_points.slang, Goes), and that it goes evenly; of what does all sixteen say how.
         float arrived[kMoments], sent[kMoments];
@@ -140,7 +143,7 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
                     CastPoint a = {};
                     a.lamp = pointOn(f->lamp[j].kind, n, own), a.moment = (float(m) + .5) / float(kMoments);
 #ifdef SHADED
-                    asking(id.x, (j * kMoments + m) * kAsked + n, kNodeLamps * kMoments * kAsked);
+                    asking(id.x, j, kNodeLamps, m * kAsked + n, kMoments * kAsked);
 #endif
                     ask<Asks::Both, false>(gChanges.scene, gChanges.glass, f, j, spot, a, o);
                 }

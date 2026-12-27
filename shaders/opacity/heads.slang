@@ -9,6 +9,7 @@ struct HeadsPush {
     uint keys, room;
     uint across;  // threads of a row
     uint first;   // of a frame's rounds: nothing is known of how many words were wanted
+    uint instances[8];
 };
 [[vk::push_constant]] ConstantBuffer<HeadsPush> gHeads;
 
@@ -27,7 +28,8 @@ void csHeads(uint3 id : SV_DispatchThreadID) {
     words[0] = 0u, words[2] = gHeads.room - kAsksHead - gHeads.keys, words[3] = 0u;
     RayAsks a;
     a.values = gHeads.values, a.lists = (OpacityAsks*)gHeads.lists, a.words = words;
-    a.keys = gHeads.keys, a.room = gHeads.room, a.instances = 0u;
+    a.keys = gHeads.keys, a.room = gHeads.room, a.pad = 0u;
+    [ForceUnroll] for (uint k = 0; k < 8u; ++k) a.instances[k] = gHeads.instances[k];
     a.phase = kAsksWrite, *gHeads.writes = a;
     a.phase = kAsksRead, *gHeads.reads = a;
 }

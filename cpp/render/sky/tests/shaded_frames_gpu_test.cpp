@@ -62,7 +62,8 @@ struct Film : eval::test::Rows {
     pkg->composition->nodes[n]->kind.AsSurface()->shader = s;
     if (own) faint(n, 1);
   }
-  std::shared_ptr<const scene::OpenedScene> open(How how) {
+  // `ball`: in place of the panel, by which a frame's lamps are asked as many are (view3d::many_lamps).
+  std::shared_ptr<const scene::OpenedScene> open(How how, bool ball = false) {
     base(camera(), P::Translation, constant({0, 0, 4}));
     // From far to the right and above, down to the middle of the picture; the sheets hang half-way, where the camera doesn't look.
     const double turn = std::atan2(5., 3.);
@@ -70,9 +71,10 @@ struct Film : eval::test::Rows {
     const auto sun = light();
     slants(sun), base(sun, P::Illuminance, constant({2}));
     if (kLit) {
-      const auto lamp = light(0, S::LightKind::Rectangle);
+      const auto lamp = light(0, ball ? S::LightKind::Ball : S::LightKind::Rectangle);
       auto& l = *pkg->composition->nodes[lamp]->kind.AsLight();
-      l.width = 1, l.height = 1;
+      if (ball) base(lamp, P::LampRadius, constant({.4}));
+      else l.width = 1, l.height = 1;
       slants(lamp), base(lamp, P::Translation, constant({10, 0, 6})), base(lamp, P::Power, constant({400}));
     }
     base(sheet(0, {0, 0, 0}, {12, 12, 1}), P::BaseColor, constant({.6, .6, .6}));
@@ -100,8 +102,10 @@ struct Film : eval::test::Rows {
   }
 };
 
-TEST(ShadedFrames, TheShadowsOfWhatAShaderFadesAreThoseOfWhatIsAsFaint) {
-  const auto shaded = Film().open(How::Shader), said = Film().open(How::Said), none = Film().open(How::None);
+class ShadedFrames : public ::testing::TestWithParam<bool> {};
+TEST_P(ShadedFrames, TheShadowsOfWhatAShaderFadesAreThoseOfWhatIsAsFaint) {
+  if (GetParam() && !kLit) GTEST_SKIP() << "balls are Vulkan's";
+  const auto shaded = Film().open(How::Shader, GetParam()), said = Film().open(How::Said, GetParam()), none = Film().open(How::None, GetParam());
   ASSERT_TRUE(shaded && said && none);
   std::vector<std::int64_t> all;
   for (std::int64_t f = 0; f < kFrames; ++f) all.push_back(f);
@@ -164,6 +168,8 @@ TEST(ShadedFrames, TheShadowsOfWhatAShaderFadesAreThoseOfWhatIsAsFaint) {
     }
   }
 }
+
+INSTANTIATE_TEST_SUITE_P(Lamps, ShadedFrames, ::testing::Bool(), [](const auto& i) { return i.param ? "ABall" : "APanel"; });
 
 }  // namespace
 }  // namespace palladion::render::sky::test

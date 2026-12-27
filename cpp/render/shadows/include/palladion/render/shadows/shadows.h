@@ -77,7 +77,8 @@ std::string group_of(const Rays&);  // "shared_rays.2.16"
 /// The rays::Scenes of one of these nodes as nodes of the graph; neither where nothing is in its lamps' way.
 struct CastScenes {
   std::optional<graph::NodeRef> opaque, translucent;
-  std::shared_ptr<const rays::Casters> told{};  // `translucent`'s, where shaders say what some of it lets by (opacity::asked) and the registry asks them (add_shaded)
+  std::shared_ptr<const rays::Casters> veils{};  // `translucent`'s
+  bool told = false;  // shaders say what some of those let by (opacity::asked), and the registry asks them (add_shaded)
   std::optional<graph::NodeRef> copies{};  // of a frame with copies: the view's engine.copies, which says where each one stands
 };
 CastScenes add_scenes(graph::GraphBuilder&, const rays::Scenes&);

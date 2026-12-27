@@ -56,13 +56,18 @@ struct Push<Lights, Edges> {
 ShadowFrame* frame() { return (ShadowFrame*)((RayAsks*)g.frame)->values; }
 bool writes() { return writesAsks(); }
 void begins() { sAsks = (RayAsks*)g.frame; }
+// Whether, while it writes, something isn't known yet that a ray went through.
+bool waits() { return writesAsks() && sWaits; }
+void waits(bool v) { sWaits = v; }
 // Which asker a surface of a pixel is.
 uint askerOf(int2 p, uint index) { return index == kFirstSurface ? uint(p.y) * frame()->camera.width + uint(p.x) : frame()->camera.width * frame()->camera.height + index; }
 #else
 ShadowFrame* frame() { return g.frame; }
 bool writes() { return false; }
 void begins() {}
-void asking(uint, uint, uint) {}
+void asking(uint, uint, uint, uint, uint) {}
+bool waits() { return false; }
+void waits(bool) {}
 uint askerOf(int2, uint) { return 0u; }
 #endif
 
@@ -306,7 +311,7 @@ void csThrough(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at 
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
                 Asked o = {};
-                asking(askerOf(p, s.index), j, f->lamps);
+                asking(askerOf(p, s.index), j, f->lamps, 0u, 1u);
                 ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), o, light[j] > 0.0);
                 if (o.sent <= 0.0) continue;
                 if (o.width > 0.0) light[j] = o.arrived / o.sent, width[j] = o.width;
@@ -502,7 +507,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                     if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
                 } else
 #endif
-                for (uint t = 1; t < rays; ++t) asking(askerOf(p, s.index), j * kEach + t, f->lamps * kEach), ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
+                for (uint t = 1; t < rays; ++t) asking(askerOf(p, s.index), j, f->lamps, t, kEach), ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
                 if (o.sent > 0.0) light[j] = o.arrived / o.sent * lets[j], weight[j] = o.sent / float(rays);
                 if (o.met > 0.0) width[j] = o.width / o.met;
             }
@@ -792,12 +797,15 @@ void ownRays<let behind : bool>() {
                 all += f->apart;
             } else
 #endif
-            asking(next * kNodeLamps + j, asked, asks);
-            ask<Asks::Both, false>(g.scene, g.glass, f, j, spot, a, o);
+            {
+                if (asked == 0u) waits(false);
+                asking(next, j, kNodeLamps, asked, asks);
+                ask<Asks::Both, false>(g.scene, g.glass, f, j, spot, a, o);
+            }
             ++asked;
             // Behind glass a surface that had no light isn't settled by four rays, which would leave dark pixels where it sees its lamp
             // past an edge; and what the share of the light was rounded by is allowed for.
-            if (asked < asks && settledBy(asked, o, behind ? light[j] / lets[j] + 2e-3 : light[j], all != asks)) asked = asks;
+            if (asked < asks && !waits() && settledBy(asked, o, behind ? light[j] / lets[j] + 2e-3 : light[j], all != asks)) asked = asks;
             if (asked == asks && o.arrived == 0.0) asked = all;  // nothing for the glass to take from
             if (asked < all) continue;
             if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;

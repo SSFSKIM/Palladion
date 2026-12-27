@@ -9,7 +9,8 @@ struct RayAsks {
                          // each asker, where its own begin or 0; and those
     uint phase;          // 1: it writes, 2: it reads
     uint keys, room;     // of askers; and of words, all told
-    uint instances;      // how many come before those of the scene of what is translucent, as the lists count them
+    uint pad;
+    uint instances[8];   // of each scene of what is translucent, how many come before its own as the lists count them; a node has one, or many_rays.slang's
 };
 static const uint kAsksWrite = 1u, kAsksRead = 2u, kNotAsked = ~0u;
 static const uint kAsksHead = 4u;
