@@ -101,7 +101,9 @@ std::uint32_t Keyed::levels_for(std::uint64_t key_bytes, std::uint64_t shared_li
   constexpr std::array<std::uint64_t, scene::kLightLevels> kAtOnce{3, 5, 8};  // by the finest level read; the rest is others'
   std::uint32_t out = 0;
   while (out < kAtOnce.size() && kAtOnce[out] * key_bytes <= shared_limit / 3 * 2) ++out;
-  return out;
+  // TRIAL: at most so many.
+  static const std::uint32_t most = std::getenv("PLD_KEY_LEVELS") ? std::uint32_t(std::atoi(std::getenv("PLD_KEY_LEVELS"))) : ~0u;
+  return std::min(out, most);
 }
 
 std::unique_ptr<Keyed> Keyed::of(const KeySource& from, const LitScenes& lit, std::uint32_t margin, std::uint32_t levels, const regions::ResourceFn& resources, const Brought& brought) {
@@ -191,11 +193,11 @@ NodeRef Keyed::light(GraphBuilder& b, std::size_t key) {
   return out;
 }
 
-NodeRef Keyed::kept(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::uint32_t step, std::optional<NodeRef> copies) {
+NodeRef Keyed::kept(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::uint32_t step, std::optional<NodeRef> copies, bool with_lamps) {
   if (const auto it = views_.find(surfaces.index); it != views_.end()) return it->second;
   const Reading from = read(b, of_);
   kept::ReadRules rules;
-  rules.lamps = lamps, rules.round = round;
+  rules.lamps = lamps && with_lamps, rules.round = round;
   const NodeRef out = kept::add_kept(b, d, surfaces, step, *of_.data, from.lights, from.spans, copies, rules);
   views_.emplace(surfaces.index, out);
   return out;

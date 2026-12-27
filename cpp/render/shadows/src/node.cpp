@@ -65,7 +65,6 @@ const std::vector<Step>& steps() {
     return std::vector<Step>{
         {"clear", "", 0, {{Tiles, Write}}},
         {"clear", "", 0, {{Own, Write}}},
-        {"begin", "", 0, {{KeptAsked, Read}, {Tiles, Write}}, false, Step::GoesOn},
         {"begin", "", 0, {{KeptRest, Read}, {Rest, Write}}, false, Step::GoesOn},
         {"begin", "csBegin", 8, {{Values, Read}, {K, Read}, {More, Read}, {KeptAsked, Read}, {KeptShares, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Light, Write}}, false, Step::GoesOn},
         {"gather", "csGather", 64, {{Values, Read}, {Tiles, ReadWrite}, {Spare, Write}}, false, Step::GoesOn},
@@ -358,8 +357,7 @@ void record(RecordContext& c) {
   const U node = n.params[kFirst].u / kNodeLamps;
   if (!*s.entry) {
     const Of what = s.uses[0].what;
-    if (what == Of::KeptAsked) c.list.copy(c.pass, kept::asked_of_lamps(c.width, c.height, node), left_at(c.width, c.height), kept::asked_bytes(c.width, c.height, kept::kBitsOfLamps));
-    else if (what == Of::KeptRest) {
+    if (what == Of::KeptRest) {
       const A each = 4 * kept::shares_room(bytes_of(0), U(view3d::share_nodes(*regions::FrameContext::from(c.frame).description->scene3).size()));
       if (const A many = std::min(each, bytes_of(1))) c.list.copy(c.pass, node * each, 0, many);
     } else if (s.uses.size() == 2) c.list.copy(c.pass, 0, 0, kTileHead);
@@ -394,7 +392,8 @@ void record(RecordContext& c) {
       case Of::Light: p.light = e->handle(at[0]); break;
       case Of::Rest: p.rest = e->address(at[0]); break;
       case Of::KeptShares: p.spare = e->address(at[0]) + kept::shares_of_node(c.width, c.height, node); break;
-      case Of::KeptAsked: case Of::KeptRest: break;
+      case Of::KeptAsked: p.others = e->address(at[0]) + kept::asked_of_lamps(c.width, c.height, node); break;
+      case Of::KeptRest: break;
     }
   }
   std::size_t more = used.size();

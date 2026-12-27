@@ -784,7 +784,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     }
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
                        const graph::TodayRoots::FirstView* first) {
-      if (keyed && keyed->round && !nearest) return lit->add(b, surfaces, step, whole, opacity, false, nullptr, copied, sky::Lit::Goes{keyed->kept(b, *description, surfaces, step, copied), keyed->lamps ? std::uint32_t(kept::nodes_of(*description->scene3).size()) : 0});
+      if (keyed && keyed->round && !nearest)
+        return lit->add(b, surfaces, step, whole, opacity, false, nullptr, copied,
+                        sky::Lit::Goes{keyed->kept(b, *description, surfaces, step, copied, !first), keyed->lamps && !first ? std::uint32_t(kept::nodes_of(*description->scene3).size()) : 0});
       return lit->add(b, surfaces, step, whole, opacity, nearest, first, copied);
     };
     if (registry_->kind(sky::kSkyMirror))
@@ -814,9 +816,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         std::vector<graph::NodeRef> out;
         if (!casters.empty()) {
           const auto& in_way = add_casters(b);
-          out = keyed && keyed->lamps && !nearest ? shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity, keyed->kept(b, *description, surfaces, step, copied))
-                : first ? shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, unclouded(first->shares), first->step, in_way, opacity)
-                        : shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
+          // The second of two views takes the lamps from the first, whose light is whole by then, and asks where that didn't show it.
+          out = first ? shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, unclouded(first->shares), first->step, in_way, opacity)
+                : keyed && keyed->lamps && !nearest ? shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity, keyed->kept(b, *description, surfaces, step, copied, true))
+                                                    : shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
         }
         if (!clouds) return out;
         std::vector<graph::NodeRef> taken = shadows::add_clouds(b, *description, surfaces, out, step);

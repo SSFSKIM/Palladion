@@ -9,7 +9,7 @@
 //   PLD_PICTURES=DIR   writes DIR/N.ppm     PLD_RAYS=fine: many rays for every place, for a picture to compare with
 //   PLD_WARM=<seconds> draws the beginning over and over before what counts     PLD_WHOLE=1: no pass is timed, the submissions alone
 //   PLD_ALONE=1        nothing is kept from one frame to the next: each is drawn as if it were asked for alone
-//   PLD_STEPS=8, PLD_SIZE=WxH, PLD_VALIDATE=1     PLD_PIPES=DIR: its pipelines are kept there
+//   PLD_STEPS=8, PLD_SIZE=WxH, PLD_VALIDATE=1     PLD_PIPES=DIR: its pipelines are kept there, made by PLD_THREADS
 #include <cmath>
 #include <chrono>
 #include <fstream>
@@ -86,7 +86,7 @@ TEST(Package, Film) {
     }
   });
   const auto made_at = Clock::now();
-  const auto pipelines = source::warm_pipelines(*registry, *preset, *dev);
+  const auto pipelines = source::warm_pipelines(*registry, *preset, *dev, nullptr, U(std::stoul(text("PLD_THREADS", "0"))));
   std::fprintf(stderr, "pipelines %.1f s\n", std::chrono::duration<double>(Clock::now() - made_at).count());
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   graph::TodayRoots roots{{pictures.empty() ? graph::OutputKind::Nv12 : graph::OutputKind::Rgba8}, false, false, steps > 1};
