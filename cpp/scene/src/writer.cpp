@@ -2096,13 +2096,13 @@ std::optional<Lit> Writer::lit_as(std::uint32_t of, bool upright, std::uint32_t 
 
 namespace {
 /// A layer's draws from one on, up to the next run's, and how those are lit (Impl::lit_of).
-struct Run {
+struct LitRun {
   std::uint32_t first = 0, last = 0, lit = 0;
 };
 /// What of a layer has one light: as many runs of its draws, in paint order, as its answers change. A group is lit as one (validate.cpp).
 template <class DrawOf>
-std::vector<Run> runs_of(const SceneEvaluator::Impl& e, std::uint32_t layer, std::size_t count, std::span<const DrawGroup> groups, DrawOf&& entity_of) {
-  std::vector<Run> out;
+std::vector<LitRun> runs_of(const eval::SceneEvaluator::Impl& e, std::uint32_t layer, std::size_t count, std::span<const DrawGroup> groups, DrawOf&& entity_of) {
+  std::vector<LitRun> out;
   const auto* entities = e.pkg->entities();
   std::uint32_t held = 0;  // the end of the group that it is in
   for (std::uint32_t k = 0; k < count; ++k) {
@@ -2115,7 +2115,7 @@ std::vector<Run> runs_of(const SceneEvaluator::Impl& e, std::uint32_t layer, std
   }
   return out;
 }
-std::vector<DrawGroup> groups_in(std::span<const DrawGroup> groups, const Run& r) {
+std::vector<DrawGroup> groups_in(std::span<const DrawGroup> groups, const LitRun& r) {
   std::vector<DrawGroup> out;
   for (DrawGroup g : groups)
     if (r.first <= g.first && g.last <= r.last) g.first -= r.first, g.last -= r.first, g.mask_first -= g.mask == MaskKind::None ? 0 : r.first, out.push_back(g);
@@ -2144,12 +2144,12 @@ std::vector<SeenLayer> Writer::world_layers(const Scene& sc) {
     l.rank = p.rank, l.ground = p.ground, l.ends = p.ends;
     const auto keep = [&](std::span<const LayerRule::Listed> listed) { world_kept_.push_back(ctx_.layers->kept_content(p.node, p.laid, l, listed, sc, ctx_.frame, ctx_.check)); };
     const auto listed = [&]() -> std::span<const LayerRule::Listed> { return ctx_.pictures[std::size_t(o_.picture_slot[p.node])].listed; };
-    std::vector<Run> runs;
+    std::vector<LitRun> runs;
     if (!p.leans && world_light_)
       runs = runs_of(e_, p.node, l.content->draws.size(), l.content->groups, [&](std::uint32_t k) { return l.content->draws[k]->entity; });
     if (runs.size() > 1) {  // at one place, over one another as they are painted
       const std::shared_ptr<const OverlayStep> whole = l.content;
-      for (const Run& r : runs) {
+      for (const LitRun& r : runs) {
         std::vector<LayerRule::Listed> its;
         l.content = whole, l.lit = lit_as(r.lit, true, p.node);
         if (ctx_.layers) std::ranges::copy_if(listed(), std::back_inserter(its), [&](const LayerRule::Listed& x) { return x.first >= r.first && x.first < r.last; }), keep(its);
@@ -2204,8 +2204,8 @@ bool Writer::add_plane(const eval::FrameLayers::Plane& p, const CardLayer& layer
   c.entity = prep(p.node).entity;
   if (world_light_) {
     const std::shared_ptr<const CardContent> whole = c.content;
-    const std::vector<Run> runs = runs_of(e_, p.node, whole->draws.size(), whole->groups, [&](std::uint32_t k) { return whole->draws[k].entity; });
-    for (const Run& r : runs) {
+    const std::vector<LitRun> runs = runs_of(e_, p.node, whole->draws.size(), whole->groups, [&](std::uint32_t k) { return whole->draws[k].entity; });
+    for (const LitRun& r : runs) {
       c.layer->lit = lit_as(r.lit, false, p.node);
       if (runs.size() > 1) c.content = make_card_content({whole->draws.begin() + r.first, whole->draws.begin() + r.last}, groups_in(whole->groups, r));
       planes_.push_back(c);
