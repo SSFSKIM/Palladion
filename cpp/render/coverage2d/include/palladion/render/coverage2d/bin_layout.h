@@ -174,7 +174,8 @@
 #define SW_LISTS 4          // looks: kind | SW_MANY
 #define SW_DRAWN 1u         // H_KIND above 0
 #define SW_MANY 2u          // several edges in the pixel at once
-#define SW_COUNTS 12        // in the cover slot, by list how many it has, behind the lists' indirect dispatches
+#define SW_COUNTS 12        // in the cover slot, by kind how many looks the first list has, behind the lists' indirect dispatches
+#define SW_MANY_ARGS K_WORDS  // in the report, by kind the same of SW_MANY's, which grow while the first are gone over: the dispatch, the count
 #define SW_LANES 256        // looks a group of a list takes
 #define SW_LANES_MANY 128
 #define SW_RAW_WORDS 26     // V_RAW: sixteen rows (covered | touched << 16), by two rows the first word of their pixels in the cover

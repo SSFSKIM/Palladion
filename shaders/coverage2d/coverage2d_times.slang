@@ -175,10 +175,10 @@ void lookTimes(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     InterlockedAdd(gCtr[found(pool)],total.x+total.y,was);
     bool fits = was+total.x+total.y <= room;
     if (total.x != 0u) InterlockedAdd(gCover[SW_COUNTS+drawn],total.x,base.x);
-    if (total.y != 0u) InterlockedAdd(gCover[SW_COUNTS+(drawn|SW_MANY)],total.y,base.y);
+    if (total.y != 0u) InterlockedAdd(gCtr[SW_MANY_ARGS+4u*drawn+3u],total.y,base.y);
     if (fits) {
       if (total.x != 0u) InterlockedMax(gCover[3u*drawn],(base.x+total.x+SW_LANES-1u)/SW_LANES);
-      if (total.y != 0u) InterlockedMax(gCover[3u*(drawn|SW_MANY)],(base.y+total.y+SW_LANES_MANY-1u)/SW_LANES_MANY);
+      if (total.y != 0u) InterlockedMax(gCtr[SW_MANY_ARGS+4u*drawn],(base.y+total.y+SW_LANES_MANY-1u)/SW_LANES_MANY);
     } else {
       InterlockedOr(gCtr[K_ERROR+5],1u);
       base = uint2(G2_NONE);

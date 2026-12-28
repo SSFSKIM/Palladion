@@ -306,9 +306,9 @@ void looks<let DRAWN : bool>(uint group, uint lid) {
     const uint pool = B_LOOKS+list, room = cU(C_PROMISE+pool);
     uint was, first;
     InterlockedAdd(g.report[K_PAIRS+2u*pool+1u],sLeft,was);
-    InterlockedAdd(gCover[SW_COUNTS+(list|SW_MANY)],sLeft,first);
+    InterlockedAdd(g.report[SW_MANY_ARGS+4u*list+3u],sLeft,first);
     if (was+sLeft <= room) {
-      InterlockedMax(gCover[3u*(list|SW_MANY)],(first+sLeft+SW_LANES_MANY-1u)/SW_LANES_MANY);
+      InterlockedMax(g.report[SW_MANY_ARGS+4u*list],(first+sLeft+SW_LANES_MANY-1u)/SW_LANES_MANY);
       sBase = first;
     } else {
       InterlockedOr(g.report[K_ERROR+5],1u);
@@ -328,7 +328,7 @@ void looks_drawn(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) { looks<tru
 // And those at which several do, by the 64 places.
 void looks_many<let DRAWN : bool>(uint group, uint lid) {
   if (refused(lid)) return;
-  const uint list = (DRAWN ? SW_DRAWN : 0u)|SW_MANY, n = gCover[SW_COUNTS+list];
+  const uint kind = DRAWN ? SW_DRAWN : 0u, list = kind|SW_MANY, n = g.report[SW_MANY_ARGS+4u*kind+3u];
   for (uint i=SW_LANES_MANY*group+lid, k=0u; k<SW_LANES_MANY/32u && i<n; ++k, i+=32u) {
     const Look l = Look(look_at(list,i));
     At<true> w = At<true>(l.held,l.q,l.pixel,l.start,l.layer,l.time);

@@ -82,8 +82,8 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   pass(LookTimes, {own(Constants, Read), own(Work, Read, both), own(Report, ReadWrite), own(Cover, ReadWrite), own(Looks, Write), own(Sums, ReadWrite)}, 5000);
   pass(ClearPixels, {own(Constants, Read), own(Sums, ReadWrite)}, 500);
   const auto looks = [&](gpu::Access to) {
-    return Uses{own(Constants, Read), own(Work, Read), own(Draws, Read), own(Places, Read), own(Cover, ReadWrite, both), own(Looks, ReadWrite), own(Sums, ReadWrite),
-                own(Report, ReadWrite), {pixels, to, compute}, {tiles, to, compute}};
+    return Uses{own(Constants, Read), own(Work, Read), own(Draws, Read), own(Places, Read), own(Cover, Read, to == Write ? both : compute), own(Looks, ReadWrite), own(Sums, ReadWrite),
+                own(Report, to == Write ? ReadWrite : Read, to == Write ? compute : both), {pixels, to, compute}, {tiles, to, compute}};
   };
   pass(Plain, looks(Write), 20000, 3);  // what nobody finds written by it, the mean writes
   read_placed(f.passes.back(), shapes.front());
@@ -276,12 +276,13 @@ void record(RecordContext& c) {
       else e->dispatchIndirect(c.pipelines[kernel], &p, sizeof p, use[Work], args + (kernel == NearDraws ? 0 : 12));
     } else {
       const LooksPush p = looks_push(i);
-      const auto list = [&](Kernel k, U which) { e->dispatchIndirect(c.pipelines[k], &p, sizeof p, use[Cover], own[Cover] + 12ull * which); };
+      const auto list = [&](Kernel k, U kind) { e->dispatchIndirect(c.pipelines[k], &p, sizeof p, use[Cover], own[Cover] + 12ull * kind); };
+      const auto many = [&](Kernel k, U kind) { e->dispatchIndirect(c.pipelines[k], &p, sizeof p, use[Report], own[Report] + 4ull * (SW_MANY_ARGS + 4 * kind)); };
       if (kernel == Plain) {
         list(Plain, 0), list(Drawn, SW_DRAWN);
         e->dispatch(c.pipelines[Values], &p, sizeof p, (nt + 63) / 64);
       } else {
-        list(PlainMany, SW_MANY), list(DrawnMany, SW_DRAWN | SW_MANY);
+        many(PlainMany, 0), many(DrawnMany, SW_DRAWN);
       }
     }
   }
