@@ -29,6 +29,10 @@ pld_rust_staticlib(t_rs MANIFEST "${{CMAKE_SOURCE_DIR}}/crate/Cargo.toml" CRATE 
 add_executable(t main.cpp)
 target_include_directories(t PRIVATE "${{CMAKE_SOURCE_DIR}}")
 target_link_libraries(t PRIVATE t_rs)
+add_executable(t_test main.cpp)  # as the tests link it: from the shared library
+target_include_directories(t_test PRIVATE "${{CMAKE_SOURCE_DIR}}")
+target_link_libraries(t_test PRIVATE t_rs)
+set_target_properties(t_test PROPERTIES PLD_SHARED_RUST ON)
 """
 MAIN = '#include <cstdio>\n#include "h.hpp"\nextern "C" int t_value();\n' \
        'int main() { std::printf("%d %d\\n", kValue, t_value()); }\n'
@@ -59,7 +63,8 @@ def checkout(d: Path) -> Path:
     return d
 
 
-def build(d: Path, said: list | None = None, shared: bool = False) -> str:
+def build(d: Path, said: list | None = None, shared: bool = False, first: str = "") -> str:
+    """`first`: a target that a run of its own builds before the rest."""
     env = {k: v for k, v in os.environ.items() if k not in ("PALLADION_NO_SCCACHE", "CI")}
     env["PALLADION_RUST_STORE"] = str(d.parent / "rust-store")  # the test's own, not the machine's
     b = d / "build"
@@ -68,6 +73,8 @@ def build(d: Path, said: list | None = None, shared: bool = False) -> str:
                         f"-DPALLADION_SHARED_OBJECTS={'ON' if shared else 'OFF'}",
                         f"-DCMAKE_TOOLCHAIN_FILE={REPO}/cmake/toolchain.cmake"], check=True, capture_output=True,
                        env=env)
+    if first:
+        subprocess.run(["cmake", "--build", b, "--target", first], check=True, capture_output=True, env=env)
     r = subprocess.run(["cmake", "--build", b], capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
     if said is not None:
@@ -91,6 +98,23 @@ def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path, shared):
     assert build(b) == "2 2"
     for d in (a, b):
         assert check_build_deps.foreign(d, d / "build") == [], d
+
+
+@needs_install
+def test_a_library_from_the_store_older_than_the_last_link_is_linked_again(tmp_path):
+    """One build directory used for one head after another, the library placed by a run of ninja before its users'."""
+    a, b = checkout(tmp_path / "a"), checkout(tmp_path / "b")
+    build(a)  # stores the library that says 1
+    (b / "crate/src/value.rs").write_text("pub const V: i32 = 2;\n")
+    assert build(b) == "1 2"
+    (b / "crate/src/value.rs").write_text("pub const V: i32 = 1;\n")
+    said = []
+    assert build(b, said, first="t_rs_cargo") == "1 1"
+    assert subprocess.run([b / "build/t_test"], capture_output=True, text=True).stdout.strip() == "1 1"
+    assert "Linking" in said[0]
+    said.clear()
+    build(b, said, first="t_rs_cargo")
+    assert "Linking" not in said[0]
 
 
 CLANG = next((c for c in ("clang++", "clang++-20") if shutil.which(c)), None)  # Ubuntu's has its version in the name

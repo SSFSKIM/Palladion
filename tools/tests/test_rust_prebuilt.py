@@ -309,6 +309,11 @@ def test_another_library_shows_as_newer_than_what_was_linked_before_it(env):
     before = placed.stat().st_mtime_ns
     build(c, env / "t2")  # the same library again: nothing to link again
     assert placed.stat().st_mtime_ns == before
+    # nor when a build's own library comes back from the store, another file with the same content
+    own, mark = env / "t1/release/libdemo.a", env / "t1/release/libdemo.a.placed"
+    ino, before = own.stat().st_ino, mark.stat().st_mtime_ns
+    build(c, env / "t1")
+    assert own.stat().st_ino != ino and mark.stat().st_mtime_ns == before
 
 
 def test_the_test_run_after_an_edit_retires_the_hit(env):

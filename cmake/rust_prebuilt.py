@@ -304,13 +304,14 @@ def same(entry: Path, rel: str, target: Path) -> bool:
 
 
 def mark_placed(outputs: list[Path]) -> None:
-    """Beside each static library, `<library>.placed`: rewritten when another file stands there than before, so that
+    """Beside each static library, `<library>.placed`: rewritten when another library stands there than before, so that
     what links it is linked again. The library's own time doesn't show that: one from the store keeps the time it was
-    built, which can be earlier than what the build directory linked from the library before it."""
+    built, which can be earlier than what the build directory linked from the library before it. Size and time name a
+    library: a copy keeps both, so a build's own library coming back from the store links nothing again."""
     for p in outputs:
         if p.suffix == ".a":
             st, mark = p.stat(), p.with_name(p.name + ".placed")
-            now = f"{st.st_ino} {st.st_size} {st.st_mtime_ns}\n"
+            now = f"{st.st_size} {st.st_mtime_ns}\n"
             with contextlib.suppress(OSError):
                 if mark.read_text() == now:
                     continue
