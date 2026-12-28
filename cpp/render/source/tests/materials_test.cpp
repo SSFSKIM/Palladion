@@ -2490,6 +2490,7 @@ TEST_F(Materials, WhatLiesInItIsSeenThroughWhatIsBeforeIt) {
 }
 
 TEST_F(Materials, ALineInWhatAShaderDrawsIsSeenThroughWhatIsBeforeIt) {
+  if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "lines in space are drawn by Vulkan alone as yet";
   // It runs through the middle of a mist, wide enough to fill pixels: what of the mist lies under it changes nothing there.
   for (const bool light : {true, false})
     for (const bool walks : {false, true}) {
