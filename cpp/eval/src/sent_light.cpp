@@ -1418,7 +1418,7 @@ class Tracer {
     const Look& l = look(h);
     const Body& b = in_.bodies[h.body];
     // A cut face is as `inner` has it: a shader is asked about what has triangles.
-    if (const SurfaceAnswer* a = h.cut ? nullptr : answer(h, way); a && a->known) return {lit(a->matte), lit(a->mirror), lit(a->glow), a->rough, {}};
+    if (const SurfaceAnswer* a = h.cut ? nullptr : answer(h, way); a && a->known) return {lit(a->matte), lit(a->mirror), lit(a->glow), a->rough, {}, {}};
     V3 color = l.color, glow = l.worn >= 0 ? V3{} : l.glow;
     float metal = l.metal, rough = l.rough;
     if (h.cut) color = l.inner, glow = l.inner_glow;
@@ -2195,14 +2195,14 @@ struct Places {
   /// places of its own: `tones`, by point, is what it shows as, 0 to 1.
   /// Of sheets' other sides, where some are seen, by themselves: a quarter as many, within `most` with the rest.
   static Places among(const Seen& seen, const std::vector<float>& tones, std::size_t n, std::size_t most, unsigned threads) {
-    if (std::ranges::find(seen.past, char(1)) == seen.past.end()) return among(seen, tones, n, false, threads);
+    if (std::ranges::find(seen.past, char(1)) == seen.past.end()) return of_kind(seen, tones, n, false, threads);
     const std::size_t others = std::max<std::size_t>(1, n / 4);
-    Places out = among(seen, tones, std::max<std::size_t>(1, std::min(n, most - std::min(others, most - 1))), false, threads);
-    const Places more = among(seen, tones, others, true, threads);
+    Places out = of_kind(seen, tones, std::max<std::size_t>(1, std::min(n, most - std::min(others, most - 1))), false, threads);
+    const Places more = of_kind(seen, tones, others, true, threads);
     out.at.insert(out.at.end(), more.at.begin(), more.at.end()), out.reach.insert(out.reach.end(), more.reach.begin(), more.reach.end()), out.past.insert(out.past.end(), more.past.begin(), more.past.end());
     return out;
   }
-  static Places among(const Seen& seen, const std::vector<float>& tones, std::size_t n, bool other, unsigned threads) {
+  static Places of_kind(const Seen& seen, const std::vector<float>& tones, std::size_t n, bool other, unsigned threads) {
     const std::vector<V3>& points = seen.x;
     Places out;
     const std::size_t count = std::size_t(std::ranges::count(seen.past, char(other))), step = std::max<std::size_t>(1, count / 4096);
