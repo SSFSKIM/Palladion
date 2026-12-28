@@ -81,13 +81,14 @@
 #define SHEET_FLAGS 8     // WORLD_IS_PLUS, WORLD_IS_MULTIPLY
 
 // What a layer is under a tile of the frame, four bits each, eight to a word: whether it shows, whether anything finer
-// than a smooth change does, and whether it hides all behind it.
+// than a smooth change does, whether it moves farther than a pixel reads for itself, and whether it hides all behind it.
 #define SEEN_SHOWS 1
 #define SEEN_FINE 2
+#define SEEN_FAR 4
 #define SEEN_HIDES 8
 
-// A lens copy (engine.lens2d): a word for each of its tiles, as above, up to a multiple of four; then its cells, two words
-// each, halves of premultiplied light, row after row, with one more on every side.
+// A lens copy (engine.lens2d): a word for each of its tiles, as above; and its cells, a texture of halves, premultiplied
+// light, with one more on every side.
 #define COPY_TILE 16
 #define COPY_PART 64      // tiles each way of a part at most
 #define COPY_REACH 10     // the most cells that a disc reaches from its middle
