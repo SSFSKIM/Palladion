@@ -304,7 +304,7 @@ public struct FieldGrid {
     float4 corner(Tex2D t, int2 i, int part) {
         if (part >= 0) return pairPart(t, i, part);
         const float4 v = load<2>(t, int3(i, 0));
-        return part == -2 ? v.yxxx : v;
+        return part == -2 || part == -4 ? v.yxxx : v;
     }
 
     // A map may close an axis earlier or where it would otherwise stop. Only at the two columns
@@ -318,27 +318,40 @@ public struct FieldGrid {
         const float m = 3.0 * min(l, r);
         return clamp(0.5 * (v + w), -m, m);
     }
-    float4 seam(Tex2D t, int2 i, int part, int period, float4 v) {
-        const uint pastY = (form >> 7) & 3u;
+    // For a map's seam only x changes: the stored y slopes are still good. For a flow so
+    // large that two texels per place do not fit, recover both axes from its original channels.
+    float4 rebuilt(Tex2D t, int2 i, int part, int period, float4 v) {
+        const uint px = period > 0 ? 2u : (form >> 5) & 3u, py = (form >> 7) & 3u;
+        const int nx = period > 0 ? period : count.x;
+        const int l = px == 0u ? i.x : 2, r = px == 0u ? nx - 1 - i.x : 2;
+        const int b = py == 0u ? i.y : 2, u = py == 0u ? count.y - 1 - i.y : 2;
         float sx[5], sy[5];
         for (int j = 0; j < 5; ++j) {
-            const int y = within(i.y + j - 2, count.y, pastY);
+            const int y = within(i.y + j - 2, count.y, py);
             float row[5];
             for (int k = 0; k < 5; ++k) {
-                const float4 a = corner(t, int2(within(i.x + k - 2, period, 2u), y), part);
+                const float4 a = corner(t, int2(within(i.x + k - 2, nx, px), y), part);
                 row[k] = a.x;
                 if (j == 2) sy[k] = a.z;
             }
-            sx[j] = limited(row[0], row[1], row[2], row[3], row[4], 2, 2);
+            sx[j] = limited(row[0], row[1], row[2], row[3], row[4], l, r);
+        }
+        if (part <= -3) {
+            for (int j = 0; j < 5; ++j) {
+                const int x = within(i.x + j - 2, nx, px);
+                float col[5];
+                for (int k = 0; k < 5; ++k) col[k] = corner(t, int2(x, within(i.y + k - 2, count.y, py)), part).x;
+                sy[j] = limited(col[0], col[1], col[2], col[3], col[4], b, u);
+            }
+            v.z = sy[2];
         }
         v.y = sx[2];
-        v.w = 0.5 * (limited(sx[0], sx[1], sx[2], sx[3], sx[4], pastY == 0u ? i.y : 2, pastY == 0u ? count.y - 1 - i.y : 2)
-                   + limited(sy[0], sy[1], sy[2], sy[3], sy[4], 2, 2));
+        v.w = 0.5 * (limited(sx[0], sx[1], sx[2], sx[3], sx[4], b, u) + limited(sy[0], sy[1], sy[2], sy[3], sy[4], l, r));
         return v;
     }
     float4 patchCorner(Tex2D t, int2 i, int part, int period, float4 signs) {
         float4 v = corner(t, i, part);
-        if (period > 0 && (i.x < 2 || i.x + 2 >= period)) v = seam(t, i, part, period, v);
+        if (part <= -3 || (period > 0 && (i.x < 2 || i.x + 2 >= period))) v = rebuilt(t, i, part, period, v);
         return v * signs;
     }
     // One cubic, returning its value and derivative. The two end samples are exact.
@@ -384,8 +397,9 @@ public struct FieldGrid {
     }
     float3 carried<let D : int>(Tex2D t, Tex2D velocity, float2 q, int around, float elapsed) {
         const bool pair = (form & kPair) != 0u, curve = (form & kOtherCurve) != 0u;
-        const float3 x = patch<D>(velocity, q, around, curve, pair ? 0 : -1) * (elapsed / step.x);
-        const float3 y = D == 1 ? float3(0.0) : patch<D>(velocity, q, around, curve, pair ? 1 : -2) * (elapsed / step.y);
+        const bool raw = D == 2 && curve && !pair;
+        const float3 x = patch<D>(velocity, q, around, curve, pair ? 0 : raw ? -3 : -1) * (elapsed / step.x);
+        const float3 y = D == 1 ? float3(0.0) : patch<D>(velocity, q, around, curve, pair ? 1 : raw ? -4 : -2) * (elapsed / step.y);
         float3 v = patch<D>(t, q + float2(x.x, y.x), around, (form & kCurve) != 0u, -1);
         v.yz += v.y * x.yz + v.z * y.yz;
         return v;

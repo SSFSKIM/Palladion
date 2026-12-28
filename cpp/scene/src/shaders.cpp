@@ -279,10 +279,14 @@ struct Calls {
         const bool rest = f.rows->zero(beside, m.k) && f.rows->zero(beside, m.k + 1);
         if (!rest || next->hash != now->hash) form |= beside != f.flow ? kFieldCubic : rest ? kFieldMixed : kFieldFollowed;
         if ((form & 3) >= kFieldCubic) {
-          const bool other = scalar && f.grid->curved(beside), pair = other && f.columns[beside].width == 2;
+          const bool other = scalar && f.grid->curved(beside);
+          // A very large flow may fit as two channels but not as two texels. Keep the original
+          // channels then: reading() can still recover the slopes from their neighbours.
+          const bool vector = other && f.columns[beside].width == 2;
+          const bool pair = vector && f.rows->rows() <= eval::GridTexture::kMost * eval::GridTexture::kMost / 2;
           if (other) form |= kOtherCurve;
           if (pair) form |= kFlowPair;
-          const auto plane = pair ? FieldSample::kPair : other ? 0 : eval::kNone;
+          const auto plane = pair ? FieldSample::kPair : other && !vector ? 0 : eval::kNone;
           all[2] = f.sample(beside, m.k, plane), all[3] = f.sample(beside, m.k + 1, plane);
         }
       } else if (next->hash != now->hash) {
