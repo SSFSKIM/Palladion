@@ -118,7 +118,7 @@ class FilmSource final : public loop::JobSource {
                                          std::uint32_t pos);
 
   const With with_;
-  const std::shared_ptr<graph::PlanMemo> plans_ = std::make_shared<graph::PlanMemo>();
+  const std::shared_ptr<graph::PlanMemo> plans_ = with_.kept.plans ? with_.kept.plans : std::make_shared<graph::PlanMemo>();  // one for all its shots
   mutable std::mutex m_;  // over all of the rest; what stands in a deque stays there, and may be read without it
   std::deque<Shot> shots_;
   std::deque<Passage> passages_;

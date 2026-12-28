@@ -1815,6 +1815,8 @@ TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
   EXPECT_EQ(kept.outlines->built(), outlines);
   EXPECT_EQ(kept.paths->bytes(), bytes);
   EXPECT_EQ(laid_out(*described(after, {3})[0]), first);  // and what a source of its own makes
+  EXPECT_EQ(kept.plans->misses(), 1u) << "the frames of both packages have one shape";
+  EXPECT_EQ(described(before, {1}, with)[0]->plan, described(after, {3}, with)[0]->plan);
   // Its frames tell the caller what the processor drew, where it asks.
   EXPECT_TRUE(described(after, {3}, with)[0]->contexts[0]->producers.on_processor);
   EXPECT_FALSE(described(after, {3})[0]->contexts[0]->producers.on_processor);
