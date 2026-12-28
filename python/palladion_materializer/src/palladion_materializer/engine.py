@@ -68,15 +68,18 @@ def palladion_cli(near: str | os.PathLike[str], given: str | None = None, env: M
     the repository holding ``near`` (where the SDK's client finds ``palladiond``)."""
     env = os.environ if env is None else env
     if given or env.get("PALLADION_CLI"):
-        return Path(given or env["PALLADION_CLI"])
+        name = given or env["PALLADION_CLI"]
+        return Path(name).absolute() if os.sep in name else Path(name)  # the command runs in /; a bare name is on PATH
     start = Path(os.path.realpath(near))
-    for d in (start, *start.parents):
+    tried = []
+    for d in (start, *start.parents) if start.is_dir() else start.parents:
+        path = d / "build/release/bin/palladion"
+        tried.append(str(path))
+        if path.is_file():  # a copy of the source may have a build (or a link to one) and no git history
+            return path
         if (d / ".git").exists():
-            path = d / "build" / "release" / "bin" / "palladion"
-            if path.is_file():
-                return path
             break
-    raise UsageError(f"no palladion binary for {start}: build the engine (cmake --build --preset release), or name "
+    raise UsageError(f"no palladion binary for {start} (looked at {', '.join(tried)}): build the engine (cmake --build --preset release), or name "
                      "one with --palladion or $PALLADION_CLI")
 
 

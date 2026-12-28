@@ -337,6 +337,7 @@ std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, Stea
 
 Waiting JobQueue::waiting(const Worker& worker) {
   std::lock_guard lock(m_);
+  if (!clients_.contains(worker.conn)) return Waiting::Gone;
   const auto now = SteadyClock::now();
   const bool their_turn = worker.patient && turn_ && now - worker.since < owed_;
   if (pictures_beside() != Beside::Now && !their_turn && now < edits_until_locked()) return Waiting::Edit;
