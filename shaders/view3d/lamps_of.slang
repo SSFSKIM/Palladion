@@ -242,13 +242,18 @@ float3 filled(AroundLight* c, SentGrid sent, Round round, float3 at, float3 norm
     return c->fill.rgb * keeps + facing;
 }
 
+// What arrives of the sky on a matte surface.
+float3 evenSky(AroundLight* c, Round round) {
+    return max(c->overhead.rgb * round.part.x + c->horizon.rgb * round.part.y + c->ground.rgb * round.part.z, 0.0);  // overhead can be below 0 (as_sky)
+}
+
 // The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
 // the shaded normal is not the one that this is told about, the eye is put where that one would mirror it alike.
 // `apart`: what of them is mirrored is another light, `glints`. `asked`: mirrorIn's, what rays along the lobe have found, which goes
 // before what the openness tells of the mirrored part.
 float3 allRound(AroundLight* c, SentGrid sent, bool apart, GlintLight* glints, Scattering s, Lobe lobe, Round round, float4 asked) {
     const float4 part = round.part;
-    const float3 even = max(c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z, 0.0);  // overhead can be below 0 (as_sky)
+    const float3 even = evenSky(c, round);
     const float3 mirrored = skyLight(s, lobe, apart ? glints->overhead.rgb : c->overhead.rgb, apart ? glints->horizon.rgb : c->horizon.rgb, apart ? glints->ground.rgb : c->ground.rgb).mirrored;
     const NearBy close = nearBy(round, s.normal);
     float3 open = 1.0, glossily = part.w;
@@ -326,7 +331,10 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     GlintLight* glints = (GlintLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
 #endif
 #ifdef VIEW_LAYERS  // of a frame whose light from all round is always here
-    if (s.widthAlong > 0.0) lobe = drawnLobe(s, (DrawnCell*)(glints + ((lit->kinds & kApart) != 0u ? 1 : 0)));
+    if (s.widthAlong > 0.0) {
+        lobe = drawnLobe(s, (DrawnCell*)(glints + ((lit->kinds & kApart) != 0u ? 1 : 0)));
+        if (kSheets) through = matteShare(s.through, lobe.reflected);
+    }
     const bool lies = layers.any();
     Over over = (Over)0;
     over.under = 1.0;
@@ -353,7 +361,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #ifdef VIEW_ALL_ROUND
     if (round && sheet) {
         const Round other = arriving.behind(lit, -s.normal.z);
-        light += through * (around->overhead.rgb * other.part.x + around->horizon.rgb * other.part.y + around->ground.rgb * other.part.z + filled(around, lit->sent, other, s.position, -s.normal, s.diffuse, true)) * open;
+        light += through * (evenSky(around, other) + filled(around, lit->sent, other, s.position, -s.normal, s.diffuse, true)) * open;
     }
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();

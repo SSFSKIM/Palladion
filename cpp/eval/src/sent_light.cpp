@@ -2987,6 +2987,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   const auto of_its_own = [&](Moment& m) {
     m.numbers = m.half = one;
     if (!m.seen.size()) return;
+    if (!places.past.back()) std::ranges::fill(m.seen.past, char(0));  // no place but for all alike: what a sheet's other side gets is told by those
     const Fit own(places, m.seen, lights, threads, much, &one);
     m.numbers = own.numbers(), m.half = own.numbers(false);
     // What shines by itself counts as it does at the moment: where none does now, the fit's hold on the whole film's is not to stay.

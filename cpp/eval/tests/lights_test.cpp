@@ -1620,5 +1620,33 @@ TEST(SentLight, TheOtherSideOfASheetIsMeasuredToo) {
   EXPECT_NEAR(out->numbers[0][1][0] + out->numbers[0][1][3], 0, .02);
 }
 
+// Where all that a camera sees is a sheet that sends everything through, the places are of its other side, and follow what moves there.
+TEST(SentLight, WhatMovesBehindASheetIsFollowedWhereNothingElseIsSeen) {
+  Package s;
+  s.base(s.camera(), P::Translation, constant({0, 0, 4}));
+  const auto plate = [&](double z, double half, double color) {
+    const auto n = s.mesh(0);
+    s.resources.back() = mesh_data({-half, -half, z, half, -half, z, half, half, z, -half, half, z}, {0, 1, 2, 0, 2, 3});
+    s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+    s.base(n, P::BaseColor, constant({color, color, color}));
+    return n;
+  };
+  const auto floor = plate(0, 3, 1);
+  s.base(floor, P::Translation, expr({(s.b.time() * 6.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.base(plate(2, 60, 1), P::Translucency, constant({1}));
+  s.base(s.light(0, K::Directional), P::Illuminance, constant({1}));  // straight down, through the sheet and back from the floor
+  s.t().root = s.frames(60);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto open = ir::parse_container(b->file, ir::Verify::Full, d);
+  ASSERT_TRUE(open) << messages(d);
+  const auto out = bake_sent_light(*open, d, {.threads = 4, .most_places = 4});
+  ASSERT_TRUE(out && !out->numbers.empty()) << messages(d);
+  EXPECT_EQ(out->beyond, 0u);  // one kind of places serves both
+  ASSERT_GT(out->frames.size(), 1u);
+  EXPECT_NE(std::vector(out->numbers.begin(), out->numbers.begin() + std::ptrdiff_t(out->places.size())), std::vector(out->numbers.end() - std::ptrdiff_t(out->places.size()), out->numbers.end()));
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

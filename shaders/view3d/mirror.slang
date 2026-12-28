@@ -529,10 +529,10 @@ bool shownAt(Met m, out Surface found, out int2 p) {
 }
 float3 skyAlong(GlintLight c, float3 way) { return skyRadiance(way.z, c.overhead.rgb, c.horizon.rgb, c.ground.rgb); }
 // What surfaces send on, as the build has measured it, at a place about which nothing is known: `facing` on a surface of that
-// normal, `from` what comes along a way.
-void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 from) {
+// normal, `from` what comes along a way. `beyond`: at a thin sheet's other side.
+void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 from, bool beyond = false) {
     facing = 0.0, from = 0.0;
-    if (sky()->overhead.w > 0.0) sentBack(sky(), table()->sent, at, normal, normal, way, 1.0, 1.0, facing, from);
+    if (sky()->overhead.w > 0.0) sentBack(sky(), table()->sent, at, normal, normal, way, 1.0, 1.0, facing, from, beyond);
 }
 
 // How much of a thing's own light a surface shows in its lobe of this width: a polished one as the camera sees it, and one as
@@ -567,14 +567,14 @@ float lampOpens(uint probes, Lamp l, uint lamp, uint part, Met m, Scattering s, 
     return open / float(n);
 }
 
-// What comes to a matte place along one of its ways, by its numbers `a`, which `step` others came before.
-float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
+// What comes to a matte place along one of its ways, by its numbers `a`, which `step` others came before. `beyond`: as sentOn's.
+float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u, bool beyond = false) {
     const GlintLight c = *(GlintLight*)sky();
     const float r = sqrt(a.x), turn = 6.28318531 * a.y;
     const float3 to = above(normalize(mul(float3(r * cos(turn), r * sin(turn), sqrt(max(1.0 - a.x, 1e-6))), openFrame(m.s.normal))), m.flat);
     Hit met = hitOf(m.from, to, moment, .3);
     float3 facing, unused;
-    sentOn(m.s.position, m.s.normal, to, facing, unused);
+    sentOn(m.s.position, m.s.normal, to, facing, unused, beyond);
     facing += c.fill.rgb;
     // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
     // by many, each time less and more of the things' own colour.
@@ -700,7 +700,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                     for (uint i = 0u; i < ways; ++i) {
                         Numbers one = probe(u, i);
                         const float2 b = one.next();
-                        comes += lightsAbout(otherSide(m), b, 4u, moment, one);
+                        comes += lightsAbout(otherSide(m), b, 4u, moment, one, true);
                     }
                     u.pair += 1u;
                     light += round * through * comes / float(ways);
