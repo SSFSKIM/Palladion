@@ -1470,7 +1470,9 @@ TEST(SentLight, WhatIsSeenInAMirrorIsMeasured) {
     s.block({-20, -20, 20}, {20, 20, 21});
     s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
     const SentLight out = s.sent(16);
-    return out.places.empty() ? -1 : out.places[0][2];
+    double top = -1;
+    for (const auto& at : out.places) top = std::max(top, double(at[2]));
+    return top;
   };
   EXPECT_LT(height(false), 1);
   EXPECT_GT(height(true), 3);
