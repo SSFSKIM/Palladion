@@ -363,7 +363,7 @@ struct Still : eval::test::Package {
     return {along(right), along(up), along(back)};
   }
   template <class At>
-  void sheet(std::uint32_t wide, std::uint32_t high, At at, V color) {
+  std::uint32_t sheet(std::uint32_t wide, std::uint32_t high, At at, V color) {
     std::vector<double> p;
     std::vector<std::uint32_t> t;
     for (std::uint32_t j = 0; j <= high; ++j)
@@ -381,7 +381,9 @@ struct Still : eval::test::Package {
     s.double_sided = true;
     S::NodeKindUnion k;
     k.Set(std::move(s));
-    base(add(std::move(k), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred), P::BaseColor, constant({color[0], color[1], color[2]}));
+    const auto n = add(std::move(k), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+    base(n, P::BaseColor, constant({color[0], color[1], color[2]}));
+    return n;
   }
   std::shared_ptr<const scene::OpenedScene> open(bool saddle) {
     looks();
@@ -397,6 +399,8 @@ struct Still : eval::test::Package {
     }
     return built();
   }
+  /// A matte ball and a polished one in a sky that casts nothing, and a strip that goes by over them; `panel`: under a lamp of a size too, which is as
+  /// good as out.
   std::shared_ptr<const scene::OpenedScene> open_sky(bool panel) {
     looks();
     const auto sky = light(0, S::LightKind::Sky);
@@ -408,8 +412,13 @@ struct Still : eval::test::Package {
       of.width = of.height = 1, of.casts_shadows = true;
       base(lamp, P::Power, constant({1e-4})), base(lamp, P::Translation, constant({0, 0, 30}));
     }
-    ball(0);
-    return built();
+    ball(-1.2);
+    const auto polished = ball(1.2);
+    base(polished, P::Metalness, constant({1})), base(polished, P::Roughness, constant({.2}));
+    const auto strip = sheet(1, 1, [](double u, double v) { return V{u - 2, 0, 2.7 + .2 * v}; }, {.8, .8, .8});
+    const auto goes = frames(2);
+    tween(strip, P::Translation, goes, constant({0, 0, 0}), constant({1, 0, 0}));
+    return built(goes);
   }
 
  private:
@@ -418,11 +427,11 @@ struct Still : eval::test::Package {
     base(eye, P::Translation, constant({0, 0, std::hypot(kEye[0], kEye[1], kEye[2])}));
     base(eye, P::ExposureEv100, constant({0}));
   }
-  void ball(double x) {
-    sheet(48, 24, [=](double u, double v) { return V{std::sin(M_PI * v) * std::cos(2 * M_PI * u) + x, std::sin(M_PI * v) * std::sin(2 * M_PI * u), 1 - std::cos(M_PI * v)}; }, {.3, .5, .8});
+  std::uint32_t ball(double x) {
+    return sheet(48, 24, [=](double u, double v) { return V{std::sin(M_PI * v) * std::cos(2 * M_PI * u) + x, std::sin(M_PI * v) * std::sin(2 * M_PI * u), 1 - std::cos(M_PI * v)}; }, {.3, .5, .8});
   }
-  std::shared_ptr<const scene::OpenedScene> built() {
-    t().root = frames(2);
+  std::shared_ptr<const scene::OpenedScene> built(std::optional<std::uint32_t> root = {}) {
+    t().root = root ? *root : frames(2);
     const auto built = eval::test::build(*this);
     EXPECT_TRUE(built);
     ir::Diagnostics d;
@@ -451,33 +460,52 @@ TEST(SkyFrames, SmallScenesAreDrawnFromAnyPlace) {
   }
 }
 
-// A sky that casts no shadows is there in either way of shading a surface, which the lamps beside it choose. The plain one takes
-// it by a straight line between what faces up and what faces down (ir::OpenLight), and is some codes off on what faces the
-// horizon where that has a colour of its own.
-TEST(SkyFrames, ASkyThatNothingDarkensIsThereBesideAPanelToo) {
-  std::vector<std::uint8_t> pictures[2];
-  for (const bool panel : {false, true}) {
-    const auto scene = Still().open_sky(panel);
+// A sky that casts no shadows but has a horizon and a ground of their own is one light, matte and mirrored, in a still, beside a lamp that is drawn
+// another way, and in a film, whose two views are always lit by engine.lit3d.
+TEST(SkyFrames, ASkyThatNothingDarkensIsTheSameInAStillAndInAFilm) {
+  constexpr std::uint32_t kWide = 320, kHigh = 180;
+  std::vector<std::uint8_t> still, pictures[2];
+  for (const int way : {0, 1, 2}) {
+    const auto scene = Still().open_sky(way == 1);
     ASSERT_TRUE(scene);
     gpu::DeviceOptions options = tk::options();
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    const FramesMade made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, {320, 180, 1, "", 0, 0, false,
-                                        [&](std::uint32_t, std::span<const std::uint8_t> b) { pictures[panel].assign(b.begin(), b.end()); }, 0.f});
+    auto& to = way ? pictures[way - 1] : still;
+    const FramesMade made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, {kWide, kHigh, way == 2 ? 16u : 1u, "", 0, 0, way == 2,
+                                        [&](std::uint32_t, std::span<const std::uint8_t> b) { to.assign(b.begin(), b.end()); }, 0.f});
     ASSERT_EQ(made.failure, "");
     EXPECT_EQ(made.key_lights, 0u);
     EXPECT_TRUE(tk::noErrors(*dev));
   }
-  ASSERT_EQ(pictures[0].size(), pictures[1].size());
-  int worst = 0, low = 255, high = 0;
-  for (std::size_t i = 0; i < pictures[0].size(); ++i) {
-    worst = std::max(worst, std::abs(int(pictures[0][i]) - int(pictures[1][i])));
-    if (i % 4 == 2 && pictures[0][i] > 8) low = std::min(low, int(pictures[0][i])), high = std::max(high, int(pictures[0][i]));
+  // Under the strip, and off the edges, which a film's shutter looks up between pixels.
+  constexpr std::uint32_t kUnder = 48;
+  const auto at = [&](const std::vector<std::uint8_t>& p, std::uint32_t x, std::uint32_t y, std::uint32_t c) { return int(p[(y * kWide + x) * 4 + c]); };
+  for (const int way : {0, 1}) {
+    ASSERT_EQ(pictures[way].size(), still.size());
+    int worst = 0, low = 255, high = 0;
+    std::uint32_t looked = 0, above = 0;
+    for (std::uint32_t y = 1; y + 1 < kHigh; ++y)
+      for (std::uint32_t x = 1; x + 1 < kWide; ++x)
+        for (std::uint32_t c = 0; c < 3; ++c) {
+          const int here = at(still, x, y, c), off = std::abs(here - at(pictures[way], x, y, c));
+          if (y < kUnder) {
+            above += off > 8;
+            continue;
+          }
+          bool edge = here <= 8;
+          for (const auto [i, j] : {std::pair{-1, 0}, {1, 0}, {0, -1}, {0, 1}}) edge = edge || std::abs(at(still, x + i, y + j, c) - here) > 12;
+          if (edge) continue;
+          ++looked, worst = std::max(worst, off);
+          if (c == 2) low = std::min(low, here), high = std::max(high, here);
+        }
+    std::printf("[sky] %s: at most %d codes at %u places, blue from %d to %d; %u changed over them\n", way ? "a film" : "beside a panel", worst, looked, low, high, above);
+    EXPECT_LE(worst, 2) << (way ? "a film" : "beside a panel");
+    EXPECT_GT(looked, kWide * kHigh / 8);
+    EXPECT_GT(high, low + 40) << "it is the same on all sides";
+    EXPECT_EQ(above > 0, way == 1) << "the strip";
   }
-  std::printf("[sky] whole: %d codes between the two ways, blue from %d to %d\n", worst, low, high);
-  EXPECT_LE(worst, 16);
-  EXPECT_GT(high, low + 40) << "it is the same on all sides";
 }
 
 // Where nothing moves while the shutter is open, no shutter is seen: a casting sun, a sky and a fill, and a pane.

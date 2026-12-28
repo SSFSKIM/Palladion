@@ -105,7 +105,7 @@ struct CardPictures {
   bool ordered = true;
   bool shutter = false;                     // each at its moments; all else is as at the first view's
   std::vector<std::uint32_t> words;         // the places, one after another
-  std::shared_ptr<const coverage2d::DrawnCards> drawn;  // those drawn for this frame alone, whose products follow the kept parts'; or null
+  std::shared_ptr<coverage2d::DrawnCards> drawn;  // those drawn for this frame alone, whose products follow the kept parts'; or null
   std::size_t products() const { return layers.names.size() + (drawn ? drawn->cards().size() : 0); }
   // Of the nodes that make them, as the frame's list of pictures has them: a kept part each, and one for all drawn cards of a sort.
   std::size_t makers() const { return layers.names.size() + (drawn ? drawn->makers().size() : 0); }

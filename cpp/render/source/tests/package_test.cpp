@@ -891,6 +891,26 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
   }
 }
 
+// A sky that casts nothing but differs by side: engine.view3d would mirror it by the surface's normal alone, where a film's two views, which
+// engine.lit3d lights, have it in the mirrored direction. An even one is engine.view3d's.
+TEST_F(PackageTest, ASkyWithAHorizonOfItsOwnIsLitAsAFilmLightsIt) {
+  for (const bool even : {false, true}) {
+    eval::test::Package p;
+    p.camera();
+    p.pkg->composition->nodes[p.mesh(0)]->domain = schema::RadiometricDomain::SceneReferred;
+    const auto sky = p.light(0, schema::LightKind::Sky);
+    p.pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = false;
+    p.base(sky, schema::PropertyId::Illuminance, eval::test::constant({1}));
+    for (const auto side : {schema::PropertyId::LightColor, schema::PropertyId::HorizonColor, schema::PropertyId::GroundColor})
+      p.base(sky, side, eval::test::constant({.1, .2, even || side == schema::PropertyId::LightColor ? .4 : .2}));
+    const auto [refusal, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(refusal, "");
+    EXPECT_EQ(nodes.contains(view3d::kLitClean), !even);
+    EXPECT_EQ(nodes.contains(view3d::kClean), even);
+    EXPECT_FALSE(nodes.contains("engine.sky_light"));
+  }
+}
+
 // A `master` preset draws a scene's surfaces with kernels of their own: it is the same preset for every scene, and all
 // the other pipelines are shared.
 TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
@@ -1563,6 +1583,31 @@ TEST_F(PackageTest, CopiesAskForNoMoreMoments) {
       EXPECT_NE(first.what, last.what);  // a shape each
       EXPECT_NE(first.matrices, last.matrices);
     }
+  }
+}
+
+// Under a sky that casts nothing no ray asks, so a small one is at two moments as under a plain sun, whatever the sky's horizon is; where
+// engine.lit3d lights no film's views it is at every step.
+TEST_F(PackageTest, ASkyThatCastsNothingAsksForNoMoreMoments) {
+  for (const bool lit : {true, false}) {
+    eval::test::Package p;
+    p.t().root = p.frames(10);
+    p.camera();
+    const auto sky = p.light(0, schema::LightKind::Sky);
+    p.pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = false;
+    p.base(sky, schema::PropertyId::Illuminance, eval::test::constant({1}));
+    p.base(sky, schema::PropertyId::HorizonColor, eval::test::constant({.1, .2, .3}));
+    const auto u = p.b.param(0), v = p.b.param(1);
+    p.surface(0, u, v, u * v * p.b.time(), 64);
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = lit}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    EXPECT_TRUE(view3d::needs_lit(*d->scene3));
+    EXPECT_EQ(scene::scene3_steps(*d), lit ? 2u : 8u);
   }
 }
 

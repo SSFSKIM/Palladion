@@ -217,6 +217,8 @@ struct DrawList {
 // Of a run of draws, what lies on the device already and is not prepared: bits of what prepare_view is given for each.
 inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
+/// Whether a sky's horizon or ground differs from its top.
+bool sky_by_side(const scene::Scene3&);
 /// Of what is painted onto a draw: the way to it at a step from the draw's own space, or from where the view's places are counted.
 abi::CutterPlace mark_place(const scene::DrawMark&, const scene::Vec3d& origin, std::size_t step);
 abi::MarkShape mark_shape(const scene::Mark&);

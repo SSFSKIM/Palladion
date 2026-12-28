@@ -70,7 +70,9 @@ class PictureHistory {
   std::map<Draw, ir::Hash> last_;
 };
 // To keep a frame's standing pictures in the device's resident memory, where each is written once and not with every
-// frame. One that has just changed goes with the frame, as all do without this; the pixels are the same.
+// frame. One that has just changed goes with the frame, as all do without this, unless it is a drawing (PictureWords::drawing):
+// a figure shows each of its drawings for some frames, and again when its walk comes round. The pixels are the same. The loop
+// lets go of what was read longest ago.
 struct KeepPictures {
   loop::ResidentStore& store;
   PictureHistory& history;

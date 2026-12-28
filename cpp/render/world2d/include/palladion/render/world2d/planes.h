@@ -52,7 +52,7 @@ struct PlanePicture {
 };
 struct FramePlanes {
   std::vector<PlanePicture> pictures;  // by their numbers; none of one that shows nothing
-  std::shared_ptr<const coverage2d::DrawnCards> cards;
+  std::shared_ptr<coverage2d::DrawnCards> cards;
   /// The frame reads each, and those that the lens blurs as they were before too.
   std::size_t products() const { return pictures.size() + std::size_t(std::ranges::count_if(pictures, &PlanePicture::blurred)); }
 };
