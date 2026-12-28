@@ -202,9 +202,10 @@ TEST_F(Neighbours, NoFrameHasLightFromAcrossAJump) {
   eval::test::Package p;
   const U before = p.frames(8), step = p.frames(1);
   p.t().root = p.seq({before, step, p.frames(7)});
+  const auto eye = U(p.pkg->composition->nodes.size());
   under_a_lamp(p);
   p.mesh(0);
-  p.tween(U(p.pkg->composition->camera), P::Translation, step, constant({1, 0, 5}), constant({1, 0, 5}));
+  p.tween(eye, P::Translation, step, constant({1, 0, 5}), constant({1, 0, 5}));
   const Scene scene = opened(p);
   ASSERT_TRUE(scene);
   std::map<std::string, U> works;
