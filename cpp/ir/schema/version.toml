@@ -129,6 +129,7 @@
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
-# 87: what stands for a surface that wears a shader wherever that isn't asked by place: Baked.stand_ins (StandIn, StandLook).
+# 87: clear solids: Surface.clear (ClearBody).
+#     What stands for a surface that wears a shader wherever that isn't asked by place: Baked.stand_ins (StandIn, StandLook).
 version = 87
-fingerprint = "2f9665a156dff0852f034b5f735070baf84cf87c62de52f9c95f3f08a75922fb"
+fingerprint = "55344dfa97dedbdc1b402ae250fb826f46aeeafac726a86c3bb06938ff1f87e0"
