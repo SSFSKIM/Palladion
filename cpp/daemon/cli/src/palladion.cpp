@@ -182,7 +182,8 @@ const char* kUsageText =
     "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
     "       [--moving-places resting|full|none] whether the pixel at a bright edge in 3D is developed place by place: only where it\n"
     "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n"
-    "       [--blur-views two|one] how many views of a 3D scene it is made from (default: two); one is on trial\n"
+    "       [--blur-views one|two] from how many views of a 3D scene it is made: one in the middle of the shutter for each frame that has\n"
+    "       such a view, and two for the others (one, the default, and the faster), or two for all\n"
     "LIGHT: [--light quick|full] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
     "       [--light all [--light-grain CODES] [--light-samples N]] 3D with every way of its light followed to its end, until no\n"
     "       place is off by more than CODES of 255 (2) or a pixel has N samples: seconds to minutes a picture, on Linux with a GPU that\n"
@@ -205,7 +206,7 @@ struct Args {
   std::string moving_places;  // empty: the preset's
   std::string edges;          // empty: by samples (jobs.fbs)
   cli::args::Light light;
-  std::string blur_views;     // empty: two
+  std::string blur_views;     // empty: one
   bool all_light = false;
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;

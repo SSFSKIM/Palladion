@@ -15,16 +15,12 @@ void bentWay(ChangingShape* draw, uint triangle, uint bits, Chunk* copies, uint 
     if (shape.first == kCopies) {
         const Chunk chunk = copies[(triangle >> bits) - chunks];
         const Mesh mesh = ((Mesh*)shape.indices)[chunk.mesh];
+        CopyWay copy;
+        wayOfCopy(draw->ends, (Place*)shape.now, (Place*)shape.from, (Place*)shape.to, chunk.place, shape.ahead < 0.0, copy);
         float3 now[3], first[3], last[3];
         for (uint k = 0u; k < 3u; ++k) {
             const float3 p = cornerIn((float*)mesh.vertices, mesh.indices[chunk.indices + 3u * (triangle & ((1u << bits) - 1u)) + k]);
-            now[k] = float3(0.0);
-            placed(draw->ends, (Place*)shape.now, chunk.place, p, now[k]);
-            float3 from = now[k], to = now[k];  // one that is not there at an end stays where the view has it
-            const bool had = placed(draw->ends, (Place*)shape.from, chunk.place, p, from), has = placed(draw->ends, (Place*)shape.to, chunk.place, p, to);
-            if (!had) from = 2.0 * now[k] - to;
-            if (!has) to = 2.0 * now[k] - from;
-            first[k] = cornerAt(now[k], from, to, shape.ahead, false), last[k] = cornerAt(now[k], from, to, shape.ahead, true);
+            now[k] = cornerIn(copy.now, p), first[k] = cornerIn(copy.first, p), last[k] = cornerIn(copy.last, p);
         }
         way = wayBetween(draw->ends, now, first, last, middle, size, true);
     } else way = wayOf(shape, triangle - shape.first, middle, size, true);

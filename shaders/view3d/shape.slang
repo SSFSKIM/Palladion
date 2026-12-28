@@ -18,8 +18,10 @@ struct ShapePush {
     uint bits;
     float scale;
     uint under;
-    float ahead;   // below 0: as beneath; the steps are a quarter of the shutter before the view's and one after it
-    uint none;
+    // -1: of one view, whose copies stand at `from` and `to` a quarter of the shutter before it and after it. Else those are the places at two views,
+    // a half apart, positive for the first of them and negative for the second; or with 0 at the ends.
+    float ahead;
+    uint pad;
     DescriptorHandle<Texture2D<float2>> nearest;
     DescriptorHandle<Texture2D<uint2>> given;
 };
@@ -66,6 +68,71 @@ float4 ended(float3 p, float4 rows[4]) {
     return float4(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q), dot(rows[3], q));
 }
 #ifdef SHAPE_COPIES
+// The axes of the same two sides, without their lengths. A child can be flat, or reflected.
+// Its stretch is not lost: we only use the basis to find the turn between the two placements.
+struct Axes { float3 x, y, z; };
+Axes axesOf(Place a) {
+    Axes o;
+    o.x = float3(a.turn[0], a.turn[1], a.turn[2]);
+    o.y = float3(a.turn[3], a.turn[4], a.turn[5]);
+    o.z = float3(a.turn[6], a.turn[7], a.turn[8]);
+    return o;
+}
+float3 corner(Axes a, float3 p) { return a.x * p.x + a.y * p.y + a.z * p.z; }
+float3 centre(Place a) {
+    precise float3 high = float3(a.high[0], a.high[1], a.high[2]) - g.ends->originHigh;
+    precise float3 low = float3(a.low[0], a.low[1], a.low[2]) - g.ends->originLow;
+    precise float3 middle = high + low;
+    return middle;
+}
+float sq(float3 p) { return dot(p, p); }
+bool basis(inout Axes a, float3 normal) {
+    if (!(sq(normal) > 0.0)) return false;
+    a.x = normalize(a.x);
+    a.z = normalize(normal);
+    a.y = cross(a.z, a.x);
+    return true;
+}
+// Unit quaternion for the shorter turn, from the trace and skew part of B A^T. At half
+// a revolution those both vanish, but the axis itself is fixed by the turn.
+float4 turnOf(Axes a, Axes b) {
+    const float4 still = float4(0, 0, 0, 1);
+    if (all(a.x == b.x) && all(a.y == b.y) && all(a.z == b.z)) return still;
+    float3 n = cross(a.x, a.y), m = cross(b.x, b.y);
+    if (!(min(sq(n), sq(m)) > 0.0)) {
+        n = cross(a.x, a.z), m = cross(b.x, b.z);
+        if (!(min(sq(n), sq(m)) > 0.0)) {
+            a.x = a.y, b.x = b.y;
+            n = cross(a.x, a.z), m = cross(b.x, b.z);
+        }
+    }
+    if (!basis(a, n) || !basis(b, m)) return still;
+    const float3 v = cross(a.x, b.x) + cross(a.y, b.y) + cross(a.z, b.z);
+    const float w = 1.0 + dot(a.x, b.x) + dot(a.y, b.y) + dot(a.z, b.z);
+    if (w > 1e-6) return normalize(float4(v, w));
+    float3 axis = a.x + b.x;
+    if (sq(axis) < sq(a.y + b.y)) axis = a.y + b.y;
+    if (sq(axis) < sq(a.z + b.z)) axis = a.z + b.z;
+    return float4(normalize(axis) * (dot(axis, v) < 0.0 ? -1.0 : 1.0), 0.0);
+}
+float3 turn(float3 p, float3 axis, float w) {
+    return p + 2.0 * cross(axis, cross(axis, p) + w * p);
+}
+// Only for views a half-shutter apart. Centre each span on its own view. First undo the
+// relative rotation to measure growth, then rotate by half the angle either way. The
+// origin moves in a straight line, as in scene::Between for an ordinary draw.
+void quarter(Place a, Place b, float3 p, out float3 from, out float3 to) {
+    const Axes l = axesOf(a), r = axesOf(b);
+    const float4 q = turnOf(l, r);
+    const float3 x = corner(l, p), y = corner(r, p);
+    const bool first = g.ahead > 0.0;
+    const float3 own = first ? x : y;
+    const float3 growth = .5 * (first ? turn(y, -q.xyz, q.w) - x : y - turn(x, q.xyz, q.w));
+    const float4 h = normalize(q + float4(0, 0, 0, 1));
+    const float3 here = first ? centre(a) : centre(b), shift = .5 * (centre(b) - centre(a));
+    from = here - shift + turn(own - growth, -h.xyz, h.w);
+    to = here + shift + turn(own + growth, h.xyz, h.w);
+}
 [shader("vertex")]
 Corner vsShape(uint v : SV_VertexID) {
     Corner o;
@@ -76,18 +143,13 @@ Corner vsShape(uint v : SV_VertexID) {
     const Mesh mesh = g.meshes[chunk.mesh];
     float* at = (float*)(mesh.vertices + 6u * mesh.indices[chunk.indices + 3u * k + v % 3u]);
     const float3 p = float3(at[0], at[1], at[2]);
-    float3 now;
-    if (!placed(g.ends, g.now, chunk.place, p, now)) return o;
+    CopyWay copy;
+    if (!wayOfCopy(g.ends, g.now, g.from, g.to, chunk.place, g.ahead == -1.0, copy)) return o;
+    const float3 now = cornerIn(copy.now, p);
+    float3 from = cornerIn(copy.first, p), to = cornerIn(copy.last, p);
     o.pos = g.ends->clip[0] * now.x + g.ends->clip[1] * now.y + g.ends->clip[2] * now.z + g.ends->clip[3];
     o.here = here(o.pos);
-    float3 from = now, to = now;  // one that is not there at an end stays where the view has it
-    const bool had = placed(g.ends, g.from, chunk.place, p, from), has = placed(g.ends, g.to, chunk.place, p, to);
-    if (g.ahead < 0.0) {
-        if (!had) from = 2.0 * now - to;
-        if (!has) to = 2.0 * now - from;
-        const float3 a = from - now, b = to - now;
-        from = now + 3.0 * a + b, to = now + 3.0 * b + a;
-    }
+    if (g.ahead != 0.0 && g.ahead > -1.0) quarter(g.from[chunk.place], g.to[chunk.place], p, from, to);
     o.from = ended(from, g.ends->from), o.to = ended(to, g.ends->to);
     const bool mirrored = (g.now[chunk.place].word & 1u) != g.ends->mirrored;
     o.faces = chunk.draw << 2 | ((chunk.places & kFlagDoubleSided) != 0u ? 0u : mirrored ? 1u : 2u);
