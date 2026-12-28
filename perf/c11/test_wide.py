@@ -32,6 +32,20 @@ def test_eight_kinds_of_shot_stand_beside_four_subjects_and_no_film_twice():
     assert all(first[k] == kinds[k] for k in kinds if k not in ("acting", "action", "creature", "effect", "world")) and first["acting"] != kinds["acting"]
 
 
+def test_no_film_is_drawn_for_a_kind_and_a_subject():
+    kept = None
+    for n in range(40):
+        kept = wide.drawn_round(f"{n:040}", 8, 4, kept)
+        assert len(kept) == 12 == len({film["id"] for film in kept.values()})
+
+
+def test_authors_of_three_dimensional_kinds_are_told_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(wide, "makers_say", lambda kind, film: True)
+    films = wide.stage("a", tmp_path/"round", ["host"], 9, 2)
+    assert {"acting", "creature", "acting_drawn"} <= set(films)
+    assert all((wide.FORM in (tmp_path/"round"/f/"brief.txt").read_text()) == film["spatial"] for f, film in films.items())
+
+
 def test_an_author_reads_what_a_story_films_makers_say_and_nothing_else_of_theirs():
     said = """TheCGBros Presents "Swing to the Moon" - by ESMA - Living in the forest, little spider Temi dreams of catching the Moon. For that, she will do anything.
 
