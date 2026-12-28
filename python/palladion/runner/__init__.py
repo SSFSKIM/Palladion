@@ -268,7 +268,7 @@ class _Parser(argparse.ArgumentParser):
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 MOVING_PLACES = ("resting", "full", "none")  # the same
 EDGES = ("samples", "areas", "every")  # the same
-BLUR_VIEWS = ("one", "two")  # the same
+BLUR_VIEWS = ("two", "one")  # the same
 LIGHTS = ("full", "quick")  # RenderSettings.light's
 ALL_LIGHT = 2.0  # codes of 255 that `--light all` may be off by, as `palladion --light all` has it
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
@@ -352,8 +352,8 @@ def _parser(strict: bool) -> _Parser:
                         "(2 where none are given); seconds to minutes for each frame, of a video too, on Linux with a GPU that "
                         "traces rays")
     p.add_argument("--blur-views", choices=BLUR_VIEWS, default=None,
-                   help="from how many views of a 3D scene its motion blur is made, on Linux: one in the middle of the shutter for each "
-                        "frame that has such a view, and two for the others (one, the default, and the faster), or two for all")
+                   help="from how many views of a 3D scene its motion blur is made, on Linux: two, the default, or one in the middle of the "
+                        "shutter for each frame that has such a view, which is faster where much moves")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true",
                    help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")
@@ -691,7 +691,7 @@ class Runner:
     moving_places: str = ""  # --moving-places, the preset's when empty
     edges: str = ""  # --edges, by samples when empty
     light: str = ""  # --light as it is given, full when empty
-    blur_views: str = ""  # --blur-views, one when empty
+    blur_views: str = ""  # --blur-views, two when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
     label: str = ""

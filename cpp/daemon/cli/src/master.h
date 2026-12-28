@@ -22,7 +22,7 @@ struct MasterOptions {
   std::string moving_places;  // empty: the preset's
   std::string edges;          // empty: by samples (jobs.fbs)
   args::Light light;
-  std::string blur_views;  // empty: one
+  std::string blur_views;  // empty: two
   std::uint32_t width = 0, height = 0;
   std::uint32_t bits = 0;    // of the picture's samples (PictureOptions::bits)
   std::string output_transform;  // of the video; empty: sRGB
