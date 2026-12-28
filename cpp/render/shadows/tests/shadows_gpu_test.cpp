@@ -659,6 +659,53 @@ TEST(ShadowsGpu, ABareFloorIsLitAsFarAsItIsSeen) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Land to the horizon, whose corners stand by floats that are worth millimetres: what stands on it throws the shadow that it
+// throws on a yard, a sheet of a centimetre too, and the land none on itself.
+TEST(ShadowsGpu, AThinThingOnWideLandKeepsItsShadow) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 480, w.ask->height = 270;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const float up : {.35f, 1.2f}) {
+    std::vector<Seen> yard;
+    for (const float half : {30.f, 6e4f}) {
+      scene::DescriptionBuilder b;
+      scene::View v;
+      v.frame_size = {16, 9};
+      scene::CameraStep c;
+      const float s = std::sin(.5f), o = std::cos(.5f);
+      c.view_from_world = {1, 0, 0, 0, 0, s, -o, 0, 0, o, s, 0, 0, 0, 0, 1};
+      c.projection = schema::Projection::Perspective;
+      c.vertical_fov = .6f, c.near = .1f, c.far = 1e6f;
+      v.steps = {c};
+      b.view(v);
+      b.lamp(sun({.6f, .3f, up}, .0093f));
+      b.draw3(box({{0, half * .8f, -1.7f}, {half, half, .5f}}));
+      for (int k = 0; k < 3; ++k) {
+        const float high = std::array{.1f, .03f, .01f}[k];
+        b.draw3(box({{.4f * float(k - 1), 2.2f, -1.2f + high / 2}, {.12f, .12f, high / 2}}));
+      }
+      const auto d = b.finish();
+      w.capacities = {};
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      if (half == 30.f) {
+        yard = w.seen;
+        continue;
+      }
+      ASSERT_EQ(yard.size(), w.seen.size());
+      U seen = 0, shade = 0, other = 0;
+      for (std::size_t i = 0; i < yard.size(); ++i) {
+        if (!(yard[i].arrives[3] > 0) || !(w.seen[i].arrives[3] > 0)) continue;
+        ++seen, shade += yard[i].arrives[0] < .5f, other += std::abs(yard[i].arrives[0] - w.seen[i].arrives[0]) > .25f;
+      }
+      std::printf("[shadows] slabs of 10, 3 and 1 cm on 120 km of land, a sun at %.2f: of %u pixels %u lie in shade on a yard, %u are lit otherwise here\n", double(up), seen, shade, other);
+      EXPECT_GT(shade, 100u);
+      EXPECT_LE(other, shade / 50);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A camera a hair's breadth off a table sees pixels finer than the floats that the table's corners stand by.
 TEST(ShadowsGpu, ATableDoesNotShadeItselfHoweverNearItIs) {
   PLD_SHADOWS_OPEN(dev);
