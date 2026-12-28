@@ -464,8 +464,13 @@ struct Water : ISurfaceMaterial {
     static float4 workedOut(Params p, int i, float2 at, float wide) {
         const Field2<float3> top = topOf(p, i);
         const float e = max(wide, p.rims[i].x);
-        const float3 a = top.at(at + float2(e, 0.0)), b = top.at(at - float2(e, 0.0)), c = top.at(at + float2(0.0, e)), d = top.at(at - float2(0.0, e));
-        return float4(float2(a.x - b.x, c.x - d.x) / (2.0 * e), 0.25 * (a.yz + b.yz + c.yz + d.yz));
+        float4 o = 0.0;
+        for (int j = 0; j < 4; ++j) {  // in a loop, since each place where a field is read makes the program longer
+            const float2 to = float2(j == 0 ? 1.0 : j == 1 ? -1.0 : 0.0, j == 2 ? 1.0 : j == 3 ? -1.0 : 0.0);
+            const float3 v = top.at(at + e * to);
+            o += float4(to * v.x / (2.0 * e), 0.25 * v.yz);
+        }
+        return o;
     }
     static const float kKnown = 4.0;  // cells across the shortest waves of which a part's own cells know
 
@@ -563,27 +568,28 @@ struct Water : ISurfaceMaterial {
             [loop] for (int turn = 0; turn < 3; ++turn) stands = at.position.xy - brought(p, stands - p.adrift, wide);
         }
         const float2 x = stands - p.adrift;  // among the waves
-        Seen seen = {}, mesh = {}, made = {};
-        for (int i = 0; i < 5; ++i)
-            if (p.lengths[i] > 0.0) add(p, i, x, right, below, seen);
-        for (int i = 0; i < 5 && leans; ++i)
-            if (p.lengths[i] > 0.0) add(p, i, x, across, on, mesh);
+        // What waves say over the pixel; over the cell that the mesh knows; and over that which a part's cells know. In one loop, as above.
+        Seen all[3] = {}, made[2] = {};
+        const float2 rights[3] = { right, across, float2(kKnown * p.rims[clamp(which, 0, 3)].x, 0.0) }, belows[3] = { below, on, float2(0.0, kKnown * p.rims[clamp(which, 0, 3)].x) };
+        const bool asked[3] = { true, leans, sheeted && much > 0.0 };
         float2 white = 0.0;
-        if (p.wakes > 0 && much < 1.0) {  // what is worked out has its own
-            white = wakes(p, x, right, below, seen.squeeze, made) * (1.0 - much);
-            seen.up += made.up * (1.0 - much), seen.squeeze += made.squeeze * (1.0 - much), seen.lift += made.lift * (1.0 - much);
-            Seen own = {};
-            if (p.shaped != 0) wakes(p, x, across, on, mesh.squeeze, own), mesh.up += own.up, mesh.squeeze += own.squeeze;
+        for (int k = 0; k < 3; ++k) {
+            if (!asked[k]) continue;
+            for (int i = 0; i < 5; ++i)
+                if (p.lengths[i] > 0.0) add(p, i, x, rights[k], belows[k], all[k]);
+            if (p.wakes == 0 || much >= 1.0 || !sheeted || k == 2) continue;  // what is worked out has its own
+            const float2 w = wakes(p, x, rights[k], belows[k], all[k].squeeze, made[k]);
+            if (k == 0) white = w * (1.0 - much);
         }
+        Seen seen = all[0], mesh = all[1];
+        seen.up += made[0].up * (1.0 - much), seen.squeeze += made[0].squeeze * (1.0 - much), seen.lift += made[0].lift * (1.0 - much);
+        mesh.up += made[1].up, mesh.squeeze += made[1].squeeze;
         float2 up = seen.up;
         const float3 squeeze = seen.squeeze, lift = seen.lift;
         if (much > 0.0) {
             const float4 worked = workedOut(p, which, at.position.xy, max(length(right), length(below)));
             if (sheeted) {  // over the rim, in place of the sea's own
-                Seen coarse = {};
-                const float wide = kKnown * p.rims[which].x;
-                for (int i = 0; i < 5; ++i)
-                    if (p.lengths[i] > 0.0) add(p, i, x, float2(wide, 0.0), float2(0.0, wide), coarse);
+                const Seen coarse = all[2];
                 up += much * (worked.xy * max(1.0 + 0.5 * (coarse.squeeze.x + coarse.squeeze.y), 0.2) - coarse.up);
             }
             white = max(white, worked.zw * float2(much, 1.0));

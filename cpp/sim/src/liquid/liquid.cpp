@@ -523,7 +523,21 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
       if (faces[i] >= all) {
         std::size_t bad = 0, last = 0;
         for (std::size_t j = 0; j < std::size_t(twos) * 6; ++j) if (faces[j] >= all) ++bad, last = j;
-        throw std::runtime_error("TRY: index " + std::to_string(faces[i]) + " of " + std::to_string(all) + " points (" + std::to_string(points) + " of the skin, " + std::to_string(drops) + " drops of " + std::to_string(in) + "), at " + std::to_string(i) + " of " + std::to_string(std::size_t(twos) * 6) + ", the skin's are " + std::to_string(std::size_t(sides) * 6) + "; " + std::to_string(bad) + " such, the last at " + std::to_string(last) + "; room " + std::to_string(room_.points) + " " + std::to_string(room_.sides));
+        std::string more;
+        {
+          std::vector<std::uint32_t> key(n_), first(std::uint64_t(f) * 64 + 1);
+          back(Key, 0, key.size() * 4, reinterpret_cast<std::uint8_t*>(key.data())), back(First, 0, first.size() * 4, reinterpret_cast<std::uint8_t*>(first.data()));
+          std::vector<std::array<std::uint32_t, 4>> now(f);
+          back(Known0, 0, std::uint64_t(f) * 16, reinterpret_cast<std::uint8_t*>(now.data()));
+          for (std::uint32_t q = 0; q < f; ++q) {
+            std::uint32_t c = 0;
+            for (std::uint32_t j = first[q * 64]; j < std::min(first[q * 64 + 64], n_); ++j) c += key[j] != 0, more += key[j] != 0 ? " [" + std::to_string(q) + "/" + std::to_string(j) + "=" + std::to_string(key[j]) + "]" : "";
+            const std::uint32_t told = (q + 1 < f ? of[q + 1][2] : drops) - of[q][2];
+            if (told || c) more += " slot " + std::to_string(q) + ": told " + std::to_string(told) + " has " + std::to_string(c) + " from " + std::to_string(of[q][2]) + "/" + std::to_string(now[q][2]);
+          }
+          for (std::size_t j = std::size_t(sides) * 6; j < std::size_t(twos) * 6; ++j) more += (j % 264 == 126 ? "\n " : " ") + std::to_string(faces[j]);
+        }
+        throw std::runtime_error("TRY: index " + std::to_string(faces[i]) + " of " + std::to_string(all) + " points (" + std::to_string(points) + " of the skin, " + std::to_string(drops) + " drops of " + std::to_string(in) + "), at " + std::to_string(i) + " of " + std::to_string(std::size_t(twos) * 6) + ", the skin's are " + std::to_string(std::size_t(sides) * 6) + "; " + std::to_string(bad) + " such, the last at " + std::to_string(last) + "; room " + std::to_string(room_.points) + " " + std::to_string(room_.sides) + more);
       }
     if (!twos) {  // nothing is there: a face without a size
       for (Point& p : dots) p = {{0, 0, 0}, {0, 0, 1}, {0, 0, 0}};
