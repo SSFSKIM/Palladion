@@ -88,8 +88,9 @@ struct MirrorTable {
   std::array<A, 4> lit;
   std::array<U, 4> had;
   A rows;
+  A blocks;                     // where some things throw no shadow: those that do
 };
-static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 192);
+static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 200);
 constexpr A kRay = 16, kKept = 20, kSide = 20, kTold = 32, kApart = 24, kPiece = 20, kSays = 8, kShown = 8;  // bytes of Ray, Kept, Side, Told, Apart, Piece, Says there, and of what one shows
 struct Push {
   A frame, shaded, own, rays, more, table, kept, sides, tiles;
@@ -287,7 +288,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
   Places p;
   p.bytes = even(sizeof(MirrorFrame) + view3d::lit_step::bytes(view));
-  if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
+  if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + seen_by(s).bytes());
   if (std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); })) p.stands = p.bytes, p.bytes = even(p.bytes + (view3d::many_lamps(s) ? 2 : 1) * sizeof(U) * s.draw_count);
   if (view3d::many_lamps(s)) p.sets = p.bytes, p.bytes = even(p.bytes + kManySetBytes);
   bool some = false, throws = false;
@@ -358,7 +359,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
     std::ranges::copy(view3d::shares_where(s), f.casts);
   }
   view3d::lit_step::put(view, step, light, c.width, to + sizeof f);
-  if (at.takes) taken_by(s).put(&view, step, to, at.takes), f.takes = U(at.takes / 4);
+  if (at.takes) seen_by(s).put(&view, step, to, at.takes), f.takes = U(at.takes / 4);
   if (at.stands) {
     f.stands = U(at.stands / 4);
     const std::size_t words = at.sets ? 2 : 1;  // a draw
@@ -417,10 +418,12 @@ void record(RecordContext& c, bool own) {
   const auto seen = [](U part) { return SlotRef::input(Seen, 0, part); };
   const auto round = [](U part) { return SlotRef::input(Round, 0, part); };
   const auto out = [](U part) { return SlotRef::output(graph::Port::Main, part); };
-  const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : handle(SlotRef::input(port, 0)); };
+  // The last of them is of all that is seen; before it, where that is more, is the one of what throws a shadow.
+  const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : handle(SlotRef::input(port, std::int32_t(n.inputs[port].size()) - 1)); };
   MirrorTable to{address(seen(view3d::SurfacesRest)), address(out(view3d::MirrorRest)), address(round(view3d::AroundRest)),
                  handle(seen(view3d::SurfacesK)), handle(seen(view3d::SurfacesS)), handle(seen(view3d::SurfacesMore)), handle(round(view3d::AroundLightPart)), handle(round(view3d::AroundA)), handle(round(view3d::AroundB)),
                  handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots)), 0, address(SlotRef::own(Marks)), address(SlotRef::own(News)), 0, address(SlotRef::own(Stops)), {}, {}};
+  if (n.inputs[Scene].size() > 1) to.blocks = handle(SlotRef::input(Scene, 0));
   if (makes_record(n)) {
     to.rest = to.light = 0, to.record = address(SlotRef::output()), to.cells = address(SlotRef::output(graph::Port::Main, 1));
     if (asks_first(n)) to.of[0] = address(SlotRef::input(Told, 0));
@@ -463,7 +466,7 @@ void record(RecordContext& c, bool own) {
     }
   }
   // What is in the way of each of the lamps' nodes, by its place among those that the ports have: node k's in kOpaque's digit k, from 1.
-  to.has = lit ? 4 : 0;
+  to.has = (lit ? 4 : 0) | (to.blocks ? 1 : 0);
   for (const auto& [port, param, all, bit] : {std::tuple{U(Casters), kOpaque, &to.casters, 8u}, std::tuple{U(Veils), kSheer, &to.veils, 16u}})
     for (U k = 0; k < view3d::kMostNodes; ++k)
       if (const U which = n.params[param].u >> 4 * k & 15) (*all)[k] = handle(SlotRef::input(port, std::int32_t(which - 1))), to.has |= 1u << (bit + k);
@@ -559,7 +562,9 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
     some = things > 1 || !d.maps.empty() || d.material.metalness > 0;
   });
   if (!some) return std::nullopt;
-  const auto of = [](const std::optional<NodeRef>& n) { return n ? std::vector{Input::of(*n)} : std::vector<Input>{}; };
+  if (seen_ && !seen_at_) seen_at_ = rays::add_scene(b, *seen_);
+  std::vector<Input> stands{Input::of(*all_at_)};
+  if (seen_at_) stands.push_back(Input::of(*seen_at_));
   // The scenes of the lamps' nodes, each once.
   std::array<std::vector<Input>, 2> scenes;
   std::array<U, 2> which{};
@@ -572,7 +577,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
       if (at == all.size()) all.push_back(Input::of(*casters[k][sheer]));
       which[sheer] |= U(at + 1) << 4 * k;
     }
-  const Params params{Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d_->scene3).hash), Value::f32(d_->around->reach), Value::u32(which[0]), Value::u32(which[1])};
+  const Params params{Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(seen_by(*d_->scene3).hash), Value::f32(d_->around->reach), Value::u32(which[0]), Value::u32(which[1])};
   const std::vector<Input> rows = rays::met::add_looks(b, *d_->scene3);
   std::vector<Input> told;
   const auto rays_of_it = [&](bool shared, std::vector<Input> asked) {
@@ -580,7 +585,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
     // each of those would else have to know what arrives in this one.
     Params record = params;
     record.push_back(Value::u32(0));
-    std::vector<std::vector<Input>> reads{formulas, {Input::of(surfaces)}, shared ? std::vector<Input>{} : shares, shared ? std::vector<Input>{} : std::vector{Input::of(around)}, of(all_at_), scenes[0], scenes[1], materials, rows};
+    std::vector<std::vector<Input>> reads{formulas, {Input::of(surfaces)}, shared ? std::vector<Input>{} : shares, shared ? std::vector<Input>{} : std::vector{Input::of(around)}, stands, scenes[0], scenes[1], materials, rows};
     if (!shared) reads.push_back(std::move(asked));
     return shared ? b.add(kRecord, std::move(record), std::move(reads), kRecordPlace) : b.add(kMirrorRays, std::move(record), std::move(reads));
   };
@@ -589,7 +594,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
   // places ask the first view's before they send rays.
   else if (record_->second != step) told.push_back(Input::of(rays_of_it(false, {Input::of(record_->first)})));
   told.push_back(Input::of(record_->first));
-  return b.add(kSkyMirror, params, {formulas, {Input::of(surfaces)}, shares, {Input::of(around)}, of(all_at_), scenes[0], scenes[1], materials, rows, std::move(told), {}});
+  return b.add(kSkyMirror, params, {formulas, {Input::of(surfaces)}, shares, {Input::of(around)}, stands, scenes[0], scenes[1], materials, rows, std::move(told), {}});
 }
 
 void register_mirror(Registry& r) {
@@ -602,7 +607,8 @@ void register_mirror(Registry& r) {
   shares.name = "shares", shares.list = true;
   round.name = "around", round.list = true;
   seen.name = "seen", scene.name = "scene", scene.structure = Structure::Records;
-  casters = scene, veils = scene, casters.name = "casters", veils.name = "veils", casters.list = veils.list = true;
+  scene.list = true;
+  casters = scene, veils = scene, casters.name = "casters", veils.name = "veils", 
   materials.name = "materials", materials.list = true;
   rows = scene, rows.name = "rows", rows.list = true;
   told.name = "records", told.list = true;

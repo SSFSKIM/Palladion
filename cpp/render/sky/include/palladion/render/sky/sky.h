@@ -86,6 +86,7 @@ struct KeptViews;
 /// What is in the way of a frame's light from all round, each null where it holds nothing; without `all` nothing is.
 struct Casting {
   std::shared_ptr<const rays::Casters> all, moving, still;  // where nothing moves, `still` is `all`
+  std::shared_ptr<const rays::Casters> seen;                // what a mirror shows: all of these and the things that throw no shadow; null where there are none
   bool moves = false;
   std::vector<std::shared_ptr<const rays::Casters>> keys;  // by Around::keys: what stands in each
   /// `bytes`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
@@ -132,11 +133,11 @@ class Lit {
   std::shared_ptr<const scene::FrameDescription> d_;
   schema::PresetSettingsT settings_;
   std::uint32_t divide_ = 1, by_ = 2;  // a pixel of a key view and of what moves, in the frame's
-  std::shared_ptr<const rays::Casters> all_, moving_, still_;  // Casting's
+  std::shared_ptr<const rays::Casters> all_, moving_, still_, seen_;  // Casting's
   bool moved_ = false;
   std::vector<Key> keys_;
   std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
-  std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
+  std::optional<graph::NodeRef> all_at_, moving_at_, still_at_, seen_at_;
   std::optional<std::pair<graph::NodeRef, std::uint32_t>> record_;  // mirror's, and the step that it is of
   bool beside_ = false;
 };

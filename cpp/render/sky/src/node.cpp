@@ -583,6 +583,13 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   Casting out;
   out.all = of({});
   if (!out.all) return out;
+  // Whoever looks into a mirror sees a thing whether or not it throws a shadow: a backdrop that lets the sun by, a sky painted on a ball.
+  std::vector<std::uint8_t> seen(d->scene3->draw_count);
+  bool more = false;
+  d->scene3->each_draw([&](U i, const scene::Draw3& w) {
+    seen[i] = rays::Casters::shows(w), more = more || (seen[i] && !rays::Casters::blocks(w));
+  });
+  if (more) out.seen = rays::Casters::of(d, steps, kMoments, {.seen = true, .only = seen, .bytes = bytes});
   std::vector<std::uint8_t> moving(a.still.size());
   for (std::size_t i = 0; i < moving.size(); ++i) {
     moving[i] = !a.still[i];
@@ -603,7 +610,7 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   const auto& settings = *preset.table.settings;
   l.settings_ = settings, l.divide_ = divide_of(preset, kKeyLight), l.by_ = kNowBy * divide_of(preset, kSkyNow), l.beside_ = !preset.group(kRecord).empty();
   Casting c = Casting::of(d, U(scene::scene3_steps(*d)), bytes);
-  l.all_ = std::move(c.all), l.moving_ = std::move(c.moving), l.still_ = std::move(c.still), l.moved_ = c.moves;
+  l.all_ = std::move(c.all), l.seen_ = std::move(c.seen), l.moving_ = std::move(c.moving), l.still_ = std::move(c.still), l.moved_ = c.moves;
   l.d_ = d;
   if (!l.all_) return l;
   if (scene::scene3_steps(*d) > kMoments)
@@ -693,7 +700,7 @@ std::shared_ptr<const rays::FrameData> rays_of(const std::shared_ptr<const rays:
 }
 }  // namespace
 
-std::shared_ptr<const rays::FrameData> Lit::around(const std::shared_ptr<const view3d::FrameData>& view) const { return record_ ? rays_of(all_, view) : nullptr; }
+std::shared_ptr<const rays::FrameData> Lit::around(const std::shared_ptr<const view3d::FrameData>& view) const { return record_ ? rays_of(seen_ ? seen_ : all_, view) : nullptr; }
 
 Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
                             const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows,
@@ -720,6 +727,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
   if (all_at_) {
     std::vector<std::pair<std::shared_ptr<const rays::Casters>, NodeRef>> own{{all_, *all_at_}};
     if (moving_ && still_) own.emplace_back(moving_, *moving_at_), own.emplace_back(still_, *still_at_);
+    if (seen_at_) own.emplace_back(seen_, *seen_at_);
     for (const auto& [casters, node] : own) {
       regions::Producers data;
       data.view = view, data.rays = rays_of(casters, view), data.rows = rows;

@@ -257,5 +257,8 @@ void put_glass(const view3d::FrameData& view, Frame& f) {
 view3d::Takes taken_by(const scene::Scene3& s) {
   return view3d::takes_of(s, rays::Casters::blocks);
 }
+view3d::Takes seen_by(const scene::Scene3& s) {
+  return view3d::takes_of(s, rays::Casters::shows);
+}
 
 }  // namespace palladion::render::sky

@@ -201,6 +201,8 @@ struct Casters {
   /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.
   static constexpr float kFaint = 1 / 64.f;
   static bool blocks(const scene::Draw3&);
+  /// Whether it stands there to be seen, in a mirror as by the eye, whether or not it throws a shadow.
+  static bool shows(const scene::Draw3&);
   /// Null where there are none. `steps`: those that the frame is described at.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
                                            std::uint32_t moments, const Choice&);

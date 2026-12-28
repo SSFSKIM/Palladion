@@ -140,13 +140,16 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
     if ((mesh && !solid(draw)) || draw.copied || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = mesh && bytes ? bytes(draw.mesh) : 0;
     if (size > kTogether / 4) continue;
-    std::uint64_t sort = 0;  // of a surface: which can lie together
+    // Of a surface: which can lie together. And of any, whether light passes it: else a scene of all that is seen would build another structure
+    // than one of what throws a shadow, of the same meshes.
+    std::uint64_t sort = 0;
     if (!mesh) {
       if (!has_triangles(draw)) continue;
       const Streams& at = streams.at(i);
       if (at.alone) continue;
       sort = (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, shape_steps(draw))) << 1 | (solid(draw) ? 0u : 1u);
     }
+    if (!Casters::blocks(draw)) sort |= 1ull << 63;
     std::uint64_t words[sizeof(scene::Pose) / 8], hash = draw.model.size() ^ sort << 8;
     std::memcpy(words, draw.model.data(), sizeof words);
     for (const std::uint64_t w : words) hash = std::rotl((hash ^ w) * 0x9E3779B97F4A7C15ull, 29);
@@ -201,10 +204,8 @@ scene::Pose Places::at(std::uint32_t moment) const {
   return way_ ? way_->pose((2 * n + 1) * 8 / moments_) : draw_.model.at(n);
 }
 
-bool Casters::blocks(const scene::Draw3& d) {
-  if (d.translucent && d.material.base_color[3] < kFaint) return false;
-  return d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows;
-}
+bool Casters::shows(const scene::Draw3& d) { return d.domain == schema::RadiometricDomain::SceneReferred && !(d.translucent && d.material.base_color[3] < kFaint); }
+bool Casters::blocks(const scene::Draw3& d) { return shows(d) && d.casts_shadows; }
 
 std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDescription> d, std::uint32_t steps,
                                            std::uint32_t moments, const Choice& choice) {

@@ -131,11 +131,11 @@ struct MirrorTable {
     DescriptorHandle<Texture2D<uint>> more;
     DescriptorHandle<Texture2D<float4>> part, a, b;
     DescriptorHandle<WTexture2D<float4>> light;
-    CastScene scene;     // all that is in the light's way
+    CastScene scene;     // all that is seen
     CastScene casters[8];  // what throws a lamp's shadow, opaque, by the lamp's place in LampShares::part,
     CastScene veils[8];    // and what does and is not
     uint roundRoom;      // records of roundRest
-    uint has;            // 4: what arrives in the view, the round's and the lamps'; from the 8th bit on which of `casters` there are,
+    uint has;            // 1: `blocks`; 4: what arrives in the view, the round's and the lamps'; from the 8th bit on which of `casters` there are,
                          // and from the 16th which of `veils`
     LampShares shares;   // how much of each lamp arrives in the view; where `where` is 0 there are none
     ManyShares many;     // the same of a frame of many lamps
@@ -157,6 +157,7 @@ struct MirrorTable {
                          // moments that are the same
     uint had[4];         // and the room of each
     uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
+    CastScene blocks;    // of `scene` what is in the light's way, where that isn't all: else no handle
 };
 struct Mirror {
     MirrorFrame* frame;
@@ -368,6 +369,15 @@ Asking askingOf(uint2 p, Surface f) {
 // ---- the rays -----------------------------------------------------------------------------------------------------
 
 Hit hitOf(float3 from, float3 way, uint moment, float width) { return hitOf(table()->scene, g.frame->reach, from, way, moment, width); }
+// The same for light that goes to a matte place: what throws no shadow lets the sky's and the fill's by, and lights by what itself sends.
+Hit litOf(float3 from, float3 way, uint moment, float width) {
+    Hit o = hitOf(from, way, moment, width);
+    if ((table()->has & 1u) != 0u && o.through < 1.0) {
+        const Hit stands = hitOf(table()->blocks, g.frame->reach, from, way, moment, width);
+        o.through = stands.through, o.fill = stands.fill;
+    }
+    return o;
+}
 
 // The `n`th of the shutter's moments that the view shows, as the structure's bit.
 uint momentOf(uint n) {
@@ -638,7 +648,7 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u, out
     const GlintLight c = *(GlintLight*)sky();
     const float r = sqrt(a.x), turn = 6.28318531 * a.y;
     const float3 to = above(normalize(mul(float3(r * cos(turn), r * sin(turn), sqrt(max(1.0 - a.x, 1e-6))), openFrame(m.s.normal))), m.flat);
-    Hit met = hitOf(m.from, to, moment, .3);
+    Hit met = litOf(m.from, to, moment, .3);
     float3 facing, unused;
     sentOn(m.s.position, m.s.normal, to, facing, unused);
     facing += c.fill.rgb, open = met.through;
@@ -662,7 +672,7 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u, out
         const float2 b = u.next();
         const float s = sqrt(b.x), angle = 6.28318531 * b.y;
         at = next.from, along = above(normalize(mul(float3(s * cos(angle), s * sin(angle), sqrt(max(1.0 - b.x, 1e-6))), openFrame(next.s.normal))), next.flat);
-        met = hitOf(at, along, moment, .3);
+        met = litOf(at, along, moment, .3);
         past = met.fill * pow(min(met.far / g.frame->reach, 1.0), g.frame->past);
         comes += sends * (skyAlong(c, along) * met.through + facing * past);
     }
