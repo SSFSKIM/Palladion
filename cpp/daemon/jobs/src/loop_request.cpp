@@ -465,7 +465,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
   if (const std::uint32_t steps = settings ? settings->shutter_steps() : 0; what == For::Video && steps)
     in_steps->plainly({"`--shutter-steps " + std::to_string(steps) + "` asks for them",
                        g.device->deviceClass() == gpu::DeviceClass::VulkanCore ? "`--shutter-angle 180` blurs the same frames from two pictures." : "", {}});
-  else if (what == For::Video && !how.two_views)
+  else if (what == For::Video && g.device->deviceClass() != gpu::DeviceClass::VulkanCore)
     in_steps->plainly({"a Mac has no quicker way yet", "`--shutter-steps 1` makes a sharp video to look at meanwhile.", {}});
   lap("preset");
 }

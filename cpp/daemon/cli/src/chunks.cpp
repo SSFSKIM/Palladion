@@ -135,7 +135,7 @@ void tell_steps(std::optional<std::vector<Picture>>& pictures, const Film& film)
     const bool kept = std::ranges::none_of(made, [&](const media::BlurSteps& m) { return m.why == s.why && m.pictures == s.pictures; });
     said.push_back("{\"code\": " + escape(std::string(code.code)) + ", \"severity\": \"warning\", \"message\": " +
                    escape(media::stepsTold(s, media::framesTold(s, first->rate), s.count() > 1) + (kept ? " An earlier run drew them, and they are kept." : "")) +
-                   ", \"fix\": " + escape(s.cure.empty() ? std::string(code.fix) : s.cure) + "}");
+                   ", \"fix\": " + escape(s.cure.empty() ? std::string(code.fix) : s.cure) + ", \"node_id\": \"0000000000000000\"}");
   }
   for (const std::string& line : lines_of(said)) std::fprintf(stderr, "%s\n", line.c_str());
   for (Picture& p : *pictures)

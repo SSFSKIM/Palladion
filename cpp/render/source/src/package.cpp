@@ -1220,7 +1220,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } else {
     roots.wide = {};
   }
-  if (in_steps_ && frame && !layers_only && (has_3d(*description) || scene::lit(*description->scene3)) && !roots_.ids && !roots_.sums && scene::scene3_steps(*description) > 2 && graph::views_of(*description, roots) == graph::Views::Each)
+  if (in_steps_ && frame && !layers_only && description->scene3 && (has_3d(*description) || scene::lit(*description->scene3)) && !roots_.ids && !roots_.sums && scene::scene3_steps(*description) > 2 && graph::views_of(*description, roots) == graph::Views::Each)
     if (const InSteps::Why why = roots_.two_views ? why_in_steps(*description, settings.output_width, settings.output_height) : in_steps_->plain(); !why.why.empty())
       in_steps_->add(why, scene::scene3_steps(*description), *frame);
   // How far past the picture's edges its views reach: known where it was asked above, else the most.
