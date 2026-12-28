@@ -29,9 +29,24 @@ void KeptSentLight::keep(const ir::Hash& state, Next next) {
   }
 }
 
+std::shared_ptr<const SceneWatch> KeptSentLight::watched(const ir::Hash& by) const {
+  const std::lock_guard lock(mutex_);
+  const auto at = std::ranges::find(watches_, by, [](const auto& x) { return x.first; });
+  return at == watches_.end() ? nullptr : at->second;
+}
+
+void KeptSentLight::keep(const ir::Hash& by, SceneWatch watch) {
+  constexpr std::size_t kMost = 256;
+  auto held = std::make_shared<const SceneWatch>(std::move(watch));
+  const std::lock_guard lock(mutex_);
+  std::erase_if(watches_, [&](const auto& x) { return x.first == by; });
+  if (watches_.size() == kMost) watches_.erase(watches_.begin());
+  watches_.emplace_back(by, std::move(held));
+}
+
 KeptSentLight::Counts KeptSentLight::counts() const {
   const std::lock_guard lock(mutex_);
-  return {std::size_t(std::ranges::count_if(entries_, [](const auto& x) { return x.second.next.result != nullptr; })), found_};
+  return {std::size_t(std::ranges::count_if(entries_, [](const auto& x) { return x.second.next.result != nullptr; })), found_, watches_.size()};
 }
 
 KeptSentLight::Turn::Turn(KeptSentLight& of, const ir::Hash& state) : of_(of), state_(state) {

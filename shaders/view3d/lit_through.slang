@@ -50,6 +50,14 @@ struct FrontArrives : IArriving {
         return every[lamp].flags >> kLampWithinFrom == sThing + 1u ? 1.0 : lerp(float2(1.0), there, alike) * (1.0 - takes);
     }
     float3 thrown(Lit* lit) { return 0.0; }
+    bool own(out float3 normal) {
+        normal = at.normal;
+#ifdef VIEW_LAYERS
+        return found && (leans || any(sLayers.coatNormal != 0.0));
+#else
+        return found && leans;
+#endif
+    }
     Round around(Lit* lit, float up) {
         if (found) return roundIn(front->around[side], sPixel, at, leans, up);
         Round o = allArrives(up);
