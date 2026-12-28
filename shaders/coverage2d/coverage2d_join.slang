@@ -241,16 +241,16 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 if (all.ops > kOps || all.sets > kSets || EVEN_ROOM * all.sets + all.room > kPool) sNot = 1u;
             }
         }
-        if (round != 0u) continue;
+        // Every round passes the same barriers: lavapipe loses what lies behind one that some don't.
         GroupMemoryBarrierWithGroupSync();
-        [loop] for (uint i = lane; i < 20u * (sMade >> 16); i += 32u) {  // the third differences along the points' lines, which a quadratic has none of
+        [loop] for (uint i = lane; i < (round == 0u ? 20u * (sMade >> 16) : 0u); i += 32u) {  // the third differences along the points' lines, which a quadratic has none of
             const uint l = i / 20u, m = i - 20u * l, line = (m >> 1) % 5u, begin = m & 1u, along = m < 10u ? 1u : 5u;
             const uint at = kPoints * l + line * (6u - along) + begin * along;
             const float4 d = (unpacked16(sSets[at]) - unpacked16(sSets[at + 3u * along])) - 3.0f * (unpacked16(sSets[at + along]) - unpacked16(sSets[at + 2u * along]));
             if (any(abs(d) > kJoinedOff * 65535.0f)) InterlockedOr(sRough, 1u << l);
         }
         GroupMemoryBarrierWithGroupSync();
-        if (lane == 0u && sRough != 0u && sNot == 0u) {
+        if (round == 0u && lane == 0u && sRough != 0u && sNot == 0u) {
             const uint n = countbits(sRough);
             uint at;
             InterlockedAdd(joinedAt(J_ROUGH)[0], n, at);
