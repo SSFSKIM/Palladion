@@ -8,6 +8,7 @@
 #include <numbers>
 #include <random>
 
+#include "../src/form.h"
 #include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/tier0/pattern.h"
@@ -378,6 +379,49 @@ TEST(Soft, OneOfAShadersPaintIsNotDrawnWithTheFrame) {
   EXPECT_TRUE(drawn(d));
   d.paint = scene::PaintKind::Shader, d.shader = scene::make_shader_use({std::make_shared<scene::ShaderCall>(), {1, 0, 0, 1, 0, 0}, {-30, -10, 20, 10}, {}});
   EXPECT_FALSE(drawn(d));
+}
+
+// A softer picture that is made from a sharper one is the Gaussian too, whatever the two widths, the whole row of them down from one
+// drawing: against the closed form, and no farther from it than one that is drawn by itself.
+TEST(Soft, OneFromASharperOneIsTheGaussianToo) {
+  const std::array<double, 4> r{-3.1, -2.2, 4.3, 1.9};
+  const auto content = scene::make_picture_content({box(float(r[0]), float(r[1]), float(r[2]), float(r[3]))});
+  double most = 0, plain = 0;
+  size_t made = 0;
+  for (const double step : {1.5, 1.99, 2., 2.7, 3.9, 6.})
+    for (const double oblong : {1., 1.3}) {
+      SoftStore store;
+      std::vector<PlacedCoverage> row;
+      std::mt19937 rng(7);
+      for (double s = .03; s < 12; s *= step) {
+        scene::PictureUse use;
+        use.soft = scene::make_soft_picture(content, {s, s * oblong}, S::Interpolation::Encoded, true).picture, use.tinted = true;
+        const auto place = [&](std::span<const PlacedCoverage> from) {
+          auto p = place_coverage(use, {1, 0, 0, 1, 0, 0}, false, {}, store, {}, 1, from);
+          p->keep({}, store);
+          return *p;
+        };
+        const PlacedCoverage own = place({}), got = place(row);
+        if (got.job->sharper) ++made;
+        const Case c{r, {s, s * oblong}, {1, 0, 0, 1, 0, 0}};
+        std::uniform_real_distribution<double> at(-1, 1);
+        for (int k = 0; k < 600; ++k) {
+          const double x = at(rng) * (5 + 5 * s), y = at(rng) * (4 + 5 * s * oblong);
+          const auto off = [&](const PlacedCoverage& p) {
+            const auto& m = p.to;
+            return 255 * std::fabs(coverage_at(p.picture, float(m[0] * x + m[2] * y + m[4]), float(m[1] * x + m[3] * y + m[5])) - c.at(x, y));
+          };
+          const double by = off(got);
+          EXPECT_LT(by, .2) << step << ", " << s << " at " << x << " " << y;
+          most = std::max(most, by), plain = std::max(plain, off(own));
+        }
+        const auto edge = got.shows;  // and past what it says that it shows there is nothing
+        EXPECT_EQ(coverage_at(got.picture, float(got.to[0] * (edge[2] + 1e-3) + got.to[4]), float(got.to[3] * -.1 + got.to[5])), 0) << step << ", " << s;
+        row.push_back(got);
+      }
+    }
+  EXPECT_GT(made, 30u);
+  std::cout << "at most " << most << " of 255, by themselves " << plain << "; " << made << " made so\n";
 }
 
 TEST(Soft, ABellsWeightsAddUpToOne) {
