@@ -20,7 +20,7 @@ uint sheetThing(uint whose) { return whose >> 4 & 0xfffffu; }
 uint sheetMoment(uint whose) { return whose & 15u; }
 // `groups`: of 64 places, and where they are more than kPlaceRow groups in rows of so many. `room`: how many the list holds; where `count` is
 // more the frame is drawn again. `slots`: merge_places.slang's own, whose PlacesHead this is. `rays`: a place's and lamp's, the few and, in the
-// upper half, the many, multiples of 64; or 0 for placed.slang's own.
+// upper half, the many, multiples of 32; or 0 for placed.slang's own.
 struct LightPlaces { uint3 groups; uint count; uint room; uint slots; uint rays; uint pad; };  // and then the places
 static const uint kPlaceRow = 1024u;  // merge_places.slang writes by it
 LightPlace* placeList(LightPlaces* head) { return (LightPlace*)(head + 1); }

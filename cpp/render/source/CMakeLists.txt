@@ -34,8 +34,8 @@ pld_test(pld_views_gpu_test SOURCES tests/views_test.cpp
   LABELS gpu)
 target_include_directories(pld_views_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" src)  # src: where views are placed
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_views_gpu_test PROPERTIES ENVIRONMENT
-    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+  set_tests_properties(pld_views_gpu_test PROPERTIES ENVIRONMENT  # the API's checks alone: view3d/CMakeLists.txt, of its cards
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0;MTL_DEBUG_LAYER_ERROR_MODE=assert;PALLADION_GPU_API_VALIDATION_ONLY=1")
 endif()
 # Every pipeline of a daemon's registries, made and not drawn with. Where the driver has kept none of them that takes minutes.
 pld_test(pld_source_forms_gpu_test SOURCES tests/forms_gpu_test.cpp

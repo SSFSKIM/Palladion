@@ -458,15 +458,26 @@ std::optional<std::vector<Ball>> moving_casters(const scene::FrameDescription& d
   std::vector<ir::Hash> meshes;
   std::vector<const scene::Draw3*> of_meshes;
   bool anywhere = false;
+  // With all of the places at which rays meet it: of two that are known, a frame's rays go on beyond both (rays::Places).
+  const auto grow_all = [&](std::optional<Ball>& all, const regions::Box& box, const scene::Draw3& t) {
+    if (t.model.size() != 2 && !(s.middle && t.model.size() == 3)) return void(std::ranges::for_each(t.model, [&](const scene::Pose& m) { grow(all, box, scene::seen_from(m, s.origin)); }));
+    const auto wide = [&](const scene::Pose& m) { std::array<double, 16> o; std::ranges::copy(scene::seen_from(m, s.origin), o.begin()); return o; };
+    const scene::Between between(wide(t.model.front()), wide(t.model.back()));
+    for (U k = 0; k < CardPictures::kMoments; ++k) {
+      scene::Mat4 m;
+      std::ranges::transform(between.at(16 * (k + .5) / CardPictures::kMoments), m.begin(), [](double v) { return float(v); });
+      grow(all, box, m);
+    }
+  };
   s.each_draw([&](U, const scene::Draw3& t) {
     if (anywhere || !t.casts_shadows || t.domain != schema::RadiometricDomain::SceneReferred || caster_rests(t)) return;
     if (t.kind == scene::Draw3::Kind::Mesh && store && !t.copied) return void((meshes.push_back(t.mesh), of_meshes.push_back(&t)));
     std::optional<Ball> all;
-    for (U k = 0; k < std::max(U(t.model.size()), t.kernel.steps()) && !anywhere; ++k) {
-      const auto box = about && t.kind == scene::Draw3::Kind::Kernel && !t.copied ? about(t.kernel, std::min(k, t.kernel.steps() - 1)) : std::nullopt;
+    for (U k = 0; k < t.kernel.steps() && !anywhere; ++k) {
+      const auto box = about && t.kind == scene::Draw3::Kind::Kernel && !t.copied ? about(t.kernel, k) : std::nullopt;
       if (!box) return void(anywhere = true);
       const auto& b = *box;
-      grow(all, {{b[0], b[1], b[2]}, {b[3], b[4], b[5]}}, scene::seen_from(t.model[std::min<std::size_t>(k, t.model.size() - 1)], s.origin));
+      grow_all(all, {{b[0], b[1], b[2]}, {b[3], b[4], b[5]}}, t);
     }
     if (all) out.push_back(*all);
   });
@@ -475,7 +486,7 @@ std::optional<std::vector<Ball>> moving_casters(const scene::FrameDescription& d
   const auto set = resident_meshes(*store, std::move(meshes), resources);
   for (std::size_t i = 0; i < of_meshes.size(); ++i) {
     std::optional<Ball> all;
-    for (const scene::Pose& at : of_meshes[i]->model) grow(all, packed_mesh(set->layout(set->place(i))).bounds, scene::seen_from(at, s.origin));
+    grow_all(all, packed_mesh(set->layout(set->place(i))).bounds, *of_meshes[i]);
     if (all) out.push_back(*all);
   }
   return out;
@@ -508,27 +519,50 @@ std::vector<bool> alike_lit(const scene::FrameDescription& d, const std::functio
         if (!l.casts_shadows) return false;
         const auto& v = l.value.values[0];
         const std::array<double, 3> off{o.at[0] - sheet->at[0], o.at[1] - sheet->at[1], o.at[2] - sheet->at[2]};
-        const auto aside = [&](const std::array<double, 3>& way, double t) { return std::hypot(off[0] - t * way[0], off[1] - t * way[1], off[2] - t * way[2]); };
+        // Along the axis from the sheet, and off it.
+        const auto place = [&](const std::array<double, 3>& way) {
+          const double t = off[0] * way[0] + off[1] * way[1] + off[2] * way[2];
+          return std::array{std::hypot(off[0] - t * way[0], off[1] - t * way[1], off[2] - t * way[2]), t};
+        };
         if (l.kind == schema::LightKind::Directional) {
-          const std::array<double, 3> way{v.direction[0], v.direction[1], v.direction[2]};
-          const double t = std::max(0., off[0] * way[0] + off[1] * way[1] + off[2] * way[2]);
-          return aside(way, t) <= sheet->radius + o.radius + t * std::tan(.5 * std::min(double(l.angular_size), 3.)) * 1.01;
+          const double half = .5 * l.angular_size;
+          if (half > 1.4) return true;
+          const auto [aside, t] = place({v.direction[0], v.direction[1], v.direction[2]});
+          return (aside - std::max(t, 0.) * std::tan(half)) * std::cos(half) <= sheet->radius + o.radius;
         }
         const bool ball = l.kind == schema::LightKind::Ball;
         const auto side = [&](std::size_t k) { return std::hypot(v.place[k], v.place[k + 1], v.place[k + 2]); };
         const double radius = ball ? v.radius : .5 * std::hypot(l.width * side(0), l.height * side(4));
         std::array<double, 3> way{};
         for (std::size_t a = 0; a < 3; ++a) way[a] = (ball ? v.at[a] : v.place[12 + a]) - sheet->at[a];
-        const double far = std::hypot(way[0], way[1], way[2]), steep = std::fabs(radius - sheet->radius) / std::max(far, 1e-9);
-        if (steep >= .99) return true;
-        const double t = std::clamp((off[0] * way[0] + off[1] * way[1] + off[2] * way[2]) / (far * far), 0., 1.);
-        // All that lies between two balls, about its axis: the one's radius going over into the other's.
-        return aside(way, t) <= std::max(sheet->radius, radius) * steep + std::lerp(sheet->radius, radius, t) / std::sqrt(1 - steep * steep) + o.radius;
+        const double far = std::hypot(way[0], way[1], way[2]), steep = (sheet->radius - radius) / far;
+        if (!(std::fabs(steep) < .999)) return true;  // the one is in the other
+        for (double& w : way) w /= far;
+        // How far it is from all that lies between two balls.
+        const auto [aside, t] = place(way);
+        const double slope = std::sqrt(1 - steep * steep), along = slope * t - steep * aside;
+        const double apart = along < 0 ? std::hypot(aside, t) - sheet->radius : along > slope * far ? std::hypot(aside, t - far) - radius : slope * aside + steep * t - sheet->radius;
+        return apart <= o.radius;
       });
     };
     out[c] = std::ranges::none_of(*casters, in_way);
   }
   return out;
+}
+
+// Whether a sheet shows the same side to all of a shutter's eyes, and to none of them its edge.
+bool one_side(const scene::Mat4& m, const std::vector<std::array<double, 4>>& eyes) {
+  const std::array<double, 3> n{double(m[1]) * m[6] - double(m[2]) * m[5], double(m[2]) * m[4] - double(m[0]) * m[6], double(m[0]) * m[5] - double(m[1]) * m[4]};
+  const double size = std::hypot(n[0], n[1], n[2]);
+  double least = INFINITY, most = -INFINITY;
+  for (const auto& e : eyes) {
+    std::array<double, 3> way{e[0], e[1], e[2]};
+    for (std::size_t a = 0; a < 3 && e[3] != 0; ++a) way[a] -= m[12 + a];
+    const double up = (n[0] * way[0] + n[1] * way[1] + n[2] * way[2]) / (size * std::hypot(way[0], way[1], way[2]));
+    least = std::min(least, up), most = std::max(most, up);
+  }
+  constexpr double kEdge = 1e-3;
+  return least > kEdge || most < -kEdge;
 }
 
 // The same over a shutter: at each moment where the frame's pixels lie on each card's plane. `alike`, by card: alike_lit's.
@@ -636,7 +670,7 @@ void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U hei
     std::array<U, 2> from{}, up_to{};
     to.moments = CardPictures::kMoments;
     double beside = 0;  // where the first pixel lies among the tiles
-    if (once[c.card]) {
+    if (once[c.card] && one_side(s.cards[c.card].plane[0], eyes)) {
       CardPictures::Then then = thens[CardPictures::kMoments / 2];
       // How far a place of the sheet that the frame shows goes.
       using D3 = std::array<double, 3>;
@@ -654,17 +688,24 @@ void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U hei
       const auto through = [](const std::array<D3, 3>& m, double x, double y) { D3 o; for (std::size_t a = 0; a < 3; ++a) o[a] = m[0][a] * x + m[1][a] * y + m[2][a]; return o; };
       auto back = back_of(then);
       double goes = 0;
-      for (const U k : {0u, CardPictures::kMoments - 1})
+      const auto gone = [&](const CardPictures::Then& at_) {
         for (int corner = 0; corner < 4; ++corner) {
           const double x = std::clamp((corner & 1 ? hi : lo)[0], 0., frame[0]), y = std::clamp((corner & 2 ? hi : lo)[1], 0., frame[1]);
-          const D3 cell = through(rows(thens[k]), x, y), at = through(back, cell[0] / cell[2], cell[1] / cell[2]);
+          const D3 cell = through(rows(at_), x, y), at = through(back, cell[0] / cell[2], cell[1] / cell[2]);
           const double by = std::max(std::fabs(at[0] / at[2] - x), std::fabs(at[1] / at[2] - y));
           goes = std::max(goes, cell[2] > 0 && at[2] > 0 && std::isfinite(by) ? by : INFINITY);
         }
-      // Of one that goes by so fast that this is not all of it, what comes in from beyond has the light of the edge.
+      };
+      std::ranges::for_each(thens, gone);
+      for (const auto [end, next] : {std::array<std::size_t, 2>{0, 1}, {CardPictures::kMoments - 1, CardPictures::kMoments - 2}}) {  // as SheetThen::before
+        CardPictures::Then t = thens[end];
+        for (std::size_t a = 0; a < 4; ++a) t.turn[a] += .5f * (t.turn[a] - thens[next].turn[a]), t.cells[a] += .5f * (t.cells[a] - thens[next].cells[a]), t.bend[a] += .5f * (t.bend[a] - thens[next].bend[a]);
+        gone(t);
+      }
+      // One that goes by faster is asked at each moment: the tiles would have to reach far past the frame.
       constexpr double kFarthest = 512;
-      beside = std::ceil(std::min(8. / 7 * goes + 2, kFarthest) / CardPictures::kSheetTile) * CardPictures::kSheetTile;
-      if (std::isfinite(back[0][0] + back[1][1] + back[2][2])) {
+      if (goes + 8 <= kFarthest && std::isfinite(back[0][0] + back[1][1] + back[2][2])) {
+        beside = std::ceil((goes + 8) / CardPictures::kSheetTile) * CardPictures::kSheetTile;
         for (std::size_t a = 0; a < 4; ++a) then.from[a] -= float(beside * (double(then.across[a]) + then.down[a]));
         for (std::size_t a = 0; a < 2; ++a) then.cells[a] -= float(beside * (double(then.turn[a]) + then.turn[2 + a]));
         then.bend[2] -= float(beside * (double(then.bend[0]) + then.bend[1]));
@@ -673,7 +714,7 @@ void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U hei
           const D3 o{back[a][0] + beside * back[a][2], back[a][1] + beside * back[a][2], back[a][2]};
           for (std::size_t b = 0; b < 3; ++b) to.back[a][b] = float(o[b]);
         }
-      } else beside = 0;
+      }
     }
     for (std::size_t a = 0; a < 2; ++a) {
       const double most = frame[a] + 2 * beside;

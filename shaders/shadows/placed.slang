@@ -154,10 +154,11 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
     gPlaced.shares[2u * i] = words.x, gPlaced.shares[2u * i + 1u] = words.y;
 }
 
-groupshared float2 groupPart[64];
-groupshared float groupNarrow[64];
+static const uint kTogether = 32u;  // rays of a place at once; `many` is so many times some
+groupshared float2 groupPart[kTogether];
+groupshared float groupNarrow[kTogether];
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(kTogether, 1, 1)]
 void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     const uint n = group.x + kAcross * group.y;
     const bool on = n < gPlaced.list[3];
@@ -170,8 +171,8 @@ void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
         const Spot s = spotAt(f, place);
         side = sqrt(max(dot(s.across, s.across), dot(s.down, s.down)));
         const uint many = manyRays() * moreRays(place), moment = placeMoment(place);
-        for (uint k = 0; k < many / 64u; ++k) {
-            const float3 v = asked(f, j, s, moment, thread + 64u * k, many, moment < kMoments ? place.clear : ~0u);
+        for (uint k = 0; k < many / kTogether; ++k) {
+            const float3 v = asked(f, j, s, moment, thread + kTogether * k, many, moment < kMoments ? place.clear : ~0u);
             part += v.xy;
             if (v.z > 0.0) narrow = min(narrow, v.z);
         }
@@ -180,7 +181,7 @@ void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (thread != 0u || !on) return;
     float2 all = 0.0;  // in one order, or the last bits would differ
-    for (uint t = 0; t < 64u; ++t) all += groupPart[t], narrow = min(narrow, groupNarrow[t]);
+    for (uint t = 0; t < kTogether; ++t) all += groupPart[t], narrow = min(narrow, groupNarrow[t]);
     InterlockedAdd(gPlaced.shares[2u * i + (j >> 1)], shareOf(all) << (16u * (j & 1u)));
     if (side > 0.0 && narrow < 1e30) {
         uint had;  // others of its lamps may be adding theirs
