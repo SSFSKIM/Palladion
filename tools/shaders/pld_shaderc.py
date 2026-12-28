@@ -962,9 +962,9 @@ METAL_CONTRACT_OFF = "#pragma METAL fp contract(off)\n"
 METAL_RELAXED = "#pragma METAL fp math_mode(relaxed)\n" + METAL_CONTRACT_OFF + "#pragma clang fp reassociate(off)\n"
 METAL_SAFE = "#pragma METAL fp math_mode(safe)\n"
 RELAXED_MATH = ("RelaxedMath", "RelaxedMathWhere")  # the attributes of palladion/gpu/push.slang, as the reflection names them
-# A function's definition in Slang's Metal text: its head on one line (an entry's attributes may stand on lines before), and
-# its body from a brace that begins a line to the next one that does.
-SLANG_FUNCTION_RE = re.compile(r"^(?:\[\[(?P<stage>vertex|fragment|kernel)\]\]\s*)?(?:\[\[[^\]\n]*\]\]\s*)*"
+# A function's definition in Slang's Metal text: its head on one line (an entry's attributes, or `template<typename T>`, may
+# stand on lines before), and its body from a brace that begins a line to the next one that does.
+SLANG_FUNCTION_RE = re.compile(r"^(?:template<[^\n]*>\n)?(?:\[\[(?P<stage>vertex|fragment|kernel)\]\]\s*)?(?:\[\[[^\]\n]*\]\]\s*)*"
                                r"(?:[\w:<>, *&]|\[\[[^\]\n]*\]\])*?\b(?P<name>\w+)\([^\n]*\)\n\{\n", re.M)
 
 

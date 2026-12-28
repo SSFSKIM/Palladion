@@ -857,6 +857,13 @@ def test_a_mark_that_does_not_do_what_it_says_is_refused(tmp_path, text, told):
         gpu_compile(tmp_path, text)
 
 
+def test_a_mode_does_not_part_a_template_from_its_function():
+    fence = "template<typename T>\nvoid fence_0(T t)\n{\n    t.fence();\n}\n\n"
+    text = fence + "[[kernel]] void csMain(texture2d<float> t [[texture(0)]])\n{\n    fence_0(t);\n}\n"
+    made = shaderc.relax_msl("mod", text, {"csMain": (set(), set())}, set(), "", False)
+    assert made == shaderc.METAL_RELAXED + text + shaderc.METAL_SAFE
+
+
 def test_a_library_built_as_written_has_no_relaxed_entry(tmp_path):
     with pytest.raises(shaderc.ShaderError, match="AS_WRITTEN"):
         gpu_compile(tmp_path, MODES % "[RelaxedMath]", as_written=True)
