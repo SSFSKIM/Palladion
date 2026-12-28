@@ -882,6 +882,12 @@ static InSteps::Why why_in_steps(const scene::FrameDescription& d, std::uint32_t
   // One view would do if the 2D rested (graph::views_of).
   if (scene::moving_steps(d) == 1 && d.overlay.size() > 1)
     return {"a light changes while flat drawing over the 3D changes too", "A frame in which only the one or the other changes is quick.", {}};
+  if (scene::moving_steps(d) == 1 && !view3d::one_walk(d)) {  // each step's light shades it its own way
+    InSteps::Why out{"a light that shines on a cloud turns or moves", "A light that only grows brighter or fainter there is quick.", {}};
+    for (const scene::Density& a : d.scene3->densities)
+      if (a.cloud && a.lit) out.things.push_back({"cloud", a.entity});
+    if (!out.things.empty()) return out;
+  }
   return {"the engine has no quicker way for what they show", "", {}};
 }
 
