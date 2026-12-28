@@ -1853,7 +1853,7 @@ TEST_F(Materials, ANormalMapLiesAlikeWithTheMeshsTangentsAndWithout) {
 TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   namespace st = shapes::testing;
   const auto blobs = std::make_shared<st::Blobs>();
-  // The hills are a formula's: on the grid that they have, on one 20 times as fine, or cut by the picture.
+  // The hills are a formula's: on the grid that they have, on one 5 times as fine, or cut by the picture.
   enum class Grid { Stated, Fine, Cut };
   const auto dress = [&](const std::string& type, bool bent, Grid grid = Grid::Stated) {
     return [=](eval::test::Package& s, U hills, U card) {
@@ -1862,7 +1862,7 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
       // few, and more where no triangle is smaller than four of them.
       const double kHigh = grid == Grid::Cut ? 0.03 : 0.01;
       auto& formula = *s.pkg->composition->nodes[hills]->kind.AsSurface()->source.AsParametricSurface();
-      if (grid == Grid::Fine) formula.u_samples = formula.v_samples = 801;
+      if (grid == Grid::Fine) formula.u_samples = formula.v_samples = 201;  // (with hundreds of triangles in a pixel an outline has dark dots)
       if (grid == Grid::Cut) formula.u_patches = formula.v_patches = 1;
       // Where a point is at rest, and what lies on it there, is what the material is told, wherever the bend takes it.
       for (const U n : {hills, card})
