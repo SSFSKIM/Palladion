@@ -41,16 +41,17 @@ FILMS = {
     "recap_native": (None, {}, 0, 0),  # a page of text
     "projectile_native": (None, {}, 0, 0),  # a diagram that moves in every frame
     "illustration": (None, {}, 0, 0),  # ten thousand solid paths: many edges, little depth
+    "raindrop": (None, {}, 900, 600),  # up to 2,400 small draws, the most of the library's flat shots
     "orbits": (unseen("1/orbits"), {}, 1200, 600),  # an unseen shot: a few large layers that move under solids
     "painted": (HERE / "painted.py", dict(LAYERS="12"), 120, 300),  # soft edges and grain, twelve layers deep
     "painted_24": (HERE / "painted.py", dict(LAYERS="24", PUSH="1"), 120, 300),  # twice as deep, and every layer grows
-    "cats": (unseen("1/cats", "trick"), {}, 0, 600),  # an unseen illustrated film
     "volume": (None, {}, 300, 600),  # a few words over a 3D view, which keeps the GPU busy itself
 }
-# And these as pictures alone, for the figures of many kinds of frame: the flat shots that nobody tuned either executor on.
-UNSEEN_FLAT = [f"1/{n}" for n in ("accumulation", "fourier", "vector_spaces", "ivt", "kirchhoff", "forces", "rotation")] + [
+# And these as pictures alone, for the figures of many kinds of frame: the library's other flat shots, those that nobody tuned
+# either executor on, and an illustrated film over a costly 3D view.
+UNSEEN = [f"1/{n}" for n in ("accumulation", "fourier", "vector_spaces", "ivt", "kirchhoff", "forces", "rotation")] + [
     f"2/{n}" for n in ("riemann_sums", "graphs", "computing_limits", "asymptotes", "1d_motion", "atom_spectra", "molarity_representations",
-                       "properties_k", "life_star#supernova")]
+                       "properties_k")] + ["1/cats#trick"]
 SIZES = {1080: (1920, 1080), 2160: (3840, 2160)}
 SECONDS = 5  # that a run in flight should last
 PICTURES = 12, 4  # frames of a film, laps
@@ -60,7 +61,7 @@ ENCODER_NS = {1080: 2.9e6, 2160: 10e6}  # a picture of the M2 Pro's (docs/doperp
 
 def pictures_only():
     library = {n: (None, {}, 0, 0) for n in renderer_quality.shots() if n not in FILMS and f"{n}_native" not in FILMS}
-    for shot, _, of in (n.partition("#") for n in UNSEEN_FLAT):
+    for shot, _, of in (n.partition("#") for n in UNSEEN):
         library[shot[2:]] = (unseen(shot, of), {}, 0, 0)
     return library
 
@@ -126,8 +127,9 @@ class Runs:
         began = time.monotonic()
         self.n += 1
         path = self.out / f"{self.n:03}-{name}.json"
-        env = dict(rate.environment(False, self.out, copy=False), PLD_FIRST=str(first), PLD_PIPELINE_CACHE=str(self.out / "pipelines"), **({"PLD_HASHES": "1"} if hashes else {}),
-                   **({"PLD_SECONDS": str(seconds)} if seconds else {}), **(rate.lavapipe() if self.args.cpu else {}))
+        env = dict(rate.environment(False, self.out, copy=False), PLD_FIRST=str(first), PLD_PIPELINE_CACHE=str(self.out / "pipelines"),
+                   **({"PLD_HASHES": "1"} if hashes else {}), **({"PLD_SECONDS": str(seconds)} if seconds else {}),
+                   **(rate.lavapipe() if self.args.cpu else {}))
         argv = [str(path) if a is Ellipsis else str(a) for a in argv]
         with path.with_suffix(".log").open("w") as log:
             code = subprocess.run(argv, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=max(1, self.left())).returncode
