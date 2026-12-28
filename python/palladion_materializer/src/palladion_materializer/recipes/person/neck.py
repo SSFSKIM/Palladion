@@ -257,7 +257,8 @@ def made(fan: Fan, marks: Marks, head: Surface, of_head: np.ndarray, body: Surfa
     h, b = seen
     inward = lambda ok, by: ok & (_spread(~ok, cell=cell) > by * wide)  # noqa: E731
     top = np.where(b.is_(CLOTH), high, -np.inf).max(1)
-    hood = top > face + .35 * wide  # what is worn there is over the head, not about its neck, and one sees into it
+    # What is worn as high as this is over the head, not about its neck, and one sees into it. From within one meets the body's own head before it.
+    hood = np.where(b.is_(CLOTH) | b.worn, high, -np.inf).max(1) > face + .35 * wide
     shows = h.is_(SKIN, .6) & ~(h.worn & ~hood[:, None])
     skin_h, skin_b, cloth = inward(shows, .02), inward(b.is_(SKIN, .6), .012), b.is_(CLOTH)
     within = step(_spread(~shows, cell=cell) / wide, .03, .14)  # beside its own clothes the head's neck counts less and less

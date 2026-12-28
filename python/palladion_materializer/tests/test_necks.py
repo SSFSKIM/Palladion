@@ -255,7 +255,8 @@ def test_in_a_hood_the_head_keeps_its_own_skin_and_the_neck_stays_below_the_eyes
     skin = body.only(body.colours[body.faces[:, 0], 0] > body.colours[body.faces[:, 0], 2])
     worn = S.Surface(np.concatenate([hood.points, skin.points]), np.concatenate([hood.faces, skin.faces + len(hood.points)]), np.concatenate([hood.uv * (.5, 1), skin.uv * (.5, 1) + (.5, 0)]),
                      {"colour": np.concatenate([hood.pictures["colour"], np.broadcast_to(SKIN, (1024, 1024, 3))], 1)}, np.concatenate([np.eye(3)[np.full(len(hood.points), 0)], skin.bones]))
-    face, rest, ours, _, _ = neck.joined(h, worn, tree, (None, None))
+    face, rest, ours, _, its_neck = neck.joined(h, worn, tree, (None, None))
+    assert its_neck.hood[np.abs(np.abs(its_neck.way) - np.radians(90)) < .2].min() > .5  # at its sides too, where a head is in it
     eyes = its.at[[468, 473], 2].mean()
     before = ours.points[:, 1] < at[1] - .25 * its.wide
     assert ours.points[before, 2].max() < eyes - .1 * its.wide
