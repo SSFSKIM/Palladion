@@ -129,7 +129,7 @@ void put(const CpuContext& c, U rays) {
   const Node& n = *c.nodes[0];
   sends::MirrorFrame f{};
   f.first = rays, f.grid = gather_cell(c.height), f.steps = 2, f.least = .1f, f.bent = .5f, f.dulls = .5f, f.tires = 1, f.probes = 1, f.narrow = .15f, f.wide = .3f, f.wide_plain = .25f, f.little = .08f;
-  if (const char* knobs = std::getenv("PLD_KNOBS")) f.pools = U(std::atoi(knobs));  // STUDY
+  if (const char* knobs = std::getenv("PLD_KNOBS")) f.pools = U(std::atoi(knobs)), f.dulls = f.pools & 128 ? 0 : f.dulls, f.bent = f.pools & 128 ? 0 : f.bent;  // STUDY
   if (by_pixel(n)) f.room = U(c.sizes.output_bytes[0][0] / view3d::kArrivedSeenBytes - A(c.width) * c.height);
   sends::put(c, f, c.stream[Values].data(), n.params[kWhole].u != 0);
 }
