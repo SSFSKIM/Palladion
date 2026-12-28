@@ -835,7 +835,8 @@ bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::
                                                 std::to_string(e.size));
       ok = false;
     } else if (e.role == "shape" || e.role == "field" || e.role == "picture") {
-      // A film may name some ten thousand of these and 100 GB: each is hashed when a frame first reads it (blobs_at).
+      // A film may name some ten thousand of these and 100 GB: each is hashed when a frame first reads it (blobs_at), but for a gas's
+      // samples, of which only the head and the table are looked at (view3d/src/gas.cpp).
     } else {
       // C6-D8: the daemon checks every named blob's digest when it closes the package, so a
       // corrupt blob of the right size is not packaged under the id it no longer hashes to.

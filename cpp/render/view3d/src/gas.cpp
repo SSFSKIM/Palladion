@@ -4,8 +4,8 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <stdexcept>
-#include <unordered_map>
 
 namespace palladion::render::view3d {
 namespace {
@@ -26,11 +26,13 @@ class SampleLoader final : public loop::ResidentLoader {
     if (head && head->bytes >> 32) why = "has " + std::to_string(head->bytes) + " bytes, over 4 GiB";
     if (!why.empty()) throw std::runtime_error("GAS_INVALID: the sample sha256:" + id.hex() + " " + why);
     loop::ResidentLayout out;
-    out.bytes = head->bytes, out.writeNs = 2 * head->bytes;  // its digest
+    out.bytes = head->bytes, out.writeNs = head->bytes / 4;
     return out;
   }
   void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
-    const auto held = blobs_->open(id);
+    // Its digest isn't looked at: a film reads another sample for each frame, and that took longer than all else of the frame. What the
+    // device goes by, `measure` has been over: where its streams lie, and each number in its table.
+    const auto held = blobs_->open(id, false);
     if (to.size() != layout.bytes || held.bytes.size() != layout.bytes) throw std::runtime_error("GAS_INVALID: the sample sha256:" + id.hex() + " has changed its size");
     std::memcpy(to.data(), held.bytes.data(), to.size());
   }
@@ -198,18 +200,25 @@ GasForm gas_form(const scene::Cloud::Gas& gas, const Gases::Sample& was, const G
     }
     stands.resize(some), level.resize(some * kInGroup);
     // Of those that a sample has none in, what comes nearest says how it goes there.
-    std::unordered_map<std::size_t, std::pair<double, U>> passed;
-    for (U w = 0; w < ways.size(); ++w)
+    struct Passed {
+      float off = INFINITY;  // blocks, squared
+      U way = kNone;
+    };
+    std::vector<Passed> passed(ways.empty() ? 0 : level.size());
+    for (U w = 0; w < ways.size(); ++w) {
+      std::array<float, 3> middle;
+      for (std::size_t k = 0; k < 3; ++k) middle[k] = float((ways[w].middle[k] - out.low[k]) / block - .5);
       blocks_of(ways[w].low, ways[w].high, [&, mine = finest(ways[w].level)](std::size_t i, const std::array<U, 3>& at) {
-        const auto known = passed.find(i);
-        if (level[i] == 0xff || known != passed.end()) {
-          double off = 0;
-          for (std::size_t k = 0; k < 3; ++k) off += std::pow(out.low[k] + (at[k] + .5) * block - ways[w].middle[k], 2);
-          if (known == passed.end()) passed.emplace(i, std::pair{off, w});
-          else if (off < known->second.first) known->second = {off, w};
+        if (passed.size() < level.size()) passed.resize(level.size());
+        Passed& p = passed[i];
+        if (level[i] == 0xff || p.way != kNone) {
+          float off = 0;
+          for (std::size_t k = 0; k < 3; ++k) off += (float(at[k]) - middle[k]) * (float(at[k]) - middle[k]);
+          if (off < p.off) p = {off, w};
         }
         level[i] = std::min(level[i], mine);
       });
+    }
     // Its bricks: a block of a coarser one's asks which of its others came first.
     out.words.assign(level.size(), 0);
     std::map<std::array<U, 2>, U> coarse;
@@ -223,11 +232,10 @@ GasForm gas_form(const scene::Cloud::Gas& gas, const Gases::Sample& was, const G
       U which = U(out.bricks.size());
       if (l) which = coarse.emplace(at, which).first->second;
       if (which == out.bricks.size()) out.bricks.push_back({{at[0], at[1]}, {}});
-      if (!passed.empty())
-        if (const auto by = passed.find(i); by != passed.end()) {
-          const auto& v = ways[by->second.second].mean;
-          out.bricks[which].way[0] = half(v[0]) | half(v[1]) << 16, out.bricks[which].way[1] = half(v[2]);
-        }
+      if (!passed.empty() && passed[i].way != kNone) {
+        const auto& v = ways[passed[i].way].mean;
+        out.bricks[which].way[0] = half(v[0]) | half(v[1]) << 16, out.bricks[which].way[1] = half(v[2]);
+      }
       out.words[i] = which << 3 | l;
     }
     if (!fits(out, most)) continue;
