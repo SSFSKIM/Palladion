@@ -415,10 +415,11 @@ struct Shelf {
   }
 };
 
-// Whether the job that makes chunks is to leave after the one it is on, for another that waits.
+// Whether the job that makes chunks is to leave after the one it is on: for another that waits, or since nobody waits for it
+// any more. What is whole stays, so who asks again finds it.
 bool makes_room(const JobRequest& q, Clock::time_point start) {
   const Waiting who = q.waiting ? (*q.waiting)() : Waiting::Nobody;
-  return who == Waiting::Edit || (who == Waiting::PatientJob && seconds_since(start) > kBeforeYielding);
+  return who == Waiting::Edit || who == Waiting::Gone || (who == Waiting::PatientJob && seconds_since(start) > kBeforeYielding);
 }
 
 // The planner's chunks as the draw's files.
@@ -507,6 +508,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   const auto name = [&](std::span<const ir::Hash> keys) { return media::chunkKey(maker.stream, maker.preset_key, keys).hex(); };
 
   const fs::path out = resolve(q, r.out(), "output directory") / epoch.substr(0, 16);
+  const media::InUse used(out);
   Shelf shelf{q, maker, epoch, "stream.hevc", media::EntryDir(out, false), std::nullopt, {}};
   if (r.store() && r.store()->size()) shelf.kept = media::chunkStore(resolve(q, r.store(), "store"), epoch);
 
@@ -710,8 +712,9 @@ JobReply chunk_encode_job(const JobRequest& q) {
     throw JobError("chunk_encode: the plan was made under render epoch " +
                    (r.render_epoch() ? r.render_epoch()->str() : "(none)") + ", and this daemon's is " + epoch);
 
-  Shelf shelf{q, maker, epoch, sink_kind == "hardware" ? "stream.hevc" : "stream.mkv",
-              media::EntryDir(resolve(q, r.out(), "output directory"), false), std::nullopt, {}};
+  const fs::path out = resolve(q, r.out(), "output directory");
+  const media::InUse used(out);
+  Shelf shelf{q, maker, epoch, sink_kind == "hardware" ? "stream.hevc" : "stream.mkv", media::EntryDir(out, false), std::nullopt, {}};
   if (r.store() && r.store()->size()) shelf.kept = media::chunkStore(resolve(q, r.store(), "store"), epoch);
   std::string error;
   std::vector<Chunk*> todo;

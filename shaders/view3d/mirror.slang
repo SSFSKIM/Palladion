@@ -113,6 +113,7 @@ struct MirrorTable {
     uint materialRoom;
     uint roundSize;      // LitRound's size and knots
     uint4* knots;
+    SentGrid sent;       // what the scene's surfaces send on, where the AroundLight says that there is some
     uint* moved;         // where the view's hits were moved to (moved_place.slang), or null
     uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
 };
@@ -206,7 +207,7 @@ uint rayAt(uint2 p) { return (p.y * places().x + p.x) * g.frame->first; }
 // What a matte surface of `s`'s colour gets from all round, where `round` says what arrives.
 float3 evenAt(Round round, Scattering s) {
     const GlintLight c = *(GlintLight*)sky();
-    return max(c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z, 0.0) + filled(sky(), round, s.position, s.normal, s.diffuse);
+    return max(c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z, 0.0) + filled(sky(), table()->sent, round, s.position, s.normal, s.diffuse);
 }
 
 // ---- who asks -----------------------------------------------------------------------------------------------------
@@ -533,7 +534,7 @@ float3 skyAlong(GlintLight c, float3 way) { return skyRadiance(way.z, c.overhead
 // normal, `from` what comes along a way.
 void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 from) {
     facing = 0.0, from = 0.0;
-    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, way, 1.0, 1.0, facing, from);
+    if (sky()->overhead.w > 0.0) sentBack(sky(), table()->sent, at, normal, normal, way, 1.0, 1.0, facing, from);
 }
 
 // How much of a thing's own light a surface shows in its lobe of this width: a polished one as the camera sees it, and one as
@@ -689,7 +690,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                     Round about = roundIn(at, p, shown, false, 0.0);
                     about.part = leantSky(about.part, shown.normal.z, m.s.normal.z);
                     if (shines <= 0.0) {
-                        light += round * allRound(sky(), true, glints(), m.s, lobe, about, 0.0);
+                        light += round * allRound(sky(), table()->sent, true, glints(), m.s, lobe, about, 0.0);
                         break;
                     }
                     light += round * lobe.matte * evenAt(about, m.s);

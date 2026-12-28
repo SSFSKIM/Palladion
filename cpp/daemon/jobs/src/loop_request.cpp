@@ -423,10 +423,11 @@ void Running::extend(loop::JobId id, std::uint32_t had, loop::StreamMore more) {
 }
 
 void Running::wait() {
-  while (!engine.wait(jobs_.back(), 1s)) look();
+  while (!engine.wait(jobs_.back(), 1s))
+    if (!look()) engine.cancel(jobs_.back());
 }
 
-void Running::look() {
+bool Running::look() {
   std::optional<Crowded::Wait> wait;
   for (const loop::JobId id : jobs_)
     if (const auto w = wait ? std::nullopt : engine.othersWait(id)) {
@@ -435,9 +436,10 @@ void Running::look() {
     }
   const auto who = [&] { return holders(gpu::exportFacts(*by_.g.device).deviceUuid); };
   if (const auto what = crowded_.look(wait, who, std::chrono::steady_clock::now())) by_.note(*what);
-  if (wait) return;  // the other's words say less of the same
+  if (wait) return !by_.q.waiting || (*by_.q.waiting)() != Waiting::Gone;  // the other's words say less of the same
   const gpu::Budget& frames = by_.g.device->frameBudget();
   if (const auto what = squeeze_.look(frames.limit(), frames.bound(), frames.used(), std::chrono::steady_clock::now())) by_.note(*what);
+  return true;
 }
 
 void Running::settle() {
