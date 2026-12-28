@@ -606,6 +606,7 @@ namespace palladion::scene {
 
 namespace detail {
 class AroundCache;
+class WalkCache;
 struct ShaderPlan;
 }
 

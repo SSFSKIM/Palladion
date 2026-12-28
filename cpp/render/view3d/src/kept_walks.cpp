@@ -23,9 +23,10 @@ constexpr U kPerRow = 64;  // kept_walks.slang's
 enum Param : U { View, Clouds, Step, Set, Divide, From, Margin };  // bodies.cpp's; From of a frame's alone
 
 struct FarPush {
-  Bytes places, whole, far;
+  Bytes places;
   float least, per;
   U across, tiles, size[2];
+  Bytes whole, far;
 };
 static_assert(sizeof(FarPush) == shaders::push::kept_walks::f::size);
 struct Moment {
@@ -44,9 +45,9 @@ struct ReadHead {
 };
 static_assert(sizeof(ReadHead) == 64 + 2 * sizeof(Moment));
 struct ReadPush {
-  Bytes head, cells, places;
+  Bytes head, cells, places, records[2];
   U first, which;
-  Bytes whole, linear, far[2], seen[2], records[2];
+  Bytes whole, linear, far[2], seen[2];
 };
 static_assert(sizeof(ReadPush) == shaders::push::kept_walks::g::size);
 
@@ -77,7 +78,7 @@ void far_record(RecordContext& c) {
   const FrameData& f = data_of(c.frame);
   const Node& n = *c.nodes.front();
   const Area a = area_in(*f.source, seen_by(f.width, f.height, n.params[Margin].u), 0, n.params[Set].u);
-  const FarPush push{e->address(c.uses[0][BodiesPlaces]), e->handle(c.uses[0][BodiesWhole]), e->handle(c.uses[1][0]), a->near, a->octaves(), a->across, a->tiles, {a->width, a->height}};
+  const FarPush push{e->address(c.uses[1][0]), a->near, a->octaves(), a->across, a->tiles, {a->width, a->height}, e->handle(c.uses[0][0]), e->handle(c.uses[2][0])};
   e->dispatch(c.pipelines[0], &push, sizeof push, (a->width + 7) / 8, (a->height + 7) / 8);
   e->end();
 }
@@ -150,7 +151,7 @@ void read_record(RecordContext& c) {
   const FrameData& f = data_of(c.frame);
   const Node& n = *c.nodes.front();
   const Area a = read_area(f, n);
-  ReadPush push{e->address(c.uses[0][0]), e->address(c.uses[1][0]), 0, 0, 0, 0, f.smooth(), {}, {}, {}};
+  ReadPush push{e->address(c.uses[0][0]), e->address(c.uses[1][0]), 0, {}, 0, 0, 0, f.smooth(), {}, {}};
   const auto cells = cells_of(*a);
   if (c.template_index == None) {
     const U groups = (cells[0] * cells[1] + 255) / 256;
@@ -160,14 +161,14 @@ void read_record(RecordContext& c) {
   const auto& d = *f.source;
   const U moments = U(d.walked->at.size());
   // A product that both moments share is named once.
-  const auto of_port = [&](U port, U k) -> const auto& {
+  const auto of_port = [&](U port, U k, U component = SlotRef::kAll) {
     const auto& in = n.inputs[port];
     const auto first = std::ranges::find(in, in[k].node.index, [](const Input& i) { return i.node.index; }) - in.begin();
-    const auto use = std::ranges::find(c.tmpl.uses, SlotRef::input(port, std::int32_t(first)), &UseTemplate::slot);
+    const auto use = std::ranges::find(c.tmpl.uses, SlotRef::input(port, std::int32_t(first), component), &UseTemplate::slot);
     if (use == c.tmpl.uses.end()) throw std::logic_error("bodies: a walk that this pass doesn't read");
-    return c.uses[std::size_t(use - c.tmpl.uses.begin())];
+    return c.uses[std::size_t(use - c.tmpl.uses.begin())].at(0);
   };
-  for (U k = 0; k < moments; ++k) push.far[k] = e->handle(of_port(1, k)[0]);
+  for (U k = 0; k < moments; ++k) push.far[k] = e->handle(of_port(1, k));
   if (c.template_index == Carry) {
     const AirPicture wide = seen_by(f.width, f.height, walk_margin(f.height));
     for (U k = 0; k < moments; ++k) {
@@ -177,10 +178,7 @@ void read_record(RecordContext& c) {
     }
     return e->end();
   }
-  for (U k = 0; k < moments; ++k) {
-    const auto& walk = of_port(0, k);
-    push.seen[k] = e->handle(walk[BodiesWhole]), push.records[k] = e->address(walk[BodiesPlaces]);
-  }
+  for (U k = 0; k < moments; ++k) push.seen[k] = e->handle(of_port(0, k, BodiesWhole)), push.records[k] = e->address(of_port(0, k, BodiesPlaces));
   const auto& out = c.uses.back();
   push.whole = e->handle(out[BodiesWhole]), push.places = e->address(out[BodiesPlaces]);
   const U rows = U((a->list.size() + kPerRow - 1) / kPerRow);
@@ -237,7 +235,7 @@ void register_kept_walks(Registry& r) {
   i.exec.pipelines = {gpu::ComputePipelineDesc{shaders::kept_walks(), "csFar", "clouds.far"}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
-    f.passes = {{"how far the clouds are", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::input(0), Read, cs}, {SlotRef::output(), Write, cs}}, {}, {}}};
+    f.passes = {{"how far the clouds are", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::input(0, 0, BodiesWhole), Read, cs}, {SlotRef::input(0, 0, BodiesPlaces), Read, cs}, {SlotRef::output(), Write, cs}}, {}, {}}};
     f.passes[0].cost = Cost{Cost::Fs::fs(200'000'000'000), {}, {}, 1};  // provisional
     return f;
   };
@@ -270,7 +268,8 @@ void register_kept_walks(Registry& r) {
       for (U k = 0; k < n.inputs[1].size(); ++k)
         if (n.inputs[1][k].first_same == k) p->uses.push_back({SlotRef::input(1, std::int32_t(k)), Read, cs});
     for (U k = 0; k < n.inputs[0].size(); ++k)
-      if (n.inputs[0][k].first_same == k) all.uses.push_back({SlotRef::input(0, std::int32_t(k)), Read, cs});
+      if (n.inputs[0][k].first_same == k)
+        for (const U part : {BodiesWhole, BodiesPlaces}) all.uses.push_back({SlotRef::input(0, std::int32_t(k), part), Read, cs});
     all.uses.push_back({SlotRef::output(), Write, cs});
     for (PassTemplate* p : {&none, &carry, &all}) p->kind = gpu::PassKind::Compute, p->cost = Cost{Cost::Fs::fs(200'000'000'000), {}, {}, 2}, f.passes.push_back(std::move(*p));  // provisional
     return f;

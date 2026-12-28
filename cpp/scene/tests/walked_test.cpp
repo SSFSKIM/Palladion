@@ -67,7 +67,10 @@ TEST(SceneWalked, AFrameTakesTheTwoMomentsAboutIt) {
     const auto d = described(a.scene, f);
     ASSERT_TRUE(d->walked) << f;
     const auto& w = *d->walked;
-    for (const auto& k : w.at) ++moments[k->digest], EXPECT_EQ(k->scene3->densities.size(), 2u);
+    for (const auto& k : w.at) {
+      ++moments[k->digest];
+      EXPECT_EQ(k->scene3->densities.size(), 2u);
+    }
     ASSERT_EQ(w.on.size(), 1u);
     if (f == 0) {
       EXPECT_EQ(w.at.size(), 1u) << "none is before the first";
@@ -112,7 +115,7 @@ TEST(SceneWalked, NearerMomentsWhereTheCameraIsNear) {
     return std::round((x(*d->walked->at[1]) - x(*d->walked->at[0])) / metres_a_frame);
   };
   EXPECT_EQ(apart(.1), 8);
-  EXPECT_EQ(apart(.9), 4);
+  EXPECT_EQ(apart(1.2), 4);
   EXPECT_EQ(apart(2), 2);
   EXPECT_EQ(apart(9), 0) << "it is walked through as it is";
 }

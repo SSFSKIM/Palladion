@@ -15,11 +15,11 @@
 // ---- of a walk ----
 struct FarPush {
     uint* places;
-    DescriptorHandle<Texture2D<float4>> whole;
-    DescriptorHandle<WTexture2D<float>> far;
     BodyRange range;
     uint across, tiles;
     uint2 size;
+    DescriptorHandle<Texture2D<float4>> whole;
+    DescriptorHandle<WTexture2D<float>> far;
 };
 [[vk::push_constant]] ConstantBuffer<FarPush> f;
 
@@ -65,16 +65,20 @@ struct ReadPush {
     ReadHead* head;
     uint* cells;
     uint* places;
+    uint* recordsA; uint* recordsB;  // of the moments' walks
     uint first, which;
     DescriptorHandle<WTexture2D<float4>> whole;
     DescriptorHandle<SamplerState> linear;
-    DescriptorHandle<Texture2D<float>> far[2];
-    DescriptorHandle<Texture2D<float4>> seen[2];
-    uint* records[2];
+    DescriptorHandle<Texture2D<float>> farA, farB;
+    DescriptorHandle<Texture2D<float4>> seenA, seenB;
 };
 [[vk::push_constant]] ConstantBuffer<ReadPush> g;
 static const uint kPerRow = 64u;   // groups in a row; kept_walks.cpp
 static const uint kNobody = ~0u;   // of a cell
+
+float farAt(uint which, int2 p) { return which == 0u ? g.farA.Load(int3(p, 0)) : g.farB.Load(int3(p, 0)); }
+float4 seenAt(uint which, int2 p) { return which == 0u ? g.seenA.Load(int3(p, 0)) : g.seenB.Load(int3(p, 0)); }
+float4 seenBy(uint which, float2 at) { return which == 0u ? g.seenA.SampleLevel(g.linear, at, 0.0) : g.seenB.SampleLevel(g.linear, at, 0.0); }
 
 float3 goes(float4 row[3], float2 q, float s) {
     const bool deep = g.head->perspective != 0u;
@@ -100,7 +104,7 @@ void csCarry(uint3 t : SV_DispatchThreadID) {
     float near = 1e30;
     [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
         const uint2 p = at + uint2(k & 1u, k >> 1u);
-        const float s = all(p < m.size) ? g.far[g.which].Load(int3(p, 0)) : 0.0;
+        const float s = all(p < m.size) ? farAt(g.which, int2(p)) : 0.0;
         if (s > 0.0) near = min(near, s);
     }
     if (near == 1e30) return;
@@ -131,7 +135,7 @@ Found find(Moment m, uint which, float2 q, float s) {
             return o;
         }
         o.sees = true;
-        const float there = g.far[which].Load(int3(int2(floor(o.at + 0.5)), 0));
+        const float there = farAt(which, int2(floor(o.at + 0.5)));
         if (!(there > 0.0)) return o;  // nothing was there, as far as this distance goes
         o.s = max((there - add) / times, 1e-20);
         const float2 next = (goes(m.to, q, o.s).xy - m.first) / m.scale;
@@ -141,13 +145,13 @@ Found find(Moment m, uint which, float2 q, float s) {
     return o;
 }
 // The picture between its texels, as sharp as it can be read: a cubic through the four about the place each way, by five looks.
-float4 sharp(DescriptorHandle<Texture2D<float4>> of, float2 at, float2 size) {
+float4 sharp(uint which, float2 at, float2 size) {
     const float2 whole = floor(at), t = at - whole;
     const float2 a = t * (-0.5 + t * (1.0 - 0.5 * t)), b = 1.0 + t * t * (-2.5 + 1.5 * t), c = t * (0.5 + t * (2.0 - 1.5 * t)), d = t * t * (-0.5 + 0.5 * t);
     const float2 inner = b + c, one = 1.0 / size, middle = (whole + 0.5 + c / inner) * one, low = (whole - 0.5) * one, high = (whole + 2.5) * one;
     const float w[5] = {inner.x * a.y, a.x * inner.y, inner.x * inner.y, d.x * inner.y, inner.x * d.y};
-    float4 sum = of.SampleLevel(g.linear, float2(middle.x, low.y), 0.0) * w[0] + of.SampleLevel(g.linear, float2(low.x, middle.y), 0.0) * w[1] + of.SampleLevel(g.linear, middle, 0.0) * w[2] +
-                 of.SampleLevel(g.linear, float2(high.x, middle.y), 0.0) * w[3] + of.SampleLevel(g.linear, float2(middle.x, high.y), 0.0) * w[4];
+    float4 sum = seenBy(which, float2(middle.x, low.y)) * w[0] + seenBy(which, float2(low.x, middle.y)) * w[1] + seenBy(which, middle) * w[2] + seenBy(which, float2(high.x, middle.y)) * w[3] +
+                 seenBy(which, float2(middle.x, high.y)) * w[4];
     sum /= w[0] + w[1] + w[2] + w[3] + w[4];
     return float4(max(sum.rgb, 0.0), saturate(sum.a));
 }
@@ -188,7 +192,7 @@ void csRead(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
             if (other.sees && other.off < found[k].off) found[k] = other;
         }
         if (!found[k].sees) continue;
-        seen[k] = sharp(g.seen[k], found[k].at, float2(m.size));
+        seen[k] = sharp(k, found[k].at, float2(m.size));
         seen[k].rgb *= m.gain;
         const float off = found[k].off / 0.35;
         counts[k] = (m.on + 1e-3) * (1.0 / (1.0 + off * off) + 1e-3);
@@ -209,12 +213,12 @@ void csRead(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
             [ForceUnroll] for (uint k = 0u; k < 5u; ++k) {  // that one, if it has anything; else the one beside it that has the most
                 if (k > 0u && much > 1e-4) break;
                 const int2 p = clamp(k == 0u ? int2(floor(at + 0.5)) : int2(floor(at)) + int2((k - 1u) & 1u, (k - 1u) >> 1u), int2(0), int2(m.size) - 1);
-                const float has = bodySeen(g.seen[which].Load(int3(p, 0)));
+                const float has = bodySeen(seenAt(which, p));
                 if (has > much) much = has, best = p;
             }
             if (!(much > 0.0)) continue;
             const uint2 t = uint2(best) / BODY_SIDE, i = uint2(best) % BODY_SIDE;
-            uint* places = g.records[which];
+            uint* places = which == 0u ? g.recordsA : g.recordsB;
             record = places + bodyRecords(m.tiles) + (places[t.y * m.across + t.x] * (BODY_SIDE * BODY_SIDE) + i.y * BODY_SIDE + i.x) * BODY_RECORD;
         }
     if (record == nullptr) grown = float4(0);
