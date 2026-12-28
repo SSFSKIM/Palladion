@@ -59,7 +59,7 @@ std::shared_ptr<const scene::FrameDescription> frame(const Of& o) {
     l.value.values = {value};
     b.lamp(l);
   }
-  if (!o.lamps_of.empty()) b.draw_lamps({{1, 1}, {1, 0}, {0, 0}}, o.lamps_of);
+  if (!o.lamps_of.empty()) b.draw_lamps({{0, 1}, {1, 0}}, o.lamps_of);
   return b.finish();
 }
 PlacedViews placed(const Of& o, bool boxes = true) {

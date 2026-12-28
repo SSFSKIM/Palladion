@@ -264,12 +264,12 @@ void place_covers(PlacedViews& out, std::uint32_t width, std::uint32_t height, c
   for (scene::Lamp& l : all->lamps)
     for (std::uint32_t n = 0; n < of.size(); ++n)
       if (std::ranges::binary_search(l.in_cards, of[n])) l.stands_in.push_back(first + n);
-  all->hash = scene::Encoder("palladion.source.covers.v1").hash(s.hash).hash(run->hash).done();
+  all->hash = scene::scene3_hash(*all);
   frame->scene3 = std::move(all);
   if (own->around) {  // which takes none of its light away for them
     auto around = std::make_shared<scene::Around>(*own->around);
     around->still.insert(around->still.end(), of.size(), 1);
-    around->hash = scene::Encoder("palladion.source.covers.around.v1").hash(around->hash).u32(std::uint32_t(of.size())).done();
+    around->hash = scene::around_hash(*around);
     frame->around = std::move(around);
   }
   scene::seal(*frame);

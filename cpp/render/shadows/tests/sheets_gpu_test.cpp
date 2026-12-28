@@ -66,6 +66,7 @@ struct Shot {
   S::CardShadow word = S::CardShadow::ByLight;  // of the card's own shadow
   bool beside = false;           // in the card's plane, over its right side and past it, another in the same light
   D3 off{};                      // where in the world all of it stands
+  double on = 0;                 // so many metres further the card goes on to its left, and its middle lies half of that away
   bool moves() const {
     return drawn.goes != D3{} || drawn.turns != 0 || goes != D3{} || eye_goes != D3{} || turns != 0 || std::ranges::any_of(bars, [](const Bar& b) { return b.goes != D3{}; }) || std::ranges::any_of(lamps, [](const Lamp& l) { return l.turns != D3{}; });
   }
@@ -124,7 +125,8 @@ struct Room : eval::test::Package {
       pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
       base(n, P::FillColor, constant({s.colour[0], s.colour[1], s.colour[2]})), base(n, P::StrokeOpacity, constant({0}));
       base(n, P::FillOpacity, constant({s.opacity}));
-      stand(n), base(n, P::Scale, constant({4, 2.5, 1}));
+      const auto middle = [&](const Shot& of) { return D3{of.at[0] - s.on / 2 * std::cos(of.turn), of.at[1], of.at[2] + s.on / 2 * std::sin(of.turn)}; };
+      place(n, middle(s), middle(end), whole), turn(n), base(n, P::Scale, constant({4 + s.on / 2, 2.5, 1}));
       pkg->composition->nodes[n]->card_shadow = s.word;
       if (s.beside) {
         const U m = path(0, eval::test::unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
@@ -682,14 +684,15 @@ TEST_F(Sheets, ThrowAShadowAsTheirAuthorSays) {
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
-// Neither on itself nor on the next one on the same board, however low the light comes and wherever in the world it hangs.
+// Neither on itself nor on the next one on the same board, however low the light comes, wherever in the world it hangs, and where it is so
+// long that the bits of its middle's place are worth more than how far a ray starts from it.
 TEST_F(Sheets, ThrowNoShadowInTheirOwnPlane) {
-  for (const double low : {.6, 1.5, 1.56})
-    for (const D3 off : {D3{}, D3{30000, -20000, 9000}})
-      for (const double turn : {0., .37})
+  for (const double low : {.6, 1.56})
+    for (const auto& [off, on] : {std::pair{D3{}, 0.}, {D3{30000, -20000, 9000}, 0.}, {D3{}, 1000.}})
+      for (const double turn : {.37, 1.5})
         for (const D3 goes : {D3{}, D3{.3, .1, .2}}) {
-          Shot s{.lamps = {{{.1, low + turn, 0}, 4 / std::cos(low), .0093}}, .turn = turn, .goes = goes, .beside = true, .off = off};
-          const std::string name = "own-" + std::to_string(low) + "-" + std::to_string(turn) + (off[0] ? "-far" : "") + (goes[0] ? "-goes" : "");
+          Shot s{.lamps = {{{.1, low + turn, 0}, 4 / std::cos(low), .0093}}, .turn = turn, .goes = goes, .beside = true, .off = off, .on = on};
+          const std::string name = "own-" + std::to_string(low) + "-" + std::to_string(turn) + (off[0] ? "-far" : "") + (on > 0 ? "-on-" + std::to_string(int(on)) : "") + (goes[0] ? "-goes" : "");
           const auto with = draw(s, Room::Card, true, name);
           s.word = S::CardShadow::None;
           const Apart o = apart(with, draw(s, Room::Card, true, name + "-none"));
