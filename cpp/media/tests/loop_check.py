@@ -24,6 +24,7 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - motion blur: the frames of the loop's own program at the steps and the angle that are drawn, from two views of a frame
   where an angle is asked for (no Mac's), other chunks for another shutter and the same for the same one however it was asked
   for, and the picture of no blur wherever nothing moves;
+- where frames took a picture for each step of the shutter, one line for each reason says which and what asks for them, of kept chunks too;
 - in a finished video of which nothing is said, the frames with 3D have the motion blur of 180 degrees and those of shapes
   alone have none, in one job for a film of both; where such a frame is made of separate pictures and has no room, the video is
   the sharp one whole and says why, and one whose blur was asked for is refused;
@@ -464,9 +465,9 @@ def main() -> int:
         # 90 frames of motion, then 60 that hold. One daemon plans them all, so the frame keys it remembers are asked for too.
         small, small_at = "320x180", (320, 180)
 
-        def blurred(*flags) -> tuple[dict, list[str], np.ndarray, str]:
+        def blurred(*flags, of=packages["both"]) -> tuple[dict, list[str], np.ndarray, str]:
             video = scratch / "blurred.mkv"
-            result, listing, said = b.master(packages["both"], video, "--sink", "readback", *flags, size=small)
+            result, listing, said = b.master(of, video, "--sink", "readback", *flags, size=small)
             return result["encode"], [c["key"] for c in listing["chunks"]], pixels(video, *small_at), said
 
         def programs(shutter: str) -> np.ndarray:
@@ -495,6 +496,21 @@ def main() -> int:
                             ("--shutter-steps 1", sharp_keys), ("--shutter-angle 90 --shutter-steps 1", sharp_keys)):
             encode, theirs, _, _ = blurred(*flags.split())
             hold(theirs == keys and encode["rendered"] == 0, f"{flags}: the chunks there are already")
+        # What draws a picture for every step says so once, with its reason, by the frames of the video; also of chunks kept.
+        hazy = SOLID + BOTH + 's.add(P.Haze(half_at=30, key="fog"))\n'
+        mist = scene("mist", hazy + RUN)
+        framed = scene("framed", hazy + "s.add(P.InWorld(P.Square(1, stroke_width=6)).shift(P.LEFT * 2))\n" + RUN)
+        for package, flags, reason in ((packages["both"], ("--shutter-steps", "4"), "as 4 whole pictures each, because `--shutter-steps 4` asks for them"),
+                                       (packages["both"], ("--shutter-angle", "90"), "" if by_views else "because a Mac has no quicker way yet"),
+                                       (mist, ("--shutter-angle", "90"), "" if by_views else "because a Mac"),
+                                       (framed, ("--shutter-angle", "90"), "as 8 whole pictures each, because a flat drawing with an outline, a gradient or an "
+                                        "effect stands in 3D with something in the air: the " if by_views else "because a Mac")):
+            for kept in (False, True):
+                encode, _, _, said = blurred(*flags, *([] if kept or package != packages["both"] else ["--no-cache"]), of=package)
+                told = [d["message"] for d in encode["diagnostics"] if d["code"] == "BLUR_IN_STEPS"]
+                fine = len(told) == bool(reason) and (not reason or (told[0].startswith("Motion blur drew 90 frames, 0-89 (0-1.5 s), as ") and reason in told[0]))
+                hold(fine and said.count("BLUR_IN_STEPS") == len(told) and all(("An earlier run drew them" in t) == kept for t in told),
+                     f"{package.parent.parent.name} {' '.join(flags)}{', kept' * kept}: {told or 'nothing to say of its blur'}")
         film, video = Bench(scratch, env, "master-1080p", small), scratch / "film.mkv"
 
         def finished(name: str, *flags) -> tuple[dict, list[str], np.ndarray]:
