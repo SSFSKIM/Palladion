@@ -1,6 +1,6 @@
 # Clear solids in the engine: where the work stands
 
-Palladion-advisor's agent for clear solids, 2026-12-28. Branch `c12/clear-solids`, offered for the 55th landing. The study behind it: `docs/doperpowers/ledgers/2026-12-25-3d-picture-study-14-clear-solids.md` on `scratch/clear-solids`.
+Palladion-advisor's agent for clear solids, 2026-12-28. Branch `c12/clear-solids`, offered for the 55th landing. The study behind it: `docs/doperpowers/ledgers/2026-12-25-3d-picture-study-14-clear-solids.md` on `scratch/clear-solids`, with the pool jobs that build, test and film this in `spikes/clear-solids/pool/`.
 
 Glass, water, ice, gems and amber bend what is seen through them, and lamps throw light through them onto what stands about: `P.Sphere(clear="glass")`. An author's guide is in [authoring.md](../../authoring.md#a-scene-in-3d), an example in `examples/clear_tumbler`, the rules, what isn't seen in glass yet and the known faults in [the light definition](../specs/2026-12-24-3d-light-definition.md#clear-things-that-bend-light-clear).
 
