@@ -33,15 +33,28 @@ float4 haloWhere(HaloAt h, float2 place) {
     return lerp(lerp(h.where.Load(int3(a, 0)), h.where.Load(int3(b.x, a.y, 0)), f.x), lerp(h.where.Load(int3(a.x, b.y, 0)), h.where.Load(int3(b, 0)), f.x), f.y);
 }
 
+// How a thing leans at a pixel, where the light comes from beside it: by what share of itself it is nearer for each px to the right and down; and by how much that
+// changes there, for what is round goes another way than it leans. `near`: how near it is there, and `beside`: `by` px to the right, to the left, down and up, 0 where
+// nothing is. Of the two sides the one on which it leans less, for what is round leans ever more towards its rim and ends there; and so what is made of flat pieces
+// does not show them. `own`: as its own plane does, for what is no wider than that.
+float haloAside(HaloAt h) { return round(clamp(3.0 / h.perPixel, 3.0, 12.0)); }
+float4 haloLean(float near, float4 beside, float by, float2 own) {
+    const bool4 is = abs(beside - near) < 0.1 * near;
+    const float4 leans = (beside - near) / (by * max(near, 1e-20)) * float4(1.0, -1.0, 1.0, -1.0);
+    const float2 a = select(is.xz, leans.xz, select(is.yw, leans.yw, own)), b = select(is.yw, leans.yw, select(is.xz, leans.xz, own));
+    const float2 bends = select(is.xz && is.yw, abs(a - b), abs(a - own));
+    return float4(select(a * b <= 0.0, float2(0.0), select(abs(a) < abs(b), a, b)), bends);
+}
+
 float erfOf(float x) {  // within a forty-thousandth, and as near nothing as that is
     const float a = abs(x), t = 1.0 / (1.0 + 0.47047 * a), s = a * a;
     const float y = a < 0.5 ? a * (1.1283792 - s * (0.3761264 - s * (0.1128379 - s * 0.0268662))) : 1.0 - t * (0.3480242 + t * (-0.0958798 + t * 0.7478556)) * exp(-s);
     return x < 0.0 ? -y : y;
 }
-// How much of the light at a place is seen past a thing that is so near at the pixel, 0: nothing stands there, and nearer beside it by such shares of that for each px
-// to the right and down: how near its plane is where the light comes from.
-float haloSeen(float4 where, float near, float2 lean = float2(0.0)) {
+// How much of the light at a place is seen past a thing that is so near at the pixel, 0: nothing stands there, and leans so (haloLean): how near its plane is where
+// the light comes from; the less surely, the more its lean changes on the way.
+float haloSeen(float4 where, float near, float4 lean = float4(0.0)) {
     if (!(near > 0.0)) return 1.0;
-    near *= clamp(1.0 + dot(lean, where.zw), 0.5, 2.0);
-    return 0.5 + 0.5 * erfOf((where.x - near) / (1.4142136 * max(where.y, 1e-12)));
+    const float there = near * clamp(1.0 + dot(lean.xy, where.zw), 0.5, 2.0), loose = 2.0 * near * dot(lean.zw, abs(where.zw));
+    return 0.5 + 0.5 * erfOf((where.x - there) / (1.4142136 * max(sqrt(where.y * where.y + loose * loose), 1e-12)));
 }

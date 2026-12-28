@@ -44,7 +44,7 @@ AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
 AirSum airBefore(int2 p, DepthPlane dp) {
     AirHead* air = viewAir();
     const float z = depthAt(dp, float2(p) + 0.5);
-    return airSum(air, float2(p) + 0.5, airDistance(air, z), true, airLean(air, z, dp.slope));
+    return airSum(air, float2(p) + 0.5, airDistance(air, z), true, float4(airLean(air, z, dp.slope), 0.0, 0.0));
 }
 #endif
 // Keeps it for them.

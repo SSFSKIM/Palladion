@@ -340,7 +340,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
 #ifdef VIEW_AIR
     // As see_through.slang's keepSeen.
     AirHead* air = (AirHead*)(gScene.step + 1);
-    const AirSum before = airSum(air, float2(p) + 0.5, airDistance(air, z), true, airLean(air, z, dp.slope));
+    const AirSum before = airSum(air, float2(p) + 0.5, airDistance(air, z), true, float4(airLean(air, z, dp.slope), 0.0, 0.0));
     if (displayReferred(key >> 16)) straight = airOnShown(air, before).over(straight);
     else {
         const AirFragment a = throughFragment(airOver(before), straight, h2f(alpha));

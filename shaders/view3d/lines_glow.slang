@@ -22,6 +22,21 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
+// How near what is solid is at a pixel in the shutter's eighths; 0 where nothing is or nobody asked.
+struct Nears { float4 of[2]; };
+Nears nearsAt(int2 pixel) {
+    Nears o;
+    o.of[0] = o.of[1] = float4(0.0);
+    if (any(pixel < 0) || any(pixel >= int2(g.width, g.height))) return o;
+    const uint2 tile = uint2(pixel) / kSolidTile;
+    const SolidAsked standing = g.asked[tile.y * ((g.width + kSolidTile - 1u) / kSolidTile) + tile.x];
+    if (!hasSolids(standing.word) || (standing.word & ASKS_SOLID) == 0u) return o;
+    const uint4 near = loadAligned<16>((uint4*)(g.solid + solidPlace(standing.word, uint2(pixel))));
+    o.of[0] = nearOfCode(uint4(near.x & 0xffffu, near.x >> 16u, near.y & 0xffffu, near.y >> 16u), standing);
+    o.of[1] = nearOfCode(uint4(near.z & 0xffffu, near.z >> 16u, near.w & 0xffffu, near.w >> 16u), standing);
+    return o;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csGlow(uint3 id : SV_DispatchThreadID) {
@@ -41,9 +56,14 @@ void csGlow(uint3 id : SV_DispatchThreadID) {
             if ((standing.word & ASKS_SOLID) != 0u) {
                 const SolidPixel it = { loadAligned<16>((uint4*)(g.solid + own)), loadAligned<16>((uint4*)(g.solid + own) + 1) };
                 const SolidMoments of = momentsOf(it, standing);
+                const float by = haloAside(at);
+                const Nears right = nearsAt(int2(pixel) + int2(int(by), 0)), left_ = nearsAt(int2(pixel) - int2(int(by), 0)), down = nearsAt(int2(pixel) + int2(0, int(by))), up = nearsAt(int2(pixel) - int2(0, int(by)));
                 left = 0.0;
-                [ForceUnroll] for (uint m = 0; m < 8u; ++m)
-                    left += 0.125 * haloSeen(where, of.near[m / 4u][m % 4u], float2(of.right[m / 4u][m % 4u], of.down[m / 4u][m % 4u]));
+                [ForceUnroll] for (uint m = 0; m < 8u; ++m) {
+                    const uint q = m / 4u, e = m % 4u;
+                    const float4 lean = haloLean(of.near[q][e], float4(right.of[q][e], left_.of[q][e], down.of[q][e], up.of[q][e]), by, float2(of.right[q][e], of.down[q][e]));
+                    left += 0.125 * haloSeen(where, of.near[q][e], lean);
+                }
             }
             if ((standing.word & ASKS_VEIL) != 0u) {
                 const uint4 of = loadAligned<16>((uint4*)(g.veil + own));

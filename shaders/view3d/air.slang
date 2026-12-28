@@ -477,8 +477,8 @@ float2 airLean(AirHead* air, float z, float2 slope) {
 // The air at a place of the picture, in px, up to the distance s along the view. Each layer there asks, at two places of
 // what is seen of it, how much of what covers lies before it; together those that cover take exactly what all of them
 // take. Nothing is kept from one to the next, so any number may lie in a tile. `glows`: with the light round the frame's lines, which has no place in space but
-// its lines': of that what ends there leaves as much as it stands behind them, where its plane, which leans so (airLean), is beside them.
-AirSum airSum(AirHead* air, float2 place, float s, bool glows = false, float2 lean = float2(0.0)) {
+// its lines': of that what ends there leaves as much as it stands behind them, where its plane, which leans so (haloLean, airLean), is beside them.
+AirSum airSum(AirHead* air, float2 place, float s, bool glows = false, float4 lean = float4(0.0)) {
     AirSum o;
     const uint layers = air->layers, covering = air->covering, words = airWords(air);
     AirLayer* layer = (AirLayer*)(air + 1);
@@ -685,7 +685,7 @@ AirMeets airMeetsOver(AirHead* air, AirSum a, float3 light, bool lit) {
 // before the farther of them is a little more. `line`, above 0: how far off a line is that lies over the pixel; the answer for it comes
 // first, as sample 4's. What the air is asked is long, and a compiler writes it out at each place that asks: a kernel has few.
 interface AirSamples { [mutating] void seen(uint those, AirSum a); }
-void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float4 s, inout S samples, float line = 0.0, float2 lean = float2(0.0)) {
+void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float4 s, inout S samples, float line = 0.0, float4 lean = float4(0.0)) {
     bool4 todo = true;
     bool lined = line > 0.0;
     [loop] for (uint turn = 0; turn < 5 && any(todo); ++turn) {  // each has one at least; no more, should a distance be no number

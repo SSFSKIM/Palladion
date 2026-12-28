@@ -29,7 +29,7 @@ void csAsks(uint3 id : SV_DispatchThreadID) {
             const float3 light = at.light.Load(int3(x, y, 0)).rgb;
             most = max(most, max(max(light.r, light.g), light.b));
             const float4 where = at.where.Load(int3(x, y, 0));
-            hides = hides || where.x - 3.0 * where.y < tile.most * min(1.0 + tile.lean * (abs(where.z) + abs(where.w)), 2.0);
+            hides = hides || where.x - 3.0 * where.y < tile.most * min(1.0 + 2.0 * tile.lean * (abs(where.z) + abs(where.w)), 2.0);
         }
     uint word = 0u;
     if (most > kLeastLight) word = (hides ? ASKS_SOLID : 0u) | (tile.veiled != 0u ? ASKS_VEIL : 0u);
