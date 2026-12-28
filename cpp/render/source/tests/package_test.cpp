@@ -1395,6 +1395,7 @@ TEST_F(PackageTest, StrandsAreLookedUpInTwoViewsAndTheRestOfTheirJobIsNot) {
     return out;
   };
   const auto made = [&](const std::shared_ptr<const scene::OpenedScene>& of, std::uint32_t steps) -> std::pair<std::string, std::multiset<std::string>> {
+    const auto workers = std::make_shared<SceneWorkers>(of);
     auto facts = gpu::trace::factsFor(gpu::DeviceClass::VulkanCore);
     facts.rays.enabled = true;
     gpu::DeviceOptions options;
@@ -1402,10 +1403,10 @@ TEST_F(PackageTest, StrandsAreLookedUpInTwoViewsAndTheRestOfTheirJobIsNot) {
     const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore, facts, options);
     loop::Engine engine(trace->device(), {});
     Parts parts;
-    parts.rays = parts.strands = true, parts.overlay = "coverage2d";
+    parts.rays = parts.strands = true, parts.overlay = "coverage2d", parts.rows = workers->brought.rows;
     const auto registry = make_registry(gpu::DeviceClass::VulkanCore, parts);
     const auto preset = make_preset("preview", *registry, trace->device(), [&](schema::PresetT& t) { t.settings->shutter_steps = steps, t.settings->shutter_angle = 180; });
-    PackageSource source(std::make_shared<SceneWorkers>(of), {3}, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, false});
+    PackageSource source(workers, {3}, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, false});
     const auto frame = source.describe(0, 0);
     std::multiset<std::string> kinds;
     if (frame->graph)
