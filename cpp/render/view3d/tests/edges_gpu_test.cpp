@@ -392,6 +392,7 @@ TEST_F(Edges, ACardTakesNoLightFromWhatItHides) {
     ASSERT_TRUE(scene);
     std::vector<Picture> now;
     ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth, .height = kHeight, .edges = contrast, .pictures = true}, {0}, now, true));
+    if (IsSkipped()) return;
     out = std::move(now[0]);
     keep(out, (with ? "card." : "none.") + edge_group(contrast));
   };
