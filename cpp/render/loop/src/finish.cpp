@@ -68,8 +68,8 @@ enum Flag : U { kLight = 1, kFilm = 2, kSpread = 4, kGrade = 8, kWide = 16, kCor
 constexpr U kBoth = kLight | kFilm;
 
 enum Port : U { kPicturePort, kSourcePort, kFixedPort };
-enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput, kVeils, kLook, kLens };  // the last: the veil's amount, the camera's half height, and the corners'
-enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kContrastColor, kPeak, kValueCount };  // the last: of the output, for the light half, which has no other word of it
+enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput, kVeils, kLook, kLens };  // the last: the veil's amount, the camera's half height, the corners', and the contrast's colour (16 numbers are all that `values` holds)
+enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kPeak, kValueCount };  // the last: of the output, for the light half, which has no other word of it
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
 void require(bool ok, const std::string& why) {
@@ -385,7 +385,7 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
   if (use < end) r.overlay = e.address(c.uses[use++][0]);
   if (use < end) r.overlay_tiles = e.address(c.uses[use++][0]);
   r.bloom = v[kBloom], r.level = v[kLevel];
-  r.contrast = v[kContrast], r.pivot = v[kPivot], r.saturation = v[kSaturation], r.contrast_color = v[kContrastColor];
+  r.contrast = v[kContrast], r.pivot = v[kPivot], r.saturation = v[kSaturation], r.contrast_color = n.params[kLens].f[3];
   std::copy_n(v + kShadows, 3, r.shadows);
   r.shadows[3] = v[kExposure];
   std::copy_n(v + kLights, 3, r.lights);
@@ -719,7 +719,7 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
               port("fixed", Domain::SrgbEncoded, Structure::PerPixel, Coverage::Overlay, true)};
   k.params = {param("stages", ParamType::U32), param("spreads", ParamType::Bool, true), param("grains", ParamType::Bool, true),
               param("values", ParamType::F32, false, kValueCount), param("seed", ParamType::U32), param("output", ParamType::U32),
-              param("veils", ParamType::Bool, true), param("look", ParamType::U32), param("lens", ParamType::F32, false, 3)};
+              param("veils", ParamType::Bool, true), param("look", ParamType::U32), param("lens", ParamType::F32, false, 4)};
   k.output = fixed(picture);
   k.reach = [](std::span<const Value> v) { return v[kSpreads].u || v[kVeils].u ? 16384u : 0u; };  // it follows from the frame's height, which no parameter holds
   k.entity = EntityRule::Keep;
@@ -751,11 +751,11 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
   const auto node = [&](NodeRef over, U stages) {
     const bool first = stages & kLight, last = stages & kFilm, spreads = first && f.spreads(), veils = first && f.veils(), grains = last && f.grain > 0;
     std::array<float, kValueCount> v{};
-    v[kExposure] = v[kContrast] = v[kSaturation] = v[kContrastColor] = v[kPeak] = 1, v[kPivot] = Finish{}.pivot;
+    v[kExposure] = v[kContrast] = v[kSaturation] = v[kPeak] = 1, v[kPivot] = Finish{}.pivot;
     if (first) {
       v[kExposure] = f.exposure;
       v[kBloom] = f.bloom, v[kLevel] = f.bloom_from, v[kHalation] = f.halation;
-      v[kContrast] = f.contrast, v[kPivot] = f.pivot, v[kSaturation] = f.saturation, v[kContrastColor] = f.contrast_color;
+      v[kContrast] = f.contrast, v[kPivot] = f.pivot, v[kSaturation] = f.saturation;
       if ((f.contrast > 1 || ((spreads || veils) && frame.look)) && frame.output != ir::OutputTransform::Srgb) v[kPeak] = output_block(frame.output)[9];
       std::ranges::copy(f.shadows, v.begin() + kShadows);
       std::ranges::copy(f.lights, v.begin() + kLights);
@@ -765,7 +765,7 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
     return b.add(kFinish,
                  {Value::u32(stages), Value::boolean(spreads), Value::boolean(grains), Value::f32s(v), Value::u32(grains ? U(frame.grain_seed ^ frame.grain_seed >> 32) : 0),
                   Value::u32(last ? U(frame.output) : 0), Value::boolean(veils), Value::u32(veils || spreads ? frame.look : 0),
-                  Value::f32s(std::array{veils ? f.glare : 0.f, veils ? frame.half_height : 0.f, first ? f.vignette : 0.f})},
+                  Value::f32s(std::array{veils ? f.glare : 0.f, veils ? frame.half_height : 0.f, first ? f.vignette : 0.f, first ? f.contrast_color : 1.f})},
                  {{Input::of(over)}, {(spreads || veils) && source ? Input::of(*source) : Input::absent()}, {last && fixed ? Input::of(*fixed) : Input::absent()}});
   };
   if (!effects) return node(light, kBoth);

@@ -272,16 +272,23 @@ Vec graded(const Finish& f, const Vec& light, double peak) {
   Vec x = light;
   if (f.contrast > 1) {
     const double t = encode(peak), j = std::clamp(encode(f.contrast_around) / t, 0.0001, 0.999);
-    x = each(x, [&](double v) {
+    const Vec made = each(x, [&](double v) {
       const double a = encode(v) / t;
       if (!(a > 0 && a < 1)) return v;
       const double o = std::pow(a / (1 - a), f.contrast) * std::pow(j / (1 - j), 1 - f.contrast);
       return std::isfinite(o) ? decode(t * o / (1 + o)) : decode(t);
     });
+    Vec own = made;
+    if (const double from = luminance(x), y = luminance(made); from > 0.000001) {
+      own = x * (y / from);
+      if (const double held = top(made), most = top(own); most > held) own = Vec{y, y, y} + (own - Vec{y, y, y}) * ((held - y) / (most - y));
+    }
+    x = f.contrast_color == 1 ? made : own + (made - own) * f.contrast_color;
   } else if (f.contrast < 1) x = x * std::pow(std::max(luminance(x), 0.000001) / f.contrast_around, f.contrast - 1);
   if (f.saturation != 1) {
     const double y = luminance(x);
-    x = Vec{y, y, y} + (x - Vec{y, y, y}) * f.saturation;
+    const double most = top(x), least = -top(x * -1.0), strong = std::clamp((most - least) / std::max(most, 0.000001), 0.0, 1.0);
+    x = Vec{y, y, y} + (x - Vec{y, y, y}) * (f.saturation > 1 ? 1 + (f.saturation - 1) * (1 - (1 - f.contrast_color) * strong) : f.saturation);
   }
   if (f.darks != Vec{} || f.lights != Vec{}) {
     const Vec e = each(x, [](double v) { return encode(v); });
@@ -604,15 +611,16 @@ void lay_fixed(Finished& to, std::size_t pixel, std::span<const Fixed> instants,
 std::string written_out(const Finish& f) {
   char text[1024];
   std::snprintf(text, sizeof text,
-                "finish-2\nexposure %.17g\nbloom %.17g\nbloom_from %.17g\nhalation %.17g\nglare %.17g\ncorners %.17g\ncontrast %.17g\ncontrast_around %.17g\nsaturation %.17g\n"
-                "darks %.17g %.17g %.17g\nlights %.17g %.17g %.17g\ngrain %.17g\n",
-                f.exposure, f.bloom, f.bloom_from, f.halation, f.glare, f.corners, f.contrast, f.contrast_around, f.saturation, f.darks.x, f.darks.y, f.darks.z, f.lights.x, f.lights.y, f.lights.z, f.grain);
+                "finish-3\nexposure %.17g\nbloom %.17g\nbloom_from %.17g\nhalation %.17g\nglare %.17g\ncorners %.17g\ncontrast %.17g\ncontrast_around %.17g\nsaturation %.17g\n"
+                "darks %.17g %.17g %.17g\nlights %.17g %.17g %.17g\ngrain %.17g\ncontrast_color %.17g\n",
+                f.exposure, f.bloom, f.bloom_from, f.halation, f.glare, f.corners, f.contrast, f.contrast_around, f.saturation, f.darks.x, f.darks.y, f.darks.z, f.lights.x, f.lights.y, f.lights.z, f.grain, f.contrast_color);
   return text;
 }
 Finish read_finish(const std::string& text) {
   std::istringstream in(text);
   std::string word;
-  if (!(in >> word) || (word != "finish-2" && word != "finish-1")) throw std::runtime_error("no finish-2 is written there");
+  if (!(in >> word) || (word != "finish-3" && word != "finish-2" && word != "finish-1")) throw std::runtime_error("no finish-3 is written there");
+  const bool says_colour = word == "finish-3";
   Finish f;
   const auto number = [&](const char* name, double& to) {
     if (!(in >> word) || word != name || !(in >> to)) throw std::runtime_error(std::string("a finish without its ") + name);
@@ -620,6 +628,7 @@ Finish read_finish(const std::string& text) {
   const auto numbers = [&](const char* name, Vec& to) { number(name, to.x), in >> to.y >> to.z; };
   number("exposure", f.exposure), number("bloom", f.bloom), number("bloom_from", f.bloom_from), number("halation", f.halation), number("glare", f.glare), number("corners", f.corners);
   number("contrast", f.contrast), number("contrast_around", f.contrast_around), number("saturation", f.saturation), numbers("darks", f.darks), numbers("lights", f.lights), number("grain", f.grain);
+  if (says_colour) number("contrast_color", f.contrast_color);
   if (!in) throw std::runtime_error("a finish that breaks off");
   return f;
 }

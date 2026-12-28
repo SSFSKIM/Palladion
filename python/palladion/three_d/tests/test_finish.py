@@ -237,7 +237,7 @@ def test_a_word_of_ones_own_stands_whichever_line_names_the_finish(finishes):
     assert first["exposure"] == pytest.approx(2) and first["bloom"] == pytest.approx(.56) and first["halation"] == pytest.approx(.15) and first["contrast"] == pytest.approx(1.175)
     # None is no finish, and leaves one's own words too; what a name said goes with the name
     none = of(said, {"finish": "film"}, {"finish": None})
-    assert none == of({"finish": None}, said) == of(said) and "contrast" not in none
+    assert none == of({"finish": None}, said) == of(said) and none.get("contrast", 1) == 1
     assert of({"finish": "film"}, {"finish": None}) is None
 
 

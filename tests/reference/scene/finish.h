@@ -26,6 +26,7 @@ struct Finish {
   double corners = 0;                          // d
   double contrast = 1, contrast_around = 0.18; // c, z
   double saturation = 1;                       // s
+  double contrast_color = 1;                   // h
   Vec darks, lights;                           // the tints
   double grain = 0;                            // n: stated, and never drawn
   bool operator==(const Finish&) const = default;

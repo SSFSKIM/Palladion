@@ -59,7 +59,7 @@ const char* kUsage =
     "       pld-exact-frame [PACKAGE] --finish-of DIR --out DIR2, where DIR/unfinished is the whole frame's, its parts' files one after another\n"
     "\n"
     "  --finish WORD=N[,...] a finish in place of the scene's, in the package's own numbers, and what isn't named at rest: exposure\n"
-    "                        (a factor), bloom, bloom_from, halation, glare, corners, contrast, contrast_around, saturation, grain\n"
+    "                        (a factor), bloom, bloom_from, halation, glare, corners, contrast, contrast_around, saturation, contrast_color, grain\n"
     "  --look NAME[,NAME...] film, film-2, vivid or soft, in place of the scene's; none: light as it is. The same points are seen through\n"
     "                        each, and go on until every one is within the tolerance: the first's files are in DIR, each other's\n"
     "                        in DIR/NAME\n"
@@ -280,7 +280,7 @@ int run(int argc, char** argv) {
     else if (a == "--finish") {
       using scene::Finish;
       static const std::map<std::string, double Finish::*> words{{"exposure", &Finish::exposure}, {"bloom", &Finish::bloom}, {"bloom_from", &Finish::bloom_from}, {"halation", &Finish::halation}, {"glare", &Finish::glare},
-                                                                 {"corners", &Finish::corners}, {"contrast", &Finish::contrast}, {"contrast_around", &Finish::contrast_around}, {"saturation", &Finish::saturation}, {"grain", &Finish::grain}};
+                                                                 {"corners", &Finish::corners}, {"contrast", &Finish::contrast}, {"contrast_around", &Finish::contrast_around}, {"saturation", &Finish::saturation}, {"contrast_color", &Finish::contrast_color}, {"grain", &Finish::grain}};
       finish_given.emplace();
       std::stringstream all(next());
       for (std::string word; std::getline(all, word, ',');) {
@@ -288,7 +288,7 @@ int run(int argc, char** argv) {
         const auto of = words.find(word.substr(0, is));
         std::size_t read = 0;
         const double value = is == std::string::npos || of == words.end() ? -1 : std::stod(word.substr(is + 1), &read);
-        const bool lacks = of != words.end() && ((of->first == "contrast_around" && value < 1e-3) || (of->first == "bloom" && value > 1));
+        const bool lacks = of != words.end() && ((of->first == "contrast_around" && value < 1e-3) || ((of->first == "bloom" || of->first == "contrast_color") && value > 1));
         if (!(value >= 0) || !std::isfinite(value) || lacks || is + 1 + read != word.size()) throw std::invalid_argument("--finish does not take " + word);
         (*finish_given).*of->second = double(float(value));  // as a frame holds it
       }
@@ -979,7 +979,7 @@ int run(int argc, char** argv) {
       if (says_finish) {
         const auto of = [&](const char* name, const scene::Vec& v) { j.key(name).arr().val(v.x).val(v.y).val(v.z).end(); };
         j.kv("exposure", finish->exposure).kv("bloom", finish->bloom).kv("bloom_from", finish->bloom_from).kv("halation", finish->halation).kv("glare", finish->glare).kv("corners", finish->corners);
-        j.kv("contrast", finish->contrast).kv("contrast_around", finish->contrast_around).kv("saturation", finish->saturation), of("tint_darks", finish->darks), of("tint_lights", finish->lights);
+        j.kv("contrast", finish->contrast).kv("contrast_around", finish->contrast_around).kv("saturation", finish->saturation).kv("contrast_color", finish->contrast_color), of("tint_darks", finish->darks), of("tint_lights", finish->lights);
         // The spread light is a pixel's mean, told by so many parts of each pixel's side; what the bloom takes is taken at each place.
         j.kv("grain_stated_not_drawn", finish->grain).kv("dither", "none").kv("spread", "a pixel's mean").kv("cells", unfinished->cells).kv("cells_leave", "under 0.0034 of the narrowest glow's height");
         if (!flat) j.kv("comes_over_3d", "by the look's shoulder, at each place and moment");

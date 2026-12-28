@@ -121,6 +121,7 @@ TEST(FinishGpu, EqualsItsReference) {
     FinishShot s;
     s.light = &l;
     s.finish = everything();
+    s.finish.contrast_color = c.width == 161 ? 0.f : c.width == 131 ? 0.35f : 1.f;
     s.frame = {.grain_seed = finish_seed(12345), .output = c.output, .bits = c.output == ir::OutputTransform::Srgb ? 8u : 10u};
     s.prepare();
     const auto records = reference::records_of(c.width, c.height, reference::glowing(l, s.finish.bloom_from));

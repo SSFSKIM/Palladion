@@ -755,6 +755,7 @@ std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneE
              .saturation = n.saturation, .darks = vec(n.tint_darks), .lights = vec(n.tint_lights), .grain = n.grain};
     if constexpr (requires { n.glare; }) f.glare = n.glare;  // of the schema that states them
     if constexpr (requires { n.vignette; }) f.corners = n.vignette;
+    if constexpr (requires { n.contrast_color; }) f.contrast_color = n.contrast_color;
     if (flat && has_solids(package)) f.bloom_from = std::max(f.bloom_from, 1.0);
     return f;
   };

@@ -143,7 +143,7 @@ def corners(u, v, k):
     return np.maximum(1 - k * t * t * (3 - 2 * t), 0)
 
 
-def graded(x, contrast=1, around=0.18, saturation=1, darks=(0, 0, 0), lights=(0, 0, 0), P=1.0):
+def graded(x, contrast=1, around=0.18, saturation=1, kept=1, darks=(0, 0, 0), lights=(0, 0, 0), P=1.0):
     if contrast > 1:
         top = encode(np.array(P))
         q = np.clip(encode(np.array(around)) / top, 1e-4, 0.999)
@@ -151,11 +151,17 @@ def graded(x, contrast=1, around=0.18, saturation=1, darks=(0, 0, 0), lights=(0,
         inner = (t > 0) & (t < 1)
         s = np.where(inner, t, 0.5)
         odds = (s / (1 - s)) ** contrast * (q / (1 - q)) ** (1 - contrast)
-        x = np.where(inner, decode(top * odds / (1 + odds)), x)
+        each = np.where(inner, decode(top * odds / (1 + odds)), x)
+        was, now = (x @ LUMA)[..., None], (each @ LUMA)[..., None]
+        own = np.where(was > 1e-6, x * now / np.where(was > 1e-6, was, 1), each)
+        most, held = own.max(-1, keepdims=True), each.max(-1, keepdims=True)
+        own = np.where(most > held, now + (own - now) * (held - now) / np.where(most > held, most - now, 1), own)
+        x = own + kept * (each - own)
     elif contrast < 1:
         x = x * (np.maximum(x @ LUMA, 1e-6) / around)[..., None] ** (contrast - 1)
     y = (x @ LUMA)[..., None]
-    x = y + saturation * (x - y)
+    strong = np.clip((x.max(-1, keepdims=True) - x.min(-1, keepdims=True)) / np.maximum(x.max(-1, keepdims=True), 1e-6), 0, 1)
+    x = y + (1 + (saturation - 1) * (1 - (1 - kept) * strong) if saturation > 1 else saturation) * (x - y)
     if any(darks) or any(lights):
         e = encode(x)
         k = np.clip(e @ LUMA, 0, 1)[..., None]
@@ -213,6 +219,9 @@ def own(page):
         v = numbers(x)
         check("grade " + x, graded(v, **FILM), sdr), check("grade on PQ " + x, graded(v, **FILM, P=PQ), pq), check("less " + x, graded(v, 0.8, 0.18), less)
         check("tint " + x, graded(v, darks=(-0.02, 0, 0.03), lights=(0.04, 0.01, -0.05)), tint)
+    for x, none, third, pq in got["kept"]:
+        v = numbers(x)
+        check("kept 0 " + x, graded(v, **FILM, kept=0), none), check("kept .35 " + x, graded(v, **FILM, kept=0.35), third), check("kept 0 on PQ " + x, graded(v, **FILM, kept=0, P=PQ), pq)
     for x, *outs in got["bend"]:
         for output, want in zip(("sRGB", "Display P3", "PQ"), outs): check(f"bend {output} {x}", bent(numbers(x), output), want)
     for l, spread_, sdr, pq in got["place"]:
@@ -221,7 +230,7 @@ def own(page):
             shown, out = want.split(",")
             check(f"place at {P}, shown, {l}", film2(v, P, P > 1), shown), check(f"place at {P}, {l}", spread_over(film2(v, P, P > 1), film2(v, 100.0), T, 0.6, 0.14, 0, "film", P), out)
     print(f"{sum(map(len, got.values()))} rows in {len(got)} tables, the largest difference {worst:.1e}")
-    return worst > 6e-7 or set(got) != {"glow", "veil", "corners", "grade", "bend", "place"}
+    return worst > 6e-7 or set(got) != {"glow", "veil", "corners", "grade", "kept", "bend", "place"}
 
 
 # ---- Against the engine
@@ -249,6 +258,7 @@ CASES = {  # width, height, light, what is asked, output
     "glare": (960, 1080, (DARK, [(480, 540, 490, 550, (420, 400, 470))]), {"glare": 1}, "sRGB"),
     "corners": (960, 540, (( 0.5, 0.3, 0.2), []), {"vignette": 0.4}, "sRGB"),
     **{f"grade {o}": (512, 64, None, GRADE, o) for o in PEAK},
+    "kept": (512, 64, None, dict(GRADE, contrast_color=0.0), "sRGB"),
     "less": (512, 64, None, dict(contrast=0.8, saturation=0.9), "sRGB"),
     "tints": (512, 64, None, dict(shadows=(-0.02, 0, 0.03), lights=(0.04, 0.01, -0.05)), "sRGB"),
     "exposure": (512, 64, None, dict(exposure=0.25), "PQ"),
@@ -288,7 +298,7 @@ def told(case):
             x = x - words["bloom"] * x * np.maximum(m - level, 0) / np.maximum(m, 1e-30) + spread(across, down, w / h, what[0], boxes, level, words["bloom"], words.get("halation", 0))
         else: x = x + veil(across, down, w / h, 1 / h, boxes, words["glare"], 0.2)
     if "vignette" in words: x = x * corners(*np.meshgrid((np.arange(w) + 0.5) * 2 / w - 1, (np.arange(h) + 0.5) * 2 / h - 1), words["vignette"])[..., None]
-    x = graded(x, words.get("contrast", 1), words.get("pivot", 0.18), words.get("saturation", 1), words.get("shadows", DARK), words.get("lights", DARK), PEAK[output])
+    x = graded(x, words.get("contrast", 1), words.get("pivot", 0.18), words.get("saturation", 1), words.get("contrast_color", 1), words.get("shadows", DARK), words.get("lights", DARK), PEAK[output])
     return bent(x, output)
 
 
