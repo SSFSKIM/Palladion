@@ -553,8 +553,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   const std::int64_t frame = runs_[pos].first;
   if (!maker_.blur().beside) return own(frame);
   // A source of one position: a picture that somebody waits for, most often, while the pool's other threads have nothing to do.
-  // Those beside it are made on threads of their own, from when its own description says that it reads them, and here what none
-  // has begun. With more positions they are described on several threads as it is, and find most of theirs.
+  // Those beside it are made on threads of their own, and here what none has begun. With more positions they are described on
+  // several threads as it is, and find most of theirs.
   struct Beside : std::vector<std::future<void>> {  // what they were described by goes when they are done
     explicit Beside(SceneWorkers& of) : workers(of) {}
     ~Beside() {
@@ -563,10 +563,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     }
     SceneWorkers& workers;
   } others(*workers_);
-  const auto began = std::chrono::steady_clock::now();
-  const auto it = kept(frame, runs_.size() > 1 ? std::function<void()>() : [&] {
-    if (std::chrono::steady_clock::now() - began < ThreadBeside::from.load()) return;
-    for (const std::int64_t at : frames_beside(*workers_->scene, frame)) {
+  const auto start = [&](std::size_t after) {
+    const auto beside = frames_beside(*workers_->scene, frame);
+    for (const std::int64_t at : std::span(beside).subspan(after)) {
       if (at == graph::kNoFrame) continue;
       auto one = ThreadBeside::take();
       if (!one) return;
@@ -576,8 +575,17 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
         return;
       }
     }
+  };
+  using Clock = std::chrono::steady_clock;
+  const auto began = Clock::now();
+  std::optional<Clock::duration> walked;
+  const auto it = kept(frame, runs_.size() > 1 ? std::function<void()>() : [&] {
+    walked = Clock::now() - began;
+    if (*walked >= ThreadBeside::from.load()) start(0);
   });
   if (!it->refusal.empty() || !graph::has_record(*it->graph)) return it;
+  // Each of them takes this thread about what its own frame took after the walk, and another one a walk more.
+  if (walked && others.empty() && 3 * (Clock::now() - began - *walked) > *walked) start(1);
   std::vector<std::shared_ptr<const loop::Described>> frames;
   for (const std::int64_t at : frames_beside(*workers_->scene, frame)) {
     frames.push_back(at == graph::kNoFrame ? nullptr : kept(at));
