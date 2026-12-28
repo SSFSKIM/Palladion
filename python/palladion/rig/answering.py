@@ -1295,7 +1295,7 @@ class Answers:
                 them.append((x, at))
         numbers = [(x, at) for x, over, at, _ in state.acts_with(act) if not over and isinstance(x, Act) and isinstance(x._rig, _Number)]
         goes = self._goes_beside(act, state, numbers)
-        if not them and goes is None and not (numbers and self._on_things(act)):
+        if not them and goes is None and not (numbers and self._where_its_ends_are(act)):
             return None
         for x, at in them:
             if isinstance(led := x._how.get("beside"), _Beside) and any(y is act for y, _ in led.acts):
@@ -1309,14 +1309,14 @@ class Answers:
         them = [x for x, over, *_ in state.acts_with(act) if not over and isinstance(x, type(act))]
         return None if any(getattr(x._rig, "_itself", None) is self._itself for x in them) else _Behind(self._itself)
 
-    def _on_things(self, act) -> list:
+    def _where_its_ends_are(self, act) -> list:
         """What moves of the places that its hands and feet are put at in an act, or are at as that begins."""
         said = (*(c for p in act._poses.values() for c in p), *self._itself._said)
         return list(dict.fromkeys(v for c in said if isinstance(c[1], tuple) and c[1][0] == "on" and isinstance(c[1][1], Follow) for v in c[1][1].point if isinstance(v, X.Expr)))
 
     def _goes_beside(self, act, state, numbers: Sequence[tuple]) -> tuple | None:
         """How the things that its hands are on go meanwhile by what else the play does with them, `(the seconds, what is read of them, its values)`; None where nothing does."""
-        if not (points := self._on_things(act)):
+        if not (points := self._where_its_ends_are(act)):
             return None
         reads = [e for e in leaves_of(points) if e.op == X.Op.Read]
         begins, nodes, by = state.times(act)[0], goes_with(points), _Beside((), numbers)

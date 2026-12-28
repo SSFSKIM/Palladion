@@ -150,8 +150,8 @@ class Controls:
             if isinstance(v, _Mapping) and (name in self.skeleton.rest or name in self.skeleton.chains) and any(k in v for k in against.WORDS):
                 rests = {k: x for k, x in v.items() if k in against.WORDS}
                 v = {k: x for k, x in v.items() if k not in against.WORDS}
-                if name in self.skeleton.ends and "against" not in rests:  # a hand works where it is put, and else at what a pose before had it against
-                    v |= {k: rests.pop(k) for k in ("pushes", GIVES) if k in rests and ("at" in v or k == GIVES or not _is_number(rests[k]) or rests[k] < 0)}
+                if name in self.skeleton.hands_and_feet and "against" not in rests:  # a hand works where it is put, and else at what a pose before had it against
+                    v |= {k: rests.pop(k) for k in ("pushes", GIVES) if k in rests and ("at" in v or k == GIVES or not _is_number(rests[k]))}
                     if "pushes" in rests and self.answers:
                         v["pushes"] = rests["pushes"]
                 out.update(against.told(name, rests, number))
@@ -215,7 +215,7 @@ class Controls:
             if v is None and (name in self.skeleton.rest or name in self.skeleton.chains):
                 for j in (name,) if name in self.skeleton.rest else self.skeleton.chains[name]:
                     out.update({(j, k): u for k, u in _REST.items() if k != "twist" or j in self.skeleton.carriers} | {(ANSWERS, (j, LEFT)): 1.0})
-                    if j in self.skeleton.ends:  # and it is put nowhere any more
+                    if j in self.skeleton.hands_and_feet:  # and it is put nowhere any more
                         out.update({**_place(j, None, None, own), **(dict.fromkeys(((ANSWERS, (j, w)) for w in WORKS), 0.0) if self.answers else {})})
                 continue
             v = dict(v) if isinstance(v, _Mapping) else {"turn": v}

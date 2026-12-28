@@ -235,6 +235,18 @@ class Skeleton:
                 out[top] = Carries(on, (top, across), abs(off), 1 if off > 0 else -1)
         return out
 
+    @property
+    def hands_and_feet(self) -> frozenset[str]:
+        """The joints at which its limbs end: hands and feet."""
+        out = set()
+        for c in self.chains:
+            if c.startswith(SIDES):
+                try:
+                    out.add(self.limb(c)[2])
+                except ValueError:  # it has no two bones
+                    pass
+        return frozenset(out)
+
     def limbs(self) -> set[str]:
         """The joints of all that there is one of on each side, from its own first one on."""
         firsts = [next((j for j in self.own[c] if self.parent[j] is not None), None) for c in self.chains if c.startswith(SIDES)]
