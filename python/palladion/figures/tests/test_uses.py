@@ -165,7 +165,7 @@ def test_hands_on_a_wheel_go_round_with_it(file, pld_ir, tmp_path):  # noqa: F81
     assert min(girl._starts([]).get((h, ("fitted",)), 0) for h in (R, L)) == 1
     s.play(P.Rotate(wheel, .7, axis=tuple(way), about_point=wheel.get_center()), run_time=1)
     rows = values(s, tmp_path, pld_ir)
-    M, hands = _frames(rows, "wheel")[30:], {h: spots(rows, girl, h)[30:] for h in (R, L)}
+    M, hands = _frames(rows, "wheel")[33:], {h: spots(rows, girl, h)[33:] for h in (R, L)}  # as the last of each finger has come to it
     for p in hands.values():
         own = np.einsum("nji,nj->ni", _turns(M), p - M[:, :3, 3])  # as the wheel has it
         assert np.linalg.norm(p[-1] - p[0]) > .07 and np.linalg.norm(own - own[0], axis=1).max() < .012, np.linalg.norm(own - own[0], axis=1).round(3)

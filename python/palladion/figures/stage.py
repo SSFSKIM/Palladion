@@ -40,7 +40,7 @@ from palladion.timeline.stepped import Stepped
 from . import arms, drives, grasp, lamps, leaning, made, record, riding, skin, usual
 from . import turns as T
 from .bones import Row
-from .figure import HAPPENS, OVERLAP, STAYS_IN, WITHIN, Gazes, _frame, _rolled, breathing, calmed, darting, darts, happens, not_wide, shifts, speaks, spoken, sways, turned, went
+from .figure import HAPPENS, OVERLAP, STAYS_IN, WITHIN, Gazes, _frame, _rolled, breathing, calmed, darting, darts, happens, held_faces, not_wide, shifts, speaks, spoken, sways, turned, went
 from .figure import Figure as Plain
 from .hand_in_hand import Meets
 from .words import HANDS, Follows, Goal, look_anew
@@ -2631,6 +2631,8 @@ class Figure(Hands, Posable, SpaceHandle):
             if line:
                 speaks(told, line, own, self._controls.shapes["mouth"])
         feels.given(told, t, F.seed)
+        if is_alive:
+            held_faces(told, t, F.seed, alive)
         told |= {("walk", n): v.node.read("value", 0) for n, v in self._steps.items() if n[0] != "gone"}
         # The program knows a goal by its number, so that one made for a scene serves wherever its goals are.
         told |= self._swung() | self._ridden(told)

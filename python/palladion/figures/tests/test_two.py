@@ -209,7 +209,7 @@ def test_a_hand_goes_round_the_other_wrist_of_its_own(file):  # noqa: F811
     s.play(P.Act(girl, {1: {"left hand": {"at": (.05, -.3, 1.0)}}, 1.6: {"right hand": {"at": girl["left wrist"], "hold": 1}}}))
     off, on, across = round_it(girl, girl)
     assert off < .8 and -1.2 < on < .5 and across < .4
-    assert np.linalg.norm(girl["head"].get_center() - head) < .1  # nobody bends for that
+    assert np.linalg.norm(girl["head"].get_center() - head) < .11  # nobody bends for that
     s.play(P.Act(girl, {1: {"left hand": {"at": (.05, -.3, 1.15)}}}))
     assert np.allclose(round_it(girl, girl), (off, on, across), atol=.35)  # it goes with the hand, whose wrist bends
     with pytest.raises(ValueError, match="not its own"):

@@ -107,7 +107,7 @@ START = {"head": -.21, "chest": -.13, "hips": -.06, "shoulders": .34, "knees": .
 BEYOND, LEANS, LEANS_MOST, BY_HIPS, SQUATS, OVER_FEET = (1.02, .20, 1.30, .35, .12), (.80, .72), 1.45, .52, .76, .20
 #: From how far away on, by its arm's length from the shoulder as it hangs to the wrist, the trunk comes along with a hand that the arm still reaches, and within how much more; and what of that is a bow, and how much more it turns with that shoulder. People
 #: stretch the arm out first, whichever way it goes (`rig.people.REACHES`).
-COMES_ALONG, BOWS_ALONG, TURNS_ALONG = (.97, .07), .75, (.42, .12)
+COMES_ALONG, BOWS_ALONG, TURNS_ALONG = (.95, .07), .75, (.42, .12)
 #: How far a heel comes up for that, in radians: as one stretches up, and as one squats, from what share of a leg on.
 TIPTOE, SQUATS_ON = .85, (.55, .22)
 #: From what share of its length on an arm that is told to go further goes there less and less, and how much longer than it is it gets.
@@ -769,7 +769,7 @@ class Figure:
                     continue  # its own other hand: that is within reach, and where it is isn't known yet
                 v = np.asarray(v, float) * np.ones(n)
                 if (limb, ("rate", g)) in values:
-                    v = v + LEADS * np.asarray(values[limb, ("rate", g)], float)
+                    v = _sooner(v, values[limb, ("rate", g)])
                 by = np.stack([np.broadcast_to(np.asarray(values.get((limb, ("by", g, i)), 0.0), float), (n,)) for i in range(3)], 1)
                 rows.append((np.clip(v, 0.0, 1.0), self.where(g, S, values) + by - first))
             if rows:
@@ -871,7 +871,7 @@ class Figure:
             for g, v in goals:
                 v = np.asarray(v, float) * np.ones(n)
                 if (limb, ("rate", g)) in values:  # the body sets out before the hand is on its way, and is there before it, and goes no farther
-                    v = np.clip(v + LEADS * np.asarray(values[limb, ("rate", g)], float), 0.0, 1.0)
+                    v = _sooner(v, values[limb, ("rate", g)])
                 by = np.stack([np.broadcast_to(np.asarray(values.get((limb, ("by", g, i)), 0.0), float), (n,)) for i in range(3)], 1)
                 p = self.where(g, S, values) + by - first
                 goes, all_ = goes + v[:, None] * (p / long - hangs), all_ + v
@@ -1178,6 +1178,9 @@ class Figure:
                 out_ = np.maximum(deep, .25)
                 more = free * (np.sqrt(np.sqrt(np.sqrt(1.0 + out_ ** -8.0))) - 1.0) * np.clip((1.6 - deep) / .4, 0.0, 1.0)
                 to = to + more[:, None] * np.einsum("nij,nj->ni", H, off)
+            if kind == "hand" and self._girth is not None:  # nor is a place of the scene in its body, which came there since: the hand comes before that
+                free = sum((share for (g, _), (share, _, _) in zip(goals, places) if not isinstance(g.at, str) and not g.own), 0.0 * np.ones(n))
+                to = to + free[:, None] * self._before_its_trunk(to, side, S)
             trails = None
             if kind == "hand" and any((limb, ("rate", g)) in values for g, _ in goals):
                 pace = 0.0  # metres a second
@@ -1484,6 +1487,30 @@ class Figure:
                 push, much = push + counts * into * lever, much + counts * lever * lever
             by = by + .6 * np.tanh(push / much / .6)
         return _spun_round(T.unit(to), way, by)
+
+    def _before_its_trunk(self, to, side, S):
+        """How far a wrist that is to be at `to` goes from there so that it isn't in its own trunk: out before the chest or aside, whichever is nearer, and behind it only from its very back."""
+        middle, span, there, more = self._girth
+        L1, _ = self._arm_long(side)
+        chest = self.card.body["chest"]
+        M = S.matrix(chest) @ self.rig.bones[chest]["back"]
+        back = 1.0 / (M[:, :3, 0] ** 2).sum(-1)[:, None]
+        p = np.einsum("nji,nj->ni", M[:, :3, :3], to - M[:, :3, 3]) * back - middle
+        z, x, y = p[:, 2], p[:, 0], p[:, 1]
+        wide, deep, behind = (there[k] + more[k] * np.clip(z, *span) for k in range(3))
+        within = np.clip((span[1] - z) / (.3 * L1) + .5, 0.0, 1.0) * np.clip((z - span[0]) / (.3 * L1) + .5, 0.0, 1.0)
+        ahead = -np.clip(6.0 - 8.0 * (y - behind) / deep, -1.0, 1.0)  # but for one at its very back
+        for _ in range(4):
+            u, v = x / wide, (y - behind) / deep
+            q = np.sqrt(u * u + v * v + 1e-6)
+            into = np.maximum(1.0 - q, 0.0)
+            nx, ny = u / q / wide, v / q / deep  # the nearest way out, and before it
+            size = np.sqrt(nx * nx + ny * ny)
+            wx, wy = nx / size, ny / size + (1.5 - q) * ahead
+            size = into / np.maximum(np.maximum(wx * nx + wy * ny, 0.0), .35 * np.sqrt(nx * nx + ny * ny))
+            x, y = x + size * wx, y + size * wy
+        by = np.stack([(x - p[:, 0]) * within, (y - p[:, 1]) * within, 0.0 * x], 1)
+        return np.einsum("nij,nj->ni", M[:, :3, :3], by)
 
     def _by_turns(self, values) -> list:
         """The limbs that only this figure has, one that hangs from another after that, and one that goes to a place on another, as a hose does that is fast to an arm: `[(name, chain,
@@ -3072,6 +3099,13 @@ def _past(v, begins):
     return soft(v - begins) - soft(-begins)
 
 
+def _sooner(v, rate):
+    """A share between 0 and 1 as it is `LEADS` seconds later, by how fast it goes: never past either, and as soft in setting out and in coming as itself."""
+    v, soon = np.clip(v, 0.0, 1.0), LEADS * np.asarray(rate, float)
+    falls = v * np.exp(np.minimum(soon, 0.0) / np.maximum(v, 1e-4))
+    return np.where(soon < 0, falls, 1.0 - (1.0 - v) * np.exp(-np.maximum(soon, 0.0) / np.maximum(1.0 - v, 1e-4)))
+
+
 def _up_to(v, most):
     """`v`, never negative, as it is while it is small, and never more than `most`."""
     x = v / most
@@ -3277,6 +3311,22 @@ def shifts(t, figure):
         hands |= {("gaze", ("stands", s, k)): how[s, k] for s in SIDES for k in standing.HANDS}
     return hands | {("gaze", ("chest sway", k)): by + (b * settles(t - .1, seed + at, g) if b else 0.0) for k, (by, (b, at, g)) in enumerate(zip(people.stirs(t, seed, "chest"), ((.014, 67, .8), (.010, 73, .6), (.0, 61, 1.0))))} | {
         ("face", ("number", n)): a * looks.sway(t, seed + 17 + k, .7) for k, (n, a) in enumerate((("browInnerLiftLeft", .10), ("browInnerLiftRight", .08), ("browOuterUpLeft", .06), ("mouthPressLeft", .07), ("eyeSquintLeft", .06), ("eyeSquintRight", .05))) if not figure._controls.lacks(n)}
+
+
+#: How much of what a face shows comes and goes while it is held, by which part shows it: the first of these with which the part's name, or the shape's, begins.
+HELD_FACE = (("brow", .16, 101), ("eyeSquint", .20, 103), ("eyeWide", .16, 103), ("eye", .16, 103), ("cheek", .22, 107), ("nose", .22, 107), ("mouth", .15, 107))
+
+
+def held_faces(told: dict, t, seed, alive) -> None:
+    """Has what a face shows, `told`, be now a little more and now a little less, brows, lids and mouth each in its own time: a look that is held for seconds is somebody's still. Of nothing it is nothing."""
+    waves = {}
+    for c, v in told.items():
+        name = c[1][1] if c[0] == "face" and isinstance(c[1], tuple) and c[1][0] == "number" else c[0].split(" ")[-1] if isinstance(c[1], tuple) and c[1][0] == "drawing" else None
+        if name is None or isinstance(v, float) and not v or (of := next((row for row in HELD_FACE if name.startswith(row[0])), None)) is None:
+            continue
+        if of[2] not in waves:
+            waves[of[2]] = alive * looks.sway(t, seed + of[2], 1.4)
+        told[c] = v * (1.0 + of[1] * waves[of[2]])
 
 
 def calmed(unrest) -> list:
@@ -3489,8 +3539,11 @@ def _struck(ways: dict, hits) -> tuple:
             j = next((j for j in range(1, len(x)) if -1e-6 <= x[j] - t < .13 and y[j] != y[j - 1] and x[j - 1] < t - .05), None)
             if j is None:
                 continue
-            if not m[j - 1] and (j == 1 or y[j - 2] == y[j - 1]):  # it has stood until then
-                x[j - 1] = max(x[j - 1], t - STRIKES)
+            if not m[j - 1] and x[j - 1] < t - STRIKES:  # it stands until then, and all that it leaves goes in the same time
+                if j == 1 or y[j - 2] == y[j - 1]:
+                    x[j - 1] = t - STRIKES
+                else:
+                    x, y, m, j = numpy.insert(x, j, t - STRIKES), numpy.insert(y, j, y[j - 1]), numpy.insert(m, j, 0.0), j + 1
             x[j], m[j] = t, 2.6 * (y[j] - y[j - 1]) / (t - x[j - 1])
             out[c] = Way(numpy.insert(x, j + 1, t + .002), numpy.insert(y, j + 1, y[j]), numpy.insert(m, j + 1, 0.0), w.first)
             struck.setdefault(c, []).append(t)
@@ -3625,6 +3678,8 @@ class Acting:
         for at, line in self.lines:
             speaks(values, line.at(t - at), [("gaze", ("sway", k)) for k in range(3)] + calmed(shifts(t, self.figure)) if self.alive else (), self.figure._controls.shapes["mouth"])
         feels.given(values, t, seed)
+        if self.alive:
+            held_faces(values, t, seed, self.alive)
         return values
 
     def _breath(self, t):

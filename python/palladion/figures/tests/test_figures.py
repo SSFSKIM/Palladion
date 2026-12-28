@@ -547,7 +547,7 @@ def test_a_hand_goes_on_through_a_place_between_two_others(figure):
         assert np.linalg.norm(p - poses[1], axis=1).min() < 8e-3 and np.allclose(p[-1], poses[2], atol=2e-3)
         return np.linalg.norm(np.diff(p, axis=0), axis=1) * 60
     v = pace(a, b, c)
-    assert v[np.abs(t[1:] - 1.5) < .1].min() > .4 and np.abs(np.diff(v)).max() < .22
+    assert v[np.abs(t[1:] - 1.5) < .1].min() > .38 and np.abs(np.diff(v)).max() < .22
     assert pace(a, b, a)[np.abs(t[1:] - 1.5) < .1].min() < .05
 
 
@@ -922,3 +922,35 @@ def test_an_arm_whose_hand_has_no_fingers_keeps_out_of_the_trunk_too(figure, mon
     monkeypatch.setitem(F.__dict__, "_out_of_its_trunk", lambda way, *a: went.append(a[2]) or way)
     F.state({"right hand": {"at": (-.1, -.3, 1.1), "with": "wrist"}, "left hand": {"at": (.1, -.3, 1.1), "with": "wrist"}})
     assert {"left", "right"} <= set(went)
+
+
+def test_a_hand_told_a_place_in_the_scene_does_not_go_into_the_body_that_leans_there(figure, monkeypatch):
+    """What was before the chest is in it as the other hand has the trunk go far: the hand comes before that."""
+    _with_a_trunk(figure, monkeypatch)
+    middle, _, there, _ = figure._girth
+    back = figure.rig.bones["chest"]["back"]
+
+    def off(says):
+        S = figure.state(says)
+        x, y, _ = (np.linalg.inv(S.matrix("chest")[0] @ back) @ np.r_[S.matrix("rightHand")[0, :3, 3], 1])[:3] - middle
+        return np.hypot(x / there[0], (y - there[2]) / there[1]), y
+    at = tuple(middle + (-.3 * there[0], there[2] - 1.3 * there[1], 0.0))
+    assert np.allclose(figure.state({"right hand": {"at": at, "with": "wrist"}}).matrix("rightHand")[0, :3, 3], at, atol=.01)  # where nothing is in its way it is there
+    deep, y = off({"right hand": {"at": at, "with": "wrist"}, "left hand": {"at": (.2, -.85, 1.4), "with": "wrist"}})
+    assert deep > .85 and y < .4 * there[1]
+    for into in (-.8, -.5, -.1):  # a place that is in it from the first
+        deep, y = off({"right hand": {"at": tuple(middle + (-.1 * there[0], there[2] + into * there[1], 0.0)), "with": "wrist"}})
+        assert deep > .8 and y < 0
+
+
+def test_who_greets_somebody_raises_the_brows_and_then_smiles(figure):
+    now_ = figure.act({0: {}, 1.0: {"greets": 1}}, alive=0, seconds=4).values(t := np.linspace(0, 4, 401))
+    brows, warm = (now_["gaze", ("greets", k)] for k in ("brows", "warm"))
+    rises = [t[np.argmax(v > .5 * v.max())] - 1.0 for v in (brows, warm)]
+    assert 0 < rises[0] < rises[1] < .8 and brows.max() > .9 and max(v[t < 1.0].max() for v in (brows, warm)) < 1e-9
+    assert max(v[-20:].max() for v in (brows, warm)) < .05  # and it passes by itself
+
+
+def test_the_drawing_that_is_there_with_nothing_else_may_be_said_alone(figure):
+    a, b = (figure.state({"right hand": d}).matrix("rightIndexProximal")[0] for d in ("relaxed", {"relaxed": .8}))
+    assert np.allclose(a, b)

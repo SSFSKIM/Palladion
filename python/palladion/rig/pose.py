@@ -344,6 +344,8 @@ class Controls:
             raise KeyError(f"{part!r} has no drawing {odd[0]!r}: {_near(odd[0], names)}")
         if part in self.left:  # what isn't said is left to how the figure stands
             return {(part, ("drawing", d)): given.get(d, 0.0) for d in names}
+        if given.get(names[0]) and not any(given[d] for d in names[1:] if d in given):  # so much of what it is with nothing else is all of it
+            given = {names[0]: 1.0}
         return {(part, ("drawing", d)): w for d, w in self.weights(names, given, whole=True).items()}
 
     @staticmethod
@@ -352,13 +354,13 @@ class Controls:
         all of them are, and make 1. `whole`: with those nothing is said of, which are then 0."""
         first, *others = names
         out = {**(dict.fromkeys(others, 0.0) if whole or first in given else {}), **given}
-        if first in given and any(given[n] for n in others if n in given):
+        if first in given:
             total = sum(given.values())
             if isinstance(total, float) and abs(total - 1.0) > 1e-9:
                 raise ValueError(f"{first!r} is the drawing the others go from: it has what they leave, {1 - total + given[first]:g} here, not "
                                  f"{given[first]:g}. Say how much of the others")
-        else:  # said alone, it has all of it
-            out[first] = 1.0 - sum(v for n, v in out.items() if n != first)
+        else:
+            out[first] = 1.0 - sum(v for n, v in out.items())
         return {n: out[n] for n in names if n in out}
 
     @property
