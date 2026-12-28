@@ -32,6 +32,7 @@ struct Film : eval::test::Package {
   std::uint32_t fine = 1;   // times as many cells along each side of the large one
   std::uint32_t holes = 0;  // an image that cuts them into every body, by its u and v; 0: they have none
   bool leans = false;       // or it is one of normals
+  bool formula = false;     // a surface of a formula stands beside them
 
   std::uint32_t surface(S::SurfaceSourceUnion source, S::ValueUnion at, double size, std::array<double, 3> color) {
     S::SurfaceT s;
@@ -202,6 +203,15 @@ struct Film : eval::test::Package {
                           shapes ? constant({-1, y, 1}) : expr({(b.constant(-1) + size * kFast * (b.time() + kStep)).id, b.constant(y).id, b.constant(1).id}), size, {.3, .5, .8});
       if (shapes) base(n, P::SampleTime, expr({later ? b.time().id : (b.time() + kStep).id}));
     }
+    if (formula) {
+      const auto u = b.param(0), v = b.param(1);
+      S::ParametricSurfaceT is;
+      is.x = u.id, is.y = v.id, is.z = (sin(u * 4.) * cos(v * 3.) * .3).id;
+      is.u_min = is.v_min = -1, is.u_max = is.v_max = 1, is.u_samples = is.v_samples = 40;
+      S::SurfaceSourceUnion of;
+      of.Set(std::move(is));
+      surface(std::move(of), constant({2.4, 1.2, 1.2}), .9, {.7, .7, .2});
+    }
     settle();
     const auto built = eval::test::build(*this, {}, blobs.get());
     EXPECT_TRUE(built);
@@ -320,6 +330,32 @@ TEST(ShapesFrames, FineHolesLetTheLightThrough) { same_film(512); }
 TEST(ShapesFrames, ADenseOneIsShownAtTwoMoments) {
   if (!kLit) GTEST_SKIP() << "a blurred frame from two views is Vulkan's alone";
   same_film(0, true);
+}
+
+// The edges of a sharp frame, cleaned by the area of each surface: the passes that do it find a posed shape's points and a formula's
+// by addresses in the view's table (graph::Fragment::holds), after all that names them for itself has run. So those are there still,
+// whatever is put into each slot where its life ends.
+TEST(ShapesFrames, TheirEdgesAreFoundWhereTheyLie) {
+  Film film;
+  film.formula = true;
+  const auto opened = film.open(true);
+  ASSERT_TRUE(opened);
+  source::Brought brought = source::brought_by(opened);
+  brought.blobs = film.blobs;
+  const auto workers = std::make_shared<source::SceneWorkers>(opened, brought);
+  std::vector<ir::Hash> want;
+  for (const std::optional<std::uint32_t> fill : {std::optional<std::uint32_t>(), std::optional(0xDEADBEEFu), std::optional(0x3E800001u)}) {
+    gpu::DeviceOptions options = tk::options();
+    options.rays = true, options.shareMemory = fill.has_value(), options.fillLives = fill;
+    PLD_GPU_OPEN(dev, options);
+    if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+    if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "edges are cleaned by area on VulkanCore alone so far";
+    const FramesMade made = make_frames(*dev, workers, {3}, {.width = 320, .height = 180, .edges = 2});
+    ASSERT_EQ(made.failure, "");
+    EXPECT_TRUE(tk::noErrors(*dev));
+    if (!fill) want = made.bytes;
+    EXPECT_EQ(made.bytes, want) << (fill ? *fill : 0);
+  }
 }
 
 // Without the blobs a frame is refused by name.
