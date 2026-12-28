@@ -603,6 +603,10 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
         if (known && !hasBoth(source.r, to)) {
             source.read<false, true>(to, sample, a, b);
             apart(a, b);
+#ifdef CROWD
+            a = gBehind.through * a + gBehind.ow;
+            b = gBehind.through * b + gBehind.s.xyz;
+#endif
             if (covered) {
                 a = m.layer.through * a + m.layer.ow;
                 b = m.layer.through * b + m.layer.s;

@@ -252,7 +252,10 @@ float sentBehind(float W, float light) {
     return gPane.x * gPane.x * (all.s.w - all.ow.w * lightLuminance(all.s.xyz));
 }
 float3 paneAt(ViewRef r, Middle m) {
-    if (m.over == Over.Found) return float3(m.layer.through, m.layer.ow.w, lightLuminance(m.layer.s));
+    if (m.over == Over.Found) {
+        if (m.hit.any && keptOf(m.hit.z) > m.near) return float3(1.0, 0.0, 0.0);  // the thing is before it
+        return float3(m.layer.through, m.layer.ow.w, lightLuminance(m.layer.s));
+    }
     const int3 on = clamped(m.hit.at);
     const float its = r.near1.Load(on).x;
     if (m.over != Over.Own || its <= 0.0 || its >= m.near) return float3(1.0, 0.0, 0.0);
