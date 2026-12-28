@@ -215,6 +215,7 @@ inline scene::Draw3 kernel_draw(const SurfaceCase& c, Resources& res, std::uint3
   d.kernel.params = c.leaves;
   d.kernel.u_samples = c.u;
   d.kernel.v_samples = c.v;
+  d.kernel.folds = eval::fold_axes(c.graph, c.outputs);
   d.kernel.domain = c.domain;
   d.model = {scene::Mat4{}};
   return d;

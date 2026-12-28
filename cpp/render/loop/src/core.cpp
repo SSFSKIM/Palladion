@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <span>
 #include <tuple>
 #include <utility>
 
@@ -222,10 +223,20 @@ const char* name(Mutation m) {
     case Mutation::FallbackBesideDead: return "fallback-beside-dead";
     case Mutation::LeftOutStays: return "left-out-stays";
     case Mutation::PackedAgain: return "packed-again";
+    case Mutation::AfterOneClean: return "after-one-clean";
+    case Mutation::RejectedReadAgain: return "rejected-read-again";
+    case Mutation::LostTeachesAlone: return "lost-teaches-alone";
+    case Mutation::LostCommits: return "lost-commits";
+    case Mutation::TrustAheadOfSource: return "trust-ahead-of-source";
+    case Mutation::TrustForgotten: return "trust-forgotten";
+    case Mutation::TrustByLaterReads: return "trust-by-later-reads";
+    case Mutation::LossUnheard: return "loss-unheard";
+    case Mutation::EarlyBehindJudged: return "early-behind-judged";
     case Mutation::WhoeverAsksMakes: return "whoever-asks-makes";
     case Mutation::JudgedBeforeTrust: return "judged-before-trust";
     case Mutation::WalksAgainAtOnce: return "walks-again-at-once";
     case Mutation::WalksBeforeDescribed: return "walks-before-described";
+    case Mutation::FirstWalksUntold: return "first-walks-untold";
     case Mutation::GivenForgotten: return "given-forgotten";
     case Mutation::GivenPastItsWalk: return "given-past-its-walk";
     case Mutation::HostsBehindLater: return "hosts-behind-later";
@@ -750,6 +761,7 @@ Resolved Core::claimAnew(Attempt* a, AttemptId att, Key key, Claim& c, bool fres
   else pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
   ++c.gen;
   c.state = ClaimState::Claimed;
+  c.early = false;
   c.producer = att;
   c.consumers.clear();
   if (a) a->claims.emplace_back(key, c.gen);
@@ -869,9 +881,10 @@ void Core::leaveOut(AttemptId att, const std::vector<Key>& keys) {
   if (!p) return;
   Attempt& a = *p;
   for (const Key key : keys) {
-    const auto at = std::ranges::find(a.reads, key, &std::pair<Key, std::uint64_t>::first);
-    if (at == a.reads.end()) continue;
-    a.reads.erase(at);
+    // The last: those before it are an earlier round's (Round::reads).
+    const auto at = std::ranges::find(a.reads.rbegin(), a.reads.rend(), key, &std::pair<Key, std::uint64_t>::first);
+    if (at == a.reads.rend()) continue;
+    a.reads.erase(std::next(at).base());
     if (std::ranges::count(a.reads, key, &std::pair<Key, std::uint64_t>::first)) continue;
     if (const auto c = claims_.find(key); c != claims_.end()) {
       std::erase(c->second.waiters, a.id);
@@ -1037,12 +1050,19 @@ void Core::pass(Key key, Claim& c, ClaimState state) {
 }
 
 void Core::wakeWaiters(Claim& c) {
-  for (AttemptId w : c.waiters)
+  for (AttemptId w : std::exchange(c.waiters, {}))
     if (Attempt* r = attempt(w); r && r->death == Death::None) {
       // Readers re-resolve when the generation they waited on failed or was abandoned; a trusted one admits them.
       if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) r->reresolve = true;
+      if (c.state == ClaimState::Trusted) askWaitingTrust(*r);
     }
-  c.waiters.clear();
+}
+
+// Whoever waits for such a product may keep the retry of its maker from being submitted, so it can't be left for the end.
+void Core::askWaitingTrust(Attempt& a) {
+  if (config_.mutation == Mutation::TrustForgotten || a.reresolve) return;  // it is about to give up what it made
+  const std::size_t judged = a.rounds.size() - (a.rounds.size() && a.phase == Phase::Submitted);
+  for (std::uint32_t r = 0; r < judged; ++r) askTrust(a, r);
 }
 
 // Keeps what the attempt has claimed and nobody has begun to make, for its next walk to publish. Only that: what an
@@ -1888,14 +1908,14 @@ void Core::onInstantiated(const Event& e) {
     streams_[a->stream].lastRound = forecast;
     if (e.enough) streams_[a->stream].enough[pos.shape] = e.enough;
   }
+  r.reads = std::uint32_t(a->reads.size());
   a->rounds.push_back(std::move(r));
   if (isRetry) {
-    // A retry whose re-resolution now reads another attempt's generation that is not yet trusted has no carry to wait
+    // A retry whose re-resolution now reads another attempt's generation that is not yet readable has no carry to wait
     // with (only the winner waits while holding, and never on a claim): it goes cold, and the cold attempt waits for the
     // claim holding nothing.
     for (const auto& [key, gen] : a->reads) {
-      const Claim& c = claims_.at(key);
-      if (c.gen != gen || c.state != ClaimState::Trusted) {
+      if (!readable(claims_.at(key), gen)) {
         cause(*a, Cause::LostSource);
         tally_.add(&CoreCounters::cold);
         kill(*a, Death::Cold);  // may erase the attempt: nothing reads it after
@@ -2764,6 +2784,47 @@ std::vector<AttemptId> Core::staleCoverDeferrals() const {
   return out;
 }
 
+std::vector<AttemptId> Core::unaskedTrust() const {
+  std::vector<AttemptId> out;
+  const auto standsUntrusted = [&](const Attempt& a, const auto& kg) {
+    const Claim& c = claims_.at(kg.first);
+    return c.gen == kg.second && c.producer == a.id && c.state == ClaimState::Submitted;
+  };
+  for (const auto& [id, a] : attempts_) {
+    if (a.death != Death::None || a.reresolve) continue;
+    // A round is submitted whole, so while it is on the GPU its judgement is on its way.
+    const std::size_t judged = a.rounds.size() - (a.rounds.size() && a.phase == Phase::Submitted);
+    for (const Round& r : std::span(a.rounds).first(judged)) {
+      if (std::ranges::any_of(std::span(a.reads).first(r.reads), [&](const auto& kg) {
+            const Claim& c = claims_.at(kg.first);
+            return c.gen != kg.second || c.state != ClaimState::Trusted;
+          })) continue;
+      if (std::ranges::any_of(r.units, [&](const Unit& u) {
+            return !u.trusted && !u.trustAsked && cleanUnit(u) &&
+                   std::ranges::any_of(a.claims, [&](const auto& kg) { return writes(u, kg.first) && standsUntrusted(a, kg); });
+          })) {
+        out.push_back(id);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+std::vector<AttemptId> Core::unheardLosses() const {
+  std::vector<AttemptId> out;
+  for (const auto& [id, a] : attempts_) {
+    if (a.death != Death::None || a.phase >= Phase::Eligible) continue;  // from there on all it read was trusted
+    // It walks again; or what it read is looked at as its walk ends, or as what it has submitted does.
+    if (a.phase == Phase::Instantiating || a.phase == Phase::Submitted || (a.reresolve && a.phase <= Phase::Admitting)) continue;
+    if (std::ranges::any_of(a.reads, [&](const auto& kg) {
+          const Claim& c = claims_.at(kg.first);
+          return c.gen != kg.second || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned;
+        })) out.push_back(id);
+  }
+  return out;
+}
+
 bool Core::unwindReclaimDue() const {
   for (const auto& [s, p] : bindWaiting_) {
     const Position& pos = streams_[s].positions[p];
@@ -3444,6 +3505,13 @@ void Core::onRecorded(const Event& e) {
         if (c.state <= ClaimState::Admitted) c.state = ClaimState::Bound;
       });
       break;
+    case Refusal::SourceLost:
+      // Read ahead of its trust (Claim::early), and its maker failed before this was recorded.
+      note(*a, StageNote::Stage::Record, pd.unit, false, "a product it reads failed");
+      cause(*a, Cause::LostSource);
+      tally_.add(&CoreCounters::cold);
+      kill(*a, Death::Affected);
+      break;
     case Refusal::BindNever:
       // Refused for good (the layer's Never: the device's final refusal, or larger than its budget can ever hold).
       note(*a, StageNote::Stage::Record, pd.unit, false, "placement refused for good");
@@ -3663,8 +3731,16 @@ void Core::onSubmitted(const Event& e) {
       ++a->leases;
       emit(x);
     }
-    eachPublished(*a, u, [](Key, Claim& c) {
-      if (c.state <= ClaimState::Bound) c.state = ClaimState::Submitted;
+    // What it read of other frames was readable when it was admitted, so only its own frame can hold its readers back:
+    // its verdict, that of a unit it comes after, and an earlier round's product.
+    const auto& units = a->rounds[en.round].units;
+    u.early = u.spec.unjudged || expectedToStand(*a);
+    if (config_.mutation != Mutation::EarlyBehindJudged) {
+      for (const std::uint32_t before : u.spec.after) u.early &= units[before].early;
+      for (const auto& [key, gen] : a->ownReads) u.early &= readable(claims_.at(key), gen);
+    }
+    eachPublished(*a, u, [&](Key, Claim& c) {
+      if (c.state <= ClaimState::Bound) c.state = ClaimState::Submitted, c.early = u.early;
     });
   }
   for (AttemptId id : seen)
@@ -3716,6 +3792,7 @@ void Core::onSegmentDone(const Event& e) {
   u.retry |= e.retry && !(config_.mutation == Mutation::IgnoreRetry && !u.spec.producer);
   u.reject |= e.reject;
   u.demand = std::max(u.demand, e.demand);
+  if (e.reject) learnHeld(*a, u);
   if (e.holdRefused) u.holdRefused = e.text.empty() ? "a readback hold was refused" : e.text;
   if (e.errors) readCount();
   if (config_.mutation == Mutation::TrustFromHook && e.outcome == Outcome::Completed && !e.retry &&
@@ -3747,6 +3824,7 @@ void Core::onRecordingDone(const Event& e) {
   u.done = true;
   if (e.outcome > u.outcome) u.outcome = e.outcome;
   u.errors += e.errors;
+  if (u.outcome == Outcome::Completed && !u.reject) learnHeld(*a, u);
   if (u.recLive) {
     u.recLive = false;
     liveDown(a->job);
@@ -3757,6 +3835,23 @@ void Core::onRecordingDone(const Event& e) {
     return;
   }
   if (a->phase == Phase::Submitted && a->outstanding.empty()) judge(*a);
+}
+
+// Of a shot, since a cut's first frames may need what no frame before them did.
+void Core::learnHeld(const Attempt& a, const Unit& u) {
+  if (u.spec.unjudged || u.spec.publishes.empty()) return;
+  Stream& st = streams_[a.stream];
+  Stream::Held& h = st.held[std::uint32_t(shotOf(st, a.pos))];
+  if (u.reject) h = {.inARow = 0, .overflowed = true};
+  else h.inARow = std::min(h.inARow + 1, h.overflowed ? config_.standsAfterOverflow : config_.standsAfter);
+}
+
+bool Core::expectedToStand(const Attempt& a) const {
+  const Stream& st = streams_[a.stream];
+  const auto h = st.held.find(std::uint32_t(shotOf(st, a.pos)));
+  const Stream::Held held = h == st.held.end() ? Stream::Held{} : h->second;
+  return held.inARow >= (held.overflowed && config_.mutation != Mutation::AfterOneClean ? config_.standsAfterOverflow
+                                                                                          : config_.standsAfter);
 }
 
 void Core::onSerialFinal(const Event& e) {
@@ -3822,7 +3917,15 @@ void Core::onSerialFinal(const Event& e) {
       if (config_.mutation == Mutation::RetryHidesRejection)
         for (const Effect::Entry& x : s.entries)
           if (x.att == a->id) ownReject |= a->rounds[x.round].units[x.unit].reject || a->rounds[x.round].units[x.unit].retry;
-      if (!ownReject && !config_.keepCleanPackSegments && config_.mutation != Mutation::CommitAfterPackRejection) {
+      if (!ownReject && !config_.keepCleanPackSegments && config_.mutation != Mutation::CommitAfterPackRejection &&
+          config_.mutation != Mutation::LostCommits) {
+        if (rejecting.empty() && config_.mutation != Mutation::LostTeachesAlone) {
+          // Nothing of it was rejected: what one of its frames read was, or will never run.
+          cause(*a, Cause::LostSource);
+          tally_.add(&CoreCounters::cold);
+          kill(*a, Death::Affected);
+          continue;
+        }
         // Alone from now on, so one that overflowed too does so again with nobody beside it, and may retry: only a retry
         // teaches the engine a size, or ends the job of a frame no size helps.
         streams_[a->stream].positions[a->pos].alone = config_.mutation != Mutation::PackedAgain;
@@ -3902,7 +4005,7 @@ void Core::judge(Attempt& a) {
     for (std::uint32_t i = 0; i < r.units.size(); ++i) {
       const Unit& u = r.units[i];
       if (u.demand) a.demands[i] = std::max(a.demands[i], u.demand);
-      if (u.reject)
+      if (u.reject && config_.mutation != Mutation::RejectedReadAgain)
         eachPublished(a, u, [&](Key key, Claim& c) {
           pass(key, c, ClaimState::Failed);
           wakeWaiters(c);
@@ -3914,9 +4017,10 @@ void Core::judge(Attempt& a) {
     // asked now, not only when a last round ends final.
     askTrust(a, std::uint32_t(a.rounds.size() - 1));
     // A producer quarantined with its submission (a pack's rejection) is not trusted: its generation fails, its readers
-    // re-resolve, and the retry produces it again (resolve claims a new generation).
+    // re-resolve, and the retry produces it again (resolve claims a new generation). A clean one that was not asked for,
+    // since something its frame read is not trusted yet, stands: it is asked for as that is (askWaitingTrust).
     for (const Unit& u : r.units)
-      if (!u.trusted && !u.trustAsked)
+      if (!u.trusted && !u.trustAsked && !cleanUnit(u) && config_.mutation != Mutation::RejectedReadAgain)
         eachPublished(a, u, [&](Key key, Claim& c) {
           if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return;
           pass(key, c, ClaimState::Failed);
@@ -3939,7 +4043,7 @@ void Core::judge(Attempt& a) {
     emit(x);
     return;
   }
-  if (failed) {
+  if (failed && config_.mutation != Mutation::LostCommits) {
     // Invalidated with no incident: a source failed or will never run.
     cause(a, Cause::LostSource);
     tally_.add(&CoreCounters::cold);
@@ -3960,7 +4064,6 @@ void Core::judge(Attempt& a) {
           rel.frame = u.frame;
           emit(rel);
         }
-  askTrust(a, std::uint32_t(a.rounds.size() - 1));
   finalCheck(a);
 }
 
@@ -3973,15 +4076,24 @@ bool Core::serialClean(Serial s) const {
   return it->second.outcome == Outcome::Completed || config_.keepCleanPackSegments;
 }
 
+// Its submission ended clean too: one that a pack's rejection ended is quarantined.
+bool Core::cleanUnit(const Unit& u) const {
+  return u.done && u.outcome == Outcome::Completed && !u.retry && !u.reject && !u.errors && serialClean(u.serial);
+}
+
 // Ask trust for the clean producer units of round `ri` (S10): the count interval under interim settlement; at once
 // under final settlement, whose outcome is final.
 void Core::askTrust(Attempt& a, std::uint32_t ri) {
+  // Trust runs along the chain in order: what it made of another frame's product is trusted after that one is. A retry may
+  // read what another frame made of this round's, so what only the retry reads isn't waited for: each would wait for the other.
   Round& r = a.rounds[ri];
+  if (config_.mutation != Mutation::TrustAheadOfSource)
+    for (const auto& [key, gen] : std::span(a.reads).first(config_.mutation == Mutation::TrustByLaterReads ? a.reads.size() : r.reads))
+      if (const Claim& c = claims_.at(key); c.gen != gen || c.state != ClaimState::Trusted) return;
   for (std::uint32_t i = 0; i < r.units.size(); ++i) {
     Unit& u = r.units[i];
     if (u.spec.publishes.empty() || u.trusted || u.trustAsked) continue;
-    if (!u.done || u.outcome != Outcome::Completed || u.retry || u.reject || u.errors) continue;  // not clean
-    if (!serialClean(u.serial)) continue;  // its submission did not end clean (a pack's rejection): quarantined
+    if (!cleanUnit(u)) continue;
     if (config_.settlement == Settlement::Final) {
       // Its outcome is final at its final completion: nothing counted later lands in it (S10 under final settlement).
       u.trusted = true;
@@ -4018,6 +4130,22 @@ void Core::finalCheck(Attempt& a) {
     kill(a, Death::Affected);
     return;
   }
+  bool waits = false;
+  for (const auto& [key, gen] : a.reads) {
+    const Claim& c = claims_.at(key);
+    if ((c.gen == gen && c.state == ClaimState::Trusted) || config_.mutation == Mutation::LostCommits) continue;
+    if (config_.mutation == Mutation::ReadBeforeTrust && c.gen == gen && c.state != ClaimState::Failed &&
+        c.state != ClaimState::Abandoned)
+      continue;
+    if (!readable(c, gen)) {
+      cause(a, Cause::LostSource);
+      kill(a, Death::Affected);
+      return;
+    }
+    waits = true;  // its maker is submitted, so this ends without anything the winner must do
+  }
+  if (waits) return;
+  for (std::uint32_t r = 0; r < a.rounds.size(); ++r) askTrust(a, r);  // what was not asked while a read was not trusted
   for (const Unit& u : round(a).units)
     if (!u.spec.publishes.empty() && !u.trusted) return;
   for (const auto& [key, gen] : a.ownReads) {
@@ -4027,17 +4155,6 @@ void Core::finalCheck(Attempt& a) {
         cause(a, Cause::LostSource);
         kill(a, Death::Affected);
       }
-      return;
-    }
-  }
-  for (const auto& [key, gen] : a.reads) {
-    const Claim& c = claims_.at(key);
-    if (c.gen != gen || c.state != ClaimState::Trusted) {
-      if (config_.mutation == Mutation::ReadBeforeTrust && c.gen == gen && c.state != ClaimState::Failed &&
-          c.state != ClaimState::Abandoned)
-        continue;
-      cause(a, Cause::LostSource);
-      kill(a, Death::Affected);
       return;
     }
   }
@@ -5513,6 +5630,14 @@ bool Core::advance(Attempt& a, bool winner) {
     a.ownReads.clear();
     a.phase = Phase::Candidate;
   }
+  if (a.reresolve && a.phase > Phase::Admitting && a.phase < Phase::Submitted && config_.mutation != Mutation::LossUnheard) {
+    // What it read ahead of its trust is lost. An edit that waits for what an earlier round of it made may keep it from being
+    // submitted, so that isn't left for the layer to say.
+    tally_.add(&CoreCounters::cold);
+    cause(a, Cause::LostSource);
+    kill(a, Death::Cold);
+    return true;
+  }
   switch (a.phase) {
     case Phase::Candidate: {
       // Authorize the new walk only once the failed walk's pins were
@@ -5523,7 +5648,7 @@ bool Core::advance(Attempt& a, bool winner) {
       if (!winner && !mayTake(a, Take::Walk)) return false;
       if (!takeSurface(a, winner)) return false;
       if (!takeSet(a, winner)) return false;
-      if (behindWants(a)) return false;
+      if (behindWants(a) || behindNext(a)) return false;
       a.phase = Phase::Instantiating;
       a.kept.clear();
       a.req = next();
@@ -5554,7 +5679,9 @@ bool Core::advance(Attempt& a, bool winner) {
       bool ready = true;
       for (const auto& [key, gen] : a.reads) {
         Claim& c = claims_.at(key);
-        if (c.gen == gen && c.state == ClaimState::Trusted) continue;
+        // It stays among the waiters, to hear of a failure before it is recorded. One that is to walk again for the trust
+        // waits for that.
+        if (a.walksAgain ? c.gen == gen && c.state == ClaimState::Trusted : readable(c, gen)) continue;
         if (c.gen != gen || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) {
           a.reresolve = true;
           return true;
@@ -5613,8 +5740,14 @@ bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
   if (a && a->death == Death::None &&
       (a->phase >= opens || (config_.mutation == Mutation::WindowOpensAtRetry && a->rounds.size() > 1))) return true;
   for (std::uint32_t p = 1; p < end; ++p)
-    if (const Position& later = st.positions[p]; later.describing || later.described) return true;
+    if (const Position& later = st.positions[p]; later.tried) return true;
   return false;
+}
+
+bool Core::behindNext(const Attempt& a) const {
+  const Stream& st = streams_[a.stream];
+  return config_.firstAlone && !a.pos && a.cls == Class::Master && st.positions.size() > 1 && st.positions[1].describing &&
+         config_.mutation != Mutation::FirstWalksUntold;
 }
 
 // More would wait their turn on the GPU with their memory held, and be thrown away when an author edits. The streams of a
@@ -5677,7 +5810,7 @@ bool Core::passedByStart(const Attempt& a) const {
 
 void Core::startAttempts() {
   // One position: described first, then given an attempt.
-  const auto startAt = [&](JobId jid, std::uint32_t si, std::uint32_t p) {
+  const auto startAt = [&](JobId jid, std::uint32_t si, std::uint32_t p, bool begins = true) {
     Stream& st = streams_[si];
     Position& pos = st.positions[p];
     if (pos.committed || pos.stopped || pos.current || pos.returning) return;
@@ -5694,7 +5827,7 @@ void Core::startAttempts() {
       }
       return;
     }
-    if (behindStart(st, p) || (config_.mutation != Mutation::BeginsPastEnough && enoughBefore(si, p))) return;
+    if (!begins || behindStart(st, p) || (config_.mutation != Mutation::BeginsPastEnough && enoughBefore(si, p))) return;
     Attempt a;
     a.id = ++nextAttempt_;
     a.job = jid;
@@ -5735,19 +5868,28 @@ void Core::startAttempts() {
     return;
   }
   // The nearest to their heads first, whichever stream they are of (enoughBefore).
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> open;  // the streams that have positions to give, and how far each goes
+  struct Open {  // a stream that has positions to give, how many from its head, and how many of them begin
+    std::uint32_t stream = 0, described = 0, begun = 0;
+  };
+  std::vector<Open> open;
   std::uint32_t furthest = 0;
   for (const std::uint32_t si : openStreams_) {
     const Stream& st = streams_[si];
     const Job& j = jobs_.at(st.job);
     if (j.stopped || st.finishing || st.finished) continue;
-    std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
-    if (st.head + 1 < end && !windowOpen(st, end)) end = st.head + 1;
-    if (st.head < end) open.emplace_back(si, end - st.head), furthest = std::max(furthest, end - st.head);
+    const std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
+    if (st.head >= end) continue;
+    const std::uint32_t n = end - st.head;
+    const bool narrow = n > 1 && !windowOpen(st, end);
+    // While the first is alone: a master's next, whose wants it waits for, and the rest once the first is on the GPU, where they
+    // take no thread from it.
+    const Attempt* first = narrow ? attempt(st.positions[0].current) : nullptr;
+    const std::uint32_t told = !narrow || (first && first->phase >= Phase::Submitted) ? n : j.spec.cls == Class::Master ? 2 : 1;
+    open.push_back({si, told, narrow ? 1 : n}), furthest = std::max(furthest, told);
   }
   for (std::uint32_t d = 0; d < furthest; ++d)
-    for (const auto& [si, n] : open)
-      if (d < n) startAt(streams_[si].job, si, streams_[si].head + d);
+    for (const Open& o : open)
+      if (d < o.described) startAt(streams_[o.stream].job, o.stream, streams_[o.stream].head + d, d < o.begun);
 }
 
 void Core::commitHeads() {
@@ -5896,6 +6038,7 @@ void Core::takeOver(Attempt& w, AttemptId victim) {
     pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
     ++c.gen;
     c.state = ClaimState::Claimed;
+    c.early = false;
     c.producer = w.id;
     c.consumers.clear();
     std::erase(c.waiters, w.id);
@@ -6272,6 +6415,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     for (const std::uint64_t s : st.lastRound.share)
       if (s) h(s ^ 0x1a580000ull);
     for (const auto& [shape, n] : st.enough) h(shape ^ std::uint64_t(n) << 32);
+    for (const auto& [shot, held] : st.held) h(0x4e1d000000000000ull | std::uint64_t(shot) << 24 | held.inARow << 1 | held.overflowed);
     h(st.drainReq);
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
@@ -6325,7 +6469,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(a.commitReq);
     h(std::uint64_t(a.surface + 1));
     for (const Round& r : a.rounds) {
-      h(0xabcd);
+      h(0xabcdull | std::uint64_t(r.reads) << 32);
       for (const Unit& u : r.units) {
         h(u.frame);
         if (u.wait == Unit::Wait::Room) {
@@ -6348,6 +6492,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
           u.submitted << 17 | u.done << 18 | u.dropped << 19 | u.retry << 20 | u.reject << 21 | u.trustAsked << 22 |
           u.trusted << 23 | std::uint64_t(u.growDone ? 1 + *u.growDone : 0) << 24 | std::uint64_t(u.outcome) << 28);
         if (!u.holdRefused.empty()) h(0x105e0000ull);
+        if (u.early) h(0x106e0000ull);
         if (u.noLoanAsked && !u.admitted) h(0x105f0000ull);  // from the admission on, its frame's (above)
         h(u.serial);
         h(u.segsDone);
@@ -6377,7 +6522,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   h(genFloor_);
   for (const auto& [k, c] : claims_) {
     h(k);
-    h(c.gen << 8 | std::uint64_t(c.state));
+    h(c.gen << 8 | std::uint64_t(c.state) | std::uint64_t(c.early) << 7);
     h(c.producer);
     for (AttemptId w : c.waiters) h(w);
   }

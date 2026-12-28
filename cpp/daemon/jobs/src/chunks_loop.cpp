@@ -85,6 +85,60 @@ class PartFiles {
 };
 #endif
 
+// Between the engine and the encoder's sink: keeps what each picture is like when it is small, by the frames it stands for.
+class KeepsSmall final : public loop::Sink {
+ public:
+  KeepsSmall(std::shared_ptr<loop::Sink> to, const media::VideoFormat& f)
+      : to_(std::move(to)), across_(loop::places_across(f.width + f.width % 2)), down_(loop::row_bands(f.height + f.height % 2)) {}
+  std::uint32_t ring() const override { return to_->ring(); }
+  bool readsBytes() const override { return to_->readsBytes(); }
+  loop::BytesLayout bytesLayout() const override { return to_->bytesLayout(); }
+  bool takesCounts() const override { return to_->takesCounts(); }
+  std::shared_ptr<gpu::Surface> surface(std::uint32_t index) override { return to_->surface(index); }
+  std::array<std::uint32_t, 2> pictureSize() const override { return to_->pictureSize(); }
+  void onRelease(std::function<void(std::uint32_t)> wake) override { to_->onRelease(std::move(wake)); }
+  void commit(const loop::Output& o) override {
+    {
+      std::lock_guard l(m_);
+      came_.push_back({o.small, o.count});
+    }
+    to_->commit(o);
+  }
+  bool drain() override { return to_->drain(); }
+  std::uint32_t finish() override { return to_->finish(); }
+  std::string failure() const override { return to_->failure(); }
+
+  // The next `count` frames, which have all been committed. None where one's picture is not known: a picture that the loop
+  // shows again says nothing, and is the one before.
+  media::SmallFrames take(std::int64_t count) {
+    std::lock_guard l(m_);
+    media::SmallFrames out(across_, down_);
+    bool known = true;
+    while (count > 0 && !came_.empty()) {
+      Came& c = came_.front();
+      const bool again = !c.small;
+      if (!again) last_ = c.small;
+      const std::uint32_t n = std::uint32_t(std::min<std::int64_t>(c.count, count));
+      known &= last_ && last_->size() == out.size();
+      if (known) out.add(again && out.frames() ? std::span<const std::uint8_t>() : std::span<const std::uint8_t>(*last_), n);
+      count -= n;
+      if ((c.count -= n) == 0) came_.pop_front();
+    }
+    return known && !count ? std::move(out) : media::SmallFrames();
+  }
+
+ private:
+  struct Came {
+    std::shared_ptr<const loop::SmallPicture> small;
+    std::uint32_t count = 0;
+  };
+  const std::shared_ptr<loop::Sink> to_;
+  const std::uint32_t across_, down_;
+  std::mutex m_;
+  std::deque<Came> came_;
+  std::shared_ptr<const loop::SmallPicture> last_;
+};
+
 // The files of a request that names all of them.
 class Listed final : public ChunkSupply {
  public:
@@ -156,8 +210,8 @@ class LoopChunks final : public ChunkPath {
     m_.format = video_format(a.packages[0].facts.rate, *by_.preset->table.settings, a.job);
     m_.format.bits = a.bits, m_.format.output = output_name(a.settings);
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
-    m_.render_epoch = by_.render_epoch;
-    m_.preset_key = by_.preset->key;
+    m_.render_epoch = by_.as_good(by_.render_epoch);
+    m_.preset_key = by_.as_good(by_.preset->key);  // a chunk's name has no epoch
     m_.shader_pack = by_.drawing.registry->content_hash();
     // The configuration that the present renderer's names is the loop's too. Its colour code is the build's, which is in
     // the epoch, and in engine_build where a chunk made elsewhere is judged.
@@ -187,7 +241,7 @@ class LoopChunks final : public ChunkPath {
       for (ChunkFile& f : order.files) f.sources.clear();
       readback(order, files, out);
     });
-    by_.in_steps->tell(d);
+    by_.in_steps->tell(d), grain_.tell(d, by_.light, "frame");
     return made;
   }
 
@@ -195,7 +249,7 @@ class LoopChunks final : public ChunkPath {
     if (a_.sink != "hardware") throw JobError(std::string(a_.job) + ": only the hardware sink takes chunks as they are planned");
     std::vector<ChunkFile*> left;  // that came, and are not whole
     const ChunkCounts made = tried([&](ChunkCounts& out) { hardware(from, left, out); });
-    by_.in_steps->tell(d);
+    by_.in_steps->tell(d), grain_.tell(d, by_.light, "frame");
     return made;
   }
 
@@ -351,11 +405,13 @@ class LoopChunks final : public ChunkPath {
     }
   };
   // With no file yet.
-  Film film(const LoopRequest::Making& by, const loop::Engine& engine, graph::OutputKind kind, std::shared_ptr<source::InSteps> in_steps) const {
+  Film film(const LoopRequest::Making& by, const loop::Engine& engine, graph::OutputKind kind, std::shared_ptr<source::InSteps> in_steps,
+            std::uint32_t sums = 0, std::shared_ptr<graph::PlanMemo> plans = {}) const {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
-    with.kept = g_.overlay, with.kept.refused = refused_, with.whose = by.kept, with.in_steps = std::move(in_steps);
+    with.roots.sums = sums;
+    with.kept = g_.overlay, with.kept.refused = refused_, with.whose = by.kept, with.in_steps = std::move(in_steps), with.plans = std::move(plans);
     return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
   }
   // A frame's description by who has it, or null.
@@ -447,6 +503,67 @@ class LoopChunks final : public ChunkPath {
     out.reused = out.frames - out.rendered;
   }
 
+  // A file with all its light, into a sink of its own: each frame is made one sum of samples after another until it is good enough
+  // (source/sums.h). A frame takes seconds, so nothing is won by the next file's being there already.
+  void lit(const LoopRequest::Making& by, Running& run, ChunkFile& f, const Bring& brought, graph::OutputKind kind, const std::shared_ptr<loop::Sink>& sink) try {
+    if (!f.mixed.empty()) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a passage between two shots");
+    Film first = film(by, run.engine, kind, nullptr, 1);
+    const std::uint32_t count = append(first, f, brought, scenes_, {});
+    const auto of = [&by, &engine = run.engine, &brought, this, file = f, plans = source::plans_of_sums()](graph::OutputKind kind) {
+      return [&by, &engine, &brought, this, file, kind, plans](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
+        ChunkFile own = file;
+        Film one = film(by, engine, kind, by_.in_steps, sums, plans);
+        append(one, own, brought, scenes_, {});
+        return one.source;
+      };
+    };
+    std::vector<bool> has;  // by position, whether it has 3D
+    const auto scene = shot_of(f.package, brought, scenes_, {}).open();
+    for (std::int64_t k = 0; k < f.count; ++k) {
+      if (f.sources[std::size_t(k)] != W::ChunkFrameSource::Rendered) continue;
+      ir::Diagnostics d;
+      const auto shown = scene->describe(f.first + k, by_.blur, d);
+      has.push_back(shown && source::has_3d(*shown));  // what can't be described says so where it is drawn
+    }
+    if (has.size() != count) throw std::logic_error("a file's frames are not its positions");
+
+    // A sink with surfaces of its own has none for a sum: its frames are a job beside the sums'.
+    loop::JobId into = 0;
+    std::shared_ptr<source::SummedSource> shown;
+    std::shared_ptr<loop::Sink> summed = sink;
+    if (sink->ring()) {
+      const auto id = std::make_shared<loop::JobId>(0);
+      shown = std::make_shared<source::SummedSource>(of(kind), count, [&run, id](loop::StreamMore more) { run.extend(*id, more.positions - 1, std::move(more)); });
+      loop::EngineJob job = by_.job_of(by, shown, 0, sink);
+      job.spec.window = by_.window(), job.spec.streams[0].open = true;
+      into = *id = run.add(std::move(job));
+      media::LoopRawSinkOptions o;
+      o.format = m_.format, o.format.bits = 8, o.layout = media::BytesLayout::Rgba8;  // whatever the video has: nobody looks at these
+      o.deliver = [](std::uint32_t, std::span<const std::uint8_t>) { return true; };
+      std::string why;
+      if (!(summed = media::createLoopRawSink(o, &why))) throw JobError(why);
+      kind = graph::OutputKind::Rgba8;
+    }
+    const auto sums = by_.by_sums(by, of(kind), std::move(has), run.engine,
+                                  shown ? [shown](std::uint32_t frame, std::uint32_t n) { shown->whole(frame, n); } : std::function<void(std::uint32_t, std::uint32_t)>());
+    loop::EngineJob job = by_.job_of(by, sums, sums->positions(), summed);
+    job.spec.window = by_.window(), job.spec.streams[0].open = true;
+    const loop::JobId made = run.add(std::move(job));
+    sums->begin([&run, made](loop::StreamMore more) { run.engine.extend(made, 0, std::move(more)); });
+    while (!run.engine.wait(into ? into : made, 200ms)) {
+      run.look();
+      if (into && run.engine.wait(made, 0ms) && run.engine.failure(made) != loop::Failure::None) run.engine.cancel(into);
+    }
+    run.refuse_failure(made);
+    if (into) run.refuse_failure(into);
+    grain_.add(*sums, count);
+    if (sink->finish() != f.count || !sink->failure().empty()) throw JobError("the sink failed: " + sink->failure());
+  } catch (const LoopRefusal& e) {
+    LoopRefusal said(e.what(), f.package, e.of_bits);
+    said.file = &f;
+    throw said;
+  }
+
   // Losslessly, one job a chunk, each into a file of its own muxer.
   void readback(const ChunkOrder& order, Listed& files, ChunkCounts& out) {
     const Bring brought = files.brought();
@@ -459,17 +576,22 @@ class LoopChunks final : public ChunkPath {
       std::string why;
       const std::shared_ptr<loop::Sink> sink = media::createLoopReadbackSink(o, &why);
       if (!sink) throw JobError("no readback sink: " + why);
-      Film one = film(by, run.engine, graph::OutputKind::Rgba8, by_.in_steps);
-      const std::uint32_t positions = append(one, order.files[i], brought, scenes_, described_by(files));
-      const loop::JobId id = run.add(job_of(by, one, positions, sink));
-      run.wait();
-      one.refuse_failure(run, id);
-      if (sink->finish() != order.files[i].count || !sink->failure().empty())
-        throw JobError("the readback sink failed: " + sink->failure());
+      if (by_.light) {
+        lit(by, run, order.files[i], brought, graph::OutputKind::Rgba8, sink);
+      } else {
+        Film one = film(by, run.engine, graph::OutputKind::Rgba8, by_.in_steps);
+        const std::uint32_t positions = append(one, order.files[i], brought, scenes_, described_by(files));
+        const loop::JobId id = run.add(job_of(by, one, positions, sink));
+        run.wait();
+        one.refuse_failure(run, id);
+        if (sink->finish() != order.files[i].count || !sink->failure().empty())
+          throw JobError("the readback sink failed: " + sink->failure());
+      }
       by_.refuse_on_errors();
-      out.frame_bytes_read_on_cpu += std::uint64_t(positions) * media::frameBytes(m_.format, media::BytesLayout::Rgba8);
       order.whole(i);
+      const std::uint64_t before = out.rendered;
       count(order.files[i], out);
+      out.frame_bytes_read_on_cpu += (out.rendered - before) * media::frameBytes(m_.format, media::BytesLayout::Rgba8);
     }
   }
 
@@ -480,6 +602,7 @@ class LoopChunks final : public ChunkPath {
     media::LoopEncoder& encoder;
     PartFiles parts;  // before the sink, which calls it until it has finished
     std::shared_ptr<media::LoopEncoderSink> sink;
+    std::shared_ptr<KeepsSmall> through;  // what the engine is given in its place
     Film film;
     std::vector<ChunkFile*> files;
     loop::JobId id = 0;
@@ -494,6 +617,50 @@ class LoopChunks final : public ChunkPath {
   }
   // Some windows of the engine's: more than it draws before it is given the next file.
   static constexpr std::size_t kLittle = 128;
+
+  // The same with all the light, one file after another.
+  void lit_files(const LoopRequest::Making& by, ChunkSupply& from, std::vector<ChunkFile*> files, std::vector<ChunkFile*>& left, const Bring& brought, ChunkCounts& out) {
+    std::deque<ChunkFile*> next;
+    const auto add = [&](const std::vector<ChunkFile*>& more) {
+      for (ChunkFile* f : more) {
+        next.push_back(f);
+        if (std::ranges::find(left, f) == left.end()) left.push_back(f);
+      }
+    };
+    add(files);
+    std::deque<PartFiles> parts;  // the sinks call them until the engine has let go of its jobs
+    Running run(by_);
+    for (;; add(from.take(next.empty() ? 50ms : 0ms))) {
+      std::size_t rest = 0;
+      for (const ChunkFile* f : next) rest += pictures(*f);
+      from.to_draw(rest);
+      if (next.empty()) {
+        if (from.over() || from.make_room()) return;
+        continue;
+      }
+      ChunkFile& f = *next.front();
+      next.pop_front();
+      PartFiles& part = parts.emplace_back();
+      part.add(f.path);
+      media::LoopEncoderSinkOptions o;
+      o.parts = {std::uint32_t(f.count)};
+      o.bytes = [&part](std::uint32_t k, std::span<const std::uint8_t> b) { part.bytes(k, b); };
+      o.written = [&part](std::uint32_t k) { part.written(k); };
+      std::string why;
+      const auto sink = media::createLoopEncoderSink(g_.encoders[0], o, &why);
+      if (!sink) throw JobError("no hardware sink on this device: " + why);
+      lit(by, run, f, brought, m_.format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface, sink);
+      if (const std::string failure = part.failure(); !failure.empty()) throw JobError(failure);
+      if (part.take().empty()) throw JobError("the hardware sink ended before its file was whole");
+      by_.refuse_on_errors();
+      const media::LoopEncoderStats stats = sink->stats();
+      out.bitstream_bytes += stats.bitstreamBytes;
+      from.whole(f);
+      count(f, out);
+      std::erase(left, &f);
+      if (from.make_room()) return;
+    }
+  }
 
   // The files come while it draws. The jobs' streams stay open until none will.
   void hardware(ChunkSupply& from, std::vector<ChunkFile*>& left, ChunkCounts& out) {
@@ -517,6 +684,7 @@ class LoopChunks final : public ChunkPath {
       by_.let_go();
       if (!open_encoder(&why)) throw LoopRefusal("no hardware sink on this device: " + why, 0, a_.bits == 10);
     }
+    if (by_.light) return lit_files(by, from, std::move(files), left, brought, out);
     if (files.size() > 1 || !from.over()) open_second();
     std::deque<ChunkFile*> next;  // that no encoder has yet
     const auto add = [&](const std::vector<ChunkFile*>& more) {
@@ -537,6 +705,7 @@ class LoopChunks final : public ChunkPath {
       o.written = [&s](std::uint32_t part) { s.parts.written(part); };
       s.sink = media::createLoopEncoderSink(g_.encoders[encoder], o, &why);
       if (!s.sink) throw JobError("no hardware sink on this device: " + why);
+      s.through = std::make_shared<KeepsSmall>(s.sink, m_.format);
       s.film = film(by, run.engine, surface, by_.in_steps);
       return s;
     };
@@ -555,7 +724,7 @@ class LoopChunks final : public ChunkPath {
         starts.erase(starts.begin(), std::ranges::lower_bound(starts, had));
         return run.extend(s.id, had, {.positions = s.positions, .starts = std::move(starts)});
       }
-      loop::EngineJob job = job_of(by, s.film, s.positions, s.sink);
+      loop::EngineJob job = job_of(by, s.film, s.positions, s.through);
       job.spec.window = by_.window();
       job.spec.begun = by_.begun();
       job.spec.streams[0].open = true;
@@ -585,6 +754,7 @@ class LoopChunks final : public ChunkPath {
         for (const std::uint32_t part : s.parts.take()) {
           by_.refuse_on_errors();
           ChunkFile* const f = s.files[part];
+          f->small = s.through->take(f->count);  // the parts come in the stream's order
           from.whole(*f);
           count(*f, out);
           std::erase(left, f);
@@ -664,6 +834,7 @@ class LoopChunks final : public ChunkPath {
   LoopGpu& g_;
   const std::shared_ptr<LastScene> scenes_ = std::make_shared<LastScene>(a_.q.roots.blobs);
   ChunkMaker m_;
+  LightGrain grain_;
   // What its frames had the processor draw, since it was last told.
   const std::shared_ptr<render::coverage2d::ProcessorTally> refused_ = std::make_shared<render::coverage2d::ProcessorTally>();
 };

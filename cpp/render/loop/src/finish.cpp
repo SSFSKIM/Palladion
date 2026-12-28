@@ -53,6 +53,15 @@ struct StorePush {
   std::uint64_t output;
 };
 static_assert(sizeof(StorePush) == shaders::push::finish_store::g::size);
+// The blocks that fused_pass::record pushes, with a Finish's address in the place of the rows.
+static_assert(sizeof(abi::FusedBytes) == shaders::push::finished_bytes::g::size && sizeof(abi::FusedBytes) == shaders::push::finished_squares::g::size);
+static_assert(sizeof(abi::FusedPlanes) == shaders::push::finished_planes::g::size);
+static_assert(offsetof(abi::FusedBytes, rows) == shaders::push::finished_bytes::g::offset::finish);
+static_assert(offsetof(abi::FusedBytes, overlay_tiles) == shaders::push::finished_bytes::g::offset::overlayTiles);
+static_assert(offsetof(abi::FusedBytes, cells) == shaders::push::finished_bytes::g::offset::cells);
+static_assert(offsetof(abi::FusedPlanes, rows) == shaders::push::finished_planes::g::offset::finish);
+static_assert(offsetof(abi::FusedPlanes, cells) == shaders::push::finished_planes::g::offset::cells);
+static_assert(offsetof(abi::FusedPlanes, chroma) == shaders::push::finished_planes::g::offset::chroma);
 
 // finish_picture.slang's flags.
 enum Flag : U { kLight = 1, kFilm = 2, kSpread = 4, kGrade = 8, kWide = 16, kCorners = 32, kShoulder = 64 };
@@ -346,6 +355,7 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
   const TableRow to = c.table(e);
   if (to.bytes.empty()) return 0;
   U use = rest + 1;  // past the row itself
+  static_assert(sizeof *rows == sizeof r.video_rows);
   if (rows) std::memcpy(r.video_rows, rows, sizeof *rows);
   else r.picture = e.handle(c.uses[0][0]);
   r.width = c.width;
@@ -446,7 +456,7 @@ Implementation stored() {
   i.id = "loop.finish";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   std::vector<std::string> pictures = regions::picture_forms();
-  pictures.push_back(kFinishLight), pictures.push_back(kLinedPicture);
+  pictures.push_back(kFinishLight);
   i.forms = {regions::kPackagePicture, "", {pictures, {kGlowSource}, {regions::kOverlay, regions::kOverlayTiled}}};
   add_pipelines(i.exec, i.id);
   const auto module = shaders::finish_store();
@@ -561,7 +571,8 @@ FusedForm composed(FusedOutput o) {
   }
   const std::size_t pipelines = f.exec.pipelines.size();
   add_pipelines(f.exec, f.id);
-  const U first = linear(o) ? 2 : 1, own = planar(o) || linear(o) ? 2 : 1;  // the finish's first slot; the output's uses, last
+  const bool cells = linear(o) || planar(o);
+  const U first = cells ? 2 : 1, own = planar(o) ? 3 : linear(o) ? 2 : 1;  // the finish's first slot; the output's uses, last
   const auto from = [o](const auto& composite) { return linear(o) && composite.inputs[0].at(0).from != decltype(composite.inputs[0].at(0).from)::Absent ? pass::Backdrop::Stored : pass::Backdrop::Read; };
   f.exec.plan = [=](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
@@ -595,7 +606,7 @@ FusedForm composed(FusedOutput o) {
     if (z.error.empty()) z.error = pass::refusal(o, c, true);
     if (!z.error.empty()) return z;
     z.counts = pass::counts(o, c.frame, c.width, c.height);
-    if (linear(o)) z.slots.push_back(row_cells_bytes(pass::cells(from(*c.nodes[0])), c.width, c.height));
+    if (cells) z.slots.push_back(row_cells_bytes(*pass::cells(o, from(*c.nodes[0])), c.width, c.height));
     add_sizes(z, shape_of(*c.nodes[1], first), c.width, c.height);
     return z;
   };
@@ -612,7 +623,7 @@ FusedForm composed(FusedOutput o) {
       return finish_row(c, e, s, row, c.uses.size() - own, &rows);
     });
   };
-  if (linear(o)) f.exec.judge = judge_row_cells;
+  if (cells) f.exec.judge = judge_row_cells;
   return f;
 }
 
@@ -676,11 +687,6 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
   records.name = "glow source", records.kind = gpu::SlotKind::Bytes, records.record_bytes = 12;
   require(r.add_form({kFinishLight, {light, records}, ""}, &error), error);
   require(r.add_form({kGlowSource, {records}, ""}, &error), error);
-  std::vector<Component> lined{light};
-  Component lines = light;
-  lines.usage = gpu::kTexColorTarget | gpu::kTexStorage | gpu::kTexSampled;
-  for (U k = 0; k < kLinedPictures; ++k) lines.name = "lines." + std::to_string(k), lined.push_back(lines);
-  require(r.add_form({kLinedPicture, std::move(lined), ""}, &error), error);
 
   const ProductType table{Domain::Data, Structure::Records, Coverage::None, {}};
   Raster frame;

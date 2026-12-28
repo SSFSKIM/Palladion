@@ -147,24 +147,25 @@ void add_boxes(MeterAsk& ask, std::span<const std::uint32_t> named, const schema
   }
 }
 
-// What shines by itself: a surface with an emission, and light that lies in the air.
+// What shines by itself: a surface with an emission, and a glow round a place, as a lamp or a flame has. A beam (a Cone, a Shaft)
+// is light that things are seen in: it counts with them.
 void add_shining(MeterAsk& ask, const schema::Composition& of, const eval::EvaluatedScene& now, const scene::FrameDescription& d) {
   using P = schema::PropertyId;
   const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));  // what makes light of a radiance (view3d prepare.cpp)
   for (std::uint32_t i = 0; i < of.nodes()->size(); ++i) {
     const eval::EvaluatedNode& n = now.nodes[i];
     const auto* air = of.nodes()->Get(i)->kind_as_Density();
-    if (!n.visible || (air ? air->covers() : of.nodes()->Get(i)->kind_type() != schema::NodeKind::Surface || n.bounds.empty())) continue;
+    const bool beam = air && (air->kind() == schema::DensityKind::Cone || air->kind() == schema::DensityKind::Shaft);
+    if (!n.visible || beam || (air ? air->covers() : of.nodes()->Get(i)->kind_type() != schema::NodeKind::Surface || n.bounds.empty())) continue;
     const auto& c = n[air ? P::LightColor : P::Emission];
     const double light = (.2126 * c[0] + .7152 * c[1] + .0722 * c[2]) * exposure * (air ? n[P::Strength][0] * n.opacity : 1);
     if (!(light > 0)) continue;
     MeterAsk::Shining s{{}, light, air || n.opacity < 1};
     for (int a = 0; a < 3; ++a) {
       double low = n.bounds.min[a], high = n.bounds.max[a];
-      if (air) {  // its shape is that of its own space: a ball round the middle, or what goes along +z from 0 to 1
-        const double wide = std::abs(n.world[std::size_t(a)]) + std::abs(n.world[4 + std::size_t(a)]), on = n.world[8 + std::size_t(a)];
-        const bool goes = air->kind() == schema::DensityKind::Cone || air->kind() == schema::DensityKind::Shaft;
-        low = n.world[12 + std::size_t(a)] - wide + std::min(on, goes ? 0. : -on), high = n.world[12 + std::size_t(a)] + wide + std::max(on, goes ? 0. : -on);
+      if (air) {  // its shape is that of its own space: a ball round the middle
+        const double wide = std::abs(n.world[std::size_t(a)]) + std::abs(n.world[4 + std::size_t(a)]) + std::abs(n.world[8 + std::size_t(a)]);
+        low = n.world[12 + std::size_t(a)] - wide, high = n.world[12 + std::size_t(a)] + wide;
       }
       s.box.min[a] = low - d.scene3->origin[a], s.box.max[a] = high - d.scene3->origin[a];
     }

@@ -111,6 +111,11 @@ typedef struct PldVecTrace {
 /* A picture as shapes. The answer's one part is an SVG file (rust/palladion_vector/src/trace/mod.rs). */
 int32_t pld_vector_trace(const PldVecTrace* request, PldVecAnswer** out);
 
+/* `width` by `height` pixels of a PNG, JPEG, WebP or GIF file, `left` and `top` from its upper left corner, as an SVG's <image> has
+ * them: rows from the top, red, green, blue and straight alpha, `room` bytes in all. PLD_VEC_ERR_UNREADABLE for one that can't
+ * be read or doesn't have them; what `to` holds then is nothing. */
+int32_t pld_vector_read_picture(const uint8_t* file, size_t len, uint32_t left, uint32_t top, uint32_t width, uint32_t height, uint8_t* to, size_t room);
+
 void pld_vector_free(PldVecAnswer* answer);
 
 #ifdef __cplusplus

@@ -122,6 +122,19 @@ struct LoopGpu {
 #endif
 };
 
+/// The loop's device, for a job that computes on it for long beside the frames that others draw (bake.cpp). It is no request
+/// of the loop, which would hold up whoever wants to be alone in it: it has a frame of the device to itself, and holds little.
+/// While there is one, loop_beside is Now.
+class Computing {
+ public:
+  Computing();
+  ~Computing();
+  Computing(const Computing&) = delete;
+  Computing& operator=(const Computing&) = delete;
+  gpu::Device& device;
+  const std::string name;  // the backend, the adapter and its driver
+};
+
 class LoopRequest {
  public:
   enum class For : std::uint8_t { Pictures, Video, Openings };  // the last: pictures without the settings' blur
@@ -142,7 +155,7 @@ class LoopRequest {
   // How motion blur is drawn, and of what (loop_request.cpp, blur_of); the shutter itself is in `blur`.
   struct How { bool two_views = false, only_3d = false; } const how;
   const bool layers;  // whether its frames read kept pictures (loop_request.cpp, keeps_layers)
-  const std::uint32_t samples;  // of all the light (W::RenderSettings::light_samples); 0: as it is drawn otherwise
+  const render::traced::Enough light;  // with all the light, until it is good enough (W::RenderSettings); false: as it is drawn otherwise
   const bool quick;  // quick_light: what is polished mirrors no things
   Drawing& drawing;  // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;
@@ -174,10 +187,13 @@ class LoopRequest {
   // Has the engine give the device back what nobody reads, once the other requests are over. This one may have no job, and
   // asks for the engine again afterwards. False where no request had left anything since it last did.
   bool let_go();
-  // `of`, a source of frames with the first so many of their sums, as the source of them made part by part (source/sums.h). `has`: by
-  // frame, whether it has 3D.
-  std::shared_ptr<render::source::SumsSource> in_parts(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,
-                                                      std::vector<bool> has, render::loop::Engine&) const;
+  // `of`, a source of frames with the first so many of their sums, as the source of them made one sum after another (source/sums.h).
+  // `has`: by frame, whether it has 3D. `whole`: SumsSource::With's.
+  std::shared_ptr<render::source::SumsSource> by_sums(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,
+                                                      std::vector<bool> has, render::loop::Engine&, std::function<void(std::uint32_t frame, std::uint32_t sums)> whole = {}) const;
+  // What a finished picture is named by, its epoch or its preset's key, with how good it is to be where it has all its light. That is in
+  // no product's key: a better one goes on from where another ended.
+  ir::Hash as_good(const ir::Hash&) const;
   static std::uint32_t widest_window();  // a stream's in the engine, on this machine
   std::uint32_t window() const;          // ... of this request: a traced film has as many as it traces at once
   // JobSpec::begun: set where frames are blurred. Each of those holds about a gigabyte at 1080p: more at once keep the
@@ -207,6 +223,22 @@ class LoopRequest {
   const For what_;
   const bool draws_3d_;
   const std::uint64_t errors_;
+};
+
+// How good frames with all of their light have become, of a request.
+class LightGrain {
+ public:
+  float worst = 0, samples = 0;  // of any: off by at most so many codes, and the most samples a pixel
+  void add(const render::source::SumsSource&, std::uint32_t frames);  // once they are given out
+  // Those that aren't what was asked for: how many, the furthest off and the fewest samples. `what`: a "picture" or a "frame".
+  void tell(ir::Diagnostics&, const render::traced::Enough& asked, const std::string& what) const;
+
+ private:
+  struct Left {
+    std::uint32_t frames = 0;
+    float worst = 0, samples = 0;
+  };
+  Left ended_, found_late_;
 };
 
 // What the environment sets for the frame loop, or nothing.
