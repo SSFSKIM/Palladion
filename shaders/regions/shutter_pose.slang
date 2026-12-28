@@ -500,8 +500,11 @@ Middle seenThen<let kind : uint>(uint k, uint tile, float2 at, float t, bool pla
     Middle m;
     m.seen = k;
     m.hit = seenAt(m.seen, tile, at, t, place, starts.solid, m.hides);
-    if (m.hit.any) moved = moved || any(abs(m.hit.at - at) > kStill);
-    else moved = moved || shownAt<0>(r, q, int2(floor(at))).set != kNothing;
+    if (!moved) {
+        // What holds still is seen at its own place, and yet the view's pixel isn't what is seen where something nearer went by there just then.
+        const Shown s = shownAt<0>(r, q, int2(floor(at)));
+        moved = m.hit.any ? any(abs(m.hit.at - at) > kStill) || (s.set != m.hit.set && s.z > m.hit.z) : s.set != kNothing;
+    }
     m.over = Over.Nothing;
     m.layer = noLayer();
     m.near = kNone;
