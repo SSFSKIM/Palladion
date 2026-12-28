@@ -331,7 +331,8 @@ class _Places:
             k = full.argmax(1)
             full = full[i, k]
             face[rows[full]], best[rows[full]] = k[full], 0.0
-            by[rows[full]] = np.stack([1 - v - r, v, r], 2)[i, k][full]
+            v, r = v[i, k][full], r[i, k][full]
+            by[rows[full]] = np.stack([1 - v - r, v, r], 1)
             q, rows = q[~full], rows[~full]
             if not len(rows):
                 continue

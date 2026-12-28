@@ -40,7 +40,7 @@ BESIDE, OTHER, ALIKE = 1.8, .6, 1.9
 #: How much of what touches a part must go where it goes; and what two parts may cost by paint and size alone that are held to be one by all that touches them.
 HELD, KIN = .2, .35
 #: What a part may cost that is a twin of another beside it, and how far it may turn to go behind that.
-TWIN, FOLLOWS = .75, 1.0
+TWIN, FOLLOWS, UPRIGHT = .75, 1.0, .1
 #: So near to where it was, of its length, another thing is there instead of it.
 NEARBY = .6
 #: How many of the other's parts are looked at for each, how many ways turned, how many beside it, and how often it is passed on, and all of it gone through.
@@ -260,8 +260,8 @@ class Turned(NamedTuple):
     begins: np.ndarray
 
 
-def lies(a: np.ndarray, b: np.ndarray, closed: bool, ways: int = WAYS) -> Turned:
-    """All lines `a` (n x TOLD, complex) laid on all lines `b`, the best few ways of each two: arrays n x m x ways."""
+def lies(a: np.ndarray, b: np.ndarray, closed: bool, ways: int = WAYS, upright: float = 0.0) -> Turned:
+    """All lines `a` (n x TOLD, complex) laid on all lines `b`, the best few ways of each two: arrays n x m x ways. `upright`: how much worse it may lie to be turned half round less."""
     p, q = a.mean(1), b.mean(1)
     a, b = a - p[:, None], b - q[:, None]
     much, more = (np.abs(a) ** 2).sum(1), (np.abs(b) ** 2).sum(1)
@@ -271,14 +271,16 @@ def lies(a: np.ndarray, b: np.ndarray, closed: bool, ways: int = WAYS) -> Turned
     else:
         c = np.stack([np.conj(a) @ b.T, np.conj(a) @ b[:, ::-1].T], 2)
     good = np.abs(c) / np.sqrt(np.maximum(much[:, None] * more[None], 1e-30))[..., None]
-    if closed:
+    if upright:
+        k = (good - upright * np.abs(np.angle(c)) / math.pi).argmax(2)[..., None]
+    elif closed:
         peak = (good >= np.roll(good, 1, 2)) & (good >= np.roll(good, -1, 2))
         rank = np.where(peak, good, good - 2.0)
         k = np.argsort(-rank, axis=2)[:, :, :ways]
     else:
         k = np.broadcast_to(np.arange(2), (*c.shape[:2], 2))
     got = np.take_along_axis(good, k, 2)
-    peaks = np.take_along_axis(rank, k, 2) > 0 if closed else np.ones_like(got, bool)
+    peaks = np.take_along_axis(rank, k, 2) > 0 if closed and not upright else np.ones_like(got, bool)
     off = np.sqrt(np.maximum(1 - got ** 2, 0))
     return Turned(np.take_along_axis(c, k, 2) / np.maximum(much, 1e-30)[:, None, None], p, q, np.where(peaks, off, 9.0), k / n if closed else k.astype(float))
 
@@ -339,30 +341,32 @@ def _twins(sides: tuple[Looks, Looks], of: int, pairs: list, turns: list, costs:
         much = np.array([look.parts[k].much for k in group])
         if len(group) < 2 and much[0] < .01 * sum(p.much for p in look.parts):
             continue
-        fit = lies(*(np.stack([even(look.parts[k].line, look.parts[k].closed) for k in x]) for x in (group, mine)), True)
-        cost, back = np.full((len(group), len(mine)), 9.0), fit.off.argmin(2)
-        for a, k in enumerate(group):
-            for b, m in enumerate(mine):
-                p, q = look.parts[k], look.parts[m]
-                if p.closed == q.closed and p.plain == q.plain and bool(p.wide) == bool(q.wide):
-                    cost[a, b] = 2 * float(np.abs(p.colour - q.colour).max()) + abs(math.log(p.much / q.much)) + .5 * min(float(fit.off[a, b, back[a, b]]), 1) + .1 * abs(k - m) / len(look.parts)
-        i, j = linear_sum_assignment(cost)
-        good = cost[i, j] < TWIN
-        if much[i[good]].sum() < .8 * much.sum():
-            continue
-        its = [(group[a], has[mine[b]], a, b) for a, b in zip(i[good], j[good])]
-        to = [pairs[k][1 - of] for _, k, *_ in its]
-        turn = [turns[k] if of == 0 else 1 / turns[k] for _, k, *_ in its]
-        z = [fit.turn[a, b, back[a, b]] * t for (*_, a, b), t in zip(its, turn)]
-        w = np.array([look.parts[k].much for k, *_ in its])
-        whole = np.angle(np.sum(w * np.array([x / abs(x) for x in z])))
-        if abs(whole) > FOLLOWS or w[np.abs(np.angle(np.array(z) * np.exp(-1j * whole))) > FOLLOWS].sum() > .1 * w.sum():
-            continue
-        for x, (order, j) in enumerate(sorted(zip([k for k, *_ in its], range(len(its))))):
-            behind[len(pairs)] = 1 - of, min(to) - 1 + (x + 1) / (len(its) + 1)
-            pairs.append((order, to[j]) if of == 0 else (to[j], order))
-            turns.append(complex(z[j] if of == 0 else 1 / z[j]))
-            costs.append(0.0)
+        for upright in (0.0, UPRIGHT):  # as they lie best, or the same way up
+            fit = lies(*(np.stack([even(look.parts[k].line, look.parts[k].closed) for k in x]) for x in (group, mine)), True, upright=upright)
+            cost, back = np.full((len(group), len(mine)), 9.0), fit.off.argmin(2)
+            for a, k in enumerate(group):
+                for b, m in enumerate(mine):
+                    p, q = look.parts[k], look.parts[m]
+                    if p.closed == q.closed and p.plain == q.plain and bool(p.wide) == bool(q.wide):
+                        cost[a, b] = 2 * float(np.abs(p.colour - q.colour).max()) + abs(math.log(p.much / q.much)) + .5 * min(float(fit.off[a, b, back[a, b]]), 1) + .1 * abs(k - m) / len(look.parts)
+            i, j = linear_sum_assignment(cost)
+            good = cost[i, j] < TWIN
+            if much[i[good]].sum() < .8 * much.sum():
+                continue
+            its = [(group[a], has[mine[b]], a, b) for a, b in zip(i[good], j[good])]
+            to = [pairs[k][1 - of] for _, k, *_ in its]
+            turn = [turns[k] if of == 0 else 1 / turns[k] for _, k, *_ in its]
+            z = [fit.turn[a, b, back[a, b]] * t for (*_, a, b), t in zip(its, turn)]
+            w = np.array([look.parts[k].much for k, *_ in its])
+            whole = np.angle(np.sum(w * np.array([x / abs(x) for x in z])))
+            if abs(whole) > FOLLOWS or w[np.abs(np.angle(np.array(z) * np.exp(-1j * whole))) > FOLLOWS].sum() > .1 * w.sum():
+                continue
+            for x, (order, j) in enumerate(sorted(zip([k for k, *_ in its], range(len(its))))):
+                behind[len(pairs)] = 1 - of, min(to) - 1 + (x + 1) / (len(its) + 1)
+                pairs.append((order, to[j]) if of == 0 else (to[j], order))
+                turns.append(complex(z[j] if of == 0 else 1 / z[j]))
+                costs.append(0.0)
+            break
 
 
 def _instead(sides: tuple[Looks, Looks], pairs: list, turns: list, costs: list, behind: dict) -> None:

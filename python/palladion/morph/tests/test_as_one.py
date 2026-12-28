@@ -18,7 +18,8 @@ from palladion.core import nodes as N
 from palladion.expr import Expr
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.morph.as_one import drawn as D
-from palladion.morph.as_one.stage import Curve, ring_verbs, stage
+from palladion.morph.as_one.figure import Figure
+from palladion.morph.as_one.stage import Curve, between, ring_verbs, shares, stage
 
 ROOT = Path(__file__).resolve().parents[4]
 HEAD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">'
@@ -260,6 +261,114 @@ def test_marks_make_one_thing_of_two_that_lie_far_apart(art):
     assert Pair(a, b, marks).curve.one
 
 
+# -- poses of one figure ----------------------------------------------------------------------------------------
+class Poses:
+    """Two poses as `between` takes them over: `at(k, r)`: where the outline of the `k`th part of the first is at a share of the way."""
+
+    def __init__(self, a, b, same=(), names=({}, {})):
+        self.figure = f = between(drawn(a), drawn(b), (), same, names)
+        assert isinstance(f, Figure) and f.weak is None
+        self.of = {i: k for k, (i, _) in enumerate(f.got.pairs)}
+
+    def at(self, k: int, r: float) -> np.ndarray:
+        m = self.figure.moved
+        s = m.limbs[self.of[k]].strands[0]
+        return np.einsum("nkd,k->nd", m.told[s.at:s.at + len(s.ends[0])], np.array(shares(r, m.shares), float))
+
+    def shows(self, r: float, n: int = 240) -> np.ndarray:
+        return D.Drawn([(self.figure.stage(r), D.STILL, 1.0)], number, D.line_of, None, values)(np.array([-3.0, -3.0]) + self.figure.middles[0], 6 / n, (n, n))
+
+
+LEGS, COAT, ARM, HAND, HEAD_ = range(5)
+WAY = np.linspace(0, 1, 9)
+
+
+@pytest.fixture(scope="module", params=[((300, 60), 25), ((300, 60), 80), ((150, 150), -30)], ids=["leans", "falls", "crosses"])
+def poses(art, request):
+    return Poses(art(boy((262, 195))), art(boy(*request.param)))
+
+
+def test_every_part_of_a_figure_is_met_in_its_other_pose(poses):
+    assert sorted(poses.figure.got.pairs) == [(k, k) for k in range(7)] and not poses.figure.riders
+
+
+def test_a_limb_keeps_its_length_and_a_head_its_roundness_and_they_stay_joined(poses):
+    long = lambda x: np.linalg.norm(np.diff(x, axis=0), axis=1).sum()  # noqa: E731
+    arms = [long(poses.at(ARM, r)) for r in WAY]
+    shorter, longer = sorted((arms[0], arms[-1]))  # the two are not drawn quite as long
+    assert .97 * shorter < min(arms) and max(arms) < 1.03 * longer
+    for r in WAY:
+        head = poses.at(HEAD_, r)
+        middle = head.mean(0)
+        round_ = np.linalg.norm(head - middle, axis=1)
+        assert round_.std() < .01 * round_.mean()
+        eyes = [poses.at(k, r).mean(0) for k in (5, 6)]
+        assert all(np.linalg.norm(e - middle) < .6 * round_.mean() for e in eyes)
+        hand, end = poses.at(HAND, r).mean(0), poses.at(ARM, r)[-1]
+        assert np.linalg.norm(hand - end) < .03  # where the arm ends
+
+
+def test_the_gap_between_two_legs_stays_open(poses):
+    from palladion.morph.laid.outline import area
+
+    much = [abs(area(poses.at(LEGS, r))) for r in WAY]
+    assert min(much) > .95 * much[0] and max(much) < 1.05 * much[0]
+
+
+def test_its_colours_are_those_of_the_drawing_all_the_way(poses):
+    paints = np.array([[int(c[k:k + 2], 16) / 255 for k in (0, 2, 4)] for c in ("3f4b74", "d24c40", "b33f36", "e8b088", "222222")])
+    for r in (.25, .5, .75):
+        look = poses.shows(r)
+        there = look[..., 3] > .99
+        off = np.abs(look[there][:, None, :3] - paints).max(2).min(1)
+        assert (off < .01).mean() > .96  # but for the edges between them
+
+
+def test_it_moves_without_a_jump(poses):
+    at = np.array([np.concatenate([poses.at(k, r) for k in range(7)]) for r in np.linspace(0, 1, 49)])
+    steps = np.linalg.norm(np.diff(at, axis=0), axis=2)
+    assert np.abs(np.diff(steps, axis=0)).max() < .1 * steps.max()
+
+
+def limbs(arm: str, before: bool, more: str = "") -> str:
+    """A coat with an arm behind or before it."""
+    its = [f'<path fill="none" stroke="#3a6ea5" stroke-width="22" stroke-linecap="round" d="{arm}"/>', '<rect x="150" y="100" width="90" height="140" fill="#d24c40"/>']
+    return HEAD + '<rect x="160" y="230" width="70" height="60" fill="#333"/>' + more + "".join(its[::-1] if before else its) + '<circle cx="195" cy="72" r="28" fill="#e8b088"/></svg>'
+
+
+def test_an_arm_from_behind_comes_before_while_it_lies_over_least(art):
+    one = Poses(art(limbs("M165 115 L110 190", False)), art(limbs("M165 115 L230 180", True)))
+    arm = next(k for k, p in enumerate(one.figure.looks[0].parts) if p.wide)
+    twice = [fade for what, fade in one.figure.order if what == one.of[arm]]
+    assert len(twice) == 2 and {f[0] for f in twice} == {0, 1} and twice[0][1] == twice[1][1]
+    blue = lambda r: ((np.abs(one.shows(r)[..., :3] - (58 / 255, 110 / 255, 165 / 255)).max(2) < .02)).sum()  # noqa: E731
+    much = [blue(r) for r in (0.0, .9, 1.0)]
+    assert much[1] > 1.1 * much[0] and abs(much[1] - much[2]) < .1 * much[2]
+
+
+def test_a_leg_that_one_drawing_hides_comes_out_from_behind_its_twin(art):
+    leg = lambda x: f'<path fill="#333" d="M185 230 L215 230 L{x + 14} 292 L{x - 14} 292 Z"/>'  # noqa: E731
+    body = '<rect x="160" y="100" width="80" height="140" fill="#d24c40"/><circle cx="200" cy="72" r="28" fill="#e8b088"/></svg>'
+    one = Poses(art(HEAD + leg(200) + body), art(HEAD + leg(160) + leg(240) + body))
+    assert len(one.figure.got.pairs) == 4 and len(one.figure.got.behind) == 1 and not one.figure.riders
+
+
+def test_two_things_are_no_figure(art):
+    assert all(isinstance(between(drawn(art(a)), drawn(art(b)), (), (), ({}, {})), Curve) for a, b in ((CLOUD, SHIP), (OWL, SHIP), (MARK, SHIP)))
+
+
+def test_what_alone_is_alike_does_not_melt(art):
+    """A star of five and one of five that is slimmer keep their points; a cloud and a ship have none in common."""
+    def star(small: int, colour: str) -> str:
+        at = [(200 + (120 if k % 2 == 0 else small) * np.sin(np.pi * k / 5), 150 - (120 if k % 2 == 0 else small) * np.cos(np.pi * k / 5)) for k in range(10)]
+        within = f'<circle cx="200" cy="150" r="{small * .7:.0f}" fill="#111"/>' if small > 60 else '<rect x="196" y="60" width="8" height="150" fill="#ffe"/>'
+        return HEAD + f'<path fill="{colour}" d="M' + " L".join(f"{x:.1f} {y:.1f}" for x, y in at) + f' Z"/>{within}</svg>'
+
+    far = lambda c, r: np.linalg.norm(c.at(0, r) - c.at(0, r).mean(0), axis=1).max()  # noqa: E731
+    stars = Pair(art(star(50, "#d24c40")), art(star(80, "#2f9e58"))).curve
+    assert not stars.one and far(stars, .5) > .93 * far(stars, 0.0)
+
+
 # -- in a film ------------------------------------------------------------------------------------------------
 def _exe(name: str, *where: str) -> str:
     exe = (name == "pld-ir" and os.environ.get("PALLADION_PLD_IR")) or str(ROOT.joinpath("build", "release", *where, name))
@@ -316,23 +425,28 @@ def scene_of(*on):
     return s
 
 
-def ends(art, k=.8):
-    return art(CLOUD).scale(k).move_to([-3, 0, 0]), art(SHIP).scale(k).move_to([3, .5, 0])
+def ends(art, k=.8, two=(CLOUD, SHIP)):
+    return art(two[0]).scale(k).move_to([-3, 0, 0]), art(two[1]).scale(k).move_to([3, .5, 0])
+
+
+#: Of two things, which melt; and of one figure, whose parts go over each by itself.
+BOTH = pytest.mark.parametrize("two", [(CLOUD, SHIP), (boy((262, 195)), boy((300, 60), 25))], ids=["things", "poses"])
 
 
 def middle(h) -> list:
     return [h.live.get_center()[k] for k in (0, 1)]
 
 
+@BOTH
 @pytest.mark.parametrize("form", [P.Transform, P.ReplacementTransform])
-def test_its_first_picture_is_the_one_and_its_last_the_other(art, tmp_path, form):
-    a, b = ends(art)
+def test_its_first_picture_is_the_one_and_its_last_the_other(art, tmp_path, form, two):
+    a, b = ends(art, two=two)
     s = scene_of(a)
     s.wait(.2)
     s.play(form(a, b, as_one=True), run_time=1, rate_func=P.linear)
     s.wait(.2)
     film = Film(s, tmp_path)
-    for frames, h in (((3, 4), ends(art)[0]), ((24, 26), ends(art)[1])):
+    for frames, h in (((3, 4), ends(art, two=two)[0]), ((24, 26), ends(art, two=two)[1])):
         still = scene_of(h)
         still.wait(.2)
         still = Film(still, tmp_path).picture(1)
@@ -342,9 +456,27 @@ def test_its_first_picture_is_the_one_and_its_last_the_other(art, tmp_path, form
         assert off[1 if frames[0] == 3 else 0].max() < .06  # and beside that, but for the last bit of its edge
 
 
-def test_a_frame_alone_is_the_films_and_a_second_compile_writes_the_same(art, tmp_path):
+@pytest.mark.parametrize("form", [P.Transform, P.ReplacementTransform])
+def test_what_is_under_way_is_not_cut_off_where_a_page_ends(art, tmp_path, form):
+    out = [boy((470, 60)), boy((460, 180), 10)]  # both reach beyond the page
+    a, b = ends(art, two=out)
+    s = scene_of(a)
+    s.play(form(a, b, as_one=True), run_time=1, rate_func=P.linear)
+    s.wait(.2)
+    s.play((a if form is P.Transform else b).animate.shift([-1, 0, 0]), run_time=.2)
+    s.wait(.1)
+    film = Film(s, tmp_path)
+    much = [(film.picture(f, 320)[..., :3].max(2) > .02).sum() for f in (0, 1, 10, 19, 21, 28)]
+    assert min(much) > .9 * min(much[0], much[-1])
+    still = scene_of(ends(art, two=out)[1].shift([-1, 0, 0]))
+    still.wait(.2)
+    assert np.abs(film.picture(28) - Film(still, tmp_path).picture(1)).max() < .02
+
+
+@BOTH
+def test_a_frame_alone_is_the_films_and_a_second_compile_writes_the_same(art, tmp_path, two):
     def made():
-        a, b = ends(art)
+        a, b = ends(art, two=two)
         s = scene_of(a)
         s.play(P.Transform(a, b, as_one=True), a.animate.rotate(.5), run_time=.5)
         return s
@@ -391,9 +523,10 @@ def test_what_follows_it_goes_along_without_a_jump(art, tmp_path):
     assert np.linalg.norm(np.diff(x, axis=0), axis=1).max() < 1.4 * np.linalg.norm(x[-1] - x[0]) / 20
 
 
+@BOTH
 @pytest.mark.parametrize("form", [P.Transform, P.ReplacementTransform])
-def test_one_that_begins_inside_another_goes_on_from_there(art, tmp_path, form):
-    a, b = ends(art)
+def test_one_that_begins_inside_another_goes_on_from_there(art, tmp_path, form, two):
+    a, b = ends(art, two=two)
     c = art(MARK).scale(.8).move_to([0, 2, 0])
     s = scene_of(a)
     first = form(a, b, as_one=True, run_time=1, rate_func=P.linear)
@@ -409,8 +542,9 @@ def test_one_that_begins_inside_another_goes_on_from_there(art, tmp_path, form):
     assert steps[2] < 2 * np.median(steps)  # from frame 9 to 10, on which the second begins
 
 
-def test_one_drawing_shows_at_a_time_and_a_rate_that_comes_back_gives_it_back(art, tmp_path):
-    a, b = ends(art)
+@BOTH
+def test_one_drawing_shows_at_a_time_and_a_rate_that_comes_back_gives_it_back(art, tmp_path, two):
+    a, b = ends(art, two=two)
     s = scene_of(a)
     s.wait(.2)
     s.play(P.Transform(a, b, as_one=True, rate_func=P.there_and_back), run_time=1)
@@ -419,13 +553,14 @@ def test_one_drawing_shows_at_a_time_and_a_rate_that_comes_back_gives_it_back(ar
     assert np.abs(film.picture(26) - film.picture(1)).max() == 0
 
 
-def test_a_colour_and_an_opacity_given_meanwhile_and_after_hold(art, tmp_path):
-    a, b = ends(art)
+@BOTH
+def test_a_colour_and_an_opacity_given_meanwhile_and_after_hold(art, tmp_path, two):
+    a, b = ends(art, two=two)
     s = scene_of(a)
     s.play(P.Transform(a, b, as_one=True), a.animate.set_fill("#30a050"), run_time=1)
     s.play(a.animate.set_opacity(.5), run_time=.5)
     s.wait(.1)
-    want = ends(art)[1].set_fill("#30a050").set_opacity(.5)
+    want = ends(art, two=two)[1].set_fill("#30a050").set_opacity(.5)
     still = scene_of(want)
     still.wait(.2)
     assert np.abs(Film(s, tmp_path).picture(31) - Film(still, tmp_path).picture(1)).max() < .02
@@ -600,9 +735,12 @@ def test_what_is_given_wrong_is_refused_where_it_is_written(art):
     assert P.Transform(a, b, same=["head"]).as_one is True
 
 
-def test_a_weak_pair_is_said_once_and_marks_mend_it(art):
+def test_a_weak_pair_is_said_once(art):
+    def one(lean) -> str:  # all of one shape: it has no parts that could be met
+        return HEAD + f'''<g transform="rotate({lean} 200 270)"><path id="all" fill="#3f4b74" d="M165 280 L160 120 L90 60 L105 45 L180 95 L180 40 L220 40 L220 95 L240 120 L300 195 L280 210 L236 160 L240 280 L212 280 L200 215 L190 280 Z"/></g></svg>'''
+
     def warned(**given) -> list:
-        a, b = art(boy((262, 195))), art(boy((262, 195), 40))
+        a, b = art(one(0)), art(one(70))
         s = scene_of(a)
         s.play(P.Transform(a, b, **given))
         with warnings.catch_warnings(record=True) as got:
@@ -613,7 +751,15 @@ def test_a_weak_pair_is_said_once_and_marks_mend_it(art):
 
     said = warned(as_one=True)
     assert len(said) == 1 and "same=" in said[0]
-    assert warned(same=["head", "hand", "legs"]) == []
+
+
+def test_poses_need_no_marks(art):
+    a, b = art(boy((262, 195))), art(boy((262, 195), 40))
+    s = scene_of(a)
+    s.play(P.Transform(a, b, as_one=True))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        s.to_wire()
 
 
 def test_a_shape_without_the_word_goes_part_by_part_as_before():

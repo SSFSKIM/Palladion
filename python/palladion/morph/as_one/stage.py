@@ -473,6 +473,8 @@ class _Side:
 
     def far(self, weights: list, moves, name: str, much, which: int, blend: int = fb.BlendMode.PlusLighter) -> list[N.LinearPath]:
         """A shape painted with one of the drawing's pictures (`_Bent.shades`), by so much; twice where that goes over into another."""
+        if not weights:
+            return []
         shares = [much]
         if len(self.paints) > 1:
             over = self.drawing.after[1]

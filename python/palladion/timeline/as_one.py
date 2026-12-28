@@ -110,6 +110,7 @@ class One(Shape):
     built: bool = False
     stage: object = None  # a leaf of the stage
     made: object = None  # the stage
+    cuts: list = field(default_factory=list)  # what cuts all that is in the host, the edge of a page
     amid: object = None  # the change before this one, on whose way it begins
 
     # -- what the others ask (`Shape`) ---------------------------------------------------------------
@@ -184,7 +185,11 @@ class One(Shape):
         self.seen = [{id(n): k for n in its if (k := S.drawing(n, item)) is not None and k != nothing(n)} for its in self.leaves]
         for n in self.nodes:
             S._movers.setdefault(id(n), []).append(self)
+        self.cuts = [n for n in host.children if n.group_part in (fb.Part.Clip, fb.Part.Mask)]
+        those = {id(x) for n in self.cuts for x in _subtree(n)}
         for n in self.leaves[mine]:
+            if id(n) in those:  # one that draws nothing would cut off all that is under way, which is in the same group (`_uncut`)
+                continue
             its = S._of.get(id(n), ())
             new = bool(its) and its[0].turn and not its[0].own  # it came with a change, and is no leaf the object was made with
             on_way = self.amid is not None and self.drawer == "source"
@@ -603,9 +608,17 @@ class One(Shape):
                 n.site = self.item.site
                 self._turn(n, 1.0, 0.0 if r == 1.0 or r == 0.0 and self.amid is None or not self.stays else 1.0)
                 self.stage = n
+        self._uncut()
         if self.lands:
             self._settle(second)
         self._by_choice()
+
+    def _uncut(self) -> None:
+        """Nothing under way is cut off at the edge of the one drawing's page: what cuts that is there while the drawing itself shows."""
+        r = self.at(self.moving)
+        own = X.where(r == 0.0, 1.0, 0.0) if self.drawer == "source" else X.where(r == 1.0, 1.0, 0.0)
+        for n in self.cuts:
+            n.visible = n.visible * own
 
     def _by_choice(self) -> None:
         """What is in the room is there or not by its leaves' `choice`, whatever puts the object on the screen or takes it off."""
