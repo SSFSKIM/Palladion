@@ -689,7 +689,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
     std::ranges::fill(many, 0);
     for (const auto& [tile, k] : met) a.met[at[tile] + many[tile]++] = k;
   }
-  const bool shared = step && steps[step - 1].step == step;  // the middle of several has one of them before it
+  const bool shared = a.shared = step && steps[step - 1].step == step;  // the middle of several has one of them before it
   for (U y = 0; y < down && !a.nothing; ++y)
     for (U x = 0; x < a.across; ++x) {
       if (walked[std::size_t(y) * a.across + x]) continue;
@@ -729,7 +729,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
   }
   const Across way(own, e, relative(*marks.front().of, d.scene3->origin, read, step), 1);
   a.middle = middle_of(marks, d, own, read);
-  if (by.slabs > 1) {
+  {
     Slabs all{.deep = own.perspective, .least = least_of(of)};
     bool inside = false;
     for (const Marks& one : marks) {
@@ -937,7 +937,7 @@ void put_instant(const scene::FrameDescription& d, const AirPicture& p, const In
     const BodyArea& a = bodies[i];
     const auto word = [](U v) { return std::bit_cast<float>(v); };
     put_layer({{a.near, a.octaves(), a.far}, 5u | (a.covers ? 1u << 8 : 0u) | (a.domain == schema::RadiometricDomain::DisplayReferred ? 1u << 9 : 0u),
-               1.f / float(a.divide), word(first_body + i), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
+               1.f / float(a.divide), word(first_body + i | a.walked << 12), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
   }
   for (std::size_t i = 0; i < order.size(); ++i) {
     Map m = place(i);

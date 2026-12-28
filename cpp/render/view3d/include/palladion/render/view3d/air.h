@@ -77,12 +77,14 @@ struct BodyArea {
   std::vector<bool> shows;             // the air's tiles (abi::kAirTile) that ask it
   /// A walk serves several steps of the shutter where it may: that of `step`, whose picture is `wide` times as wide and high as
   /// the view's. `way`: from the reading step's place and distance to its (air.slang, BodyWay), with `middle`, how far away the
-  /// middle of it is there; 0: the walk is the step's own. By `slabs` between two distances of the reading step, each by its
-  /// middle's place, where one place for all of it would miss (served_by_one).
+  /// middle of it is there; 0: the walk is the step's own. It may lie between two distances of the reading step, and is read by up to `slabs`,
+  /// each by its middle's place, where one place for all of it would miss (served_by_one).
   std::uint32_t step = 0;
   double wide = 1, middle = 0, way[3][4] = {}, from = 0, to = 0;
   std::uint32_t slabs = 1;
+  bool shared = false;                 // more than one step reads it
   std::uint64_t places() const { return (std::uint64_t(tiles) + 7) / 8 * 32; }  // bytes, before the first record
+  std::uint64_t bytes() const { return places() + walked * kBodyTileBytes + (std::uint64_t(tiles) + 7) / 8 * 32; }  // in all, with where in each tile it lies
   float octaves() const;               // of each of the 65535 steps from near to far
 };
 /// Of a frame, an element for each of a view's bodies; of the clouds, those that are light in the scene before those that are
