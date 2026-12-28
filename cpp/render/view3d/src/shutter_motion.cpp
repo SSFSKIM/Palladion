@@ -31,7 +31,7 @@ constexpr const char* kNames[] = {"clear.lists", "clear.kinds", "copy.lists", "c
 enum Pipeline : U { CsMoved, CsRefs, CsSearch, CsCount, CsOpen, CsGlassMotion, CsTold, Tiles, DrawShape = Tiles + tile_sort::kPipelines, DrawShapeCopies };
 
 struct Asked {
-  bool later, shapes, glass, told;  // later: the second view; told: answers lie beside each other
+  bool later, shapes, glass, told;  // later: the second view; told: some shaders' answers alone may want the second view
   std::vector<Pass> order() const {
     std::vector<Pass> out;
     if (later) out = {CopyLists, CopyKinds};
@@ -130,14 +130,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
         if (a.later) p.uses.push_back({first(ViewTiles), Read, indirect});
         return p;
       }
-      case Tell: {
-        auto p = compute({own(Chunks, Read, cs), product(ViewLists, ReadWrite, cs)}, 1, 200'000);
-        for (U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) p.uses.push_back({SlotRef::input(Seen, 0, component), Read, cs});
-        for (std::int32_t k : {0, 1})
-          for (U component : {MaterialsFirst, MaterialsRest}) p.uses.push_back({SlotRef::input(Answers, k, component), Read, cs});
-        shape_uses(p, nodes.front(), cs);
-        return p;
-      }
+      case Tell: return compute({{SlotRef::input(Answers, 0, MaterialsTold), Read, cs}, product(ViewLists, ReadWrite, cs)}, 1, 1'000);
       case MoveGlass: {
         auto p = compute({own(Motions, Read, cs), product(ViewLists, ReadWrite, cs), {layer(GlassTiles), Read, indirect}, {layer(GlassNear), Read, cs}, product(ViewMotion, Read, cs),
                           product(ViewGlass, ReadWrite, cs)}, 1, 100'000);
@@ -181,7 +174,7 @@ std::string mismatch(const SizeContext& c) {
   if (!overlays_fit(p[Overlays].u)) return "the shutter takes one overlay, or two, four or eight";
   const auto& inputs = c.nodes.front()->inputs;
   if (inputs[Seen].size() != 1 || inputs[Layer].size() != has_layer(c.frame)) return "the shutter's motion takes one view, and its transparent layer where the frame has any";
-  if (!inputs[Answers].empty() && (inputs[Answers].size() != 2 || inputs.size() > First)) return "a shutter's first view is told its shaders' answers at both moments, or neither's";
+  if (inputs[Answers].size() != (inputs.size() > First ? 0 : !f.producers.shutter->repainted.empty())) return "the shutter's first view is told what its shaders answer, where their numbers alone may change it, and no other is";
   if (inputs[Formulas].size() != view->view3d.products()) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
@@ -198,7 +191,7 @@ Sizes sizes(const SizeContext& c, bool shapes) {
   s.slots.assign(shapes ? kAll : kRigid, 0);
   s.extents.assign(s.slots.size(), {0, 0});
   s.slots[Motions] = motion_bytes(data, a.later);
-  s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks) + (a.later ? 0 : data.paint[0].size() + data.repainted.size())) * 4;
+  s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks) + (a.later ? 0 : data.paint[0].size())) * 4;
   s.slots[Values] = sizeof(Params) + (a.later ? 0 : data.swept.size() * sizeof(U));
   s.slots[Refs] = kViews * kGivenRef;
   s.slots[Counts] = lists * 4;
@@ -229,11 +222,8 @@ void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
   put_motions(data, later, {c.width, c.height}, c.stream[Motions]);
   const auto chunks = chunk_draws(*data.view);
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));
-  if (!later) {
-    std::byte* bits = c.stream[Chunks].data() + chunks.size() * sizeof(U);
-    for (const auto* of : {&data.paint[0], &data.repainted})
-      if (!of->empty()) std::memcpy(bits, of->data(), of->size() * sizeof(U)), bits += of->size() * sizeof(U);
-  }
+  if (!later && !data.paint[0].empty())
+    std::memcpy(c.stream[Chunks].data() + chunks.size() * sizeof(U), data.paint[0].data(), data.paint[0].size() * sizeof(U));
   Params p = params_of(c.frame, c.width, c.height, steps, with);
   p.far = 0;  // the nearness kept is one over the distance
   if (has_layer(c.frame)) p.flags |= kLayered;
@@ -293,15 +283,8 @@ void record(RecordContext& c, bool shapes) {
     return;
   }
   if (pass == Tell) {
-    const auto seen = [&](U component) { return by.handle(SlotRef::input(Seen, 0, component)); };
-    const auto rest = [&](std::int32_t k) { return SlotRef::input(Answers, k, MaterialsRest); };
-    const auto room = [&](std::int32_t k) { return U(c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + by.use(rest(k))].slot].bytes / 16); };
-    const CopiedChunks copied = copied_chunks(c, *e);
-    const U chunks = 2 + U(data.view->triangle_ids().chunks);
-    const TellPush p{by.address(SlotRef::own(Chunks)), by.address(SlotRef::own(Chunks)) + (chunks + data.paint[0].size()) * sizeof(U), by.address(SlotRef::input(Seen, 0, SurfacesRest)), own,
-                     {by.address(rest(0)), by.address(rest(1))}, copied.chunks, c.width, c.height, {room(0), room(1)}, copied.count, a.layers(),
-                     seen(SurfacesK), seen(SurfacesS), seen(SurfacesMore), {by.handle(SlotRef::input(Answers, 0, MaterialsFirst)), by.handle(SlotRef::input(Answers, 1, MaterialsFirst))}};
-    e->dispatch(c.pipelines[CsTold], &p, sizeof p, tiles(c.width), tiles(c.height));
+    const TellPush p{by.address(SlotRef::input(Answers, 0, MaterialsTold)), own, n, a.layers()};
+    e->dispatch(c.pipelines[CsTold], &p, sizeof p, (n + 63) / 64);
     e->end();
     return;
   }
@@ -388,14 +371,14 @@ void register_shutter_motion(Registry& r, const ShutterOptions& with) {
                              {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
       i.forms = {kShutterForm, "", {surface_forms(), {kSurfacesForm, kDrawnForm}, {kGlassForm}, {kMaterialsForm}}};
       if (later) i.forms.inputs.push_back({kShutterForm});
-      const auto moved = shaders::view_moved(), lookup = regions::shaders::shutter_motion(), glasses = shaders::view_motion(), told = shaders::view_told();
+      const auto moved = shaders::view_moved(), lookup = regions::shaders::shutter_motion(), glasses = shaders::view_motion(), told = shaders::view_told_tiles();
       auto& x = i.exec;
       x.modules = {moved, lookup, glasses, told, tile_sort::module()};
       x.pipelines = {gpu::ComputePipelineDesc{moved, shapes ? "csMovedShapes" : "csMoved", "shutter.moved"}};
       for (const char* entry : {"csRefs", "csSearch", "csCount", "csOpen"})
         x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, entry, std::string("shutter.motion.") + entry});
       x.pipelines.push_back(gpu::ComputePipelineDesc{glasses, "csGlassMotion", "shutter.given.csGlassMotion"});
-      x.pipelines.push_back(gpu::ComputePipelineDesc{told, "csTold", "shutter.told"});
+      x.pipelines.push_back(gpu::ComputePipelineDesc{told, "csToldTiles", "shutter.told"});
       std::ranges::copy(tile_sort::pipelines(), std::back_inserter(x.pipelines));
       if (shapes) x.modules.push_back(shaders::view_shape()), x.modules.push_back(shaders::view_shape_copies()), x.pipelines.push_back(shape_pipeline()), x.pipelines.push_back(shape_copies_pipeline());
       x.plan = [shapes](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, asked(nodes.front(), shapes)); };

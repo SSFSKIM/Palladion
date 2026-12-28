@@ -148,8 +148,9 @@ inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLi
 inline constexpr char kMaterialLitClean[] = "engine.lit3d.materials.clean";  // as kLitClean is of kLit
 /// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the
 /// surfaces, and the textures that shaders of the package make for those materials, in the order of scene::material_calls.
-/// The wide one has one parameter more, last: the step whose numbers the shaders have. Where it is not the view's own, the draws of
-/// scene::repainted alone are asked, and the answers of the others are not written.
+/// The wide one has one parameter more, last: 0, or one more than another step. Then the draws of scene::repainted between the two are asked
+/// with that step's numbers too, at the same points, and MaterialsTold has a word for each tile of 16 x 16 px: 1 where the answers can be
+/// told apart (shaders/view3d/told.slang).
 inline constexpr char kMaterials[] = "engine.materials", kWideMaterials[] = "engine.materials.wide";
 /// And of a frame where some of those shaders are painted surfaces' (ShaderPoint::PaintedSurface), which are told how much light
 /// arrives: the same product. Its ports are kMaterialLit's, those of transparent surfaces always empty and in the place of `materials`
@@ -184,8 +185,8 @@ constexpr std::uint32_t scene_of(std::uint32_t scenes, std::uint32_t node) { ret
 /// Answer::packed.
 ///   first  RGBA32Uint  a pixel's first surface
 ///   rest   16 bytes    the others', by Surface::index
-inline constexpr char kMaterialsForm[] = "materials.v2";
-enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest, MaterialsMarks, MaterialsLight };
+inline constexpr char kMaterialsForm[] = "materials.v3";
+enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest, MaterialsMarks, MaterialsLight, MaterialsTold };
 
 /// Whether nodes of a kind clean edges.
 inline bool cleans(std::string_view kind) { return kind == kClean || kind == kLitClean || kind == kMaterialLitClean; }

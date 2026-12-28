@@ -72,8 +72,8 @@ struct ShutterData {
   /// Draws whose shader numbers differ between the views: one bit per draw for opaque and
   /// transparent surfaces separately. Empty where that layer needs no second view for paint.
   std::vector<std::uint32_t> paint[2];
-  /// And of the opaque ones those that engine.shutter.need asks before it wants a second view for them (scene::repainted). They
-  /// are not in `paint`.
+  /// And of the opaque ones those that want a second view only where their shaders' answers can be told apart (scene::repainted,
+  /// MaterialsTold). They are not in `paint`.
   std::vector<std::uint32_t> repainted;
   /// Tiles swept by moving, changing glass in the second half. The first view can see none of it.
   std::vector<std::uint32_t> swept;
@@ -94,9 +94,8 @@ struct ShutterData {
 ///
 /// engine.shutter.need and engine.shutter.motion are what the lookup does before it needs light, each for one view. Inputs:
 /// the scene's surfaces given as a formula, as engine.view3d has them; the view's surfaces; its engine.shutter.glass where
-/// the frame has something transparent; of the first view what its shaders answer (kMaterialsForm), and what they answer there with the
-/// second view's numbers, both or neither: then ShutterData::repainted want a second view where the two can be told apart alone; and for
-/// the second view the first one's product. Parameters: the view's and the
+/// the frame has something transparent; of the first view what its shaders answer (kMaterialsForm, with MaterialsTold) where
+/// ShutterData::repainted has any: those want a second view where that says so alone; and for the second view the first one's product. Parameters: the view's and the
 /// scene's hashes and the steps, as engine.shutter; the views' size, margin and all; and how many overlays there are, 0 for
 /// one that holds. The product, in form kShutterForm, of the views' size:
 ///   tiles          as surfaces.h says: need()'s where the second view is wanted; motion()'s, in ascending order, where

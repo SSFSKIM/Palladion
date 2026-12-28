@@ -284,7 +284,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // Each view contributes only the places that appear for the first time. Inputs keep
   // earlier tables alive, not their point pools, even across a replay of a suffix.
   std::vector<Input> marks, through_marks;
-  // `numbers`: the step whose numbers the shaders have, where it is not the view's.
+  // `numbers`: another step than the view's, whose numbers the shaders are asked with too.
   const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light, bool whole,
                              std::optional<std::uint32_t> numbers = {}) {
     std::vector<Input> textures = worn_textures();
@@ -301,8 +301,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       of.push_back(placed.once ? marks : std::vector<Input>{});
       of.push_back(std::move(placed.casts));
     } else if (wide) {
-      const std::uint32_t own = what[2].u;
-      what.push_back(Value::u32(numbers.value_or(own)));
+      what.push_back(Value::u32(numbers ? *numbers + 1 : 0));
     }
     of.push_back(std::move(textures));
     const Input out = Input::of(b.add(painted ? wide ? "engine.materials.lit.wide" : "engine.materials.lit" : wide ? "engine.materials.wide" : "engine.materials", std::move(what), std::move(of)));
@@ -521,13 +520,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     First taken;
     Fronts taken_fronts;
     bool shaded = false;
-    std::vector<Input> answers;  // of the first view's shaders, where the second moment's are held beside them
+    // Shaders whose numbers change within the shutter are asked twice at what the first view shows: a tile where nobody can tell the
+    // answers apart needs no second view for them, and shows the first moment's, in every frame alike.
+    const bool repaints = !worn.empty() && !scene::repainted(s3, first, second).empty();
+    std::vector<Input> answers;  // of the first view's then
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
       auto [shares, around] = arriving(seen, step, true, taken);
       shaded = shaded || !shares.empty() || !around.empty();
       std::vector<Input> made;
-      if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2, true);
-      if (answers.empty()) answers = made;
+      const bool twice = repaints && answers.empty();
+      if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2, true, twice ? std::optional(second) : std::nullopt);
+      if (twice) answers = made;
       auto mirror = mirrored(seen, shares, around, made, step, steps / 2, false);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror)};
       if (!worn.empty()) of.resize(8), of.push_back(std::move(made)), of.push_back({});
@@ -553,10 +556,6 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const NodeRef one = b.add(wide, what(first), {surfaces, {}});
     const Input light = lit(one, first, &taken);
     layer(one, light, first, {});
-    // Shaders whose numbers change within the shutter are asked twice at what the first view shows: a tile where nobody can tell the
-    // answers apart needs no second view for them, and shows the first moment's, in every frame alike.
-    if (answers.empty() || scene::repainted(s3, first, second).empty()) answers.clear();
-    else answers.push_back(materials(true, what(first), one, {}, {}, steps / 2, true, second).front());
     const Input need = Input::of(b.add("engine.shutter.need", all, {surfaces, {Input::of(one)}, glass, answers}));
     const NodeRef two = b.add(wide, what(second), {surfaces, {need}});
     const Input later = lit(two, second, &taken);

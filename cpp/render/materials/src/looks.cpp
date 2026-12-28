@@ -63,12 +63,10 @@ void put_looks(const FrameData& d, U k, const LooksAt& at, std::byte* to) {
   const auto& f = d.view();
   const auto& origin = f.source->scene3->origin;
   const auto where = at.casts ? view3d::shares_where(*f.source->scene3) : std::array<U, 2>{};
-  const std::vector<U> again = at.numbers ? scene::repainted(*f.source->scene3, k, *at.numbers) : std::vector<U>{};
-  const auto asked = [&](U draw) { return !at.numbers || (!again.empty() && (again[draw / 32] >> (draw % 32) & 1u) != 0); };
   for (U i = 0; i < d.looks().size(); ++i) {
     const auto& look = d.looks()[i];
     const auto& call = d.calls()[look.call];
-    word(at.draws + look.draw * sizeof(U), asked(look.draw) ? 1 + i : 0);
+    word(at.draws + look.draw * sizeof(U), 1 + i);
     word(at.codes + i * sizeof(U), call.code);
     U named = ~0u;  // a lamp that gives no light in this frame has no place
     const auto& lamps = f.source->scene3->lamps;

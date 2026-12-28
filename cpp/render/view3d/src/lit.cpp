@@ -484,7 +484,9 @@ void register_lit_kind(Registry& r) {
   Component marks, illumination;
   marks.name = "marks", marks.kind = gpu::SlotKind::Bytes, marks.record_bytes = 8;
   illumination = marks, illumination.name = "illumination", illumination.defined_by = "marks";
-  require(r.add_form({.id = kMaterialsForm, .components = {made, made_others, marks, illumination}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component told;
+  told.name = "told", told.kind = gpu::SlotKind::Bytes, told.record_bytes = 4;
+  require(r.add_form({.id = kMaterialsForm, .components = {made, made_others, marks, illumination, told}, .rounding = "", .lies_as_inputs = true}, &error));
   Component heads, entries, looks;
   heads.name = "heads", heads.kind = gpu::SlotKind::Bytes, heads.record_bytes = 4;
   entries.name = "entries", entries.kind = gpu::SlotKind::Bytes, entries.record_bytes = 16, entries.defined_by = "heads";
@@ -577,7 +579,7 @@ void register_lit_kind(Registry& r) {
       if (painted && wide_view) m.params.push_back(lit_as);
       if (!painted && wide_view) {
         ParamDecl numbers;
-        numbers.name = "numbers", numbers.type = ParamType::U32;
+        numbers.name = "numbers", numbers.type = ParamType::U32, numbers.shape = true;
         m.params.push_back(numbers);
       }
       if (painted) m.params.insert(m.params.end(), placed.begin(), placed.end());

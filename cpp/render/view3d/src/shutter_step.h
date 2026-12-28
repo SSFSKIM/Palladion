@@ -141,13 +141,11 @@ struct Moved {
   Address k, s, more, near, motion, shapes;
 };
 static_assert(sizeof(Moved) == 128);
-// told.slang's.
+// told_tiles.slang's.
 struct TellPush {
-  Address chunks, bits, rest, own, answers[2], copies;
-  U width, height, room[2], count, layers;
-  Address k, s, more, first[2];
+  Address told, own;
+  U tiles, layers;
 };
-static_assert(sizeof(TellPush) == 120);
 // way_of.slang's: one of the draws that ShutterData::changing names, by what record_shapes draws it with. Its triangles are
 // counted from the first of `indices`. Copies have none: their corners go through their places.
 struct ChangingShape {
