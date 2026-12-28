@@ -6,6 +6,25 @@
 
 An agent that writes a film needs figures that act: that stand, turn, walk, reach, wave and look, drawn by any hand or by an image model, in motion that reads as animation and not as a puppet's. The owner set the bar at 2D feature film, not at explainer video. When this is done an author gives a figure's drawings and joints, says poses and moments, and gets that; and a theme changes a scene's colours, lines and type without touching what is in it.
 
+## Where it stands at the pause (2026-12-29)
+
+The owner paused new work on 2026-12-28, to look at what has been made and to think the roadmap over. What was in hand was finished; what follows was begun or designed and waits. Their two verdicts of that day (in "The shot that judges them") put the basics of a body first: what it does by itself while hands and feet act.
+
+**Handed in for the 55th landing**: heads and bodies that turn whole, with the other half made by the figure; cloth and straps that hang over things; feelings that change and ways of walking; contact of any part of a body; hands in hands, on wrists and round things; smooth borders where a bent picture folds, and cast shadows that grow softer (these two through `c2/55`, which joins when it is proven on the cards).
+
+**Built, in no landing**: `c2/answers`, the body that answers its limbs ([design](../specs/2026-12-28-c2-body-answers-design.md)). An author says what the hands push, pull or lift; feet, hips, back and head do the rest, in balance and in the order of its cause.
+
+**When work goes on, in this order:**
+
+1. `c2/figures-55`, or the main that holds it, merged into `c2/answers`; then older scenes with `answers=1` beside what they were. Whether figures answer by themselves is decided from those pictures.
+2. A turn that goes part after part by itself: eyes, head, chest, hips, the feet in steps ([design](../specs/2026-12-28-c2-turns-design.md), with what recordings of people show). It comes before the other two because the plain turn that an author writes without knowing more still looks poor. For the owner's eye: how far the parts are pulled apart, 1.0, 1.4 and 1.8 of the recordings, side by side.
+3. What somebody feels in shoulders, breath, stance and free hands, and a figure that stands still and is alive ([design](../specs/2026-12-28-c2-feelings-in-the-body-design.md)).
+4. The cost of a contact: about 2 ms of a frame for each, where its page allows .1.
+5. A hand that takes what hangs from its own figure (keys on a belt); what is known of it stands under "Known and left".
+6. The next drawn shot, of another figure in another look, by a maker who has these. That one says whether the basics hold, not the porter's.
+
+Each design ends with what is open and its first step.
+
 ## Decisions
 
 **D1. Drawings first, bones second.** A figure's part is a drawing, and it may have several (three views of a head, an open hand and a closed one). Marks or joints bend a drawing a short way; past that another drawing is shown, from one frame to the next. No smooth motion of rigid pieces alone holds up beside the films named (the ledger `2026-12-23-c2-rigs-needs.md`, last section).
@@ -169,6 +188,7 @@ It is also the 2D animation row of the spec's set of works not seen before. The 
 - 2026-12-26, "The shutter" (Hedda, made by `cinematic-2d`): "nearly. charector acting and cloth is still what's awkward, but I'm not sure whether this is what has to be worked today or planeed to be enhanced later."
 - 2026-12-27, 12:03Z, the same shot made again from first to last frame on the rigs of the 54th (`the-shutter-again.mp4`, 18 s, shown with the judged film beside it). Asked "Do the acting and the cloth hold for you now?", of the answers "Both hold", "The acting holds, the cloth does not" and "The acting is still awkward" they chose **"Both hold"** and wrote nothing beside it. They had been told what still looks weak: the scarf flies over her face as a stiff hoop, her glasses are thin spikes in profile, a loose piece of the far sleeve shows. These get mended.
 - This was the same shot by one who works on the rigs, so it doesn't close the row by itself. Another character in another look follows, made by `cinematic-2d`, who built none of the rigs but may read their code (the owner, 2026-12-27: no new trial by a maker who knows only the guide before a major milestone).
+- 2026-12-28, "The night porter" (Anselm, another figure in another look, made by `cinematic-2d` on the rigs of the 54th): "visually good, rigging still needs work, but I'm not sure if this is what we can or should defer for later of work now. I know that advanced rigging is for later deliberately." They named no moment. **Our reading, which is no ruling:** what a body does by itself belongs to Phase 1; recorded or generated motion, fine acting of a face, lip sync and wide cloth come later. Two looked for the cause apart from each other and found the same: chest, shoulders and hips go as one piece while arms and legs act. The last four rows of the table under "Next" are the answer: the body that answers its limbs first, together with contact, then the hand and the turns. The next shot is another new character's.
 
 ## Later, behind what is built
 
@@ -181,6 +201,7 @@ It is also the 2D animation row of the spec's set of works not seen before. The 
 | Brush marks as fine as a near camera or a `P.View` shows them only on what is in that picture then | Every lit thing of the film has them that fine now, up to 8 MB a body: a glass over one leaf makes the marks of all the trees finer | `light/largest.py` knows how large a thing is at each instant, and not where |
 | Going from a walk into a run within a step | A figure that breaks into a run mid-stride | A gait a step is there; within one step the falls of the feet would have to change |
 | Arms that reach round what is in the way; a back that helps a reach | Reaches beyond the arm's length | Two bones cover what the authoring page asks |
+| Motion between whole paintings, at any rate ([design](../specs/2026-12-28-c2-between-pictures-design.md), [trial](../ledgers/2026-12-27-between-paintings/README.md)) | Figures painted as rows of whole pictures that move without a stop | The owner on the trial, 2026-12-28: "smooth is still awkward. I'm not sure if this is what we should work on now, or defer to later rigging, but because smooth feels awkward drawing feels comparably natural." Held drawings stay the way they are shown. It comes back when each part of a body has its own timing on the way, tried on one move first |
 | `perf/tools/rigs/rigmath.py`'s light on a round limb, a drawing on a turning globe, exposures | Light on form, eyes on a turning head | They come with M2; the file goes when nothing of it is left |
 
 ## Next: what the rigs still take for granted (2026-12-26)
@@ -195,6 +216,9 @@ An audit against the root spec's general goals found where this layer knows a sa
 | A body goes with its limbs only when it is upright (`Trunk`) | The same rule for a body that lies along the ground: the shoulder blade slides under the coat as the paw takes the weight, the rump goes with the hips | Cats, horses, creatures close to the camera | What the outline and marks of one drawing can show |
 | A token doesn't reach a solid (`P.Sphere(color="coat")`) | Tokens for the colours, roughness and light of a solid's material, and for lamps | One theme over drawn figures in a room with depth, day to night in both | Textures that go over into others are a matter of their own |
 | What touches a thing is a hand, a foot or a mark on a point, or a loose chain | Contact of any part of a body with the face of a thing: its outline lies along it, doesn't go into it, gives a little where it is soft, may slide along it, and goes with it when it moves. `contact`, `landing`, a hand on a cup and a strip that hangs over a rail become cases of one | A shoulder against a door, a back that slides down a wall, a cheek on a window, one asleep against another (found by `cinematic-2d`, 2026-12-27) | A drawing shows no side that wasn't drawn; how cloth wrinkles where it is pressed is wide cloth's |
+| Between hands, feet and head a body does what a pose says of it and nothing else (found in "The night porter": 58 poses of a body written by hand, and no twist in any) | **The body answers its limbs.** From what hands, feet and eyes are told, by load and by reach, hips, chest, shoulders, knees and the leg that carries are worked out, each in its time: from the feet up for a push, the head first for a turn, which ends in steps. A foot that carries stays; one that goes is lifted, after the weight has left it. Who stands and is told nothing has the weight on one leg and is never quite still. What an author says of a part stays as said, and one number says how much of all this there is. One rule for drawn and solid figures (`rig/people.py`, which comes with the 55th, has what was measured of people) | Pushing, pulling, lifting, throwing, turning round, waiting, without a pose of the body written | Motion as particular as one person's; that is recorded or generated motion, later |
+| A hand takes only what lies outside its own figure | It takes hold of what hangs from its own figure too, and that is still while it is held: keys on a belt, a scarf's end, a braid | Costume and props that a character plays with | A thing with no joint or chain of its own |
+| A body of several drawings goes over from one to the next as a whole picture | It meets as a head's views do: both drawings one shape where they change, shoulders no wider than the chest is there, colours that follow a value paired as fixed ones are, the other half made by the figure itself | Who turns while he acts, in two palettes at once | Views that are too far apart, as above |
 
 What `look` said beside a gaze does is settled with the solid figures: it is forgotten at the next gaze, on both.
 

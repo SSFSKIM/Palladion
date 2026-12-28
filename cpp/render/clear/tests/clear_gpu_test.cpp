@@ -310,6 +310,35 @@ TEST(ClearGpu, WaterInACupThrowsItsLightToo) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A window far away throws the light through glass that a panel does which looks as large from there and lights as much.
+TEST(ClearGpu, AWindowFarAwayThrowsLightAsAPanelDoes) {
+  PLD_CLEAR_OPEN(dev);
+  constexpr double wide = .12, lux = 3, away = 400;
+  const auto lit = [&](bool panel, bool ball) {
+    Still s;
+    s.sky({.1, .1, .1}, {.1, .1, .1}, {.1, .1, .1}, 0);
+    const auto lamp = s.light(0, panel ? S::LightKind::Rectangle : S::LightKind::Directional);
+    auto& of = *s.pkg->composition->nodes[lamp]->kind.AsLight();
+    s.base(lamp, P::Rotation, constant({-std::sqrt(.5), 0, 0, std::sqrt(.5)}));  // it looks down
+    const double t = std::tan(wide / 2), side = 2 * away * t, gives = 4 * t / std::hypot(1, t) * std::atan(t / std::hypot(1, t));
+    of.width = of.height = panel ? side : wide;
+    if (panel) s.base(lamp, P::Translation, constant({0, .3 + away, .5})), s.base(lamp, P::Power, constant({std::numbers::pi * side * side * lux / gives}));
+    else s.base(lamp, P::Illuminance, constant({lux}));
+    s.block({0, -1.1, 0}, {8, .5, 8}, {{.75, .72, .68}, 0, 1, {}, {}});
+    if (ball) s.ball({0, .3, .5}, {.8, .8, .8}, clear(1.5));
+    return picture(*dev, std::move(s));
+  };
+  const auto thrown = [](U x, U y) { return y > kHigh * 3 / 5; };
+  const Picture panel = lit(true, true);
+  const Off window = off(lit(false, true), panel, thrown), none = off(lit(true, false), panel, thrown);
+  say("light thrown by a window beside a panel's", window), say("and without the ball", none);
+  EXPECT_LE(std::abs(window.mean), .5);
+  EXPECT_LE(window.patch, 1.5);
+  EXPECT_LE(window.worst, 6);
+  EXPECT_GT(none.patch, 5);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // The camera sees the sky's picture through what neither bends nor swallows as it is without that.
 TEST(ClearGpu, ASkysPictureIsSeenThroughClearThings) {
   PLD_CLEAR_OPEN(dev);

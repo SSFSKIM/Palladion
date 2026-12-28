@@ -7,6 +7,10 @@ module table;
 
 public typealias TableIndex = uint;
 
+// Where neighbouring lanes may hold different handles, however they were got, `nonuniform(...)` stands at the read itself
+// (`nonuniform(tableHandle<T>(table, i)).Load(...)`). A helper that returns `nonuniform(handle)` loses the mark, and nothing
+// says so: an Nvidia card draws it right, others read the first lane's texture for all of them.
+
 public DescriptorHandle<T> tableHandle<T : IOpaqueDescriptor>(uint64_t table, TableIndex index) {
     __target_switch {
     case spirv: return DescriptorHandle<T>(uint2(index, 0));

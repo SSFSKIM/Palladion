@@ -84,6 +84,8 @@ SurfaceCamera* camera() { return (SurfaceCamera*)(words() + g.frame->lit); }
 Lamp* lamps() { return (Lamp*)(camera() + 1); }
 AroundLight* sky() { return (AroundLight*)(lamps() + g.frame->lamps); }
 GlintLight* glints() { return (GlintLight*)(words() + g.frame->glints); }
+// Whether what is mirrored of it is another light than the matte parts'; else the record is no longer than an AroundLight.
+bool mirrorsAnother() { return glints() != (GlintLight*)sky(); }
 uint2 size() { return uint2(camera()->width, camera()->height); }
 uint pixelOf(int2 p) { return uint(p.y) * size().x + uint(p.x); }
 static const uint kNoShadow = 1u << 16;  // it keeps no lamp's light out
