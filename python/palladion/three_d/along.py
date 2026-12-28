@@ -156,6 +156,7 @@ def _edges(p, k, edges, inset):
         for v in at[i]:
             links.setdefault(v, []).append(i)
     used = set()
+    precision = math.ceil(8192 / max(int(chosen.sum()), 1))  # shared among the chains, even where they fork at every corner
 
     def chain(v, i):
         steps, ends, points, begin = [], [], [], v
@@ -178,17 +179,9 @@ def _edges(p, k, edges, inset):
         if np.any(np.linalg.norm(up, axis=1) < .5):
             _refuse("(thing): two faces fold back on each other.", "Choose other edges or one sheet at a time.")
         pieces = 1
-        if p.formula and not inset:
-            # A surface's drawing grid can be coarse. Measure the actual curve between its parameter pairs.
-            pieces = max(1, math.ceil(4096 / len(steps)))
-            uv = p.uvs[face[:, None], np.array(ends)]
-            across = np.arange(pieces) / pieces
-            along = uv[:, :1] + across[None, :, None] * (uv[:, 1:] - uv[:, :1])
-            uv = np.vstack([along.reshape(-1, 2), uv[-1, 1]])
-            found = S._over(p.node.components[:3], list(uv.T))
-            if found is None or not np.isfinite(found).all():
-                _refuse("(thing): the formula's rim has a break here.", "Choose a continuous edge, or give it as a Curve3D.")
-            points = found @ A.T + p.stands[:3, 3]
+        if (p.round or p.formula) and not inset:
+            pieces = precision
+            points = _fine(p, ids, points, face, second, ends, pieces)
         if inset:
             points = _inside(points, q[face].mean(1), v == begin, inset)
         joins = ((k, begin), (k, v)) if len(links[begin]) != 2 else ()
@@ -196,6 +189,40 @@ def _edges(p, k, edges, inset):
 
     out = [chain(v, i) for v, meet in links.items() if len(meet) != 2 for i in meet if i not in used]
     return out + [chain(at[i, 0], i) for i in np.flatnonzero(chosen) if i not in used]
+
+
+def _fine(p, ids, points, face, second, ends, pieces):
+    """Where a line goes between the corners of a grid or a mesh that stands for a round thing."""
+    A = p.stands[:3, :3]
+    if p.round and not p.formula and (face != second).all():
+        # Where two round skins meet, their normals give the tangent at both ends. A circular arc's cubic
+        # handles there are a third of its chord divided by cos²(a quarter of its turn).
+        corners = np.array(ends)
+        same = ids[face[:, None], corners]
+        opposite = (ids[second, None, :] == same[:, :, None]).argmax(2)
+        x = p.normals[face[:, None], corners]
+        y = p.normals[second[:, None], opposite]
+        tangent = _unit(np.cross(x, y))
+        chord = np.diff(points, axis=0)
+        tangents = tangent @ A.T
+        tangents *= np.sign((tangents * chord[:, None]).sum(2, keepdims=True))
+        cosine = np.linalg.norm(tangent[:, 0] + tangent[:, 1], axis=1, keepdims=True) / 2
+        size = 2 * np.linalg.norm(np.diff(p.corners[face[:, None], corners], axis=1), axis=2) / (1 + cosine)
+        a, b = (np.where(np.linalg.norm(v, axis=1, keepdims=True) > 0, v * size, chord) for v in tangents.transpose(1, 0, 2))
+        s = np.arange(pieces)[None, :, None] / pieces
+        arc = points[:-1, None] + s * chord[:, None] + s * (1 - s) * ((1 - s) * (a - chord)[:, None] - s * (b - chord)[:, None])
+        points = np.vstack([arc.reshape(-1, 3), points[-1]])
+    elif p.formula:
+        # A surface's drawing grid can be coarse. Measure the actual curve between its parameter pairs.
+        uv = p.uvs[face[:, None], np.array(ends)]
+        across = np.arange(pieces) / pieces
+        along = uv[:, :1] + across[None, :, None] * (uv[:, 1:] - uv[:, :1])
+        uv = np.vstack([along.reshape(-1, 2), uv[-1, 1]])
+        found = S._over(p.node.components[:3], list(uv.T))
+        if found is None or not np.isfinite(found).all():
+            _refuse("(thing): the formula's rim has a break here.", "Choose a continuous edge, or give it as a Curve3D.")
+        points = found @ A.T + p.stands[:3, 3]
+    return points
 
 
 def _inside(points, centres, closed, inset):
@@ -367,7 +394,9 @@ def _places(parts, lines, live, count, gap, corners, seed):
         k, p = line.part, parts[line.part]
         step = np.clip(np.searchsorted(line.at, at, "right") - 1, 0, len(line.points) - 2)
         s = (at - line.at[step]) / np.diff(line.at)[step]
-        way = _unit(np.diff(line.points, axis=0))[step]
+        delta = np.diff(line.points, axis=0)[step]
+        way = _unit(delta)
+        points = line.points[step] + s[:, None] * delta
         if line.pieces > 1:
             step, within = divmod(step, line.pieces)
             s = (within + s) / line.pieces
@@ -377,7 +406,6 @@ def _places(parts, lines, live, count, gap, corners, seed):
         n = line.normal[step]
         other = t if line.other is None else line.other[step]
         if line.inset:
-            points = line.points[step] + s[:, None] * np.diff(line.points, axis=0)[step]
             q = p.corners @ p.stands[:3, :3].T + p.stands[:3, 3]
             t, shares, far = S.nearest(points, q)
             other = t
@@ -388,20 +416,43 @@ def _places(parts, lines, live, count, gap, corners, seed):
             param = ts[step] + s * np.diff(ts)[step]
         elif k in live:  # rope: the rods may no longer all be equally long
             param = (step + s) / len(line.triangle)
-        group.append((t + first[k], shares, way, n, other, param, at / line.at[-1], np.full(len(at), line.at[-1]), np.full(len(at), number)))
-    t, shares, way, n, other, param, along, length, number = (np.concatenate(c) for c in zip(*group, strict=True))
-    deal = S._Deal(parts, seed)
-    d = deal.laid(t, shares, deal.random.random((len(t), 2)))._replace(normal=n)
+        group.append((np.full(len(at), k), t + first[k], shares, points, way, n, other, param,
+                      at / line.at[-1], np.full(len(at), line.at[-1]), np.full(len(at), number)))
+    part, t, shares, points, way, n, other, param, along, length, number = (np.concatenate(c) for c in zip(*group, strict=True))
+    chance = np.random.Generator(np.random.PCG64(seed)).random((len(t), 2))
+    d = S._Dealt(part, t, shares, points, n, chance)
     extra = {"along": along[:, None], "length": length[:, None], "line": number[:, None]}
-    if any(p.formula for p in parts):
-        own = extra["own"] = S._own_places(parts, d.part, t, shares)
+    if any(p.formula or p.round for p in parts):
+        own = extra["own"] = np.zeros_like(points)
         for k, p in enumerate(parts):
-            if p.formula and (mine := d.part == k).any():
+            mine = d.part == k
+            own[mine] = (points[mine] - p.stands[:3, 3]) @ np.linalg.inv(p.stands[:3, :3]).T
+            if p.formula and mine.any():
                 uv = np.einsum("ni,nij->nj", shares[mine], p.uvs[t[mine] - first[k]])
                 own[mine] = S._over(p.node.components[:3], list(uv.T))
                 d.place[mine] = own[mine] @ p.stands[:3, :3].T + p.stands[:3, 3]
                 du, dv = (S._over(v, list(uv.T)) for v in S._slopes(p.node.components))
                 d.normal[mine] = _unit(np.cross(du, dv) @ S._cofactors(p.stands[:3, :3]))
+    for k, p in enumerate(parts):
+        if p.keeps or p.formula or p.node.shape is not None:
+            continue
+        mine = d.part == k
+        tri, opposite = t[mine] - first[k], other[mine]
+        if not np.any(tri != opposite):
+            continue
+        # Keep the two normals separate: stretching a ridge takes them through different angles. At a round lip,
+        # both skins give their own normals at the shared endpoints, even when their vertices were split.
+        if p.round:
+            diff = p.corners[tri, :, None] - p.corners[opposite, None, :]
+            match = ((diff * diff).sum(3)).argmin(2)
+            a, b = (np.einsum("ni,nij->nj", shares[mine], normals) for normals in
+                    (p.normals[tri], p.normals[opposite[:, None], match]))
+            M = S._cofactors(p.stands[:3, :3])
+            d.normal[mine] = _unit(_unit(a @ M) + _unit(b @ M))
+        else:
+            a, b = _faces(p.corners[tri]), _faces(p.corners[opposite])
+        extra.setdefault("first face", np.zeros_like(way))[mine] = a
+        extra.setdefault("second face", np.zeros_like(way))[mine] = b
     if live:
         extra["its parameter"] = param[:, None]
     return d, way, other, extra
@@ -424,19 +475,10 @@ class _AlongRows(S.OnRows):
             d, way, other = S._kept(d, keep), way[keep], other[keep]
             extra = {name: a[keep] for name, a in extra.items()}
         self._other = {id(p): other[d.part == k] for k, p in enumerate(parts)}
-        self._ridge = False
-        # Keep the two normals separate: stretching a ridge takes them through different angles.
-        first = 0
-        for k, p in enumerate(parts):
+        self._ridge = "first face" in extra
+        for k in self._live:
             mine = d.part == k
-            tri = d.triangle[mine] - first
-            first += len(p.corners)
-            if not p.keeps and not p.formula and p.node.shape is None and np.any(tri != other[mine]):
-                self._ridge = True
-                for name, face in (("first face", tri), ("second face", other[mine])):
-                    extra.setdefault(name, np.zeros_like(way))[mine] = _faces(p.corners[face])
-            if k in self._live:
-                extra.setdefault("first tangent", np.zeros_like(way))[mine] = _unit(way[mine] @ np.linalg.inv(p.stands[:3, :3]).T)
+            extra.setdefault("first tangent", np.zeros_like(way))[mine] = _unit(way[mine] @ np.linalg.inv(parts[k].stands[:3, :3]).T)
         self._attach(thing, parts, d, columns, source, unit, direction=way, extra=extra)
         _keep_outlines(self)
 

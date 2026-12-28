@@ -279,3 +279,15 @@ def test_a_formulas_rim_uses_its_length_not_the_pace_of_its_u():
         np.testing.assert_allclose(of(rows, "place", i), (i/4, 0, 0), atol=1e-6)
         u = of(rows, "uv", i)[0]
         np.testing.assert_allclose(of(rows, "place", i, 2), (i/4, 0, 2*u), atol=1e-6)
+
+
+def test_a_round_ridge_is_measured_on_both_lips_not_on_the_facets():
+    for r in (.01, 1.):
+        rows = P.Rows.along(P.Cylinder(r, .3), gap=2*np.pi*r/10)
+        assert len(rows) == 20
+        np.testing.assert_allclose(np.hypot(*rows.stood[:, :2].T), r, rtol=5e-6)
+        assert of(rows, "length", 0) == pytest.approx(2*np.pi*r, rel=5e-6)
+        for i in (0, 3, 12):
+            x, y, z = rows.stood[i]
+            np.testing.assert_allclose(of(rows, "normal", i), np.array([x/r, y/r, np.sign(z)]) / np.sqrt(2), atol=5e-4)
+            assert abs(turn(of(rows, "turn", i))[2, 0]) < 5e-4
