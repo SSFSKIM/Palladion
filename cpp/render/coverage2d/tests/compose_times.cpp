@@ -17,6 +17,9 @@
 // paint:NAME is one of kPaints: gradients and blends over whole frames, beside
 // the same frame in solid colours.
 //
+// :repeat publishes each receiver field in warmup, :alternate=other.wire draws
+// alternating lamp positions without reusing either, :inline keeps the old
+// single places pass for comparison. PLD_N5_ARM picks one arm.
 // FILE.wire may end in :1080 or :2160 for that height alone, and in :gradients or :pictures for a frame that has plain
 // colours in their place, or in :shaded for one whose forms are shaded by a limb before each,
 // and :torn for one whose borders of light run along its strokes.
@@ -89,7 +92,11 @@ int main(int argc, char** argv) try {
 
   palladion::render::view3d::TestStore resident(*device);
   palladion::render::loop::ResidentStore* const store = std::getenv("PLD_N5_UPLOAD") ? nullptr : &resident;
-  const std::vector<Arm> arms{{"records"}, {"front", Options::Members::Both, bin::See::Never}, {"seen", Options::Members::Both, bin::See::Always}};
+  std::vector<Arm> arms{{"records"}, {"front", Options::Members::Both, bin::See::Never}, {"seen", Options::Members::Both, bin::See::Always}};
+  if (const char* arm=std::getenv("PLD_N5_ARM")) {
+    std::erase_if(arms,[&](const Arm& a){return std::string_view(a.name)!=arm;});
+    if (arms.empty()) throw std::invalid_argument("unknown PLD_N5_ARM");
+  }
   struct Warm {
     std::shared_ptr<const graph::RegistrySnapshot> reg;
     std::shared_ptr<const graph::Pipelines> pipelines;
@@ -107,33 +114,53 @@ int main(int argc, char** argv) try {
 
   const auto measure = [&](const std::string& name, const test::Frame& frame, test::Size size,
                            const palladion::render::regions::ResourceFn& resources) {
+    std::optional<palladion::render::coverage2d::testing::WireFrame> alternate;
+    if (auto at=name.find(":alternate=");at!=std::string::npos)
+      alternate=palladion::render::coverage2d::testing::read_wire(name.substr(at+11));
+    const bool repeat=name.find(":repeat")!=std::string::npos;
+    const bool products=name.find(":inline")==std::string::npos;
     // Two setups an arm: the node in one bracket, and each pass in its own.
     std::vector<std::array<std::unique_ptr<test::NodeFrame>, 2>> frames;
     std::vector<std::map<std::string, std::vector<uint64_t>>> times(arms.size());
-    for (size_t i = 0; i < arms.size(); ++i) {
+    for (int turn=0;turn<=(alternate ? 1 : 0);++turn) for (size_t i = 0; i < arms.size(); ++i) {
       auto& pair = frames.emplace_back();
       bin::see_as = arms[i].see;
       for (int each = 0; each < 2; ++each) {
         pair[size_t(each)] = std::make_unique<test::NodeFrame>(
-            *device, warm[i].reg, frame, resources, size, 1,
-            test::Tuning{{"timed", 1}}, nullptr, warm[i].pipelines, std::getenv("PLD_N5_IDS") != nullptr, LightSteps::Cpu, store);
-        pair[size_t(each)]->ic.time_each_pass = each == 1;
+            *device, warm[i].reg, turn ? alternate->frame : frame, turn ? alternate->resources() : resources, size, 1,
+            test::Tuning{{"timed", 1}}, nullptr, warm[i].pipelines, std::getenv("PLD_N5_IDS") != nullptr, LightSteps::Cpu, store, nullptr, false, false, products);
+        auto& made=*pair[size_t(each)];
+        made.ic.time_each_pass = each == 1;
+        if (!each && made.data->fields()) {
+          // Independent field products have no barriers between them. A
+          // timestamp at each product would serialize the very work being timed.
+          made.ic.empty_bracket=true;
+          made.ic.bracket_only=[](const graph::Work& w){return w.implementation!="coverage2d.gather";};
+        }
+        if (repeat) made.share_fields();
       }
     }
-    for (int lap = -1; lap < laps; ++lap)
+    for (int lap = alternate ? -2 : -1; lap < laps; ++lap)
       for (size_t k = 0; k < arms.size(); ++k) {
         const size_t i = lap % 2 ? arms.size() - 1 - k : k;
         bin::see_as = arms[i].see;
         for (int each = 0; each < 2; ++each) {
           std::string error;
-          const auto p = test::run(*frames[i][size_t(each)], error);
+          const auto p = test::run(*frames[i+(alternate && lap%2 ? arms.size() : 0)][size_t(each)], error);
           if (!error.empty()) throw std::runtime_error(name + ", " + arms[i].name + ": " + error);
           if (lap < 0) continue;
+          std::map<std::string,uint64_t> lap_times;
+          int field=0;
           for (const auto& [label, ns] : p.times) {
-            if (label.find("capture") != std::string::npos) continue;
+            if (label.find("capture") != std::string::npos || label=="empty") continue;
+            if (label=="coverage2d.field_group") lap_times[label]+=ns;
             const auto from = label.find("coverage2d.");
-            times[i][each ? label.substr(from == std::string::npos ? 0 : from) : "node"].push_back(ns);
+            const auto key=each ? label.substr(from == std::string::npos ? 0 : from) : "node";
+            if (key=="coverage2d.gather") lap_times[key+"."+std::to_string(field++)]=ns;
+            if (key=="coverage2d.gather" || key=="node") lap_times[key]+=ns;
+            else times[i][key].push_back(ns);
           }
+          for(const auto& [label,ns]:lap_times) times[i][label].push_back(ns);
         }
       }
     // What a frame costs the host before anything is recorded: the least of
@@ -169,7 +196,8 @@ int main(int argc, char** argv) try {
       }
       std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"front_host_us\": %.0f, \"describe_us\": %.0f}\n", name.c_str(), size.height, how, least, named);
     }
-    const StepData* s = frames[0][0]->data->find(frame->overlay[0]->hash);
+    const StepData* s = frames[0][0]->data->build(frame->overlay[0]->hash,*frames[0][0]->context);
+    if (!s || !s->error.empty()) throw std::runtime_error(s ? s->error : "missing step for host counts");
     const TileLists& l = s->lists;
     const StreamBytes n = stream_bytes(l, *s->drawn);
     std::printf("{\"file\": \"%s\", \"width\": %u, \"height\": %u, \"empty\": %u, \"flat\": %u, \"edged\": %u, \"complex\": %u, "
@@ -307,7 +335,7 @@ int main(int argc, char** argv) try {
       if (has(":torn")) frame = palladion::render::coverage2d::testing::torn(*frame);
       for (const auto size : kSizes)
         if ((!has(":1080") && !has(":2160")) || has((":" + std::to_string(size.height)).c_str()))
-          measure(file.substr(file.rfind('/') + 1), frame, {uint32_t(wire.width(int(size.height))), size.height}, wire.resources());
+          measure(file.substr(file.rfind('/', end) + 1), frame, {uint32_t(wire.width(int(size.height))), size.height}, wire.resources());
       continue;
     }
     const corpus::Corpus input(file);
