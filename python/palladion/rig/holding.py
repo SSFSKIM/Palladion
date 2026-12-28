@@ -28,6 +28,7 @@ import itertools
 import math
 import sys
 import weakref
+import zlib
 from typing import Mapping
 
 import numpy as np
@@ -207,6 +208,9 @@ WORN = 1e-3  # the number of the taking of what a part of a figure has on it as 
 PLAY = 1000.0  # the takings of a play are numbered from this times its place in the script on, by their seconds
 
 
+_PLAYED: weakref.WeakSet = weakref.WeakSet()  # when the acts are played that the script has come to
+
+
 class When:
     """When an act is played: by which play of the script, how many seconds after that begins, and how long each of its own seconds then is. Until a
     line plays it nobody knows.
@@ -220,12 +224,16 @@ class When:
         self.over: frozenset = frozenset()  # the acts of its play that are over as it begins: what they did is in the state it begins from
         self.others: dict = {}  # and the numbers that the hands of others had by then: `Hands._counted`
         self.begun = False
-        self._asked: list = []  # what it went by of the others: `[(the question, its answer)]`
+        self._asked: list = []  # what it went by of the others: `[(the question, its answer, how near to that another is the same)]`
+        self._whom: set = set()  # and those of them that it asked for all that they do (`goes_by`)
+        self._beside: dict = {}  # by a figure, those of it (`others_of`)
+        self.act = None  # the act, for these
 
     def comes(self, play: int, later: float, slow: float = 1.0) -> None:
         """The script has come to the play of it. Every act of a play knows that before any of them is worked out."""
         self.play, self.later, self.slow = play, float(later), float(slow)
-        self.over, self.others, self.begun, self._asked = frozenset(), {}, False, []
+        self.over, self.others, self.begun, self._asked, self._whom, self._beside = frozenset(), {}, False, [], set(), {}
+        _PLAYED.add(self)
         for of in _HELD:  # a timeline that is a scene's own is come to at every writing of it
             for did in (of.plans, of.takings, of.meant):
                 did.pop(self, None)
@@ -241,25 +249,53 @@ class When:
     def own(self, t: float) -> float:
         return (t - self.later) / self.slow
 
+    def told(self, second: float) -> float:
+        """The second of its ways at one of the play's, as the act is played (`Act._told_at`); less than 0 before it begins."""
+        own, act = self.own(second), self.act()
+        return own if own < 0 or not act.seconds else act._told_at(own / act.seconds)
+
     def beside(self, other: "When") -> bool:
         """Whether another act is in the same play and does what it does not before this one."""
         return other is not self and self.play is not None and other.play == self.play and other not in self.over
 
-    def asks(self, question):
-        """What `question()` gives, a place or None, of what others do; it is asked again as they are worked out (`stale`)."""
-        self._asked.append((question, got := question()))
+    def asks(self, question, near: float = 1e-7):
+        """What `question()` gives, a place or None, of what others do; it is asked again as they are worked out (`stale`), and is the same if no number is further off than `near`."""
+        self._asked.append((question, got := question(), near))
         return got
 
+    def others_of(self, figure) -> list:
+        """When the acts of another figure are played that go on beside this one, the first of them first; what they do is known as they were last worked out."""
+        me = figure._me
+        if me not in self._beside:
+            its = [w for w in list(_PLAYED) if self.beside(w) and w.act is not None and (a := w.act()) is not None and "_going" in a.__dict__ and (f := w.figure()) is not None and getattr(f, "_me", None) is me]
+            self._beside[me] = sorted(its, key=lambda w: (w.later, len(w.act()._going)))
+        return self._beside[me]
+
+    def goes_by(self, other: "When", what: str, rate: int, of=lambda control: True, near: float = 1e-7) -> None:
+        """It goes by what an act beside it does, looked at `rate` times a second of the play, and is worked out anew if the ways of those controls are found to go otherwise then, by more than `near`. `what`: a name of `of`."""
+        if (id(other), what) not in self._whom:
+            self._whom.add((id(other), what))
+            name = lambda c: float(zlib.crc32(f"{c[0]} {c[1] if isinstance(c[1], str) else c[1][0]}".encode()) % 9973)  # noqa: E731  a goal is another each time that its act is worked out
+
+            def does():
+                if (a := other.act()) is None:
+                    return None
+                t = np.array([other.told(k / rate) for k in range(math.ceil(other.seconds(a._whole) * rate) + 1)])
+                ways = {c: w for c, w in a._going.items() if of(c)}
+                return [t, tuple(map(name, ways)), *(np.asarray(w(np.clip(t, 0.0, a._whole)), float) for w in ways.values())]
+
+            self.asks(does, near)
+
     def anew(self) -> None:
-        self._asked = []
+        self._asked, self._whom, self._beside = [], set(), {}
 
     def stale(self) -> bool:
         """Whether anything that it went by is otherwise by now."""
-        for question, was in self._asked:
+        for question, was, near in self._asked:
             if (now_ := question()) is None or was is None:
                 if now_ is not was:
                     return True
-            elif not np.allclose([v for p in now_ for v in p], [v for p in was for v in p], atol=1e-7):
+            elif [*map(len, now_)] != [*map(len, was)] or not np.allclose([v for p in now_ for v in p], [v for p in was for v in p], atol=near):
                 return True
         return False
 
@@ -948,6 +984,7 @@ class Hands:
             until = min([until, *(t for t in self._by_others(of, when) if t > after)])  # by then another has it
             self._middle = np.array(value(of, hand, MID)[:3])
             goes = self._settles(hand, after, start)
+            ahead.soon([late(hand, t) for t in sorted(plain) if after < t <= until], lies)
             slid = None if goes is None else (value(of, hand, SLID), goes, moved(pose(value(of, hand, AT)), tuple(self._middle.tolist())))
             for t, use, went in self._brings(plain, hand, of, value(of, hand, GRIP), start, after, until, value(of, hand, IN), value(of, hand, USE), lambda t: ahead.then(late(hand, t), lies), slid) or ():
                 if use is not None:
@@ -1193,6 +1230,8 @@ def _worn(thing) -> Held | None:
     n = got.number(figure, hand)
     got.values[n, TOOK, 0].node.value = (WORN, 0.0)  # before all that hands take
     got.takings["worn"] = {n: [WORN]}
+    for i, v in enumerate(got.middle()):  # whoever reaches for it goes by where it is as that part stirs, however far it hangs from there
+        got.values[n, MID, i].node.value = (float(v), 0.0)
     got.begins()
     part._wears(got)
     return got
