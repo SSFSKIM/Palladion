@@ -66,7 +66,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, co
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
   PassTemplate find{"surfaces", gpu::PassKind::Compute, 0, Axis::None, {{raster(id_step::kIds), Read, cs}, {SlotRef::own(Left), ReadWrite, cs}}, {}, {}};
   for (const U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) find.uses.push_back({SlotRef::output(Port::Main, component), Write, cs});
-  for (auto& use : id_step::uses(nodes.front())) find.uses.push_back(use);
+  for (auto& use : id_step::uses()) find.uses.push_back(use);
   // Twice what an L4 took, raster included, for Classroom at 4K when one kernel did every pixel: 1.73 ms, which is 209 ps a
   // pixel. The second may have them all to do. A Mac's is provisional, ten times as much.
   find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs((apple ? 10 : 1) * 400'000)}}};
@@ -82,6 +82,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, co
               {"clear left", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Left), Write, copy}}, {}, {}},
               std::move(find), std::move(left),
               {"report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Pool), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}}};
+  hold(f, SlotRef::own(id_step::kAddresses), f.passes.front());
   if (given(nodes.front(), of == Of::Front)) f.passes[Numbers].uses.push_back({SlotRef::input(U(nodes.front().inputs.size() - 1), 0, DrawnDepth), Read, gpu::kStageFragment});
   else if (opened(nodes.front(), of == Of::Front)) f.passes[Numbers].uses.push_back({SlotRef::input(kOpen, 0, OpenTiles), Read, gpu::kStageIndirect | gpu::kStageVertex});
   if (of == Of::Under) f.passes[Numbers].uses.push_back({SlotRef::input(kNear, 0, OpenNear), Read, gpu::kStageFragment});

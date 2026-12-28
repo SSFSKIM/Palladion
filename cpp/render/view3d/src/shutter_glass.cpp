@@ -84,9 +84,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
         return p;
       }
       case Build: {
-        auto p = glass_step::build(pc.device_class, nodes.front(), kOwn);
-        lit_step::front_uses(p, nodes.front(), gpu::kStageFragment);
-        return p;
+        return glass_step::build(pc.device_class, nodes.front(), kOwn);
       }
       case Route: {
         PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None,
@@ -122,6 +120,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       for (const auto& [own, given] : {std::pair{U(id_step::kIds), U(DrawnIds)}, {U(raster_step::kDepth), U(DrawnDepth)}})
         if (use.slot == SlotRef::own(own)) use.slot = drawn(given);
   }
+  hold(f, SlotRef::own(id_step::kAddresses), f.passes[Addresses]);
   return f;
 }
 

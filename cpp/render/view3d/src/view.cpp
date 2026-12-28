@@ -718,12 +718,6 @@ void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage, U port = k
     if (surfaces[e].first_same == e)
       pass.uses.push_back({SlotRef::input(port, std::int32_t(e)), Read, surfaces[e].form == pictures::kMapForm ? sampled : stage});
 }
-// On a depth tie flatAt follows a copied triangle's number into the last surface product.
-void use_copies(PassTemplate& pass, const NodeShape& view) {
-  const auto& surfaces = view.inputs.at(kSurfacePort);
-  if (!surfaces.empty() && surfaces.back().form == kCopiesForm)
-    pass.uses.push_back({SlotRef::input(kSurfacePort, std::int32_t(surfaces.size() - 1)), Read, gpu::kStageCompute});
-}
 // Which of a pass's uses each element of a list is, the first being use `first`.
 std::vector<U> surface_uses(const RecordContext& c, U first, U port = kSurfacePort) {
   const auto& list = c.nodes.front()->inputs.at(port);
@@ -881,7 +875,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       f.passes.insert(f.passes.begin() + Resolve, std::move(films));
     }
     auto& shades = f.passes[lists ? Resolve + 1u : lit ? 1u : 2u];
-    use_surfaces(shades, nodes.front(), cs);
     if (lists) shades.uses.push_back(own(FilmLight, Read, cs));
     const bool pictures = lists && reads_pictures(nodes.front()), lines = airy && lists;
     const Slot runs = runs_slot(lit, lines);
@@ -895,7 +888,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       }
       deep.uses.push_back(own(Depth, Read, cs)), deep.uses.push_back(indirect);
     }
-    if (pictures && !lit) use_surfaces(shades, nodes.front(), cs, kPicturePort), shades.uses.push_back(own(Runs, Read, cs));
     if (lines || (!lit && (pictures || airy))) shades.uses.push_back(own(Depth, Read, cs));
     if (pictures) {
       if (!lit) {
@@ -904,15 +896,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
         draw.push_back(own(Runs, Read, gpu::kStageVertex)), draw.push_back(own(Shaded, Read, gpu::kStageIndirect));
       }
       PassTemplate sort{"sort cards", Compute, 0, Axis::None, {own(runs, ReadWrite, cs), own(Shaded, ReadWrite, cs), own(Draws, Read, cs)}, {}, {}};
-      use_surfaces(sort, nodes.front(), cs, picture_port(nodes.front()));
       sort.uses.push_back(own(Step, Read, cs));
       // Provisional: a word read a tile. How many dispatches it makes follows from the frame's cards.
       sort.cost = Cost{Cost::Fs::fs(5'000'000), {}, {{"card tiles", Cost::Fs::fs(400'000)}}, kMostSorts};
       PassTemplate join{"join cards", Compute, 0, Axis::None,
         {own(Step, Read, cs), own(Draws, Read, cs), own(Heads, ReadWrite, cs), own(Nodes, ReadWrite, cs), own(Counters, ReadWrite, cs),
-         own(Shaded, Read, cs), own(DrawId, Read, cs), own(Depth, Read, cs), own(runs, Read, cs)}, {}, {}};
-      use_surfaces(join, nodes.front(), cs, picture_port(nodes.front()));
-      use_copies(join, view);
+         own(Shaded, Read, cs), own(DrawId, Read, cs), own(Depth, Read, cs)}, {}, {}};
       join.cost = shades.cost;
       if (apple) join.cut = shades.cut;
       f.passes.insert(f.passes.begin() + Resolve + 1, std::move(join));
@@ -928,7 +917,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
                        {own(Step, Read, fr), own(Depth, Read, fr), own(Slot(line_slot(pictures && !lit, 2 * shown)), Write, gpu::kStageColorTarget),
                         own(Slot(line_slot(pictures && !lit, 2 * shown + 1)), Write, gpu::kStageColorTarget)}, {}, {}};
         use_surfaces(p, nodes.front(), vf);
-        if (bodies_port(view)) p.uses.push_back(own(Shaded, Read, fr)), use_bodies(p, view, fr);
+        if (bodies_port(view)) p.uses.push_back(own(Shaded, Read, fr));
         p.cost = raster_cost(apple, "line quads");
         more.push_back(std::move(p));
       }
@@ -938,17 +927,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     f.passes.insert(f.passes.begin(), id_step::addresses_pass(nodes.front(), {Step, Draws, Shaded, Meshes, cards}));
     const U sorted = pictures ? 2 : 0;  // the cards' passes before the raster
     const U resolves = lists ? Resolve + 2 + sorted + (pictures ? 1 : 0) + (lines ? kLinePasses : 0) : 2;
-    if (lit) lit_step::uses(f.passes[0], nodes.front()), lit_step::uses(f.passes[resolves], nodes.front());
+    if (lit) lit_step::uses(f.passes[0], nodes.front());
     if (airy) {
-      for (PassTemplate& p : f.passes) {
-        const auto has = [&](Slot s) { return std::ranges::any_of(p.uses, [&](const UseTemplate& u) { return u.slot == SlotRef::own(s); }); };
-        if (p.kind == Compute && has(Step) && has(Shaded) && !has(Indirect) && p.name != "sort cards") use_bodies(p, view, cs);  // no list asks: what is in it did
-        if (p.kind == Render && has(Heads)) use_bodies(p, view, fr);
-        if (lines && p.name == "tail") {  // but for a line among its layers
-          const auto indirect = std::move(p.uses.back());
-          p.uses.pop_back(), use_bodies(p, view, cs), p.uses.push_back(indirect);
-        }
-      }
+      use_bodies(f.passes[0], view, cs);
+      for (PassTemplate& p : f.passes)  // whose tables have where the bodies are
+        if (p.kind == Render && std::ranges::contains(p.uses, SlotRef::own(Heads), &UseTemplate::slot)) use_bodies(p, view, fr);
     }
     if (lit) {
       auto& whole = f.passes[resolves];
@@ -966,22 +949,17 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
         f.slots.push_back({"runs"});
         PassTemplate over{"cards over", Compute, 0, Axis::None,
           {own(Step, Read, cs), own(Draws, Read, cs), own(Heads, Read, cs), own(Counters, ReadWrite, cs), own(Shaded, Read, cs), own(DrawId, Read, cs),
-           own(Depth, Read, cs), own(runs, Read, cs), {SlotRef::output(), ReadWrite, cs}}, {}, {}};
-        use_surfaces(over, nodes.front(), cs, picture_port(nodes.front()));
-        if (airy) use_bodies(over, view, cs);
+           own(Depth, Read, cs), {SlotRef::output(), ReadWrite, cs}}, {}, {}};
         if (lines) {  // which lie among the cards (put_lines)
           for (U k = 0; k < 4; ++k) over.uses.push_back(own(Slot(line_slot(false, k)), Read, cs));
           over.uses.push_back(own(Meshes, Read, cs)), over.table = Meshes;
         }
-        use_copies(over, view);
         over.cost = f.passes[resolves].cost;
         if (apple) over.cut = f.passes[resolves].cut;
         f.passes.insert(f.passes.begin() + resolves + 2, std::move(over));
       }
     }
     if (lit) lit_step::front_uses(f.passes[0], nodes.front(), cs);
-    if (lit && lists)
-      for (const U p : {Build + 1u + sorted, Build + 2u + sorted}) lit_step::front_uses(f.passes[p], nodes.front(), fr);  // and the films
     if (lit && lists && nodes.front().inputs[lit_step::Seen][0].form == kDrawnForm)
       for (auto& pass : f.passes)  // the opaque raster, which alone writes them, is then absent with its slots
         for (auto& use : pass.uses)
@@ -995,9 +973,13 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     const auto own = edges_own(lists, lit, pictures, lines);
     if (own.first != f.slots.size() || f.passes[at - 1].name != (lit ? "resolve left" : "resolve")) throw std::logic_error("view3d: the passes that clean edges lie elsewhere");
     for (auto& slot : edge_step::slots()) f.slots.push_back(std::move(slot));
-    auto passes = edge_step::passes(nodes.front(), own);
+    auto passes = edge_step::passes(own);
     f.passes.insert(f.passes.begin() + at, std::make_move_iterator(passes.begin()), std::make_move_iterator(passes.end()));
     for (auto& name : edge_step::capacities()) f.capacities.push_back(std::move(name));
+  }
+  if (shaded) {
+    hold(f, SlotRef::own(Shaded), f.passes.front());
+    if (lists && reads_pictures(view)) f.holds.push_back({SlotRef::own(Shaded), {SlotRef::own(runs_slot(lit, airy))}});  // and sort_cards.slang the runs'
   }
   std::ranges::find(f.passes, "resolve", &PassTemplate::name)->uses.push_back(light_step::raised(cs));
   f.passes.insert(f.passes.begin(), light_step::clear());
@@ -1785,7 +1767,7 @@ void cards_over(RecordContext& c, bool lines) {
   abi::Resolve push{};
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.report = addr(3) + offsetof(Report, samples);
   push.opaque_color = addr(4) + shaded_at(c, true), push.opaque_draw = tex(5, 0), push.opaque_depth = tex(6, 0);
-  push.ow = tex(8, 0), push.s = tex(8, 1), push.edge = tex(8, 2), push.store = e->address(c.uses[8][3]), push.entity = ~Bytes{0};
+  push.ow = tex(7, 0), push.s = tex(7, 1), push.edge = tex(7, 2), push.store = e->address(c.uses[7][3]), push.entity = ~Bytes{0};
   if (lines && !(push.lines = put_lines(c, *e, false, true))) return;
   card_rows(c, *e, in_air(f, c.pipelines).all + CardResolve, push);
   e->end();
@@ -2264,12 +2246,9 @@ PassTemplate addresses_pass(const NodeShape& view, const Own& own) {
 
 PassTemplate pass(gpu::DeviceClass c, const NodeShape& view) { return raster_step::pass(c, view); }
 
-std::vector<UseTemplate> uses(const NodeShape& view) {
+std::vector<UseTemplate> uses() {
   constexpr U cs = gpu::kStageCompute;
-  PassTemplate p;
-  p.uses = {{SlotRef::own(kAddresses), Read, cs}, {SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}};
-  use_surfaces(p, view, cs);
-  return std::move(p.uses);
+  return {{SlotRef::own(kAddresses), Read, cs}, {SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}};
 }
 
 gpu::RenderPipelineDesc pipeline(std::string label) {

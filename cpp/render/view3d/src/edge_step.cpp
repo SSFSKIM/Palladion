@@ -101,7 +101,7 @@ U y10(const char* name) {
 std::vector<SlotTemplate> slots() { return {{"edge tiles"}, {"edge tiles open"}, {"edge tiles with many"}, {"edge pixels"}, {"edge triangles"}, {"edge parts"}}; }
 std::vector<std::string> capacities() { return {kRoom, kRoom + kCapacities}; }
 
-std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
+std::vector<PassTemplate> passes(const Own& o) {
   const auto own = [&](Slot s, gpu::Access access, U stage) { return UseTemplate{SlotRef::own(o.first + s), access, stage}; };
   const auto node = [](U slot, gpu::Access access, U stage = cs) { return UseTemplate{SlotRef::own(slot), access, stage}; };
   const auto out = [](const char* component, gpu::Access access) { return UseTemplate{SlotRef::output(Port::Main, y10(component)), access, cs}; };
@@ -123,9 +123,6 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   all.push_back(compute("edges name many", {own(Many, Read, cs | ind), own(Picked, ReadWrite, cs), own(Triangles, ReadWrite, cs), {o.ids, Read, cs}}));
   all.push_back(compute("edges areas", {own(Picked, Read, cs | ind), own(Triangles, Read, cs), own(Parts, ReadWrite, cs), {o.ids, Read, cs}, {o.depth, Read, cs}}));
   stored(all.back());
-  for (PassTemplate* p : {&all[Name], &all[NameMany], &all[Areas]})
-    for (U e = 0; e < view.inputs.at(0).size(); ++e)  // formula surfaces, posed shapes and copies, which each finds by addresses in o.shaded
-      if (view.inputs[0][e].first_same == e) p->uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, cs});
   all.push_back({"edges store", gpu::PassKind::Compute, 0, Axis::None,
                  {node(o.records, Read), own(Picked, Read, cs | ind), own(Parts, Read, cs), node(o.counters, ReadWrite), out("ow", ReadWrite), out("s", ReadWrite), out("edge", ReadWrite), out("store", ReadWrite)}, {}, {}});
   // Provisional: the L4's times of the spike (docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md), rounded up. A

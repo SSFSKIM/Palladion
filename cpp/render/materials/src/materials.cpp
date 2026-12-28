@@ -617,7 +617,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   PassTemplate copied{"copies' materials", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}}, {}, {}};
   if (tiles) {
     copied.uses.insert(copied.uses.end(), {{tile_list, Read, cs}, {own(Addresses), Read, cs}, {own(Step), Read, cs}, {own(Reported), ReadWrite, cs}});
-    for (U k = 0; k < n.inputs[Formulas].size(); ++k) copied.uses.push_back({SlotRef::input(Formulas, std::int32_t(k)), Read, cs});
   } else if (of_copies(n)) copied.uses.push_back({SlotRef::input(Formulas, std::int32_t(n.inputs[Formulas].size()) - 1), Read, cs});
   copied.cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"places", Cost::Fs::fs(2'000'000)}}};  // provisional
   PassTemplate find{"find materials", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}, {own(Slabs), ReadWrite, cs}}, {}, {}};
@@ -625,7 +624,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   else if (listed) find.uses.push_back({SlotRef::output(graph::Port::Main, view3d::ThroughEntries), Read, cs});
   else
     for (const U k : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) find.uses.push_back({SlotRef::input(Seen, 0, k), Read, cs});
-  std::vector<UseTemplate> view = tiles ? std::vector<UseTemplate>{{own(Addresses), Read, cs}, {own(Step), Read, cs}, {own(Records), Read, cs}} : id_step::uses(n);
+  std::vector<UseTemplate> view = tiles ? std::vector<UseTemplate>{{own(Addresses), Read, cs}, {own(Step), Read, cs}, {own(Records), Read, cs}} : id_step::uses();
   for (UseTemplate& use : view)
     if (!tiles && use.slot == own(id_step::kAddresses)) use.slot = own(Addresses);
   // Where hits were moved to: what finds the points takes them there, in the authors' kernels too.
@@ -662,16 +661,18 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     for (PassTemplate* p : {&gather, &fitted}) {
       p->uses = {{own(Work), ReadWrite, cs}, {own(p == &gather ? Slabs : Fit), Read, cs | gpu::kStageIndirect}, {through(n) ? SlotRef::output(graph::Port::Main, view3d::ThroughEntries) : own(Step), Read, cs}};
       if (p == &gather) p->uses.push_back({own(Fit), ReadWrite, cs});
-      for (const auto* uses : {&view, &more.uses})
-        for (const auto& use : *uses)
-          if (std::ranges::find(p->uses, use.slot, &UseTemplate::slot) == p->uses.end()) p->uses.push_back(use);
-      if (changes_in(n)) p->table = Changes, p->uses.push_back({own(Changes), Read, cs});
+      for (const auto& use : view)
+        if (std::ranges::find(p->uses, use.slot, &UseTemplate::slot) == p->uses.end()) p->uses.push_back(use);
+      if (changes_in(n)) {  // whose places it writes into its own row
+        p->table = Changes, p->uses.push_back({own(Changes), Read, cs});
+        for (U k = 0; k < changes(n).size(); ++k)
+          for (const U component : {view3d::LampChangesFirst, view3d::LampChangesRest}) p->uses.push_back({SlotRef::input(lit_step::Materials, std::int32_t(k), component), Read, cs});
+      }
       if (stated) p->uses.push_back({placed(Places), Read, cs});
       if (stated & view3d::PlacesInShadow) p->uses.push_back({placed(Shares), Read, cs});
     }
-    for (const auto* uses : {&view, &more.uses})
-      for (const auto& use : *uses)
-        if (stated && std::ranges::find(merge.uses, use.slot, &UseTemplate::slot) == merge.uses.end()) merge.uses.push_back(use);
+    for (const auto& use : view)
+      if (stated && std::ranges::find(merge.uses, use.slot, &UseTemplate::slot) == merge.uses.end()) merge.uses.push_back(use);
   }
   for (PassTemplate* p : {&merge, &gather, &fitted}) {
     if (middle(n)) p->uses.push_back({own(Middle), Read, cs});
@@ -682,6 +683,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       for (U component : {marks_at(n), marks_at(n) + 1})
         p->uses.push_back({SlotRef::input(textures_port(n) - 2, std::int32_t(k), component), Read, cs});
   }
+  hold(f, own(Addresses), addresses);
   hold(f, own(Work), handles);  // the textures, which the authors' kernels read by the handles in it
   find.uses.push_back({own(Reported), ReadWrite, cs});
   if (stated) {
@@ -1021,7 +1023,7 @@ void record(RecordContext& c, const Impl& im) {
         if (copies) {
           const auto& all = view3d::Copies::of_frame(c.frame, d.view());
           const auto key = SlotRef::input(Formulas, std::int32_t(node.inputs[Formulas].size()) - 1);
-          push.copies = address_of(key) + all.places_of(0);
+          push.copies = c.address(*e, key) + all.places_of(0);  // which the addresses lead to
           push.stride = all.head.places, push.steps = all.steps;
         }
       }

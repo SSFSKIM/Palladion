@@ -48,7 +48,7 @@ struct Own {
 /// How many follow the resolve in the fragment, one after another.
 inline constexpr U kPasses = 10;
 /// `resolve`: the uses that read surfaces, light and pictures are the resolve's own.
-std::vector<graph::PassTemplate> passes(const graph::NodeShape&, const Own&);
+std::vector<graph::PassTemplate> passes(const Own&);
 
 /// What the counters have more.
 inline constexpr U kCountsBytes = 32;
