@@ -1260,6 +1260,7 @@ class Figure:
                     x, body = 1 if side == "left" else -1, S.matrix(self.card.body["chest"])[:, :3, :3] @ self.rig.bones[self.card.body["chest"]]["rest"][:3, :3].T
                     e = np.stack([np.broadcast_to(np.asarray(values.get((f"{side} elbow", k), 0.0), float), (n,)) for k in "xyz"], 1) * (1, -1, 1)
                     elbow = _else(np.einsum("nij,nj->ni", body, e), _goes_out(*(T.unit(body @ (v * (x, 1.0, 1.0))) for v in ELBOW), T.unit(to - shoulder)))
+                    elbow = self._out_of_its_trunk(elbow, shoulder, to - shoulder, side, S)
                 self._put(out, self.card.side(self.card.body["elbow"], side), (shoulder + to) / 2 + T.unit(elbow) * .6, None, n)
             low = self.card.body.get("forearm" if kind == "hand" else "shin")
             if low is None:
@@ -1276,7 +1277,7 @@ class Figure:
                 usual = _goes_out(usual, T.unit(about @ (ELBOW[1] * (x, 1.0, 1.0))), T.unit(to - shoulder))
             if kind == "foot":  # a knee goes over its foot as much as with the hips
                 usual = T.unit(usual + T.unit(R @ np.array([.10 * x, -1., 0])))
-            way = _else(np.einsum("nij,nj->ni", about, way), usual) if hand is None else elbow
+            way = elbow if hand is not None else self._out_of_its_trunk(_else(np.einsum("nij,nj->ni", about, way), usual), shoulder, to - shoulder, side, S) if kind == "hand" else _else(np.einsum("nij,nj->ni", about, way), usual)
             self._bends(out, S, [top, self.card.side(low, side), bone], to, R, way, np.array([0, 1. if kind == "hand" else -1., 0]), n)
         return ended
 
@@ -1323,8 +1324,8 @@ class Figure:
             B = S.matrix(self.card.body["chest"])[:, :3, :3] @ self.rig.bones[self.card.body["chest"]]["rest"][:3, :3].T
             by = easy * (-HELD_IN[0] * d + arm * (B @ np.array([HELD_IN[2] * x, -HELD_IN[1], 0.0])))
             if ("gaze", ("hand sway", side, 0)) in values:  # and it is never quite still
-                aside, ahead, up = (loose * np.broadcast_to(np.asarray(values["gaze", ("hand sway", side, k)], float), (n,)) for k in range(3))
-                by = by + arm * long * np.einsum("nij,nj->ni", B, np.stack([.6 * aside, -.6 * ahead, 0.0 * up], 1)) - np.maximum(.012 + up, 0.0)[:, None] * d
+                aside, ahead, up, bent = (loose * np.broadcast_to(np.asarray(values.get(("gaze", ("hand sway", side, k)), 0.0), float), (n,)) for k in range(4))
+                by = by + arm * long * np.einsum("nij,nj->ni", B, np.stack([.6 * aside, -.6 * ahead, 0.0 * up], 1)) - np.maximum(bent + up, 0.0)[:, None] * d
         if ("gaze", ("startled", "hands")) in values:
             much = (loose * np.broadcast_to(np.asarray(values["gaze", ("startled", "hands")], float), (n,)))[:, None]
             x, B = 1.0 if side == "left" else -1.0, S.matrix(self.card.body["chest"])[:, :3, :3] @ self.rig.bones[self.card.body["chest"]]["rest"][:3, :3].T
@@ -1360,9 +1361,7 @@ class Figure:
     def _at_ease(self, shoulder, wrist_at, F, told, usual, other, side, S, gives=1.0):
         """How a hand is held, and where its elbow goes out to, so that the wrist bends as a wrist does. The elbow goes round to where the lower arm comes
         in as the fingers go on, as far as a pose doesn't say where it is; and of what is still more than some 65 degrees a third is left, as far as the hand `gives`: one that has something in it would tip that."""
-        c, B = self.card, self.rig.bones
-        at = [B[c.side(c.body[k], side)]["rest"][:3, 3] for k in ("arm", "forearm", "hand") if k in c.body]
-        L1, L2 = (float(np.linalg.norm(b - a)) for a, b in zip(at, at[1:])) if len(at) == 3 else [.5 * float(np.linalg.norm(at[1] - at[0]))] * 2
+        L1, L2 = self._arm_long(side)
 
         def lower(way):
             """Which way the lower arm goes, and the whole."""
@@ -1383,12 +1382,18 @@ class Figure:
         u = T.unit(usual - (usual * d).sum(-1)[:, None] * d)
         round_ = np.cross(d, u)
         by = -.9 * much * (round_ * f).sum(-1)  # so much further round where it hangs, and none if that would be the other side
-        way = self._out_of_its_trunk(_else(told, u * np.cos(by)[:, None] + round_ * np.sin(by)[:, None]), shoulder, wrist_at(F) - shoulder, (L1, L2), S)
+        way = self._out_of_its_trunk(_else(told, u * np.cos(by)[:, None] + round_ * np.sin(by)[:, None]), shoulder, wrist_at(F) - shoulder, side, S)
         bend = _turn_to(lower(way)[0], f)
         a = np.sqrt((bend * bend).sum(-1) + 1e-12)
         ramp = np.clip(a - .9, 0.0, .5)
         over = ramp * ramp + np.maximum(a - 1.4, 0.0)
         return _rolled(-(.65 * gives * over / a)[:, None] * bend) @ F, way
+
+    def _arm_long(self, side) -> tuple:
+        """How long the upper and the lower arm are."""
+        c, B = self.card, self.rig.bones
+        at = [numpy.asarray(B[c.side(c.body[k], side)]["rest"], float)[:3, 3] for k in ("arm", "forearm", "hand") if k in c.body]
+        return tuple(float(numpy.linalg.norm(b - a)) for a, b in zip(at, at[1:])) if len(at) == 3 else (.5 * float(numpy.linalg.norm(at[1] - at[0])),) * 2
 
     @functools.cached_property
     def _girth(self):
@@ -1414,13 +1419,13 @@ class Figure:
         there[:2] += .5 * arms.THICK * arms.FLESH * upper
         return numpy.array([middle[0], middle[1], at]), (float(rows[0, 0]) - at, high - at), there, more
 
-    def _out_of_its_trunk(self, way, shoulder, to, long, S):
+    def _out_of_its_trunk(self, way, shoulder, to, side, S):
         """Which way an elbow goes out to, `way`, turned on round the line from its shoulder to the wrist as far as the arm would else be in its own trunk: a pose says that for its own moment, and between two of them
         what is right for either may not be."""
         if self._girth is None:
             return way
         middle, span, there, more = self._girth
-        L1, L2 = long
+        L1, L2 = self._arm_long(side)
         far = np.clip(np.sqrt((to * to).sum(-1) + 1e-12), abs(L1 - L2) * 1.0001 + 1e-6, (L1 + L2) * (1 - 1e-7))
         d = T.unit(to)
         u = T.unit(way - (way * d).sum(-1)[:, None] * d)
@@ -1433,7 +1438,7 @@ class Figure:
         from_, d, u = back(shoulder - M[:, :3, 3]) - middle, back(d), back(u)
         v = np.cross(d, u) * size  # the third side
         by = 0.0 * on
-        ahead = np.clip((from_ + far[:, None] * d)[:, 1] / there[1], -1.0, 1.0)  # an arm whose hand is before the chest comes out of that before it, wherever it is in there
+        ahead = 1.5 * np.clip(2.0 * (from_ + far[:, None] * d)[:, 1] / there[1] - 1.0, -1.0, 1.0)  # it comes out before the chest wherever it is in there, and behind it only with a hand that is behind the back
         for _ in range(3):
             goes, turns = u * np.cos(by)[:, None] + v * np.sin(by)[:, None], v * np.cos(by)[:, None] - u * np.sin(by)[:, None]
             push, much = 0.0, (.12 * L1) ** 2
@@ -2030,7 +2035,7 @@ class Figure:
             all_ = sum(v)
             return [x / np.maximum(all_, 1e-6) for x in v]
 
-        up, over, at, turns = {}, {}, {}, {}
+        up, over, at, turns, stays = {}, {}, {}, {}, {}
         for leg in legs:
             side = leg.side
             far = [q[side] * h * ROUND for _, h, q, *_ in rows]
@@ -2038,7 +2043,8 @@ class Figure:
             at[side] = sum((x[:, None] * row[3][side] for x, row in zip(v, rows)), np.zeros((n, 3)))
             turns[side] = sum((x * f for x, f in zip(v, far)), 0.0 * posed)
             on_way = lambda v, far=far: sum((x * np.abs(f - sum(y * g for y, g in zip(v, far))) for x, f in zip(v, far)), 0.0 * posed)  # noqa: E731  none as it stands, here or there
-            up[side], over[side] = np.tanh(2.5 * on_way(v)), np.tanh(5.0 * on_way(wide))
+            stays[side] = 1.0 - steps.get((leg.name, "looks"), 0.0)  # what of it is not a walk's yet
+            up[side], over[side] = stays[side] * np.tanh(2.5 * on_way(v)), stays[side] * np.tanh(5.0 * on_way(wide))
         turning = 1.0 - (1.0 - over[0]) * (1.0 - over[1])
         for leg in legs:
             side = leg.side
@@ -2048,9 +2054,8 @@ class Figure:
             ball = np.array([0.0, -leg.ball, leg.low - float(leg.end[2])])
             if lie is not None:
                 lie[leg.name] = float(at[side][0, 0]), float(at[side][0, 1]), float(turns[side][0])
-            stays = 1.0 - steps.get((leg.name, "looks"), 0.0)
-            at[side] = stays[:, None] * at[side] if np.ndim(stays) else stays * at[side]
-            turn, z, nod = stays * turns[side], STEP_UP * self._leg * up[side], -TIP_HANGS * up[side]
+            at[side] = stays[side][:, None] * at[side] if np.ndim(stays[side]) else stays[side] * at[side]
+            turn, z, nod = stays[side] * turns[side], STEP_UP * self._leg * up[side], -TIP_HANGS * up[side]
             if ("gaze", ("stands", SIDES[side], "x")) in values:  # where it is set as the other leg carries: in the hips' own directions, and by the walk's steps as long as it walks
                 own = free[side] * (1.0 - steps.get((leg.name, "own"), 0.0))
                 x, y, out_turn, lift = (own * np.broadcast_to(np.asarray(values["gaze", ("stands", SIDES[side], k)], float), (n,)) for k in standing.FEET)
@@ -2169,7 +2174,7 @@ class Figure:
                         how = {k: v + much[:, None] * (joints[k] - np.asarray(HANDS["relaxed"][k], float)) if k in joints else v for k, v in how.items()}
                 hung = sum((np.asarray(v, float) for g, v in on if g.at == f"{side} side"), 0.0) * np.asarray(values.get((hand, ("drawing", "relaxed")), 0.0), float) * (1.0 - np.asarray(values.get((hand, ("fitted",)), 0.0), float))
                 if not isinstance(hung, numpy.ndarray) or hung.any():  # and by its side they hang from the knuckles, half closed, each a little more than the one before
-                    hung = np.clip(hung * np.ones(n), 0.0, 1.0)[:, None]
+                    hung = (np.clip(hung * np.ones(n), 0.0, 1.0) * (1.0 - steps.get(("fist", ""), 0.0)))[:, None]
                     how = {k: v + hung * np.asarray(HANGING[k], float) if k in HANGING else v for k, v in how.items()}
                 if ("gaze", ("finger unrest", side, 0)) in values:  # fingers that hold nothing and say nothing are never quite still
                     loose = sum((np.asarray(values[c], float) for k in ("relaxed", "open", "flat") if (c := (hand, ("drawing", k))) in values), 0.0) * np.ones(n)
@@ -3198,10 +3203,14 @@ SIDES = standing.SIDES
 _FOUR = ("index", "middle", "ring", "pinky")
 
 
+#: How much shorter than it is an arm that hangs is, for it to come and go by, in arms.
+HANGS_BENT = .012
+
+
 def shifts(t, figure):
     """How the rest of it is never quite still: the chest turns, nods and tilts by it, a hand held up drifts by hundredths of an arm, and brows, lower lids and lips give a little, by the names of what does."""
     seed = figure.seed
-    hands = {("gaze", ("hand sway", h.split(" ")[0], k)): v for h in figure._controls.hands for k, v in enumerate(people.stirs(t, seed, h))}
+    hands = {("gaze", ("hand sway", h.split(" ")[0], k)): v for h in figure._controls.hands for k, v in enumerate((*people.stirs(t, seed, h), HANGS_BENT))}
     for i, h in enumerate(figure._controls.hands):  # now and then the fingers lift, one after the other, and lie down again
         for k in range(4):
             lifts = np.minimum(np.maximum(looks.sway(t - .07 * (k if i else 3 - k), seed + 43 + i, 1.1) - .42, 0.0) / .3, 1.0)

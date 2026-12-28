@@ -865,11 +865,17 @@ def test_one_who_walks_looks_back_over_its_shoulder(figure, deg):  # noqa: F811
     assert math.degrees(math.atan2(way[0, 0], -way[0, 1])) > 30 and math.degrees(math.atan2(head[0], -head[1])) > .6 * deg
 
 
+def _with_a_trunk(F, monkeypatch):
+    """It has too little skin to be measured on."""
+    a, low = (np.asarray(F.rig.bones[k]["rest"], float)[:3, 3] for k in (F.card.side(F.card.body["arm"], "left"), F.card.body["hips"]))
+    half = (a[2] - low[2]) / 2
+    monkeypatch.setitem(F.__dict__, "_girth", (np.array([0.0, a[1], a[2] - half]), (-half, half), np.array([.95 * abs(a[0]), .8 * abs(a[0]), 0.0]), np.zeros(3)))
+
+
 def test_an_elbow_keeps_out_of_its_own_trunk_whatever_a_pose_says_of_it(figure, monkeypatch):
     F, t = figure, np.linspace(0, 2, 41)
-    a, low = (np.asarray(F.rig.bones[k]["rest"], float)[:3, 3] for k in (F.card.side(F.card.body["arm"], "left"), F.card.body["hips"]))
-    middle, span, there, more = np.array([0.0, a[1], (a[2] + low[2]) / 2]), ((low[2] - a[2]) / 2, (a[2] - low[2]) / 2), np.array([.95 * abs(a[0]), .8 * abs(a[0]), 0.0]), np.zeros(3)  # it has too little skin to be measured on
-    monkeypatch.setitem(F.__dict__, "_girth", (middle, span, there, more))
+    _with_a_trunk(F, monkeypatch)
+    middle, span, there, more = F._girth
     chest = F.card.body["chest"]
     for side, x in (("left", 1.0), ("right", -1.0)):
         shoulder = np.asarray(F.rig.bones[F.card.side(F.card.body["arm"], side)]["rest"], float)[:3, 3]
@@ -882,3 +888,23 @@ def test_an_elbow_keeps_out_of_its_own_trunk_whatever_a_pose_says_of_it(figure, 
         wide, deep, behind = (there[k] + more[k] * np.clip(p[:, 2], *span) for k in range(3))
         q = np.hypot(p[:, 0] / wide, (p[:, 1] - behind) / deep)
         assert q[p[:, 2] < span[1] - .05].min() > .9, (side, q.min())
+
+
+def test_an_elbow_comes_out_before_the_chest_on_whichever_side_of_the_middle_it_is_in_there(figure, monkeypatch):
+    """Of an arm across to the other shoulder, whose elbow hangs: a hair more to the back and it would come out behind."""
+    F, S = figure, figure.state({})
+    _with_a_trunk(F, monkeypatch)
+    shoulder, long = np.asarray(F.rig.bones[F.card.side(F.card.body["arm"], "left")]["rest"], float)[:3, 3], sum(F._arm_long("left"))
+    to = long * np.array([[-.6, -.001, 0.0]])
+    ways = [F._out_of_its_trunk(np.array([[0.0, np.sin(by), -np.cos(by)]]), shoulder[None], to, "left", S)[0] for by in (-.05, -.01, .01, .05)]
+    ways = [w / np.linalg.norm(w) for w in ways]
+    assert all(w[1] < -.2 for w in ways) and all(a @ b > .97 for a, b in zip(ways, ways[1:]))
+
+
+def test_an_arm_whose_hand_has_no_fingers_keeps_out_of_the_trunk_too(figure, monkeypatch):
+    F, went = figure, []
+    _with_a_trunk(F, monkeypatch)
+    monkeypatch.setitem(F.__dict__, "hand", lambda side: None)
+    monkeypatch.setitem(F.__dict__, "_out_of_its_trunk", lambda way, *a: went.append(a[2]) or way)
+    F.state({"right hand": {"at": (-.1, -.3, 1.1), "with": "wrist"}, "left hand": {"at": (.1, -.3, 1.1), "with": "wrist"}})
+    assert {"left", "right"} <= set(went)
