@@ -390,7 +390,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
       const auto streams = exprnodes::layout_of(draw.kernel);
-      head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
+      head.uv[0] = streams.patches ? streams.shares_words() : streams.side_corners(), head.uv[1] = streams.patches ? abi::kInPatches : streams.folds;
     }
     std::uint32_t stride = 0;
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {

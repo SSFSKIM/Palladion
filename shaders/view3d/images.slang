@@ -120,8 +120,8 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
     const uint set = m.bits & 1u;
-    const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a,
-                 c = cornerUv(head, t.at.z, set) - a;
+    const float2 a = cornerUv(head, t.vertices, t.at.x, set), b = cornerUv(head, t.vertices, t.at.y, set) - a,
+                 c = cornerUv(head, t.vertices, t.at.z, set) - a;
     float3 wx, wy, n, nx, ny;
     sharesAt(t, float2(pixel) + 0.5, size, wx, wy, n, nx, ny);
     // A sample stands for a square of half a pixel's side.
@@ -389,8 +389,8 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
         if ((kinds & ~(kinds - 1u)) == kCutKind) continue;
         if ((m.bits & 1u) != have) {
             have = m.bits & 1u;
-            const float2 a = cornerUv(head, t.at.x, have), b = cornerUv(head, t.at.y, have) - a,
-                         c = cornerUv(head, t.at.z, have) - a;
+            const float2 a = cornerUv(head, t.vertices, t.at.x, have), b = cornerUv(head, t.vertices, t.at.y, have) - a,
+                         c = cornerUv(head, t.vertices, t.at.z, have) - a;
             uv = a + b * w.y + c * w.z;
             ux = b * wx.y + c * wx.z, uy = b * wy.y + c * wy.z;
         }
@@ -450,8 +450,8 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
     }
     if ((head.bits & kHeadLines) != 0u) {  // a formula's, whose u and v are one set
         const SurfaceLines l = *(SurfaceLines*)(entriesOf(d, draws) + 1 + countbits(told) + countbits(more));
-        const float2 a = cornerUv(head, t.at.x, 0u), b = cornerUv(head, t.at.y, 0u) - a,
-                     c = cornerUv(head, t.at.z, 0u) - a;
+        const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
+                     c = cornerUv(head, t.vertices, t.at.z, 0u) - a;
         // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from
         // the side that this leads far, they are too close to be seen.
         const float2 at = (a + b * past.y + c * past.z) * l.every + l.from;

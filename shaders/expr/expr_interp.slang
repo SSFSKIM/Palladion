@@ -350,8 +350,8 @@ void tapeAt(Sample sm, out float3 P, out float3 Pu, out float3 Pv) {
 void exprInterpret(uint3 gid : SV_DispatchThreadID) {
     uint i = gid.x, step = gid.y;
     if (i >= gExpr.job[kJobCount]) return;
-    float3 P, Pu, Pv;
     Sample sm = sampleOf(i, step);
+    float3 P, Pu, Pv;
     tapeAt(sm, P, Pu, Pv);
     if (gExpr.job[kJobMode] == kModePlaces) writePlace(i, sm.at, P, Pu, Pv);
     else writeSample(i, step, P, Pu, Pv);

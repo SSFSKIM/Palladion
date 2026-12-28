@@ -166,8 +166,32 @@ void sizes(const SizeContext& c, U first, Sizes& s) {
 
 namespace {
 Bytes rings(const FrameData& f) { return f.set->meshes.size() + f.view3d.list->surfaces.size(); }
+const scene::Patches* patches_of(const FrameData& f, U draw) { return f.source->scene3->draw(draw).kernel.patches.get(); }
+Bytes before_patches(const FrameData& f, U look) {
+  return (sizeof(abi::EdgeFrame) + rings(f) * sizeof(abi::EdgeRing) + regions::composite_step::look_tables(look).size_bytes() + 15) / 16 * 16;
+}
+Bytes patches_bytes(const scene::Patches& p) { return sizeof(abi::EdgePatches) + 16 * Bytes(p.count); }
+void put_patches(const scene::Patches& p, std::byte* to) {
+  // Its words (patches/grid.cpp, packed): the count, the bases, what is closed, and from the tenth on the patches.
+  const U* const each = p.words.data() + 10;
+  const abi::EdgePatches head{p.count, p.words[3], {p.words[1], p.words[2]}};
+  std::vector<std::array<U, 3>> all(p.count);  // of each its first corner and its number
+  for (U k = 0; k < p.count; ++k) all[k] = {each[3 * k + 1] << (24 - each[3 * k]), each[3 * k + 2] << (24 - each[3 * k]), k};
+  std::ranges::sort(all, [](const auto& a, const auto& b) {
+    const U u = a[0] ^ b[0], v = a[1] ^ b[1];
+    return v < u && v < (u ^ v) ? a[0] < b[0] : a[1] < b[1];
+  });
+  std::memcpy(to, &head, sizeof head), to += sizeof head;
+  std::memcpy(to, each, 12 * std::size_t(p.count)), to += 12 * std::size_t(p.count);
+  for (const auto& a : all) std::memcpy(to, &a[2], 4), to += 4;
+}
 }  // namespace
-Bytes frame_bytes(const FrameData& f, U look) { return sizeof(abi::EdgeFrame) + rings(f) * sizeof(abi::EdgeRing) + regions::composite_step::look_tables(look).size_bytes(); }
+Bytes frame_bytes(const FrameData& f, U look) {
+  Bytes out = before_patches(f, look);
+  for (const auto& s : f.view3d.list->surfaces)
+    if (const auto* p = patches_of(f, s.draw)) out += patches_bytes(*p);
+  return out;
+}
 
 void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool shades, std::byte* to) {
   const auto& shown = regions::FrameContext::from(c.frame);
@@ -189,12 +213,16 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
                              camera.perspective, shades && !asks_air(*f.source), graph::look_exposure(c.nodes.front()->params.back().u), peak, c.width};
+  std::byte* const from = to;
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});
+  Bytes patches = before_patches(f, look);
   for (const auto& s : f.view3d.list->surfaces) {
     const scene::Kernel& k = f.source->scene3->draw(s.draw).kernel;
-    put({0, k.u_samples - 1, 2 * s.layout.cells + ((k.domain[1] < k.domain[0]) != (k.domain[3] < k.domain[2]))});
+    const auto* p = patches_of(f, s.draw);
+    put(p ? abi::EdgeRing{0, 0, U(patches / 4)} : abi::EdgeRing{0, k.u_samples - 1, 2 * s.layout.cells + ((k.domain[1] < k.domain[0]) != (k.domain[3] < k.domain[2]))});
+    if (p) put_patches(*p, from + patches), patches += patches_bytes(*p);
   }
   const auto tables = std::as_bytes(regions::composite_step::look_tables(look));
   std::ranges::copy(tables, to);

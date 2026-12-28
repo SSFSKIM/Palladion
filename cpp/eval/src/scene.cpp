@@ -2564,6 +2564,10 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   const std::string name = node_name(i);
   if (s.u_samples() < 2 || s.v_samples() < 2)
     return invalid(name + ": a parametric surface has at least 2 samples along u and along v", std::int32_t(i));
+  const auto fits = [](std::uint32_t n) { return n <= 64 && std::has_single_bit(n); };
+  if ((s.u_patches() || s.v_patches()) && !(fits(s.u_patches()) && fits(s.v_patches())))
+    return invalid(name + ": a surface with triangles by the picture has 1, 2, 4 and up to 64 of the coarsest patches along u and along v, not " +
+                       std::to_string(s.u_patches()) + " and " + std::to_string(s.v_patches()), std::int32_t(i));
   const std::uint32_t outputs[3] = {s.x(), s.y(), s.z()};
   p.surface = compile(outputs, 2, [&] { return name + "'s surface"; }, std::int32_t(i), true);
   if (!p.surface) return false;
@@ -2642,6 +2646,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   if (all.size() > 3) k.value = all[3];
   k.u_samples = s.u_samples();
   k.v_samples = s.v_samples();
+  k.patches = {s.u_patches(), s.v_patches()}, k.wide_cells = s.wide_cells();
   k.folds = fold_axes(e_.graph, outputs);
   k.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
   p.geometry = {NodeGeometry::Kind::Kernel, k.hash, nullptr};

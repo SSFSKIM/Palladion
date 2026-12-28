@@ -4475,6 +4475,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
     d.kernel.leaf_count = std::uint32_t(k.leaves.size());
     d.kernel.u_samples = k.u_samples;
     d.kernel.v_samples = k.v_samples;
+    d.kernel.bases = k.patches, d.kernel.wide_cells = k.wide_cells;
     d.kernel.texture_count = k.texture_count();
     d.kernel.folds = k.folds;
     d.kernel.domain = {f32(k.domain[0]), f32(k.domain[1]), f32(k.domain[2]), f32(k.domain[3])};
