@@ -794,6 +794,18 @@ std::vector<std::array<float, 8>> told(const World& w) {
   return out;
 }
 
+/// How many places are told otherwise; the first few of them are printed.
+U differ(const std::vector<std::array<float, 8>>& a, const std::vector<std::array<float, 8>>& b, U width) {
+  U other = a.size() != b.size();
+  for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+    if (std::memcmp(a[i].data(), b[i].data(), 32) == 0 || ++other > 6) continue;
+    std::printf("[shadows] differ at %zu, %zu:", i % width, i / width);
+    for (int k = 0; k < 8; ++k) std::printf(" %.5f/%.5f", double(a[i][k]), double(b[i][k]));
+    std::printf("\n");
+  }
+  return other;
+}
+
 // The same bytes from a renderer of its own, after other frames, after a retry, with the lamps five to three nodes, and with
 // more of them than those hold.
 TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
@@ -819,7 +831,7 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
     ASSERT_NO_FATAL_FAILURE(w.open(steps));
     for (const U k : {3, 1, 0, 2, 2, 0, 3, 1}) {
       ASSERT_NO_FATAL_FAILURE(w.frame(frames[k], resources(), formulas(frames[k])));
-      EXPECT_TRUE(told(w) == alone[k]) << "frame " << k << " of " << steps << " steps";
+      EXPECT_EQ(differ(told(w), alone[k], w.ask->width), 0u) << "frame " << k << " of " << steps << " steps";
     }
     EXPECT_EQ(retried, frames.size()) << "none had more to say than fits in the room it was given";
   }
@@ -971,7 +983,7 @@ TEST(ShadowsGpu, ASecondViewTakesManyLampsFromTheFirst) {
       said.insert(said.end(), more.begin(), more.end());
     }
     if (turn == 2) {
-      EXPECT_TRUE(said == taken);
+      EXPECT_EQ(differ(said, taken, w.ask->width), 0u);
       break;
     }
     double all = 0;
