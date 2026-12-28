@@ -17,7 +17,7 @@ struct Push {
     DescriptorHandle<Texture2DMS<float>> depth;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
-BodyAt* viewBodies() { return g.bodies; }
+BodyAt* viewBodies(AirHead* air) { return g.bodies; }
 [shader("vertex")]
 Piece vsLine(uint vid : SV_VertexID) {
     LinesHead* h = g.head;

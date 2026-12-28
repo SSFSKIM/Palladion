@@ -9,6 +9,7 @@
 #include <cstring>
 #include <span>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -767,7 +768,8 @@ template <typename View>
 bool reads_pictures(const View& view) { return picture_port(view) < view.inputs.size() && !view.inputs[picture_port(view)].empty(); }
 template <typename View>
 std::optional<U> bodies_port(const View& view) {
-  const U port = picture_port(view) + 1;
+  const auto kind = kind_id(view);
+  const U port = kind == kShutterGlass || kind == kShutterMaterialGlass ? U(view.inputs.size()) - 1 : picture_port(view) + 1;
   return port >= view.inputs.size() || view.inputs[port].empty() ? std::nullopt : std::optional(port);
 }
 
@@ -1247,6 +1249,16 @@ Bytes edges_at(const FrameData& f, bool lit, U step) { return ((lit ? numbered_r
 // resolves is listed: first those that have a body in the air and those that have something else there, which alone are worth
 // the kernels that ask for it.
 AirPicture air_picture(const FrameData& f, U width, U height, bool lines = true) { return {width, height, raster_step::target_of(f, width, height).margin, lines}; }
+// Whether a view leaves the air out and keeps how near its things are (air_over.h).
+bool keeps_near(const Node& view, const scene::FrameDescription& d) { return (view.kind->id == kWideLit || view.kind->id == kWideMaterialLit) && !d.scene3->densities.empty(); }
+// Which of a view's tiles ask the air, and which its bodies too. Where it keeps how near its things are, all of them take the kernel that asks.
+AirTiles split_of(const Node& view, const FrameData& f, const AirPicture& picture, U step, std::span<const U> tiles) {
+  if (!keeps_near(view, *f.source)) return air_tiles(*f.source, picture, step, tiles);
+  AirTiles all;
+  if (!tiles.empty()) all.some.assign(tiles.begin(), tiles.end());
+  else all.some.resize(std::size_t((picture.width + 7) / 8) * ((picture.height + 7) / 8)), std::iota(all.some.begin(), all.some.end(), 0u);
+  return all;
+}
 // One of a pair's views (shutter.h) has none of the frame's lines: they are laid over what is looked up in it (lines_tiles.h).
 bool draws_lines(const Node& view) { return view.kind->id != kWideLit && view.kind->id != kWideMaterialLit; }
 Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, air_picture(f, width, height)); }
@@ -1327,7 +1339,8 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit,
   const Bytes report = lists ? sizeof(Report) : sizeof(SampleReport);
   const Bytes air = air_of(f, c.width, c.height);
   const auto bodies = bodies_port(*c.nodes.front());
-  if ((bodies ? c.nodes.front()->inputs[*bodies].size() : 0) != body_count(*f.source->scene3)) {
+  // A view that holds the light as it leaves things asks nothing of the air.
+  if ((bodies ? c.nodes.front()->inputs[*bodies].size() : 0) != (keeps_near(*c.nodes.front(), *f.source) ? 0 : body_count(*f.source->scene3))) {
     s.error = "clouds are not drawn yet by what draws this view";
     return s;
   }
@@ -1427,8 +1440,10 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
   if (const Bytes air = air_of(f, c.width, c.height)) {
     const auto picture = air_picture(f, c.width, c.height, draws_lines(*c.nodes.front()));
     put_air(*f.source, picture, k, v.air_draw, v.air_look, U(table_words(f) - body_words(f)), behind.first(air));
+    const bool bare = keeps_near(*c.nodes.front(), *f.source);
+    if (bare) std::memcpy(behind.data() + offsetof(abi::AirHead, bare), &abi::kBareView, sizeof abi::kBareView);
     behind = behind.subspan(air), written += air;
-    const auto split = air_tiles(*f.source, picture, k, tiles);
+    const auto split = split_of(*c.nodes.front(), f, picture, k, tiles);
     list(split.bodies), list(split.some), list(split.none);
   } else {
     list(tiles);
@@ -1950,7 +1965,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         };
         if (air) {
           const U k = c.nodes.front()->params[2].u;
-          const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height, draws_lines(*c.nodes.front())), k, tiles);
+          const auto split = split_of(*c.nodes.front(), f, air_picture(f, c.width, c.height, draws_lines(*c.nodes.front())), k, tiles);
           draw(split.bodies, 2 * part, false), draw(split.some, part, false), draw(split.none, 0, false);
         } else {
           draw(tiles, 0, true);
@@ -2268,6 +2283,9 @@ std::vector<SlotTemplate> slots() {
   out.push_back({"addresses"});
   return out;
 }
+
+U bodies_word(const FrameData& f) { return U(table_words(f) - body_words(f)); }
+Bytes bodies_at(const FrameData& f) { return sizeof(abi::Shaded) + bodies_word(f) * sizeof(Bytes); }
 
 PassTemplate addresses_pass(const NodeShape& view, const Own& own) {
   constexpr U cs = gpu::kStageCompute;

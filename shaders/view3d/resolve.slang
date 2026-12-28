@@ -16,6 +16,7 @@ struct ResolveReport {
 #endif
 #ifdef VIEW_GLASS
 #ifdef VIEW_GIVEN
+#include "body.slang"
 // Of engine.shutter.glass (view3d/shutter.h): over a view that another node has lit, in the stored view's form.
 struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
     uint flags;           // GLASS_*
@@ -24,6 +25,8 @@ struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
     uint pad;
     uint4* samples;       // the lit view's, four a record
     uint* store;          // its own, of the pixels whose samples differ
+    BodyAt* bodies;       // where the view's table has its bodies' products, in a frame with some in its air
+    uint2 pad1;
     DescriptorHandle<Texture2DMS<float>> depth;   // the solid surfaces'
     DescriptorHandle<Texture2D<float4>> solidOW;
     DescriptorHandle<Texture2D<float4>> solidS;
