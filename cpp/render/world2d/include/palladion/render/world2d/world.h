@@ -41,7 +41,7 @@ struct CopyName {
   std::array<float, 2> cell{};   // the copy's own, units
   std::array<float, 2> disc{};   // the disc's diameters, units
   std::int32_t x = 0, y = 0;     // the part, of COPY_PART tiles each way
-  std::array<std::uint32_t, 2> size{};  // its cells, those beside it too: they follow from the rest
+  std::array<std::uint32_t, 2> size{};  // of its texture (world_layout.h): it follows from the rest
   bool operator==(const CopyName&) const = default;
 };
 graph::Params copy_params(const CopyName&);
@@ -61,7 +61,7 @@ struct Copy {
   float most = 1;                        // WORLD_MOST
   std::uint32_t across() const { return place.across * COPY_TILE + 2; }  // cells, with those beside
   std::uint32_t down() const { return place.down * COPY_TILE + 2; }
-  std::uint64_t words() const { return 2 * std::uint64_t(across()) * down(); }
+  std::uint64_t words() const { return 2 * std::uint64_t(name.size[0]) * name.size[1]; }
 };
 struct Disc {
   std::array<std::uint32_t, 2> reach{};

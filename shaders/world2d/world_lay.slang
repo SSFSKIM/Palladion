@@ -72,8 +72,8 @@ void lookAt(inout Look look, uint partsAt, uint2 parts, uint side, float2 low, f
             // A kept picture's kinds are numbers, a copy's word is as this shader's own.
             const bool kept = side == uint(LAYER_PART);
             uint word = 0u;
-            if (at.there && kept) word = ((uint*)g.products[at.product])[at.own.y * at.wide + at.own.x];
-            else if (at.there) word = copyWord(nonuniform(((DescriptorHandle<Texture2D<float4>>*)g.cells)[at.product]).Load(int3(int2(uint(COPY_TILE) * at.own + kCopyWordAt), 0)));
+            if (at.there && kept) word = ((uint*)g.products[at.product])[at.own.y * at.tiles.x + at.own.x];
+            else if (at.there) word = uint(nonuniform(((DescriptorHandle<Texture2D<float4>>*)g.cells)[at.product]).Load(int3(int2(copyWordAt(at.tiles, at.own)), 0)).x);
             const bool shows = kept ? (word & 7u) != LAYER_EMPTY : (word & SEEN_SHOWS) != 0u;
             look.shows = look.shows || shows;
             look.fine = look.fine || (kept ? (word & 7u) == LAYER_FULL : (word & SEEN_FINE) != 0u);

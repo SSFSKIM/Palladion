@@ -3,7 +3,7 @@
 //   lensLight   the picture as light, averaged over the copy's cells, as far around the part as the disc reaches;
 //   lensGather  each cell's disc, row by row: as wide as the disc's share of that row, its ends within cells by their part.
 //               A group of 16 x 16 cells loads what all of them reach once, and sums it along the rows;
-//   lensTiles   what each tile of the copy is, into one of its cells (copyWord).
+//   lensTiles   what each tile of the copy is, behind its cells.
 #define WORLD_READ_PICTURES_ALONE 1
 #include "world_read.slang"
 
@@ -195,6 +195,6 @@ void lensTiles(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const float4 low = float4(asfloat(sLeast[0]), asfloat(sLeast[1]), asfloat(sLeast[2]), asfloat(sLeast[3]));
     const float4 high = float4(asfloat(sMost[0]), asfloat(sMost[1]), asfloat(sMost[2]), asfloat(sMost[3]));
     const bool shows = any(high > 0.0f), fine = any(high - low > 0.02f * high);
-    const uint2 cell = COPY_TILE * group.xy + kCopyWordAt;
-    g.cells[cell] = withCopyWord(g.cells[cell], (shows ? SEEN_SHOWS : 0u) | (shows && fine ? SEEN_FINE : 0u) | (low.w == 1.0f ? SEEN_HIDES : 0u));
+    const uint word = (shows ? SEEN_SHOWS : 0u) | (shows && fine ? SEEN_FINE : 0u) | (low.w == 1.0f ? SEEN_HIDES : 0u);
+    g.cells[copyWordAt(uint2(across, down), group.xy)] = float4(float(word), 0.0f, 0.0f, 0.0f);
 }
