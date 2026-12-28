@@ -158,6 +158,35 @@ def test_what_the_author_changed_makes_it_stale_and_renewing_goes_step_by_step(e
     assert read_lock(lock).assets["people/nurse"]["blob"] != old
 
 
+def test_what_is_renewed_is_replaced_though_its_file_is_lost(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    paid, held = len(env.calls()), {k: v["blob"] for k, v in read_lock(lock).assets.items()}
+    for blob in held.values():  # another machine, whose remote never got them
+        BlobStore(env.home / "blobs").path(blob).unlink()
+    # nothing has changed: what is made for nothing is made again, and what is bought isn't bought again unasked
+    got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))
+    assert got["people/nurse/picture"]["code"] == "LOCK_BLOB_MISSING" and "--regenerate people/nurse/picture" in got["people/nurse/picture"]["message"]
+    assert len(env.calls()) == paid and {k: v["blob"] for k, v in read_lock(lock).assets.items()} == held
+    m.write_bytes(dump_bytes(manifest(*chain(prompt="an old nurse"))))
+    assert outcomes(env.materialize(m, lock))["people/nurse"]["code"] == "LOCK_BLOB_MISSING" and len(env.calls()) == paid
+    assert outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))["people/nurse/picture"]["outcome"] == "candidate"
+    approve(env, lock, "people/nurse/picture")
+    got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))
+    assert got["people/nurse/mesh"]["outcome"] == "locked" and got["people/nurse"]["outcome"] == "candidate" and len(env.calls()) == paid + 2
+    approve(env, lock, "people/nurse")
+    assert read_lock(lock).assets["people/nurse"]["blob"] != held["people/nurse"]
+
+
+def test_a_lost_file_that_nothing_is_paid_for_is_made_again_by_renewing(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    paid, was = len(env.calls()), read_lock(lock).assets["people/nurse"]["blob"]
+    BlobStore(env.home / "blobs").path(was).unlink()
+    got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))["people/nurse"]
+    assert got["outcome"] in ("candidate", "locked") and BlobStore(env.home / "blobs").has(got["blob"]) and len(env.calls()) == paid
+
+
 def test_nothing_is_made_of_a_picture_that_another_took_the_place_of(env):
     m, lock = env.checkout("a", manifest(*chain(takes=2)))
     env.materialize(m, lock)
