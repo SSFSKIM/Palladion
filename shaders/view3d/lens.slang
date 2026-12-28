@@ -666,13 +666,15 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
     const bool here = all(i.xy < lens()->size);
     float4 near = 0.0, far = 0.0;
     float2 out_ = 0.0;
+    bool alone = false;  // the far part is the near one once more
     sharedLamps[0][k] = 0.0; sharedLamps[1][k] = 0.0;
     // Of what is hidden nothing is known here but that it may be there: the brightest pixel that shows says nothing of it, so it is looked at in each tile.
     if (here) {
         near = r->near[i.xy]; far = r->far[i.xy];
         const float4 d = r->discs[i.xy];
         const uint2 sets = r->sets[i.xy];
-        const bool two = d.w < 0.0 && !(d.z >= 0.996 && d.x == d.y && sets.x == sets.y) && far.a > 0.5;
+        alone = d.z >= 0.996 && d.x == d.y && sets.x == sets.y;
+        const bool two = d.w < 0.0 && !alone && far.a > 0.5;
         out_ = float2(lampOf(near, near.a, d.x, float2(i.xy) + 0.5, mean, false), two ? lampOf(far, 1.0, d.y, float2(i.xy) + 0.5, mean, true) : 0.0);
         sharedLamps[0][k] = float4(near.rgb * out_.x, d.x);
         sharedLamps[1][k] = float4(far.rgb * out_.y, d.y);
@@ -751,7 +753,10 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
     if (has_ && sharedBase + slot < lens()->room.x) *lampAt(sharedBase + slot) = its;
     if (!here) return;
     const uint2 of = uint2(in.x / wide.x + 4u * (in.y / wide.x), 16u + in.x / wide.y + 4u * (in.y / wide.y));  // what is too faint stays in the view
-    if (out_.x > 0.0 && (sharedKept >> of.x & 1u) != 0u) r->near[i.xy] = float4(near.rgb * (1.0 - out_.x), near.a);
+    if (out_.x > 0.0 && (sharedKept >> of.x & 1u) != 0u) {
+        r->near[i.xy] = float4(near.rgb * (1.0 - out_.x), near.a);
+        if (alone) r->far[i.xy] = float4(far.rgb * (1.0 - out_.x), far.a);  // or a smaller copy's cell would show it there still
+    }
     if (out_.y > 0.0 && (sharedKept >> of.y & 1u) != 0u) r->far[i.xy] = float4(far.rgb * (1.0 - out_.y), far.a);
 }
 // Nearer than this, px of disc, stands what may hide some of it: not what it lies on.
