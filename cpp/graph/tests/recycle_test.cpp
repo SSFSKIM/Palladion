@@ -2579,7 +2579,7 @@ TEST(RecycleNeeded, WithTheFillOffInstancesWithAGrantArePinned) {
       RWorld w(cls, o);
       const auto m = make(w, sh, c.tuning);
       ASSERT_TRUE(m->in.instance) << m->in.error;
-      got.push_back(c.name + " " + gpu::className(cls) + " " + m->planned.plan->hash().hex().substr(0, 16) + " " +
+      got.push_back(c.name + " " + gpu::className(cls) + " " + short_hash(m->planned.plan->print()) + " " +
                     short_hash(m->in.instance->print()) + " " + short_hash(recorded(frame_unit(*m->in.instance))));
     }
   const std::vector<std::string> pinned{
@@ -3132,7 +3132,7 @@ TEST(RecycleUndeclared, PlansAndInstancesWithNoStatedReadsArePinned) {
       RWorld w(cls, o);
       const auto m = make(w, sh, c.tuning);
       ASSERT_TRUE(m->in.instance) << m->in.error;
-      got.push_back(c.name + " " + gpu::className(cls) + " " + m->planned.plan->hash().hex().substr(0, 16) + " " +
+      got.push_back(c.name + " " + gpu::className(cls) + " " + short_hash(m->planned.plan->print()) + " " +
                     short_hash(m->in.instance->print()));
     }
   const std::vector<std::string> pinned{

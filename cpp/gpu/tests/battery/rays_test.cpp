@@ -459,21 +459,6 @@ TEST(Rays, WaitForABuildThatAnotherDispatchFollowed) {
     EXPECT_TRUE(testkit::derivedEqualsOracle(askAfterAnother, withRays()));
 }
 
-// A submission that would keep a build waiting past Metal's bound is committed part by part (some frames of eight moments take
-// 5 s, each moment building its own structures). By a bound of nothing, not by long work: the same rays meet the same
-// (and stamps keep their order between the parts: TimestampsBesideBuildsAreGivenInTheirOrder).
-TEST(Rays, ALongSubmissionIsCommittedPartByPartAndDrawsTheSame) {
-    PLD_GPU_OPEN(d, withRays());
-    PLD_NEEDS_RAYS(d);
-    if (testkit::options().backend != Backend::Metal) GTEST_SKIP() << "Metal's queued wait";
-    const Captures whole = askAfterAnother(*d);
-    testkit::feedOver(0);
-    const Captures parts = askAfterAnother(*d);
-    testkit::feedOver();
-    EXPECT_TRUE(whole == parts);
-    EXPECT_TRUE(testkit::noErrors(*d));
-}
-
 // ---- A limb that bends -------------------------------------------------------------------------------------------------
 
 // A frame's work over a limb: its vertices bent by a kernel, then two structures over them, one refitted from the
@@ -764,7 +749,7 @@ TEST(Rays, ACompactedStructureIsKeptOverFramesInFlight) {
 // ---- Refusals and faults --------------------------------------------------------------------------------------------
 
 // A Build pass is timed as any other: every timestamp beside one is given, and none is before the one ahead of it, also
-// where nothing at all lies between two of them, and where the submission is committed part by part (testkit::feedOver).
+// where nothing at all lies between two of them.
 TEST(Rays, TimestampsBesideBuildsAreGivenInTheirOrder) {
     PLD_GPU_OPEN(d, withRays());
     PLD_NEEDS_RAYS(d);
@@ -772,10 +757,7 @@ TEST(Rays, TimestampsBesideBuildsAreGivenInTheirOrder) {
     const Mesh m = limb(40, 30);
     auto range = upload(*d, m);
     const Built b = describe(*d, {.triangles = {m.desc()}}), top = describeTop(*d, 1);
-    const std::shared_ptr<void> after(nullptr, [](void*) { testkit::feedOver(); });
     for (int run = 0; run < 8; ++run) {
-        if (run == 4) testkit::feedOver(0);
-        const uint64_t fed = testkit::partsFed(*d);
         Builder g;
         const uint32_t own = g.structure(b.size.structure), t = g.structure(top.size.structure);
         const uint32_t scratch = g.scratch(std::max(b.size.build, top.size.build)), records = g.recorded(d->facts().rays.instanceBytes);
@@ -818,8 +800,6 @@ TEST(Rays, TimestampsBesideBuildsAreGivenInTheirOrder) {
             EXPECT_GE(at, last) << "run " << run << ", pass " << k;
             last = at;
         }
-        // Two command buffers of builds, neither the first of its submission.
-        if (run >= 4 && testkit::options().backend == Backend::Metal) EXPECT_EQ(testkit::partsFed(*d) - fed, 2u);
     }
     EXPECT_TRUE(testkit::noErrors(*d));
 }

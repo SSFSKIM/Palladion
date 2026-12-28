@@ -562,7 +562,7 @@ import palladion.graph.material_points;
 export __extern_cpp void rests(float* out) {
     MaterialView view = {};
     view.origin = float3(0.0, 0.0, 10.0), view.ahead = float3(0.0, 0.0, -1.0), view.across = float3(0.01, 0.0, 0.0), view.down = float3(0.0, -0.01, 0.0);
-    view.perspective = 1.0, view.high = 100.0;
+    view.perspective = 1.0, view.high = 100.0, view.steps = 1.0;
     MaterialLook look = {};  // of a thing that is drawn at twice its size
     look.own[0] = float4(0.5, 0.0, 0.0, 0.1), look.own[1] = float4(0.0, 0.5, 0.0, 0.2), look.own[2] = float4(0.0, 0.0, 0.5, 0.3);
     const float3 place = float3(0.25, -0.5, 0.0);

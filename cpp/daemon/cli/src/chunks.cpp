@@ -64,7 +64,7 @@ std::vector<char> whole(const media::EntryDir& mine, const media::EntryDir* kept
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const PictureOptions& o) {
   return W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, ipc::overlay_from_env().c_str(),
-                                       o.shutter_angle, o.shutter_steps, o.look.c_str(), o.output_transform.c_str(), o.moving_places.c_str(), o.edges.c_str(), 0, o.light.c_str());
+                                       o.shutter_angle, o.shutter_steps, o.look.c_str(), o.output_transform.c_str(), o.moving_places.c_str(), o.edges.c_str(), o.light.samples, o.light.name.c_str(), o.light.grain);
 }
 
 std::vector<flatbuffers::Offset<W::PackageRef>> refs_of(flatbuffers::FlatBufferBuilder& b,
