@@ -186,7 +186,9 @@ static const float kEnough = 5.17;
 float placesGiven(uint code) {
     const uint codes = g.counts & 0xffffu;
     const uint runs = ((uint*)g.view)[g.view->listed - (g.counts >> 16) - codes + code];
-    return float(kRunPoints * runs) * ((g.asking & kLooksTwice) != 0u ? 0.5 : (g.asking & kThrifty) != 0u ? 0.125 : 1.0) + float(g.origin.y);  // where a second place is asked, that takes the other half
+    // Where a second place is asked, that takes the other half. And half serves marks lit at a place of their own, of which none is off by 8 codes then
+    // (.4 rms), and previews.
+    return float(kRunPoints * runs) * ((g.asking & kThrifty) != 0u ? 0.125 : (g.asking & (kLooksTwice | kFewPlaces)) != 0u ? 0.5 : 1.0) + float(g.origin.y);
 }
 // From how strong a bend on they have 16 of them each: kEnough where there are enough for that.
 float strongest(uint code) {
