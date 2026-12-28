@@ -284,7 +284,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // Each view contributes only the places that appear for the first time. Inputs keep
   // earlier tables alive, not their point pools, even across a replay of a suffix.
   std::vector<Input> marks, through_marks;
-  const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light, bool whole) {
+  // `numbers`: the step whose numbers the shaders have, where it is not the view's.
+  const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light, bool whole,
+                             std::optional<std::uint32_t> numbers = {}) {
     std::vector<Input> textures = worn_textures();
     std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}};
     TodayRoots::Placed placed;
@@ -298,6 +300,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       say(what, placed);
       of.push_back(placed.once ? marks : std::vector<Input>{});
       of.push_back(std::move(placed.casts));
+    } else if (wide) {
+      const std::uint32_t own = what[2].u;
+      what.push_back(Value::u32(numbers.value_or(own)));
     }
     of.push_back(std::move(textures));
     const Input out = Input::of(b.add(painted ? wide ? "engine.materials.lit.wide" : "engine.materials.lit" : wide ? "engine.materials.wide" : "engine.materials", std::move(what), std::move(of)));
@@ -512,11 +517,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     First taken;
     Fronts taken_fronts;
     bool shaded = false;
+    std::vector<Input> answers;  // of the first view's shaders, where the second moment's are held beside them
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
       auto [shares, around] = arriving(seen, step, true, taken);
       shaded = shaded || !shares.empty() || !around.empty();
       std::vector<Input> made;
       if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2, true);
+      if (answers.empty()) answers = made;
       auto mirror = mirrored(seen, shares, around, made, step, steps / 2, false);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror)};
       if (!worn.empty()) of.resize(8), of.push_back(std::move(made)), of.push_back({});
@@ -542,11 +549,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const NodeRef one = b.add(wide, what(first), {surfaces, {}});
     const Input light = lit(one, first, &taken);
     layer(one, light, first, {});
-    const Input need = Input::of(b.add("engine.shutter.need", all, {surfaces, {Input::of(one)}, glass}));
+    // Shaders whose numbers change within the shutter are asked twice at what the first view shows: a tile where nobody can tell the
+    // answers apart needs no second view for them, and shows the first moment's, in every frame alike.
+    if (answers.empty() || scene::repainted(s3, first, second).empty()) answers.clear();
+    else answers.push_back(materials(true, what(first), one, {}, {}, steps / 2, true, second).front());
+    const Input need = Input::of(b.add("engine.shutter.need", all, {surfaces, {Input::of(one)}, glass, answers}));
     const NodeRef two = b.add(wide, what(second), {surfaces, {need}});
     const Input later = lit(two, second, &taken);
     layer(two, later, second, {need});
-    const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(two)}, layered ? std::vector<Input>{glass[1]} : std::vector<Input>{}, {need}}));
+    const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(two)}, layered ? std::vector<Input>{glass[1]} : std::vector<Input>{}, {}, {need}}));
     const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}, {need}});
     const Input below = lit(under, first);
     // The first view, which is drawn whole, about a quarter into the shutter.

@@ -316,6 +316,25 @@ bool shape_changes(const Draw3& d) {
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
 bool paint_changes(const Draw3& d) { return (d.shader && d.shader->moments() > 1) || (d.cut_shader && d.cut_shader->moments() > 1); }
 
+std::vector<std::uint32_t> repainted(const Scene3& s, std::size_t a, std::size_t b) {
+  std::vector<std::uint32_t> bits;
+  bool painted = false;
+  for (const Scene3::Placed& p : s.runs) {
+    if (!p.run->shaded) continue;
+    std::uint32_t draw = p.first;
+    for (const Draw3& d : p.run->draws) {
+      const std::uint32_t at = draw++;
+      painted = painted || answers_light(d);
+      const auto differs = [&](const auto& call) { return call && call->moments() > 1 && call->values_at(a) != call->values_at(b); };
+      if (d.translucent || !differs(d.shader) || differs(d.cut_shader) || shape_changes(d)) continue;
+      if (bits.empty()) bits.resize((s.draw_count + 31) / 32);
+      bits[at / 32] |= 1u << (at % 32);
+    }
+  }
+  if (painted) bits.clear();
+  return bits;
+}
+
 std::size_t moving_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
   if (d.scene3) {

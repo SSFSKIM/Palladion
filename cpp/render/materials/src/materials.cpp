@@ -48,6 +48,11 @@ bool lit(const N& node) { return node.inputs.size() > lit_step::Front || tiled(n
 constexpr U textures_port(const NodeShape& node) { return U(node.inputs.size() - 1); }
 /// The step whose lamps light a view: its own, but for a wide one, which says.
 U light_of(const Node& node) { return node.kind->id == view3d::kWideLitMaterials || node.kind->id == view3d::kWideThroughMaterials ? node.params[node.params.size() - 4].u : node.params[2].u; }
+/// The step whose numbers the shaders have: the view's own, but for a second asking of one view (view3d/lit.h, kWideMaterials).
+std::optional<U> numbers_of(const Node& node) {
+  if (node.kind->id != view3d::kWideMaterials || node.params.back().u == node.params[2].u) return std::nullopt;
+  return node.params.back().u;
+}
 /// Whether it is of a view's see-through fragments (view3d/lit.h, kThroughMaterials), which its own raster lists, and not of its pixels.
 template <class N>
 bool through(const N& node) { return lit_step::makes_through(lit_step::kind_of(node)); }
@@ -822,7 +827,7 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   const auto word = [&](U at, U value) { put(l.tables + at * sizeof(U), value); };
   word(0, U(l.codes.size())), word(1, l.codes_at), word(2, l.heads_at), word(3, l.run_room), word(4, l.copy_first()), word(5, l.list_room), word(6, U((l.lists - l.points) / sizeof(U)));
   for (U i = 0; i < l.codes.size(); ++i) put(l.tables + (kTables + 4 * i) * sizeof(U), l.codes[i]);
-  put_looks(d, k, {.draws = l.tables + (kTables + 4 * l.codes.size()) * sizeof(U), .codes = l.tables + l.codes_at * sizeof(U), .lamps = l.tables + (l.codes_at + d.looks().size()) * sizeof(U), .heads = l.tables + l.heads_at * sizeof(U), .insides = l.tables + l.insides_at * sizeof(U), .deeps = l.deeps, .looks = l.looks, .values = l.values, .tiles = tiles, .casts = (places_of(*c.nodes.front()) & view3d::PlacesInShadow) != 0}, to);
+  put_looks(d, k, {.draws = l.tables + (kTables + 4 * l.codes.size()) * sizeof(U), .codes = l.tables + l.codes_at * sizeof(U), .lamps = l.tables + (l.codes_at + d.looks().size()) * sizeof(U), .heads = l.tables + l.heads_at * sizeof(U), .insides = l.tables + l.insides_at * sizeof(U), .deeps = l.deeps, .looks = l.looks, .values = l.values, .tiles = tiles, .casts = (places_of(*c.nodes.front()) & view3d::PlacesInShadow) != 0, .numbers = numbers_of(*c.nodes.front())}, to);
   for (U k = 0; k < l.twice.size(); ++k) {
     Layout::Twice t = l.twice[k];
     t.count = !t.count ? 0 : point_ps(d, k, gpu::DeviceClass::VulkanCore) > kDearPs ? 2 : 1;  // bends.slang's `asks`

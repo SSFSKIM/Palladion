@@ -575,6 +575,11 @@ void register_lit_kind(Registry& r) {
       if (painted) m.inputs.push_back(casts);
       m.inputs.push_back(textures);
       if (painted && wide_view) m.params.push_back(lit_as);
+      if (!painted && wide_view) {
+        ParamDecl numbers;
+        numbers.name = "numbers", numbers.type = ParamType::U32;
+        m.params.push_back(numbers);
+      }
       if (painted) m.params.insert(m.params.end(), placed.begin(), placed.end());
       require(r.add_kind(std::move(m), &error));
     }

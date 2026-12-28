@@ -1389,6 +1389,8 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   const ViewPart own[kViews] = {{parts[0].step, parts[0].from, parts[0].to}, {parts[1].step, parts[1].from, parts[1].to}};
   std::vector<U> moving_glass;
   if (wide && views == 2) {
+    repainted = scene::repainted(*f.source->scene3, own[0].at, own[1].at);
+    const auto asked = [&](U draw) { return !repainted.empty() && (repainted[draw / 32] >> (draw % 32) & 1u) != 0; };
     const auto differs = [&](const auto& call) {
       return call && call->moments() > 1 && call->values_at(own[0].at) != call->values_at(own[1].at);
     };
@@ -1396,7 +1398,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
       if (!placed.run->shaded || placed.run->steps == 1) continue;
       U draw = placed.first;
       for (const auto& d : placed.run->draws) {
-        if (differs(d.shader) || differs(d.cut_shader)) {
+        if (!asked(draw) && (differs(d.shader) || differs(d.cut_shader))) {
           if (d.translucent && (f.source->view->steps.size() > 1 || d.model.size() > 1 || changes(d))) moving_glass.push_back(draw);
           auto& bits = paint[d.translucent];
           if (bits.empty()) bits.resize((f.source->scene3->draw_count + 31) / 32);

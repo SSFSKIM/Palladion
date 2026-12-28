@@ -148,6 +148,8 @@ inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLi
 inline constexpr char kMaterialLitClean[] = "engine.lit3d.materials.clean";  // as kLitClean is of kLit
 /// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the
 /// surfaces, and the textures that shaders of the package make for those materials, in the order of scene::material_calls.
+/// The wide one has one parameter more, last: the step whose numbers the shaders have. Where it is not the view's own, the draws of
+/// scene::repainted alone are asked, and the answers of the others are not written.
 inline constexpr char kMaterials[] = "engine.materials", kWideMaterials[] = "engine.materials.wide";
 /// And of a frame where some of those shaders are painted surfaces' (ShaderPoint::PaintedSurface), which are told how much light
 /// arrives: the same product. Its ports are kMaterialLit's, those of transparent surfaces always empty and in the place of `materials`

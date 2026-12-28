@@ -1341,6 +1341,11 @@ std::vector<Section> sections(const FrameDescription& d);
 bool rows_move(const Draw3& d);
 /// Whether what a draw shows may be another at another step of the shutter though nothing of it moves: its shaders' numbers change.
 bool paint_changes(const Draw3& d);
+/// A bit for each opaque draw whose surface shader has other numbers at step `b` than at step `a`, and of which nothing else tells that
+/// its look changes: neither its shape nor what is cut out of it does. Whether anybody can see the difference is found by asking the
+/// shader with both at one view's surfaces (engine.shutter.need). Empty where there is none, or where the scene has painted surfaces,
+/// whose answers hang on the light as well.
+std::vector<std::uint32_t> repainted(const Scene3&, std::size_t a, std::size_t b);
 /// Whether a surface has another shape at some step of the shutter: by its formula's leaves, by a field that a shader makes, or
 /// as a mesh whose points are given over time.
 bool shape_changes(const Draw3& d);

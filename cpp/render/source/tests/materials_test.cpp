@@ -10,6 +10,7 @@
 #include <functional>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1015,6 +1016,53 @@ struct Face : IPaintedSurface {
       EXPECT_NEAR(row[112 * each + 2], 188, 3) << "line";
     }
   }
+}
+
+TEST_F(Materials, AChangeThatNobodySeesShowsTheFirstMoment) {
+  // A plate that sends light of its own, whose amount and the place where it goes dark are others at the shutter's two moments.
+  struct Paint { double light, faster, edge, along; };  // at the frame's start, and what an exposure adds
+  const auto drawn = [](const Paint& paint, Pictures& out) {
+    const auto scene = built({.more = [=](eval::test::Package& s, U, U) {
+      const U n = s.mesh(0);
+      s.resources.back() = eval::test::mesh_data({-9, -6, 2, 9, -6, 2, 0, 12, 2}, {0, 1, 2});
+      const U shader = s.shader(At::SurfaceMaterial, "Half", R"(import palladion.shader;
+struct Half : ISurfaceMaterial {
+    struct Params { float3 light; float edge; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return Material::lightOnly(at.own.x < p.edge ? p.light : 0.0); }
+};)");
+      s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+      const auto zero = s.b.constant(0.);
+      const auto over = [&](double from, double by) { return s.b.constant(from) + s.b.time() * 60. * s.b.constant(by); };
+      const U light = s.shader_value(shader, "light", {0, 0, 0}), edge = s.shader_value(shader, "edge", {0});
+      for (const U v : {light, edge}) s.pkg->composition->nodes[v]->properties.clear();
+      const auto amount = over(paint.light, paint.faster);
+      s.base(light, P::ShaderElement, eval::test::expr({amount.id, amount.id, amount.id, zero.id}));
+      s.base(edge, P::ShaderElement, eval::test::expr({over(paint.edge, paint.along).id, zero.id, zero.id, zero.id}));
+    }});
+    ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8, .two_views = true}, out));
+    ASSERT_EQ(out.size(), 1u);
+  };
+  constexpr double kLight = .1, kCreeps = .005;  // from moment to moment .0025, three quarters of a code or so
+  Pictures creeps, first, middle, runs, flashes;
+  ASSERT_NO_FATAL_FAILURE(drawn({kLight, kCreeps, 20, 0}, creeps));
+  ASSERT_NO_FATAL_FAILURE(drawn({kLight + kCreeps / 4, 0, 20, 0}, first));
+  ASSERT_NO_FATAL_FAILURE(drawn({kLight + kCreeps / 2, 0, 20, 0}, middle));
+  EXPECT_NE(first[0], middle[0]);  // or the next line says nothing
+  EXPECT_EQ(creeps[0], first[0]);
+  // What can be seen has both: all of a light that doubles, and the pixels that an edge runs over.
+  ASSERT_NO_FATAL_FAILURE(drawn({0, 2 * kLight, 20, 0}, flashes));
+  Pictures mean;
+  ASSERT_NO_FATAL_FAILURE(drawn({kLight, 0, 20, 0}, mean));
+  ASSERT_NO_FATAL_FAILURE(drawn({kLight, 0, -.25, 1}, runs));  // dark from 0 on at the first moment, and from .5 on at the second
+  const auto each = mean[0].size() / (kWide * kHigh);
+  const auto at_x = [&](const Pictures& of, int off) { return int(of[0][(kHigh / 2 * kWide + kWide / 2 + off) * each]); };
+  EXPECT_NEAR(at_x(flashes, 0), at_x(mean, 0), 1);
+  std::set<int> between;
+  for (int x = -int(kWide) / 4; x < int(kWide) / 4; ++x) between.insert(at_x(runs, x));
+  EXPECT_NEAR(at_x(runs, -int(kWide) / 4), at_x(mean, 0), 1);
+  EXPECT_LT(at_x(runs, int(kWide) / 4), at_x(mean, 0) / 2);
+  EXPECT_GE(between.size(), 3u);  // light, dark, and half of it
 }
 
 TEST_F(Materials, APictureIsTheSameDrawnInParts) {
