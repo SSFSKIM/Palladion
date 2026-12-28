@@ -24,7 +24,7 @@ from palladion.rig.net import net
 
 from .contour import _within
 from .drawn import Drawn, copied
-from .limbs import Moved, _z
+from .limbs import Moved
 from .parts import Looks, Part, _SHARES, even, looked, met, tops_of
 
 #: So much of what is seen of both drawings must be parts that both have, of the one that has less of it; and one part alone is no figure.
@@ -121,8 +121,8 @@ class Figure:
 
     # -- from the back to the front -------------------------------------------------------------------------------------
     def _ordered(self) -> list[tuple]:
-        """All that is drawn, from the back to the front: `(what, fade)`, `what` the number of a pair, or of a rider after them; `fade`: None, or `(1, 0 or -1, when, 1 or -1)` of what is at two places of the order
-        (`_passing`)."""
+        """All that is drawn, from the back to the front: `(what, fade)`, `what` the number of a pair, or of a rider after them; `fade`: None, or how what is at two places of the order comes and
+        goes at this one (`_passing`)."""
         n = len(self.got.pairs)
         pairs = [tuple(self.got.behind[k][1] if k in self.got.behind and self.got.behind[k][0] == of else p[of] for of in (0, 1)) for k, p in enumerate(self.got.pairs)]
         numbers = self.got.pairs
@@ -223,7 +223,7 @@ class Figure:
         if (page := self._page()) is not None:
             page.group_part = fb.Part.Clip
             out.add(page)
-        n, run = len(self.got.pairs), []
+        run: list = []
         for what, fade in [*self.order, (None, "end")]:
             if run and fade != run[-1][1]:
                 its = [x for w, _ in run for x in self._made(w)]
@@ -241,7 +241,6 @@ class Figure:
             for x in kids:
                 x.parent = None
             out.add(*kids)
-        assert n
         return out
 
     def _page(self) -> N.LinearPath | None:
@@ -386,16 +385,13 @@ class Figure:
         """The net that a part's paints lie on: one square, where the part goes by one map; else as fine as it bends."""
         q = np.concatenate([x.points for x in p.leaves])
         low, high = q.min(0) - margin, q.max(0) + margin
-        grid = low + np.stack(np.meshgrid([0, .25, .5, .75, 1], [0, .25, .5, .75, 1]), 2).reshape(-1, 2) * (high - low)
         near = np.vstack([x[np.linspace(0, len(x) - 1, min(24, len(x))).astype(int)] for x, _ in p.lines[:3]])
         w = way(near)
         ones = np.column_stack([near, np.ones(len(near))])
         fit, *_ = np.linalg.lstsq(ones, w.reshape(len(w), -1), rcond=None)
         if np.linalg.matrix_rank(ones, 1e-6) == 3 and np.abs(ones @ fit - w.reshape(len(w), -1)).max() < 2 * self.cell:
-            self._maps = fit
             corners = np.array([low, (high[0], low[1]), high, (low[0], high[1])])
             return corners, np.array([(0, 1, 2), (0, 2, 3)])
-        assert len(grid)
 
         class Bends:
             @staticmethod

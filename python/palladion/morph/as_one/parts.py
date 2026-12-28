@@ -4,7 +4,8 @@ A drawing is taken apart into its **parts**, each a piece that it is painted wit
 where they are alike by what a turn and a bend leave as it is: how large they are, how long their edge, how they are painted, how well the one lies on the other when it is turned, moved and
 sized. And parts that touch in the one drawing are held to touch in the other at the same place of them (`_Beside`): the hand of an arm that is raised is the one at the end of the sleeve that is raised.
 So it is asked of every part which it goes with and turned how far, all at once, by passing on along what touches what the others would have it (least sums, `_agreed`), and at last each goes with one
-at the most.
+at the most. Then what is held by nothing beside it is let go, and a limb that is bent too much to be known by its form is known by its paint and size (`_held`); a leg that one of the two hides is behind
+its twin (`_twins`); and what is painted at one place in both, a smile and an open mouth, is one (`_instead`).
 
 `met` gives the pairs, what each of the two alone has, and how much of the two drawings the pairs are."""
 
@@ -89,7 +90,12 @@ def lines_of(p: Piece, cell: float, closes: bool | None = None) -> list[tuple[np
         if closed and len(q) > 1 and np.linalg.norm(q[0] - q[-1]) < 1e-9:
             q = q[:-1]
         out.append((q, closed))
-    return sorted(out, key=lambda x: -(abs(area(x[0])) if x[1] else _length(x[0], False) ** 2 * 1e-3))
+    return sorted(out, key=lambda x: -_large(abs(area(x[0])) if x[1] else _length(x[0], False) ** 2 * 1e-3))
+
+
+def _large(much: float) -> float:
+    """How large, so roughly that of pieces as large as each other, some dashes, the first is the first in either drawing."""
+    return round(math.log(max(much, 1e-30)), 1)
 
 
 def _length(q: np.ndarray, closed: bool) -> float:
@@ -135,7 +141,7 @@ def parts_of(drawing: Drawn, names: dict | None = None) -> list[Part]:
             return
         if _whole(p):
             leaves = [q for q in p.leaves() if len(q.points)]
-            of = p.clip if p.clip is not None and len(p.clip.points) else max(leaves, key=lambda q: float(np.prod(np.ptp(q.points, 0) + 1e-9)), default=None)
+            of = p.clip if p.clip is not None and len(p.clip.points) else max(leaves, key=lambda q: _large(q.wide ** 2 + abs(area(q.points))), default=None)
             if of is not None:
                 out.append(_part(p, leaves, of, share, above, True))
             return
@@ -287,8 +293,9 @@ def lies(a: np.ndarray, b: np.ndarray, closed: bool, ways: int = WAYS, upright: 
 
 # -- which goes with which ----------------------------------------------------------------------------------------
 class Met(NamedTuple):
-    """`behind`: of pairs of which one of the two doesn't show its part, for it lies behind another, `(which of the two, its rank there)`, by the pair's number. `pairs`: numbers of the parts that are one; `turns`: how each of them turns and grows, a complex number; `alone`: what each of the two has besides; `much`: how much of what is seen of each
-    the pairs are, by how alike they are; `costs`: what each pair costs."""
+    """`pairs`: numbers of the parts that are one; `turns`: how each of them turns and grows, a complex number; `alone`: what each of the two has besides; `much`: how much of what is seen of each
+    the pairs are, by how alike they are; `costs`: what each pair costs. `behind`: of pairs of which one of the two doesn't show its part, for it lies behind another, `(which of the two, its rank
+    there)`, by the pair's number."""
 
     pairs: list[tuple[int, int]]
     turns: list[complex]
@@ -328,7 +335,6 @@ def _twins(sides: tuple[Looks, Looks], of: int, pairs: list, turns: list, costs:
     alone, mine = [k for k in range(len(look.parts)) if k not in {p[of] for p in pairs}], sorted(has)
     if not alone or not mine:
         return
-    own = look.masks.reshape(len(look.parts), -1).sum(1)
     left = set(alone)
     while left:
         group = todo = [left.pop()]
@@ -525,7 +531,8 @@ def _held(first: Looks, second: Looks, pairs: list, turns: list, costs: list, mo
 
 
 def _agreed(alike: _Alike, place: float) -> tuple:
-    """The pairs that cost least with all that touches, `place` how much it costs to be elsewhere in the whole: what all of it costs, but for that; the pairs, how each is turned, and what each costs; and others that are alike by themselves, though they lie on each other badly."""
+    """The pairs that cost least with all that touches, `place` how much it costs to be elsewhere in the whole: what all of it costs, but for that; the pairs, how each is turned, and what each
+    costs; and others that are alike by themselves, though they lie on each other badly."""
     from scipy.optimize import linear_sum_assignment
 
     first, second = alike.sides

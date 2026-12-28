@@ -150,11 +150,13 @@ class Transform(Morphing):
     whole. It moves and is coloured with `mobject`, and stays as it is where one part alone is moved, coloured, taken out
     or replaced. Where the target has fewer, the parts left over end as nothing.
 
-    **`as_one=True`** is for two drawings that aren't made of matching parts, a logo and an animal, two key drawings of one
-    figure: the whole of `mobject` is one shape that bends into the target, its paint going over on the way. Where either is or
-    holds a picture (`ImageMobject`) it goes so without being asked, for a picture has no parts. `same=[((0, 2), (.3, 2.4)), ...]`
-    says places that are the same, each where it is seen as the change begins; a part, or the name of one that both have, stands
-    for its middle. It implies `as_one`. Afterwards `mobject` draws the target as one thing: what acts on one of its former parts
+    **`as_one=True`** is for two whole drawings, however each is built. Two poses of one figure go as an in-between artist would
+    draw them: each limb turns where it is joined, as long and as thick as it is, a head stays a head, and what only one of the
+    two shows comes out from behind what hides it. It finds out by itself which part is which, by form, paint and place. Two
+    different things, a logo and an animal, are one shape that bends, its paint going over on the way, and melts only as far as
+    the two are unlike. Where either is or holds a picture (`ImageMobject`) it goes so without being asked, for a picture has no
+    parts. `same=[((0, 2), (.3, 2.4)), "tail", ...]` says what is the same where that isn't found: places, each where it is seen
+    as the change begins, a part of either, or the name of one that both have. It implies `as_one`. Afterwards `mobject` draws the target as one thing: what acts on one of its former parts
     is refused, and a `ReplacementTransform` leaves an object with parts.
 
     `saved = m.copy()` after a play keeps `m` as that play leaves it, and `Transform(m, saved)`

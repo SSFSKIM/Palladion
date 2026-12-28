@@ -1,8 +1,8 @@
 """How the parts that two drawings both have go from the one to the other: each turns, and they stay where they are joined.
 
 A pair of parts is a **limb**: the same places of its outline in both drawings, and a mesh of triangles between them. Of every triangle it is known how far it turns from the one drawing to the other,
-which way round being told by its neighbours', and what is left is how it is stretched. On the way it has turned by the share of that, and is stretched by it; so an arm that bends at the elbow bends there, and is as
-long and as thick all the way. (As-rigid-as-possible interpolation, Alexa and others 2000, here of many pieces that lie over one another.)
+which way round being told by its neighbours', and what is left is how it is stretched. On the way it has turned by the share of that, and is stretched by it; so an arm that bends at the elbow
+bends there, and is as long and as thick all the way. (As-rigid-as-possible interpolation, Alexa and others 2000, here of many pieces that lie over one another.)
 
 Limbs that touch in both drawings are **joined** at the place that moves least from one to the other of the two: that is the shoulder, the hip, the middle of a pupil on an eye. All limbs together are one sum of
 squares, solved for some shares of the way (`Moved.told`); one curve through these is the way of each place."""
@@ -17,11 +17,13 @@ import numpy as np
 
 from palladion.morph.laid.outline import area
 
-from .contour import OF_ONE, SMALL, _needed, _Round, _together, _within
+from .contour import SMALL, _needed, _Round, _together, _within
 from .parts import Looks, Met, Part, even
 
 #: Laid on each other no worse than this, two outlines go along each other as they lie; else they are walked along together by how they are bent, as a limb that has turned is.
 STIFF, STEPS = .16, 128
+#: The very same outline, moved and turned, lies on itself no worse than this.
+ITSELF = .01
 #: So much worse than the best another way to lay a part on its partner may be to be looked at too; and how much a joint that slips, a part that turns against another, and one that turns at all, count against that.
 DOUBT, SLIPS, TWISTS, ALL = .3, 1.0, .6, .25
 #: How much a joint counts against the parts it joins; how thick a line is for that, of its length; and how near the ends of the way it is told.
@@ -566,7 +568,8 @@ class Moved:
         return long(both) / long(own)
 
     def _slid(self, a: int, b: int) -> tuple:
-        """The place at which two limbs that touch move least against one another, and by how much: `_join`'s."""
+        """The place at which two limbs that touch move least against one another: which of some places it is, where these lie on the two, how far apart in either
+        drawing, how much each slips, and that one."""
         look, (i, j) = self.looks[0], zip(self.pairs[a], self.pairs[b])
         places = [look.at[i]] if look.touch[i] > 0 else [look.parts[i[0]].middle]
         if look.touch[i] > 0:
@@ -583,9 +586,8 @@ class Moved:
         first, second = ([(self.on[k][of].ends[of][f] * w[..., None]).sum(1) for (f, w, _, _), k in ((one, a), (two, b))] for of in (0, 1))
         d, e = _z(first[0] - first[1]), _z(second[0] - second[1])
         slid = np.abs(e - self.grows * np.exp(1j * two[2]) * d)
-        self._sewn = slid / self.grows, np.abs(d)
         k = int((slid / self.grows + .15 * np.linalg.norm(x - x[0], axis=1) + np.abs(d)).argmin())
-        return k, one, two, d, e, float(slid[k] / self.grows)
+        return k, one, two, d, e, slid / self.grows, float(slid[k] / self.grows)
 
     def _size(self, a: int, b: int) -> float:
         return math.sqrt(min(self.looks[0].parts[self.pairs[a][0]].much, self.looks[0].parts[self.pairs[b][0]].much))
@@ -619,13 +621,13 @@ class Moved:
 
     def _join(self, a: int, b: int, needed: bool) -> None:
         """Joins two limbs at the place of both that moves least against either."""
-        k, one, two, d, e, off = self._slid(a, b)
+        k, one, two, d, e, slid, off = self._slid(a, b)
         size = self._size(a, b)
         if not needed and off > .06 * size + .004 * self.looks[0].size:
             return
         its = [(k, 1.0 if needed else .2)]
         # and at all places along which they touch that stay together: the shade on an arm, two sides of one edge
-        slid, far = self._sewn
+        far = np.abs(d)
         most = SEWN * self.looks[0].size
         more = [m for m in np.flatnonzero((slid < 2 * most) & (far < 2 * self.looks[0].cell)) if m != k]
         its += [(m, .5 / len(more) * math.exp(-(slid[m] / most) ** 2)) for m in more]
@@ -773,7 +775,18 @@ class _Pair:
         (p, self.closed), (q, _) = (x[0] for x in self.outlines)
         self.turned = self.closed and area(p) * area(q) < 0
         self.lines = p, q[::-1] if self.turned else q
-        self.ways = ways_of(*self.lines, self.closed, self.alike)
+        self.ways = self._own() or ways_of(*self.lines, self.closed, self.alike)
+
+    def _own(self) -> list | None:
+        """The one way of a part that is the very same, moved, turned and sized by whoever drew it, told by the same places."""
+        p, q = map(_z, self.lines)
+        if not self.alike or self.turned or len(p) != len(q):
+            return None
+        p, q = p - p.mean(), q - q.mean()
+        much, more = float((np.abs(p) ** 2).sum()), float((np.abs(q) ** 2).sum())
+        turn = complex(np.vdot(p, q)) / max(much, 1e-30)
+        off = math.sqrt(max(0.0, 1 - abs(turn) ** 2 * much / max(more, 1e-30)))
+        return [(turn, off, 0.0)] if off < ITSELF else None
 
     def limb(self, way: int, slack: float, marks: Sequence[tuple], laid: np.ndarray | None = None) -> Limb:
         (a, b), (one, two) = self.parts, self.outlines
@@ -833,4 +846,4 @@ def _outlines(a: Part, round_: bool = False) -> list[tuple[np.ndarray, bool]]:
     return sorted(out, key=lambda x: -abs(area(x[0])))
 
 
-__all__ = ["Limb", "Moved", "nearest"]
+__all__ = ["Limb", "Moved"]

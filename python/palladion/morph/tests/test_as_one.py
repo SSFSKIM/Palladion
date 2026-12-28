@@ -297,6 +297,7 @@ def test_a_limb_keeps_its_length_and_a_head_its_roundness_and_they_stay_joined(p
     arms = [long(poses.at(ARM, r)) for r in WAY]
     shorter, longer = sorted((arms[0], arms[-1]))  # the two are not drawn quite as long
     assert .97 * shorter < min(arms) and max(arms) < 1.03 * longer
+    assert all(.93 * shorter < long(poses.at(ARM, r)) < 1.07 * longer for r in (-.1, 1.1))  # and where a rate goes beyond
     for r in WAY:
         head = poses.at(HEAD_, r)
         middle = head.mean(0)
@@ -351,6 +352,19 @@ def test_a_leg_that_one_drawing_hides_comes_out_from_behind_its_twin(art):
     body = '<rect x="160" y="100" width="80" height="140" fill="#d24c40"/><circle cx="200" cy="72" r="28" fill="#e8b088"/></svg>'
     one = Poses(art(HEAD + leg(200) + body), art(HEAD + leg(160) + leg(240) + body))
     assert len(one.figure.got.pairs) == 4 and len(one.figure.got.behind) == 1 and not one.figure.riders
+
+
+def test_what_an_author_says_is_the_same_goes_there(art):
+    from palladion.timeline.shapes import _subtree
+
+    def juggler(*ids) -> str:
+        balls = "".join(f'<circle id="{name}" cx="{x}" cy="150" r="16" fill="#2f9e58"/>' for name, x in zip(ids, (110, 290), strict=True))
+        return HEAD + '<rect x="160" y="100" width="80" height="140" fill="#d24c40"/><circle cx="200" cy="72" r="28" fill="#e8b088"/>' + balls + "</svg>"
+
+    a, b = art(juggler("one", "two")), art(juggler("one", "two"))
+    of = lambda h, name: {id(n) for m in h[name]._carriers() for n in _subtree(m.node)}  # noqa: E731
+    assert (2, 2) in Poses(a, b).figure.got.pairs
+    assert {(2, 3), (3, 2)} <= set(Poses(a, b, same=[(of(a, "one"), of(b, "two"))]).figure.got.pairs)
 
 
 def test_two_things_are_no_figure(art):
