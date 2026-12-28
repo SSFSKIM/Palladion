@@ -221,9 +221,9 @@ struct Lamp {
   bool casts_shadows = true;
   double diffuse = 1, specular = 1;  // times the matte and the mirrored part of what surfaces make of its light
   Things lights, casts;              // what it lights, and what stands in its light's way
-  // Sun: unit, towards the light; lux on what faces it; radians across.
+  // Sun: unit, towards the light; lux on what faces it; radians across, or as a window far away radians wide and high.
   Vec to{0, 0, 1};
-  double lux = 0, across = 0;
+  double lux = 0, across = 0, wide = 0, high = 0;
   // Panel: its middle, its two sides whole, the way it shines (unit); lumens.
   Vec middle, right, up, way;
   double lumens = 0;

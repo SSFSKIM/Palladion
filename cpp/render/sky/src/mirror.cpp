@@ -60,7 +60,7 @@ constexpr U kStops = 2;
 constexpr U kLit = 4;                                       // the word of it where Light's dispatch is, which See counts
 
 // From these widths of a lobe on, of a metal and of what is none, what a thing that a ray has met mirrors is the mean of what arrives there (mirror.slang's).
-constexpr float kNarrow = .15f, kWide = .3f, kWidePlain = .25f;
+constexpr float kNarrow = .15f;
 // Whether a surface of any roughness asks; else those up to the same widths.
 constexpr bool kEvery = false;
 
@@ -229,7 +229,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   id_step::upload(c);
   const Node& n = *c.nodes[0];
   MirrorFrame f{};
-  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = U(kept_bytes(c) / kCell), f.cell_step = .5f, f.keeps = 4, f.cell_least = 1, f.quiet = .015f, f.stops = kStops, f.past = 1, f.every = kEvery, f.asks = asks_first(n) ? 4.f : 0.f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
+  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.mixes = kMixes, f.narrow = kNarrow, f.wide = scene::kWideMirror, f.wide_plain = scene::kWideMirrorPlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = U(kept_bytes(c) / kCell), f.cell_step = .5f, f.keeps = 4, f.cell_least = 1, f.quiet = .015f, f.stops = kStops, f.past = 1, f.every = kEvery, f.asks = asks_first(n) ? 4.f : 0.f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
   f.overs = f.grid > 1 ? 4 : 5, f.turns = .5f, f.found = .5f, f.bent = .5f, f.dulls = .5f, f.chance = 2, f.far = .02f, f.slack = .5f, f.patches = 3, f.alike = 3;
   f.turn = makes_record(n) ? n.params[kSet].u : 0, f.records = makes_record(n) ? 0 : U(n.inputs[Told].size() + n.inputs[Others].size());
   f.room = makes_record(n) ? 0 : U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes), f.list = U((c.sizes.slots[Own] - kOwnHead) / 8), f.pieces = f.records ? U((c.sizes.slots[More] - (kApart + 2 * kShown) * f.list) / (kPiece + 2 * kSays)) : 0;
@@ -345,23 +345,7 @@ std::string mirror_group(const MirrorQuality& q) { return std::to_string(q.first
 
 std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
   if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
-  bool some = false;
-  // What is alone has only itself to mirror, which shows on a metal; a graph's surface or a solid by itself pays for no rays.
-  U things = 0;
-  d_->scene3->each_draw([&](U, const scene::Draw3& d) { things += d.copied ? 2 : 1; });
-  d_->scene3->each_draw([&](U, const scene::Draw3& d) {
-    if (some || d.domain != schema::RadiometricDomain::SceneReferred || d.translucent || scene::answers_light(d)) return;
-    if (d.shader) {  // what it says of its surface is known on the GPU alone
-      some = !materials.empty();
-      return;
-    }
-    const auto& m = d.material;
-    if (things == 1 && d.maps.empty() && m.metalness == 0) return;
-    // A map's own words, or a row's, are known on the GPU alone.
-    some = kEvery || m.roughness * m.roughness < (m.metalness > 0 ? kWide : kWidePlain) || std::ranges::any_of(d.maps, [](const scene::SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
-           (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
-  });
-  if (!some) return std::nullopt;
+  if (!kEvery && !scene::may_mirror(*d_->scene3, !materials.empty())) return std::nullopt;
   auto [params, inputs] = sends::made(b, *d_, formulas, surfaces, all_at_, materials, step, light, whole, casters);
   std::vector<Input> told;
   const auto rays_of_it = [&](bool shared, std::vector<Input> asked) {

@@ -10,6 +10,9 @@
 // polished thing throws on a matte one: a caustic is blurred by about that angle.
 #pragma once
 
+// Of a fill's light where a thing shuts its way so much comes back in that thing's colour wherever it stands, and the rest where that is open to the
+// fill itself.
+static const float kShutFill = .5;
 float leastFor(uint rays) { return .4 * sqrt(min(sqrt(1024.0 / float(max(rays, 1u))), 1.0)); }  // from a thousand on less and less
 
 // Of what lights a thing, one lamp drawn by how much it gives, and whether that arrives.
@@ -43,6 +46,7 @@ float3 lampsLeaving(Met m, Lobe lobe, uint draw, float least, uint moment, inout
 // `h`: what a ray from `from` along `way` met, as wide as `width` (a lobe's: 1 is a matte one's). `least`: leastFor the rays that share the place.
 float3 leaving(Hit h, float3 from, float3 way, float width, float least, uint moment, inout Numbers u) {
     const GlintLight c = *(GlintLight*)sky(), seen = glinting();
+    const bool measured = seen.fill.w > 0.0;  // the fill is shut out as the build has it (eval/sent_light.cpp, kShut), and else by how near things are
     float3 light = 0.0, part = h.before;
     for (uint step = 0u; step < 64u; ++step) {
         const Met m = metAt(h, from, way, h.far * width, true);
@@ -50,6 +54,7 @@ float3 leaving(Hit h, float3 from, float3 way, float width, float least, uint mo
         light += part * (m.s.emitted * thrown(h.draw, width) + lampsLeaving(m, lobe, h.draw, min(least, width), moment, u));
         const float matte = dot(lobe.matte, float3(1)), glint = dot(lobe.reflected * lobe.bounces, float3(1));
         if (matte + glint <= 1e-6) break;
+        if (step == 0u && measured) light += part * (lobe.matte + lobe.reflected * lobe.bounces) * seen.fill.rgb * kShutFill;
         const float mirrors = glint <= 1e-4 * matte ? 0.0 : matte <= 1e-4 * glint ? 1.0 : clamp(glint / (matte + glint), .1, .9);
         const float2 of = u.next(), a = u.next();
         float3 to, next;
@@ -65,7 +70,7 @@ float3 leaving(Hit h, float3 from, float3 way, float width, float least, uint mo
         }
         next *= 1.0 - m.shut;
         from = m.from, way = to, h = hitOf(from, way, moment, glossy ? m.s.width : .3);
-        light += part * next * ((glossy ? skyAlong(seen, way, width, 1.0) : skyAlong(c, way)) * h.through + c.fill.rgb * h.fill);
+        light += part * next * ((glossy ? skyAlong(seen, way, width, 1.0) : skyAlong(c, way)) * h.through + (measured ? seen.fill.rgb * (step == 0u ? (1.0 - kShutFill) * h.through : 0.0) : c.fill.rgb * h.fill));
         if (h.far >= 1e6) break;
         next *= h.before;
         const float stays = min(max(next.r, max(next.g, next.b)), 1.0);

@@ -72,14 +72,14 @@ def test_a_ball_holds_its_size_its_cone_and_what_it_stands_in():
     s = Scene()
     s.add(floor, glass, lamp)
     c = package(s).Composition()
-    n, = (n for n in map(c.Nodes, range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light)
+    n, _ = (n for n in map(c.Nodes, range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light)  # and what surfaces send on
     t = fb.Light()
     t.Init(n.Kind().Bytes, n.Kind().Pos)
     assert t.Kind() == fb.LightKind.Ball and c.Nodes(t.StandsIn()).Key() == b"glass"
     got = constants(n)
     assert [got[k] for k in (fb.PropertyId.LampRadius, fb.PropertyId.ConeAngle, fb.PropertyId.ConeSoftness, fb.PropertyId.Power)] == [
         (0.05,), (1.2,), (0.3,), (400,)]
-    (plain, n), = written(surface(), Light(kind="ball"))
+    (plain, n), _ = written(surface(), Light(kind="ball"))
     assert plain.StandsIn() == 0xFFFFFFFF and not constants(n).keys() & {fb.PropertyId.LampRadius, fb.PropertyId.ConeAngle}
 
 
@@ -87,7 +87,7 @@ def test_a_ball_aimed_at_a_point_gives_it_the_light_asked_for():
     lamp = Light(kind="ball", radius=0.1, cone=0.5)
     lamp.translation = (0, 0, 3)
     lamp.aim((0, 4, 0), illuminance=20)
-    (_, n), = written(surface(), lamp)
+    (_, n), _ = written(surface(), lamp)
     assert constants(n)[fb.PropertyId.Power] == pytest.approx((20 * 4 * math.pi * 25,))
 
 
@@ -108,7 +108,7 @@ def test_a_lamp_casts_where_it_says_so_and_else_as_the_default_has_it(monkeypatc
 def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own(monkeypatch):
     monkeypatch.setattr(lighting, "DEFAULT_SHADOWS", True), monkeypatch.setattr(lighting, "DEFAULT_SKY_SHADOWS", True)  # the schema's own
     for kind in ("directional", "environment"):
-        (t, _), = written(surface(), Light(kind=kind))
+        (t, _), *_ = written(surface(), Light(kind=kind))
         assert not any(t._tab.Offset(at) for at in range(6, 22, 2))  # no field after the kind
         assert (t.AngularSize(), t.Width(), t.Height(), t.TwoSided(), t.CastsShadows(), t.Automatic(), t.Area()) == (
             0.0093, 0, 0, False, True, False, 0)
@@ -201,7 +201,8 @@ def test_a_lamp_and_its_copy_have_a_strength_each_and_an_aimed_one_keeps_its_lux
     (dict(kind="lamp"), "'directional', 'environment', 'rectangle', 'sky', 'fill', 'ball'"), (dict(radius=1), "of a ball light"),
     (dict(kind="rectangle"), "size="), (dict(kind="rectangle", size=(1, 0)), "above 0"),
     (dict(kind="rectangle", size=3), "size="), (dict(size=(1, 1)), "of a rectangle light"),
-    (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"),
+    (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"), (dict(angular_size=(.3, 0)), "window far away"), (dict(angular_size=(1, 2, 3)), "window far away"),
+   
     (dict(kind="fill", angular_size=0.1), "of a directional light"), (dict(horizon=(1, 1, 1)), "of a sky light"),
     (dict(kind="environment", ground=(1, 1, 1)), "of a sky light"),
     (dict(kind="fill", casts_shadows=True), "of a directional or rectangle or sky or environment or ball light")])
@@ -241,7 +242,7 @@ def test_a_sky_of_one_blue_is_paler_at_the_horizon_and_dim_below_and_follows_it(
     assert np.ptp(horizon) < np.ptp(over) / 2 and light(horizon) > 1.5 * light(over)
     assert light(ground) < light(over) and ground.max() - ground.min() < np.ptp(over) / 2
     assert horizon.argmax() == ground.argmax() == 2  # blue still
-    (_, node), = written(surface(), sky)
+    (_, node), _ = written(surface(), sky)
     held = constants(node)
     assert held[fb.PropertyId.HorizonColor] == pytest.approx(tuple(horizon))
     assert held[fb.PropertyId.GroundColor] == pytest.approx(tuple(ground))
@@ -495,9 +496,7 @@ def test_a_frame_alone_reads_the_surfaces_of_the_whole_scene():
     assert len(one) < len(whole) and fill(one) == fill(whole) and fill(whole)[0] == pytest.approx(41)
 
 
-def test_no_fill_is_added_until_one_is_drawn_and_a_scene_can_do_without():
-    lamp = lambda **kw: [t.Kind() for t, _ in written(surface(), Light(), **kw)]
-    assert lamp() == lamp(fill_light=0) == [fb.LightKind.Directional]
+def test_how_much_is_sent_on_is_a_number_from_0():
     for no in (-1, "white", True, math.nan):
         with pytest.raises(ValueError, match="1 as it is and 0 for none"):
             Scene(fill_light=no)
@@ -509,17 +508,37 @@ def test_a_scene_says_how_strong_the_light_from_all_round_is():
                 if t.Kind() == fb.LightKind.Fill]
 
     whole = fills()
-    assert len(whole) == 2 and fills(fill_light=.5) == [.5 * v for v in whole] and fills(fill_light=0) == []
-    assert fills(Light(), fill_light=.5) == [.5] and fills(Light()) == []  # beside a lamp of one's own it is asked for
+    assert len(whole) == 2 and fills(fill_light=.5) == [.5 * v for v in whole] and fills(fill_light=0) == [0]
+    assert fills(light="clean")[-1] == 0 and fills(light="clean", fill_light=2)[-1] == 2  # it sends nothing on, but where it is asked for
+    assert fills(Light(), fill_light=.5) == [.5] and fills(Light()) == [1]  # beside a lamp of one's own as well
+    assert fills(Light(), fill_light=0) == [0] and fills(Light(kind="fill"), fill_light=2) == [1.0]  # an automatic fill of one's own is the word
+    # Whatever is said is written, 0 as well.
+    for kind in ("sky", "environment"):
+        assert [fills(Light(kind=kind), fill_light=k) for k in (None, 0, .5)] == [[1], [0], [.5]]
+        assert fills(Light(kind=kind), fill_light=0, light="evening") == [0]
+    # The sky that a named light has is the scene's own and goes with it; what is only mirrored doesn't.
+    def polished() -> Surface:
+        s = surface()
+        s.roughness = .1
+        return s
+
+    kinds = lambda **kw: {t.Kind(): constants(n).get(Light.illuminance.pid, (1.0,))[0] for t, n in written(polished(), light="evening", reflections="room", **kw)}
+    whole, half, none = (kinds(fill_light=k) for k in (None, .5, 0))
+    assert half[fb.LightKind.Sky] == .5 * whole[fb.LightKind.Sky] and half[fb.LightKind.Environment] == whole[fb.LightKind.Environment]
+    assert fb.LightKind.Sky not in none and fb.LightKind.Environment in none
 
 
-def test_with_a_fill_by_default_a_scene_of_suns_and_panels_gets_one(monkeypatch):
-    monkeypatch.setattr(lighting, "DEFAULT_FILL", True)
+def test_surfaces_send_light_on_in_every_scene_in_light_unless_its_author_says_otherwise():
     kinds = lambda *lamps, **kw: [t.Kind() for t, _ in written(surface(), *lamps, **kw)]
     assert kinds(Light()) == [fb.LightKind.Directional, fb.LightKind.Fill]
-    assert kinds(Light(), fill_light=0) == [fb.LightKind.Directional]
-    assert kinds(Light(), Light(kind="environment")) == [fb.LightKind.Directional, fb.LightKind.Environment]
-    assert kinds(Light(kind="sky")) == [fb.LightKind.Sky]
+    assert kinds(Light(), fill_light=0) == [fb.LightKind.Directional, fb.LightKind.Fill]
+    assert kinds(Light(), Light(kind="environment")) == [fb.LightKind.Directional, fb.LightKind.Environment, fb.LightKind.Fill]
+    assert kinds(Light(kind="sky")) == [fb.LightKind.Sky, fb.LightKind.Fill]
+    assert kinds(Light(kind="fill")) == [fb.LightKind.Fill]  # which says what comes from all round
+    much = lambda lamp, s, **kw: [constants(n).get(Light.illuminance.pid, (1.0,))[0] for t, n in written(s, lamp, **kw) if t.Automatic()]
+    baked = surface()
+    baked.base_color = (30, 20, 10)  # light that the author has worked out himself, drawn as a colour that gives back more than it gets
+    assert much(Light(), surface()) == [1] and much(Light(), baked) == [] and much(Light(), baked, fill_light=1) == [1]
 
 
 def test_lines_and_the_shadow_a_surface_throws():
@@ -569,8 +588,8 @@ def test_a_lamp_is_for_some_things_alone():
             t = fb.Light()
             t.Init(n.Kind().Bytes, n.Kind().Pos)
             got.append((things(t.Lights()), things(t.Casts()), t.CastsShadows()))
-    assert got[-6:] == [(([group], []), None, Light(only=her).casts_shadows), (([], [last]), None, Light().casts_shadows),
-                        (([group], []), ([], []), True), (([group, last], []), ([last], []), True), (None, None, True), (([group], []), None, False)]
+    assert got[-7:] == [(([group], []), None, Light(only=her).casts_shadows), (([], [last]), None, Light().casts_shadows),
+                        (([group], []), ([], []), True), (([group, last], []), ([last], []), True), (None, None, True), (([group], []), None, False), (None, None, True)]  # and what surfaces send on
 
 
 @pytest.mark.parametrize("make, says", [

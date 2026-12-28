@@ -1702,11 +1702,13 @@ table Light {
   kind:LightKind (id: 0);
   /// Directional: the whole width of its disc, in radians; the real sun's unless stated.
   angular_size:double = 0.0093 (id: 1);
-  width:double (id: 2);                 // Rectangle: metres
+  /// Rectangle: metres. Directional, both or neither: it is a window far away and not a disc, upright, and looks so many radians
+  /// wide and high; a renderer without lamps of a shape has the disc of angular_size.
+  width:double (id: 2);
   height:double (id: 3);
   two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
-  /// Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
-  /// in any case beside a Fill, which holds true.
+  /// Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, and else
+  /// all of it arrives at what is matte. A Fill holds true.
   casts_shadows:bool = true (id: 5);
   /// Fill: its light is what the composition's surfaces send on of what its suns and rectangles give at that instant,
   /// from the surfaces' constants below, times its Illuminance; its LightColor counts for nothing.
@@ -3242,6 +3244,9 @@ enum SentLightOf : ubyte {
   Glow = 4,      // of what shines by itself, but for each Shine, as it does at the moment
   Even = 5,      // of light that comes evenly from far off: here with what of it arrives straight
   Shine = 6,     // of one Surface whose Emission changes, for each unit of that
+  Around = 7,    // of a Fill, all that a surface gets of it: along a way that is open its light, else that light in the colour of what shuts it
+  GlowOn = 8,    // where the automatic Fill's Illuminance isn't 1: of Glow what surfaces send on, by which that counts; Glow then holds what comes straight
+  ShineOn = 9,   // and of a Shine
 }
 struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's, the Shine's; else 0
 

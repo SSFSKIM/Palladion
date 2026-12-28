@@ -214,7 +214,7 @@ TEST(MirrorGpu, WithNothingInTheWayTheRaysChangeNothing) {
 TEST(MirrorGpu, AMirrorShowsTheSkysPicture) {
   PLD_MIRROR_OPEN(dev);
   const auto of = [](V d) { return V{.35 + .25 * d[0], .35 + .2 * std::sin(6 * d[1] + 2 * d[0]), .35 + .25 * d[2]}; };
-  Room room(false), behind(false);
+  Room room(0, std::atan(1), false), behind(0, std::atan(1), false);
   room.floor(.02), room.sky(of);
   behind.block({0, 0, 20}, {.1, .1, .1}, {1, 1, 1}, 0, 1), behind.sky([&](V d) { return of({d[0], -d[1], d[2]}); });
   const auto shown = room.open(), there = behind.open();
@@ -243,7 +243,7 @@ TEST(MirrorGpu, AMirrorShowsTheSkysPicture) {
 TEST(MirrorGpu, FewRaysShowASkysPictureAsManyDo) {
   PLD_MIRROR_OPEN(dev);
   for (const double rough : {.1, .3, .6}) {
-    Room room(false);
+    Room room(0, std::atan(1), false);
     room.floor(rough), room.block({1, .1, .5}, {.4, .6, .4}, {.1, .3, .6}, 0, .3);
     room.sky([](V d) { return d[1] > .2 && std::abs(d[0]) < .3 && std::abs(d[2]) < .3 ? V{6, 5.5, 5} : V{.2, .25, .3}; });
     const auto scene = room.open();

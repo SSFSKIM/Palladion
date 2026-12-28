@@ -641,7 +641,7 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u, out
     Hit met = hitOf(m.from, to, moment, .3);
     float3 facing, unused;
     sentOn(m.s.position, m.s.normal, to, facing, unused);
-    facing += c.fill.rgb, open = met.through;
+    facing += c.fill.rgb * (1.0 - c.fill.w), open = met.through;
     // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
     // by many, each time less and more of the things' own colour.
     float past = met.fill * pow(min(met.far / g.frame->reach, 1.0), g.frame->past);
@@ -791,7 +791,7 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
         const float3 left = round * share * next.before;
         const float on = step < most && next.far < 1e6 ? saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) * (inView ? shines : 1.0) : 0.0;
         if (kReads) {
-            light += round * share * (skyAlong(seen, to, dull.width, 1.0) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
+            light += round * share * (skyAlong(seen, to, dull.width, 1.0) * next.through + seen.fill.rgb * lerp(next.fill, next.through, max(on, seen.fill.w)));
             if (on < 1.0 && next.far < 1e6) {
                 float3 unused, comes;
                 sentOn(m.s.position, m.s.normal, to, unused, comes);

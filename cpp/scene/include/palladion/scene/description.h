@@ -989,8 +989,10 @@ using ir::Within;
 struct Lamp {
   schema::LightKind kind = schema::LightKind::Directional;
   float angular_size = float(ir::kSunAngularSize);  // a Directional's; else zero, as a field that is another kind's always is
-  float width = 0, height = 0;
+  float width = 0, height = 0;  // a Rectangle's, or how wide and high a window far away looks, in radians
   bool two_sided = false, casts_shadows = true;
+  /// A Directional lamp that is no disc.
+  bool window() const { return kind == schema::LightKind::Directional && width > 0; }
   Within<LampValue> value;
   std::vector<std::uint32_t> stands_in{};  // a Ball's: the numbers of the draws that are not in its light's way, ascending
   std::uint32_t named = 0;  // 1 + its place among the scene's lamps where a painted surface names it (ShaderCall::lamps), else 0
@@ -1176,7 +1178,7 @@ struct Around {
   };
   std::vector<Box> moving;  // the scene-referred draws that are not still and have triangles, ascending
   float reach = 0;  // metres: what stands further off takes nothing of a fill
-  bool sky = true;  // there is a sky, of which things take however far off they stand
+  bool sky = true;  // there is a sky that casts shadows, of which things take however far off they stand; one that casts none arrives whole
   Hash hash;
 };
 
@@ -1234,6 +1236,11 @@ struct FrameDescription;
 std::vector<std::shared_ptr<const ShaderCall>> paint_calls(const FrameDescription&);
 /// Whether a draw's shader is told how much light arrives (IPaintedSurface).
 inline bool answers_light(const Draw3& d) { return d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface; }
+/// The square of a roughness up to which rays tell what a surface mirrors, of a metal and of what isn't (render/sky/mirror.h).
+inline constexpr float kWideMirror = .3f, kWideMirrorPlain = .25f;
+/// Whether something of a scene in light is polished enough for that, and there is something for it to mirror. `shaders`: one that wears a
+/// shader may be; what that says of its surface is known on the GPU alone. `metals`: metals alone count.
+bool may_mirror(const Scene3&, bool shaders = true, bool metals = false);
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).
 ///
 /// `content` is what lies below the layer's node, in the node's own space: draws that are each Direct, in paint order,

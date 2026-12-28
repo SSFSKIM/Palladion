@@ -249,6 +249,14 @@ def test_one_lamp_says_nothing_of_another(film) -> None:
 
 
 # -- its numbers are its own -----------------------------------------------------------------------------------------------
+def test_a_window_far_away_has_a_width_and_a_height(film) -> None:
+    f = film(scene_of(P.Box(), P.Lamp(direction=(0, 0, 1), angular_size=(17 * P.DEGREES, 25 * P.DEGREES))))
+    far, = f.lights(0)
+    close((f64(far.node["kind"]["value"]["width"]), f64(far.node["kind"]["value"]["height"])), np.radians((17, 25)))
+    with pytest.raises(ValueError, match="window far away"):
+        P.Lamp(direction=(0, 0, 1), angular_size=(.3, 0))
+
+
 def test_every_number_is_said_in_each_way(film) -> None:
     from palladion import expr as X
 
@@ -346,11 +354,11 @@ def test_its_strength_counts_once_beside_that_of_a_light(film) -> None:
         close([x.illuminance for x in f.lights(frame)], (lux, lux))
 
 
-@pytest.mark.parametrize("fill, said", [(None, 1), (.3, .3), (0, None)])
+@pytest.mark.parametrize("fill, said", [(None, 1), (.3, .3), (0, 0)])
 def test_lamps_alone_have_the_light_that_things_send_on(film, fill, said) -> None:
     s = P.Scene(fps=4, fill_light=fill)
     s.add(P.Box(), P.Lamp(direction=(1, 0, 1)), P.Lamp((0, 0, 5), size=1))
-    close([x.illuminance for x in film(s).lights(0, FILL)], [] if said is None else [said])
+    close([x.illuminance for x in film(s).lights(0, FILL)], [said])
 
 
 def test_a_lamp_for_some_things_names_them() -> None:
@@ -722,17 +730,17 @@ def test_it_takes_the_place_of_the_default_lamps(film) -> None:
     assert len(f.lights()) == 1 and len(f.lights(0, FILL)) == 1
     s = P.Scene(fps=4, fill_light=0)
     s.add(P.Box(), P.Lamp(direction=(0, 0, 1)))
-    assert not film(s).lights(0, FILL)
+    close([x.illuminance for x in film(s).lights(0, FILL)], [0])
 
 
-def test_a_scene_with_the_packages_own_light_is_as_it_was(film) -> None:
+def test_the_packages_own_light_beside_it_changes_nothing(film) -> None:
     f = film(scene_of(P.Box(), P.Mobject(core.Light(kind="directional")), P.Lamp(direction=(0, 0, 1))))
-    assert len(f.lights()) == 2 and not f.lights(0, FILL)
+    assert len(f.lights()) == 2 and len(f.lights(0, FILL)) == 1
 
 
-def test_a_sky_beside_it_needs_no_fill(film) -> None:
+def test_surfaces_send_on_beside_a_sky_too(film) -> None:
     f = film(scene_of(P.Box(), P.Mobject(core.Light(kind="environment", color=(.2, .2, .2))), P.Lamp(direction=(0, 0, 1))))
-    assert not f.lights(0, FILL)
+    assert len(f.lights(0, FILL)) == 1
 
 
 def test_no_drawing_is_written_for_it() -> None:

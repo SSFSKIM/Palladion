@@ -62,6 +62,8 @@ struct PictureValue {
   std::array<float, 9> turn{};
   std::array<float, 3> mirrored{}, matte{};  // `color` for what mirrors it, which gets its LightSpecular of it, and for what is matte
 };
+/// The least and the most that a window far away looks wide or high, in radians.
+inline constexpr double kLeastWindow = 1e-4, kMostWindow = 2.8;
 /// The most spots of a sky's picture that lamps stand for.
 inline constexpr std::size_t kMostSkyCaps = 8;
 
@@ -74,7 +76,8 @@ struct SkyValue {
   float apart = 0;
 };
 
-/// A fill's light at one step: the same scene-linear radiance on all sides. `mirrored` and `apart` as the sky's.
+/// A fill's light at one step: the same scene-linear radiance on all sides. `mirrored` and `apart` as the sky's; `apart` 2: what
+/// matte surfaces get of it is in the SentValue, `color` is 0, and `mirrored` is what a way in the open shows.
 struct FillValue {
   std::array<float, 3> color{}, mirrored{};
   float apart = 0;
@@ -181,6 +184,15 @@ struct Within {
     return nullptr;
   }
 };
+
+/// What a snapshot holds of a sky or a fill: what matte surfaces get, in the one form for that.
+template <class V>
+Within<V> matte_part(const Within<V>& of) {
+  if (std::ranges::none_of(of.values, [](const V& v) { return v.apart != 0; })) return of;
+  std::vector<V> each;
+  for (std::size_t k = 0; k < std::max<std::size_t>(of.steps.size(), 1); ++k) each.push_back(of.at(k)), each.back().mirrored = {}, each.back().apart = 0;
+  return Within<V>::of(each);
+}
 
 /// What a scene's surfaces send on at a frame.
 struct SentAround {

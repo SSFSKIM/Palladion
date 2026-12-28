@@ -1078,15 +1078,15 @@ class Realizer {
       for (const ir::DrawLamps& r : reach.rows) t->draw_lamps.push_back(S::DrawLamps(r.lights, r.casts));
       for (std::size_t k = 0; k < reach.of.size(); ++k) (k < nodes.size() ? t->draws[k]->lamps : t->cards[k - nodes.size()]->lamps) = reach.of[k];
     }
-    if (!light.sky.dark()) {
+    if (const auto sky = ir::matte_part(light.sky); !sky.dark()) {
       t->sky = std::make_unique<S::SkyLightT>();
-      for (const ir::SkyValue& v : light.sky.values) t->sky->values.push_back(S::SkyValue(vec(v.overhead), vec(v.horizon), vec(v.ground)));
-      t->sky->steps = light.sky.steps;
+      for (const ir::SkyValue& v : sky.values) t->sky->values.push_back(S::SkyValue(vec(v.overhead), vec(v.horizon), vec(v.ground)));
+      t->sky->steps = sky.steps;
     }
-    if (!light.fill.dark()) {
+    if (const auto fill = ir::matte_part(light.fill); !fill.dark()) {
       t->fill = std::make_unique<S::FillLightT>();
-      for (const auto& v : light.fill.values) t->fill->values.push_back(vec(v.color));
-      t->fill->steps = light.fill.steps;
+      for (const auto& v : fill.values) t->fill->values.push_back(vec(v.color));
+      t->fill->steps = fill.steps;
     }
     if (!light.sent.places.empty()) t->sent = ir::sent_table(light.sent);
     return t;

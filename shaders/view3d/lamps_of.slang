@@ -311,7 +311,7 @@ float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lo
     }
     const float3 keeps = openByBounces(part.w, s.diffuse);
     const float3 stated = apart ? glints->fill.rgb : c->fill.rgb;
-    float3 fill = c->fill.rgb * keeps, glossy = stated * glossily;
+    float3 fill = c->fill.rgb * keeps, glossy = apart ? stated * glossily * (1.0 - glints->fill.w) : stated * glossily;
     if (c->overhead.w > 0.0) {
         float3 facing, from;
         sentBack(c, s.position, s.normal, close.toward, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, part.w, keeps, facing, from);
@@ -334,7 +334,7 @@ float3 allRoundLayers(AroundLight* c, bool apart, GlintLight* glints, Over over,
         const float open = saturate((part.x + part.y + part.z) / max(whole.x + whole.y + whole.z, 1e-4));
         light += skyMirrored(c, apart, glints, s, over.fibres, true) * open;
         float3 fill = filled(c, round, s.position, s.normal, s.diffuse);  // as the matte surface under them gets it
-        if (apart) fill += (glints->fill.rgb - c->fill.rgb) * round.part.w;
+        if (apart) fill += (glints->fill.rgb * (1.0 - glints->fill.w) - c->fill.rgb) * round.part.w;
         light += over.fibres.reflected * fill;
     }
     return light;
