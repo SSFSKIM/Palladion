@@ -117,8 +117,7 @@ TEST(Covers, ACardIsASheetThatNoViewShows) {
   const scene::Run3& run = *d.scene3->runs.back().run;
   EXPECT_TRUE(run.unseen && run.casts && !run.lit && !run.display && !run.images);
   EXPECT_EQ(run.opaque, 2u);
-  const auto said = scene::validate_description(d, 1);
-  EXPECT_FALSE(said.has_errors()) << (said.items().empty() ? "" : said.items()[0].to_json());
+  EXPECT_EQ(d.scene3->hash, scene::scene3_hash(*d.scene3));
 }
 
 TEST(Covers, AMapIsTwiceAsFineAsTheCardIsSeenInStepsOfARootOfTwo) {
