@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <map>
+#include <memory>
 #include <vector>
 
 #include "palladion/ir/hash.h"
@@ -42,8 +44,8 @@ struct Group {
 inline constexpr std::uint64_t kAloneBytes = std::uint64_t(1) << 20;
 inline constexpr std::uint64_t kGroupBytes = std::uint64_t(64) << 20;
 
-/// From how many triangles on what rays meet of one is refitted from a structure of its shape at rest (at_rest, below). A
-/// smaller one builds as fast.
+/// From how many triangles on one is a node of its own for what rays meet of it, and its shape at rest too (at_rest, below).
+/// Smaller ones share both.
 inline constexpr std::uint32_t kRestFrom = 8192;
 
 /// Whether the posing reads the same of both.
@@ -125,9 +127,9 @@ inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
   return ir::blake3(w.bytes);
 }
 
-/// The shape at rest that rays' structure of a large one is refitted from: its record's first sample, or as its rig has it when it
+/// The shape at rest that rays' structure of one is refitted from: its record's first sample, or as its rig has it when it
 /// is told nothing. False where it says none.
-inline bool rests(const scene::Shape& s) { return s.rest != ir::Hash{} || s.bent_rest; }
+inline bool rests(const scene::Shape& s) { return s.skinned() ? s.bent_rest != nullptr : s.rest != ir::Hash{}; }
 inline scene::Shape at_rest(const scene::Shape& s) {
   scene::Shape out;
   out.mesh = s.mesh, out.at = {{}}, out.step = 1;
@@ -136,5 +138,26 @@ inline scene::Shape at_rest(const scene::Shape& s) {
   out.points = s.points, out.vertices = s.vertices, out.triangles = s.triangles;
   return out;
 }
+
+/// shape_hash of shapes at rest, worked out once for those of one mesh that rest alike: a crowd has each many times.
+class RestNames {
+ public:
+  /// Of one that rests.
+  const ir::Hash& of(const scene::Shape& s) {
+    std::vector<Named>& same = named_[s.mesh];
+    const ir::Hash& from = s.skinned() ? s.skin : s.rest;
+    for (const Named& n : same)
+      if (n.from == from && (!s.skinned() || n.bent == s.bent_rest || (n.bent && *n.bent == *s.bent_rest))) return n.name;
+    return same.emplace_back(from, s.skinned() ? s.bent_rest : nullptr, shape_hash(at_rest(s))).name;
+  }
+
+ private:
+  struct Named {
+    ir::Hash from;
+    std::shared_ptr<const std::vector<float>> bent;
+    ir::Hash name;
+  };
+  std::map<ir::Hash, std::vector<Named>> named_;
+};
 
 }  // namespace palladion::render::shapes
