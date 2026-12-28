@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <limits>
@@ -853,6 +855,8 @@ class Build {
     bound_.assign(Q, 0);
     if (std::string e = choose_hosts(); !e.empty()) return fail(e);
     if (std::string e = units(); !e.empty()) return fail(e);
+    // Before admission, so the layout (including retries) is visible even when it does not fit.
+    if (const char* show = std::getenv("PALLADION_GRAPH_INSTANCE"); show && *show == '1') std::fputs(I_.print().c_str(), stderr);
     // Each chunk emitted, per repetition, of a pass over the bound at its finest chunk (PassCut::over) whose own single
     // dispatch is over the bound (a remainder chunk within it is not one).
     for (const Unit& u : I_.units)
@@ -5056,6 +5060,7 @@ class CountingEncoder final : public gpu::PassEncoder {
                    std::uint32_t indices, std::uint32_t instances) override {
     inner->drawIndexed(pl, push, bytes, src, indices, instances);
   }
+  void cull(gpu::CullFaces faces) override { inner->cull(faces); }
   void tile(gpu::Pipeline* pl, const void* push, std::uint32_t bytes) override { inner->tile(pl, push, bytes); }
   void bump(const gpu::BumpPool& pool) override { inner->bump(pool); }
   void buildBottom(std::span<const gpu::BottomBuild> b) override { inner->buildBottom(b); }
@@ -5166,6 +5171,7 @@ class CheckedEncoder final : public gpu::PassEncoder {
                    std::uint32_t indices, std::uint32_t instances) override {
     in_->drawIndexed(p, push, bytes, src, indices, instances);
   }
+  void cull(gpu::CullFaces faces) override { in_->cull(faces); }
   void tile(gpu::Pipeline* p, const void* push, std::uint32_t bytes) override { in_->tile(p, push, bytes); }
   void buildBottom(std::span<const gpu::BottomBuild> b) override { in_->buildBottom(b); }
   void buildTop(const gpu::TopBuild& b) override { in_->buildTop(b); }
@@ -5269,6 +5275,7 @@ class SeeingEncoder final : public gpu::PassEncoder {
   void drawIndexed(gpu::Pipeline* p, const void*, std::uint32_t, const gpu::IndexSource&, std::uint32_t, std::uint32_t) override {
     see(p);
   }
+  void cull(gpu::CullFaces) override {}
   void tile(gpu::Pipeline* p, const void*, std::uint32_t) override { see(p); }
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}

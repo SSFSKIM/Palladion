@@ -7,17 +7,15 @@ from __future__ import annotations
 import os
 from collections import deque
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import numpy as np
 
 from palladion.expr import call_site
 from palladion.ir import schema_fb as fb
 
-from . import meshes
+from . import meshes, stored
 
 GROUP = 64
-kept: dict[str, Path] = {}  # by its digest in hex, each sample that this process has made, where the store has it
 MOST_VALUES = 4
 HEAD = np.dtype([("magic", "S24"), ("points", "<u4"), ("values", "<u4"), ("places", "<u4"), ("speeds", "<u4"), ("normals", "<u4"),
                  ("value_form", "<u4"), ("low", "<f4", 3), ("high", "<f4", 3), ("value_low", "<f4", 4), ("value_high", "<f4", 4),
@@ -86,6 +84,12 @@ class Constant:
     colors: np.ndarray | None
     spacing: np.ndarray = field(default=None, repr=False)  # of each group at the first moment
     uv_area: float = 0.0  # how much of u and v a square unit of it has then
+    triangles: np.ndarray = field(default=None, repr=False)  # per triangle the author's number of it
+    corners: np.ndarray = field(default=None, repr=False)  # per vertex a corner of the author's triangles where it is
+
+    def source(self, values: np.ndarray) -> np.ndarray:
+        """Per vertex what `values` say, a row for each of the author's points, or for each corner of the triangles."""
+        return values.reshape(-1, values.shape[-1])[self.corners] if values.ndim == 3 else values[self.numbers][self.vertices]
 
 
 def constant(points: np.ndarray, faces: np.ndarray, *, normals: str, crease: float | None, uvs, colors) -> Constant:
@@ -138,7 +142,8 @@ def constant(points: np.ndarray, faces: np.ndarray, *, normals: str, crease: flo
     place = np.empty(len(source), np.int64)
     place[order] = np.arange(len(source))
     vertices, indices = at[source][order], place[name].reshape(-1, 3)
-    indices = indices[np.argsort(indices.min(1), kind="stable")]
+    drawn = np.argsort(indices.min(1), kind="stable")
+    indices = indices[drawn]
     uv = None if uv is None else uv[order]
     share = None if share is None else place[share[order]]
     c = None
@@ -148,6 +153,8 @@ def constant(points: np.ndarray, faces: np.ndarray, *, normals: str, crease: flo
             refuse(f"Mesh.from_samples(vertex_colors=...) has {len(c)} colours for {count} points")
         c = c[numbers][vertices]
     out = Constant(numbers, indices, vertices, share, uv, c)
+    out.triangles, out.corners = drawn, np.empty(len(vertices), np.int64)
+    out.corners[indices.reshape(-1)] = (3 * drawn[:, None] + np.arange(3)).reshape(-1)
     p = points[numbers][vertices[indices]]
     side = np.sqrt(((p - np.roll(p, 1, 1)) ** 2).sum(2)).max(1)
     groups = -(-count // GROUP)
@@ -304,17 +311,6 @@ class Shape:
         return min(s.values[k][0] for s in self.samples), max(s.values[k][1] for s in self.samples)
 
 
-def store():
-    """The blob store that this build's files go to, as far as it is known yet: `files.hand` sees to the rest."""
-    from palladion.core.invocation import build_scope
-    from palladion_materializer.blobstore import BlobStore
-
-    scope = build_scope.get()
-    if scope is not None and scope.blob_root is None and (own := getattr(scope.scene, "selected_blob_store", None)) is not None:
-        return own
-    return BlobStore.default(scope.blob_root if scope is not None else None)
-
-
 def write_blocks(moments, c: Constant, seconds: float, *, exact: bool, sliding: bool = False) -> list[Written]:
     """`moments` gives a dict for each: place, and velocity, normal and values where there are some. Each is a file of the store
     before many more are asked for. Where there are no velocities they are made from the moments beside it, but of a grid that
@@ -322,7 +318,7 @@ def write_blocks(moments, c: Constant, seconds: float, *, exact: bool, sliding: 
     import hashlib
     from concurrent.futures import ThreadPoolExecutor  # which brings `queue`: not before a script asks for this (test_preview.py)
 
-    where = store()
+    where = stored.store()
 
     def one(m: dict, before, after) -> Written:
         speed = m.get("velocity")
@@ -331,10 +327,7 @@ def write_blocks(moments, c: Constant, seconds: float, *, exact: bool, sliding: 
             speed = (b - a) / (seconds * ((before is not None) + (after is not None)))
         data, low, high, error, ranges = block(c, m["place"], speed, m.get("normal"), m["values"], exact=exact)
         digest = hashlib.sha256(data).hexdigest()
-        blob = where.get("sha256:" + digest) if where.has("sha256:" + digest) else None
-        if blob is None or blob.stat().st_size != len(data):
-            where.put_bytes(data, expect="sha256:" + digest)
-        kept[digest] = where.get("sha256:" + digest)
+        stored.put(where, digest, data)
         fastest = np.zeros(3) if speed is None else np.abs(speed).max(0) * 1.002  # as it is kept
         return Written(digest, len(data), tuple(map(float, low)), tuple(map(float, high)), error, ranges, tuple(map(float, fastest)))
 

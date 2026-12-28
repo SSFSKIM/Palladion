@@ -16,7 +16,9 @@
 //       The frame loop on the GPU, the pictures staying there, as for an encoder that takes no time. `rate`: frames a second,
 //       and per frame the pool's threads' time, the writing of what the passes read, the placing and the encoding of
 //       commands. `held`: the same with every frame described and prepared before the clock starts, so without those stages.
-//       `passes`: the GPU time of each pass, with a pair of timestamps round every one, in program order.
+//       `passes`: the GPU time of each pass, with a pair of timestamps round every one, in program order. TIMELINE names a
+//       file that gets a line a submission, in the order they were made (of a ladder a file each, .rate, .held and .passes): when it had been handed over (this machine's clock, ns),
+//       from when to when the card had it (the card's), and its segments: frame, unit, round, and p for one made for a product.
 //   pld-frame-stages plan DEVICE WIDTH HEIGHT STEPS POOL WINDOW MODE OUT PACKAGE:FIRST:COUNT ...
 //       A measuring branch's (graph/probe.h): every step between a described frame and a recorded one, by thread time, into OUT for
 //       plan_cost.py. DEVICE is vulkan_core or apple_tile, drawn on by no GPU (gpu::trace), or gpu, this machine's own. MODE is
@@ -156,9 +158,9 @@ class Jobs {
     loop::EngineJob& job = made.job;
     job.registry = source::add_kernels(*base, brought.formulas);
     if (brought.finish) job.registry = source::add_finish(*job.registry);
-    if (brought.layers) job.registry = source::add_layers(*job.registry);
     if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
     if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
+    if (brought.layers) job.registry = source::add_layers(*job.registry);
     const auto preset = [&](U steps) {
       return source::make_preset(std::getenv("TAPE") ? "preview" : "master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
         p.settings->output_width = g.width, p.settings->output_height = g.height;
@@ -403,7 +405,8 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   loop::EngineOptions options;
   options.poolThreads = g.pool;
   if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = true; };
-  source::rate::GpuTimes times(device);
+  const char* const lines = std::getenv("TIMELINE");
+  source::rate::GpuTimes times(device, lines != nullptr);
   times.hook(options);
   std::optional<source::rate::PassTimes> spent;
   if (passes) spent.emplace(device, 32), spent->hook(options);
@@ -471,7 +474,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     require(delivered.at.size() == n, "a frame is missing");
     if (!measured) return delivered.steady();
     const auto now = engine.recordTimes();
-    times.finish();
+    times.finish(lines ? lines + (g.mode == "ladder" ? "." + mode : std::string()) : std::string());
     add("frames", double(n)), add("pool", double(engine.poolThreads())), add("window", double(window));
     add("frame_ms", delivered.steady()), add("first_ms", delivered.at.front()), add("whole_ms", wall / n);
     add("gpu_busy", double(times.busy()) / 1e6 / wall), add("gpu_ms", double(times.busy()) / 1e6 / n);
@@ -672,6 +675,11 @@ void compared(const Given& g, gpu::Device& device, const std::vector<std::string
     return 0;
 #endif
   };
+  const auto nodes_of = [&](std::size_t from) {
+    std::size_t n = 0;
+    for (std::size_t i = from; i < held.size(); ++i) n += held[i]->nodes.size();
+    return n / std::max<std::size_t>(1, held.size() - from);
+  };
   for (const std::string& package : packages) {
     ir::Diagnostics said;
     const Scene scene = scene::OpenedScene::open_file(package, said);
@@ -706,7 +714,7 @@ void compared(const Given& g, gpu::Device& device, const std::vector<std::string
       }
     }
     std::cout << "V\t" << package.substr(package.rfind('/') + 1) << '\t' << frames << '\t' << held.size() - shapes << '\t' << memo->order_hits() - last[0] << '\t' << memo->hits() - last[1] << '\t'
-              << memo->misses() - last[2] << '\t' << memo->compared() - last[3] << '\t' << bytes_of(shapes) << '\t' << why << std::endl;
+              << memo->misses() - last[2] << '\t' << memo->compared() - last[3] << '\t' << bytes_of(shapes) << '\t' << nodes_of(shapes) << '\t' << why << std::endl;
   }
   std::cout << "ALL\tframes' plans " << held.size() << "\torder hits " << memo->order_hits() << "\tshape hits " << memo->hits() << "\tlowered " << memo->misses() << "\tcompared " << memo->compared()
             << "\tdiffer " << differ << "\trefused " << refused << std::endl;

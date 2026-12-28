@@ -119,7 +119,7 @@ struct PicturesWorld {
   PicturesWorld(gpu::Device& d, const Options& options, bool timed = false, std::vector<std::pair<std::string, uint64_t>> tuning = {}) : device(d) {
     graph::Registry r;
     graph::register_graph_tuning(r);
-    register_layer2d(r);
+    register_layer2d(r, options);
     register_layers2d(r, options);
     register_pictures_check(r, now);
     std::string error;
