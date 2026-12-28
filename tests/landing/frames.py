@@ -169,8 +169,8 @@ def whole(cmd: list, **kw) -> int:
         raise
 
 
-def built(ref: str, slot: str, log: Path) -> tuple[Path, str]:
-    """`ref` of the repository on GitHub, checked out and built in this machine's checkout for `slot`."""
+def built(ref: str, slot: str, log: Path, more: tuple[str, ...] = ()) -> tuple[Path, str]:
+    """`ref` of the repository on GitHub, checked out and built in this machine's checkout for `slot`: TARGETS and `more`."""
     at = HOME / slot
     at.mkdir(parents=True, exist_ok=True)
     if not (at / ".git").exists():
@@ -188,7 +188,7 @@ def built(ref: str, slot: str, log: Path) -> tuple[Path, str]:
     env = {k: os.environ[k] for k in KEPT if k in os.environ} | {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
     exact = ["pld-exact-flat"] if (at / "tests/reference/paint/tools/pld_exact_flat.cpp").exists() else []
     load = ["--", "-l", env["PALLADION_BUILD_LOAD"]] if env.get("PALLADION_BUILD_LOAD") else []
-    steps = [["tools/env", "cmake", "--preset", "release"], ["nice", "-n", "10", "tools/env", "cmake", "--build", "--preset", "release", "--target", *TARGETS, *exact, *load]]
+    steps = [["tools/env", "cmake", "--preset", "release"], ["nice", "-n", "10", "tools/env", "cmake", "--build", "--preset", "release", "--target", *TARGETS, *more, *exact, *load]]
     install = subprocess.run(["tools/env", "--install-dir"], cwd=at, env=env, capture_output=True, text=True).stdout.strip()
     if not (Path(install) / "env.sh").exists():
         steps.insert(0, ["tools/bootstrap"])

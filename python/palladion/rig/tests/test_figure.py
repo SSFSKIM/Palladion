@@ -419,6 +419,7 @@ def test_a_walk_says_what_it_can_not_do() -> None:
         g["left hand"].bend = 1
 
 
+@pytest.mark.memory
 def test_an_act_keeps_to_the_words(pld_ir, tmp_path) -> None:  # noqa: F811
     """The hand is up on its word and down on another, wherever the words are; between them the act goes on by itself."""
     from palladion.narration.tests.test_narration import FIXTURE, REQUEST, SPEC, fake_store, t0

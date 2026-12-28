@@ -78,7 +78,7 @@ TEST(SceneOpening, OnlyWhatIsReadThereIsEvaluatedThere) {
   EXPECT_EQ(opened_apart(o, {}), Frames{}) << "one step stands at the opening";
   // The steps run there are those that what is read needs: of these nodes, none of the camera's or the label's.
   std::vector<std::uint32_t> run;
-  o->impl().varies->opening_steps(run);
+  o->impl().varies->opening_steps(0, run);
   for (const std::uint32_t k : run) {
     const std::uint32_t node = o->impl().e->order[k].node;
     EXPECT_TRUE(node != cam && node != label) << node;

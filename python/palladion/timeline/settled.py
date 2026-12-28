@@ -69,6 +69,13 @@ def _world(h, component):
     return value
 
 
+def _owners_above(h) -> list:
+    out = []
+    while (h := owner_of(h)) is not None:
+        out.append(h)
+    return out
+
+
 def _own(h, t):
     node = h.node
     if t.channel == "world":
@@ -367,6 +374,9 @@ class Cut:
                 return self._as_found(_components(t.node.current(t.node.property_names()[t.property]))[t.component])
             raise _UNKNOWN
         start = self.state.state(h)
+        layer = None if t.frame is None or t.frame is t.node else getattr(t.frame, "_palladion_owner", None)
+        if layer is not None and not (t.frame is t.node.parent and t.component < 12 and t.channel == "world"):
+            return self._inside(t, layer)
         own = t.frame is not None  # what the node itself holds: its turn and size, or its box in its own coordinates
         if own and not (t.frame is t.node.parent and t.component < 12 if t.channel == "world" else
                         t.frame is t.node and owner_of(start) is None):
@@ -405,6 +415,53 @@ class Cut:
             raise _UNKNOWN
         self.cache[t] = value = self._as_found(value)
         return value
+
+    def _inside(self, t, layer):
+        """What the captured read `t` of a part of `layer` finds in that (`mobject.inside`): as its owners up to the layer have
+        it, or, of a part whose shadow stands in the scene by itself, what it has there taken back by how the layer lies."""
+        from palladion.mobject.membership import _PROBE, _affine, owner_of
+        from palladion.timeline.script_state import _contributors
+
+        if t in self.cache:
+            return self.cache[t]
+        if (h := self.handles.get(id(t.node)) or self._followed(t)) is None:
+            raise _UNKNOWN
+        over = {id(layer), *map(id, _owners_above(layer))}
+        for x in _contributors([h] if t.channel == "world" else counted(h, reachable([h]))):
+            if id(x) not in over and (mark := self.state.unknown.get(id(x))) and mark.fields.keys() & TRANSFORM:
+                raise _UNKNOWN
+        start, held = self.state.state(h), self.state.state(layer)
+        world, still = t.channel == "world", (None, None, None)
+        drawn = [start] if world else plain_reads._drawing(start)
+
+        def up(m) -> list:
+            groups = Frame(m.node).map_groups([(_PROBE.copy(), still)]) if world else m._placed_local_groups(t.channel == "anchor_box")
+            while (o := owner_of(m)) is not None and o.node is not held.node:
+                groups, m = o._member_groups(m, groups), o
+            return groups if o is not None else self._back(layer, held).map_groups(groups)
+
+        groups = [g for m in drawn for g in up(m) if len(g[0])]
+        if world:
+            (a, off), = groups
+            A, b = _affine(a, off)
+            j, i = divmod(t.component, 4)
+            value = float(j == 3) if i == 3 else b[i] if j == 3 else A[i, j]
+        else:
+            value = plain_reads._box_component(start, t.channel, t.component, groups)
+        self.cache[t] = value = self._as_found(value)
+        return value
+
+    def _back(self, layer, held) -> Frame:
+        """The way from the scene into `layer`, which is `held` here."""
+        from palladion.timeline.script_state import _contributors
+
+        if any((mark := self.state.unknown.get(id(x))) and mark.fields.keys() & TRANSFORM for x in _contributors([layer])):
+            raise _UNKNOWN
+        M = np.array([[_world(held, 4 * j + i) for j in range(4)] for i in range(3)], dtype=object)
+        back, numbers_only = Frame(held.node), not any(isinstance(v, X.Expr) for v in M[:, :3].flat)
+        back._M = inverse(M[:, :3].astype(float) if numbers_only else M[:, :3])
+        back.t = affine_vector(back._M, [mul(-1., v) for v in M[:, 3]], (0., 0., 0.))
+        return back
 
     def _followed(self, t):
         """The object outside this edit that the read `t` is of, or None where it, or how it stands, is not known."""

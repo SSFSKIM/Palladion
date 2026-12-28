@@ -1,0 +1,46 @@
+{
+ "kind": "person",
+ "words": "a slight barefoot anime youth who reads as a boy: black hair, amber eyes, white tunic and cropped trousers, black sleeves, and a robot arm on the back that points and holds. A drawn face of few shapes: it has no word for narrow eyes, pressed lips or bared teeth, and hair hides most of the brows",
+ "size": [
+  0.678,
+  1.123,
+  1.58
+ ],
+ "triangles": 45058,
+ "acts": true,
+ "can": [
+  "face",
+  "speech",
+  "hands"
+ ],
+ "licence": "VRM-Public-License-1.0",
+ "source": "VirtualCast, Inc., the VRM consortium's samples, https://github.com/vrm-c/vrm-specification/tree/master/samples/Seed-san",
+ "credit": "Seed-san (c) VirtualCast, Inc., github.com/vrm-c/vrm-specification\nVRM Public License 1.0, vrm.dev/licenses/1.0, no warranties, changed for Palladion",
+ "made": "VirtualCast's Seed-san.vrm (VRM 1.0), changed: converted by palladion.figures.vrm, its cartoon shading and springs replaced by Palladion's look and card",
+ "files": {
+  "rig.json": {
+   "sha256": "a20fb6ed50a1173435b2f3f474f2a13a548c9d468389f3d7e7efe283370490c2",
+   "bytes": 102927
+  },
+  "skin.npz": {
+   "sha256": "01ab4a2fa48dfdd2ba531d4748db4976432856655ceb50267d128177f2901e94",
+   "bytes": 2059977
+  },
+  "look.npz": {
+   "sha256": "75c86d7287e6cad656d08a3f41438b900e85e8591787c4857b836a9ed4e8b150",
+   "bytes": 4116690
+  },
+  "card.toml": {
+   "sha256": "1ff5ba5aed6ff7990826683e9eddbcf40c1e1ba0be63b0b69c54055f73b92145",
+   "bytes": 7839
+  }
+ },
+ "page": {
+  "sha256": "fde6f839ff14cd9465feba125b1d6886d7b7030dd50d5b48124cc0044afc746e",
+  "bytes": 270061
+ },
+ "small": {
+  "sha256": "800410711bc6742e693e0612dda79945221bdcae5c26da96f5d7f4b9f43038d1",
+  "bytes": 37337
+ }
+}

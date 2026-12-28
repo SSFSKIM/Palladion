@@ -19,7 +19,7 @@ from palladion.rig import breath, feels, looks, people
 from palladion.rig.pose import Pose, Way, _slopes, act
 from palladion.rig.spring import Spring
 
-from . import arms, draft, files, laid, leaning, limbs, riding, sheet, standing, tears, walking
+from . import arms, draft, files, going, laid, leaning, limbs, riding, sheet, standing, tears, walking
 from . import turns as T
 from .card import Card, add
 from .tape import np
@@ -209,7 +209,7 @@ class Figure:
         heads = {b for b, _ in c.body.get("head", ())}
         self._controls = SolidControls(heads=[n for n, (bone, *_) in c.places.items() if bone and heads & {bone, *limbs.above(bone, self.rig.bones)}], expressions=c.data.get("expressions"), shapes=c.data.get("shapes"), hands=("right", "left") if "hand" in c.body else (), feet=("right foot", "left foot") if "foot" in c.body else (),
             limbs={n: limb.ends for n, limb in c.limbs.items()}, places=self.own_places, own=self.rig.bones,
-            words=c.own, has=[*(n for n, lines in c.face.items() if lines), *(("tearsLeft", "tearsRight") if tears.weeps(c) else ())], fingers=c.fingers, sees=self.sees, key_sides=tuple(c.key_sides.values()))
+            words=c.own, has=[*(n for n, lines in c.face.items() if lines), *(("tearsLeft", "tearsRight") if tears.weeps(c) else ())], fingers=c.fingers, sees=self.sees, key_sides=tuple(c.key_sides.values()), aloft=going.aloft_for_good(self.name) if going.never_lands(self) else None)
         self.chains = {n: limbs.Chain(limb, self.rig.bones) for n, limb in limbs.in_turn(c.limbs, self.rig.bones)}
         self._controls.rests = leaning.names(self)
         self.wants: dict = {}  # where each limb was last told to have its end, which may be further than it reaches
