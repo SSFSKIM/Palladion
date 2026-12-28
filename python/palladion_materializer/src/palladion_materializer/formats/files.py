@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol
 
@@ -104,6 +105,18 @@ def main_file(blob: str, media: Mapping[str, Any] | None, store: _Store) -> str:
         return blob
     doc = read_files(blob, store)
     return next(r["blob"] for r in doc["files"] if r["path"] == doc["main"])
+
+
+def copy_out(blob: str, media: Mapping[str, Any], store: _Store, to: Path) -> None:
+    """A copy for viewing, one file or a folder, never links back to the store."""
+    if not is_list(media):
+        to.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(store.check(blob), to)
+        return
+    for f in read_files(blob, store)["files"]:
+        path = to / f["path"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(store.check(f["blob"], size=f["size"]), path)
 
 
 def lay_out(blob: str, store: _Store, folder: str | os.PathLike[str]) -> Path:

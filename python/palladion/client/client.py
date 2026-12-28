@@ -995,15 +995,21 @@ class Client:
 
     def _lost_the_gpu(self) -> str:
         """Where the daemon that just went away wrote that its GPU was lost: that, and the shaders of the
-        author's that it drew with, which may have asked too much of it."""
+        author's that it drew with, which may have asked too much of it. Or that its work stood still there, and why."""
         drew = lost = ""
+        stalled: list[str] = []
         for line in self._log_tail().splitlines():
             if ": serving build " in line:
                 drew = lost = ""
+                stalled = []
             if line.startswith(_DRAWS_WITH):
                 drew = f" while it drew with the shaders {line[len(_DRAWS_WITH):]}"
             if line.startswith("[gpu] device lost: "):
                 lost = line
+            if line.startswith("[gpu][") and ("] watchdog: " in line or "] the machine is short of memory" in line):
+                stalled.append(line)
+        if stalled and not lost:
+            return f"; its work on the GPU stood still{drew} ({' '.join(stalled)})"
         return f"; it lost the GPU{drew} ({lost})" if lost else ""
 
     def _handshake(self, sock: socket.socket) -> bool | None:

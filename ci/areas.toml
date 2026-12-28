@@ -42,12 +42,12 @@ mac-hosted = ["exact", "exact-reads"]
 "cpp/media/tests/loop_check.py" = ["loop-check", "unit@linux"]
 "cpp/media/tests/worker_check.py" = ["worker-check", "unit@linux"]
 "cpp/media/tests/footage_check.py" = ["footage-check", "unit@linux"]
-"cpp/media/tests/output_check.py" = ["output-check", "first-pictures", "unit"]
+"cpp/media/tests/output_check.py" = ["output-check", "first-pictures", "whole-films", "unit"]
 "cpp/media/tests/film_check.py" = ["film-check", "footage-check", "loop-check", "unit@linux"]
 "cpp/media/tests/chunk_check.py" = ["chunk-check", "chunk-check-present", "film-check", "footage-check", "loop-check", "output-check", "worker-check",
-  "first-pictures", "unit"]
+  "first-pictures", "whole-films", "unit"]
 "cpp/media/tests/master_check.py" = ["master-check", "chunk-check", "chunk-check-present", "film-check", "footage-check", "loop-check",
-  "output-check", "worker-check", "first-pictures", "unit"]
+  "output-check", "worker-check", "first-pictures", "whole-films", "unit"]
 # The examples' checks. What takes the artifacts of `replay` runs again with it.
 "examples/tools/replay_check.py" = ["replay", "xbackend-carrier", "examples-xbackend", "encode-check", "unit"]
 "examples/tools/examples_xbackend.py" = ["examples-xbackend", "unit"]
@@ -61,7 +61,7 @@ mac-hosted = ["exact", "exact-reads"]
 # but tests/landing/frames.py, which first-pictures imports, names this one.
 "tests/reference/scene/" = ["unit", "unit-sanitize"]
 "tests/reference/paint/" = ["unit", "unit-sanitize"]
-"tests/reference/paint/tools/pld_exact_flat.cpp" = ["unit", "unit-sanitize", "first-pictures"]
+"tests/reference/paint/tools/pld_exact_flat.cpp" = ["unit", "unit-sanitize", "first-pictures", "whole-films"]
 "tests/reference/standard/" = ["unit"]
 # The first pictures of a head.
 "tests/landing/first.py" = ["first-pictures", "unit"]
@@ -76,9 +76,12 @@ mac-hosted = ["exact", "exact-reads"]
   "scene-values@cross", "tier0-gpu@mac", "tier0-strip-hashes@mac", "tier0-strip-identity@cross", "tier0-xbackend@cross",
   "typeset-corpus-tex-identity@cross", "typeset-corpus@mac", "unit-sanitize@mac", "unit@linux", "unit@mac", "worker-check@mac",
   "xbackend-carrier@mac"]
+# Whole films beside the landing before's, and this landing's words for those that take longer.
+"tests/landing/films.py" = ["whole-films", "unit"]
+"perf/c11/explained.toml" = ["whole-films", "unit@linux"]
 # Documents that tests read. What the guide's code gives is the same on every machine, so one role is enough.
 "docs/authoring.md" = ["unit@linux"]
 "docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/" = ["unit@linux"]
 "docs/doperpowers/ledgers/p1-c3-coverage/" = ["unit@linux", "c3-sdk@linux"]
 "docs/doperpowers/plans/2026-12-05-p1-c6-materializer.md" = ["materializer", "materializer-engine"]
-"docs/doperpowers/specs/2026-12-25-c4-film-look.md" = ["unit@linux", "unit-sanitize@linux", "output-check", "first-pictures"]
+"docs/doperpowers/specs/2026-12-25-c4-film-look.md" = ["unit@linux", "unit-sanitize@linux", "output-check", "first-pictures", "whole-films"]
