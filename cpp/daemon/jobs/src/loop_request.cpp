@@ -588,13 +588,12 @@ SavedShaders& saved_shaders() {
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
   const World world = !brought.world || blur.kept == source::Kept::None || light ? World::None : brought.planes ? World::Planes : World::Upright;
-  // Strands are drawn from two views alone, a still picture's too (strands::as_moving).
-  const bool strands = brought.strands && !light && g.device->deviceClass() == gpu::DeviceClass::VulkanCore;
-  out.two_views = how.two_views || strands;
-  const bool own = world != World::None || out.two_views != how.two_views;
+  // Strands are drawn from two views alone, a still picture's too (strands::as_moving); the job's other frames are drawn as ever.
+  const bool strands = brought.strands && !light && g.device->deviceClass() == gpu::DeviceClass::VulkanCore, two = how.two_views || strands;
+  const bool own = world != World::None || two != how.two_views;
   out.pipelines = pipelines(world, strands);
   lap("pipelines");
-  const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, out.two_views, world, false, quick) : drawing;
+  const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, two, world, false, quick) : drawing;
   out.registry = by.plain, out.preset = own ? preset_on(*by.plain) : preset;
   out.kept = blur.kept;
   // The interpreter has neither textures nor the registers for all that a field takes: a scene with a formula it can't run is
@@ -617,8 +616,10 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     all.push_back('k');
     out.epoch = ir::blake3(all);
   }
-  if (brought.finish || brought.shaders || brought.measured || brought.layers) {
+  if (brought.finish || brought.shaders || brought.measured || brought.layers || strands) {
     const auto with = [&](std::shared_ptr<const graph::RegistrySnapshot> registry) {
+      if (strands)
+        if (auto more = source::add_strands(*registry)) registry = std::move(more);
       if (brought.finish) registry = source::add_finish(*registry);
       if (brought.measured) registry = source::add_meter(*registry);
       if (brought.layers) registry = source::add_layers(*registry);

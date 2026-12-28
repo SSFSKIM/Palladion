@@ -21,6 +21,8 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 static const uint kBlock = 1024u;
+// How many pairs there are to order: none where not all have room, for the frame is drawn again with more then.
+uint many() { return g.tiles->pairs <= g.tiles->room ? g.tiles->pairs : 0u; }
 
 // The tiles that a piece can touch.
 struct PieceTiles {
@@ -63,17 +65,28 @@ struct PieceTiles {
         return abs(dot((float2(tile) + 0.5) * float(kStrandTile), n) - across) <= reach && nearMost >= g.solids[solidOf(tile)].least * 0.9999;
     }
 };
+// Whether a piece may be gone through (kMostWide). Those over few tiles come to no such number, however many there are.
+bool laid(PieceTiles p) {
+    const uint n = p.to.x < p.from.x ? 0u : uint(p.to.x - p.from.x + 1) * uint(p.to.y - p.from.y + 1);
+    if (n <= 64u) return true;
+    uint before;
+    InterlockedOr(g.tiles->wide, 0u, before);
+    if (before <= kMostWide) InterlockedAdd(g.tiles->wide, n / 16u + 1u, before);
+    return before <= kMostWide;
+}
 groupshared uint gsMany[128];
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void csMany(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane == 0u) gsMany[0] = 0u;
     GroupMemoryBarrierWithGroupSync();
-    const PieceTiles p = PieceTiles.of(group.x * 128u + lane);
+    PieceTiles p = PieceTiles.of(group.x * 128u + lane);
+    if (!laid(p)) p.to = p.from - 1;
     uint own = 0u;
     [loop] for (int y = p.from.y; y <= p.to.y; ++y)
         [loop] for (int x = p.from.x; x <= p.to.x; ++x) {
             if (!p.touches(int2(x, y))) continue;
+            // Read as it is first: these only rise, so an old value asks once more and does no harm.
             const uint tile = uint(y) * g.tiles->across + uint(x), near = asuint(p.nearIn(int2(x, y)));
             if (g.depths[tile].x < near) InterlockedMax(g.depths[tile].x, near);
             if (g.depths[tile].y < ~near) InterlockedMax(g.depths[tile].y, ~near);
@@ -86,6 +99,7 @@ void csMany(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void csPieces(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    if (many() == 0u) return;
     const uint at = group.x * 128u + lane, deep = g.tiles->deep;
     const PieceTiles p = PieceTiles.of(at);
     uint own = 0u;
@@ -109,12 +123,9 @@ void csPieces(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             const float most = asfloat(g.depths[tile].x), least = asfloat(~g.depths[tile].y);
             const uint far = uint(saturate((most - p.nearIn(int2(x, y))) / max(most - least, 1e-30)) * top + 0.5);
             const StrandPair pair = { tile << deep | far, at };
-            if (to < g.tiles->room) g.to[to] = pair;
-            ++to;
+            g.to[to++] = pair;
         }
 }
-uint many() { return min(g.tiles->pairs, g.tiles->room); }
-
 groupshared uint gsCount[256], gsSum[512], gsMask[256 * 8], gsTo[256];
 [shader("compute")]
 [numthreads(256, 1, 1)]
@@ -150,7 +161,7 @@ void csSum(uint lane : SV_GroupIndex) {
     [loop] for (uint i = first; i < end; ++i) own += g.counts[i];
     uint sum = before(lane, own);
     if (lane == 255u) {
-        g.tiles->pairs = sum + own;
+        g.tiles->pairs = g.tiles->wide <= kMostWide ? sum + own : ~0u;
         g.tiles->groups[0] = (many() + kBlock - 1u) / kBlock, g.tiles->groups[1] = 1u, g.tiles->groups[2] = 1u;
     }
     [loop] for (uint i = first; i < end; ++i) {

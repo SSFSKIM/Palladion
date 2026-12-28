@@ -756,6 +756,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // As it is drawn: with the faces of what is cut. And which entity is where depends on no light, so its passes are asked for
   // none; and what stands in the world is the overlay's.
   const auto drawn_as = [&](std::shared_ptr<const scene::FrameDescription> d) {
+    if (roots_.measured) d = strands::left_out(std::move(d));  // for what they stand on; engine.meter reads a view in which they are not
+    if (view3d::has_strands(*d)) {
+      if (roots_.ids || roots_.sums) throw std::invalid_argument("STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn in a picture alone: not by entity ids nor by paths of light");
+      if (!registry_->kind(strands::kStrandsDrawn)) throw std::invalid_argument("STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn on Vulkan with rays alone");
+      d = strands::as_moving(std::move(d));
+    }
     cuts::Faced::Frame faced = cuts_->of(std::move(d), resources, preset_->table.settings->output_height,
                                          [&](const scene::Kernel& k, std::size_t step) { return points_of(*brought.formulas, k, step); });
     if (roots_.ids_alone) faced.description = scene::without_light(scene::laid_flat(std::move(faced.description)));
@@ -770,12 +776,6 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     description = std::move(faced.description), resources = std::move(faced.resources);
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
-  }
-  if (roots_.measured) description = strands::left_out(std::move(description));  // for what they stand on; engine.meter reads a view in which they are not
-  if (view3d::has_strands(*description)) {
-    if (roots_.ids || roots_.sums) return refuse("STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn in a picture alone: not by entity ids nor by paths of light");
-    if (!registry_->kind(strands::kStrandsDrawn) || !roots_.two_views) return refuse("STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn on Vulkan with rays alone");
-    description = strands::as_moving(std::move(description));
   }
   // The views that it shows, each made as a frame of its own size is; before anything is found by the description.
   const OnSurfaces on{resources, *spreads_, [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; }};
@@ -828,8 +828,17 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool layers_only = world2d::world_alone(*description);  // layers there, and nothing else in 3D
   // Two views don't tell what lies between them where a cut goes through a body (Describer::at_two).
   const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !scene::cutters_slide(*description);
-  roots.two_views = roots.two_views && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
+  // Strands are laid over what is looked up in two views alone, whatever else the job's frames are drawn from.
+  const bool stranded = view3d::has_strands(*description);
+  roots.two_views = (roots.two_views || stranded) && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
   if (view3d::has_lines(*description) && !registry_->kind(view3d::kShutterLookup)) roots.two_views = false;  // engine.shutter alone draws none
+  if (stranded && !(roots.two_views && graph::looked_up(*description, roots))) {
+    std::string why = view3d::shutter_refuses(*description, settings.output_width, settings.output_height);
+    if (why.empty() && scene::cutters_slide(*description)) why = "a cut goes through a solid that moves against it";
+    if (why.empty() && description->scene3->bodies()) why = "it has a body of gas or glow, which is drawn at every step";
+    if (why.empty()) why = "its shutter has " + std::to_string(scene::scene3_steps(*description)) + " steps, and " + std::to_string(description->overlay.size()) + " of its 2D: ask for --shutter-steps 2, 4 or 8";
+    return refuse("STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn where the shutter is looked up in two views, and this frame's is not: " + why);
+  }
   const bool two = by_two && looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup);
   std::string wrong;  // what a shader asks for and is not made
   const graph::PassesOf passes = [&](const scene::ShaderCall& call) {

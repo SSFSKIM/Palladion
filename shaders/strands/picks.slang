@@ -26,6 +26,7 @@ float3 placeOfRow(StrandsBody* b, uint row) {
 bool isPlace(float3 p) { return all((asuint(p) & 0x7F800000u) != 0x7F800000u); }
 static const float kBow = 0.2;      // px: a piece may lie so far beside the rows that it leaves out
 static const float kLongest = 24.0; // px: of a piece that leaves some out, for the light changes along a strand too
+static const float kSharp = 0.03; // and a colour, as it is written, so far from what it has, or a width so far of a px
 static const uint kBetween = 8u;    // so many pieces from a row to the next at the most
 
 uint pointsOf(StrandsBody* b, StrandsWork* w, uint strand, out float wider) {
@@ -55,7 +56,22 @@ uint pointsOf(StrandsBody* b, StrandsWork* w, uint strand, out float wider) {
     if (!seen) return 0u;
     // An arc of m rows that turn by d each lies d m m / 8 beside its chord.
     const float rows = float(each - 1u), d = max(bent / max(rows - 1.0, 1.0), 0.5 * most);
-    const float pieces = max(rows * sqrt(d / (8.0 * kBow)), min(size / kLongest, rows));
+    float pieces = max(rows * sqrt(d / (8.0 * kBow)), min(size / kLongest, rows));
+    // And so of its width and colour, where a piece is long enough to show them.
+    if (pieces < rows && size > 6.0 && (b->widthAt != ~0u || b->colorAt != ~0u)) {
+        float off = 0.0;
+        [loop] for (uint k = 0; k + 2u < each; ++k) {  // of the row after it
+            if (b->widthAt != ~0u) {
+                float* w = b->looks + b->widthAt + first + k;
+                off = max(off, abs(w[1] - 0.5 * (w[0] + w[2])) * b->width * px);
+            }
+            if (b->colorAt != ~0u) {
+                float* c = b->looks + b->colorAt + 3u * (first + k);
+                [ForceUnroll] for (uint j = 0; j < 3u; ++j) off = max(off, abs(c[j + 3u] - 0.5 * (c[j] + c[j + 6u])));
+            }
+        }
+        pieces = max(pieces, min(rows * sqrt(off / kSharp), size / 3.0));
+    }
     const bool short_ = size < 2.0 + 2.0 * frac(float(strand) * 0.61803399);  // px: of such a one nobody tells the middle from its ends
     return min(max(uint(ceil(min(pieces, 1e4))), short_ ? 1u : min(each - 1u, 2u)), min(kBetween * (each - 1u), 0x3fffu)) + 1u;
 }

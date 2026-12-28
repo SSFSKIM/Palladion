@@ -29,7 +29,7 @@ enum Param : U { View, Section, Rounds };
 enum Pipeline : U { CsMany, CsSum, CsPieces, CsCount, CsBefore, CsPlace, CsRanges };
 constexpr Address kSomeBytes = 16;  // tiles.h.slang's kSomeWords
 constexpr const char* kEntries[] = {"csMany", "csSum", "csPieces", "csCount", "csBefore", "csPlace", "csRanges"};
-struct TilesHead { U pairs = 0, room = 0, across = 0, deep = 0, groups[3]{}, pad = 0; };  // StrandsTiles
+struct TilesHead { U pairs = 0, room = 0, across = 0, deep = 0, groups[3]{}, wide = 0; };  // StrandsTiles
 struct TilesPush {
   Address drawn = 0, points = 0, solids = 0, asked = 0, tiles = 0, from = 0, to = 0, counts = 0, ranges = 0, depths = 0;
   U width = 0, height = 0, shift = 0, digits = 0;
@@ -76,7 +76,7 @@ Fragment plan_tiles(U rounds) {
               {"strands.clear.asked", gpu::PassKind::Fill, 0, Axis::None, {use(out(StrandsAsked), Write, copy)}, {}, {}},
               {"strands.clear.ranges", gpu::PassKind::Fill, 0, Axis::None, {use(out(StrandsRanges), Write, copy)}, {}, {}},
               {"strands.clear.depths", gpu::PassKind::Fill, 0, Axis::None, {use(own(Depths), Write, copy)}, {}, {}},
-              compute("strands.many", {use(drawn, Read, indirect), use(points, Read), use(solids, Read), use(head, Read), use(own(Depths), ReadWrite), use(own(Sums), Write)}, 200'000'000'000),
+              compute("strands.many", {use(drawn, Read, indirect), use(points, Read), use(solids, Read), use(head, ReadWrite), use(own(Depths), ReadWrite), use(own(Sums), Write)}, 200'000'000'000),
               compute("strands.many.sum", {use(drawn, Read), use(head, ReadWrite), use(own(Sums), ReadWrite)}, 50'000'000'000),
               compute("strands.pieces", {use(drawn, Read, indirect), use(points, Read), use(solids, Read), use(head, Read), use(own(Depths), Read), use(own(Sums), Read), use(out(StrandsAsked), ReadWrite), use(own(First), Write)}, 300'000'000'000)};
   for (U k = 0; k < rounds; ++k) {
@@ -105,7 +105,8 @@ Sizes sizes_tiles(const SizeContext& c) {
   s.error = mismatch(c);
   if (!s.error.empty()) return s;
   const Address pairs = 8 * Address(room_of(c)), points = regions::FrameContext::from(c.frame).producers.strands->points;
-  s.slots = {sizeof(TilesHead), 4 * Address(over(points, 128) + 1), pairs, pairs, 4 * Address(over(room_of(c), kBlock) + 1) * kDigits, sizeof(TilesHead), 8 * Address(over(regions::FrameContext::from(c.frame).width(), kTile)) * over(regions::FrameContext::from(c.frame).height(), kTile)};
+  // A strand is drawn by up to 8 pieces for each of its rows (picks.slang's kBetween).
+  s.slots = {sizeof(TilesHead), 4 * Address(over(8 * points, 128) + 1), pairs, pairs, 4 * Address(over(room_of(c), kBlock) + 1) * kDigits, sizeof(TilesHead), 8 * Address(over(regions::FrameContext::from(c.frame).width(), kTile)) * over(regions::FrameContext::from(c.frame).height(), kTile)};
   if (c.slot_bytes_limit && pairs > c.slot_bytes_limit) s.error = "the strands of a frame need " + std::to_string(pairs) + " bytes as one buffer; the device binds at most " + std::to_string(c.slot_bytes_limit);
   return s;
 }
@@ -120,7 +121,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   TilesHead h;
   if (!words.empty() && words[0].size() >= sizeof h) std::memcpy(&h, words[0].data(), sizeof h);
   if (!h.room) j.exceeded("invalid report of a frame's strands in tiles", 0, 1);
-  h.pairs > h.room ? j.overflowed(0, h.pairs) : j.needed(0, h.pairs);
+  if (h.pairs == UINT32_MAX) j.exceeded("tiles that the strands of a frame lie over: they are too wide for so many", 1u << 30, 16ull * h.wide);
+  else h.pairs > h.room ? j.overflowed(0, h.pairs) : j.needed(0, h.pairs);
   return j;
 }
 void record_tiles(RecordContext& c) {

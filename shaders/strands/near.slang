@@ -43,6 +43,10 @@ struct Filing : IBin {
         if (at < g.ask->entries) g.entries[at] = piece;
     }
 };
+bool filled() {  // whether all found room
+    Counts* c = (Counts*)g.counts;
+    return c->entries <= g.ask->entries && c->wide <= kMostWide;
+}
 static const float kPlaces = 2097151.0 / float(kBins);  // of one of a piece's ends to a bin
 Filed filed(Piece p, uint row) {
     const uint3 a = uint3(round(clamp(p.a.xyz, 0.0, float(kBins)) * kPlaces)), b = uint3(round(clamp(p.b.xyz, 0.0, float(kBins)) * kPlaces));
@@ -76,6 +80,19 @@ void across<T : IBin>(Piece p, float3 per, inout T to) {
             }
     }
 }
+// Whether a piece may be gone through (kMostWide). Those that come into few bins come to no such number, however many there are.
+bool gone(Piece p, float3 per) {
+    const float3 u = abs(p.b.xyz - p.a.xyz), wide = max(p.a.w, p.b.w) * per;
+    const float most = max(u.x, max(u.y, u.z)), r = max(wide.x, max(wide.y, wide.z));
+    const float3 in_ = min(select(u >= most, u, min(u, u / max(most, 1e-9) * (1.0 + 2.0 * r))) + 2.0 * wide + 2.0, float(kBins));  // in about
+    const float n = in_.x * in_.y * in_.z;
+    if (n <= 256.0) return true;
+    uint before;
+    Counts* c = (Counts*)g.counts;
+    InterlockedOr(c->wide, 0u, before);
+    if (before <= kMostWide) InterlockedAdd(c->wide, uint(min(n / 16.0, 32768.0)), before);
+    return before <= kMostWide;
+}
 uint pieceAt(uint i) { const uint pieces = g.ask->each - 1u; return i / pieces * g.ask->each + i % pieces; }  // the row it begins with
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -85,13 +102,13 @@ void csCount(uint3 t : SV_DispatchThreadID) {
     const BodyHead h = *g.head;
     const Piece p = pieceOf(h, pieceAt(i));
     Counting to;
-    if (p.there) across(p, h.per, to);
+    if (p.there && gone(p, h.per)) across(p, h.per, to);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFile(uint3 t : SV_DispatchThreadID) {
     const uint i = t.x + g.first;
-    if (i >= g.ask->strands * (g.ask->each - 1u) || ((Counts*)g.counts)->entries > g.ask->entries) return;
+    if (i >= g.ask->strands * (g.ask->each - 1u) || !filled()) return;
     const uint row = pieceAt(i);
     const BodyHead h = *g.head;
     const Piece p = pieceOf(h, row);
@@ -111,6 +128,7 @@ bool met(BodyHead h, uint row, float3 o, float3 d, float most) {
     const float r = 0.5 * by * lerp(widthOf(g.rows, g.ask, row), widthOf(g.rows, g.ask, row + 1u), share);
     return dot(off, off) < r * r;
 }
+static const uint kFull = 4096u;  // of a bin with more pieces than these none is asked: nothing comes through
 // Whether a ray of `bins` meets a piece that is none of its own strand's about it; `at`: the bin that it comes from.
 bool meets(BodyHead h, uint own, float3 at, float3 way, float bins) {
     const Going going = goingOf(h.per, way);
@@ -123,7 +141,8 @@ bool meets(BodyHead h, uint own, float3 at, float3 way, float bins) {
     [loop] for (uint k = 0; k < 24u; ++k) {
         const uint b = binOf(uint3(bin)), end = min(g.bins[b], g.ask->entries);
         uint i = b != 0u ? g.bins[b - 1u] : 0u;
-        [loop] for (uint n = 0; n < 4096u && i < end; ++n, ++i) {
+        if (end - i > kFull) return true;
+        [loop] for (; i < end; ++i) {
             const Filed f = g.entries[i];
             const uint row = f.e & 0x3fffffu;
             if (row + 1u >= own && row <= own + 1u) continue;
@@ -205,7 +224,7 @@ float4 fitted(float3 ways[kRays], float lets[kRays]) {
 [numthreads(64, 1, 1)]
 void csNear(uint3 t : SV_DispatchThreadID) {
     const uint n = t.x + g.first, each = g.ask->each;
-    if (n >= g.ask->strands * each || ((Counts*)g.counts)->entries > g.ask->entries) return;
+    if (n >= g.ask->strands * each || !filled()) return;
     const uint i = g.order[n];
     const uint k = i % each, root = i - k, own = root + min(k, each - 2u);
     float3 here, beside;

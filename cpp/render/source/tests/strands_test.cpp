@@ -35,8 +35,8 @@ double linear(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) /
 /// Strands of `each` points: three numbers a place, a full width and the way out of what they grow from, or nothing.
 struct Coat {
   U each = 2;
-  std::vector<float> places, widths, ground;
-  D3 color{1, 1, 1};
+  std::vector<float> places, widths, ground, colors;  // colors: none, or three numbers a place, encoded
+  D3 color{1, 1, 1}, scale{1, 1, 1};
   double roughness = .3, specular = 1;
   bool casts = false;
 };
@@ -60,7 +60,7 @@ struct Drawing : eval::test::Rows {
     const U cam = camera();
     if (s.turns == 0) base(cam, P::Translation, constant({0, 0, s.eye}));
     else tween(cam, P::Translation, frames(1), constant({0, 0, s.eye}), constant({s.turns, 0, s.eye}));
-    base(cam, P::VerticalFov, constant({.9}));
+    base(cam, P::VerticalFov, constant({.9})), base(cam, P::NearClip, constant({.1}));
     for (const Plate& p : s.plates) {
       const U n = mesh(0);
       const double x = p.middle[0], y = p.middle[1], z = p.middle[2], h = p.half;
@@ -89,6 +89,8 @@ struct Drawing : eval::test::Rows {
       S::LinesT& k = of_lines(line);
       k.strand = c.each, k.width_in = S::LineWidth::Space, k.width = 1, k.casts_shadows = c.casts;
       if (!c.ground.empty()) constants(t, "ground", Kind::Place, 3, c.ground), k.ground = 2;
+      if (!c.colors.empty()) constants(t, "color", Kind::Color, 3, c.colors), k.color = c.ground.empty() ? 2 : 3;
+      base(line, P::Scale, constant({c.scale[0], c.scale[1], c.scale[2]}));
       base(line, P::StrokeWidth, constant({1})), base(line, P::BaseColor, constant({c.color[0], c.color[1], c.color[2]}));
       base(line, P::Roughness, constant({c.roughness})), base(line, P::Specular, constant({c.specular}));
     }
@@ -110,8 +112,8 @@ class StrandsOnTheGpu : public ::testing::Test {
     }
     if (device->deviceClass() != gpu::DeviceClass::VulkanCore || !device->facts().rays.enabled) GTEST_SKIP() << "drawn on Vulkan with rays alone so far";
   }
-  /// The first frame, in RGB of 8 bits.
-  static void draw(const Shot& s, std::vector<std::uint8_t>& out) {
+  /// The first frame, in RGB of 8 bits; or where it is asked for, why it isn't drawn.
+  static void draw(const Shot& s, std::vector<std::uint8_t>& out, std::string* refused = nullptr) {
     Drawing drawing(s);
     ir::Diagnostics d;
     std::shared_ptr<const scene::OpenedScene> scene;
@@ -119,7 +121,7 @@ class StrandsOnTheGpu : public ::testing::Test {
     ASSERT_TRUE(scene) << eval::test::messages(d);
     const auto workers = std::make_shared<SceneWorkers>(scene);
     Parts parts;
-    parts.rays = parts.lit = parts.two_views = true;
+    parts.rays = parts.lit = parts.two_views = parts.strands = true;
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
     const auto preset = make_preset("preview", *registry, *device, [&](S::PresetT& p) {
@@ -146,6 +148,7 @@ class StrandsOnTheGpu : public ::testing::Test {
     engine.add(std::move(job));
     ASSERT_TRUE(engine.wait(1, 1800s) && engine.settle(900s)) << "the job did not end";
     for (const gpu::Incident& i : device->errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
+    if (refused) return void(*refused = engine.failureText(1));
     ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
     ASSERT_EQ(out.size() % (std::size_t(s.width) * s.height), 0u);
     ASSERT_FALSE(out.empty());
@@ -254,6 +257,106 @@ TEST_F(StrandsOnTheGpu, ALampIsAsDarkBehindThemAsTheyCover) {
   ASSERT_NO_FATAL_FAILURE(draw(s, plain));
   EXPECT_NEAR(about(s, got, behind, 8) / about(s, plain, behind, 8), 1, .06) << "of which " << through << " is to come through";
   EXPECT_GT(about(s, got, beside, 4), about(s, plain, beside, 4));
+}
+
+/// Curls of six rows each; or the curves that go through these (Catmull and Rom's) by so many places between a row and the next.
+Coat curls(U strands, U between) {
+  std::mt19937 rng(8);
+  std::uniform_real_distribution<double> u(-1, 1);
+  constexpr U kRows = 6;
+  Coat c;
+  c.each = (kRows - 1) * between + 1;
+  for (U i = 0; i < strands; ++i) {
+    const double x = 3 * u(rng), y = 1.5 * u(rng), z = u(rng), turn = kPi * u(rng);
+    std::array<D3, kRows> p;
+    for (U k = 0; k < kRows; ++k) p[k] = {x + .3 * std::cos(turn + 1.7 * k), y + .3 * std::sin(turn + 1.7 * k), z + .1 * k};
+    for (U k = 0; k < c.each; ++k) {
+      const U row = std::min(k / between, kRows - 2);
+      const double t = double(k - row * between) / between;
+      const D3 &a = p[row ? row - 1 : 0], &b = p[row], &d = p[row + 1], &e = p[std::min(row + 2, kRows - 1)];
+      for (int j = 0; j < 3; ++j) {
+        const double in = .5 * (d[j] - a[j]), out = .5 * (e[j] - b[j]);
+        c.places.push_back(float(b[j] + t * (in + t * (3 * (d[j] - b[j]) - 2 * in - out + t * (2 * (b[j] - d[j]) + in + out)))));
+      }
+      c.widths.push_back(.01f);
+    }
+  }
+  return c;
+}
+
+TEST_F(StrandsOnTheGpu, OfFewRowsTheyAreAsRoundAsOfMany) {
+  Shot s;
+  s.coats = {curls(500, 1)}, s.sky = 1, s.eye = 6, s.width = 1280, s.height = 720;
+  std::vector<std::uint8_t> few, many;
+  ASSERT_NO_FATAL_FAILURE(draw(s, few));  // by some 40 pieces each, so more than there are rows
+  s.coats = {curls(500, 24)};
+  ASSERT_NO_FATAL_FAILURE(draw(s, many));
+  double sum = 0, all = 0;
+  const std::size_t channels = few.size() / (std::size_t(s.width) * s.height);
+  for (std::size_t i = 1; i < few.size(); i += channels) sum += std::fabs(linear(few[i] / 255.) - linear(many[i] / 255.)), all += linear(many[i] / 255.);
+  std::printf("[strands] of few rows and of many: %.4f of the light lies elsewhere\n", sum / all);
+  EXPECT_LT(sum / all, .12);
+  EXPECT_GT(all / (s.width * s.height), .02);
+}
+
+TEST_F(StrandsOnTheGpu, ABandAcrossThemShows) {
+  // Upright ones of five rows, some 40 px long, white but for one black row.
+  Coat c;
+  c.each = 5;
+  for (U i = 0; i < 3000; ++i)
+    for (U k = 0; k < c.each; ++k) {
+      for (const double v : {-2 + 4 * i / 3000., .5 * k - 1, 0.}) c.places.push_back(float(v));
+      for (int j = 0; j < 3; ++j) c.colors.push_back(k == 1 ? 0.f : 1.f);
+      c.widths.push_back(.004f);
+    }
+  Shot s;
+  s.coats = {c}, s.sky = 1;
+  std::vector<std::uint8_t> got;
+  ASSERT_NO_FATAL_FAILURE(draw(s, got));
+  EXPECT_LT(about(s, got, {0, -.5, 0}, 1), .35 * about(s, got, {0, .5, 0}, 1));
+}
+
+TEST_F(StrandsOnTheGpu, NothingShowsBeforeTheCamerasNearPlane) {
+  // Two sheets of them across the way to a black room: one before the near plane, which is at .1, and one that goes through it from behind the eye.
+  const auto sheet = [](double from, double to) {
+    Coat c;
+    for (U i = 0; i < 4000; ++i)
+      for (const double z : {from, to}) {
+        for (const double v : {(i / 4000. - .5) * .4, -.02 + .01 * (i % 5), z}) c.places.push_back(float(v));
+        c.widths.push_back(.0008f);
+      }
+    return c;
+  };
+  Shot s;
+  s.sky = 1, s.coats = {sheet(9 - .09, 9 - .02)};
+  std::vector<std::uint8_t> before, through;
+  ASSERT_NO_FATAL_FAILURE(draw(s, before));
+  EXPECT_EQ(std::ranges::count_if(before, [](std::uint8_t v) { return v > 2 && v < 255; }), 0);
+  s.coats = {sheet(8.5, 9.1)};
+  ASSERT_NO_FATAL_FAILURE(draw(s, through));
+  EXPECT_GT(about(s, through, {0, 0, 8.6}, 2), .1) << "from the near plane on they are there";
+}
+
+TEST_F(StrandsOnTheGpu, AFlatBodyOfThemIsNotThere) {
+  Shot s;
+  s.sky = 1, s.coats = {ball(5000, .02), ball(5000, .02)};
+  s.coats[1].scale = {1, 0, 1};
+  std::vector<std::uint8_t> with, without;
+  ASSERT_NO_FATAL_FAILURE(draw(s, with));
+  s.coats.pop_back();
+  ASSERT_NO_FATAL_FAILURE(draw(s, without));
+  EXPECT_EQ(with, without);
+}
+
+TEST_F(StrandsOnTheGpu, WhatIsNoThinThingIsRefusedAndHoldsNobodyUp) {
+  Shot s;
+  s.sky = 1, s.coats = {ball(100000, 4)};
+  std::vector<std::uint8_t> got;
+  std::string why;
+  const auto from = std::chrono::steady_clock::now();
+  ASSERT_NO_FATAL_FAILURE(draw(s, got, &why));
+  EXPECT_NE(why.find("too wide"), std::string::npos) << why;
+  EXPECT_LT(std::chrono::steady_clock::now() - from, 60s);
 }
 
 TEST_F(StrandsOnTheGpu, AFrameIsTheSameWheneverItIsDrawn) {

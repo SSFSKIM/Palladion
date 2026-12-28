@@ -28,7 +28,7 @@ struct Ask {
   float base[3], width, roughness, specular, tilt;
   U colored, strands, each, room, entries;
 };
-struct Counts { U active = 0, entries = 0, cells[abi::kLevels]{}, room = 0, entries_room = 0, pad = 0; };
+struct Counts { U active = 0, entries = 0, cells[abi::kLevels]{}, room = 0, entries_room = 0, wide = 0; };
 struct RowsAt { Address places = 0, shown = 0, widths = 0, colors = 0, ground = 0; };
 constexpr Address kPartBytes = 32, kNearBytes = 16, kAnswerBytes = 12, kAimBytes = 20, kFiledBytes = 20;
 constexpr U kPart = 4096, kKept = 19, kBlock = 256;  // rows to a part of the box; numbers to a cell; how many are summed at a time
@@ -208,7 +208,7 @@ Fragment plan(const NodeShape& node) {
               compute("strands.marks.top", {use(own(Marks), ReadWrite)}, each_level),
               compute("strands.marks.down", {use(own(Marks), ReadWrite)}, each_level),
               compute("strands.list", {use(out(BodyCells), Read), use(own(Marks), Read), use(out(BodyList), Write), use(own(Coarse), Write)}, each_level),
-              compute("strands.bins", rows({head, use(own(Bins), ReadWrite)}), slices, "points", 2'000'000),
+              compute("strands.bins", rows({head, use(own(Bins), ReadWrite), use(own(CountsOf), ReadWrite)}), slices, "points", 2'000'000),
               compute("strands.bins.up", {use(own(Bins), ReadWrite)}),
               compute("strands.bins.next", {use(own(Bins), ReadWrite)}),
               compute("strands.bins.top", {use(own(Bins), ReadWrite), use(own(CountsOf), ReadWrite)}),
@@ -312,6 +312,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Counts n;
   if (!words.empty() && words[0].size() >= sizeof n) std::memcpy(&n, words[0].data(), sizeof n);
   if (!n.room) j.exceeded("invalid report of a body of strands", 0, 1);
+  if (n.wide > 1u << 26) return j.exceeded("bins that the strands of a body come into: they are too wide for so many", 1u << 30, 16ull * n.wide), j;  // make.h.slang's kMostWide
   const auto say = [&](U capacity, U room, U need) { need > room ? j.overflowed(capacity, need) : j.needed(capacity, std::max(need, 1u)); };
   say(CellsRoom, n.room, n.active), say(EntriesRoom, n.entries_room, n.entries);
   return j;

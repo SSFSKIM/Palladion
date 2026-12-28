@@ -55,6 +55,8 @@ void check_strands(const S::Composition& comp, std::uint32_t i, const S::Lines& 
   not_theirs(!drawn && states(comp, i, S::PropertyId::Emission), "has an emission over 0: a strand has no light of its own, and is lit by the scene's");
   if (!(std::fabs(l.scale_tilt()) < std::numbers::pi / 2))
     check.refuse(kInvalid, i, "has a scale_tilt of " + std::to_string(l.scale_tilt()) + ", which is no angle of less than a quarter turn, in radians");
+  if (l.shown() != kNone || l.start() != kNone || l.end() != kNone)
+    check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of strands, and names a column for which rows show or for a part of each line: that is not drawn yet. Leave out the rows that don't show");
 }
 
 }  // namespace
@@ -89,6 +91,7 @@ bool check_lines(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics
     for (std::int32_t up = n.parent(); up >= 0 && up < std::int32_t(i); up = nodes->Get(std::uint32_t(up))->parent())
       if (const S::Copies* over = nodes->Get(std::uint32_t(up))->kind_as_Copies(); over && over->table() < count)
         if (const S::Table* of = nodes->Get(over->table())->kind_as_Table()) copies = of->rows();
+    if (strands && copies > 1) check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of strands under Copies, which is not drawn yet: give the strands of all of them in one table");
     const std::uint32_t most = strands ? kMostStrandRows : kMostLineRows;
     if (t->rows() * copies > most)
       check.refuse(kInvalid, i, "is drawn for the " + std::to_string(t->rows()) + " rows of " + check.named(l->table()) +

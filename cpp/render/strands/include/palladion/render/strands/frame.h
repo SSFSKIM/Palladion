@@ -36,8 +36,8 @@ namespace abi {
 inline constexpr std::uint32_t kLamps = 8, kProbes = 8, kCells = kGrid * kGrid * kGrid;
 struct StrandsHead {
   std::uint32_t bodies, lamps, width, height;
-  float perspective;
-  std::uint32_t pad[3];
+  float perspective, near;
+  std::uint32_t pad[2];
   light::LampRecord lamp[kLamps];
   float ways[kWays][4];
 };
@@ -109,7 +109,8 @@ struct FrameStrands {
   std::uint32_t shades = 0;          // how many there are of all bodies and lamps
 };
 
-/// The frame as one that a shutter is looked up in two views of, which strands are laid over: where nothing in it moves, with its camera at two moments.
+/// The frame as one that a shutter is looked up in two views of, which strands are laid over: where nothing in it moves, with its camera at two moments. Without those
+/// bodies of strands of which nothing shows, being flat.
 std::shared_ptr<const scene::FrameDescription> as_moving(std::shared_ptr<const scene::FrameDescription>);
 /// And without them.
 std::shared_ptr<const scene::FrameDescription> left_out(std::shared_ptr<const scene::FrameDescription>);

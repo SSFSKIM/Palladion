@@ -64,7 +64,7 @@ TEST(Package, Times) {
   const source::Brought brought = source::brought_by(scene);
   const U steps = number(4, 1);
   parts.mirrors = !std::getenv("QUICK");  // as --light quick
-  parts.overlay = "coverage2d", parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1 || brought.strands, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
+  parts.overlay = "coverage2d", parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.strands = brought.strands, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
   if (!scene->views().empty()) parts.overlay = "coverage2d.front", parts.layers = true;  // which show pictures, as the daemon's do
   const bool compiled = std::ranges::any_of(brought.formulas->surfaces(), [](const auto& s) { return s.error.empty() && !s.tape_error.empty(); });  // as the daemon has it
   const char* const named = std::getenv("PLD_PRESET");

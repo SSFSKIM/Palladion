@@ -342,14 +342,15 @@ class Strands(Lines):
 
     `base_color` (linear), times each row's `color`, `roughness` and `specular` are what a `Surface`'s are, and so is their light:
     they have none of their own. `stroke_width` is how thick each is across, in this node's own units, times each row's `width`.
-    `opacity`, `trim_start`, `trim_end` and `motion_blur` are what a `Lines`' are.
+    `opacity` and `motion_blur` are what a `Lines`' are. Not drawn yet: strands of which a part shows (`shown`, `start`, `end`,
+    `trim_start`, `trim_end`), copies of them, and a `most_smear`.
 
     - `scale_tilt`: by how much their glints lean from the mirrored way towards the root, in radians, as a hair's scales tilt.
     - `ground`: a "place" column 3 wide, read at each strand's first row: the way out of what it grows from, as long as that is deep
       there; what is solid to the light under them. Longer than a twentieth of the whole body is as good as endless. None: they
       grow from nothing.
     - `color`: a "color" or a "light", 3 wide.
-    - `width`, `shown`, `start`, `end`, `along`: as a `Lines`'.
+    - `width`, `along`: as a `Lines`'.
 
     The build refuses, by LINES_INVALID, a table whose rows are no whole number of strands, and more than 2 ** 22 rows, those of all
     copies counted."""

@@ -67,6 +67,22 @@ template <class T>
 const T& at_step(const std::vector<T>& all, std::size_t k) {
   return all.size() == 1 ? all.front() : all.at(k);
 }
+// What has a value at each step of the shutter at a time of it, 0 to 1: straight on through the two steps next to it.
+M34 in_shutter(U steps, double time, const auto& of_step) {
+  if (steps == 1) return of_step(0);
+  const double x = time * steps - .5, k = std::clamp(std::floor(x), 0., double(steps - 2));
+  return mixed(of_step(U(k)), of_step(U(k) + 1), x - k);
+}
+// Whether a body of strands is there in the middle of the shutter: of one that is flat, or that is turned inside out while it is open, there is nothing to light.
+bool has_size(const Lines& l, U steps) {
+  const M34 turn = in_shutter(steps, .5, [&](U k) {
+    M34 m{};
+    for (std::size_t r = 0; r < 3; ++r)
+      for (std::size_t c = 0; c < 3; ++c) m[r][c] = at_step(l.pose, k).turn[4 * c + r];
+    return m;
+  });
+  return inverse(turn).has_value();
+}
 // From the scene, counted from its origin, to (x z, y z, z) in the picture, or (x, y, z) where lines of sight are parallel.
 M34 onto(const view3d::SurfaceCamera& c) {
   M34 to;  // the other way first
@@ -322,16 +338,12 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
   std::vector<view3d::SurfaceCamera> eyes;
   std::vector<M34> seen;
   for (U k = 0; k < steps; ++k) eyes.push_back(view3d::surface_camera(at_step(cameras, k), width, height)), seen.push_back(onto(eyes.back()));
-  // At a time of the shutter, 0 to 1: straight on through the two steps next to it.
-  const auto at_time = [&](double time, const auto& of_step) {
-    if (steps == 1) return of_step(0);
-    const double x = time * steps - .5, k = std::clamp(std::floor(x), 0., double(steps - 2));
-    return mixed(of_step(U(k)), of_step(U(k) + 1), x - k);
-  };
+  const auto at_time = [&](double time, const auto& of_step) { return in_shutter(steps, time, of_step); };
   const double exposure = light::exposure(d.view->exposure_ev100);
   const U step = steps / 2;  // whose light it is, as of the surfaces beside them
   abi::StrandsHead& h = out->head;
   h.width = width, h.height = height, h.perspective = eyes.front().perspective;
+  for (U k = 0; k < steps; ++k) h.near = std::max(h.near, float(std::max(double(at_step(cameras, k).near), 1e-6) * view3d::unit_ahead(at_step(cameras, k))));
   for (U k = 0; k < abi::kWays; ++k) {  // strands.h.slang's wayOf
     const double z = 1 - (2. * k + 1) / abi::kWays, a = 2.399963230 * k, r = std::sqrt(std::max(1 - z * z, 0.));
     h.ways[k][0] = float(r * std::cos(a)), h.ways[k][1] = float(r * std::sin(a)), h.ways[k][2] = float(z);
@@ -375,6 +387,7 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
   }
   for (const Lines& l : s.lines) {
     if (!l.strand) continue;
+    if (!has_size(l, steps)) continue;  // nothing of it shows
     if (l.copied) refuse(l, "copies of strands are not drawn yet");
     if (!l.places || l.values[Lines::Place] == kNone) refuse(l, "nothing says where the rows are");
     if (l.places->steps > 1) refuse(l, "strands whose rows move are not drawn yet: move the node that has them");
@@ -395,7 +408,7 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
     put(b.picture[0], at_time(.5 - .5 * blur, on_picture)), put(b.picture[1], at_time(.5, on_picture)), put(b.picture[2], at_time(.5 + .5 * blur, on_picture));
     const M34 in_scene = at_time(.5, [&](U k) { return place(l, k); });
     const auto own = inverse(in_scene);
-    if (!own) continue;  // of no size: nothing of it shows
+    if (!own) refuse(l, "they stand where numbers end");
     put(b.scene, in_scene), put(b.own, *own);
     const M34 still = at_time(.5, [&](U k) { return place_from(l, k, first); });
     put(to.still[0], still), put(to.still[1], inverse(still).value_or(*own));
@@ -441,8 +454,23 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
   return out;
 }
 
+namespace {
+// Without those lines of the frame.
+std::shared_ptr<const scene::FrameDescription> without(std::shared_ptr<const scene::FrameDescription> d, const auto& which) {
+  if (!d->scene3 || std::ranges::none_of(d->scene3->lines, which)) return d;
+  auto scene3 = std::make_shared<scene::Scene3>(*d->scene3);
+  std::erase_if(scene3->lines, which);
+  scene3->hash = scene::scene3_hash(*scene3);
+  auto out = std::make_shared<scene::FrameDescription>(*d);
+  out->scene3 = std::move(scene3);
+  scene::seal(*out);
+  return out;
+}
+}  // namespace
+
 std::shared_ptr<const scene::FrameDescription> as_moving(std::shared_ptr<const scene::FrameDescription> d) {
-  if (!d->view || scene::moving_steps(*d) > 1) return d;
+  d = without(d, [steps = U(scene::scene3_steps(*d))](const Lines& l) { return l.strand && !has_size(l, steps); });
+  if (!d->view || !d->scene3 || !scene::has_strands(*d->scene3) || scene::moving_steps(*d) > 1) return d;
   auto view = std::make_shared<scene::View>(*d->view);
   view->steps.resize(std::max<std::size_t>(scene::scene3_steps(*d), 2), d->view->steps.front());
   view->hash = scene::view_hash(*view);
@@ -453,14 +481,7 @@ std::shared_ptr<const scene::FrameDescription> as_moving(std::shared_ptr<const s
 }
 
 std::shared_ptr<const scene::FrameDescription> left_out(std::shared_ptr<const scene::FrameDescription> d) {
-  if (!d->scene3 || !scene::has_strands(*d->scene3)) return d;
-  auto scene3 = std::make_shared<scene::Scene3>(*d->scene3);
-  std::erase_if(scene3->lines, [](const Lines& l) { return l.strand != 0; });
-  scene3->hash = scene::scene3_hash(*scene3);
-  auto out = std::make_shared<scene::FrameDescription>(*d);
-  out->scene3 = std::move(scene3);
-  scene::seal(*out);
-  return out;
+  return without(std::move(d), [](const Lines& l) { return l.strand != 0; });
 }
 
 NodeRef add_strands(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, std::optional<NodeRef> scene) {

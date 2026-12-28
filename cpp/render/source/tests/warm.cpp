@@ -37,7 +37,7 @@ int main(int argc, char** argv) try {
   if (!device) throw std::runtime_error(why);
   std::printf("device %.0f ms, ", ms(opened));
   render::source::Parts parts;
-  parts.rays = parts.lit = parts.two_views = film;
+  parts.rays = parts.lit = parts.two_views = parts.strands = film;
   if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;
   const auto registry = render::source::add_kernels(*render::source::make_registry(device->deviceClass(), parts),
                                                     std::make_shared<const render::exprnodes::Package>());

@@ -73,7 +73,7 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
     const uint3 cell = cellOf(b->list[t.x]);
     const float3 at = float3(cell) + 0.5, p = fromCells(c, at);
     const float much = cellAt(c, at, 0u).all;
-    if (much <= 1e-5) return;
+    if (much <= 1.001e-4) return;  // over cells.slang's activeAt: then all about it are listed too, and the light that is read between them is written
     // In the picture at any time while the shutter is open?
     const bool deep = g.head->perspective != 0.0;
     const float2 size = float2(g.head->width, g.head->height);

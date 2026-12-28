@@ -31,6 +31,20 @@ float3 turnedOn(StrandsBody* b, float3 d, float3 at) {
     return g.head->perspective != 0.0 ? float3(q.xy * at.z - at.xy * q.z, 0.0) : q;
 }
 
+// A place of a strand: from a row on to the next, on the curve through them and their neighbours (Catmull and Rom's).
+struct Curve { float3 at, way; uint row, next; float on; bool there; };
+Curve curveAt(StrandsBody* b, uint which) {
+    Curve c;
+    const uint row = which & (1u << POINT_ON) - 1u, k = row % b->each, next = k + 1u < b->each ? row + 1u : row;
+    const float on = float(which >> POINT_ON & 511u) / 512.0;
+    const float3 p1 = placeOfRow(b, row), p2 = placeOfRow(b, next), pa = k == 0u ? p1 : placeOfRow(b, row - 1u), p0 = isPlace(pa) ? pa : p1;
+    float3 p3 = k + 2u < b->each ? placeOfRow(b, row + 2u) : p2;
+    if (!isPlace(p3)) p3 = p2;
+    const float3 ta = 0.5 * (p2 - p0), tb = 0.5 * (p3 - p1), bend = 3.0 * (p2 - p1) - 2.0 * ta - tb, turn = 2.0 * (p1 - p2) + ta + tb;
+    c.at = on > 0.0 ? p1 + on * (ta + on * (bend + on * turn)) : p1, c.way = ta + on * (2.0 * bend + 3.0 * on * turn);
+    c.row = row, c.next = next, c.on = on, c.there = isPlace(p1);
+    return c;
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csPoints(uint3 t : SV_DispatchThreadID) {
@@ -38,21 +52,36 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
     const PointOf of = g.points[t.x];
     StrandsBody* b = g.bodies + (of.body >> 16);
     StrandsWork* w = g.work + (of.body >> 16);
-    const uint row = of.row & (1u << POINT_ON) - 1u, k = row % b->each, next = k + 1u < b->each ? row + 1u : row;
-    const float on = float(of.row >> POINT_ON & 511u) / 512.0;  // from it to the next, on the curve through them and their neighbours (Catmull and Rom's)
-    const bool last = (of.row & POINT_LAST) != 0u;
+    const Curve curve = curveAt(b, of.row);
+    const uint row = curve.row, next = curve.next;
+    const float on = curve.on;  // from the one to the other
+    bool last = (of.row & POINT_LAST) != 0u;
     StrandPoint* to = g.to + t.x;
     StrandPoint o = (StrandPoint)0;
     const bool deep = g.head->perspective != 0.0;
-    const float3 p1 = placeOfRow(b, row), p2 = placeOfRow(b, next), pa = k == 0u ? p1 : placeOfRow(b, row - 1u), p0 = isPlace(pa) ? pa : p1;
-    float3 p3 = k + 2u < b->each ? placeOfRow(b, row + 2u) : p2;
-    if (!isPlace(p3)) p3 = p2;
-    const float3 ta = 0.5 * (p2 - p0), tb = 0.5 * (p3 - p1), bend = 3.0 * (p2 - p1) - 2.0 * ta - tb, turn = 2.0 * (p1 - p2) + ta + tb;
-    const float3 p = on > 0.0 ? p1 + on * (ta + on * (bend + on * turn)) : p1, q0 = mapped(b->picture[0], p), q1 = mapped(b->picture[1], p), q2 = mapped(b->picture[2], p);
+    float3 p = curve.at, q0 = mapped(b->picture[0], p), q1 = mapped(b->picture[1], p), q2 = mapped(b->picture[2], p);
     const BodyOf c = bodyOf(b->head, b->look, b->cells, g.smooth);
-    if (!isPlace(p) || (deep && min(min(q0.z, q1.z), q2.z) < 1e-3 * b->scale * c.cell)) {
+    const float near = max(g.head->near, 1e-6);
+    if (!curve.there || !isPlace(p)) {
         *to = o;
         return;
+    }
+    if (min(min(q0.z, q1.z), q2.z) < near) {
+        // Before the camera's near plane: its strand begins or ends there on the way to the point beside it that is behind, or shows nothing.
+        const bool before = t.x > 0u && (g.points[t.x - 1u].row & POINT_LAST) == 0u;
+        bool cut = false;
+        [loop] for (uint side = last ? 1u : 0u; side < (before ? 2u : 1u) && !cut; ++side) {
+            const Curve beside = curveAt(b, g.points[side == 0u ? t.x + 1u : t.x - 1u].row);
+            const float3 z = float3(q0.z, q1.z, q2.z), to_ = float3(mapped(b->picture[0], beside.at).z, mapped(b->picture[1], beside.at).z, mapped(b->picture[2], beside.at).z);
+            if (!beside.there || !isPlace(beside.at) || min(min(to_.x, to_.y), to_.z) <= near * 1.001) continue;
+            const float3 share = select(z < near, (near - z) / max(to_ - z, 1e-12), 0.0);
+            p = lerp(p, beside.at, saturate(max(share.x, max(share.y, share.z)) + 1e-5)), cut = true, last = last || side == 1u;
+        }
+        if (!cut) {
+            *to = o;
+            return;
+        }
+        q0 = mapped(b->picture[0], p), q1 = mapped(b->picture[1], p), q2 = mapped(b->picture[2], p);
     }
     const float3 over = deep ? 1.0 / float3(q0.z, q1.z, q2.z) : 1.0, at = inCells(c, p);
     o.opens = q0.xy * over.x, o.middle = q1.xy * over.y, o.shuts = q2.xy * over.z;
@@ -75,7 +104,7 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
         const float3 its = lerp(float3(r[0], r[1], r[2]), float3(s[0], s[1], s[2]), on);
         colour *= b->encoded != 0u ? decoded(saturate(its)) : its;
     }
-    float3 way = ta + on * (2.0 * bend + 3.0 * on * turn);
+    float3 way = curve.way;
     const float size = length(way);
     way = size > 1e-20 ? way / size : float3(0, 0, 1);
     const StrandPlace s = strandPlace(c, strandOf(b->roughness, b->tilt, b->specular), way, toEye, toLight(colour), lets, lerp(unpackNear(b->near[row].cells), unpackNear(b->near[next].cells), on));

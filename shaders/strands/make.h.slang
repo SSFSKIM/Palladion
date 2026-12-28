@@ -36,7 +36,8 @@ bool placed(Rows r, uint row, out float3 p) {
 struct Counts {
     uint active, entries;                // needed
     uint cells[kLevels];
-    uint room, entriesRoom, pad;         // what there was
+    uint room, entriesRoom;              // what there was
+    uint wide;                           // of the pieces that come into many bins about how many, 16 at a time
 };
 
 // A piece of a strand in a bin's list: its ends in the bins' cube, 21 bits a side, the row that it begins with, and how thick it is at most (as a power of two).

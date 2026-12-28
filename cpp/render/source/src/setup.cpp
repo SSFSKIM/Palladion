@@ -87,8 +87,12 @@ bool reads_cards(const graph::RegistrySnapshot& r) {
 void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
   view3d::register_shutter(r, with);
   if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r, with);
-  // Strands are laid over what is looked up in the two (graph::TodayRoots::strands).
-  if (r.kind(strands::kStrands) && r.kind(view3d::kLineTiles)) strands::register_strands_tiles(r), strands::register_strands_shade(r), strands::register_strands_around(r);
+}
+
+// Strands are laid over what is looked up in two views (graph::TodayRoots::strands), and lit by rays.
+bool draws_strands(const auto& r) { return r.kind(rays::kSceneRays) && r.kind(view3d::kShutterLookup) && r.kind(view3d::kLineTiles); }
+void register_strands(graph::Registry& r) {
+  strands::register_body(r), strands::register_strands(r), strands::register_strands_tiles(r), strands::register_strands_shade(r), strands::register_strands_around(r);
 }
 
 }  // namespace
@@ -121,7 +125,6 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
     if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
     if (parts.rays && parts.traced) traced::register_traced(r);
-    if (parts.rays && cls == gpu::DeviceClass::VulkanCore) strands::register_body(r), strands::register_strands(r);
   }
   if (parts.folds) {
     parts.folds(r);
@@ -132,7 +135,9 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
   const view3d::ShutterOptions shutter{.under = parts.under, .cards = cards};
-  if (parts.two_views) register_two_views(r, shutter);
+  const bool two_views = parts.two_views || (parts.strands && cls == gpu::DeviceClass::VulkanCore);
+  if (two_views) register_two_views(r, shutter);
+  if (parts.strands && draws_strands(r)) register_strands(r);
   register_overlay(r, parts.overlay, parts.layers, cards, parts.soft);
   if (parts.outputs) {
     parts.outputs(r);
@@ -141,7 +146,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_fused_outputs(r);
     view3d::register_raster_outputs(r);
   }
-  if (parts.two_views) view3d::register_shutter_codes(r, shutter);
+  if (two_views) view3d::register_shutter_codes(r, shutter);
   if (parts.rows) rows::add_rows(r, parts.rows);
   pictures::register_map(r);
   loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
@@ -218,6 +223,13 @@ std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::Regist
   graph::Registry r(base);
   const view3d::ShutterOptions with{.cards = reads_cards(base)};
   register_two_views(r, with), view3d::register_shutter_codes(r, with);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_strands(const graph::RegistrySnapshot& base) {
+  if (!draws_strands(base)) return nullptr;
+  graph::Registry r(base);
+  register_strands(r);
   return r.freeze();
 }
 

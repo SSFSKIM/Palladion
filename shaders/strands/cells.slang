@@ -252,8 +252,8 @@ void csList(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : S
 [numthreads(1, 1, 1)]
 void csCounts() {
     const uint active = gList.marks[0], entries = gList.counts->entries, room = gList.ask->room;
-    const bool fits = active <= room && entries <= gList.ask->entries;
-    gList.counts->active = active, gList.counts->room = room, gList.counts->entriesRoom = gList.ask->entries, gList.counts->pad = 0u;
+    const bool fits = active <= room && entries <= gList.ask->entries && gList.counts->wide <= kMostWide;
+    gList.counts->active = active, gList.counts->room = room, gList.counts->entriesRoom = gList.ask->entries;
     [ForceUnroll] for (uint k = 0; k < kLevels; ++k) gList.counts->cells[k] = fits ? gList.marks[k] : 0u;
     gList.head->active = fits ? active : 0u;
     gList.head->groups = uint3(fits ? (active + 63u) / 64u : 0u, 1u, 1u);

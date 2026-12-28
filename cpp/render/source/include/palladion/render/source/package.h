@@ -62,7 +62,7 @@ struct Brought {
   bool measured = false;                               // whether the job measures its frames (add_meter); no scene says so
   std::shared_ptr<const ir::Blobs> blobs;              // where the blobs lie that its frames read; null where nobody said
   bool planes = false;                                 // whether a layer of it may lie on a plane there (add_planes)
-  bool strands = false;                                // whether it has strands, which are drawn where a shutter is looked up in two views alone (add_two_views)
+  bool strands = false;                                // whether it has strands, which kernels of their own draw (add_strands)
 };
 // With what the scenes of its views bring.
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);

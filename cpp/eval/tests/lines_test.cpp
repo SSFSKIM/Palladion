@@ -134,6 +134,16 @@ TEST(SpaceLines, WhatStrandsMayNotHaveIsRefusedOnce) {
   }
 }
 
+TEST(SpaceLines, StrandsOfWhichAPartShowsAreNotDrawnYet) {
+  for (std::uint32_t S::LinesT::* const what : {&S::LinesT::shown, &S::LinesT::start, &S::LinesT::end}) {
+    Coat s;
+    s.of().*what = Threads::kWide;
+    const std::string text = refusal(s);
+    EXPECT_TRUE(has(text, "NOT_DRAWN_YET", "is of strands, and names a column for which rows show")) << text;
+    EXPECT_EQ(text.find("LINES_INVALID"), std::string::npos) << text;
+  }
+}
+
 TEST(SpaceLines, AStrandsBoxIsOfThePartOfEachThatIsThere) {
   Coat s;
   std::vector<double> out;
@@ -188,7 +198,7 @@ TEST(SpaceLines, NoMoreRowsThanAreDrawn) {
   EXPECT_TRUE(has(made(kMostLineRows / 1024 + 1, 1024), "LINES_INVALID", "for each of 1024 copies")) << made(kMostLineRows / 1024 + 1, 1024);
   EXPECT_EQ(made(kMostStrandRows, 0, 8), "") << "of strands four times as many";
   EXPECT_TRUE(has(made(kMostStrandRows + 8, 0, 8), "LINES_INVALID", "at most 4194304 can be"));
-  EXPECT_EQ(made(kMostStrandRows / 1024, 1024, 8), "");
+  EXPECT_TRUE(has(made(kMostStrandRows / 1024, 1024, 8), "NOT_DRAWN_YET", "is of strands under Copies"));
   EXPECT_TRUE(has(made(kMostStrandRows / 1024 + 8, 1024, 8), "LINES_INVALID", "for each of 1024 copies"));
 }
 

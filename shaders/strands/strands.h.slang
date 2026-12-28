@@ -12,6 +12,9 @@
 static const uint kGrid = 88u, kSlices = 11u;
 static const uint2 kVolume = uint2(kGrid * kSlices, kGrid * (kGrid / kSlices));                       // px, of one volume of one level
 static const uint kLevels = 3u, kVolumeWithLevels = kVolume.y + kVolume.y / 4u + kVolume.y / 16u;     // px, how high it is with all its levels
+// Strands that lie over more places than these all together, tiles of the picture or bins of their cube, are no thin things. They are counted 16 at a time, and once
+// there are so many no more are gone through: the frame is refused (the judges in cpp's body.cpp and tiles.cpp), rather than have the device busy for seconds.
+static const uint kMostWide = 1u << 26;
 uint sideOf(uint level) { return kGrid >> level; }
 // Where a cell's texel is; `volume`: which of the picture's; `levels`: they have levels.
 uint2 texelOf(uint3 cell, uint volume, uint level = 0u, bool levels = false) {

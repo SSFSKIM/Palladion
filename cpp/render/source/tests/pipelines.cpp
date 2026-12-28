@@ -45,7 +45,7 @@ std::vector<Snapshot> registries(const gpu::Device& device) {
       const Snapshot base = add(source::make_registry(device.deviceClass(), parts));
       add(source::add_kernels(*base, std::make_shared<const render::exprnodes::Package>()));
       for (const auto& more : {source::add_finish, source::add_layers, source::add_meter}) add(more(*base));
-      add(source::add_two_views(*base));
+      add(source::add_strands(*add(source::add_two_views(*base))));  // none without rays
       add(source::add_all_light(*base));  // none without rays
       if (overlay != std::string_view("coverage2d")) continue;
       if (vulkan) add(source::add_kept_layers(*base));

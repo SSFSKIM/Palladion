@@ -409,7 +409,7 @@ class LoopChunks final : public ChunkPath {
             std::uint32_t sums = 0, std::shared_ptr<graph::PlanMemo> plans = {}) const {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
-    with.roots = {{kind}, false, false, by.two_views};
+    with.roots = {{kind}, false, false, by_.drawing.two_views};
     with.roots.sums = sums;
     with.kept = g_.overlay, with.kept.refused = refused_, with.whose = by.kept, with.in_steps = std::move(in_steps), with.plans = std::move(plans);
     return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};

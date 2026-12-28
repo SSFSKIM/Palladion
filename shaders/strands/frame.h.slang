@@ -18,7 +18,8 @@ static const uint kOwnMoment = 1u << 4u;  // of the shutter's moments (rays::kMo
 struct StrandsHead {             // of the frame
     uint bodies, lamps;
     uint width, height;
-    float perspective; uint pad[3];
+    float perspective, near;     // nothing nearer than this along the view shows
+    uint pad[2];
     StrandLamp lamp[kStrandLamps];
     float4 ways[kStrandWays];    // wayOf(k, kWays)
 };

@@ -654,7 +654,7 @@ P.run(scene)
 - **The colour** is that of the whole coat in even light and not that of one hair, which alone is paler. What they grow on shows where they stand thin: give it about their own colour, or a coat looks slit.
 - **`P.Strands(points, radius=...)`** takes strands by points, n by k by 3, each from its root: a groom from another tool (`P.Strands.load("coat.npz")`), fibres, wires, the barbs of a feather, a fir twig's needles. `ground=` is what they grow out of, so that no light comes from below.
 - **What a strand is not:** a leaf, a ribbon, a blade of grass near enough to show its face. Those are `P.Copies` of a mesh; from about two pixels in width down nobody tells them from strands.
-- So far they keep their shape as they move and turn with what they are a part of: what bends its skin, as a figure that acts, or blows in the wind, does not take them along. Two of them do not shade each other, so what grows together is one object. They cannot be copied by `P.Copies`, throw no shadow by light that a transparent thing stands in, and are drawn on Linux alone.
+- So far they keep their shape as they move and turn with what they are a part of: what bends its skin, as a figure that acts, or blows in the wind, does not take them along. Two of them do not shade each other, so what grows together is one object. They cannot be copied by `P.Copies`, throw no shadow by light that a transparent thing stands in, and are drawn on Linux alone, with 1, 2, 4 or 8 `--shutter-steps` or `--shutter-angle`. Not beside mist (`P.Haze`, `P.Halo`, a cloud), and not with `--light all`.
 
 ### Cloth and wind
 

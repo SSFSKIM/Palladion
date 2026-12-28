@@ -31,6 +31,8 @@ struct Parts {
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
+  // Those that draw the strands of a scene that has some (Brought::strands; add_strands), and with them the two views.
+  bool strands = false;
   // And those that one with TodayRoots::lit asks for. A source of a registry that has them draws a frame
   // with a lamp that casts through them by itself (PackageSource).
   bool lit = true;
@@ -100,6 +102,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistryS
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
+// The registry with what draws strands, for a scene that has some (Brought::strands): hair, fur, grass. Of one without the two views, or without rays: null.
+std::shared_ptr<const graph::RegistrySnapshot> add_strands(const graph::RegistrySnapshot&);
 // The registry with the nodes that a source with TodayRoots::sums asks for (Parts::traced). Of one without rays: null.
 std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::RegistrySnapshot&);
 
