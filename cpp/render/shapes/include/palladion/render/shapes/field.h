@@ -40,7 +40,10 @@ inline bool field(const scene::Draw3& d) {
   // and the positions for the build at rest and each refit. Device-specific structure sizes are charged by the graph.
   const std::uint64_t vertices = mesh ? c.vertices : d.shape->vertices;
   const std::uint64_t poses = mesh && w.steps == 1 ? 1 : 1 + std::min(8u, std::max(w.steps, mesh ? 1u : steps_of(*d.shape)));
-  if (rows * triangles > (1u << 20) || rows * ((w.steps == 1 ? 48 : 52) + triangles * 12 + vertices * poses * 12) > (128u << 20)) return false;
+  if (!vertices || rows * triangles > (1u << 20)) return false;
+  const std::uint64_t layout = rows * ((w.steps == 1 ? 48 : 52) + triangles * 12);
+  const std::uint64_t positions = (rows * vertices * 12 + 15) / 16 * 16;
+  if (layout + poses * positions > (128u << 20)) return false;
   // The image filter needs a copy's scale at the hit. On a posed surface its area comes with the shape;
   // the row's size column, if any, has to be readable as it lies. Plain meshes ask about the two edges instead.
   if (std::ranges::any_of(d.maps, [&](const auto& m) { return scene::lets_light(d, m); })) {
