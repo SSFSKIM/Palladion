@@ -17,6 +17,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/sent_light_kept.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/ir/container.h"
 #include "scene_build.h"
 #include "shader_stage.h"
@@ -665,6 +666,8 @@ TEST(ShaderLight, WhatIsPaintedHasNoLightOfItsOwnByHoweverItGoesByALamp) {
   // and by the light's colour, which in the dark is no number.
   const std::vector<std::string> ways{"light * l.lit.value", "light * l.arrives.value * saturate(dot(at.normal, l.toLamp))", "light * l.facing.value", "light * saturate(dot(at.normal, l.toLamp))",
                                       "light / l.light.x * 1000.0 * l.lit.value"};
+  std::array<float, 3> red{float(kRed[0]), float(kRed[1]), float(kRed[2])};
+  ir::turn_to_light(red);  // as light has its colours
   for (std::size_t k = 0; k < ways.size(); ++k) {
     const std::string& by = ways[k];
     SCOPED_TRACE(by);
@@ -695,10 +698,7 @@ struct By : IPaintedSurface {
     ASSERT_TRUE(a.known);
     for (std::size_t c = 0; c < 3; ++c) {
       EXPECT_EQ(a.glow[c], 0);
-      EXPECT_GT(a.matte[c], .99 * kRed[c]);
-      if (k < 2 || k == 4) {  // the others no shadow darkens
-        EXPECT_LT(a.matte[c], 1.01 * kRed[c]);
-      }
+      EXPECT_NEAR(a.matte[c], red[c] * (k == 2 || k == 3 ? 4 / 3.f : 1), 1e-3) << c;  // those two no shadow darkens
     }
   }
 }

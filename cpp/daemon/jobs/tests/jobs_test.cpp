@@ -947,6 +947,24 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
             }).find("a number of its own"), std::string::npos);
 }
 
+// What a device that doesn't follow light through clear solids says it leaves out (tell_looks): a thin one has nothing to leave.
+TEST(LoopOnly, NamesTheFirstSolidThatBendsLight) {
+  const auto of = [](std::vector<bool> thin) {
+    et::Package p;
+    p.path(0, et::unit_square());
+    for (const bool sheet : thin) {
+      auto& n = *p.pkg->composition->nodes[p.mesh(0)];
+      n.key = sheet ? "pane" : "ball", n.kind.AsSurface()->clear = std::make_unique<S::ClearBodyT>(), n.kind.AsSurface()->clear->thin = sheet;
+    }
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    return palladion::daemon::jobs::detail::bends_light(*flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer()));
+  };
+  EXPECT_EQ(of({}), "");
+  EXPECT_EQ(of({true}), "");
+  EXPECT_NE(of({true, false}).find("('ball') is a clear solid"), std::string::npos);
+}
+
 // Shadows are the loop's where its device traces rays, and nobody's elsewhere: a Mac draws the scene as it did.
 TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
   using namespace palladion::daemon::jobs::detail;
