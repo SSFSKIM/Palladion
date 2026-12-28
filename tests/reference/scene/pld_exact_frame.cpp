@@ -445,6 +445,7 @@ int run(int argc, char** argv) {
   if (!package) refuse_with(said);
   const eval::SceneEvaluator* evaluator = package->evaluator(said);
   if (!evaluator) refuse_with(said);
+  scene::refuse_read_otherwise(package->container());
   const scene::ShaderPaints paints(ask.threads);
   const reference::Views views(package);
   const scene::Clips clips(choices.blobs);

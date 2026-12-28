@@ -787,6 +787,28 @@ bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator
   return true;
 }
 
+namespace {
+/// What the package says of samples between two of them. Of numbers that a shader makes it says nothing.
+SaysBetween says_between(const ir::Container& package) {
+  const auto* reads = package.package()->composition()->column_reads();
+  const auto* nodes = package.package()->composition()->nodes();
+  return {.of_field = [reads, nodes](std::uint32_t entry, std::uint32_t column) { return nodes->Get(reads->Get(entry)->table())->kind_as_SampledField()->columns()->Get(column)->between(); },
+          .of_table = [resources = resources_of(package)](std::uint32_t resource) { return flatbuffers::GetRoot<schema::SampledFunction>(resources.bytes(resource).data())->between(); }};
+}
+void refuse(const eval::Graph& graph, const SaysBetween& says) {
+  if (const std::string which = read_otherwise(graph, says); !which.empty()) throw Refused(which + ", which cpp/eval of this build does not read as the package says it is between its samples");
+}
+}  // namespace
+
+void refuse_read_otherwise(const ir::Container& package) {
+  eval::Graph graph = eval::package_graph(*package.package(), resources_of(package));
+  std::string error;
+  auto facts = eval::validate(graph, error);
+  if (!error.empty()) throw std::runtime_error(error);
+  eval::find_made(graph, facts);
+  refuse(graph, says_between(package));
+}
+
 struct Reader::Kept {
   /// Of a mesh whose points move, as it was at the last instant read.
   struct Moved {
@@ -810,21 +832,13 @@ struct Reader::Kept {
     facts = eval::validate(*graph, error);
     if (!error.empty()) throw std::runtime_error(error);
     eval::find_made(*graph, facts);
-    // What the package says of samples between two of them. Of numbers that a shader makes it says nothing.
-    const auto* reads = package.package()->composition()->column_reads();
-    const auto* nodes = package.package()->composition()->nodes();
-    says.of_field = [reads, nodes](std::uint32_t entry, std::uint32_t column) {
-      return nodes->Get(reads->Get(entry)->table())->kind_as_SampledField()->columns()->Get(column)->between();
-    };
-    says.of_table = [resources = resources_of(package)](std::uint32_t resource) {
-      return flatbuffers::GetRoot<schema::SampledFunction>(resources.bytes(resource).data())->between();
-    };
+    says = says_between(package);
     for (const auto& [entry, reading] : graph->fields) curves += says.of_field(entry, reading->column) == schema::SamplesBetween::Curve;
     for (const auto& [resource, table] : graph->tables) {
       const auto between = says.of_table(resource);
       curves += between == schema::SamplesBetween::Curve, steps += between == schema::SamplesBetween::Nearest;
     }
-    if (const std::string which = read_otherwise(*graph, says); !which.empty()) throw Refused(which + ", which cpp/eval of this build does not read as the package says it is between its samples");
+    refuse(*graph, says);
   }
   SaysBetween says;
   std::size_t curves = 0, steps = 0;  // how many readings of samples are of a curve, and tables of steps
