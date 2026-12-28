@@ -65,16 +65,20 @@ Three paintings of 3840 × 2160 made for this by a program (a street, a valley w
 
 ### Times
 
-Films of 144 frames on an L4 alone, µs a frame, by the engine before its mend:
+Films of 144 frames on an L4 alone, warm, the middle of three, µs a frame:
 
 | | street | valley | hall | street by night |
 |---|---|---|---|---|
-| 1080p | 148 900 | 67 400 | 134 800 | 115 600 |
-| … its pieces as upright cards | 3 260 | 2 750 | 2 390 | |
-| 4K | 202 000 | 84 000 | 157 000 | 154 600 |
-| … upright | 6 780 | 5 460 | 4 870 | |
+| 1080p | 9 570 | 5 940 | 5 970 | 11 840 |
+| … its pieces as upright cards | 4 420 | 2 910 | 2 990 | |
+| … before the mend below | 148 900 | 67 400 | 134 800 | 115 600 |
+| 4K | 18 880 | 10 930 | 10 900 | 30 090 |
+| … upright | 6 590 | 4 920 | 4 850 | |
+| … before the mend | 202 000 | 84 000 | 157 000 | 154 600 |
 
-Nearly all of that was copying: the picture that paints what lies on a plane went to the card with every frame, 88 MB of it for a painting of 4K, for what changes with the camera was taken to change with its picture. Now it lies in the card's memory as an overlay's pictures do (`DrawnCards::keep`), written once for as long as it is the same, and one that is another in each frame goes with the frame as before. The pixels are the same to the byte. It holds for every drawing on a plane and for cards in 3D that are drawn anew in each frame. The rows after it are to follow.
+A travel into a painting so costs about two to three times what the same pieces cost as cards that face us. (The street at 1080p went between 7.4 and 9.7 ms from round to round.)
+
+**The mend.** Nearly all of the time was copying: the picture that paints what lies on a plane went to the card with every frame, 88 MB of it for a painting of 4K, for what changes with the camera was taken to change with its picture. Now it lies in the card's memory as an overlay's pictures do (`DrawnCards::keep`), written once for as long as it is the same, and one that is another in each frame goes with the frame as before. The pixels are the same to the byte (seven stills of five scenes). It holds for every drawing on a plane and for cards in 3D that are drawn anew in each frame.
 
 ### Flat pictures made smaller are averaged in encoded values: offered as a change of the default
 
