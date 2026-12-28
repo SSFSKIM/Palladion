@@ -96,3 +96,39 @@ def test_a_layer_that_is_turned_after_the_word_takes_it_along(pld_ir, tmp_path) 
     s.wait(.2)
     ev = Evaluated(pld_ir, s, tmp_path)
     np.testing.assert_allclose(seen(ev, "a", 21) - seen(ev, "a", 11), [(2 * math.cos(.5), 2 * math.sin(.5))] * 3, atol=1e-6)
+
+
+OWN = {"move_to": lambda L, d: L.move_to((.3, .2, 0)), "next_to": lambda L, d: L.next_to(d, P.RIGHT), "set_x": lambda L, d: L.set_x(.3),
+       "scale, move_to": lambda L, d: L.scale(1.3).move_to((.3, .2, 0)), "move_to, turn": lambda L, d: L.move_to((.3, .2, 0)) and L.rotate(1.)}
+
+
+@pytest.mark.parametrize("held", ("a layer", "a layer in it"))
+def test_a_layer_moved_by_its_own_middle_stays_so_when_a_part_goes_by_something_later(pld_ir, tmp_path, held) -> None:
+    """Beside each its like, of which no part does."""
+    s, d, its = P.Scene(fps=10), P.Dot((1, .5, 0)), []
+    s.add(d)
+    for move in OWN:
+        for like in ("", ", like"):
+            a, c = corner(key=move + like + "a"), P.Square(.3, key=move + like + "c").shift(P.UL)
+            L = P.Layer(a, c) if held == "a layer" else P.Layer(P.Layer(a, c))
+            s.add(L)
+            its.append((move + like, a, L))
+    s.wait(.1)
+    for name, _, L in its:
+        OWN[name.partition(", like")[0]](L, d)
+    s.wait(.2)
+    for name, a, _ in its:
+        if "like" not in name:
+            a.always.set_x(d.live.get_x())
+    s.play(d.animate.shift(P.RIGHT), run_time=.2)
+    s.wait(.1)
+    ev, wrong = Evaluated(pld_ir, s, tmp_path), []
+    for move in OWN:
+        for f in range(len(ev.frames)):
+            for part in "ac" if f < 3 else "c":
+                if np.abs(seen(ev, move + part, f) - seen(ev, f"{move}, like{part}", f)).max() > 2e-5:
+                    wrong.append((move, part, f))
+        a = ev.points(move + "a", len(ev.frames) - 1)[:, 0]
+        if abs((a.min() + a.max()) / 2 - 2) > 2e-5:
+            wrong.append((move, "goes by the dot"))
+    assert not wrong
