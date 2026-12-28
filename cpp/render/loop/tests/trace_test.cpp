@@ -6447,8 +6447,10 @@ TEST(TraceLoop, NothingIsMadeAheadWhereItsMemoryWouldBeTheFrames) {
     std::uint64_t pack = 0, frame = 0;       // what one of each holds
     std::uint64_t shared = 0;                // what the queue's work uses in turn, once for all of them
   };
-  const auto draw = [&](std::uint64_t limit) {
-    Rig r(0, 0, /*threads=*/4);
+  const auto draw = [&](bool queue, std::uint64_t limit) {
+    gpu::DeviceOptions device;
+    device.queueMemory = queue;
+    Rig r(0, 0, /*threads=*/4, 0, {}, false, device);
     Drawn d;
     std::mutex m;
     r.reopen([&](EngineOptions& o) {
@@ -6478,15 +6480,18 @@ TEST(TraceLoop, NothingIsMadeAheadWhereItsMemoryWouldBeTheFrames) {
     EXPECT_TRUE(r.engine->settle(10s));
     return d;
   };
-  const Drawn ample = draw(0);
-  EXPECT_EQ(ample.last, kPositions - 1);
-  ASSERT_GT(ample.pack, 0u);
-  ASSERT_GT(ample.shared, 0u);
-  const std::uint64_t whole = 2 * (ample.frame + ample.pack) + ample.shared;
-  EXPECT_EQ(draw(whole).last, kPositions - 1);
-  const Drawn tight = draw(whole - 1);
-  EXPECT_GE(tight.packs, 1u);
-  EXPECT_LT(tight.last, kPositions / 2);
+  for (const bool queue : {false, true}) {
+    SCOPED_TRACE(queue);
+    const Drawn ample = draw(queue, 0);
+    EXPECT_EQ(ample.last, kPositions - 1);
+    ASSERT_GT(ample.pack, 0u);
+    EXPECT_EQ(ample.shared > 0, queue);
+    const std::uint64_t whole = 2 * (ample.frame + ample.pack) + ample.shared;
+    EXPECT_EQ(draw(queue, whole).last, kPositions - 1);
+    const Drawn tight = draw(queue, whole - 1);
+    EXPECT_GE(tight.packs, 1u);
+    EXPECT_LT(tight.last, kPositions / 2);
+  }
 }
 
 // The jobs of one engine, run one after another without threads; and what each frame of a job's last `tail` cost the
