@@ -305,11 +305,12 @@ TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
       const std::string is = std::to_string(k) + "." + std::to_string(&d - scene.frame->overlay[0]->draws.data()) + ", paint " + std::to_string(int(d->paint));
       // Where a form's lights cut hard, a place that is off by a thousandth of a pixel shows. One through a net has its strokes
       // or its image as fine as the net squeezes them here, and the flat one as the net does on the whole.
+      const bool grows = d->picture && d->picture->soft && !d->picture->soft->growth.even();  // two such steps, mixed
       // So it does where grain breaks a hard stop beside a field's pictures.
       const bool grained = d->field && !d->field->grain.is_zero();
       if (d->form && d->rest) EXPECT_LT(rms, 25) << is;
-      else EXPECT_LT(rms, grained ? 1.2 : d->form ? .8 : d->picture ? (d->rest ? 2 : .5) : .3) << is;
-      if (!d->form && !grained) EXPECT_LT(most, d->picture ? 20 : 12) << is;  // a blur of hardly a pixel is read from cells about as large
+      else EXPECT_LT(rms, grained ? 1.2 : d->form ? .8 : d->picture ? (d->rest ? 2 : grows ? .7 : .5) : .3) << is;
+      if (!d->form && !grained) EXPECT_LT(most, grows ? 25 : d->picture ? 20 : 12) << is;  // a blur of hardly a pixel is read from cells about as large
     }
   }
   EXPECT_GT(shown, 200);

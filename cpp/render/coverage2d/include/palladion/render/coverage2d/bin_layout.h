@@ -167,6 +167,12 @@
 // Report. P0 writes the entire slot, then every pass keeps its own
 // (promised, found) pairs. Passes read only completed predecessors' errors.
 #define K_ARGS 0    // P4 -> P6 indirect dispatch, xyz
+// A blurred picture's two passes (coverage2d_soft.slang), their `how`: of colours; from bit SOFT_HALVINGS on, three wide, n where a
+// cell is the mean of 2^n by 2^n of the drawing's; and from bit SOFT_TAPS on how many taps follow the middle's, each with the one across from it. Such a tap: x, y within 31, 2^-16.
+#define SOFT_COLOUR 1u
+#define SOFT_HALVINGS 1
+#define SOFT_TAPS 8
+#define SOFT_TAP(x, y, weight) ((weight) | (((x) + 32) << 17) | (((y) + 32) << 23))
 #define K_ERROR 3   // six words: defect or out of capacity per stage
 #define K_PAIRS 9
 #define K_WORDS (K_PAIRS + 2 * B_COUNT)  // what is read back

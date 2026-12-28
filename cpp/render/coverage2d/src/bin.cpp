@@ -563,7 +563,7 @@ struct Summary {
     std::vector<int64_t> of_borders, of_levels, of_steps;
     Difference borders(frame.r,frame.b,of_borders), levels(frame.r,frame.b,of_levels);  // and in `levels` the tiles of painted draws
     Difference steps_of(frame.r,frame.b,of_steps);
-    const auto weight_of = [](const Paint& p) { return PAINT_DRAWN(p.what) ? kDrawnWeight : p.pictured() || (p.what & PAINT_RARE) ? kRareWeight : 1u; };
+    const auto weight_of = [](const Paint& p) { return PAINT_DRAWN(p.what) && !PAINT_GROWS(p.what) ? kDrawnWeight : p.pictured() || (p.what & PAINT_RARE) ? kRareWeight : 1u; };
     U border_words = 0;
     std::vector<uint8_t> shown(seen ? frame.size() : 0);  // and of painted draws those where they can be seen
     std::vector<uint64_t> seen_weight(seen ? frame.size() : 0);  // instead of `steps_of`

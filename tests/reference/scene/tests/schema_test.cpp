@@ -116,7 +116,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure",
         "CutColor", "LightShadowed", "PlaneTurn", "Glare", "Vignette", "ScaleRange",
         "MotionBlur",  // of a Lines
-        "Velocity", "Gusts", "Slack", "Heat", "Outward"}},
+        "Velocity", "Gusts", "Slack", "Heat", "Outward", "BlurGrowth", "BlurHorizon"}},
   };
   for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
 }

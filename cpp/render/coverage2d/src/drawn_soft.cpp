@@ -18,14 +18,17 @@ const DrawnSoft::Maker* DrawnSoft::find(const ir::Hash& hash) const {
 }
 void DrawnSoft::places(uint32_t ranges, ResidentPlaces& to) const {
   for (uint32_t m = 0; m < makers_.size(); ++m)
-    for (const uint32_t i : makers_[m].pictures) to[pictures_[i].of->name] = {ranges + m, pictures_[i].first};
+    for (const uint32_t i : makers_[m].pictures)
+      for (const Picture::Made& made : pictures_[i].made) to[made.of->name] = {ranges + m, made.first};
 }
 
 struct DrawnSoft::One {
-  std::shared_ptr<const LaterCells> of;
-  std::shared_ptr<const scene::FrameDescription> frame;  // its content, on its cells
+  ir::Hash name;     // the content's, on these cells
+  CellsJob content;  // the same
+  std::vector<std::shared_ptr<const LaterCells>> of;
+  std::shared_ptr<const scene::FrameDescription> frame;
   uint32_t level;  // 0: its content reads none of these; else one more than the last of those that it does
-  bool asked = false;            // the frame reads it, and not another of these alone
+  bool asked = false;            // the frame reads one of it, and not another of these alone
   std::vector<ir::Hash> inside;  // what its content is painted by
 };
 // What is to be drawn, each picture once, those that a content is painted by before it.
@@ -33,7 +36,12 @@ struct DrawnSoft::Wanted {
   const CpuResources& resources;
   SoftStore& soft;
   std::vector<One> all;
-  std::unordered_map<ir::Hash, uint32_t, NameHash> known;  // 1 + its level; 0: not one of these
+  std::unordered_map<ir::Hash, uint32_t, NameHash> known;  // of a picture 1 + its level; 0: not one of these
+  struct Of {
+    uint32_t at = UINT32_MAX;  // in `all`; none: not one of these
+    uint32_t level = 0;
+  };
+  std::unordered_map<ir::Hash, Of, NameHash> contents;
 
   uint32_t add(const std::shared_ptr<const PictureWords>& p) {
     if (const auto it = known.find(p->name); it != known.end()) return it->second;
@@ -41,10 +49,21 @@ struct DrawnSoft::Wanted {
     auto of = std::dynamic_pointer_cast<const LaterCells>(p);
     if (!of) return out;
     const CellsJob& job = of->job;
-    const auto by_kernel = [](const std::vector<Tap>& taps) { return taps.size() == 2 * ir::kSoftTaps + 1; };
-    if (!job.kept || job.points || (job.mean.colour && job.mean.linear) || !by_kernel(job.along) || !by_kernel(job.across)) return out;
+    if (!passes_blur(job)) return out;
+    CellsJob content = job.content_alone();
+    const ir::Hash name = content.name();
+    auto found = contents.find(name);
+    if (found == contents.end()) {
+      const Of made = lay(name, std::move(content));
+      found = contents.insert_or_assign(name, made).first;
+    }
+    if (found->second.at == UINT32_MAX) return out;
+    all[found->second.at].of.push_back(std::move(of));
+    return out = found->second.level + 1;
+  }
+  Of lay(const ir::Hash& name, CellsJob job) {
     // What the frame loop alone draws, in textures of its own: who makes the cells refuses it by name.
-    if (std::ranges::any_of(job.content->draws, [](const scene::Draw2& d) { return scene::shader_of(d) || (d.picture && d.picture->view); })) return out;
+    if (std::ranges::any_of(job.content->draws, [](const scene::Draw2& d) { return scene::shader_of(d) || (d.picture && d.picture->view); })) return {};
     try {
       auto frame = cells_frame(job, resources);
       uint32_t level = 0;
@@ -53,30 +72,32 @@ struct DrawnSoft::Wanted {
         for (const DrawnPicture& d : pictures_of(*frame, 0, int(job.width), int(job.height), resources, soft))
           for (const auto& w : d.picture.sources())
             if (w) level = std::max(level, add(w)), inside.push_back(w->name);
-      all.push_back({std::move(of), std::move(frame), level, false, std::move(inside)});
-      return out = level + 1;
+      all.push_back({name, std::move(job), {}, std::move(frame), level, false, std::move(inside)});
+      return {uint32_t(all.size() - 1), level};
     } catch (const std::exception&) {  // who makes it says why
-      return out;
+      return {};
     }
   }
 };
 
 std::shared_ptr<const DrawnSoft> DrawnSoft::make(const std::vector<std::shared_ptr<const PictureWords>>& all, const CpuResources& resources,
                                                  SoftStore& soft, bin::PathStore* paths, uint64_t most) {
-  Wanted wanted{resources, soft, {}, {}};
+  Wanted wanted{resources, soft, {}, {}, {}};
   std::unordered_set<ir::Hash, NameHash> names;
   for (const auto& p : all) wanted.add(p), names.insert(p->name);
-  for (One& one : wanted.all) one.asked = names.contains(one.of->name);
+  const auto any = [](const One& one, const auto& names) { return std::ranges::any_of(one.of, [&](const auto& p) { return names.contains(p->name); }); };
+  for (One& one : wanted.all) one.asked = any(one, names);
   std::ranges::stable_sort(wanted.all, {}, &One::level);
   for (;;) {
     auto out = lay_out(wanted.all, resources, soft, paths, std::min(most, kMostSoftSlot));
     // One that the passes refuse is the CPU's, with all that is in it: what only it reads is then not drawn here.
     std::unordered_set<ir::Hash, NameHash> drawn, read;
-    for (const Picture& p : out->pictures_) drawn.insert(p.of->name);
+    for (const Picture& p : out->pictures_)
+      for (const Picture::Made& made : p.made) drawn.insert(made.of->name);
     const size_t before = wanted.all.size();
     for (size_t i = before; i-- > 0;) {  // the outer ones first
       const One& one = wanted.all[i];
-      if (drawn.contains(one.of->name) && (one.asked || read.contains(one.of->name))) read.insert(one.inside.begin(), one.inside.end());
+      if (any(one, drawn) && (one.asked || any(one, read))) read.insert(one.inside.begin(), one.inside.end());
       else wanted.all.erase(wanted.all.begin() + ptrdiff_t(i));
     }
     if (out->pictures_.size() == wanted.all.size()) return out->makers_.empty() ? nullptr : out;
@@ -94,9 +115,9 @@ std::shared_ptr<DrawnSoft> DrawnSoft::lay_out(std::span<const One> all, const Cp
   constexpr size_t kSlots = 10;
   std::array<uint64_t, kSlots> bytes{};
   for (const One& one : all) {
-    const CellsJob& job = one.of->job;
+    const CellsJob& job = one.content;
     if (one.level != level) level = one.level, below = now, reads = uint32_t(out->makers_.size()), fresh = true;
-    Picture picture{one.of, {}, 0};
+    Picture picture{job.width, job.height, {}, {}};
     bin::Upload& u = picture.upload;
     try {
       u = bin::build(*one.frame, 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance, paths, true, &soft, &below, nullptr, true, {}, false,
@@ -110,19 +131,22 @@ std::shared_ptr<DrawnSoft> DrawnSoft::lay_out(std::span<const One> all, const Cp
     // The node's slots and its product (soft_places in front.cpp), each picture's bytes a multiple of 256.
     std::array<uint64_t, kSlots> lists{u.draws.size() * sizeof(bin::Draw) + 4 * u.table_words(), 4ull * u.path_words, 4ull * u.bounds.work_words,
                                        4ull * u.bounds.report_words, 4ull * u.bounds.cover_words, parts::places_bytes(u.paints), own * parts::kTilePixels,
-                                       own * parts::kTileRecord, uint64_t(job.width) * job.height * (job.mean.colour ? 8 : 4), 4 * uint64_t(one.of->words)};
+                                       own * parts::kTileRecord, 0, 0};
     for (uint64_t& n : lists) n = (n + 255) & ~uint64_t(255);
+    for (const auto& p : one.of) lists[8] += parts::half_blurred_bytes(p->job), lists[9] += (4 * uint64_t(p->words) + 255) & ~uint64_t(255);
     if (std::ranges::max(lists) > most) continue;  // by itself, too large for the device's buffers
     bool room = !fresh && tiles + own <= kMostSoftTiles && places + u.paints.places.size() <= parts::kMostPlaces;
     for (size_t k = 0; room && k < lists.size(); ++k) room = bytes[k] + lists[k] <= most;
-    if (!room) out->makers_.push_back({{}, reads, 0, {}}), named.emplace_back(), tiles = places = 0, bytes = {}, fresh = false;
+    if (!room) out->makers_.push_back({{}, 0, reads, 0, {}}), named.emplace_back(), tiles = places = 0, bytes = {}, fresh = false;
     tiles += own, places += u.paints.places.size();
     for (size_t k = 0; k < lists.size(); ++k) bytes[k] += lists[k];
     Maker& by = out->makers_.back();
-    picture.first = by.bytes;
-    now[one.of->name] = {uint32_t(out->makers_.size() - 1), picture.first};
-    by.bytes = (by.bytes + 4 * uint64_t(one.of->words) + 255) & ~uint64_t(255);
-    named.back().insert(named.back().end(), one.of->name.bytes.begin(), one.of->name.bytes.end());
+    for (const auto& p : one.of) {
+      picture.made.push_back({p, by.bytes});
+      now[p->name] = {uint32_t(out->makers_.size() - 1), by.bytes};
+      by.bytes = (by.bytes + 4 * uint64_t(p->words) + 255) & ~uint64_t(255), ++by.made;
+      named.back().insert(named.back().end(), p->name.bytes.begin(), p->name.bytes.end());
+    }
     by.pictures.push_back(uint32_t(out->pictures_.size()));
     out->pictures_.push_back(std::move(picture));
   }
