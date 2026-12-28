@@ -6445,6 +6445,7 @@ TEST(TraceLoop, NothingIsMadeAheadWhereItsMemoryWouldBeTheFrames) {
   struct Drawn {
     std::uint32_t packs = 0, last = 0;       // how many were made ahead, and of which position the last
     std::uint64_t pack = 0, frame = 0;       // what one of each holds
+    std::uint64_t shared = 0;                // what the queue's work uses in turn, once for all of them
   };
   const auto draw = [&](std::uint64_t limit) {
     Rig r(0, 0, /*threads=*/4);
@@ -6455,8 +6456,14 @@ TEST(TraceLoop, NothingIsMadeAheadWhereItsMemoryWouldBeTheFrames) {
       o.core.frameLimit = limit;
       o.onInstance = [&](JobId, std::uint32_t at, bool, const graph::Instance& i) {
         std::uint64_t bytes = 0;
-        for (const graph::Unit& u : i.units) bytes += r.w.td->device().frameCharge(u.reservation);
+        std::array<std::uint64_t, 2> queue{};
+        for (const graph::Unit& u : i.units) {
+          bytes += r.w.td->device().frameCharge(u.reservation);
+          const auto share = r.w.td->device().queueCharge(u.reservation);
+          for (int k = 0; k < 2; ++k) queue[k] = std::max(queue[k], share[k]);
+        }
         std::lock_guard l(m);
+        d.shared = std::max(d.shared, queue[0] + queue[1]);
         if (i.only) ++d.packs, d.last = std::max(d.last, at), d.pack = std::max(d.pack, bytes);
         else d.frame = std::max(d.frame, bytes);
       };
@@ -6474,8 +6481,10 @@ TEST(TraceLoop, NothingIsMadeAheadWhereItsMemoryWouldBeTheFrames) {
   const Drawn ample = draw(0);
   EXPECT_EQ(ample.last, kPositions - 1);
   ASSERT_GT(ample.pack, 0u);
-  EXPECT_EQ(draw(2 * (ample.frame + ample.pack)).last, kPositions - 1);
-  const Drawn tight = draw(2 * (ample.frame + ample.pack) - 1);
+  ASSERT_GT(ample.shared, 0u);
+  const std::uint64_t whole = 2 * (ample.frame + ample.pack) + ample.shared;
+  EXPECT_EQ(draw(whole).last, kPositions - 1);
+  const Drawn tight = draw(whole - 1);
   EXPECT_GE(tight.packs, 1u);
   EXPECT_LT(tight.last, kPositions / 2);
 }
