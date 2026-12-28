@@ -2260,6 +2260,12 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
     return square;
   };
   const auto fog = [&](eval::test::Package& p) { p.base(from(p, p.density(schema::DensityKind::Haze, true), 12, "fog"), P::Strength, constant({.1})); };
+  // A flat square on a plane in the scene, which has a form of its own in 3D unless it has an outline.
+  const auto card = [&](eval::test::Package& p, bool outline) {
+    const auto plane = from(p, p.group(0, schema::Embedding::PlanarInWorld), 9), square = p.path(plane, eval::test::unit_square());
+    p.base(square, P::FillOpacity, constant({1})), p.base(square, P::StrokeOpacity, constant({outline ? 1. : 0.})), p.base(square, P::StrokeWidth, constant({.05}));
+  };
+  const std::string outlined = "a flat drawing with an outline, a gradient or an effect stands in 3D with something in the air";
   {
     SCOPED_TRACE("something moves, and nothing asks for more than two views");
     one(ball, "", {});
@@ -2272,8 +2278,11 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
       const auto glow = p.density(schema::DensityKind::Halo, false, lamp);
       p.pkg->composition->nodes[glow]->provenance = nullptr;
       p.base(glow, P::LightColor, constant({4, 2, 1})), p.base(from(p, p.density(schema::DensityKind::Halo), 41), P::LightColor, constant({4, 2, 1}));
-    }, "of", {"the haze `fog` (scene.py:12)", "the glow (scene.py:41)"});
-    one([&](auto& p) { p.mesh(0), fog(p); }, "", {});  // where all of it rests
+    }, "", {});
+    one([&](auto& p) { ball(p), fog(p), card(p, false); }, "", {});
+    one([&](auto& p) { ball(p), card(p, true); }, "", {});
+    one([&](auto& p) { ball(p), fog(p), card(p, true); }, outlined, {"the `Group` (scene.py:9)"});
+    one([&](auto& p) { p.mesh(0), fog(p), card(p, true); }, "", {});  // where all of it rests
   }
   {
     SCOPED_TRACE("a cut that moves in what it cuts");
@@ -2310,8 +2319,7 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
     };
     one([&](auto& p) { dims(p, true); }, "a light changes while flat drawing over the 3D changes too", {});
     one([&](auto& p) { dims(p, false); }, "", {});
-    // Flat drawing has no part in it where there is something in the air.
-    one([&](auto& p) { dims(p, false), fog(p); }, "of", {"the haze `fog` (scene.py:12)"});
+    one([&](auto& p) { dims(p, false), fog(p); }, "", {});
   }
   {
     SCOPED_TRACE("the picture's size");
@@ -2338,13 +2346,13 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
   {
     SCOPED_TRACE("a view that the frame shows");
     one([&](auto& p) {
-      ball(p), fog(p);
+      ball(p), fog(p), card(p, true);
       schema::ViewT v;
       v.camera = p.camera();
       p.base(v.camera, P::Translation, constant({0, 0, 7}));
       const auto inset = flat(p);
       p.paint_with(inset, true, p.video_paint(p.view(std::move(v))), schema::PaintUnit::Box);
-    }, "of", {"the haze in a view that they show", "the haze `fog` (scene.py:12)"});
+    }, outlined, {"the drawing in a view that they show", "the `Group` (scene.py:9)"});
   }
 }
 

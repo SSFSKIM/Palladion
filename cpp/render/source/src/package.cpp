@@ -297,7 +297,9 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   // Keep the actual cuts at the rays' instants, even where just two views will be lit. Interpolating a cap's
   // visibility matrices would make it shrink to a point every time the tessellation changes.
   if (scene::cutters_slide(*two)) return nullptr;
+  if (two->scene3 && two->scene3->bodies()) return nullptr;  // a cloud is walked through at steps of its own
   const bool still = scene::scene3_steps(*two) == 1;
+  if (blur.middle && !still && !two->scene3->densities.empty()) return nullptr;  // the air is laid over two views so far
   // Equal quarters cannot prove a shader held through the exposure. The single-view mode already
   // asked at its actual middle; a moving frame already has its two views.
   if (still && !blur.middle && worker_.shading_varies(frame, blur.shutter)) return nullptr;
@@ -807,9 +809,9 @@ static InSteps::Why why_in_steps(const scene::FrameDescription& d, std::uint32_t
   using enum view3d::ShutterRefuses;
   switch (view3d::shutter_refuses(d, width, height)) {
     case Air: {
-      InSteps::Why out{"of", "Frames in which nothing moves, the camera included, are quick, and so are shots without it. `--shutter-steps 1` makes a sharp video to look at meanwhile.", {}};
-      static constexpr std::array kWhat{"glow", "glow", "haze", "light cone", "light shaft", "cloud", "volume", "point of light"};  // by Density::Kind
-      for (const scene::Density& a : d.scene3->densities) out.things.push_back({a.kind == scene::Density::Kind::Ball && a.covers ? "mist" : kWhat.at(std::size_t(a.kind)), a.entity});
+      InSteps::Why out{"a flat drawing with an outline, a gradient or an effect stands in 3D with something in the air", "The same drawing filled with plain colours is quick, and so is a shot with nothing in the air.", {}};
+      for (const scene::Card& c : d.scene3->cards)
+        if (view3d::card_as_picture(c)) out.things.push_back({"drawing", c.entity});
       return out;
     }
     case Many:
@@ -932,7 +934,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool cut_steps = sliding && (description->scene3->cut_steps != scene::Scene3::CutSteps::None || !registry_->kind(view3d::kShutterLookup));
   const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !cut_steps;
   roots.two_views = roots.two_views && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
-  if (view3d::has_lines(*description) && !registry_->kind(view3d::kShutterLookup)) roots.two_views = false;  // engine.shutter alone draws none
+  const bool airy = description->scene3 && !description->scene3->densities.empty();
+  if ((airy || view3d::has_lines(*description)) && !registry_->kind(view3d::kShutterLookup)) roots.two_views = false;  // engine.shutter alone draws neither
   const bool two = by_two && looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup);
   std::string wrong;  // what a shader asks for and is not made
   const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
@@ -1123,7 +1126,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
   // in all its frames: its glow reads one. And those of a frame with lines, which are laid against what two such views show.
-  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || sliding || view3d::has_lines(*description));
+  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || airy || sliding || view3d::has_lines(*description));
   view3d::CardFrames pictures;
   std::vector<graph::Params> card_parts;
   std::vector<graph::Params> drawn;
@@ -1163,7 +1166,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (painted) read = coverage2d::shaded_steps(*description, kept.layers.get(), kept.parts.get(), int(settings.output_width), int(settings.output_height), resources);
     else if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
     const graph::Views views = wide ? graph::Views::Two : graph::views_of(*description, roots);  // its roots know that below
-    if (roots.cards && !on_planes && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && !roots.traced)
+    // Cards that are read as pictures lie over the views' light, and know nothing yet of the air before them.
+    if (roots.cards && !(airy && views == graph::Views::Two) && !on_planes && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && !roots.traced)
       pictures = view3d::card_frames(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true, views, store_.get(),
                                        [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });
     pictures.inputs(roots, card_parts, drawn);

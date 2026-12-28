@@ -20,6 +20,7 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/composite_step.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/cutting.h"
@@ -1202,6 +1203,7 @@ bool shown_as_it_is(const scene::Draw3& d) { return d.domain == schema::Radiomet
 }  // namespace
 Lights lights_of(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
+  if (!s.densities.empty()) return Lights::Two;  // the air is laid over both, and a view keeps how near its things are beside its light
   const auto lit = [](const auto& c) { return c.domain == schema::RadiometricDomain::SceneReferred; };
   if (std::ranges::none_of(s.runs, [](const auto& placed) { return placed.run->lit; }) && std::ranges::none_of(s.cards, lit) && std::ranges::none_of(s.lines, lit)) return Lights::Shown;
   const bool display = std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->display || (placed.run->shaded && std::ranges::any_of(placed.run->draws, shown_as_it_is)); }) || display_cards(frame);
@@ -1359,8 +1361,8 @@ std::uint32_t most_margin(std::uint32_t height) { return tiles((128 * height + 1
 ShutterRefuses shutter_refuses(const scene::FrameDescription& d, U width, U height) {
   if (!d.scene3 || !d.view || !width || !height) return ShutterRefuses::No3d;
   if (d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return ShutterRefuses::Many;
-  // What lies in the air before a thing at a moment is not asked there yet.
-  if (!d.scene3->densities.empty()) return ShutterRefuses::Air;
+  // In the air the views have the cards, drawn from their paths.
+  if (scene::moving_steps(d) > 1 && !d.scene3->densities.empty() && std::ranges::any_of(d.scene3->cards, card_as_picture)) return ShutterRefuses::Air;
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
   if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return ShutterRefuses::LargeUnder2d;
@@ -1624,7 +1626,8 @@ std::vector<FusedForm> shutter_codes(const Registry& r, const ShutterOptions& wi
       out.push_back(codes_step::form(kShutter, "shutter.lookup", glass ? "shutter.lookup" : "shutter.lookup.opaque", bits, executable({with, glass, bits})));
     if (r.kind(kShutterLookup))
       for (const bool shapes : {false, true})
-        out.push_back(codes_step::form(kShutterLookup, "shutter.given", shapes ? "shutter.given" : "shutter.given.rigid", bits, lookup_executable(shapes, with, bits)));
+        for (const bool aired : {false, true})
+          out.push_back(codes_step::form(kShutterLookup, "shutter.given", (std::string(shapes ? "shutter.given" : "shutter.given.rigid") + (aired ? ".aired" : "")).c_str(), bits, lookup_executable(shapes, with, bits, aired)));
   }
   return out;
 }

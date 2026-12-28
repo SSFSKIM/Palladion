@@ -358,6 +358,7 @@ using Pictured = std::function<CardRead(std::uint32_t card, std::uint32_t step)>
 // Whether a card's drawing has anything that its paths don't: a gradient, an image or another paint, a soft edge, a blend
 // mode, or a group that shows as one.
 bool only_as_picture(std::span<const scene::Draw2>, std::span<const scene::DrawGroup>);
+bool card_as_picture(const scene::Card&);
 // `kept`: for each of the scene's runs, kKeptPlaces and kKeptLooks; none: neither of any.
 PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&,
                           std::shared_ptr<const DrawList> list = nullptr, const Pictured& = {}, std::span<const std::uint8_t> kept = {});

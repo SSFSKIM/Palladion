@@ -4,8 +4,9 @@
 static const uint kSolidTile = 16u;  // px of the picture
 // What is solid in a tile over the whole shutter: one over the distance along the view, the least and the most, no closer together than the truth; the
 // least is 0 where at some pixel and moment there may be nothing, and `farthest` is the least of what there is. Whether something is there that is seen
-// through. And how much the planes there lean: by what share of itself such a nearness changes for a pixel to the side, at the most.
-struct SolidTile { float least, most, farthest; uint veiled; float lean; };
+// through. And how much the planes there lean: by what share of itself such a nearness changes for a pixel to the side, at the most; and by
+// what share of itself it jumps between two things that are seen beside each other, or 1 where one of them is nothing: next to 0 on a floor, however it leans.
+struct SolidTile { float least, most, farthest; uint veiled; float lean, jump; };
 // What a reader asks of a tile, for each of its pixels.
 static const uint ASKS_SOLID = 1u;  // the solid thing at eight moments, in the middle of each quarter's halves
 static const uint ASKS_VEIL = 2u;   // and in the middle of each quarter that of the nearest thing that is seen through, with what of the light comes through all there is

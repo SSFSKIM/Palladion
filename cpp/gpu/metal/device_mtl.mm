@@ -1626,6 +1626,27 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
         error = "compute pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
     }
+    // Shader validation takes about twice a kernel's own group memory. One that has no room with it, and has room of itself, is made
+    // without: it would stop the process at its first dispatch.
+    const uint64_t room = device.maxThreadgroupMemoryLength;
+    if (validationRead.shader && s.staticThreadgroupMemoryLength > room) {
+        MTL4PipelineOptions* plain = [MTL4PipelineOptions new];
+        plain.shaderValidation = MTLShaderValidationDisabled;
+        pd.options = plain;
+        id<MTLComputePipelineState> own = [compiler newComputePipelineStateWithDescriptor:pd compilerTaskOptions:taskOptions error:&err];
+        if (own && own.staticThreadgroupMemoryLength <= room) {
+            static std::mutex telling;
+            static std::set<std::string> told;
+            if (const std::scoped_lock lock(telling); told.insert(d.label).second)
+                std::fprintf(stderr, "palladion gpu: '%s' runs without shader validation, with which its groups take %llu bytes of the GPU's %llu (%llu without)\n",
+                             d.label.c_str(), (unsigned long long)s.staticThreadgroupMemoryLength, (unsigned long long)room, (unsigned long long)own.staticThreadgroupMemoryLength);
+            s = own;
+        }
+    }
+    if (s.staticThreadgroupMemoryLength > room) {
+        error = "compute pipeline '" + d.label + "': its groups take " + std::to_string(s.staticThreadgroupMemoryLength) + " bytes of memory, and this GPU has " + std::to_string(room);
+        return nullptr;
+    }
     // A kernel of many registers may be given fewer lanes a group than the GPU's most.
     if (const uint64_t lanes = uint64_t(e->threads[0]) * e->threads[1] * e->threads[2]; lanes > s.maxTotalThreadsPerThreadgroup) {
         error = "compute pipeline '" + d.label + "': its groups have " + std::to_string(lanes) + " threads, and this GPU gives it at most " +

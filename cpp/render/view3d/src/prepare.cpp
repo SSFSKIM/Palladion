@@ -1254,6 +1254,7 @@ double unit_ahead(const M4& world) { return std::hypot(world.at(0, 2), world.at(
 bool only_as_picture(std::span<const scene::Draw2> draws, std::span<const scene::DrawGroup> groups) {
   return !groups.empty() || std::ranges::any_of(draws, [](const scene::Draw2& d) { return d.paint != scene::PaintKind::Solid || d.stroke || d.edge || d.blend != schema::BlendMode::Normal; });
 }
+bool card_as_picture(const scene::Card& c) { return c.content && only_as_picture(c.content->draws, c.content->groups); }
 double unit_ahead(const scene::CameraStep& c) { return unit_ahead(inverse(of(c.view_from_world))); }
 
 SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height, uint32_t margin) {
