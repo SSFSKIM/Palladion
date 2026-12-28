@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -52,6 +53,13 @@ struct WrittenOut {
 
   WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> outputs, const SaysBetween& says);
 };
+
+/// What of an instant `outputs` depend on: the reads, by number, and whether on the time.
+struct TakesOf {
+  std::set<std::uint32_t> reads;
+  bool time = false;
+};
+TakesOf takes_of(const eval::Graph& graph, std::span<const std::uint32_t> outputs);
 
 /// The first reading of `graph` that eval works out otherwise than `says` has it, in words; empty where there is none. What this renderer
 /// doesn't write out itself (a material's number, a copy's row, a place in the script) is as good as eval's reading.

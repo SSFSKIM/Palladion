@@ -12,6 +12,7 @@
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/fields.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/time.h"
 #include "palladion/reference/picture.h"
 
@@ -56,6 +57,20 @@ struct Pen {
   std::uint32_t add(std::uint32_t a, std::uint32_t b) { return op(Op::Add, a, b); }
   std::uint32_t sub(std::uint32_t a, std::uint32_t b) { return op(Op::Sub, a, b); }
   std::uint32_t mul(std::uint32_t a, std::uint32_t b) { return op(Op::Mul, a, b); }
+  /// Of a and b by a comparison.
+  std::uint32_t choice(Op what, std::uint32_t x, std::uint32_t y, std::uint32_t a, std::uint32_t b) {
+    const std::uint32_t is = op(what, x, y);
+    graph.nodes[is].type = schema::ExprType::Bool;
+    return put({.op = Op::Select, .a = is, .b = a, .c = b});
+  }
+  /// x where it lies between the two or on one of them, with its slope there too.
+  std::uint32_t held(std::uint32_t x, double low, double high) { return choice(Op::Lt, x, number(low), number(low), choice(Op::Lt, number(high), x, number(high), x)); }
+  /// How many of a table's or a grid's samples lie before a time in seconds, to the nearest flick as eval's own reading of them has it.
+  std::uint32_t along(std::uint32_t seconds, const eval::RowTable& rows) {
+    const double step = std::round(rows.seconds() * double(eval::kFlicksPerSecond)), last = rows.samples() - 1.;
+    const std::uint32_t flicks = op(Op::Floor, add(mul(seconds, number(double(eval::kFlicksPerSecond))), number(.5)));
+    return op(Op::Div, held(flicks, 0, last * step), number(step));
+  }
 };
 
 /// Along one axis: `cells` steps after which the numbers start again, or past whose ends they stay as they are there.
@@ -300,12 +315,11 @@ struct Curves {
 
   std::uint32_t least(std::uint32_t a, std::uint32_t b) { return pen.op(Op::Min, a, b); }
   std::uint32_t most(std::uint32_t a, std::uint32_t b) { return pen.op(Op::Max, a, b); }
-  std::uint32_t held(std::uint32_t x, double low, double high) { return least(most(x, pen.number(low)), pen.number(high)); }
 
   /// The curve at `q`, counted in steps from sample 0, through what `at` gives at whole places. With `count` it is held at its two ends.
   std::uint32_t curve(std::uint32_t q, std::optional<double> count, const std::function<std::uint32_t(std::uint32_t)>& at) {
     if (count == 1) return at(pen.number(0));
-    if (count) q = held(q, 0, *count - 1);
+    if (count) q = pen.held(q, 0, *count - 1);
     std::uint32_t k = pen.op(Op::Floor, q);
     if (count) k = least(k, pen.number(*count - 2));
     const std::uint32_t one = pen.number(1), f = pen.sub(q, k), after = pen.add(k, one);
@@ -364,7 +378,7 @@ struct Curves {
     if (flow == kNone && (rate == kNone || between(rate) == between(column))) return at(column, component, place, seconds);
     // Each of the two moments beside the instant by itself.
     const double step = field.rows().seconds(), last = field.rows().samples() - 1.;
-    const std::uint32_t along = held(pen.op(Op::Div, seconds, pen.number(step)), 0, last), k = least(pen.op(Op::Floor, along), pen.number(last - 1));
+    const std::uint32_t along = pen.along(seconds, field.rows()), k = least(pen.op(Op::Floor, along), pen.number(last - 1));
     const std::uint32_t share = pen.sub(along, k), left = pen.sub(pen.number(1), share);
     std::array<std::uint32_t, 2> value{}, change{};
     for (const std::uint32_t end : {0u, 1u}) {
@@ -389,7 +403,7 @@ struct Curves {
     const auto [entry, fresh] = tables.try_emplace(&t, next_table);
     if (fresh) graph.tables[next_table++] = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = last, .dims = t.dims, .values = t.values, .corners = true});
     const auto at = [&](std::uint32_t k) { return pen.put({.op = Op::Sampled, .a = k, .index = n.index, .resource = entry->second}); };
-    const std::uint32_t q = held(pen.mul(pen.op(Op::Div, pen.sub(n.a, pen.number(t.domain_min)), pen.number(t.domain_max - t.domain_min)), pen.number(last)), 0, last);
+    const std::uint32_t q = pen.held(pen.mul(pen.op(Op::Div, pen.sub(n.a, pen.number(t.domain_min)), pen.number(t.domain_max - t.domain_min)), pen.number(last)), 0, last);
     if (between == schema::SamplesBetween::Nearest) return at(least(pen.op(Op::Floor, pen.add(q, pen.number(.5))), pen.number(last)));
     return curve(q, last + 1, at);
   }
@@ -438,48 +452,112 @@ WrittenOut::WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> w
   if (!error.empty()) throw std::runtime_error(error);
 }
 
+namespace {
+
+/// Whether the graph's last node, whose operands are its reads, has another value than `says` gives it at one of the places.
+bool differs(const eval::Graph& one, const SaysBetween& says, const std::vector<std::vector<double>>& places) {
+  const std::array outputs{std::uint32_t(one.nodes.size() - 1)};
+  const WrittenOut written(one, outputs, says);
+  if (written.outputs.empty()) return false;
+  std::string error;
+  const auto plain = eval::Program::compile(one, outputs, 0, error), ours = eval::Program::compile(written.graph, written.outputs, 0, error);
+  if (!plain || !ours) throw std::runtime_error(error);
+  double most = 0, off = 0;
+  for (const std::vector<double>& reads : places) {
+    double x = 0, y = 0;
+    plain->evaluate({.reads = reads}, std::span(&x, 1)), ours->evaluate({.reads = reads}, std::span(&y, 1));
+    if (!std::isfinite(x)) return true;
+    most = std::max({most, std::fabs(x), std::fabs(y)}), off = std::max(off, std::fabs(x - y));
+  }
+  return off > 1e-7 * most;
+}
+bool field_differs(std::uint32_t entry, const std::shared_ptr<const eval::FieldReading>& reading, const SaysBetween& says, const std::vector<std::vector<double>>& places) {
+  eval::Graph one;
+  one.fields[entry] = reading;
+  eval::ExprNode n{.op = Op::Field, .index = entry};
+  for (std::uint32_t a = 0; a <= reading->field->axes(); ++a) one.nodes.push_back({.op = Op::Read, .index = a}), n.args.push_back(a);
+  one.nodes.push_back(std::move(n));
+  return differs(one, says, places);
+}
+bool table_differs(std::uint32_t resource, const std::shared_ptr<const eval::SampledTable>& table, std::uint32_t component, const SaysBetween& says, const std::vector<std::vector<double>>& places) {
+  eval::Graph one;
+  one.tables[resource] = table;
+  one.nodes = {{.op = Op::Read, .index = 0}, {.op = Op::Sampled, .a = 0, .index = component, .resource = resource}};
+  return differs(one, says, places);
+}
+
+/// Whether eval reads a small table and a small grid of its own making as the page has it, at places between all of their samples:
+/// what a package's numbers show may be too little to tell.
+bool knows(schema::SamplesBetween between) {
+  const SaysBetween says{.of_field = [&](std::uint32_t, std::uint32_t) { return between; }, .of_table = [&](std::uint32_t) { return between; }};
+  std::vector<std::vector<double>> places;
+  for (int k = -3; k <= 23; ++k) places.push_back({k * .2 + .03});
+  const std::vector<double> numbers{0, 5, 1, -2, 1, 7, 3, 7, 0, 1};
+  flatbuffers::FlatBufferBuilder of_table;
+  of_table.Finish(schema::CreateSampledFunctionDirect(of_table, 0, 4, 2, &numbers, false, between));
+  auto table = eval::sampled_table({of_table.GetBufferPointer(), of_table.GetSize()});
+  if (!table) return false;
+  const auto held = std::make_shared<const eval::SampledTable>(std::move(*table));
+  for (const std::uint32_t c : {0u, 1u})
+    if (table_differs(0, held, c, says, places)) return false;
+  if (between != schema::SamplesBetween::Curve) return true;
+  schema::SampledFieldT f;
+  for (const auto& [count, past] : {std::pair{4u, schema::Spread::Pad}, std::pair{3u, schema::Spread::Repeat}, std::pair{3u, schema::Spread::Reflect}}) {
+    auto& a = *f.axes.emplace_back(std::make_unique<schema::FieldAxisT>());
+    a.count = count, a.past = past, a.first = 0, a.step = 1;
+  }
+  auto& c = *f.columns.emplace_back(std::make_unique<schema::ColumnT>());
+  c.name = "n", c.kind = schema::ColumnKind::Number, c.width = 1, c.between = between;
+  std::vector<double> grid;
+  for (int k = 0; k < 36; ++k) grid.push_back((k * 7) % 11 - 4);
+  const auto field = constant(std::move(f), std::move(grid));
+  places.clear();
+  for (int k = 0; k < 120; ++k) places.push_back({k % 13 * .47 - 1.1, k % 11 * .53 - 1.3, k % 7 * .61 - .9, 0});
+  return !field_differs(0, std::make_shared<const eval::FieldReading>(eval::FieldReading{field, 0, 0}), says, places);
+}
+
+}  // namespace
+
+TakesOf takes_of(const eval::Graph& graph, std::span<const std::uint32_t> outputs) {
+  TakesOf out;
+  std::vector<char> reached(graph.nodes.size());
+  for (const std::uint32_t o : outputs) reached[o] = 1;
+  for (std::size_t i = graph.nodes.size(); i-- > 0;) {
+    if (!reached[i]) continue;
+    const eval::ExprNode& n = graph.nodes[i];
+    if (n.op == Op::Read) out.reads.insert(n.index);
+    out.time |= n.op == Op::Time;
+    for (const std::uint32_t o : n.operands()) reached[o] = 1;
+  }
+  return out;
+}
+
 std::string read_otherwise(const eval::Graph& graph, const SaysBetween& says) {
   std::mt19937 random(1);
-  std::set<std::pair<const eval::GridField*, std::uint32_t>> asked;
-  const auto differs = [&](eval::Graph one, std::uint32_t operands, const std::function<double(std::uint32_t)>& place) {
-    const std::array outputs{std::uint32_t(one.nodes.size() - 1)};
-    const WrittenOut written(one, outputs, says);
-    if (written.outputs.empty()) return false;
-    std::string error;
-    const auto plain = eval::Program::compile(one, outputs, 0, error), ours = eval::Program::compile(written.graph, written.outputs, 0, error);
-    if (!plain || !ours) throw std::runtime_error(error);
-    std::vector<double> reads(operands);
-    double most = 0, off = 0;
-    for (int k = 0; k < 40; ++k) {
-      for (std::uint32_t a = 0; a < operands; ++a) reads[a] = place(a);
-      double x = 0, y = 0;
-      plain->evaluate({.reads = reads}, std::span(&x, 1)), ours->evaluate({.reads = reads}, std::span(&y, 1));
-      most = std::max({most, std::fabs(x), std::fabs(y)}), off = std::max(off, std::fabs(x - y));
-    }
-    return !(off <= 1e-7 * most);
-  };
   const auto any = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(random); };
+  std::set<schema::SamplesBetween> kinds;
+  std::set<std::tuple<const eval::GridField*, std::uint32_t, std::uint32_t>> asked;
   for (const auto& [entry, reading] : graph.fields) {
     const eval::GridField& field = *reading->field;
-    if (field.made(reading->column) || !asked.insert({&field, reading->column}).second) continue;
-    eval::Graph one;
-    one.fields[entry] = reading;
-    eval::ExprNode n{.op = Op::Field, .index = entry};
-    for (std::uint32_t a = 0; a <= field.axes(); ++a) one.nodes.push_back({.op = Op::Read, .index = a}), n.args.push_back(a);
-    one.nodes.push_back(std::move(n));
-    if (differs(std::move(one), field.axes() + 1, [&](std::uint32_t a) {
-          if (a < field.axes()) return field.axis(a).first + field.axis(a).step * any(-1.5, field.axis(a).count + .5);
-          return field.rows().sampled(reading->column) ? field.rows().seconds() * any(-.2, field.rows().samples() - .8) : 0.;
-        }))
-      return "column " + std::to_string(reading->column) + " of numbers on a grid";
+    if (field.made(reading->column) || !asked.insert({&field, reading->column, reading->component}).second) continue;
+    for (const std::uint32_t c : {reading->column, field.flow(), field.rate(reading->column)})
+      if (c != kNone) kinds.insert(says.of_field(entry, c));
+    std::vector<std::vector<double>> places(40);
+    for (auto& p : places) {
+      for (std::uint32_t a = 0; a < field.axes(); ++a) p.push_back(field.axis(a).first + field.axis(a).step * any(-1.5, field.axis(a).count + .5));
+      p.push_back(field.rows().sampled(reading->column) ? field.rows().seconds() * any(-.2, field.rows().samples() - .8) : 0.);
+    }
+    if (field_differs(entry, reading, says, places)) return "column " + std::to_string(reading->column) + " of numbers on a grid";
   }
   for (const auto& [resource, table] : graph.tables) {
-    eval::Graph one;
-    one.tables[resource] = table;
-    one.nodes = {{.op = Op::Read, .index = 0}, {.op = Op::Sampled, .a = 0, .index = 0, .resource = resource}};
-    const double wide = table->domain_max - table->domain_min;
-    if (differs(std::move(one), 1, [&](std::uint32_t) { return table->domain_min + wide * any(-.1, 1.1); })) return "the table that is resource " + std::to_string(resource);
+    kinds.insert(says.of_table(resource));
+    std::vector<std::vector<double>> places(40);
+    for (auto& p : places) p = {table->domain_min + (table->domain_max - table->domain_min) * any(-.1, 1.1)};
+    for (std::uint32_t c = 0; c < table->dims; ++c)
+      if (table_differs(resource, table, c, says, places)) return "the table that is resource " + std::to_string(resource);
   }
+  for (const auto between : {schema::SamplesBetween::Curve, schema::SamplesBetween::Nearest})
+    if (kinds.contains(between) && !knows(between)) return between == schema::SamplesBetween::Curve ? "samples that are a curve" : "samples that are steps";
   return {};
 }
 
@@ -649,7 +727,7 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
       if (field.flow() == kNone || !field.rows().sampled(reading.column)) slope = slopes(reading.column, component, weighed, at, moment);
       else {  // each of the two samples at the place that it is carried from, which moves by the flow's own slopes too
         const double step = field.rows().seconds(), last = field.rows().samples() - 1.;
-        const std::uint32_t along = pen.op(Op::Min, pen.op(Op::Max, pen.op(Op::Div, moment, pen.number(step)), pen.number(0)), pen.number(last));
+        const std::uint32_t along = pen.along(moment, field.rows());
         const std::uint32_t k = pen.op(Op::Floor, along), share = pen.sub(along, k);
         std::array<std::vector<std::uint32_t>, 2> of;
         for (const std::uint32_t end : {0u, 1u}) {

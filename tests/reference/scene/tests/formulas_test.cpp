@@ -376,6 +376,9 @@ TEST(ExactFormulas, ATableIsACurveOrStepsWhereItSaysSo) {
   EXPECT_NEAR(at(S::SamplesBetween::Curve, .5)[0].d[0], 2 * -.25, 1e-12);
   // At its first end the slope is that of the first step, and past it nothing changes.
   EXPECT_NEAR(at(S::SamplesBetween::Curve, -1 + 1e-9)[0].d[0], 2 * 1, 1e-6);
+  EXPECT_NEAR(at(S::SamplesBetween::Curve, -1)[0].d[0], 2 * 1, 1e-9);  // at the ends themselves too
+  EXPECT_NEAR(at(S::SamplesBetween::Curve, 2)[0].d[0], 2 * 1, 1e-9);
+  EXPECT_NEAR(at(S::SamplesBetween::Curve, 2)[1].d[0], 2 * 2, 1e-9);
   EXPECT_EQ(at(S::SamplesBetween::Curve, -4)[0].v, 0);
   EXPECT_EQ(at(S::SamplesBetween::Curve, -4)[0].d[0], 0);
   EXPECT_EQ(at(S::SamplesBetween::Curve, 9)[1].v, 7);
@@ -445,11 +448,11 @@ TEST(ExactFormulas, CurvesGoAlongTimeAsTheValuesDo) {
       std::string error;
       const auto program = eval::Program::compile(written.graph, written.outputs, 2, error);
       ASSERT_TRUE(program) << error;
-      for (const double w : {0., .3, .75, 1., 1.5, -1.})
+      for (const double w : {0., .3, .75, 1., 1.5, -1., .3 + .4 / double(eval::kFlicksPerSecond)})
         for (const double x : {-.5, .2, 1.6, 2.35, 3.9, 4.4}) {
           double got;
           program->evaluate({.time = w, .params = std::array{x, 0.}}, std::span(&got, 1));
-          const double s = std::clamp(w, 0., 1.);
+          const double s = std::clamp(std::round(w * double(eval::kFlicksPerSecond)) / double(eval::kFlicksPerSecond), 0., 1.);
           double want;
           if (way == 1) want = at(0, first, x) + (at(0, second, x) - at(0, first, x)) * s * s * (3 - 2 * s) + s * (1 - s) * (at(1, change, x) * (1 - s) - at(1, change2, x) * s);
           else want = at(0, first, x - at(1, change, x) * s) * (1 - s) + at(0, second, x + at(1, change2, x) * (1 - s)) * s;
@@ -466,6 +469,11 @@ TEST(ExactFormulas, AReadingThatIsNotAsSaidIsNamed) {
   graph.fields[3] = std::make_shared<const eval::FieldReading>(eval::FieldReading{g.grid, 0, 0});
   EXPECT_EQ(read_otherwise(graph, all_say(S::SamplesBetween::Straight)), "");
   EXPECT_NE(read_otherwise(graph, all_say(S::SamplesBetween::Curve)), "");  // this one is mixed straight: its field says nothing
+  // Also where only another number of a table tells, or none at all.
+  eval::Graph other;
+  other.tables[1] = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = 2, .dims = 2, .values = {4, 0, 4, 1, 4, 5}});
+  EXPECT_EQ(read_otherwise(other, all_say(S::SamplesBetween::Straight)), "");
+  EXPECT_NE(read_otherwise(other, all_say(S::SamplesBetween::Nearest)), "");
 }
 
 // However small the numbers are, and in a loop.

@@ -17,6 +17,7 @@
 #include "palladion/eval/finish.h"
 #include "palladion/eval/inside.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/copies.h"
 #include "palladion/eval/shaders.h"
@@ -443,6 +444,8 @@ std::optional<Body::Clear> clear_of(const Surface& surface) {
     if (const auto* c = surface.clear()) return Body::Clear{c->ior(), c->depth(), c->thin()};
   return {};
 }
+/// Whether something clear is there: a liquid may be nowhere at an instant.
+bool is_clear(const Body& b) { return b.clear && !(b.clear->flows && b.shape && b.shape->triangles.empty()); }
 /// The faces that a sample of a mesh brings itself (a flip book, a liquid), of a package that knows such: their blob, and their points.
 template <class Sample>
 std::optional<std::array<std::uint32_t, 2>> own_faces(const schema::SampledMesh& of, const Sample& sample) {
@@ -891,7 +894,7 @@ std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, c
     }
     auto shape = shape_of(mesh, posed);
     // Faces without a size say that nothing is there.
-    if (std::ranges::all_of(shape->triangles, [&](const auto& t) { return shape->points[t[0]] == shape->points[t[1]] && shape->points[t[0]] == shape->points[t[2]]; })) shape->triangles.clear();
+    if (std::ranges::all_of(shape->triangles, [&](const auto& t) { return cross(shape->points[t[1]] - shape->points[t[0]], shape->points[t[2]] - shape->points[t[0]]) == Vec{}; })) shape->triangles.clear();
     kept.along = now.along, kept.shown = k;
     return kept.shape = shape;
   }
@@ -1576,7 +1579,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const eval::EvaluatedScene& drawings = opening ? kept_->held : now;
     // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
     std::map<double, std::vector<std::uint32_t>> scales;
-    const bool mirrors = choices.mirror_steps || choices.all_light || std::ranges::any_of(world.bodies, [](const Body& b) { return b.clear.has_value(); });
+    const bool mirrors = choices.mirror_steps || choices.all_light || std::ranges::any_of(world.bodies, is_clear);
     for (const reference::Card& c : cards(package, evaluator, drawings, 1, choices.under_finish)) {
       if (!choices.cards_mirror && mirrors) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
       const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
@@ -1835,8 +1838,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
                                                }});
     if (!written.outputs.empty()) graph = &written.graph, facts = written.facts, outputs = written.outputs;
     Reader::Kept::Traced& kept = kept_->formulas[node];
-    std::vector<double> inputs = evaluator.surface_inputs(node, now);
-    if (kept.shape && inputs == kept.inputs && made == kept.made && !(numbered && (kept_->facts[by->formula()].has_time || kept_->facts[by->formula()].has_read))) {
+    // By all that it takes of the instant. (SceneEvaluator::surface_inputs says of samples over time only how far it is between two.)
+    std::vector<double> inputs;
+    const TakesOf takes = takes_of(*graph, outputs);
+    if (takes.time) inputs.push_back(double(flicks));
+    for (const std::uint32_t r : takes.reads) inputs.push_back(now.reads[r]);
+    if (kept.shape && inputs == kept.inputs && made == kept.made) {
       // The same surface, but perhaps larger or nearer than when it was cut.
       const double off = most_of(departure(p, *(kept.shape->formula ? kept.shape->formula : kept.formula), world.bodies[at].place, world.camera, choices, kept.cells));
       if (choices.grid || off <= std::max(kDeparture, kept.departure)) {
@@ -1927,7 +1934,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (below_of(world.air[a].node, light.stands_in())) lamp.stands_in_air.push_back(a), world.air[a].pictures = true;
   }
   // What is not drawn beside a clear body, and what no clear body is.
-  const bool clears = std::ranges::any_of(world.bodies, [](const Body& b) { return b.clear.has_value(); });
+  const bool clears = std::ranges::any_of(world.bodies, is_clear);
   if (clears) {
     for (const Body& b : world.bodies) {
       if (b.strand) out.undrawn["hair beside a clear body"].push_back(b.name);

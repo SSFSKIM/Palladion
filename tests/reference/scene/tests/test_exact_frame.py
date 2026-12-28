@@ -140,6 +140,21 @@ def test_a_mesh_by_samples(tmp_path, monkeypatch):
     assert picture is None and "--blobs" in run.stderr
 
 
+def test_a_formula_over_samples_in_time(tmp_path):
+    # Samples a quarter of a frame apart. Each of four steps lies half way between two of them, and each has its own.
+    from palladion.core.fields import Axis, SampledField
+    from palladion.core.timing import FLICKS_PER_SECOND
+    steep = SampledField(Axis(2, -9, 18), step=FLICKS_PER_SECOND // 240)
+    steep.sampled("h")
+    for h in (0, 0, 0, 2, 2):
+        steep.sample({"h": np.full(2, float(h))})
+    s = Surface(lambda u, v: (u, v, u * steep.column("h").at(u)), u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula")
+    s.base_color, s.roughness = (0.5, 0.5, 0.5), 1.0
+    _, picture, _ = draw(tmp_path, steep, s, sun(), camera(), options=("--shutter", "4", "--unchecked"))
+    middle = picture[1:3, 3:5]  # farther out the steepest ends in the picture
+    assert np.allclose(middle, encoded((1 + 1 + 1 / math.sqrt(2) + 1 / math.sqrt(5)) / 4 / math.pi), atol=2e-3), middle
+
+
 def test_a_flip_book(tmp_path, monkeypatch):
     # Samples a tenth of a second apart, each with faces of its own: a small square that slides along x, a larger one along y, nothing.
     import palladion as P
