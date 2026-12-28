@@ -73,7 +73,7 @@ shapes::Coarser coarser(const schema::MeshData& mesh) {
   const auto all = [](const auto* v) { return v ? std::span(v->data(), v->size()) : decltype(std::span(v->data(), v->size())){}; };
   const std::size_t vertices = mesh.positions()->size() / 3;
   return shapes::coarser_of({all(mesh.positions()), all(mesh.normals()), all(mesh.uvs()), all(mesh.uvs2()), all(mesh.values()), all(mesh.colors()),
-                             mesh.colors() && vertices ? uint32_t(mesh.colors()->size() / vertices) : 0u, all(mesh.indices())});
+                             mesh.colors() && vertices ? uint32_t(mesh.colors()->size() / vertices) : 0u, all(mesh.indices()), all(mesh.tangents())});
 }
 
 // What a mesh is measured for is written soon after, by a loader of another frame's perhaps.

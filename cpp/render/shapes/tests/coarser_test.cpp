@@ -26,10 +26,10 @@ double length(P a) { return std::sqrt(dot(a, a)); }
 P unit(P a) { return a * (1 / length(a)); }
 
 struct Mesh {
-  std::vector<double> p, n, uv, uv2, value;
+  std::vector<double> p, n, uv, uv2, value, tangent;
   std::vector<float> color;
   std::vector<U> index;
-  MeshView view() const { return {p, n, uv, uv2, value, color, 4, index}; }
+  MeshView view() const { return {p, n, uv, uv2, value, color, 4, index, tangent}; }
   U size() const { return U(p.size() / 3); }
   P point(U i) const { return {p[3 * i], p[3 * i + 1], p[3 * i + 2]}; }
   P normal(U c) const {
@@ -280,7 +280,7 @@ TEST(Coarser, SheetAndSeparateLeaves) {
 }
 
 TEST(Coarser, ShadingEvenWhenPositionsAreExact) {
-  for (U channel = 0; channel < 5; ++channel) {
+  for (U channel = 0; channel < 6; ++channel) {
     Mesh m = sheet(10, 10);
     for (U i = 0; i < m.size(); ++i) {
       const double a = double(i * 41 % 61) / 60;
@@ -289,6 +289,7 @@ TEST(Coarser, ShadingEvenWhenPositionsAreExact) {
       if (channel == 2) m.uv2.insert(m.uv2.end(), {m.point(i)[0], m.point(i)[1] + a * .04});
       if (channel == 3) m.color.insert(m.color.end(), {1, 1, 1, float(a)});
       if (channel == 4) m.n[i * 3] = a;
+      if (channel == 5) m.tangent.insert(m.tangent.end(), {1, 0, 0, i % 11 < 5 ? 1. : -1.});  // a map that turns over
     }
     const auto result = coarser_of(m.view());
     ASSERT_GT(result.rungs[0].count, 0u);

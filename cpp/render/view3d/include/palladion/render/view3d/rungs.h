@@ -8,7 +8,7 @@
 //
 // A copy is drawn by its mesh's coarsest list (shapes/coarser.h) that is off what the full mesh shows by a quarter of a pixel at most,
 // where the copy is nearest to the eye in the middle of the shutter; whatever way it lies from there, so that what only a mirror or a
-// shadow shows is as fine. Once a frame: the raster, the lamps' rays and what is mirrored read the same word, or a copy would throw a
+// shadow shows is as fine. One that may be drawn larger for others that are left out (package.fbs Copies.thins) counts as so large. Once a frame: the raster, the lamps' rays and what is mirrored read the same word, or a copy would throw a
 // shadow on itself. It follows from the frame alone.
 #pragma once
 #include <cstdint>
@@ -37,7 +37,7 @@ struct Rungs {
   std::vector<Draw> draws;  // in the scene's order
   std::uint32_t units = 0;  // of 64 rows of one draw
   std::uint64_t words = 0;
-  float per_metre = 0, flat = 0, most = kMostOff;
+  float per_metre = 0, flat = 0, focal = 0, most = kMostOff;
 };
 
 void register_rungs_kind(graph::Registry&);

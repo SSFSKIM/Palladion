@@ -86,7 +86,7 @@ void record(RecordContext& c) {
     if (formed && d.forms != UINT64_MAX) to.forms = e->address(c.uses[2][0]) + 4 * d.forms;
     std::memcpy(row.bytes.data() + i * sizeof to, &to, sizeof to);
   }
-  const abi::RungPush push{row.address, e->address(c.uses[1][0]), all.per_metre, all.flat, all.most, U(all.draws.size()), U(c.chunk.begin), std::min(U(c.chunk.end), all.units)};
+  const abi::RungPush push{row.address, e->address(c.uses[1][0]), all.per_metre, all.flat, all.most, U(all.draws.size()), U(c.chunk.begin), std::min(U(c.chunk.end), all.units), all.focal, 0};
   if (push.base < push.end) {
     const U n = push.end - push.base;
     e->dispatch(c.pipelines[0], &push, sizeof push, std::min(n, kFold), (n + kFold - 1) / kFold);
@@ -102,15 +102,12 @@ Rungs Rungs::of(const FrameData& view) {
   const scene::Scene3& s = *f.scene3;
   out.works = shapes::coarser_works(s);
   const scene::CameraStep& cam = f.view->steps.at(f.view->steps.size() / 2);
-  // The eye: where the view's own origin lies in the scene.
-  const scene::Mat4& w = cam.view_from_world;
-  std::array<double, 3> eye{};
-  for (int k = 0; k < 3; ++k)
-    for (int r = 0; r < 3; ++r) eye[k] -= double(w[4 * k + r]) * w[12 + r];
+  const scene::Mat4& w = cam.view_from_world;  // which may be larger or smaller, too
   const double height = f.picture_height, aspect = double(view.width) / view.height;
   if (cam.projection == schema::Projection::Perspective) {
     const double t = std::tan(double(cam.vertical_fov) / 2), across = t * (aspect + 2 * std::abs(cam.shift[0])), up = t * (1 + 2 * std::abs(cam.shift[1]));
     // Towards the picture's corner a metre across the way to it is more pixels than in the middle, by the square of the way's length there.
+    out.focal = float(height / (2 * t));
     out.per_metre = float(height / (2 * t) * (1 + across * across + up * up));
   } else {
     out.flat = float(height / cam.ortho_height);
@@ -131,8 +128,15 @@ Rungs Rungs::of(const FrameData& view) {
       for (int k = 0; k < 3; ++k) middle[k] = (double(mesh.bounds.lo[k]) + mesh.bounds.hi[k]) / 2, half[k] = (double(mesh.bounds.hi[k]) - mesh.bounds.lo[k]) / 2;
       for (int r = 0; r < 3; ++r) {
         double m = below[12 + r];
-        for (int k = 0; k < 3; ++k) d.draw.space[3 * r + k] = space[4 * k + r], d.draw.below[3 * r + k] = below[4 * k + r], m += double(below[4 * k + r]) * middle[k];
-        d.draw.at[r] = float(space[12 + r] - eye[r]), d.draw.middle[r] = float(m);
+        double at = w[12 + r], side = 0;
+        for (int k = 0; k < 3; ++k) {
+          double to = 0;
+          for (int j = 0; j < 3; ++j) to += double(w[4 * j + r]) * space[4 * k + j];
+          at += double(w[4 * k + r]) * space[12 + k];
+          d.draw.space[3 * r + k] = float(to), d.draw.below[3 * r + k] = below[4 * k + r];
+          m += double(below[4 * k + r]) * middle[k], side += std::abs(double(below[4 * k + r])) * half[k];
+        }
+        d.draw.at[r] = float(at), d.draw.middle[r] = float(m), d.draw.half[r] = draw.copied->thins ? float(side) : 0;
       }
       double most = 0;
       for (int c = 0; c < 4; ++c) {  // the other four are as far

@@ -79,19 +79,23 @@ static_assert(sizeof(CopyDraw) == 240);
 struct RungDraw {
   std::uint64_t which, matrices, forms;  // of the shutter's middle; `forms` null where its copies have one
   std::uint32_t rows, child, first_unit, first;  // `first`: of its words
-  float space[9];     // from where its rows' matrices lead to the scene, by rows
-  float at[3];        // and that place's origin, from the eye
+  float space[9];     // from where its rows' matrices lead to the camera, by rows
+  float at[3];        // and there that place's origin
   float below[9];     // from the mesh to where they begin, by rows
   float middle[3];    // of the mesh's box there
   float reach;        // from there to any corner of it, before the row's matrix
   float far[3];       // of each list (shapes/coarser.h), in the mesh's units
+  float half[3];      // of the mesh's box where the rows begin, half its sides, of copies that thin; or 0
+  std::uint32_t pad;
 };
-static_assert(sizeof(RungDraw) == 152);
+static_assert(sizeof(RungDraw) == 168);
 struct RungPush {
   std::uint64_t draws, out;
   float per_metre, flat;  // how many pixels a metre is at the distance of one, at most; and at any, where the view is no perspective
   float most;             // of a pixel that a copy may be off
   std::uint32_t count, base, end;
+  float focal;            // as per_metre, at least
+  std::uint32_t pad;
 };
 struct CopyStep {
   float clip[4][4];  // by columns

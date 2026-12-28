@@ -18,6 +18,7 @@ struct Place {
 };
 struct Look { float base[4], emission[4], params[4]; uint meta[4]; };  // of the draws' records, with the roughness in emission[3], the metalness in params[0]
 #include "copy_finish.slang"
+#include "thins.slang"
 struct Draw {
     uint* which;      // which child each row shows (rows.h), at the first step
     float* matrices;  // where each stands: three rows of four
@@ -149,9 +150,6 @@ bool seen(Step s, float4 r[3], float2 size, float2 reach) {
 // drawn and no others, and each is the larger for it, so that together they cover as much: wider first, up to as wide as
 // long, then in both. The last of the share shrink away, so that none leaves at once as the camera goes. Which rows go is
 // the same for all that is copied by the table.
-static const float kLeast = 0.7;  // pixels, of the second longest side
-static const float kFew = 64.0;   // so many are always left, of a table that has them
-static const float kShrinks = 0.1;
 float chanceOf(uint row) {  // of 24 bits
     uint v = row * 747796405u + 2891336453u;
     v = ((v >> ((v >> 28) + 4)) ^ v) * 277803737u;
@@ -180,12 +178,11 @@ bool drawnFor(Draw d, uint row, uint many, out float3 larger) {
     const uint longest = side.x >= side.y && side.x >= side.z ? 0 : side.y >= side.z ? 1 : 2;
     const float high = side[longest], wide = longest == 0 ? max(side.y, side.z) : longest == 1 ? max(side.x, side.z) : max(side.x, side.y);
     if (!(wide > 0) || wide >= kLeast) return true;
-    const float slim = high / wide, wider = kLeast / wide;
-    const float share = max(wider <= slim ? 1.0 / wider : wide * high / (kLeast * kLeast), min(1.0, kFew / float(d.rows)));
+    const float slim = high / wide, share = shareOf(wide, high, d.rows);
     if (share >= 1.0) return true;
-    const float last = kShrinks * share * (1.0 - share), chance = chanceOf(row);
+    const float last = lastOf(share), chance = chanceOf(row);
     if (chance >= share) return false;
-    const float grown = 1.0 / (share - 2.0 / 3.0 * last);  // the last cover a third of what they would
+    const float grown = grownOf(share);
     const float across = min(grown, slim), both = sqrt(grown / across) * saturate((share - chance) / last);
     larger = across * both;
     larger[longest] = both;

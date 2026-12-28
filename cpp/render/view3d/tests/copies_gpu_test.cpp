@@ -121,6 +121,7 @@ struct Case {
   bool thins = false;
   bool coarser = false;  // those that are small are drawn by coarser lists
   bool hard = false;     // under a lamp whose shadows have hard edges
+  float sees = 1;        // how long a metre is to the camera
 };
 
 class CopiesOnTheGpu : public ::testing::Test {
@@ -165,7 +166,7 @@ class CopiesOnTheGpu : public ::testing::Test {
     scene::View v;
     v.frame_size = {16, 9};
     for (U k = 0; k < c.steps; ++k)
-      v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, .2f * float(k), .1f, -6, 1}, schema::Projection::Perspective, .8f, 0, .1f, 100.f});
+      v.steps.push_back({{c.sees, 0, 0, 0, 0, c.sees, 0, 0, 0, 0, c.sees, 0, .2f * c.sees * float(k), .1f * c.sees, -6 * c.sees, 1}, schema::Projection::Perspective, .8f, 0, .1f, 100.f});
     db.view(v);
     struct Thing {
       ir::Hash mesh;
@@ -458,7 +459,7 @@ class CopiesOnTheGpu : public ::testing::Test {
             first_index = mesh.rungs[is_by - 1].first, triangles = mesh.rungs[is_by - 1].count / 3;
           }
           // And by no finer one than it must: what the kernel takes for its reach and its stretch is somewhat more where a copy is sheared.
-          for (U n = is_by + 1; n <= shapes::kRungs && away > 0; ++n) ASSERT_GT(off * mesh.rungs[n - 1].far, .25 * .5) << "row " << row << " by " << is_by << " and not " << n;
+          for (U n = is_by + 1; !c.thins && n <= shapes::kRungs && away > 0; ++n) ASSERT_GT(off * mesh.rungs[n - 1].far, .25 * .5) << "row " << row << " by " << is_by << " and not " << n;
           ++drawn_by[is_by];
         }
         const U of_it = (triangles + (1u << head.bits) - 1) >> head.bits;
@@ -515,7 +516,7 @@ class CopiesOnTheGpu : public ::testing::Test {
       if (c.rows > 100) EXPECT_GT(next[k], 0u);
     }
     EXPECT_EQ(words[abi::kCopiesShown], place);
-    if (c.coarser)
+    if (c.coarser && !c.thins)
       for (const std::size_t n : drawn_by) EXPECT_GT(n, 3u) << drawn_by[0] << " " << drawn_by[1] << " " << drawn_by[2] << " " << drawn_by[3];
     if (c.rows > 100) {
       EXPECT_GT(left_out, 100u);
@@ -540,6 +541,8 @@ TEST_F(CopiesOnTheGpu, SmallOnesAreDrawnByCoarserListsOfTheirMesh) {
   check({.rows = 20000, .wide = 60, .coarser = true});
   check({.rows = 20000, .wide = 60, .width = 640, .height = 360, .steps = 1, .margin = 24, .dispatch_ns = 100'000, .coarser = true});
   check({.rows = 20000, .wide = 120, .coarser = true, .hard = true});
+  check({.rows = 20000, .wide = 60, .coarser = true, .sees = .25f});
+  check({.rows = 20000, .wide = 600, .thins = true, .coarser = true});  // some of those drawn larger
 }
 TEST_F(CopiesOnTheGpu, OfThoseThatStandCloseFarOnesAreFewerAndLarger) {
   check({.rows = 20000, .wide = 600, .thins = true});

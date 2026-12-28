@@ -34,7 +34,7 @@ bool valid(const MeshView& m) {
   const auto fits = [n](auto a, U width) { return a.empty() || a.size() == width * n; };
   return m.indices.size() >= 54 && m.indices.size() < none / 2 && m.indices.size() % 3 == 0 &&
          n < none / 3 && m.positions.size() == n * 3 && fits(m.normals, 3) && fits(m.uvs, 2) && fits(m.uvs2, 2) &&
-         fits(m.values, 1) && (m.colors.empty() || ((m.color_width == 3 || m.color_width == 4) && fits(m.colors, m.color_width))) &&
+         fits(m.values, 1) && fits(m.tangents, 4) && (m.colors.empty() || ((m.color_width == 3 || m.color_width == 4) && fits(m.colors, m.color_width))) &&
          std::ranges::all_of(m.indices, [n](U i) { return i < n; }) &&
          std::ranges::all_of(m.positions, [](double x) { return std::abs(x) < 1e30 && (x == 0 || std::abs(x) > 1e-30); });
 }
@@ -48,7 +48,7 @@ std::vector<U> weld(const MeshView& m, std::vector<bool>& fixed, std::vector<U>&
         if (x[std::size_t(a) * n + j] != x[std::size_t(b) * n + j]) return false;
       return true;
     };
-    return equal(m.normals, 3) && equal(m.uvs, 2) && equal(m.uvs2, 2) && equal(m.values, 1) && equal(m.colors, m.color_width);
+    return equal(m.normals, 3) && equal(m.uvs, 2) && equal(m.uvs2, 2) && equal(m.values, 1) && equal(m.colors, m.color_width) && equal(m.tangents, 4);
   };
   const auto hash = [](std::uint64_t x) { return (x ^ (x >> 29)) * 0x9e3779b97f4a7c15ull; };
   std::vector<U> table(std::bit_ceil(2 * fixed.size()), none), vertex(fixed.size());
@@ -226,6 +226,11 @@ struct Builder {
     if (sq(line[a]) && sq(cross(line[a], e)) > 1e-20 * sq(e)) return INFINITY;
     double penalty = 1e-4;  // break ties on flat patches in favour of short edges
     if (!m.normals.empty()) penalty += .02 * sq(read(m.normals, a) - read(m.normals, b));
+    if (!m.tangents.empty())
+      for (U j = 0; j < 4; ++j) {
+        const double d = m.tangents[4 * std::size_t(a) + j] - m.tangents[4 * std::size_t(b) + j];
+        penalty += .02 * d * d;
+      }
     if (!m.values.empty()) {
       const double d = m.values[a] - m.values[b];
       penalty += d * d;
@@ -459,6 +464,7 @@ struct Builder {
     };
     compare(m.values, 1);
     compare(m.colors, m.color_width);
+    compare(m.tangents, 4);
     return worst;
   }
 

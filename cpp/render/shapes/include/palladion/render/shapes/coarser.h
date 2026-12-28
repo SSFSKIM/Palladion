@@ -18,11 +18,12 @@ struct MeshView {
   std::span<const float> colors;
   std::uint32_t color_width = 0;              // three or four when present
   std::span<const std::uint32_t> indices;
+  std::span<const double> tangents = {};       // four a vertex, the last their side; or empty
 };
 
 struct Rung {
   std::uint32_t first = 0, count = 0;  // corners in Coarser::indices; zero count ends the ladder
-  float far = std::numeric_limits<float>::infinity();  // sampled error in mesh units, including shading
+  float far = std::numeric_limits<float>::infinity();  // error in mesh units, shading included: the largest of many samples, not a proof
 };
 
 struct Coarser {
