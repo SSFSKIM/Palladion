@@ -473,7 +473,7 @@ Fragment show_plan(std::span<const NodeShape>) {
   for (const U part : {Light, Shown, Squares, PlacesOf}) show.uses.push_back({SlotRef::input(0, 0, part), Read, cs});
   for (U part = 0; part < 4; ++part) show.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
   show.uses.back().access = ReadWrite;  // whose first words are cleared
-  tell.uses = {{SlotRef::input(0, 0, StateOf), Read, cs}, {SlotRef::own(0), Write, cs}};
+  tell.uses = {{SlotRef::input(0, 0, StateOf), Read, cs}, {SlotRef::own(0), Write, cs}, {SlotRef::input(0, 0, Light), Read, cs}};
   f.passes = {{"clear light", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::output(graph::Port::Main, 3), Write, gpu::kStageCopy}}, {}, {}}, std::move(show), std::move(tell)};
   f.judged = {{graph::kToldPoint, {0}}};
   return f;
