@@ -255,11 +255,18 @@ static uint2 airPixel = uint2(~0u);
 static uint airWord = 0u, airPart = ~0u;
 static AirHere airHere;
 static float gNear = 0.0;  // how near what was read last is
-static float gMore = 0.0;  // and by how much the cover at which its light was sent, times that light, is more than what it covers times it
+static float gMore = 0.0;  // and by how much the cover at which its light was sent, times that light, is more than what it covers times it, or less (airShows)
 static float gShort = 0.0;  // and by how much that is less than its light at the most, where all of a place had it (sentAllAlong): what is shown as it is before it takes that
 #include "../view3d/its_own.slang"
 static float gSent = 0.0;  // of what is transparent there and all behind it: the cover at which it was sent, times it; 0 where nobody says
-float sentMore(float sent, float4 ow, float3 s) { return sent > 0.0 ? max(sent - ow.w * lightLuminance(s), 0.0) : 0.0; }
+// Light is sent at a cover of no less than what it has, but where the air shows something as it is: a lit pane before that covers more than the mist leaves the
+// light behind it.
+bool airShows() { return (airWord & AIR_WIDE) != 0u; }
+float sentMore(float sent, float4 ow, float3 s) {
+    if (!(sent > 0.0)) return 0.0;
+    const float more = sent - ow.w * lightLuminance(s);
+    return airShows() ? more : max(more, 0.0);
+}
 void airOf(uint2 xy) {
     if (all(airPixel == xy)) return;
     const uint2 out = xy - g.p->margin, across = (g.p->size - 2u * g.p->margin + kTile - 1u) / kTile;
@@ -283,7 +290,8 @@ void airOver(inout float4 a, inout float3 b, float near) {
     const AirKnot k = airHere.at(near);
     airMixed = airMixed || k.mixed > 0.0;
     airOverSum(k, airHere.wide, 1.0, a, s);
-    b = s.xyz, gMore = max(s.w - a.w * lightLuminance(b), 0.0);
+    b = s.xyz, gMore = s.w - a.w * lightLuminance(b);
+    if (!airHere.wide) gMore = max(gMore, 0.0);
     gShort = airHere.wide ? max(lightLuminance(b) - s.w - airKeeps(k) * rest, 0.0) : 0.0;
 }
 // Whether a texel of a view is the edge of things that stand at distances of their own (its nearness is below 0), each with an air of its own.
@@ -894,7 +902,7 @@ struct Source {
         }
         if (!covered) return whole;
 #ifdef AIRED
-        if (gMore > 0.0) {  // resolve_pixel.slang's stackOver
+        if (gMore > 0.0 || airShows()) {  // resolve_pixel.slang's stackOver
             const float open = before.through + before.ow.w;
             const float4 now = before.through * a + before.ow;
             float sent = a.w * lightLuminance(b) + gMore;
@@ -975,7 +983,7 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
 #endif
     close<both>(all, c, d);
 #ifdef AIRED
-    gMore = max(less.x, 0.0), gShort = max(less.y, 0.0), airLater = false;
+    gMore = airShows() ? less.x : max(less.x, 0.0), gShort = max(less.y, 0.0), airLater = false;
     if (once) airOver(c, d, 0.0), across *= airHere.left.x, down *= airHere.left.x;
 #endif
 }
