@@ -9,6 +9,10 @@ static const uint kGroupsAcross = 256u;  // of each of them
 static const uint kPiece = 32u, kPieces = 32768u;
 // Where paths are followed in waves (traced.slang, ASKS): so many groups of samples a round, and the most rounds.
 static const uint kRoundOf = 1u << 14, kRounds = 64u;
+// A pixel's samples are eight rows that know nothing of one another: two of each quarter, whose sums differ by as much as either is off.
+// Of each pixel a sum holds its samples' brightness, squared, and of each quarter by how much its first row was brighter than its second.
+static const uint kRows = 8u, kSpreads = 5u;
+void spreads(float* of, uint n, float bright) { of[0] += bright * bright, of[1u + (n & 3u)] += (n & 4u) == 0u ? bright : -bright; }
 // What of a sample is looked at to say by how much a sum may be off: light, and what is shown beside it in display-linear light.
 float brightness(float3 light, float3 shown) { return lightLuminance(light) + dot(shown, float3(0.2126, 0.7152, 0.0722)); }
 // A sum over a pixel's samples, whose quarters take turns.
@@ -39,8 +43,8 @@ struct More {              // samples for a place: all that it gets, or a piece 
     uint piece;            // where they are summed, counted from 1; 0: in the sum itself
 };
 struct Pieces { uint first, count; };  // of a place, in a row; no count: it is in no pieces
-// What a piece found of its 64 pixels: all the pieces' squares, then their light, then what is shown.
-Quarters* pieceLight(float* pieces) { return (Quarters*)(pieces + kPieces * 64u); }
+// What a piece found of its 64 pixels: all the pieces' spreads, then their light, then what is shown.
+Quarters* pieceLight(float* pieces) { return (Quarters*)(pieces + kPieces * 64u * kSpreads); }
 Quarters* pieceShown(float* pieces) { return pieceLight(pieces) + kPieces * 64u; }
 struct Work {
     uint count;            // of More

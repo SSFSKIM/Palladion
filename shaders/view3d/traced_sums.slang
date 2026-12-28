@@ -2,10 +2,11 @@
 // What is round the paths of a node of engine.light_sum (traced.slang): which places of eight by eight pixels get its samples, and by
 // how much the picture may be off once it has them (traced_state.slang).
 //
-// By how much: the mean over a pixel's samples has a spread that the samples themselves tell, and what the picture shows of it is a
+// By how much: each quarter of a pixel is summed by two rows of samples that know nothing of one another, and by how much the two
+// differ is how far off their sum is. Samples that lie evenly (even_numbers.slang) are off by less than as many at random, by how much
+// less hangs on what varies, and the spread of single samples doesn't tell. What the picture shows of it is a
 // step of codes, found by showing the pixel that much brighter and that much darker, through its look. A place's number is the
-// root of the mean square over its pixels, so that a pixel's few samples are judged with its neighbours'. Samples that lie evenly
-// (even_numbers.slang) are off by less than as many at random: kEven of it.
+// root of the mean square over its pixels, 256 pairs of rows.
 //
 // Which places: those that are furthest off, each as many as bring it down to one level, the same for all. The level is as low as a
 // node's samples reach. So a sum's places come to be equally good, and what is still in the dark or behind glass gets what a lit
@@ -50,14 +51,15 @@ uint piece() { return g.look >> 16 & 255u; }
 uint2 size() { return uint2(g.size & 0xffffu, g.size >> 16); }
 uint2 across() { return (size() + 7u) / 8u; }
 
-// By how much one place's samples are more, to come down to `level`: a multiple of four, one for each quarter of a pixel. Every place
+// By how much one place's samples are more, to come down to `level`: as many as make them a multiple of eight, one for each row. Every place
 // comes to kFewest, however little it seems to be off: light that its samples haven't met is in no spread of theirs.
 static const uint kFewest = 8u;
 uint wanted(Patch p, float level) {
     const uint least = p.samples < kFewest ? kFewest - p.samples : 0u;
     if (!(p.round > level)) return least;
     const float by = p.round / level;
-    return max(least, clamp((uint(float(p.samples) * min(by * by - 1.0, 1.0)) + 3u) / 4u * 4u, 4u, max(p.samples, 4u)));
+    const uint more = max(least, uint(float(p.samples) * min(by * by - 1.0, 1.0)));
+    return (p.samples + max(more, 1u) + kRows - 1u) / kRows * kRows - p.samples;
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -92,8 +94,9 @@ void csBegin(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inde
     }
     if (any(id.xy >= size())) return;
     const uint here = id.y * size().x + id.x;
-    if (g.beforeLight != nullptr) g.light[here] = g.beforeLight[here], g.squares[here] = g.beforeSquares[here];
-    else g.light[here] = {}, g.squares[here] = 0.0;
+    if (g.beforeLight != nullptr) g.light[here] = g.beforeLight[here];
+    else g.light[here] = {};
+    for (uint k = 0u; k < kSpreads; ++k) g.squares[kSpreads * here + k] = g.beforeLight != nullptr ? g.beforeSquares[kSpreads * here + k] : 0.0;
     if (g.shown != nullptr) {
         if (g.beforeShown != nullptr) g.shown[here] = g.beforeShown[here];
         else g.shown[here] = {};
@@ -111,7 +114,7 @@ void csGroups() {
     }
 }
 
-static const float kEven = 0.9;  // it was 0.78 to 0.84 in two scenes and 0.97 to 0.99 in a third, held against 20 to 200 thousand samples a pixel
+static const float kEven = 0.9;  // of what the spread of single samples says, where there is one row for each quarter
 static const float kRound = 0.5;
 
 float encoded(float light) {
@@ -138,7 +141,7 @@ void csMeasure(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint in
                 g.light[here].of[q] += pieceLight(g.pieces)[from].of[q];
                 if (g.shown != nullptr) g.shown[here].of[q] += pieceShown(g.pieces)[from].of[q];
             }
-            g.squares[here] += g.pieces[from];
+            [ForceUnroll] for (uint i = 0u; i < kSpreads; ++i) g.squares[kSpreads * here + i] += g.pieces[kSpreads * from + i];
         }
         float4 light = 0.0;
         float3 shown = 0.0;
@@ -149,10 +152,12 @@ void csMeasure(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint in
         const float n = float(samples);
         if (g.shown == nullptr) shown = float3(g.red, g.green, g.blue) * max(n - light.a, 0.0);
         const float all = brightness(light.rgb, shown);
-        const float spread = sqrt(max(g.squares[here] - all * all / n, 0.0) / (n - 1.0) * n);  // of the sum
+        float apart = 0.0;
+        [ForceUnroll] for (uint q = 1u; q < kSpreads; ++q) apart += g.squares[kSpreads * here + q] * g.squares[kSpreads * here + q];
+        const float spread = samples % kRows == 0u ? sqrt(apart) : kEven * sqrt(max(g.squares[kSpreads * here] - all * all / n, 0.0) / (n - 1.0) * n);  // of the sum
         if (all > 0.0 && spread > all * 1e-5) {
             const float by = spread / all;
-            const float off = kEven * 127.5 * (seen(light.rgb * ((1.0 + by) / n), shown * ((1.0 + by) / n)) - seen(light.rgb * (max(1.0 - by, 0.0) / n), shown * (max(1.0 - by, 0.0) / n)));
+            const float off = 127.5 * (seen(light.rgb * ((1.0 + by) / n), shown * ((1.0 + by) / n)) - seen(light.rgb * (max(1.0 - by, 0.0) / n), shown * (max(1.0 - by, 0.0) / n)));
             gOff[index] = off * off;
         }
     }
