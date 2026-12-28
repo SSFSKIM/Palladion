@@ -28,24 +28,29 @@ from perf.c11 import renderer_quality, suite  # noqa: E402
 
 ARMS = {"front": "coverage2d.front", "records": "coverage2d.records"}
 HERE = Path(__file__).resolve().parent
-UNSEEN = "perf/c11/unseen/{}/scene.py"
-# Drawn in flight, as a video, and each a kind of frame that the choice may turn on: its scene (none: the library's), what its
-# script is told, the first frame of its stretch and how many frames that has at most (0: to its end).
+
+
+def unseen(shot, of=""):
+    return f"perf/c11/unseen/{shot}/scene.py" + (f"#{of}" if of else "")
+
+
+# Drawn in flight, as a video, and each a kind of frame that the choice may turn on: its script (none: the library's; #SHOT: that
+# one of a film), what it is told, the first frame of its stretch and how many frames that has at most (0: to its end).
 FILMS = {
     "linearity_native": (None, {}, 0, 0),  # a plot and few strokes, held for long: the lightest frames
     "recap_native": (None, {}, 0, 0),  # a page of text
     "projectile_native": (None, {}, 0, 0),  # a diagram that moves in every frame
     "illustration": (None, {}, 0, 0),  # ten thousand solid paths: many edges, little depth
-    "orbits": (UNSEEN.format("1/orbits"), {}, 1200, 600),  # an unseen shot: a few large layers that move under solids
+    "orbits": (unseen("1/orbits"), {}, 1200, 600),  # an unseen shot: a few large layers that move under solids
     "painted": (HERE / "painted.py", dict(LAYERS="12"), 120, 300),  # soft edges and grain, twelve layers deep
     "painted_24": (HERE / "painted.py", dict(LAYERS="24", PUSH="1"), 120, 300),  # twice as deep, and every layer grows
-    "cats": (UNSEEN.format("1/cats"), {}, 600, 600),  # an unseen illustrated film
+    "cats": (unseen("1/cats", "trick"), {}, 0, 600),  # an unseen illustrated film
     "volume": (None, {}, 300, 600),  # a few words over a 3D view, which keeps the GPU busy itself
 }
 # And these as pictures alone, for the figures of many kinds of frame: the flat shots that nobody tuned either executor on.
-UNSEEN_FLAT = {1: ("accumulation", "fourier", "vector_spaces", "ivt", "kirchhoff", "forces", "rotation"),
-               2: ("riemann_sums", "graphs", "computing_limits", "asymptotes", "1d_motion", "atom_spectra", "molarity_representations",
-                   "properties_k", "life_star")}
+UNSEEN_FLAT = [f"1/{n}" for n in ("accumulation", "fourier", "vector_spaces", "ivt", "kirchhoff", "forces", "rotation")] + [
+    f"2/{n}" for n in ("riemann_sums", "graphs", "computing_limits", "asymptotes", "1d_motion", "atom_spectra", "molarity_representations",
+                       "properties_k", "life_star#supernova")]
 SIZES = {1080: (1920, 1080), 2160: (3840, 2160)}
 SECONDS = 5  # that a run in flight should last
 PICTURES = 12, 4  # frames of a film, laps
@@ -55,19 +60,23 @@ ENCODER_NS = {1080: 2.9e6, 2160: 10e6}  # a picture of the M2 Pro's (docs/doperp
 
 def pictures_only():
     library = {n: (None, {}, 0, 0) for n in renderer_quality.shots() if n not in FILMS and f"{n}_native" not in FILMS}
-    return library | {n: (UNSEEN.format(f"{s}/{n}"), {}, 0, 0) for s, names in UNSEEN_FLAT.items() for n in names}
+    for shot, _, of in (n.partition("#") for n in UNSEEN_FLAT):
+        library[shot[2:]] = (unseen(shot, of), {}, 0, 0)
+    return library
 
 
 def build(name, film, out):
     """This checkout's package of a scene: a stored one would stop opening at the next change of the schema."""
     script, told, *_ = film
+    of = ""  # a film's shot has a directory of its own
     if script is None:
         found = suite.catalog([name])
         if found["gaps"]:
             raise ValueError(f"{name}: {found['gaps']}")
         shot, = found["shots"]
     else:
-        script = ROOT / script
+        path, _, of = str(script).partition("#")
+        script = ROOT / path
         files = [script] if script.parent == HERE else [f for f in sorted(script.parent.rglob("*")) if f.is_file()]
         shot = dict(script=str(script.relative_to(ROOT)), inputs={str(f.relative_to(ROOT)): hashlib.sha256(f.read_bytes()).hexdigest() for f in files})
     began = time.monotonic()
@@ -77,8 +86,9 @@ def build(name, film, out):
                               env=dict(env, **told), cwd=ROOT, capture_output=True, text=True, timeout=900)
         if done.returncode:
             raise ValueError(f"{name}: no package: {done.stderr[-1500:]}")
-        job, = json.loads((root / "out/report.json").read_text())["jobs"]
-        shutil.copyfile(root / "out/scene.pldn", out / f"{name}.pldn")
+        made = root / "out" / of
+        job, = json.loads((made / "report.json").read_text())["jobs"]
+        shutil.copyfile(made / ".".join(filter(None, (dest.stem, of, "pldn"))), out / f"{name}.pldn")
     return dict(path=out / f"{name}.pldn", hash=job["package_hash"], frames=job["frames"], fps=job["rate"][0] / job["rate"][1],
                 bytes=(out / f"{name}.pldn").stat().st_size, seconds=round(time.monotonic() - began, 1))
 
