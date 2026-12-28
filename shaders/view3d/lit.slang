@@ -31,6 +31,7 @@ struct ArrivesAt : IArriving {
     bool glowed(Lit* lit) { return uint64_t(lit->glow.rest) != 0u; }
     float4 glow(Lit* lit) { return glowIn(lit->glow, p, at); }
     float3 glints(Lit* lit, Scattering s, Lobe lobe) { return glintsIn(lit->glow, lit->camera, p, at, s, lobe); }
+    float3 thrown(Lit* lit) { return thrownIn(lit->thrown, p, at); }
     bool own(out float3 normal) {
         normal = at.normal;
 #ifdef VIEW_LAYERS

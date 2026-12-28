@@ -743,6 +743,11 @@ struct NodePrep : SourcePrep {
   /// Of a surface: it lets light through where its shader or a copy's row says so, which no ray asks, so it throws no shadow.
   bool lets_through = false;
   bool shader_shines = false;  // and can give light, which the frame's own kernels can ask it for (glows.cpp)
+  struct ClearPrep {
+    float ior = 1.5f, depth = 0;
+    bool thin = false;
+  };
+  std::optional<ClearPrep> clear;  // a clear solid's (package.fbs ClearBody)
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;
@@ -1576,11 +1581,13 @@ struct SceneEvaluator::Impl {
   /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
   /// colour that is no number is one that nothing is painted in.
   bool scales = false, colourless = false;
+  /// A surface is a clear solid, which none holds either.
+  bool clears = false;
   /// A surface states its Specular or what lies over it, which none holds either.
   bool glosses = false;
   /// First mesh drawn with colours at its vertices, or -1. A snapshot has no such colours.
   std::int32_t vertex_paint = -1;
-  bool has_snapshots() const { return vertex_paint < 0 && !pictures && !effects && !materials && !shapes && !rows && !densities && !cutters && !scales && !glosses && !planes && sky_picture < 0; }
+  bool has_snapshots() const { return vertex_paint < 0 && !pictures && !effects && !materials && !clears && !shapes && !rows && !densities && !cutters && !scales && !glosses && !planes && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;

@@ -56,7 +56,7 @@ struct Glint {
     uint light[4];   // where a line of sight through each corner of the tile meets its surfaces: what a white matte surface that faces it a metre off sends
                      // back, by shared exponents
 };
-static const uint kShaped = 1u << 14;  // of Lit::kinds: the lobes' table is there for the glints
+static const uint kShaped = 1u << 15;  // of Lit::kinds: the lobes' table is there for the glints
 
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
@@ -74,6 +74,7 @@ struct Lit {
     DescriptorHandle<Texture2D<uint4>> materialFirst;
     uint* moved;            // moved_place.slang's words of the surfaces; null where nothing that shows reads them
     LitMirror mirror;
+    LitMirror thrown;       // the light that clear solids throw on the surfaces (clear.slang)
     uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
     ThroughEntry* throughEntries;  // entries and
     uint4* throughLooks;    // a record for each
@@ -151,17 +152,26 @@ float3 glintsIn(LitGlow g, SurfaceCamera* camera, int2 p, Surface at, Scattering
     }
     return light * g.scale;
 }
+// The light that clear solids throw on a surface: what a white matte one would send of it.
+float3 thrownIn(LitMirror at, int2 p, Surface s) {
+    if (uint64_t(at.rest) == 0u) return 0.0;
+    if (s.index == kFirstSurface) return at.first.Load(int3(p, 0)).rgb;
+    if (s.index >= at.room) return 0.0;
+    const uint2 r = at.rest[s.index];
+    return float3(unpackHalf2(r.x), h2f(r.y & 0xffffu));
+}
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
-// The nearest transparent surfaces and what arrives at them, by a draw's class: 1 for one of glass (kFlagGlass). Lies before
-// the Lit where that has either's bit.
+// The nearest transparent surfaces and what arrives at them, by a draw's class (view.h's FrontClass): 1 for one of glass (kFlagGlass),
+// 2 for a clear solid, of which what is seen in it is known. Lies before the Lit where that has a class's bit (kFrontLit, kClearLit).
 struct FrontLit {
-    Surfaces surfaces[2];
+    Surfaces surfaces[3];
     LampShares shares[2];
     ManyShares many[2];
     LitRound around[2];
+    LitMirror clear;
     LitGlow glow[2];
 };
-static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
+static const uint kFrontLit = 1u << 8, kClearLit = 1u << 14;  // of Lit::kinds: class 0's, and the next bit class 1's; and class 2's
 static const uint kManyLit = 1u << 12;  // of Lit::kinds: the opaque surfaces', and the next bit the FrontLit's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
 // Before that, for the kernel that says what arrives at see-through painted surfaces alone: a Lit for each class, whose surfaces
@@ -230,6 +240,7 @@ interface IArriving {
     bool glowed(Lit* lit);    // whether `glow` knows of it
     float4 glow(Lit* lit);    // what a white matte surface sends back of the light of what glows, and how much of it is let by
     float3 glints(Lit* lit, Scattering s, Lobe lobe);  // glintsIn's
+    float3 thrown(Lit* lit);
     bool own(out float3 normal);  // the normal by which that was asked, where the surface may be shaded by another
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
@@ -242,6 +253,7 @@ struct AllArrives : IArriving {
     bool glowed(Lit* lit) { return false; }
     float4 glow(Lit* lit) { return 0.0; }
     float3 glints(Lit* lit, Scattering s, Lobe lobe) { return 0.0; }
+    float3 thrown(Lit* lit) { return 0.0; }
     bool own(out float3 normal) { normal = 0.0; return false; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
@@ -452,5 +464,6 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         if (one.cosine > 0.0) light += share.x == share.y ? one.total() * share.x : one.diffusePart() * share.x + one.mirroredPart() * share.y;
 #endif
     }
+    if (uint64_t(lit->thrown.rest) != 0u) light += lobe.matte * arriving.thrown(lit);
     return light;
 }
