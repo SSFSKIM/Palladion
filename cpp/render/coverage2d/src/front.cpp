@@ -293,7 +293,7 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
 U made_room(const Sizes& s, const Upload& u) { return u.folds && s.slots[Made] > kNothingMade ? u.bounds.made : 0; }
 // How many of its tiles have room to have what is even in them joined: all, or none.
 constexpr U kMostJoined = 1u << 17;
-uint64_t joined_bytes(U tiles) { return tiles && tiles <= kMostJoined ? 4ull * J_LISTS + (16ull + 4 * JOINED_WORDS) * tiles : kNothingMade; }
+uint64_t joined_bytes(U tiles) { return tiles && tiles <= kMostJoined ? 4ull * (J_LISTS + uint64_t(J_LISTED + JOINED_WORDS) * tiles) : kNothingMade; }
 U joined_room(const Sizes& s, const Upload& u) { return u.folds && s.slots[Joined] > kNothingMade ? u.bounds.held : 0; }
 // For a node without those passes. (`folds`: one that doesn't has another slot in that place.)
 void make_nothing(const SizeContext& c, Sizes& s, bool folds) {
@@ -852,18 +852,19 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   const Kernel few = exact ? DrawnPaint : !ids && u.constants[C_BASE + 3] ? FewFlat : Few;
   const Kernel kinds[2 * V_KINDS] = {Edged, few, Many, DrawnPaint, few, EdgedComplex, ManyComplex, ManyComplex, DrawnComplex, MadeComplex};
   for (U k = 0; k < 2 * V_KINDS; ++k)
-    if ((k % V_KINDS != V_MADE || room) && !(even && (k == 1 || k == V_MADE))) draw(of(kinds[k]), k, k);
+    if ((k % V_KINDS != V_MADE || room) && !(even && (k % V_KINDS == 1 || k % V_KINDS == V_MADE))) draw(of(kinds[k]), k, k);
   if (even) {
     const U base = p.base;
     p.base &= ~(1u << 31);
-    const auto listed = [&](Kernel k, U list) { p.tiles = at[Joined], p.list = J_LISTS + 2 * list * even, e.dispatchIndirect(c.pipelines[of(k)], &p, sizeof p, use[Joined], of_joined + 12ull * list); };
-    joins(), listed(u.constants[C_BASE + 3] ? JoinedFlat : Joined_, 0);
-    as_before(), listed(u.constants[C_BASE + 3] ? FewFlat : Few, 1);
+    const bool flat = u.constants[C_BASE + 3];
+    const auto listed = [&](Kernel k, U args, U list) { p.tiles = at[Joined], p.list = J_LISTS + 2 * list * even, e.dispatchIndirect(c.pipelines[of(k)], &p, sizeof p, use[Joined], of_joined + 12ull * args); };
+    joins(), listed(flat ? JoinedFlat : Joined_, 0, 0), listed(flat ? JoinedComplexFlat : JoinedComplex, 2, 2);
+    as_before(), listed(flat ? FewFlat : Few, 1, 1), listed(MadeComplex, 3, 1);
     p.tiles = at[Cover], p.base = base;
     if (ids) {  // whose the pixels are, which nothing joined says
       p.base |= COMPOSE_NAMES;
       for (const U k : lean)
-        if (k != V_MADE || room) draw(of(Few), k, k);
+        if (k != V_MADE || room) draw(of(Few), k, k), draw(of(MadeComplex), k + V_KINDS, k + V_KINDS);
       p.base = base;
     }
   }
@@ -1132,7 +1133,7 @@ uint64_t front_from(const Options& o) {
 
 namespace {
 constexpr const char* kLevels[] = {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_flat", "coverage_many", "coverage_many_complex",
-                                    "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_made_complex", "coverage_make_form", "coverage_make_brush", "coverage_make_paint", "coverage_make_image", "coverage_join_start", "coverage_join", "coverage_joined", "coverage_joined_flat", "coverage_values"};
+                                    "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_made_complex", "coverage_make_form", "coverage_make_brush", "coverage_make_paint", "coverage_make_image", "coverage_join_start", "coverage_join", "coverage_joined", "coverage_joined_flat", "coverage_joined_complex", "coverage_joined_complex_flat", "coverage_values"};
 static_assert(std::size(kLevels) == Values - Edged + 1);
 // The kernels that steps that fold have more.
 void add_folds(Implementation& i, const Options& o) {

@@ -6,7 +6,8 @@
 //
 //   joinTile        a tile of the lists that `coverage_few` draws, by 32 lanes: writes its program and puts it on the list of
 //                   those (J_LISTS), or, where that has no room or isn't even after all, on that of `coverage_few`'s own
-//   coverage_joined draws the first list, 256 lanes a tile
+//   coverage_joined draws the first list, 256 lanes a tile, but for its complex pixels, which coverage_joined_complex draws, a lane
+//                   each: groups of 32 that a third list has
 static const uint kOps = 24u, kSets = 10u, kMostJoined = 64u;
 static const uint OP_WORDS = 8u;  // what and where: P_* | blend << 4 | opaque << 8 | edged << 9 | place << 16; 1 + the set that it is multiplied by; what it lets through; -;
                                   // and four of its own: a colour, an end, a made paint's number, or an image's row, low0, low1, until | first << 8 | rows << 16
@@ -16,9 +17,10 @@ static const uint P_LINE = 8u, P_BENT = 9u;
 //   P_LINE   sets a, b: a colour c below comes to a + b c
 //   P_BENT   of an overlay and what follows it, which bends at a half: a, b / 2 and u / 4 + 1/2, for a + b c + u max(c - 1/2, 0)
 static const float kJoinedOff = 0.002f;
+static const uint kMostGroups = 65535u;  // that every device takes in one dispatch
 
 uint* joinedAt(uint word) { return (uint*)g.products + word; }
-uint* programOf(uint slot) { return joinedAt(J_LISTS + 4u * g.begin + JOINED_WORDS * slot); }
+uint* programOf(uint slot) { return joinedAt(J_LISTS + J_LISTED * g.begin + JOINED_WORDS * slot); }
 
 groupshared uint sWhat[kMostJoined], sRef[kMostJoined];
 groupshared uint4 sImage[kMostJoined];  // low0, low1, until | first << 8 | rows << 16
@@ -176,7 +178,7 @@ struct Joined {
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void coverage_join_start() {
-    [ForceUnroll] for (uint i = 0u; i < J_LISTS; ++i) joinedAt(i)[0] = i % 3u != 0u ? 1u : 0u;
+    [ForceUnroll] for (uint i = 0u; i < J_LISTS; ++i) joinedAt(i)[0] = i % 3u != 0u && i != J_LISTS - 1u ? 1u : 0u;
 }
 
 [shader("compute")]
@@ -232,22 +234,32 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         if (any(abs(d) > kJoinedOff * 65535.0f)) sNot = 1u;
     }
     GroupMemoryBarrierWithGroupSync();
-    const bool joined = sNot == 0u;
     if (lane == 0u) {
-        const uint list = joined ? 0u : 1u;
+        uint parts = 0u, at = 0u;  // of 32 of its complex pixels, a group each
+        if (first != 2u) [ForceUnroll] for (uint k = 0u; k < 8u; ++k) parts += countbits(record[2u + k]);
+        parts = (parts + 31u) / 32u;
+        if (sNot == 0u && parts != 0u) {
+            InterlockedAdd(joinedAt(6u)[0], parts, at);
+            if (at + parts > kMostGroups) InterlockedAdd(joinedAt(6u)[0], 0u - parts), sNot = 1u;
+        }
+        const uint list = sNot == 0u ? 0u : 1u;
         uint slot;
         InterlockedAdd(joinedAt(3u * list)[0], 1u, slot);
         uint* to = joinedAt(J_LISTS + 2u * (list * g.begin + slot));
         to[0] = tile;
         to[1] = pair[1];
         sSlot = slot;
-        if (joined) {
+        if (list == 0u) {
             uint4* head = (uint4*)programOf(slot);
             head[0] = uint4(ops, sets, images, 0u);
+            [loop] for (uint k = 0u; k < parts; ++k) joinedAt(J_LISTS + 4u * g.begin + at + k)[0] = slot | k << 24;
+        } else {
+            InterlockedAdd(joinedAt(9u)[0], 1u);
+            InterlockedMax(joinedAt(11u)[0], parts);
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (!joined) return;
+    if (sNot != 0u) return;
     uint4* program = (uint4*)programOf(sSlot) + 1;
     [loop] for (uint i = lane; i < 2u * ops; i += 32u) program[i] = sProgram[i];
     uint2* values = (uint2*)(program + 2u * kOps);
@@ -261,8 +273,8 @@ float4 evenRaw(uint set, uint q) {  // of 65535ths
     const float3 along = softWeights(q & 7u);
     return (along.x * heldRaw(at) + along.y * heldRaw(at + 1u)) + along.z * heldRaw(at + 2u);
 }
-float4 evenAt(uint set, uint q, bool opaque) {
-    float4 c = evenRaw(set, q) * kHeld;
+float4 evenOf(float4 raw, bool opaque) {
+    float4 c = raw * kHeld;
     if (opaque) c.w = 1.0f;
     c = clamp(c, float4(0.0f), float4(1.0f));
     return float4(min(c.xyz, float3(c.w)), c.w);
@@ -339,7 +351,7 @@ void joinedTile<let FLAT : bool>(uint3 group, uint q) {
         } else {
             const uint hit = w.next((word.x & 512u) << 22);
             if (hit == 0u) continue;
-            if (kind == P_SOFT) c = evenAt(set, q, (word.x & 256u) != 0u);
+            if (kind == P_SOFT) c = evenOf(evenRaw(set, q), (word.x & 256u) != 0u);
             else if (kind == P_IMAGE) c = imageIn(beyond + set, q);
             else if (kind == P_MADE) c = madeAt(sOps[2u * i + 1u].x, q, (word.x & 256u) != 0u);
             else c = asfloat(sOps[2u * i + 1u]);
@@ -371,3 +383,203 @@ void coverage_joined(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { joinedT
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void coverage_joined_flat(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { joinedTile<true>(group, q); }
+
+// The same of the points themselves, and of an image's texels.
+float4 evenThere(uint2* values, uint set, uint q) {
+    const uint2 at = uint2(q & 15u, q >> 4);
+    const float3 across = softWeights(at.x & 7u), down = softWeights(at.y & 7u);
+    uint2* from = values + (kPoints * set + 10u * (at.y >> 3) + 2u * (at.x >> 3));
+    float4 sum = float4(0.0f);
+    [ForceUnroll] for (uint y = 0u; y < 3u; ++y)
+        sum += down[y] * ((across.x * unpacked16(from[5u * y]) + across.y * unpacked16(from[5u * y + 1u])) + across.z * unpacked16(from[5u * y + 2u]));
+    return sum;
+}
+float4 imageThere(Row row, uint2 p) {
+    uint4* place = g.places + row.at();
+    const uint4 head = place[0];
+    const ImageAxis x = ImageLine(place, 0u).at(int(p.x) << 8), y = ImageLine(place, 1u).at(int(p.y) << 8);
+    uint* copy = addressOf(head.xy) + x.cell;
+    float4 sum = float4(0.0f);
+    [loop] for (uint k = 0u; k < 4u; ++k) sum += y.weights[k] * imageAlong(copy + (uint(y.cell) + k) * head.z, x.weights);
+    return imageUnits(sum, head[IMAGE_FLAGS], asfloat(row.color));
+}
+
+// Fragments (coverage2d_paint.slang), in binary32, of a level.
+struct Pieces {
+    uint2 mask[kFragments];
+    float4 color[kFragments];
+    float4 keep;
+    [mutating] void reset(float4 c, float let) {
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) mask[f] = uint2(f == 0u ? 0xFFFFFFFFu : 0u), color[f] = f == 0u ? c : float4(0.0f);
+        keep = float4(let);
+    }
+    [mutating] void whole(uint2 m, float4 c) {
+        uint used = 0u, same = 0u, best = 0u;
+        float least = 1.0e9f;
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
+            mask[f] &= ~m;
+            if (!any2(mask[f])) continue;
+            const float4 e = color[f] - c;
+            const float d = dot(e, e);
+            used |= 1u << f;
+            if (d < least) least = d, best = f;
+        }
+        const uint spare = ~used & ((1u << kFragments) - 1u);
+        const bool fresh = least != 0.0f && spare != 0u;
+        const uint to = fresh ? firstbitlow(spare) : best;
+        const float n = float(bitsOf(m));
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
+            if (f == to) {
+                if (fresh) color[f] = c;
+                else if (least != 0.0f) {
+                    const float of = float(bitsOf(mask[f]));
+                    color[f] = (color[f] * of + c * n) / (of + n);
+                }
+                mask[f] |= m;
+            }
+    }
+    [mutating] void lay(uint2 m, uint mode, float4 c) {
+        if (mode == BLEND_NORMAL && c.w >= 1.0f) {
+            whole(m, c);
+            return;
+        }
+        uint taken = 0u;
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
+            if (any2(mask[f])) taken |= 1u << f;
+        [loop] for (uint left = taken; left != 0u; left &= left - 1u) {
+            const uint i = firstbitlow(left);
+            uint2 of = uint2(0u);
+            float4 below = float4(0.0f);
+            [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
+                if (f == i) of = mask[f], below = color[f];
+            const uint2 in_ = of & m, out_ = of & ~m;
+            if (!any2(in_)) continue;
+            float4 laid = blendUnits(mode, below, c);
+            uint to = i;
+            if (any2(out_)) {
+                const uint spare = ~taken & ((1u << kFragments) - 1u);
+                if (spare != 0u) {
+                    to = firstbitlow(spare);
+                    taken |= 1u << to;
+                    of = in_;
+                } else {
+                    const float n = float(bitsOf(in_)), rest = float(bitsOf(out_));
+                    laid = (below * rest + laid * n) / (rest + n);
+                }
+            }
+            [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
+                if (f == to) mask[f] = of, color[f] = laid;
+                else if (f == i) mask[f] = out_;
+            }
+        }
+    }
+    float4 mean() {
+        float4 sum = float4(0.0f);
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
+            const uint n = bitsOf(mask[f]);
+            if (n == 64u) return color[f];
+#ifdef LIGHT
+            if (n != 0u) sum += float(n) * lightOf(color[f]);
+        }
+        return clamp(unlightOf(sum * (1.0f / 64.0f)), float4(0.0f), float4(1.0f));
+#else
+            sum += float(n) * color[f];
+        }
+        return sum * (1.0f / 64.0f);
+#endif
+    }
+};
+float4 lets(uint bits, float4 let) { return select(bool4((bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 8u) != 0u), let, float4(1.0f)); }
+
+void joinedPieces<let FLAT : bool>(uint3 group, uint lane) {
+    const uint word_ = joinedAt(g.list)[group.x], slot = word_ & 0xFFFFFFu;
+    let pair = joinedAt(J_LISTS + 2u * slot);
+    const uint tile = pair[0];
+    const ComplexPixels pixels = ComplexPixels(g.words + pair[1]);
+    const uint n = 32u * (word_ >> 24) + lane;
+    if (n >= pixels.total) return;
+    const uint q = pixels.at(n);
+    const uint2 p = pixelOf(tile, q);
+    if (!inside(p)) return;
+    Walk w = Walk(pair[1], q);
+    uint4* program = (uint4*)programOf(slot);
+    const uint ops = program[0].x;
+    ++program;
+    uint2* values = (uint2*)(program + 2u * kOps);
+    Pieces top, below[kMostBelow + 1u];  // the last that ended stands above the present one
+    top.reset(unitOf(baseColor()), based() ? 0.0f : 1.0f);
+    uint depth = 0u, masks = 0u;
+    [loop] for (uint i = 0u; i < ops; ++i) {
+        const uint4 word = program[2u * i], own = program[2u * i + 1u];
+        const uint kind = word.x & 15u, set = word.x >> 16;
+        if (kind == P_OPEN || kind == P_MASK) {
+            below[depth++] = top;
+            masks = masks << 1u | uint(kind == P_MASK);
+            top.reset(float4(0.0f), 1.0f);
+            continue;
+        }
+        if (kind == P_LINE || kind == P_BENT) {
+            const float3 a = kHeld * evenThere(values, set, q).xyz, b = (kind == P_BENT ? 2.0f * kHeld : kHeld) * evenThere(values, set + 1u, q).xyz;
+            const float3 u = kind == P_BENT ? 4.0f * kHeld * evenThere(values, set + 2u, q).xyz - 2.0f : float3(0.0f);
+            [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
+                top.color[f] = float4(clamp((a + b * top.color[f].xyz) + u * max(top.color[f].xyz - 0.5f, float3(0.0f)), float3(0.0f), float3(1.0f)), 1.0f);
+            top.keep = float4(0.0f);
+            continue;
+        }
+        // Steps 0 to 5 are a mask's fragments, 6 to 11 those of the level that ends; a draw is the last alone.
+        uint step = 11u, mode = (word.x >> 4) & 15u;
+        uint2 m = uint2(0xFFFFFFFFu);
+        float4 c = float4(0.0f), let = float4(1.0f);
+        End e;
+        if (kind == P_CLOSE) e = endBy(own), step = (masks & 1u) != 0u ? 0u : 6u;
+        else {
+            const uint hit = w.next((word.x & 512u) << 22);
+            if (hit == 0u) continue;
+            if (hit != 1u) m = uint2(w.record[hit], w.record[hit + 1u]);
+            if (kind == P_SOFT) c = evenOf(evenThere(values, set, q), (word.x & 256u) != 0u);
+            else if (kind == P_IMAGE) c = imageThere(rowOf(own.x), p);
+            else if (kind == P_MADE) c = madeAt(own.x, q, (word.x & 256u) != 0u);
+            else c = asfloat(own);
+            if (word.y != 0u) c *= kHeld * evenThere(values, word.y - 1u, q).x;
+            if (!any2(m) || (kind != P_PLAIN && all(c == 0.0f))) continue;
+            if (!FLAT) top.keep *= lets(hit != 1u ? pointBits(m) : 15u, float4(kind == P_PLAIN && word.y == 0u ? asfloat(word.z) : BLEND_KEEPS(mode) ? 1.0f : 1.0f - c.w));
+        }
+        [loop] for (; step < 12u; ++step) {
+            if (kind == P_CLOSE) {
+                if (step == 0u || step == 6u) {
+                    if (!FLAT && step == 0u && !e.luminance) let = 1.0f - top.keep;
+                    const float4 kept = top.keep;
+                    below[depth] = top;
+                    top = below[--depth];
+                    masks >>= 1u;
+                    if (step == 6u) {
+                        mode = e.blend;
+                        if (!FLAT && !BLEND_KEEPS(mode)) top.keep *= 1.0f - (1.0f - kept) * let * e.opacity;
+                    } else mode = BLEND_SCALE;
+                }
+                m = below[depth + 1u].mask[step % 6u];
+                c = below[depth + 1u].color[step % 6u];
+                if (step < 6u) {
+                    const float seen = e.luminance ? (c.x * (13933.0f / 65536.0f) + c.y * (46871.0f / 65536.0f)) + c.z * (4732.0f / 65536.0f) : c.w;
+                    if (!FLAT && e.luminance) let *= lets(pointBits(m), float4(seen));
+                    if (seen >= 1.0f) continue;
+                    c = float4(seen);
+                } else {
+                    c *= e.opacity;
+                    if (all(c == 0.0f)) continue;
+                }
+                if (!any2(m)) continue;
+            }
+            top.lay(m, mode, c);
+        }
+    }
+    store<false>(tile, q, p, recordOf(uint4(top.mean() * 16777216.0f + 0.5f), FLAT ? float4(0.0f) : top.keep), 0u, opaqueTile(w.record));
+}
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void coverage_joined_complex(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { joinedPieces<false>(group, lane); }
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void coverage_joined_complex_flat(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { joinedPieces<true>(group, lane); }

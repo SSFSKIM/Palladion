@@ -328,7 +328,7 @@ COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, true, false)
 COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, true, false, false)
 COVERAGE2D_LEVELS(coverage_drawn, 256, levelsTile, true, true)
 COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, true, true, false)
-COVERAGE2D_LEVELS(coverage_made_complex, 32, levelsComplexTile, false, false, true)
+COVERAGE2D_LEVELS(coverage_made_complex, 32, levelsComplexTile, true, false, true)
 
 // The tiles that have one value each (H_VALUE): their draws are of one colour (EVEN_PAINT), and all cover. A lane a tile, whose
 // record it writes.

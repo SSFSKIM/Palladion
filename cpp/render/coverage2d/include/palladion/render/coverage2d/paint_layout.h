@@ -76,10 +76,13 @@
 #define MADE_CLASSES 4
 #define MADE_ENTRY 0x20000000u  // in a record's entry, the lower bits the number of what was made; its row lies there (bin_layout.h, V_JOBS)
 #define MADE_WORDS 512          // 256 pixels of sixteen bits a channel
-// What is even in lean tiles, laid before them (coverage2d_join.slang). First the indirect dispatches of two lists of tiles, those
-// whose even layers are joined and the others; at J_LISTS the lists, two words a tile; then by its place in the first one a tile's
-// program: its ops, its sets of 25 values, by op which are images, -; then room for 24 ops and 10 sets.
-#define J_LISTS 8
+// What is even in lean tiles, laid before them (coverage2d_join.slang). First the indirect dispatches: of the tiles whose even
+// layers are joined, of the others, of the first ones' complex pixels by 32 and of the others' (whose tiles are the second list
+// again). At J_LISTS the first two lists, two words a tile, and the third, a tile's place in the first | which 32 << 24; J_LISTED
+// words a tile in all. Then by its place in the first one a tile's program: its ops, its sets of 25 values, by op which are
+// images, -; then room for 24 ops and 10 sets.
+#define J_LISTS 12
+#define J_LISTED 12
 #define JOINED_WORDS 696
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
