@@ -1082,6 +1082,7 @@ def place(core, compiler) -> None:
         if lamp.node.parent is None and id(lamp.node) not in comes:  # what holds one is not shown for it (`settle`)
             core.root.add(lamp.node)
             compiler.__dict__.setdefault("_for_drawings", set()).add(id(lamp.node))
+            compiler.__dict__.setdefault("_lamps_there", []).append(lamp)  # it may stand in the world
             lamp._upright = 1  # also in a scene of solids
             if lamp._kind == "near":  # one that burns where something on a card in the world is, for the drawings there: by its place on that
                 where = lamp.node.base("translation")
@@ -1093,6 +1094,12 @@ def place(core, compiler) -> None:
                 core.root.add(screen.node)
     _in_spaces(core, lit, core.root, *compiler.outside())
     core.enroll(*compiler.outside())  # what the lamps and what stands on a ground follow
+
+
+def lamps_by(handles) -> list:
+    """The lamps by which some of these are lit, each once: they needn't be on the scene, and may stand in the world."""
+    lit = (h.node.__dict__.get("lit") for h in handles if h.node is not None) if _ANY else ()
+    return list({id(lamp): lamp for one in lit if one is not None for lamp in one.lamps}.values())
 
 
 def _brought(item) -> list:
@@ -1347,7 +1354,8 @@ def _cast(core, nodes: list) -> None:
             box = _box(body.lines[k], m)
             others = [t for t in thrown if t.of != of and not _in_turn(t.turns, body.turns)] if id(node) in lit and not (on.form and on.form._lies) else []
             if on.named and others:  # those of other layers are another's (`depth.py`)
-                others = [t for t in others if t.layer is depth._layer(node)]
+                mine = depth._layer(node)
+                others = [t for t in others if t.layer is mine or t.layer is None or mine is None]
             most = SHADOW_REACH * max((t.thick for t in others), default=0)
             others = [t for t in others if t.goes is not goes or _near(box, t.box, (most / t.thick + 1) * t.beside)]
             layer, over = on.body.placed[on.k].layer, {}
@@ -1543,6 +1551,11 @@ def _stand(core, nodes: list) -> None:
             if (at := depth._layer(n)) is not depth._layer(node):  # in one picture at one distance a room keeps its painter's space
                 raise SceneInvalid(f"{_paint._named(node)} is lit on a ground as it is painted, by its painter's eye, and {_paint._named(n)} {'has a distance' if at else 'is flat'}, "
                                    "seen by the camera's: light doesn't go between the two. Draw both in one group and give that the distance, or give the painted floor its own place, "
+                                   "`floor.at_distance(below=1.6)`, without form=", node.site)
+        for lamp in node.lit.lamps if isinstance(node.lit.form, OnSurface) else ():
+            if (at := depth.burns_in(lamp)) is not None and at is not depth._layer(node):
+                raise SceneInvalid(f"{_paint._named(node)} is lit on a ground as it is painted, by its painter's eye, and its lamp burns in another layer, seen by the camera's: light "
+                                   "doesn't go between the two. Draw what the lamp burns at in one group with the room, or give the painted floor its own place, "
                                    "`floor.at_distance(below=1.6)`, without form=", node.site)
     for node in nodes:
         lit, paint = node.lit, node.fill_paint.node

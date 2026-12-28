@@ -21,7 +21,7 @@ from palladion.core import FormLight, FormPiece
 from palladion.core.scene import SceneInvalid
 from palladion.ground import Eye
 from palladion.ground import Surface as Level
-from palladion.mobject.values import is_expr
+from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
 
 from . import Flat  # which is there by then
@@ -183,27 +183,45 @@ def apart(way: _Way, node) -> list[tuple]:
     return out
 
 
+def burns_in(lamp):
+    """The layer that a lamp stands in, or what it burns at; None for one that is flat."""
+    return lamp.node.__dict__.get("in_world") or _layer(lamp.node)
+
+
+def _bulbs(lamp) -> dict:
+    """The layers of what a lamp burns at, by their ids; None is that of what is flat."""
+    at = next(iter(lamp._stands_at.them), None)
+    return {} if at is None else {id(v): v for m in at.get_family() if m.node is not None for v in (_layer(m.node),)}
+
+
 def burn(compiler) -> None:
-    """Once every layer is written: puts each lamp that burns at something of the world where that is, if it lights what lies there or what
-    another layer throws its shadow on."""
-    if (lit := compiler.__dict__.get("_lit")) is None or not compiler.__dict__.get("_world_layers"):
+    """Once every layer is written: puts each lamp that burns at something of the world where that is, if it lights what lies there, what stands in
+    another layer or what one throws its shadow on."""
+    if (lit := compiler.__dict__.get("_lit")) is None:
+        return
+    for lamp in (lamp for node in lit[0] for lamp in node.lit.lamps):
+        lamp.node.__dict__["in_world"] = None
+    if not compiler.__dict__.get("_world_layers"):
         return
     way, lamps = _Way(compiler), {}
     for node in lit[0]:
-        needs = way.leans(_layer(node)) or bool(apart(way, node))
+        mine = _layer(node)
+        needs, painted = way.leans(mine) or bool(apart(way, node)), isinstance(node.lit.form, OnSurface)
         for lamp in node.lit.lamps:
-            had = lamps.setdefault(id(lamp), [lamp, None])
-            had[1] = had[1] or needs and node
-    for lamp, needs in lamps.values():
-        if lamp.far:
+            had = lamps.setdefault(id(lamp), [lamp, None, True])
+            its = [mine] if lamp.far else [_layer(lamp.node)] if _layer(lamp.node) is not None else list(_bulbs(lamp).values())
+            there = len(its) == 1 and None not in (mine, its[0]) and its[0] is not mine and not painted
+            had[1] = had[1] or (needs or there) and node
+            had[2] = had[2] and painted
+    for lamp, needs, painted in lamps.values():
+        if lamp.far or painted:  # a painted room has a space of its own
             continue
         if lamp.over is not None and needs:
             raise SceneInvalid("front=ground.under(...) says where a lamp is in a painted room, and this one lights what lies in the world: stand it there, "
                                "`lamp.stand_on(ground, at=(3, 12), above=2.4)`", lamp.node.site)
         own = _layer(lamp.node)
         if own is None:
-            at = next(iter(lamp._stands_at.them), None)
-            layers = {} if at is None else {id(v): v for m in at.get_family() if m.node is not None for v in (_layer(m.node),)}
+            layers = _bulbs(lamp)
             layer = next(iter(layers.values())) if len(layers) == 1 else None
             if layer is None or not (needs or way.grounded(layer)):
                 if needs:
@@ -217,14 +235,14 @@ def burn(compiler) -> None:
             x = way.by[id(layer)]
             if x.laid is not None and x.laid.shift is not None:
                 lamp._lamp.scale = (x.laid.size, x.laid.size, 1.0)
-        elif not (needs or way.grounded(own)):
-            continue
-        lamp.node.__dict__["in_world"] = True
+            lamp.node.__dict__["in_world"] = layer
+        elif needs or way.grounded(own):
+            lamp.node.__dict__["in_world"] = own
 
 
 def front(lamp):
     """How far before the picture a lamp is, in its layer: just where it burns unless its author said how far, for one that has a place in the world."""
-    if not lamp.node.__dict__.get("in_world"):
+    if lamp.node.__dict__.get("in_world") is None:
         return lamp.front.value
     said = lamp._front_said or lamp._front.node.clips() or is_expr(b := lamp._front.node.base("value")[0]) or b != 1.5
     size = lamp._lamp.base("scale")[0]
@@ -237,14 +255,20 @@ def settle(core, nodes: list, compiler) -> None:
         return
     way = _Way(compiler)
     for node in nodes:
-        if isinstance(node.lit.form, OnPlane) and (layer := _layer(node)) is not None and layer.world[0].plane == "as_seen":
-            _as_painted(way, node, layer)
+        if isinstance(node.lit.form, OnPlane) and (layer := _layer(node)) is not None:
+            _stays(layer, node, node)
+            if layer.world[0].plane == "as_seen":
+                _as_painted(way, node, layer)
     some = [(node, them) for node in nodes if node.lit.said.shades() and (them := apart(way, node))]
+    for node, them in some:
+        for layer, shapes in ((_layer(node), None), *them):
+            _stays(layer, shapes[0].node if shapes else node, node)
+    across = {id(node) for node, _ in some}
     for node in nodes:
-        if way.leans(_layer(node)):
+        if way.leans(layer := _layer(node)) or id(node) in across or layer is not None and way.grounded(layer):
             for lamp in node.lit.lamps:
                 if lamp._screens:
-                    raise SceneInvalid(f"what a lamp shines {lamp._screens[0].word} is drawn in the picture, and {_paint._named(node)} lies in the world: {_THROUGH}", lamp.node.site)
+                    raise SceneInvalid(f"what a lamp shines {lamp._screens[0].word} is drawn in the picture, and {_paint._named(node)} is lit as it stands in the world: {_THROUGH}", lamp.node.site)
     if not some:
         return
     from palladion.rig.reads import beginning
@@ -259,6 +283,20 @@ def settle(core, nodes: list, compiler) -> None:
                     things[key] = _Thrower(way, core, layer, shapes, there, number, functools.partial(pictured, _outlined), functools.partial(_limbs, core))
     for node, them in some:
         _take(core, way, node, [things[tuple(id(m.node) for m in shapes)] for _, shapes in them], _begun)
+
+
+def _moves(node) -> bool:
+    """Whether its place, its turn or its size changes in the film."""
+    of = lambda v: v if isinstance(v, tuple) else (v,)  # noqa: E731
+    return any(node.clips(name) or any(is_expr(fold(v)) for v in of(node.base(name))) for name in ("translation", "rotation", "angle", "scale", "skew"))
+
+
+def _stays(layer, which, node) -> None:
+    """Light between layers goes by one plane of each for the whole film: refuses what is flat for a time, or painted on several."""
+    ways = {(e.stands, e.plane) for e in layer.world}
+    if len(ways) > 1 or len(layer.world) > 1 and layer.world[0].plane == "as_seen":
+        raise SceneInvalid(f"{_paint._named(which)} doesn't stay in the world as it is there first, and the light on {_paint._named(node)} goes by where it is for the whole film: let it go "
+                           "by `P.FadeOut(...)` and not `at_distance(None)`, or light a copy that is there for the other time", node.site)
 
 
 class _Thrower:
@@ -281,6 +319,9 @@ class _Thrower:
             crisp = CRISP * self.standing.size * _size(inner)
             numbers = much, crisp, lamp.spreads_there, 0.0 if clear is None else clear
             if self.layer.world[0].plane == "as_seen":
+                if _moves(self.layer):
+                    raise SceneInvalid(f"{_paint._named(self.standing.nodes[0])} throws its shadow from where it was painted in perspective, and moves as a whole: draw it from above, "
+                                       "`x.lay_flat(below=1.6)`, and it may move", self.layer.site)
                 row, painter = _painted(self.way, self.layer)
                 self.forms[key] = _sheet(self.layer, inner, row, painter.rows, numbers)
             else:  # whatever moves the layer's own drawing leaves this as it is
@@ -369,7 +410,7 @@ def _as_painted(way: _Way, node, layer) -> None:
     """Has what is lit lie on that plane."""
     up = node
     while up is not None:
-        if any(up.clips(name) for name in ("translation", "rotation", "angle", "scale", "skew")):
+        if _moves(up):
             raise SceneInvalid(f"{_paint._named(node)} moves in a painting that lies in the world as it was painted, and its light goes by where it was drawn: draw it from above, "
                                "`x.lay_flat(below=1.6)`, and it may move", node.site)
         up = None if up is layer else up.parent

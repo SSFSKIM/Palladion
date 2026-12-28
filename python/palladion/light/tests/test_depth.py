@@ -113,6 +113,35 @@ def test_a_lamp_that_burns_at_something_of_the_world_is_there(made) -> None:
         assert before == pytest.approx(front * 20 / 8.5)  # in the lengths of what is seen so far away, and not before it, as the lamp of a flat picture is
 
 
+def test_a_lamp_that_is_not_drawn_stands_in_the_world_without_being_added(made) -> None:
+    for place in (lambda lamp, s: lamp.stand_on(s.ground, at=(1, 10), above=3), lambda lamp, s: lamp.at_distance(10), lambda lamp, s: lamp.stand_on(P.Ground(below=1.7), at=(1, 10), above=3)):
+        s = stage(P.Lamp((0, 0)))
+        place(s.lamp, s)
+        s.floor.set_light(s.lamp, casts=s.boy)
+        floor, = made(s.scene, s.floor)
+        (own, before), = floor.lamps[:1]
+        assert own is not None and before == 0 and floor.sheets
+
+
+def test_a_lamp_between_two_distances_is_between_them(made) -> None:
+    """Without a ground and without shadows: before it, it lights a back, and behind it a front."""
+    bulb, near, far = pane(.1, .1).at_distance(10), pane(1, 2).at_distance(8), pane(8, 5).at_distance(12)
+    lamp, scene = P.Lamp(bulb), P.Scene()
+    near.set_light(lamp)
+    far.set_light(lamp, form=P.Flat())
+    scene.add(far, bulb, near)
+    wall, at = made(scene, far, whose=[bulb])
+    (own, before), = wall.lamps[:1]
+    assert own.world is at.world and before == 0
+
+
+def test_what_is_flat_still_throws_its_shadow_on_what_has_a_distance(made) -> None:
+    wall, girl, scene = pane(8, 5).at_distance(14), pane(1, 2), P.Scene()
+    wall.set_light(P.Lamp((1, 1)), form=P.Flat(-1.5), casts=girl)
+    scene.add(wall, girl)
+    assert made(scene, wall)[0].casters
+
+
 def test_the_softness_that_is_said_of_a_lamp_is_kept(made) -> None:
     s = stage(soft=.05)
     s.floor.set_light(s.lamp, casts=s.boy)
@@ -201,6 +230,42 @@ def test_what_cannot_be_is_said_at_its_line() -> None:
     refused("doesn't lie on it", lambda s: s.boy.set_light(s.lamp, form=P.Ground(below=1.6)))
     refused("lies on another plane", lambda s: s.floor.set_light(s.lamp, form=P.Ground(below=3)))
     refused("cut the opening into the wall", lambda s: s.floor.set_light(s.lamp), P.Lamp(direction=(.3, .5, .8), through=pane()))
+
+    refused("cut the opening into the wall", lambda s: s.wall.set_light(s.lamp, form=P.Flat()), P.Lamp(direction=(.3, .5, .8), through=pane()))
+
+    def road(s, below) -> P.Mobject:
+        out = P.Polygon((-7, -4, 0), (7, -4, 0), (7, -.4, 0), (-7, -.4, 0), fill_opacity=1, stroke_width=0).at_distance(below=below)
+        s.scene.add(out)
+        return out
+
+    def follows(s) -> None:
+        way, one = P.ValueTracker(0), road(s, 1.6)
+        one.always.shift((way.value, 0, 0))
+        one.set_light(s.lamp)
+        s.scene.play(way.animate.set_value(1))
+
+    def slides(s) -> None:
+        one = road(s, .6)
+        s.floor.set_light(s.lamp, casts=one)
+        s.scene.play(one.animate.shift(.1 * P.UP))
+
+    def leaves(s) -> None:
+        one = road(s, 1.6)
+        one.set_light(s.lamp)
+        s.scene.wait()
+        one.at_distance(None)
+        s.scene.wait()
+
+    refused("its light goes by where it was drawn", follows)
+    refused("moves as a whole", slides)
+    refused("doesn't stay in the world", leaves)
+
+    def room_and_lamp(s) -> None:
+        room = pane(8, 4).move_to((0, -2, 0))
+        room.set_light(s.lamp, form=P.Ground(-3, horizon=1))
+        s.scene.add(room.at_distance(9))
+
+    refused("its lamp burns in another layer", room_and_lamp)
 
     def painted(s) -> None:
         room = pane(8, 4).move_to((0, -2, 0))

@@ -621,7 +621,7 @@ def place(compiler) -> None:
 
 
 def _handles(compiler) -> list:
-    return compiler.__dict__.get("_reached") or compiler._declaring_handles()
+    return [*(compiler.__dict__.get("_reached") or compiler._declaring_handles()), *compiler.__dict__.get("_lamps_there", ())]
 
 
 def _layers(compiler) -> list:
