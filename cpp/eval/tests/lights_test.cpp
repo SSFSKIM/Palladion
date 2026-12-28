@@ -520,7 +520,7 @@ TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
     if (of.glow > 0) s.base(still, P::Emission, constant({of.glow, of.glow, of.glow}));
     s.base(moves, P::BaseColor, constant({of.moves[0], of.moves[1], of.moves[2]}));
     s.base(moves, P::Translation, expr({(s.b.time() * of.far).id, s.b.constant(0).id, s.b.constant(1).id}));
-    s.light();  // that casts no shadow, so that nothing is measured
+    light_of(s, s.light()).casts_shadows = false;  // so that nothing is measured, not of what shines either
     if (of.turns_red) s.tween(still, P::BaseColor, s.frames(40), constant({.5, .5, .5}), constant({1, 0, 0}));
     s.t().root = s.frames(80);
     const auto b = build(s);
