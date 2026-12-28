@@ -73,7 +73,7 @@ One frame of 1920x1080 by itself, everything made from nothing, took 6.7 to 18.6
 
 - **The mist's price is gone with `c12/air-blur-54`.** Before it, a frame with haze under an open shutter is eight whole pictures, each with its own light. With it the haze costs 24 ms.
 - **The wood's own 609 ms:** the sky's light on the leaves 332 (`sky_light` 146, `sky_mirror` 101, `sky_now` 70); drawing the leaves 198, five times a frame, since the blur wants the opening and the closing of the shutter and what lies under each; the sun's shadows 51; all the rest 28.
-- **Nearly all of it is paid because something moves.** A frame in which nothing does is shown again. What the camera alone costs, without wind, isn't measured yet.
+- **Nearly all of it is paid because something moves.** A frame in which nothing does is shown again. What the camera alone costs, without wind, is the next thing to measure (the package is built, `w1-54-walk`): near 634 ms, and the sky's light asked for anew in every frame is the whole matter; far less, and it is what moving copies cost. The measuring itself is in [the crowd's study](../ledgers/2026-12-28-3d-picture-study-crowd.md), sections 6 and 7.
 
 So what would help any planted ground most is the sky's light on leaves: they are small, thousands of them share a pixel's neighbourhood, and each asks for its own. After it comes drawing them fewer times for the blur.
 
