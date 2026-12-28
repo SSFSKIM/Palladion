@@ -18,6 +18,7 @@ struct V3 {
   float x = 0, y = 0, z = 0;
   float operator[](int k) const { return k == 0 ? x : k == 1 ? y : z; }
   void set(int k, float v) { (k == 0 ? x : k == 1 ? y : z) = v; }
+  bool operator==(const V3&) const = default;
 };
 inline V3 operator+(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 inline V3 operator-(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }

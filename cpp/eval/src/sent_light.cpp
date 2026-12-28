@@ -294,6 +294,31 @@ struct HashOnce {
   }
 };
 
+/// A body's box as what carries it has it.
+struct Carried {
+  V3 mid;
+  std::array<V3, 3> half{};  // from the middle to a face, along each of its own axes
+  float shows = 1;           // how much of it is there where all of that is, 0 to 1
+  static Carried of(const Bounds& box, const Mat4& to, float shows) {
+    Carried out{.shows = shows};
+    std::array<double, 3> mid{to[12], to[13], to[14]};
+    for (std::size_t c = 0; c < 3; ++c) {
+      const double at = (box.min[c] + box.max[c]) / 2, half = (box.max[c] - box.min[c]) / 2;
+      for (std::size_t r = 0; r < 3; ++r) mid[r] += to[4 * c + r] * at;
+      out.half[c] = {float(to[4 * c] * half), float(to[4 * c + 1] * half), float(to[4 * c + 2] * half)};
+    }
+    out.mid = {float(mid[0]), float(mid[1]), float(mid[2])};
+    return out;
+  }
+  bool operator==(const Carried&) const = default;
+};
+/// A node whose place or presence may be another at another frame, and the bodies that stand by it as ever. `bones`: a surface that a rig bends.
+struct Lead {
+  std::uint32_t node = 0;
+  bool bones = false;
+  std::vector<Carried> bodies;
+};
+
 class Gatherer {
  public:
   Gatherer(const ir::Container& package, const SceneEvaluator& evaluator, unsigned threads, const ir::Blobs* blobs, const OpenSurfaceAnswers& answers, const SceneSays* says)
@@ -369,7 +394,7 @@ class Gatherer {
         const std::size_t c = f - from;
         if (!cuts) out.moved[f] = changes[c].moved;
         jumps[f] = changes[c].jumps(c ? &changes[c - 1] : nullptr, c + 1 < changes.size() ? &changes[c + 1] : nullptr) ||
-                   leaps(c ? &stood[c - 1] : nullptr, stood[c], stood[c + 1], c + 2 < stood.size() ? &stood[c + 2] : nullptr);
+                   watch.leaps(c ? &stood[c - 1] : nullptr, stood[c], stood[c + 1], c + 2 < stood.size() ? &stood[c + 2] : nullptr);
       }
     });
     for (std::size_t f = 1; f < jumps.size(); ++f)
@@ -521,11 +546,49 @@ class Gatherer {
     const EvaluatedScene now = evaluator_.evaluate(evaluator_.grid().frame_start(0));
     if (!placed_) at(0, now);  // the origin
     for (const std::uint32_t i : surfaces_) stands_.push_back({float(now.nodes[i].world[12] - origin_[0]), float(now.nodes[i].world[13] - origin_[1]), float(now.nodes[i].world[14] - origin_[2])});
-    // The copies that a table's rows place are not looked at one by one.
-    for (const std::uint32_t i : surfaces_)
-      if (e_.nodes[i].copied < 0 && !e_.nodes[i].stood_for) leapers_.push_back({i, now.nodes[i].local_bounds});
+    carried(now);
     if (cuts) surfaces_.clear();
   }
+  /// What may leap, by what carries it: the nearest node at or above a body whose own place or presence may ever be another. A scene has few of
+  /// those, however many bodies hang on each. Of the surfaces that one rig bends the largest stands for all; the copies that a table's rows
+  /// place are not looked at.
+  void carried(const EvaluatedScene& now) {
+    std::vector<char> goes(e_.nodes.size(), 0);
+    for (const std::uint32_t s : e_.static_plan.maybe)
+      if (const EvalStep& step = e_.order[s]; step.kind == EvalStep::Kind::Property && places(step.property)) goes[step.node] = 1;
+    std::map<std::uint32_t, std::size_t> at;  // of leads_
+    std::map<std::uint32_t, std::pair<double, std::uint32_t>> bent;  // by the rig: the largest that it bends, and how large that is
+    const auto carries = [&](std::uint32_t i) -> std::vector<Carried>& {
+      const auto [found, first] = at.try_emplace(i, leads_.size());
+      if (first) leads_.push_back({i, false, {}});
+      return leads_[found->second].bodies;
+    };
+    for (const std::uint32_t i : surfaces_) {
+      if (e_.nodes[i].copied >= 0 || e_.nodes[i].stood_for) continue;
+      const Bounds& box = now.nodes[i].local_bounds;
+      if (const auto& skin = e_.nodes[i].skin) {
+        double square = now.nodes[i][P::Visible][0] != 0 ? 1e6 : 0;  // one that is seen goes before what it follows
+        for (std::size_t a = 0; a < 3 && !box.empty(); ++a) square += (box.max[a] - box.min[a]) * (box.max[a] - box.min[a]);
+        auto& largest = bent.try_emplace(skin->rig_node, -1., i).first->second;
+        if (square > largest.first) largest = {square, i};
+        continue;
+      }
+      if (box.empty()) continue;
+      Mat4 to{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+      float shows = 1;
+      for (std::int32_t n = std::int32_t(i); n >= 0; n = e_.nodes[std::size_t(n)].parent) {
+        const NodePrep& p = e_.nodes[std::size_t(n)];
+        if (goes[std::size_t(n)] || p.ordered || p.glyph || !p.layout.empty() || !p.travels.empty() || !takes_room(p.part)) {
+          carries(std::uint32_t(n)).push_back(Carried::of(box, to, shows));
+          break;
+        }
+        to = multiply(now.nodes[std::size_t(n)].local, to);
+        shows *= p.stood_for || now.nodes[std::size_t(n)][P::Visible][0] == 0 ? 0.f : float(now.nodes[std::size_t(n)][P::Opacity][0]);
+      }
+    }
+    for (const auto& [rig, one] : bent) leads_.push_back({one.second, true, {}});
+  }
+  static bool places(P p) { return std::ranges::find(kTransformProps, p) != std::end(kTransformProps) || p == P::Visible || p == P::Opacity || p == P::Order || p == P::Choice; }
   /// The camera, the lights and all that they go by.
   std::vector<char> lit_by() const {
     std::vector<char> out(e_.nodes.size(), 0);
@@ -548,14 +611,11 @@ class Gatherer {
     std::vector<char> out = steps_of(lit_by());
     if (!e_.clip_graph || e_.clip_graph->steps().waits.empty()) {  // nothing reads anything: by itself and what it hangs on
       std::vector<char> stands(e_.nodes.size(), 0);
-      for (const auto& [i, box] : leapers_)
-        for (std::int32_t n = std::int32_t(i); n >= 0 && !stands[std::size_t(n)]; n = e_.nodes[std::size_t(n)].parent) stands[std::size_t(n)] = 1;
+      for (const Lead& l : leads_)
+        for (std::int32_t n = std::int32_t(l.node); n >= 0 && !stands[std::size_t(n)]; n = e_.nodes[std::size_t(n)].parent) stands[std::size_t(n)] = 1;
       for (std::size_t s = 0; s < out.size(); ++s) {
         const EvalStep& step = e_.order[s];
-        const auto one_of = [&](std::span<const P> these) { return std::ranges::find(these, step.property) != these.end(); };
-        if (stands[step.node] && (step.kind == K::Transform || step.kind == K::Paint || (step.kind == K::Geometry && e_.nodes[step.node].skin) ||
-                                  (step.kind == K::Property && (one_of(kTransformProps) || one_of(kPaintProps) || step.property == P::Choice))))
-          out[s] = 1;
+        if (stands[step.node] && (step.kind == K::Transform || step.kind == K::Paint || (step.kind == K::Geometry && e_.nodes[step.node].skin) || (step.kind == K::Property && places(step.property)))) out[s] = 1;
       }
       return out;
     }
@@ -565,9 +625,9 @@ class Gatherer {
     const auto wants = [&](std::uint32_t q) {
       if (!std::exchange(seen[q], char(1))) stack.push_back(q);
     };
-    for (const auto& [i, box] : leapers_) {
-      wants(graph.position[step_index(i, K::Transform)]), wants(graph.position[step_index(i, K::Paint)]);
-      if (e_.nodes[i].skin) wants(graph.position[step_index(i, K::Geometry)]);
+    for (const Lead& l : leads_) {
+      wants(graph.position[step_index(l.node, K::Transform)]), wants(graph.position[step_index(l.node, K::Paint)]);
+      if (l.bones) wants(graph.position[step_index(l.node, K::Geometry)]);
     }
     while (!stack.empty()) {
       const std::uint32_t q = stack.back();
@@ -604,7 +664,7 @@ class Gatherer {
   }
   /// Of the surfaces only those are gathered from here on that something may change of while no more than `written` is another.
   void moving(std::span<const char> written) {
-    std::erase_if(leapers_, [&](const auto& x) { return !written[x.first]; });
+    std::erase_if(leads_, [&](const Lead& l) { return !written[l.node]; });
     std::erase_if(surfaces_, [&](std::uint32_t i) {
       const NodePrep& p = e_.nodes[i];
       if (written[i] || !p.cut_by.empty() || p.shader >= 0) return false;
@@ -683,30 +743,33 @@ class Gatherer {
   }
 
  private:
-  /// Where the bodies stand at a frame, as far as a leap of theirs goes.
+  /// Where what carries the bodies stands at a frame, as far as a leap of theirs goes.
   struct Stood {
     struct One {
-      V3 at;            // the middle of its box
-      float size = 0;   // the box's diagonal, in the world
+      std::array<V3, 3> turn;  // columns, from the node's units into the world's
+      V3 at;
       float shows = 0;  // how much of it is there, 0 to 1
+      Carried bent;     // the body itself, where bones carry it
+      bool operator==(const One&) const = default;
     };
-    std::vector<One> bodies;  // by leapers_
+    std::vector<One> leads;  // by leads_
     V3 eye;
     float tall = 1;  // what the picture is high, at a metre; `lens` false: at any distance
     bool lens = true;
   };
   Stood stood(const Eye& eye, const EvaluatedScene& scene) const {
-    Stood out{.bodies = {}, .eye = eye.from, .tall = std::max(std::sqrt(dot(eye.down, eye.down)), 1e-6f), .lens = eye.lens};
-    out.bodies.reserve(leapers_.size());
-    for (const auto& [i, box] : leapers_) {
-      const EvaluatedNode& n = scene.nodes[i];
-      const Bounds b = world_bounds(e_.nodes[i].skin ? n.local_bounds : box, n.world);
+    Stood out{.leads = {}, .eye = eye.from, .tall = std::max(std::sqrt(dot(eye.down, eye.down)), 1e-6f), .lens = eye.lens};
+    out.leads.reserve(leads_.size());
+    for (const Lead& l : leads_) {
+      const EvaluatedNode& n = scene.nodes[l.node];
+      const Mat4& m = n.world;
       Stood::One one;
-      double square = 0;
-      std::array<double, 3> mid{};
-      for (std::size_t a = 0; a < 3; ++a) mid[a] = (b.min[a] + b.max[a]) / 2 - origin_[a], square += (b.max[a] - b.min[a]) * (b.max[a] - b.min[a]);
-      if (!b.empty() && std::isfinite(square)) one = {{float(mid[0]), float(mid[1]), float(mid[2])}, float(std::sqrt(square)), n.visible ? std::clamp(float(n.opacity), 0.f, 1.f) : 0.f};
-      out.bodies.push_back(one);
+      for (std::size_t c = 0; c < 3; ++c) one.turn[c] = {float(m[4 * c]), float(m[4 * c + 1]), float(m[4 * c + 2])};
+      one.at = {float(m[12] - origin_[0]), float(m[13] - origin_[1]), float(m[14] - origin_[2])};
+      one.shows = n.visible ? std::clamp(float(n.opacity), 0.f, 1.f) : 0.f;
+      if (l.bones && n.local_bounds.empty()) one.shows = 0;
+      else if (l.bones) one.bent = Carried::of(n.local_bounds, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, 1);
+      out.leads.push_back(one);
     }
     return out;
   }
@@ -714,20 +777,40 @@ class Gatherer {
   /// Whether a large body can't have come from where it stood at `a` to where it stands at `b` by moving: more than half of it comes or goes
   /// at once, or its way is longer than half its box's diagonal, and either is far more than beside. What begins to move goes on as fast, so
   /// it is none. A small one's leap is none either: a mirror shows it wrongly for a frame, but over few pixels.
-  static bool leaps(const Stood* before, const Stood& a, const Stood& b, const Stood* after) {
+  bool leaps(const Stood* before, const Stood& a, const Stood& b, const Stood* after) const {
+    struct Seen {
+      V3 at;           // the middle of its box
+      float size = 0;  // the box's diagonal, in the world
+      float shows = 0;
+    };
     const auto size = [](V3 v) { return std::sqrt(dot(v, v)); };
-    const auto way = [&](const Stood::One& x, const Stood::One& y) { return x.shows > 0 && y.shows > 0 ? size(y.at - x.at) + std::fabs(y.size - x.size) : 0; };
-    const auto comes = [](const Stood::One& x, const Stood::One& y) { return std::fabs(y.shows - x.shows); };
-    const auto seen = [&](const Stood& in, const Stood::One& x) { return x.shows > 0 ? x.size / (in.tall * (in.lens ? std::max(size(x.at - in.eye), 1e-3f) : 1)) : 0; };
-    for (std::size_t i = 0; i < b.bodies.size(); ++i) {
-      const Stood::One &x = a.bodies[i], &y = b.bodies[i];
-      const float gone = way(x, y), there = comes(x, y);
-      const bool far = gone > .5f * std::max(x.size, y.size), other = there > .5f;
-      if ((!far && !other) || std::max(seen(a, x), seen(b, y)) < kLarge) continue;
-      float moved = 0, came = 0;
-      for (const auto& [p, q] : {std::pair{before, &a}, std::pair{&b, after}})
-        if (p && q) moved = std::max(moved, way(p->bodies[i], q->bodies[i])), came = std::max(came, comes(p->bodies[i], q->bodies[i]));
-      if ((far && gone > Change::kJump * moved) || (other && there > Change::kJump * came)) return true;
+    const auto by = [](const Stood::One& l, V3 v) { return l.turn[0] * v.x + l.turn[1] * v.y + l.turn[2] * v.z; };
+    const auto body = [&](const Stood& in, std::size_t l, std::size_t k) {
+      const Stood::One& one = in.leads[l];
+      const Carried& c = leads_[l].bones ? one.bent : leads_[l].bodies[k];
+      V3 wide;
+      for (const V3& half : c.half) {
+        const V3 w = by(one, half);
+        wide = wide + V3{std::fabs(w.x), std::fabs(w.y), std::fabs(w.z)};
+      }
+      const Seen out{by(one, c.mid) + one.at, 2 * size(wide), one.shows * c.shows};
+      return finite(out.at) && std::isfinite(out.size) ? out : Seen{};
+    };
+    const auto way = [&](const Seen& x, const Seen& y) { return x.shows > 0 && y.shows > 0 ? size(y.at - x.at) + std::fabs(y.size - x.size) : 0; };
+    const auto comes = [](const Seen& x, const Seen& y) { return std::fabs(y.shows - x.shows); };
+    const auto large = [&](const Stood& in, const Seen& x) { return x.shows > 0 && x.size >= kLarge * in.tall * (in.lens ? std::max(size(x.at - in.eye), 1e-3f) : 1); };
+    for (std::size_t l = 0; l < leads_.size(); ++l) {
+      if (a.leads[l] == b.leads[l]) continue;
+      for (std::size_t k = 0; k < (leads_[l].bones ? 1 : leads_[l].bodies.size()); ++k) {
+        const Seen x = body(a, l, k), y = body(b, l, k);
+        const float gone = way(x, y), there = comes(x, y);
+        const bool far = gone > .5f * std::max(x.size, y.size), other = there > .5f;
+        if ((!far && !other) || (!large(a, x) && !large(b, y))) continue;
+        float moved = 0, came = 0;
+        if (before) { const Seen p = body(*before, l, k); moved = way(p, x), came = comes(p, x); }
+        if (after) { const Seen q = body(*after, l, k); moved = std::max(moved, way(y, q)), came = std::max(came, comes(y, q)); }
+        if ((far && gone > Change::kJump * moved) || (other && there > Change::kJump * came)) return true;
+      }
     }
     return false;
   }
@@ -809,7 +892,7 @@ class Gatherer {
   /// Another that only watches, about the same origin.
   Gatherer(const Gatherer& of, Watching)
       : package_(of.package_), evaluator_(of.evaluator_), e_(of.e_), threads_(1), blobs_(of.blobs_), says_(of.says_), answers_(of.answers_), left_by_(of.left_by_), watching_(true), aspect_(of.aspect_), placed_(of.placed_), origin_(of.origin_),
-        surfaces_(of.surfaces_), lights_(of.lights_), lamps_(of.lamps_), shines_(of.shines_), strong_(of.strong_), bounding_(of.bounding_), stands_(of.stands_), leapers_(of.leapers_) {}
+        surfaces_(of.surfaces_), lights_(of.lights_), lamps_(of.lamps_), shines_(of.shines_), strong_(of.strong_), bounding_(of.bounding_), stands_(of.stands_), leads_(of.leads_) {}
 
   Move move(const Mat4& m) const {
     Move out;
@@ -1467,7 +1550,7 @@ class Gatherer {
   std::map<const void*, HashOnce> held_;  // of its shapes and pictures
   std::map<std::uint32_t, std::size_t> bounding_;  // by the first Surface of a body that is cut: how many bound it
   std::vector<V3> stands_;  // while frames are only watched: where the surfaces are at the first
-  std::vector<std::pair<std::uint32_t, Bounds>> leapers_;  // and which may leap, with their boxes then, in their own units
+  std::vector<Lead> leads_;  // and what carries them
   std::vector<std::unique_ptr<Shape>> shapes_;  // all of them stay: an instant's bodies name them
   std::vector<Shape*> fresh_;
   std::map<std::pair<std::uint32_t, ir::Hash>, Shape*> posed_;  // by the node, and what its pose follows
