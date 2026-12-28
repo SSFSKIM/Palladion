@@ -326,7 +326,7 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
     EXPECT_EQ(t.fill(), nullptr);  // what a surface gets of one is measured, as it takes the colour of what stands in its way
     if (t.sent()) got[stated] = sent_at(*t.sent(), {0, 0, -5}, {0, 0, 1});
   }
-  const auto sky = ir::to_light(kDaylightColor), mine = ir::to_light({1, .5, .25});
+  const auto sky = ir::to_light(kDaylightColor), mine = ir::to_light(std::array<double, 3>{1, .5, .25});
   for (std::size_t k = 0; k < 3; ++k) {
     EXPECT_NEAR(got[0][k], kDaylight * 8 / std::numbers::pi * sky[k], 1e-3);
     EXPECT_NEAR(got[1][k], mine[k], 1e-3);
