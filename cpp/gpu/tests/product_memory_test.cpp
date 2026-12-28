@@ -397,6 +397,28 @@ TEST(ProductMemory, PressureFreesWhatHoldsNoProduct) {
     EXPECT_EQ(f.t->textures().live, 1u);
 }
 
+// While the system is short of memory what is kept stays only beside what the limit leaves, and nothing is made ahead.
+TEST(ProductMemory, ASystemShortOfMemoryGetsBackWhatIsKeptPastTheLimit) {
+    Fixture f(72 * MiB);
+    auto frame = f.busy();
+    std::vector<std::shared_ptr<Product>> p;
+    for (int i = 0; i < 7; ++i) p.push_back(f.make({bytes(10 * MiB)}));
+    p.resize(3);
+    p.push_back(f.make({bytes(16 * MiB)}));
+    EXPECT_EQ(f.mem().held, 86 * MiB);
+    f.t->systemMemory(detail::SystemMemory::Warning);
+    EXPECT_EQ(f.mem().held - f.mem().leaving, 66 * MiB);
+    EXPECT_EQ(f.d().makeAhead(f.b(), {{bytes(1)}}), 0u);
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.live(), 66 * MiB);
+    const uint64_t at = f.made();
+    for (int i = 0; i < 2; ++i) p.push_back(f.make({bytes(10 * MiB)}));
+    EXPECT_EQ(f.made(), at) << "served from what stayed";
+    EXPECT_EQ(f.mem().kept, 0u);
+    f.t->systemMemory(detail::SystemMemory::Normal);
+    EXPECT_EQ(f.d().makeAhead(f.b(), {{bytes(1)}}), 4 * MiB);
+}
+
 TEST(ProductMemory, MakeAheadMakesWhatTheNextOnesWouldMiss) {
     Fixture f(256 * MiB);
     const std::vector<ComponentDesc> next{bytes(64 * KiB), image(2048, 2048), image(2048, 2048), bytes(100 * KiB), bytes(12 * MiB)};
