@@ -645,6 +645,63 @@ TEST(LitGpu, AnImageOfALayerIsItsNumbers) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Rays are asked by a surface's own normal, and of a lamp behind that they say nothing, which reads as all of its light. So where a lamp
+// gives the bare surface nothing it gives none to the relief of an image or of a coat that leans towards it either.
+TEST(LitGpu, ALampBehindASurfaceGivesItsReliefNothing) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  using Kind = schema::SurfaceMapKind;
+  Meshes meshes;
+  const auto leaning = [&](std::uint8_t x, std::uint8_t y) {
+    std::vector<std::uint8_t> px;
+    for (int i = 0; i < 16; ++i) px.insert(px.end(), {x, y, 200, 255});
+    flatbuffers::FlatBufferBuilder fb;
+    fb.Finish(schema::CreateImageDataDirect(fb, 4, 4, &px));
+    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
+    const auto h = ir::blake3(b);
+    meshes.bytes[h].assign(b.begin(), b.end());
+    return h;
+  };
+  const std::array ways{leaning(228, 128), leaning(28, 128), leaning(128, 228), leaning(128, 28)};
+  for (const Kind kind : {Kind::Normal, Kind::CoatNormal}) {
+    Reader read(*dev, kind == Kind::CoatNormal);
+    const auto draw = [&](const ir::Hash* image, U shares, std::vector<Pixel>& out) {
+      read(dressed(meshes, {.formula = true}, {}, [&, image](scene::Draw3& d) {
+             if (d.kind != scene::Draw3::Kind::Kernel) return;
+             if (kind == Kind::CoatNormal) d.layers = std::make_shared<const scene::SurfaceLayers>(scene::SurfaceLayers{.coat = 1, .coat_roughness = .5f});
+             if (!image) return;
+             scene::SurfaceMap m;
+             m.kind = kind, m.image = *image, m.to_image = {1, 0, 0, -1, 0, 1};
+             d.maps.push_back(m);
+           }), meshes, {.shares = shares}, out);
+    };
+    U behind = 0, shines = 0, leant = 0;
+    for (U lamp = 0; lamp < 2; ++lamp) {
+      std::vector<Pixel> bare[2];
+      ASSERT_NO_FATAL_FAILURE(draw(nullptr, kNone, bare[0]));
+      ASSERT_NO_FATAL_FAILURE(draw(nullptr, kLamp + lamp, bare[1]));
+      for (const ir::Hash& way : ways) {
+        std::vector<Pixel> worn[2];
+        ASSERT_NO_FATAL_FAILURE(draw(&way, kNone, worn[0]));
+        ASSERT_NO_FATAL_FAILURE(draw(&way, kLamp + lamp, worn[1]));
+        for (std::size_t i = 0; i < bare[0].size(); ++i) {
+          if (bare[0][i].count != 1 || worn[0][i].count != 1) continue;
+          double of[2]{};
+          for (U c = 4; c < 7; ++c)
+            of[0] = std::max(of[0], std::abs(double(bare[1][i].samples[0][c]) - bare[0][i].samples[0][c])), of[1] = std::max(of[1], std::abs(double(worn[1][i].samples[0][c]) - worn[0][i].samples[0][c]));
+          if (of[0] == 0) ++behind, shines += of[1] > .01;
+          else leant += std::abs(of[1] - of[0]) > .05 * of[0];
+        }
+      }
+    }
+    std::printf("[lit] relief of %s: %u places that a lamp is behind, at %u of them it shines; elsewhere %u differ by it\n", kind == Kind::Normal ? "an image" : "a coat", behind, shines, leant);
+    EXPECT_GT(behind, 1000u);
+    EXPECT_GT(leant, 1000u) << "the relief doesn't show";
+    EXPECT_LE(shines, behind / 500);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
   PLD_GPU_OPEN(dev, tk::options());
   const Meshes meshes;
