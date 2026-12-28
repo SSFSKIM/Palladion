@@ -139,9 +139,9 @@ set_tests_properties(pld_daemon_jobs_loop_test pld_daemon_jobs_loop_fault_test
 pld_test(pld_daemon_gpu_test_guard_test SOURCES tests/gpu_test_guard_test.cpp)
 target_link_libraries(pld_daemon_gpu_test_guard_test PRIVATE pld_gpu_test_guard)
 set_tests_properties(pld_daemon_gpu_test_guard_test PROPERTIES ENVIRONMENT "PALLADION_LOAD_CEILING=;PALLADION_LOAD_STOP=")
-if(APPLE)
+if(APPLE)  # the API's checks alone: beside the shader checks they allow a kernel half its group memory, and the 2D front's take more
   set_tests_properties(pld_daemon_jobs_gpu_test PROPERTIES ENVIRONMENT
-    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 
 # A contact sheet's cells against the box filter's definition: no device, no daemon.
