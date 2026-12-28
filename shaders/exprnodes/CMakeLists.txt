@@ -3,7 +3,7 @@
 # whose numbers reach a picture (tools/shaders/CMakeLists.txt says why); the present renderer's build of the same source
 # (shaders/expr) may fuse, and no test holds the two to the same bytes: each is held to the formula on the CPU.
 set(_old "${CMAKE_SOURCE_DIR}/shaders/expr")
-set(_sources "${_old}/expr_interp.slang" "${_old}/expr_seam.slang")
+set(_sources "${_old}/expr_interp.slang" "${_old}/expr_seam.slang" "${CMAKE_CURRENT_SOURCE_DIR}/expr_folds.slang")
 set(_gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
 add_custom_command(
   OUTPUT "${_gen}/exprnodes_fused.slang"

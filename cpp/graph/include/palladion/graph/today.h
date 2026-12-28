@@ -73,8 +73,9 @@ struct TodayRoots {
   bool lit = false;
   /// The width and height of the two views that `two_views` takes, margin and all, where they are nodes of their own
   /// (view3d::ShutterData, made with `wide`): engine.shutter.lookup draws the frame then, `lit` or not, over
-  /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself.
+  /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself, but no frame that has lines.
   std::array<std::uint32_t, 2> wide{};
+  std::uint32_t margin = 0;  // how much of that lies past each side of the picture, for a frame that has lines
   /// Where `lit`: adds, for the view over `surfaces`, an engine.surfaces, the nodes that say how much of each lamp arrives
   /// there (cpp/render/shadows), in the order engine.lit3d reads them. The view is that of a step of the 3D section, and
   /// what arrives is of that step alone or, `whole`, the mean over all of them: where only lamps change, and for `wide`,
@@ -100,6 +101,7 @@ struct TodayRoots {
   struct Placed {
     std::uint32_t how = 0, opaque = ~0u, sheer = ~0u;
     std::vector<Input> casts;
+    bool once = false;  // ask only at places not already seen by another view of this shutter
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
@@ -138,12 +140,11 @@ struct TodayRoots {
   /// A frame that is measured, not shown: engine.meter's numbers are in the place of its picture (render/view3d/meter.h),
   /// before its effects and its finish. Asked for without two views.
   bool measured = false;
-  /// Not 0: the 3D is drawn with all of its light, by so many samples a pixel over the whole shutter (cpp/render/traced), in one
-  /// view that `traced` adds. The frame is then described with all_light, and none of what stands for that light is asked for.
-  std::uint32_t samples = 0;
-  /// Of its sums, the first so many: a part of the picture, which nobody is shown (cpp/render/source/sums.h). ~0: all of them.
-  std::uint32_t sums = ~0u;
-  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas)> traced{};
+  /// Not 0: the 3D is drawn with all of its light, as the first so many of its sums have it (cpp/render/traced, source/sums.h), in one
+  /// view over the whole shutter that `traced` adds. The frame is then described with all_light, and none of what stands for that light is
+  /// asked for.
+  std::uint32_t sums = 0;
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, const std::vector<Input>& textures)> traced{};
   /// The pictures of the views that the frame shows (scene::ViewUse), those of the overlay in the order that its paints count them: each a graph
   /// of its own frame, whose contexts follow one another from 1 on.
   struct View {
@@ -192,8 +193,8 @@ struct Seen {
   Params what{};
   std::vector<Input> surfaces{};
   std::vector<Input> cards{};
-  /// The picture itself, where it holds the pictures of the frame's lines, which are in none of the views (engine.shutter.lookup.lined).
-  Input lined = Input::absent();
+  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn).
+  std::vector<Input> lined{};
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. Of a frame without 3D only

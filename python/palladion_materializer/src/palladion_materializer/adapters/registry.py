@@ -13,6 +13,16 @@ def default_adapters(config: Config, store: BlobStore, remote: Any) -> list[Adap
     from .mock import MockAdapter
 
     out: list[Adapter] = [MockAdapter(store, account_label=config.account_label("mock") or "mock:local")]
+    from .recipes import Recipes
+
+    out.append(Recipes(store, config.home))
+    from .library import PolyHaven
+
+    out.append(PolyHaven(store))
+    if config.card is not None:
+        from .open_models import OpenModels
+
+        out.append(OpenModels(store, config.card, config.account_label("open")))
     key = config.key_file("openrouter")
     if key is not None:
         from ..relay import Relay
