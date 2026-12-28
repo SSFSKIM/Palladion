@@ -49,3 +49,8 @@ fix = "Ask for more grain (--light-grain), or make the light easier to find: a l
 severity = "warning"
 summary = "In a picture with all of its light (--light all) a surface's own colour is above 1, so that it would send back more light than comes to it. It is drawn as the script says where it is seen, and what it sends on to other things is held at all the light that comes. The message names the surface."
 fix = "Give the surface a colour of at most 1 in each channel, and make it brighter by its lamps; or give it light of its own (emission) where it is meant to shine."
+
+[CLEAR_SOLIDS_NOT_BENT]
+severity = "warning"
+summary = "The scene has something of glass, water, ice or a gem (clear=), and the device that made this picture doesn't follow light through it yet, as a Mac doesn't. It has its true shape and stands where it should, but what lies behind it is seen straight, as through a thin film, and lamps throw no light through it. A film of the scene made on a render host with an NVIDIA GPU bends it."
+fix = "Judge what is clear on a picture from a render host with an NVIDIA GPU. For the rest of the scene this one will do."
