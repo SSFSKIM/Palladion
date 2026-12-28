@@ -69,6 +69,13 @@ For the 55th, on `c5/glow`. The form, its proof and its numbers: `spikes/glow/GL
 3. The light, matte, into `engine.lit3d`; then the fill's columns apart (its holder makes the two parts on the 53rd's first head). Pictures against exact light: the study's eight scenes, unchanged.
 4. Tiles, fresh places, kept light. 5. Wide lobes. 6. Blur, 4K, see-through fronts. 7. Mac.
 
-**Not there yet, though the picture could show it:** a glow behind clear glass (its rays ask what is opaque alone), the glow's light on surfaces painted by an author's own shader, and the blur's mean over a glow that itself moves.
+**Not there yet, though the picture could show it:**
+
+- What lies behind or inside a clear solid, what an author's own shader paints, mirrored things and cards have the measured light of glows, which has no sharp shadows.
+- Blur asks at the shutter's middle, so the shadow of a glow that itself moves fast has one place in a blurred frame.
+- A tube so thin that a cell is thicker than it is (5 mm in a room) lights as a line of cells: right in sum, coarse close by.
+- Hair, fur and mist aren't lit by cells. Both can ask the same tree: `shaders/cells` knows nothing of who asks.
+- More than about 16 thousand glowing bodies share cells, by where they stand.
+- Solids that carry one of the ready materials (`materials` table) have their glow by their shader's kernel, one compile for each; one kernel over the table would do for all.
 
 **Not sure yet:** map directions in the world's frame under a body that turns (the study's only went straight); g that differs by body inside one tree, whether a line shows where two meet.
