@@ -108,7 +108,7 @@ struct Room : eval::test::Package {
     } else if (sheet == Mesh) {
       const U n = solid({-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, {0, 1, 2, 0, 2, 3}, false);
       base(n, P::BaseColor, constant({decoded(s.colour[0]), decoded(s.colour[1]), decoded(s.colour[2])}));
-      base(n, P::Roughness, constant({1})), base(n, P::Metalness, constant({0})), base(n, P::Specular, constant({0}));  // a card's light is diffuse alone
+      base(n, P::Roughness, constant({1})), base(n, P::Metalness, constant({0})), base(n, P::Specular, constant({1}));  // as paper is
       if (s.opacity < 1) base(n, P::Opacity, constant({s.opacity}));
       stand(n), base(n, P::Scale, constant({4, 2.5, 1}));
     }
@@ -212,7 +212,7 @@ class Sheets : public ::testing::Test {
     return o;
   }
   // `past`: the most pixels that may be off by more than 12 codes, where the mesh's own rays are few. Its soft edges are the coarser of the
-  // two, and what is rough reflects other colours a little more strongly than what is flat paint: exact() is what holds a card to the truth.
+  // two: exact() is what holds a card to the truth.
   void like_a_mesh(const Shot& s, const std::string& name, double mean, double past) {
     const auto card = draw(s, Room::Card, true, name + "-card"), mesh = draw(s, Room::Mesh, true, name + "-mesh");
     Shot bare = s;
@@ -361,10 +361,10 @@ TEST_F(Sheets, WithoutShadowsShowWhatTheirPathsDo) {
 }
 TEST_F(Sheets, HaveTheShadowsThatAMeshHas) {
   const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 3, .25}}};
-  like_a_mesh({.bars = column}, "column", 1, .008);
-  like_a_mesh({.lamps = {{{.5, .6, 0}, 4, .3}}, .bars = column}, "wide lamp", 1.2, .012);
-  like_a_mesh({.bars = column, .turn = .9}, "turned", 1, .006);
-  like_a_mesh({.lamps = {{{.5, .6, 0}, 3}, {{-.3, -.8, 0}, 2, .05}}, .bars = column}, "two lamps", 1.2, .01);
+  like_a_mesh({.bars = column}, "column", .1, .003);
+  like_a_mesh({.lamps = {{{.5, .6, 0}, 4, .3}}, .bars = column}, "wide lamp", .5, .015);
+  like_a_mesh({.bars = column, .turn = .9}, "turned", .25, .005);
+  like_a_mesh({.lamps = {{{.5, .6, 0}, 3}, {{-.3, -.8, 0}, 2, .05}}, .bars = column}, "two lamps", .1, .002);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 // And what the things about them send on, sharp and with a shutter, whose cards are lit by a node of their own.
