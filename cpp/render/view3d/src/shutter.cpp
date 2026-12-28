@@ -1604,6 +1604,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   }
   ways = views > 1 && std::ranges::any_of(changing, [&](U draw) { return f.source->scene3->draw(draw).translucent; });
   parts |= ways;
+  if (std::getenv("PALLADION_NO_PARTS")) parts = ways = false;  // TRIAL
 }
 
 void register_shutter(Registry& r, const ShutterOptions& with) {
