@@ -7,6 +7,9 @@
 static const uint kNotAskedBits = 1022u;
 static const float kNotAsked = float(kNotAskedBits) * (1.0 / 1023.0);
 bool3 notAsked(uint w) { return bool3((w & 1023u) == kNotAskedBits, (w >> 10 & 1023u) == kNotAskedBits, (w >> 20 & 1023u) == kNotAskedBits); }
+// What was found of a lamp, which must not be taken for that number.
+float3 shareSaid(float3 v) { return select(uint3(saturate(v) * 1023.0 + 0.5) == kNotAskedBits, float3(1.0), v); }
+float shareSaid(float v) { return shareSaid(float3(v)).x; }
 struct LampShare {  // one engine.lamp_shares' product
     uint* rest;                               // of pixels' other surfaces, by Surface::index
     DescriptorHandle<Texture2D<uint>> first;  // of their first
