@@ -25,10 +25,12 @@ P.Act(eve, {2: {"back": {"against": crate, "pushes": .9, "moves": True}}})      
 ## What it is made of
 
 1. **Skin** (of a part): some two dozen places round the drawings there, as expressions that go with the figure's bending, so that the farthest of them one way is as far as the outline goes there. A **head** that turns shows another outline from each side: its skin is a table over its turn (`Round`), read by the turn and the tilt that a pose says. The body of a figure drawn from several sides has the skin of its side drawing, foreshortened as it is turned, and lies on nothing as it faces us.
-2. **Face** (of a thing): the straight side that is toward the part where the contact begins; an act looks for it where it will have the part by then, not where that is as the act begins.
+2. **Face** (of a thing): the straight side that is toward the part where the contact begins, found again each time it comes there (`_sides_come_to`), so who walks round a wall lies on its other side; an act looks for it
+   where it will have the part by then, not where that is as the act begins. An edit of the thing before the first play goes into its outline, and the side goes with it (`_as_edited`).
 3. **The face between two figures** is a line found anew on every frame: of the ways in which the two parts lie to each other the one in which most is between them. One who leans on somebody that leans on nobody goes by where that one is. Two backs that lean on each other both come to the line in the middle, as their poses alone would have them. His head on her shoulder and hers on his head: he, whose support is nearer to its own hips, goes by her as she would be without him, and she by him as he is.
 4. **The body answers.** Of all ways to bring the skin to the face the one that costs least, in closed form (weighted least squares, looked at three times): to lean from the feet is cheap, to shift the hips without leaning dear, to bend back and neck dearer; each contact one condition, across the face only. The feet stay, the hips go no farther from them than the legs reach, what stands on the back beyond the part rights itself by seven tenths. The pose is what the body wants, the contact what it can't avoid.
-5. **What else would go into the thing keeps off it**: the arms, and a head that has no contact of its own just then, for each thing it rests on.
+5. **What else would go into the thing keeps off it**: the arms, and a head that has no contact of its own just then, for each thing it rests on. An arm that is raised past the straight way to a wall can't be kept out of it all
+   the while by any turn: it goes past before the wall in some frames (`_goes_past`, by the pose alone), and so does one that a pose has point straight at it.
 6. **When the support goes away** the part stays with it as far as the legs let it, and past that stands by itself again as the pose has it, over a stretch of the way. It doesn't fall: a fall is a pose.
 
 **The contact has the last word over the way of moving**: a pushed act that goes past its stop, a lagging chain, a breath may slide or press and never go through, for all of them are in the place that is mended.
@@ -44,6 +46,9 @@ Everything is a formula of the frame, without memory, but what `moves`, whose wa
 
 ## Where it ends
 
+- **What a script reads of a thing that `moves`** is right after acts, poses set at once and plays that go one way. One that goes there and back within one play (`there_and_back`) has shoved it farther in the film than a line
+  after it reads. A motion of the thing's own comes into the shove a frame late. A thing that shrinks to nothing under a contact isn't provided for.
+- **Which side of a thing is found from where the poses of the act have the part.** Who walks round it in the same play as the contact begins is on the side where the play began.
 - **A thing doesn't answer unless `moves` is said.** The door is opened by the author, or by a value that both read; he stays on it. What belongs to another figure goes by that one's feet and poses.
 - **Only what a pose names lies on a thing**, and what keeps off it does so from that thing alone. A body does not keep off the furniture by itself.
 - **It is the picture's outlines that touch.** A cheek pressed to a pane that lies between us and the face has no outline there; that flattening is a drawing's.
