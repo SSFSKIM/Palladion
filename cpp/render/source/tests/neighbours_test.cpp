@@ -156,13 +156,20 @@ TEST_F(Neighbours, AFramesBytesAreTheSameHoweverItIsAskedFor) {
   std::map<std::string, U> works;
   const std::vector<Bytes> all = drawn(scene, frames(0, n), Positions::Frames, &works);
   ASSERT_EQ(all.size(), x.size());
-  // A record by what a frame shows and the set of its place, once for all who read it.
+  // A record by what a frame shows and the set of its place, once for all who read it; and for a frame outside the scene one of
+  // the frame's own under a set that is free.
   std::set<std::pair<double, std::int64_t>> records;
   for (std::int64_t f = 0; f < n; ++f) {
-    records.insert({x[std::size_t(f)], f % graph::kRecordSets});
-    const auto from = frames_beside(*scene, f);
-    for (std::size_t k = 0; k < from.size(); ++k)
-      records.insert({x[std::size_t(from[k] == graph::kNoFrame ? f : from[k])], (f + graph::kRecordOffsets[k] + graph::kRecordSets) % graph::kRecordSets});
+    std::set<std::int64_t> own{f % graph::kRecordSets};
+    std::size_t none = 0;
+    for (const std::int64_t at : frames_beside(*scene, f)) {
+      none += at == graph::kNoFrame;
+      if (at == graph::kNoFrame) continue;
+      if (x[std::size_t(at)] == x[std::size_t(f)]) own.insert(at % graph::kRecordSets);
+      records.insert({x[std::size_t(at)], at % graph::kRecordSets});
+    }
+    for (std::int64_t k = 0; none; ++k) none -= own.insert(k).second;
+    for (const std::int64_t k : own) records.insert({x[std::size_t(f)], k});
   }
   EXPECT_EQ(works[graph::kRecord], records.size()) << "each record is drawn once for all the frames that read it";
   EXPECT_EQ(works[kReader], U(n));

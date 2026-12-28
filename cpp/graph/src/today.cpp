@@ -397,10 +397,14 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
   };
   const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
+  // Where nothing changes in the shutter but the shaders' numbers, and light perhaps, a pixel has the same surfaces at every step. They
+  // are found once then, and so is what arrives at them where the light holds; each step shades them with its own numbers.
+  const bool stand = steps3 > 1 && scene::moving_steps(d) > 1 && scene::placing_steps(d) == 1;
+  const bool alike = stand && scene::light_steps(s3) == std::size_t(1);
   if (has3d && roots.traced) v3[0] = roots.traced(b, surfaces, worn_textures());
   else if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
-      const Params what = view_params(k);
+      const Params what = view_params(k), found = stand ? view_params(0) : what;
       if (!roots.card_steps.empty()) {
         const auto& step = roots.card_steps.at(k);
         cards = read_cards(step.kept, step.drawn);
@@ -416,11 +420,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       }
       // What lies over the opaque things is held against their raster, and an edge is cleaned from it.
       const bool over = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
-      const NodeRef seen = b.add(over || clean ? "engine.surfaces.drawn" : "engine.surfaces", what, {surfaces});
-      const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
-      auto [shares, around] = arriving(seen, step, lamps_alone);
+      const NodeRef seen = b.add(over || clean ? "engine.surfaces.drawn" : "engine.surfaces", found, {surfaces});
+      const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k), under = alike ? 0 : step;
+      auto [shares, around] = arriving(seen, under, lamps_alone);
       std::array<std::vector<Input>, 3> front;
-      if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, what, step, lamps_alone);
+      if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, found, under, lamps_alone);
       std::vector<Input> made, clear;
       if (!worn.empty()) made = materials(false, what, seen, shares, around, 0, lamps_alone), clear = through(false, what, seen, front, 0, lamps_alone);
       auto mirror = mirrored(seen, shares, around, made, step, what[2].u, lamps_alone);
