@@ -87,7 +87,8 @@ Most most(const Light& a, const Light& b, bool held = false) {
     for (std::size_t c = 0; c < 3; ++c) {
       const auto code = [&](double x) { return reference::encode(held ? std::max(x, 0.) : x); };
       const double d = std::abs(code(a.px[i][c]) - code(b.px[i][c])) * 255;
-      if (!(d <= m.codes)) m = {d, i};
+      if (std::isnan(d)) return {d, i};
+      if (d > m.codes) m = {d, i};
     }
   return m;
 }
@@ -139,6 +140,27 @@ TEST(FinishGpu, EqualsItsReference) {
     std::printf("[finish]   in two halves: %.3f, at (%zu, %zu): %g %g %g | %g %g %g\n", h.codes, h.at % c.width, h.at / c.width, got.px[h.at][0], got.px[h.at][1], got.px[h.at][2], twice.px[h.at][0], twice.px[h.at][1], twice.px[h.at][2]);
     // A channel below 0 is 0 as soon as another passes white, by a hair here: grain then shows on it.
     EXPECT_LE(h.codes, c.output == ir::OutputTransform::Rec709 ? 2.0 : 1.0);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Every half from 0 to 1 as a grey: whatever share of the contrast goes to colours, it has none to give to.
+TEST(FinishGpu, AGreyIsAGreyAtEveryShare) {
+  PLD_GPU_OPEN(dev, tk::options());
+  World w{*dev, {}};
+  Light l(160, 96);
+  for (U i = 0; i < l.px.size(); ++i) l.px[i].fill(reference::half_value(i));
+  FinishShot s;
+  s.light = &l;
+  s.finish.contrast = 1.175f, s.finish.pivot = 0.214f, s.finish.saturation = 1.075f;
+  s.frame.bits = 24;
+  s.prepare();
+  const Light by_channels = w.light(s);
+  for (const float share : {0.f, 0.35f}) {
+    s.finish.contrast_color = share;
+    s.prepare();
+    const Most m = most(by_channels, w.light(s));
+    EXPECT_LE(m.codes, 0.01) << share << " at the half " << m.at;
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

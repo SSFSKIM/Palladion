@@ -470,8 +470,8 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
           }
         // As bright, of the colour that it was, which pales where a channel would come out above all of these.
         const auto shown = [&](const Rgb3& c) { return luma({std::max(c[0], 0.), std::max(c[1], 0.), std::max(c[2], 0.)}); };
-        if (const double before = shown(was), now = shown(v); before > 1e-6) {
-          const double own = std::max({was[0], was[1], was[2]}) * now / before, most = std::max({v[0], v[1], v[2]});
+        if (const double before = shown(was), most = std::max({v[0], v[1], v[2]}), now = std::min(shown(v), most); before > 1e-6) {  // a grey's sum could round to above its channels
+          const double own = std::max({was[0], was[1], was[2]}) * now / before;
           const double keeps = own > most ? (most - now) / (own - now) : 1;
           for (std::size_t c = 0; c < 3; ++c) v[c] = std::lerp(now + keeps * (was[c] * now / before - now), v[c], double(f.contrast_color));
         }

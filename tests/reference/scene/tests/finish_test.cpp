@@ -240,6 +240,11 @@ TEST(ExactFinish, CornersGradeAndBend) {
                         Kept{{6, 2, 0.5}, {6.020597, 1.999926, 0.492174}, {6.099232, 1.980349, 0.454554}, {6.039522, 2.417387, 1.059087}}}) {
     near(graded(none, k.light), k.none, 1.5e-6, "colours stay"), near(graded(third, k.light), k.third, 1.5e-6, "a third of it"), near(graded(none, k.light, kPq), k.pq, 1.5e-6, "colours stay, on PQ");
   }
+  for (int i = 0; i <= 4096; ++i) {  // a grey stays that grey, though its brightness is a sum that rounds
+    const double g = i / 4096.;
+    const Vec all = graded(film(), {g, g, g});
+    near(graded(none, {g, g, g}), all, 1e-12, "a grey"), near(graded(third, {g, g, g}), all, 1e-12, "a grey, a third of it");
+  }
   struct Bent {
     Vec light, ordinary, pq;
   };

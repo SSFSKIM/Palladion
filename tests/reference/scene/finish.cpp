@@ -280,7 +280,7 @@ Vec graded(const Finish& f, const Vec& light, double peak) {
     });
     Vec own = made;
     const auto shown = [](const Vec& c) { return luminance(each(c, [](double v) { return std::max(v, 0.0); })); };
-    if (const double from = shown(x), y = shown(made); from > 0.000001) {
+    if (const double from = shown(x), y = std::min(shown(made), top(made)); from > 0.000001) {  // a grey's sum could round to above its channels
       own = x * (y / from);
       if (const double held = top(made), most = top(own); most > held) own = Vec{y, y, y} + (own - Vec{y, y, y}) * ((held - y) / (most - y));
     }

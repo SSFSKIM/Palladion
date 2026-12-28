@@ -153,8 +153,10 @@ def graded(x, contrast=1, around=0.18, saturation=1, kept=1, darks=(0, 0, 0), li
         odds = (s / (1 - s)) ** contrast * (q / (1 - q)) ** (1 - contrast)
         each = np.where(inner, decode(top * odds / (1 + odds)), x)
         was, now = (np.maximum(x, 0) @ LUMA)[..., None], (np.maximum(each, 0) @ LUMA)[..., None]
+        held = each.max(-1, keepdims=True)
+        now = np.minimum(now, np.maximum(held, 0))  # a grey's sum could round to above its channels
         own = np.where(was > 1e-6, x * now / np.where(was > 1e-6, was, 1), each)
-        most, held = own.max(-1, keepdims=True), each.max(-1, keepdims=True)
+        most = own.max(-1, keepdims=True)
         own = np.where(most > held, now + (own - now) * (held - now) / np.where(most > held, most - now, 1), own)
         x = own + kept * (each - own)
     elif contrast < 1:
@@ -206,8 +208,8 @@ def own(page):
     def check(what, value, want):
         nonlocal worst
         off = np.abs(np.asarray(value) - numbers(want)).max()
-        worst = max(worst, off)
-        if off > 6e-7: print(f"{what}: {value} and not {want}")
+        worst = max(worst, off if off == off else math.inf)
+        if not off <= 6e-7: print(f"{what}: {value} and not {want}")
     square = lambda side, colour: [(0.8 - side / 2, 0.5 - side / 2, 0.8 + side / 2, 0.5 + side / 2, colour)]
     for r, near in got["glow"]:
         check("glow " + r, spread(np.array([0.8 + float(r)]), np.array([0.5]), 1.6, (0, 0, 0), square(0.01, (12, 8, 3)), 1, 0.28, 0.15)[0, 0], near)
@@ -224,6 +226,8 @@ def own(page):
         check("kept 0 " + x, graded(v, **FILM, kept=0), none), check("kept .35 " + x, graded(v, **FILM, kept=0.35), third), check("kept 0 on PQ " + x, graded(v, **FILM, kept=0, P=PQ), pq)
     for x, *outs in got["bend"]:
         for output, want in zip(("sRGB", "Display P3", "PQ"), outs): check(f"bend {output} {x}", bent(numbers(x), output), want)
+    greys = np.repeat(np.linspace(0, 1, 4097)[:, None], 3, axis=1)  # each stays that grey, though its brightness is a sum that rounds
+    for kept in (0, 0.35): check(f"greys at {kept}", (graded(greys, **FILM, kept=kept) - graded(greys, **FILM)).ravel(), "0")
     for l, spread_, sdr, pq in got["place"]:
         v, T = numbers(l), numbers(spread_)
         for P, want in ((1.0, sdr), (PQ, pq)):
