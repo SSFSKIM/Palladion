@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/gpu/fills.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
@@ -701,8 +702,10 @@ class LinesOnTheGpu : public ::testing::Test {
     if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
-  /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn.
-  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false, const std::shared_ptr<Solids>& solids = nullptr) {
+  /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn. `on`: another device.
+  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false, const std::shared_ptr<Solids>& solids = nullptr,
+                   gpu::Device* on = nullptr) {
+    gpu::Device* const device = on ? on : LinesOnTheGpu::device;
     out.assign(std::size_t(3) * s.shape.width * s.shape.height, 0);
     Drawing drawing(s);
     ir::Diagnostics d;
@@ -1297,6 +1300,30 @@ std::vector<Strand> plane(U pieces) {
   return {over, grid, axes, ticks, curve, under};
 }
 
+/// Axes that lie on lines of the grid itself, whose pieces end elsewhere than theirs.
+TEST_F(LinesOnTheGpu, AnAxisLiesOverTheLineOfAGridThatItLiesOn) {
+  const D3 at{0, 0, 0}, right{.985, -.117, .05}, on{.12, .72, -.684};
+  const auto line = [&](Strand& l, D2 a, D2 b, U many) {
+    const double id = l.ids.empty() ? 0 : l.ids.back() + 1;
+    for (U k = 0; k <= many; ++k) {
+      const double t = double(k) / many;
+      l.from.push_back(at + (a[0] + t * (b[0] - a[0])) * right + (a[1] + t * (b[1] - a[1])) * on), l.ids.push_back(id);
+    }
+  };
+  Strand grid{.px = 1.5}, axes{.px = 3};
+  for (int k = -9; k <= 9; ++k) line(grid, {.36 * k, -3.24}, {.36 * k, 3.24}, 6), line(grid, {-3.24, .36 * k}, {3.24, .36 * k}, 6);
+  line(axes, {-3.24, 0}, {3.24, 0}, 8), line(axes, {0, -3.24}, {0, 3.24}, 8);
+  grid.colour = {.8, .08, .04}, axes.colour = {.05, .5, .9}, grid.cap = axes.cap = S::LineCap::Butt;
+  Shot s;
+  s.strands = {grid, axes};
+  const Off o = against(s, "axes-on-grid");
+  EXPECT_LT(o.mean, 4);
+  EXPECT_LT(o.bad, o.pixels / 20);
+  s.steps = 8, s.camera = {.6, .2, 0};
+  const Off m = against(s, "axes-on-grid-motion");
+  EXPECT_LT(m.mean, 4);
+  EXPECT_LT(m.bad, m.pixels / 20);
+}
 TEST_F(LinesOnTheGpu, OfTwoThatTouchTheLaterLiesOver) {
   for (const U pieces : {16u, 1u}) {
     Shot s;
@@ -1591,6 +1618,39 @@ TEST_F(LinesOnTheGpu, BehindATintedPane) {
   EXPECT_LT(against(s, "tinted").mean, 5);
 }
 
+/// A line of light behind lit glass looks the same where one that is shown as it is goes by behind it.
+TEST_F(LinesOnTheGpu, OfLightBehindLitGlassBeforeOneThatIsShown) {
+  const auto shot = [](bool another) {
+    Shot s;
+    s.steps = 8;
+    const auto stands = [&](double x0, double y0, double x1, double y1, double z, D3 c, double alpha) {
+      const D3 a = seen_at(s.shape, x0, y1, z), b = seen_at(s.shape, x1, y1, z), d = seen_at(s.shape, x0, y0, z);
+      s.panels.push_back({.at = a, .u = b - a, .v = d - a, .colour = c, .alpha = alpha, .lit = true});
+    };
+    stands(-20, -20, 180, 110, 12, {.5, .55, .6}, 1), stands(20, 5, 130, 85, 7, {.35, .45, .55}, .3);
+    s.strands.push_back({.from = {seen_at(s.shape, 4, 43, 9), seen_at(s.shape, 156, 47, 9)}, .px = 8, .colour = {.6, .25, .08}, .light = true});
+    for (const double x : another ? std::vector{150., 60., 95.} : std::vector{150.}) {
+      Strand l{.from = {seen_at(s.shape, x, 5, 10), seen_at(s.shape, x - 8, 85, 10)}, .px = 3, .colour = {1, .65, .07}};
+      l.to = moved(l.from, [](D3 p) { return p + D3{.4, 0, 0}; });
+      s.strands.push_back(l);
+    }
+    return s;
+  };
+  std::vector<std::uint8_t> alone, over;
+  ASSERT_NO_FATAL_FAILURE(draw(shot(false), alone, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(shot(true), over, nullptr, true));
+  const Shape size;
+  int most = 0;
+  for (U x = 30; x < 120; ++x)
+    for (int y = int(43 + x / 38.) - 1; y <= int(43 + x / 38.) + 1; ++y)
+      for (U c = 0; c < 3; ++c) {
+        const std::size_t i = (std::size_t(y) * size.width + x) * (alone.size() / (std::size_t(size.width) * size.height)) + c;
+        most = std::max(most, std::abs(int(alone[i]) - int(over[i])));
+      }
+  std::printf("behind-lit-glass             most %d\n", most);
+  EXPECT_LE(most, 2);
+}
+
 /// Under what lies over the picture for a part of the shutter, a line shows for what it does in the rest of it.
 TEST_F(LinesOnTheGpu, UnderWhatIsThereForAPartOfTheShutter) {
   Shot s;
@@ -1792,13 +1852,34 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
   EXPECT_LT(most, 12);
 }
 
-TEST_F(LinesOnTheGpu, InMist) {
+Shot in_mist() {
   Shot s = crossing(true, 1);
   s.panels.resize(2);
   s.panels.push_back({seen_at(s.shape, -20, 110, 12), seen_at(s.shape, 180, 110, 12) - seen_at(s.shape, -20, 110, 12), seen_at(s.shape, -20, -20, 12) - seen_at(s.shape, -20, 110, 12), {.05, .05, .08}});
   s.mist = .09;
   for (U k = 0; k < s.strands.size(); k += 2) s.strands[k].light = false, s.strands[k].colour = {.9, .7, .2};
-  EXPECT_LT(against(s, "mist").mean, 6);
+  return s;
+}
+TEST_F(LinesOnTheGpu, InMist) { EXPECT_LT(against(in_mist(), "mist").mean, 6); }
+
+/// Nothing of a frame is what lay in memory that nobody wrote: among cards and with a glow, blurred both ways, and in mist.
+TEST_F(LinesOnTheGpu, ShowNothingThatNobodyWrote) {
+  const gpu::Fills fills;
+  PLD_GPU_OPEN(filled, fills.on(gpu::testkit::options()));
+  Shot glows = among_cards(true, 8);
+  glows.bloom = .3;
+  const Shot mist = in_mist();
+  for (const auto& [name, shot, views] : {std::tuple<const char*, const Shot*, bool>{"two views", &glows, true}, {"eight steps", &glows, false}, {"in mist", &mist, false}}) {
+    const gpu::FillsJudged j = fills.judge([&] {
+      std::vector<std::uint8_t> out;
+      draw(*shot, out, nullptr, views, nullptr, filled.get());
+      if (HasFatalFailure()) throw std::runtime_error("it was not drawn");
+      return std::string(out.begin(), out.end());
+    });
+    EXPECT_EQ(j.text(), "") << name;
+    std::printf("%s, %zu slots filled three ways\n", name, j.slots);
+  }
+  EXPECT_TRUE(gpu::testkit::noErrors(*filled));
 }
 
 /// Scenes that nobody chose.

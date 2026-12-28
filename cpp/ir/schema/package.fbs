@@ -131,7 +131,8 @@ enum PropertyId : ushort {
   SampleTime = 61,    // 1: of a Table, a SampledField or a Surface of a SampledMesh, the seconds along its samples, the first
                       // at 0. Unread where a table or a field has none. Of a Footage, the seconds along it, its first frame at 0; stated
                       // nowhere, of one that is a generated clip's, its slot's own clock (table Footage)
-  Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
+  Strength = 62,      // 1: of a Density, how much of it there is (Density says of what); of a Pin, how firmly it holds, 0: it has let go,
+                      // and at most 1. Base 1; below 0 counts as 0
   Shade = 63,         // 3: of a FormPaint, sRGB-encoded: what the place that no light reaches keeps of its colour. Base 1, 1, 1
   // Of a FrameFinish (which says what they are); every one but BloomFrom, ContrastAround and Exposure is held to 0 and more.
   Bloom = 64,         // 1: the share of the light that a lens scatters, at most 1. Base 0
@@ -182,6 +183,12 @@ enum PropertyId : ushort {
   InsideShare = 95,   // 1: of a Surface that names an Inside, how much of its matte part is light that comes from in there, held to
                       // [0, 1]; the rest is matte. Skin has some where hair, nails and a shirt in the same mesh have none. A cut
                       // face lies inside, and has nothing of it. Base 1
+  // Of what acts on a simulation (Bake).
+  Velocity = 96,      // 3: of a Wind, metres a second in the space it lies in; of a Vent, along its own axes. Base 0
+  Gusts = 97,         // 1: of a Wind, how much of its speed comes and goes in lumps that the air carries along. Below 0 counts as 0. Base 0
+  Slack = 98,         // 1: of a Pin, metres that a point may be from its place before the pin pulls. Below 0 counts as 0. Base 0
+  Heat = 99,          // 1: of a Vent, how much hotter than the air what comes out of it is, kelvin. Base 0
+  Outward = 100,      // 1: of a Vent, metres a second at which it comes out on all sides, away from the skin. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -867,10 +874,15 @@ enum FormShape : ubyte {
   Capsule = 0,  // a ball drawn from one mark to another, its radius and height going from the one's to the other's
   Swell = 1,    // z (1 - d^2 / r^2)^3 added to what is there, d the distance from its mark: a cheek, or a hollow where z < 0
   Picture = 2,  // heights from a picture of numbers, added to its mark's z
+  Plane = 3,    // alone in its Form: a plane in the space the drawing shows
 }
 
 /// A piece of a Form. `from` and `to` are places in the form's list of marks; a ball has one mark twice, a Swell and a
 /// Picture have `from` alone (a Picture only its z). One whose mark has a radius below 0 isn't there.
+/// A Plane has no radii. Its `from` is (n, r), n of length 1 towards the eye, and n . P + r = 0. As a paint's form,
+/// `to` is (e, k, 0), e the place that the eye stands 1/k before (k = 0: infinitely far). At q in the drawing,
+///   z = -(n.xy . q + r) / (n.z - k n.xy . (q - e)),   P = (q - z k (q - e), z).
+/// The divisor is held above 0: past the horizon the plane is as far away as can be. Strokes move P along the plane.
 table FormPiece {
   shape:FormShape (id: 0);
   from:uint (id: 1);
@@ -971,23 +983,62 @@ table FormPaint {
   shadow_spread:double (id: 10);
   torn:double (id: 11);  // 0 to 1
   ground:uint = 4294967295 (id: 12);  // a Form as `form` is, over the same places: what a caster that `lies` lies on; none: `form`
+  /// For a form other than a Plane: a Form of one Plane facing us, n = (0, 0, 1), in the space that holds it, its
+  /// parent's. With s = 1 + k r a place (q, height) stands at (e + s (q - e), -r + s height) in that space.
+  stands:uint = 4294967295 (id: 13);
 }
 
 /// What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says
 /// where they lie, and how much there is of them: its own Opacity and LayerOpacity, and those above it that aren't above the
 /// user too. A mask or a clip takes nothing from it. One that isn't Visible, has no area, or has a number that is not finite
-/// casts nothing; so does the user itself, and what casts with the Form that the user is lit by. It may lie in another layer,
-/// as a lamp may.
+/// casts nothing; so does the user itself, and what casts with the Form that the user is lit by, but for a picture of either. It may
+/// lie in another layer, as a lamp may.
 /// One that `lies` goes over what it shades wherever it is moved: its marks' heights count from the ground there, the highest
 /// that FormPaint.ground stands within a mark's radius of it, 0 where it is lower or none. Each capsule is lifted at both its
 /// marks by as much more as the ground stands over the line between its heights at the two, so that one that lies on the rim at
 /// both ends does not go through the middle.
+/// What is as flat as paper takes it by what it covers: `picture`, the SoftPicture of `node`, tinted (but for glass, below) and no inverse, whose blur is how soft
+/// its shadow's edge is. What it is of counts by what it covers, not by its light: in it a FormPaint stands for its surface alone, without
+/// lights and casters. So `node` may be the user, or hold it. It lies `height` over the node's plane, or where it `lies` that high over each
+/// place that it shades, as hair does over a brow: in the units of the space that the node stands in, its parent's, so that a shutter that is
+/// scaled shut stays where it is. A place takes what the picture has where the way from there to the
+/// lamp goes through it, less towards the shadow's reach, where it is less than the shadow's softness away and where the lamp comes down to
+/// it, and nothing past that. What is thick down to what it lies on, as hair is, lets no light in under it however low the lamp is: its
+/// shadow goes no farther than `far` along the form, in the units of `height` (0: as far as the lamp has it go), and grows to that as the lamp
+/// goes down. A leaf, a railing, a fringe.
+/// `inverse`: it takes what the picture leaves, 1 less that, and all where the picture ends: a wall about a window, the rim of a hollow by
+/// the user's own outline. The shadow's reach doesn't count for it, past which a wall doesn't begin to let light by; a far lamp as low as
+/// the form's plane sends nothing through it; and one that has no area lets nothing by.
+/// One that names its `lamp` takes that lamp alone, a FormLamp of the paint's, and all of it that it covers: neither a light's LightShadowed
+/// nor the shadow's reach nor how near it lies makes it less. Blinds before the moon don't darken the candle in the room.
+/// Such a one stands over all of the form: with a `height` above 0, a place that is higher takes the lamp as right under it, and one at 0,
+/// an opening's rim, leaves alone what comes out of it. As an `inverse` its picture may have its own colours, not tinted, as glass has: what
+/// comes through is less by them, red, green and blue each, between what the place is without that light and with it.
 table FormCaster {
   node:uint = 4294967295 (id: 0);  // a node of 2D
   form:uint = 4294967295 (id: 1);  // a Form in that node's coordinates; none: that of the fill that the node now draws
   raise:double (id: 2);            // added to its marks' heights, in the units of the form that it casts on
-  filled:bool (id: 3);             // it is there as far as its fill is: times its FillOpacity. Only of a Path
+  filled:bool (id: 3);             // it is there as far as its fill is: times its FillOpacity. Only of a Path, and not by a picture, which has that in it
   lies:bool (id: 4);
+  picture:uint = 4294967295 (id: 5);  // in place of `form`
+  height:double (id: 6);
+  lamp:uint = 4294967295 (id: 7);  // with `picture`: a FormLamp; none: all of them
+  inverse:bool (id: 8);            // with `picture`
+  far:double (id: 9);
+  /// A Form of one Plane in its parent's space. Its `to` begins four marks: three rows m0, m1, m2, and
+  /// (much, crisp, gains, clear). A place H in the sheet is drawn at
+  ///   (m0 . (H, 1), m1 . (H, 1)) / d,   d = m2 . (H, 1).
+  /// A capsule's marks stand where they are drawn, z along n from there, z and radius both times d. A picture
+  /// is read where the way from P to the lamp meets the sheet, only between the two (with a lamp and height above
+  /// 0, at P itself where P is past the sheet). Either takes much of what it would. With a lamp and its own
+  /// colours, without inverse, a picture of alpha a and straight colour g takes much a (1 - clear g) by channel.
+  stands:uint = 4294967295 (id: 10);
+  /// Of a sheet's picture: further SoftPictures of the same node, each more blurred than the last. At H read
+  /// between them by a blur of max(crisp, gains |H - P|) / d, and over the pixel where it covers more.
+  softer:[uint] (id: 11);
+  /// A tinted picture on a sheet, with a lamp and no inverse: it takes that lamp alone but with the shadows
+  /// that name none, so that LightShadowed counts once for all of them together.
+  shadow:bool (id: 12);
 }
 
 /// A light of the FormPaint it lies under.
@@ -1058,6 +1109,17 @@ table ShaderSampler {
   wrap_v:TextureWrap (id: 3);
 }
 
+/// A field of a shader's Params that is a formula of the shader's own arguments (palladion.shader's Formula1 to Formula4): the rule by
+/// which the scene's things go too, so that it is said once. `formula` gives 1 to 4 numbers, of Param 0 to `takes` - 1, which are what the
+/// shader asks it at, in order. It reads nothing of the scene: what of it changes with time or with other nodes are its Params from
+/// `takes` on, values of the shader as any other, which ShaderValue children give by the name `<field>.given`, element by element. So
+/// they are worked out once a frame, in 64 bits, and the formula is one text whatever they do.
+table ShaderFormula {
+  field:string (id: 0);
+  takes:ubyte (id: 1);     // 1 to 4
+  formula:ExprRef (id: 2);
+}
+
 /// A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
 /// definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
 /// another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers; and of a Matter
@@ -1084,6 +1146,8 @@ table Shader {
   /// Of a PaintedSurface the Light nodes, each a Directional, a Rectangle or a Ball, of which it is told apart; as many as its type
   /// says. Else none.
   lamps:[uint] (id: 9);
+  formulas:[ShaderFormula] (id: 10);  // by field, unique; a field of that kind without one is not given
+  formula_key:Hash256 (id: 11);       // of `formulas`, by which its row in Baked.shaders is found: the build's; absent for none
 }
 
 /// (Or a value of an Inside, which says of what.)
@@ -1366,6 +1430,10 @@ table Rig {
   inputs:[uint] (id: 1);        // which of the program's inputs are told, ascending; every other is at rest
   values:ExprRef (id: 2);       // an output for each of them; absent where none is told
   readings:[RigReading] (id: 3);  // what may be read of it (ReadChannel.RigNumber); in turn they are all of the program's outputs
+  /// Which of `inputs` (its number among the program's) says how far the figure is from its rest, where its bones lie as its meshes were made: 0 there,
+  /// and 1 as all the others say. A bake that brings figures from their rest (Bake.from_rest) takes it from 0 on to what it is told;
+  /// a figure without one stands in its first pose from the start, for no other input says where its rest is.
+  rest:uint = 4294967295 (id: 4);
 }
 /// Some of a rig's numbers that are read together: of a bone its place (3), its turn (a quaternion, w first) and its size (3).
 table RigReading {
@@ -1694,7 +1762,7 @@ table Light {
 /// it grows instead. So it is the same at every distance and size of the picture, and in a longer lens the same light on a smaller
 /// piece of the sky. A drawing may lie under it, which stands for it in a scene without a camera or with layers in the world, where
 /// the Point is nothing; in any other the drawing is.
-enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6, Point = 7 }
+enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6, Point = 7, Gas = 8 }
 
 /// What a Cloud is made of: a ball of mist for each row of a Table that is there, in the node's own space, with heads on the
 /// surface that they have in common (docs/doperpowers/specs/2026-12-24-c12-densities-design.md, "A cloud, exactly"). What a
@@ -1727,10 +1795,29 @@ table CloudOf {
   seed:Vec3 (id: 19);                 // which place of the noise, each 0 to 1
 }
 
+/// What a Gas is made of: how much of it is where, at moments that follow each other (palladion/ir/field_block.h). It lies
+/// in the scene, whose places those are, wherever its node stands: that is where it comes out. Between two of them what is at a place is followed along the flow that they hold, as a SampledField's.
+/// Before the first it is the first and after the last the last.
+table GasOf {
+  samples:[GasMoment] (id: 0);        // one at least
+  sample_step:long (id: 1);           // flicks from one to the next, over 0; the first is at the scene's time 0
+  low:Vec3 (id: 2);                   // where all of them lie; neither: nothing is in any
+  high:Vec3 (id: 3);
+}
+table GasMoment {
+  bricks:uint (id: 0);                // an index into ScenePackage.blobs
+  low:Vec3 (id: 1);                   // where what is in it lies; neither: nothing is
+  high:Vec3 (id: 2);
+  fastest:Vec3 (id: 3);               // the most that anything in it goes along each axis, a second
+  // What its file's head says too, for who plans a picture without the file:
+  cell:float (id: 4);                 // metres, of level 0; over 0 where something is in it
+  thickest:float (id: 5);             // the largest optical depth a metre, or more; 0: nothing is in it
+}
+
 /// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 /// Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
 /// mode Screen does. A cloud's is what a thick piece of it sends back of even light, up to 1, and one that is DisplayReferred is
-/// lit by nothing and has that colour. Strength is how many times as thick its mist is as CloudOf has it, Opacity fades it as
+/// lit by nothing and has that colour. Strength is how many times as thick its mist is as CloudOf has it, or a gas its moments, Opacity fades it as
 /// one picture, and by its Age its balls rise, each in its time, and fray away. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 /// were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
 /// It casts no shadow, nothing casts one on it, and no 2D content is under it but a Point's.
@@ -1746,6 +1833,7 @@ table Density {
   high:Vec3 (id: 6);
   detail:double = 1 (id: 7);  // of a Cloud too
   cloud:CloudOf (id: 8);      // of a Cloud, which has it
+  gas:GasOf (id: 9);          // of a Gas, which has it
 }
 
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -1929,6 +2017,191 @@ table Lines {
   ground:uint = 4294967295 (id: 19);
 }
 
+/// Air that moves, everywhere: how fast is its Velocity, and its Gusts. It draws nothing; what gives way to it is what names it.
+/// It turns by itself, in lumps that go along with it: two things in one wind feel the same gust, one after the other.
+table Wind {
+  lumps:double = 1.5 (id: 0);     // metres, the size of the largest
+}
+
+/// What holds some points of a thing to something, by its Strength and its Slack. It draws nothing, and what it holds, and to
+/// what, stands where it is named (BakePin): so that one pin may let go of several things at once.
+table Pin {}
+
+enum VentForm : ubyte { Ball = 0, Disc = 1, Box = 2 }
+
+/// Where smoke comes out, at its Velocity and its Outward speed, as hot as its Heat, and as thick as its Strength, of what the
+/// solver calls thick: at 0 nothing does. It draws nothing. Its form is filled, in its own space.
+table Vent {
+  form:VentForm (id: 0);
+  size:Vec3 (id: 1);              // a Ball's radius; a Disc's, and half its height along z; half a Box's edges
+  unrest:double = 0.25 (id: 2);   // how much of its speed comes and goes
+}
+
+union BakeSolver { ClothSolver, GasSolver, StiffSolver }
+
+/// A simulation: something each of whose moments follows from the one before, worked out once and kept
+/// (docs/doperpowers/specs/2026-12-25-bakes.md). It draws nothing. What is drawn are the nodes that it gives, whose samples are as
+/// an author's own; a frame reads those and never this. The script writes each with one sample, the start, and the build puts
+/// those in their place that have been worked out so far. After the last of them a thing holds still.
+///
+/// Step n leads from moment n - 1 to moment n; `settle` of them come before sample 0, at the moments before `begin`.
+table Bake {
+  solver:BakeSolver (id: 1);      // the numbers that hold for the whole run
+  reads:[BakeRead] (id: 2);       // what of the scene acts on it
+  space:uint = 4294967295 (id: 3);  // the node in whose space the samples lie; 0xFFFFFFFF: the scene
+  carry:double = 1 (id: 4);       // how much of that space's own motion the thing feels, from 0 to 1
+  gravity:Vec3 (id: 5);           // metres a second squared, in the scene
+  begin:long (id: 6);             // flicks of the scene at sample 0
+  step:long (id: 7);              // flicks from one moment to the next, over 0
+  steps:uint (id: 8);             // after sample 0. The build writes it: as many as the scene is long; the script may say 0
+  settle:uint (id: 9);            // before it
+  moments:ubyte = 1 (id: 10);     // into how many equal parts a step is cut, at whose ends the scene is read
+  gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts, or tables
+  metres:double = 1 (id: 15);     // in one of the scene's units: what a solver works with is metres
+  from_rest:bool (id: 16);        // in `settle` the figures that it touches or hangs from go from their rest, as their rigs have it, to their first pose
+  with:uint = 4294967295 (id: 17);  // of a cloth: the Bake of the stiff bodies in whose run it is worked out, as they push each other, step by step alike; 0xFFFFFFFF: by itself
+  draft:bool (id: 14);            // its points lie further apart than what it is made of asks: a look at its large shapes, of which no finished video is made
+  // Written by the build.
+  run:Hash256 (id: 12);           // the name of the start, by which the store lists what was worked out
+  done:uint (id: 13);             // samples that are there; all are at steps + 1
+}
+
+union BakeInput { BakeWind, BakePin, BakeBody, BakeVent }
+
+/// One thing that a run reads of the scene, at its moments: what it is to the solver says its kind.
+table BakeRead {
+  what:BakeInput (id: 1);
+  to:uint = 4294967295 (id: 2);   // for which of Bake.gives, by its place there; 0xFFFFFFFF: all
+}
+
+table BakeWind { node:uint (id: 0); }  // a Wind
+
+/// Points that are held, each to the place that it has at the first moment, which goes along with a node. Of stiff bodies: rows of a
+/// table that it gives, each of which goes with its `lead` for as long as the Pin's Strength is over 0.
+table BakePin {
+  node:uint (id: 0);              // a Pin
+  points:ResourceRef (id: 1);     // a RowList of points as the mesh counts them, none twice. A point in two pins is the first one's
+  with:uint = 4294967295 (id: 2);  // the node that the places go along with; 0xFFFFFFFF: the run's own space. One that goes with a thing of the run that it is worked
+                                  // out `with`: what pulls at the places pulls that thing
+  /// Or the places lie on `with`, a Surface that may bend, and go as it does there: each is that share (`shares`, three a point) of
+  /// three of its points (`among`, three a point, as its mesh counts them).
+  among:ResourceRef (id: 3);      // a RowList
+  shares:ResourceRef (id: 4);     // ColumnData, singles
+  far:ResourceRef (id: 5);        // ColumnData, singles: of each point, how many metres it may be from its place before it is held; absent: 0
+}
+
+/// What it can't go through and doesn't move: a Surface, as the scene moves it, whether or not it is seen. Of a mesh that is closed it stays
+/// outside; of an open one on the side on which it is. Or a Surface of one of the things of the run that it is worked out `with`: then each moves the other.
+table BakeBody {
+  node:uint (id: 0);
+  friction:double = 0.5 (id: 1);  // to stiff bodies: as theirs
+  bounce:double = 0.2 (id: 2);
+}
+
+/// Where something comes out: of the Vent's own form, or out of the skins of Surfaces, as the scene moves them, seen or not.
+table BakeVent {
+  node:uint (id: 0);              // the Vent
+  of:[uint] (id: 1);
+  ahead:double (id: 2);           // seconds: it comes out that long before the Vent is there, so that it stands there already
+}
+
+/// Smoke, steam, dust: a gas that air carries along, and that moves the air by its heat and its weight. What it gives is a Gas.
+table GasSolver {
+  cell:double (id: 0);            // metres: the finest that it is worked out on
+  dark:double = 5 (id: 1);        // the light that one unit of it takes away: an optical depth a metre
+  heavy:double (id: 2);           // how much heavier than the air a unit makes it, of the air's own weight
+  lasts:double (id: 3);           // seconds until half of it is gone; 0: it stays
+  dries:double (id: 4);           // units a second that go wherever it is, so that its thin rims do
+  cools:double = 0.8 (id: 5);     // how much of its heat is left after a second
+  rough:double = 0.05 (id: 6);    // units: how far it may lie off a straight line between two cells before it needs finer ones
+  bricks:uint = 60000 (id: 7);    // of 512 cells, at most: `rough` grows for as long as there are more
+  ground:bool (id: 8);            // nothing goes below z = 0 of its space
+  warm:double = 300 (id: 9);      // the air: kelvin,
+  viscosity:double = 0.000015 (id: 10);  // and square metres a second
+}
+
+/// Cloth: sheets whose every small piece answers to being stretched, sheared and bent as its fabric does.
+table ClothSolver {
+  parts:[ClothPart] (id: 0);      // each with the mesh of that of Bake.gives
+  calm:double (id: 1);            // seconds after the first moment in which nothing goes fast: for one that begins under strain
+}
+
+/// A cloth: its mesh is the ShapeMesh of the node it is for, each 64 of whose points lie together.
+table ClothPart {
+  pattern:ResourceRef (id: 0);    // ColumnData, singles: two for each vertex, its place in the cloth laid flat, in metres, warp along the
+                                  // first; the two sides of a seam, two vertices of a point, may lie apart
+  start:ResourceRef (id: 1);      // ColumnData, singles: three for each point, its place at the first moment
+  fabric:Fabric (id: 2);
+  layers:ResourceRef (id: 3);     // ColumnData, singles: two for each triangle: how many layers lie there, and how many times as stiff they
+                                  // bend, as a hem's or a cuff's; absent: 1 and 1
+  of_corners:bool (id: 4);        // `pattern` has two for each corner of each triangle: a shape that no flat piece makes, its triangles laid flat one by one
+  // Where the cloth that is worked out is another mesh than the one that is drawn, which may be finer, have a thickness and seams in its pictures:
+  faces:ResourceRef (id: 5);      // RowList: three points for each triangle of the cloth, as `start` counts them, each 64 of which lie together;
+                                  // `pattern` is then of corners, and `layers` and the pins' points are of these too
+  among:ResourceRef (id: 6);      // RowList: for each point of the node's mesh three of the cloth's
+  shares:ResourceRef (id: 7);     // ColumnData, singles: three for each: how much of the second and of the third of these it is, and how high it
+                                  // stands over them, in the node's units, along the ways that the cloth faces there
+}
+
+/// What a fabric is by measure: along the warp and along the weft.
+table Fabric {
+  weight:double (id: 0);          // kg a square metre
+  stretch_warp:double (id: 1);    // N a metre of its width, at twice its length
+  stretch_weft:double (id: 2);
+  shear:double (id: 3);
+  bend_warp:double (id: 4);       // N m: what laboratories call bending rigidity
+  bend_weft:double (id: 5);
+  friction:double (id: 6);        // on itself and on others
+  loss:double (id: 7);            // seconds: how much of a bend's speed is rubbed away
+}
+
+/// Things that move as wholes and push each other: solids and meshes that fall, slide, stack and roll. What it gives are Tables, whose
+/// Sampled columns are these four in their order: "place" (a Place 3 wide), "turn" (a Turn), "speed" and "spin" (Numbers 3 wide, the
+/// rates of the two), in the run's space.
+table StiffSolver {
+  things:[StiffThing] (id: 0);    // each row of its tables is one of them
+  joints:[StiffJoint] (id: 1);
+}
+
+/// Two that hold together at some places: at one they turn against each other any way, by two they are a hinge, by several, spread over a break,
+/// they are glued. What breaks it breaks all of it, once and for all.
+table StiffJoint {
+  a:uint (id: 0);                 // StiffThing.within of one of its things; of copies `a_row` says which
+  b:uint = 4294967295 (id: 1);    // another's, or a node that a BakeBody names or that holds one; 0xFFFFFFFF: the run's own space
+  places:ResourceRef (id: 2);     // ColumnData, singles: six for each place, where it is in a's own space and in b's, when the run begins
+  slack:double (id: 3);           // metres by which the places may part before they are held: a rope's length
+  bears:double (id: 4);           // newtons that break it; 0: nothing does, or what `knock` says
+  knock:double (id: 5);           // glue: metres a second at which all that it holds together begins to break where it hits something hard,
+  area:double (id: 6);            // and how large this break is beside the others, in any unit
+  way:Vec3 (id: 7);               // in a's own space, from b to a: pressed together it bears more than pulled apart; absent: no matter which way
+  slows:double (id: 8);           // how much of the spin that they have against each other is lost, a second
+  meets:bool (id: 9);             // whether the two touch each other all the same
+  a_row:uint = 4294967295 (id: 10);  // of copies, the row of the one that it holds; 0xFFFFFFFF where a thing has its row to itself
+  b_row:uint = 4294967295 (id: 11);
+  eases:double (id: 12);          // 0 to below 1: how much further it gives way as a pull lasts, so that what bounces on it comes to rest: a rope's
+}
+
+/// One thing, or many that look alike. It weighs `mass`, or as much as what it is made of.
+table StiffThing {
+  of:[uint] (id: 0);              // the Surfaces that it is, together: pieces that may reach into each other, as they are at the run's first moment
+  within:uint (id: 1);            // the node whose Translation and Rotation are the row's place and turn, or the Copies whose copies these are;
+                                  // its Skew and Scale are part of what the thing looks like
+  to:uint (id: 2);                // which of Bake.gives has its rows,
+  rows:[uint] (id: 3);            // and which these are
+  lead:uint = 4294967295 (id: 4); // of one row: the node that is where the thing is when the run begins, and for as long as a Pin holds it
+  starts:ResourceRef (id: 5);     // without a lead ColumnData, singles: seven for each row, its place and its turn when the run begins
+  goes:ResourceRef (id: 6);       // ColumnData, singles: six for each row, its speed and its spin as it is first let go; absent: as fast as it was led
+  masses:ResourceRef (id: 7);     // ColumnData, singles: kilograms, of each row; absent: what its density makes
+  density:double = 1000 (id: 8);  // kg a cubic metre
+  friction:double = 0.5 (id: 9);  // of two that touch, the root of both's product holds
+  bounce:double = 0.2 (id: 10);   // how much of its speed a knock gives back, 0 to 1; of two that touch the larger counts
+  roll:double (id: 11);           // metres: how far beside its middle a push has to be before it rolls, or turns on the spot
+  size:Vec3 (id: 12);             // of copies: how large these are; absent: 1
+  middle:Vec3 (id: 13);           // the place of it whose place the row's is, from its own origin, as it is sized and skewed; absent: that origin.
+                                  // Between two samples a place goes on a curve that is truest near a thing's middle
+  sizes:ResourceRef (id: 14);     // of copies: ColumnData, singles: how many times as large as `size` each row is; absent: 1. `middle` is none then
+}
+
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.
 table SubdivMesh {}
 table VolumeField {}
@@ -2002,6 +2275,7 @@ union NodeKind {
   Rig,
   ColorScale,
   Lines,
+  Wind, Pin, Bake, Vent,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -2793,12 +3067,13 @@ table ResourceEntry {
   size:ulong (id: 1);
 }
 
-/// An external blob the package reads (narration audio, generated media), by its
+/// An external blob the package reads (narration audio, generated media, a picture's file), by its
 /// blob-store digest. The table is sorted by digest and unique.
 table Blob {
   digest:BlobDigest (id: 0);
   size:ulong (id: 1);
   role:string (id: 2, non_semantic);
+  name:string (id: 3, non_semantic);  // of a picture's file, what the script calls it
 }
 
 /// An entry of the entity table (FD5): what an entity-id buffer value names.
@@ -3034,14 +3309,14 @@ table ShaderCode {
   code:ResourceRef (id: 3);  // a ShaderBinary
 }
 
-/// What the build makes of a shader's source, one for each source and type the scene's Shader nodes name, in the order
-/// of the first node that names it.
+/// What the build makes of a shader's source, one for each source, type and formulas the scene's Shader nodes name, in the order
+/// of the first node that names it. A formula is compiled into the code that asks it.
 table BakedShader {
   source:ResourceRef (id: 0);
   type_name:string (id: 1);
   point:ShaderPoint (id: 2);
   /// As Params declares them. After them, of a Matter, what its code looks at of what isn't in Params, by names with a dot:
-  /// `at.seconds`, a ShaderValue's; `inside.way` and `inside.light`, which whoever asks gives as the body states them.
+  /// `at.seconds`, a ShaderValue's; and before those of any shader what its formulas are given, `<field>.given`. `inside.way` and `inside.light`, which whoever asks gives as the body states them.
   fields:[ShaderField] (id: 3);
   reads:uint (id: 4);            // the type's `reads`, where its point has it; of a PaintedSurface from bit 16 on what of the
                                  // light its code looks at: together, open, around, rest, highlight, shine; of a Matter whether it
@@ -3057,6 +3332,7 @@ table BakedShader {
   /// then follows from the source, the values and the size of what is made, and enters a frame key as those three do.
   passes:ResourceRef (id: 8);    // a ShaderBinary
   lamps:ubyte (id: 9);           // of a PaintedSurface, how many lamps the type is told of apart, to 4
+  formula_key:Hash256 (id: 10);  // Shader.formula_key
 }
 
 /// What compiled the package's shaders. `module` and `compiler` are in every frame key of a frame that a shader draws, as

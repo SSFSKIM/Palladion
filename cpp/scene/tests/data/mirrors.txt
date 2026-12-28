@@ -80,7 +80,10 @@
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
 # C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
 # both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
-frame_snapshot.cpp	cf374de3d8d0d958119f644bb03bb78e
+# C5: what surfaces send on is asked at every instant of the shutter, also where one scene serves them all, and of the first alone where
+# nothing of the scene varies among them: frame_light.h's LightSteps::within decides it, for this and for writer.cpp.
+# D2 read: vertex colours have no snapshot. The writer still draws them; only the description's oracle can check them.
+frame_snapshot.cpp	ebe81911286cf357ef2a0e3391e279f2
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
@@ -94,7 +97,9 @@ frame_snapshot.cpp	cf374de3d8d0d958119f644bb03bb78e
 # C5 (schema 82): RestSize and InsideShare are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
 # Drawing from a performance: read_at_opening still supplies Varies::one_epoch and index_presence. The user's
 # gradient takes its direct shader numbers at each step (writer.cpp shade_at); no new read channel.
-static_path.cpp	9e652288c0f430c7289abfb99a68210c
+# C5 (the build's look at a film's frames, evaluate_stretch): varying_steps can be asked over several frames of a film, where each clip
+# that holds within one may change. Within a frame nothing is another, and that is all that varies.cpp mirrors.
+static_path.cpp	df16466941d28b4e073ab48c9a664534
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
@@ -141,6 +146,14 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # C3 maps (schema 76): a path's paint step waits for the values of the shaders that paint it, by the same list
 # (NodePrep::shader_values), which varies.cpp takes through gradient_follows, those under a form's lights too (paint_uses_under, as
 # each_paint has them); they move and thin no path.
+# C2 read (schema 81): and for the picture by which what is flat shades it, as a paint that is such a picture does, but for a Content
+# step at the SoftPicture itself, which waits for what the forms in the picture cover and not for their light; varies.cpp and still.cpp
+# have that step's waits from PictureWaits as any other's, and presence.cpp the Gradient steps of the lit shapes in it, which it
+# doesn't wait for; what holds its user is asked for its own size too.
+# C2 read (coloured glass): a picture of glass before a lamp follows the own colour of a lit shape in it, a property step that
+# varies.cpp follows through the graph as the paint's Opacity beside it.
+# C2 read (ground): a sheet's marks and placement and the further blurs of its picture are waits of the Gradient
+# step. PictureWaits carries them to varies.cpp as it does a caster's form, placement and first picture.
 # C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
 # C12 cards on the 52nd (schema 81): both of the above, a sheet's own places and each layer that a lamp, a caster and what they light
 # lie under with the turn of its plane, which PictureWaits carries as before.
@@ -149,7 +162,15 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # The cards' sheets and far lamps (a far one's Translation is waited for wherever it stands) and the insides' values, joined and read
 # together: presence.cpp takes the graph's own waits, varies.cpp and still.cpp have the lights' and lamps' through PictureWaits, which
 # holds each wait of the graph, and a surface's inner values through gradient_follows, since NodePrep::shader_values has them.
-read_graph	59835390a66ee939b5dd923183311e07
+# C2's figures with the 53rd (schema 86): the waits for a node's paints are one routine, takes_paints. A picture that shades a form waits
+# for what the forms in it cover and not for their lights, and has its own Content step for that; a caster waits for each blur of its
+# picture, for its own size, and for the marks of the sheet it stands in. All of them are waits of a Gradient or a Content step, which
+# PictureWaits carries to varies.cpp and still.cpp as it does the rest.
+# P3 (schemas 87 to 89; N1's read of it is owed): a scene with loose things has a read graph even where no node reads another, for whether
+# anything that a run reads is seen by the steps (check_bake_reads); a property may have a value of a table's named row, which changes as the
+# time goes (validate.cpp rows_that_move), and its step waits for where the table stands. A mesh of samples that a run gives is a mesh of samples.
+# A snapshot refuses copies (frame_snapshot.cpp), and no longer a scene that has rows for other things: what it writes stands.
+read_graph	69a894ab11ee958627cf641735f364cb
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -183,7 +204,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # the memo's value holds as it does the tight one; which of the two is known at the opening.
 # PC read (schema 76): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
 # through no memo, and what a frame says of it is writer.cpp's bent_at.
-run_geometry	b977e477d1e296e8c0906e487181cf92
+run_geometry	cd41c555643749eb8e075eb5e5bb7078
 # C12-densities (schema 77): and so does a Cloud's; a Cloud draws nothing in 2D either.
 run_step's geometry case	c2904eb7028a9f95b6de50bbd0c26253
 warp	4f932bc16783ca59422dd96c69fcdee8

@@ -54,7 +54,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                      "numbers"}},  // of what reads its points, which no picture does
       {"SkinnedMesh", {"mesh", "skin", "rig", "part", "slot"}},
       // By eval/rig.h and eval/skin.h.
-      {"Rig", {"program", "inputs", "values", "readings"}},
+      {"Rig", {"program", "inputs", "values", "readings",
+               "rest"}},  // of a bake that brings a figure from its rest alone; in a picture that input is as `values` says
       {"SkinData", {"rest", "stages", "boxes", "margin"}},
       {"SkinStage", {"keys", "joints", "lattice", "smooth", "thickness", "shares", "divide"}},
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
@@ -64,7 +65,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"Camera", {"projection", "frame_distance", "upright"}},
       {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach", "stands_in",
                  "lights", "casts", "picture", "unseen", "caps"}},  // of the picture the rest
-      {"Lines", {"table", "place", "line", "dots", "closed", "width_in", "cap", "covers", "casts_shadows", "most_smear", "width", "color", "light", "shown", "start", "end", "along"}},
+      {"Lines", {"table", "place", "line", "dots", "closed", "width_in", "cap", "covers", "casts_shadows", "most_smear", "width", "color", "light", "shown", "start", "end", "along",
+                 "strand", "scale_tilt", "ground"}},
       {"Things", {"only", "but"}},
       {"SampledField", {"axes", "columns", "samples", "sample_step", "flow"}},
       {"Column", {"name", "kind", "width", "source", "data", "formula", "rate",
@@ -97,7 +99,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "Inside", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "Inside", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines", "Wind", "Pin", "Bake", "Vent",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode",  // refused
         "Rig"}},
@@ -114,7 +116,8 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "Age",  // of a Density that is a Cloud, which is refused
         "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure",
         "CutColor", "LightShadowed", "PlaneTurn", "Glare", "Vignette", "ScaleRange",
-        "MotionBlur"}},  // of a Lines
+        "MotionBlur",  // of a Lines
+        "Velocity", "Gusts", "Slack", "Heat", "Outward"}},
   };
   for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
 }

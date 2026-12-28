@@ -38,7 +38,11 @@ def is_document(path: str) -> bool:
 
 def load(root: Path) -> dict:
     p = root / CONFIG
-    cfg = tomllib.loads(p.read_text()) if p.is_file() else {}
+    return parse(p.read_text() if p.is_file() else "")
+
+
+def parse(text: str) -> dict:
+    cfg = tomllib.loads(text)
     areas = cfg.get("area", {})
     unknown = {a for labels in cfg.get("tests", {}).values() for of in labels.values() for a in of} - set(areas)
     if unknown or set(cfg) - {"area", "tests", "never", "reads"} or any(" " in a for a in areas):
@@ -65,7 +69,8 @@ def readers(cfg: dict, path: str) -> set[str] | None:
 
 def between(root: Path, was: str, now: str) -> list[str] | None:
     """The paths that differ from commit `was` to commit `now`, a moved one by both its names; None where git can't say."""
-    r = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", was, now, "--"], cwd=root, capture_output=True, text=True)
+    r = subprocess.run(["git", "diff-tree", "-r", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", was, now, "--"],
+                       cwd=root, capture_output=True, text=True)
     return None if r.returncode else [p for p in r.stdout.split("\0") if p]
 
 
@@ -99,14 +104,14 @@ def left_out(tests: list[dict], preset: str | None, env=os.environ, root: Path =
     if env.get("PALLADION_ALL_TESTS"):
         return {}
     cfg = load(root)
-    never = set(cfg.get("never", {}).get(env.get("PALLADION_GATE_HOST", ""), []))
+    never = {x: where for where in (preset, env.get("PALLADION_GATE_HOST")) for x in cfg.get("never", {}).get(where, [])}
     told = env.get(VAR)
     by = {} if told is None else cfg.get("tests", {}).get(preset or "", {})
     out = {}
     for t in tests:
         labels = next((p["value"] for p in t.get("properties", []) if p["name"] == "LABELS"), [])
-        if mine := sorted(never & set(labels)):
-            out[t["name"]] = f"never run on {env['PALLADION_GATE_HOST']} ({', '.join(mine)})"
+        if mine := sorted(never.keys() & set(labels)):
+            out[t["name"]] = f"never run on {never[mine[0]]} ({', '.join(mine)})"
         elif of := next((by[x] for x in labels if x in by and not set(by[x]) & set(told.split())), None):
             out[t["name"]] = f"nothing changed in {' or '.join(of)}"
     return out

@@ -37,7 +37,8 @@ constexpr auto kIdle = std::chrono::minutes(10);
 int seconds_allowed() {
   if (const char* s = std::getenv("PALLADION_SHADER_LIMIT"))
     if (const int v = std::atoi(s); v > 0) return v;
-  return 30;  // of the processor's time, which a busy machine does not use up
+  // Of the processor's time: against a compiler that hangs. A march of 64 steps has taken 24 to 30 s of an L4 machine's.
+  return 120;
 }
 
 bool write_all(int fd, const char* at, std::size_t n) {

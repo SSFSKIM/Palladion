@@ -143,13 +143,14 @@ enable_testing()
 # --test-dir, a gate job): a test with no TIMEOUT of its own is given this one, at the end of the
 # configure. ctest names a test it ends ("***Timeout"). Sized from the gate's records (the K0
 # report's "Test bounds"): the slowest test seen without a bound of its own took 119 s in the
-# release build and 400 s in the sanitize build, so the defaults are about five times those. One that
+# release build and 400 s in the sanitize build, so the defaults were about five times those; at the
+# 53rd landing some take 370 to 510 s on the slowest machines, which 600 s left no room for. One that
 # runs on a GPU (label gpu, by which gpu-smoke chooses them) has 1800 s in every build: with the
 # driver's cache empty, its first lit pipelines alone take 9 to 11 minutes on an L4. A
 # test that legitimately needs longer sets its own TIMEOUT, with the reason beside it. ctest's
 # --timeout does not lengthen a TIMEOUT; this cache variable does, for a build directory.
 set(PALLADION_TEST_TIMEOUT "" CACHE STRING
-    "Seconds a test without a TIMEOUT of its own may run (empty: 600, or 1800 on a GPU and in the sanitize build)")
+    "Seconds a test without a TIMEOUT of its own may run (empty: 1200, or 1800 on a GPU and in the sanitize build)")
 if(NOT PALLADION_TEST_TIMEOUT STREQUAL "" AND NOT PALLADION_TEST_TIMEOUT MATCHES "^[1-9][0-9]*$")
   # ctest takes a TIMEOUT of 0 as none at all.
   message(FATAL_ERROR "PALLADION_TEST_TIMEOUT is '${PALLADION_TEST_TIMEOUT}': a whole number of seconds above 0, or empty")
@@ -165,7 +166,7 @@ function(_pld_default_test_timeouts dir)
       elseif(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE OR "gpu" IN_LIST labels)
         set(bound 1800)
       else()
-        set(bound 600)
+        set(bound 1200)
       endif()
       set_tests_properties(${test} DIRECTORY "${dir}" PROPERTIES TIMEOUT ${bound})
     endif()
@@ -264,14 +265,34 @@ function(pld_test name)
   set_tests_properties(${name} PROPERTIES LABELS "${A_LABELS}")
 endfunction()
 
-# The most memory of its own that a test holds, in GB, where that is 2 or more: pld_test_memory(name GB). GitHub's runners have
-# 16 GB, and one that runs out is ended with "received a shutdown signal": no test fails, and no log is left. So of the tests
-# named here one runs at a time, and one of 8 GB or more beside nothing at all. The gate prints what fills a hosted runner
-# every 15 s (`gate: memory:`), which names the next one.
-function(pld_test_memory name gb)
+# The GPU suite <name>_gpu_test once more, as <name>_pushes_test, with no GPU: on the trace device (cpp/gpu/testkit), which refuses
+# what every device refuses. It runs no kernel, so what the suite says of its pictures counts for nothing here, and neither does its
+# exit: a run passes when it opened that device, some test of it wasn't skipped, it came to its end and the layer refused no push. A
+# kernel that is given a null pointer which its field isn't marked for is seen here (shaders/gpu/palladion/gpu/push.slang,
+# MayBeNullIn). Which pointers are pushed hangs on neither the compiler nor the host, so the release build on Linux runs these alone.
+function(pld_pushes_test name)
+  if(APPLE OR PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
+    return()
+  endif()
+  add_test(NAME ${name}_pushes_test COMMAND ${name}_gpu_test)
+  set_tests_properties(${name}_pushes_test PROPERTIES TIMEOUT 600
+    ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-vulkan;GTEST_COLOR=no;GTEST_FILTER=*"
+    PASS_REGULAR_EXPRESSION "trace-vulkan: device .*\\[ +(OK|FAILED) +\\] .*\\[==========\\] [1-9][0-9]* tests? from [0-9]+ test suites? ran"
+    FAIL_REGULAR_EXPRESSION "is pushed a null pointer;bytes ends before pointer;is not one of the pass's")
+endfunction()
+
+# The most memory of its own that a test holds, in GB, in the release build and in the sanitizer's:
+# pld_test_memory(name GB SANITIZED_GB), for one that holds 2 or more in either. GitHub's runners have 16 GB, and one that runs
+# out is ended with "received a shutdown signal": no test fails, and no log is left. So of the tests that hold 2 one runs at a
+# time, and one of 8 or more beside nothing at all. The gate prints what fills a hosted runner every 15 s (`gate: memory:`),
+# which names the next one.
+function(pld_test_memory name gb sanitized)
+  if(PALLADION_SANITIZE)
+    set(gb ${sanitized})
+  endif()
   if(gb GREATER_EQUAL 8)
     set_tests_properties(${name} PROPERTIES RUN_SERIAL TRUE)
-  else()
+  elseif(gb GREATER_EQUAL 2)
     set_tests_properties(${name} PROPERTIES RESOURCE_LOCK memory)
   endif()
 endfunction()
@@ -331,7 +352,7 @@ function(pld_rust_staticlib name)
            -- "${PALLADION_CARGO}" build --quiet --locked --manifest-path "${A_MANIFEST}" ${flag} ${features})
   add_custom_target(${name}_cargo ALL
     COMMAND ${CMAKE_COMMAND} -E env ${wrapper} ${prebuilt} build ${args}
-    BYPRODUCTS "${lib}"
+    BYPRODUCTS "${lib}" "${lib}.placed"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     COMMENT "cargo build ${A_CRATE} (${profile})"
     VERBATIM)
@@ -344,7 +365,8 @@ function(pld_rust_staticlib name)
     add_dependencies(${name}_rust_tests ${name}_cargo)
   endif()
   add_library(${name}_static STATIC IMPORTED GLOBAL)
-  set_target_properties(${name}_static PROPERTIES IMPORTED_LOCATION "${lib}")
+  # A library from the store can be older than what was linked here from another one: its .placed file says it changed.
+  set_target_properties(${name}_static PROPERTIES IMPORTED_LOCATION "${lib}" INTERFACE_LINK_DEPENDS "${lib}.placed")
   target_link_libraries(${name}_static INTERFACE ${A_NATIVE_LIBS})
   add_dependencies(${name}_static ${name}_cargo)
   # The same code as one shared library, exporting the C interface (pld_*) alone. A build has some sixty tests that

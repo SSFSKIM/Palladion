@@ -11,11 +11,12 @@ the usage status unless it is given the script it means, `run(scene, script=...)
                      [--shutter-steps N] [--sink hardware|readback] [--bits 8|10]
                      [--output-transform NAME] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
-                     [--at SECONDS [--measure-exposure[=THING]]] [--scene NAME] [--theme NAME]
+                     [--at SECONDS [--measure-exposure[=THING]]] [--scene NAME] [--theme NAME] [--draft]
 
 `palladion.run(P.Film(...))` runs a list of scenes instead (palladion/film), and `--scene NAME` one of
 them. Everything below that is named after the script's stem is then named after `<stem>.NAME`.
 
+`--draft` works simulations out coarsely, for a quick look at a wind, a pin or a timing, into `<stem>.draft.out/`.
 `--theme NIGHT` draws the scene in the script's theme of that name, in place of the one it gives, into `<stem>.NIGHT.out/`.
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
@@ -28,7 +29,8 @@ camera's shutter, 180 degrees, where the frame loop draws them: on Linux so far.
 sharp, and so is every other picture. `--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to
 360 degrees: 360 is the whole frame. `--shutter-steps`, 1 to 8, asks for plain steps instead, for whoever
 wants a certain number of them: over the angle, or over 180 degrees with none given. `--shutter-steps 1` is
-no blur anywhere.
+no blur anywhere. A scene in which something is smeared by itself (`girl.set_motion_blur()`) opens the shutter for that without a flag; a `P.Film`
+of such scenes, and `palladion render` of the package, open it by the flag.
 
 What a run leaves in `--out` (default `<script stem>.out/` beside the script):
 
@@ -145,6 +147,7 @@ import functools
 import gc
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -266,10 +269,28 @@ LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 MOVING_PLACES = ("resting", "full", "none")  # the same
 EDGES = ("samples", "areas", "every")  # the same
 LIGHTS = ("full", "quick")  # RenderSettings.light's
+ALL_LIGHT = 2.0  # codes of 255 that `--light all` may be off by, as `palladion --light all` has it
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
 FILM_FINISH = "PALLADION_FILM_FINISH"  # and what the film says is done to the whole picture (`core/finish.py` film_text)
 FILM_LIGHT = "PALLADION_FILM_LIGHT"  # and the light
+
+
+def _light(text: str) -> str:
+    """What `--light` takes, as it is given: a word of LIGHTS, `all`, or `all:CODES`."""
+    if text in LIGHTS or text == "all":
+        return text
+    try:
+        if text.startswith("all:") and .1 <= float(text[4:]) <= 255:
+            return text
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"takes full, quick, all, or all:CODES with .1 to 255 codes of 255, got {text!r}")
+
+
+def light_grain(light: str) -> float:
+    """The codes that a picture with all the light may be off by; 0 for one that is drawn otherwise."""
+    return 0. if light in ("", *LIGHTS) else float(light[4:] or ALL_LIGHT)
 
 
 def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
@@ -323,9 +344,12 @@ def _parser(strict: bool) -> _Parser:
                    help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, the "
                         "default), by how much of the pixel each surface has where the edge can be seen (areas), or so at every edge "
                         "(every; the cleanest and slowest)")
-    p.add_argument("--light", choices=LIGHTS, default=None,
+    p.add_argument("--light", type=_light, default=None, metavar="{full,quick,all,all:CODES}",
                    help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
-                        "light's mean at their place, for looks while working (default: full)")
+                        "light's mean at their place, for looks while working (default: full). all: 3D with all of its light, "
+                        "every way of it from thing to thing followed, until a picture is off by no more than CODES of 255 "
+                        "(2 where none are given); seconds to minutes for each frame, of a video too, on Linux with a GPU that "
+                        "traces rays")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true",
                    help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")
@@ -343,7 +367,7 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--strict", action="store_true",
                    help="lint, and fail on any warning the script does not accept (`# lint: ok CODE why`)")
     p.add_argument("--rehearse", action="store_true",
-                   help="play unbound narration as silence with estimated word times, before buying it "
+                   help="play unbound narration as silence with estimated word times, before buying it; --draft is for simulations "
                         "(default --out <stem>.rehearsal.out)")
     p.add_argument("--at", type=_seconds, default=None, metavar="SECONDS",
                    help="the frame shown at this time, written first (<stem>.frame.png)")
@@ -356,6 +380,10 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--theme", default=None, metavar="NAME",
                    help="the script's theme of this name (`NIGHT = P.Theme(...)`) in place of the one it gives its scenes "
                         "(default --out <stem>.NAME.out)")
+    p.add_argument("--draft", action="store_true",
+                   help="what is worked out before the first frame, as cloth is, is worked out coarsely, in a fraction of the time: its large "
+                        "shapes go as they will, its fine ones are not those of the final (--rehearse is for speech that isn't "
+                        "bought yet; default --out <stem>.draft.out)")
     p.add_argument("--blob-root", default=None,
                    help="the blob store the build checks the package's blobs in; it may not bind the "
                         "scene's speech differently from the store the scene used (default: the "
@@ -414,7 +442,7 @@ def _invocation(argv: list[str] | None, script, *, strict: bool = True) -> tuple
         raise SystemExit(EXIT_USAGE)
     script_path = invocation.named(found.resolve(), flags.scene)
     out = Path(flags.out).resolve() if flags.out else script_path.with_name(
-        f"{script_path.stem}{f'.{flags.theme}' if flags.theme else ''}{'.rehearsal' if flags.rehearse else ''}.out")
+        f"{script_path.stem}{f'.{flags.theme}' if flags.theme else ''}{'.rehearsal' if flags.rehearse else ''}{'.draft' if flags.draft else ''}.out")
     return flags, script_path, out
 
 
@@ -525,7 +553,9 @@ def _write_requests(scene, script: Path, path: Path) -> tuple[dict | None, str |
     the serialized bytes handed to the write, never the file read back, which another run
     sharing `--out` may have replaced since."""
     path.unlink(missing_ok=True)
-    if not _scoped(scene, script):
+    (shared := path.with_name("project-requests.json")).unlink(missing_ok=True)
+    books = _shows_of_the_project(script)
+    if not _scoped(scene, script) and not books:
         return None, None
     from palladion_materializer.codes import PROJECT_MISMATCH, MaterializerError
     from palladion_materializer.durable import write_atomic
@@ -544,9 +574,19 @@ def _write_requests(scene, script: Path, path: Path) -> tuple[dict | None, str |
     project = find_project(script)  # PROJECT_NOT_FOUND, PROJECT_MISMATCH, LOCK_INVALID
     doc = {"format": FORMAT, "project": project.id, "scene": script.stem,
            "requests": list(getattr(scene, "requests", ()))}
+    for book, ids in books:  # one: a project has one script of its assets
+        doc |= {"uses": ids} if ids else {}
+        write_atomic(shared, dump_manifest(book.manifest(script.stem)))
     data = dump_manifest(doc)  # validates first: MANIFEST_INVALID
     write_atomic(path, data)
     return doc, sha256_id(data)
+
+
+def _shows_of_the_project(script: Path) -> list:
+    """What the scenes of a script show of the film's own assets (`P.project`), with the script that declares them, which is there
+    too where only their requests are made from one."""
+    assets = sys.modules.get("palladion.assets")
+    return assets.project.shown_in(script) if assets is not None else []
 
 
 def _diagnostic_line(d: dict) -> str:
@@ -606,6 +646,24 @@ def _packages_of(b: flatbuffers.Builder, start, m: Mixed) -> tuple[int, dict]:
         package=0, overPackage=0 if plain else 1, color=m.over if plain else 0, over=J.Over.Color if plain else J.Over.Picture)
 
 
+_FLICKS = 705_600_000  # a second (core/timing.py)
+
+
+def _progress(b) -> dict:
+    """A simulation, as a reply has it (jobs.fbs BakeProgress)."""
+    return {"node": b.Node(), "called": (b.Called() or b"").decode(), "done": b.Done(), "of": b.Of(), "begin": b.Begin(), "step": b.Step(), "before": b.Before(), "own_time": bool(b.OwnTime())}
+
+
+def _reached(b: dict, samples: int) -> float:
+    return max(samples - 1, 0) * b["step"] / _FLICKS
+
+
+def _needed(b: dict, until: Fraction | None) -> int:
+    """How many of its samples a picture `until` seconds into the scene needs, with what lies just after it. Of one that goes by a time of
+    its own only the daemon knows (`BakeRequest.until` is the scene's): all of them, as far as can be said here."""
+    return b["of"] if until is None or b["own_time"] else min(b["of"], max(math.ceil((until * _FLICKS - b["begin"]) / b["step"]), 0) + 1)
+
+
 @dataclass
 class Runner:
     """One run's client and report. `client` is K3's Python client; every restart, replay and
@@ -621,12 +679,14 @@ class Runner:
     project: Path
     blob_root: Path | None = None
     needs_blobs: bool = False  # the scene names a blob: the build checks it in C6's store
+    exposures_moved: bool = False  # what the script asks to be measured is another than it was (`exposure.hold`)
     package_hash: str = ""  # the build's: every later request names the package by it (Y8)
     shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
     look: str = ""  # --look, of every picture too; the scene's own when empty
+    core: object = None  # the scene that is run, for what it says of the shutter once its wire is written
     moving_places: str = ""  # --moving-places, the preset's when empty
     edges: str = ""  # --edges, by samples when empty
-    light: str = ""  # --light, full when empty
+    light: str = ""  # --light as it is given, full when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
     label: str = ""
@@ -644,6 +704,10 @@ class Runner:
     # Held while a line is recorded and while a run attaches or detaches: a line from another
     # thread's measurement lands in exactly one run's report.
     _lines: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    def opened(self) -> tuple[int, int]:
+        """The shutter's angle and steps: as the flags say, else as something in the scene is smeared by it (`set_motion_blur`)."""
+        return self.shutter if any(self.shutter) else (round(getattr(self.core, "shutter_angle", 0)), 0)
 
     def connect(self) -> Client:
         if self.client is None:
@@ -738,7 +802,60 @@ class Runner:
 
     # ---------------------------------------------------------------- jobs
 
-    def build(self, wire: bytes, package: Path, *, show: bool = True, watched: bool = True) -> bool:
+    def build(self, wire: bytes, package: Path, *, show: bool = True, watched: bool = True, until: Fraction | None = None) -> bool:
+        """The package of the scene, its simulations worked out: all of them, or no further than to `until`, seconds into the
+        scene. The first build says what there is of them, `bake` works out the rest, and a second takes it in. What there was
+        stays, so this costs a scene only what was changed in it."""
+        if not self._build(wire, package, show=show, watched=watched):
+            return False
+        job = self.report["jobs"][-1]
+        there = job.get("bakes", ())
+        if all(b["done"] >= _needed(b, until) for b in there):
+            return True
+        ok = self._bake(package, until)
+        if ok and [b["done"] for b in self.report["jobs"][-1]["bakes"]] == [b["done"] for b in there]:
+            return True  # the package has them all already
+        return self._build(wire, package, show=show, watched=False) and ok  # what there is of one that failed is shown, too
+
+    def _bake(self, package: Path, until: Fraction | None) -> bool:
+        """Works out the simulations of a package. The job makes room for others now and then, so it is asked until it is done."""
+        began, told, steps, differed, hinted, waited = time.monotonic(), 0.0, 0, 0, False, set()
+        while True:
+            b = flatbuffers.Builder(256)
+            sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
+            J.BakeRequestStart(b)
+            J.BakeRequestAddJobsSchema(b, sid)
+            J.BakeRequestAddPackage(b, pkg)
+            J.BakeRequestAddPackageHash(b, ph)
+            if until is not None:
+                J.BakeRequestAddUntil(b, math.ceil(until * _FLICKS))
+            J.BakeRequestAddSeconds(b, 10.)  # so that somebody who waits hears how it goes
+            b.Finish(J.BakeRequestEnd(b))
+            payload, dt = self._job("bake", bytes(b.Output()), (), "BakeReply")
+            r = J.BakeReply.GetRootAs(payload, 0)
+            o = r.Outcome()
+            bakes = [_progress(r.Bakes(i)) for i in range(r.BakesLength())]
+            steps, differed = steps + r.WorkedOut(), differed + r.Differed()
+            self._record("bake", dt, o, {"bakes": bakes, "worked_out": r.WorkedOut(), "repeated": r.Repeated(), "differed": r.Differed(),
+                                         "whole": bool(r.Whole()), "device": (r.Device() or b"").decode(), "job_seconds": round(r.JobSeconds(), 6)})
+            if r.Whole() or not (o and o.Ok()):
+                break
+            if (busy := (r.WaitsFor() or b"").decode()) and busy not in waited:
+                waited.add(busy)
+                print(f"palladion: another run is working out this same {busy}; what it leaves is taken up from there", file=sys.stderr)
+            if (now := time.monotonic()) - told > 9 and now - began > 9:
+                told = now
+                print("palladion: working out " + ", ".join(f"{x['called']}, {x['before'] * x['step'] / _FLICKS:.1f} s of its settling to go" if x["before"] else
+                                                            f"{x['called']} {_reached(x, x['done']):.1f} of {_reached(x, min(x['of'], _needed(x, until))):.1f} s"
+                                                            for x in bakes if x["done"] < _needed(x, until))
+                      + ("" if hinted or invocation.draft() else " (--draft shows its large shapes sooner)"), file=sys.stderr)
+                hinted = True
+        if differed:
+            print(f"palladion: {differed} steps of a simulation came out otherwise than they had before on the way from where it was left "
+                  "(another card or driver, or a fault); what there was is kept", file=sys.stderr)
+        return bool(o and o.Ok())
+
+    def _build(self, wire: bytes, package: Path, *, show: bool, watched: bool) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg = b.CreateString(_schema_id()), b.CreateString(str(package))
         shaders = sys.modules.get("palladion.shader.source")
@@ -763,6 +880,8 @@ class Runner:
                      "ir_hash": r.IrHash().decode(), "frames": r.Frames(), "rate": [r.RateNum(), r.RateDen()]}
             if self.client.roots.blobs is not None:
                 extra["blob_root"] = str(self.client.roots.blobs)  # where a film's sheet finds the package's blobs
+        if r.BakesLength():
+            extra["bakes"] = [_progress(r.Bakes(i)) for i in range(r.BakesLength())]
         extra["typeset_calls"] = r.TypesetCalls()
         extra["stages"] = [[r.Stages(i).Name().decode(), round(r.Stages(i).Seconds(), 6)] for i in range(r.StagesLength())]
         extra["write_seconds"] = round(r.WriteSeconds(), 6)
@@ -774,18 +893,20 @@ class Runner:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
         look = b.CreateString(self.look)
         places, edges = b.CreateString(self.moving_places), b.CreateString(self.edges)
-        light = b.CreateString(self.light)
+        grain = light_grain(self.light)
+        light = b.CreateString("" if grain else self.light)
         J.RenderSettingsStart(b)
         J.RenderSettingsAddPreset(b, name)
         J.RenderSettingsAddWidth(b, size[0])
         J.RenderSettingsAddHeight(b, size[1])
         J.RenderSettingsAddOverlay(b, overlay)  # as frame_path.h's overlay_from_env
-        J.RenderSettingsAddShutterAngle(b, self.shutter[0] if blurred else 0)
-        J.RenderSettingsAddShutterSteps(b, self.shutter[1] if blurred else 0)
+        J.RenderSettingsAddShutterAngle(b, self.opened()[0] if blurred else 0)
+        J.RenderSettingsAddShutterSteps(b, self.opened()[1] if blurred else 0)
         J.RenderSettingsAddLook(b, look)
         J.RenderSettingsAddMovingPlaces(b, places)
         J.RenderSettingsAddEdges(b, edges)
         J.RenderSettingsAddLight(b, light)
+        J.RenderSettingsAddLightGrain(b, grain)
         return J.RenderSettingsEnd(b)
 
     def render(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, reuse: bool = True,
@@ -1134,10 +1255,11 @@ class Runner:
                 jobs.append(drawn)
                 first["jobs"].remove(drawn)
                 return True
-            print("palladion: what comes later changes this frame; drawing it again" if later else
+            print("palladion: the exposure is measured, and is another than before; drawing the frame again" if self.exposures_moved else
+                  "palladion: what comes later changes this frame; drawing it again" if later else
                   "palladion: the first picture was not this frame's; drawing it again (please report the scene)",
                   file=sys.stderr)
-            wrong = later
+            wrong = later and not self.exposures_moved
         if wrong:
             kept, name = self._later
             kept.put(name, WHOLE_RUNS)
@@ -1146,13 +1268,14 @@ class Runner:
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, narrated: bool,
                sink: str = "hardware", bits: int | None = None, output_transform: str | None = None, cache: bool = True,
-               cache_write: bool = False, held: Held | None = None) -> bool:
+               cache_write: bool = False, held: Held | None = None, scripts: tuple[Path, ...] = ()) -> bool:
         """The finished video: the native `palladion master`, beside this client's palladiond, which needs
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
         its picture as `encode` and, for a narrated scene, the sound and the join as `master`.
         `package` may be a film's file, whose shots' packages it names itself: then there is no hash to
         give, and `package_hash` is empty. `held` is this same call's, begun before (`encode_ahead`):
-        one that failed may have done so only for that, so it says nothing and the video is made now."""
+        one that failed may have done so only for that, so it says nothing and the video is made now.
+        `scripts`: whose comments accept what is found of the finished video (accepted.py)."""
         t0 = time.perf_counter()
         done = held.publish(package) if held is not None else None
         if done is not None:
@@ -1176,6 +1299,14 @@ class Runner:
             result = {"ok": False, "encode": None, "master": {}}
         ok = bool(result["ok"]) and done.returncode == EXIT_OK
         encode, master = result["encode"], result["master"]
+        if encode:
+            from .accepted import OF_A_VIDEO, accepted_of_a_video
+
+            said = encode.get("diagnostics", [])
+            of_it = accepted_of_a_video(said, scripts)
+            if of_it:
+                encode["diagnostics"] = [d for d in said if d["code"] not in OF_A_VIDEO] + of_it
+            self._say(*(d for d in of_it if "accepted" not in d))  # the rest it has printed itself
         seconds -= master.get("held_seconds", 0)
         if not narrated:  # one job: the picture, joined
             join = {"join_seconds": master["join_seconds"]} if "join_seconds" in master else {}
@@ -1207,12 +1338,13 @@ class Runner:
         cmd += ["--bits", str(bits)] if bits else []
         cmd += ["--output-transform", output_transform] if output_transform else []
         cmd += ["--package-hash", self.package_hash] if self.package_hash else []
-        for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.shutter):
+        for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.opened()):
             cmd += [flag, str(value)] if value else []
         cmd += ["--look", self.look] if self.look else []
         cmd += ["--moving-places", self.moving_places] if self.moving_places else []
         cmd += ["--edges", self.edges] if self.edges else []
-        cmd += ["--light", self.light] if self.light else []
+        grain = light_grain(self.light)
+        cmd += ["--light", "all", "--light-grain", str(grain)] if grain else ["--light", self.light] if self.light else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
         for r in (self, self.peer, _measuring):  # they ask for nothing meanwhile, and the daemon would wait a while to be sure
@@ -1793,6 +1925,29 @@ def _constructed(runner: Runner, scene, script: Path, out: Path, flags: argparse
         raise
 
 
+def _measures(places: dict) -> bool:
+    """Whether the scene asks for an exposure that is measured (`P.measured_exposure`)."""
+    from palladion.three_d.metered import wanted
+
+    return bool(wanted(places))
+
+
+def _exposures_held(runner: Runner, scene, script: Path, package: Path, places: dict, to_wire, flags: argparse.Namespace) -> bool:
+    """Measures the exposures that the scene asks to be measured (`P.measured_exposure`), and builds it with them."""
+    if not _measures(places):
+        return True
+    from palladion.core.invocation import building
+
+    from .exposure import hold, kept
+
+    def again() -> bool:
+        with building(scene, script, flags.blob_root), _builder_diagnostics(runner):
+            wire = to_wire()
+        return runner.build(wire, package)
+
+    return hold(runner, scene, kept(script, flags), package, places, again)
+
+
 _run: tuple | None = None  # what is run, or will be: the scene, its flags, script and output, and its runner
 
 
@@ -1802,10 +1957,10 @@ def runs(scene, *how) -> bool:
 
 
 def _reads_blobs(core) -> bool:
-    """Whether the scene names files of the blob store, or a mesh of the script's put its samples there (`core.shapes`)."""
-    from palladion.core import shapes
+    """Whether the scene names files of the blob store, or something of the script's was put there (`core.stored`), or a simulation will be."""
+    from palladion.core import bakes, stored
 
-    return bool(core.blobs) or bool(shapes.kept)
+    return bool(core.blobs) or bool(stored.kept) or bakes.made
 
 
 def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) -> Runner:
@@ -1823,11 +1978,11 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
         if runner.client is not None and (runner.blob_root, runner.needs_blobs) != (blob_root, _reads_blobs(core)):
             runner.client.close()  # the script named its store since
             runner.client = None
-        runner.blob_root, runner.needs_blobs = blob_root, _reads_blobs(core)
+        runner.blob_root, runner.needs_blobs, runner.core = blob_root, _reads_blobs(core), core
         return runner
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=_reads_blobs(core), shutter=(flags.shutter_angle, flags.shutter_steps),
-                    look=flags.look or "", moving_places=flags.moving_places or "", edges=flags.edges or "", light=flags.light or "")
+                    look=flags.look or "", moving_places=flags.moving_places or "", edges=flags.edges or "", light=flags.light or "", core=core)
     if _run is not None and _run[4].first is not None:  # begun by the plays of a scene that is not the one run
         _run[4].first.stop()
         _run[4].first = None
@@ -1931,7 +2086,9 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if flags.measure_exposure is not None:
             from .exposure import Things
             things = Things(scene)
-        with things.watching() if things else contextlib.nullcontext(), building(scene, script_path, flags.blob_root), _builder_diagnostics(runner):
+        from palladion.three_d.metered import placing
+        with things.watching() if things else contextlib.nullcontext(), placing(scene) as places, building(scene, script_path, flags.blob_root), \
+                _builder_diagnostics(runner):
             # what Manim's body declares is what the requests and the store read
             if _constructed(runner, scene, script_path, out, flags):
                 runner_of(scene, flags, script_path, out)
@@ -1955,12 +2112,16 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             wire = to_wire()
         _tell_the_time(runner.report)
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
+        runner.report["shutter_angle"] = runner.opened()[0]
         if _measured is not None:
             _measured.save()
         runner.report["expression_nodes"] = expression_nodes()
         runner.report["wire_writer"] = wire_writer()  # which one wrote it, and why when not the compiled one
         package = out / f"{stem}.pldn"
-        if not runner.build(wire, package):
+        # A picture of one moment needs no more of a simulation than leads up to it, and the shutter's while. An exposure that is measured looks
+        # at the whole scene.
+        only = flags.at is not None and not (want_sheet or want_storyboard or strip or want_render or want_encode or want_lint or _measures(places))
+        if not runner.build(wire, package, **({"until": flags.at + Fraction(1, 12)} if only else {})) or not _exposures_held(runner, scene, script_path, package, places, to_wire, flags):
             status = EXIT_ERROR
         else:
             if flags.at is not None:
@@ -1982,8 +2143,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 except LookupError as e:
                     print(f"palladion: --measure-exposure={flags.measure_exposure}: {e}", file=sys.stderr)
                     raise _Stop(EXIT_USAGE) from None
-                from .exposure import in_the_air, measure
-                if not measure(runner, package, flags.preset, size, flags.at, flags.measure_exposure, named, in_the_air(scene)):
+                from .exposure import measure
+                if not measure(runner, package, flags.preset, size, flags.at, flags.measure_exposure, named):
                     status = EXIT_ERROR
             if runner.still and want_encode:
                 print(f"palladion: {runner._lasts_nothing()} and there is no video to make: end it with `scene.wait(1)`, or ask for "
@@ -2020,6 +2181,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, bits=flags.bits,
                                                  output_transform=flags.output_transform, cache=cache,
                                                  cache_write=cache and flags.cache_write,
+                                                 scripts=(script_path.with_name(runner.report["script"]),),
                                                  narrated=_composition(wire).NarrationsLength() > 0):
                 status = EXIT_ERROR
     except _Stop as e:

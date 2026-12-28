@@ -1,6 +1,6 @@
 # cpp/render/traced/ — owner C12: all the light of a view, by paths followed to their end.
 pld_library(pld_render_traced SOURCES src/traced.cpp
-  PUBLIC_DEPS pld_graph pld_scene pld_view3d pld_render_rays DEPS pld_render_met pld_traced_shaders pld_light pld_render_context pld_render_shadows pld_exprnodes pld_rows pld_shapes)
+  PUBLIC_DEPS pld_graph pld_scene pld_view3d pld_render_rays pld_render_package DEPS pld_render_materials pld_render_met pld_traced_shaders pld_light pld_render_context pld_render_shadows pld_exprnodes pld_rows pld_shapes)
 pld_test(pld_render_traced_test SOURCES tests/refusal_test.cpp DEPS pld_render_traced)
 # A package's frames with it, as raw RGBA. Run by hand (tests/frames_main.cpp).
 add_executable(pld-traced-frames tests/frames_main.cpp)
@@ -14,3 +14,5 @@ if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_render_traced_frames_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
+# Not once more on the trace device (pld_pushes_test): its sums go on until what the kernels say of the picture is good enough, and no
+# kernel says it there, so the suite never comes to its end.

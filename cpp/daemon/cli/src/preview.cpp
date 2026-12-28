@@ -242,8 +242,8 @@ std::optional<Stamp> stamp(const std::string& path) {
 bool read_at_start(std::string_view entry) {
   static constexpr std::string_view kPrefixes[] = {
       "PYTHON", "_PYTHON", "__PYVENV", "LD_",   "DYLD_", "GLIBC_", "MALLOC_", "LANG=", "LANGUAGE=", "LC_",  "TZ=",      "HOME=",
-      "OPENBLAS_", "GOTO_", "OMP_", "MKL_",  "BLIS_",  "VECLIB_", "NPY_",  "NUMPY_",    "KMP_", "COVERAGE_",
-      "PALLADION_EXPR_NODES=", "ARCHFLAGS="};  // the last is sysconfig's, on macOS
+      "OPENBLAS_", "GOTO_", "OMP_", "MKL_",  "BLIS_",  "VECLIB_", "NPY_",  "NUMPY_",    "SCIPY_", "KMP_", "COVERAGE_",
+      "PALLADION_EXPR_NODES=", "SOURCE_DATE_EPOCH=", "ARCHFLAGS="};  // the last is sysconfig's, on macOS
   return std::ranges::any_of(kPrefixes, [&](std::string_view p) { return entry.starts_with(p); });
 }
 
@@ -397,7 +397,8 @@ class Keeper {
     ::unlink(said.c_str());
     cloexec(out.fd);
     Fd null(::open("/dev/null", O_RDONLY | O_CLOEXEC));
-    const char* const argv[] = {"python3", "-c", kBoot, nullptr};
+    const std::string used = socket_ + ".used";  // what a run leaves to the next spare (spare.py's `_Used`)
+    const char* const argv[] = {"python3", "-c", kBoot, used.c_str(), nullptr};
     const pid_t pid = ::fork();
     if (pid < 0) return;
     if (pid == 0) {

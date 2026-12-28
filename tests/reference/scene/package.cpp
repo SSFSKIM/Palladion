@@ -1086,6 +1086,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Cutter:
       case schema::NodeKind::Inside:
       case schema::NodeKind::Rig:
+      case schema::NodeKind::Wind:
+      case schema::NodeKind::Pin:
+      case schema::NodeKind::Vent:
+      case schema::NodeKind::Bake:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::FrameFinish:
@@ -1443,6 +1447,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const bool drawn = e.domain == schema::RadiometricDomain::DisplayReferred;
         if (!eval::opacity_shows(shown.opacity * (drawn ? shown[PropertyId::StrokeOpacity][0] : 1))) break;
         if (grouped[i]) refuse("lines in a group that shows as one picture");
+        else if (lines.strand()) refuse("strands, which light goes round and through");
         else if (lines.casts_shadows()) refuse("lines in space that cast shadows");
         else if (!drawn && says(node, i, scene, PropertyId::BaseColor) && largest(vec(shown[PropertyId::BaseColor])) > 0) refuse("lines in space that lamps light");
         else {
