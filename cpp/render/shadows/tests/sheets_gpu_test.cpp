@@ -122,14 +122,17 @@ struct Room : eval::test::Package {
     }
     if (s.glare > 0) base(picture_finish(), P::Glare, constant({s.glare}));
     t().root = whole;
-    if (s.sent > 0) {  // as the build measures it, at one place
-      pkg->baked = std::make_unique<S::BakedT>();
-      auto& sent = pkg->baked->sent_light = std::make_unique<S::SentLightT>();
-      sent->places = {S::Vec3(0, 0, 1)}, sent->reaches = {4}, sent->frames = {0}, sent->lights = {S::SentLightKey(S::SentLightOf::Glow, 0)};
+    std::function<void(ir::PackageBuild&)> sends;
+    if (s.sent > 0) sends = [&](ir::PackageBuild& pb) {  // as the build measures it, at one place
       const auto a = float(s.sent);
-      sent->numbers = std::make_unique<S::ResourceRef>(ref(eval::test::column_data<float>({a, 0, 0, 0, 0, .3f * a, 0, .25f * a, 0, 0, .1f * a, 0, 0, .1f * a, 0})));
-    }
-    const auto built = eval::test::build(*this);
+      const U numbers = pb.add_resource(eval::test::column_data<float>({a, 0, 0, 0, 0, .3f * a, 0, .25f * a, 0, 0, .1f * a, 0, 0, .1f * a, 0}));
+      auto& baked = pb.object().baked;
+      if (!baked) baked = std::make_unique<S::BakedT>();
+      auto& sent = baked->sent_light = std::make_unique<S::SentLightT>();
+      sent->places = {S::Vec3(0, 0, 1)}, sent->reaches = {4}, sent->near = 1, sent->frames = {0}, sent->lights = {S::SentLightKey(S::SentLightOf::Glow, 0)};
+      sent->numbers = std::make_unique<S::ResourceRef>(numbers);
+    };
+    const auto built = eval::test::build(*this, sends);
     EXPECT_TRUE(built);
     ir::Diagnostics d;
     auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;
