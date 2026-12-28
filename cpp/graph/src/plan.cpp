@@ -1690,7 +1690,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
   };
   if (held_outside) {
     for (std::uint32_t i = 0; i < N; ++i)
-      for (const std::vector<Fragment>* made : {&P.nodes[i].fragments, &P.nodes[i].ids_fragments})
+      for (const SharedList<Fragment>* made : {&P.nodes[i].fragments, &P.nodes[i].ids_fragments})
         for (const Fragment& f : *made)
           if (std::string e = copied(f, {&i, 1}); !e.empty()) return fail(who(i) + ": " + e, i);
     for (const PlanChain& c : P.chains)

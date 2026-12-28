@@ -167,9 +167,82 @@ std::vector<Count> list_counts(const TileLists& l) {
           {kComplexTiles, complex, std::min(complex, 1u)},
           {kComplexEntries, x.batch_entries, x.worst.batch_entries},
           {kComplexMasks, x.payload, x.worst.payload},
-          {kComplexDepth, x.worst.batch_entries, x.worst.batch_entries, true},
+          {kComplexDepth, x.worst.entries, x.worst.entries, true},
           {kLevelEntries, l.level_entries, l.most_level_entries}};
 }
+
+// Where lists lie on the pass's axis: every tile's record first, then the lists of the tiles that are drawn, one behind the
+// other. A tile with complex pixels is in two of them. compose() dispatches them so, and the totals below are counted so.
+struct AxisList {
+  const char* name;
+  uint32_t pipeline;
+  const TileList& list;
+  bool complex, levels;
+  uint32_t deep = 1;  // groups a tile: one for each batch of its complex pixels, as many as any tile has
+  uint64_t at = 0;    // its first unit
+};
+struct ListAxis {
+  uint64_t records;  // units, one a tile
+  std::array<AxisList, 10> lists;
+  uint64_t end;
+};
+// `base`: the first unit of these lists, where another picture's lie before them.
+ListAxis list_axis(const TileLists& l, uint64_t base, bool ids = false) {
+  const uint32_t levels = kPipelines + kPaintPipelines, deep = l.complex_work.worst.batches;
+  ListAxis a{tiles_of(l),
+             {{{"edged", l.plain ? 2 + ids : kPipelines + 2, l.edged, false, false},
+               {"few", levels, l.few, false, true},
+               {"many", levels + 1, l.many, false, true},
+               {"drawn", levels + 3, l.drawn, false, true},
+               {"lit", levels + 5, l.lit, false, true},
+               {"brush", levels + 6, l.brush, false, true},
+               {"complex", l.plain ? 4 + ids : kPipelines + 3, l.complex, true, false, deep},
+               {"few complex", levels + 2, l.few_complex, true, true, deep},
+               {"many complex", levels + 2, l.many_complex, true, true, deep},
+               {"drawn complex", levels + 4, l.drawn_complex, true, true, deep}}},
+             base + tiles_of(l)};
+  for (AxisList& x : a.lists) x.at = a.end, a.end += x.list.count;
+  return a;
+}
+
+// The running totals of what differs from tile to tile (graph::Count::prefix), along the axis of one picture's lists behind
+// the other's. For a class that holds a bound: elsewhere nobody reads them.
+class ListTotals {
+ public:
+  explicit ListTotals(size_t edged = 0, size_t complex = 0) {
+    for (const size_t k : {0, 1, 2}) of_[k].reserve(edged);
+    for (const size_t k : {3, 4, 5, 7}) of_[k].reserve(complex);
+  }
+  // The first unit behind these lists.
+  uint64_t add(const TileLists& l, const CpuStep& step, uint64_t base) {
+    const ListAxis axis = list_axis(l, base);
+    for (const AxisList& x : axis.lists)
+      for (uint32_t k = 0; k < x.list.count; ++k) {
+        const uint32_t tile = l.tiles[x.list.first + 2 * k];
+        const TileWork w = x.complex ? complex_work(step, tile) : edged_work(step, tile);
+        const uint64_t unit = x.at + k, entries = x.complex ? w.batch_entries : w.entries;
+        const size_t first = x.complex ? 3 : 0;
+        put(first, unit, 1), put(first + 1, unit, entries), put(first + 2, unit, w.payload);
+        if (x.complex) put(7, unit, w.entries);
+        if (x.levels) put(6, unit, std::max<uint32_t>(step.counts()[tile].levels, kFewLevels) * entries);
+      }
+    return axis.end;
+  }
+  // A dispatch waits for the longest walk of a lane, over a tile's entries once: each batch of its complex pixels has a
+  // group of its own. An edged tile's work is that walk, so its depth reads the entries' totals.
+  void give(std::vector<Count>& counts) {
+    for (size_t k = 0; k < of_.size(); ++k) of(counts, kNames[k]).prefix = std::make_shared<const std::vector<Count::Upto>>(std::move(of_[k]));
+    of(counts, kEdgedDepth).prefix = of(counts, kEdgedEntries).prefix;
+  }
+
+ private:
+  static constexpr std::array kNames{kEdgedTiles, kEdgedEntries, kEdgedPayload, kComplexTiles, kComplexEntries, kComplexMasks, kLevelEntries, kComplexDepth};
+  static Count& of(std::vector<Count>& counts, std::string_view name) { return *std::ranges::find(counts, name, &Count::name); }
+  void put(size_t k, uint64_t unit, uint64_t work) {
+    if (work) of_[k].push_back({unit + 1, (of_[k].empty() ? 0 : of_[k].back().total) + work});
+  }
+  std::array<std::vector<Count::Upto>, kNames.size()> of_;
+};
 
 Sizes sizes_records(const SizeContext& c, const Options& o) {
   return sizes(c, [&](const StepData& step, Sizes& s) {
@@ -183,6 +256,11 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
     if (const size_t layers = product_count(c), views = view_count(c.nodes); layers || views) s.slots.push_back(product_table_bytes(0, layers, views));
     s.counts = list_counts(l);
+    if (c.dispatch_bound_ps) {
+      ListTotals totals(s.counts[1].total, s.counts[5].total);  // the edged tiles and the complex
+      totals.add(l, *step.drawn, 0);
+      totals.give(s.counts);
+    }
   });
 }
 
@@ -211,7 +289,7 @@ uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, 
   p.ends = l.ends;
   // The chunk's part of [at, at + all): tiles `first` on of a list. No place
   // is written twice, so nothing waits between the dispatches.
-  const uint32_t half = l.plain ? 0 : kPipelines, levels = kPipelines + kPaintPipelines;
+  const uint32_t half = l.plain ? 0 : kPipelines;
   const auto dispatch = [&](const char* name, uint32_t pipeline, uint32_t list, uint64_t at, uint64_t all, uint32_t each = 1, uint32_t deep = 1) {
     const uint64_t begin = std::max(c.chunk.begin, at), end = std::min(c.chunk.end, at + all);
     if (begin >= end) return;
@@ -222,21 +300,11 @@ uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, 
     if (o.observe) o.observe({name, each, c.pass, c.chunk, p, p.columns, rows, deep});
     e.dispatch(c.pipelines[pipeline], &p, sizeof p, p.columns, rows, deep);
   };
-  const uint64_t flat = uint64_t(l.empty.count) + l.flat.count, records = flat + l.stored_tiles();
-  uint64_t at = base + records;
-  dispatch("records", half, l.flat.first, base, records, 64);
-  if (ids) dispatch("flat ids", half + 1, l.flat.first, base, flat);
-  const auto drawn_list = [&](const char* name, uint32_t pipeline, const TileList& list, uint32_t deep = 1) {
-    dispatch(name, pipeline, list.first, at, list.count, 1, deep);
-    at += list.count;
-  };
-  drawn_list("edged", l.plain ? 2 + ids : kPipelines + 2, l.edged);
-  drawn_list("few", levels, l.few), drawn_list("many", levels + 1, l.many), drawn_list("drawn", levels + 3, l.drawn);
-  drawn_list("lit", levels + 5, l.lit), drawn_list("brush", levels + 6, l.brush);
-  drawn_list("complex", l.plain ? 4 + ids : kPipelines + 3, l.complex, l.complex_work.worst.batches);
-  drawn_list("few complex", levels + 2, l.few_complex, l.complex_work.worst.batches), drawn_list("many complex", levels + 2, l.many_complex, l.complex_work.worst.batches),
-      drawn_list("drawn complex", levels + 4, l.drawn_complex, l.complex_work.worst.batches);
-  return at;
+  const ListAxis axis = list_axis(l, base, ids);
+  dispatch("records", half, l.flat.first, base, axis.records, 64);
+  if (ids) dispatch("flat ids", half + 1, l.flat.first, base, uint64_t(l.empty.count) + l.flat.count);
+  for (const AxisList& x : axis.lists) dispatch(x.name, x.pipeline, x.list.first, x.at, x.list.count, 1, x.deep);
+  return axis.end;
 }
 
 void record_records(RecordContext& c, const Options& o) {
@@ -300,6 +368,8 @@ Sizes sizes_pictures(const SizeContext& c) {
     const FrameData& data = frame_data(ctx);
     const DrawnLayers& all = drawn_layers(ctx);
     size_t places = 0;
+    ListTotals totals;
+    uint64_t base = 0;
     for (size_t i = 0; i < all.pictures().size() && s.error.empty(); ++i) {
       const StepData& step = data.build_picture(i, ctx);
       s.error = step.error.empty() ? lists_error(step.lists) : step.error;
@@ -314,8 +384,10 @@ Sizes sizes_pictures(const SizeContext& c) {
           to.total = most ? std::max(to.total, own[k].total) : to.total + own[k].total;
           to.worst = std::max(to.worst, own[k].worst);
         }
+      if (c.dispatch_bound_ps) base = totals.add(step.lists, *step.drawn, base);
     }
     if (s.error.empty()) s.error = shaded_error(ctx, c.nodes);
+    if (c.dispatch_bound_ps && !s.counts.empty()) totals.give(s.counts);
     if (places > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in the layers";
     if (!s.error.empty()) return s;
     std::array<uint64_t, 4> bytes;

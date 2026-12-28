@@ -101,6 +101,12 @@ struct SolvedTiming {
 
 std::optional<SolvedTiming> solve_timing(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
+/// What an author plays one after another, in a built package's solved frames: the items of its sequence, those of a Sequential
+/// group inside it in the group's place. A Parallel group is one, since its children end at different frames and lengthening one
+/// moves none of the others. In order, without those of no length; a cue or a constraint may leave a gap between two. None where
+/// the package has no timing. An edit of one moves the others as wholes.
+std::vector<schema::SolvedInterval> timeline_items(const schema::ScenePackage& package);
+
 /// The integer problem the solve reduces a package's timing to, for the solver's
 /// own tests (optimality against exhaustive search).
 namespace timing {

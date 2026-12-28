@@ -59,6 +59,7 @@ struct AirShot {
   std::array<double, 2> slide{};  // and how far that goes within the shutter
   std::vector<float> sun;        // how bright it is at each step, for clouds that are as they are shown; and how far it goes down
   double sinks = 0;
+  float exposure = 1;  // the finish's
 };
 constexpr double kEye = 9, kFov = .9, kFar = 100, kOrtho = 8.1;  // so that no cube ends right at a sample
 
@@ -161,6 +162,11 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     scene::Within<scene::SkyValue> sky;
     sky.values = {{{.2f, .3f, .6f}, {.5f, .6f, .7f}, {.1f, .1f, .1f}}};
     b.sky(sky);
+  }
+  if (s.exposure != 1) {
+    scene::Finish f;
+    f.exposure = s.exposure;
+    b.finished(std::move(f));
   }
   for (U k = first; k < end; ++k) b.overlay_step({});
   return b.finish();
@@ -640,6 +646,29 @@ TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {
   std::printf("[air] of %u steps %u read another's walk, and %u none where that sees nothing\n", all, one, unseen);
 }
 
+// A volume whose shader is told the time has other inputs at each step. Then each half of the shutter has one walk, by the inputs of a step
+// in it, and not each step its own; and one whose inputs hold has one for all.
+TEST(AirBodies, AVolumeThatTimeDrivesIsWalkedTwice) {
+  const Meshes meshes;
+  for (const bool driven : {false, true}) {
+    auto box = density(Kind::Shader, true, kShown, {1, 1, 1}, 1, placed({}, {1, 1, 1}), 1);
+    auto call = std::make_shared<scene::ShaderCall>();
+    call->values = {0};
+    for (U k = 1; driven && k < 8; ++k) call->later.push_back({k});
+    box.shader = call;
+    box.boxed = true, box.low = {-1, -1, -1}, box.high = {1, 1, 1};
+    AirShot s{.air = {box}, .drift = {.05, 0, 0}};
+    s.width = 320, s.height = 180, s.steps = 8;
+    const auto desc = describe(meshes, s);
+    std::set<U> first, second;
+    for (U k = 0; k < 8; ++k) (k < 4 ? first : second).insert(body_areas(*desc, {s.width, s.height}, k).at(0).step);
+    EXPECT_EQ(first.size(), 1u);
+    EXPECT_EQ(second.size(), 1u);
+    if (driven) EXPECT_TRUE(*first.begin() < 4 && *second.begin() >= 4);
+    else EXPECT_EQ(first, second);
+  }
+}
+
 // Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.
 TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -709,6 +738,42 @@ TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
     std::printf("[air] by %-20s a stop more and all lights doubled: %.0f codes apart at most; from the picture as it was %.0f\n", look, most, moved);
     EXPECT_LE(most, 1);
     EXPECT_GT(moved, 20);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Light that is itself shown, over a thing in light, has that developed before the finish: by the finish's exposure, or a fade to black
+// left a pale disc where such a light is, whose rim adds nothing.
+TEST(AirGpu, ShownLightOverALitThingFadesWithIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  Registry with(*registry(false));
+  loop::register_finish(with, [](FusedForm&) { return false; });
+  register_glow_light(with);
+  std::string why;
+  draw.reg = with.freeze(&why);
+  ASSERT_TRUE(draw.reg) << why;
+  draw.pl = Pipelines::begin(*draw.reg, *dev, nullptr, &why, 0);
+  ASSERT_TRUE(draw.pl) << why;
+  for (const float much : {1.f, .125f, .001f}) {
+    std::vector<std::uint8_t> bare, under;
+    for (const bool shown : {false, true}) {
+      AirShot s{{{{0, 0, -60}, 50, 0, {0, 0, 0, 1}, true, {.9f, .5f, .2f}}}, {}, false, 160, 90, {0, 0, 0}};
+      if (shown) s.air = {density(Kind::Halo, false, kShown, {1, .7f, .3f}, 1e-3f, placed({0, 0, 1}, {3, 3, 3}), .1f)};
+      s.exposure = much;
+      Ask ask{.width = s.width, .height = s.height, .transform = "film 2"};
+      ask.finish = [much](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>&, auto) {
+        loop::Finish f;
+        f.exposure = much;
+        return loop::add_finish(b, light, std::nullopt, {}, f, {});
+      };
+      ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, s), ask, shown ? under : bare));
+    }
+    int most = 0;
+    for (std::size_t i = 0; i < bare.size(); ++i) most = std::max(most, std::abs(int(bare[i]) - int(under[i])));
+    std::printf("[air] at %g of the light, a lit wall with a faint shown halo before it and without: %d codes apart at most\n", much, most);
+    EXPECT_LE(most, 2) << much;
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
