@@ -376,7 +376,9 @@ TEST(SceneCopies, WhetherTheMiddlesNumbersAreOfTheRowsOfEveryStepIsTold) {
 TEST(SceneCopies, OneThatHasNoNumberAtSomeStepsComesOrGoes) {
   // Copies whose places are of one table's rows, and whose shader is told by those of another, which lacks one in the second half of a
   // frame; or by the same table's, which then lacks its place as well.
-  for (const bool same : {false, true}) {
+  // When only the heat changes, the light from all round can keep the surface. When the number vanishes, the copy goes with it.
+  for (const auto& [same, gone] : {std::pair{false, false}, std::pair{false, true}, std::pair{true, true}}) {
+    SCOPED_TRACE(gone);
     SCOPED_TRACE(same);
     eval::test::Rows s;
     s.camera();
@@ -385,7 +387,8 @@ TEST(SceneCopies, OneThatHasNoNumberAtSomeStepsComesOrGoes) {
     s.column(told, "at", Kind::Place, 3, S::ColumnSource::Sampled);
     s.column(told, "heat", Kind::Number, 1, S::ColumnSource::Sampled);
     s.samples(told, {{0, 0, 0, 1, 0, 0}, {1, 2}});
-    s.samples(told, {{0, 0, 0}, {3}}, 1, &one);
+    if (gone) s.samples(told, {{0, 0, 0}, {3}}, 1, &one);
+    else s.samples(told, {{0, 0, 0, 1, 0, 0}, {3, 4}});
     s.along(told, select(lt(s.b.time() * 60., s.b.constant(.5)), s.b.constant(0.), s.b.constant(double(kStep) / double(eval::kFlicksPerSecond))));
     s.constants(places, "at", Kind::Place, 3, {0, 0, 0, 1, 0, 0});
     s.formula(places, "heat", {s.b.column(s.reads(told, 1, 0), s.b.param(0))});
@@ -394,7 +397,8 @@ TEST(SceneCopies, OneThatHasNoNumberAtSomeStepsComesOrGoes) {
     S::NodeKindUnion u;
     u.Set(std::move(c));
     const auto copies = s.add(std::move(u), 0, "Copies"), stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone"), v = s.shader_value(stone, "amount", {0});
-    s.pkg->composition->nodes[s.mesh(copies)]->kind.AsSurface()->shader = stone;
+    const auto surface = s.mesh(copies);
+    s.pkg->composition->nodes[surface]->kind.AsSurface()->shader = stone;
     s.pkg->composition->nodes[v]->properties.clear();
     const auto zero = s.b.constant(0.);
     s.base(v, P::ShaderElement, expr({s.b.column(s.reads(same ? told : places, 1, 0)).id, zero.id, zero.id, zero.id}));
@@ -408,8 +412,10 @@ TEST(SceneCopies, OneThatHasNoNumberAtSomeStepsComesOrGoes) {
     Worker w(o);
     const auto each = described(w, 0, 8), later = described(w, 1, 8);
     ASSERT_TRUE(each && later);
-    EXPECT_EQ(numbers_come_or_go(*each->scene3), !same);
-    EXPECT_FALSE(numbers_come_or_go(*later->scene3)) << "it is gone throughout";
+    EXPECT_EQ(numbers_come_or_go(*each->scene3), gone && !same);
+    EXPECT_FALSE(numbers_come_or_go(*later->scene3));
+    const detail::AroundTimes times(o->impl());
+    EXPECT_EQ(times.still(times.stretches().front(), surface), !gone);
   }
 }
 

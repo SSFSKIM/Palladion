@@ -506,6 +506,11 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
       for (std::uint32_t d : own[node])
         if (e_.order[d].kind == kind) to.push_back(d);
     };
+    const auto tables = [&](const eval::NodePrep::RowsUse& rows) {
+      for (const std::uint32_t t : rows.tables)
+        for (const std::uint32_t d : own[t])
+          if (e_.order[d].kind == Kind::Property && e_.order[d].property == P::SampleTime) to.push_back(d);
+    };
     switch (step.kind) {
       case Kind::Property: break;
       case Kind::Transform:
@@ -520,12 +525,10 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
         properties(kGeometryProps);
         properties(std::span<const P>({P::Choice}));
         if (p.samples_curve()) step_of(step.node, Kind::Transform);
-        if (const eval::NodePrep::RowsUse* rows = p.uses_rows())  // and where its tables stand
-          for (const std::uint32_t t : rows->tables)
-            for (const std::uint32_t d : own[t])
-              if (e_.order[d].kind == Kind::Property && e_.order[d].property == P::SampleTime) to.push_back(d);
+        if (const eval::NodePrep::RowsUse* rows = p.uses_rows()) tables(*rows);
         break;
       case Kind::Gradient:
+        if (p.row_numbers) tables(*p.row_numbers);
         for (const auto& m : p.maps)
           if (thins(m) && m.paint->seen_from == eval::kHere)
             for (std::uint32_t d : own[m.paint->node])
@@ -543,10 +546,18 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
   std::vector<std::int32_t> slot_of(e_.order.size(), -1);
   for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) slot_of[ever_[slot]] = std::int32_t(slot);
   std::vector<std::vector<std::uint32_t>> own(e_.nodes.size());
-  for (std::uint32_t s : ever_)
-    if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
-        (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
-      own[e_.order[s].node].push_back(s);
+  // A copy without its shader's numbers is missing, even where the rows that place it hold still. A change of colour alone
+  // leaves it in the same place.
+  const auto may_vanish = [&](const eval::NodePrep& p) {
+    return p.row_numbers && std::ranges::any_of(p.row_numbers->tables, [&](std::uint32_t t) { return e_.rows->table(t)->ever_absent(); });
+  };
+  for (std::uint32_t s : ever_) {
+    const EvalStep& step = e_.order[s];
+    const auto& p = e_.nodes[step.node];
+    if (step.kind == Kind::Transform || step.kind == Kind::Paint || step.kind == Kind::Geometry ||
+        (step.kind == Kind::Gradient && (std::ranges::any_of(p.maps, thins) || may_vanish(p))))
+      own[step.node].push_back(s);
+  }
   // Surfaces that bound one body together have its cut faces from all of them, by the first.
   std::map<std::uint32_t, std::vector<std::uint32_t>> bodies;
   for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
