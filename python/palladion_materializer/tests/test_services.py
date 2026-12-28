@@ -336,6 +336,7 @@ def test_no_answer_brings_a_key_or_a_signed_link_into_what_is_kept_or_said(env, 
     p = [env.materialize(m, lock, "a/mesh", faults="journal:after-write=kill" if where == "journal" else None)]
     if where == "journal":
         assert shop.jobs[0]["id"].encode() in b"".join(f.read_bytes() for f in (env.home / "journal").iterdir())  # what it is for is still in it
+        assert not leaked(env, *p)  # it goes once the mesh is there
     if where == "history":
         shop.once["history"] = (500, {"code": 5, "message": "down"})
     if where == "found":
