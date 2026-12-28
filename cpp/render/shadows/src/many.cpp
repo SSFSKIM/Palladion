@@ -89,7 +89,7 @@ const std::vector<Step>& steps(bool second = false) {
   }();
   // Of a second view, by the first's.
   static const std::vector<Step> after = [] {
-    std::vector<Step> of{{"from_first", "csManyFirst", 8, {{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Work, ReadWrite}, {Owns, Write}, {Tables, Write}, {Light, Write}, {Rest, Write},
+    std::vector<Step> of{{"from_first", "csManyFirst", 8, {{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Work, ReadWrite}, {Owns, ReadWrite}, {Tables, Write}, {Light, Write}, {Rest, Write},
                                                              {WasK, Read}, {WasMore, Read}, {WasOthers, Read}, {WasLight, Read}, {WasRest, Read}, {WasTables, Read}}, true}};
     of.push_back({"own", "csOwn", kList, {{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Owns, Read, true}, {Work, ReadWrite}, {Tables, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}}, true});
     return of;
@@ -146,6 +146,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   };
   U tables = 0;
   pass("clear", gpu::PassKind::Fill, {{slot(Of::Work, second), Write, gpu::kStageCopy}});
+  if (second) pass("clear_owns", gpu::PassKind::Fill, {{slot(Of::Owns, second), Write, gpu::kStageCopy}});  // the first view's csSort sets them
   for (const Step& s : steps(second)) {
     std::vector<UseTemplate> uses;
     for (const Used& u : s.uses) uses.push_back({slot(u.what, second), u.access, gpu::kStageCompute | (u.sizes ? U(gpu::kStageIndirect) : 0u)});
@@ -360,10 +361,13 @@ void record(RecordContext& c) {
   if (c.template_index == 0) return void(c.list.fill(c.pass, 0, kHead, 0));
   const Node& n = *c.nodes[0];
   const bool second = is_second(n);
-  if (c.template_index == steps(second).size() + 1) return void(c.list.copy(c.pass, 0, 0, kHead));
+  // The arguments of csOwn's dispatch: a group beside those that csManyFirst counts, which finds nothing left.
+  if (second && c.template_index == 1) return void(c.list.fill(c.pass, 0, 16, 1));
+  const U before = second ? 2 : 1;
+  if (c.template_index == steps(second).size() + before) return void(c.list.copy(c.pass, 0, 0, kHead));
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  const U at = c.template_index - 1;
+  const U at = c.template_index - before;
   const Step& s = steps(second)[at];
   Push p{};
   FirstView was{};

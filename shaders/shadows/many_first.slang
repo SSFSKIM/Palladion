@@ -132,10 +132,7 @@ void csManyFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3
     if (at < 4u) gRep[at] = ~0u;
     if (at == 0u) gMost = 0u;
     GroupMemoryBarrierWithGroupSync();
-    if (all(id.xy == 0u)) {
-        gFirst.owns[0] = 0u, gFirst.owns[1] = gFirst.owns[2] = gFirst.owns[3] = 1u;
-        gFirst.work[kGivenOwn] = f->list, gFirst.work[kGivenRest] = f->room, gFirst.work[kGivenAlone] = m->aloneRoom;
-    }
+    if (all(id.xy == 0u)) gFirst.work[kGivenOwn] = f->list, gFirst.work[kGivenRest] = f->room, gFirst.work[kGivenAlone] = m->aloneRoom;
     const int2 p = int2(id.xy);
     const uint q = (lane.x >> 2) + (lane.y >> 2) * 2u;
     const uint mine = (all((lane.xy & 3u) == 3u) ? 16u : (lane.x * 5u + lane.y * 3u + 2u) & 15u) << 8 | at;
