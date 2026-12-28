@@ -3,7 +3,11 @@
 26 to 28 December 2026. Hair, fur, grass, a fir twig, the barbs of a feather, moss and the pile of a carpet are cases of one primitive, which is in the engine as `P.Strands` and
 `P.Fur` ([the guide's section](../../authoring.md#hair-fur-grass-a-carpet)). This page says what it is, what was measured and against what, what it opens, and where it ends.
 
-@@PICTURES
+![A rabbit's coat of 300,044 strands on study 17's stage: without it, with it, and its face](2026-12-27-3d-picture-study-fine-things/stage.jpg)
+
+![Moss on a stone, three heads of hair, a rug, a feather, a meadow and a fir twig, none of them tuned](2026-12-27-3d-picture-study-fine-things/places.jpg)
+
+The moss has 260,000 strands, each head 100,000, the rug 500,000, the meadow 690,000 and the twig 9,000.
 
 ## What it is
 
@@ -122,7 +126,7 @@ instead of .2) the stage's rabbit differs by .011 a pixel at middle distance and
   instead of .85, for 2.5 times the time and the room of making a body; a head of hair, whose hair is many cells deep, gains next to nothing (.27 instead of .28). A coat thinner than a cell (a
   mouse's on a body a hundred times as long) has its light by the rays that know what is near alone. Two bodies help: a tail, an ear of its own.
 - **Two bodies do not shade each other**, nor does one take the other's light.
-- **Eight lamps** light a body, those that give it the most.
+- **Eight lamps** light a body, those that give it the most. A lamp's shade is a picture of 128 pixels a side for each body, so beside a rug of 1.2 metres the edge of the pile's shade is lumpy.
 - **Skin and ground take the strands' light as brightness alone**, not as colour: beside a red carpet a white wall stays white.
 - **A strand is round.** A blade of grass near enough to show its face, a ribbon, a leaf is a mesh and `P.Copies`.
 - **Vulkan with rays alone.** On a Mac a film with strands is refused by name. So are entity ids and pictures by paths of light (`--light all`), mist in the same frame, and shutters of 3, 5, 6 or
