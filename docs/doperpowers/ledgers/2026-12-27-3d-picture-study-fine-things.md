@@ -116,7 +116,7 @@ where it looked at every second one. It took .4 ms before that and hasn't been t
 Making a body: the rabbit (350,044 strands of 7 points) 3.10 s alone on palladion-l4, .82 s of it the rays; a head (100,000 strands of 20 points) 4.05 s. It is made once and kept for as long as the
 strands and their look are the same, whatever moves. It takes 136 MB of the card for the rabbit, 166 MB for the head, and up to 1.5 GB while it is made.
 
-@@COMPILE
+Its 50 pipelines take 2.4 s to make one after the other where the driver has kept none, the longest .29 s (`engine.strands.body`'s `csFar`; `pld-source-warm each strands` on the machine of an L40S). A film without strands makes none of them.
 
 ## Whether it stands still
 
