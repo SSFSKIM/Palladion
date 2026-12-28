@@ -377,14 +377,14 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, First, Opacity, OpacityFar };
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, First, BeforePacking, Opacity, OpacityFar };
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
     const bool place = of == Of::Place || of == Of::PlaceFar, opacity = of == Of::Opacity || of == Of::OpacityFar;
     const bool far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker || of == Of::First || of == Of::OpacityFar, in_place = far && !in_place_.empty();
-    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, {}, {}};
+    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, of == Of::BeforePacking, {}, {}};
     formula_code(kernel, formulas_, q_.formulas, marked);
     const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::First ? first_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : opacity ? opacity_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "first", "opacity", "opacity_far"};
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "first", "before_packing", "opacity", "opacity_far"};
     const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "") + (marked ? "_marked" : "");
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
@@ -681,6 +681,13 @@ class Job {
       for (const Fault& f : faults) fault(f);
       if (faults.empty() && (block.surface || block.paint) && !reads(*m, with, block)) return;
       if (faults.empty() && later) {
+        // This is an optional proof, not another test an author's shader has to pass.
+        if (!placed_ && !(out_->reads & kLetsThrough)) {
+          auto messages = std::exchange(out_->messages, {});
+          if (const auto before = linked(Of::BeforePacking))
+            if (const auto raw = parse(words_of(emit(before, kShipped)), why); raw && scan(*raw, with).empty() && affine_shares(*raw, with)) out_->reads |= kAffineShares;
+          out_->messages = std::move(messages);
+        }
         if (!(shipping = linked_far())) return;
         if (q_.metal) metal.emplace(*this, shipping, kMetal);
       }

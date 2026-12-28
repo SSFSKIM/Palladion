@@ -35,7 +35,7 @@ struct Frame {
   float reach, weight;
   std::uint32_t through, flags, by, carry;
   float fine;
-  std::uint32_t pad;
+  std::uint32_t starts;
   float glass_lo[3], pad1, glass_hi[3], pad2;
   KeyPlace key[kMostKeys], now;
   MoverBox box[kBoxes];

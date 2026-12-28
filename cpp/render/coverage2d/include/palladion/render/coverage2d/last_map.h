@@ -23,6 +23,7 @@ struct LastMap {
     const float x = p.x - about.x, y = p.y - about.y;
     return {a * x + c * y + at.x, b * x + d * y + at.y};
   }
+  curve::Point turned(curve::Point v) const { return {a * v.x + c * v.y, b * v.x + d * v.y}; }  // a difference of two
   friend bool operator==(const LastMap&, const LastMap&) = default;
 };
 
