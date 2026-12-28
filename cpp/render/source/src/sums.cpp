@@ -26,21 +26,21 @@ void tell(const traced::State& state, std::span<const std::byte> words) {
     int k = 0;
     if (in >> k) wanted = wanted || k == n;
   }
-  if (!wanted || words.size() < before + pixels * 432) return;
+  if (!wanted || words.size() < before + pixels * 560) return;
   std::string name;
   std::ifstream(std::string(dir) + "/name") >> name;
   const auto word = [&](std::size_t p, std::size_t k) {
     float f;
-    std::memcpy(&f, words.data() + before + 4 * (p * 108 + k), 4);
+    std::memcpy(&f, words.data() + before + 4 * (p * 140 + k), 4);
     return f;
   };
   const auto whole = [&](std::size_t p, std::size_t k) {
     std::uint32_t f;
-    std::memcpy(&f, words.data() + before + 4 * (p * 108 + k), 4);
+    std::memcpy(&f, words.data() + before + 4 * (p * 140 + k), 4);
     return f;
   };
   std::ofstream out(std::string(dir) + "/" + name + "-" + std::to_string(n) + ".part", std::ios::binary);
-  std::string head = "{\"width\": " + std::to_string(width) + ", \"height\": " + std::to_string(height) + ", \"samples\": " + std::to_string(n) + ", \"level\": " + std::to_string(state.level) + ", \"worst\": " + std::to_string(state.worst) + "}";
+  std::string head = "{\"width\": " + std::to_string(width) + ", \"height\": " + std::to_string(height) + ", \"samples\": " + std::to_string(n) + ", \"second\": 1, \"level\": " + std::to_string(state.level) + ", \"worst\": " + std::to_string(state.worst) + "}";
   head.resize(1023, ' '), head += '\n';
   out.write(head.data(), std::streamsize(head.size()));
   std::vector<_Float16> half(pixels);
@@ -55,7 +55,7 @@ void tell(const traced::State& state, std::span<const std::byte> words) {
   for (std::size_t k = 0; k < 24; ++k) halves(k, quarter, false);         // light rgb and cover of each quarter; the glints' luminance and share
   for (std::size_t k = 0; k < 24; ++k) halves(24 + k, quarter, false);    // each quarter's first surface: with nothing in the lamps' way, and as they come
   for (std::size_t k = 24; k < 48; ++k) halves(24 + k, each, false);      // to the normal
-  for (std::size_t k = 53; k < 57; ++k) halves(24 + k, each, true);
+  for (std::size_t k = 53; k < 57; ++k) halves(24 + k, each, false);      // width, near, near mirrored, share mirrored
   for (std::size_t k = 57; k < 61; ++k) halves(24 + k, each, true);
   for (std::size_t k = 61; k < 65; ++k) halves(24 + k, each, false);      // how many met a surface; what is shown
   std::vector<float> full(pixels);
@@ -64,14 +64,20 @@ void tell(const traced::State& state, std::span<const std::byte> words) {
     out.write(reinterpret_cast<const char*>(full.data()), std::streamsize(4 * pixels));
   }
   std::vector<std::uint32_t> id(pixels);
-  for (std::size_t k = 104; k < 108; ++k) {
+  for (std::size_t k = 136; k < 140; ++k) {
     for (std::size_t p = 0; p < pixels; ++p) id[p] = whole(p, k);
     out.write(reinterpret_cast<const char*>(id.data()), std::streamsize(4 * pixels));
   }
+  for (std::size_t k = 80; k < 95; ++k) halves(24 + k, each, false);       // of the surface that is mirrored: base, lit, matte colour, mirrored colour, normal
+  for (std::size_t k = 98; k < 112; ++k) halves(24 + k, each, k == 100 || k >= 110);  // hits, width, spread of lit; sky; what follows by matte and by mirrored; their spreads
+  for (std::size_t k = 95; k < 98; ++k) {
+    for (std::size_t p = 0; p < pixels; ++p) full[p] = word(p, 24 + k) / std::max(word(p, 24 + 98), 1.f);
+    out.write(reinterpret_cast<const char*>(full.data()), std::streamsize(4 * pixels));
+  }
   std::map<std::array<std::uint32_t, 2>, std::array<float, 12>> placed;
   for (std::size_t p = 0; p < pixels; ++p) {
-    if (whole(p, 106) == 0) continue;
-    auto& to = placed[{whole(p, 106), whole(p, 107)}];
+    if (whole(p, 138) == 0) continue;
+    auto& to = placed[{whole(p, 138), whole(p, 139)}];
     for (std::size_t k = 0; k < 12; ++k) to[k] = word(p, 24 + 68 + k);
   }
   for (const auto& [key, to] : placed) out.write(reinterpret_cast<const char*>(key.data()), 8), out.write(reinterpret_cast<const char*>(to.data()), 48);

@@ -25,7 +25,7 @@ static const float kGlint = 1.0;
 struct Lights {
     float4 of[4];
     float2 glints[4];      // the luminance of these samples, and how many there are
-    float v[80];           // DIAGNOSTIC, never lands: what a fit wants to know (cpp/render/source/src/sums.cpp has the layout)
+    float v[112];          // DIAGNOSTIC, never lands: what a fit wants to know (cpp/render/source/src/sums.cpp has the layout)
     uint id[4];
 };
 struct Patch {
