@@ -127,7 +127,7 @@ class Scene:
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
                  aspect=Fraction(16, 9), key: str | None = None, default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, light: str | None = None, gravity=9.81, _register: bool = True):
+                 look: str | None = None, fill_light: float | None = None, light: str | None = None, gravity=9.81, reflections=True, _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -144,6 +144,8 @@ class Scene:
         if fill_light is not None and (isinstance(fill_light, (bool, str)) or not math.isfinite(fill_light) or fill_light < 0):
             raise ValueError(f"Scene(fill_light={fill_light!r}): how many times as strong the light from all round is, 1 as it is and 0 for none")
         self.light = lighting.light(light)  # a set of `default_light`'s, or None: what `default_lamps` finds
+        from . import reflections as mirrored
+        self.reflections = mirrored.said(reflections)  # what polished things mirror where nothing stands; True: what the scene has by itself
         self.film_light: str | None = None  # its film's, which it has where it states neither that nor a lamp
         self.clean = False  # whether it is mathematics on a bare page, whose light is even
         self.fill_light = None if fill_light is None else float(fill_light)  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
@@ -479,13 +481,13 @@ class Scene:
         camera = None if self.default_camera is None else self.default_camera(own)
         if camera is not None:
             own = [*own, (camera, 0)]
-        when = self._when()
-        given = when, self.light, self.film_light, self.clean
-        lamps = lighting.default_lamps(own, self.fill_light, *given) if self.default_lights else []
-        for space, nodes in rooms if self.default_lights else ():
+        when, mirrored = self._when(), self.reflections
+        lamps = lighting.default_lamps(own, self.fill_light, when, self.light, self.film_light, self.clean, mirrored, self.background, self.default_lights)
+        for space, nodes in rooms:
             # A stage's own lamps are its light, the sun of a sky among them: the light that the scene is named is for one that has none.
             named = None if any(isinstance(n, N.Light) and n.light_kind in lighting.LAMPS for n, _ in nodes) else self.light
-            for lamp in lighting.default_lamps(nodes, self.fill_light, when, named, self.film_light, self.clean):
+            its = mirrored.copy() if isinstance(mirrored, N.Node) else mirrored
+            for lamp in lighting.default_lamps(nodes, self.fill_light, when, named, self.film_light, self.clean, its, self.background, self.default_lights):
                 lamp._stands_on = space  # a node of its own, `_emit` puts it there
                 lamps.append(lamp)
         return lamps if camera is None else [camera, *lamps]
@@ -543,7 +545,7 @@ class Scene:
                  "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_names", "_view_group", "effects",
                  "finish", "own_finish", "film_finish", "lit_finish", "in_frame", "camera",
                  "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken",
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "reflections", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken",
               "shutter_angle", "gravity")  # what the last write found, for the run that asked for it
 
     @property
