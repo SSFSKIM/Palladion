@@ -179,6 +179,24 @@ def _brighter_than_white(order: list[tuple[N.Node, int]]) -> bool:
                for v in n.base("base_color"))
 
 
+def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: str | None = None, film: str | None = None,
+             clean: bool = False, defaults: bool = True) -> bool:
+    """Whether the build may measure the light that the surfaces of `order` send on (`wants_sent_light`, cpp/eval/src/sent_light.cpp),
+    given what `default_lamps` is, which adds to what is stated only with `defaults`. It says so of a few in which nothing is measured."""
+    if first_lit(order) is None:
+        return False
+    lights = [n for n, _ in order if isinstance(n, N.Light)]
+    around = (fb.LightKind.Sky, fb.LightKind.Environment)
+    if any(n.automatic or n.light_kind in around and n.casts_shadows for n in lights):
+        return True
+    glow = N.Surface.emission.pid
+    if any(isinstance(n, N.Surface) and n.lights_others > 0 and (  # of what it is made of inside, or of a Matter, only the build knows
+            glow in n._props or n.inside is not None or n.shader is not None and n.shader.matter or any(c.prop.pid == glow for c in n._clips))
+           for n, _ in order):
+        return True
+    return defaults
+
+
 def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:
     """Whether the scene of `order` is a picture of lit things, as almost every scene is that light falls on: such a one gets a
     film's finish of itself (`finish.OF_A_LIT_SCENE`). Drawings aren't, nor surfaces that keep their own colours, nor

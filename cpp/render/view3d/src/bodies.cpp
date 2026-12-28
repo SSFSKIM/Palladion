@@ -465,6 +465,7 @@ void walk_cpu(const CpuContext& c) {
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += c.stream[0].size();
 }
 void walk_record(RecordContext& c) {
+  if (c.template_index) return record_lie(c, area_of(c), c.pipelines[1]);
   const FrameData& f = data_of(c.frame);
   auto* e = c.open();
   if (!e) return;
@@ -646,6 +647,31 @@ void ensure_bodies_form(Registry& r) {
   if (!r.add_form({.id = kBodiesForm, .components = {texture("whole", gpu::Format::RGBA16Float), places}, .rounding = ""}, &error)) throw std::logic_error("ensure_bodies_form: " + error);
 }
 
+PassTemplate lie_pass() {
+  PassTemplate p;
+  p.name = "where in its tiles a body lies";
+  p.uses = {{SlotRef::output(graph::Port::Main, BodiesWhole), Read, cs}, {SlotRef::output(graph::Port::Main, BodiesPlaces), ReadWrite, cs}};
+  p.cost = Cost{Cost::Fs::fs(200'000'000'000), {}, {}};  // of a picture of 1920 by 1080
+  return p;
+}
+gpu::ComputePipelineDesc lie_pipeline() { return {shaders::bodies_lie(), "csBodiesLie", "bodies.lie"}; }
+void record_lie(RecordContext& c, const BodyArea& a, gpu::Pipeline* pipeline) {
+  auto* e = c.open();
+  if (!e) return;
+  if (!a.shared || a.nothing) return e->end();  // nobody asks
+  struct Push {
+    Bytes places;
+    float least, per;
+    U across, tiles, walked, pad, width, height;
+    Bytes whole;
+  };
+  static_assert(sizeof(Push) == shaders::push::bodies_lie::g::size);
+  const Push p{e->address(c.uses[1][0]), a.near, a.octaves(), a.across, a.tiles, a.walked, 0, a.width, a.height, e->handle(c.uses[0][0])};
+  const U groups = (a.tiles + 63) / 64;
+  e->dispatch(pipeline, &p, sizeof p, std::min(groups, kPerRow), (groups + kPerRow - 1) / kPerRow);
+  e->end();
+}
+
 void register_bodies(Registry& r) {
   ensure_bodies_form(r);
   std::string error;
@@ -769,8 +795,8 @@ void register_bodies(Registry& r) {
   Implementation w;
   w.id = "clouds.walk";
   w.forms = {kBodiesForm, "", {shape_forms, std::vector<std::string>{kCloudNoiseForm}, std::vector<std::string>{kCloudSentForm}, std::vector<std::string>{kCloudLightForm}}};
-  w.exec.modules = {shaders::bodies()};
-  w.exec.pipelines = {gpu::ComputePipelineDesc{shaders::bodies(), "csWalkBodies", "clouds.walk"}};
+  w.exec.modules = {shaders::bodies(), shaders::bodies_lie()};
+  w.exec.pipelines = {gpu::ComputePipelineDesc{shaders::bodies(), "csWalkBodies", "clouds.walk"}, lie_pipeline()};
   w.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) {
     Fragment f;
     f.cpu = true;
@@ -779,12 +805,12 @@ void register_bodies(Registry& r) {
     if (nodes.front().inputs[InClouds][0].type) f.passes[0].uses.push_back({SlotRef::input(InClouds), Read, cs});
     f.passes[0].cut = CutAxis{"tiles", 1, std::nullopt};
     f.passes[0].cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"tiles", Cost::Fs::fs(20'000'000'000)}}};  // provisional: 64 tiles of 64 lines
+    f.passes.push_back(lie_pass());
     return f;
   };
   w.exec.sizes = walk_sizes, w.exec.cpu = walk_cpu, w.exec.record = walk_record;
   w.exec.outputs = [](const SizeContext& c) {
-    const BodyArea a = area_of(c);
-    return std::vector<std::vector<Bytes>>{{0, a.places() + a.walked * kBodyTileBytes}};
+    return std::vector<std::vector<Bytes>>{{0, area_of(c).bytes()}};
   };
   add(r, std::move(walk), std::move(w));
 
