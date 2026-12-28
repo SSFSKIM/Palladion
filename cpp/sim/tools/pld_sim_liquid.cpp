@@ -138,7 +138,7 @@ void picture(bool matte, const std::string& name, const Grid& g, const std::vect
 int main(int argc, char** argv) try {
   if (argc < 5) return std::fprintf(stderr, "pld_sim_liquid SCENE CELL SECONDS DIR [key=value ...]\n"), 2;
   const std::string scene = argv[1], dir = argv[4];
-  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}, {"mesh", 0}, {"g", 9.81}, {"R", .02}, {"wets", .7}, {"mu", .6}, {"coh", 0}, {"pull", 0}, {"cap", 0}, {"hard", 0}, {"brittle", 0}, {"lump", 0}, {"rough", .6}, {"clings", 0}, {"a", 1.5}, {"v", 8}, {"thick", 0}, {"weight", 1000}, {"hole", .005}, {"high", .1}};
+  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}, {"mesh", 0}, {"g", 9.81}, {"R", .02}, {"wets", .7}, {"mu", .6}, {"coh", 0}, {"pull", 0}, {"cap", 0}, {"hard", 0}, {"brittle", 0}, {"lump", 0}, {"rough", .6}, {"clings", 0}, {"a", 1.5}, {"v", 8}, {"thick", 0}, {"weight", 1000}, {"hole", .005}, {"high", .1}, {"z", .3}};
   if (scene == "jug") o["tip"] = 105, o["tipping"] = 3;
   for (int i = 5; i < argc; ++i) {
     const std::string a = argv[i];
@@ -213,7 +213,7 @@ int main(int argc, char** argv) try {
     } else if (scene == "ball") {
       sim::GasShape b;
       b.size = {.11f, 0, 0};
-      l.shapes.push_back(b), at(0, 0, .3), l.fills = {{.shape = 1}};
+      l.shapes.push_back(b), at(0, 0, o["z"]), l.fills = {{.shape = 1}};
       l.shapes.push_back(box(.05f, 1, 1)), l.bodies.push_back(2);
       const double v = o["v"];
       way.push_back([v](double t) { return tipped(0, .2 - v * std::min(t, .1), 0, .5); });  // the wall comes to it
