@@ -81,7 +81,8 @@ Brought join(std::span<const Brought> all);
 // needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
 // `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there. `still_too`: and so has one
 // whose 3D holds still (scene::middle_of_still), for what draws those from it as well, as a lens does. `crowds`: where all of a frame's
-// copies are of flat pictures they stand apart from its views (scene::with_crowds), and it has such a step whatever else it is.
+// copies are of flat pictures they stand apart from its views (scene::with_crowds), and it has such a step whatever else it is;
+// `painted`: also those whose shader says what they show.
 // `cards`: the preset has what reads cards as pictures, so a card says whether it stands still (scene::Card::still).
 enum class Kept : std::uint8_t {
   None,
@@ -95,7 +96,7 @@ struct Blur {
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
   bool middle = false, still_too = false;
-  bool crowds = false;
+  bool crowds = false, painted = false;
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
   bool all_light = false;  // scene::WorkerOptions'

@@ -22,6 +22,7 @@
 #include "palladion/render/shadows/placed.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/crowd.h"
 #include "palladion/render/view3d/crowd_tiles.h"
 #include "palladion/render/view3d/bracket.h"
 #include "palladion/scene/moments.h"
@@ -1380,6 +1381,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package,
     }
     if (!r.prefer(kind, cls, {group_of(Often::Film)}, &error)) throw std::logic_error("add_materials: " + error);
   }
+  if (r.implementation(kTiles, group_of(Often::Film))) view3d::register_crowd_marks(r, kAnswersForm);
   view3d::register_material_lit(r, view3d::ViewStorage::Stored, view3d::TileResolve::PerFrame, cards);
 }
 

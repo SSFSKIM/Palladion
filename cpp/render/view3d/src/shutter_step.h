@@ -295,6 +295,8 @@ graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptio
 const char* lookup_id(bool shapes, bool middle, bool one);  // `one`: of kOneViewGiven
 // engine.crowd.asks' implementation (crowd_asks.cpp), register_crowd's first part.
 void register_crowd_asks(graph::Registry&);
+// engine.crowd.marks' (crowd_marks.cpp), register_crowd_marks' first part.
+void register_crowd_marks_node(graph::Registry&);
 // And engine.crowd.light's (crowd_light.cpp) and engine.crowd.cards' (crowd_cards.cpp).
 void register_crowd_light(graph::Registry&);
 void register_crowd_cards(graph::Registry&);

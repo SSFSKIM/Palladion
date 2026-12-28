@@ -10,6 +10,7 @@
 #include <string_view>
 #include <utility>
 
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/watch.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/view_scene.h"
@@ -248,6 +249,7 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
   out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
   out.middle = preset.group(view3d::kShutter) == view3d::kOneView && (!out.lit || preset.group(view3d::kShutterLookup) == view3d::kOneViewGiven);
   out.crowds = out.lit && registry.implementation(view3d::kCrowdList, view3d::kCrowdList) != nullptr;
+  out.painted = out.crowds && registry.implementation(view3d::kCrowdMarks, view3d::kCrowdMarks) != nullptr;
   return out;
 }
 
@@ -286,6 +288,16 @@ static std::uint64_t moving_copies(const scene::Scene3& s) {
 // camera with perspective. Opaque ones only where they move and are many: a view has them right where they stand, and a few of them cost
 // it little.
 constexpr std::uint32_t kFewCards = 64;
+// Whether tiles of texels tell all that a painted copy's shader looks at (view3d/crowd_tiles.h): no colours or values by the vertices, and
+// of the lamps what arrives at the places that it states (ILitAtPlace). At its own points only a view knows what hides them.
+static bool told_by_tiles(const scene::ShaderCall& shader, const scene::OpenedScene& scene, bool shadows) {
+  const auto* baked = scene.container().package()->baked();
+  if (!baked || !baked->shaders() || shader.shader >= baked->shaders()->size()) return false;
+  const std::uint32_t reads = baked->shaders()->Get(shader.shader)->reads();
+  constexpr std::uint32_t kLight = eval::kUsesTogether | eval::kUsesOpen | eval::kUsesAround | eval::kUsesRest | eval::kUsesHighlight | eval::kUsesUnshaded | eval::kUsesShine;
+  if (reads & (eval::kReadsColor | eval::kReadsValue)) return false;
+  return reads & eval::kStatesPlace ? shadows : !(reads & kLight) && !shader.lamps.size();
+}
 bool Describer::crowd_apart(std::shared_ptr<const scene::FrameDescription>& d, const Blur& blur) {
   if (!d->view || std::ranges::any_of(d->view->steps, [](const auto& s) { return s.projection != schema::Projection::Perspective; })) return false;
   // Its targets are up to four pictures across, and textures have an end.
@@ -293,6 +305,7 @@ bool Describer::crowd_apart(std::shared_ptr<const scene::FrameDescription>& d, c
   const bool still = !view3d::crowd_moves(*d);
   auto apart = scene::with_crowds(*d, [&](const scene::Draw3& draw) -> std::shared_ptr<const scene::FlatPicture> {
     if (!draw.translucent && (still || rows::layout_of(*draw.copied->places).rows < kFewCards)) return nullptr;
+    if (draw.shader && !(blur.painted && told_by_tiles(*draw.shader, *scene_, view3d::nodes_hold(*d->scene3)))) return nullptr;
     return flat_pictures_->of(draw, resources_of(scene_));
   });
   if (!apart || !view3d::shutter_draws(*apart, blur.size[0], blur.size[1])) return false;
@@ -1206,7 +1219,18 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       view3d::CrowdShares shares;
       if (!casters.empty() && registry_->kind(shadows::kPlacedLight))
         shares = [&](graph::GraphBuilder& of, graph::NodeRef list) { return shadows::add_crowd_light(of, *description, list, add_casters(of), hides.step); };
-      const view3d::CrowdNodes n = view3d::add_crowd(b, *description, settings.output_width, settings.output_height, hides, view3d::CrowdBehind{tiles, solids}, parted, shares);
+      // Those that a shader paints are answered once a frame, by texels of their own, at the middle of the shutter.
+      const view3d::CrowdAnswers answers = [&](graph::GraphBuilder& of, graph::NodeRef marks) {
+        std::vector<graph::Input> tables, made;
+        for (const auto& w : rows::works_of(*description->scene3)) tables.push_back(graph::Input::of(of.add(rows::kKind, {graph::Value::of(w->hash)})));
+        for (const auto& c : scene::material_calls(*description->scene3))
+          for (graph::Input& i : graph::made_textures(of, *c)) made.push_back(std::move(i));
+        graph::TodayRoots::Placed at;
+        if (roots.placed) at = roots.placed(of, std::uint32_t(scene::scene3_steps(*description) / 2), false);
+        at.how &= view3d::PlacesStated | view3d::PlacesInShadow, at.once = false;  // they are asked at one moment, by one node
+        return materials::add_tiles(of, *description, marks, tables, made, at, view3d::crowd_texels(*description, settings.output_width, settings.output_height));
+      };
+      const view3d::CrowdNodes n = view3d::add_crowd(b, *description, settings.output_width, settings.output_height, hides, view3d::CrowdBehind{tiles, solids}, parted, shares, answers);
       graph::TodayRoots::Crowd out{{graph::Input::of(n.list)}, {graph::Input::of(n.crowd)}, {}, {}};
       if (n.low) out.coarse.push_back(graph::Input::of(*n.low));
       if (n.cards) out.cards.push_back(graph::Input::of(*n.cards));
@@ -1305,7 +1329,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (asks_shaders)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
-    if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders, before_skins);
+    if (worn) {
+      std::vector<materials::TileShape> flat;  // where tiles of copies are asked for
+      if (std::ranges::any_of(nodes, [](const auto& n) { return n.context == 0 && n.kind->id == materials::kTiles; })) {
+        flat.resize(description->scene3->draw_count);
+        description->scene3->each_draw([&](std::uint32_t i, const scene::Draw3& d) {
+          if (d.flat) flat[i].place = d.flat->place, flat[i].uv = d.flat->uv;
+        });
+      }
+      data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders, before_skins, std::move(flat));
+    }
     const std::array read_by{first, data.coverage ? data.coverage->residents() : nullptr, data.layers ? data.layers->residents() : nullptr, samples ? samples->set() : nullptr};
     result->residents = store_->join(read_by);
     if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, data.shaders, samples, *key_views_);

@@ -285,6 +285,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   };
   // Painted surfaces are told what light arrives; a wide view then says whose step's light that is.
   const bool painted = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
+  // Of those that stand apart from the views no view asks (TodayRoots::crowd's nodes do).
+  const bool wears = std::ranges::any_of(s3.runs, [](const auto& placed) {
+    return placed.run->shaded && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.shader && !d.apart(); });
+  });
   const auto say = [](Params& what, const TodayRoots::Placed& p) { what.push_back(Value::u32(p.how)), what.push_back(Value::u32(p.opaque)), what.push_back(Value::u32(p.sheer)); };
   // Each view contributes only the places that appear for the first time. Inputs keep
   // earlier tables alive, not their point pools, even across a replay of a suffix.
@@ -312,7 +316,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // And of its see-through fragments that wear one, before what lists them; `front`: what `fronts` gives, below. Nothing where
   // there are none.
   const bool seen_through = std::ranges::any_of(s3.runs, [](const auto& placed) {
-    return placed.run->shaded && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.shader && d.translucent; });
+    return placed.run->shaded && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.shader && d.translucent && !d.apart(); });
   });
   const auto through = [&](bool wide, Params what, NodeRef seen, const std::array<std::vector<Input>, 3>& front, std::uint32_t light, bool whole) {
     if (!seen_through) return std::vector<Input>{};
@@ -405,7 +409,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
         const auto& step = roots.card_steps.at(k);
         cards = read_cards(step.kept, step.drawn);
       }
-      std::string kind = !roots.lit ? "engine.view3d" : worn.empty() ? "engine.lit3d" : "engine.lit3d.materials";
+      std::string kind = !roots.lit ? "engine.view3d" : !wears ? "engine.lit3d" : "engine.lit3d.materials";
       const bool clean = roots.edges && !roots.ids_alone && steps3 == 1 && registry.kind(kind + ".clean");
       if (clean) kind += ".clean";
       Params drawn_by = what;
@@ -422,10 +426,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       std::array<std::vector<Input>, 3> front;
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, what, step, lamps_alone);
       std::vector<Input> made, clear;
-      if (!worn.empty()) made = materials(false, what, seen, shares, around, 0, lamps_alone), clear = through(false, what, seen, front, 0, lamps_alone);
+      if (wears) made = materials(false, what, seen, shares, around, 0, lamps_alone), clear = through(false, what, seen, front, 0, lamps_alone);
       auto mirror = mirrored(seen, shares, around, made, step, step, lamps_alone);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2])};
-      if (!worn.empty()) of.push_back(std::move(made)), of.push_back(std::move(clear));
+      if (wears) of.push_back(std::move(made)), of.push_back(std::move(clear));
       of.push_back(cards), of.push_back(bodies(what[2].u));
       v3[k] = b.add(kind, drawn_by, std::move(of));
     }
@@ -519,7 +523,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     Fronts taken_fronts;
     bool shaded = false;
     bool lit_first = false;
-    const std::string light_kind = worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide";
+    const std::string light_kind = !wears ? "engine.lit3d.wide" : "engine.lit3d.materials.wide";
     // One view is read again at every moment, so what its samples miss of an edge is missing in all of them.
     const bool clean = roots.edges && steps == 3 && registry.kind(light_kind + ".clean");
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
@@ -528,10 +532,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       lit_first = true;
       shaded = shaded || !shares.empty() || !around.empty();
       std::vector<Input> made;
-      if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2, true);
+      if (wears) made = materials(true, what(step), seen, shares, around, steps / 2, true);
       auto mirror = mirrored(seen, shares, around, made, step, steps / 2, false);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror)};
-      if (!worn.empty()) of.resize(8), of.push_back(std::move(made)), of.push_back({});
+      if (wears) of.resize(8), of.push_back(std::move(made)), of.push_back({});
       Params by{Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)};
       if (cleaned) by.push_back(look);
       return Input::of(b.add(light_kind + (cleaned ? ".clean" : ""), std::move(by), std::move(of)));
@@ -545,9 +549,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (shaded) front = fronts("engine.surfaces.front.wide", seen, what(step), step, true, &taken_fronts, opened);
       std::vector<Input> worn_through = through(true, what(step), seen, front, steps / 2, true);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, {}, {}, {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), {light}};
-      const bool wears = !worn_through.empty();
-      if (wears) of.push_back(std::move(worn_through));
-      glass.push_back(Input::of(b.add(wears ? "engine.shutter.glass.materials" : "engine.shutter.glass", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of))));
+      const bool of_shaders = !worn_through.empty();
+      if (of_shaders) of.push_back(std::move(worn_through));
+      glass.push_back(Input::of(b.add(of_shaders ? "engine.shutter.glass.materials" : "engine.shutter.glass", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of))));
     };
     // All of the first view; by what it shows the second one, in the tiles where it is wanted.
     Params all = what(steps);
