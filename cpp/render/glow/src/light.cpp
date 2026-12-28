@@ -44,7 +44,7 @@ static_assert(sizeof(Push) == shaders::push::light::g::size && offsetof(Push, sc
 enum Ports : U { Seen, CellsOf, Scene };
 enum Slot : U { Values, Table, Counts, Tiles, Listed, Fields, Blocks, List, Own, Sums, Report, Whole, Way, Asked, SeenBy, Spread, Bend, Wide, RowsAsked, RowsSeen, Share, Index, Squares, kSlots };
 constexpr U kTextures = 16;  // light.slang's: K, S, More, then those from Whole on, and the light
-constexpr Bytes kCounts = 64, kListedBytes = 12, kFieldBytes = 416, kGlintBytes = 40;  // light.slang's Listed and Field, lamps_of.slang's Glint
+constexpr Bytes kCounts = 64, kListedBytes = 12, kFieldBytes = 416, kGlintBytes = 40, kAskerBytes = 24;  // light.slang's Listed and Field, lamps_of.slang's Glint
 constexpr U kListed = 8, kList = 9, kRest = 10, kGlinting = 11;  // words of it
 constexpr const char* kNames[] = {"tiles", "fields", "places", "blocks", "bend", "wide", "across", "down", "read", "all", "own", "own_across", "own_down"};
 constexpr const char* kEntries[] = {"csTiles", "csFields", "csPlaces", "csBlocks", "csBend", "csWide", "csAcross", "csDown", "csRead", "csAll", "csOwn", "csOwnAcross", "csOwnDown"};
@@ -133,7 +133,7 @@ Sizes sizes(const SizeContext& c) {
   Sizes s;
   const Rooms r = rooms(c);
   const Bytes tiles = 2ull * ((c.width + kTile - 1) / kTile) * ((c.height + kTile - 1) / kTile), quarter = Bytes((c.width + 3) / 4) * ((c.height + 3) / 4);
-  s.slots = {4ull * kDots + 4 * view3d::chunk_draws(*data_of(c.frame).view).size(), sizeof(View) + 8 * kTextures, kCounts, 16 * tiles, kListedBytes * r.listed, kFieldBytes * tiles, 80 * quarter, 16 * r.list, 28 * r.list, 16 * r.list, kCounts};
+  s.slots = {4ull * kDots + 4 * view3d::chunk_draws(*data_of(c.frame).view).size(), sizeof(View) + 8 * kTextures, kCounts, 16 * tiles, kListedBytes * r.listed, kFieldBytes * tiles, 80 * quarter, kAskerBytes * r.list, 28 * r.list, 16 * r.list, kCounts};
   s.slots.resize(kSlots);
   s.extents.resize(kSlots);
   const std::array<U, 2> half{(c.width + 1) / 2, (c.height + 1) / 2};
@@ -224,7 +224,7 @@ void record(RecordContext& c) {
     }
   }
   v.textures = row.address + sizeof v;
-  v.room = g.room.cells, v.listed_room = U(c.sizes.slots[Listed] / kListedBytes), v.list_room = U(c.sizes.slots[List] / 16);
+  v.room = g.room.cells, v.listed_room = U(c.sizes.slots[Listed] / kListedBytes), v.list_room = U(c.sizes.slots[List] / kAskerBytes);
   v.rest_room = U(c.sizes.output_bytes[0][view3d::GlowLightRest] / view3d::kGlowLightBytes);
   v.glint_room = U((c.sizes.output_bytes[0][view3d::GlowLightGlints] - 16ull * tiles_of(c.width, c.height)) / kGlintBytes);
   v.rays = kRays, v.rays_own = kRaysOwn;

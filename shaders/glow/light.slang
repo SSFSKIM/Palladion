@@ -21,6 +21,7 @@
 
 struct Block { float3 at; float count; float3 n; float is; float3 asked; float narrow; float3 seen; float stopped; float3 squares; float pad; };
 struct Own { float3 whole; uint asked[2], seen[2]; };  // halves
+struct Asker { uint pixel, what, says[2], whole[2]; };  // `list` below
 struct Listed { uint cell, name; float gives; };  // about what it gives in the middle of its tile; less than 0: each place sums it up for itself
 // What a tile's far cells give together, anywhere in a box about its surfaces: light that grows evenly with the normal's turn, between the
 // box's eight corners.
@@ -62,9 +63,9 @@ struct View {  // what a pass is told, in a row of its table: cpp/render/glow's 
     Listed* listed;      // the cells of the tiles' lists
     Field* fields;       // of each list
     Block* blocks;
-    uint4* list;         // the surfaces that ask for themselves: the pixel; which of its surfaces, in 255ths from the eighth bit on how much
+    Asker* list;         // the surfaces that ask for themselves: the pixel; which of its surfaces, in 255ths from the eighth bit on how much
                          // what they hear themselves counts beside what the places about say, and from the sixteenth on by how many rays; and
-                         // what those say, in halves
+                         // what those say, in halves; and the light with nothing in the way, from them too: the fourth is 0 where they can't tell
     Own* own;
     uint4* sums;
     uint* counts;        // the dispatches over the list, three words, and its length; from the eighth on how many cells the tiles list, how many
@@ -579,9 +580,9 @@ void csFields(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
 float brings(uint i, float3 x, float3 n) {
     const Lit k = g.view->lit[i];
     const float3 d = midOf(k) - x;
-    const float d2 = max(dot(d, d), 1e-8), far = sqrt(d2);
+    const float d2 = max(dot(d, d), .25 * k.size * k.size), far = sqrt(d2);
     const float3 to = d / far;
-    return grey(lightOf(k)) * facesOf(k, to) * (max(dot(to, n), 0) + .3 * k.size / far) / d2;
+    return grey(lightOf(k)) * facesOf(k, to) * (max(dot(to, n), 0) + .3 * k.size / far) / (3.14159265 * d2);
 }
 float sendsTo(Piece t, float3 x, float3 n, float size) {  // x as the pieces' places are
     const float3 d = corner(t, 0) - x;
@@ -697,8 +698,8 @@ uint listOf(uint2 px, float depth) {
     return g.view->tiles[mine].y == 0 ? mine ^ 1 : mine;  // a pixel between the tile's samples
 }
 // A place's light with nothing else in the way, and of its cells about `many` asked by rays: those whose part lies over a number
-// that belongs to the place and the cell.
-Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first) {
+// that belongs to the place and the cell. `whole`: the light with nothing in the way is asked for, too.
+Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first, bool whole = true) {
     Heard o = {};
     const View v = *g.view;
     const uint list_ = listOf(px, s.depth);
@@ -714,7 +715,8 @@ Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first) {
     for (uint k = 0; k < l.y; ++k) {
         const Listed e = v.listed[l.x + k];
         c[k] = e.gives;
-        if (e.gives < 0 || !so) {
+        if ((e.gives < 0 || !so) && !whole) c[k] = brings(e.cell, s.at, s.normal);
+        else if (e.gives < 0 || !so) {
             const Lit q = v.lit[e.cell];
             const Part p = part(e.cell, q, s.at, s.normal);
             c[k] = p.c, near += p.c, o.m += p.m;
@@ -722,7 +724,7 @@ Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first) {
         }
         all += c[k];
     }
-    const float gives = grey(o.m);
+    const float gives = whole ? grey(o.m) : all;
     if (all <= 0 || gives <= 0) return o;
     if (first) {
         o.way = near > 0 ? way / near : 0;
@@ -945,8 +947,8 @@ void csDown(uint3 id: SV_DispatchThreadID) {
 
 // What far cells give it, by its own normal, and what near ones do from the places about it that lie on it, each turned to its normal; and
 // what of both is let by, from those. What they count for; `alone`: how far they say that it asks for itself.
-float readAt(int2 px, Spot s, out float3 light_, out float lets, out float alone, out float few) {
-    light_ = 0, lets = 0, alone = 0, few = 0;
+float readAt(int2 px, Spot s, out float3 light_, out float3 whole, out float lets, out float alone, out float few) {
+    light_ = 0, whole = 0, lets = 0, alone = 0, few = 0;
     const uint list_ = listOf(uint2(px), s.depth);
     if (g.view->tiles[list_].y == 0) return 1;
     Field* f = g.view->fields + list_;
@@ -955,6 +957,7 @@ float readAt(int2 px, Spot s, out float3 light_, out float lets, out float alone
     const float tol = stepOf(s);
     float sum = 0;
     float3 share = 0;
+    bool turned_ = false;
     for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
         const int2 q = px / 2 + int2(x, y);
         if (any(q < 0) || any(q >= int2(half2()))) continue;
@@ -974,10 +977,11 @@ float readAt(int2 px, Spot s, out float3 light_, out float lets, out float alone
         if (!some) continue;
         const float3 near = so ? max(m.rgb - fieldAt(f, at, o.normal) * g.view->scale, 0) : m.rgb, way = read4(Way, q).xyz;
         const float k = (max(dot(way, s.normal), 0) + .1) / (max(dot(way, o.normal), 0) + .1);
-        if ((k < .5 || k > 2) && grey(near) > .1 * grey(m.rgb)) alone = 1;  // turned so far that it has to look for itself
-        light_ += near * let * (w * k);
+        if ((k < .5 || k > 2) && grey(near) > .1 * grey(m.rgb)) alone = 1, turned_ = true;  // turned so far that it has to look for itself
+        light_ += near * let * (w * k), whole += near * (w * k);
     }
-    if (sum > 0) light_ = (light_ + far * share) / sum, lets = grey(share) / sum;
+    if (sum > 0) light_ = (light_ + far * share) / sum, whole = far + whole / sum, lets = grey(share) / sum;
+    if (turned_) whole = -1;
     return sum;
 }
 void keep(int2 p, uint index, float4 v) {
@@ -992,18 +996,18 @@ void csRead(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     const int2 p = int2(id.xy);
     uint count = 0, mine = 0, at = 0;
-    uint3 own[4];
+    Asker own[4];
     if (all(id.xy < size())) {
         count = countAt(p);
         if (count == 0) write4(Light, p, 0);
         for (uint k = 0; k < count; ++k) {
             const Surface f = surfaceOf(p, k);
-            float3 light_ = 0;
+            float3 light_ = 0, whole = 0;
             float lets = 0;
             if (f.lit) {
                 float alone, few;
-                if (readAt(p, spotOf(p, f, false), light_, lets, alone, few) <= 0) alone = 1, few = 1;
-                if (alone > 1.0 / 255) mine |= 1u << k, own[k] = uint3(k | uint(alone * 255 + .5) << 8 | uint(float(g.view->raysOwn) * (1 + 2 * few) + .5) << 16, halves(light_.x, light_.y), halves(light_.z, lets));
+                if (readAt(p, spotOf(p, f, false), light_, whole, lets, alone, few) <= 0) alone = 1, few = 1, whole = -1;
+                if (alone > 1.0 / 255) mine |= 1u << k, own[k].pixel = id.x | id.y << 16, own[k].what = (k | uint(alone * 255 + .5) << 8 | uint(float(g.view->raysOwn) * (1 + 2 * few) + .5) << 16), own[k].says[0] = halves(light_.x, light_.y), own[k].says[1] = halves(light_.z, lets), own[k].whole[0] = halves(whole.x, whole.y), own[k].whole[1] = halves(whole.z, whole.x < 0 ? 0 : 1);
             }
             keep(p, f.index, float4(light_, lets));
             if (k + 1 == count && k > 0) InterlockedMax(gRest, f.index + 1);
@@ -1020,7 +1024,7 @@ void csRead(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     if (any(id.xy >= size())) return;
     uint to = gFound + at;
     for (uint k = 0; k < count; ++k)
-        if ((mine >> k & 1) != 0) { if (to < g.view->listRoom) g.view->list[to] = uint4(id.x | id.y << 16, own[k]); ++to; }
+        if ((mine >> k & 1) != 0) { if (to < g.view->listRoom) g.view->list[to] = own[k]; ++to; }
     write1(Index, p, (mine & 1) != 0 && gFound + at < g.view->listRoom ? gFound + at + 1 : 0);
 }
 [shader("compute")]
@@ -1033,15 +1037,15 @@ void csAll() {  // the dispatches over the list
 }
 // `whole`: what is heard here with the places' part in it.
 float4 mixed(uint i, float3 whole, float3 asked, float3 seen) {
-    const uint4 l = g.view->list[i];
+    const Asker l = g.view->list[i];
     const float3 share = select(asked > 1e-20, seen / max(asked, 1e-20), 0);
-    return lerp(float4(wholes(l.z), wholes(l.w)), float4(whole * share, grey(share)), float(l.y >> 8 & 255) / 255);
+    return lerp(float4(wholes(l.says[0]), wholes(l.says[1])), float4(whole * share, grey(share)), float(l.what >> 8 & 255) / 255);
 }
 bool listedAt(uint i, out int2 p, out uint k) {
     p = 0, k = 0;
     if (i >= g.view->counts[3]) return false;
-    const uint2 l = g.view->list[i].xy;
-    p = int2(l.x & 0xffff, l.x >> 16), k = l.y & 255;
+    const Asker l = g.view->list[i];
+    p = int2(l.pixel & 0xffff, l.pixel >> 16), k = l.what & 255;
     return true;
 }
 [shader("compute")]
@@ -1051,9 +1055,11 @@ void csOwn(uint3 id: SV_DispatchThreadID) {
     uint k;
     if (!listedAt(id.x, p, k)) return;
     const Surface f = surfaceOf(p, k);
-    const Heard h = look(uint2(p), spotOf(p, f, true), lotsOf(uint2(p)), g.view->list[id.x].y >> 16, 0x9e37u + k, false);
+    const Asker asker = g.view->list[id.x];
+    const bool told = wholes(asker.whole[1]).y > 0;
+    const Heard h = look(uint2(p), spotOf(p, f, true), lotsOf(uint2(p)), asker.what >> 16, 0x9e37u + k, false, !told);
     Own o;
-    o.whole = h.m * g.view->scale;
+    o.whole = told ? float3(wholes(asker.whole[0]), wholes(asker.whole[1]).x) : h.m * g.view->scale;
     o.asked[0] = halves(h.asked.x, h.asked.y), o.asked[1] = halves(h.asked.z, h.count), o.seen[0] = halves(h.seen.x, h.seen.y), o.seen[1] = halves(h.seen.z, h.stopped);
     if (k == 0) g.view->own[id.x] = o;
     else keep(p, f.index, mixed(id.x, o.whole, h.asked, h.seen));  // no neighbour is known for these
