@@ -42,7 +42,8 @@ report `"whole": false`; use it to check the program, not to quote a rate.
   path points drawn on the CPU. `--functions tier0 coverage2d` runs both
   functions with the same settings; without the option only `tier0` runs.
 - **`front-POOLxWINDOW`** and **`front-runs-POOLxWINDOW`** (`--functions coverage2d.front`) are
-  N5's with the coverage drawn on the GPU wherever it can be.
+  N5's with the coverage drawn on the GPU wherever it can be, on a Mac too, where `coverage2d` leaves a frame's own step to
+  the CPU.
 - **`records-POOLxWINDOW`** and **`records-runs-POOLxWINDOW`** (`--functions coverage2d.records`)
   are N5's with the coverage always drawn on the CPU. The three give the same pixels.
 
@@ -105,6 +106,37 @@ Whether the pictures are right is not asked here: the exact renderer
   A node that publishes its product, the overlay here, is `published product`.
 - `pressure` is [rate.md](rate.md)'s reading, and withholds an answer if profiling changed
   the rate by more than 5%.
+
+# Which executor on a Mac
+
+`steps.py` draws whole frames by both of N5's executors in turns, the front passes (`coverage2d.front`) and the CPU's
+records (`coverage2d.records`), and writes what a rule that chooses between them could go by. One command, on a Mac with
+nothing beside it:
+
+```sh
+tools/gate run n5-mac-steps --host mac    # on the mini, through its queue
+tools/measure python3 -u cpp/render/source/tests/steps.py build/steps --minutes 38
+python3 -u cpp/render/source/tests/steps.py build/steps --films recap_native painted --frames 60    # a check
+```
+
+It builds the packages itself, unless `--packages DIR` holds them. It begins nothing that would end after its minutes, and
+writes `steps.json` (everything) and `steps.txt` (the tables) again after every film; `left_out` names what had no time.
+
+- **In flight** (`fps`, `cpu ms`, `2D gpu ms`): `pld-source-2d` with the daemon's threads and window, held frames drawn once, each
+  executor twice in the order A B B A. A film whose frames are heavy is cut to those that take about five seconds, the same
+  for both; `first` and `count` name them (`PLD_FIRST` gives the program its first frame). `nodes` has the GPU time of each
+  node by frame, from a run of its own; the 2D node is `published product`.
+- **Alone** (`alone ms`, `first`): `pld-source-steps`, one picture from its description to its bytes on the CPU, as an edit and after
+  50 ms of rest. `first` is a frame whose outlines and paths the stores have not met; the others find them there, as an
+  author's next picture does.
+- **Finished files** (`file fps`): the loop's own encoder, VideoToolbox on a Mac, with the session open before the clock.
+- **The pictures:** where all paints are plain colours the two must give the same bytes; elsewhere they may differ by one code of
+  255. All frames of the films' node runs are compared by their digests, and those that differ again by pixels. The
+  command ends with 1 where a picture is further off, or where something failed.
+- **By frame:** the draws, points and tiles, what the front passes and the composite are priced at on a Mac (`front_cost.cpp`,
+  `node_cost.cpp`: every dispatch made, so more than either takes), and one thread's CPU time for each executor, by itself and as
+  the next frame of a film. `front_too_long` names a pass that would hold a Mac's GPU too long for one tile: such a frame is the
+  records' whoever is asked for.
 
 # A finished file through the daemon
 

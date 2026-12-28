@@ -125,3 +125,15 @@ timed = true
 run = '''cpp/render/coverage2d/check.sh "$PALLADION_ARTIFACTS" times \
   "$PALLADION_GATE_BLOBS"/W-math.pdl "$PALLADION_GATE_BLOBS"/W-illus-flat.pdl "$PALLADION_GATE_BLOBS"/S-60k.pdl'''
 timeout = 15
+
+# On demand, on the mini alone: which executor should draw a Mac's whole frames, the front passes or the CPU's records. Films
+# in flight, pictures alone, finished files, the two executors' pictures beside each other, and by frame what a rule could go
+# by (cpp/render/source/tests/video.md). It begins nothing that its --minutes don't hold, and writes steps.json and
+# steps.txt after every film; the limit below is behind those minutes, the lock and the packages. Nothing of it is a gate.
+[[job]]
+name = "n5-mac-steps"
+hosts = ["mac"]
+needs = ["build"]
+timed = true
+run = 'tools/measure python3 -u cpp/render/source/tests/steps.py "$PALLADION_ARTIFACTS" --minutes 38'
+timeout = 50
