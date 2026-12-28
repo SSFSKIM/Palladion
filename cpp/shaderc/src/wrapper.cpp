@@ -227,7 +227,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n"
          "    const uint pldRun = g.x + 64u * g.y;\n"
          "    if (pldRun >= pldPush.slab[0].w) return;\n"
-         "    const MaterialRun run = pldPush.runs[pldRun];\n"
+         "    const MaterialRun run = " + of("pldPush.runs[pldRun]", "runOf(pldPush.view, pldPush.runs, pldRun)") + ";\n"
          "    const bool pldAgain = kPldEdges && (run.count & (" + of("", "kWholeTile | kPacked | ") + "kAgain)) == kAgain;\n"
          "    const bool pldLeaves = kPldEdges && !pldAgain && pldPush.asked != nullptr, pldEven = pldLeaves && (run.count & kFills) != 0u;\n"
          "    uint pldCount = " + of("writtenIn(run)", "pointsIn(pldPush.view, run)") + ";\n"
@@ -275,7 +275,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          std::string(face ? "        " : "        const MaterialLook ") + "look = pldPush.looks[pldFound.look];\n") +
          (face ? "        " : "        PldValues* ") + "pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n" + k.asked + fill +
          (painted ? "        pldHere = readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look), pldTo = pldFrom[0];\n"
-                  : std::string("        pldHere = completed(pldFound.at, pldPush.view[0], look), pldTo = pldFound.target, pldInside = pldFound.light;\n        if (!pldAgain) pldAt = pldFound.look | kByLook;\n") + (face ? "        pldLook = pldFound.look;\n" : "")) +
+                  : std::string("        pldHere = completed(pldFound.at, pldPush.view[0], look, pldFound.by), pldTo = pldFound.target, pldInside = pldFound.light;\n        if (!pldAgain) pldAt = pldFound.look | kByLook;\n") + (face ? "        pldLook = pldFound.look;\n" : "")) +
          "    }\n"
          "    if (!pldAgain && pldRound != 0u && !isProbed(pldTo, pldPush.asking)) continue;\n"
          "    const bool pldAside = pldAgain || pldRound != 0u;\n"
