@@ -13,6 +13,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "palladion/graph/exec.h"
 #include "palladion/graph/kind.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/expr/abi.h"
@@ -50,6 +51,10 @@ struct Record {
 };
 static_assert(sizeof(Record) == 26 * 4);
 
+/// Opens an evaluation pass: pins stored samples and writes the handles of all textures, including the made ones
+/// (uses from 3 on, in `made` order), in the pass's table at `address`. Null when the recording is refused.
+gpu::PassEncoder* open_fields(graph::RecordContext& c, std::span<const scene::FrameTexture> all, std::span<const ir::Hash> made, std::uint64_t& address);
+
 struct FrameData {
   struct Entry {
     const Surface* surface = nullptr;  // null where the package has none for it
@@ -57,13 +62,14 @@ struct FrameData {
     StreamsLayout layout;
     std::uint64_t offset = 0;
     std::span<const float> leaves{};  // that its record reads
+    std::uint32_t step = 0;    // the one that its record is for, of a surface that is cut by the picture and of forms
     // Of a surface that is cut by the picture:
-    std::uint32_t step = 0;    // the one that its record is for
     std::uint64_t words = 0;   // where the words of its patches start, among the group's
     std::uint64_t places = 0;  // and the u and v of its samples, in words
     bool beside = false;       // it is not the surface but a number or a place that goes with it (Member::Of), asked at the same places
     std::uint32_t side = 0;     // 0: the surface itself. A folded one's sides are entries of their own, right after it
     std::uint32_t folds_at = 0;  // of a folded one itself: where in Prepared::folds its folds are
+    const scene::Shape* formed = nullptr;  // of engine.forms: whose forms these are, at `step`
   };
   struct Prepared {
     ir::Hash hash;               // the node's `surfaces`
@@ -81,7 +87,7 @@ struct FrameData {
     std::uint64_t patch_words = 0, places = 0;
     std::vector<scene::FrameTexture> textures;  // the entries', step after step, as Record::textures counts them
     std::vector<ir::Hash> made;                 // of those that the frame makes, each once: the node's inputs (groups.h, made_of)
-    /// Of meshes that bend (engine.bend): an entry for each one's each step, with its leaves of that step alone. A record's `uv`
+    /// Of meshes that bend (engine.bend, engine.forms): an entry for each one's each step, with its leaves of that step alone. A record's `uv`
     /// is where in what it goes on from the step's points lie, in words. Entries point at these, so it moves and is never copied.
     std::vector<std::unique_ptr<const scene::Kernel>> steps{};
   };

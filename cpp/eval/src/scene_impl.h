@@ -287,14 +287,7 @@ struct KernelInfo {
   std::vector<std::uint32_t> leaves;
   /// What the surface reads of tables at one place for all of it, which its kernel has as Reads.
   std::shared_ptr<const Program> values;  // null where there is none
-  /// A column of a SampledField that the kernel reads at a place that differs over the surface, and one moment.
-  struct Field {
-    std::uint32_t node = kNone, column = kNone;
-    std::uint32_t moment = kNone;               // the output of `values` that is the moment, of a Sampled column
-    std::uint32_t first = 0, textures = 1;      // of the kernel's: the first, as many or all of scene::kFieldTextures
-    std::uint32_t share = kNone;                // which leaf is the share of the way between its two samples
-    std::shared_ptr<const GridField> field;
-  };
+  using Field = KernelField;
   std::vector<Field> fields;
   /// The ShaderValue and SampledField nodes that the makers of its made fields are given.
   std::vector<std::uint32_t> given;
@@ -308,7 +301,6 @@ struct KernelInfo {
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
-inline constexpr std::uint32_t kShareLeaf = 0x40000000u;  // | the place in KernelInfo::fields
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 /// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
 /// And, asked for, the outputs of KernelInfo::values.
@@ -640,6 +632,7 @@ struct NodePrep : SourcePrep {
     bool flat = false;
     bool marks = false;  // of SurfaceMarks alone (copies.h mark_copies): it has `rows` too, and what each mark has by the row in `own`
     bool moves = false;  // where they are, how large and which show may change
+    std::shared_ptr<const RowForms> forms;  // of copies that have forms of their own: those of all the surfaces below it that do
     bool thins = false;  // far ones may be fewer and larger
     std::shared_ptr<const RowColumns> rows;
     std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
@@ -720,6 +713,12 @@ struct NodePrep : SourcePrep {
   /// kernel of it alone where they are data over time. A formula's `kernel` has both.
   std::shared_ptr<const Program> bend;
   KernelInfo bend_kernel;
+  /// Of one that is copied and whose bend reads the copy's row: which form each copy has, of this as of all that is copied with it. Its kernel
+  /// has a Column for each of `form_uses`, which says what of `forms->values` that is, by its place there, and `bend` a parameter more for
+  /// each, which lies in `form_values` for every row at every time.
+  std::shared_ptr<const RowForms> forms;
+  std::vector<RowForms::Use> form_uses;
+  std::vector<Interval> form_values;
   std::shared_ptr<const KernelInfo> points_kernel;  // of its points without its colour, where a formula gives that too and nothing bends it
   /// A mesh whose points are given over time (package.fbs SampledMesh).
   struct ShapePrep {

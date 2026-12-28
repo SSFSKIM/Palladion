@@ -28,7 +28,11 @@ inline constexpr char kPatchesKind[] = "engine.expr_patches";
 /// input and its output are posed.points.v1, and its parameter what shapes::group_hash says of the group.
 inline constexpr char kBend[] = "engine.bend";
 
-/// Declares the three kinds. Throws std::logic_error when the registry refuses one.
+/// The same of one mesh that is copied and has several forms (scene::Shape::forms): where its points go in each. Two inputs, the points
+/// at rest and, rows.v1, what engine.rows works out of `Shape::told`; its output has form after form (shapes/layout.h).
+inline constexpr char kForms[] = "engine.forms";
+
+/// Declares the four kinds. Throws std::logic_error when the registry refuses one.
 void register_kind(graph::Registry& r);
 
 }  // namespace palladion::render::exprnodes

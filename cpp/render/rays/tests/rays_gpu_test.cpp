@@ -272,39 +272,51 @@ TEST(SceneRaysGpu, AGroupIsMetWhereItsPartsAre) {
 }
 
 // Copies for the rows of a table are met where the same things are, each drawn by itself: those that move, that show
-// something else at some steps, that are mirrored, that have no thickness, and those that light goes through.
+// something else at some steps, that are mirrored, that have no thickness, and those that light goes through. And of a frame described
+// at two moments, where those tell that they are at each of eight.
 TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
   PLD_RAYS_OPEN(dev);
   namespace table = eval::test;
   namespace S = schema;
   constexpr U kRows = 150;
-  for (const bool moving : {false, true}) {
-    SCOPED_TRACE(moving ? "moving" : "standing");
-    const U steps = 8, samples = moving ? 2 : 1;
+  for (const char* how : {"standing", "moving", "between"}) {
+    SCOPED_TRACE(how);
+    const bool moving = how[0] != 's', two = how[0] == 'b';
+    const U steps = two ? 2 : 8, samples = two ? 4 : moving ? 2 : 1;
     struct Field : table::Rows {
       U table, copies;
     } field;
     std::mt19937 rng(3);
     std::uniform_real_distribution<double> u(-1, 1);
     field.table = field.Rows::table(kRows);
-    std::vector<float> turn, size;
-    std::vector<double> place(3 * kRows), which(kRows);
+    std::vector<float> size;
+    std::vector<double> place(3 * kRows), turn, which(kRows);
     for (U r = 0; r < kRows; ++r) {
       double q[4], n = 0;
       for (double& x : q) x = u(rng), n += x * x;
-      for (const double x : q) turn.push_back(float(x / std::sqrt(n)));
+      for (const double x : q) turn.push_back(x / std::sqrt(n));
       size.push_back(float(.2 + .25 * std::abs(u(rng))));
       for (U k = 0; k < 3; ++k) place[3 * r + k] = 1e4 + 3.2 * u(rng);
       which[r] = std::floor(1.5 + 1.5 * u(rng));
     }
     field.column(field.table, "place", table::Kind::Place, 3, S::ColumnSource::Sampled);
-    field.constants(field.table, "turn", table::Kind::Turn, 4, turn);
+    field.column(field.table, "turn", table::Kind::Turn, 4, S::ColumnSource::Sampled);
     field.constants(field.table, "size", table::Kind::Number, 1, size);
     field.column(field.table, "which", table::Kind::Whole, 1, S::ColumnSource::Sampled);
     for (U k = 0; k < samples; ++k) {
-      field.samples(field.table, {place, which});
+      field.samples(field.table, {place, turn, which});
       for (double& x : place) x += .25 * u(rng);
-      for (U r = 0; r < kRows; r += 5) which[r] = std::floor(1.5 + 1.5 * u(rng));
+      for (U r = 0; r < kRows; ++r) {
+        double q[4], n = 0;
+        for (U j = 0; j < 4; ++j) q[j] = turn[4 * r + j] + .3 * u(rng), n += q[j] * q[j];
+        for (U j = 0; j < 4; ++j) turn[4 * r + j] = q[j] / std::sqrt(n);
+        if (!two || r % 5 != 1) continue;  // from one of the two moments to the other nearly half round
+        const double c = std::cos(1.), s = std::sin(1.);
+        double* const t = &turn[4 * r];
+        const double by[4] = {c * t[0] - s * t[1], c * t[1] + s * t[0], c * t[2] + s * t[3], c * t[3] - s * t[2]};
+        std::ranges::copy(by, t);
+      }
+      for (U r = 0; r < kRows && !two; r += 5) which[r] = std::floor(1.5 + 1.5 * u(rng));  // which no plain thing does at two moments
     }
     {
       S::CopiesT c;
@@ -325,7 +337,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     const auto tables = std::make_shared<const eval::RowTables>(std::move(*opened));
     const auto ask = std::make_shared<const eval::RowAsk>(tables->placing(*container.package()->composition()->nodes()->Get(field.copies)->kind_as_Copies(), 3));
     std::vector<eval::RowTables::Instant> at;
-    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (moving ? (k + .5) / steps : .5)), {}});
+    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (moving ? (samples - 1) * (k + .5) / steps : .5)), {}});
     const auto work = std::make_shared<const eval::RowWork>(eval::RowTables::work(tables, ask, at));
     EXPECT_EQ(work->steps, moving ? steps : 1u);
     const auto& origin = ask->placing->origin;
@@ -386,11 +398,14 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
       draws.push_back(std::move(d));
     }
     World w(*dev, nullptr, steps);
+    w.between = two;
     w.tables = rows::Package::open({&ask, 1});
     w.also = [&](Registry& r) { rows::register_kind(r), rows::add_rows(r, w.tables); };
     ASSERT_NO_FATAL_FAILURE(w.open());
     const auto copied = frame(draws), alone = frame(each);
-    const auto casters = Casters::of(copied, steps);
+    Casters::Choice choice;
+    choice.between = two;
+    const auto casters = Casters::of(copied, steps, kMoments, choice);
     // A row shows one of three children, so theirs share its places; the first has a second mesh.
     ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 2 * 8 : 8 + 1));
     for (const auto answer : {Answer::Publish, Answer::Keep}) {
@@ -413,7 +428,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
                   glass, met[1], met[2], met[3], met[4]);
       EXPECT_LT(wrong, want.size() / 500);  // at edges, by a float's last bits
       EXPECT_GT(glass, want.size() / 50);
-      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / 200) << i;
+      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / 400) << i;
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

@@ -7,9 +7,12 @@
 #include <functional>
 #include <limits>
 #include <set>
+#include <stdexcept>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 
+#include "field_kernel.h"
 #include "palladion/eval/copies.h"
 #include "palladion/eval/fields.h"
 #include "palladion/eval/lines.h"
@@ -888,6 +891,7 @@ struct RowTables::Values final : ColumnValues {
 std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph& graph, const PackageResources& resources,
                                          std::string& error) {
   RowTables out;
+  out.fields_ = graph.fields;
   const S::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
   for (std::uint32_t r = 0; comp && r < size_of(comp->column_reads()); ++r) {
@@ -895,16 +899,18 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
     S::ColumnReadT& to = out.reads_.emplace_back();
     to.table = x.table(), to.column = x.column(), to.component = x.component();
   }
-  const auto compile = [&](const S::ExprRef& f, std::uint32_t params) -> std::shared_ptr<const Program> {
-    auto program = Program::compile(graph, {f.outputs()->data(), f.outputs()->size()}, params, error);
+  using Outputs = std::span<const std::uint32_t>;
+  const auto outputs_of = [](const S::ExprRef& f) { return Outputs(f.outputs()->data(), f.outputs()->size()); };
+  const auto compile = [&](Outputs f, std::uint32_t params) -> std::shared_ptr<const Program> {
+    auto program = Program::compile(graph, f, params, error);
     return program ? std::make_shared<const Program>(std::move(*program)) : nullptr;
   };
-  const auto work_out = [&](std::optional<Formula>& formula, const S::ExprRef& f, std::uint32_t params) {
+  const auto work_out = [&](std::optional<Formula>& formula, Outputs f, std::uint32_t params) {
     formula.emplace();
     if (!(formula->program = compile(f, params))) return false;
     std::vector<ir::Hash> contents;  // of the sampled functions it reads, by which its part names them
     std::map<std::uint32_t, std::shared_ptr<const SampledTable>> functions;
-    Graph part = part_of(graph, {f.outputs()->data(), f.outputs()->size()}, formula->outputs, [&](ExprNode& n) {
+    Graph part = part_of(graph, f, formula->outputs, [&](ExprNode& n) {
       Leaf leaf{Leaf::Kind::Time, 0, {}};
       switch (n.op) {
         case ExprOp::Param: formula->numbers |= n.index == 1; return;
@@ -976,7 +982,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
       const S::Column& x = *t->columns()->Get(c);
       held.kinds.push_back(x.kind()), held.widths.push_back(x.width());
       auto& formula = held.formulas.emplace_back();
-      if (x.source() == S::ColumnSource::Formula && !work_out(formula, *x.formula(), 2)) return std::nullopt;
+      if (x.source() == S::ColumnSource::Formula && !work_out(formula, outputs_of(*x.formula()), 2)) return std::nullopt;
     }
   }
   // What a copied node has by the row: one more column each, after the table's own.
@@ -993,10 +999,25 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
       Held& held = out.tables_.at(table);
       out.own_[{i, p.id()}] = std::uint32_t(held.formulas.size());
       held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(e->outputs()->size());
-      if (!work_out(held.formulas.emplace_back(), *e, 0)) return std::nullopt;
+      if (!work_out(held.formulas.emplace_back(), outputs_of(*e), 0)) return std::nullopt;
     }
     const S::Surface* worn = nodes->Get(i)->kind_as_Surface();
     if (!worn) continue;
+    if (const std::vector<std::uint32_t> read = form_values(graph, *worn); !read.empty())
+      for (const std::uint32_t x : read) {
+        const auto [at, fresh] = out.read_.try_emplace({table, x});
+        if (!fresh) continue;
+        Held& held = out.tables_.at(table);
+        const ExprNode& n = graph.nodes[x];
+        const S::ColumnReadT& r = out.reads_[n.index];
+        if (n.a == kNone && r.component != kRowItself && r.component != kRowNumber) {
+          at->second = {r.column, r.component};
+          continue;
+        }
+        at->second = {std::uint32_t(held.formulas.size()), 0};
+        held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(1);
+        if (!work_out(held.formulas.emplace_back(), Outputs(&x, 1), 0)) return std::nullopt;
+      }
     for (const std::uint32_t v : values_of_the_row(*comp, graph, worn->shader()))
       for (const S::Property* p : *nodes->Get(v)->properties()) {
         if (p->id() != S::PropertyId::ShaderElement || out.own_.count({v, p->id()})) continue;
@@ -1004,7 +1025,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
         Held& held = out.tables_.at(table);
         out.own_[{v, p->id()}] = std::uint32_t(held.formulas.size());
         held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(e->outputs()->size());
-        if (!work_out(held.formulas.emplace_back(), *e, 0)) return std::nullopt;
+        if (!work_out(held.formulas.emplace_back(), outputs_of(*e), 0)) return std::nullopt;
       }
   }
   return out;
@@ -1056,6 +1077,7 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     }
     const S::Surface* worn = nodes[i]->kind_as_Surface();
     if (!worn) continue;
+    if (!form_values(graph, *worn).empty()) take(worn->bend());
     for (const std::uint32_t v : values_of_the_row(comp, graph, worn->shader()))
       for (const S::Property* p : *nodes[v]->properties())
         if (p->id() == S::PropertyId::ShaderElement) take(p->value_as_ExprRef());
@@ -1103,8 +1125,10 @@ bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t ro
   }
   const double params[2] = {double(row), double(t.rows->number(row))};
   const Values values(*this, w, row);
-  t.formulas[column]->program->evaluate(
-      Point{.time = FrameGrid::seconds(w.at.flicks), .params = params, .reads = w.at.reads, .columns = &values}, out);
+  const Point point{.time = FrameGrid::seconds(w.at.flicks), .params = params, .reads = w.at.reads, .columns = &values};
+  const Program& program = *t.formulas[column]->program;
+  if (w.at.trial >= 0) program.trial(point, w.at.trial, out);
+  else program.evaluate(point, out);
   if (t.kinds[column] == S::ColumnKind::Turn) {
     const double l = length({out[0], out[1], out[2], out[3]});
     for (std::uint32_t j = 0; j < 4; ++j) out[j] /= l;  // none of length 0: not a number, as any other that is not finite
@@ -1177,7 +1201,55 @@ std::uint32_t RowTables::own(std::uint32_t node, S::PropertyId property) const {
   return found == own_.end() ? kNone : found->second;
 }
 
-RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted, std::uint32_t itself) const {
+bool RowPlan::needs_card(std::uint32_t table, std::uint32_t column) const {
+  return made && column != kNone && std::ranges::any_of(values, [&](const Value& v) { return v.made && v.table == table && v.column == column; });
+}
+
+std::pair<std::uint32_t, std::uint32_t> RowTables::read_as(std::uint32_t table, std::uint32_t graph_node) const { return read_.at({table, graph_node}); }
+
+RowForms RowTables::forms(std::uint32_t table, std::span<const std::uint32_t> values) const {
+  RowForms out;
+  for (const std::uint32_t x : values)
+    if (const std::uint32_t column = read_as(table, x).first; std::ranges::find(out.columns, column) == out.columns.end()) out.columns.push_back(column);
+  out.values = std::make_shared<const RowAsk>(keeping(table, out.columns));
+  const RowTable& rows = *tables_.at(table).rows;
+  out.count = rows.rows();
+  if (std::ranges::all_of(out.columns, [&](std::uint32_t c) { return stored(table, c) && !rows.sampled(c); }) && !rows.ever_absent()) {
+    std::vector<std::vector<double>> of;  // by column, every row's numbers
+    for (const std::uint32_t c : out.columns) rows.values(c, {}, of.emplace_back(std::size_t(rows.rows()) * width(table, c)));
+    const std::vector<RowForms::Use> read = uses(out, table, values);
+    std::unordered_map<std::string, std::uint32_t> met;
+    std::string key;
+    for (std::uint32_t r = 0; r < rows.rows(); ++r) {
+      key.clear();
+      for (const RowForms::Use& u : read) {
+        const double v = of[u.value][std::size_t(r) * width(table, out.columns[u.value]) + u.component];
+        key.append(reinterpret_cast<const char*>(&v), sizeof v);
+      }
+      const auto [at, fresh] = met.try_emplace(key, std::uint32_t(out.rows.size()));
+      if (fresh) out.rows.push_back(r);
+      out.of_row.push_back(at->second);
+    }
+    if (out.rows.size() == rows.rows()) out.rows.clear(), out.of_row.clear();
+    else out.count = std::uint32_t(out.rows.size());
+  }
+  Preimage p("palladion.row.forms");
+  p.u32(out.count);
+  for (const std::uint32_t f : out.of_row) p.u32(f);
+  out.hash = p.done();
+  return out;
+}
+
+std::vector<RowForms::Use> RowTables::uses(const RowForms& forms, std::uint32_t table, std::span<const std::uint32_t> values) const {
+  std::vector<RowForms::Use> out;
+  for (const std::uint32_t x : values) {
+    const auto [column, component] = read_as(table, x);
+    out.push_back({std::uint32_t(std::ranges::find(forms.columns, column) - forms.columns.begin()), component});
+  }
+  return out;
+}
+
+RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted, std::uint32_t itself, bool kernel) const {
   using Of = RowPlan::Value::Of;
   RowPlan out;
   std::map<std::array<std::uint32_t, 3>, std::uint32_t> made;  // by what it is of, table and column
@@ -1200,6 +1272,7 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
         if (at != v.uses.end()) return std::uint32_t(at - v.uses.begin());
         v.uses.push_back(u);
         const RowPlan::Value& read = out.values[made];
+        v.made |= read.made;
         if (read.of == Of::Formula) v.after = std::max(v.after, read.after + 1);
         return std::uint32_t(v.uses.size() - 1);
       };
@@ -1216,6 +1289,45 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
           const Of kind = itself ? Of::Row : number ? Of::Number : tables_.at(r.table).formulas[r.column] ? Of::Formula : Of::Stored;
           n.index = use(value(kind, r.table, r.column), itself || number ? 0 : r.component);
         }
+      }
+      if (kernel && !fields_.empty() && std::ranges::any_of(graph->nodes, [](const ExprNode& n) { return n.op == ExprOp::Field; })) {
+        auto fields = std::make_shared<RowPlan::Value::Fields>();
+        fields->first = out.textures;
+        std::vector<std::uint32_t> moments;
+        const auto reading = [&](std::uint32_t at) {
+          const auto index = f.leaves[graph->nodes[at].index].index;
+          const auto& r = reads_[index];
+          return KernelReading{r.table, r.column, r.component, fields_.at(index)->field};
+        };
+        const auto moment = [&](std::uint32_t at) {
+          const auto seconds = graph->nodes[at].args[reading(at).field->axes()];
+          const auto k = std::uint32_t(std::ranges::find(moments, seconds) - moments.begin());
+          if (k == moments.size()) moments.push_back(seconds);
+          return k;
+        };
+        Graph lowered = with_fields(*graph, v.outputs, reading, moment, v.leaves, fields->reads, out.error, false);
+        if (!moments.empty()) {
+          // Only the places vary by row. Seconds are a program of the scene's time and reads, in 64 bits.
+          bool varies = false;
+          std::vector<std::uint32_t> outputs;
+          const Graph times = part_of(*graph, moments, outputs, [&](ExprNode& n) {
+            if (n.op == ExprOp::Read) {
+              const Leaf& leaf = f.leaves[n.index];
+              varies |= leaf.kind != Leaf::Kind::Read;
+              n.index = leaf.index;
+            }
+            if (n.op == ExprOp::Column || n.op == ExprOp::Param || n.op == ExprOp::Field) varies = true;
+          });
+          if (varies) out.error = "reads a field at a moment that differs by row; give one moment for all rows";
+          else if (auto program = Program::compile(times, outputs, 0, out.error)) fields->moments = std::make_shared<const Program>(std::move(*program));
+        }
+        for (const KernelField& x : fields->reads) {
+          out.textures += x.textures;
+          v.made |= x.field->made(x.column);
+        }
+        out.made |= v.made;
+        v.fields = std::move(fields);
+        *graph = std::move(lowered);
       }
       std::vector<std::uint8_t> bytes = serialize(*graph);
       for (const std::uint32_t o : v.outputs)
@@ -1245,7 +1357,7 @@ RowAsk RowTables::placing(const S::Copies& c, std::uint32_t children) const {
   const RowTable& rows = *tables_.at(c.table()).rows;
   const bool absent = rows.ever_absent();
   if (absent) to.push_back(&p.itself);
-  out.plan = plan(wanted, absent ? c.table() : kNone);
+  out.plan = plan(wanted, absent ? c.table() : kNone, true);
   for (std::size_t k = 0; k < to.size(); ++k) *to[k] = out.plan.wanted[k];
   if (p.place != kNone && out.plan.values[p.place].of == RowPlan::Value::Of::Stored) p.origin = rows.origin(c.place());
   return out;
@@ -1256,7 +1368,7 @@ RowAsk RowTables::keeping(std::uint32_t table, std::span<const std::uint32_t> co
   out.table = table;
   std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;
   for (const std::uint32_t c : columns) wanted.push_back({table, c});
-  out.plan = plan(wanted);
+  out.plan = plan(wanted, kNone, true);
   if (place != kNone && out.plan.values[out.plan.wanted[place]].of == RowPlan::Value::Of::Stored)
     if (const auto& from = tables_.at(table).rows->origin(columns[place]); from != std::array<double, 3>{}) out.counted = place, out.origin = from;
   return out;
@@ -1278,9 +1390,38 @@ RowWorking::RowWorking(std::shared_ptr<const RowTables> tables, std::shared_ptr<
   made_.ask = std::move(ask), made_.tables = std::move(tables);
 }
 
-void RowWorking::step(const RowTables::Instant& at) {
+void RowWorking::step(const RowTables::Instant& at, const std::function<ir::Hash(const KernelField&, RowTable::Moment)>& bind) {
   const RowPlan& plan = made_.ask->plan;
   RowTables::Working w{at, {}, {}, {}};
+  for (const std::uint32_t t : made_.of) made_.moments.push_back(made_.tables->moment(t, at));
+  std::vector<double> ahead;
+  for (const RowPlan::Value& v : plan.values) {
+    ahead.resize(v.ahead ? v.ahead->output_count() : 0);
+    if (v.ahead) v.ahead->evaluate(Point{.time = FrameGrid::seconds(at.flicks), .reads = at.reads}, ahead);
+    if (v.fields) {
+      const auto& fields = *v.fields;
+      // Values stand after all that they read. Bind the textures to this column's own key before another reads it:
+      // two columns of the same formula can read different makers, and a third can read either of them again.
+      Preimage p("palladion.rows.fields");
+      p.hash(made_.tables->key(v.table, v.column, w)).hash(v.name);  // the axes, spread and components too
+      std::vector<double> moments(fields.moments ? fields.moments->output_count() : 0);
+      if (fields.moments) fields.moments->evaluate(Point{.time = FrameGrid::seconds(at.flicks), .reads = at.reads}, moments);
+      for (const KernelField& f : fields.reads) {
+        const auto m = f.moment == kNone ? RowTable::Moment{} : f.field->rows().after(moments[f.moment]);
+        if (!bind) throw std::invalid_argument("a row that reads a field needs the frame's textures");
+        p.hash(bind(f, m));
+        if (f.share != kNone) {
+          const double share = std::isnan(moments[f.moment]) ? NAN : f.field->moves(f.column) ? m.share : 0;
+          made_.leaves.push_back(float(share)), p.f64(share);
+        }
+      }
+      w.keys[{v.table, v.column}] = p.done();
+    }
+    for (const std::uint32_t leaf : v.leaves) {
+      if (leaf != kNone && (leaf & kShareLeaf)) continue;  // shares come first
+      made_.leaves.push_back(float(leaf == kNone ? FrameGrid::seconds(at.flicks) : leaf & RowPlan::Value::kAhead ? ahead[leaf & ~RowPlan::Value::kAhead] : at.reads[leaf]));
+    }
+  }
   Preimage p("palladion.rows.step");
   for (const std::uint32_t v : plan.wanted) {
     const RowPlan::Value& x = plan.values[v];
@@ -1291,14 +1432,6 @@ void RowWorking::step(const RowTables::Instant& at) {
       p.hash(rows.rows_key(w.moment(*made_.tables, x.table)));
   }
   keys_.push_back(p.done());
-  for (const std::uint32_t t : made_.of) made_.moments.push_back(made_.tables->moment(t, at));
-  std::vector<double> ahead;
-  for (const RowPlan::Value& v : plan.values) {
-    ahead.resize(v.ahead ? v.ahead->output_count() : 0);
-    if (v.ahead) v.ahead->evaluate(Point{.time = FrameGrid::seconds(at.flicks), .reads = at.reads}, ahead);
-    for (const std::uint32_t leaf : v.leaves)
-      made_.leaves.push_back(float(leaf == kNone ? FrameGrid::seconds(at.flicks) : leaf & RowPlan::Value::kAhead ? ahead[leaf & ~RowPlan::Value::kAhead] : at.reads[leaf]));
-  }
 }
 
 RowWork RowWorking::done() {

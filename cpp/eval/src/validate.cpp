@@ -92,6 +92,7 @@ struct Context {
   std::uint32_t components = 0;  // inside a Track: its property's component count
   bool of_row = false;    // a Column's formula: a Column leaf may stand here
   bool of_property = false;  // the value a node states of a property, or what a rig is told
+  bool of_bend = false;  // where a surface's points go
   bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
 
   /// "field.field[item].field<Member>"
@@ -128,7 +129,7 @@ class WalkPlan {
     std::vector<const Table*> members;           // Union: by type; null for one that leads to no expression
     std::optional<std::uint32_t> params;         // the parameters this field defines
     bool with_components = false;                // and the property's components
-    bool of_row = false, of_property = false, captures = false;
+    bool of_row = false, of_property = false, of_bend = false, captures = false;
     std::string sink;
   };
   struct Table {
@@ -238,7 +239,7 @@ class WalkPlan {
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
       if ((t.name == "Property" && field == "value") || (t.name == "Rig" && field == "values")) out.of_property = true;
-      if (t.name == "Surface" && field == "bend") out.params = 3;  // the place that its source gives
+      if (t.name == "Surface" && field == "bend") out.params = 3, out.of_bend = true;  // the place that its source gives
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
       if (t.name == "ShaderFormula" && field == "formula") out.params = 4 + 1024;  // what it takes, then what it is given (shaders.cpp)
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
@@ -287,7 +288,7 @@ void walk(const WalkPlan::Table& o, const flatbuffers::Table& t, Context ctx, co
     if (!c.sink && !f.sink.empty()) c.sink = &f.sink;
     if (f.params) c.params = *f.params + (f.with_components ? ctx.components : 0);
     c.captures = c.captures || f.captures;
-    c.of_row = f.of_row, c.of_property = f.of_property;
+    c.of_row = f.of_row, c.of_property = f.of_property, c.of_bend = f.of_bend;
     switch (f.kind) {
       case WalkPlan::Field::Kind::Table: walk(*f.table, *held, c, visit); break;
       case WalkPlan::Field::Kind::Tables: {
@@ -3689,8 +3690,8 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
             return at->second = graph.nodes[e->outputs()->Get(0)].op == ExprOp::Time;
       return false;
     };
-    // A value of what is copied may be of the copy's row, and of others beside it (check_copies).
-    const bool of_a_copy = !holds_column.empty() && ctx.of_property && ctx.node >= 0 && copied[std::size_t(ctx.node)] >= 0 &&
+    // A value of what is copied may be of the copy's row, and of others beside it (check_copies), and so may where its points go.
+    const bool of_a_copy = !holds_column.empty() && (ctx.of_property || ctx.of_bend) && ctx.node >= 0 && copied[std::size_t(ctx.node)] >= 0 &&
                            std::ranges::any_of(outputs, [&](std::uint32_t o) { return holds_column[o] & 2; });
     if (!holds_column.empty() && !ctx.of_row && !of_a_copy)
       for (std::uint32_t o : outputs) {

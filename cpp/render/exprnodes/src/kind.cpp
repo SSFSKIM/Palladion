@@ -39,7 +39,11 @@ void register_kind(Registry& r) {
   bend.inputs = {points};
   bend.params.resize(1);  // it reads no pictures
   bend.params[0].name = "shapes";
-  for (NodeKind* kind : {&k, &patches, &bend})
+  NodeKind forms = bend;
+  forms.id = kForms;
+  points.name = "rows";
+  forms.inputs.push_back(points);
+  for (NodeKind* kind : {&k, &patches, &bend, &forms})
     if (std::string error; !r.add_kind(std::move(*kind), &error)) throw std::logic_error("exprnodes: " + error);
 }
 

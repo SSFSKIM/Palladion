@@ -49,7 +49,9 @@ void RowChecks::columns(const ir::DiagnosticCode& code, std::uint32_t node, std:
   }
 }
 
-bool RowChecks::sampled(std::vector<std::pair<std::uint32_t, std::uint32_t>> columns, std::vector<std::vector<std::uint32_t>> expressions) const {
+bool RowChecks::reads_field(std::vector<std::uint32_t> outputs) const {
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> columns;
+  std::vector<std::vector<std::uint32_t>> expressions{std::move(outputs)};
   std::set<std::pair<std::uint32_t, std::uint32_t>> met;
   bool found = false;
   while (!found && !(expressions.empty() && columns.empty())) {

@@ -48,7 +48,7 @@
 #include "palladion/ir/schema.h"
 #include "palladion/scene/frame_block.h"
 
-namespace palladion::eval { struct RowWork; }
+namespace palladion::eval { struct RowWork; struct RowForms; }
 
 namespace palladion::scene {
 
@@ -552,6 +552,11 @@ struct Shape {
   /// Where its points go from there (package.fbs Surface.bend): a kernel of the place, whose leaves have steps of their own. No
   /// outputs: they stay.
   Kernel bend;
+  /// Of what is copied and bends by its copy's row: which form each row has, and at each step what is read of the rows for the forms of all
+  /// that is copied with it, the k-th Column of this bend's kernel being `uses[k]` of what `told` keeps. None: all copies have one form.
+  std::shared_ptr<const eval::RowForms> forms;
+  std::shared_ptr<const eval::RowWork> told;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> uses;  // the value, and which of its numbers
   /// Of a mesh that a rig bends: its skin, a SkinData of the package or derived (eval/skin.h), and what the skin's stages take, as
   /// eval::NodeGeometry::bent has it. Then there are no samples, and `bent_rest` says how it stands with all that the rig is told at
   /// rest, in place of `rest`.
@@ -563,9 +568,13 @@ struct Shape {
   std::uint32_t points = 0, vertices = 0, triangles = 0;
 };
 
+/// How many forms it has, each its own `vertices`.
+std::uint32_t forms_of(const Shape& s);
+/// At how many steps what the rows say for them is told, 1 where nothing is.
+std::uint32_t told_steps(const Shape& s);
 inline bool bent(const Shape& s) { return !s.bend.outputs.empty(); }
 /// At how many of the frame's steps its points are told: 1 where they are the same at them all.
-inline std::uint32_t shape_steps(const Shape& s) { return std::max(std::uint32_t(s.at.size()), bent(s) ? leaf_steps(s.bend) : 1u); }
+std::uint32_t shape_steps(const Shape& s);
 
 struct Material {
   Vec4 base_color{};
@@ -694,6 +703,7 @@ struct Copied {
     bool operator==(const Param&) const = default;
   };
   std::vector<Param> params;  // by word
+  std::uint32_t triangles = 0;  // of a mesh that keeps its points: how many it has. In no hash, which has the mesh's name
   bool thins = false;  // far copies may be fewer and larger (package.fbs Copies)
 };
 
@@ -1296,8 +1306,8 @@ struct ShaderCall {
 
 /// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
-/// What its formula surfaces read of fields, at whichever step, each once, in the order of the first that reads it.
-std::vector<FrameTexture> surface_fields(const Scene3&);
+/// What its formula surfaces and rows read of fields, at whichever step, each once, in the order of the first that reads it.
+std::vector<FrameTexture> kernel_fields(const Scene3&);
 /// And of what shaders draw in space.
 std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3&);
 struct FrameDescription;
@@ -1384,7 +1394,16 @@ struct FrameDescription {
   /// Of the views that its surfaces show, each once: set by who draws the frame, for one size of the output (render/source/views.h).
   /// Beside the sections, and in no hash.
   std::vector<ViewMap> maps;
+  /// How many pixels high its picture is, likewise set by who draws it, where copies that are small there may be drawn with fewer
+  /// triangles (has_coarser). 0: every copy has all of its mesh's. Beside the sections, and in no hash.
+  std::uint32_t picture_height = 0;
 };
+/// Whether copies of a draw may be coarser than its mesh, by lists over the mesh's own points (render/shapes/coarser.h): of a solid mesh that
+/// keeps its points, and has enough triangles for it to be worth while.
+inline constexpr std::uint32_t kCoarserFrom = 64;
+bool coarsens(const Draw3& d);
+/// Whether a frame has one, and a picture whose size says how coarse.
+bool has_coarser(const FrameDescription& d);
 /// Which of them a surface's image is. Throws std::invalid_argument where nobody has set it.
 std::uint32_t map_of(const FrameDescription&, const SurfaceMap&);
 /// And a shader's texture (ShaderCall::Texture), by its name and whether it is taken as numbers.

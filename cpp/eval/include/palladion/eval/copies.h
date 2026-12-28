@@ -50,6 +50,14 @@ bool check_copies(const schema::ScenePackage& package, const Graph& graph, ir::D
 
 /// Whether what `outputs` reach has a Column leaf without a row, which is of the row that is worked out.
 bool of_the_row(const Graph& graph, std::span<const std::uint32_t> outputs);
+/// The values of tables by which each copy of a surface has a form of its own: of what its bend reads each Column node that no other is
+/// above, where one is of the row; that names its row by a number of the copy's own is one too. In the order that they are met in,
+/// which nothing but the graph decides. None: all copies have one form.
+std::vector<std::uint32_t> form_values(const Graph& graph, const schema::Surface& surface);
+/// Those of all surfaces below a Copies, each once: together they say which form a copy has, the same number for each of the surfaces.
+std::vector<std::uint32_t> form_values_below(const schema::Composition& comp, const Graph& graph, std::uint32_t copies);
+/// The most of them that one surface has.
+inline constexpr std::uint32_t kMostFormValues = 64;
 
 /// The column reads that `outputs` reach (Composition.column_reads), each once.
 std::vector<std::uint32_t> column_reads_of(const Graph& graph, std::span<const std::uint32_t> outputs);

@@ -67,6 +67,17 @@ std::uint64_t word(const ir::Hash& h) {
 }
 }  // namespace
 
+std::vector<ir::Hash> coarser_meshes(const scene::Scene3& s, std::uint32_t picture_height) {
+  std::vector<ir::Hash> out;
+  for (const auto& placed : s.runs)
+    if (picture_height && placed.run->copied)
+      for (const scene::Draw3& d : placed.run->draws)
+        if (scene::coarsens(d)) out.push_back(d.mesh);
+  std::ranges::sort(out);
+  out.erase(std::ranges::unique(out).begin(), out.end());
+  return out;
+}
+
 std::shared_ptr<const DrawSet> DrawSet::of(const scene::Scene3& s, std::uint32_t steps3d, const loop::ResidentSet* residents) {
   auto out = std::make_shared<DrawSet>();
   const auto list = std::make_shared<const DrawList>(DrawList::of(s, steps3d));
@@ -108,7 +119,7 @@ std::shared_ptr<const DrawSet> DrawSet::of(const scene::Scene3& s, std::uint32_t
   for (std::uint32_t k = 0; k < list->order.size(); ++k) {
     for (; part < starts.size() && k == starts[part]; ++part) out->parts[1 + part] = std::uint32_t(chunks.size());
     const std::uint32_t draw = list->order[k], run = run_of[draw] << abi::kRunFrom | list->flags[draw];
-    abi::Chunk chunk{draw, draw, run, run, 0, 0, 0};
+    abi::Chunk chunk{draw, draw, run, run, 0, 0, 0, 0};
     if (const auto at = std::uint32_t(chunks.size()), n = std::uint32_t((triangles[k].second + (std::uint64_t(1) << ids.bits) - 1) >> ids.bits); n && list->images(draw) != DrawList::Images::None) {
       auto& all = out->imaged;
       if (all.empty() || all.back().chunks.first + all.back().chunks.count != at || all.back().images != list->images(draw)) all.push_back({{at, 0}, list->images(draw)});
@@ -184,7 +195,9 @@ void find_place(Residence& r, std::uint32_t p) {
 // Where everything is in `residents`, which was asked for the meshes and then for `also` contents.
 void find_places(Residence& r, std::size_t also) {
   r.first_also = r.set->meshes.size(), r.also = also;
-  for (std::size_t i = 0; i < r.first_also; ++i) r.meshes.push_back(r.residents->place(i));
+  std::map<ir::Hash, std::uint32_t> of;  // asked for in two parts, each in the names' order
+  for (std::size_t i = 0; i < r.first_also; ++i) of.emplace(r.residents->key(r.residents->place(i)).content, r.residents->place(i));
+  for (const DrawSet::Mesh& m : r.set->meshes) r.meshes.push_back(of.at(m.name));
   for (std::size_t i = r.first_also; i < r.first_also + also; ++i) find_place(r, r.residents->place(i));
 }
 std::size_t contents_of(std::span<const loop::ResidentRequest> asked) {
@@ -193,15 +206,20 @@ std::size_t contents_of(std::span<const loop::ResidentRequest> asked) {
   return n;
 }
 std::shared_ptr<const loop::ResidentSet> request(loop::ResidentStore& store, std::vector<ir::Hash> meshes, const ResourceFn& resources,
-                                                 std::vector<loop::ResidentRequest> also) {
+                                                 std::vector<loop::ResidentRequest> also, const std::vector<ir::Hash>& coarser) {
+  if (!coarser.empty()) {
+    std::erase_if(meshes, [&](const ir::Hash& m) { return std::ranges::binary_search(coarser, m); });
+    also.insert(also.begin(), rung_request(coarser, resources));
+  }
   if (!meshes.empty()) return resident_meshes(store, std::move(meshes), resources, std::move(also));
   return also.empty() ? nullptr : store.request(also);
 }
 std::shared_ptr<Residence> residence_of(const scene::Scene3& s, std::uint32_t steps3d, const ResourceFn& resources, loop::ResidentStore& store,
-                                        std::vector<loop::ResidentRequest> also) {
+                                        std::vector<loop::ResidentRequest> also, std::uint32_t picture_height) {
   auto out = std::make_shared<Residence>();
   const std::size_t more = contents_of(also);
-  out->residents = request(store, named_meshes(s), resources, std::move(also));
+  out->coarser = coarser_meshes(s, picture_height);
+  out->residents = request(store, named_meshes(s), resources, std::move(also), out->coarser);
   out->set = DrawSet::of(s, steps3d, out->residents.get());
   find_places(*out, more);
   return out;
@@ -223,7 +241,8 @@ std::shared_ptr<const Residence> Residence::in(std::shared_ptr<const loop::Resid
 }
 
 std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint32_t steps3d, const ResourceFn& resources, loop::ResidentStore& store,
-                                              std::vector<loop::ResidentRequest> also) {
+                                              std::vector<loop::ResidentRequest> also, std::uint32_t picture_height) {
+  const std::vector<ir::Hash> coarser = coarser_meshes(s, picture_height);
   const auto surfaces = DrawList::surfaces_of(s, steps3d);
   std::vector<std::shared_ptr<const Kept>> kept;
   {
@@ -233,7 +252,7 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
   std::shared_ptr<const Kept> found;
   for (auto it = kept.rbegin(); it != kept.rend() && !found; ++it) {
     const DrawList& list = *(*it)->residence->set->list;
-    if (list.meshes.size() != s.draw_count || list.surfaces != surfaces || list.films_taken != DrawList::takes_films(s) || list.lines != !s.lines.empty()) continue;
+    if (list.meshes.size() != s.draw_count || list.surfaces != surfaces || list.films_taken != DrawList::takes_films(s) || list.lines != !s.lines.empty() || (*it)->residence->coarser != coarser) continue;
     if (!std::ranges::equal(list.runs, s.runs, {}, {}, &scene::Scene3::Placed::first)) continue;
     if (!std::ranges::equal((*it)->also, also, [](const loop::ResidentRequest& a, const loop::ResidentRequest& b) {
           return a.version == b.version && a.usage == b.usage && a.layout == b.layout && a.contents == b.contents;
@@ -262,12 +281,12 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
 
   auto now = std::make_shared<Kept>();
   if (!found) {
-    now->residence = residence_of(s, steps3d, resources, store, also);
+    now->residence = residence_of(s, steps3d, resources, store, also, picture_height);
   } else if (!asks) {
     now->residence = found->residence;
   } else {
     auto made = std::make_shared<Residence>();
-    made->set = found->residence->set;
+    made->set = found->residence->set, made->coarser = coarser;
     std::vector<ir::Hash> meshes;
     for (const DrawSet::Mesh& m : made->set->meshes) meshes.push_back(m.name);
     auto all = also;
@@ -285,7 +304,7 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
     }
     const std::size_t first = chunks + !made->set->chunks.empty();
     if (!runs.contents.empty()) all.push_back(std::move(runs));
-    made->residents = request(store, std::move(meshes), resources, std::move(all));
+    made->residents = request(store, std::move(meshes), resources, std::move(all), coarser);
     find_places(*made, more);
     if (!made->set->chunks.empty()) made->chunks = made->residents->place(chunks);
     for (Residence::Run& r : made->runs)
@@ -334,9 +353,9 @@ std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const Re
 
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s, const ResourceFn& resources,
                      loop::ResidentStore& store, std::vector<loop::ResidentRequest> also, CardFrames read, DrawSets* kept)
-    : FrameData(std::move(d), s, resources, [&](const scene::Scene3& scene, std::uint32_t steps3d) {
+    : FrameData(d, s, resources, [&](const scene::Scene3& scene, std::uint32_t steps3d) {
         auto all = with_content(scene, resources, std::move(also));
-        return kept ? kept->of(scene, steps3d, resources, store, std::move(all)) : residence_of(scene, steps3d, resources, store, std::move(all));
+        return kept ? kept->of(scene, steps3d, resources, store, std::move(all), d->picture_height) : residence_of(scene, steps3d, resources, store, std::move(all), d->picture_height);
       }, store, std::move(read)) {}
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s, const ResourceFn& resources,
                      const FrameData& of)
@@ -1166,7 +1185,7 @@ void put_pictures(const FrameData& f, U step, std::byte* to) {
   if (!pictures) return;
   const U draws = f.source->scene3->draw_count, cards = U(pictures->cards.size());
   for (U i = 0; i < cards; ++i, to += sizeof(abi::Chunk)) {
-    const abi::Chunk chunk{draws + pictures->cards[i].card, 0, 0, 0, abi::kCardChunk, i, 1};
+    const abi::Chunk chunk{draws + pictures->cards[i].card, 0, 0, 0, abi::kCardChunk, i, 1, 0};
     std::memcpy(to, &chunk, sizeof chunk);
   }
   to += (f.picture_chunks - cards) * sizeof(abi::Chunk);

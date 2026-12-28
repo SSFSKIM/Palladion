@@ -121,7 +121,7 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
         if (own->implementations == std::vector{tape}) own->implementations = {std::string(expr_group(b.evaluator))};
         p.class_preferences.push_back(std::move(own));
       }
-      for (const std::string_view kind : {kExprSurface, kExprBend})
+      for (const std::string_view kind : {kExprSurface, kExprBend, kExprForms})
         for (gpu::DeviceClass c : kClasses) {
           if (std::ranges::none_of(registry.implementations(), [&](const auto& i) { return i->kind == kind && i->runs_on(c); }))
             continue;

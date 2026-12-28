@@ -13,6 +13,9 @@
 #include "palladion/render/package/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/expr/rows.h"
+#include "palladion/render/rows/form.h"
+#include "palladion/render/rows/layout.h"
 #include "palladion/render/shapes/form.h"
 #include "palladion/shaders/pld_exprnodes_shaders.h"
 
@@ -36,9 +39,10 @@ constexpr Pipe kPlace = kFolds;  // of a surface that is cut by the picture, whi
 struct Impl {
   Evaluator evaluator = Evaluator::Tape;
   bool patches = false;  // engine.expr_patches
-  bool bends = false;  // engine.bend: the evaluate pass alone, over its input's points
+  bool bends = false;  // engine.bend and engine.forms: the evaluate pass alone, over its input's points
+  bool forms = false;  // engine.forms, which bends too: its second input has what the rows of a table say
   Options options;
-  const char* kind() const { return bends ? kBend : patches ? kPatchesKind : kKind; }
+  const char* kind() const { return forms ? kForms : bends ? kBend : patches ? kPatchesKind : kKind; }
   std::map<ir::Hash, std::uint32_t> kernel_of;  // Kernel: structure -> its index among the evaluate pipelines
 };
 
@@ -73,10 +77,11 @@ Fragment plan(const NodeShape& s, const Impl& im) {
   const Coefficients row = im.options.coefficients.value_or(coefficients(im.evaluator));
   for (int k = 0; k < (im.bends ? 1 : 3); ++k) {
     PassTemplate p;
-    p.name = im.bends ? "expr.bend" : kPassNames[k];
+    p.name = im.forms ? "expr.forms" : im.bends ? "expr.bend" : kPassNames[k];
     p.kind = gpu::PassKind::Compute;
     p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute}, {SlotRef::output(Port::Main), k ? ReadWrite : Write, gpu::kStageCompute}};
     if (im.bends) p.uses.insert(p.uses.begin() + 1, {SlotRef::input(0), Read, gpu::kStageCompute});
+    if (im.forms) p.uses.insert(p.uses.begin() + 2, {SlotRef::input(1), Read, gpu::kStageCompute});
     if (textured && !k) {
       p.uses.push_back({SlotRef::own(1), Read, gpu::kStageCompute}), p.table = 1;
       for (std::size_t e = 0; e < s.inputs[0].size(); ++e) p.uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, gpu::kStageCompute});
@@ -99,22 +104,34 @@ const FrameData::Prepared* prepared(const void* frame, const Node& node) {
   return frame_data(regions::FrameContext::from(frame)).find(node.params[0].hash);
 }
 
-/// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then what the evaluator reads, then
-/// the folds.
+/// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then what the evaluator reads, then the
+/// folds. Of forms, whose leaves the kernel has beside its constants, then for each entry the uses of rows and those leaves, and which
+/// row each form is.
 struct Places {
   std::uint64_t patches = 0;
   std::uint64_t leaves = 0;
   Auxiliary aux;  // per entry
   std::uint64_t folds() const { return aux.words; }
-  std::uint64_t words = 0;
+  std::uint64_t uses = 0, rows = 0, words = 0;
 };
 Places places(const Impl& im, const FrameData::Prepared& g) {
   const std::uint64_t patches = g.records.size() * (sizeof(Record) / 4), leaves = patches + g.patch_words;
   std::vector<const Surface*> surfaces;
   for (const FrameData::Entry& e : g.entries) surfaces.push_back(e.surface);
-  Places p{patches, leaves, {surfaces, im.evaluator == Evaluator::Tape, leaves + g.leaves}, 0};
-  p.words = p.aux.words + g.folds.size();
+  Places p{patches, leaves, {surfaces, im.evaluator == Evaluator::Tape, leaves + g.leaves}};
+  p.uses = p.rows = p.words = p.aux.words + g.folds.size();
+  if (!im.forms) return p;
+  for (const FrameData::Entry& e : g.entries) p.rows += expr::kUseWords * e.formed->uses.size() + e.kernel->params.size();
+  p.words = p.rows + (g.entries.empty() ? 0 : g.entries[0].formed->forms->rows.size());
   return p;
+}
+/// The k-th value of a row that an entry's kernel reads, in what engine.rows gives.
+expr::Use use_of(const FrameData::Entry& e, std::size_t k) {
+  const eval::RowWork& told = *e.formed->told;
+  const rows::Layout l = rows::layout_of(told);
+  const auto [value, component] = e.formed->uses[k];
+  const std::uint32_t width = told.ask->plan.values[told.ask->plan.wanted[value]].width;
+  return {std::uint32_t(l.kept[value] + std::uint64_t(std::min(e.step, l.steps - 1)) * l.rows * width + component), 0, width, l.rows};
 }
 
 std::string too_large(const Impl& im, const char* what, std::uint64_t needed, std::uint64_t limit) {
@@ -142,6 +159,8 @@ std::string refusal(const Impl& im, const FrameData& fd, const FrameData::Entry&
   if (im.evaluator == Evaluator::Tape && !e.surface->tape_error.empty()) return e.surface->tape_error;
   if (im.evaluator == Evaluator::Kernel && !im.kernel_of.contains(e.surface->structure))
     return who + "the package's kernel evaluator holds no kernel of structure " + e.surface->structure.hex();
+  if (bool(e.formed) != im.forms || (im.forms && e.surface->lowered && e.surface->lowered->formed > e.formed->uses.size()))
+    return who + "its kernel and the frame differ in what they read of a row";
   if (e.surface->leaf_count != k.leaf_count)
     return who + "leaf_count is " + std::to_string(k.leaf_count) + ", but its kernel has " + std::to_string(e.surface->leaf_count) + " Time and Read nodes";
   if (e.surface->lowered && e.surface->lowered->textures > k.texture_count)
@@ -166,7 +185,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     for (const FrameData::Entry& e : g->entries) {
       s.error = refusal(im, fd, e, std::max<std::uint32_t>(1, ctx.settings.shutter_steps));
       if (!s.error.empty()) return s;
-      if (e.step) continue;  // counted with its first
+      if (im.patches && e.step) continue;  // counted with its first
       work.push_back({e.layout, im.evaluator == Evaluator::Tape ? e.surface->tape_operations : e.surface->operations, e.side});
     }
     const std::uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
@@ -209,6 +228,7 @@ void cpu(const CpuContext& c, const Impl& im) {
     if (im.patches) r.patches += std::uint32_t(at.patches);
     if (fold_extent(g->entries[i].layout, g->entries[i].side)) r.folds = std::uint32_t(at.folds() + g->entries[i].folds_at) - r.aux;
     std::memcpy(in + i * sizeof r, &r, sizeof r);
+    if (im.forms) continue;
     if (!own.empty()) std::memcpy(in + 4 * leaves, own.data(), 4 * own.size());
     leaves += own.size();
   }
@@ -216,6 +236,20 @@ void cpu(const CpuContext& c, const Impl& im) {
   for (const auto& p : g->patches) std::memcpy(in + 4 * words, p->words.data(), 4 * p->words.size()), words += p->words.size();
   at.aux.write(in);
   if (!g->folds.empty()) std::memcpy(in + 4 * at.folds(), g->folds.data(), 4 * g->folds.size());
+  std::uint64_t uses = at.uses;
+  for (std::size_t i = 0; im.forms && i < g->records.size(); ++i) {
+    const FrameData::Entry& e = g->entries[i];
+    const std::vector<std::uint32_t>& row_of = e.formed->forms->rows;  // the entries of a node are of one mesh
+    const std::uint32_t words[] = {row_of.empty() ? abi::kNoRegion : std::uint32_t(at.rows - at.aux.at[i]), std::uint32_t(uses - at.aux.at[i]), 0};
+    static_assert(abi::kJobPlacesOf == abi::kJobPlacesRows + 1);
+    std::memcpy(in + i * sizeof(Record) + 4 * abi::kJobPlacesRows, words, 8), std::memcpy(in + i * sizeof(Record) + offsetof(Record, leaves), words + 2, 4);
+    for (std::size_t k = 0; k < e.formed->uses.size(); ++k, uses += expr::kUseWords) {
+      const expr::Use u = use_of(e, k);
+      std::memcpy(in + 4 * uses, &u, sizeof u);
+    }
+    if (const auto& own = e.kernel->params; !own.empty()) std::memcpy(in + 4 * uses, own.data(), 4 * own.size()), uses += own.size();
+    if (i == 0 && !row_of.empty()) std::memcpy(in + 4 * at.rows, row_of.data(), 4 * row_of.size());
+  }
   if (counts) {  // however the passes are cut, and the bytes written, not the region's size
     counts->expr_prepare_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
     (im.evaluator == Evaluator::Kernel ? counts->kernel_evaluations : counts->tape_evaluations) += g->entries.size();
@@ -228,7 +262,7 @@ void record(RecordContext& c, const Impl& im) {
   if (!g) throw std::logic_error("engine.expr_surface: a record of a node that was not sized");
   const Pass pass = im.patches ? std::array{Pass::Place, Pass::Evaluate, Pass::Fixup, Pass::Flags}[c.template_index] : Pass(c.template_index);
   const int axis = pass == Pass::Evaluate || pass == Pass::Place ? 0 : 1;
-  const std::size_t product = im.bends ? 2 : 1;
+  const std::size_t product = im.forms ? 3 : im.bends ? 2 : 1;
   if (c.uses[product].size() != 1) throw std::logic_error(std::string(im.kind()) + ": its product is one slot");
   // The chunk N3's lowering handed this pass (every pass declares a cut axis; uncut, the whole extent).
   const std::uint64_t folds_from = g->units[axis], whole = folds_from + (pass == Pass::Flags ? g->fold_units : 0);
@@ -237,28 +271,12 @@ void record(RecordContext& c, const Impl& im) {
     throw std::logic_error("engine.expr_surface: a chunk [" + std::to_string(begin) + ", " + std::to_string(end) +
                            ") outside its pass's extent " + std::to_string(whole));
   const bool textured = pass == Pass::Evaluate && !g->textures.empty();
-  std::span<const std::uint64_t> held;  // the handles of the samples that the package holds
-  const package::FrameData* const shaders = textured ? regions::FrameContext::from(c.frame).producers.shaders.get() : nullptr;
-  if (textured && !shaders) throw std::logic_error("engine.expr_surface: surfaces that read fields, in a frame without them (package::FrameData)");
-  if (textured && std::ranges::any_of(g->textures, [](const auto& t) { return t.sample != nullptr; })) {
-    held = shaders->residents()->pin(c);
-    if (held.size() != shaders->residents()->size()) return;  // refused
-  }
-  gpu::PassEncoder* e = c.open();
-  if (!e) return;
   std::uint64_t textures = 0;
-  if (textured) {
-    const TableRow row = c.table(*e);
-    if (row.bytes.empty()) return;  // the recording has stopped
-    textures = row.address;
-    for (std::size_t k = 0; k < g->textures.size(); ++k) {
-      const scene::FrameTexture& t = g->textures[k];
-      const std::uint64_t handle = t.sample ? held[shaders->place(*t.sample)] : e->handle(c.uses[3 + std::size_t(std::ranges::find(g->made, t.field->hash) - g->made.begin())].at(0));
-      std::memcpy(row.bytes.data() + 8 * k, &handle, 8);
-    }
-  }
+  gpu::PassEncoder* e = textured ? open_fields(c, g->textures, g->made, textures) : c.open();
+  if (!e) return;
   // What the evaluators take `uv` from: the places of a surface that is cut by the picture, the points of a mesh that bends.
   const std::uint64_t in = e->address(c.uses[0][0]), out = e->address(c.uses[product][0]), uv = im.patches && axis == 0 ? e->address(c.uses[2][0]) : im.bends ? e->address(c.uses[1][0]) : in;
+  const std::uint64_t rows = im.forms ? e->address(c.uses[2][0]) : in;
   const auto first = [&](std::uint32_t i) { return i < g->records.size() ? g->records[i].first[axis] : folds_from; };
   // The last record that starts at or before a unit.
   const auto holds = [&](std::uint64_t unit) {
@@ -266,7 +284,7 @@ void record(RecordContext& c, const Impl& im) {
   };
   const auto dispatch = [&](gpu::Pipeline* pipe, std::uint64_t at, std::uint64_t last, std::uint32_t from, std::uint32_t count) {
     const std::uint64_t units = last - at;
-    const ExprPush q{.job = in, .leaves = in, .aux = in, .uv = uv, .out = out, .textures = textures, .unit_base = std::uint32_t(at), .unit_end = std::uint32_t(last), .first = from, .count = count};
+    const ExprPush q{.job = in, .leaves = rows, .aux = in, .uv = uv, .out = out, .textures = textures, .unit_base = std::uint32_t(at), .unit_end = std::uint32_t(last), .first = from, .count = count};
     const std::uint32_t x = std::uint32_t(std::min<std::uint64_t>(units, kFold)), y = std::uint32_t((units + kFold - 1) / kFold) + im.options.pad_rows;
     if (im.options.observe) im.options.observe(pass, {q, x, y, 1, sizeof q, c.pass, c.chunk});
     e->dispatch(pipe, &q, sizeof q, x, y);
@@ -301,6 +319,7 @@ Implementation make(const Impl& im, const char* id, const char* group, const std
   i.group = group;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = im.bends ? PortForms{shapes::kForm, "", {{shapes::kForm}}} : PortForms{kForm, "", {}};
+  if (im.forms) i.forms.inputs.push_back({rows::kForm});
   if (!im.bends && !im.patches) i.forms.inputs.push_back(package::texel_forms());
   i.exec.modules = {fused};
   if (im.patches) {
@@ -330,6 +349,27 @@ Implementation make(const Impl& im, const char* id, const char* group, const std
 
 }  // namespace
 
+gpu::PassEncoder* open_fields(graph::RecordContext& c, std::span<const scene::FrameTexture> all, std::span<const ir::Hash> made, std::uint64_t& address) {
+  std::span<const std::uint64_t> held;  // the handles of the samples that the package holds
+  const package::FrameData* const shaders = regions::FrameContext::from(c.frame).producers.shaders.get();
+  if (!shaders) throw std::logic_error("expressions that read fields, in a frame without them (package::FrameData)");
+  if (std::ranges::any_of(all, [](const auto& t) { return t.sample != nullptr; })) {
+    held = shaders->residents()->pin(c);
+    if (held.size() != shaders->residents()->size()) return nullptr;  // refused
+  }
+  gpu::PassEncoder* e = c.open();
+  if (!e) return nullptr;
+  const TableRow row = c.table(*e);
+  if (row.bytes.empty()) return nullptr;  // the recording has stopped
+  address = row.address;
+  for (std::size_t k = 0; k < all.size(); ++k) {
+    const scene::FrameTexture& t = all[k];
+    const std::uint64_t handle = t.sample ? held[shaders->place(*t.sample)] : e->handle(c.uses[3 + std::size_t(std::ranges::find(made, t.field->hash) - made.begin())].at(0));
+    std::memcpy(row.bytes.data() + 8 * k, &handle, 8);
+  }
+  return e;
+}
+
 void register_tape(Registry& r, const Options& o) {
   ensure_streams_form(r), shapes::ensure_form(r);
   package::ensure_texel_forms(r);
@@ -346,6 +386,9 @@ void register_tape(Registry& r, const Options& o) {
   }
   im.patches = false, im.bends = true;
   if (r.kind(kBend) && !r.add_implementation(make(im, kTapeBend, kTapeGroup, {}), &error)) throw std::logic_error(error);
+  im.forms = true;
+  if (r.kind(kForms)) rows::ensure_form(r);
+  if (r.kind(kForms) && !r.add_implementation(make(im, kTapeForms, kTapeGroup, {}), &error)) throw std::logic_error(error);
 }
 
 std::size_t add_kernel_evaluator(Registry& r, std::shared_ptr<const Package> package, const Options& o) {
@@ -357,21 +400,23 @@ std::size_t add_kernel_evaluator(Registry& r, std::shared_ptr<const Package> pac
   im.options = o;
   const expr::EmitOptions eo = production_emit_options();
   std::size_t all = 0;
-  for (const bool bends : {false, true}) {
-    if (bends && !r.kind(kBend)) break;
+  constexpr const char* kIds[] = {kKernelImplementation, kKernelBend, kKernelForms};
+  for (int k = 0; k < 3; ++k) {
+    im.patches = false, im.bends = k > 0, im.forms = k > 1, im.kernel_of.clear();
+    if (!r.kind(im.kind())) break;
+    if (im.forms) rows::ensure_form(r);
     std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
-    im.bends = bends, im.patches = false, im.kernel_of.clear();
     for (const ir::Hash& structure : package->structures())
       for (const Surface& s : package->surfaces())
         if (s.lowered && s.structure == structure) {
-          if (bends != (s.lowered->params == 3)) break;
+          if (im.bends != (s.lowered->params == 3) || im.forms != (s.lowered->formed > 0)) break;
           im.kernel_of[structure] = std::uint32_t(modules.size());
           modules.push_back(kernel_module(*s.lowered, eo));
           break;
         }
     std::string error;
-    if (!r.add_implementation(make(im, bends ? kKernelBend : kKernelImplementation, kKernelGroup, modules), &error)) throw std::logic_error(error);
-    im.patches = !bends;
+    if (!r.add_implementation(make(im, kIds[k], kKernelGroup, modules), &error)) throw std::logic_error(error);
+    im.patches = !im.bends;
     if (im.patches && r.kind(kPatchesKind) && !r.add_implementation(make(im, kKernelImplementation, kKernelGroup, modules), &error)) throw std::logic_error(error);
     all += modules.size();
   }

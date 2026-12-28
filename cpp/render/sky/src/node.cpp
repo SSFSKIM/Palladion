@@ -724,7 +724,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
     if (moving_ && still_) own.emplace_back(moving_, *moving_at_), own.emplace_back(still_, *still_at_);
     for (const auto& [casters, node] : own) {
       regions::Producers data;
-      data.view = view, data.rays = rays_of(casters, view), data.rows = rows;
+      data.view = view, data.rays = rays_of(casters, view), data.rows = rows, data.shaders = shaders;
       if (samples) data.shapes = shapes::FrameData::make(*d_->scene3, samples);
       give(node, std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data)));
     }
@@ -744,9 +744,9 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       small.shutter_steps = 1;
       regions::Producers data;
       data.view = std::make_shared<const view3d::FrameData>(k.seen, small, resources, *view);
-      data.rays = rays_of(k.casters, data.view), data.rows = rows;
+      data.rays = rays_of(k.casters, data.view), data.rows = rows, data.shaders = shaders;
       if (!data.view->view3d.list->copied.empty()) data.copies = view3d::Copies::of(data.view, 0);
-      if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas), data.shaders = shaders;
+      if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas);
       if (shaped) data.shapes = shapes::FrameData::make(*k.seen->scene3, samples);
       return std::make_shared<const regions::FrameContext>(k.seen, small, resources, std::move(data));
     });

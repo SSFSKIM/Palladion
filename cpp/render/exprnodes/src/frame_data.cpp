@@ -13,7 +13,7 @@ std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& 
   const auto at = [&](std::uint64_t region) { return std::uint32_t((offset + region) / 4); };
   std::array<std::uint32_t, abi::kJobWords> job{};
   job[abi::kJobCount] = l.count;
-  job[abi::kJobMode] = abi::kModeGrid;
+  job[abi::kJobMode] = abi::kModeGrid | (l.shares_indices() ? l.steps << abi::kModeSteps : 0);
   job[abi::kJobGridU] = k.u_samples;
   job[abi::kJobGridV] = k.v_samples;
   job[abi::kJobU0] = std::bit_cast<std::uint32_t>(k.domain[0]);
@@ -52,7 +52,7 @@ std::array<std::uint32_t, expr::abi::kJobWords> patches_record(const scene::Kern
   return job;
 }
 
-/// What engine.bend works out of a group of meshes.
+/// What engine.bend works out of a group of meshes, or engine.forms of one.
 static FrameData::Prepared bends_of(const scene::Scene3& s, const shapes::Group& g, const Package* package) {
   namespace abi = expr::abi;
   FrameData::Prepared p;
@@ -72,15 +72,16 @@ static FrameData::Prepared bends_of(const scene::Scene3& s, const shapes::Group&
       // Of leaves of another count than that the evaluator is given none, and says so.
       if (const std::size_t from = leaves > 1 ? std::size_t(step) * k.leaf_count : 0; from + k.leaf_count <= k.params.size()) one.params.assign(k.params.begin() + std::ptrdiff_t(from), k.params.begin() + std::ptrdiff_t(from + k.leaf_count));
       StreamsLayout l;
-      l.steps = 1, l.count = m.layout.vertices;
-      p.entries.push_back({package ? package->find(k.kernel, k.outputs, 3) : nullptr, &one, l, m.offset, std::span(one.params)});
+      l.steps = 1, l.count = m.forms * m.layout.vertices;
+      p.entries.push_back({.surface = package ? package->find(k.kernel, k.outputs, 3) : nullptr, .kernel = &one, .layout = l, .offset = m.offset, .leaves = std::span(one.params), .step = step, .formed = g.formed ? draw.shape.get() : nullptr});
       Record& r = records.emplace_back();
       const std::uint32_t to = std::uint32_t((m.offset + m.layout.vertices_at(step)) / 4);
-      r.job[abi::kJobCount] = m.layout.vertices, r.job[abi::kJobMode] = abi::kModePlaces, r.job[abi::kJobOutA] = to, r.job[abi::kJobOutF] = r.job[abi::kJobOutS] = abi::kNoRegion;
+      r.job[abi::kJobCount] = l.count, r.job[abi::kJobMode] = abi::kModePlaces, r.job[abi::kJobOutA] = to, r.job[abi::kJobOutF] = r.job[abi::kJobOutS] = abi::kNoRegion;
       r.job[abi::kJobPlacesValues] = shapes::sampled_value(value) ? rest.layout.values_at() : value == shapes::kNoValue ? 0 : value - scene::kRestPlace;
       r.job[abi::kJobPlacesStride] = shapes::sampled_value(value) ? 1 : abi::kStreamFloats;
       r.job[abi::kJobPlacesValuesTo] = m.layout.valued ? to + m.layout.values_at() : abi::kNoRegion;
       r.job[abi::kJobPlacesRestTo] = m.layout.rested ? to + m.layout.rest_at() : abi::kNoRegion;
+      if (g.formed) r.job[abi::kJobPlacesPoints] = m.layout.vertices, r.job[abi::kJobPlacesForm] = std::uint32_t(m.layout.bytes() / 4);
       r.uv = std::uint32_t((rest.offset + rest.layout.vertices_at(std::min(step, rest.layout.steps - 1))) / 4);
     }
   }
@@ -91,7 +92,7 @@ static FrameData::Prepared bends_of(const scene::Scene3& s, const shapes::Group&
   for (const std::uint32_t i : order) {
     Record r = records[i];
     r.main = std::uint32_t(main_groups(p.entries[i].layout)), r.first[0] = std::uint32_t(p.units[0]);
-    p.units[0] += r.main, p.leaves += p.entries[i].kernel->params.size();
+    p.units[0] += r.main, p.leaves += g.formed ? 0 : p.entries[i].kernel->params.size();
     entries.push_back(p.entries[i]), p.records.push_back(r);
   }
   p.entries = std::move(entries);

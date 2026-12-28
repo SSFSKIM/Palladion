@@ -59,15 +59,18 @@ class HalfPlanes final : public loop::ResidentLoader {
 };
 }  // namespace
 
-std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3& s, const ResourceFn& resources) {
+std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3& s, const ResourceFn& resources, std::uint32_t picture_height) {
   std::vector<ir::Hash> meshes;
   for (const auto& placed : s.runs) meshes.insert(meshes.end(), placed.run->meshes.begin(), placed.run->meshes.end());
   std::ranges::sort(meshes);
   meshes.erase(std::ranges::unique(meshes).begin(), meshes.end());
+  auto coarser = coarser_meshes(s, picture_height);
+  std::erase_if(meshes, [&](const ir::Hash& m) { return std::ranges::binary_search(coarser, m); });
   std::vector<loop::ResidentRequest> out;
   out.push_back({kHalfLayout, 1, gpu::ResidentUsage::Bytes, {ir::blake3({reinterpret_cast<const std::uint8_t*>(kHalfLayout), sizeof kHalfLayout - 1})},
                  std::make_shared<HalfPlanes>()});
   if (!meshes.empty()) out.push_back(mesh_rings(std::move(meshes), resources));
+  if (!coarser.empty()) out.push_back(mesh_rings(std::move(coarser), resources, true));
   if (auto posed = shapes::faces_named(s); !posed.empty()) out.push_back(shape_rings(std::move(posed), resources));
   return out;
 }
@@ -209,7 +212,7 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   for (std::size_t i = f.first_also(); i < f.first_also() + f.residence->also; ++i) {
     const U p = residents.place(i);
     if (residents.key(p).layout == kHalfLayout) half = residents.address(p);
-    else if (residents.key(p).layout == kRingLayout) sides.emplace(residents.key(p).content, residents.address(p));
+    else if (residents.key(p).layout == kRingLayout || residents.key(p).layout == kRungRingLayout) sides.emplace(residents.key(p).content, residents.address(p));
     else if (residents.key(p).layout == kShapeRingLayout) posed.emplace(residents.key(p).content, residents.address(p));
   }
   if (!half) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");

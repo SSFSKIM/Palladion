@@ -280,7 +280,7 @@ static void each_texture(const ShaderCall& c, const std::function<void(const Sha
 static void each_texture(const Scene3& s, const std::function<void(const ShaderCall::Texture&)>& take) {
   for (const auto& all : {material_calls(s), space_calls(s)})
     for (const auto& c : all) each_texture(*c, take);
-  for (const FrameTexture& t : surface_fields(s))
+  for (const FrameTexture& t : kernel_fields(s))
     if (t.maker()) each_texture(*t.maker(), take);
 }
 void each_texture(const FrameDescription& d, const std::function<void(const ShaderCall::Texture&)>& take) {
@@ -305,7 +305,11 @@ std::uint32_t map_of(const FrameDescription& d, const Hash& image, bool numbers)
 
 bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark() || !s.sent.places.empty() || s.picture; }
 
+std::uint32_t forms_of(const Shape& s) { return s.forms ? s.forms->count : 1; }
+std::uint32_t shape_steps(const Shape& s) { return std::max({std::uint32_t(s.at.size()), bent(s) ? leaf_steps(s.bend) : 1u, told_steps(s)}); }
+std::uint32_t told_steps(const Shape& s) { return s.told ? s.told->steps : 1; }
 bool shape_changes(const Draw3& d) {
+  if (d.kind == Draw3::Kind::Shape && told_steps(*d.shape) > 1) return true;
   if (d.kind == Draw3::Kind::Shape && std::ranges::any_of(d.shape->at, [&](const auto& a) { return !(a == d.shape->at.front()); })) return true;
   if (d.kind == Draw3::Kind::Mesh || (d.kind == Draw3::Kind::Shape && !bent(*d.shape))) return false;
   const Kernel& k = d.kind == Draw3::Kind::Shape ? d.shape->bend : d.kernel;
@@ -316,6 +320,13 @@ bool shape_changes(const Draw3& d) {
   return false;
 }
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
+bool coarsens(const Draw3& d) {
+  return d.kind == Draw3::Kind::Mesh && d.copied && d.copied->triangles >= kCoarserFrom && !d.translucent && !has_holes(d) && !d.inside_of;
+}
+bool has_coarser(const FrameDescription& d) {
+  return d.picture_height && d.view && d.scene3 &&
+         std::ranges::any_of(d.scene3->runs, [](const Scene3::Placed& p) { return p.run->copied && std::ranges::any_of(p.run->draws, coarsens); });
+}
 bool paint_changes(const Draw3& d) {
   return (d.shader && d.shader->moments() > 1) || (d.cut_shader && d.cut_shader->moments() > 1) || std::ranges::any_of(d.marks, [](const DrawMark& m) { return m.into.size() > 1; });
 }
@@ -751,6 +762,13 @@ class Integrity {
     check(at, t.field->hash, made_field_hash(*t.field), "hash");
   }
 
+  void rows(const std::string& at, const std::shared_ptr<const eval::RowWork>& w) {
+    if (!w || !w->ask) return;
+    if (std::size_t(w->steps) * w->ask->plan.textures != (w->textures ? w->textures->size() : 0)) fail(at, "not as many field textures at each step as the rows read");
+    if (w->textures)
+      for (const auto& t : *w->textures) field(at, t);
+  }
+
   enum class For { Effect, Surface, Texture, Paint, Volume };
   void painted(const std::string& path, const Draw2& d) {
     const ShaderUse& u = *d.shader;
@@ -976,8 +994,11 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
           in.fail(at + ".shape.bend", "leaves of other steps than its samples'");
         if (x.shape && (x.shape->skinned() == x.shape->skin.is_zero() || (x.shape->skinned() && !x.shape->samples.empty()))) in.fail(at + ".shape", "a rig bends it without a skin, or a skin has samples");
         if (x.shape && !std::ranges::all_of(x.shape->bent, [&](const auto& b) { return b && b->size() == x.shape->bent[0]->size(); })) in.fail(at + ".shape", "is bent by nothing, or by other numbers at one step than at another");
+        if (x.shape && (bool(x.shape->forms) != bool(x.shape->told) || (x.shape->forms && (!x.copied || x.shape->uses.empty() || !bent(*x.shape) || x.shape->forms->values != x.shape->told->ask || (x.shape->told->steps > 1 && leaf_steps(x.shape->bend) > 1 && leaf_steps(x.shape->bend) != x.shape->told->steps)))))
+          in.fail(at + ".shape.forms", "a form for each copy of what is not copied or not bent, or its rows' numbers are others or of other steps");
         if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
           in.fail(at + ".copied", "copies without places");
+        if (x.copied) in.rows(at, x.copied->places), in.rows(at, x.copied->looks);
         if (x.copied && !x.copied->params.empty() && (!x.shader || !x.copied->looks || x.copied->params.back().word >= x.shader->values.size()))
           in.fail(at + ".copied.params", "values of the copies' own for a shader that has no such");
         for (const Pose& p : x.model)
@@ -1048,6 +1069,8 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (!(l.most_smear >= 0) || !std::isfinite(l.most_smear)) in.fail(at + ".most_smear", "is no length");
       for (const float v : l.color)
         if (!(v >= 0) || !std::isfinite(v)) in.fail(at + ".color", "is no light");
+      in.rows(at, l.places), in.rows(at, l.looks);
+      if (l.copied) in.rows(at, l.copied->places);
       if (l.copied && (!l.copied->places || !l.copied->places->ask->placing || l.copied->below.empty())) in.fail(at + ".copied", "copies without places");
     }
     for (std::size_t k = 0; k < t.lamps.size(); ++k)  // which a snapshot has no place for
@@ -1254,14 +1277,26 @@ std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3& s) {
   return all;
 }
 
-std::vector<FrameTexture> surface_fields(const Scene3& s) {
+std::vector<FrameTexture> kernel_fields(const Scene3& s) {
   std::vector<FrameTexture> all;
   std::set<Hash> had;
+  const auto take = [&](const std::vector<FrameTexture>& textures) {
+    for (const auto& t : textures)
+      if (had.insert(texture_hash(t)).second) all.push_back(t);
+  };
+  const auto rows = [&](const std::shared_ptr<const eval::RowWork>& w) {
+    if (w && w->textures) take(*w->textures);
+  };
   for (const Scene3::Placed& p : s.runs)
-    if (p.run->formula)
-      for (const Draw3& d : p.run->draws)
-        for (const FrameTexture& t : d.kernel.textures)
-          if (had.insert(texture_hash(t)).second) all.push_back(t);
+    if (p.run->formula || p.run->copied)
+      for (const Draw3& d : p.run->draws) {
+        take(d.kernel.textures);
+        if (d.copied) rows(d.copied->places), rows(d.copied->looks);
+      }
+  for (const auto& l : s.lines) {
+    rows(l.places), rows(l.looks);
+    if (l.copied) rows(l.copied->places);
+  }
   return all;
 }
 

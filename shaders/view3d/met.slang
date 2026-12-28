@@ -9,8 +9,8 @@
 //   MET_THINGS   from there, three words a draw: the number of its first triangle (shade.slang), or 0 and where, from these words'
 //                beginning, the Chunk of a copied one is; and where the draws of a structure that begins with it are, the second first
 //   MET_TAKES    with GLASS: from there, view3d::Takes
-//   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows. Then after a copied one's Chunk comes an OwnLook, and a
-//                copy met has its own colour, metalness, roughness and glow; without it all have the draw's
+//   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows, and last of the frame's table of forms. Then a copy met has its own colour, metalness, roughness and
+//                glow, by the OwnLook that comes after its Chunk; without it all have the draw's
 #pragma once
 #include "../rays/let_by.slang"
 #include "../sky/leaves.slang"
@@ -86,12 +86,15 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     return o;
 }
 
-#ifdef MET_ROWS
 struct OwnLook {
     uint first, rows;   // the first instance of its copies: one for each row, and as many again for each further place in the shutter
     uint work;          // which of the products has the values; ~0: every copy has the draw's look
     uint own[4];        // of the first row, words in it: colour, metalness, roughness, glow; ~0: it is the draw's
+    uint formWords;     // from one form of its mesh to the next, in words; 0: there is one
+    uint forms, table;  // where in the frame's table of forms its rows' begin; and which of the products that is
+    uint lists[3];      // of its mesh's coarser lists, by a word's upper four bits, from 1 on: where among its indices; 0: there are none
 };
+#ifdef MET_ROWS
 bool numbers(float3 v) { return all((asuint(v) & 0x7F800000u) != 0x7F800000u); }
 // As copies.slang makes a copy's look for the raster, and lookOf takes it.
 void wearOwn(inout Look d, OwnLook* o, uint instance) {
@@ -129,7 +132,17 @@ struct MetTriangle {
 Chunk chunkOfHit(Hit h) {
     uint* things = MET_WORDS + MET_THINGS;
     const uint id = things[3u * h.draw];
-    return id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[3u * h.draw + 1u]);
+    if (id != 0u) return chunkOf(SHADED, id);
+    Chunk chunk = *(Chunk*)(things + things[3u * h.draw + 1u]);
+#ifdef MET_ROWS
+    const OwnLook own = *(OwnLook*)(things + things[3u * h.draw + 1u] + 8u);
+    if ((own.formWords | own.lists[0]) != 0u) {
+        const uint said = ((uint*)MET_ROWS[own.table])[own.forms + (h.instance - own.first) % own.rows];
+        chunk.points = own.formWords * (said & 0x0FFFFFFFu);
+        if (said >> 28 != 0u) chunk.indices = own.lists[(said >> 28) - 1u];
+    }
+#endif
+    return chunk;
 }
 MetTriangle triangleOf(Hit h, Chunk chunk) {
     MetTriangle o;
@@ -138,7 +151,7 @@ MetTriangle triangleOf(Hit h, Chunk chunk) {
     const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
     uint* corners = mesh.indices + chunk.indices + 3u * h.triangle;
     o.c = (Corners)0;
-    o.c.vertices = mesh.vertices, o.c.at = uint3(corners[0], corners[1], corners[2]);
+    o.c.vertices = mesh.vertices + chunk.points, o.c.at = uint3(corners[0], corners[1], corners[2]);
     o.c.pa = words3(o.c.vertices + 6u * o.c.at.x), o.c.pb = words3(o.c.vertices + 6u * o.c.at.y), o.c.pc = words3(o.c.vertices + 6u * o.c.at.z);
     o.w = float3(1.0 - h.corner.x - h.corner.y, h.corner);
     o.b = o.place.way(o.c.pb - o.c.pa), o.e = o.place.way(o.c.pc - o.c.pa), o.n = cross(o.b, o.e) * o.place.side;
@@ -171,7 +184,7 @@ Met metAt(Hit h, float3 from, float3 way, float wide, bool holds = false) {
     Look d = lookOf(chunk);
 #ifdef MET_ROWS
     uint* things = MET_WORDS + MET_THINGS;
-    if (things[3u * h.draw] == 0u) wearOwn(d, (OwnLook*)(things + things[3u * h.draw + 1u] + 7u), h.instance);
+    if (things[3u * h.draw] == 0u) wearOwn(d, (OwnLook*)(things + things[3u * h.draw + 1u] + 8u), h.instance);
 #endif
     const MetTriangle t = triangleOf(h, chunk);
     const Placed place = t.place;

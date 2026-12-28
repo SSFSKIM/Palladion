@@ -213,7 +213,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # PC read (schema 76): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
 # through no memo, and what a frame says of it is writer.cpp's bent_at.
 # C5 read (schema 81): a bend moves the box of a surface alone, which goes through no memo.
-run_geometry	0a294eccdca90a5d8ff435af78f1824d
+run_geometry	7c597f855e80acdc87bd4ae068a91c57
 # C12-densities (schema 77): and so does a Cloud's; a Cloud draws nothing in 2D either.
 run_step's geometry case	c2904eb7028a9f95b6de50bbd0c26253
 warp	4f932bc16783ca59422dd96c69fcdee8

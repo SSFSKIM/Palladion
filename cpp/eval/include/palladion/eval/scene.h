@@ -726,6 +726,8 @@ class SceneEvaluator {
   std::vector<Copy> copies_of(std::uint32_t node, const EvaluatedScene& scene) const;
   ir::Hash copies_key(std::uint32_t node, const EvaluatedScene& scene) const;
   std::optional<std::uint32_t> copied_by(std::uint32_t node) const;
+  /// Where the Copies' places are known only by the frame: no copies_of or copies_key on the processor.
+  bool places_on_card(std::uint32_t copies) const;
   /// Whether it is certain that `node` lies, turns and is as large in the scene, or in `within` above it, at one time as at any other.
   bool stands_still(std::uint32_t node, std::int32_t within = -1) const;
 

@@ -287,7 +287,7 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
     if (!(placed.run->formula || placed.run->sampled) || placed.run->steps < 2) continue;
     for (const scene::Draw3& w : placed.run->draws) {
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
-      if (w.kind == scene::Draw3::Kind::Shape && scene::shape_steps(*w.shape) > 1) out += w.shape->points;
+      if (w.kind == scene::Draw3::Kind::Shape && scene::shape_steps(*w.shape) > 1) out += std::uint64_t(w.shape->points) * scene::forms_of(*w.shape);
       if (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) out += std::uint64_t(w.kernel.u_samples) * w.kernel.v_samples;
     }
   }
@@ -305,6 +305,16 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
                               blur.middle ? scene::Worker::Shade::AtMiddle : scene::Worker::Shade::AtSteps);
   if (!two || later.has_errors()) return nullptr;
   if (scene::cutters_slide(*two)) return nullptr;  // each step has cut faces of its own
+  // Two views cannot interpolate the rows a field places, or tell by equal samples that the maker held.
+  if (two->scene3) {
+    const auto reads = [](const auto& w) { return w && w->textures; };
+    for (const auto& p : two->scene3->runs)
+      if (p.run->copied)
+        for (const auto& d : p.run->draws)
+          if (d.copied && reads(d.copied->places)) return nullptr;
+    for (const auto& l : two->scene3->lines)
+      if (reads(l.places) || (l.copied && reads(l.copied->places))) return nullptr;
+  }
   two = cut(std::move(two), blur, frame);  // before its points are counted
   const bool still = scene::scene3_steps(*two) == 1;
   // Equal quarters cannot prove a shader held through the exposure. The single-view mode already
@@ -317,9 +327,9 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
       }))
     return nullptr;
   if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
-  if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
-  // Copies have two placed meshes for motion, but no interpolated place in the middle view.
+  // The rows of what is copied are worked out at the steps of the description alone (scene::with_middle).
   if (blur.middle && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
+  if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
   if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)))) {
     const std::uint64_t points = changing_points(*two);
@@ -781,6 +791,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
+  // Copies that are small on its picture may be drawn coarser than their mesh; not where all the light is followed, for a picture to judge others by.
+  const auto for_picture = [&](std::shared_ptr<const scene::FrameDescription> d) {
+    static const char* const off = std::getenv("PALLADION_COARSER_COPIES");
+    if (roots_.sums || !d->scene3 || !registry_->kind(shapes::kRungKind) || (off && std::string_view(off) == "0")) return d;
+    auto out = std::make_shared<scene::FrameDescription>(*d);
+    out->picture_height = preset_->table.settings->output_height;
+    return scene::has_coarser(*out) ? std::shared_ptr<const scene::FrameDescription>(std::move(out)) : d;
+  };
   // The views that it shows, each made as a frame of its own size is; before anything is found by the description.
   const OnSurfaces on{resources, *spreads_, [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; }};
   std::vector<std::shared_ptr<loop::Described>> views;
@@ -788,7 +806,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   try {
     PlacedViews placed = place_views(description, preset_->table.settings->output_width, preset_->table.settings->output_height, on);
     maps = placed.maps;
-    description = placed.frame;
+    description = for_picture(placed.frame);
     if (!placed.shown.empty() && roots_.ids) return refuse("a frame that shows views has no entity ids");
     beside *= std::uint32_t(1 + placed.shown.size());
     key_views_->beside(beside), draw_sets_->beside(beside);
@@ -1061,6 +1079,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       auto again = describe(said, over);
       if (!again || said.has_errors()) break;
       again = place_views(drawn_as(std::move(again)).description, settings.output_width, settings.output_height, on).frame;
+      again = for_picture(std::move(again));
       if (again->digest == description->digest) break;
       description = std::move(again);
     }
@@ -1090,10 +1109,15 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return finished(b, *description, *output, bits, light, effects, seen, past, pictures, soft);
     };
   // Its shaders' pictures are asked for with its meshes, and after them what the tables of its copies hold.
+  auto works = description->scene3 ? rows::works_of(*description->scene3) : std::vector<std::shared_ptr<const eval::RowWork>>{};
+  if (description->around)  // and what the views from other times show (sky.h)
+    for (const scene::KeyView& k : description->around->keys)
+      for (const auto& w : rows::works_of(*k.seen->scene3))
+        if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
   const auto reads_fields = [](const scene::FrameDescription& of) {
     return of.scene3 && std::ranges::any_of(of.scene3->runs, [](const auto& p) { return p.run->formula && std::ranges::any_of(p.run->draws, [](const auto& d) { return d.kernel.texture_count > 0; }); });
   };
-  bool fields = reads_fields(*description);
+  bool fields = reads_fields(*description) || std::ranges::any_of(works, [](const auto& w) { return w->textures != nullptr; });
   if (description->around)
     for (const scene::KeyView& k : description->around->keys) fields = fields || reads_fields(*k.seen);
   // Formulas may read stored fields where the package has no shader.
@@ -1103,11 +1127,6 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<loop::ResidentRequest> also;
   std::shared_ptr<rows::Residents> tables;
   std::size_t before_tables = 0, before_skins = 0;
-  auto works = description->scene3 ? rows::works_of(*description->scene3) : std::vector<std::shared_ptr<const eval::RowWork>>{};
-  if (description->around)  // and what the views from other times show (sky.h)
-    for (const scene::KeyView& k : description->around->keys)
-      for (const auto& w : rows::works_of(*k.seen->scene3))
-        if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
   try {
     if (asks_shaders && shaders) also = package::pictures(*description, *shaders, resources);
     for (const auto& r : also) before_tables += r.contents.size();
@@ -1139,7 +1158,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // A view whose edges are cleaned reads which triangles lie beside each.
   roots.edges = has_3d(*description) && graph::views_of(*description, roots) == graph::Views::One && view3d::edge_contrast(preset, roots.lit) > 0;
   if (roots.edges) {
-    auto more = view3d::edge_requests(*description->scene3, resources);
+    auto more = view3d::edge_requests(*description->scene3, resources, description->picture_height);
     also.insert(also.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
   }
   const auto view_of = [&] {

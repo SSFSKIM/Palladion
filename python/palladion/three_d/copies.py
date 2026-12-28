@@ -84,7 +84,12 @@ class Copy:
             if copies.rows.lies_on:  # its rows say where in the scene
                 return point(at)
         world = [[node.read_world(4 * k + j, captured=copies._vs.captured) for k in range(4)] for j in range(3)]
-        return point(mapped(world, [*at, 0.0][:3]))
+        at = mapped(world, [*at, 0.0][:3])
+        if (how := copies.__dict__.get("_rides")) is not None:
+            from palladion.water.riding import carried
+
+            at = carried(copies._real, how, list(at), world, copies.rows[self._number].size if "size" in copies.rows.columns() else None)
+        return point(at)
 
     def __iter__(self):  # taken where a point is: `label.next_to(field[17])`
         return iter(self.get_center())
@@ -214,6 +219,9 @@ class Copies(Owner):
     Columns of these names say where each copy stands: `place`, `turn` (about the thing's own origin), `size`, `shown`, and,
     where a list of things is copied, `which` of them a row is, from 0. A function that makes the thing gives each copy a
     colour, a roughness, a metalness or a light of its own: `Copies(lambda r: P.Sphere(radius=.1, color=r.tint), rows)`.
+    So may the thing bend by the row, each copy its own way, and in time:
+    `Copies(lambda r: blade.copy().bent_by(lambda x, y, z: (x + r.lean*z*z, y, z)), field)`. Copies whose rows say the same in
+    the columns that the bending reads are worked out once together.
     A point of light can be copied by hundreds, a sky of stars, sparks, on a drawing too:
     `Copies(lambda r: P.PointSource(strength=r.light, color=r.tint), stars)`.
 
@@ -347,6 +355,17 @@ class Copies(Owner):
     _FOLLOWS = ("rows",)
     _spread = _of_points = False
     _stands = True  # whether where they stand is known as they are made (flow/settle.py says so of what flows)
+    _inside = None  # by what is copied, the points that a call of `_across` has met
+
+    def _across(self) -> float:
+        """How wide what is copied is, along x or y, in the space where the rows stand."""
+        self._inside = []
+        try:
+            super()._drawn_groups(False, True)
+            ends = [[a[:, k] for a, off in groups if len(a) and a.dtype != object and off[k] is None] for groups in self._inside for k in (0, 1)]
+            return max((float(max(a.max() for a in e) - min(a.min() for a in e)) for e in ends if e), default=0.0)
+        finally:
+            self._inside = None
 
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """What all copies reach: each thing's box, once for every row that has it."""
@@ -359,6 +378,9 @@ class Copies(Owner):
             self._spread = False
 
     def _member_groups(self, member, groups: list) -> list:
+        if self._inside is not None:
+            self._inside.append(groups)
+            return []
         return super()._member_groups(member, self._everywhere(member, groups) if self._spread else groups)
 
     def _everywhere(self, member, groups: list) -> list:

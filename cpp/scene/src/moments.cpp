@@ -336,6 +336,12 @@ static bool membership_changes(const Lines* line, const Copied* copied) {
           if (!(t->rows_key(m) == t->rows_key(first))) to.rows[i] = to.values[i] = true;
           if (v.of == Of::Stored && t->sampled(v.column) && (m.k != first.k || m.share != first.share)) to.values[i] = true;
         }
+        if (v.fields && w.textures)
+          for (const auto& f : v.fields->reads)
+            for (std::uint32_t t = 0; t < f.textures; ++t) {
+              const auto at = v.fields->first + f.first + t;
+              if (texture_hash((*w.textures)[k * w.ask->plan.textures + at]) != texture_hash((*w.textures)[at])) to.values[i] = true;
+            }
         for (std::size_t n = from; n < from + v.leaves.size(); ++n)
           if (w.leaves[k * all + n] != w.leaves[n]) to.values[i] = true;
       }
