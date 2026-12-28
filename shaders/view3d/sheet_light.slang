@@ -34,6 +34,7 @@ struct PlaceArrives : IArriving {
         uint* shares = nodeShares((n - 1u) / 3u);
         return shares == nullptr ? 1.0 : placeShare(shares, place, (n - 1u) % 3u);
     }
+    bool own(out float3 normal) { normal = 0.0; return false; }  // shaded by the normal it was asked by
     Round around(Lit* lit, float up) { return allArrives(up); }
     float4 mirrored(Lit* lit) { return 0.0; }
 }
