@@ -114,16 +114,18 @@ static const uint kManyLit = 1u << 12;  // of Lit::kinds: the opaque surfaces', 
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
 // Before that, for the kernel that says what arrives at see-through painted surfaces alone: a Lit for each class, whose surfaces
 // and what arrives are the front's.
-Lit* litOfFront(Lit* lit, uint glass) { return (Lit*)(uint64_t(frontOf(lit)) - uint64_t(2u - glass) * uint64_t(sizeof(Lit))); }
+// Back by a constant and then forward by the class: Metal's compiler gets a step back by a value wrong (coverage2d_view.slang's viewAt).
+Lit* litOfFront(Lit* lit, uint glass) { return (Lit*)(uint64_t(frontOf(lit)) - uint64_t(2u * sizeof(Lit))) + glass; }
 uint sharesPlace(Lit* lit, uint lamp) { return lamp < 8u ? lampPlace(lit->shares.where[lamp >> 2], lamp) : 0u; }
 LampShareAt sharesOf(Lit* lit, uint place) { return shareOf(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place); }
 // Of what a surface `at` of pixel `p` scatters (x) and mirrors (y) of a lamp's light how much arrives; 1 of one that does not cast.
 bool castsShares(Lit* lit, uint lamp) { return (lit->kinds & kManyLit) != 0u || sharesPlace(lit, lamp) != 0u; }
+float2 knownShare(ManyKnown known, Surface at, uint lamp) { return !at.lit ? 1.0 : hasLamp(known.lamps, lamp) ? known.share(lamp) : 0.0; }
+float2 manyShareAt(Lit* lit, uint lamp, int2 p, Surface at) {
+    return knownShare(manyAt(lit->many, *lit->camera, p, at, surfacePoint(lit->camera, p, at), lampBit(lamp)), at, lamp);
+}
 float2 shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
-    if ((lit->kinds & kManyLit) != 0u) {
-        const ManyKnown known = manyAt(lit->many, *lit->camera, p, at, surfacePoint(lit->camera, p, at));
-        return !at.lit ? 1.0 : hasLamp(known.lamps, lamp) ? known.share(lamp) : 0.0;
-    }
+    if ((lit->kinds & kManyLit) != 0u) return manyShareAt(lit, lamp, p, at);
     const uint place = sharesPlace(lit, lamp);
     return place == 0u || !at.lit ? 1.0 : sharesOf(lit, place).at(p, at);
 }
@@ -155,9 +157,25 @@ PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
     return o;
 }
 
+float3 toLampFrom(Lamp lamp, float3 at) { return lamp.kind == kLampRectangle || lamp.kind == kLampSphere ? normalize(lamp.at - at) : lamp.at; }
+// How much of a lamp may count on a surface that an image or a shader leans from its own normal to `leant`, or whose coat is. Rays are asked by its own
+// alone (shadows/trace.slang, answering): of a lamp behind that they say nothing, which reads as all of its light, and a relief that
+// leans towards the lamp shone there through the thing itself. So such a lamp gives none, and one that stands low over the surface
+// comes up evenly: in full from where its height over the surface's own normal is a quarter of that over the leant one. (The definition
+// lights it there where nothing stands in the way along the face: rays for that are to come.)
+float overOwn(Lamp lamp, float3 at, float3 normal, float3 leant) {
+    const float3 way = toLampFrom(lamp, at);
+    float half = 0.0;  // of the lamp, as far as that lifts it over the horizon
+    if (lamp.kind == kLampSun) half = lamp.size;
+    else if (lamp.kind == kLampSphere) half = lamp.size * rsqrt(max(dot(lamp.at - at, lamp.at - at), 1e-30));
+    else if (lamp.kind == kLampRectangle) half = (abs(dot(lamp.x, normal)) + abs(dot(lamp.y, normal))) * rsqrt(max(dot(lamp.at - at, lamp.at - at), 1e-30));
+    return saturate(4.0 * (dot(way, normal) + half) / max(dot(way, leant), 1e-3));
+}
+
 interface IArriving {
     uint2 lamps();  // those that give it any light, as far as is known
     float2 share(uint lamp);  // of its light that the surface scatters (x) and that it mirrors (y)
+    bool own(out float3 normal);  // the normal by which that was asked, where the surface may be shaded by another
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
     float4 mirrored(Lit* lit);
@@ -166,6 +184,7 @@ interface IArriving {
 struct AllArrives : IArriving {
     uint2 lamps() { return ~0u; }
     float2 share(uint lamp) { return 1.0; }
+    bool own(out float3 normal) { normal = 0.0; return false; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
     float4 mirrored(Lit* lit) { return 0.0; }
@@ -348,14 +367,20 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     const PixelOn pixel = pixelOn(lit, s.position, flat);
     uint2 mine = arriving.lamps() & lampsFor(lit, thing);
     mine &= uint2(lit->lamps >= 32u ? ~0u : (1u << lit->lamps) - 1u, lit->lamps >= 64u ? ~0u : lit->lamps > 32u ? (1u << (lit->lamps - 32u)) - 1u : 0u);
+    float3 askedBy;  // the normal that the rays went by
+    const bool leans = arriving.own(askedBy);
     while (any(mine != 0u)) {
         const uint k = nextLamp(mine);
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
-        const float2 share = arriving.share(k);
+        float2 share = arriving.share(k);
 #ifdef VIEW_LAYERS
+        float sheer = share.y;  // what lies over it has a normal of its own
+        if (leans && lies) sheer *= overOwn(lamps[k], s.position, askedBy, over.coated > 0.0 ? over.coat.normal : s.normal);
+        if (leans) share *= overOwn(lamps[k], s.position, askedBy, s.normal);
         const float3 above = lies ? layersLight<kLitLamps>(over, s, lamps[k], pixel) : 0.0;
-        if (one.cosine > 0.0 || any(above > 0.0)) light += (one.diffusePart() * share.x + one.mirroredPart() * share.y) * over.under + above * share.y;
+        if (one.cosine > 0.0 || any(above > 0.0)) light += (one.diffusePart() * share.x + one.mirroredPart() * share.y) * over.under + above * sheer;
 #else
+        if (leans) share *= overOwn(lamps[k], s.position, askedBy, s.normal);
         if (one.cosine > 0.0) light += share.x == share.y ? one.total() * share.x : one.diffusePart() * share.x + one.mirroredPart() * share.y;
 #endif
     }
