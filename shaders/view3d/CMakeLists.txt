@@ -71,7 +71,7 @@ set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels include, all that bind.py writes beside them: named, or a build that changes one compiles the kernels whose own text
 # stays as it was only the next time, and until then they read other data than the engine writes.
 set(_shared "")
-foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade clear_solids triangles shading half16 surfaces lit lamps_of sent_light arriving lit_through corners corner_values images cutter surface_image turning places painted_points through surface_place formula_table formula_place moved_place shares
+foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade clear_solids triangles shading half16 surfaces lit lamps_of hides sent_light arriving lit_through corners corner_values images cutter surface_image turning places painted_points through surface_place formula_table formula_place moved_place shares
              air air_knots air_meets along around_light asked body card_cells card_picture copy_finish copy_values coverage2d_layer crowd_tiles.h developed distinct draw_code edge_types edges edges_plane
              finished flat_walk found_point fours_order fragments glass_pixel glass_samples its_own layer_cell layer_layout left_over lines_laid lines_over lists moment_cards moves overlay_record painted_asks
              palladion/msaa palladion/tile_list pixels place_build raster request_count resolve resolve_pixel resolve_store row_stands.h sample_layout samples seen tail_enqueue tail_order tail_route through_surface

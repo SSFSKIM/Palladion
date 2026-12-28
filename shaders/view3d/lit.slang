@@ -24,6 +24,9 @@ struct ArrivesAt : IArriving {
     bool leans;  // an image or a shader leans the surface from its normal
     float3 turned;  // what that is more at the place in the pixel that is lit
     ManyKnown known;
+#ifdef VIEW_AROUND
+    float4 whole;  // allRound's `closed`
+#endif
     uint2 lamps() { return (lit->kinds & kManyLit) != 0u && at.lit ? known.lamps : ~0u; }
     float2 share(uint lamp) {
         if ((lit->kinds & kManyLit) != 0u) return at.lit ? known.share(lamp) : 1.0;
@@ -41,6 +44,7 @@ struct ArrivesAt : IArriving {
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
     float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
+    float4 closed() { return whole; }
     uint stands(Lit* lit) { return uint64_t(lit->mirror.rest) != 0u && at.index == kFirstSurface ? lit->mirror.stands.Load(int3(p, 0)) : 0u; }
 #endif
 };
@@ -173,6 +177,23 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
     return s;
 }
 
+#ifdef VIEW_AROUND
+// The sky that `s` mirrors, whole, as a mirror's rays leave out what is shut of it: mirror.slang's closedSky.
+float3 closedSkyOf(Lit* lit, Scattering s) {
+    AroundLight* around = (AroundLight*)((Lamp*)(lit->camera + 1) + lit->lamps);
+    uint4* shapes = (uint4*)(around + 1);
+    GlintLight* glints = (GlintLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
+    const bool apart = (lit->kinds & kApart) != 0u;
+    const LobeTableAt table = { shapes };
+    Lobe lobe = lobeOf(s);
+    shapeLobe(lobe, s, table);
+#ifdef VIEW_LAYERS
+    if (s.widthAlong > 0.0) lobe = drawnLobe(s, (DrawnCell*)(glints + (apart ? 1 : 0)));
+#endif
+    return skyMirrored(around, apart, glints, s, lobe) / max(withBounces(lobe.reflected, lobe.bounces), 1e-6);
+}
+#endif
+
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
 float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     Look d;
@@ -192,6 +213,17 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     Scattering one = s;
 #ifdef VIEW_LAYERS
     Layers over = sHeld;
+#endif
+#ifdef VIEW_AROUND
+    arriving.whole = 0.0;
+    if (places != 1u && arriving.mirrored(lit).w > 0.0) {
+        Scattering all = s;
+#ifdef VIEW_LAYERS
+        if (sHeld.coat > 0.0) all = layersOver(s, sHeld).coat, all.f0 *= sHeld.coat, all.f90 *= sHeld.coat;
+        else all = drawnOut(s, sHeld);
+#endif
+        arriving.whole = float4(closedSkyOf(lit, all), 1.0);
+    }
 #endif
     float3 light = 0.0;
     float some = 0.0;

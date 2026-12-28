@@ -365,6 +365,41 @@ TEST(MirrorGpu, AThingHidesALampWhereTheMirrorShowsThatThing) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Metal rods about two pixels wide between a floor and a ceiling of wood, under a blue sky that they shut out of the most of what the rods
+// mirror: as light and of the same colour as in a picture four times as large, though a pixel holds normals that see quite other skies.
+TEST(MirrorGpu, ARodThinnerThanItsMirrorsPixelsHasTheColourOfALargeOne) {
+  PLD_MIRROR_OPEN(dev);
+  constexpr V kWood{.8, .45, .15};
+  constexpr double kAt[] = {-2, -1, 0, 1, 2}, kThick[] = {.02, .025, .03, .04, .06};
+  Room room;
+  room.block({0, Room::kFloor - .1, 0}, {6, .1, 6}, kWood, 0, 1), room.block({0, 1.6, 0}, {6, .1, 6}, kWood, 0, 1);
+  for (int k = 0; k < 5; ++k) room.rod({kAt[k], .5, 0}, kThick[k], 1, {.9, .9, .9}, 1, .3, 24);
+  const auto scene = room.open();
+  ASSERT_TRUE(scene);
+  constexpr std::uint32_t kMore = 4;
+  const Picture small = picture(*dev, scene), large = picture(*dev, scene, {}, kMore * kWide, kMore * kHigh);
+  ASSERT_EQ(small.size(), std::size_t(kWide) * kHigh * 4);
+  ASSERT_EQ(large.size(), std::size_t(kWide) * kHigh * 4 * kMore * kMore);
+  const double pixel = 6 * std::tan(std::atan(1) / 2) / (kHigh / 2.);
+  for (int k = 0; k < 5; ++k) {
+    // Over some more than the rod, so that where its edges lie in their pixels doesn't count.
+    const int middle = int(kWide / 2 + kAt[k] / pixel), half = int(kThick[k] / pixel) + 2, rows = 50;
+    double is[3] = {}, want[3] = {};
+    for (int y = kHigh / 2 - rows / 2; y < int(kHigh / 2) + rows / 2; ++y)
+      for (int x = middle - half; x <= middle + half; ++x)
+        for (std::size_t c = 0; c < 3; ++c) {
+          is[c] += small[4 * (std::size_t(y) * kWide + std::size_t(x)) + c];
+          for (std::uint32_t j = 0; j < kMore; ++j)
+            for (std::uint32_t i = 0; i < kMore; ++i) want[c] += large[4 * ((std::size_t(y) * kMore + j) * kMore * kWide + std::size_t(x) * kMore + i) + c] / double(kMore * kMore);
+        }
+    const double count = rows * (2 * half + 1), of_rod = count * 2 * kThick[k] / pixel / (2 * half + 1);  // as if all that is off lay on the rod
+    std::printf("[mirror] a rod %.1f pixels wide: %.0f %.0f %.0f about it, off on it by %+.1f %+.1f %+.1f\n", 2 * kThick[k] / pixel, want[0] / count, want[1] / count, want[2] / count,
+                (is[0] - want[0]) / of_rod, (is[1] - want[1]) / of_rod, (is[2] - want[2]) / of_rod);
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_LT(std::abs(is[c] - want[c]) / of_rod, 6) << k << " " << c;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(MirrorGpu, EachCopyIsMirroredWithItsOwnLook) {
   PLD_MIRROR_OPEN(dev);
   Room things, copies;
