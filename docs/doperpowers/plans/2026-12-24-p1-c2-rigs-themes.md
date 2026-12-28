@@ -286,6 +286,11 @@ Found while drawn figures took over feelings and the walks of the solid ones (20
 | A body whose chest is turned by itself and leans on something | The face of what it leans on is had by the turn of the whole figure | A part turned for itself and resting at once has not been met |
 | A figure of several sides that lands (`lands=`) with what hangs on it | Refused by name | A chain that comes down on it is worked out in one plane |
 | `.points` of a side that is bent | One cubic fitted to what is drawn as many | For reading, not for drawing |
+| A feeling with a time of its own, `(1, 7): {"feels": "sad"}`, and another that is said within it | The face is the later one's, chest, head and shoulders the longer one's | Few scripts say it; to order by when each begins, or to warn as of a hurried pose |
+| The same feeling again in a later act | Strikes once more, as if it were new; within one act it doesn't | An act knows what was felt before by its numbers and not by its word: keep the word in the figure's values |
+| A solid figure that goes `along` another's walk and has to hurry | Its hips go up and down twice as fast as in a walk of its own | The seconds of its steps are squeezed evenly; the time on both feet should not be |
+| A line of the script that reads where a strand is after it was let go, or while a hand has an end of it | Where the pose alone would have it | Its steps are of the film; `.live` is right, and so is a hand that goes there |
+| Something that rests on a thing | Some 2 ms of a frame's evaluation for each contact | Only where a film says one; how to have it cheaper is in the design page of what rests on something |
 
 ## Open
 
