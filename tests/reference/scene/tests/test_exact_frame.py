@@ -71,6 +71,16 @@ def test_a_sheet_under_a_sun(tmp_path):
     assert record["left_out"] == {"gloss": 0} and record["pixels_above_tolerance"] == 0
 
 
+def test_a_surface_that_is_hidden(tmp_path):
+    # As if it weren't there, neither before the eye nor in the sun's way.
+    lid = sheet("lid", positions=[(-9, -9, 1), (9, -9, 1), (9, 9, 1), (-9, 9, 1)])
+    lid.base_color = (0.1, 0.1, 0.1)
+    _, picture, record = draw(tmp_path, sheet(), lid, sun(), camera(), options=("--hide", "lid"))
+    assert np.allclose(picture, encoded(0.5 * 2 / math.pi), atol=1e-4) and record["hidden"] == "lid 1"
+    run, picture, _ = draw(tmp_path, sheet(), sun(), camera(), options=("--hide", "lid"))
+    assert picture is None and "--hide lid" in run.stderr
+
+
 def test_a_formula_and_its_grid(tmp_path):
     def flat():
         s = Surface(lambda u, v: (u, v, 0 * u), u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula")
