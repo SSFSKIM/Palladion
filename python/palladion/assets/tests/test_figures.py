@@ -198,6 +198,9 @@ def test_a_creature_that_never_lands_banks_and_glides(scene, body):  # noqa: F81
     way = P.Walk(it.copy(), to=(2, -3, .8), through=[(0, -1, .4)])._way
     assert way.far[0][2] == pytest.approx(.8) and way.rows["hips", "tilt"].min() < -.1
     assert np.ptp(way.rows["word", "flaps"]) > 1 and np.ptp(way.rows["word", "wings bent"]) > .3
+    # An airborne body leans into the bend over several frames, even where the turn itself is brief.
+    bank = way.rows["hips", "tilt"]
+    assert np.abs(np.diff(np.interp(np.arange(0, way.seconds, 1 / 24), way.times, bank))).max() < .25
     glide = P.Walk(it.copy(), by=2, much=0, lands=False)._way
     assert ("word", "flaps") not in glide.rows and glide.rows["word", "in flight"].max() > .9
     for how in (dict(lands=True), dict(flies=False)):

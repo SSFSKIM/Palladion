@@ -180,8 +180,14 @@ def laid(its: Named, points: np.ndarray, faces: np.ndarray, tall: float) -> Laid
             held = _smooth(_smoothed(held, points, faces, 0.05 * w[0]))[on]
         axis, angle = _axis(go)
         mirror = np.diag([sign, 1.0, 1.0])
-        turned = _about(axis, angle * held) @ go.T @ mirror @ bent @ mirror @ go
-        points[on] = root + flat * held[:, None] + np.einsum("nij,nj->ni", turned, q - root) * (1 - held[:, None])
+        turn = _about(axis, angle * held) @ go.T
+        turned = turn @ mirror @ bent @ mirror @ go
+        if aloft:
+            # Take the shoulder's share of the turn once. Mixing the fully turned point back in as
+            # well lifts a ridge out of the back when the wing counter-turns to level in a glide.
+            points[on] = root + np.einsum("nij,nj->ni", turn, flat)
+        else:
+            points[on] = root + flat * held[:, None] + np.einsum("nij,nj->ni", turned, q - root) * (1 - held[:, None])
         turns[on] = turned
         # Which bone moves what: the arm by how far out it is, the fan by its angle.
         upper = 1 - _smooth((local[:, 0] - elbow[0]) / (0.5 * w[0]) + 0.5)

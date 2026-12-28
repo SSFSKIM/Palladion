@@ -228,6 +228,7 @@ class Way:
         self.pace = self.fast * self.how.pace
         hops = goes["hops"] if goes["hops"] is not None else {} if len(self.legs) == 1 and not self.takes else None
         flies = bool(goes.get("flies"))
+        self.banks = bool(self.takes or (flies and goes.get("with")))  # flight with a body pose, not just a path in three dimensions
         rolls = bool(goes["rolls"] or goes["follows"] or flies)
         bends, back = back, by is not None and by < 0
         P, lead = np.array(points, float), guide(F, goes)
@@ -248,7 +249,7 @@ class Way:
         elif len(on) < 2:
             path, long = Path([(0, 0), (0, -1.0)]), 0.0
         else:
-            bend = float(goes.get("bend", self.pace ** 2 / GRAVITY / BANKS if self.takes else max(self._wheelbase() * 1.6, 1.2 * size, sum(self._long(c) for c in goes["follows"]) * .25)))
+            bend = float(goes.get("bend", self.pace ** 2 / GRAVITY / BANKS if self.banks else max(self._wheelbase() * 1.6, 1.2 * size, sum(self._long(c) for c in goes["follows"]) * .25)))
 
             def path_to(ends, by=None):
                 path = driven(P[on, :2], bend, ends, NARROWS, by) if rolls else Path(P[on, :2])
@@ -763,19 +764,23 @@ class Way:
         return nod + .4 * G._smooth((self.t - self.there_ + .6) / .35) * G._smooth((self.there_ + .05 - self.t) / .25) if self.takes else nod
 
     def _leans(self, going, high):
+        from .walking import _blurred
+
         v = _slope(self.place, self.t)
         fast, w = np.hypot(*v.T), _slope(self.turn, self.t)
         if self.goes.get("flies"):  # into the bend, and up and down with the way
+            if self.banks and not self.takes:
+                # A path joins straight runs by arcs: the acceleration steps at the joins. A winged
+                # body banks into that turn and comes out of it over a stroke, not in a single frame.
+                w = _blurred(w, max(.08, .4 * _beat(self.goes)) * RATE)
             tilt, self.rows["hips", "nod"] = -np.arctan2(w * fast, GRAVITY) * going, self.nod if self.takes else self._nods(going, high)
             if self.takes:  # its bend is so wide that it needn't lean further, but where it has no room; and near the ground no wing goes down into that
                 most = np.arcsin(np.clip(self.spare / stroke(self.F)[2], 1e-3, math.sin(.8)))
                 tilt = most * np.tanh(tilt / most)
             self.rows["hips", "tilt"] = tilt
-            if self.takes and "head" in self.F.card.body:  # its head stays level whatever its body does
+            if self.banks and "head" in self.F.card.body:  # its head stays level whatever its body does
                 self.rows |= {("head", k): -.7 * self.rows["hips", k] for k in ("nod", "tilt")}
         elif self.goes["rolls"] and "chest" in self.F.card.body:  # what stands on springs over its wheels
-            from .walking import _blurred
-
             wide = .08 * RATE
             self.rows["chest", "tilt"] = .02 * _blurred(w * fast, wide)
             self.rows["chest", "nod"] = -.02 * _blurred(_slope(np.sign(self.s[-1]) * fast, self.t), wide)
