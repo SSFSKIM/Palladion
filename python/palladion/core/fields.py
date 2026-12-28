@@ -265,9 +265,14 @@ class SampledField(tables.Table):
             return curves.cell([[m[tuple(n >> j & 1 for j in axes)] for m in made] for n in corners], share)
         out = np.empty((len(k), c.width))
         for e, made in whole.items():
-            here = k == e
-            at = [tuple(within(a, low[j][here] + (n >> j & 1)) for j, a in enumerate(self.axes)) for n in corners]
-            out[here] = curves.cell([[m[i] for m in made] for i in at], [f[here] for f in share])
+            here, at = k == e, []
+            for n in corners:
+                i = [low[j][here] + (n >> j & 1) for j in axes]
+                # On its way back a mirrored axis has the slopes along it the other way round.
+                back = [np.where(np.mod(x, 2 * max(a.count - 1, 1)) >= a.count, -1.0, 1.0)[:, None] if a.past == "mirror" else 1.0 for a, x in zip(self.axes, i, strict=True)]
+                there = tuple(within(a, x) for a, x in zip(self.axes, i, strict=True))
+                at.append([m[there] * math.prod(back[j] for j in axes if bits >> j & 1) for bits, m in enumerate(made)])
+            out[here] = curves.cell(at, [f[here] for f in share])
         return out
 
     def worked_out(self, target: tables.ColumnTarget, place: Sequence) -> float:
