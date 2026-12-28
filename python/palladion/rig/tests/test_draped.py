@@ -157,7 +157,16 @@ def test_a_hand_gathers_what_it_has_and_its_corners_hang_down():
     up = layer(a[24 * 3 - 6], True)  # all but a short end of it hangs from the hand, on that side
     wide = lambda j: sum(k * abs(up[min(j + i, 8)][1][0]) for i, k in ((-1, 1), (0, 4), (1, 1))) / 6  # noqa: E731
     assert .15 < wide(7) < .25 and .3 < wide(6) < .8 and wide(2) == pytest.approx(1, abs=.02), [wide(j) for j in range(9)]
-    assert up[7][2][1] < -.3 and up[6][2][1] < -.15 and abs(up[1][2][1]) < .02, [w[2] for w in up]
+    way = S.Ribbon([(0.0, -.3 * j) for j in range(9)], .3)
+    seen = lambda at: at + way.weights(at) @ way.moved(up)  # noqa: E731
+    side, across = np.linspace(-2.4, 0, 97), np.linspace(-.3, .3, 25)
+    outline = seen(np.concatenate([np.c_[0 * side - .3, side], np.c_[across, 0 * across], np.c_[0 * side + .3, side[::-1]], np.c_[across[::-1], 0 * across - 2.4]]))
+    for x in (-.2, 0, .2):  # what is drawn on it stays within its edges, right up to the hand
+        line = seen(np.c_[np.full(60, x), np.linspace(-2.3, -1.2, 60)])
+        turns = np.angle(np.exp(1j * np.diff(np.angle((np.r_[outline, outline[:1]][None] - line[:, None]) @ (1, 1j)), axis=1))).sum(1) / math.tau
+        assert np.all(abs(turns) > .5) or np.abs(line[abs(turns) <= .5][:, None] - outline[None]).max(2).min(1).max() < .04  # which its fist covers
+    corner = seen(np.array([(-.3, -2.4), (0.0, -2.1)]))
+    assert corner[0, 1] < corner[1, 1] - .1  # and the corners of an end hang lower than where it is held
     assert not any(a[-1][S.JOINT * 9 + S.REST:])  # and nothing is left of that once it is let go of
 
 
