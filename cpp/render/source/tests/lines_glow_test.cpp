@@ -156,6 +156,40 @@ TEST_F(LinesGlow, IsHiddenPlaceByPlace) {
     }
 }
 
+/// What stands before it and is transparent dims it, a pane of glass and a drawing that lies in the scene; a whole one hides it; and mist takes of it as of its line.
+TEST_F(LinesGlow, IsDimmedByWhatIsBeforeIt) {
+  for (const bool card : {false, true})
+    for (const double alpha : {.5, 1.}) {
+      Picture got[2], bare;
+      for (const How how : {How::Steps, How::Views}) {
+        Shot s = black();
+        s.steps = 8;
+        const D3 a = seen_at(kWide, 160, 170, 6), b = seen_at(kWide, 330, 170, 6), d = seen_at(kWide, 160, 10, 6);
+        s.panels = {{.at = card ? d : a, .u = b - a, .v = card ? a - d : d - a, .colour = {0, 0, 0}, .alpha = alpha, .goes = {.02, 0, 0}, .card = card}};
+        s.strands = {glowing({seen_at(kWide, 20, 90, 9), seen_at(kWide, 300, 90, 9)}, 3, 24, 2)};
+        got[int(how)] = picture(s, std::string(card ? "card" : "glass") + (alpha < 1 ? "" : "-whole"), how);
+        ASSERT_FALSE(HasFatalFailure());
+        const double beside = srgb(at(s, got[int(how)], 80, 97)[1]), before = srgb(at(s, got[int(how)], 230, 97)[1]);
+        std::printf("%s of %.1f, %s: %.3f of %.3f\n", card ? "card" : "glass", alpha, how == How::Views ? "two views" : "steps", before, beside);
+        EXPECT_GT(beside, .2);
+        if (alpha < 1) EXPECT_NEAR(before / beside, .62, .16);
+        else EXPECT_LT(before, .008);
+      }
+      const double off = apart(black(), got[0], got[1], [](double x, double y) { return std::fabs(y - 90) > 4 && std::fabs(x - 161) > 3; });
+      std::printf("steps and two views: %.3f apart\n", off);
+      EXPECT_LT(off, .03);
+    }
+  Shot s = black();
+  s.strands = {glowing({seen_at(kWide, 20, 90, 9), seen_at(kWide, 300, 90, 9)}, 3, 24, 2)};
+  const Picture clear = picture(s, "clear");
+  s.mist = .1, s.mist_colour = {0, 0, 0};
+  const Picture misty = picture(s, "mist");
+  ASSERT_FALSE(HasFatalFailure());
+  const double left = at(s, misty, 160, 97)[1] / at(s, clear, 160, 97)[1];
+  std::printf("behind mist: %.3f, for %.3f\n", left, std::exp(-.9));
+  EXPECT_NEAR(left, std::exp(-.9), .06);
+}
+
 /// A line that lies on what it glows on has its light whole on both sides.
 TEST_F(LinesGlow, IsWholeOnWhatItsLineLiesOn) {
   for (const How how : {How::Steps, How::Views}) {
