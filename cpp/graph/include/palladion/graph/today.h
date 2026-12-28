@@ -101,6 +101,7 @@ struct TodayRoots {
   struct Placed {
     std::uint32_t how = 0, opaque = ~0u, sheer = ~0u;
     std::vector<Input> casts;
+    bool once = false;  // ask only at places not already seen by another view of this shutter
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
@@ -139,12 +140,11 @@ struct TodayRoots {
   /// A frame that is measured, not shown: engine.meter's numbers are in the place of its picture (render/view3d/meter.h),
   /// before its effects and its finish. Asked for without two views.
   bool measured = false;
-  /// Not 0: the 3D is drawn with all of its light, by so many samples a pixel over the whole shutter (cpp/render/traced), in one
-  /// view that `traced` adds. The frame is then described with all_light, and none of what stands for that light is asked for.
-  std::uint32_t samples = 0;
-  /// Of its sums, the first so many: a part of the picture, which nobody is shown (cpp/render/source/sums.h). ~0: all of them.
-  std::uint32_t sums = ~0u;
-  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas)> traced{};
+  /// Not 0: the 3D is drawn with all of its light, as the first so many of its sums have it (cpp/render/traced, source/sums.h), in one
+  /// view over the whole shutter that `traced` adds. The frame is then described with all_light, and none of what stands for that light is
+  /// asked for.
+  std::uint32_t sums = 0;
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, const std::vector<Input>& textures)> traced{};
   /// The pictures of the views that the frame shows (scene::ViewUse), those of the overlay in the order that its paints count them: each a graph
   /// of its own frame, whose contexts follow one another from 1 on.
   struct View {

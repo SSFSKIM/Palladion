@@ -15,6 +15,7 @@
 #include "palladion/graph/preset.h"
 #include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
+#include "palladion/media/pictures.h"
 #include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -172,9 +173,18 @@ static Brought whole(Brought made, const std::shared_ptr<const scene::OpenedScen
   return out;
 }
 
+// As OpenedScene::packages.
+static std::vector<const ir::Container*> containers_of(const scene::OpenedScene& scene) {
+  std::vector<const ir::Container*> out{&scene.container()};
+  for (const auto& v : scene.views())
+    for (const ir::Container* c : containers_of(*v.scene))
+      if (std::ranges::find(out, c) == out.end()) out.push_back(c);
+  return out;
+}
+
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead,
                            std::shared_ptr<const ir::PictureSource> videos)
-    : scene(std::move(opened)), footage(std::move(videos)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
+    : scene(std::move(opened)), footage(scene ? media::openPictures(containers_of(*scene), made.blobs, std::move(videos)) : std::move(videos)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
       brought(whole(std::move(made), scene)), ahead_(std::move(ahead)) {}
 
 bool keeps_layers(const graph::ResolvedPreset& preset) {
@@ -448,7 +458,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
       maker_(std::move(registry), std::move(preset), std::move(store), std::move(roots), bounds, std::move(kept),
              std::move(plans), std::move(flat), whose, std::move(in_steps)) {
   if (!workers_) throw std::invalid_argument("package source requires an opened scene");
-  maker_.tell_white(*workers_->scene);
+  maker_.tell_of(workers_->scene);
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
   const std::int64_t duration = workers_->scene->duration();
   if (positions == Positions::Runs && !keys.empty() && !maker_.roots().ids) {
@@ -596,6 +606,28 @@ void InSteps::tell(ir::Diagnostics& d) {
     x.file = file, x.line = line, x.node_id = id;
   }
   white_.clear();
+  for (const auto& [shot, scene] : scenes_) {
+    const auto& nodes = *scene->container().package()->composition()->nodes();
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+      if (!held_.contains({shot, scene->evaluator().entity(i)})) continue;
+      const schema::Provenance* from = nodes.Get(i)->provenance();
+      ir::Diagnostic& x = d.add(ir::code("LIGHT_HELD"), (shot.empty() ? "" : shot + ", ") + "node " + std::to_string(i) + ": its colour is above 1, so it would send back more light than comes to it; it is seen as it is, and what it sends on to other things is held at all that comes");
+      x.file = from && from->file() ? from->file()->str() : "", x.line = from ? from->line() : 0, x.node_id = nodes.Get(i)->id();
+    }
+  }
+  held_.clear(), scenes_.clear();
+}
+void InSteps::held(std::span<const std::uint32_t> entities) { held(entities, shot_); }
+void InSteps::held(std::span<const std::uint32_t> entities, const std::string& shot) {
+  if (of_) return of_->held(entities, shot);
+  const std::lock_guard l(mutex_);
+  for (const std::uint32_t e : entities) held_.emplace(shot, e);
+}
+void InSteps::scene(std::shared_ptr<const scene::OpenedScene> of) { scene(std::move(of), shot_); }
+void InSteps::scene(std::shared_ptr<const scene::OpenedScene> of, const std::string& shot) {
+  if (of_) return of_->scene(std::move(of), shot);
+  const std::lock_guard l(mutex_);
+  scenes_[shot] = std::move(of);
 }
 
 void InSteps::white(const scene::OpenedScene& scene) { white(scene, shot_); }
@@ -637,8 +669,10 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
   }
 }
 
-void FrameMaker::tell_white(const scene::OpenedScene& scene) const {
-  if (in_steps_ && ir::output_transform_of(settings().output_transform) == ir::OutputTransform::Pq) in_steps_->white(scene);
+void FrameMaker::tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const {
+  if (!in_steps_) return;
+  if (ir::output_transform_of(settings().output_transform) == ir::OutputTransform::Pq) in_steps_->white(*scene);
+  if (roots_.sums) in_steps_->scene(scene);
 }
 
 // Of the same frames at another size, kept, since the sizes that views are shown at are few; or many, while they grow, and
@@ -740,10 +774,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
   const auto& settings = *preset.table.settings;
   auto roots = roots_;
-  if (roots.samples) {
+  if (roots.sums) {
     if (!registry_->kind(traced::kLightSum)) return refuse("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan with rays alone");
     if (roots.ids) return refuse("ALL_LIGHT_UNSUPPORTED: a picture with all its light has no entity ids yet");
     if (const std::string why = traced::refusal(*description); !why.empty()) return refuse(why);
+    if (in_steps_)
+      if (const auto held = traced::held(*description); !held.empty()) in_steps_->held(held);
     roots.two_views = roots.cards = false;
   }
   for (const auto& v : views) {
@@ -799,12 +835,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // and the job says so (the daemon's tell_shadows).
   std::optional<sky::Lit> lit;
   std::optional<traced::Things> things;
-  if (roots.samples && has_3d(*description)) {
+  if (roots.sums && has_3d(*description)) {
     things = traced::Things::of(description, mesh_bytes);
     if (!things->seen) things.reset();
-    else roots.traced = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas) { return traced::add_view(b, *description, *things, formulas, settings.output_width, settings.output_height, roots.samples, roots.sums); };
+    else roots.traced = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, const std::vector<graph::Input>& textures) {
+      return traced::add_view(b, *description, *things, formulas, textures, {std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)}, settings.view_transform, roots.sums);
+    };
   }
-  if (!roots.samples && description->around && registry_->kind(sky::kSkyLight)) {
+  if (!roots.sums && description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
     try {
       lit = sky::Lit::of(description, preset, mesh_bytes);
@@ -824,7 +862,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
   const bool apple = preset.table.device_class == schema::DeviceClass::apple_tile;  // where engine.lit3d alone asks what lies in the air
-  if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies || (apple && view3d::asks_air(*description)))) {
+  if (!roots.sums && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies || (apple && view3d::asks_air(*description)))) {
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
@@ -874,7 +912,17 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       graph::TodayRoots::Placed out;
       out.how = view3d::PlacesStated;
       const auto& s = *description->scene3;
-      if (casters.empty() || !view3d::nodes_hold(s)) return out;  // no shadow, or as the pixel has it
+      const bool shaded = !casters.empty() && view3d::nodes_hold(s);
+      // Per-step views agree on the middle sample's geometry and lights. A wide pair
+      // already integrates one shutter with its motion tables, not a set of sharp steps.
+      const auto steps = scene::scene3_steps(*description);
+      if (!whole && steps > 1) {
+        step = std::uint32_t(steps / 2);
+        out.how |= view3d::PlacesMiddle;
+        out.once = shaded && steps <= 128;
+        if (out.once) out.how |= view3d::PlacesOnce;
+      }
+      if (!shaded) return out;  // no shadow, or as the pixel has it
       const auto how = shadows::placed::how_of(*description, add_casters(b), step, whole);
       out.how |= view3d::PlacesInShadow | (how.moves ? view3d::PlacesMove : 0u) | (whole ? view3d::PlacesWhole : 0u);
       std::vector<graph::NodeRef> each;
@@ -1102,7 +1150,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Of its own nodes: those of a view that it shows (of another context) were prepared with the view, whose scene may have what this
   // one has nothing of.
   const bool in_3d = std::ranges::any_of(
-      nodes, [](const auto& n) { return n.context == 0 && (view3d::reads_view(n.kind->id) || n.kind->id == traced::kLightSum); });
+      nodes, [](const auto& n) { return n.context == 0 && (view3d::reads_view(n.kind->id) || traced::is_sum(n.kind->id)); });
   // An overlay that moves within the shutter is several to the processors, and one submission's passes to the GPU.
   const bool moving = std::ranges::any_of(description->overlay, [&](const auto& step) { return step->hash != description->overlay[0]->hash; });
   const auto light = in_3d && !moving ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;

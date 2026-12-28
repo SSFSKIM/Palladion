@@ -453,7 +453,7 @@ class StyleMixin:
                 self._style[name] = value  # a fill of none: its colour draws nothing
         elif isinstance(self.node, CutterPlace):  # it is not drawn, whatever its colours
             self._style[name] = value
-        elif self.node is not None and not self._owns_members():
+        elif self.node is not None and not self._owns_members() and not self._PAINTED_ELSEWHERE:
             raise NotImplementedError(f"{type(self).__name__}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")
         else:

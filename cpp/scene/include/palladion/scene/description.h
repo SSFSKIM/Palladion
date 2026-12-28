@@ -498,6 +498,9 @@ struct Kernel {
   std::vector<float> params;  // per shutter step, step-major
   std::uint32_t u_samples = 0, v_samples = 0;
   Vec4 domain{};  // u_min, u_max, v_min, v_max
+  /// The ways that it is folded across, a bit each for u and v (eval::fold_axes): beside a fold its corners have a normal for
+  /// each side (render/expr/abi.h). It follows from `kernel` and `outputs`, so no hash holds it, and no FrameSnapshot has it.
+  std::uint32_t folds = 0;
   /// What it reads of fields at places that differ over it (eval::KernelInfo::fields): `texture_count` samples or made fields
   /// at each step, as many steps as `params`. No FrameSnapshot holds them.
   std::uint32_t texture_count = 0;
@@ -651,9 +654,10 @@ struct Copied {
   std::shared_ptr<const eval::RowWork> looks;
   std::array<std::uint32_t, 5> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
   /// And of the values that its shader is called with (ShaderCall::values, which hold 0 there): the `word`-th is a copy's own,
-  /// component `component` of `looks`' value `value`, before what the field makes of a number of the scene.
+  /// component `component` of `looks`' value `value`, before what the field makes of a number of the scene. `bare`, 0 or 1: a formula of
+  /// the shader's goes by it (eval::kGivenField), so it may be infinite or no number, which else keeps a copy from being drawn.
   struct Param {
-    std::uint32_t word = 0, value = 0, component = 0;
+    std::uint32_t word = 0, value = 0, component = 0, bare = 0;
     bool operator==(const Param&) const = default;
   };
   std::vector<Param> params;  // by word
@@ -1214,6 +1218,7 @@ struct ShaderCall {
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
   bool uses_base = false;    // of a surface's: whether its code looks at the surface's own colour; follows from `program`. In no hash
   bool reads_depth = false;  // of a Matter: whether its code looks at how deep a place lies; likewise
+  bool without_place = false;  // of an AlongRay: whether its code looks at neither end of the ray (eval::kWithoutPlace); likewise
   bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
 };

@@ -1,21 +1,24 @@
 # The residency interface exports the loop headers without the engine.
 pld_library(pld_package_source SOURCES src/package.cpp src/setup.cpp src/film.cpp src/sums.cpp src/views.cpp
   PUBLIC_DEPS pld_loop_residency pld_scene pld_render_context pld_motion_composite pld_exprnodes pld_render_package pld_rows pld_shapes
-  DEPS pld_cuts pld_world2d pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d_raster_outputs pld_view3d pld_render_map pld_render_materials pld_render_rays pld_render_shadows pld_render_sky pld_render_traced pld_loop_outputs pld_loop_fused_outputs pld_loop_mix pld_loop_finish pld_view3d_glow pld_view3d_meter pld_view3d_layers)
+  DEPS pld_media_pictures pld_cuts pld_world2d pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d_raster_outputs pld_view3d pld_render_map pld_render_materials pld_render_rays pld_render_shadows pld_render_sky pld_render_traced pld_loop_outputs pld_loop_fused_outputs pld_loop_mix pld_loop_finish pld_view3d_glow pld_view3d_meter pld_view3d_layers)
 
 pld_test(pld_package_source_test SOURCES tests/package_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_render_shadows pld_render_sky pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks pld_loop_finish pld_view3d_glow pld_view3d_meter pld_daemon_build)
 target_include_directories(pld_package_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 pld_test_memory(pld_package_source_test 2 3)
+pld_test(pld_sums_source_test SOURCES tests/sums_test.cpp DEPS pld_package_source pld_render_traced pld_loop_engine)
 pld_test(pld_film_source_test SOURCES tests/film_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_gpu_trace pld_loop_engine pld_loop_mix pld_loop_sinks pld_daemon_build)
 target_include_directories(pld_film_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 pld_test_memory(pld_film_source_test 1 3)
 # Their scenes are built as an author's are, and drawn on lavapipe or a Linux GPU.
-pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp tests/paints_test.cpp
+pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp tests/material_tiles_test.cpp tests/paints_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build pld_shaderc
+    pld_view3d pld_render_materials pld_render_package pld_render_rays pld_render_shadows pld_rows
   LABELS gpu)
-target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests" "${CMAKE_SOURCE_DIR}/cpp/daemon/jobs/src")
+target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests"
+  "${CMAKE_SOURCE_DIR}/cpp/daemon/jobs/src")
 pld_test(pld_lines_gpu_test SOURCES tests/lines_test.cpp
   DEPS pld_package_source pld_view3d pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
   LABELS gpu)
@@ -29,8 +32,8 @@ pld_test(pld_views_gpu_test SOURCES tests/views_test.cpp
   LABELS gpu)
 target_include_directories(pld_views_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" src)  # src: where views are placed
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_views_gpu_test PROPERTIES ENVIRONMENT
-    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+  set_tests_properties(pld_views_gpu_test PROPERTIES ENVIRONMENT  # the API's checks alone: view3d/CMakeLists.txt, of its cards
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0;MTL_DEBUG_LAYER_ERROR_MODE=assert;PALLADION_GPU_API_VALIDATION_ONLY=1")
 endif()
 # Every pipeline of a daemon's registries, made and not drawn with. Where the driver has kept none of them that takes minutes.
 pld_test(pld_source_forms_gpu_test SOURCES tests/forms_gpu_test.cpp
@@ -57,9 +60,9 @@ add_test(NAME pld_classroom_rate_report_test COMMAND "${Python3_EXECUTABLE}" -m 
 find_package(Vulkan REQUIRED)  # driver_memory.cpp counts calls to it
 add_executable(pld-first-3d tests/first_3d.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-first-3d PRIVATE pld_package_source pld_loop_finish pld_view3d_glow pld_view3d_raster_outputs pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
-  pld_loop_sinks pld_view3d pld_gpu_trace Vulkan::Vulkan ${CMAKE_DL_LIBS})
+  pld_loop_sinks pld_render_materials pld_view3d pld_gpu_trace Vulkan::Vulkan ${CMAKE_DL_LIBS})
 add_executable(pld-source-2d tests/video_2d.cpp tests/driver_memory.cpp)
-target_link_libraries(pld-source-2d PRIVATE pld_package_source pld_loop_finish pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
+target_link_libraries(pld-source-2d PRIVATE pld_package_source pld_media_pictures pld_loop_finish pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
   pld_loop_sinks pld_overlay2d pld_coverage2d_node pld_view3d Vulkan::Vulkan ${CMAKE_DL_LIBS})
 # cpp/media comes later, and has an encoder for the loop only where the host's SDK has one.
 target_link_libraries(pld-source-2d PRIVATE $<TARGET_NAME_IF_EXISTS:pld_loop_encoder>)
@@ -77,6 +80,8 @@ target_link_libraries(pld-loop-closedform PRIVATE pld_package_source pld_view3d 
 target_include_directories(pld-loop-closedform PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/frame/src")
 add_executable(pld-source-warm tests/warm.cpp)
 target_link_libraries(pld-source-warm PRIVATE pld_package_source)
+add_executable(pld-source-pipelines tests/pipelines.cpp)
+target_link_libraries(pld-source-pipelines PRIVATE pld_package_source)
 # A bundle identifier of its own gives it a folder of its own in Apple's shader cache, which can be emptied without
 # touching another program's (tests/warm.cpp). Signed again, since the linker's signature binds no plist.
 if(APPLE)
@@ -108,7 +113,7 @@ add_executable(pld-source-legacy tests/legacy.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-legacy PRIVATE pld_render_delegate pld_media ${CMAKE_DL_LIBS})
 # driver_memory.cpp stands in front of two loader entry points, also for a shared library's calls.
 set_target_properties(pld-first-3d pld-source-2d pld-source-legacy PROPERTIES ENABLE_EXPORTS ON)
-foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-fade pld-source-spare pld-source-cut pld-source-warm pld-source-legacy pld-loop-closedform)
+foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-fade pld-source-spare pld-source-cut pld-source-warm pld-source-pipelines pld-source-legacy pld-loop-closedform)
   target_compile_options(${target} PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endforeach()
@@ -118,3 +123,6 @@ target_link_libraries(pld-mixes PRIVATE pld_package_source pld_exprnodes pld_loo
   pld_coverage2d_node pld_view3d pld_gpu_trace pld_daemon_build)
 target_compile_options(pld-mixes PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 set_target_properties(pld-mixes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# Once more with no GPU, for what the layer refuses to push.
+pld_pushes_test(pld_materials)
+pld_pushes_test(pld_lines)

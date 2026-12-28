@@ -23,4 +23,10 @@ set_tests_properties(pld_render_shadows_frames_gpu_test PROPERTIES TIMEOUT 5400)
 if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_render_shadows_gpu_test pld_render_shadows_frames_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+  # Beside the shader checks Metal's API allows a kernel half its group memory, and the clouds' take more.
+  set_tests_properties(pld_render_shadows_clouds_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0;MTL_DEBUG_LAYER_ERROR_MODE=assert;PALLADION_GPU_API_VALIDATION_ONLY=1")
 endif()
+# Once more with no GPU, for what the layer refuses to push.
+pld_pushes_test(pld_render_shadows)
+pld_pushes_test(pld_render_shadows_frames)

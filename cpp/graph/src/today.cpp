@@ -272,26 +272,37 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   };
   // What the package's shaders make of the surfaces that wear one, of a view and its surfaces: for the last port of what lights it.
   const auto worn = scene::material_calls(s3);
+  const auto worn_textures = [&] {
+    std::vector<Input> out;
+    for (const auto& c : worn)
+      for (Input& i : made(*c)) out.push_back(std::move(i));
+    return out;
+  };
   // Painted surfaces are told what light arrives; a wide view then says whose step's light that is.
   const bool painted = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
   const auto say = [](Params& what, const TodayRoots::Placed& p) { what.push_back(Value::u32(p.how)), what.push_back(Value::u32(p.opaque)), what.push_back(Value::u32(p.sheer)); };
+  // Each view contributes only the places that appear for the first time. Inputs keep
+  // earlier tables alive, not their point pools, even across a replay of a suffix.
+  std::vector<Input> marks, through_marks;
   const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light, bool whole) {
-    std::vector<Input> textures;
-    for (const auto& c : worn)
-      for (Input& i : made(*c)) textures.push_back(std::move(i));
+    std::vector<Input> textures = worn_textures();
     std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}};
+    TodayRoots::Placed placed;
     if (painted) {
       of.push_back(shares), of.push_back(around), of.resize(8);
       auto& changes = of.emplace_back();
       if (whole && roots.changes && !shares.empty())
         for (const NodeRef n : roots.changes(b, seen, what[2].u, shares)) changes.push_back(Input::of(n));
-      TodayRoots::Placed placed;
       if (roots.placed) placed = roots.placed(b, what[2].u, whole);
       if (wide) what.push_back(Value::u32(light));
-      say(what, placed), of.push_back(std::move(placed.casts));
+      say(what, placed);
+      of.push_back(placed.once ? marks : std::vector<Input>{});
+      of.push_back(std::move(placed.casts));
     }
     of.push_back(std::move(textures));
-    return std::vector<Input>{Input::of(b.add(painted ? wide ? "engine.materials.lit.wide" : "engine.materials.lit" : wide ? "engine.materials.wide" : "engine.materials", std::move(what), std::move(of)))};
+    const Input out = Input::of(b.add(painted ? wide ? "engine.materials.lit.wide" : "engine.materials.lit" : wide ? "engine.materials.wide" : "engine.materials", std::move(what), std::move(of)));
+    if (placed.once) marks.push_back(out);
+    return std::vector<Input>{out};
   };
   // And of its see-through fragments that wear one, before what lists them; `front`: what `fronts` gives, below. Nothing where
   // there are none.
@@ -307,8 +318,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (roots.placed) placed = roots.placed(b, what[2].u, whole);
     if (wide) what.push_back(Value::u32(light));
     say(what, placed);
-    return std::vector<Input>{Input::of(b.add(wide ? "engine.materials.through.wide" : "engine.materials.through", std::move(what),
-                                              {surfaces, {Input::of(seen)}, {}, {}, {}, front[0], front[1], front[2], {}, std::move(placed.casts), std::move(textures)}))};
+    const Input out = Input::of(b.add(wide ? "engine.materials.through.wide" : "engine.materials.through", std::move(what),
+                                     {surfaces, {Input::of(seen)}, {}, {}, {}, front[0], front[1], front[2], {}, placed.once ? through_marks : std::vector<Input>{},
+                                      std::move(placed.casts), std::move(textures)}));
+    if (placed.once) through_marks.push_back(out);
+    return std::vector<Input>{out};
   };
   // What says how much of the light arrives at a view's surfaces. Of a pair's, each lamp is asked at every moment of the
   // shutter; the light from all round as the view's own step has it.
@@ -378,7 +392,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
   };
   const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
-  if (has3d && roots.traced) v3[0] = roots.traced(b, surfaces);
+  if (has3d && roots.traced) v3[0] = roots.traced(b, surfaces, worn_textures());
   else if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what = view_params(k);
