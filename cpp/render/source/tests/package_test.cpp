@@ -42,6 +42,7 @@
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::render::source::test {
 namespace {
@@ -717,6 +718,65 @@ struct Drawn : IPaintedSurface {
   EXPECT_GT(most, 20u) << "every kind of light was there";
 }
 
+// A frame in which only a shader's numbers change within the shutter has its surfaces found once, and what light arrives at them,
+// however many steps it is shaded at; a lamp that dims meanwhile arrives anew at each; and where a thing moves each step has its own.
+TEST_F(PackageTest, WhatStandsStillIsFoundOnceForEveryStep) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  struct Ask { bool paints, dims, moves; int steps, seen, shares; };
+  for (const Ask& ask : {Ask{true, false, false, 8, 1, 1}, Ask{true, true, false, 8, 1, 8}, Ask{true, false, true, 8, 8, 8}, Ask{false, false, false, 1, 1, 1}}) {
+    SCOPED_TRACE(::testing::Message() << ask.paints << ask.dims << ask.moves);
+    eval::test::Package p;
+    const auto span = p.frames(30);
+    p.t().root = span;
+    p.base(p.camera(), P::Translation, constant({0, 0, 9}));
+    const auto n = p.mesh(0);
+    p.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::SceneReferred;
+    if (ask.moves) p.tween(n, P::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+    const auto shader = p.shader(schema::ShaderPoint::SurfaceMaterial, "Plain", R"(import palladion.shader;
+struct Plain : ISurfaceMaterial {
+    struct Params { float base; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(float3(p.base), 0.0, 0.5); }
+};
+)");
+    p.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+    const auto base = p.shader_value(shader, "base", {.5});
+    if (ask.paints) {
+      p.pkg->composition->nodes[base]->properties.clear();
+      const auto zero = p.b.constant(0.);
+      p.base(base, P::ShaderElement, eval::test::expr({p.b.time().id, zero.id, zero.id, zero.id}));
+    }
+    const auto lamp = p.light(0, schema::LightKind::Directional);
+    p.pkg->composition->nodes[lamp]->kind.AsLight()->casts_shadows = true;
+    if (ask.dims) p.tween(lamp, P::Illuminance, span, constant({2}), constant({1}));
+    else p.base(lamp, P::Illuminance, constant({2}));
+    ir::Diagnostics diag;
+    auto package = daemon::jobs::build_package(p.wire(), diag);
+    ASSERT_TRUE(package) << eval::test::messages(diag);
+    const auto shared = std::make_shared<SceneWorkers>(scene::OpenedScene::open(std::move(package->file), diag));
+    auto facts = gpu::trace::factsFor(gpu::DeviceClass::VulkanCore);
+    facts.rays.enabled = true;
+    gpu::DeviceOptions options;
+    options.rays = true;
+    const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore, facts, options);
+    loop::Engine engine(trace->device(), {});
+    Parts parts;
+    parts.rays = true;
+    const auto registry = add_shaders(*make_registry(gpu::DeviceClass::VulkanCore, parts), shared->brought.shaders);
+    const auto preset = make_preset("preview", *registry, trace->device(), [&](schema::PresetT& t) { t.settings->shutter_steps = 8; });
+    PackageSource source(shared, {3}, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, false});
+    const auto frame = source.describe(0, 0);
+    ASSERT_EQ(frame->refusal, "");
+    std::map<std::string, int> kinds;
+    for (const auto& node : frame->graph->nodes()) ++kinds[node.kind->id];
+    EXPECT_EQ(scene::placing_steps(*frame->contexts[0]->description), ask.moves ? 8u : 1u);
+    EXPECT_EQ(kinds["engine.surfaces"] + kinds["engine.surfaces.drawn"], ask.seen);
+    EXPECT_EQ(kinds["engine.lamp_shares"], ask.shares);
+    EXPECT_EQ(kinds["engine.materials"], ask.steps);
+  }
+}
+
 // A lamp that casts puts its shadows into the graph where the device has rays. A Vulkan device without refuses the frame by
 // name; a Mac's registry has no such nodes then, and draws the lamp as it did before.
 TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
@@ -1362,6 +1422,59 @@ TEST_F(PackageTest, ASkyThatCastsNothingAsksForNoMoreMoments) {
     EXPECT_TRUE(view3d::needs_lit(*d->scene3));
     EXPECT_EQ(scene::scene3_steps(*d), lit ? 2u : 8u);
   }
+}
+
+// Whether another draw has copies must not multiply a changing surface's points and ray structures by the shutter length.
+TEST(PackageShutter, DenseSurfaceBesideCopies) {
+  for (const bool moving : {false, true}) {
+    eval::test::Rows p;
+    p.camera();
+    p.light(0, schema::LightKind::Directional);
+    const auto u = p.b.param(0), v = p.b.param(1);
+    p.surface(0, u, v, u * v * p.b.time(), 400);
+    const auto table = p.table(3);
+    p.formula(table, "centres", {u, moving ? p.b.time() : p.b.constant(0), p.b.constant(0)}, eval::test::Kind::Place);
+    schema::CopiesT c;
+    c.table = table, c.place = 0;
+    schema::NodeKindUnion kind;
+    kind.Set(std::move(c));
+    p.mesh(p.add(std::move(kind), 0, "Copies"));
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const auto scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    EXPECT_EQ(scene::scene3_steps(*d), 2u);
+    EXPECT_EQ(d->scene3->draw(0).kernel.steps(), 2u);
+    ASSERT_TRUE(d->scene3->draw(1).copied);
+    EXPECT_EQ(d->scene3->draw(1).copied->places->steps, moving ? 2u : 1u);
+  }
+}
+
+// A copied child's own transform can vanish even though both the row and its parent are present.
+TEST(PackageShutter, AChildOfACopyThatDisappearsNeedsAllTheSteps) {
+  eval::test::Rows p;
+  p.camera();
+  const auto table = p.table(2);
+  p.constants(table, "at", eval::test::Kind::Place, 3, {0, 0, 0, 1, 0, 0});
+  schema::CopiesT c;
+  c.table = table, c.place = 0;
+  schema::NodeKindUnion kind;
+  kind.Set(std::move(c));
+  const auto child = p.mesh(p.add(std::move(kind), 0, "Copies"));
+  const auto side = eval::max(p.b.constant(0), 3.25 - p.b.time() * 60.);
+  p.base(child, schema::PropertyId::Scale, eval::test::expr({side.id, side.id, side.id}));
+  const auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const auto scene = scene::OpenedScene::open(package->file, diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+  ASSERT_TRUE(d) << eval::test::messages(diag);
+  ASSERT_TRUE(d->scene3->draw(0).copied);
+  EXPECT_EQ(d->scene3->draw(0).copied->below.size(), 8u);
 }
 
 // Light that shines between the two moments alone is in neither of their descriptions, nor what stands in its way: a frame that has

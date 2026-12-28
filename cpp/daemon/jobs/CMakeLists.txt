@@ -81,7 +81,7 @@ pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/bake.cpp src/chunks.cpp src
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media pld_media_chunks pld_media_pictures)
 
 # loop_request.h: the frame loop's hardware encoder, where the platform's SDK is there to build it with.
-target_link_libraries(pld_daemon_jobs PRIVATE $<TARGET_NAME_IF_EXISTS:pld_loop_encoder>)
+target_link_libraries(pld_daemon_jobs PRIVATE ${CMAKE_DL_LIBS} $<TARGET_NAME_IF_EXISTS:pld_loop_encoder>)
 target_compile_definitions(pld_daemon_jobs PRIVATE $<$<TARGET_EXISTS:pld_loop_encoder>:PLD_LOOP_ENCODER>)
 
 # The PNG writer, read back by Python's zlib. The probe also times it.
