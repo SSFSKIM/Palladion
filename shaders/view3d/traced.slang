@@ -98,7 +98,7 @@ static const uint kMostSteps = 4096u;  // paths end by chance long before: from 
 static const uint kLong = 64u;
 // Which numbers of a sample say what.
 // TRIAL, not to land: what of a sample's chance is taken away, by the words of PALLADION_TRY.
-static const uint kTryFirst = 16u, kTryRest = 32u, kTryOpen = 64u, kTryKnown = 256u;
+static const uint kTryFirst = 16u, kTryRest = 32u, kTryOpen = 64u, kTryKnown = 256u, kTryStops = 512u, kTryPlain = 1024u;
 bool tries(uint what) { return (g.frame->has & what) != 0u; }
 static const uint kSpot = 0u, kMoment = 1u, kLens = 2u, kSteps = 4u, kEachStep = 4u;
 
@@ -411,6 +411,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     Lamp* lamps = (Lamp*)(MET_WORDS + now->lamps);
     const LobeTableAt table = { (uint4*)(MET_WORDS + f->lobes) };
     const Lobe lobe = lobeOf(m.s, table);
+    if (tries(kTryPlain)) { w.found.light += .5 * m.s.diffuse + .5 * m.s.f0; tell(w, 0.0); return false; }
     const float least = min(min(w.spread, kSoftest), kSeenAs * m.bent * h.far) * pow(1.0 + float(w.path.numbers.index) / 8.0, -1.0 / 6.0);
     const uint2 mine = f->reach != 0u ? lampsThatLight(MET_WORDS + f->reach, h.draw) : uint2(~0u);
     Ways ways = waysOf(m.s, lobe);
@@ -450,6 +451,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
         }
     }
 
+    if (tries(kTryStops)) { tell(w, sentOn); return false; }  // nothing is followed from the first surface
     if (tries(kTryKnown) && guide.share > .5 && ways.mirrored < 1.0) {  // what arrives at a matte place is known by its cell, and only what is mirrored is followed
         const float3 light = max(lobe.matte, 0.0) * guide.light;
         w.found.light += w.part * light;
