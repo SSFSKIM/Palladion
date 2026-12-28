@@ -704,6 +704,16 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
         const Node& structures = g.nodes()[part.node.index];
         out.emplace(structures.hash, data);
         // What a mesh whose points are data over time is refitted from is made of points that no picture of it shows.
+        if (structures.kind->id == rays::kFieldRays) {
+          // Its layout (rows and repeated indices) and the build from that same layout at rest.
+          out.emplace(g.nodes()[structures.inputs[0][0].node.index].hash, data);
+          for (const Input& rest : structures.inputs[3]) {
+            const Node& at = g.nodes()[rest.node.index];
+            out.emplace(at.hash, data);
+            for (const Input& points : at.inputs[1]) out.emplace(g.nodes()[points.node.index].hash, data);
+          }
+          continue;
+        }
         if (structures.kind->id != rays::kPosedRays || !data->producers.shapes) continue;
         for (const Input& rest : structures.inputs[1]) {
           const Node& at = g.nodes()[rest.node.index];

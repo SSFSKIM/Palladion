@@ -688,6 +688,162 @@ void record(RecordContext& c) {
 
 }  // namespace posed
 
+// ---- Copies that stay in one field -----------------------------------------------------------------------------------
+
+namespace field {
+using U = std::uint32_t;
+using A = std::uint64_t;
+struct LayoutPush {
+  A rows, indices, to;
+  U count, child;
+  float below[12];
+  U vertices, corners, first, end;
+};
+struct Push {
+  A layout, points, forms, to;
+  U vertices, first, form_words, end;
+};
+static_assert(layout::gLayout::size == sizeof(LayoutPush) && layout::gLayout::offset::below0 == offsetof(LayoutPush, below) &&
+              layout::gLayout::offset::vertices == offsetof(LayoutPush, vertices));
+static_assert(layout::gField::size == sizeof(Push) && layout::gField::offset::formWords == offsetof(Push, form_words));
+
+const Field& of(const auto& c) { return data_of(c.frame).field(c.nodes[0]->params[0].hash); }
+void launch(gpu::PassEncoder& e, gpu::Pipeline* pipe, const auto& push, U count) {
+  const U groups = (count + kGroup - 1) / kGroup;
+  e.dispatch(pipe, &push, sizeof push, std::min(groups, kFold), (groups + kFold - 1) / kFold);
+}
+
+// Same conservative price for a point or an index as for placing an instance. A chunk covers the same
+// range of points in every dispatch, one per step; dispatch_ns bounds each of them.
+void cut(PassTemplate& p, const char* axis, U dispatches = 1) {
+  p.cost = Cost{Cost::Fs::fs(20'000'000'000), Cost::Fs::fs(10'000'000), {}, dispatches};
+  p.cut = CutAxis{axis, kGroup, std::nullopt};
+}
+Fragment layout_plan(std::span<const NodeShape>, const PlanContext&) {
+  Fragment f;
+  f.passes = {pass("field_layout.expand", gpu::PassKind::Compute,
+                   {use(SlotRef::input(0), Read, gpu::kStageCompute), use(SlotRef::output(), Write, gpu::kStageCompute)})};
+  cut(f.passes[0], "corners");
+  return f;
+}
+Sizes layout_sizes(const SizeContext& c) {
+  return sized([&](Sizes& s) {
+    const Field& f = of(c);
+    s.counts = {{.name = "corners", .total = 3ull * f.count * f.triangles}};
+  });
+}
+std::vector<std::vector<A>> layout_outputs(const SizeContext& c) {
+  return laid_out([&] {
+    const Field& f = of(c);
+    return f.indices() + 12ull * f.count * f.triangles;
+  });
+}
+void layout_record(RecordContext& c) {
+  const Field& f = of(c);
+  const FrameData& data = data_of(c.frame);
+  const auto* m = f.rigid ? &data.meshes(f.mesh).front() : nullptr;
+  const gpu::Pin pin = data.residents->pin(c, m ? m->place : data.faces(f.mesh));
+  if (!pin.ok()) return;
+  auto* e = c.open();
+  if (!e) return;
+  LayoutPush p{e->address(c.uses[0][0]), pin.address + (m ? m->index_offset : 0), e->address(c.uses[1][0]),
+               f.count, f.child, {}, f.vertices, f.triangles * 3, U(c.chunk.begin), U(c.chunk.end)};
+  std::ranges::copy(f.below, p.below);
+  launch(*e, c.pipelines[0], p, p.end - p.first);
+  e->end();
+}
+
+// A plain, unchanging mesh needs just the one build. The layout and shape at rest of a field have no
+// input that follows the gusts, or the camera; what moves is always refitted from that same structure.
+struct Way {
+  gpu::StructureDesc desc;
+  std::vector<U> steps;
+  A positions = 0, structure = 0, scratch = 0;
+  bool refit = false;
+};
+Way way(const gpu::Device* device, const Field& f, const Node& n) {
+  Way w;
+  w.refit = !n.inputs[3].empty();
+  w.steps = moment_steps(w.refit ? f.posed.layout.steps : 1, n.params[2].u);
+  gpu::TriangleDesc t;
+  t.vertices = f.count * f.vertices, t.triangles = f.count * f.triangles;
+  t.stride = 12, t.opaque = n.params[1].u != 0;
+  w.desc.triangles.push_back(t);
+  w.desc.refit = w.desc.fastBuild = !f.rigid;
+  const auto z = measured(device, w.desc);
+  w.positions = up(12ull * t.vertices, 16), w.structure = up(z.structure, 256);
+  w.scratch = up(std::max<A>(256, w.refit ? z.refit : z.build), 256);
+  return w;
+}
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
+  const NodeShape& n = nodes.front();
+  Fragment f;
+  f.abreast = true;
+  f.slots = {scratch(), {"positions"}};
+  const auto cs = gpu::kStageCompute;
+  auto points = pass("field_rays.place", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), Read, cs), use(SlotRef::own(1), Write, cs)});
+  for (U i : {1u, 2u})
+    if (!n.inputs[i].empty()) points.uses.push_back(use(SlotRef::input(i, 0), Read, cs));
+  cut(points, "points", n.param("moments")->u);
+  const bool refit = !n.inputs[3].empty();
+  auto build = pass(refit ? "field_rays.refit" : "field_rays.build", kBuild,
+                    {use(SlotRef::input(0), Read), use(SlotRef::own(1), Read), use(SlotRef::own(0), Write), use(SlotRef::output(), Write)});
+  if (refit) build.uses.push_back(use(SlotRef::input(3, 0), Read));
+  f.passes = {std::move(points), std::move(build)};
+  return f;
+}
+Sizes sizes(const SizeContext& c) {
+  return sized([&](Sizes& s) {
+    const Way w = way(c.device, of(c), *c.nodes[0]);
+    s.slots = {w.scratch * w.steps.size(), w.positions * w.steps.size()};
+    s.counts = {{.name = "points", .total = w.desc.triangles[0].vertices}};
+  });
+}
+std::vector<std::vector<A>> outputs(const SizeContext& c) {
+  return laid_out([&] {
+    const Way w = way(c.device, of(c), *c.nodes[0]);
+    return w.structure * w.steps.size();
+  });
+}
+void record(RecordContext& c) {
+  const Field& f = of(c);
+  const Way w = way(&c.device, f, *c.nodes[0]);
+  const auto at = [&](U i) { return c.uses[i][0]; };
+  auto* e = c.open();
+  if (!e) return;
+  if (c.template_index == 0) {
+    const auto& data = data_of(c.frame);
+    const bool formed = w.refit && f.posed.forms > 1;
+    const A points = f.rigid ? data.residents->pin(c, data.meshes(f.mesh).front().place).address
+                             : e->address(at(2)) + (w.refit ? f.posed.offset : 0);
+    const A forms = formed ? e->address(at(3)) + 4ull * f.forms : 0;
+    if (points)
+      for (U k = 0; k < w.steps.size(); ++k) {
+        const Push p{e->address(at(0)), points + f.posed.layout.vertices_at(w.steps[k]), forms, e->address(at(1)) + k * w.positions,
+                     f.vertices, U(c.chunk.begin), formed ? U(f.posed.layout.bytes() / 4) : 0, U(c.chunk.end)};
+        launch(*e, c.pipelines[0], p, p.end - p.first);
+      }
+  } else {
+    std::vector<gpu::TriangleData> triangles(w.steps.size());
+    std::vector<gpu::BottomBuild> builds(w.steps.size());
+    for (U k = 0; k < w.steps.size(); ++k) {
+      auto& t = triangles[k];
+      t.vertices = gpu::BuildSource::slot(at(1), k * w.positions);
+      t.indices = gpu::BuildSource::slot(at(0), f.indices());
+      auto& b = builds[k];
+      b.desc = &w.desc, b.triangles = {&t, 1};
+      b.into = {at(3), k * w.structure, w.structure};
+      if (w.refit) b.from = gpu::StructurePlace{at(4), 0, w.structure};
+      b.scratch = at(2), b.scratchOffset = k * w.scratch;
+    }
+    e->buildBottom(builds);
+  }
+  e->end();
+}
+}  // namespace field
+
 // ---- The scene ------------------------------------------------------------------------------------------------------
 
 namespace whole {
@@ -829,6 +985,12 @@ void register_rays(Registry& r) {
   register_kinds(r);
   exprnodes::ensure_streams_form(r), shapes::ensure_form(r), shapes::ensure_table_form(r);
   rows::ensure_form(r);
+  {
+    Component c;
+    c.name = "field", c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
+    std::string error;
+    if (!r.add_form({kFieldForm, {c}, ""}, &error)) throw std::logic_error("rays: " + error);
+  }
   add_form(r, kPartForm, false);
   add_form(r, kSceneForm, true);
   const auto module = shaders::scene();
@@ -881,6 +1043,24 @@ void register_rays(Registry& r) {
   }
   {
     Implementation i;
+    i.kind = kFieldLayout, i.id = "field_layout";
+    i.forms = {kFieldForm, "", {{rows::kForm}}};
+    i.exec.modules = {module};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csFieldLayout", "rays.field_layout"}};
+    i.exec.plan = field::layout_plan, i.exec.sizes = field::layout_sizes, i.exec.outputs = field::layout_outputs, i.exec.record = field::layout_record;
+    add(r, std::move(i));
+  }
+  {
+    Implementation i;
+    i.kind = kFieldRays, i.id = "field_rays";
+    i.forms = {kPartForm, "", {{kFieldForm}, {shapes::kForm}, {shapes::kTableForm}, {kPartForm}}};
+    i.exec.modules = {module};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csField", "rays.field"}};
+    i.exec.plan = field::plan, i.exec.sizes = field::sizes, i.exec.outputs = field::outputs, i.exec.record = field::record;
+    add(r, std::move(i));
+  }
+  {
+    Implementation i;
     i.kind = kSceneRays, i.id = "scene_rays";
     i.forms = {kSceneForm, "", {{kPartForm}, {rows::kForm}, {shapes::kTableForm}}};
     i.exec.modules = {module};
@@ -889,7 +1069,7 @@ void register_rays(Registry& r) {
     i.exec.sizes = whole::sizes, i.exec.outputs = whole::outputs, i.exec.cpu = whole::cpu, i.exec.record = whole::record;
     add(r, std::move(i));
   }
-  for (const auto& [kind, group] : {std::pair{kMeshRays, "mesh_rays"}, {kSurfaceRays, "surface_rays"}, {kSheetRays, "sheet_rays"}, {kPosedRays, "posed_rays"}, {kRestRays, "rest_rays"}, {kSceneRays, "scene_rays"}})
+  for (const auto& [kind, group] : {std::pair{kMeshRays, "mesh_rays"}, {kSurfaceRays, "surface_rays"}, {kSheetRays, "sheet_rays"}, {kPosedRays, "posed_rays"}, {kRestRays, "rest_rays"}, {kFieldLayout, "field_layout"}, {kFieldRays, "field_rays"}, {kSceneRays, "scene_rays"}})
     for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
       if (std::string error; !r.prefer(kind, cls, {group}, &error)) throw std::logic_error("rays: " + error);
 }

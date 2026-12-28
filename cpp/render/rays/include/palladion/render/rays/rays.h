@@ -25,9 +25,14 @@
 // those that are translucent such as follow one another in the draws, for whose hits the sum above holds. What a lamp stands in
 // (scene::Lamp::stands_in) is with no other.
 //
-// Copies (scene::Copied) are instances too, one for each row of their table at each step of theirs, made on the GPU from what
+// Copies (scene::Copied) are ordinarily instances too, one for each row of their table at each step of theirs, made on the GPU from what
 // engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index. A mesh
 // that has several forms (scene::Shape::forms) is a structure for each, and each copy's instance is of its form's.
+//
+// For a field of small, planted copies (shapes/field.h), kFieldLayout keeps each row's matrix and the mesh's indices repeated
+// with their vertices numbered from the start of the field. kFieldRays takes every form's points through those matrices into
+// the Copies' space, building one structure there at rest and refitting one per moment from it; only the movement of that space
+// is left to the instance. A primitive is row * mesh triangles + triangle, even for a field with hidden rows.
 //
 // Both sides of every triangle are hit. In-world cards are not here: a card's shape is a curve's coverage, which only a
 // kernel that draws it knows.
@@ -85,6 +90,9 @@ inline constexpr char kSurfaceRays[] = "engine.surface_rays";
 inline constexpr char kSheetRays[] = "engine.sheet_rays";
 inline constexpr char kPosedRays[] = "engine.posed_rays";
 inline constexpr char kRestRays[] = "engine.rest_rays";
+inline constexpr char kFieldLayout[] = "engine.field_layout";
+inline constexpr char kFieldForm[] = "rays.field.v1";  // 12 floats per row, then 3 indices per triangle of the field
+inline constexpr char kFieldRays[] = "engine.field_rays";
 inline constexpr char kSceneRays[] = "engine.scene_rays";
 inline constexpr char kPartForm[] = "rays.parts.v1";    // bottom-level structures, one after another
 inline constexpr char kSceneForm[] = "rays.scene.v1";   // a top-level structure
@@ -157,6 +165,18 @@ struct Posed {
   std::uint32_t forms = 1;    // each of `layout`, one after another
 };
 
+/// One joined draw, at rest and posed. Its layout holds the matrix from the thing's space to the field's
+/// (including the draw's own transform inside the copied group). A hidden row has zero axes.
+struct Field {
+  ir::Hash layout{}, hash{};  // what makes the layout, and what else the refits ask for
+  ir::Hash mesh{}, rows{};
+  float below[12]{};
+  std::uint32_t count = 0, child = 0, vertices = 0, triangles = 0, forms = 0;  // forms: first word, if any
+  bool rigid = false;
+  Posed posed;
+  std::uint64_t indices() const { return 48ull * count; }
+};
+
 /// What casts in a frame, from its description alone.
 struct Casters {
   struct Part {  // a bottom-level structure, or one for each step
@@ -169,6 +189,7 @@ struct Casters {
     std::uint32_t evaluated = 0;  // which of graph::formula_surfaces has either
     bool mesh = true;             // else one of those two, by which list is not empty
     bool opaque = true;
+    std::shared_ptr<const Field> field{};
     std::uint32_t structures = 1;  // of a mesh with several forms, form after form
     std::uint32_t node = 0, before = 0;  // which of `nodes` builds them, and how many of others lie in its product first
     std::uint32_t draw_of(std::uint32_t geometry) const { return geometry ? more.at(geometry - 1) : draw; }
@@ -232,6 +253,7 @@ inline constexpr std::size_t kTogether = 32u << 20;
 /// From how many cells on a formula surface is refitted from a flat grid of its own. A smaller one builds as fast.
 inline constexpr std::uint32_t kSheetFrom = 4096;
 
+graph::NodeRef add_layout(graph::GraphBuilder&, const Field&);
 /// Adds the scene's node, and those it reads, to a graph over `casters`' frame.
 graph::NodeRef add_scene(graph::GraphBuilder&, const Casters& casters);
 
@@ -254,6 +276,7 @@ struct FrameData final {
             const std::function<Mesh(std::uint32_t draw)>& mesh);
   const std::vector<std::shared_ptr<const Casters>> scenes;
   const std::shared_ptr<const loop::ResidentSet> residents;
+  const Field& field(const ir::Hash&) const;
   const Casters& casters(const ir::Hash& key) const;    // of a scene (Casters::key); throws for any other
   std::span<const Mesh> meshes(const ir::Hash&) const;  // of a node (Casters::Node::hash); throws for any other
   std::span<const std::vector<Sheet>> sheets(const ir::Hash&) const;  // the same of formula surfaces, by part
@@ -267,6 +290,7 @@ struct FrameData final {
   const regions::Box& moving_box() const { return moving_; }
 
  private:
+  std::map<ir::Hash, const Field*> fields_;
   std::map<ir::Hash, std::vector<Mesh>> meshes_;
   std::map<ir::Hash, std::vector<std::vector<Sheet>>> sheets_;
   std::map<ir::Hash, std::vector<std::vector<Posed>>> posed_;

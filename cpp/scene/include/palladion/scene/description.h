@@ -698,6 +698,9 @@ struct Copied {
   };
   std::vector<Param> params;  // by word
   bool thins = false;  // far copies may be fewer and larger (package.fbs Copies)
+  // Of a plain mesh (a posed one has these on Shape), for choosing a ray layout before there is a resident set.
+  // Flat shading splits every corner. Both counts follow from the mesh's hash.
+  std::uint32_t vertices = 0, triangles = 0;
 };
 
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.

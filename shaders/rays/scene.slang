@@ -106,6 +106,60 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
     writeNoInstance(gCopies.records, of.first + row, float3(of.space[3], of.space[7], of.space[11]), structure, gCopies.absent != 0u);
 }
 
+// A field in the space of its table. Its layout stays while the forms sway: three matrix rows per
+// copy, then the mesh's indices offset into a copy-major array of positions. Hidden triangles collapse
+// to one point at their stem, never NaN: the active set and the indices may not change in a Vulkan update.
+struct FieldLayoutPush {
+    uint* rows;
+    uint* indices;
+    uint* to;
+    uint count, child;
+    float4 below0, below1, below2;
+    uint vertices, corners, first, end;
+};
+[[vk::push_constant]] ConstantBuffer<FieldLayoutPush> gLayout;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFieldLayout(uint3 id: SV_DispatchThreadID) {
+    const uint i = gLayout.first + id.y * (32768u * 64u) + id.x;
+    if (i >= gLayout.end) return;
+    gLayout.to[12u * gLayout.count + i] = gLayout.indices[i % gLayout.corners] + i / gLayout.corners * gLayout.vertices;
+    if (i >= gLayout.count) return;
+    Matrix m, below;
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) {
+        m[k] = asfloat(gLayout.rows[12u * i + k]);
+        m[4 + k] = asfloat(gLayout.rows[12u * i + 4 + k]);
+        m[8 + k] = asfloat(gLayout.rows[12u * i + 8 + k]);
+        below[k] = gLayout.below0[k], below[4 + k] = gLayout.below1[k], below[8 + k] = gLayout.below2[k];
+    }
+    m = through(m, below);
+    const bool casts = gLayout.rows[12u * gLayout.count + i] == gLayout.child && thick(m);
+    [ForceUnroll] for (uint k = 0; k < 12; ++k)
+        gLayout.to[12u * i + k] = casts || k % 4u == 3u ? asuint(m[k]) : 0u;
+}
+
+struct FieldPush {
+    float4* layout;
+    float* points;
+    [MayBeNull] uint* forms;
+    float* to;
+    uint vertices, first, formWords, end;
+};
+[[vk::push_constant]] ConstantBuffer<FieldPush> gField;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csField(uint3 id: SV_DispatchThreadID) {
+    const uint i = gField.first + id.y * (32768u * 64u) + id.x;
+    if (i >= gField.end) return;
+    const uint row = i / gField.vertices, vertex = i % gField.vertices;
+    const uint form = gField.formWords == 0u ? 0u : gField.forms[row] & 0x0FFFFFFFu;
+    float* v = gField.points + form * gField.formWords + 6u * vertex;
+    const float4 p = float4(v[0], v[1], v[2], 1.0);
+    [ForceUnroll] for (uint r = 0; r < 3; ++r) gField.to[3u * i + r] = dot(gField.layout[3u * row + r], p);
+}
+
 struct CornersPush {
     float* points;  // six a point: where it is, its normal
     uint* indices;  // six a cell
