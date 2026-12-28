@@ -1203,6 +1203,72 @@ TEST(SentLight, ACopysRoughnessIsAPartOfWhatItsLightFollows) {
   }
 }
 
+// Blocks, each from one corner to the other, that a camera looks at.
+struct Blocks : Package {
+  std::uint32_t block(std::array<double, 3> low, std::array<double, 3> high) {
+    std::vector<double> p;
+    for (int k = 0; k < 8; ++k)
+      for (std::size_t a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? high[a] : low[a]);
+    const auto n = mesh(0);
+    resources.back() = mesh_data(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5});
+    pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+    base(n, P::BaseColor, constant({.7, .7, .7}));
+    return n;
+  }
+  SentLight sent(std::uint32_t rays) {
+    t().root = frames(1);
+    const auto b = build(*this);
+    ir::Diagnostics d;
+    const auto out = b ? bake_sent_light(*b->container, d, {.threads = 4, .most_places = 1, .still = 2048, .rays = rays}) : std::nullopt;
+    EXPECT_TRUE(out && out->places.size() == 1) << messages(d);
+    return out.value_or(SentLight{});
+  }
+};
+
+// A lamp in a hood lights the hood strongly, which from the ground that the camera sees is a small spot: a few rays of each point find it
+// as well as a thousand do.
+TEST(SentLight, WhatALampNearByLightsIsFoundFromAfar) {
+  const auto sent = [](std::uint32_t rays, bool panel) {
+    Blocks s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.block({-6, -4, -1}, {6, 4, 0});
+    s.block({-.4, -.4, 6.1}, {.4, .4, 6.2});
+    for (const double x : {-.4, .35}) s.block({x, -.4, 5.7}, {x + .05, .4, 6.1});
+    const auto lamp = s.light(0, panel ? K::Rectangle : K::Ball);
+    auto& of = *s.pkg->composition->nodes[lamp]->kind.AsLight();
+    of.casts_shadows = true;
+    if (panel) of.width = .1, of.height = .1, s.base(lamp, P::Rotation, constant({1, 0, 0, 0}));  // it shines at the top
+    else s.base(lamp, P::LampRadius, constant({.02}));
+    s.base(lamp, P::Translation, constant({0, 0, 6}));
+    s.base(lamp, P::Power, constant({100}));
+    return s.sent(rays);
+  };
+  for (const bool panel : {false, true}) {
+    const SentLight few = sent(16, panel), many = sent(2048, panel);
+    ASSERT_FALSE(few.numbers.empty() || many.numbers.empty());
+    for (std::size_t c = 0; c < 3; ++c) {
+      EXPECT_GT(many.numbers[0][c][0], 0) << panel;
+      EXPECT_NEAR(few.numbers[0][c][0], many.numbers[0][c][0], .05 * many.numbers[0][c][0]) << panel;
+    }
+  }
+}
+
+// What a camera sees in a mirror may lie behind it: the light there is measured too.
+TEST(SentLight, WhatIsSeenInAMirrorIsMeasured) {
+  const auto height = [](bool mirrors) {
+    Blocks s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    const auto floor = s.block({-20, -20, -1}, {20, 20, 0});
+    s.base(floor, P::Metalness, constant({mirrors ? 1. : 0.})), s.base(floor, P::Roughness, constant({.02}));
+    s.block({-20, -20, 20}, {20, 20, 21});
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    const SentLight out = s.sent(16);
+    return out.places.empty() ? -1 : out.places[0][2];
+  };
+  EXPECT_LT(height(false), 1);
+  EXPECT_GT(height(true), 3);
+}
+
 // The light that is stated for a body's inside is sent from where it is cut open whatever its skin does: beside a glow of the skin that changes
 // it is counted as beside one that keeps still.
 TEST(SentLight, WhatIsStatedForAnInsideIsNoPartOfAGlowThatChanges) {

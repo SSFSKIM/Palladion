@@ -48,7 +48,7 @@ def lamp_with_shade(place, burns):
 
 
 def mirror(at):
-    return P.Group(P.Box(1.0, .05, .8, bevel=.02, **BRASS), P.Box(.9, .02, .7, color="#eef2f2", metalness=1, roughness=.02).shift((0, -.022, 0))).move_to(at)
+    return P.Group(P.Box(1.0, .05, .8, bevel=.02, **BRASS), P.Box(.9, .02, .7, color="#eef2f2", metalness=1, roughness=.005).shift((0, -.022, 0))).move_to(at)
 
 
 def build():
@@ -68,7 +68,7 @@ def build():
     spot = P.Lamp((.9, -1.3, 2.5), radius=.04, angle=6 * P.DEGREES, soft=.35, aim=vase, color="#fff0dc", strength=0)
     s.add(lamp, spot)
     view = s.camera
-    view.set(look_at=(.5, 1.1, 1.05), distance=4, azimuth=-98 * P.DEGREES, elevation=9 * P.DEGREES, fov=34 * P.DEGREES)
+    view.set(look_at=(.5, 1.1, 1.05), distance=4, azimuth=-98 * P.DEGREES, elevation=9 * P.DEGREES, fov=34 * P.DEGREES, bloom=1)
 
     s.play(burns.animate(run_time=.4).set_value(1), view.animate(run_time=4, rate_func=P.linear).orbit(16 * P.DEGREES),
            spot.animate(run_time=1.6).set(strength=1, angle=26 * P.DEGREES).delay(1), ball.animate(run_time=2.4).shift((-.12, -.12, 0)).delay(1.2))

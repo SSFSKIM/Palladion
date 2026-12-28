@@ -1958,7 +1958,6 @@ std::vector<Hot> hot_places(const Instant& in, const Tracer& tracer) {
   constexpr std::uint32_t kLight = 256;  // ways of each lamp's light
   constexpr float kFew = .02f;           // of its light: what gets less isn't looked for
   std::vector<Hot> out;
-  if (std::getenv("NOHOT")) return out;  // TRIAL
   float all = 0, lamps = 0;
   for (std::size_t l = 0; l < in.lamps.size(); ++l)
     if (!in.lamps[l].sun && in.lamps[l].lit) all += luminance(in.much[l]), lamps += 1;
@@ -2062,19 +2061,28 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
   std::vector<V3> ways(std::size_t(points) * rays);
   std::vector<V3> sent(std::size_t(points) * lights);
   constexpr std::uint32_t kBatch = 32;
+  constexpr int kMirrors = 4;                      // that a way is followed over
+  constexpr float kClear = .3f, kMirrored = .25f;  // how rough one is at most, and what of the light is no picture of anything
+  const auto off = [](V3 at) { return 2e-5f + 5e-6f * std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}); };
   each((points + kBatch - 1) / kBatch, threads, [&](std::size_t batch) {
     Towards towards;
     for (std::uint32_t i = std::uint32_t(batch) * kBatch; i < std::min(points, (std::uint32_t(batch) + 1) * kBatch); ++i) {
       Random r(first + i);
       const double fx = (first + i) * .7548776662466927, fy = (first + i) * .5698402909980532;
       const V3 aside = eye.across * (float(fx - std::floor(fx)) - .5f) + eye.down * (float(fy - std::floor(fy)) - .5f);
-      const V3 way = unit(eye.lens ? eye.ahead + aside : eye.ahead), from = eye.lens ? eye.from : eye.from + aside;
-      const Hit seen = tracer.meet(from, way, Extent::kFar, Tracer::Of::Seen, r);
+      V3 way = unit(eye.lens ? eye.ahead + aside : eye.ahead), from = eye.lens ? eye.from : eye.from + aside;
+      Hit seen = tracer.meet(from, way, Extent::kFar, Tracer::Of::Seen, r);
       if (!seen.any() || tracer.unlit(seen)) continue;
       One& p = got[i];
       p = {true, from + way * seen.t, tracer.normal(seen, way), tracer.matter(seen, way, from + way * seen.t)};
+      // In a mirror the camera sees what may lie behind it: there the light is looked at as well.
+      for (int k = 0; k < kMirrors && p.is.rough < kClear && r() < luminance(p.is.mirror) - kMirrored; ++k) {
+        way = way - p.n * (2 * dot(way, p.n)), from = p.x + p.n * off(p.x);
+        seen = tracer.meet(from, way, Extent::kFar, Tracer::Of::Seen, r);
+        if (!seen.any() || tracer.unlit(seen)) break;
+        p = {true, from + way * seen.t, tracer.normal(seen, way), tracer.matter(seen, way, from + way * seen.t)};
+      }
       V3* e = &sent[std::size_t(i) * lights];
-      const auto off = [](V3 at) { return 2e-5f + 5e-6f * std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}); };
       const auto evenly_about = [](V3 n, float u, float v) {  // by the cosine
         const float z = 2 * u - 1, a = 2 * std::numbers::pi_v<float> * v, s = std::sqrt(std::max(0.f, 1 - z * z));
         return unit(n + V3{s * std::cos(a), s * std::sin(a), z} * .9999f);
