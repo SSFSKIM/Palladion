@@ -845,7 +845,7 @@ class Scene:
                               reference_video=reference_video, tier=tier, resolution=resolution,
                               attempt_cap=attempt_cap, **extra)
 
-    def sound(self, asset_id: str, words: str, *, seconds, loop=False, influence=None, model="eleven_text_to_sound_v3", takes=1, attempt_cap=None,
+    def sound(self, asset_id: str, words: str, *, seconds, loop=False, influence=None, model="eleven_text_to_sound_v3", takes=None, attempt_cap=None,
               **extra):
         """Asks for a sound by what is heard, an effect or a place's own sound, and gives what goes where a sound file goes:
 
@@ -857,11 +857,14 @@ class Scene:
         `scene.add_sound(rain, loop=True, until=storm.end)`. `influence`, 0 to 1 (.3 when nothing is said): the higher, the closer it keeps to the
         words and the less two takes differ.
 
-        `takes`: how many to choose from by ear (`palladion-materializer candidates --look`), which are then approved by name as pictures are.
+        `takes`: how many to choose from by ear (`palladion-materializer candidates --look`), one of which is then approved by name as a picture is:
+        4 when nothing is said, for a splash comes out as a knock as often as not, and each costs next to nothing.
         Another wording asks for another sound; one that is there stays until that is taken again or the old one accepted. A second costs
         about 10 of ElevenLabs' credits. One that several scenes play is the project's: `P.project.sound(...)`."""
         from palladion.generation.sounds import GeneratedSound
 
+        if takes is None:
+            takes = min(4, attempt_cap) if isinstance(attempt_cap, int) and attempt_cap > 0 else 4  # another cap is refused as such
         return GeneratedSound(self, asset_id, words, seconds=seconds, loop=loop, influence=influence, model=model, takes=takes,
                               attempt_cap=attempt_cap, **extra)
 

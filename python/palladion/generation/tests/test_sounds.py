@@ -70,9 +70,10 @@ def test_what_is_asked_for(make):
     s.music("turns", [("sparse piano, uneasy", 12), ("strings", Fraction(17, 2))])
     s.music("verse", [("a warm voice", 12, "home again")])
     door, rain, theme, song, turns, verse = s.requests
-    assert door["spec"] == {**EFFECT, "prompt": "an oak door slams", "duration_ms": 3000} and "tier" not in door and "takes" not in door
+    assert door["spec"] == {**EFFECT, "prompt": "an oak door slams", "duration_ms": 3000} and "tier" not in door and door["takes"] == 4
     assert rain["spec"] == {**EFFECT, "prompt": "steady rain", "duration_ms": 7500, "loop": True, "influence": "0.6"}
     assert (rain["takes"], rain["attempt_cap"], rain["kind"]) == (3, 5, "sound")
+    assert "takes" not in theme and make().sound("x", "x", seconds=1, attempt_cap=2).request["takes"] == 2
     assert theme["spec"] == {**MUSIC, "prompt": "a slow waltz", "duration_ms": 60000, "instrumental": True}
     assert song["spec"]["instrumental"] is False
     assert turns["spec"] == {**MUSIC, "duration_ms": 20500, "instrumental": True, "parts": [
