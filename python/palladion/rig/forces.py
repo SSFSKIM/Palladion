@@ -16,11 +16,13 @@ MUCH = ANSWERS, "much"
 WORKS = "works", "works x", "works y"
 #: The words for it, and what each says of the first of those.
 FORCES = {"pushes": 1.0, "pulls": -1.0, "lifts": 0.0}
+#: That what it works against gives way at the pose, by how much.
+GIVES = "gives"
 
 
 def is_said(c) -> bool:
     """Whether a control of this name is an author's word and not what comes of it."""
-    return c[0] == ANSWERS and (c[1] == "much" or c[1][1] in WORKS)
+    return c[0] == ANSWERS and (c[1] == "much" or c[1][1] in (*WORKS, GIVES))
 
 
 def is_answer(c) -> bool:
@@ -30,6 +32,9 @@ def is_answer(c) -> bool:
 def works(name: str, says: dict, s: Skeleton, number: Callable) -> dict:
     """The controls of how hard a hand works, taken out of what a pose says of it."""
     out = dict.fromkeys(((ANSWERS, (name, w)) for w in WORKS), 0.0)
+    if GIVES in says:
+        v = says.pop(GIVES)
+        out[ANSWERS, (name, GIVES)] = float(v) if isinstance(v, bool) else number(name, v)
     for word, way in FORCES.items():
         if word not in says:
             continue
@@ -56,4 +61,4 @@ def works(name: str, says: dict, s: Skeleton, number: Callable) -> dict:
     return out
 
 
-__all__ = ["ANSWERS", "FORCES", "MUCH", "WORKS", "is_answer", "is_said", "works"]
+__all__ = ["ANSWERS", "FORCES", "GIVES", "MUCH", "WORKS", "is_answer", "is_said", "works"]

@@ -361,6 +361,17 @@ def goes_by(values, nodes) -> bool:
     return False
 
 
+def goes_with(values) -> set:
+    """The ids of the nodes by which these values go: those that they read, those that these read in their turn, and what they are in."""
+    out, stack = set(), [e.owner.node for v in values if isinstance(v, X.Expr) for e in X.leaves(v) if e.op == X.Op.Read]
+    while stack:
+        if id(n := stack.pop()) not in out:
+            out.add(id(n))
+            stack += [e.owner.node for _, es in n.authored_exprs() for e in X.leaves(*es) if e.op == X.Op.Read]
+            stack += [n.parent] if n.parent is not None else []
+    return out
+
+
 def pose_known(figure) -> None:
     """Refuses to read how a figure stands at a line of the script where an act before it has left that unknown."""
     from palladion.ir.diagnostics import DiagnosticError

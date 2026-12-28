@@ -16,7 +16,7 @@ import numpy as np
 from palladion import expr as X
 
 from . import breath, gaze
-from .forces import ANSWERS, FORCES, MUCH, works
+from .forces import ANSWERS, FORCES, GIVES, MUCH, works
 from .places import AT_ONCE, GROUND, STEP, Round, is_amount, is_place, shared, stepping, through
 from .places import told as _place
 from .points import Joint
@@ -149,7 +149,7 @@ class Controls:
                 v = {k: x for k, x in v.items() if k not in HELD}
                 if not v:
                     continue
-            if name in self.skeleton.rest and isinstance(v, _Mapping) and any(k in v for k in FORCES):
+            if name in self.skeleton.rest and isinstance(v, _Mapping) and any(k in v for k in (*FORCES, GIVES)):
                 v = dict(v)
                 out.update(works(name, v, self.skeleton, number))
                 if not v:
@@ -595,7 +595,8 @@ STANDS = .08
 
 def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06, push: float = 0.0,
         about: Mapping[str, tuple] | None = None, arc: float = 1.0, within: float | Mapping[str, float] | None = None,
-        begins: Mapping[float, float] | None = None, drawn: Mapping[str, float] | None = None, stops: Sequence[tuple] = ()) -> dict:
+        begins: Mapping[float, float] | None = None, drawn: Mapping[str, float] | None = None, stops: Sequence[tuple] = (),
+        loaded: Sequence[tuple] = ()) -> dict:
     """Each control's `Way` through the poses at their seconds, from `start`, which says at 0 all that the keys speak of. A
     control goes through the poses that name it. What stands further out on a limb comes later, by `overlap` seconds a joint:
     a wave runs through the arm, and the act ends when its last joint has come. As a dict `overlap` names chains, for so
@@ -616,7 +617,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     or a hand, `(1.2, c)`, when the way to it begins, which goes before `within`. `drawn`: how long the changes between a part's drawings take where
     `within` doesn't name the part, for the joint that it may lie on has times of its own; with 0 they are at the moment, whatever comes after its joint.
     `stops`: `(moment, hand)` where a hand takes or puts down something, or a
-    moment and one control: all of it is there on the moment, stands a little, and neither goes past the place nor back from it."""
+    moment and one control: all of it is there on the moment, stands a little, and neither goes past the place nor back from it. `loaded`: `(moment, hand)` where a hand works against something: neither does it there, for what it has hold of would go along."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
     if not (isinstance(push, (int, float)) and math.isfinite(push) and push >= 0):
@@ -640,7 +641,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     long = takes(of.skeleton, keys, start, of.value_at_rest, about or {}) if BY_HOW_FAR in (others, *at_most.values()) else None
     out, begins, rests, stops = {}, begins or {}, set(), set(stops)  # at which moments a hand has stood that the poses don't have standing
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
-        x, y, first, still = [0.0], [start.get(c, of.value_at_rest(c))], None, set()
+        x, y, first, still, last = [0.0], [start.get(c, of.value_at_rest(c))], None, set(), 0.0
         # A number of a part has times of its own if they are told, by the control or by its name alone.
         own = c, c[1][1] if isinstance(c[1], tuple) and c[1][0] == "number" else c, c[0]
         drawing = isinstance(c[1], tuple) and c[1][0] in ("drawing", "along")
@@ -663,7 +664,8 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                 else:
                     longest = (THROWN if said_long in (None, BY_HOW_FAR) else said_long) if over and keys[t][c] else 0.0 if over else long(c, t) if said_long is BY_HOW_FAR else said_long
                     stop = (t, c[0]) in stops or (t, c) in stops
-                    v, there = keys[t][c], t if stop else max(t + behind, .5 * t)
+                    works = (t, c[0]) in loaded or len(y) > 1 and (last, c[0]) in loaded
+                    v, there, last = keys[t][c], t if stop else max(t + behind, .5 * t), t
                     leaves, said = None, next((begins[k] for k in ((t, c), (t, c[0]), t) if k in begins and (k != (t, c[0]) or is_place(c[1]))), None)
                     if said == t:  # it is held until then
                         leaves, there = t - STEP, t
@@ -679,10 +681,13 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                         x.append(leaves), y.append(y[-1])
                         if is_place(c[1]):
                             rests.add(leaves)
+                        if works:
+                            still.add(leaves)
                     x.append(max(there, x[-1] + 1e-3)), y.append(v)
                     first = first or tuple(x[-2:])
-                if t and stop:
+                if t and (stop or (t, c[0]) in loaded):
                     still.add(x[-1])
+                if t and stop:
                     if t not in jumps.get(c, {}) and (after := next((u for u in moments if u > t and c in keys[u]), None)) is not None:
                         x.append(x[-1] + min(STANDS, .25 * (after - t))), y.append(y[-1])
                         still.add(x[-1])

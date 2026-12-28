@@ -21,28 +21,45 @@ from palladion import expr as X
 
 from . import balance
 from .balance import HARDEST, Body, Told, solve
-from .forces import ANSWERS, MUCH, WORKS, is_answer, is_said
+from .forces import ANSWERS, GIVES, MUCH, WORKS, is_answer, is_said
+from .moving import FALLS_AT, goes
 from .paces import Legs
-from .places import is_place
+from .places import Follow, is_place
 from .pose import TURN, Pose, Way, _slopes, act
-from .reads import now
+from .reads import goes_with, leaves_of, now
 from .skeleton import HIPS, SHOULDERS, SIDES, Moves, Skeleton
 from .walk import sole_of
 
-#: How much later than the pose's moment each part is there, in seconds: of what is light, and of what is as hard as can be. Feet are set before the hips have come.
-FIRST = {"hips": (.05, -.17), "chest": (.03, -.09), "shoulder": (.0, -.04)}
-#: How long hips, chest and shoulders take to there, in seconds.
-TAKES = {"hips": .62, "chest": .56, "shoulder": .46}
+#: How long before a pose the body is thought to set out for it, in seconds, where the way there is looked for (`moving`).
+TAKES = .5
 #: What of the body's lean the head doesn't take along when it does nothing but look ahead, what of it when he pushes with all he has, and when he pulls so; and how far his chin comes in under a load, in radians.
 UPRIGHT, PUSHES, PULLS, LOADED = .74, .22, 1.05, .20
 #: What of a lean arms that hang or are held up in the air don't take along.
 HANGS = .90
+#: How many moments a second the body is worked out at; how long it has to come to rest after the last pose, how long after one that nobody saw the end of, and how long before and after anything changes it may be on its way.
+EACH, RESTS, HOLDS, NEAR = 16, 1.0, .6, .9
+#: How long it takes a force to come on, and how much longer the hardest. And how long what gives way holds yet.
+COMES_ON, AT_ONCE = (.12, .30), .05
+#: How long it takes somebody to do anything about that, in seconds, and how long the foot that catches him is on its way.
+STARTLED, CATCHES = .14, .27
+#: How dear it is that he bends or straightens until that foot is down, and how much of it that he goes up or down; and how much farther he tips over that way, whom nothing holds now, in radians.
+STIFF, TIPPED = (2.2, .4), .34
+#: How long after that he comes to stand as one stands.
+RECOVERS = .55
 #: How long one step takes, in seconds, how much longer for each leg that it goes, and the least where there is no time; how high the foot comes, by how far it goes and at most, in legs.
 STEP, LIFTS = (.30, .16, .20), (.20, .11)
 #: Farther than so many legs both feet go by turns, in steps that are no longer.
 ONE_STEP = .55
 #: How much easier it has to be elsewhere for the feet to go there.
 STAYS = .030
+#: How dear it is to go back to where he stood, for each leg that this is far: who has gone along with something is there now.
+BACK = .6
+#: How much more so while he works as hard as he can; and what is left of a push or a pull while a foot is off the ground.
+BRACED, STEPPING = 12.0, .2
+#: After how many legs that a thing goes with his hands he looks again where he stands.
+ALONG = .42
+#: How far past the other foot one is set then, in legs; and how dear a step is that is shorter than half a leg.
+PASSES, SHORT = .28, .4
 #: How dear it is to stay with the feet apart where nothing asks for it, from how far on, in legs.
 ASTRIDE = .30, 1.1
 
@@ -148,7 +165,7 @@ def _frame(rig) -> _Frame | None:
 
 
 class _Moment(NamedTuple):
-    """What is said of a figure at a pose, as its body is told it."""
+    """What is said of a figure at a pose, or on the way between two, as its body is told it."""
 
     t: float
     told: Told
@@ -157,6 +174,8 @@ class _Moment(NamedTuple):
     much: float
     work: float  #: how hard it works, 0 to 1 and more
     walks: float  #: by how much a walk has its legs
+    force: np.ndarray  #: 2 x 3, what each hand works with
+    gives: float  #: by how much what it works against gives way here
 
 
 class _Stand(NamedTuple):
@@ -165,12 +184,29 @@ class _Stand(NamedTuple):
     m: _Moment
     own: np.ndarray
     row: dict
+    feet: np.ndarray  #: how far each foot is from home over the ground
+
+
+class _Stretch(NamedTuple):
+    """The body through a stretch of an act: what is said at each of its moments, and how it stands there."""
+
+    times: np.ndarray
+    moments: list
+    told: Told
+    x: np.ndarray  #: by `balance.WAYS`
+    b: balance.Bearing
+
+    def until(self, t: float) -> "_Stretch":
+        """As much of it as is before that."""
+        k = int(np.searchsorted(self.times, t - 1e-6))
+        return _Stretch(self.times[:k], self.moments[:k], self.told.rows(np.arange(k)), self.x[:k], self.b.rows(np.arange(k)))
 
 
 class _Asked:
     """What the body of a figure `rig` does through the poses of an act: `start`, where it stands before, `how` the act goes and how much of it there is, `answers`, where an act says it."""
 
-    def __init__(self, rig, frame: _Frame, start: Mapping, how: Mapping, answers: float | None = None):
+    def __init__(self, rig, frame: _Frame, start: Mapping, how: Mapping, answers: float | None = None, beside: "_Beside | None" = None):
+        self.reads = (lambda t: {}) if beside is None else beside.reads
         self.it, self.s, self.frame, self.start, self.how, self.answers = rig._itself, rig.skeleton, frame, start, how, answers
         self.others: Mapping = {}
 
@@ -192,13 +228,16 @@ class _Asked:
                 else:
                     state[c] = float(w(np.array([t]))[0])
             out.append(self._moment(t, dict(state), keys[t]))
+            for c, v in keys[t].items():  # what has given way isn't worked against until somebody says so again
+                if c[0] == ANSWERS and c[1][1] == GIVES and v:
+                    state.update({(ANSWERS, (c[1][0], w)): state.get((ANSWERS, (c[1][0], w)), 0.0) * (1.0 - v) for w in WORKS})
         return out
 
     def _moment(self, t: float, state: Mapping, named: Mapping) -> _Moment:
         """What the body is told at the second `t`, where the controls are as `state` has them."""
         it, s, b = self.it, self.s, self.frame.body
         posed = {c: v for c, v in state.items() if c[0] in s.rest and (c[1] in _OF_JOINT or c[1] in ("swing", "stretch"))}
-        instead = {it._said[c].node.read("value", 0).owner: v for c, v in state.items() if c in it._said}
+        instead = {**self.reads(t), **{it._said[c].node.read("value", 0).owner: v for c, v in state.items() if c in it._said}}
         number = lambda values: now(values, "what a body answers", later=t, instead=instead)  # noqa: E731
         steps = dict(zip(it._steps, number([v.node.read("value", 0) for v in it._steps.values()]).tolist())) if it._steps else {}
         gone = steps.get("x", 0.0), steps.get("y", 0.0)
@@ -210,7 +249,8 @@ class _Asked:
         put = self._tell_legs(told, posed, steps, number, gone)
         told.force *= max(much, 1.0)
         told.dear[:] = 1.0 / max(much, 1.0) ** 2
-        return _Moment(t, told, said, put, much, min(work, 1.5), steps.get("held", 0.0))
+        gives = max((float(v) for c, v in named.items() if c[0] == ANSWERS and c[1][1] == GIVES), default=0.0)
+        return _Moment(t, told, said, put, much, min(work, 1.5), steps.get("held", 0.0), told.force[0] * told.on[0][:, None], gives if work > .05 else 0.0)
 
     def _tell_body(self, told: Told, posed: Mapping, placed: Mapping, named: Mapping) -> None:
         """What is said of the body itself: how far it is out of the place and the turn that it was drawn in. That stays."""
@@ -328,88 +368,206 @@ class _Asked:
         return HARDEST * out
 
     # -- what comes of it -------------------------------------------------------------------
-    def _stands(self, moments: Sequence[_Moment]) -> list["_Stand"]:
-        """The answers at each moment, by their controls. The feet stay where they are as long as one stands well there; else they go home, or to where it is better."""
-        frame, b, out, a = self.frame, self.frame.body, [], self.frame.axis
-        feet = np.array([frame.sign * self.start.get((ANSWERS, (leg[2], "goes x")), 0.0) for leg in frame.legs])
-        own, still = np.zeros(len(_W)), self.frame.still
-        for m in moments:
-            told = m.told.rows([0] * 5)  # where they stand, at home, with both free to go elsewhere, and with one
-            may = told.steps[0] * (m.walks < .5)
-            free = may > 0
-            goes = np.array([[0, 0], [0, 0], [1, 1], [1, 0], [0, 1]]) * may
-            told.steps[:] = goes
-            stands = feet * free * (np.array([1, 0, 1, 1, 1])[:, None])
-            told.feet[..., a] += stands
-            force = (told.force[0] * told.on[0][:, None]).sum(0)
-            hard = min(abs(force[a]) / HARDEST, 1.2)
-            if hard:  # from where it looks for a better place: one foot behind the hips where he pushes, before them where he pulls
-                told.wants[2:, 13 + a + 2 * (force[a] > 0)] = -.35 * np.sign(force[a]) * hard
-                told.wants[3:, [13 + a, 15 + a]] *= goes[3:] > 0
-            looks = [m.told.wants, m.said + own * ~m.told.held]  # there may be more than one good way, and one looks from where one stands
-            if force[2] > 0:
-                looks.append(m.told.wants + _SQUATS * ~m.told.held)
-            n = len(looks)
-            tried = solve(b, told.rows(np.tile(np.arange(5), n)), np.concatenate([told.wants, *(np.tile(x, (5, 1)) for x in looks[1:])]))
-            best = np.argmin(tried.cost.reshape(n, 5), 0) * 5 + np.arange(5)
-            got = tried.rows(best)
-            apart = np.abs(told.feet[:, 0, 0] - told.feet[:, 1, 0]) / b.L
-            astride = ASTRIDE[1] * np.maximum(apart - ASTRIDE[0], 0.0) ** 2 * (goes.max(1) == 0) * (1.0 - min(hard, 1.0))
-            gone = (stands[1] != stands[0]).sum()
-            price = np.array([0.0, 9.0 if not gone else .5 * STAYS * gone, *(STAYS * goes[2:].sum(1) + 9.0 * (goes[2:].max(1) == 0))])
-            k = int(np.argmin(got.cost + astride + price))
-            if k:
-                feet = np.where(free, stands[k] + b.L * got.x[k, [13 + a, 15 + a]] * goes[k], feet)
-            own = (got.x[k] - m.said - still) * ~m.told.held[0]
-            own[13:] = 0.0
-            if np.abs(own).max() < 3e-3:  # nothing that anyone sees
-                own[:] = 0.0
-            out.append(_Stand(m, own, self._in_drawing(m, own, got, k, feet * free)))
+    def _stand(self, m: _Moment, was: "_Stand | None", fixed: bool = False, along: float = 0.0) -> "_Stand":
+        """How the body stands at a moment, by the one before. The feet stay where they are as long as one stands well there; else they go home, or to where it is better. `fixed`: they are put where they are; `along`: he goes
+        that way with what he has hold of, and a step costs nothing, but for small ones."""
+        frame, b, a, way = self.frame, self.frame.body, self.frame.axis, np.sign(along)
+        feet = np.array([frame.sign * self.start.get((ANSWERS, (leg[2], "goes x")), 0.0) for leg in frame.legs]) if was is None else was.feet
+        own = self._began() if was is None else was.own
+        c = 7 if along else 5  # where they stand, at home, with both free to go elsewhere, and with one; and with the one going past the other
+        told = m.told.rows([0] * c)
+        may = told.steps[0] * (m.walks < .5) * (not fixed)
+        free = told.steps[0] * (m.walks < .5) > 0
+        goes = np.array([[0, 0], [0, 0], [1, 1], [1, 0], [0, 1], [1, 0], [0, 1]])[:c] * may
+        told.steps[:] = goes
+        stands = feet * free * (np.array([1, fixed, 1, 1, 1, 1, 1])[:c, None])
+        told.feet[..., a] += stands
+        told.wants[:, a] += stands.mean(1) / b.L * ~told.held[:, a]
+        force = m.force.sum(0)
+        hard = min(abs(force[a]) / HARDEST, 1.2)
+        if hard:  # from where it looks for a better place: one foot behind the hips where he pushes, before them where he pulls
+            told.wants[2:, 13 + a + 2 * (force[a] > 0)] = -.35 * np.sign(force[a]) * hard
+            told.wants[3:, [13 + a, 15 + a]] *= goes[3:] > 0
+        for i in (0, 1) if along else ():
+            far = told.feet[5 + i, 1 - i, a] - told.feet[5 + i, i, a] + PASSES * b.L * way
+            told.wants[5 + i, 13 + a + 2 * i] = far / b.L if far * way > 0 else 0.0
+        looks = [m.told.wants, m.said + own * ~m.told.held]  # there may be more than one good way, and one looks from where one stands
+        if force[2] > 0:
+            looks.append(m.told.wants + _SQUATS * ~m.told.held)
+        n, feet_ = len(looks), np.arange(len(_W)) >= 13
+        tried = solve(b, told.rows(np.tile(np.arange(c), n)), np.concatenate([told.wants, *(np.where(feet_ * (np.arange(c) > 4)[:, None], told.wants, x) for x in looks[1:])]))
+        got = tried.rows(np.argmin(tried.cost.reshape(n, c), 0) * c + np.arange(c))
+        apart = np.abs(told.feet[:, 0, 0] - told.feet[:, 1, 0]) / b.L
+        astride = ASTRIDE[1] * np.maximum(apart - ASTRIDE[0], 0.0) ** 2 * (goes.max(1) == 0) * (1.0 - min(hard, 1.0))
+        gone = (stands[1] != stands[0]).sum()
+        stays = STAYS * (1.0 + BRACED * (not along) * min(1.0, m.work, 0.0 if was is None else was.m.work))
+        price = np.array([0.0, 9.0 if not gone else .5 * stays * gone + BACK * max(abs(stands[0].mean()) / b.L - .3, 0.0), *(stays * goes[2:].sum(1) + 9.0 * (goes[2:].max(1) == 0))])
+        if along:
+            price = price + SHORT * (np.maximum(.5 - np.abs(got.x[:, [13 + a, 15 + a]]), 0.0) * goes).sum(1)
+        k = int(np.argmin(got.cost + astride + price))
+        if k:
+            feet = np.where(free, stands[k] + b.L * got.x[k, [13 + a, 15 + a]] * goes[k], feet)
+        own = (got.x[k] - m.said - self.frame.still) * ~m.told.held[0]
+        own[13:] = 0.0
+        if np.abs(own).max() < 3e-3:  # nothing that anyone sees
+            own[:] = 0.0
+        return _Stand(m, own, self._in_drawing(m, own, got, k, feet * free), feet)
+
+    def _began(self) -> np.ndarray:
+        """What the body does by itself where the act begins, by `balance.WAYS`."""
+        s, frame = self.s, self.frame
+        b, P, sign, much = frame.body, frame.profile, frame.sign, self.start.get(MUCH, self.it.answers) if self.answers is None else float(self.answers)
+        at = lambda j, k: self.start.get((ANSWERS, (j, k)), 0.0) / min(max(much, .05), 1.0)  # noqa: E731
+        out = np.zeros(len(_W))
+        out[_W["hips f" if P else "hips l"]], out[_W["hips z"]], out[_W["hips nod" if P else "hips tilt"]] = sign * at(s.root, "x") / b.L, at(s.root, "y") / b.L, -sign * at(s.root, "turn")
+        out[_W["chest nod" if P else "chest tilt"]] = -sign * sum(at(j, "turn") for j in frame.spine)
+        out[_W["hips yaw"]] = -at(s.root, "twist") if s.root in s.carriers else 0.0
+        out[_W["chest yaw"]] = (-at(frame.spine[-1], "twist") if frame.spine and frame.spine[-1] in s.carriers else 0.0) - out[_W["hips yaw"]]
+        for side, (top, _, _) in zip(SIDES, frame.arms if frame.own else ()):
+            out[_W[f"{side} shoulder f"]], out[_W[f"{side} shoulder z"]] = P * at(top, "x") / b.A, at(top, "y") / b.A
         return out
 
-    def _between(self, stands: Sequence["_Stand"], ways: Mapping) -> list[tuple]:
-        """Between two poses the body goes evenly from the one to the other, and that alone doesn't keep it on its feet, nor by what its hands have hold of, which go ways of their own: a thing that is
-        put down has him bow to where it is by then, and a foot is lifted when he stands on the other. So on the way it is looked at a few times, and where it would have to be elsewhere it goes through that: for each pose when it sets out, and `[(seconds, its answers there)]`."""
-        b, out, begins = self.frame.body, [], self.how.get("begins") or {}
-        for was, then in zip([None, *stands], stands):
-            out.append((math.inf, []))
-            if was is None or then.m.t - was.m.t < .3 or not (np.abs(then.own - was.own).max() > .02 or max(was.m.work, then.m.work) > .05):
+    def _through(self, stands: Sequence["_Stand"], spans: Sequence, ways: Mapping, since: float, until: float, begins: np.ndarray, speed: np.ndarray, holds: float = math.inf, still: tuple | None = None) -> "_Stretch":
+        """The body from the second `since` on, where it is as `begins` says and has a `speed`, until it has come to rest after `until`: all of its moments worked out together (`moving`). `holds`: from then on
+        all stays as it is then, for nobody knows better. `still`: until when it still presses the ground where it did, and where that is."""
+        b, frame, a = self.frame.body, self.frame, self.frame.axis
+        n = max(int(round((until - since) * EACH)), 1)
+        step = (until - since) / n
+        n += int(math.ceil((RESTS if holds > until else HOLDS) / step))
+        times = since + step * np.arange(n + 1)
+        ways = {**ways, **self._feet(stands, spans, ways)}
+        at = {c: np.asarray(w(np.minimum(times, holds))) for c, w in ways.items()}
+        still_there = np.zeros(n + 1)
+        goes_ = [[at.get((ANSWERS, (leg[2], k)), still_there + self.start.get((ANSWERS, (leg[2], k)), 0.0)) for k in ("goes x", "goes y")] for leg in frame.legs]
+        rows, moments = [], []
+        for r, t in enumerate(np.minimum(times, holds)):
+            m = self._moment(float(t), {**self.start, **{c: float(v[r]) for c, v in at.items()}}, {})
+            m.told.steps[:] = 0.0
+            for i, (along, up) in enumerate(goes_):
+                gone = frame.sign * float(along[r]) * (1.0 - m.put[i])
+                m.told.feet[0, i, a] += gone
+                m.told.wants[0, a] += gone / b.L / 2 * (not m.told.held[0, a])
+                m.told.feet[0, i, 2] += float(up[r])
+                m.told.bears[0, i] = 1.0 - _smooth((m.told.feet[0, i, 2] - b.sole[0]) / (.05 * b.L))
+            moments.append(m)
+            rows.append(m.told)
+        told = Told.together(rows)
+        self._said_by_and_by(told, stands, times)
+        ramps = self._course(stands, spans, times, told)
+        told.force = np.stack([_strong(r, np.minimum(times, holds)) for r in ramps], 1)
+        told.force[..., :2] *= (STEPPING + (1.0 - STEPPING) * np.clip(told.bears.min(1), 0.0, 1.0))[:, None, None]
+        # What is lifted weighs more while it gathers speed upwards, and less as it is let down.
+        there = told.on[..., None] * told.hands
+        faster = np.zeros((n + 1, 2))
+        faster[1:-1] = (there[2:] - 2 * there[1:-1] + there[:-2])[..., 2] / step ** 2 / (FALLS_AT * b.L)
+        told.force[..., 2] *= 1.0 + np.clip(faster, -.6, .8) * (told.force[..., 2] > 0)
+        if still is not None:
+            told.still[times < still[0] - 1e-9], told.presses[:] = 1.0, still[1]
+            until_, leans = still[2:]
+            keeps = np.array([STIFF[1] if w == "hips z" else float(w[:4] in ("ches", "left", "righ") or w == "hips nod") for w in balance.WAYS])
+            told.pins += STIFF[0] * (1.0 - np.array([_smooth((t - until_) / .3) for t in times]))[:, None] * keeps
+            told.keeps[:] = np.where(told.pins > 0, begins, told.keeps)
+            told.keeps[:, _W["hips nod"]] += TIPPED * leans * np.array([_smooth((t - since) / .3) for t in times])
+        at = np.maximum.accumulate([s.m.t - lead for s in stands for lead in (TAKES, 0.0)])
+        own = np.stack([v for was, s in zip([stands[0], *stands], stands) for v in (was.own, s.own)])
+        guess = np.stack([np.interp(times, at, v) for v in own.T], 1) + np.stack([m.said for m in moments]) + frame.still
+        return _Stretch(times, moments, told, *self._windows(b, told, step, begins, speed, guess))
+
+    def _windows(self, b: Body, told: Told, step: float, begins: np.ndarray, speed: np.ndarray, guess: np.ndarray) -> tuple:
+        """All of its ways, and how it stands: worked out where anything changes, and at rest between."""
+        n = told.n
+        moves = np.zeros(n, bool)
+        for k, far in (("hands", .004 * b.A), ("force", .004), ("feet", .004 * b.L), ("wants", .003), ("hang", .02 * b.A), ("bears", .01), ("pins", .01), ("on", .004)):
+            v = getattr(told, k).reshape(n, -1)
+            if k == "hands":
+                v = v * np.repeat(told.on > .01, 3, 1)
+            moves[1:] |= np.abs(np.diff(v, axis=0)).max(1) > far * step * 4
+        moves[0] = np.abs(speed).max() > 1e-6 or np.abs(guess[0] - begins).max() > 3e-3
+        near = int(math.ceil(NEAR / step))
+        busy = np.convolve(moves, np.ones(2 * near + 1), "same") > 0 if n > 2 * near + 1 else np.full(n, moves.any())
+        x = np.tile(begins, (n, 1))
+        edges = np.flatnonzero(np.diff(np.concatenate([[0], busy.astype(int), [0]])))
+        for i, e in zip(edges[::2], edges[1::2]):
+            i = max(i - 1, 0)
+            got = goes(b, told.rows(np.arange(i, e)), step, x[i], speed if i == 0 else 0 * speed, guess[i:e])
+            x[i:e] = got.x
+            x[e:] = np.where(told.held[e:], told.wants[e:], got.x[-1])
+        return x, balance.stands(b, told, x)
+
+    def _said_by_and_by(self, told: Told, stands: Sequence["_Stand"], times: np.ndarray) -> None:
+        """What poses say of the body itself stays as they say it: from the one pose on, and at the one before by and by."""
+        at = np.array([s.m.t for s in stands])
+        held = np.stack([s.m.told.held[0] for s in stands])
+        for r, t in enumerate(times):
+            k = int(np.searchsorted(at, t + 1e-9))
+            if k == 0 or k == len(at):
+                told.held[r] = held[min(k, len(at) - 1)]
                 continue
-            hard = min(max(was.m.work, then.m.work), 1.0)
-            ends = then.m.t + FIRST["hips"][0] * (1.0 - hard) + FIRST["hips"][1] * hard
-            leaves = max(was.m.t, begins.get(then.m.t, ends - TAKES["hips"]))
-            steps = [x for leg in self.frame.legs if (w := ways.get((ANSWERS, (leg[2], "goes y")))) is not None for x in w.steps if was.m.t < x[1] < then.m.t + .2]
-            whens = [leaves + u * (ends - leaves) for u in (1 / 3, 2 / 3)]
-            if steps:
-                leaves = min(leaves, max(was.m.t, min(x[0] for x in steps) - .1))
-                out[-1] = leaves, out[-1][1]
-                whens = [w for w in whens if not any(abs(w - (a + e) / 2) < .1 for a, e, *_ in steps)] + [(a + e) / 2 for a, e, *_ in steps]
-            for t in sorted(w for w in whens if leaves + .05 < w < max(ends, then.m.t) - .05):
-                u = (t - leaves) / (ends - leaves)
-                m = self._moment(t, {**self.start, **{c: float(w(np.array([t]))[0]) for c, w in ways.items()}}, {})
-                # What he works against comes on when he stands for it, and is gone before he goes from there.
-                lands = max((x[1] for x in steps), default=leaves)
-                share = _smooth((t - lands) / max(then.m.t - lands, .1)) if then.m.work > was.m.work else _smooth((t - leaves) / .2)
-                evenly = was.own + (then.own - was.own) * _smooth(u)
-                told = m.told
-                told.force[:] = was.m.told.force * was.m.told.on[..., None] * (1.0 - share) + then.m.told.force * then.m.told.on[..., None] * share
-                told.dear[:] = 2.0
-                told.steps[:] = 0.0
-                goes = np.zeros(2)
-                for i, (_, _, foot) in enumerate(self.frame.legs):
-                    x, y = (float(w(np.array([t]))[0]) if (w := ways.get((ANSWERS, (foot, k)))) is not None else self.start.get((ANSWERS, (foot, k)), 0.0) for k in ("goes x", "goes y"))
-                    goes[i] = self.frame.sign * x * (1.0 - m.put[i])
-                    told.feet[0, i, self.frame.axis] += goes[i]
-                    told.feet[0, i, 2] += y
-                    told.bears[0, i] = 1.0 - _smooth((told.feet[0, i, 2] - b.sole[0]) / (.06 * b.L))
-                if told.bears.min() < .5 < told.bears.max() and max(was.m.work, then.m.work) > .2:
-                    told.bears[:] = 0.0  # who steps back to push falls a little, from the one foot to the other
-                told.wants[0] = m.said + evenly * ~told.held[0]
-                got = solve(b, told)
-                own = (got.x[0] - m.said - self.frame.still) * ~told.held[0]
-                if np.abs(own - evenly).max() > .035:
-                    out[-1][1].append((t, self._in_drawing(m, own, got, 0, goes)))
+            u = _smooth((t - at[k - 1]) / (at[k] - at[k - 1]))
+            told.held[r] = held[k - 1] & held[k]
+            told.keeps[r] = told.wants[r]
+            told.pins[r] = 3.0 * np.where(held[k], u, 1.0 - u) * (held[k - 1] ^ held[k])
+
+    def _course(self, stands: Sequence["_Stand"], spans: Sequence, times: np.ndarray, told: Told) -> list:
+        """How the force of each hand comes and goes: `[(from when, until when, from then on what)]`. It isn't there with the pose: it comes on when the hand is where it works and the feet have landed, and it is over
+        before the hand leaves. Where the thing gives way it is gone at once."""
+        out = []
+        for i in (0, 1):
+            its = [(-1.0, 0.0, stands[0].m.force[i])]
+            for k in range(1, len(stands)):
+                (was, m), force = (stands[k - 1].m, stands[k].m), its[-1][2]
+                if was.gives:
+                    its.append((was.t, was.t + AT_ONCE, force * (1.0 - was.gives)))
+                    force = its[-1][2]
+                if np.abs(m.force[i] - force).max() < 1e-6:
+                    continue
+                strong, was_strong = np.linalg.norm(m.force[i]), np.linalg.norm(force)
+                more = COMES_ON[0] + COMES_ON[1] * abs(strong - was_strong) / HARDEST
+                stays = min(was.told.on[0, i], m.told.on[0, i]) > .9 and np.abs(was.told.hands[0, i] - m.told.hands[0, i]).max() < .03 * self.frame.body.A
+                if strong >= was_strong:
+                    lands = max((e for foot in spans for _, e, *_ in foot[k]), default=0.0)
+                    begins = max(was.t if stays or was_strong > .02 else m.t, lands)
+                    ends = max(m.t, begins + more)
+                    if k + 1 < len(stands):
+                        ends = max(min(ends, stands[k + 1].m.t), begins + .06)
+                else:
+                    ends = m.t
+                    if not stays:  # until the hand leaves
+                        its_time = (times >= was.t) & (times <= m.t)
+                        off = its_time & ((told.on[:, i] < was.told.on[0, i] - .03) | (np.abs(told.hands[:, i] - was.told.hands[0, i]).max(1) > .04 * self.frame.body.A) & (strong < .02))
+                        ends = float(times[np.argmax(off)]) if off.any() else m.t
+                    begins, ends = max(was.t, ends - 1.6 * more), max(ends, was.t + .10)
+                its.append((begins, ends, m.force[i]))
+            out.append(its)
         return out
+
+    def _falls(self, was: "_Stretch", m: _Moment) -> tuple:
+        """What he worked against gives way: he goes on as he leans and as fast as he then goes, for it takes a moment before he does anything, and a foot catches him, where his weight then comes to. How the feet go: 
+        `[(which, from when, until when, from where, where to)]`, over the ground; and until when he still presses the ground where he did, and where that is."""
+        b, a = self.frame.body, self.frame.axis
+        k = int(np.argmin(np.abs(was.times - m.t)))
+        t, g, step = was.times[k], FALLS_AT * b.L, was.times[1] - was.times[0]
+        x, v, z = was.b.middle[k, a], (was.b.middle[k + 1, a] - was.b.middle[k - 1, a]) / (2 * step), was.b.middle[k, 2]
+        w, still = math.sqrt(g / z), [t + STARTLED, was.b.comes_down[k].copy(), t + STARTLED, float(np.clip(m.force.sum(0)[0] / HARDEST, -1.0, 1.0)) * m.gives]
+        feet = was.told.feet[k, :, a].copy()
+        ball, heel = (b.sole[2], b.sole[1]) if a == 0 else (balance.WIDE * b.L, balance.WIDE * b.L)
+        on = lambda t, x, v, p: (p + (x - p) * math.cosh(w * t) + v / w * math.sinh(w * t), (x - p) * w * math.sinh(w * t) + v * math.cosh(w * t))  # noqa: E731
+        x, v = on(STARTLED, x, v, float(still[1][a]))
+        to = x + v / w  # where he would come to rest
+        side = 1 if to > feet.mean() else -1
+        t, steps = t + STARTLED, []
+        while len(steps) < 3 and not feet.min() - heel + .05 * b.L < to < feet.max() + ball - .05 * b.L:
+            swings = int(np.argmin(side * feet)) if a == 0 else int(np.argmax(side * feet))
+            stays = 1 - swings
+            x, v = on(CATCHES, x, v, feet[stays] + (ball if side > 0 else -heel))
+            to = x + v / w
+            lands = float(np.clip(to + side * .06 * b.L - (ball - heel) / 2, x - .9 * b.L, x + .9 * b.L))
+            if side * (lands - feet[swings]) < .08 * b.L:
+                break
+            steps.append((swings, t - .04, t + CATCHES, feet[swings], lands))
+            feet[swings], t = lands, t + CATCHES
+        still[2] = t
+        return steps, still, t
 
     def _in_drawing(self, m: _Moment, own: np.ndarray, got, k: int, feet: np.ndarray) -> dict:
         """What a way to stand in space is in the figure's own controls, over what is said."""
@@ -446,102 +604,167 @@ class _Asked:
         return float(a[good[0]] if len(good) else a[np.argmin(far)])
 
     def ways(self, keys: Mapping[float, Mapping], ways: Mapping) -> dict:
-        """The ways of the body's own through the poses `keys`, whose other controls go by `ways`: from pose to pose, each part at its time."""
+        """The ways of the body's own through the poses `keys`, whose other controls go by `ways`."""
         self.others = ways
-        stands = self._stands(self._moments(keys, ways))
-        out = self._steps(stands, ways)
-        out |= self._body_goes(stands, self._between(stands, {**ways, **out}))
-        out |= self._upright(out, stands)
+        stands, spans, through = [], [[], []], []
+        since, begins, speed, still, caught, recovers = 0.0, None, np.zeros(len(_W)), None, None, math.inf
+        moments = self._moments(keys, ways)
+        for m, after in zip([*moments, None], [*moments[1:], None, None]):
+            fixed, goes_on = False, 0.0
+            if caught is not None:
+                steps, feet, lands = caught
+                if m is None or m.t > lands + .25:
+                    t = lands + .15
+                    stands.append(self._stand(self._moment(t, {**self._state(ways, t), **given}, {}), stands[-1]._replace(feet=feet), fixed=True))
+                    self._step(stands, spans, steps)
+                    caught = None
+                else:
+                    fixed = True
+                recovers = lands + .15 + RECOVERS
+            if not fixed and recovers < (math.inf if m is None else m.t - .2):
+                stands.append(self._stand(self._moment(recovers, {**self._state(ways, recovers), **given}, {}), stands[-1]))
+                self._step(stands, spans)
+                recovers = math.inf
+            if m is None:
+                break
+            if stands and not fixed:
+                times, goes_on = self._goes_along(stands[-1].m, m, ways)
+                for t in times:
+                    stands.append(self._stand(self._moment(t, self._state(ways, t), {}), stands[-1], along=goes_on))
+                    self._step(stands, spans)
+            was = stands[-1]._replace(feet=caught[1]) if fixed else stands[-1] if stands else None
+            if was is not None and not fixed and after is not None and after.force[:, 2].sum() > .05 > m.force[:, 2].sum() and self._stays(m, after):
+                was, fixed = was._replace(feet=self._stand(after, was).feet), True  # who is about to lift something sets his feet before he goes down to it
+            stands.append(self._stand(m, was, fixed, goes_on))
+            self._step(stands, spans, caught[0] if caught is not None else None)
+            caught = None
+            if begins is None:
+                begins = m.said + self.frame.still + (stands[0].own if keys.get(0.0) is not None else self._began() * ~m.told.held[0])
+            if m.gives:
+                went = self._through(stands, spans, ways, since, m.t, begins, speed, m.t, still)
+                k = int(np.argmin(np.abs(went.times - m.t)))
+                through.append(went.until(m.t))
+                steps, still, lands = self._falls(went, m)
+                since, begins, speed = m.t, went.x[k], (went.x[k + 1] - went.x[max(k - 1, 0)]) / (went.times[k + 1] - went.times[max(k - 1, 0)])
+                if steps:
+                    feet = stands[-1].feet.copy()
+                    for i, _, _, _, to in steps:
+                        feet[i] = to - m.told.feet[0, i, self.frame.axis]
+                    caught, recovers = (steps, feet, lands), math.inf
+                    given = {(ANSWERS, (leg, w)): 0.0 for _, _, leg in self.frame.arms for w in WORKS}
+        if stands[-1].m.t > 0:
+            through.append(self._through(stands, spans, ways, since, stands[-1].m.t, begins, speed, still=still))
+        out = self._feet(stands, spans, ways, through)
+        out |= self._body_goes(stands, through)
+        out |= self._upright(out, stands, through)
         return out | self._turns(keys, stands, out)
 
-    def _body_goes(self, stands: Sequence["_Stand"], between: Sequence[tuple]) -> dict:
-        """The ways of hips, chest and shoulders, each as much before or after the poses as its part is, and through what is `between` these."""
-        start, begins, keys, since = self.start, self.how.get("begins") or {}, {}, {}
-        root, tops, feet = self.s.root, {a[0] for a in self.frame.arms}, {leg[2] for leg in self.frame.legs}
-        controls = [c for c in dict.fromkeys([*(c for s in stands for c in s.row), *filter(is_answer, start)]) if c[1][0] not in feet and c[1][0] not in self.frame.above]
-        was = {c: start.get(c, 0.0) for c in controls}
-        first, last, before = dict(was), 0.0, 0.0
-        for (m, _, row), (sets_out, on_way) in zip(stands, between):
-            hard = min(max(m.work, before), 1.0)
-            for c in controls:
-                v, through = row.get(c, 0.0), [(t, r.get(c, 0.0)) for t, r in on_way]
-                if m.t <= 0:
-                    first[c] = was[c] = v  # it stands so from the first frame
-                if m.t <= 0 or abs(v - was[c]) < 1e-6 and all(abs(x - v) < 1e-6 for _, x in through):
-                    continue
-                part = "hips" if c[1][0] == root else "chest" if c[1][0] not in tops or not self.frame.own else "shoulder"
-                at = max(m.t + FIRST[part][0] * (1.0 - hard) + FIRST[part][1] * hard, .35 * m.t, last + .04)
-                leaves = max(at - (max(m.t - begins[m.t], .05) if m.t in begins else TAKES[part]), 0.0)
-                leaves = max(min(leaves, sets_out), last)
-                them = [*((t, x) for t, x in through if leaves + .04 < t < at - .04), (at, v)]
-                for t, x in them:
-                    keys.setdefault(t, {})[c] = x
-                since[them[0][0], c] = leaves
-                was[c] = v
-            last, before = max(m.t, 0.0), m.work
-        of = self.it._controls
-        ways = act({t: Pose(p, of) for t, p in keys.items()}, Pose(first, of), overlap=0.0, push=.6 * float(self.how.get("push") or 0.0), begins=since) if keys else {}
-        return ways | {c: _still(v) for c, v in first.items() if c not in ways and v != start.get(c, 0.0)}
+    def _stays(self, a: _Moment, b: _Moment) -> bool:
+        """Whether the hands that work at the second of two poses are there at the first already."""
+        works = np.abs(b.force).max(1) > 1e-6
+        return bool((np.minimum(a.told.on[0], b.told.on[0])[works] > .9).all() and np.abs(a.told.hands[0] - b.told.hands[0])[works].max(initial=0.0) < .03 * self.frame.body.A)
 
-    def _steps(self, stands: Sequence["_Stand"], ways: Mapping) -> dict:
-        """The ways of the feet: a foot that stands elsewhere at the next pose, by itself or because that puts it there, goes there in a step while he stands on the other one, and both one after the
-        other; farther than one step they go by turns. What he goes there for finds them on the ground."""
-        frame, b, out, a, last = self.frame, self.frame.body, {}, self.frame.axis, 0.0
-        feet = [leg[2] for leg in frame.legs]
-        spans = [[], []]  # of each foot, `(from when, until when, from which share of its way between two poses to which, how high)`, for each pose
-        for was, m in zip([None, *stands], stands):
-            for i in (0, 1):
-                spans[i].append([])
-            if was is None or m.m.t <= 0:
+    def _goes_along(self, was: _Moment, m: _Moment, ways: Mapping) -> tuple:
+        """The seconds between two poses at which he looks where he stands: when what his hands are on has gone so far with them that he goes along. And which way."""
+        both, a, far = (was.told.on[0] > .9) & (m.told.on[0] > .9), self.frame.axis, ALONG * self.frame.body.L
+        gone_ = float(np.abs(m.told.hands[0, both, a] - was.told.hands[0, both, a]).max(initial=0.0))
+        if gone_ < 1.5 * far or not both.any():
+            return [], 0.0
+        times = np.linspace(was.t, m.t, max(int((m.t - was.t) * 8), 2) + 1)
+        there = np.array([self._moment(float(t), self._state(ways, float(t)), {}).told.hands[0, both, a].mean() for t in times])
+        gone = np.concatenate([[0.0], np.cumsum(np.abs(np.diff(there)))])
+        n = int(round(gone[-1] / far))
+        return [t for k in range(n) if was.t + .2 < (t := float(np.interp(gone[-1] * (k + .5) / n, gone, times))) < m.t - .2], float(np.sign(there[-1] - there[0]))
+
+    def _state(self, ways: Mapping, t: float) -> dict:
+        """What the controls are at a second."""
+        return {**self.start, **{c: float(w(np.array([t]))[0]) for c, w in ways.items()}}
+
+    def _body_goes(self, stands: Sequence["_Stand"], through: Sequence["_Stretch"]) -> dict:
+        """The ways of hips, chest and shoulders."""
+        feet, times, rows = {leg[2] for leg in self.frame.legs}, [], []
+        if stands[0].m.t <= 0 and not through:
+            rows, times = [stands[0].row], [0.0]
+        for it in through:
+            for k, t in enumerate(it.times):
+                m = it.moments[k]
+                own = (it.x[k] - m.said - self.frame.still) * ~it.told.held[k]
+                own[13:] = 0.0
+                rows.append(self._in_drawing(m, own, it.b, k, np.zeros(2)))
+                times.append(float(t))
+        out = {}
+        for c in dict.fromkeys([*(c for row in rows for c in row), *filter(is_answer, self.start)]):
+            if c[1][0] in feet or c[1][0] in self.frame.above:
                 continue
-            goes = [np.array([frame.sign * w.row[ANSWERS, (foot, "goes x")] * (1.0 - w.m.put[i]) + w.m.told.feet[0, i, a] for i, foot in enumerate(feet)]) for w in (was, m)]
-            far = goes[1] - goes[0]
-            stood = [was.m.told.bears[0, i] > .5 and m.m.told.bears[0, i] > .5 and m.m.walks < .5 for i in (0, 1)]
-            them = [i for i in (0, 1) if stood[i] and abs(far[i]) > .02 * b.L]
-            if not them:
-                last = m.m.t
-                continue
-            hard, said = min(m.m.work, 1.0), any(m.m.put[i] or was.m.put[i] for i in them)
-            ends = m.m.t if said else max(m.m.t - .14 * hard + .10 * (1.0 - hard), last + .1)
-            way = float(np.sign(far[them].sum()))
-            if len(them) == 2 and far[0] * far[1] > 0 and np.abs(far).min() > ONE_STEP * b.L:  # they go somewhere: by turns, the one that is behind first
-                n = math.ceil(float(np.abs(far).mean()) / (ONE_STEP * b.L)) + 1
-                first = int(np.argmin(way * goes[0]))
-                turns = [(first + k) % 2 for k in range(n)]
-                at, plan = [0.0, 0.0], []
-                for k, i in enumerate(turns):
-                    to = 1.0 if k >= n - 2 else min((k + 1.0) / (n - 1), 1.0)
-                    plan.append((i, at[i], to))
-                    at[i] = to
-            else:  # the one that goes farther goes first
-                plan = [(i, 0.0, 1.0) for i in sorted(them, key=lambda i: -abs(far[i]))]
-            long = [STEP[0] + STEP[1] * abs((v - u) * far[i]) / b.L for i, u, v in plan]
-            k = min(1.0, max(ends - last, STEP[2] * len(plan)) / sum(long))
-            begins = self.how.get("begins") or {}
-            k = (ends - max(begins[m.m.t], last)) / sum(long) if m.m.t in begins and said else k
-            for (i, u, v), takes in zip(plan[::-1], long[::-1]):
-                takes *= k
-                spans[i][-1].insert(0, (max(ends - takes, 0.0), ends, u, v, min(LIFTS[0] * abs((v - u) * far[i]), LIFTS[1] * b.L)))
-                ends -= .92 * takes
-            last = m.m.t
-        times = [m.m.t for m in stands]
-        for i, foot in enumerate(feet):
+            v = np.array([row.get(c, 0.0) for row in rows])
+            if np.abs(v - self.start.get(c, 0.0)).max() > 1e-5:
+                out[c] = _line(times, v)
+        return out
+
+    def _step(self, stands: Sequence["_Stand"], spans: Sequence, plan: Sequence | None = None) -> None:
+        """How the feet get to where they stand at the last of `stands` from the one before: a foot that stands elsewhere there, by itself or because the pose puts it there, goes there in a step while he stands on
+        the other one, and both one after the other; farther than one step they go by turns. What he goes there for finds them on the ground. `plan`: how they go, where that is known. To each foot's `spans` comes
+        `[(from when, until when, from which share of its way between two poses to which, how high)]`."""
+        frame, b, a, m = self.frame, self.frame.body, self.frame.axis, stands[-1]
+        for i in (0, 1):
+            spans[i].append([])
+        if len(stands) < 2 or m.m.t <= 0:
+            return
+        was, last = stands[-2], max([0.0, stands[-2].m.t, *(x[1] for foot in spans for them in foot for x in them)])
+        if plan is not None:
+            its = {i: (next(u for j, _, _, u, _ in plan if j == i), [v for j, _, _, _, v in plan if j == i][-1]) for i in (0, 1) if any(j == i for j, *_ in plan)}
+            for i, begins, ends, u, v in plan:
+                far = its[i][1] - its[i][0]
+                spans[i][-1].append((begins, ends, (u - its[i][0]) / far, (v - its[i][0]) / far, min(LIFTS[0] * abs(v - u), LIFTS[1] * b.L)))
+            return
+        places = [np.array([w.feet[i] * (1.0 - w.m.put[i]) + w.m.told.feet[0, i, a] for i in (0, 1)]) for w in (was, m)]
+        far = places[1] - places[0]
+        stood = [was.m.told.bears[0, i] > .5 and m.m.told.bears[0, i] > .5 and m.m.walks < .5 for i in (0, 1)]
+        them = [i for i in (0, 1) if stood[i] and abs(far[i]) > .02 * b.L]
+        if not them:
+            return
+        hard, said = min(m.m.work, 1.0), any(m.m.put[i] or was.m.put[i] for i in them)
+        ends = m.m.t if said else max(m.m.t - .30 * hard + .10 * (1.0 - hard), last + .1)
+        way = float(np.sign(far[them].sum()))
+        if len(them) == 2 and far[0] * far[1] > 0 and np.abs(far).min() > ONE_STEP * b.L:  # they go somewhere: by turns, the one that is behind first
+            n = math.ceil(float(np.abs(far).mean()) / (ONE_STEP * b.L)) + 1
+            first = int(np.argmin(way * places[0]))
+            turns = [(first + k) % 2 for k in range(n)]
+            at, plan = [0.0, 0.0], []
+            for k, i in enumerate(turns):
+                to = 1.0 if k >= n - 2 else min((k + 1.0) / (n - 1), 1.0)
+                plan.append((i, at[i], to))
+                at[i] = to
+        else:  # the one that goes farther goes first
+            plan = [(i, 0.0, 1.0) for i in sorted(them, key=lambda i: -abs(far[i]))]
+        long = [STEP[0] + STEP[1] * abs((v - u) * far[i]) / b.L for i, u, v in plan]
+        k = min(1.0, max(ends - last, STEP[2] * len(plan)) / sum(long))
+        begins = self.how.get("begins") or {}
+        k = (ends - max(begins[m.m.t], last)) / sum(long) if m.m.t in begins and said else k
+        for (i, u, v), takes in zip(plan[::-1], long[::-1]):
+            takes *= k
+            spans[i][-1].insert(0, (max(ends - takes, 0.0), ends, u, v, min(LIFTS[0] * abs((v - u) * far[i]), LIFTS[1] * b.L)))
+            ends -= .92 * takes
+
+    def _feet(self, stands: Sequence["_Stand"], spans: Sequence, ways: Mapping, through: Sequence["_Stretch"] = ()) -> dict:
+        """The ways of the feet, through their steps; and how far their heels are up `through` all of it, as far as the legs need that."""
+        out, sign, times = {}, self.frame.sign, [s.m.t for s in stands]
+        for i, (_, _, foot) in enumerate(self.frame.legs):
             its = [x for them in spans[i] for x in them]
             begins = self.start.get((ANSWERS, (foot, "goes x")), 0.0)
-            values = [m.row[ANSWERS, (foot, "goes x")] for m in stands]
-            if times[0] <= 0:
-                begins, values = values[0], values
-            if any(v != self.start.get((ANSWERS, (foot, "goes x")), 0.0) for v in values):
+            values = [sign * s.feet[i] * min(max(s.m.much, 0.0), 1.0) * float(s.m.told.steps[0, i] > 0 and s.m.walks < .5 or not s.m.put[i]) for s in stands]
+            if any(v != begins for v in values):
                 out[ANSWERS, (foot, "goes x")] = _Planted(times, values, spans[i])
             if its:
                 out[ANSWERS, (foot, "goes y")] = _Lifts(its)
                 for c in [c for c in ways if c[0] == foot and (is_place(c[1]) or c[1] == "turn") and not isinstance(ways[c], _Planted)]:
-                    if any(m.m.put[i] for m in stands):
+                    if any(s.m.put[i] for s in stands):
                         out[c] = _Planted(times, [float(ways[c](np.array([t]))[0]) for t in times], spans[i], ways[c], [bool(x) for x in spans[i]])
-            tips = np.array([m.row[ANSWERS, (foot, "tips")] for m in stands])
-            if its or np.ptp(tips) > 1e-6 or tips[0] != self.start.get((ANSWERS, (foot, "tips")), 0.0):
-                lands = [max([t, *(x[1] + .06 for x in them)]) for t, them in zip(times, spans[i])]
-                out[ANSWERS, (foot, "tips")] = _Tips(np.array(lands), tips, its)
+            if through:
+                when = np.concatenate([it.times for it in through])
+                tips = np.concatenate([[self._tips_up(it.b.feet[k, i], it.b.sockets[k, i]) * min(max(m.much, 0.0), 1.0) * float(it.told.bears[k, i]) for k, m in enumerate(it.moments)] for it in through])
+                if its or np.ptp(tips) > 1e-6 or tips[0] != self.start.get((ANSWERS, (foot, "tips")), 0.0):
+                    out[ANSWERS, (foot, "tips")] = _Tips(_line(when, tips), its)
         return out
 
     def _turns(self, keys: Mapping[float, Mapping], stands: Sequence["_Stand"], ways: Mapping) -> dict:
@@ -618,7 +841,7 @@ class _Asked:
         c = self.it._controls.sees, ("number", "turn")
         return self.others.get(c), c
 
-    def _upright(self, ways: Mapping, stands: Sequence["_Stand"]) -> dict:
+    def _upright(self, ways: Mapping, stands: Sequence["_Stand"], through: Sequence["_Stretch"]) -> dict:
         """What takes the body's lean back again, in step with it: arms that hang or point somewhere; and the head, that looks where it looked but for what the work does to it: who pushes with all he has
         has it down between his arms, on the back's line, who hangs in a rope brings it forward, and under a load the chin comes in."""
         s, frame, out = self.s, self.frame, {}
@@ -629,15 +852,13 @@ class _Asked:
         for top, elbow, _ in frame.arms:
             j = top if frame.own else elbow
             out[ANSWERS, (j, "turn")] = _Sum(them, -HANGS * s.side[j])
-        n, t, shares, chins = len(frame.above), [0.0], [], []
-        for m, _, _ in stands:
-            force = (m.told.force[0] * m.told.on[0][:, None]).sum(0) / HARDEST
+        n, t, shares, chins = len(frame.above), [], [], []
+        them_ = [(float(when), m, (it.told.force[k] * it.told.on[k][:, None]).sum(0) / HARDEST) for it in through for k, (when, m) in enumerate(zip(it.times, it.moments))]
+        for when, m, force in them_ or [(0.0, stands[0].m, stands[0].m.force.sum(0) / HARDEST)]:
             push, load = float(np.clip(force[0], -1, 1)), float(np.clip(force[2], 0, 1))
             shares.append(-(UPRIGHT + (PUSHES - UPRIGHT) * push if push > 0 else UPRIGHT - (PULLS - UPRIGHT) * push) / n if n else 0.0)
             chins.append(-frame.sign * LOADED * load * min(m.much, 1.0) / n if n else 0.0)
-            t += [m.t] * (m.t > 0)
-        if len(t) > len(shares):  # the first pose is later than the act begins, and was looked at where that begins
-            t = t[1:]
+            t.append(when)
         for j in frame.above:
             out[ANSWERS, (j, "turn")] = _Sum(them, _line(t, shares), _line(t, chins))
         return out
@@ -702,14 +923,22 @@ class _Later:
 class _Beside:
     """What else of the play the act goes by that works a figure's body out, `[(another act of it or of its head, how many seconds after it that begins)]`; and what comes of that for controls that those move."""
 
-    def __init__(self, acts: Sequence[tuple]):
-        self.acts, self.gives = acts, {}
+    def __init__(self, acts: Sequence[tuple], numbers: Sequence[tuple] = (), goes: tuple | None = None):
+        self.acts, self.gives, self.numbers, self.goes = acts, {}, numbers, goes
+
+    def reads(self, t: float) -> dict:
+        """What is read of the things its hands are on, `t` seconds after the act begins: of values that acts beside it move, and of what else of the play goes on then."""
+        out = {x._rig.value.node.read("value", 0).owner: float(next(iter(w.values()))(np.array([t - at]))[0]) for x, at in self.numbers if (w := {**x._stay, **x._ways})}
+        if self.goes is not None:
+            times, those, values = self.goes
+            out |= {k: float(np.interp(t, times, v)) for k, v in zip(those, values.T)}
+        return out
 
     def of(self, rig) -> list[tuple]:
         return [(x, at) for x, at in self.acts if x._rig._itself is rig]
 
     def times(self, compiler) -> None:
-        for x, _ in self.acts:
+        for x, _ in (*self.acts, *self.numbers):
             if x._cued:
                 x._time_words(compiler)
 
@@ -806,7 +1035,8 @@ class Answers:
         if not (self._answers_now() or answers or any(MUCH in p for p in (*keys.values(), *(p for x, _ in acts for p in x._poses.values())))) or (frame := self._in_space) is None:
             return out(keys, start, **how)
         keys = self._with_works(keys, start)
-        out = out(keys, start, **how)
+        works = {(t, c[1][0]) for t, p in keys.items() for c, v in p.items() if c[0] == ANSWERS and c[1][1] in WORKS and v}
+        out = out(keys, start, **how, **({"loaded": works} if works else {}))
         ways, every, begins = dict(out), dict(keys), dict(how.get("begins") or {})
         for x, at in beside.acts if beside is not None else ():
             its = {c: _Later(w, at) for c, w in {**x._stay, **x._ways}.items() if not is_answer(c)}
@@ -820,25 +1050,48 @@ class Answers:
             ways = {**its, **ways}
         if not any(map(_asks, ways)):
             return out
-        got = _Asked(self, frame, start, {**how, "begins": begins}, answers).ways(every, ways)
+        got = _Asked(self, frame, start, {**how, "begins": begins}, answers, beside).ways(every, ways)
         if beside is not None:
             beside.gives = {c: w for c, w in got.items() if c[0] != ANSWERS and c not in out}
         return {**out, **{c: w for c, w in got.items() if c[0] == ANSWERS or c in out or not (beside is not None and c in ways)}}
 
     def _acts_with(self, act, state):
         """Of the acts that a play has of a figure the first that begins works out what the body does for all of them, and for what its head does."""
-        from .acting import Act
+        from .acting import Act, _Number
 
+        if not (self._answers_now() or act._how.get(ANSWERS) or any(MUCH in p for p in act._poses.values())) and not any(
+                MUCH in p for x, *_ in state.acts_with(act) if isinstance(x, Act) for p in x._poses.values()):
+            return None
         it, face, them = self._itself, self._looks(), []
         for x, over, at, _ in state.acts_with(act):
             if not over and isinstance(x, Act) and (whose := getattr(x._rig, "_itself", None)) is not None and (whose is it or face is not None and whose is face._itself):
                 them.append((x, at))
-        if not them or not (self._answers_now() or act._how.get(ANSWERS) or any(MUCH in p for x in (act, *(x for x, _ in them)) for p in x._poses.values())):
+        numbers = [(x, at) for x, over, at, _ in state.acts_with(act) if not over and isinstance(x, Act) and isinstance(x._rig, _Number)]
+        goes = self._goes_beside(act, state, numbers)
+        if not them and goes is None and not (numbers and self._on_things(act)):
             return None
         for x, at in them:
             if isinstance(led := x._how.get("beside"), _Beside) and any(y is act for y, _ in led.acts):
                 return _Led(led, -at)
-        return _Beside(them)
+        return _Beside(them, numbers, goes)
+
+    def _on_things(self, act) -> list:
+        """What moves of the places that its hands and feet are put at in an act, or are at as that begins."""
+        said = (*(c for p in act._poses.values() for c in p), *self._itself._said)
+        return list(dict.fromkeys(v for c in said if isinstance(c[1], tuple) and c[1][0] == "on" and isinstance(c[1][1], Follow) for v in c[1][1].point if isinstance(v, X.Expr)))
+
+    def _goes_beside(self, act, state, numbers: Sequence[tuple]) -> tuple | None:
+        """How the things that its hands are on go meanwhile by what else the play does with them, `(the seconds, what is read of them, its values)`; None where nothing does."""
+        if not (points := self._on_things(act)):
+            return None
+        reads = [e for e in leaves_of(points) if e.op == X.Op.Read]
+        begins, nodes, by = state.times(act)[0], goes_with(points), _Beside((), numbers)
+        times, values, goes = np.arange(0.0, act._whole + RESTS, 1 / EACH), [], False
+        for t in times.tolist():
+            with state.meanwhile(begins + t, nodes) as moves:
+                values.append(now(reads, "what a hand is on", later=t, instead=by.reads(t)))
+                goes = goes or "moved" in moves
+        return (times, [e.owner for e in reads], np.array(values)) if goes and reads else None
 
     # -- in a frame -------------------------------------------------------------------------
     def _with_answers(self, posed: dict) -> dict:
@@ -887,6 +1140,15 @@ def _smooth(u: float) -> float:
 
 def _still(v: float) -> Way:
     return Way(np.zeros(1), np.array([float(v)]), np.zeros(1))
+
+
+def _strong(ramps: Sequence[tuple], t: np.ndarray) -> np.ndarray:
+    """A force at some seconds, that comes to others through `ramps`, `(from when, until when, from then on what)`."""
+    out, was = np.tile(ramps[0][2], (len(t), 1)), ramps[0][2]
+    for a, b, to in ramps[1:]:
+        u = np.clip((t - a) / max(b - a, 1e-6), 0.0, 1.0)
+        out, was = out + (u * u * (3 - 2 * u))[:, None] * (to - was), to
+    return out
 
 
 def _line(times: Sequence[float], values: Sequence[float]) -> Way:
@@ -951,16 +1213,9 @@ class _Lifts:
 class _Tips:
     """How far a heel is up: as the poses have it, and on the way of a step, which pushes off from the ball."""
 
-    def __init__(self, times: np.ndarray, values: np.ndarray, steps: Sequence[tuple]):
-        x, y = [0.0], [values[0]]
-        for t, v in zip(times[1:], values[1:]):
-            if v != y[-1]:
-                begins = max(t - .30, x[-1] + 1e-3)
-                x += [begins, max(t, begins + 1e-3)]
-                y += [y[-1], v]
-        x, y = np.array(x), np.array(y)
-        self.way, self.steps, self.first = Way(x, y, _slopes(x, y)), steps, None
-        self.times = np.unique(np.concatenate([x, *[np.linspace(a - .08, b, 6) for a, b, *_ in steps]]).clip(0.0))
+    def __init__(self, way: Way, steps: Sequence[tuple]):
+        self.way, self.steps, self.first = way, steps, None
+        self.times = np.unique(np.concatenate([way.times, *[np.linspace(a - .08, b, 6) for a, b, *_ in steps]]).clip(0.0))
         self.values = np.asarray(self(self.times))
 
     def __call__(self, t):
