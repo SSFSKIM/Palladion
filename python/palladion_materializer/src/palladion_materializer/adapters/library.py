@@ -60,6 +60,9 @@ class PolyHaven:
             raise NotCreated(f"Poly Haven can't be asked now: {e}") from None
         of = files.get("gltf") if isinstance(files, dict) else None
         if not of:
+            if isinstance(files, dict) and (other := sorted({"blend", "fbx", "usd"} & files.keys())):
+                raise NotCreated(f"Poly Haven has {piece!r} as {', '.join(other)}, not glTF. Choose a piece with a glTF download, "
+                                 'or export it as a GLB and give the thing mesh="piece.glb" instead of library=')
             raise NotCreated(f"Poly Haven's {piece!r} is no model (its materials and skies come by another way)")
         size = call.spec.get("resolution", "2k")
         if size not in of:

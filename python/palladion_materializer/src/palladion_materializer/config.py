@@ -5,6 +5,7 @@
     {
       "accounts": {"elevenlabs": "studio", "openrouter": "main"},
       "credentials": {"openrouter": "<key file>", "elevenlabs": "<key file>"},
+      "secrets": "<folder>",
       "relay": {"url": "https://palladion-relay.<subdomain>.workers.dev", "token_file": "<file>"},
       "remote": {"kind": "s3", "bucket": "palladion-blobs", "endpoint": "https://…",
                  "region": "auto", "access_key_id_file": "…", "secret_access_key_file": "…"},
@@ -16,16 +17,20 @@
 (``endpoint_file`` may stand for ``endpoint``.) A provider's adapter is registered
 only when its key file is configured (``credentials``, or
 ``PALLADION_<PROVIDER>_KEY_FILE``); keys are read from the file at each use. The
-relay: ``PALLADION_RELAY_URL`` and ``PALLADION_RELAY_TOKEN_FILE``.
+services that make meshes have keys with names of their own, HI3D_ACCESS_KEY and
+HI3D_SECRET_KEY, TRIPO_API_KEY: each is read from the environment, else from the file
+of that name in ``secrets`` (or ``PALLADION_SECRETS``). The relay: ``PALLADION_RELAY_URL`` and ``PALLADION_RELAY_TOKEN_FILE``.
 
 ``card`` is the machine for the models that we run ourselves (``adapters.open_models``; without it they aren't offered).
 ``reach`` is ``null`` for this machine; ``folder`` is where the models and the jobs lie there (``palladion-materializer
-card setup`` fills it, about 26 GB); ``per_hour`` and ``unit`` are the machine's price, from which each job's cost is
+card setup`` fills it, about 48 GB); ``per_hour`` and ``unit`` are the machine's price, from which each job's cost is
 booked. A lane is one way of getting at the card, with one worker at most: for which ``kinds``, the command line that
 ``run`` puts before it (a queue's, or nothing), how many ``minutes`` it lasts at most, all told (a job that
 isn't done by then is stopped and fails; a mesh takes 2 to 4), and how many GB of the card it may take
-(``card_gb``, a decimal string or a whole number; all of it when unsaid). ``run``, ``minutes`` and ``card_gb`` beside the others, without ``lanes``, are one
-lane for everything. ``idle_s`` (20) is how long a worker waits for more work, ``poll_s`` (3) how often a job is asked after.
+(``card_gb``, a decimal string or a whole number; all of it when unsaid). A queue that asks for the machine's own memory
+is told 24 GB for ``image``: that is what the model holds there that takes the light out of a picture. ``run``,
+``minutes`` and ``card_gb`` beside the others, without ``lanes``, are one lane for everything. ``idle_s`` (20) is how
+long a worker waits for more work, ``poll_s`` (3) how often a job is asked after.
 
 ``remote`` may also be ``{"kind": "dir", "path": "…"}``. The environment overrides
 the file: ``PALLADION_REMOTE`` is ``file:///path``, ``s3://bucket`` (with
@@ -91,6 +96,16 @@ class Config:
     credentials: Mapping[str, str] = field(default_factory=dict)  # provider -> key file
     relay: Mapping[str, str] | None = None  # {"url", "token_file"}
     card: Card | None = None
+    secrets: Path | None = None  # the folder where a key lies as a file of its name
+
+    def secret(self, name: str) -> str | None:
+        """A key by its name, read when it is used."""
+        if value := os.environ.get(name, "").strip():
+            return value
+        try:
+            return (self.secrets / name).read_text().strip() or None if self.secrets else None
+        except OSError:
+            return None
 
     def account_label(self, provider: str) -> str | None:
         """``"<provider>:<label>"`` when a label is configured."""
@@ -130,6 +145,9 @@ def load_config(home: str | os.PathLike[str] | None = None, env: Mapping[str, st
     for var, value in env.items():
         if var.startswith("PALLADION_") and var.endswith("_KEY_FILE") and value and not var.startswith("PALLADION_S3_"):
             credentials[var[len("PALLADION_"):-len("_KEY_FILE")].lower()] = value
+    secrets = env.get("PALLADION_SECRETS") or doc.get("secrets")
+    if secrets is not None and not isinstance(secrets, str):
+        raise ConfigError(f"{path}: secrets is the folder where keys lie as files of their names")
     relay = doc.get("relay")
     if relay is not None and not (isinstance(relay, dict) and set(relay) == {"url", "token_file"}):
         raise ConfigError(f"{path}: relay is {{\"url\", \"token_file\"}}")
@@ -137,7 +155,7 @@ def load_config(home: str | os.PathLike[str] | None = None, env: Mapping[str, st
         relay = {"url": env["PALLADION_RELAY_URL"], "token_file": env.get("PALLADION_RELAY_TOKEN_FILE") or (relay or {}).get("token_file", "")}
         if not relay["token_file"]:
             raise ConfigError("PALLADION_RELAY_URL needs PALLADION_RELAY_TOKEN_FILE")
-    return Config(home=home, accounts=dict(accounts), remote=remote, credentials=credentials, relay=relay,
+    return Config(home=home, accounts=dict(accounts), remote=remote, credentials=credentials, relay=relay, secrets=Path(secrets).expanduser() if secrets else None,
                   card=_card(doc["card"], str(path)) if doc.get("card") is not None else None)
 
 
