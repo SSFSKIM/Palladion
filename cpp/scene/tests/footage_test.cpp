@@ -1,9 +1,11 @@
 // Footage in a frame's description (package.fbs Footage): the picture a frame shows is its opening's, whatever the shutter's
-// step; a generated clip keeps its slot's clock and lets the rest of the film stand still.
+// step; a generated clip keeps its slot's clock and lets the rest of the film stand still. And a picture that is a file.
+#include <algorithm>
 #include <cmath>
 
 #include "corpus.h"
 #include "palladion/ir/footage.h"
+#include "palladion/ir/picture_file.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -54,6 +56,45 @@ TEST(SceneFootage, AFrameShowsThePictureOfItsOpening) {
     for (const Hash& h : all) EXPECT_EQ(clip.frame_of(h), 30 + f / 2) << "frame " << f;
     EXPECT_EQ(pictures(o, f, {}).front(), all.front()) << f;
   }
+}
+
+TEST(ScenePictureFile, AFrameIsNamedByTheFileItsPartAndWhoReadsIt) {
+  const auto made = [](std::uint8_t blob, std::uint32_t wide) {
+    Package s(24);
+    Spans span{s, {}};
+    const auto n = s.path(0, unit_square());
+    styled(s, n);
+    for (int k = 0; k < 3; ++k) s.blob("picture");
+    s.paint_with(n, true, s.image_paint(eval::test::image_file(wide, 2, blob, true)), S::PaintUnit::Box);
+    span.finish(2);
+    return build(s);
+  };
+  const auto one = made(1, 4), other = made(2, 4), part = made(1, 3);
+  ASSERT_TRUE(one && other && part);
+  expect_same("a picture that is a file", *one);
+  ir::Diagnostics d;
+  const auto named = [&](const Built& b) {
+    const auto o = OpenedScene::open(b.file, d);
+    Worker w(o);
+    const auto frame = w.describe(0, {}, d);
+    EXPECT_TRUE(frame) << messages(d);
+    return std::pair(frame, o);
+  };
+  const auto [frame, scene] = named(*one);
+  ASSERT_TRUE(frame);
+  EXPECT_NE(frame->digest, named(*other).first->digest);
+  EXPECT_NE(frame->digest, named(*part).first->digest);
+  const Draw2& draw = *frame->overlay[0]->draws[0];
+  ASSERT_TRUE(draw.picture);
+  const auto resource = std::ranges::find_if(one->container->resources, [&](const auto& r) { return ir::picture_file_name(r.hash) == draw.picture->image; });
+  ASSERT_NE(resource, one->container->resources.end());
+  EXPECT_TRUE(scene->evaluator().resource(draw.picture->image));
+  // Another reader is another picture, by which the draw and with it the frame are named.
+  Draw2 again = draw;
+  auto use = std::make_shared<PictureUse>(*draw.picture);
+  use->image = ir::picture_file_name(resource->hash, ir::kPictureReader + 1);
+  again.picture = use;
+  EXPECT_NE(draw2_hash(again), draw2_hash(draw));
 }
 
 TEST(SceneFootage, ATurnedFilesPictureIsAsLargeAsItIsUpright) {

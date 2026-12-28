@@ -2,6 +2,7 @@
 // and their order. The words are layer_layout.h's; `products` holds where each of the step's layers is.
 #pragma once
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
+#include "layer_cell.slang"
 
 float4 layerWide(uint2 c) { return float4(float(c.x & 0xFFFFu), float(c.x >> 16), float(c.y & 0xFFFFu), float(c.y >> 16)); }
 float4 layerBytes(uint c) { return float4(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u), float(c >> 24)); }
@@ -43,7 +44,6 @@ float4 layerSides(float4 c[8], LayerSpan of) {
     return layerHeld(t[0], t[1], t[2], t[3], t[4], of.e) - layerHeld(c[0], c[1], c[2], c[3], c[4], of.s);
 }
 uint layerPlace(int c) { return uint(clamp(c + LAYER_BORDER, 0, LAYER_PITCH - 1)); }  // of a cell in its line, from the first of the border
-uint2 layerPairs(uint c) { return uint2(c & 0x00FF00FFu, (c >> 8) & 0x00FF00FFu); }  // r and b, g and a
 float2 layerIn(float2 v) { return clamp(v, float2(0.0f), float2(1.0f)); }
 float2 layerLine(float2 t) { return 0.25f * (t * t - t); }
 float2 layerUnder(float2 x) { return (layerIn(x + 0.5f) + layerLine(layerIn(x + 1.5f))) - layerLine(layerIn(x - 0.5f)); }
@@ -82,12 +82,12 @@ float4 layerIn<let TURNS : bool>(uint4* place, uint word, uint* w, float2 q) {
             [ForceUnroll] for (int k = 0; k < 8; ++k) cols[k] = rows[k] = uint2(0u);
             [ForceUnroll] for (int k = 0; k < 8; ++k) {
                 const bool core = k >= 2 && k < 6;  // each index from the first word on: below zero an L4 read elsewhere
-                const uint col = layerPlace(x.first - 2 + k), row = layerPlace(y.first - 2 + k) * LAYER_PITCH;
+                const uint col = layerPlace(x.first - 2 + k), row = layerPlace(y.first - 2 + k);
                 [ForceUnroll] for (uint o = 0u; o < 4u; ++o) {
-                    const uint2 c = layerPairs(cells[row + layerPlace(x.first) + o]);
+                    const uint2 c = layerCellPairs(word, cells, layerPlace(x.first) + o, row);
                     rows[k] += x.w[o] * c;
                     if (core) cols[o + 2] += y.w[k - 2] * c;
-                    else cols[k] += y.w[o] * layerPairs(cells[(layerPlace(y.first) + o) * LAYER_PITCH + col]);
+                    else cols[k] += y.w[o] * layerCellPairs(word, cells, col, layerPlace(y.first) + o);
                 }
             }
             const float4 unit = layerWide(ends.zw) * (1.0f / 65280.0f);
@@ -110,7 +110,7 @@ float4 layerIn<let TURNS : bool>(uint4* place, uint word, uint* w, float2 q) {
                     const float2 two = layerWeight(float2(axis.x * o.x + axis.y * o.y, axis.x * o.y - axis.y * o.x), half_);
                     const float one = two.x * two.y;
                     sum += one;
-                    v += one * layerBytes(cells[(b + LAYER_BORDER) * LAYER_PITCH + a + LAYER_BORDER]);
+                    v += one * layerBytes(layerCell(word, cells, uint(a + LAYER_BORDER), uint(b + LAYER_BORDER)));
                 }
             v = layerWide(ends.xy) + ((v * inverse(sum)) * layerWide(ends.zw)) * (1.0f / 255.0f);
         }

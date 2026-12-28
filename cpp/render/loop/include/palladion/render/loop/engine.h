@@ -564,7 +564,8 @@ class Engine {
   // Under eM_: whether the frame's unit may write a product the attempt publishes (EngineOptions::hostProducts).
   bool mayHost(const AttRt& a, Key key, bool permitted = false) const;
   void dropWants(JobRt& j, const Where& at);  // under eM_
-  void trimKept();                            // under eM_
+  void mayAsk(JobRt& j, std::size_t products);  // under eM_: sets the job's `asks`
+  void trimKept();                              // under eM_
 
   gpu::Device& dev_;
   EngineOptions options_;
@@ -642,10 +643,12 @@ class Engine {
     std::uint32_t before = 0;
   };
   std::multimap<Key, Want> wants_;  // the products each described position not yet committed can ask for
-  // Products kept of late and who kept them, oldest first: as many as this, or twice what the described positions can ask
-  // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a
-  // shot: a second render of it would then publish every view.
+  // Products kept of late and who kept them, oldest first: as many as this, or twice what the live jobs' whole windows can
+  // ask for, whichever is more, so a product held across frames is found again when its next position asks. By what the
+  // windows can hold and not what is described at the time, or a film whose descriptions come late would draw more. Not as
+  // long as a shot: a second render of it would then publish every view.
   static constexpr std::size_t kKeptBefore = 64;
+  std::size_t windowAsks_ = 0;  // over the live jobs: positions described at once times JobRt::asks
   struct KeptBefore {
     Key key = 0;
     Where at;
