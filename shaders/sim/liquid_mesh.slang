@@ -12,40 +12,89 @@ uint* lone() { return G.key; }
 float hair() { return .1 * G.h; }
 static const uint kBall = 18, kBallFaces = 32;
 
+/// The longest way of what lies about a middle, by its six sums of products: x x, y y, z z, x y, x z, y z. Returned is how much it is a line: 1 one, 0 a sheet or a ball.
+float longest(float c[6], out float3 e) {
+    const float3 X = float3(c[0], c[3], c[4]), Y = float3(c[3], c[1], c[5]), Z = float3(c[4], c[5], c[2]);
+    e = c[0] >= c[1] && c[0] >= c[2] ? X : c[1] >= c[2] ? Y : Z;
+    for (int k = 0; k < 12; k++) {
+        const float l = length(e);
+        if (!(l > 1e-12)) { e = float3(0, 0, 1); return 0; }
+        e /= l;
+        e = float3(dot(X, e), dot(Y, e), dot(Z, e));
+    }
+    const float l = length(e);
+    if (!(l > 1e-12)) { e = float3(0, 0, 1); return 0; }
+    e /= l;
+    return saturate((1.7 - (c[0] + c[1] + c[2] - l) / l - 1) / .4);
+}
 /// Which particles fly alone: too small for the surface's places, and too few to have a skin together. And where those that fly together are
-/// drawn, into the other half of the particles: nearer to the middle of those about them, so that a sheet of them is one sheet and no rubble.
+/// drawn, into the other half of the particles, with `free` over 0 for each that is drawn so: nearer to the middle of those about them, so that a sheet of them is one sheet and no rubble; and
+/// where they are a line, each as a piece of it (`c`: from it to both of its ends), half the way to the next, so that a thread is one thread and no beads.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint i = inRows(gid.xy) * 64 + li;
     if (i >= G.particles) return;
     const Particle p = parts(0)[i];
-    lone()[i] = 0, parts(1)[i].x = p.x;
-    if (p.free < .01) return;
+    lone()[i] = 0, parts(1)[i].x = p.x, parts(1)[i].free = p.free;
+    for (uint k = 0; k < 6; k++) parts(1)[i].c[k] = 0;
     const float3 x = of(p.x);
-    const float R = 1.5 * G.h;
-    const int3 c0 = int3(floor(x / G.h - .5));
-    const uint slot = min(slotAt(0, 0, int3(floor(x / (4 * G.h)))), G.flows - 1), mask = nearOf(0, x), w = G.steps;
+    // A thread that is liquid may still be thinner than the surface's places can show.
+    const bool within = p.free < .01;
+    if (within && (!ropes() || at(0, 3, x, nearOf(0, x), G.steps, 3 * G.h) < -.45 * G.h)) return;
+    const float R = 1.5 * G.h, L = (ropes() ? 2.5 : 1.5) * G.h;  // a thread of honey holds together further
+    const int3 lo = int3(floor((x - L) / G.h)), wide = int3(floor((x + L) / G.h)) - lo + 1;
+    const uint slot = min(slotAt(0, 0, int3(floor(x / (4 * G.h)))), G.flows - 1), mask = nearOf(0, x), w = G.steps, cells = wide.x * wide.y * wide.z;
     const int3 base = place(bricks(0)[slot]) * 4;
-    const bool wall = mask != 0 && wallFar(mask, w, x) < R;
-    int n = -1, many = -1, mass = 0;
-    int3 lean = 0;
-    [loop] for (int k = 0; k < 64; k++) {
-        const int3 c = c0 + int3(k & 3, k >> 2 & 3, k >> 4) - 1;
+    const bool wall = mask != 0 && wallFar(mask, w, x) < L;
+    int n = -1, many = -1, mass = 0, all = 0;
+    int3 lean = 0, middle = 0, squares = 0, mixed_ = 0;
+    [loop] for (uint k = 0; k < cells; k++) {
+        const int3 c = lo + int3(k % wide.x, k / wide.x % wide.y, k / (wide.x * wide.y));
         const uint q = beside4(slot, c - base);
         if (q >= G.flows) continue;
         const uint e = q * 64 + in4(c);
         [loop] for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
-            const float3 y = of(parts(0)[j].x), d = (y - x) / R;
-            const float g = dot(d, d);
-            if (g >= 1 || (wall && parted(mask, w, x, y))) continue;
+            const float3 y = of(parts(0)[j].x), d = (y - x) / R, o = (y - x) / L;
+            const float g = dot(d, d), far = dot(o, o);
+            if (far >= 1 || (wall && parted(mask, w, x, y))) continue;
+            const float f = (1 - far) * 65536;
+            all += int(f), middle += int3(round(o * f)), squares += int3(round(o * o * f)), mixed_ += int3(round(float3(o.x * o.y, o.x * o.z, o.y * o.z) * f));
+            if (g >= 1) continue;
             const float m = (1 - g) * (1 - g) * 65536;
             if (g < .2844444) n++;
             many++, mass += int(m), lean += int3(round(d * m));
         }
     }
-    if (p.free >= .99 && n < 3) { lone()[i] = 1; return; }
-    float3 by = float3(lean) / float(max(mass, 1)) * R * (.9 * p.free * saturate((many - 4) / 12.));
+    if (p.free >= .99 && n < 3 && !ropes()) { lone()[i] = 1; return; }
+    // Along the line that they lie in, how far the next is on either side.
+    const float3 mid = float3(middle) / float(max(all, 1)), sq = float3(squares) / float(max(all, 1)) - mid * mid, mx = float3(mixed_) / float(max(all, 1)) - float3(mid.x * mid.y, mid.x * mid.z, mid.y * mid.z);
+    const float c6[6] = { sq.x, sq.y, sq.z, mx.x, mx.y, mx.z };
+    float3 way;
+    const float line = longest(c6, way);
+    float up = L, down = L;
+    if (line > 0)
+        [loop] for (uint k = 0; k < cells; k++) {
+            const int3 c = lo + int3(k % wide.x, k / wide.x % wide.y, k / (wide.x * wide.y));
+            const uint q = beside4(slot, c - base);
+            if (q >= G.flows) continue;
+            const uint e = q * 64 + in4(c);
+            [loop] for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
+                const float3 y = of(parts(0)[j].x), d = y - x;
+                const float t = dot(d, way);
+                if (j == i || length(d - way * t) > .7 * abs(t) || (wall && parted(mask, w, x, y))) continue;
+                if (t > 0) up = min(up, t); else down = min(down, -t);
+            }
+        }
+    if (p.free >= .99 && n < 3 && up >= L && down >= L) { lone()[i] = 1; return; }
+    if (within) {
+        if (line <= 0) return;
+        parts(1)[i].free = line;
+        InterlockedAdd(G.tally[slot], 1);
+    }
+    const float3 ends = way * line;
+    const float a = -.5 * down * saturate(5 * (1 - down / L)), b = .5 * up * saturate(5 * (1 - up / L));
+    float3 by = float3(lean) / float(max(mass, 1)) * R * (.9 * max(p.free, line) * (ropes() ? saturate(many / 6.) : saturate((many - 4) / 12.)));
     by *= min(1, .5 * G.h / max(length(by), 1e-9));
     float3 y = x + by;
     if (wall) {
@@ -53,6 +102,7 @@ void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         if (parted(mask, w, x, y)) y = x;
     }
     parts(1)[i].x = to(y);
+    for (uint k = 0; k < 3; k++) parts(1)[i].c[k] = ends[k] * a, parts(1)[i].c[3 + k] = ends[k] * b;
 }
 
 /// The liquid's shape at the surface's places: in its surface, and no further into a wall than a hair. At the rim of all bricks there is none, so

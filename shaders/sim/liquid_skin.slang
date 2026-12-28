@@ -92,10 +92,13 @@ void hangs(int3 n0, uint seen, out uint64_t s[6]) {
         s[4] |= s[3] & t[15], s[5] |= s[4] & t[16], s[1] |= s[2] & t[13], s[0] |= s[1] & t[12];
     }
 }
-/// A particle to the places of a brick in its reach. `u`: where it is, in places from the brick's first; y: in metres.
-void bring(uint slot, Brick b, float3 y, float3 u) {
+/// A particle to the places of a brick in its reach. `u`: where it is, in places from the brick's first; y: in metres; from, way: where the piece of a
+/// thread begins that it is, from it, and to its end, in places.
+void bring(uint slot, Brick b, float3 y, float3 u, float3 from, float3 way) {
     const float R = 1.5 * G.h;
-    const int3 lo = max(int3(ceil(u - 3)), 0), hi = min(int3(floor(u + 3)), 7);
+    const float3 u0 = u + from, u1 = u0 + way;
+    const float along2 = dot(way, way);
+    const int3 lo = max(int3(ceil(min(u0, u1) - 3)), 0), hi = min(int3(floor(max(u0, u1) + 3)), 7);
     if (any(hi < lo)) return;
     int3 n0 = 0;
     uint64_t hang[6];
@@ -103,7 +106,7 @@ void bring(uint slot, Brick b, float3 y, float3 u) {
     if (wall) { const Eight eight = about(0, 3, y, b.near, G.steps); n0 = eight.n0 - place(b) * 8; hangs(n0, eight.seen, hang); }
     for (int z = lo.z; z <= hi.z; z++) for (int w = lo.y; w <= hi.y; w++) for (int v = lo.x; v <= hi.x; v++) {
         const uint to_ = in8(int3(v, w, z));
-        const float3 d = (u - float3(v, w, z)) / 3;  // by its reach
+        const float3 off = u0 - float3(v, w, z), d = (along2 > 0 ? off + way * saturate(-dot(off, way) / along2) : off) / 3;  // by its reach
         const float g = dot(d, d);
         if (g >= 1 || gHow[to_] == 0) continue;
         // No wall is between them where none is as near to the one as the other is.
@@ -123,7 +126,7 @@ float mended(uint slot, Brick b, int3 l, bool some) {
     const float a = phi(0)[k], R = 1.5 * G.h;
     if ((how & ALL_WALL) != 0) return a;
     if (some && gHow[li] != 0 && gMass[li] > 0) {
-        const float m = float(gMany[li]), r1 = G.h * pow(.2387324 / G.ppc, 1. / 3);
+        const float m = float(gMany[li]), r0 = G.h * pow(.2387324 / G.ppc, 1. / 3), r1 = P.b != 0 && ropes() ? max(r0, .4 * G.h) : r0;  // no thread is thinner than the places can show
         const float skin = length(float3(gLean[3 * li], gLean[3 * li + 1], gLean[3 * li + 2])) / float(gMass[li]) * R - r1 * (1 + .15 * min(1, m / 8.));
         if ((P.b != 0 || m > G.dense * 4.18879 * G.ppc) && skin < a) return skin;
     }
@@ -164,15 +167,18 @@ void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint i0 : SV_Gro
                 for (uint k = 0; k < 3; k++) if ((t >> k & 1) != 0) InterlockedOr(gTied[k * 128 + (i >> 5)], 1u << (i & 31));
             }
         GroupMemoryBarrierWithGroupSync();
-        for (int half = 0; half < 2; half++) {
-            const int3 c = int3(l) + int3(0, 0, 4 * half) - 2;
+        const int rim = P.b != 0 && ropes() ? 3 : 2, wide = 4 + 2 * rim;  // a piece of a thread reaches further
+        for (int i = i0; i < wide * wide * wide; i += 256) {
+            const int3 c = int3(i % wide, i / wide % wide, i / (wide * wide)) - rim;
             const uint q = beside4(slot, c);
             if (q >= G.flows) continue;
             const uint e = q * 64 + in4(c);
             for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
-                if (parts(0)[j].free < .01 || (P.b != 0 && G.key[j] != 0)) continue;  // one that flies alone is drawn as a ball
+                if ((P.b != 0 ? parts(1) : parts(0))[j].free < .01 || (P.b != 0 && G.key[j] != 0)) continue;  // one that flies alone is drawn as a ball
                 const float3 y = of(P.b != 0 ? parts(1)[j].x : parts(0)[j].x);
-                bring(slot, b, y, y / (.5 * G.h) - .5 - float3(place(b) * 8));
+                const Particle to_ = parts(1)[j];
+                const float3 low = P.b != 0 ? float3(to_.c[0], to_.c[1], to_.c[2]) : 0, high = P.b != 0 ? float3(to_.c[3], to_.c[4], to_.c[5]) : 0;
+                bring(slot, b, y, y / (.5 * G.h) - .5 - float3(place(b) * 8), low / (.5 * G.h), (high - low) / (.5 * G.h));
             }
         }
         GroupMemoryBarrierWithGroupSync();

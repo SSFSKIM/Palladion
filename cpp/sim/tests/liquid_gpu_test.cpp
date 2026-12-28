@@ -269,9 +269,9 @@ TEST(Liquid, ATapGivesAsMuchAsComesThroughItsMouth) {
 }
 
 /// A tap alone, over nothing: in one go and stopped again and again the same. What is drawn at each moment.
-std::vector<LiquidMesh> alone(gpu::Device& d, std::uint32_t steps, const std::function<LiquidFlow(std::uint32_t)>& flow) {
+std::vector<LiquidMesh> alone(gpu::Device& d, std::uint32_t steps, const std::function<LiquidFlow(std::uint32_t)>& flow, double radius = .02, double thick = 0) {
   Liquid l;
-  l.cell = kCell, l.steps = steps, l.taps = {{.radius = .02}};
+  l.cell = kCell, l.steps = steps, l.taps = {{.radius = float(radius)}}, l.thick = thick, l.tension = thick > 0 ? .06 : 0;
   const auto plan = liquid_plan(l, [flow](std::uint32_t n) {
     LiquidGiven g;
     g.flows = {flow(n)};
@@ -310,6 +310,42 @@ TEST(Liquid, ATapThatIsFlungLosesNothing) {  // open for one step alone, and goi
   });
   EXPECT_EQ(meshes[1].faces.size(), 1u);
   EXPECT_NEAR(held(meshes.back()), M_PI * .02 * .02 * .8 / 24 * 1e3, .4 * M_PI * .02 * .02 * .8 / 24 * 1e3);
+}
+
+/// What hangs together, each from where down to where, the highest first.
+std::vector<std::pair<float, float>> pieces(const LiquidMesh& m) {
+  std::vector<std::uint32_t> to(m.points.size());
+  for (std::uint32_t i = 0; i < to.size(); ++i) to[i] = i;
+  const auto first = [&](std::uint32_t i) { while (to[i] != i) i = to[i] = to[to[i]]; return i; };
+  for (const auto& f : m.faces)
+    for (int k = 0; k < 2; ++k) to[first(f[k])] = first(f[k + 1]);
+  std::map<std::uint32_t, std::pair<float, float>> by;
+  for (const auto& f : m.faces)
+    for (const std::uint32_t i : f) {
+      const float z = m.points[i].x[2];
+      auto& p = by.try_emplace(first(i), z, z).first->second;
+      p = {std::max(p.first, z), std::min(p.second, z)};
+    }
+  std::vector<std::pair<float, float>> out;
+  for (const auto& [_, p] : by) out.push_back(p);
+  std::ranges::sort(out, std::greater{});
+  return out;
+}
+TEST(Liquid, AThreadOfHoneyIsOneHoweverThin) {  // as wide as a cell where it begins, and five times as fast at its end
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const auto meshes = alone(*d, 8, [](std::uint32_t) {
+    LiquidFlow f;
+    f.pose.at0 = f.pose.at1 = tipped(0, 0, 0, .4), f.v0 = f.v1 = {0, 0, -.8f}, f.open0 = f.open1 = 1;
+    return f;
+  }, .005, 20);
+  for (const LiquidMesh& m : meshes) {
+    std::printf("[liquid] a thread of honey: %.4f litres drawn; from down to:", held(m));
+    for (const auto& [from, to] : pieces(m)) std::printf(" %.3f %.3f,", from, to);
+    std::printf("\n");
+  }
+  const auto last = pieces(meshes.back());
+  EXPECT_LE(last.size(), 2u);
+  EXPECT_LT(last.at(0).second, -.2);
 }
 
 TEST(Liquid, NothingHangsOnWhatTheMemoryHeld) {
