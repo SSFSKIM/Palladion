@@ -700,6 +700,14 @@ float2 wayOver(Found f) {
     PoseRows* rows = rowsOf(posedOf(0u).posed);
     return goes(poseAt(rows, f.set, 1.0), f.at, f.z).xy - goes(poseAt(rows, f.set, 0.0), f.at, f.z).xy;
 }
+// Of a pixel in which something is seen that a nearer thing leaves free: it shows as fast as that goes. `shown`: whether some of it is
+// display-referred, of which one read a moment leaves a comb where that goes far, as expose() has it.
+void leftFree(ViewRef r, float2 at, float interval, bool shown, inout Exposure sum) {
+    const float goes = length(r.motion0.Load(clamped(at)));
+    sum.parted = true;
+    sum.way = max(sum.way, goes / (r.time.z - r.time.y));
+    if (kTwoLights && shown && g.p->slow > 0.0 && interval * goes > kFarWay * g.p->unit) sum.missed = true;
+}
 // Adds a pixel's light at the moment t, or that of its place `of`, as shutter.slang's lightAt. Always true.
 bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {
     const ViewRef r = g.views[k];
@@ -739,7 +747,7 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         float3 d;
         placeLight<kind == GLASS>(k, m, starts, t, lasts, float2(0), c, d);
         gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
-        sum.way = max(sum.way, length(r.motion0.Load(clamped(at))) / (r.time.z - r.time.y));  // it shows as fast as that leaves it free
+        leftFree(r, at, interval, any(c.xyz > 0.01), sum);
         return true;
     }
     if (m.seen == k && abs(t - r.time.x) * starts.apart >= together()) {
@@ -747,8 +755,7 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         float3 d;
         if (freeLight<kind == GLASS>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kAll), posedOf(k), m, at, t, c, d)) {
             gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
-            sum.parted = true;
-            sum.way = max(sum.way, length(r.motion0.Load(clamped(at))) / (r.time.z - r.time.y));
+            leftFree(r, at, interval, any(c.xyz > 0.01), sum);
             return true;
         }
     }
