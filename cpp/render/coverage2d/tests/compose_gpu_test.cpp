@@ -683,7 +683,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   for (const auto [front, bright] : {std::pair{true, false}, {false, false}, {true, true}, {false, true}}) {
     test::PicturesWorld world(*d, front ? fronted() : records());
     std::map<std::string, size_t> by;
-    size_t pictures = 0, parts = 0, wrong = 0;
+    size_t pictures = 0, parts = 0, wrong = 0, above = 0;
     std::string first;
     for (size_t at = 0; at < all.size(); at += 7) {
       const std::span<const Input> some = std::span(all).subspan(at, std::min<size_t>(7, all.size() - at));
@@ -699,7 +699,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       };
       const auto store = std::make_shared<LayerStore>();
       const auto drawn = DrawnLayers::make(list, any, store->cells());
-      if (bright) EXPECT_TRUE(drawn->above());
+      above += drawn->above();
       const auto got = test::run_pictures(world, drawn, any, store);
       ASSERT_EQ(got.error, "") << some[0].name;
       ++by[got.member], parts += drawn->names().size();
@@ -724,6 +724,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     for (const auto& [name, n] : by) std::printf(", \"%s\": %zu", name.c_str(), n);
     std::printf("}\n");
     EXPECT_EQ(wrong, 0u) << first;
+    if (bright) EXPECT_GT(above, 30u);  // a run whose frames have one draw each may have none past white
     EXPECT_GT(pictures, 60u);
     EXPECT_GT(parts, 0u);
     if (!front) EXPECT_GT(by["coverage2d.layers.records"], 0u);
