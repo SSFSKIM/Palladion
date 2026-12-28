@@ -242,6 +242,7 @@ std::uint32_t Maker::copy(const CopyName& name, const Source& of, const LayerPla
     c.table.resize((c.table.size() + 3) & ~std::size_t(3));
     c.lit = std::uint32_t(c.table.size());
     c.table.insert(c.table.end(), of.light->begin(), of.light->end());
+    c.table[c.lit + LIGHT_PRODUCT] = of.rest > 0 ? std::uint32_t(c.from.size()) : 2;
     c.table.resize(c.lit + COPY_LIT_WORDS);
     // From the copy's cells, y down, with those that its disc reaches, to the frame's pixels by their middles.
     const std::array<double, 2> wide{double(name.cell[0]), double(name.cell[1])};
@@ -264,7 +265,7 @@ void Maker::copies(const Source& of, double disc, const Box& looks) {
   // What cells and their spline spread, 5/12 of their square, is taken from the disc, which must keep most of its own; what
   // they spread stands for the pixel's own square. `whole`: sixteen times what a copy spreads in the end, units.
   const auto one = [&](std::size_t which, double share, const std::array<double, 2>& cell, const std::array<double, 2>& whole, const std::array<double, 2>& least) {
-    CopyName name{of.name, {}, {}, {}, 0, 0, of.light ? lamps.name(*of.light) : ir::Hash{}};
+    CopyName name{of.name, {}, {}, {}, 0, 0, {}};
     for (std::size_t i = 0; i < 2; ++i) {
       if (of.rest > 0) {
         // The picture's cells: as fine as the copy's own, but no finer than the sharp picture is read from there; and near its
@@ -335,6 +336,10 @@ void Maker::lay(const Source& of, CopyName name, std::size_t which, double share
       LayerPlace p;
       p.x = std::int32_t(x0), p.y = std::int32_t(y0), p.across = p.drawn_across = std::uint32_t(x1 - x0), p.down = p.drawn_down = std::uint32_t(y1 - y0);
       name.x = std::int32_t(x), name.y = std::int32_t(y);
+      if (of.light) {  // and what is made of it goes by where the frame looks
+        scene::Encoder e("palladion.world2d.lit-copy.v1");
+        name.light = e.hash(lamps.name(*of.light)).u32(std::uint32_t(p.x)).u32(std::uint32_t(p.y)).u32(p.across).u32(p.down).done();
+      }
       const std::uint32_t product = copy(name, of, p);
       write_part(parts, at + LAYER_PART_WORDS * std::uint32_t((y - all[1]) * across + (x - all[0])), p, x0 - all[0] * COPY_PART, y0 - all[1] * COPY_PART,
                  product);
@@ -410,18 +415,21 @@ void Maker::layer(const Sight& at, double coarse) {
   // Its light, wherever the frame looks at it: through the lens too.
   std::optional<LightMaker::Record> light;
   if (l.lit && lamps) {
-    const Box shown = mapped(at.m, at.box), looked = widened(at.looks, .5 * at.disc + 3, .5 * at.disc + 3);
+    const double beside = .5 * at.disc + (at.disc > kNoDisc ? 4 * coarse * cell_of(at.disc) : 0) + 3;
+    const Box shown = mapped(at.m, at.box), looked = widened(at.looks, beside, beside);
     const Box in{std::max(shown[0], looked[0]) - 1, std::max(shown[1], looked[1]) - 1, std::min(shown[2], looked[2]) + 1, std::min(shown[3], looked[3]) + 1};
     if (!(in[0] < in[2] && in[1] < in[3])) {
       records.pop_back();
       return;
     }
     light = lamps.add(*l.lit, *inverse(pixels(l.seen[l.seen.size() / 2])), in);
-    records.back()[WORLD_FLAGS] |= WORLD_IS_LIT;
+  }
+  at.own ? read(at, coarse, light ? &*light : nullptr) : draw(at, coarse, light ? &*light : nullptr);
+  if (light && (records.back()[WORLD_FLAGS] & WORLD_IS_SHARP)) {  // the lens's copies have it in them
+    records.back()[WORLD_FLAGS] |= WORLD_IS_LIT, out.lit = true;
     part_words(WORLD_LIGHT, std::uint32_t(parts.size()));
     parts.insert(parts.end(), light->begin(), light->end());
   }
-  at.own ? read(at, coarse, light ? &*light : nullptr) : draw(at, coarse, light ? &*light : nullptr);
   if (records.back()[WORLD_FLAGS] & (WORLD_IS_SHARP | 3 * WORLD_IS_COPY)) out.smeared = out.smeared || at.smeared;
   else records.pop_back();
 }
@@ -697,6 +705,8 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
     else front = k - 1;
   }
   // The parts' places are counted from the first of them; the products are one list, the pictures first, then the copies.
+  for (const auto& r : make.records)
+    if (r[WORLD_FLAGS] & WORLD_IS_LIT) make.parts[r[WORLD_LIGHT] + LIGHT_PRODUCT] = std::uint32_t(out->read.size() + out->copies.size() + (out->drawn ? 2 : 0) + out->planes.pictures.size());
   const std::uint32_t first = out->layers * WORLD_LAYER_WORDS;
   for (const auto& m : make.moved) make.records[m.record][m.word] += first;
   out->table.reserve(first + make.parts.size());

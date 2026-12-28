@@ -253,6 +253,12 @@ inline constexpr char kWorld2d[] = "engine.world2d", kLens2d[] = "engine.lens2d"
 /// And as the lens blurs it. What lays such pictures among the layers does what engine.world2d does besides, and is a kind of
 /// its own, so that a scene without planes has nothing to compile for them.
 inline constexpr char kPlanes2d[] = "engine.planes2d", kLens2dPlane[] = "engine.lens2d.plane", kWorld2dPlanes[] = "engine.world2d.planes";
+/// The light of the frame's lamps on those of the layers that are lit, and what reads it: the kinds above, each with a port more
+/// for it, and kinds of their own, so that a scene without a lamp has nothing to compile or to read for them.
+inline constexpr char kWorldLight[] = "engine.world_light", kWorld2dLit[] = "engine.world2d.lit", kWorld2dPlanesLit[] = "engine.world2d.planes.lit",
+                      kLens2dLit[] = "engine.lens2d.lit", kLens2dDrawnLit[] = "engine.lens2d.drawn.lit", kPlanes2dLit[] = "engine.planes2d.lit";
+/// The kind that lays a frame's layers down.
+constexpr const char* world_kind_of(bool planes, bool lit) { return planes ? lit ? kWorld2dPlanesLit : kWorld2dPlanes : lit ? kWorld2dLit : kWorld2d; }
 struct WorldInputs {
   ir::Hash hash;               // of all the layers: where they lie, and how they are laid down
   std::vector<Params> layers;  // the parts of kept pictures that are read as they are (engine.layer2d)
@@ -260,6 +266,7 @@ struct WorldInputs {
     Params params;
     std::vector<Params> layers;  // what it is made from,
     bool drawn = false;          // or it is a picture drawn for the frame
+    bool lit = false;            // by `light`
   };
   std::vector<Copy> copies;
   std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
@@ -269,9 +276,12 @@ struct WorldInputs {
   struct Plane {
     Params params;  // of its engine.planes2d, and of the lens's
     bool blurred = false;
+    bool lit = false;
   };
   std::vector<Plane> planes;    // each made of `cards`, the engine.cards2d of all of them
   std::optional<Params> cards;
+  std::optional<Params> light;  // of its engine.world_light; none: nothing is lit
+  bool lit = false;             // a layer that the lens doesn't blur, or not alone, is
 };
 
 /// An engine.soft2d, and how many of those before it in their list it reads, from the first on.

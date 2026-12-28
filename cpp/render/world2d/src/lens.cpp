@@ -23,11 +23,11 @@ struct Push {
   U parts[2]{}, size[2]{}, reach[2]{};
   U adding = 0, disc = 0, tiles = 0;
   float most = 1;
-  U tile = 0, width = 0, height = 0, reads = 0, copies = 0, pad = 0;
+  U tile = 0, width = 0, height = 0, reads = 0, copies = 0, lit = 0;
 };
 using Layout = shaders::push::lens2d::g;
 static_assert(sizeof(Push) == Layout::size && offsetof(Push, from) == Layout::offset::from && offsetof(Push, adding) == Layout::offset::adding &&
-              offsetof(Push, tiles) == Layout::offset::tiles);
+              offsetof(Push, tiles) == Layout::offset::tiles && offsetof(Push, lit) == Layout::offset::lit && sizeof(Push) == shaders::push::lens2d_lit::g::size);
 
 const Copy& copy_of(const void* frame, std::span<const Node* const> nodes) {
   const Copy* c = world_of(frame).copy(copy_name(nodes.front()->params));
@@ -58,10 +58,12 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   };
   const auto stage = gpu::kStageCompute;
   std::vector<UseTemplate> light{{SlotRef::own(kTable), Read, stage}, {SlotRef::own(kLight), Write, stage}, {SlotRef::own(kProducts), Read, stage}};
-  if (shapes.front().kind == kLens2dDrawn)
+  const bool drawn = shapes.front().kind == kLens2dDrawn || shapes.front().kind == kLens2dDrawnLit;
+  if (drawn)
     for (const U part : {regions::OverlayPixels, regions::OverlayTiles}) light.push_back({SlotRef::input(0, 0, part), Read, stage});
   else
     for (std::size_t e = 0; e < shapes.front().inputs[0].size(); ++e) light.push_back({SlotRef::input(0, std::int32_t(e)), Read, stage});
+  if (shapes.front().inputs.size() > 1) light.push_back({SlotRef::input(1), Read, stage});  // the lamps', the last of the products (LIGHT_PRODUCT)
   pass(0, std::move(light), kRead, 100'000);
   f.passes.back().table = kProducts;
   pass(1, {{SlotRef::own(kTable), Read, stage}, {SlotRef::own(kLight), Read, stage}, {SlotRef::output(), Write, stage}}, kTaps, 20'000);
@@ -76,7 +78,7 @@ Sizes sizes(const SizeContext& c) {
     if (c.nodes.front()->inputs[0].size() != (of.drawn ? 1 : of.from.size())) throw std::invalid_argument("world2d: a copy's node reads another picture's parts");
     const auto size = light_size(of);
     const std::uint64_t cells = std::uint64_t(size[0]) * size[1], own = std::uint64_t(of.across()) * of.down();
-    s.slots = {4 * of.table.size(), 8 * cells, std::max<std::uint64_t>(16, 8 * of.from.size())};
+    s.slots = {4 * of.table.size(), 8 * cells, std::max<std::uint64_t>(16, 8 * of.from.size()) + (of.lit ? 8 : 0)};
     s.counts = {{kRead, std::uint64_t(double(cells) * (steps(of)[0] + 1) * (steps(of)[1] + 1)), {}}, {kTaps, own * (2 * of.reach[1] + 3), {}}, {kTiles, of.place.tiles(), {}}};
   } catch (const std::exception& e) {
     s.error = *e.what() ? e.what() : "world2d: a copy could not be laid out";
@@ -97,7 +99,7 @@ void record(RecordContext& c) {
     p.parts[i] = of.parts[i], p.size[i] = size[i], p.reach[i] = of.reach[i];
   }
   if (of.drawn) p.tile = U(of.drawn->tile), p.width = of.drawn->width, p.height = of.drawn->height;
-  p.adding = of.adding, p.most = of.most;
+  p.adding = of.adding, p.most = of.most, p.lit = of.lit;
   p.disc = LAYER_PART_WORDS * of.parts[0] * of.parts[1];
   p.tiles = of.place.across | of.place.down << 16;
   U x = 0, y = 0;
@@ -124,8 +126,10 @@ Implementation lens_member(const char* kind) {
   Implementation i;
   i.kind = kind, i.id = i.group = kGroup;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kCopyForm, "", {{i.kind == kLens2dDrawn ? coverage2d::kLayersForm : coverage2d::kLayerForm}}};
-  const auto module = shaders::lens2d();
+  const bool lit = i.kind == kLens2dLit || i.kind == kLens2dDrawnLit;
+  i.forms = {kCopyForm, "", {{i.kind == kLens2dDrawn || i.kind == kLens2dDrawnLit ? coverage2d::kLayersForm : coverage2d::kLayerForm}}};
+  if (lit) i.forms.inputs.push_back({kLightForm});
+  const auto module = lit ? shaders::lens2d_lit() : shaders::lens2d();
   i.exec.modules = {module};
   for (const char* e : {"lensLight", "lensGather", "lensTiles"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + std::string(e)});
   i.exec.plan = plan;

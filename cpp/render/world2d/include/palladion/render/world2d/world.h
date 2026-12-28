@@ -42,7 +42,7 @@ struct CopyName {
   std::array<float, 2> cell{};   // the copy's own, units
   std::array<float, 2> disc{};   // the disc's diameters, units
   std::int32_t x = 0, y = 0;     // the part, of COPY_PART tiles each way
-  ir::Hash light{};              // LightMaker::name, of a layer that is lit: such a copy is its frame's alone
+  ir::Hash light{};              // of a layer that is lit, by its run's light and the copy's place
   bool operator==(const CopyName&) const = default;
 };
 graph::Params copy_params(const CopyName&);
@@ -93,6 +93,7 @@ struct FrameWorld {
   std::shared_ptr<const coverage2d::DrawnLayers> drawn;  // the pictures drawn for the frame; null: none is
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // of all kept pictures, those in `drawn` too, once each
   std::shared_ptr<const FrameLight> light;  // null: nothing in it is lit
+  bool lit = false;             // some layer whose sharp picture shows is
   FramePlanes planes;           // of the layers on planes, whose records are the table's words from here on
   std::uint32_t planes_at = 0;
   double screens = 0;  // how often the layers cover the frame, as an estimate of the work

@@ -10,6 +10,9 @@
 //   engine.world2d  (the layers' hash, the background, the frame's size)  <- kept parts, copies, pictures drawn for the
 //                   frame; the picture in light, opaque, not cut at white: kWorldPicture, halves.
 //   engine.world2d.planes  the same, and planes among them.
+//   engine.world_light (a hash of all that it is made of)  the light of the frame's lamps on each layer and sheet that is lit
+//                   (light.h). It is read by engine.world2d.lit, .planes.lit, engine.lens2d.lit, .drawn.lit and engine.planes2d.lit,
+//                   which do what those without do, with a port more; their modules are the same sources with WORLD_LIT.
 //   engine.over2d   <- that picture, the overlay; the picture with the overlay on it, as engine.composite lays one.
 //
 // The frame's data is regions::Producers::world (frame_world).
@@ -26,6 +29,7 @@ inline constexpr char kGroup[] = "world2d";
 inline constexpr char kCopyForm[] = "world2d.copy.v1";
 inline constexpr char kPlaneForm[] = "world2d.plane.v1", kPlanePass[] = "planes2d.lay", kHalvePass[] = "planes2d.halve", kLensPlanePass[] = "lens2d.plane";
 inline constexpr char kFindPass[] = "world2d.find", kLayPass[] = "world2d.lay", kOverPass[] = "world2d.over";
+inline constexpr char kLightForm[] = "world2d.light.v1", kLightPasses[][20] = {"world_light.corners", "world_light.tiles", "world_light.fine", "world_light.inside"};
 inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "lens2d.tiles"};
 
 /// What the frame's graph reads (graph::build_today).
@@ -55,9 +59,21 @@ void register_world2d(graph::Registry& r, const Options& options = {});
 /// a world without, and larger.
 void register_planes2d(graph::Registry& r, const Options& options = {});
 
+/// What lights the layers of a scene with lamps, on a registry with those, and with the planes' where it has them.
+void register_world_light(graph::Registry& r, const Options& options = {});
+
+/// A member of one of the lens's four kinds; and that kind.
 graph::Implementation lens_member(const char* kind);
+graph::NodeKind lens_kind(const char* kind);
 /// engine.planes2d and engine.lens2d.plane, their form and members; on a registry with the layers' form.
 void add_planes(graph::Registry& r);
+/// engine.planes2d.lit, on a registry with those and the light's form.
+void add_lit_planes(graph::Registry& r);
+/// engine.world_light, its form and its member.
+void add_light(graph::Registry& r);
+graph::Params light_params(const FrameLight&);
+/// The port by which the kinds that are lit read it.
+graph::PortDecl light_port();
 graph::Params plane_params(const PlanePicture&);
 
 }  // namespace palladion::render::world2d

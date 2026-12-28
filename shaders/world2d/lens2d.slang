@@ -27,7 +27,7 @@ struct Lens {
     // What world_read.slang asks for, and nothing here uses.
     uint reads;
     uint copies;
-    uint pad;
+    uint lit;  // of a picture that is lit: the word of the table where that is said, COPY_LIT_WORDS
 };
 [[vk::push_constant]] ConstantBuffer<Lens> g;
 
@@ -112,7 +112,13 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
                     v += in.x * in.y * lightOf(source.cell(uint2(x, y) & 15u), g.adding != 0u, g.most), whole += in.x * in.y;
                 }
         }
-    g.light[t.y * g.size.x + t.x] = packed(v * (1.0f / whole));
+    v *= 1.0f / whole;
+#ifdef WORLD_LIT  // before the lens: the mean over its disc is of what is lit
+    uint4* lit = (uint4*)(g.table + g.lit);
+    const float4 turn = asfloat(lit[COPY_LIT_TURN / 4]);
+    v.xyz *= lightAt((uint*)g.products[lit[1].z], lit, asfloat(lit[COPY_LIT_FROM / 4]).xy + turn.xy * float(t.x) + turn.zw * float(t.y));
+#endif
+    g.light[t.y * g.size.x + t.x] = packed(v);
 }
 
 uint2 cells() { return uint2(g.tiles & 0xFFFFu, g.tiles >> 16) * uint(COPY_TILE) + 2u; }

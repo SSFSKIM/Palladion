@@ -17,6 +17,11 @@ float inverse(float v) {  // 1 / v, as coverage2d_paint.slang's: a kept layer re
 #include "../regions/overlay_record.slang"
 #include "../tier1/half16.slang"
 
+#ifdef WORLD_LIT  // some of the layers are lit by the frame's lamps (engine.world_light)
+#include "light_read.slang"
+uint4* lightOn(uint4* L) { return (uint4*)(g.table + L[WORLD_LIGHT / 4].z); }
+#endif
+
 float decode1(float x) { return x <= 0.04045f ? x * (1.0f / 12.92f) : pow((x + 0.055f) * (1.0f / 1.055f), 2.4f); }
 float3 decode3(float3 v) { return float3(decode1(v.x), decode1(v.y), decode1(v.z)); }
 // Premultiplied colour as light, still premultiplied. What a colour has beyond its alpha is a colour above white, up to
@@ -143,6 +148,9 @@ float4 throughLens<let TURNS : bool, let BLURS : bool, let ROUGH : bool>(uint4* 
         const bool adding = (flags & WORLD_IS_ADDING) != 0u;
         if ((flags & WORLD_IS_OWN) != 0u) v = ownAt(L, q, adding);
         else v = lightOf(keptAt<TURNS, ROUGH>(L, q), adding, asfloat(L[WORLD_MOST / 4].w));
+#ifdef WORLD_LIT
+        if ((flags & WORLD_IS_LIT) != 0u) v.xyz *= lightAt((uint*)g.products[lightOn(L)[1].z], lightOn(L), q);
+#endif
         if (BLURS) v *= asfloat(L[WORLD_SHARE / 4].x);
     }
     if (BLURS && (flags & WORLD_IS_COPY) != 0u) v += copyAt(L + WORLD_COPY / 4, q);

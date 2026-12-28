@@ -3,6 +3,17 @@
 #pragma once
 #include "../../cpp/render/world2d/include/palladion/render/world2d/world_layout.h"
 
+// Whether it may change by more than evenly across a tile of the frame's pixels from `low` to `high`.
+bool lightIsFine(uint* light, uint4* R, float2 low, float2 high) {
+    const uint4 run = R[0];
+    const int2 a = clamp(int2(floor((low + 0.5f) * 0.125f)) - int2(run.xy), int2(0), int2(run.zw) - 1);
+    const int2 b = clamp(int2(floor((high + 0.5f) * 0.125f)) - int2(run.xy), int2(0), int2(run.zw) - 1);
+    if ((b.x - a.x + 1) * (b.y - a.y + 1) > 144) return true;  // a long way across: read it
+    for (int y = a.y; y <= b.y; ++y)
+        for (int x = a.x; x <= b.x; ++x)
+            if (light[R[1].x + uint(y) * run.z + uint(x)] != 0u) return true;
+    return false;
+}
 float3 lightCell(uint2 v) { return float3(unpackHalf2(v.x), unpackHalf2(v.y).x); }
 float3 lightAt(uint* light, uint4* R, float2 q) {
     const uint4 run = R[0], in = R[1];

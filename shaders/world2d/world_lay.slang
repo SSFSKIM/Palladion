@@ -119,6 +119,9 @@ uint found(uint k, uint2 tile) {
         lookAt(look, C[2].x, C[1].zw, g.reads, uint(COPY_PART), min(x0, x1) + min(y0, y1) + from, max(x0, x1) + max(y0, y1) + from);
     }
     if (!look.shows) return 0u;
+#ifdef WORLD_LIT
+    if ((flags & WORLD_IS_LIT) != 0u && !look.fine) look.fine = lightIsFine((uint*)g.products[lightOn(L)[1].z], lightOn(L), low, high);
+#endif
     const bool over = (flags & (WORLD_IS_PLUS | WORLD_IS_MULTIPLY)) == 0u && asfloat(head.z) == 1.0f;
     return SEEN_SHOWS | (look.fine ? SEEN_FINE : 0u) | (look.hides && over ? SEEN_HIDES : 0u);
 }

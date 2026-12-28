@@ -92,6 +92,7 @@
 #define LIGHT_ACROSS 2    // whole: tiles, across and down
 #define LIGHT_TILES 4     // whole: the word of the product where its tiles' begin: 0, or 1 and the number of the tile's cells
 #define LIGHT_CORNERS 5   // whole: the word where its corners begin, LIGHT_CELL_WORDS each, one more than its tiles both ways
+#define LIGHT_PRODUCT 6   // whole, of its readers alone: which of their products it is, where they have a list of those
 #define LIGHT_CELL_WORDS 2  // three halves
 #define LIGHT_HEAD 4      // the product's first words: LIGHT_FINE, where the cells begin, how many tiles asked for some
 #define LIGHT_FINE 0      // whole: a tile has 8 >> this cells each way, by how many tiles have some; 3: none

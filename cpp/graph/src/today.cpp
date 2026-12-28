@@ -495,16 +495,23 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     };
     std::vector<Input> copies, fresh;
     if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers), paints(world->drawn_paints), world->drawn_views ? flat_views : std::vector<Input>{}, blurred()})));
+    std::vector<Input> light;
+    if (world->light) light.push_back(Input::of(b.add(kWorldLight, *world->light)));
+    const auto lit = [&](bool is, const char* plain, const char* with, const Params& params, std::vector<std::vector<Input>> of) {
+      if (is) of.push_back(light);
+      return b.add(is ? with : plain, params, std::move(of));
+    };
     for (const auto& c : world->copies)
-      copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
+      copies.push_back(Input::of(c.drawn ? lit(c.lit, kLens2dDrawn, kLens2dDrawnLit, c.params, {fresh}) : lit(c.lit, kLens2d, kLens2dLit, c.params, {kept(c.layers)})));
     std::vector<Input> planes;
     for (const auto& p : world->planes) {
-      const NodeRef sharp = b.add(kPlanes2d, p.params, {{Input::of(b.add("engine.cards2d", *world->cards))}});
+      const NodeRef sharp = lit(p.lit, kPlanes2d, kPlanes2dLit, p.params, {{Input::of(b.add("engine.cards2d", *world->cards))}});
       planes.push_back(Input::of(p.blurred ? b.add(kLens2dPlane, p.params, {{Input::of(sharp)}}) : sharp));
     }
     std::vector<std::vector<Input>> reads{kept(world->layers), std::move(copies), std::move(fresh)};
-    const char* const kind = planes.empty() ? kWorld2d : kWorld2dPlanes;
+    const char* const kind = world_kind_of(!planes.empty(), world->lit);
     if (!planes.empty()) reads.push_back(std::move(planes));
+    if (world->lit) reads.push_back(light);
     comp = b.add(kind, {Value::of(world->hash), Value::f32s(view.background), Value::f32s(view.frame_size)}, std::move(reads));
     if (!ov.empty() && ov[0]) comp = b.add(kOver2d, {}, {{Input::of(comp)}, {Input::of(*ov[0])}});
   } else if (pair && roots.wide[0]) {

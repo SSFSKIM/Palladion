@@ -260,7 +260,10 @@ bool Making::finish(int width, int height) {
   p.sheets.resize((p.sheets.size() + 3) & ~std::size_t(3));
   for (U k = 0; k < p.sheet_count; ++k)
     if (U& at = p.sheets[SHEET_WORDS * k + SHEET_LIGHT]) at = U(p.sheets.size()) + LIGHT_WORDS * (at - 1);
-  for (const auto& l : lights) p.sheets.insert(p.sheets.end(), l.begin(), l.end());
+  for (auto l : lights) {  // whose places count from the plane's first tile there
+    for (std::size_t i = 0; i < 2; ++i) l[LIGHT_FIRST + i] -= U(16 / 8 * p.first[i]);
+    p.sheets.insert(p.sheets.end(), l.begin(), l.end());
+  }
   p.tiles = {U(last[0] - p.first[0]), U(last[1] - p.first[1])};
   p.shown_first = p.first, p.shown_tiles = p.tiles;
   scene::Encoder e("palladion.world2d.plane.v1");
