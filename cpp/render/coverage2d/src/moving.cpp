@@ -100,6 +100,9 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   return f;
 }
 
+constexpr uint64_t even(uint64_t n) { return (n + 255) & ~uint64_t(255); }
+constexpr uint64_t kReportStride = even(4 * std::max(K_HARD + 3, SW_MANY_ARGS + 8));  // from one part's report to the next (sweep.cpp)
+
 // Where each part's bytes begin in the slots, and at the end what they come to.
 using Places_ = std::array<uint64_t, kSlots>;
 struct Laid {
@@ -112,7 +115,6 @@ struct Laid {
 Laid lay(const bin::Swept& swept, const bin::Rooms& rooms) {
   Laid out;
   out.at.resize(swept.parts.size() + 1);
-  const auto even = [](uint64_t n) { return (n + 255) & ~uint64_t(255); };
   for (size_t i = 0; i < swept.parts.size(); ++i) {
     const bin::Upload& u = swept.parts[i].upload;
     out.constants.push_back(u.constants);
@@ -120,9 +122,9 @@ Laid lay(const bin::Swept& swept, const bin::Rooms& rooms) {
     Places_ own{};
     own[Constants] = 4 * C_WORDS;
     own[Draws] = u.draws.size() * sizeof(bin::Draw) + 4 * u.table_words();
-    own[Work] = 4ull * s.work, own[Report] = 4ull * u.bounds.report_words, own[Found] = 4 * K_WORDS;
+    own[Work] = 4ull * s.work, own[Report] = own[Found] = 4ull * u.bounds.report_words;
     own[Cover] = 4ull * s.cover, own[Places] = places_bytes(u.paints), own[Looks] = 4ull * SW_LOOK_WORDS * s.looks;
-    for (U k = 0; k < kSlots; ++k) out.at[i + 1][k] = out.at[i][k] + (k == Found ? own[k] : even(own[k]));
+    for (U k = 0; k < kSlots; ++k) out.at[i + 1][k] = out.at[i][k] + even(own[k]);
   }
   uint64_t& draws = out.at.back()[Draws];
   std::map<const void*, uint64_t> known;
@@ -198,7 +200,7 @@ void record(RecordContext& c) {
   const Laid laid = lay(swept, rooms);
   const size_t n = swept.parts.size();
   if (c.tmpl.name == kReport) {
-    for (size_t i = 0; i < n; ++i) c.list.copy(c.pass, laid.at[i][Report], laid.at[i][Found], 4 * K_WORDS);
+    c.list.copy(c.pass, 0, 0, laid.at.back()[Found]);
     return;
   }
   if (c.tmpl.name == kPlacesPass) {
@@ -301,7 +303,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   std::array<bool, bin::kRooms.size()> past{};
   bool any = false;
   U errors = 0;
-  for (size_t at = 0; at + sizeof r <= words[0].size(); at += sizeof r) {
+  for (size_t at = 0; at + sizeof r <= words[0].size(); at += kReportStride) {
     std::memcpy(r.data(), words[0].data() + at, sizeof r);
     for (size_t k = 0; k < bin::kRooms.size(); ++k) {
       const U room = r[K_PAIRS + 2 * bin::kRooms[k]], n = r[K_PAIRS + 2 * bin::kRooms[k] + 1];

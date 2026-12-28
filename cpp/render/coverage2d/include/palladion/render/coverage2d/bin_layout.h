@@ -175,6 +175,12 @@
 #define SW_DRAWN 1u         // H_KIND above 0
 #define SW_MANY 2u          // several edges in the pixel at once
 #define SW_COUNTS 12        // in the cover slot, by kind how many looks the first list has, behind the lists' indirect dispatches
+// Each pass of a sweep that takes from a pool goes on counting once the pool has no more, so that the frame asks for all it needs and
+// only the passes behind it stop: they leave a bit each in the last word of K_ERROR.
+#define SW_FOLDS 2u
+#define SW_NEARS 4u
+#define SW_TIMES 8u
+#define SW_LOOKS 16u
 #define SW_MANY_ARGS K_WORDS  // in the report, by kind the same of SW_MANY's, which grow while the first are gone over: the dispatch, the count
 #define SW_LANES 256        // looks a group of a list takes
 #define SW_LANES_MANY 128

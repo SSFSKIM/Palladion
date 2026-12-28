@@ -1,5 +1,6 @@
 // Of a sweep (bin_layout.h, "Sweeps"): by path and tile, which pixels the path covers all through its part of the shutter, and for those that
 // it touches meanwhile which of its pieces come near, so that who asks for a cover at one time goes over those alone.
+#define PAST SW_NEARS
 #include "coverage2d_groups_common.slang"
 #include "coverage2d_area.slang"
 #include "coverage2d_sweep_common.slang"

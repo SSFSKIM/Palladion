@@ -2,6 +2,7 @@
 // or leaves it. Between two of them it changes evenly, so few looks say its mean: one where no edge lies in it, two where one
 // does, three where several do. A pixel that too many pass is looked at in even times, so close that no edge goes far between two.
 // The looks go to the lists of the kernels that composite (coverage2d_looks.slang), each with what it counts.
+#define PAST SW_TIMES
 #include "coverage2d_groups_common.slang"
 #define gCover g.cover
 #include "coverage2d_covers_at.slang"
@@ -180,7 +181,7 @@ void lookTimes(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       if (total.x != 0u) InterlockedMax(gCover[3u*drawn],(base.x+total.x+SW_LANES-1u)/SW_LANES);
       if (total.y != 0u) InterlockedMax(gCtr[SW_MANY_ARGS+4u*drawn],(base.y+total.y+SW_LANES_MANY-1u)/SW_LANES_MANY);
     } else {
-      InterlockedOr(gCtr[K_ERROR+5],1u);
+      InterlockedOr(gCtr[K_ERROR+5],PAST);
       base = uint2(G2_NONE);
     }
     sBase = base;

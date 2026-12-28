@@ -335,7 +335,7 @@ struct Pixels {
   std::vector<std::vector<uint32_t>> found;  // the check build's, a slot each
   uint64_t layer_words = 0;  // a kept layer took more words than its first size had: this many, and the frame is to be run again
   std::array<uint64_t, 2> rooms{};  // the same of a step whose cover slot was too small (bin::Upload::rough): its capacities
-  std::vector<std::pair<std::string, uint64_t>> wanted;  // and of a whole shutter: the capacity, and what it takes
+  std::vector<std::pair<std::string, uint64_t>> wanted{};  // and of a whole shutter: the capacity, and what it takes
   uint32_t passes = 0;        // of the node, all steps
   // Of a frame recorded with the graph's timing on: each bracket's passes,
   // by the first one's label, and its GPU time.

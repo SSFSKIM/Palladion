@@ -39,14 +39,14 @@ uint2 pixelOf(uint tile, uint q) {
 #include "coverage2d_meeting.slang"
 #include "coverage2d_covers_at.slang"
 
-bool failed(uint* report) {
-  uint e = 0u;
-  [ForceUnroll] for (uint i=0u; i<6u; ++i) e |= report[K_ERROR+i];
+bool failed(uint* report, uint but = 0u) {
+  uint e = report[K_ERROR+5]&~but;
+  [ForceUnroll] for (uint i=0u; i<5u; ++i) e |= report[K_ERROR+i];
   return e != 0u;
 }
 groupshared bool sRefused;
-bool refused(uint lid) {
-  if (lid == 0u) sRefused = failed(g.report);
+bool refused(uint lid, uint but = 0u) {
+  if (lid == 0u) sRefused = failed(g.report,but);
   GroupMemoryBarrierWithGroupSync();
   return sRefused;
 }
@@ -283,7 +283,7 @@ groupshared uint sLeft, sBase;
 
 // The looks at which at most one edge lies in the pixel. The others go on to the next list.
 void looks<let DRAWN : bool>(uint group, uint lid) {
-  if (refused(lid)) return;
+  if (refused(lid,SW_LOOKS)) return;
   const uint list = DRAWN ? SW_DRAWN : 0u, i = SW_LANES*group+lid;
   uint2 word = uint2(0u);
   bool left = false;
@@ -311,7 +311,7 @@ void looks<let DRAWN : bool>(uint group, uint lid) {
       InterlockedMax(g.report[SW_MANY_ARGS+4u*list],(first+sLeft+SW_LANES_MANY-1u)/SW_LANES_MANY);
       sBase = first;
     } else {
-      InterlockedOr(g.report[K_ERROR+5],1u);
+      InterlockedOr(g.report[K_ERROR+5],SW_LOOKS);
       sBase = G2_NONE;
     }
   }

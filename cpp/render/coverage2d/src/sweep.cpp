@@ -396,7 +396,7 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
     now.step_words = plus(plus(times(5,now.path_tiles),borders),times(G2_SWEEP_STEPS,U(nt)));
     now.scan_blocks[0] = b.scan_blocks[0], now.scan_blocks[1] = b.scan_blocks[1];
     now.incidences = b.incidences, now.covers = b.covers, now.edged = b.edged, now.edge_pixels = b.edge_pixels;
-    now.report_words = plus(b.report_words,8);
+    now.report_words = std::max(K_HARD+3,SW_MANY_ARGS+8);
     // Guesses: what goes on through the outline's length in the middle, and by how much more the way adds.
     const U edges = U(std::min<uint64_t>(b.edged,now.path_tiles));
     Rooms& r = out.parts[p].first;

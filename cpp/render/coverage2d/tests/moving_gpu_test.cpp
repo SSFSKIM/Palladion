@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <cstdio>
 #include <functional>
 
@@ -237,6 +239,13 @@ TEST(MovingOverlay, AShutterIsTheMeanOfItsMoments) {
     const auto got = stage.drawn(shot);
     if (!got) continue;
     const Off now = off(codes(*got), exact), before = off(steps, exact);
+    if (const char* to = std::getenv("PLD_MOVING_OUT")) {
+      const auto put = [&](const char* what, const std::vector<double>& v) {
+        std::ofstream f(std::string(to) + "/" + shot.name + "-" + what + ".f64", std::ios::binary);
+        f.write(reinterpret_cast<const char*>(v.data()), std::streamsize(v.size() * sizeof(double)));
+      };
+      put("got", codes(*got)), put("exact", exact), put("steps", steps);
+    }
     std::printf("%-32s rms %6.3f, most %6.2f at %3zu %3zu   by even steps %6.3f, %6.2f\n", shot.name.c_str(), now.rms, now.most, now.x, now.y, before.rms, before.most);
     std::fflush(stdout);
     EXPECT_LE(now.rms, shot.rms > 0 ? shot.rms : before.rms * 1.02 + .05) << shot.name;

@@ -166,16 +166,14 @@ void leave_piece(Three g, uint d) {
   p.m = at_[1];
   p.w = at_[2]-at_[0];
   p.b = 2*(at_[0]+at_[2])-4*at_[1];
-  const uint i = increase(2,B_PIECES,1u);
-  if (i >= regCap(R_PIECES)) {
-    fail(2);
-    return;
+  const uint i = increase(3,B_PIECES,1u);  // where there is no more room the tiles are counted all the same
+  if (i < regCap(R_PIECES)) {
+    uint* to = gWork+at(R_PIECES,G2_PIECE_WORDS,i,0u);
+    *(uint4*)to = uint4(p.m);
+    *(uint4*)(to+4) = uint4(p.w);
+    *(uint4*)(to+8) = uint4(p.b);
+    to[12] = d;
   }
-  uint* to = gWork+at(R_PIECES,G2_PIECE_WORDS,i,0u);
-  *(uint4*)to = uint4(p.m);
-  *(uint4*)(to+4) = uint4(p.w);
-  *(uint4*)(to+8) = uint4(p.b);
-  to[12] = d;
   sweep_tiles(p,d,i,false);
 }
 

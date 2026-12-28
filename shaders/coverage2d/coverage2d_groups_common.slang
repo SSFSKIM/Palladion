@@ -9,20 +9,31 @@
 #include "coverage2d_fine_common.slang"
 
 #define gCtr g.report
+// What this pass leaves in the last word of K_ERROR where a pool has no more for it, and with that what stops it.
+#ifndef PAST
+#define PAST 1u
+#define failedBefore() failed()
+#else
+bool failedBefore() {
+  uint e = g.report[K_ERROR+5]&~PAST;
+  [ForceUnroll] for (uint i=0u; i<5u; ++i) e |= g.report[K_ERROR+i];
+  return e != 0u;
+}
+#endif
 uint regOff(uint r) { return cU(C_REG+2u*r); }
 uint found(uint index) { return K_PAIRS+2u*index+1u; }
 // The next `n` of a pool; true where they lie in it. Else the frame is refused.
 bool take(uint index, uint n, out uint base) {
   InterlockedAdd(gCtr[found(index)],n,base);
   if (base+n <= cU(C_PROMISE+index)) return true;
-  InterlockedOr(gCtr[K_ERROR+5],1u);
+  InterlockedOr(gCtr[K_ERROR+5],PAST);
   return false;
 }
 // Whether a pass failed. One lane asks for its group: these passes can fail while they run, and no lane may leave the
 // others at a barrier.
 groupshared bool sRefused;
 bool refused(uint lid) {
-  if (lid == 0u) sRefused = failed();
+  if (lid == 0u) sRefused = failedBefore();
   GroupMemoryBarrierWithGroupSync();
   return sRefused;
 }

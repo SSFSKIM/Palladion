@@ -16,6 +16,9 @@
 #ifndef SWEEP
 #define SWEEP 0
 #endif
+#if SWEEP
+#define PAST SW_FOLDS
+#endif
 #include "coverage2d_groups_common.slang"
 #if DEEP == 2
 #define LANES 64
