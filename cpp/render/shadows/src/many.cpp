@@ -186,7 +186,7 @@ Room room_of(const Node& n, const void* frame) {
   r.chunks = r.things + sizeof(Thing) * (A(d.scene3->draw_count) + 1);
   r.insides = r.chunks + aligned(4 * chunks);
   r.starts = r.insides + aligned(8 * A(d.scene3->draw_count));
-  r.end = r.starts + aligned(4 * chunks);
+  r.end = r.starts + aligned(8 * chunks);
   return r;
 }
 
@@ -271,7 +271,8 @@ void upload(const CpuContext& c, const Rays& rays) {
     for (float& p : gives[l].parts) p = 0;
     for (const scene::LampValue& v : lamp.value.values) gives[l].parts[0] = std::max(gives[l].parts[0], v.diffuse), gives[l].parts[1] = std::max(gives[l].parts[1], v.specular);
     const CastLamp& o = cast[std::size_t(kMoments / 2) * lamps + l];
-    if (lamp.kind == schema::LightKind::Directional) gives[l].light = much;
+    if (lamp.window()) gives[l].light = float(much / light::window_of({-o.away[0], -o.away[1], -o.away[2]}, lamp.width, lamp.height).gives);
+    else if (lamp.kind == schema::LightKind::Directional) gives[l].light = much;
     else if (lamp.kind == schema::LightKind::Ball) {
       const auto lit = std::ranges::find_if_not(lamp.value.values, [](const auto& v) { return ir::same_light(v, scene::LampValue{}); });
       const scene::LampValue& v = lit == lamp.value.values.end() ? lamp.value.at(0) : *lit;

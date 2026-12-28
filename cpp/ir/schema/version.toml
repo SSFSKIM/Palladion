@@ -129,6 +129,8 @@
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
-# 87: a line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
+# 87: a window far away: Light.width and Light.height of a Directional, in radians.
+#     Clear solids: Surface.clear (ClearBody).
+#     A line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
 version = 87
-fingerprint = "76f6cb19b640cf95af6c380b60860b213c6bdff9750f04037b61be2026a2a694"
+fingerprint = "93f1e6ed3268c76053fea41d370cc062bae92bf79a704bb9b9da6d6881963b9a"
