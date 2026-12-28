@@ -122,7 +122,7 @@ engine.composite                                           ← world2d on a port
 
 **`engine.world2d`** works by tiles of 16 × 16 pixels from the front, as `coverage2d_stack.slang` does, and stops where layers cover all of a tile or pixel: `out += left · light`, `left *= 1 − alpha`; `Plus` adds and covers nothing; `Multiply` multiplies `left` by channel. The background is behind all. Nothing stops at white. Asked for entity ids it is given pictures that hold them (all drawn afresh, as today's step without kept layers), and writes the front one's.
 
-**Over the shutter** (rewritten 2026-12-27; built on `c4/world-laying`, for the 53rd). The average over the whole open interval, with no gap that shows, no change of sharpness at a tile's edge, and none in time when a movement starts slowly. The layers are laid on one another at each moment and the results are averaged, as the root's rule on coverage and backdrop asks. Averaged each alone first, two pieces of scenery that meet at an edge would let the background through along it, up to a quarter of its light.
+**Over the shutter** (rewritten 2026-12-27; built on `c4/world-laying`, for the 55th). The average over the whole open interval, with no gap that shows, no change of sharpness at a tile's edge, and none in time when a movement starts slowly. The layers are laid on one another at each moment and the results are averaged, as the root's rule on coverage and backdrop asks. Averaged each alone first, two pieces of scenery that meet at an edge would let the background through along it, up to a quarter of its light.
 
 *What a layer hands on.* The general primitive is **a layer's light and cover, premultiplied, averaged over a piece of the shutter along whatever way it takes past a pixel**. The shutter has 16 equal parts, one clock from 0 to 1. A layer gives its mean for each part, or one mean for all where nothing beside it moves otherwise; the laying multiplies what is let through part by part, and holds nothing else of time. So it doesn't ask what moved the layer (camera, own movement, turn, zoom) nor what drew it: a kept picture, one drawn for the frame, a lens's copy, or a plane in the world, whose 64 looks are four to each part (agreed with `C4`'s planes). Where all parts are equal, one number stands for them.
 
@@ -131,7 +131,7 @@ engine.composite                                           ← world2d on a port
 - **A picture itself** has cells as fine as a pixel or finer. The pixels of a tile see nearly the same of it, so they share their reads on a grid along the movement, with running sums; a pixel's mean over any part is the difference of two. Such a grid is straight. Where the way bends, or differs between the tile's corners, the shutter is cut into 2, 4 or 8 straight pieces, as few as keep the way within an eighth of a pixel, each with its own grid. On a way of two pixels or less a pixel reads for itself.
 - Neighbours that move alike are laid on one another at each read and are one layer from there.
 
-*Two kernels.* Tiles where pixels share reads have one of their own; `find` says which they are. In one kernel both ways cost each other half their speed on an L4. And a pixel's 16 parts lie in group memory, 16 bits each, not in registers: as registers they halve how many tiles the card works on at once.
+*Two kernels.* Tiles where pixels share reads have one of their own; `find` says which they are. In one kernel both ways cost each other half their speed on an L4. And a pixel's 16 parts lie in group memory, a half float each, not in registers: as registers they halve how many tiles the card works on at once.
 
 *What it opens beyond scenery:* a card or a title that spins or flies past, a graph a camera travels over, cut-out figures whose limbs swing, streaks of light, a whip pan with a roll. What turned by more than a few degrees a frame, or went along a strong bend, was wrong before, whatever it was.
 
@@ -139,6 +139,7 @@ engine.composite                                           ← world2d on a port
 - A path over the shutter is a parabola through three moments, so a thing that shakes several times within one frame, or turns by more than about half a circle in it, is not told apart.
 - Two layers are told apart to a sixteenth of the shutter: where both move far and part from each other within less, their edge is off (below, "two pieces that part").
 - The moment is known, not the place on the lens: two soft layers don't hide each other by lens place, as before.
+- Each part of the shutter has one grey share of what is let through, not one for each colour: a coloured layer that multiplies, and changes its colour at a pixel within a frame over something that moves otherwise, shows its mean colour there.
 - A picture's movement inside itself (a figure's limbs, when all of it is one picture) isn't smeared; each part needs a layer of its own.
 
 **What it is off by** (engine frames, codes of 255: mean, 99.9th percentile, most). In motion, against every pixel by itself at 128 instants along its whole path, 1080p, shutter 180 degrees:
@@ -161,27 +162,38 @@ At 960 × 540, hatching, letters and hairlines:
 | 40 pixels, bent by half a pixel | 23 | 8.5 |
 
 *Known limits, all as before this form, to the last figure or two:*
-- Ink that lies along the movement is a little dark in places (everyday camera, 60; 40 pixels bent by half a pixel; a dolly of 3 %: 8.7): the grid's rows are half a pixel apart. Seen only beside the exact picture.
+- Ink that lies along the movement is a little dark in places (everyday camera, 60; 40 pixels bent by half a pixel; a dolly of 3 %: 8.7): the grid's rows are half a pixel apart. At true size it can't be seen, nor beside the exact picture enlarged four times (the bent 40 pixels, looked at where they are furthest off): accepted.
 - Against exact covers instead of the kept cells: two pieces that meet and move together by 2 pixels 31, by 12 10, by 40 8.4; two that part, by 30 and 34 pixels, 23; a disc of 1 to 3 pixels 6.8; a picture drawn for the frame that moves by 14 pixels 14, or lies under a disc of 1 pixel 16. The mean is below .3 in all.
 
-**Time** of the laying, L4, ms (`find` adds .01 to .16), both programs on the 52nd, the same films; clocks held but for 31 of 312 samples:
+**Time** of the laying, L4, ms (`find` adds .01 to .16, but see below), both programs on the 53rd, the same films; clocks held but for 24 of 473 samples. The 54th packs a kept picture's cells closer: on it the busy frame at 2160p goes from 17.0 to 10.5, in one run beside other jobs:
 
 | | 2160p before | now | 1080p before | now |
 |---|---|---|---|---|
-| the busy landscape, soft layers far and near (26) | 20.7 | 13.4 | 5.02 | 3.96 |
-| the same in a slide (20), older film | 15.8 | 9.9 | 4.19 | 3.38 |
-| at rest, 12 soft layers | 1.40 | 1.31 | .51 | .44 |
-| drawings at three distances in a pan (24) | 3.89 | 3.86 | 1.02 | 1.06 |
-| a graph the camera slides along (18) | 12.3 | 11.4 | 3.19 | 2.93 |
-| a cut-out figure that walks (12) | 5.51 | 4.50 | 1.47 | 1.28 |
-| three lettered cards that spin and slide (20) | 5.51 | 6.32 | 1.51 | 1.79 |
-| lettering that turns 3 degrees a frame (3) | 3.68 | 3.07 | .87 | .73 |
-| lettering that turns 8 degrees a frame (6) | 5.15 | 6.98 | 1.16 | 1.53 |
-| lettering that turns 50 degrees a frame (18) | 8.04, a wrong picture | 17.1 | 1.96, a wrong picture | 4.69 |
+| the busy landscape, soft layers far and near (26) | 20.5 | 13.3 | 4.95 | 3.90 |
+| at rest, 12 soft layers | 1.37 | 1.30 | .50 | .44 |
+| drawings at three distances in a pan (24) | 3.89 | 3.87 | 1.02 | 1.05 |
+| the same, later in the shot (185) | 2.52 | 2.15 | .64 | .54 |
+| a graph the camera slides along (18) | 12.3 | 11.2 | 3.19 | 2.89 |
+| a cut-out figure that walks (12) | 5.42 | 4.45 | 1.46 | 1.26 |
+| three lettered cards that spin and slide (20) | 5.53 | 6.42 | 1.51 | 1.80 |
+| lettering that turns 3 degrees a frame (3) | 3.59 | 2.92 | .86 | .69 |
+| lettering that turns 8 degrees a frame (6) | 5.14 | 6.80 | 1.16 | 1.48 |
+| lettering that turns 50 degrees a frame (18) | 8.02, a wrong picture | 16.7 | 1.97, a wrong picture | 4.54 |
 
-So a straight move costs no more, but for .05 ms of a pan of sharp layers at 1080p; turns do, by the pieces that they are cut into. Among planes in the world layers are laid as before: one kernel, one straight piece, so what turns there keeps the old error until the planes' looks replace that loop. Planes in a travel take 2 to 5 % (.01 ms) more. At rest, 1 % of the values of a frame with lens copies differ from the 52nd's by one code, none by more, since the copies are textures now.
+So a straight move costs no more, but for .03 ms of a pan of sharp layers at 1080p; turns do, by the pieces that they are cut into. Among planes in the world layers are laid as before: one kernel, one straight piece, so what turns there keeps the old error until the planes' looks replace that loop. Planes in a travel take 2 to 5 % (.01 ms) more. At rest, 1 % of the values of a frame with lens copies differ from the 52nd's by one code, none by more, since the copies are textures now.
 
-The copies' passes take the same as before (.6 + .7 ms for the busy frame). Memory at 2160p: @MEM@
+The copies' passes take the same as before (.6 + .7 ms for the busy frame).
+
+*Whole films* at 1080p, shutter 180 degrees, 96 frames, 20 laps a side in turn: the busy landscape 2.42 to 2.27 s, the one at rest 1.67 to 1.71 s, against the 53rd. (@LATER@)
+
+*What the copies are made of.* Pixels read a copy along their own way with the card's filter, so it is a texture, cut into parts of at most 1024 × 1024 cells. Neighbouring pixels can lie in different parts, so every read says that it isn't uniform (`nonuniform`, at the read itself: what a helper returns loses the mark; an Nvidia card draws it right all the same, others don't). What each tile of a copy holds lies behind its last row of cells, not in a buffer beside it, which cost a film 5 % of its processor time. A frame reads 100 to 290 copies, .3 to 1.6 GB of them, and makes a handful.
+
+*Open, with what a mend should bring* (nothing here is started):
+- `find` takes 1.8 ms in place of .2 at 2160p in frames that read more than some 256 copies, or 1.3 GB; at 1440p it takes .16. The other order of its work (a group with the same eight layers under 64 tiles) was slower still, and it isn't the copies' memory blocks. Fewer and smaller copies should take it away.
+- Copies of the tiles that show alone, in a smaller format: kept copies take some 40 MB a layer at 2160p, most of them never seen or empty.
+- *Memory without a bound.* Making a texture's memory costs the driver a third of a millisecond, so products' textures share blocks of 32 MB. What lies idle in them is counted by no budget: up to .56 GB at 1080p and .93 GB at 2160p were seen, a tenth of that on average, and no limit is proved. While a film draws layers in a world the daemon therefore lowers the frames' limit by 1 GB up to 1080p and 1.5 GB above, by a quarter of it at most. A pool for products' memory in the GPU layer takes both out (`C12`, `N2`).
+
+*On a Mac* the same kernels run, the one with a grid included: its group memory, 32,256 bytes, fits the 32 KB of Apple's cards, which is what sets the size of the grid. The pipelines of the form before this one were made on an M2 Pro; this one's have not been made there yet, nor its pictures compared, nor timed: the landing's own round on a Mac does the first two.
 
 **Tried, and why it isn't used:**
 - *A read along each pixel's own way for all pictures,* this page's first idea, with every picture as a texture. For copies it is what is built. For sharp ones hairlines get paler: 28 codes at the 99.9th percentile in a plain pan against 2, and still 23 with cells 1.4 times finer, whose pictures take twice the memory.
@@ -189,8 +201,9 @@ The copies' passes take the same as before (.6 + .7 ms for the busy frame). Memo
 - *Smaller tiles* (8 and 4 pixels): errors of turns as large.
 - *Copies averaged along the movement beforehand, or sums along lines of flow:* need making anew on each frame that changes speed; more than the laying costs.
 - *Tiles laid at half resolution where all in them is soft:* only 5 % of the busy frame's tiles are.
+- *At most four straight pieces in place of eight:* a tenth faster on the fastest turn (15.0 ms), nothing elsewhere; its error there goes from .052 to .060 codes in the mean and from 1.7 to 2.1 at the 99.9th percentile. Eight are kept.
 
-**What's ahead for speed:** the aim of 5 ms for the busy frame at 2160p isn't met (13.4). Its tiles where a sharp picture moves are a sixth of the frame and take half the time: that grid is where the next gain lies. The kernels still spill about 30 KB a group.
+**What's ahead for speed:** the aim of 5 ms for the busy frame at 2160p isn't met (13.3). Its tiles where a sharp picture moves are a sixth of the frame and take half the time: that grid is where the next gain lies. The kernels still spill about 30 KB a group.
 
 ![Exact, as laid before, as laid now, and four times each difference: lettering that turns by itself, a graph the camera passes, a cut-out figure that walks, drawings at three distances under a dolly and pan](../ledgers/c4-world-layers/laying-over-the-shutter.png)
 
