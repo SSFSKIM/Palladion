@@ -5,7 +5,8 @@ curves; one that ripples finely, or has a corner, leaves the edge between two of
 is compared with the curve, `KEPT` units being close enough to keep the vertices as they are, and is
 else taken at inputs so chosen that no chord between two is further than `FINE` from the curve.
 A plot that is filled itself is drawn by the engine, exactly, but in pieces where its formula jumps, each
-filled on its own: `check_fill` refuses one whose pieces join to another shape than these.
+filled on its own: `check_fill` refuses one whose pieces join to another shape than these, and one of steps, whose pieces are lines
+with nothing in them.
 
 A curve or bounds that follow values are compared once the timeline is written, over all the values
 the clips take them to (`MovingRegion._settle_form`), and take one set of inputs for all of these: an
@@ -288,8 +289,8 @@ def _apart(side, points, line) -> float:
 
 def check_fill(curve, compiler) -> None:
     """Refuses a filled curve whose formula jumps where the curve does not (`where`, `mod`, `floor`, or
-    `clip`, which is two of the first): the engine breaks it there, and each piece is filled between its
-    own ends."""
+    `clip`, which is two of the first), and one that goes from step to step: the engine breaks it there, and each piece is filled
+    between its own ends."""
     node = curve.node
     shown = node.base("fill_opacity")
     if not node.clips("fill_opacity") and not isinstance(shown, Expr) and not shown > 0:
@@ -304,7 +305,7 @@ def _check_pieces(curve, formula, compiler) -> None:
     node = curve.node
     if X.moments_made:
         formula = _frames(compiler).settled(formula)
-    jumps, values = _jumps(formula), _Values(compiler, formula)
+    jumps, values, steps = _jumps(formula), _Values(compiler, formula), _of_steps(formula)
     n, (a, b) = VALUES[1] if values.moves else 1, node.t_range
     t = np.linspace(a, b, MOST + 1)
 
@@ -315,8 +316,9 @@ def _check_pieces(curve, formula, compiler) -> None:
     cells = over(jumps, t)
     for row in range(n):
         at = np.flatnonzero(np.any(cells[row, 1:] != cells[row, :-1], axis=-1))
-        if not 0 < len(at) <= 200:
+        if not len(at) or len(at) > 200 and not steps:
             continue
+        at = at[:200]
         low, high, was = t[at], t[at + 1], cells[row, at]
         for _ in range(40):  # to where it jumps
             middle = (low + high) / 2
@@ -325,35 +327,78 @@ def _check_pieces(curve, formula, compiler) -> None:
         ends = over(formula, np.array([a, b]))[row]
         before, after = over(formula, low)[row], over(formula, high)[row]
         meets = np.hypot(*(after - before).T) < .01
+        if not meets.all() and np.isfinite(ends).all() and (steps or _hollow(over(formula, t)[row], at)):
+            raise ValueError(
+                f"{_who(curve)}: it goes in steps, the first at t = {round(float(low[0]), 6) + 0.:g}. A filled curve is broken "
+                "there, and each piece is filled between its own ends, so nothing is under it. Fill under a plotted curve with "
+                "ax.get_area(graph), whose sides stand at the steps; or take the fill away, fill_opacity=0")
         corners = np.concatenate([ends[:1], before, ends[1:]])
         if not (meets.all() and np.isfinite(corners).all()):
             continue  # pieces apart from each other
         x, y = corners.T
         if .5 * abs(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)) > .02:  # what the pieces leave out or take in
-            made = getattr(node, "site", None)
             raise ValueError(
-                f"{type(curve).__name__}{f' (made at {made[0]}:{made[1]})' if made else ''}: its formula jumps at "
+                f"{_who(curve)}: its formula jumps at "
                 f"t = {round(float(low[0]), 6) + 0.:g} (where, mod, floor, clip), though the curve goes on there, so it is "
                 "drawn in pieces and each is filled between its own ends. Fill under a plotted curve with ax.get_area(graph); or write the formula "
                 "without the jump, with abs, expr.minimum(a, b) and expr.maximum(a, b)")
 
 
-def _jumps(formula) -> list:
-    """What changes at once in a formula as its parameter goes on: the whole part of a `mod`, a `floor`, the
-    condition of a `where`."""
-    found, seen, stack = [], set(), list(formula)
+def _who(curve) -> str:
+    made = getattr(curve.node, "site", None)
+    return f"{type(curve).__name__}{f' (made at {made[0]}:{made[1]})' if made else ''}"
+
+
+def _hollow(points, at) -> bool:
+    """Whether no piece of a curve has anything in it to see, broken after each of the points `at`."""
+    held = 0.
+    for x, y in (p.T for p in np.split(points, at + 1)):
+        held += .5 * abs(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+    return held < .02
+
+
+def _of_steps(formula) -> bool:
+    """Whether it reads samples of which each stands for all that is nearest to it (`smooth=False`)."""
+    return any(e.op in (Op.Sampled, Op.Field) and _nearest(e) for e in _with_param(formula))
+
+
+def _nearest(e) -> list:
+    """The numbers whose whole parts say which sample such a reading takes; none for any other reading."""
+    if e.op == Op.Sampled:
+        t = e.owner
+        return [] if t.between != "nearest" else [X.clip((e.args[0] - t.domain_min) / (t.domain_max - t.domain_min), 0, 1) * (len(t.values) - 1) + .5]
+    axes, column = e.owner.table.axes, e.owner.table.columns[e.owner.column]
+    if column.kind != "whole":
+        return []
+    at = [(p - a.first) / a.step for p, a in zip(e.args, axes)]  # noqa: B905  (the moment follows the places)
+    return [(X.clip(q, 0, a.count - 1) if a.past == "edge" else q) + .5 for q, a in zip(at, axes, strict=True)]
+
+
+def _with_param(formula):
+    """What of a formula goes by its parameter, each once, outside of loops."""
+    seen, stack = set(), list(formula)
     while stack:
         e = stack.pop()
         if id(e) in seen or not e.has_param or e.has_loop:
             continue
         seen.add(id(e))
+        yield e
+        stack.extend(e.args)
+
+
+def _jumps(formula) -> list:
+    """What changes at once in a formula as its parameter goes on: the whole part of a `mod`, a `floor`, the
+    condition of a `where`, the sample that is the nearest."""
+    found = []
+    for e in _with_param(formula):
         if e.op in (Op.Floor, Op.Ceil):
             found.append(e)
         elif e.op == Op.Mod:
             found.append(X.floor(e.args[0] / e.args[1]))
         elif e.op == Op.Select:
             found.append(X.where(e.args[0], 1., 0.))
-        stack.extend(e.args)
+        elif e.op in (Op.Sampled, Op.Field):
+            found.extend(X.floor(q) for q in _nearest(e))
     return found
 
 

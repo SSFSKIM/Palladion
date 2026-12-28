@@ -276,5 +276,34 @@ def test_a_filled_curve_the_engine_fills_in_pieces_is_refused(pld_ir, tmp_path) 
             scene(f).to_wire()
         scene(f, fill_opacity=0).to_wire()
     scene(lambda t: (t, 1 - abs(t) / 3)).to_wire()             # no jump
-    scene(lambda t: (t, X.floor(t))).to_wire()                 # and one the curve makes too
+    scene(lambda t: (t, X.where(t < 0, 1 - (t + 2)**2, 2 - t))).to_wire()  # and one the curve makes too: each piece a shape of its own
     scene(lambda t: (X.sin(t * P.PI / 3), X.where(t < 0, -1., 1.) * X.sin(t * P.PI / 3)**2)).to_wire()  # each half a loop
+
+
+def test_a_filled_staircase_is_refused_and_the_area_under_it_has_its_sides_at_the_steps():
+    v = [1, 3, 2, 2, 0, 1.5]
+    table, field = X.SampledTable(-3, 3, v, smooth=False), P.Field(v, x=(-3, 3), smooth=False)
+
+    def scene(f, **kw):
+        ax = P.Axes(x_range=(-3, 3), y_range=(0, 4), x_length=6, y_length=4)
+        s = P.Scene(fps=10)
+        s.add(ax.plot(f, **({"fill_opacity": .5} | kw)))
+        s.wait(.1)
+        return s
+
+    for f in (lambda x: X.sampled(table, x), field, lambda x: X.floor(x), lambda x: X.sampled(table, x) + X.sin(9 * x) / 3):
+        with pytest.raises(ValueError, match=r"goes in steps, the first at t = -\d.*ax.get_area.*fill_opacity=0"):
+            scene(f).to_wire()
+        scene(f, fill_opacity=0).to_wire()
+    many = X.SampledTable(-3, 3, np.arange(500) % 7, smooth=False)
+    with pytest.raises(ValueError, match="goes in steps"):
+        scene(lambda x: X.sampled(many, x)).to_wire()
+    scene(lambda x: X.sampled(X.SampledTable(-3, 3, v, corners=True), x)).to_wire()
+
+    ax = P.Axes(x_range=(-3, 3), y_range=(0, 4), x_length=6, y_length=4)
+    for f in (lambda x: X.sampled(table, x), field):
+        x, y = np.array(ax.get_area(ax.plot(f)).points)[:, :2].T
+        under = .5 * abs(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+        assert under == pytest.approx(1.2 * (np.sum(v) - (v[0] + v[-1]) / 2), abs=1e-3)
+        sides = np.abs(np.diff(y)) > .5  # and no side of it leans
+        assert np.abs(np.diff(x)[sides]).max() < 2e-3
