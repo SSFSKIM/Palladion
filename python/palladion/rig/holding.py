@@ -257,6 +257,8 @@ class When:
 
     def told(self, second: float) -> float:
         """The second of its ways at one of the play's, as the act is played (`Act._told_at`); less than 0 before it begins."""
+        if self.paced is not None:  # its own seconds are those of its ways
+            return self.own(second) if second >= self.later else second - self.later
         own, act = self.own(second), self.act()
         return own if own < 0 or not act.seconds else act._told_at(own / act.seconds)
 
