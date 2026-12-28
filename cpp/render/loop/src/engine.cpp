@@ -15,6 +15,7 @@
 #include <set>
 #if defined(__linux__)
 #include <sched.h>
+#include <unistd.h>
 #endif
 
 #include "palladion/graph/key.h"
@@ -1686,7 +1687,7 @@ void Engine::learnFits(const Event& e) {
 
 // Measurement only: PLD_LOOPLOG=file: how each frame is first drawn, and each overflow.
 static void loopLog(const char* what, long long pos) {
-  static std::FILE* const out = std::getenv("PLD_LOOPLOG") ? std::fopen(std::getenv("PLD_LOOPLOG"), "w") : nullptr;
+  static std::FILE* const out = std::getenv("PLD_LOOPLOG") ? std::fopen((std::string(std::getenv("PLD_LOOPLOG")) + "." + std::to_string(::getpid())).c_str(), "w") : nullptr;
   if (out) std::fprintf(out, "%lld %s %lld\n", (long long)std::chrono::steady_clock::now().time_since_epoch().count(), what, pos);
 }
 

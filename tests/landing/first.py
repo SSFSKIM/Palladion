@@ -61,7 +61,7 @@ SCENES = {
 # What the frame loop doesn't draw on Metal yet: light and mist in the air, a package's own shaders, clouds. There they are asked for as an
 # author asks, without naming a renderer, and either may draw them.
 METAL, NOT_ON_METAL = sys.platform == "darwin", {"signs", "finished", "water", "lone_water", "lone_cloud", "lone_points"}
-SIZE, PRESET, FILM = "1920x1080", frames.PRESET, 12  # frames of a film
+SIZE, PRESET, FILM = "1920x1080", frames.PRESET, int(os.getenv("BOOK_FILM", "12"))  # frames of a film
 # Seconds: a package's; the first picture's, for which a driver that has kept nothing may compile for minutes; and each other one's.
 PACKAGE_S, FIRST_S, LIMIT_S = 240, 600, 120
 TOO_LONG = 124
@@ -207,6 +207,7 @@ def main() -> int:
         for name, (_, _, fps, at) in scenes.items():
             package, why = made[name].result()
             for what, draw in (("still", still), ("film", film)):
+                time.sleep(float(os.getenv("BOOK_REST", "0")))
                 t = time.monotonic()
                 try:
                     if package is None:

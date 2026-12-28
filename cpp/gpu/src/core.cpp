@@ -31,14 +31,17 @@
 #include <unordered_map>
 #include <utility>
 
+#include <unistd.h>
+
 namespace palladion::gpu::detail {
 // Measurement only: PLD_MEMLOG=file: each piece made and freed by kind, and each admission's decision.
 void memLog(const char* what, const std::string& rest) {
-    static std::FILE* const out = std::getenv("PLD_MEMLOG") ? std::fopen(std::getenv("PLD_MEMLOG"), "w") : nullptr;
+    static std::FILE* const out = std::getenv("PLD_MEMLOG") ? std::fopen((std::string(std::getenv("PLD_MEMLOG")) + "." + std::to_string(getpid())).c_str(), "w") : nullptr;
     if (!out) return;
     static std::mutex m;
     std::lock_guard l(m);
     std::fprintf(out, "%lld %s %s\n", (long long)std::chrono::steady_clock::now().time_since_epoch().count(), what, rest.c_str());
+    std::fflush(out);
 }
 
 namespace {
@@ -2671,6 +2674,7 @@ public:
         const bool ok = kind != SlotKind::Texture ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
         parkAt(ParkPoint::Driven);  // testing: made by the driver, not yet counted
         if (ok) out.kind = k, countBackendAlloc(k);
+        if (ok) memLog("thing", std::string(memKindName(k)) + " " + std::to_string(out.bytes) + " id " + std::to_string(out.id));
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         return ok;
     }
@@ -6855,11 +6859,12 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     : backend_(std::move(b)), opts_(o), facts_(std::move(f)), class_(c), api_(apiOf(c)) {
     backend_->core = this;
     if (!opts_.reclaimIdleMs) opts_.reclaimIdleMs = defaultReclaimIdleMs(c);
+    if (const char* v = std::getenv("PLD_MEMORY_BUDGET")) facts_.limits.memoryBudget = std::strtoull(v, nullptr, 0);  // measurement only
     const uint64_t total = facts_.limits.memoryBudget ? facts_.limits.memoryBudget : (uint64_t(4) << 30);
     auto pick = [](uint64_t set, uint64_t dflt) { return set ? set : dflt; };
     resident_ = std::make_unique<BudgetImpl>(this, "resident", pick(o.budgets.resident, total / kOtherShare), nullptr);
     derived_ = std::make_unique<BudgetImpl>(this, "derived", pick(o.budgets.derived, total / kOtherShare), nullptr);
-    frame_ = std::make_unique<BudgetImpl>(this, "frame", pick(o.budgets.frame, total / kFrameShare), nullptr);
+    frame_ = std::make_unique<BudgetImpl>(this, "frame", pick(std::getenv("PLD_FRAME_LIMIT") ? std::strtoull(std::getenv("PLD_FRAME_LIMIT"), nullptr, 0) : o.budgets.frame, total / kFrameShare), nullptr);
     if (!o.budgets.frame) defaultFrameLimit_ = total / kFrameShare;
     surface_ = std::make_unique<BudgetImpl>(this, "surface", pick(o.budgets.surface, total / kOtherShare), nullptr);
     m_.onRelease(&DeviceImpl::decideHook, this);
@@ -7260,7 +7265,7 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
         if (gives) submits_.yield(r.aged);
         parkAt(ParkPoint::Freeing);  // testing: past the submits, its free not yet asked
         const uint64_t before = backend_->releasedHereSoFar();
-        if (r.alloc.bytes >> 20) memLog("free", std::string(memKindName(kind)) + " " + std::to_string(r.alloc.bytes) + " id " + std::to_string(r.alloc.id));
+        memLog("free", std::string(memKindName(kind)) + " " + std::to_string(r.alloc.bytes) + " id " + std::to_string(r.alloc.id));
         const Serial s = backend_->free(r.alloc);
         r.after = std::max(r.after, s);
         if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes, r.alloc.speculative);
@@ -8370,6 +8375,21 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
         DeviceLock l(m_);
         ri->refused_ = a.refused(), ri->refusalKind_ = a.kind(), ri->refusal_ = a.takeWhy();
         ri->refusalShortfall_ = a.shortfall();
+    }
+    if (published && std::getenv("PLD_MEMLOG")) {  // measurement only: where each slot of 1 MiB and more lies, and how long it lives
+        DeviceLock l(m_);
+        std::string t = "frame " + std::to_string(ri->frame->seq_) + " rec " + std::to_string(ri->id_) + " passes " + std::to_string(graph.passes.size());
+        for (uint32_t s = 0; s < graph.slots.size(); ++s) {
+            const SlotDecl& sd = graph.slots[s];
+            const SlotBind& sb = ri->slots[s];
+            const uint64_t b = sb.block ? sb.block->bytes : sd.bytes;
+            const auto& f = ri->derived->slots[s];
+            if (!(b >> 20)) continue;
+            t += "\n  slot " + std::string(sd.own == Ownership::FrameLocal ? "own" : sd.own == Ownership::SharedDerived ? sd.produced ? "makes" : "reads" : "surface") + " " + std::to_string(int(sd.kind)) + " " +
+                 std::to_string(b) + " mem " + std::to_string(sb.memId) + " at " + std::to_string(sb.block ? sb.block->offset + sb.at : 0) + " passes " + std::to_string(f.firstPass) + ".." + std::to_string(f.lastPass) + (sd.kept ? " kept" : "") + (sd.carried ? " carried" : "") +
+                 (sd.kind == SlotKind::Texture ? " tex " + std::to_string(sd.texture.width) + "x" + std::to_string(sd.texture.height) + "x" + std::to_string(int(sd.texture.samples)) + " f" + std::to_string(int(sd.texture.format)) : "") + " " + ri->slotName(s);
+        }
+        memLog("record", t);
     }
     return r;
 }
@@ -9857,7 +9877,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     // A size the pool has none of idle: made outside the lock, and the pool's from now.
     Allocation a;
     const bool ok = backend_->allocate(MemKind::Staging, size, a);
-    if (ok) countBackendAlloc(MemKind::Staging);
+    if (ok) countBackendAlloc(MemKind::Staging), memLog("staging", "staging " + std::to_string(size) + " id " + std::to_string(a.id));
     parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
     DeviceLock l(m_);
     guard.active = false;
