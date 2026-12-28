@@ -184,14 +184,22 @@ So a straight move costs no more, but for .03 ms of a pan of sharp layers at 108
 
 The copies' passes take the same as before (.6 + .7 ms for the busy frame).
 
-*Whole films* at 1080p, shutter 180 degrees, 96 frames, 20 laps a side in turn: the busy landscape 2.42 to 2.27 s, the one at rest 1.67 to 1.71 s, against the 53rd. (@LATER@)
+*Whole films,* shutter 180 degrees, 96 frames, seconds; the 55th's head with this and the planes' looks (b68349b5bc) against its base (d88adff3c8). The two best of six laps a side, on a card shared with other work, so the last figure isn't sure:
+
+| | 2160p before | now | 1080p before | now |
+|---|---|---|---|---|
+| the busy landscape | 4.1 | 3.2 | 1.7 | 1.1 |
+| the one at rest | 3.5 | 2.4 | .70 | .70 |
+| the process's memory on the card at most, GB | 13.0, 14.1 | 15.7, 15.8 | 7.0, 7.0 | 8.6, 8.8 |
+
+On an L4 to itself, before the join with the 54th, this alone against the 53rd (20 laps a side, 1080p): busy 2.42 to 2.27 s, rests 1.67 to 1.71 s.
 
 *What the copies are made of.* Pixels read a copy along their own way with the card's filter, so it is a texture, cut into parts of at most 1024 × 1024 cells. Neighbouring pixels can lie in different parts, so every read says that it isn't uniform (`nonuniform`, at the read itself: what a helper returns loses the mark; an Nvidia card draws it right all the same, others don't). What each tile of a copy holds lies behind its last row of cells, not in a buffer beside it, which cost a film 5 % of its processor time. A frame reads 100 to 290 copies, .3 to 1.6 GB of them, and makes a handful.
 
 *Open, with what a mend should bring* (nothing here is started):
 - `find` takes 1.8 ms in place of .2 at 2160p in frames that read more than some 256 copies, or 1.3 GB; at 1440p it takes .16. The other order of its work (a group with the same eight layers under 64 tiles) was slower still, and it isn't the copies' memory blocks. Fewer and smaller copies should take it away.
-- Copies of the tiles that show alone, in a smaller format: kept copies take some 40 MB a layer at 2160p, most of them never seen or empty.
-- *Memory without a bound.* Making a texture's memory costs the driver a third of a millisecond, so products' textures share blocks of 32 MB. What lies idle in them is counted by no budget: up to .56 GB at 1080p and .93 GB at 2160p were seen, a tenth of that on average, and no limit is proved. While a film draws layers in a world the daemon therefore lowers the frames' limit by 1 GB up to 1080p and 1.5 GB above, by a quarter of it at most. A pool for products' memory in the GPU layer takes both out (`C12`, `N2`).
+- Copies of the tiles that show alone, in a smaller format: kept copies take some 40 MB a layer, and part of them is never seen.
+- *Memory without a bound.* Making a texture's memory costs the driver a third of a millisecond, so products' textures share blocks of 32 MB. What lies idle in them is counted by no budget: up to .56 GB at 1080p and .93 GB at 2160p were seen, a tenth of that on average, and no limit is proved. While a film draws layers in a world the daemon therefore lowers the frames' limit by 1 GB up to 1080p and 1.5 GB above, by a quarter of it at most. That guards a full card; a film that stays below the limit takes more than before (the table above). The idle share explains .6 and .9 GB of it, the rest should be products that the budget does count, which nobody has counted yet. A pool for products' memory in the GPU layer takes both out (`C12`, `N2`).
 
 *On a Mac* the same kernels run, the one with a grid included: its group memory, 32,256 bytes, fits the 32 KB of Apple's cards, which is what sets the size of the grid. The pipelines of the form before this one were made on an M2 Pro; this one's have not been made there yet, nor its pictures compared, nor timed: the landing's own round on a Mac does the first two.
 
