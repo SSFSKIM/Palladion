@@ -200,9 +200,10 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
         if (n.kind == kMirrorRays)
           for (U e = 0; e < n.inputs[Told].size(); ++e) p.uses.push_back({SlotRef::input(Told, std::int32_t(e)), Read, cs});
         break;
-      case SettleFirst: of(Tiles, Read, indirect), of(Rays, Read), of(Stops, Read), of(Marks, ReadWrite); break;
-      case SettleOwn: of(Own, Read, indirect), of(Stops, Read), of(Marks, ReadWrite); break;
-      case SettleMark: of(Tiles, Read, indirect), of(Stops, Read), of(Marks, ReadWrite); break;
+      // One entry for the three: what one of them reads, all have.
+      case SettleFirst: case SettleOwn: case SettleMark:
+        of(Own, Read, pass == SettleOwn ? indirect : cs), of(Tiles, Read, pass == SettleOwn ? cs : indirect), of(Rays, Read), of(Stops, Read), of(Marks, ReadWrite);
+        break;
       case Keep: of(News, Read, indirect), of(Marks, Read), of(Stops, Read), of(Own, ReadWrite), keeps(ReadWrite); break;
       case FirstLit: of(Tiles, Read, indirect), of(Rays, ReadWrite), keeps(Read), had(); break;
       case OwnLit: of(Own, Read, indirect), of(More, Write), keeps(Read), had(); break;
