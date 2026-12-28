@@ -2215,7 +2215,8 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
     VkMemoryDedicatedRequirements alone{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
     VkMemoryRequirements2 r{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &alone};
     vkGetDeviceImageMemoryRequirements(dev, &q, &r);
-    return known->second = {r.memoryRequirements.size, r.memoryRequirements.alignment, alone.requiresDedicatedAllocation == VK_TRUE};
+    const bool wantsOwn = alone.requiresDedicatedAllocation || alone.prefersDedicatedAllocation;
+    return known->second = {r.memoryRequirements.size, r.memoryRequirements.alignment, wantsOwn};
 }
 
 // A frame's or a product's texture as its image is made: under DeviceOptions::fillLives it takes clears too.

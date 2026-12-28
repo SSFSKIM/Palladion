@@ -1038,7 +1038,7 @@ struct SurfaceAnswer {
 //    next of the class. A texture's keeps its image as well: the next one of the same description asks nothing of the driver, and
 //    for another the image is made there. A structure is alone at any size, since driver objects stay with its place (Rays),
 //    and under poison every component is.
-//  - Apart, in memory of its own as the driver makes it: a texture that the driver says requires that, one larger than
+//  - Apart, in memory of its own as the driver makes it: a texture that the driver requires or prefers there, one larger than
 //    DeviceLimits::textureBorder, and every component without poolProducts or under DeviceOptions::guard, there at its exact
 //    size.
 //  - What a share costs: a buffer's is a range of the chunk's one buffer, which was made, mapped and given its address with
