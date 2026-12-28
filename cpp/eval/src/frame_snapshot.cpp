@@ -1041,9 +1041,12 @@ class Realizer {
       if (prep(i).kind == S::NodeKind::Light) lights.push_back(i);
     LightSteps steps(e_, lights);
     steps.open([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.opened(i); });
-    for (std::size_t k = 0; k < steps_.size(); ++k)
-      steps.add(steps_.scenes[k].time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
-                [&](std::uint32_t i) -> const Mat4& { return steps_.node(k, i).world; });
+    // With one scene for all of the steps what surfaces send on may still go on from step to step.
+    const std::size_t each = steps.within(times_.front(), times_.back()) ? times_.size() : steps_.size();
+    for (std::size_t n = 0; n < each; ++n) {
+      const std::size_t k = std::min(n, steps_.size() - 1);
+      steps.add(times_[n], origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); }, [&](std::uint32_t i) -> const Mat4& { return steps_.node(k, i).world; });
+    }
     const FrameLight light = steps.done();
     const auto vec = [](const std::array<float, 3>& v) { return S::Vec3f(v[0], v[1], v[2]); };
     for (const FrameLight::Lamp& l : light.lamps) {
