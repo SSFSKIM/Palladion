@@ -398,11 +398,13 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   std::optional<source::rate::PassTimes> spent;
   if (passes) spent.emplace(device, 32), spent->hook(options);
   std::uint64_t frame_bytes = 0;
+  std::vector<std::pair<std::int64_t, std::uint64_t>> charged;  // measurement only: the frame budget at each submission
   std::mutex m;
   options.onSubmitted = [&, before = std::move(options.onSubmitted)](gpu::Serial s, const auto& segments) {
     if (before) before(s, segments);
     std::lock_guard l(m);
     frame_bytes = std::max(frame_bytes, device.frameBudget().used());
+    charged.push_back({Clock::now().time_since_epoch().count(), device.frameBudget().used()});
   };
   source::rate::LoopThreads threads;
   loop::Engine engine(device, options);
@@ -460,6 +462,13 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     require(device.errorCount() == errors, "GPU errors");
     require(delivered.at.size() == n, "a frame is missing");
     if (!measured) return delivered.steady();
+    if (const char* path = std::getenv("DRIVER_LOG")) {  // measurement only: when each frame came, and the budget's use by submission
+      std::ofstream out(std::string(path) + ".frames");
+      out << "limit " << device.frameBudget().limit() << "\nbegun " << delivered.begun.time_since_epoch().count() << '\n';
+      for (const double at : delivered.at) out << "frame " << at << '\n';
+      std::lock_guard l(m);
+      for (const auto& [ns, used] : charged) out << "used " << ns << ' ' << used << '\n';
+    }
     const auto now = engine.recordTimes();
     times.finish(lines ? lines + (g.mode == "ladder" ? "." + mode : std::string()) : std::string());
     add("frames", double(n)), add("pool", double(engine.poolThreads())), add("window", double(window));

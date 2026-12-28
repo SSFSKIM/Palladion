@@ -5,7 +5,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <fstream>
+#include <map>
+#include <mutex>
+#include <vector>
 
 #ifdef __linux__
 #include <dirent.h>
@@ -16,6 +21,35 @@
 namespace palladion::render::source::rate {
 namespace {
 std::atomic<std::uint64_t> allocations, frees, bytes;
+#ifdef __linux__
+// Measurement only: with DRIVER_LOG=file every allocation and free, "ns bytes type" (a free's bytes negative), written as the process ends.
+struct Log {
+  struct Line { std::int64_t ns, bytes; std::uint32_t type; };
+  std::mutex m;
+  std::vector<Line> lines;
+  std::map<VkDeviceMemory, Line> live;
+  const char* path = std::getenv("DRIVER_LOG");
+  static std::int64_t now() { return std::chrono::steady_clock::now().time_since_epoch().count(); }
+  void made(VkDeviceMemory h, std::uint64_t n, std::uint32_t type) {
+    if (!path) return;
+    std::lock_guard l(m);
+    lines.push_back({now(), std::int64_t(n), type}), live[h] = lines.back();
+  }
+  void freed(VkDeviceMemory h) {
+    if (!path) return;
+    std::lock_guard l(m);
+    const auto at = live.find(h);
+    if (at == live.end()) return;
+    lines.push_back({now(), -at->second.bytes, at->second.type}), live.erase(at);
+  }
+  ~Log() {
+    if (!path) return;
+    std::ofstream out(path);
+    for (const Line& x : lines) out << x.ns << ' ' << x.bytes << ' ' << x.type << '\n';
+  }
+};
+Log& driver_log() { static Log log; return log; }
+#endif
 }
 
 DriverMemory driver_memory() { return {allocations.load(), frees.load(), bytes.load()}; }
@@ -68,6 +102,7 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, cons
   if (result == VK_SUCCESS) {
     ++rate::allocations;
     rate::bytes += info->allocationSize;
+    rate::driver_log().made(*memory, info->allocationSize, info->memoryTypeIndex);
   }
   return result;
 }
@@ -76,7 +111,7 @@ extern "C" VKAPI_ATTR void VKAPI_CALL vkFreeMemory(VkDevice device, VkDeviceMemo
                                                    const VkAllocationCallbacks* callbacks) {
   static const auto next = reinterpret_cast<PFN_vkFreeMemory>(::dlsym(RTLD_NEXT, "vkFreeMemory"));
   if (!next) return;
-  if (memory != VK_NULL_HANDLE) ++rate::frees;
+  if (memory != VK_NULL_HANDLE) ++rate::frees, rate::driver_log().freed(memory);
   next(device, memory, callbacks);
 }
 #endif
