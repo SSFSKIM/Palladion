@@ -16,7 +16,7 @@ const auto& schema() { return palladion::ir::schema(); }
 Names fields(const char* table) {
   Names out;
   for (const reflection::Field* f : *palladion::ir::object(std::string("palladion.schema.") + table).fields())
-    if (!f->name()->str().ends_with("_type")) out.insert(f->name()->str());
+    if (!f->deprecated() && !f->name()->str().ends_with("_type")) out.insert(f->name()->str());
   return out;
 }
 Names values(const std::string& name) {
@@ -73,6 +73,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                   "maker", "least", "greatest"}},  // refused
       {"SkyCap", {"direction", "half_angle", "level"}},
   };
+  // A schema whose samples may have faces of their own.
+  if (fields("ShapeSample").contains("count")) known["ShapeSample"].insert({"mesh", "count", "triangles"}), known["ShapeMesh"].insert("bare");
   // A schema that has clear bodies, and one from before them.
   if (palladion::ir::schema().objects()->LookupByKey("palladion.schema.ClearBody")) known["ClearBody"] = {"ior", "depth", "thin"};
   else known.at(kSurface).erase("clear");

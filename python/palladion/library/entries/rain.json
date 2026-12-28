@@ -1,0 +1,46 @@
+{
+ "kind": "person",
+ "words": "a young woman, a human girl of an animated feature film: warm brown skin, large blue-grey eyes, a dark ponytail, white tank top, turquoise scarf, jeans and black sneakers. One outfit; arms held straight up crease her shoulders a little",
+ "size": [
+  0.45,
+  0.359,
+  1.649
+ ],
+ "triangles": 85108,
+ "acts": true,
+ "can": [
+  "face",
+  "speech",
+  "hands"
+ ],
+ "licence": "CC-BY-4.0",
+ "source": "Blender Studio, https://studio.blender.org/characters/rain/v4/",
+ "credit": "Rain Rig (CC) Blender Foundation | studio.blender.org\nCC BY 4.0, creativecommons.org/licenses/by/4.0, changed for Palladion",
+ "made": "Blender Studio's Rain, version 4, changed: rig, meshes and colours read out of the .blend by tools/figures, mirrored halves made whole, masked parts left out, materials baked to pictures of colour and roughness; Palladion's card says what her controls mean",
+ "files": {
+  "rig.json": {
+   "sha256": "73c7ace0c517d3281dee61dfc1aaa8f9eaa7b6770184e85d0fb88144c0f4b6e7",
+   "bytes": 4094404
+  },
+  "skin.npz": {
+   "sha256": "21d2002e52117cb81828ecc80b2e4eec38f79b8e4acec9c56e59b20bdafe0ead",
+   "bytes": 3308232
+  },
+  "look.npz": {
+   "sha256": "42c2cb6a646a7dad61d42341cf60df917ef297812e73f47963d49a1db46f64a5",
+   "bytes": 6500038
+  },
+  "card.toml": {
+   "sha256": "e43d5e41ca6ba63f4c6d85117c080deb5ee832f2c18c342b054cbcc58ec9e254",
+   "bytes": 8317
+  }
+ },
+ "page": {
+  "sha256": "cc5bdf938829ea635c17e22f7b413c22aec777e279af08f784db78a2c4c51aed",
+  "bytes": 285390
+ },
+ "small": {
+  "sha256": "280d04bf05fc88feb78709d0b2c9dde716d3312b3f19d948edaa8869be6d2552",
+  "bytes": 42009
+ }
+}

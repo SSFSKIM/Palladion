@@ -512,10 +512,18 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
    anyway.
 4. When palladion-l4 cannot be brought up (no capacity), the pick hands the `l4` and `cross` roles
    to their standby, palladion-l4-spot2 (`ci/hosts.toml`), and that run posts both contexts: nothing
-   is owed. Only when neither can be brought up does `--owe l4` land without those contexts; the
-   debt is written on the pull request and must be cleared before the child closes. A timed node
-   never falls back to the standby on its own: timings are kept on palladion-l4, and a series on the
-   standby is one named with `--machine`.
+   is owed. A timed node never falls back to the standby on its own: timings are kept on
+   palladion-l4, and a series on the standby is one named with `--machine`.
+   A landing may owe the contexts of one machine, and nothing else may be waived:
+   - `--owe mac` lands while the Mac's checks are late (the owner allowed it on 2026-12-28, knowing that `main` may be
+     broken on a Mac meanwhile). It excuses `premerge (mac)` alone; `premerge (cross)`, which reads the
+     Mac's pictures and the L4's, must be green. `--owe l4` lands without `premerge (l4)` and `premerge (cross)` when neither
+     L4 can be brought up. Never both: Linux and one GPU backend are green on the head.
+   - Give the gate's run at that head with `--run-dir <its directory>`: the pull request's comment and the merge commit
+     then name the jobs that had passed there, those that were red, with their tests, and those that hadn't run.
+   - The debt is paid within 24 hours: by the next landing's gate on that machine, or by a run at `main`
+     (`tools/gate run premerge --host mac` on a clean worktree of it). A red found by it is mended before anything else.
+     The head of landings writes on the same pull request what paid it: the run, its commit and its result.
 5. Documents go to `main` directly under the same lock, always with `-k` (without it the
    lock file is unlinked on exit and the next two writers lock different files):
    `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
