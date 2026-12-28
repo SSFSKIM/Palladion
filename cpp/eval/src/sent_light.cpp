@@ -668,7 +668,6 @@ class Gatherer {
   }
 
  private:
-  /// How much a scene changes from one frame to the next, about as a share of what is seen of it.
   /// Where the bodies stand at a frame, as far as a leap of theirs goes.
   struct Stood {
     struct One {
@@ -696,10 +695,10 @@ class Gatherer {
     }
     return out;
   }
-  static constexpr float kLarge = .1f;  // of the picture's height, as a body would be seen that is as far from the eye
+  static constexpr float kLarge = .05f;  // of the picture's height, as a body would be seen that is as far from the eye
   /// Whether a large body can't have come from where it stood at `a` to where it stands at `b` by moving: it is there at one of them alone,
   /// or its way is longer than half its box's diagonal, and far more than beside. What begins to move goes on as fast, so it is none; nor
-  /// is a turn, another look or shape. A small one's leap is none: what reads a frame across it has its own test of each place.
+  /// is a turn, another look or shape. A small one's leap is none: a mirror shows it wrongly for a frame, but over few pixels.
   static bool leaps(const Stood* before, const Stood& a, const Stood& b, const Stood* after) {
     const auto size = [](V3 v) { return std::sqrt(dot(v, v)); };
     const auto way = [&](const Stood::One& x, const Stood::One& y) { return x.shows > 0 && y.shows > 0 ? size(y.at - x.at) + std::fabs(y.size - x.size) : 0; };
@@ -717,6 +716,7 @@ class Gatherer {
     }
     return false;
   }
+  /// How much a scene changes from one frame to the next, about as a share of what is seen of it.
   struct Change {
     enum Kind : std::uint8_t { kEye, kStrength, kLamp };
     std::map<std::pair<Kind, std::uint32_t>, float> by;  // what the whole picture is seen from and lit by

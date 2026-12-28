@@ -20,13 +20,15 @@ struct SceneWatch {
   std::vector<float> moved;
   /// Ascending: f is one where the whole picture is seen or lit otherwise from here on: the camera, a lamp or a sky changes by far more
   /// from f - 1 to f than it does before and after that, by a cut, a switch, a step of a track or of a formula. What moves fast and evenly
-  /// doesn't jump, nor does one that begins to. A body's leap is none, however large it is, nor is what shines, comes or goes.
+  /// doesn't jump, nor does one that begins to. And one where a body that is seen large, a twentieth of the picture's height, can't have come
+  /// by moving: it is there at once or no longer, or its way is longer than half its own box's diagonal and far longer than beside. Its
+  /// place is its node's, a rigged one's its bones' too. None is what changes its look, shape or turn, and the copies that rows place.
   std::vector<std::int64_t> jumps;
 };
 /// Both empty for one frame, or where the scene has no camera. `answers`: of the shaders that surfaces wear; with them what one is asked
 /// with, its numbers, tables and images, counts as a part of its surface. `says`: of what bodies are made of, the same. `kept`: where
 /// one is looked for and left, so that a scene in which nothing but what stands still is another costs none of its frames. `cuts`: the
-/// jumps alone, by the camera, the lights and what they go by, which is soon done; none of a scene whose nodes have a time of their own.
+/// jumps alone, by the camera, the lights, what they go by and where the bodies stand, which is soon done; none of a scene whose nodes have a time of their own.
 /// `whole`: with all of the scene worked out at every frame, which gives the same; for tests.
 SceneWatch watch_scene(const ir::Container& package, unsigned threads = 0, const OpenSurfaceAnswers& answers = {}, const OpensShaderSays* says = nullptr, KeptSentLight* kept = nullptr, bool cuts = false, bool whole = false);
 

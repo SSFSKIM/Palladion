@@ -197,14 +197,15 @@ TEST_F(Neighbours, AnEditOfOneFrameReachesThoseThatReadIt) {
   EXPECT_EQ(changed, (std::set<int>{2, 4, 5, 6, 8}));
 }
 
-// After a cut nothing shows what was seen before it, nor before it what comes: each still is one picture up to the cut.
+// What jumps shows nothing of where it was, nor before that of where it will be: each still is one picture up to the jump.
 TEST_F(Neighbours, NoFrameHasLightFromAcrossAJump) {
   eval::test::Package p;
   const U before = p.frames(8), step = p.frames(1);
   p.t().root = p.seq({before, step, p.frames(7)});
   under_a_lamp(p);
-  p.mesh(0);
-  p.tween(U(p.pkg->composition->camera), P::Translation, step, constant({1, 0, 5}), constant({1, 0, 5}));
+  const U mesh = p.mesh(0);
+  p.base(mesh, P::Translation, constant({-.5, 0, 0}));
+  p.tween(mesh, P::Translation, step, constant({.5, 0, 0}), constant({.5, 0, 0}));
   const Scene scene = opened(p);
   ASSERT_TRUE(scene);
   std::map<std::string, U> works;
