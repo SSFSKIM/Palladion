@@ -319,10 +319,11 @@ def test_lines_that_swell_keep_their_widths_however_often_they_are_bent(pld_ir, 
         assert keys(s, tmp_path, pld_ir)
         for n in "ab":
             node = d[n].node
-            u = np.concatenate([[0], *((k + np.arange(1, 4) / 3) / node.pieces[0] for k in range(node.pieces[0]))])
-            ends = np.arange(0, len(u), 3)
-            assert len(node.widths) == len(u) == len(node.terms[0][0])
-            assert np.allclose(node.widths[ends], .2 + 2.4 * u[ends] * (1 - u[ends]), atol=1e-6)
+            ends, u = np.arange(0, 3 * node.pieces[0] + 1, 3), np.linspace(0, 1, 20001)
+            assert len(node.widths) == ends[-1] + 1 == len(node.terms[0][0])
+            down = 1.8 * u * (1 - u) ** 2 + 4.8 * u * u * (1 - u) + 2.2 * u ** 3  # how far down the line it is drawn as; it isn't cut evenly
+            u = np.interp(2 - node.terms[0][0][ends, 1], down, u)
+            assert np.allclose(node.widths[ends], .2 + 2.4 * u * (1 - u), atol=1e-5)
 
     s.add(d)
     swells()

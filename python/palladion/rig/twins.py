@@ -23,7 +23,7 @@ CORNER, STEPS = .6, 12
 def pairs(mine: Sequence, theirs: Sequence, near: float) -> dict[int, tuple]:
     """The parts that two views both draw by themselves: about as large, in about one colour, and no farther from each other than `near` where the views change. Of
     several that are alike all are as near to theirs together as they can be, so that the petals of a flower keep their order. `mine`, `theirs`: the paths of the two
-    that go together, each its `Lies`, the path and its shape. For the nth of mine the two as they lie."""
+    that go together, each its `Lies`, the path and its shape. For the nth of mine the two as they lie, and which of theirs that is."""
     from scipy.optimize import linear_sum_assignment
 
     a, b = ({k: Part.of(*them[k]) for k in small(them)} for them in (mine, theirs))
@@ -31,14 +31,23 @@ def pairs(mine: Sequence, theirs: Sequence, near: float) -> dict[int, tuple]:
                           and .3 < q.size / max(p.size, 1e-9) < 3.4)
     far = np.array([[min(float(((p.middle - q.middle) ** 2).sum()), near ** 2) if alike(p, q) else near ** 2 for q in b.values()] for p in a.values()]).reshape(len(a), len(b))
     i, j = list(a), list(b)
-    return {i[k]: (a[i[k]], b[j[m]]) for k, m in zip(*linear_sum_assignment(far)) if far[k, m] < near ** 2}
+    return {i[k]: (a[i[k]], b[j[m]], j[m]) for k, m in zip(*linear_sum_assignment(far)) if far[k, m] < near ** 2}
 
 
-def _walked(curves: np.ndarray) -> np.ndarray:
-    """Places along cubics, `STEPS` on each."""
-    t = np.linspace(0, 1, STEPS, endpoint=False)[:, None]
+def _walked(curves: np.ndarray, steps: int = STEPS) -> np.ndarray:
+    """Places along cubics, `steps` on each."""
+    t = np.linspace(0, 1, steps, endpoint=False)[:, None]
     a, b, c, d = (curves[:, k, None] for k in range(4))
     return np.r_[((1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * c + t ** 3 * d).reshape(-1, 2), curves[-1:, 3]]
+
+
+def through(p: np.ndarray, u: np.ndarray, v: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """Cubics from `p` to `q` that go through `u` and `v` at .32 and .68 of their way: cubics x 4 x how many numbers a place has."""
+    s, t = .32, .68
+    m = np.array([[3 * s * (1 - s) ** 2, 3 * s * s * (1 - s)], [3 * t * (1 - t) ** 2, 3 * t * t * (1 - t)]])
+    left = np.stack([w - (1 - x) ** 3 * p - x ** 3 * q for w, x in ((u, s), (v, t))], 1)
+    inner = np.einsum("ij,njd->nid", np.linalg.inv(m), left)
+    return np.concatenate([p[:, None], inner, q[:, None]], 1)
 
 
 class Part(NamedTuple):
@@ -118,12 +127,8 @@ class Part(NamedTuple):
         put = lambda s: np.stack([np.interp(np.interp(s, a, b), its_far, v) for v in its.T], 1)  # noqa: E731
         p, q = put(begin), put(ends)
         u, v = put(begin + .32 * (ends - begin)), put(begin + .68 * (ends - begin))
-        # The cubic that goes through these two as well.
-        s, t = .32, .68
-        m = np.array([[3 * s * (1 - s) ** 2, 3 * s * s * (1 - s)], [3 * t * (1 - t) ** 2, 3 * t * t * (1 - t)]])
-        left = np.stack([w - (1 - x) ** 3 * p - x ** 3 * q for w, x in ((u, s), (v, t))], 1)
-        inner = np.einsum("ij,njd->nid", np.linalg.inv(m), left)
-        out = np.r_[p[:1], np.concatenate([inner, q[:, None]], 1).reshape(-1, 4)][:len(self.points)]
+        out = through(p, u, v, q)
+        out = np.r_[out[:1, 0], out[:, 1:].reshape(-1, 4)][:len(self.points)]
         return out[:, :2], out[:, 2:]
 
 

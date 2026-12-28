@@ -30,7 +30,7 @@ from palladion.timeline.presence import _read_targets
 from .bend import Bendable, four_of, widths_cut
 from .edge import Edge
 from .ending import CAME, ENDS, Ending, ended, ending
-from .face import LIP, LOWER, OPENING, OPENS, Run
+from .face import LOWER, OPENING, OPENS, Run
 from .form import Form, Turn, _none
 from .head import MOST, POSES, Does, Face, _line, _ring
 from .meets import Returning, in_order, rows
@@ -53,11 +53,15 @@ HINGE = .12, .40
 #: Light looks at a drawing as flat, and by a near lamp each view of a head would be lit from elsewhere. So the lamp shines on a place as deep in front of the
 #: head's middle as its face lies on the whole, a share of the form's depth, and from this much farther off, by a reach as much larger (`light._turn_lamps`).
 DEEP, FARTHER = .6, 2.0
+#: How high a mouth is, seen from the side, at the most: a share of the way from it down to the chin (`face.Features.high`).
+HIGH = .45
 #: The line of the skin along open lips, as a piece of the mouth.
 CUT = "along the lips"
 #: How much of what an opening goes on past the edge of the face its line does, for skin that lies farther out there, a nose or a chin.
 PAST = .05
 THERE = " there"
+#: Turned by this many radians a brow is still before the edge of the face, and how gradually it is held there, in halves of the head's width.
+HELD, SOFT = .5, .04
 #: The first of the values by which the skin on the head itself goes that are those of an open mouth (`Own.opening`), after the form's own.
 OPENED = 5
 
@@ -70,7 +74,7 @@ class Own:
     `sits`: how far each feature is from the form, for it lies on the head as it is drawn; `pieces`: of each feature, by the place each has among the drawing's, its
     verbs, its matrix, its points at rest and its name."""
 
-    def __init__(self, face: Face):
+    def __init__(self, face: Face, alone: bool = False):
         self.form, how, stand = face.form, face._on_skin, face._stand
         self.edge, self.sits = None, {}
         self.middle, self.known = ({n: np.r_[p, 0] for n, p in them.items()} for them in (face._middle, face._known))
@@ -80,19 +84,26 @@ class Own:
                 drawings.setdefault(drawn.part, []).append((h, drawn, M, t))
         # All of a drawing counts or nothing, as all of it goes one way.
         if them := [a for of in drawings.values() if stand is None or not face._is_body(np.concatenate([drawn.points for _, drawn, *_ in of])) for a in of]:
-            self.edge = Edge(them, self.form)
+            self.edge = Edge(them, self.form, face._hair() if alone else ())
             self._sit(face._in_sight, edged := self.form.edged(self.edge.deep))
         else:
             edged = self.form.edged(lambda q: np.broadcast_to((1.0, 0.0), (len(q), 2)))
         self.opening = self._opening(face)
         way = Added(edged, self.opening)
         self.way = stand.under(way, face._lowest) if isinstance(face._ways[how][0], UnderJaw) else way
-        self.poses = {how: [face._pose(how, turn, jaw)[0] for turn, jaw in zip(POSES, self._jaws())] for how in face._ways}
-        self.shapes = face._cut([drawn for *_, drawn in skin], self.way, self.poses[how]) if skin else []
-        self.pieces = {whose: [(k, verbs, matrix, rest, name) for k, (_, verbs, matrix, rest, _, name) in enumerate(them)] for whose, them in face._pieces.items()}
-        if (opens := face.features.opens_in_head) is not None:
-            whose, verbs, outline, _, _, matrix, rest = face._outline_of(opens)
-            self.pieces[whose] = [p if p[4] != OPENS else (p[0], verbs, outline @ matrix, outline @ rest, OPENS) for p in self.pieces[whose]]
+        self.shapes = face._cut([drawn for *_, drawn in skin], self.way, self.poses(face, how)) if skin else []
+        self.pieces = {whose: [(k, verbs, matrix, rest, name) for k, (_, verbs, matrix, rest, name) in enumerate(them)] for whose, them in face._pieces.items()}
+        for whose in (w for w in self.pieces if w.endswith("brow") and w in self.sits):
+            self.pieces[whose] = [(k, verbs, np.c_[self.held(whose, matrix[:, :3]), matrix[:, 3:]], rest, name) for k, verbs, matrix, rest, name in self.pieces[whose]]
+
+    def held(self, whose: str, places: np.ndarray) -> np.ndarray:
+        """Places of a feature in the head's own space, none so deep that it would stand past the edge of the face when that is turned by `HELD`. A brow is long, and
+        its end near the edge lies on the head as that does; as it is drawn nothing of it is seen to go."""
+        if whose not in self.sits or not whose.endswith("brow"):
+            return places
+        towards, a = np.cross(*self.form._rest), float(self.form.radii[0])
+        deep, most = (places + self.sits[whose][:3]) @ towards, self.edge.deep(np.array(self.form.at(places), float))[:, 2] / math.tan(HELD)
+        return places + np.outer((most - deep - np.hypot(most - deep, SOFT * a)) / 2, towards)
 
     def _sit(self, shows: set[str], drawn: Form) -> None:
         """Has each feature, and each place that is known, go as the skin does that it lies on: near the edge it has little depth. An eye and its brow have
@@ -111,10 +122,11 @@ class Own:
         x, y = lips[-1]
         return Jaw(lips, (x0 - math.copysign(HINGE[0] * a, x - lips[0, 0]), y + HINGE[1] * b), face.features.high)
 
-    def _jaws(self) -> list[Swung]:
-        """How the jaw is at the `POSES`."""
+    def poses(self, face: Face, how: tuple) -> list[tuple]:
+        """How what is laid on the face in the way `how` is at the `POSES`, with its mouth shut and open."""
         b = float(self.form.radii[1])
-        return [Swung(0.0, -.1 * b * open_, (0.0, -.2 * b * open_), (0.0, .03 * b * open_)) for open_ in (0, 0, 0, 1, 1, 1)]
+        jaws = (Swung(0.0, -.1 * b * open_, (0.0, -.2 * b * open_), (0.0, .03 * b * open_)) for open_ in (0, 0, 0, 1, 1, 1))
+        return [face._pose(how, turn, jaw)[0] for turn, jaw in zip(POSES, jaws)]
 
 
 class Kept:
@@ -156,10 +168,13 @@ class View:
     _WITH_ITS_HANDLE = True  # a copy of the face has one of its own (`copying`)
 
     def __init__(self, face: Face, own: Own, kept: Kept, head):
-        self.face, self.own, self.kept, self.head, self.skin = face, own, kept, weakref.ref(head), face._on_skin
+        self.face, self.own, self.kept, self.skin = face, own, kept, face._on_skin
+        self.head = None if head is None else weakref.ref(head)  # None for a drawing that is a head by itself
         self.trackers: list[ValueTracker] = []  # the values that the face has as this alone
         self.bending: list[VMobject] = []  # and the paths
-        self.ways = {**face._ways, self.skin: (own.way, [self._value(Pair()) for _ in range(len(own.way))], None)}
+        had = face._ways[self.skin][1]  # the values of its form, and those that its edge and its mouth take besides
+        self.ways = {**face._ways, self.skin: (own.way, [*had, *(self._value(Pair()) for _ in range(len(own.way) - len(had)))][:len(own.way)], None)}
+        self.poses = {how: own.poses(face, how) for how in self.ways}
         self.art = {how: [(h, shape, M, t) for h, shape, M, t, _ in them] for how, them in face._art.items()}
         if self.skin in self.art:
             self.art[self.skin] = [(h, shape, M, t) for (h, _, M, t), shape in zip(self.art[self.skin], own.shapes, strict=True)]
@@ -169,14 +184,12 @@ class View:
         self.by_side: dict[tuple, Pair] = {}
         self.live: dict[str, list[int]] = {}  # the values of each feature that anything moves
         self.bent_as: dict[str, tuple] = {}  # what each feature was last bent by
-        self.comes: dict[tuple, tuple] = {}  # where each comes to in all that it does
+        self.comes: dict[str, tuple] = {}  # where each comes to in all that it does
         self.swings: tuple | None = None  # by which the skin goes with the lips (`swing`)
         self.turned = Turn()  # how it stands against how it was drawn
+        self.seen_from = 0.0, 0.0  # how far round and over the head the camera is that sees it so: the light stays in the world
         self.clip = self.cut = None  # what the skin is seen in where it ends before open lips, and its line where they cut it (`_line_cut`)
         self.hidden: list[tuple[VMobject, bool]] = []  # the locks that are gone where it changes, and whether nothing else is said of when each is there
-        self.unseen = [(h, h.visible) for h in face._called(LIP)]  # the line of the skin goes on there; whoever colours the face or lights it reaches it as before
-        for h, _ in self.unseen:
-            h.visible = False
         face._as = self
 
     def undo(self) -> None:
@@ -191,15 +204,13 @@ class View:
         if self.cut is not None:
             face._skin.remove(self.cut)
             face._skin.node.isolate = False
-        for h, there in self.unseen:
-            h.visible = there
         face.trackers = tuple(t for t in face.trackers if id(t) not in its)
         them, face._art = face._art, {}
         for how, paths in them.items():
             for h, shape, M, t, drawn in paths:
                 self._widen(h, shape, M, t, drawn)
                 face._bends(h, how, shape, M, t, drawn)
-        face._live, face._unsettled = {}, True
+        face._unsettled = True
 
     def _widen(self, h: VMobject, shape: Bendable, M: np.ndarray, t: np.ndarray, drawn) -> None:
         """A line whose width differs has it where the outline is cut now."""
@@ -209,6 +220,15 @@ class View:
     def _value(self, value: ValueTracker) -> ValueTracker:
         self.trackers.append(self.face._own(value))
         return value
+
+    @property
+    def tall(self) -> float:
+        """How high the mouth opens of a head of this one drawing, by how high it does as drawn. From the side it is not seen how wide a mouth is, and there is only the
+        chin below it."""
+        if self.face._lips is None:
+            return 1.0
+        mouth, chin = (float(self.own.middle[n][1]) for n in ("mouth", "chin"))
+        return min(1.0, HIGH * (mouth - chin) / self.features.high)
 
     @property
     def features(self):
@@ -600,11 +620,11 @@ class View:
     def _opens(self, part: str) -> dict[tuple, np.ndarray]:
         """The places of a feature's outlines in all its shapes, in the head's own space, by how far the chin goes for them."""
         out = {}
-        for says, places in self.features.comes_to(part, MOST, but=LIP):
+        for says, places in self.features.comes_to(part, MOST):
             mouth = self.features.values(says, sits=self.own.sits, m=np).get("mouth") if "mouth" in self.pieces else None
             x, y, *lips = self._jaw(0.0, says, mouth) if self.features.jaw(says) else Swung(0.0, 0.0)  # what little closed lips do is not told apart
             jaw = Swung(float(fold(x)), float(fold(y)), *(tuple(float(fold(v)) for v in lip) for lip in lips))
-            out.setdefault(jaw, []).append(np.c_[places, np.zeros(len(places))] + self.own.sits.get(part, 0.0))
+            out.setdefault(jaw, []).append(np.c_[self.own.held(part, places), np.zeros(len(places))] + self.own.sits.get(part, 0.0))
         return {jaw: np.unique(np.concatenate(them), axis=0) for jaw, them in out.items()}
 
     def _there(self, at: Sequence[float], jaw: tuple, places: np.ndarray, how: tuple | None = None) -> tuple[np.ndarray, np.ndarray]:
@@ -616,7 +636,7 @@ class View:
     def sheet(self, how: tuple) -> Sheet:
         way, pairs = self.bending_by(how)
         own = self.ways[how][0]
-        poses = [own.moved(*p) for p in self.own.poses[how]]
+        poses = [own.moved(*p) for p in self.poses[how]]
         if them := [b.toward[how][0] for b in self.beside if how in b.toward]:
             none = [np.zeros((len(toward), 2)) for toward in them]
             half = [np.concatenate([toward.halfway[0], *none[:k], toward.halfway[1], *none[k + 1:]]) for k, toward in enumerate(them)]
@@ -625,9 +645,9 @@ class View:
         return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], poses, self.face._over(own), edge)
 
     def lamp(self, how) -> Callable | None:
-        """`Posed._lamp`."""
+        """`Posed._lamp`. A head of one drawing turns no farther than its paint does, and is lit as it was drawn."""
         (what, way), turn = how, self.turned
-        return None if what == "body" or what == "art" and way[2] == "body" or all(map(_none, turn[:2])) else self._lamp
+        return None if not self.beside or what == "body" or what == "art" and way[2] == "body" or all(map(_none, turn[:2])) else self._lamp
 
     def _lamp(self, place: Sequence, far: bool) -> tuple[tuple, float]:
         # Its tilt is seen in the drawing itself, which goes round in the plane with it: only its turn and its nod are not.
@@ -637,6 +657,8 @@ class View:
             middle = self.form.frame(turn, X)[1]
             x, y, z = place[0] - middle[0], place[1] - middle[1], place[2]
             place = FARTHER * x, FARTHER * y, FARTHER * (z - X.minimum(DEEP * float(self.form.radii[2]), .5 * z))
+        if not all(map(_none, self.seen_from)):
+            place = from_there(place, *self.seen_from)
         own = self.form.light((c * place[0] + s * place[1], c * place[1] - s * place[0], place[2]), Turn(turn.yaw, turn.pitch), X)
         return tuple(map(fold, (c * own[0] - s * own[1] + middle[0], s * own[0] + c * own[1] + middle[1], own[2]))), 1.0 if far else FARTHER
 
@@ -657,9 +679,16 @@ class View:
         return path._bent.goes(path)
 
 
+def from_there(place: Sequence, round_, over) -> tuple:
+    """Where a place or a direction, x, y and towards the viewer, is for a camera that has gone so far round and over it."""
+    x, y, z = place
+    x, z = X.cos(round_) * x - X.sin(round_) * z, X.sin(round_) * x + X.cos(round_) * z
+    return x, X.cos(over) * y - X.sin(over) * z, X.sin(over) * y + X.cos(over) * z
+
+
 def _sum(row: np.ndarray, values: Sequence[tuple], i: int):
     """What the values, an x and a y each, come to by this row of how much there is of each."""
     return sum((float(w) * v[i] for w, v in zip(row, values) if w), 0.0)
 
 
-__all__ = ["Beside", "Kept", "Own", "View"]
+__all__ = ["Beside", "Kept", "Own", "View", "from_there"]

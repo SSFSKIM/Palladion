@@ -34,7 +34,7 @@ P.Act(porter, {1.0: {"hands": {"at": crate, "pushes": .3}},                     
 ## Why not the two ways first thought of
 
 - *A rule on the drawn skeleton (A)* has no depth: no twist from a one-handed push, no turn, no weight on a leg aside; each would be a rule by itself.
-- *The solid figures' own solver under the drawing (B)*, tried on the push with a hidden body of the porter's measures: it works, 30 ms an act. But its answer to a force is a table (`WORK`), good for people's proportions, hips 12 % of a leg ahead at full force where balance wants 60; nothing in it knows whether a figure would fall; and what it says goes to bones, so what an author said of a drawn hip would have to be guessed back.
+- *The solid figures' own solver under the drawing (B)*, tried on the push with a hidden body of the porter's measures: it works, 30 ms an act. But its answer to a force is a table (`WORK`), taken from people's proportions and pushes of up to about half the body's weight: at full force it has the hips half a leg ahead of the foot he pushes off from, where balance wants eight tenths; nothing in it knows whether a figure would fall; and what it says goes to bones, so what an author said of a drawn hip would have to be guessed back.
 - This is B's idea with a smaller body that has the balance B lacks. **Footage?** It has no memory of anybody's motion: poses are the author's, timing is `P.Act`'s with its pushing, and the number goes above 1.
 
 ## With what is there

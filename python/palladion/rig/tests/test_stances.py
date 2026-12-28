@@ -367,6 +367,60 @@ def test_a_figure_that_turns_is_seen_as_it_was_drawn_from_there(pld_ir, tmp_path
     assert np.ptp(at["hips"], axis=0).max() < 1e-6, "it turns about what carries it"
 
 
+@pytest.mark.parametrize("group", [P.VGroup, P.Layer])
+def test_a_leg_of_several_drawings_goes_behind_the_other_as_one(group) -> None:
+    """A `VGroup` is nothing that is drawn, so its parts take the other leg's place."""
+    g = P.Rig(joints=STANDS, chains=CHAINS, sides=("leg",), profile="right", alive=0)
+    g.drawn("other", {j: side(j, -math.pi / 2) for j in (*STANDS, *(j.replace("right", "left") for j in ASIDE))}, turn=-math.pi / 2)
+    parts = {which: [P.Rectangle(width=.2, height=high, color=P.BLUE, fill_opacity=1, stroke_width=0).move_to((side(f"{which} knee", math.pi / 2)[0], .8, 0)) for high in (1.4, .3)]
+             for which in ("left", "right")}
+    for which, them in parts.items():
+        g.add(leg := group(*them), on=f"{which} leg")
+        parts[which] = them if leg.node is None else [leg]
+    order = lambda: now([h.node.base("paint_order") for them in parts.values() for h in them], "their order")  # noqa: E731
+    s = P.Scene(fps=10)
+    s.add(g)
+    assert not order().any()
+    s.play(P.Act(g, {.5: {"turn": -math.pi / 2}}))
+    g._settle()
+    assert order().all()
+    s.to_wire()
+
+
+def test_a_part_turns_by_itself(pld_ir, tmp_path) -> None:  # noqa: F811
+    """The chest first: its shoulders go round and its coat changes, and the hips, the legs and the belt stay. Then all of the figure, and the foot that is held back by as much stands where
+    it stood, while the other goes."""
+    stands = STANDS | {"right shoulder": (-.02, 2.5), "right elbow": (-.05, 1.9), "right hand": (0, 1.4)}
+    aside = ASIDE | {"right shoulder": .3, "right elbow": .36, "right hand": .4}
+
+    def seen_at(j: str, turn: float) -> tuple[float, float]:
+        x, y = stands.get(j) or stands[j.replace("left", "right")]
+        return x * math.sin(turn) - (aside.get(j, 0.0) or -aside.get(j.replace("left", "right"), 0.0)) * math.cos(turn), y
+
+    g = P.Rig(joints=stands, chains=CHAINS | {"arm": "chest shoulder elbow hand"}, sides=("leg", "arm"), profile="right", alive=0)
+    g.drawn("front", {j: seen_at(j, 0) for j in (*stands, *(j.replace("right", "left") for j in aside))}, turn=0)
+    box = lambda w, y, h, *more: P.Polygon((-w, y - h, 0), (w, y - h, 0), *more, (w, y + h, 0), (-w, y + h, 0), color=P.BLUE, fill_opacity=1, stroke_width=0)  # noqa: E731
+    for name, on, y, high in (("belt", "hips", 1.5, .1), ("coat", "back", 2.3, .4)):
+        g.add(P.Drawings({"side": box(.15, y, high), "front": box(.35, y, high, (.36, y, 0))}), on=on, name=name)
+        for n, one in g._staged[name].part._ones.items():
+            one.node.key = f"{name} {n}"
+    s = P.Scene(fps=24)
+    s.add(g)
+    back, quarter = math.pi / 2, .5
+    s.play(P.Act(g, {1: {"chest turn": quarter - back}, 1.4: {"chest turn": quarter - back}, 2: {"turn": quarter, "chest turn": 0, "right foot turn": back - quarter}, 3: {"right foot turn": 0}}))
+    joints = ("hips", "neck", "right shoulder", "left hand", "right hip", "right knee", "right foot", "left foot", "right toe")
+    frames, at = played(s, g, tmp_path, pld_ir, *joints)
+    for frame, turned in ((24, {"neck": quarter, "right shoulder": quarter, "left hand": quarter}), (48, dict.fromkeys(joints, quarter) | {"right foot": back, "right toe": back}), (72, dict.fromkeys(joints, quarter))):
+        for j in joints:
+            if frame != 48 or j != "right knee":
+                assert np.allclose(at[j][min(frame, len(frames) - 1)], seen_at(j, turned.get(j, back)), atol=4e-3), (j, frame)
+    assert np.ptp(at["right foot"][:48], axis=0).max() < 5e-3, "it stands until it steps"
+    much = lambda frame, name: {n: float.fromhex(node["properties"]["layer_opacity"][0]) if (node := frames[frame][f"{name} {n}"])["visible"] else 0.0 for n in ("side", "front")}  # noqa: E731
+    assert much(33, "coat") == {"side": 0, "front": 1} and much(33, "belt") == {"side": 1, "front": 0} == much(0, "coat")
+    assert much(60, "belt") == {"side": 0, "front": 1}
+    assert repr(g.pose({"chest turn": .5, "chest": .5})) == "<Pose chest turn 28.65 deg, chest 28.65 deg>"
+
+
 def test_it_walks_to_where_it_is_turned(pld_ir, tmp_path) -> None:  # noqa: F811
     g = turner()
     s = P.Scene(fps=24)
