@@ -29,6 +29,10 @@ TOUCH = .012
 #: What a pair of parts costs at the most by each thing: how they are painted, how much is there, how long the edge, how badly they lie on each other, where in the whole, in which order painted, a shape and
 #: a line; and what is taken off for one name; and from which difference on it costs all of that.
 COLOUR, MUCH, LONG, LIES, PLACE, ORDER, KIND, NAMED = (.55, .30), (.7, 1.1), (.4, .8), (.7, .30), ((.45, .12), .45), (.12, .5), .35, .5
+#: How much of a part counts that is not seen.
+HIDDEN = .25
+#: What it costs to be painted otherwise than one that is there.
+SHADE = .3
 #: What it costs to be turned round.
 TURNS = .15
 #: How much the parts beside it count, each at the most by so much; and what a pair may cost with that before the two are none.
@@ -377,13 +381,17 @@ class _Alike:
         (a, b), (c, d) = value(lambda p: p.much), value(lambda p: p.long)
         self.much, self.closed = (a, b), tuple(value(lambda p: p.closed and not p.wide))
         col = list(value(lambda p: p.colour))
-        cost = COLOUR[0] * np.sqrt(np.minimum(1, np.abs(col[0][:, None] - col[1][None]).max(2) / COLOUR[1]))
+        off = np.abs(col[0][:, None] - col[1][None]).max(2)
+        cost = COLOUR[0] * np.sqrt(np.minimum(1, off / COLOUR[1]))
         #: How much larger the second is: by what is alike in colour, on the mean.
         self.ratio, self.longer = np.log(b[None] / a[:, None]) / 2, np.log(d[None] / c[:, None])
         if kin:
             cost = .15 * cost
         near = np.exp(-(cost / COLOUR[0] / .4) ** 4) * np.sqrt(a[:, None] * b[None])
         self.grows = _middle(self.ratio.ravel(), near.ravel()) if near.sum() > 1e-9 * a.sum() else .5 * math.log(b.sum() / a.sum())
+        if not kin:  # one that is there in its very paint and as large goes to that sooner than to its twin in the shade
+            same_ = (off < .01) & (np.abs(self.ratio - self.grows) < .15)
+            cost = cost + SHADE * (off > .03) * (same_.any(1)[:, None] | same_.any(0)[None])
         rank = [np.arange(k) / max(1, k - 1) for k in (n, m)]
         cost = cost + ORDER[0] * np.minimum(1, np.abs(rank[0][:, None] - rank[1][None]) / ORDER[1])
         both = self.closed[0][:, None] == self.closed[1][None]
@@ -449,8 +457,8 @@ class _Beside:
         self.how = np.take_along_axis(how, self.of, 1)
         self.how = self.how / np.maximum(self.how.sum(1), .35)[:, None] if k else self.how
         self.at = np.take_along_axis(looks.at, self.of[..., None], 1)
-        #: How much of the part lies on each of them.
-        self.inside = np.take_along_axis(both / np.maximum(own, 1)[:, None], self.of, 1)
+        #: How much of the part lies on each of them, before it.
+        self.inside = np.take_along_axis(np.tril(both / np.maximum(own, 1)[:, None]), self.of, 1)
 
 
 def _held(first: Looks, second: Looks, pairs: list, turns: list, costs: list, more: list) -> tuple:
@@ -461,30 +469,30 @@ def _held(first: Looks, second: Looks, pairs: list, turns: list, costs: list, mo
     much = [np.array([max(p.much, 1e-12) for p in x.parts]) ** .3 for x in (first, second)]
     to = {i: (j, z, c) for (i, j), z, c in zip(pairs, turns, costs)}
 
-    def held(i: int, j: int) -> float:
-        """How much of what touches a part, in either drawing, touches its partner."""
+    def held(i: int, j: int, known: bool = False, by=min) -> float:
+        """How much of what touches a part, in either drawing, touches its partner; `known`: of what has a partner itself; `by`: in the one drawing and in the other."""
         out = []
         back = {b: a for a, (b, *_) in to.items()}
         for of, k, m, it in ((0, i, j, {a: b for a, (b, *_) in to.items()}), (1, j, i, back)):
             w = np.minimum(on[of][k], 1) * much[of]
-            total = w.sum()
+            total = w[list(it)].sum() if known else w.sum()
             out.append(sum(w[a] for a in np.flatnonzero(w) if a in it and on[1 - of][m, it[a]] > 0) / total if total else 1.0)
-        return min(out)
+        return by(out)
 
-    while True:
-        loose = [i for i, (j, *_) in to.items() if held(i, j) < HELD and len(to) > 1]
-        for i in loose:
-            del to[i]
-        if not loose:
-            break
-    grown = True
-    while grown:
-        grown, taken = False, {j for j, *_ in to.values()}
-        for c, i, j, z in more:
-            if i not in to and j not in taken and held(i, j) > .5:
-                to[i] = j, z, min(c, ALIKE)
-                grown = True
-                break
+    def loosen(its, least: float, by=min) -> None:
+        while loose := [i for i in its if i in to and held(i, to[i][0], False, by) < least and len(to) > 1]:
+            for i in loose:
+                del to[i]
+
+    loosen(list(to), HELD)
+    # all of a limb at once, and then what of that isn't held by the rest is none; an arm that hung over a leg and is up has left that, so it is asked in the one drawing that knows more
+    came, taken = [], {j for j, *_ in to.values()}
+    for c, i, j, z in more:
+        if i not in to and j not in taken and held(i, j, True, max) > .5:
+            to[i] = j, z, min(c, ALIKE)
+            taken.add(j)
+            came.append(i)
+    loosen(came, .5, max)
     its = sorted(to.items())
     return [(i, j) for i, (j, *_) in its], [z for _, (_, z, _) in its], [c for _, (*_, c) in its]
 
@@ -500,7 +508,7 @@ def _agreed(alike: _Alike, place: float) -> tuple:
     middles = [np.average(x, axis=0, weights=w) for x, w in zip(alike.middles, alike.much)]
     to = middles[1] + (alike.middles[0] - middles[0]) * math.exp(grows)
     known = np.zeros(n, bool)
-    much = np.sqrt([p.seen for p in first.parts]), np.sqrt([p.seen for p in second.parts])
+    much = [np.sqrt([p.seen + HIDDEN * p.much for p in x.parts]) for x in (first, second)]
     best = None
     for again in range(OFTEN):
         cost = alike.cost(grows)

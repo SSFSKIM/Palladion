@@ -360,13 +360,14 @@ class Moved:
         self.limbs: list[Limb | None] = [None] * n
         self.on: list = [None] * n
         self.joints: list = []
-        #: How much of the smaller of two limbs lies on or beside the other in each of the drawings, and how much of the one on the other in that in which it is less.
+        #: How much of the smaller of two limbs lies on or beside the other in each of the drawings, and how much of the one
+        #: lies on the other, before it, in that in which it is less.
         self.touch, on = [], []
         for look, k in zip(self.looks, np.array(got.pairs).T):
             flat = look.masks.reshape(len(look.parts), -1)[k].astype(np.float32)
             much = np.maximum(flat.sum(1), 1)
             self.touch.append(look.touch[np.ix_(k, k)] / np.minimum(much[:, None], much[None]))
-            on.append(flat @ flat.T / much[:, None])
+            on.append(flat @ flat.T / much[:, None] * (k[:, None] > k[None]))
         self.on_other = np.minimum(*on)
         marks = list(marks)
         its = [_Pair(first.parts[i], second.parts[j]) for i, j in got.pairs]
@@ -385,7 +386,7 @@ class Moved:
         for k, z in enumerate(got.turns):
             taken.append(min(range(len(its[k].ways)), key=lambda w: abs(np.angle(its[k].ways[w][0] / z))))
             take(k, taken[k])
-        self._settled(its, taken, take)
+        cost = self._settled(its, taken, take)
         order = self._tree()
         for k, by in order:
             if by is None:
@@ -395,9 +396,10 @@ class Moved:
             # what is painted on another turns with it, if it is as round as that
             if its[k].closed and self._lies_on(k, by) > .5 and abs(nearest(self._turn_at(k, here), there) - there) > .3:
                 fit = _turned_to(*its[k].lines, True, there)
-                if fit[1] < its[k].ways[taken[k]][1] + .15:
-                    its[k].ways.append(fit)
-                    take(k, len(its[k].ways) - 1)
+                was = taken[k]
+                its[k].ways.append(fit)
+                taken[k] = len(its[k].ways) - 1 if cost(k, len(its[k].ways) - 1) < cost(k, was) else was
+                take(k, taken[k])
             if its[k].closed and self._lies_on(k, by) > .3 and (laid := self._laid(its[k], k, by)) is not None:
                 self.limbs[k] = its[k].limb(taken[k], slack, near[k], laid)
                 self._place(k)
@@ -451,8 +453,8 @@ class Moved:
         first, second = ((e[f] * w[..., None]).sum(1) for e in self.on[by][0].ends)
         return float(np.abs(_z(second - q) + self.grows * _z(p - first) * np.exp(1j * turn)).mean()) / self.grows
 
-    def _settled(self, its: list, taken: list, take) -> None:
-        """Of the ways in which a part lies on its partner, a leg either end up, takes those by which what touches it stays where it is."""
+    def _settled(self, its: list, taken: list, take) -> Callable[[int, int], float]:
+        """Of the ways in which a part lies on its partner, a leg either end up, takes those by which what touches it stays where it is. Gives what it costs that one lies in one way."""
         n = len(its)
         beside = [[m for m in range(n) if m != k and self._touch(k, m, 0) > 0 and self._touch(k, m, 1) > 0] for k in range(n)]
         doubt = sorted((k for k in range(n) if len(its[k].ways) > 1 and beside[k]), key=lambda k: -its[k].parts[0].much)
@@ -513,6 +515,7 @@ class Moved:
                         take(m, x)
             if not changed:
                 break
+        return lambda k, way: with_(k, way)[0]
 
     def _place(self, k: int) -> None:
         self.on[k] = _Places(self.limbs[k], 0), _Places(self.limbs[k], 1)
