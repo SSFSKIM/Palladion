@@ -62,7 +62,7 @@ std::unique_ptr<Plan> plan_of(const Told& t) {
 struct Shown {
   std::vector<Digest> digests;
   std::vector<LiquidMesh> meshes, thin;  // what is dark, and what is seen through
-  std::vector<std::vector<float>> tops;
+  std::vector<std::vector<float>> tops, foams;
   float foam = 0;  // the most that there is of it
 };
 Shown shown(const fs::path& at, const Plan& plan) {
@@ -76,8 +76,8 @@ Shown shown(const fs::path& at, const Plan& plan) {
       EXPECT_EQ(of.size(), 5u);
       out.meshes.push_back(liquid_mesh(of.at(0), of.at(1))), out.thin.push_back(liquid_mesh(of.at(2), of.at(3)));
       const auto* high = flatbuffers::GetRoot<schema::ColumnData>(of.at(4).data())->singles();
-      auto& top = out.tops.emplace_back();
-      for (std::uint32_t k = 0; k < high->size(); k += 3) top.push_back(high->Get(k)), out.foam = std::max(out.foam, high->Get(k + 1));
+      auto &top = out.tops.emplace_back(), &foam = out.foams.emplace_back();
+      for (std::uint32_t k = 0; k < high->size(); k += 3) top.push_back(high->Get(k)), foam.push_back(high->Get(k + 1)), out.foam = std::max(out.foam, foam.back());
     }
   return out;
 }
@@ -156,6 +156,11 @@ TEST(LiquidSea, WhatFallsIntoItIsTheSameInOneGoAndStopped) {
   const Shown a = shown(whole.at, *plan), b = shown(parts.at, *plan);
   EXPECT_EQ(a.digests, b.digests);
   EXPECT_GT(a.foam, .2) << "a splash is white";
+  float beside = 0;
+  for (const auto& foam : a.foams)
+    for (std::int32_t y : {0, 1, 2, 3, 4, 5, kWide - 6, kWide - 5, kWide - 4, kWide - 3, kWide - 2, kWide - 1})
+      for (std::int32_t x = 0; x < kWide; ++x) beside = std::max(beside, foam.at(std::size_t(x + kWide * ((y + kWide / 2) % kWide))));
+  EXPECT_LT(beside, .05) << "and white where it is, not at the sides";
   std::size_t clear = 0;
   for (const LiquidMesh& m : a.thin) clear = std::max(clear, m.faces.size());
   EXPECT_GT(clear, 50u) << "and what flies up is thin";
