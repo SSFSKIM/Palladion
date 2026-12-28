@@ -150,6 +150,7 @@ struct BuildOptions {
   std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
   /// What builds before this one measured of the light that surfaces send on, by what that read: same bytes, less waiting.
   eval::KeptSentLight* kept_light = nullptr;
+  std::uint32_t light_places = 1024;  // the most that it is told at
   std::vector<BakeState>* bakes = nullptr;  // when set, the scene's simulations
 };
 /// The one that the daemon's build jobs share.

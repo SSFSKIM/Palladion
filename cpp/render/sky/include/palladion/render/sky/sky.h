@@ -86,16 +86,19 @@ struct KeptViews;
 /// What is in the way of a frame's light from all round, each null where it holds nothing; without `all` nothing is.
 struct Casting {
   std::shared_ptr<const rays::Casters> all, moving, still;  // where nothing moves, `still` is `all`
+  std::shared_ptr<const rays::Casters> seen;                // what a mirror shows: all of these and the things that throw no shadow; null where there are none
   bool moves = false;
   std::vector<std::shared_ptr<const rays::Casters>> keys;  // by Around::keys: what stands in each
-  /// `bytes`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
-  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes);
+  /// `bytes`, `reach`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
+  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes,
+                    const std::function<double(const ir::Hash&)>& reach = {});
 };
 
 class Lit {
  public:
-  /// Of a frame with an Around. `bytes`: Casting's.
-  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes);
+  /// Of a frame with an Around. `bytes`, `reach`: Casting's.
+  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes,
+                const std::function<double(const ir::Hash&)>& reach = {});
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
   /// ones, which no key view shows: they take nothing from one.
@@ -107,7 +110,7 @@ class Lit {
   /// enough. `formulas`: the frame's surfaces given as a formula. `shares`: the view's products of its lamps' shares. `light`: the step whose light it is; `whole`: as `add` had it.
   /// `casters`: by view3d::share_nodes, the scenes of what throws these lamps' shadows, opaque and not, where there are. All of a frame's views read the record
   /// that the first one asked for makes, those of another step one of their own before it, and where the preset has a group for graph::kRecord those of the frames beside it.
-  std::optional<graph::NodeRef> mirror(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& materials,
+  std::optional<graph::NodeRef> mirror(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& sent, const std::vector<graph::Input>& materials, const std::vector<graph::Input>& hidden,
                                        std::uint32_t step, std::uint32_t light, bool whole, std::span<const std::array<std::optional<graph::NodeRef>, 2>> casters = {});
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `formulas`: the scene's, for the key views' own surfaces; `rows`: the values of the frame's tables, the key views' among them, or none. `kept`: the key views' data by what they are of, for frames near one another to share.
@@ -132,11 +135,11 @@ class Lit {
   std::shared_ptr<const scene::FrameDescription> d_;
   schema::PresetSettingsT settings_;
   std::uint32_t divide_ = 1, by_ = 2;  // a pixel of a key view and of what moves, in the frame's
-  std::shared_ptr<const rays::Casters> all_, moving_, still_;  // Casting's
+  std::shared_ptr<const rays::Casters> all_, moving_, still_, seen_;  // Casting's
   bool moved_ = false;
   std::vector<Key> keys_;
   std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
-  std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
+  std::optional<graph::NodeRef> all_at_, moving_at_, still_at_, seen_at_;
   std::optional<std::pair<graph::NodeRef, std::uint32_t>> record_;  // mirror's, and the step that it is of
   bool beside_ = false;
 };

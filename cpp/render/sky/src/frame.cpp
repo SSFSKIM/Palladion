@@ -72,7 +72,7 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
   Box all;
   for (const scene::Around::Box& b : d.around->moving) {
     const scene::Draw3& w = d.scene3->draw(b.draw);
-    if (!rays::Casters::blocks(w)) continue;
+    if (!rays::Casters::veils(w)) continue;
     const scene::Mat4 m = seen_from(w.model.at(w.model.size() == 1 ? 0 : step), d.scene3->origin);
     Thing t{{m[12], m[13], m[14]}, {}, {}, 1 / std::max(b.loose, 1 / kMostFelt)};
     for (int a = 0; a < 3; ++a) {
@@ -234,7 +234,7 @@ void put_glass(const view3d::FrameData& view, Frame& f) {
   const scene::Scene3& s = *view.source->scene3;
   for (std::uint32_t i = 0; i < s.draw_count; ++i) {
     const scene::Draw3& d = s.draw(i);
-    if ((!d.translucent && !scene::has_holes(d)) || !rays::Casters::blocks(d)) continue;
+    if ((!d.translucent && !scene::has_holes(d)) || !rays::Casters::veils(d)) continue;
     regions::Box local;  // of a formula surface's reach the CPU knows nothing
     local.lo.fill(float(-kFar)), local.hi.fill(float(kFar));
     if (d.kind == scene::Draw3::Kind::Mesh) local = view.mesh(i).bounds;
@@ -255,7 +255,10 @@ void put_glass(const view3d::FrameData& view, Frame& f) {
 }
 
 view3d::Takes taken_by(const scene::Scene3& s) {
-  return view3d::takes_of(s, rays::Casters::blocks);
+  return view3d::takes_of(s, rays::Casters::veils);
+}
+view3d::Takes seen_by(const scene::Scene3& s) {
+  return view3d::takes_of(s, rays::Casters::shows);
 }
 
 }  // namespace palladion::render::sky

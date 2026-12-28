@@ -1508,6 +1508,17 @@ table SurfaceMap {
   alpha:bool (id: 4);           // of Color: its alpha is the surface's, times Opacity; else it is not read
 }
 
+/// The inside of a clear solid, a closed thing that light goes through: bent at its faces, straight between them, coloured by how
+/// far it goes inside (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "Clear things that bend light"). BaseColor is what
+/// white light has become after `depth`, Roughness that of its faces, and Opacity fades the whole thing; Metalness and Emission
+/// are not read.
+table ClearBody {
+  ior:double = 1.5 (id: 0);  // of light, from 1, air's, to 4; one of 1 is a bubble in another
+  depth:double (id: 1);      // in the scene's units, over 0; 0: the body's own mean thickness, four times its volume over its area,
+                             // which a ParametricSurface has none of
+  thin:bool (id: 2);         // one sheet stands for a wall with two faces: a pane, a soap film. It bends nothing, and `depth` is not read
+}
+
 /// A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 table Surface {
   source:SurfaceSource (id: 1);
@@ -1557,6 +1568,9 @@ table Surface {
   /// two are one. The place at rest of p is RestSize times (at_rest of p). What makes a thing is its shape, and is in here: a box's sides,
   /// a model's height; what is done to it later stretches it and isn't. One without a determinant is refused.
   at_rest:[double] (id: 17);
+  other_18:bool (id: 18, deprecated);  // `bend` (C5), whose head comes to the 54th by itself
+  /// It is a clear solid. Not on display-referred content, nor beside color_by, lines, maps, shader, strand or a mesh's colours.
+  clear:ClearBody (id: 19);
 }
 
 /// What a body is made of below its skin, by the place in the body at rest. A definition, as a Shader is: only what names it uses
@@ -1702,7 +1716,9 @@ table Light {
   kind:LightKind (id: 0);
   /// Directional: the whole width of its disc, in radians; the real sun's unless stated.
   angular_size:double = 0.0093 (id: 1);
-  width:double (id: 2);                 // Rectangle: metres
+  /// Rectangle: metres. Directional, both or neither: it is a window far away and not a disc, upright, and looks so many radians
+  /// wide and high; a renderer without lamps of a shape has the disc of angular_size.
+  width:double (id: 2);
   height:double (id: 3);
   two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
   /// Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
@@ -3255,7 +3271,7 @@ struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's, the Shine's; 
 /// A / o (a + b . n), what it gets with nothing near it; and a mirror's, a + b . the way it sees, times min(o / .4, 1) and as much of its
 /// lobe as is open, not over 2 - alpha times a + b . n.
 table SentLight {
-  places:[Vec3] (id: 0);         // in the world, at most 64
+  places:[Vec3] (id: 0);         // in the world, at most 1,024
   reaches:[float] (id: 1);       // of each, above 0
   lights:[SentLightKey] (id: 2);
   frames:[long] (id: 3);         // the moments, ascending. Of two that are neighbours the first holds until the second

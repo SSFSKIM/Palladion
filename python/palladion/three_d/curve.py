@@ -19,9 +19,10 @@ from palladion.mobject.values import as_point, fold, is_expr
 from palladion.theme.colors import PURE_YELLOW
 
 from . import lines, shapes, tubes
-from .coloring import surface_color
+from .clear import ROUGHNESS
+from .coloring import surface_color, surface_look
 from .images import finish
-from .lines import PIECES, LineHandle, fine, refuse_of_a_line, refuse_two_widths, table_of
+from .lines import PIECES, LineHandle, fine, refuse_of_a_line, refuse_of_a_tube, refuse_two_widths, table_of
 from .solids import _number, _refuse, _size
 
 _TUBE = 0.02  # the radius of one that nobody says how wide is
@@ -164,12 +165,14 @@ class Curve3D(LineHandle):
     itself follows how much the curve bends; how thin a tube is, or where it goes later, may ask for more.
 
     `Create` draws it on, and a tube through points too, from its start alone. `track.pointwise_become_partial(track, 0,
-    share.value)` keeps as much of it as a value says."""
+    share.value)` keeps as much of it as a value says.
+
+    `clear="glass"`, or a `P.Clear`, makes it a clear rod that bends what is seen through it."""
 
     def __init__(self, curve, t_range=(0, 1), thickness=None, color=None, *, stroke_width=None, closed: bool = False, smooth: bool = True,
                  samples: int | None = None, metalness=None, roughness=None, specular=None, emission=None, emission_strength=1, unlit: bool | None = None,
                  blend: str | None = None, motion_blur=None, smears: bool | None = None, cap_style=None, casts_shadows: bool | None = None,
-                 lights_others: float | None = None, inside=None, key: str | None = None):
+                 lights_others: float | None = None, inside=None, clear=None, key: str | None = None):
         what = type(self).__name__
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
             _refuse(f"{what}(samples={samples!r}): how many pieces it is drawn in, a whole number of at least 1")
@@ -179,7 +182,11 @@ class Curve3D(LineHandle):
         of_a_line = stroke_width, emission, blend, motion_blur, smears, cap_style
         if thickness is None and not lines.DRAWN and all(word is None for word in of_a_line):
             thickness = _TUBE
+        if clear is not None and thickness is None and stroke_width is None:
+            thickness = _TUBE  # a line has no inside
         if thickness is None:
+            if clear is not None:
+                refuse_of_a_tube(what, "clear")
             rows, closed = self._rows_of(curve, t_range, samples, what) if callable(curve) else self._rows_through(curve, closed, smooth, what)
             self._draw(rows, closed=closed, color=color, default=PURE_YELLOW, stroke_width=stroke_width, emission=emission,
                        emission_strength=emission_strength, unlit=unlit, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style,
@@ -193,9 +200,15 @@ class Curve3D(LineHandle):
         look = dict(casts_shadows=casts_shadows is None or casts_shadows, lights_others=1 if lights_others is None else lights_others, key=key,
                     type_name=what)
         node = self._of_function(curve, t_range, r, samples, look, what) if callable(curve) else self._of_points(curve, r, closed, smooth, look, what)
-        surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
-        finish(node, what, metalness=0.0 if metalness is None else metalness, roughness=0.5 if roughness is None else roughness,
-               specular=1.0 if specular is None else specular, emission=emission, emission_strength=emission_strength, unlit=bool(unlit))
+        self._thick = r
+        if clear is not None:
+            surface_look(node, what, material=None, color=color, default=PURE_YELLOW, metalness=metalness or 0.0, clear=clear, unlit=bool(unlit),
+                         roughness=ROUGHNESS if roughness is None else roughness, specular=1.0 if specular is None else specular, emission=emission,
+                         own_thickness=self._own_thickness())
+        else:
+            surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
+            finish(node, what, metalness=0.0 if metalness is None else metalness, roughness=0.5 if roughness is None else roughness,
+                   specular=1.0 if specular is None else specular, emission=emission, emission_strength=emission_strength, unlit=bool(unlit))
         node.mathematics = "formula" if callable(curve) else "body"
         super().__init__(node)
         if inside is not None:
@@ -239,6 +252,9 @@ class Curve3D(LineHandle):
         count = given * max(min(2 * most, max(8, _MOST * 4 // given)), -(-PIECES // given))
         line = np.vstack([line, line[:1]])
         return table_of(np.stack([np.interp(np.arange(count) / count, shares, line[:, k]) for k in range(3)], 1)), True
+
+    def _own_thickness(self) -> float | None:
+        return None if self._formula is None or is_expr(self._thick) else 2 * self._thick  # a rod's
 
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
         r = _number(r, what, "thickness", "the curve is a fixed shape; animate its colour or opacity, or give the curve as "
@@ -285,6 +301,9 @@ class Curve3D(LineHandle):
             return super()._reveal(start, end)
         from palladion.timeline.animation import Change
 
+        if self.node.clear is not None:
+            raise NotImplementedError(f"{self!r} is a clear rod through points, which is not drawn on bit by bit: bring it in with FadeIn, or "
+                                      "give the curve as a function, which Create draws on")
         if start is not None:
             raise NotImplementedError(f"a part of {self!r}, a curve through points, that leaves its start: it is drawn on from "
                                       "its start (Create), and does not leave it. A Curve3D of a function does")
@@ -338,18 +357,18 @@ class Curve3D(LineHandle):
         node.mesh, node.closed = start.mesh, False  # it is drawn in parts from here on, none of them shut
 
 
-def _at_start(traced, at: np.ndarray) -> np.ndarray | None:
-    """The formula's points over its range as the scene starts, or None where that is not known."""
+def _at_start(traced, *at: np.ndarray) -> np.ndarray | None:
+    """The formula's points, at these values of its parameters, as the scene starts, or None where that is not known."""
     from palladion.layout.ink import _Over
 
     class Start(_Over):
         def value(self, e, frame):
             return 0.0 if e.op == X.Op.Time else super().value(e, frame)
 
-    over = Start([at], {})
+    over = Start(list(at), {})
     try:
         with np.errstate(all="ignore"):
-            return np.stack([np.broadcast_to(np.asarray(over.value(X.lift(c), None), float), at.shape) for c in traced], 1)
+            return np.stack([np.broadcast_to(np.asarray(over.value(X.lift(c), None), float), at[0].shape) for c in traced], 1)
     except Exception:  # noqa: BLE001 -- it reads where another object is, which the engine alone knows
         return None
 

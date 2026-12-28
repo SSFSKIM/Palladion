@@ -64,5 +64,6 @@ void put_frame(const graph::CpuContext&, const Quality&);
 /// By draw, what a translucent caster takes of the light that crosses a side of it: 1 << 20 for each half, 1 << 30 for all.
 /// Empty where none is.
 view3d::Takes taken_by(const scene::Scene3&);
+view3d::Takes seen_by(const scene::Scene3&);  // and of what throws no shadow, which a mirror shows
 
 }  // namespace palladion::render::sky

@@ -43,6 +43,12 @@ void rows_of(const scene::Mat4& m, float (&out)[12]) {
     for (int k = 0; k < 4; ++k) out[4 * r + k] = m[4 * k + r];
 }
 
+// The matrix's rows with what comes before it.
+void draw_in(const Casters::Drawn& d, float (&m)[12]) {
+  for (int r = 0; r < 3; ++r)
+    for (int k = 0; k < 3; ++k) m[4 * r + 3] += m[4 * r + k] * (d.middle[k] * (1 - d.by[k])), m[4 * r + k] *= d.by[k];
+}
+
 // The matrix as an instance takes it, which has to have an inverse. One that flattens a thing still casts: it keeps a
 // millionth of a thickness. One that leaves a line or a point does not: false.
 bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
@@ -81,8 +87,12 @@ bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
   return true;
 }
 
-// Whether a ray that meets it ends there, so that the device alone can cross it.
-bool solid(const scene::Draw3& d) { return !d.translucent && !scene::has_holes(d); }
+// Whether a ray that meets it ends there, so that the device alone can cross it. A clear solid does as `veils` says (Casters::Choice), and
+// while it fades it lets a lamp's light by.
+struct Solid {
+  bool veils, seen;
+  bool operator()(const scene::Draw3& d) const { return (!d.translucent || (scene::bends(d) && !veils && (seen || d.material.base_color[3] >= 1))) && !scene::has_holes(d); }
+};
 
 struct HashOfHash {
   std::size_t operator()(const ir::Hash& h) const {
@@ -120,7 +130,7 @@ struct Alike {
 };
 template <class F>
 Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map<std::uint32_t, Streams>& streams,
-            const std::function<std::size_t(const ir::Hash&)>& bytes, F&& takes) {
+            const std::function<std::size_t(const ir::Hash&)>& bytes, const Solid solid, F&& takes) {
   // Whether a group ends with this mesh: a chance as large as its part of a whole group, thrown by its own hash.
   const auto ends = [&](const ir::Hash& mesh, std::size_t size) {
     std::uint32_t thrown;
@@ -140,13 +150,16 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
     if ((mesh && !solid(draw)) || draw.copied || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = mesh && bytes ? bytes(draw.mesh) : 0;
     if (size > kTogether / 4) continue;
-    std::uint64_t sort = 0;  // of a surface: which can lie together
+    // Of a surface: which can lie together. And of any, whether light passes it: else a scene of all that is seen would build another structure
+    // than one of what throws a shadow, of the same meshes.
+    std::uint64_t sort = 0;
     if (!mesh) {
       if (!has_triangles(draw)) continue;
       const Streams& at = streams.at(i);
       if (at.alone) continue;
       sort = (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, shape_steps(draw))) << 1 | (solid(draw) ? 0u : 1u);
     }
+    if (!Casters::blocks(draw)) sort |= 1ull << 63;
     std::uint64_t words[sizeof(scene::Pose) / 8], hash = draw.model.size() ^ sort << 8;
     std::memcpy(words, draw.model.data(), sizeof words);
     for (const std::uint64_t w : words) hash = std::rotl((hash ^ w) * 0x9E3779B97F4A7C15ull, 29);
@@ -201,9 +214,18 @@ scene::Pose Places::at(std::uint32_t moment) const {
   return way_ ? way_->pose((2 * n + 1) * 8 / moments_) : draw_.model.at(n);
 }
 
-bool Casters::blocks(const scene::Draw3& d) {
-  if (d.translucent && d.material.base_color[3] < kFaint) return false;
-  return d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows;
+namespace {
+bool there(const scene::Draw3& d, float takes) { return d.domain == schema::RadiometricDomain::SceneReferred && !(d.translucent && takes < Casters::kFaint); }
+float takes_of(const scene::Draw3& d) { return d.clear ? scene::clear_takes(d) : d.material.base_color[3]; }
+}  // namespace
+bool Casters::blocks(const scene::Draw3& d) { return there(d, d.material.base_color[3]) && d.casts_shadows; }
+bool Casters::shows(const scene::Draw3& d) { return there(d, takes_of(d)); }
+bool Casters::veils(const scene::Draw3& d) { return shows(d) && d.casts_shadows; }
+std::optional<std::vector<std::uint8_t>> Casters::seen_apart(const scene::Scene3& s) {
+  std::vector<std::uint8_t> seen(s.draw_count);
+  bool apart = false;
+  s.each_draw([&](std::uint32_t i, const scene::Draw3& d) { seen[i] = shows(d), apart = apart || bool(seen[i]) != veils(d); });
+  return apart ? std::optional(std::move(seen)) : std::nullopt;
 }
 
 std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDescription> d, std::uint32_t steps,
@@ -216,11 +238,13 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   d->scene3->each_draw([&](std::uint32_t, const scene::Draw3& draw) { draws.push_back(&draw); });
   const scene::Vec3d& origin = d->scene3->origin;
   if (!choice.only.empty() && choice.only.size() != draws.size()) throw std::invalid_argument("rays: a choice of other draws than the frame's");
+  if (!choice.drawn.empty() && choice.drawn.size() != draws.size()) throw std::invalid_argument("rays: draws drawn in, but of another frame");
   if (draws.size() > (1u << 24)) throw std::length_error("rays: more draws than an instance's 24 bits name");
   auto out = std::make_shared<Casters>();
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
-  const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w); };
+  const Solid solid{choice.veils, choice.seen};
+  const auto asked = [&](const scene::Draw3& w) { return choice.seen || (choice.veils ? veils(w) : blocks(w)); };
   const auto takes = [&](std::uint32_t i) {
     return asked(*draws[i]) && (choice.only.empty() || choice.only[i]) &&
            (choice.kind == Kind::Both || solid(*draws[i]) == (choice.kind == Kind::Opaque));
@@ -246,7 +270,19 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   std::vector<std::uint8_t> apart(draws.size());
   for (const scene::Lamp& l : d->scene3->lamps)
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
-  const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
+  // And what a ray that leaves it passes over.
+  if (choice.reach) {
+    std::unordered_map<ir::Hash, double, HashOfHash> reach;
+    double most = 0;
+    for (const auto& placed : d->scene3->runs)
+      for (const ir::Hash& mesh : placed.run->meshes)
+        if (const auto [at, is_new] = reach.try_emplace(mesh); is_new) most = std::max(most, at->second = choice.reach(mesh));
+    constexpr double kLess = .9;  // the bounds that it is asked by later are of floats
+    for (std::uint32_t i = 0; most > 0 && i < draws.size(); ++i)
+      if (const double at_most = view3d::reaches(*draws[i], most); at_most >= kLess * view3d::kFarReaching)
+        if (view3d::reaches(*draws[i], reach.at(draws[i]->mesh)) >= kLess * view3d::kFarReaching) apart[i] = 1;
+  }
+  const Alike same = alike(draws, streams, choice.bytes, solid, [&](std::uint32_t i) { return takes(i) && !apart[i] && (choice.drawn.empty() || choice.drawn[i].plain()); });
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
@@ -324,6 +360,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         CopiesOf p{};
         rows_of(seen_from(draw.model.at(now[1]), origin), p.space);
         rows_of(c.below.at(now[2]), p.below);
+        if (!choice.drawn.empty()) draw_in(choice.drawn[i], p.below);
         if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
         p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
         p.rows = l.rows, p.child = c.child, p.work = work;
@@ -346,6 +383,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
       Placed p;
       if (!instance_transform(seen_from(places ? places->at(moment) : draw.model.at(now.first), origin), p.transform)) continue;
+      if (!choice.drawn.empty()) draw_in(choice.drawn[i], p.transform);
       name();
       std::uint32_t ordinal = 0;
       if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());

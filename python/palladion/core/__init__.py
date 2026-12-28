@@ -3,7 +3,7 @@ timing, and the wire form `pld-ir` builds. Vocabulary (MathTex, Axes, ...) is K9
 and C3's, built on these.
 """
 
-from .nodes import (FROM_CURRENT, Avoid, Camera, ColorBy, Dash, Density, Edge, EdgePlace, Equation, ExprPath, Flex, Form, FormCaster, FormLamp, FormLight,
+from .nodes import (FROM_CURRENT, Avoid, Camera, ClearBody, ColorBy, Dash, Density, Edge, EdgePlace, Equation, ExprPath, Flex, Form, FormCaster, FormLamp, FormLight,
                     FormPaint, FormPiece, Glyph, GradientStop, Grid,
                     GridTrack, Group, ImagePaint, LatticeLines, LayoutPose, Light, LinearGradient, LinearPath, MappedPath, Node,
                     PaintUse, ParametricCurve, Path, PathSwitch, RadialGradient, RestMesh, SampledCurve, SoftPicture, StepTrail, StopList,
@@ -26,4 +26,5 @@ __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "Sampled
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
            "WholePicture", "object_of", "ImagePaint", "LINEAR", "PLACING", "UNPLACED",
            "Edge", "EdgePlace", "Form", "FormPiece", "FormCaster", "FormLamp", "FormPaint", "FormLight", "RestMesh",
-           "SampledField", "Footage", "Shader", "ShaderValue", "Inside", "Table", "Copies", "Lines", "Rig", "Bent", "BentSurface", "ColorScale"]
+           "SampledField", "Footage", "Shader", "ShaderValue", "Inside", "Table", "Copies", "Lines", "Rig", "Bent", "BentSurface", "ColorScale",
+           "ClearBody"]

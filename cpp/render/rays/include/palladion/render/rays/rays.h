@@ -23,7 +23,7 @@
 // changes with the grouping: a mesh is met through the same corners and the same transform. Small formula surfaces that one
 // node evaluates (exprnodes/groups.h) are together too, and built together as they are evaluated: the opaque ones, and of
 // those that are translucent such as follow one another in the draws, for whose hits the sum above holds. What a lamp stands in
-// (scene::Lamp::stands_in) is with no other.
+// (scene::Lamp::stands_in) is with no other, and neither is land to the horizon (Choice::reach).
 //
 // Copies (scene::Copied) are instances too, one for each row of their table at each step of theirs, made on the GPU from what
 // engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index.
@@ -190,17 +190,34 @@ struct Casters {
   /// Which of the draws that cast: one that casts no shadow keeps no light out, a lamp's, the sky's or what a room throws
   /// back. Where `only` is not empty, those with a byte that is not 0 there. The structures of single meshes are the same nodes for all.
   enum class Kind : std::uint8_t { Both, Opaque, Translucent };
+  /// A thing drawn in about a place of its own space, each axis by so much of itself.
+  struct Drawn {
+    float middle[3] = {0, 0, 0}, by[3] = {1, 1, 1};
+    bool plain() const { return by[0] == 1 && by[1] == 1 && by[2] == 1; }  // else it is in no structure with others
+  };
   struct Choice {
     bool between = false;
     bool seen = false;  // in place of both: all that a view shows of surfaces, whatever it is in light's way of, and what isn't lit too
+    /// What a clear solid (scene::bends) is: opaque, as light that goes through it doesn't come out the way it went in, unless it fades; or, for a light
+    /// that comes from all sides, translucent, a veil that takes what its faces send back.
+    bool veils = false;
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
+    std::span<const Drawn> drawn{};  // by draw where it is not empty: rays meet it so
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
+    /// How far a mesh's corners are from its own origin along any axis: a thing that reaches to the horizon is with no other
+    /// (view3d::kFarReaching). Without it none does.
+    std::function<double(const ir::Hash&)> reach{};
   };
   /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
   /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.
   static constexpr float kFaint = 1 / 64.f;
   static bool blocks(const scene::Draw3&);
+  static bool veils(const scene::Draw3&);  // the same for light from all sides (Choice::veils)
+  /// Whether it stands there to be seen, in a mirror as by the eye, whether or not it throws a shadow: `veils` but for that.
+  static bool shows(const scene::Draw3&);
+  /// The things that are seen, by draw, where they aren't the very ones that veil: a mirror then asks a scene of rays of its own.
+  static std::optional<std::vector<std::uint8_t>> seen_apart(const scene::Scene3&);
   /// Null where there are none. `steps`: those that the frame is described at.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
                                            std::uint32_t moments, const Choice&);

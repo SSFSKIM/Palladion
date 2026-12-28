@@ -1,6 +1,7 @@
 // Which draws a frame's scene for rays holds, where and at which moments, and what its nodes' keys follow.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -70,6 +71,22 @@ TEST(Casters, AreTheLitDrawsThatCastByTheirIndex) {
   EXPECT_FALSE(Casters::of(frame({ink, none}), 1));
 }
 
+// A key view keeps of a clear solid what its faces send back, as an opacity, and what holds it as it is finds the same in the way.
+TEST(Casters, AClearSolidIsInTheWayOfLightFromAllRoundByWhatItsFacesSendBack) {
+  auto glass = draw(1, {at(0)});
+  glass.translucent = true, glass.clear = scene::Clear{.ior = 1.5f}, glass.material.base_color = {1, 1, 1, 1};
+  auto faint = glass, air = glass;
+  faint.material.base_color[3] = .05f, air.clear->ior = 1;
+  for (const auto& [w, veil] : {std::pair{glass, true}, {faint, false}, {air, false}}) {
+    EXPECT_TRUE(Casters::blocks(w));
+    EXPECT_EQ(Casters::veils(w), veil);
+    EXPECT_EQ(bool(Casters::of(frame({w}), 1, kMoments, {.veils = true})), veil);
+    auto kept = w;
+    kept.material.base_color[3] = scene::clear_takes(w), kept.clear.reset();
+    EXPECT_EQ(Casters::blocks(kept), veil);
+  }
+}
+
 TEST(Casters, WhatMovesIsThereOncePerPlaceItTakes) {
   std::vector<scene::Mat4> moving, stepping;
   for (U s = 0; s < 8; ++s) moving.push_back(at(float(s))), stepping.push_back(at(s < 5 ? 0.f : 1.f));
@@ -106,6 +123,23 @@ TEST(Casters, WhatLiesAlikeIsOneStructure) {
 }
 
 // A group is about as large as it should be, a large mesh is none's, and what comes or goes changes its own group alone.
+// All that is seen: what throws no shadow has a structure of its own, and those of the others are the ones that light asks.
+TEST(Casters, WhatThrowsNoShadowIsSeenBesideTheSameStructures) {
+  std::vector<scene::Draw3> draws{draw(1, {at(0)}), draw(2, {at(0)}), draw(3, {at(0)}), draw(4, {at(2)})};
+  draws[1].casts_shadows = false;
+  const auto d = frame(draws);
+  const auto blocks = Casters::of(d, 1), all = Casters::of(d, 1, kMoments, {.seen = true});
+  ASSERT_TRUE(blocks && all);
+  EXPECT_EQ(blocks->nodes.size(), 2u);
+  ASSERT_EQ(all->nodes.size(), 3u);
+  for (const Casters::Node& n : blocks->nodes) EXPECT_TRUE(std::ranges::any_of(all->nodes, [&](const Casters::Node& o) { return o.hash == n.hash; }));
+  EXPECT_FALSE(Casters::blocks(draws[1]));
+  EXPECT_TRUE(Casters::shows(draws[1]));
+  EXPECT_EQ(Casters::seen_apart(*d->scene3), (std::vector<std::uint8_t>{1, 1, 1, 1}));
+  draws[1].casts_shadows = true;
+  EXPECT_FALSE(Casters::seen_apart(*frame(draws)->scene3)) << "what is seen is what blocks: one scene of rays serves both";
+}
+
 TEST(Casters, GroupsAreCutWhereTheirMeshesSay) {
   std::vector<scene::Draw3> draws;
   for (U k = 0; k < 400; ++k) {
