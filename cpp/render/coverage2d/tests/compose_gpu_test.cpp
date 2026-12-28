@@ -700,8 +700,8 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   std::vector<Input> all = made();
   std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
-  // Lit ones have draws of every brightness up to 40 times white, and of every blend.
-  const auto lit = [](const Input& in) {
+  // Lit ones have draws of every brightness up to 40 times white, and of every blend; the first of those drawn together one over white.
+  const auto lit = [](const Input& in, bool first) {
     const scene::OverlayStep& s = *in.frame->overlay[0];
     auto draws = std::make_shared<std::vector<scene::Draw2>>();
     draws->reserve(s.draws.size());
@@ -711,6 +711,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       scene::Draw2& to = draws->emplace_back(*from);
       order.push_back(&to);
       if (rng() % 3 == 0) to.brightness = std::array{.3f, 1.5f, 4.f, 40.f}[rng() % 4];
+      if (first && order.size() == 1) to.brightness = 4.f;
       if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 19);
     }
     auto step = scene::make_overlay_step(std::move(order), {draws, in.frame}, s.header);
@@ -725,7 +726,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     for (size_t at = 0; at < all.size(); at += 7) {
       const std::span<const Input> some = std::span(all).subspan(at, std::min<size_t>(7, all.size() - at));
       std::vector<LayerPicture> list;
-      for (const Input& in : some) list.push_back({bright ? lit(in) : in.frame->overlay[0], in.size.width, in.size.height, float(in.size.width) / in.frame->view->frame_size[0]});
+      for (const Input& in : some) list.push_back({bright ? lit(in, &in == &some.front()) : in.frame->overlay[0], in.size.width, in.size.height, float(in.size.width) / in.frame->view->frame_size[0]});
       const regions::ResourceFn any = [&](const ir::Hash& h) {
         for (const Input& in : some)
           try {
