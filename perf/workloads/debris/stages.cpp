@@ -802,7 +802,9 @@ void described(const Given& g, gpu::Device& device, const std::string& package, 
 void alone(const Given& g, gpu::Device& device, const std::string& package, U first, U count) {
   ir::Diagnostics said;
   const Scene scene = scene::OpenedScene::open_file(package, said);
-  require(scene && !said.has_errors(), "no such package: " + package);
+  std::string why;
+  for (const auto& item : said.items()) why += "\n" + item.to_json();
+  require(scene && !said.has_errors(), "no such package: " + package + why);
   loop::Engine engine(device, {});
   Jobs jobs(device);
   const auto stores = source::OverlayStores::make();
