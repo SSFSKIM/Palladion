@@ -220,3 +220,23 @@ def test_another_post_of_what_it_holds_is_in_its_way(file):  # noqa: F811
     held = c._held_bars([(fence, box) for _, box in c.about], wrist, tip)
     by = {round(float(box[0][2]), 1): held[id(box)][c._row(1.1)] for _, box in c.about}
     assert by == {1.0: True, 1.4: False}
+
+
+@pytest.mark.parametrize("to", [(.6, -.75, -.13), (.3, -.9, -.2), (.7, -.6, -.4)])
+def test_an_elbow_comes_out_as_an_arm_leaves_its_full_length(file, to):  # noqa: F811
+    """And not at once, whichever way its trunk has it go: a hand across the chest comes in from where its arm can't reach any more."""
+    F = P.Figure(file, alive=0).plain
+    F.__dict__["_girth"] = np.array((0, 0, 1.2)), (-.2, .3), np.array((.16, .11, 0.)), np.zeros(3)
+    shoulder, (L1, L2) = np.asarray(F.rig.bones[F.card.side(F.card.body["arm"], "right")]["rest"], float)[None, :3, 3], F._arm_long("right")
+    r = np.linspace(1.06, .85, 2101)[:, None] * (L1 + L2)
+    d = r * to / np.linalg.norm(to)
+
+    def fastest(d):
+        way = F._out_of_its_trunk(np.tile((-.2, .3, -.9), (len(d), 1)), np.tile(shoulder, (len(d), 1)), d, "right", F.rig({}, len(d)))
+        far = np.minimum(np.linalg.norm(d, axis=1), (L1 + L2) * (1 - 1e-7))[:, None]
+        ahead, on = d / np.linalg.norm(d, axis=1, keepdims=True), (L1 ** 2 + far ** 2 - L2 ** 2) / (2 * far)
+        out = way - (way * ahead).sum(1, keepdims=True) * ahead
+        elbow = on * ahead + np.sqrt(L1 ** 2 - on ** 2) * out / np.linalg.norm(out, axis=1, keepdims=True)
+        return np.linalg.norm(np.diff(elbow, axis=0), axis=1).max() / (r[0, 0] - r[1, 0])
+
+    assert fastest(d) > 25 and fastest(F._no_longer(d, "right")) < 6
