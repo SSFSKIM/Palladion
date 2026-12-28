@@ -157,4 +157,19 @@ inline float length(float x, float y) {
   return square * inverse_root(square);
 }
 
+// What a pixel gains through two maps, one after the other: each what its two coordinates gain by one along x, then along y.
+inline std::array<float, 4> through(const std::array<float, 4>& first, const std::array<float, 4>& then) {
+  return {then[0] * first[0] + then[2] * first[1], then[1] * first[0] + then[3] * first[1], then[0] * first[2] + then[2] * first[3], then[1] * first[2] + then[3] * first[3]};
+}
+// A pixel's parallelogram as an ellipse of the same spread: its longer side and the way along it, and its shorter.
+struct Ellipse {
+  float most, least, x, y;
+};
+inline Ellipse ellipse_of(const std::array<float, 4>& m) {
+  const float a = m[0] * m[0] + m[2] * m[2], b = m[0] * m[1] + m[2] * m[3], c = m[1] * m[1] + m[3] * m[3], d = .5f * (a - c);
+  const float h = length(d, b), square = (.5f * (a + c) + h) + 0x1p-60f, most = square * inverse_root(square);
+  const float x = d >= 0.f ? h + d : b, y = d >= 0.f ? b : h - d, per = inverse_root((x * x + y * y) + 0x1p-60f);
+  return {most, std::fabs(m[0] * m[3] - m[1] * m[2]) * inverse(most), x * per, y * per};
+}
+
 }  // namespace palladion::render::coverage2d::reads

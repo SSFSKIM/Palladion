@@ -17,7 +17,7 @@ import re
 import sys
 import unicodedata
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from fractions import Fraction
 from typing import NamedTuple
@@ -33,14 +33,16 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
-from . import finish, forms, lighting
+from . import bakes, finish, forms, lighting
 from . import meshes
 from . import nodes as N
 from . import fields as grids
 from . import footage
-from . import rigs, scales, shaders, shapes, tables
+from . import rigs, scales, shaders, shapes, stored, tables
 from . import timing as T
 from .invocation import scene_script
+from .pictures import File, Unread, looked_at, trimmed
+from .pictures import together as read_together
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -51,7 +53,8 @@ _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 class ClipMedia(NamedTuple):
     """What a clip's file is (package.fbs `ClipFile`): its frames, their rate and size as they lie in the file, and its
     colour as H.273 code points, never 2 (unspecified). `turned`: the quarter turns clockwise after which its picture is
-    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`."""
+    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`. `alpha`: a `fb.ClipAlpha`;
+    `matte`: the SHA-256, the size in bytes and the `ClipMedia` of the file whose brightness it is, where it isn't the file's own."""
     frames: int
     rate: Fraction
     width: int
@@ -64,6 +67,8 @@ class ClipMedia(NamedTuple):
     sound: bool = False
     turned: int = 0
     uneven: bool = False
+    alpha: int = 0
+    matte: tuple | None = None
 
 
 class Blob(NamedTuple):
@@ -107,12 +112,22 @@ def scenes() -> list:
     return [s for s in (r() for r in _made) if s is not None]
 
 
+def _gravity(given) -> tuple[float, float, float]:
+    try:
+        out = (0.0, 0.0, -float(given)) if isinstance(given, (int, float)) and not isinstance(given, bool) else tuple(float(v) for v in given)
+    except (TypeError, ValueError):
+        out = ()
+    if len(out) != 3 or not all(map(math.isfinite, out)):
+        raise ValueError(f"Scene(gravity={given!r}): metres a second squared, a number downward (9.81 on the earth, 1.62 on the moon, 0 far from both) or three, x, y, z")
+    return out
+
+
 class Scene:
     """A scene: a root group, its timing, cues and blobs."""
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
                  aspect=Fraction(16, 9), key: str | None = None, default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, light: str | None = None, _register: bool = True):
+                 look: str | None = None, fill_light: float | None = None, light: str | None = None, gravity=9.81, _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -122,6 +137,7 @@ class Scene:
         if not all(isinstance(c, float) for c in bg):
             raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
         self.background = bg
+        self.gravity = _gravity(gravity)  # metres a second squared: what pulls at all that is simulated
         self.background_of = None  # the node whose fill colour is the background at each instant, where that changes
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
         self.look = lighting.look(look)  # None: the film's, else "film"
@@ -152,6 +168,7 @@ class Scene:
         self._layout_poses: list[N.LayoutPose] = []
         self._names: list[N.Names] = []
         self._view_group: N.Node | None = None
+        self.shutter_angle = 0  # for how many degrees a run opens the shutter that isn't told: what its nodes say (`Node.smears`), once it is written
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         self.finish: finish.FrameFinish | None = None  # and before them (`finish.say`), by what the scene says and its film
         self.own_finish, self.film_finish, self.lit_finish = {}, {}, {}
@@ -458,10 +475,19 @@ class Scene:
         if self._default_lamps is not None:
             return self._default_lamps
         order = lighting.preorder(self.root) if order is None else list(order)
-        camera = None if self.default_camera is None else self.default_camera(order)
+        (_, own), *rooms = lighting.rooms(order)
+        camera = None if self.default_camera is None else self.default_camera(own)
         if camera is not None:
-            order.append((camera, 0))
-        lamps = lighting.default_lamps(order, self.fill_light, self._when(), self.light, self.film_light, self.clean) if self.default_lights else []
+            own = [*own, (camera, 0)]
+        when = self._when()
+        given = when, self.light, self.film_light, self.clean
+        lamps = lighting.default_lamps(own, self.fill_light, *given) if self.default_lights else []
+        for space, nodes in rooms if self.default_lights else ():
+            # A stage's own lamps are its light, the sun of a sky among them: the light that the scene is named is for one that has none.
+            named = None if any(isinstance(n, N.Light) and n.light_kind in lighting.LAMPS for n, _ in nodes) else self.light
+            for lamp in lighting.default_lamps(nodes, self.fill_light, when, named, self.film_light, self.clean):
+                lamp._stands_on = space  # a node of its own, `_emit` puts it there
+                lamps.append(lamp)
         return lamps if camera is None else [camera, *lamps]
 
     def _when(self) -> Callable:
@@ -492,7 +518,15 @@ class Scene:
         """What `lamp` reads of the scene's surfaces (`lighting.surfaces`) where it is an automatic fill: as settled."""
         if self._fills is not None:
             return self._fills.get(id(lamp))
-        return lighting.surfaces(lighting.preorder(self.root)) if lamp.automatic else None
+        return self._surfaces_about([lamp]).get(id(lamp)) if lamp.automatic else None
+
+    def _surfaces_about(self, fills: list, order=None) -> dict:
+        """By fill, what it reads of the surfaces that stand where it does."""
+        if not fills:
+            return {}
+        rooms = {id(n): nodes for n, nodes in lighting.rooms(lighting.preorder(self.root) if order is None else order)}
+        reads = {k: lighting.surfaces(rooms[k]) for k in {id(_stands_in(f)) for f in fills}}
+        return {id(f): reads[id(_stands_in(f))] for f in fills}
 
     def settle_light(self) -> None:
         """Decides both on the tree as it stands: called before a compile of one frame takes the rest out of it, the
@@ -500,8 +534,7 @@ class Scene:
         order = lighting.preorder(self.root)
         self._default_lamps = self._lamps_to_write(order)
         fills = [n for n in (*(n for n, _ in order), *self._default_lamps) if isinstance(n, N.Light) and n.automatic]
-        reads = lighting.surfaces(order) if fills else None
-        self._fills = {id(n): reads for n in fills}
+        self._fills = self._surfaces_about(fills, order)
 
     # -- transactions ------------------------------------------------------------
     # The scene's own state a compile may change, restored by `compiling()`; the rest
@@ -510,7 +543,13 @@ class Scene:
                  "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_names", "_view_group", "effects",
                  "finish", "own_finish", "film_finish", "lit_finish", "in_frame", "camera",
                  "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken",
+              "shutter_angle", "gravity")  # what the last write found, for the run that asked for it
+
+    @property
+    def is_compiling(self) -> bool:
+        """Whether a `compiling()` block is open: its package is being written, and no line of the script runs."""
+        return self._compiling
 
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):
@@ -743,6 +782,10 @@ class Scene:
         """The scene's constraints in wire order, a snapshot as `intervals` is."""
         return tuple(self._constraints)
 
+    def release(self, kept: int) -> None:
+        """Takes back the constraints that came after the first `kept`."""
+        del self._constraints[kept:]
+
     def timing_fork(self, *, omit=()) -> Scene:
         """A timing table for a trial solve. It can add intervals, constraints
         and cues without changing this scene, and omit selected constraints.
@@ -791,7 +834,7 @@ class Scene:
 
 def _picks(node: N.Node | None, choice: int | None) -> int:
     """How the package names the drawing of `node` that its `choice` shows: not at all where it has one alone."""
-    several = getattr(node, "drawings", ()) or isinstance(node, (N.Glyph, N.PathSwitch))
+    several = getattr(node, "drawings", ()) or getattr(node, "switched", False) or isinstance(node, (N.Glyph, N.PathSwitch))
     return int(choice) if several and choice is not None else _NONE
 
 
@@ -914,6 +957,11 @@ def _typed(main_file: str) -> str | None:
                 None)
 
 
+def _stands_in(lamp: N.Light) -> N.Node | None:
+    """The Space that a lamp stands in, one that the scene adds too, or None for the scene itself."""
+    return vars(lamp).get("_stands_on") or lighting.room_of(lamp)
+
+
 def layout_wire(slots: list[N.Node]) -> tuple[bytes, tuple[int, ...]]:
     """Serialize one projected layout tree for measurement, not publication.
 
@@ -957,12 +1005,14 @@ class _Emitter:
         self.graph = Graph()
         self.resources: list[bytes] = []
         self._images: dict[int, int] = {}
+        self._pictures: dict[tuple[int, bool], tuple[int, tuple | None]] = {}
         self._resource_index: dict[bytes, int] = {}
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
         self._fonts: set[bytes] = set()  # the digests of the font files the styles name
         self.fonts, self.reads_blobs = frozenset(fonts), False  # what they are taken to be, and whether a node named a blob by that
-        self._footage: dict[bytes, int] = {}  # the videos' files its Footages name, with their sizes
+        self._footage: dict[bytes, tuple[int, str]] = {}  # the videos' files its Footages name, with their sizes, and what each is
+        self._files: dict[str, File] = {}  # the pictures' files that its ImagePaints name, by their digests in hex
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
         self._shared: dict[tuple, int] = {}
@@ -974,10 +1024,16 @@ class _Emitter:
         self.interval_index = {id(iv): i for i, iv in enumerate(scene._intervals)}
         self.cue_index = {id(c): i for i, c in enumerate(scene._cues)}
 
-    @property
-    def sky(self) -> N.Light | None:
-        """The light whose picture stands behind the scene."""
-        return next((n for n in self.nodes if isinstance(n, N.Light) and n.picture is not None and not n.unseen), None)
+    def sky(self, n: N.Node) -> N.Light | None:
+        """The light whose picture stands behind `n`."""
+        skies = [x for x in self.nodes if isinstance(x, N.Light) and x.picture is not None and not x.unseen]
+        return next((x for x in skies if lighting.room_of(x) is lighting.room_of(n)), None) if skies else None
+
+    def _own_camera(self) -> N.Camera | None:
+        """The scene's camera, where the package must name it: one that stands in a Space comes before it."""
+        cameras = [x for x in self.nodes if isinstance(x, N.Camera)]
+        own = next((x for x in cameras if lighting.room_of(x) is None), None)
+        return own if own is not None and own is not cameras[0] else None
 
     # -- helpers -------------------------------------------------------------------
     def string(self, s: str) -> int:
@@ -1037,7 +1093,7 @@ class _Emitter:
         offs = [(add, rb.CreateNumpyVector(a) if isinstance(a, np.ndarray) else a) for add, a in fields]
         start(rb)
         for add, off in offs:
-            add(rb, off)
+            add(rb, off(rb) if callable(off) else off)  # a struct is written where it is
         rb.Finish(end(rb))
         return bytes(rb.Output())
 
@@ -1227,7 +1283,7 @@ class _Emitter:
             fb.GroupStart(b)
             return fb.NodeKind.Group, fb.GroupEnd(b)
         if (source := self.source(n)) is not None:
-            if n.drawings:
+            if n.drawings or n.switched:
                 source = self.switched(n, source)
             return self.path2d(*source, n)
         if isinstance(n, N.StepTrail):
@@ -1336,7 +1392,15 @@ class _Emitter:
                 raise SceneInvalid(self._absent("the scale that colours a surface", n.color_scale), n.site)
             if n.shader is not None and id(n.shader) not in self.node_index:
                 raise SceneInvalid(self._absent("the material of a surface", n.shader), n.site)
-            maps = None
+            maps, rest = None, self.at_rest(n)[0]
+            inside = None
+            if n.inside is not None and (first is n or first is None and n.says_body()):
+                inside = self.named(n, n.inside, "is made of inside")
+            if rest is not None:
+                fb.SurfaceStartAtRestVector(b, 12)
+                for v in reversed(np.asarray(rest)[:3].T.reshape(-1)):  # columns
+                    b.PrependFloat64(float(v))
+                rest = b.EndVector()
             if n.maps:
                 each = []
                 for m in sorted(n.maps, key=lambda m: N.SURFACE_MAPS[m.kind]):
@@ -1393,6 +1457,10 @@ class _Emitter:
                 fb.SurfaceAddBodyWith(b, self.node_index[id(first)])
             if n.shader is not None:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
+            if inside is not None:
+                fb.SurfaceAddInside(b, inside)
+            if rest is not None:
+                fb.SurfaceAddAtRest(b, rest)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Cutter):
             fb.CutterStart(b)
@@ -1434,7 +1502,7 @@ class _Emitter:
             if outlines is not None:
                 fb.GlyphAddOutlines(b, outlines)
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
-        if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
+        if isinstance(n, (shaders.Shader, shaders.ShaderValue, shaders.Inside)):
             return shaders.write(self, n)
         if isinstance(n, grids.SampledField):
             return grids.write(self, n)
@@ -1448,6 +1516,8 @@ class _Emitter:
             return rigs.write(self, n)
         if isinstance(n, finish.FrameFinish):
             return finish.write(b, sorted(self.node_index[id(x)] for x in self.s.in_frame if id(x) in self.node_index))
+        if isinstance(n, (bakes.Wind, bakes.Pin, bakes.Vent, bakes.Bake)):
+            return bakes.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
@@ -1470,7 +1540,11 @@ class _Emitter:
                 fb.CloudOfAddWind(b, float(look.wind))
                 fb.CloudOfAddSeed(b, fb.CreateVec3(b, *look.seed))
                 cloud = fb.CloudOfEnd(b)
+            gas = bakes.gas(self, n) if n.smoke is not None else None
             fb.DensityStart(b)
+            if gas is not None:
+                fb.DensityAddGas(b, gas)
+                fb.DensityAddDetail(b, n.detail)
             if cloud is not None:
                 fb.DensityAddCloud(b, cloud)
                 fb.DensityAddDetail(b, n.detail)
@@ -1558,7 +1632,15 @@ class _Emitter:
         if isinstance(n, N.GradientStop):
             fb.GradientStopStart(b)
             return fb.NodeKind.GradientStop, fb.GradientStopEnd(b)
+        space = None
+        if isinstance(n, N.Group) and n.space is not None:
+            fb.SpaceStart(b)
+            if n.space.background is not None:
+                fb.SpaceAddBackground(b, fb.CreateVec3(b, *map(float, n.space.background)))
+            space = fb.SpaceEnd(b)
         fb.GroupStart(b)
+        if space is not None:
+            fb.GroupAddSpace(b, space)
         return fb.NodeKind.Group, fb.GroupEnd(b)
 
     def things(self, n: N.Light, what: str, *lists) -> int:
@@ -1678,6 +1760,10 @@ class _Emitter:
         if use is None:
             return None
         b, of, place = self.b, self.named(n, use.node, "is painted with"), use.placed(n)
+        if isinstance(use.node, N.ImagePaint) and use.node.trims and (part := self.picture(use.node)[1]) is not None:
+            a, b_, c, d, x, y = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0) if place is None else place
+            wide, high, left, low = part
+            place = a * wide, b_ * wide, c * high, d * high, a * left + c * low + x, b_ * left + d * low + y
         fb.PaintUseStart(b)
         fb.PaintUseAddNode(b, of)
         if place is not None:
@@ -1717,12 +1803,7 @@ class _Emitter:
             fb.SoftPictureAddInterpolation(b, n.mix)
             return n.KIND, fb.SoftPictureEnd(b)
         seen = None if n.footage is None else self.named(n, n.footage, "shows")
-        r = None if n.pixels is None else self._images.get(id(n.pixels))  # one picture may paint many
-        if n.pixels is not None and r is None:
-            height, width, _ = n.pixels.shape
-            r = self._images[id(n.pixels)] = self.resource(self._flat_resource(fb.ImageDataStart, [
-                (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
-                (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
+        r = self.picture(n)[0] if seen is None else None
         fb.ImagePaintStart(b)
         if seen is None:
             fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
@@ -1733,6 +1814,58 @@ class _Emitter:
         fb.ImagePaintAddWrapU(b, n.wrap[0])
         fb.ImagePaintAddWrapV(b, n.wrap[1])
         return n.KIND, fb.ImagePaintEnd(b)
+
+    def picture(self, n: N.ImagePaint) -> tuple[int, tuple[float, float, float, float] | None]:
+        """The resource of its pixels, and which part of the whole picture that has where it isn't all: its width, height, left and
+        lower side, the picture being 1 by 1."""
+        key = id(n.unread or n.pixels), n.trims
+        if key not in self._pictures:  # one may paint many
+            file, part = None, None
+            if n.unread is not None:
+                shown, box = self._shown[key]
+                (high, wide, _), file = n.unread.shape, shown.file if shown.file is not None and shown.file.digest in self._files else None
+            else:
+                (high, wide, _), shown = n.pixels.shape, n
+                box = trimmed(n.pixels[:, :, 3]) if n.trims else None
+            if box is not None:
+                left, top, right, bottom = box
+                part = (right - left) / wide, (bottom - top) / high, left / wide, 1 - bottom / high
+                wide, high = right - left, bottom - top
+            fields = [(fb.ImageDataAddWidth, wide), (fb.ImageDataAddHeight, high)]
+            if file is not None:
+                fields += [(fb.ImageDataAddFile, lambda b: fb.CreateBlobDigest(b, fb.BlobHashAlgorithm.Sha256, bytes.fromhex(file.digest))),
+                           (fb.ImageDataAddOpaque, n.unread.look.opaque), (fb.ImageDataAddLeft, file.left), (fb.ImageDataAddTop, file.top)]
+            else:
+                pixels = shown.pixels if box is None or n.unread is not None else np.ascontiguousarray(n.pixels[box[1]:box[3], box[0]:box[2]])
+                fields += [(fb.ImageDataAddPixels, pixels.reshape(-1))]
+            self._pictures[key] = self.resource(self._flat_resource(fb.ImageDataStart, fields, fb.ImageDataEnd)), part
+        return self._pictures[key]
+
+    @staticmethod
+    def _parts_shown(paints: list[N.ImagePaint]) -> tuple[dict[tuple[int, bool], tuple[Unread, tuple | None]], dict[str, File]]:
+        """What the package has of each picture that isn't read yet, and which box of the whole that is where it isn't all; and the files, by
+        their digests, that it names for them: those that are smaller than the pixels of all that is shown from them. The pixels of the
+        others are read, several at once."""
+        pictures = list({id(n.unread): n.unread for n in paints}.values())
+
+        def smaller(shown: Iterable[Unread]) -> dict[str, File]:
+            parts: dict[str, set] = {}
+            files = {}
+            for p in shown:
+                if (f := p.file) is not None:
+                    files[f.digest] = f
+                    parts.setdefault(f.digest, set()).add((f.left, f.top, *p.shape[:2]))
+            return {d: f for d, f in files.items() if len(f.data) < sum(4 * w * h for _, _, h, w in parts[d])}
+
+        files = smaller(pictures)
+        looked_at(pictures, read=[p for p in pictures if p.file is None or p.file.digest not in files])
+        out = {}
+        for n in paints:
+            box = n.unread.look.box if n.trims else None
+            out.setdefault((id(n.unread), n.trims), (n.unread if box is None else n.unread.part(*box), box))
+        files = {d: f for d, f in smaller([p for p, _ in out.values()]).items() if d in files}
+        read_together([p for p, _ in out.values() if p.file is None or p.file.digest not in files])
+        return out, files
 
     def layout_table(self, table: str, members: dict) -> int:
         """A FlexContainer, GridContainer or LayoutItem holding `members` (as
@@ -1823,11 +1956,13 @@ class _Emitter:
             stated = stated | {N.Light.power.pid: lighting.power_under(n, aimed)}
         elif N.P.CutColor in stated and self.no_face(n):
             stated = {pid: v for pid, v in stated.items() if pid != N.P.CutColor}
+        if isinstance(n, N.Surface) and (sizes := self.at_rest(n)[1]) is not None:
+            stated = stated | {N.P.RestSize: sizes}
         stated = n.written(stated)
         domain = n.domain
         if isinstance(n, N.Density) and n.of_background:
-            sky = None if domain == fb.RadiometricDomain.DisplayReferred else self.sky
-            stated = n.over(self.s.background, sky)
+            sky, space = None if domain == fb.RadiometricDomain.DisplayReferred else self.sky(n), lighting.room_of(n)
+            stated = n.over(self.s.background if space is None or space.space.background is None else space.space.background, sky)
             domain = fb.RadiometricDomain.DisplayReferred if domain == fb.RadiometricDomain.Inherit and sky is None else domain
         props = tuple(self.property(pid, stated[pid]) for pid in sorted(stated))
         props_vec = self._shared.get(("props", props))
@@ -1903,6 +2038,20 @@ class _Emitter:
         if at not in self._bodies:
             self._bodies[at] = said(n, self.s)
         return self._bodies[at].get(id(n), (None, False))
+
+    def at_rest(self, n: N.Surface) -> tuple:
+        """`bodies.at_rest`, of a surface that is asked for it: one of a body that says what it is made of inside, or is carved out
+        of that."""
+        from .bodies import at_rest
+
+        first = self.body_of(n)[0] if n.skin is not None else None
+        if not any(m.inside is not None or m.shader is not None and m.shader.matter for m in (n, first or n)):
+            return None, None
+        try:
+            return at_rest(n)
+        except ValueError as e:
+            raise SceneInvalid(f"{_named(n)} says what it is made of inside, in metres of the solid as it was made, and has none: {e}. "
+                               "Make it with numbers, and scale it by the value", n.site) from None
 
     def no_face(self, n: N.Node) -> bool:
         """Whether what `n` states of its cut faces goes unsaid: it is no body, as one it bounds a body with goes its own way,
@@ -2130,9 +2279,13 @@ class _Emitter:
         self.together = {id(n) for trackers in at_opening.values() for n in trackers}
         for lamp in s._lamps_to_write(order if only is None else None):
             self.node_index[id(lamp)] = len(order)
-            order.append((lamp, 0))
+            space = vars(lamp).get("_stands_on")
+            order.append((lamp, 0 if space is None else self.node_index[id(space)]))
         self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface)
                         for m in n.shape.samples}
+        if any(isinstance(n, N.Density) and n.smoke is not None for n, _ in order):
+            digest, size = bakes.no_smoke()
+            self._shapes[digest] = size, "field"
         self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.
@@ -2145,7 +2298,15 @@ class _Emitter:
         self.tracks = tracks
         self.track_index = {k: i for i, k in enumerate(sorted(tracks))}
         # A video's file last, when every blob is known: it is written by its place among them.
-        self._footage = {bytes.fromhex(n.file[0]): n.file[1] for n, _ in order if isinstance(n, footage.Footage) and n.file}
+        shown = [n for n, _ in order if isinstance(n, footage.Footage)]
+        self._footage = {bytes.fromhex(n.file[0]): (n.file[1], "footage") for n in shown if n.file}
+        mattes = [n.file[2].matte for n in shown if n.file and n.file[2].matte is not None]
+        self._footage.update((bytes.fromhex(digest), (size, "footage")) for digest, size, _ in mattes)
+        within = [b for n in shown if n.view is not None for b in n.view.blobs]
+        self._footage.update((digest, (size, role)) for digest, size, role, _ in within)
+        self._shown, self._files = self._parts_shown([n for n, _ in order if isinstance(n, N.ImagePaint) and n.unread is not None])
+        stored.put_all({d: (f.data, f.path) for d, f in self._files.items()})
+        called = {digest.hex(): name for digest, _, _, name in within if name} | {d: f.name for d, f in self._files.items()}
         node_offsets = [None if isinstance(n, footage.Footage) else self.node(n, parent) for n, parent in order]
         node_offsets = [self.node(*order[i]) if at is None else at for i, at in enumerate(node_offsets)]
 
@@ -2345,8 +2506,8 @@ class _Emitter:
             fb.CompositionAddNames(b, names_vec)
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
-        if s.camera is not None:
-            fb.CompositionAddCamera(b, self.node_index[id(s.camera)])
+        if (camera := s.camera or self._own_camera()) is not None:
+            fb.CompositionAddCamera(b, self.node_index[id(camera)])
         if s.look not in (None, "film"):  # which a wire that states none reads as
             fb.CompositionAddLook(b, lighting.LOOKS[lighting.look(s.look)])
         composition = fb.CompositionEnd(b)
@@ -2363,11 +2524,14 @@ class _Emitter:
         for digest in digests:
             size, role = named[digest]
             r_off = self.string(role) if role else None
+            said = self.string(called[digest.hex()]) if digest.hex() in called else None
             fb.BlobStart(b)
             fb.BlobAddDigest(b, fb.CreateBlobDigest(b, fb.BlobHashAlgorithm.Sha256, digest))
             fb.BlobAddSize(b, size)
             if r_off is not None:
                 fb.BlobAddRole(b, r_off)
+            if said is not None:
+                fb.BlobAddName(b, said)
             blobs.append(fb.BlobEnd(b))
         sdk, script = self.string(SDK), self.string(_script_name())
         fb.BuildInfoStart(b)
@@ -2390,12 +2554,13 @@ class _Emitter:
     def blob_of(self, digest: str) -> int:
         """The place of a blob of the scene's in the package's table, which is ordered by the digests of all there are."""
         if not self.reads_blobs:
-            self.reads_blobs, self._places = True, {d: k for k, d in enumerate(sorted({*self.fonts, *self._shapes, *self._footage, *self.s._blobs}))}
+            self.reads_blobs, self._places = True, {d: k for k, d in enumerate(sorted({*self.fonts, *self._shapes, *self._footage, *map(bytes.fromhex, self._files), *self.s._blobs}))}
         return self._places[bytes.fromhex(digest)]
 
     def clip_file(self, digest: bytes, media: ClipMedia | None) -> int:
         """A ClipFile: the blob, and what its file is."""
         b = self.b
+        matte = None if media is None or media.matte is None else self.clip_file(bytes.fromhex(media.matte[0]), media.matte[2])
         fb.ClipFileStart(b)
         fb.ClipFileAddBlob(b, sorted(self._blob_table()).index(digest))
         if media is not None:
@@ -2411,16 +2576,20 @@ class _Emitter:
             fb.ClipFileAddSound(b, media.sound)
             fb.ClipFileAddTurned(b, media.turned)
             fb.ClipFileAddUneven(b, media.uneven)
+            fb.ClipFileAddAlpha(b, media.alpha)
+        if matte is not None:
+            fb.ClipFileAddMatte(b, matte)
         return fb.ClipFileEnd(b)
 
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:
-        """The scene's blobs, its shapes' samples, its texts' font files and its videos', which are bytes the package reads like any other."""
+        """The scene's blobs, its shapes' samples, its texts' font files, its pictures' and its videos', which are bytes the package reads like any other."""
+        pictures = {bytes.fromhex(d): (len(f.data), "picture") for d, f in self._files.items()}
         if not self._fonts and not self._footage:
-            return {**self._shapes, **self.s._blobs}
+            return {**pictures, **self._shapes, **self.s._blobs}
         from palladion import files
 
-        return {**{d: (files.size(d.hex()), "font") for d in self._fonts},
-                **{d: (size, "footage") for d, size in self._footage.items()}, **self._shapes, **self.s._blobs}
+        return {**pictures, **{d: (files.size(d.hex()), "font") for d in self._fonts},
+                **self._footage, **self._shapes, **self.s._blobs}
 
     def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
         b = self.b

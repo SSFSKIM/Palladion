@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "corpus.h"
+#include "frame_light.h"   // eval::kDaylight
 #include "k5d_clip_fixtures.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/scene_cache.h"
@@ -156,12 +157,14 @@ TEST(SceneCorpus, BlendModes) {
 // Groups over draws that hold and draws that move: a fade over still ones, a clip that moves, empties and hides, a mask
 // that comes and goes, a node that changes its place among its siblings (and never passes the clip or the mask), and
 // all of it under a view group that zooms past K5.d's switch, where a clip far off the view is left out of its record.
+// The same on a card in the world, whose content has its groups.
 TEST(SceneCorpus, GroupsThatShowAsOne) {
-  for (const std::string name : {"groups", "groups-moving", "groups-zoomed"}) {
-    const bool moving = name != "groups";
+  for (const std::string name : {"groups", "groups-moving", "groups-zoomed", "groups-on-a-card", "groups-on-a-card-that-fades"}) {
+    const bool moving = name != "groups", card = name.starts_with("groups-on-a-card"), fades = name.ends_with("fades");
     Package s;
     Spans span{s, {}};
-    const auto view = s.group();
+    if (card) s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    const auto view = card ? s.group(0, S::Embedding::PlanarInWorld) : s.group();
     if (name == "groups-zoomed") {
       s.pkg->composition->view_group = view;
       s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
@@ -176,6 +179,7 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
     const auto faded = s.group(view);
     shape(faded), shape(faded);
     s.tween(faded, P::LayerOpacity, span(2, 6), constant({1}), constant({0.25}));
+    if (fades) s.tween(view, P::LayerOpacity, span(16, 4), constant({1}), constant({0.5}));  // once all else on it stands still
     const auto cut = s.group(view);
     const auto low = shape(cut), high = shape(cut);
     s.base(high, P::ZIndex, constant({2}));
@@ -219,9 +223,13 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
     const auto of = [&](std::int64_t f) {
       const auto desc = w.describe(f, {1}, d);
       EXPECT_TRUE(desc) << messages(d);
-      return desc ? desc->overlay[0]->groups : std::vector<DrawGroup>{};
+      return !desc ? std::vector<DrawGroup>{} : card ? desc->scene3->cards.at(0).content->groups : desc->overlay[0]->groups;
     };
     const auto first = of(0), later = of(19);
+    if (fades) {
+      EXPECT_LT(of(18).at(0).opacity, of(17).at(0).opacity);
+      continue;
+    }
     ASSERT_EQ(first.size(), 3u);  // the fade is at 1, and nothing blends in it
     EXPECT_TRUE(first[0].clipped);
     EXPECT_EQ(first[0].mask, MaskKind::Luminance);
@@ -351,6 +359,188 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
     EXPECT_EQ(late[1].lights.back().shadowed, 0.5);
     EXPECT_EQ(late[1].casters[0].form->pieces.size(), 1u);
     EXPECT_NE(at(18)[1].hash, late[1].hash);  // the hand turns
+  }
+}
+
+// A drawing in its own light (C2): what is in a mouth is shaded by the mouth's rim, and the mouth by its own, as it opens, is moved and
+// fades, and as the lamp goes. The picture that takes the light is by what covers, another when an outline is and the same when a lamp
+// or a colour is; that of the same mouth in a mirror has its light.
+TEST(SceneCorpus, AHollowInItsOwnShadow) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group(), face = s.group(view), mouth = s.group(face), mirror = s.path(view, unit_square());
+  const auto inside = s.path(mouth, unit_square()), tongue = s.path(mouth, unit_square());
+  for (const auto n : {mirror, inside, tongue}) styled(s, n);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto lamp = s.form_lamp({1, 1, 2}, view), candle = s.form_lamp({-1, 1, 1}, view), stops = s.stop_list({{0, {1, 1, 0.8}}, {1, {0.1, 0.1, 0.3}, 0}});
+  const auto ball = s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+  const auto deep = s.form_paint(ball, {0.3, 0.1, 0.1}), wet = s.form_paint(ball, {0.7, 0.3, 0.3});
+  const auto rim = s.soft_picture(inside, {0.05, 0.05}, true), all = s.soft_picture(mouth, {0.05, 0.05}, true);
+  for (const auto paint : {deep, wet}) {
+    s.base(s.form_light(paint, lamp, stops, 0.2, 0.1), P::LightShadowed, constant({0.9})), s.form_light(paint, candle, stops);
+    for (const auto& [node, picture, only] : {std::tuple{inside, rim, 0xFFFFFFFFu}, std::tuple{mouth, all, candle}}) {
+      auto& c = s.cast(paint, node);
+      c.picture = picture, c.height = 0.4, c.inverse = true, c.lamp = only;
+    }
+  }
+  s.paint_with(inside, true, deep), s.paint_with(tongue, true, wet), s.paint_with(mirror, true, s.soft_picture(mouth, {0.05, 0.05}));
+  s.tween(lamp, P::Translation, span(2, 4), constant({1, 1, 2}), constant({-1, 1, 2}));
+  s.tween(wet, P::FillColor, span(4, 3), constant({0.7, 0.3, 0.3}), constant({0.3, 0.3, 0.7}));
+  s.tween(face, P::Translation, span(6, 3), constant({0, 0, 0}), constant({2, 1, 0}));
+  s.tween(inside, P::Scale, span(10, 4), constant({1, 1, 1}), constant({1, 0.2, 1}));
+  s.tween(tongue, P::Angle, span(13, 3), constant({0}), constant({1}));
+  s.tween(face, P::Opacity, span(15, 3), constant({1}), constant({0.5}));
+  s.tween(wet, P::Opacity, span(17, 2), constant({1}), constant({0.5}));
+  // A light on the tongue's own colour, which lies there with less than all of it; and a badge on an image in that colour.
+  for (const auto of : {wet, deep}) s.pkg->composition->nodes[s.form_light(of, candle, stops, 0.3, 0.2)]->kind.AsFormLight()->on_base = true;
+  auto& print = *s.pkg->composition->nodes[deep]->kind.AsFormPaint();
+  print.base = std::make_unique<S::PaintUseT>(), print.base->node = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), true), print.base->unit = S::PaintUnit::Box;
+  s.tween(deep, P::FillColor, span(8, 3), constant({0.3, 0.1, 0.1}), constant({0.1, 0.3, 0.1}));
+  // Leaves that no frame paints: their pictures alone show them, a lit one and one that is there as far as its paint is.
+  const auto leaves = s.group(view), lit = s.path(leaves, unit_square());
+  s.pkg->composition->nodes[leaves]->part = S::Part::Source;
+  styled(s, lit);
+  const auto green = s.form_paint(ball, {0.2, 0.5, 0.2});
+  s.form_light(green, lamp, stops, 0.1, 0.1);
+  s.paint_with(lit, true, green);
+  s.tween(green, P::Opacity, span(5, 6), constant({1}), constant({0.25}));
+  s.tween(green, P::FillColor, span(15, 3), constant({0.2, 0.5, 0.2}), constant({0.5, 0.1, 0.2})), s.base(lit, P::Brightness, constant({0.5}));
+  auto& shade = s.cast(wet, leaves);
+  shade.picture = s.soft_picture(leaves, {0.1, 0.1}, true), shade.height = 1, shade.lamp = lamp;
+  // The same leaves as glass before the other lamp: by their colours, the lit one's its own.
+  auto& glass = s.cast(wet, leaves);
+  glass.picture = s.soft_picture(leaves, {0.1, 0.1}), glass.height = 1, glass.lamp = candle, glass.inverse = true;
+  span.finish(20);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("hollow", *built);
+
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  struct Seen {
+    std::shared_ptr<const FrameDescription> held;
+    std::vector<const Draw2*> forms;
+    std::shared_ptr<const PictureContent> own, all, mirrored;
+  };
+  const auto at = [&](std::int64_t f) {
+    Seen out;
+    out.held = w.describe(f, {1}, d);
+    EXPECT_TRUE(out.held) << messages(d);
+    for (const Draw2* x : out.held->overlay[0]->draws) {
+      if (x->form) out.forms.push_back(x);
+      if (x->picture) out.mirrored = x->picture->soft->content;
+    }
+    const FormUse& f0 = *out.forms.at(0)->form;
+    EXPECT_EQ(f0.casters.size(), 2u);
+    out.own = f0.casters.at(0).picture->soft->content, out.all = f0.casters.at(1).picture->soft->content;
+    return out;
+  };
+  const Seen first = at(0), later = at(9), closing = at(12), turned = at(16), last = at(19);
+  ASSERT_EQ(first.forms.size(), 2u);
+  const FormUse& deep_ = *first.forms[0]->form;
+  EXPECT_EQ(deep_.casters[0].lamp, -1);
+  EXPECT_EQ(deep_.casters[1].lamp, 1);
+  EXPECT_EQ(deep_.lights[1].which, 1u);
+  EXPECT_TRUE(deep_.casters[0].inverse);
+  EXPECT_EQ(deep_.casters[0].place, (Affine2d{1, 0, 0, 1, 0, 0}));
+  ASSERT_EQ(first.own->draws.size(), 2u);  // its fill and its stroke
+  ASSERT_EQ(first.all->draws.size(), 4u);
+  for (const Draw2& x : first.all->draws) EXPECT_FALSE(x.form);
+  EXPECT_EQ(first.own->draws[0].color, (Vec4{0, 0, 0, 1}));
+  EXPECT_TRUE(first.mirrored->draws[0].form);
+  // The lamp has gone, the tongue has another colour, and the face has moved: what covers is what it was.
+  EXPECT_EQ(first.own, later.own);
+  EXPECT_EQ(first.all, later.all);
+  EXPECT_NE(first.mirrored->hash, later.mirrored->hash);
+  EXPECT_NE(first.all->hash, closing.all->hash);
+  EXPECT_EQ(closing.own->hash, first.own->hash);  // it grows and shrinks as its user does, whose light it is in
+  EXPECT_NE(closing.all->hash, turned.all->hash);
+  EXPECT_EQ(turned.own, last.own);
+  EXPECT_EQ(last.all->draws[2].color[3], 0.5f);
+  // A frame alone has the leaf as the film has it.
+  for (const std::int64_t f : {14, 3, 9, 19}) {
+    Worker alone(o);
+    const auto leaf = [&](Worker& by) {
+      const auto desc = by.describe(f, {1}, d);
+      const Draw2* wet_ = nullptr;
+      for (const Draw2* x : desc->overlay[0]->draws)
+        if (x->form && x->form->casters.size() == 4) wet_ = x;
+      if (wet_) {
+        const FormCaster &shade = wet_->form->casters[2], &glass = wet_->form->casters[3];
+        EXPECT_TRUE(shade.over_all && glass.over_all && shade.picture->tinted && !glass.picture->tinted && !glass.picture->soft->alpha);
+        const Draw2 &there = shade.picture->soft->content->draws.at(0), &of = glass.picture->soft->content->draws.at(0);
+        EXPECT_EQ(of.color, (f <= 15 ? Vec4{0.2f, 0.5f, 0.2f, there.color[3]} : f >= 18 ? Vec4{0.5f, 0.1f, 0.2f, there.color[3]} : of.color));
+        EXPECT_EQ(there.brightness, 1);
+        EXPECT_EQ(of.brightness, 0.5f);
+      }
+      return wet_ ? wet_->form->casters[2].picture->soft->content->draws.at(0).color[3] : -1.f;
+    };
+    EXPECT_EQ(leaf(alone), leaf(w)) << f;
+    EXPECT_NEAR(leaf(w), f <= 5 ? 1 : f >= 11 ? 0.25 : 1 - 0.75 * double(f - 5) / 6, f <= 5 || f >= 11 ? 1e-6 : 0.2) << f;
+  }
+}
+
+// A sheet shadows one lamp and filters another. Its clarity and the width of its softest picture change
+// without moving the glass or the light.
+TEST(SceneCorpus, GlassOverAPlane) {
+  Package s;
+  Spans span{s, {}};
+  const auto wall = s.path(0, unit_square()), glass = s.path(0, unit_square());
+  styled(s, wall), styled(s, glass);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  S::FormPieceT plane;
+  plane.shape = S::FormShape::Plane, plane.to = 1;
+  const auto ground = s.form({zero.id, zero.id, one.id, s.b.constant(-0.25).id, zero.id, s.b.constant(0.125).id, s.b.constant(0.1).id, zero.id}, {plane});
+  const auto sheet = s.form({zero.id, zero.id, one.id, s.b.constant(-1).id,
+                             one.id, zero.id, zero.id, zero.id, zero.id, one.id, zero.id, zero.id, zero.id, zero.id, zero.id, one.id,
+                             one.id, s.b.constant(0.02).id, s.b.constant(0.04).id, (s.b.time() + 0.5).id}, {plane});
+  const auto paint = s.form_paint(ground, {0.1, 0.2, 0.3}), lamp = s.form_lamp({1, 1, 2});
+  const auto stops = s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 0}, 0}});
+  s.base(s.form_light(paint, lamp, stops), P::LightShadowed, constant({0.75}));
+  const auto second = s.form_lamp({0, 1, 3});
+  s.form_light(paint, second, stops);
+  s.paint_with(wall, true, paint);
+  auto& c = s.cast(paint, glass);
+  c.picture = s.soft_picture(glass, {0.02, 0.02}, true), c.stands = sheet, c.lamp = lamp, c.shadow = true;
+  c.softer = {s.soft_picture(glass, {0.04, 0.04}, true), s.soft_picture(glass, {0.08, 0.08}, true)};
+  s.tween(c.softer.back(), P::BlurSigma, span(3, 3), constant({0.08, 0.08}), constant({0.12, 0.12}));
+  auto& colour = s.cast(paint, glass);
+  colour.picture = s.soft_picture(glass, {0.02, 0.02}), colour.stands = sheet, colour.lamp = second;
+  span.finish(8);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("glass-over-a-plane", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::set<Hash> seen;
+  for (const std::int64_t frame : {0, 6, 2}) {
+    const auto desc = w.describe(frame, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const auto& f = desc->overlay[0]->draws[0]->form;
+    ASSERT_TRUE(f);
+    ASSERT_EQ(f->form->pieces.size(), 1u);
+    const auto& p = f->form->pieces.front();
+    EXPECT_EQ(p.shape, FormPiece::Shape::Plane);
+    EXPECT_EQ(p.from, (std::array<double, 4>{0, 0, 1, -0.25}));
+    EXPECT_EQ(p.to, (std::array<double, 4>{0, 0.125, 0.1, 0}));
+    ASSERT_EQ(f->casters.size(), 2u);
+    EXPECT_EQ(f->lights.at(0).shadowed, 0.75);
+    const FormCaster& by = f->casters.front();
+    ASSERT_TRUE(by.picture && by.stands && by.shadow && by.lamp == 0);
+    EXPECT_TRUE(by.picture->tinted);
+    const FormCaster& filtered = f->casters.back();
+    ASSERT_TRUE(filtered.picture && filtered.stands && filtered.lamp == 1);
+    EXPECT_NEAR((*filtered.stands)[19], 0.5 + double(frame) / 60, 1e-12);
+    EXPECT_FALSE(filtered.picture->tinted || filtered.inverse || filtered.shadow);
+    ASSERT_EQ(by.softer.size(), 2u);
+    EXPECT_EQ(by.softer[0]->soft->sigma[0], 0.04);
+    EXPECT_EQ(by.softer[1]->soft->sigma[0], frame == 6 ? 0.12 : 0.08);
+    for (const auto& level : by.softer) EXPECT_EQ(level->soft->content, by.picture->soft->content);
+    EXPECT_TRUE(seen.insert(f->hash).second);
   }
 }
 
@@ -624,12 +814,15 @@ TEST(SceneCorpus, LightBetweenPlacesOfALamp) {
 
 // Pictures as paint (C2): the shadow and the inner glow of a walker that moves whole, then moves an arm, fades and goes;
 // a badge blurred in place, by more and more; a picture in a picture; an image; and all of it under a view group that
-// zooms.
+// zooms, or on a card that turns in the world.
 TEST(SceneCorpus, PicturesOfNodes) {
-  for (const std::string name : {"pictures", "pictures-zoomed"}) {
+  for (const std::string name : {"pictures", "pictures-zoomed", "pictures-on-a-card"}) {
+    const bool card = name == "pictures-on-a-card";
     Package s;
     Spans span{s, {}};
-    const auto view = s.group();
+    if (card) s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    const auto view = card ? s.group(0, S::Embedding::PlanarInWorld) : s.group();
+    if (card) s.tween(view, P::Rotation, span(3, 9), constant({1, 0, 0, 0}), constant({0.8, 0.6, 0, 0}));
     if (name == "pictures-zoomed") {
       s.pkg->composition->view_group = view;
       s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
@@ -696,7 +889,10 @@ TEST(SceneCorpus, PicturesOfNodes) {
       Seen out;
       const auto desc = w.describe(f, {1}, d);
       EXPECT_TRUE(desc) << messages(d);
-      if (desc)
+      if (desc && card)
+        for (const Draw2& x : desc->scene3->cards.at(0).content->draws)
+          if (x.picture) out.pictures.push_back(x);
+      if (desc && !card)
         for (const Draw2* x : desc->overlay[0]->draws)
           if (x->picture) out.pictures.push_back(*x);
       out.held = desc;
@@ -739,6 +935,44 @@ TEST(SceneCorpus, PicturesOfNodes) {
     // a pixel to the right is one up. The box is two wide and high.
     const Affine2d turned{0, 1, 2, 0, -1, 0};
     for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(waved[3].place[k], turned[k], 1e-12) << k;
+  }
+}
+
+// A card is a sheet of its own: what lies on it takes the picture of a node, or the light of a lamp, that does not lie on it
+// as if the two sheets lay on one another, wherever the card stands and whatever holds it (package.fbs SoftPicture).
+TEST(SceneCorpus, OnACardTheSceneLiesAsOnTheCard) {
+  Package s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, -9, 0}));
+  auto& nodes = s.pkg->composition->nodes;
+  const auto source = s.path(0, unit_square());
+  styled(s, source);
+  nodes[source]->part = S::Part::Source;
+  s.base(source, P::Translation, constant({1, 0.5, 0}));
+  const auto held = s.group();
+  s.base(held, P::Translation, constant({7, 0, 0}));
+  const auto card = s.group(held, S::Embedding::PlanarInWorld);
+  s.base(card, P::Translation, constant({0, 4, 1}));
+  s.tween(card, P::Rotation, span(0, 6), constant({1, 0, 0, 0}), constant({0.8, 0.6, 0, 0}));
+  const auto user = s.path(card, unit_square());
+  styled(s, user, 0);
+  s.base(user, P::Translation, constant({0.25, 0, 0}));
+  s.paint_with(user, true, s.soft_picture(source, {0.1, 0.1}));
+  span.finish(8);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("sheets", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (const std::int64_t f : {0, 3, 7}) {
+    const auto desc = w.describe(f, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const CardContent& c = *desc->scene3->cards.at(0).content;
+    ASSERT_EQ(c.draws.size(), 1u);
+    ASSERT_TRUE(c.draws[0].picture);
+    EXPECT_EQ(c.draws[0].picture->place, (Affine2d{1, 0, 0, 1, 0.75, 0.5}));
   }
 }
 
@@ -2151,6 +2385,35 @@ TEST(SceneCorpus, MeshKernelLightsAndAPerspectiveCamera) {
   expect_same("3d-perspective", *built);
 }
 
+TEST(SceneCorpus, ColoursAtVerticesSurviveTheFrameCheck) {
+  // No shader or other feature that would already ask for the description's own oracle.
+  Package s;
+  s.camera();
+  s.mesh(0);
+  S::MeshDataT mesh;
+  mesh.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+  mesh.indices = {0, 1, 2};
+  mesh.colors = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+  flatbuffers::FlatBufferBuilder fb;
+  s.resources.back() = eval::test::finish(fb, S::MeshData::Pack(fb, &mesh));
+  Spans{s, {}}.finish(1);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  const auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  ir::Diagnostics refused;
+  EXPECT_FALSE(e->snapshot(0, {1}, refused)) << "a snapshot would silently drop the vertex colours";
+  EXPECT_TRUE(refused.has_errors());
+  Worker worker(o);
+  const auto frame = worker.describe(0, {1}, d);
+  ASSERT_TRUE(frame && frame->scene3) << messages(d);
+  ASSERT_EQ(frame->scene3->draw_count, 1u);
+  EXPECT_TRUE(frame->scene3->draw(0).vertex_colors);
+}
+
 TEST(SceneCorpus, AnOrthographicCamera) {
   Package s;
   auto built = three_d(s, S::Projection::Orthographic);
@@ -2235,6 +2498,41 @@ TEST(SceneCorpus, AllTheLightWithoutAFillThatTheSnapshotHas) {
     EXPECT_TRUE(lit->scene3->fill.dark());
     EXPECT_FALSE(plain->scene3->fill.dark());
     EXPECT_FALSE(lit->scene3->sky.dark());
+  }
+}
+
+// Suns with an automatic fill beside them have a little daylight from all round (frame_light.h's kDaylight): with all the light as a sky, even
+// all round. Beside a fill that the author states there is none.
+TEST(SceneCorpus, DaylightIsASkyWithAllTheLight) {
+  for (const bool stated : {false, true}) {
+    Package s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.mesh(0);
+    s.base(s.light(), P::Illuminance, constant({8}));
+    const auto fill = s.light(0, S::LightKind::Fill);
+    S::LightT& l = *s.pkg->composition->nodes[fill]->kind.AsLight();
+    l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0, 0, 0), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
+    s.base(fill, P::Illuminance, constant({.5}));
+    if (stated) s.base(s.light(0, S::LightKind::Fill), P::Illuminance, constant({2}));
+    s.t().root = s.frames(1);
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    WorkerOptions all;
+    all.all_light = true;
+    const SelfCheckAs on(true);
+    const auto lit = Worker(o, all).describe(0, {1}, d);
+    ASSERT_TRUE(lit) << messages(d);
+    EXPECT_TRUE(lit->scene3->fill.dark());
+    ASSERT_EQ(lit->scene3->sky.dark(), stated);
+    if (stated) continue;
+    const SkyValue& sky = lit->scene3->sky.at(0);
+    const auto light = ir::to_light(eval::kDaylightColor);
+    for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(sky.overhead[k], eval::kDaylight * 8 / std::numbers::pi * .5 * light[k], 1e-6);
+    EXPECT_EQ(sky.horizon, sky.overhead);
+    EXPECT_EQ(sky.ground, sky.overhead);
   }
 }
 

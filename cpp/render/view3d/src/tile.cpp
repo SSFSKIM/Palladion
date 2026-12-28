@@ -20,6 +20,8 @@
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "images_step.h"
+#include "light_step.h"
+#include "lit_step.h"
 #include "tile_step.h"
 
 namespace palladion::render::view3d::tile_step {
@@ -53,9 +55,9 @@ static_assert(sizeof(abi::Raster) == DrawBlock::size && offsetof(abi::Raster, co
 static_assert(sizeof(abi::Resolve) == FoldBlock::size && offsetof(abi::Resolve, report) == FoldBlock::offset::report &&
               offsetof(abi::Resolve, ow) == FoldBlock::offset::outOW);
 
-// A tile of 32 x 16 pixels holds these 128 bytes a pixel too (DeviceFacts::tile), and takes a kernel of 512 threads: this
-// one gets 576 on an M2 Pro, but 384 under Metal's shader validation.
-constexpr U kTileWidth = 16, kTileHeight = 16;
+// The larger the tile, the fewer triangles are drawn in several. One of 32 x 32 has no room for 128 bytes a pixel, and one of
+// 32 x 16 (DeviceFacts::tile) takes a kernel of 512 threads, which tile_fold.metal has its compiler make.
+constexpr U kTileWidth = 32, kTileHeight = 16;
 
 // What the vertices of a triangle hand on, for which the GPU keeps memory until the pass ends: tile_draw.slang's VSOut and
 // TileCardOut.
@@ -75,7 +77,7 @@ constexpr Bytes kMostNodeBytes = Bytes(1) << 30;
 
 enum Slot : U { Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback, Meshes, Header, First, Depth, Nodes };
 enum Use : U { StepUse, DrawsUse, GlyphsUse, CurvesUse, WordsUse, CountersUse, NodesUse, HeaderUse, FirstUse, DepthUse, MeshesUse, OutputUse, More };
-enum Pipelines : U { Solid, SolidCut, Layer, CardLayer, Fold };
+enum Pipelines : U { Solid, SolidCut, SolidFacing, Layer, CardLayer, Fold, kPipelines };
 enum Capacity : U { NodeRecords, EdgeRecords };
 
 Fragment plan(const NodeShape& view, ViewStorage storage) {
@@ -105,9 +107,11 @@ Fragment plan(const NodeShape& view, ViewStorage storage) {
     layers.uses.push_back({.slot = SlotRef::output(Port::Ids), .access = Write, .stages = tile, .accumulate = true});
   }
   parts::use_surfaces(layers, view, v | fr);
+  layers.uses.push_back(light_step::raised(tile));
   layers.tile_width = kTileWidth, layers.tile_height = kTileHeight;
   layers.cost = parts::raster_cost(true, "triangles");
-  f.passes = {{"initialize pools", gpu::PassKind::Copy, 0, Axis::None, {own(Initial, Read, copy), own(Counters, Write, copy)}, {}, {}},
+  f.passes = {light_step::clear(),
+              {"initialize pools", gpu::PassKind::Copy, 0, Axis::None, {own(Initial, Read, copy), own(Counters, Write, copy)}, {}, {}},
               std::move(layers),
               {"report", gpu::PassKind::Copy, 0, Axis::None, {own(Counters, Read, copy), own(Slot::Readback, Write, copy)}, {}, {}}};
   f.judged = {{"view pools", {Slot::Readback}}};
@@ -142,9 +146,9 @@ Sizes sizes(const SizeContext& c) {
     if (s.error.empty() && (!pixels || c.width > 65535 || c.height > 65535 || !parts::addressable(nodes, 1) || !parts::addressable(edges, 16)))
       s.error = "view exceeds guarded pool addressing";
     if (!s.error.empty()) return s;
-    s.slots = {sizeof(StepUniforms), parts::whole_records(f), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
+    s.slots = {sizeof(StepUniforms), parts::whole_records(f, c.nodes.front()->params[2].u), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
                v.words.size() * sizeof(U), (v.list->entities.size() + v.entities.size()) * sizeof(U), kReport, kReport, kReport,
-               raster_step::addresses_bytes(f), 0, 0, 0, nodes * kNodeWords * sizeof(U)};
+               raster_step::addresses_bytes(f, c.nodes.front()->params[2].u), 0, 0, 0, nodes * kNodeWords * sizeof(U)};
     s.bands = bands;
     s.counts = {{"pixels", pixels, c.width}, {"triangles", mesh_triangles(f) + 2 * v.glyphs.size(), std::nullopt}};
     if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)
@@ -162,7 +166,7 @@ void upload(const CpuContext& c) {
   const auto& f = parts::frame(c.frame);
   const auto& v = f.view3d;
   const U k = c.nodes.front()->params[2].u;
-  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
+  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws], c.handles);
   const U light = parts::light_of(*c.nodes.front());
   if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
   parts::put_whole(f, k, light, c.width, c.stream[Step], c.stream[Draws]);
@@ -179,7 +183,7 @@ void upload(const CpuContext& c) {
     for (Stripe& s : band.stripes) s.nodes.capacity = U(split.stripe);
     band.shared.nodes.capacity = U(split.shared);
   }
-  report.samples.capacity = edge_words(c.sizes);
+  report.samples = light_step::pool(c.width, c.height, c.sizes.output_bytes[0][3]);
   put(Initial, std::as_bytes(std::span(&report, 1)).first(kReport));
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
@@ -221,7 +225,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 }
 
 void record(RecordContext& c) {
-  if (c.template_index != 1) {
+  if (c.template_index == 0) return light_step::record_clear(c, c.width, c.height);
+  if (c.template_index != 2) {
     c.list.copy(c.pass, 0, 0, kReport);
     return;
   }
@@ -250,9 +255,10 @@ void record(RecordContext& c) {
   const U surfaces = More + (ids ? 2 : 0), k = c.nodes.front()->params[2].u;
   abi::Raster push{};
   push.step = addr(StepUse), push.draws = addr(DrawsUse), push.counter = addr(CountersUse) + band * sizeof(BandCounters), push.nodes = addr(NodesUse);
+  const bool lamps = lit_step::whole(f);
   if (mesh_triangles(f)) {
     if (!parts::push_table(c, *e, push, f, surfaces, k)) return;
-    const auto solid = images_step::of_draws(c.pipelines, Solid, SolidCut), layer = images_step::of_draws(c.pipelines, Layer);
+    const auto solid = images_step::of_draws(c.pipelines, lamps, Solid, SolidCut, SolidFacing), layer = images_step::of_draws(c.pipelines, lamps, Layer, Layer, Layer);
     parts::draw_ranges(*e, solid, push, f, f.opaque());
     parts::draw_copies(c, *e, solid, push, f, true, surfaces);
     parts::draw_ranges(*e, layer, push, f, f.translucent());
@@ -261,7 +267,7 @@ void record(RecordContext& c) {
   if (!v.glyphs.empty()) {
     push.first = 0, push.glyphs = addr(GlyphsUse), push.curves = addr(CurvesUse), push.words = addr(WordsUse);
     const U vertices = U(v.glyphs.size() * 6);
-    e->draw(c.pipelines[CardLayer], &push, sizeof push, vertices);
+    e->draw(c.pipelines[(lamps ? kPipelines : 0) + CardLayer], &push, sizeof push, vertices);
     parts::count_draw(vertices);
   }
   const auto& y = c.uses[OutputUse];
@@ -308,7 +314,7 @@ Implementation member(const Implementation& like, ViewStorage storage) {
   i.classes = {gpu::DeviceClass::AppleTile};
   i.forms = like.forms;
   i.needs = like.needs;
-  i.needs.push_back({"tile kernels over 128 bytes a pixel", [](const gpu::DeviceFacts& f) { return f.tile.pixelBytes16x16 >= 128; }});
+  i.needs.push_back({"tile kernels over 128 bytes a pixel", [](const gpu::DeviceFacts& f) { return f.tile.pixelBytes32x16 >= 128; }});
   i.needs.push_back({"4x RGBA32Uint in tile memory", [](const gpu::DeviceFacts& f) { return (f.msaa.transientTargetRGBA32Uint & 4) != 0; }});
   auto& x = i.exec;
   const auto draw = shaders::view_tile_draw(), fold = shaders::view_tile_fold();
@@ -321,7 +327,8 @@ Implementation member(const Implementation& like, ViewStorage storage) {
     p.colors = {{.format = gpu::Format::RGBA32Uint}, {.format = gpu::Format::RGBA32Uint, .writeMask = solid ? 0u : 0xFu}};
     return p;
   };
-  x.pipelines = {pipeline("vsMesh", "fsTileSolid", true), pipeline("vsMesh", "fsTileSolidCut", true), pipeline("vsMesh", "fsTileLayer", false),
+  x.pipelines = {pipeline("vsMesh", "fsTileSolid", true), pipeline("vsMesh", "fsTileSolidCut", true), pipeline("vsMesh", "fsTileSolidFacing", true),
+                 pipeline("vsMesh", "fsTileLayer", false),
                  pipeline("vsTileCard", "fsTileCard", false),
                  gpu::TilePipelineDesc{fold, "tkTileFold", {gpu::Format::RGBA32Uint, gpu::Format::RGBA32Uint}, 4, "view3d.tile.fold"}};
   x.plan = [storage](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front(), storage); };
@@ -331,6 +338,7 @@ Implementation member(const Implementation& like, ViewStorage storage) {
   x.cpu = upload;
   x.record = record;
   x.judge = judge;
+  images_step::with_lamps(x);
   images_step::with_images(x);
   return i;
 }

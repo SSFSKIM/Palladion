@@ -18,7 +18,7 @@ comment then names the one it means by words of its message (a key, the text, th
 counted apart. Only warnings are accepted: an error stops the run whatever the script says.
 
 A comment that accepts nothing is itself reported (`ACCEPTANCE_UNUSED`), so none outlives what
-it was written for, and so is one with no reason, an unknown code or more than one finding to
+it was written for (but for `FRAME_ALONE`, which an encode finds and lint cannot), and so is one with no reason, an unknown code or more than one finding to
 choose from (`ACCEPTANCE_INVALID`), which accepts nothing. In a script of several scenes
 (`--scene`), an unused comment outside the scene's own function may be another's, and isn't reported.
 """
@@ -27,13 +27,17 @@ from __future__ import annotations
 
 import ast
 import io
+import os
 import re
 import sys
 import tokenize
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 _MARK = re.compile(r"#\s*lint:\s*ok\b\s*(?P<code>[A-Za-z0-9_]*)(?:\[(?P<which>[^\]]*)(?P<closed>\])?)?[\s:,-]*(?P<why>.*)$")
+
+OF_A_VIDEO = ("FRAME_ALONE",)  # what only an encode reports
 
 _PLACE = re.compile(r"\(([^()\s/]+\.py):(\d+)\)")  # as lint names another element's
 
@@ -96,24 +100,51 @@ def _files(diagnostics: list[dict], script: Path) -> tuple[list[Path | None], li
     from palladion.core.scene import _site_path
 
     script = script.resolve()
+    folders: dict[str, str] = {}  # each as it really is: of a thousand modules there are some dozens
+
+    def real(file: str) -> str:
+        head, tail = os.path.split(file)
+        if (at := folders.get(head)) is None:
+            at = folders[head] = os.path.realpath(head)
+        file = os.path.join(at, tail)
+        return os.path.realpath(file) if os.path.islink(file) else file
+
     modules = [getattr(m, "__file__", None) for m in list(sys.modules.values())]
-    loaded = dict.fromkeys([script, *(Path(f).resolve() for f in modules if isinstance(f, str) and f.endswith(".py"))])
+    loaded = dict.fromkeys([str(script), *(real(f) for f in modules if isinstance(f, str) and f.endswith(".py"))])
+    named: dict[str, list[str]] = {}
+    for f in loaded:
+        named.setdefault(os.path.basename(f).casefold(), []).append(f)
 
     def locate(name: str | None, builder: bool) -> Path | None:
         if not name:
             return None
         if not builder:
-            last = Path(name).name.casefold()
-            for f in loaded:
-                if f.name.casefold() == last and _site_path(str(f)) == name:
-                    return f
+            for f in named.get(Path(name).name.casefold(), ()):
+                if _site_path(f) == name:
+                    return Path(f)
         p = Path(name)
         return p.resolve() if p.suffix == ".py" and p.is_file() else None
 
     found = {key: locate(*key) for key in {(d.get("file"), d.get("source") == "builder") for d in diagnostics}}
     where = [found[d.get("file"), d.get("source") == "builder"] for d in diagnostics]
-    own = [f for f in loaded if f == script or script.parent in f.parents]
+    beside = os.path.join(script.parent, "")
+    own = [Path(f) for f in loaded if f == str(script) or f.startswith(beside)]
     return where, list(dict.fromkeys([*own, *(f for f in where if f)]))
+
+
+def accepted_of_a_video(diagnostics: list[dict], scripts: Iterable[Path]) -> list[dict]:
+    """Of all an encode said, what it found of its video (`OF_A_VIDEO`), each marked that one of the scripts of its shots
+    accepts: its own, or that of a module, which any of them may. What the scripts' other comments accept is lint's to find."""
+    from palladion.core.scene import _site_path
+
+    found = [d for d in diagnostics if d["code"] in OF_A_VIDEO]
+    names = {s: _site_path(str(s.resolve())) for s in scripts} if found else {}
+    for script, name in names.items():
+        others = set(names.values()) - {name}
+        its = [k for k, d in enumerate(found) if "accepted" not in d and d.get("file") not in others]
+        for k, marked in zip(its, accept([found[k] for k in its], script)):
+            found[k] = marked
+    return found
 
 
 def accept(diagnostics: list[dict], script: Path, own: tuple[Path, range] | None = None) -> list[dict]:
@@ -169,7 +200,7 @@ def accept(diagnostics: list[dict], script: Path, own: tuple[Path, range] | None
     for m in marks:
         if id(m) in problems:
             out.append(about(m, "ACCEPTANCE_INVALID", problems[id(m)]))
-        elif not m.used and (own is None or m.file == own[0] and m.line in own[1]):
+        elif not m.used and m.code not in OF_A_VIDEO and (own is None or m.file == own[0] and m.line in own[1]):
             others = list(dict.fromkeys(f"{Path(d['file']).name}:{d['line']}" for i, d in enumerate(diagnostics)
                                         if d["code"] == m.code and i not in accepted and d.get("file") and d.get("line")))
             why = "no such finding here"

@@ -52,7 +52,7 @@ std::shared_ptr<const FrameParts> FrameParts::make(FrameLayers& frame, std::vect
     put(name.content), put(name.cells), put(name.x), put(name.y), put(window);
     Part part{window, std::move(upload), by.bytes, 0};
     const uint32_t all = window.tiles(), edges = std::min(all, part.upload.bounds.window_edges + part.upload.bounds.window_shaded);
-    part.words = edges * LAYER_FULL_WORDS + (all - edges) * LAYER_ONE_WORDS;
+    part.words = edges * LAYER_MOST_WORDS + (all - edges) * LAYER_ONE_WORDS;
     at[i] = {maker, by.bytes};
     by.bytes = (by.bytes + 4 * (uint64_t(window.first()) + part.words) + 255) & ~uint64_t(255);
     by.parts.push_back(uint32_t(out->parts_.size()));

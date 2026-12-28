@@ -190,7 +190,7 @@ struct DrawName {
     std::byte* at = reinterpret_cast<std::byte*>(words.data());
     auto put = [&](const auto& v) { std::memcpy(at, &v, sizeof v), at += sizeof v; };
     // The whole of a picture reaches as far as that does, and a soft edge past its shape.
-    put(geometry.kind == scene::GeometryRef::Kind::Whole || edge ? scene::draw2_hash(d).bytes : geometry.hash.bytes);
+    put(whole_pixels(d) ? scene::draw2_hash(d).bytes : geometry.hash.bytes);
     uint64_t bits = uint64_t(geometry.kind) | uint64_t(place) << 8 | uint64_t(fill_rule) << 16 |
                     uint64_t(scene_map.has_value()) << 24 | uint64_t(stroke.has_value()) << 25 | uint64_t(edge != nullptr) << 26;
     std::array<float, 2> own{};
@@ -489,8 +489,11 @@ struct CpuExecutor::Impl {
       lane_ge[v] = int8_t(k);
     }
   }
+  void stroke_geometry(const Outline& stroke, const LastMap& map, DrawW& w, const Grid& grid, int TX, int TY, float tolerance, Scratch& s) {
+    geometry(stroke.path, map, w, grid, TX, TY, tolerance, s, &stroke);
+  }
   void geometry(const scene::Path32& path, const LastMap& map, DrawW& w, const Grid& grid,
-                int TX, int TY, float tolerance, Scratch& s) {
+                int TX, int TY, float tolerance, Scratch& s, const Outline* stroke = nullptr) {
     w.visible = !path.verbs.empty();
     if (!w.visible) return;
     s.segs.clear();
@@ -500,6 +503,16 @@ struct CpuExecutor::Impl {
         const curve::Point p = fl::flushed(curve::Point{p0[0], p0[1]});
         lx0 = std::min(lx0, p.x), lx1 = std::max(lx1, p.x), ly0 = std::min(ly0, p.y), ly1 = std::max(ly1, p.y);
       }
+      if (stroke)  // a side lies within half the width of the hull of its curve, and an inner end a tolerance outside that
+        for (const auto& c : stroke->curves) {
+          std::array<float, 4> box{1e30f, 1e30f, -1e30f, -1e30f};
+          for (const curve::Point& p0 : c.p) {
+            const curve::Point p = fl::flushed(p0);
+            box = {std::min(box[0], p.x), std::min(box[1], p.y), std::max(box[2], p.x), std::max(box[3], p.y)};
+          }
+          box = sides_box(box, stroke->half);
+          lx0 = std::min(lx0, box[0]), ly0 = std::min(ly0, box[1]), lx1 = std::max(lx1, box[2]), ly1 = std::max(ly1, box[3]);
+        }
       const LastMap m = fl::flushed(map);
       float xs[4], ys[4];
       const curve::Point cs[4] = {{lx0, ly0}, {lx1, ly0}, {lx0, ly1}, {lx1, ly1}};
@@ -528,7 +541,8 @@ struct CpuExecutor::Impl {
       return;
     }
     s.raw.clear();
-    fl::flatten(path, map, tolerance, s.raw, grid.v, s.fb);
+    if (stroke) fl::flatten(*stroke, map, tolerance, s.raw, grid.v, s.fb);
+    else fl::flatten(path, map, tolerance, s.raw, grid.v, s.fb);
     for (const auto& line : s.raw) clip(grid, line.x0, line.y0, line.x1, line.y1, 0, s.segs);
     // A winding can include the corner, both endpoint corrections and a side per segment.
     if (s.segs.size() > INT32_MAX / 4) throw std::length_error("coverage2d: winding overflow");
@@ -1405,7 +1419,7 @@ struct CpuExecutor::Impl {
           if (const auto* was = from->find(now.name, next)) now.again = true, now.kept = was->kept;
         held = now.kept != nullptr;
       }
-      const bool whole = ref.kind == scene::GeometryRef::Kind::Whole || d->edge;  // its path comes with its paint
+      const bool whole = whole_pixels(*d);  // its path comes with its paint
       if (clear || whole || (held && !check)) path = nullptr;
       else if (ref.kind == scene::GeometryRef::Kind::Resource) {
         auto [it, inserted] = decoded.try_emplace(ref.hash);
@@ -1435,7 +1449,7 @@ struct CpuExecutor::Impl {
       if (i < hidden && scene::needs_pictures(d)) out.paints_[i] = {{}, d.entity, BLEND_PLUS << 4};  // it paints nothing, and no picture is made for it
       else out.paints_[i] = paint_draw(d, px, W, H, resources, soft ? *soft : *own, out.placed_, step.over_scene, layers ? layers->of(d) : nullptr);
       light_paint(out.paints_[i], out.placed_.gradients, d.brightness, above);
-      if (d.geometry.kind != scene::GeometryRef::Kind::Whole && !d.edge) continue;
+      if (!whole_pixels(d)) continue;
       auto& path = wholes.emplace_back();  // whole pixels, so it has no edge that shows
       if (out.paints_[i].whole()) path = whole_path(out.paints_[i].reach(out.placed_));
       inputs[i].path = &path;
@@ -1466,7 +1480,7 @@ struct CpuExecutor::Impl {
           continue;
         }
         if (!p) continue;
-        // plan_stroke and build_outline check a stroke's path.
+        // plan_stroke and build_sides check a stroke's path.
         if ((!d.stroke || p->verbs.empty()) && (d.edge || d.geometry.kind == scene::GeometryRef::Kind::Generated)) check_path(*p);
         if (p->verbs.empty()) {
           if (mine && mine->kept && mine->kept->visible) throw std::logic_error("coverage2d: a reused draw differs");
@@ -1479,12 +1493,12 @@ struct CpuExecutor::Impl {
           if (kept) {
             const auto got = kept->get(s.plan.key, *p);
             s.built += got.built;
-            geometry(*got.outline, s.plan.to_px, w, grid, TX, TY, tolerance, s);
+            stroke_geometry(*got.outline, s.plan.to_px, w, grid, TX, TY, tolerance, s);
           } else {
             ++s.built;
-            geometry(build_outline(s.plan.key, *p), s.plan.to_px, w, grid, TX, TY, tolerance, s);
+            stroke_geometry(build_sides(s.plan.key, *p), s.plan.to_px, w, grid, TX, TY, tolerance, s);
           }
-        } else if (d.edge || d.geometry.kind == scene::GeometryRef::Kind::Whole) geometry(*p, LastMap{}, w, grid, TX, TY, tolerance, s);
+        } else if (whole_pixels(d)) geometry(*p, LastMap{}, w, grid, TX, TY, tolerance, s);
         else geometry(*p, fill_map(d, step.header, scale, W, H, aside), w, grid, TX, TY, tolerance, s);
         if (mine && mine->again) {
           auto made = std::make_shared<const Binned>(w);

@@ -102,6 +102,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/validate.h"
+#include "palladion/ir/named.h"
 // The evaluator's own equal-step classification, a private header of this library (one
 // definition with tracks.cpp, captures.cpp, scene.cpp). Asked of V1: a public accessor;
 // the include stays until then.
@@ -1089,6 +1090,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::SoftPicture:
     case S::NodeKind::ImagePaint:
     case S::NodeKind::Shader:
+    case S::NodeKind::Inside:
     case S::NodeKind::ShaderValue:
     case S::NodeKind::FieldPaint:
     case S::NodeKind::FieldSet:
@@ -1102,6 +1104,10 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::FrameFinish:
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
+    case S::NodeKind::Wind:
+    case S::NodeKind::Pin:
+    case S::NodeKind::Vent:
+    case S::NodeKind::Bake:
     case S::NodeKind::Footage:
     case S::NodeKind::Rig:
     case S::NodeKind::Camera:
@@ -1232,8 +1238,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   for (std::uint32_t i = 0; i < count; ++i) {
     const S::Node& n = *comp->nodes()->Get(i);
     NodeInfo& p = nodes[i];
-    p.name = (n.type_name() ? n.type_name()->str() : std::string("node")) + (n.key() ? "[" + n.key()->str() + "]" : "") +
-             " (node " + std::to_string(i) + ")";
+    p.name = ir::named(n, i);
     p.parent = n.parent();
     if (p.parent < -1 || p.parent >= std::int32_t(i)) return invalid(d, i, "its parent does not precede it");
     if (p.parent >= 0) children[std::size_t(p.parent)].push_back(i);
@@ -1812,6 +1817,11 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::AnisotropyTurn:
     case S::PropertyId::Sheen:
     case S::PropertyId::SheenRoughness:
+    case S::PropertyId::Velocity:
+    case S::PropertyId::Gusts:
+    case S::PropertyId::Slack:
+    case S::PropertyId::Heat:
+    case S::PropertyId::Outward:
     case S::PropertyId::Age:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
@@ -1842,6 +1852,8 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::FilmGrain:
     case S::PropertyId::Exposure:
     case S::PropertyId::CutColor:
+    case S::PropertyId::RestSize:
+    case S::PropertyId::InsideShare:
     case S::PropertyId::Glare:
     case S::PropertyId::Vignette:
     case S::PropertyId::FillColor:
@@ -2191,6 +2203,11 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::AnisotropyTurn:
     case S::PropertyId::Sheen:
     case S::PropertyId::SheenRoughness:
+    case S::PropertyId::Velocity:
+    case S::PropertyId::Gusts:
+    case S::PropertyId::Slack:
+    case S::PropertyId::Heat:
+    case S::PropertyId::Outward:
     case S::PropertyId::Age:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
@@ -2221,6 +2238,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::FilmGrain:
     case S::PropertyId::Exposure:
     case S::PropertyId::CutColor:
+    case S::PropertyId::RestSize:
+    case S::PropertyId::InsideShare:
     case S::PropertyId::Glare:
     case S::PropertyId::Vignette:
     case S::PropertyId::FillColor:

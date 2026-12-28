@@ -69,6 +69,10 @@ struct PlacedGradient {
   std::vector<float> stops;
 };
 
+// Whether every pixel of a tile has its centre's colour, though the gradient is PAINT_RARE: no hard stop and no bend past what
+// a cell holds comes near (paint_layout.h EVEN_*). Then the tile is drawn as if it were not.
+bool even_gradient(uint32_t what, const PlacedGradient& g, uint32_t tile_x, uint32_t tile_y);
+
 // What a picture is read from, by the name of all that it depends on. It is made when it is first asked for, by whoever
 // asks, on any thread: a frame's upload, a device's resident store, or a reader on the CPU.
 class PictureWords {
@@ -83,7 +87,7 @@ class PictureWords {
   PictureWords(const ir::Hash& n, size_t w, uint32_t ns) : name(n), words(w), nanos(ns) {}
 };
 template <class T>
-class Later final : public PictureWords {
+class Later : public PictureWords {
  public:
   Later(const ir::Hash& name, uint32_t w, uint32_t h, size_t words, std::function<std::shared_ptr<const T>()> from)
       : PictureWords(name, words, T::kNanos), width(w), height(h), from_(std::move(from)) {}
@@ -158,9 +162,23 @@ struct PlacedPicture {
 
 // A drawing at rest under a step's camera: its net's words (paint_layout.h) and the frame at rest that they lead to.
 struct PlacedNet {
-  std::vector<uint32_t> words;
+  class Words {  // held by all copies in common
+   public:
+    Words() = default;
+    Words(std::vector<uint32_t> w) : of_(std::make_shared<const std::vector<uint32_t>>(std::move(w))) {}
+    size_t size() const { return of_ ? of_->size() : 0; }
+    uint32_t operator[](size_t i) const { return (*of_)[i]; }
+    const uint32_t* begin() const { return of_ ? of_->data() : nullptr; }  // a contiguous range, so it is a span to who asks
+    const uint32_t* end() const { return begin() + size(); }
+
+   private:
+    std::shared_ptr<const std::vector<uint32_t>> of_;
+  } words;
   scene::Affine2d frame{};      // the drawing's coordinates at rest to that frame's pixels, y down
   std::array<double, 4> box{};  // all that a pixel can lie at there: x0, y0, x1, y1
+  uint32_t within = 0;          // of a plane: 1 + the place among the nets of the draw's own, which is laid out in it
+  bool leans = false;           // the drawing is on a plane, and what a pixel covers of it differs from place to place
+  double fine = 1, covers = 1;  // of a plane: scene::OnPlane's, the latter of the output's pixels
 };
 // The place at rest of a pixel's centre, less half a pixel as pixels' numbers are, and what it gains by a pixel along x,
 // then along y.
@@ -168,16 +186,42 @@ struct RestPlace {
   float x, y;
   std::array<float, 4> turn{1, 0, 0, 1};
 };
-RestPlace rest_at(std::span<const uint32_t> net, int x, int y);
-// A step's nets. One that several draws name in one place is made once.
+RestPlace rest_at(std::span<const uint32_t> net, float x, float y);
+// Where a pixel of the output lies: in the frame that the draw is laid out in, which is the output's or on a plane; and in
+// its paint, through its own net. `bent`: what that net alone gives.
+struct PixelPlace {
+  RestPlace on, at;
+  std::array<float, 4> bent{1, 0, 0, 1};
+  bool leans = false;
+};
+// Nets kept across a frame's readers and across frames, by all that they are made from, so that keeping one changes no byte.
+// Bounded: what was used longest ago goes first. A copy is the same store.
+class NetStore {
+ public:
+  explicit NetStore(size_t bytes = size_t(64) << 20);
+  // As place_net gives it.
+  std::optional<PlacedNet> get(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth, size_t pixels = 0);
+  uint64_t made() const;
+
+ private:
+  struct Impl;
+  std::shared_ptr<Impl> impl_;
+};
+// `px` takes the draw's geometry to pixels. Nullopt: no triangle of it has an area, and it paints nothing.
+// `smooth`: how places at rest go by a pixel changes from corner to corner (NET_SMOOTH), as a form under light needs it.
+// `pixels`: on a plane, the picture's, by which the grid is sized and not by the frame at rest.
+std::optional<PlacedNet> place_net(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth, size_t pixels = 0);
+// A step's nets. One that several draws name in one place is there once.
 class Nets {
  public:
-  // `px` takes the draw's geometry to pixels. 1 + its place in `placed`; 0: no triangle of it has an area, and it paints nothing.
-  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height);
+  // 1 + its place in `placed`; 0: it paints nothing. `smooth`, `pixels`: as place_net's. `kept`: where it is looked for before it is made.
+  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth = false, NetStore* kept = nullptr, size_t pixels = 0);
+  // A plane, `px` taking the picture's places to pixels; `within`: the draw's own net.
+  uint32_t lean(const scene::OnPlane& plane, const scene::Affine2d& px, uint32_t within);
   std::vector<PlacedNet> placed;
 
  private:
-  std::vector<std::tuple<ir::Hash, scene::Affine2d, uint32_t>> known_;
+  std::vector<std::tuple<ir::Hash, scene::Affine2d, int, int, bool, size_t, uint32_t>> known_;
 };
 
 struct Placed;
@@ -322,7 +366,7 @@ struct PaintTable {
   std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident, std::span<const uint64_t> shaded = {}) const;
 };
 // A draw's soft edge at a pixel, by which its colour is multiplied: the share of it inside, or a list's colour at the depth.
-C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, int x, int y, const RestPlace& at_rest);
+C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, float fine, const PixelPlace& place);
 PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPlaces* resident = nullptr);
 // A draw's row.
 std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& paint, const Paints& of, const PaintTable& table);

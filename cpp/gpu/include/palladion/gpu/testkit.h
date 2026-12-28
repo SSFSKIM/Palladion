@@ -46,7 +46,8 @@ bool appleGpu();
 // The options of a device of this process's executor, under its validation: Vulkan's Khronos layer with
 // synchronisation validation and its shader-access heuristic, or Metal's debug layer and shader validation (read from
 // the environment when the process started). PALLADION_GPU_API_VALIDATION_ONLY=1 (the script's pipeline-cache run on
-// Metal) asks for no shader validation; PALLADION_GPU_NO_VALIDATION=1 (the script's cost run) for none.
+// Metal) leaves the API's checks and asks for none of shaders: no shader validation on Metal, no guard on Vulkan, whose
+// layer checks shaders for the guard alone. PALLADION_GPU_NO_VALIDATION=1 (the script's cost run) asks for none at all.
 DeviceOptions options();
 // A device of this process's executor with `o` (its backend, adapter and validation set from options() unless the
 // caller set them). Null, with `why`, when none opens. The first device a process opens prints its header: the device,

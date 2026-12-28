@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from palladion.runner.accepted import accept
+from palladion.runner.accepted import accept, accepted_of_a_video
 
 from .test_runner import needs_daemon, runtime  # noqa: F401 (fixture)
 
@@ -45,6 +45,26 @@ def test_a_comment_accepts_its_code_anywhere_in_its_statement(script):
     out = accept([found("TEXT_STRUCK", 1), found("TEXT_OVERLAP", 5)], script)
     assert [d.get("accepted") for d in out] == ["the needle sweeps over the scale",
                                                 "the two readings are meant to merge"]
+
+
+def test_what_an_encode_finds_is_accepted_there_and_not_missed_by_lint(script):
+    script.write_text("flash = Rectangle()  # lint: ok FRAME_ALONE the lightning\nline = Line(a, b)  # lint: ok TEXT_STRUCK meant\n")
+    assert [d["code"] for d in accept([], script)] == ["ACCEPTANCE_UNUSED"]  # the line's alone
+    out = accepted_of_a_video([found("FRAME_ALONE", 1), found("FRAME_ALONE", 9), found("FRAME_LOOP_REFUSED", 1)], [script])
+    assert [(d["line"], d.get("accepted")) for d in out] == [(1, "the lightning"), (9, None)]
+
+
+def test_a_shots_script_does_not_accept_anothers_of_the_same_name(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()  # files are named from it
+    scripts = [tmp_path / d / "scene.py" for d in ("a", "b")]
+    for s, text in zip(scripts, ("flash = Rectangle()  # lint: ok FRAME_ALONE the lightning\n", "flash = Rectangle()\n")):
+        s.parent.mkdir()
+        s.write_text(text)
+    from palladion.core.scene import _site_path
+
+    of = [{**found("FRAME_ALONE", 1), "message": "Rectangle (scene.py:1) is there", "file": _site_path(str(s.resolve()))} for s in scripts]
+    assert [d.get("accepted") for d in accepted_of_a_video(of, scripts)] == ["the lightning", None]
 
 
 def test_one_comment_accepts_one_finding_unless_it_says_which(script):
@@ -162,6 +182,70 @@ def test_a_builders_warning_under_a_registered_code_is_recorded_and_shown_as_it_
     [d] = json.loads((tmp_path / "out" / "report.json").read_text())["builder_diagnostics"]
     assert (d["code"], d["severity"], d["message"]) == ("BASE_EDIT_AFTER_ITEM", "warning", "moved late") and d["fix"]
     assert capsys.readouterr().err.count("moved late") == 1
+
+
+@pytest.mark.parametrize("sheet", ["drawn", "failed", "lost", "both lost", "stopped"])
+def test_the_checks_go_on_beside_the_pictures_and_are_told_whatever_becomes_of_those(tmp_path, monkeypatch, sheet):
+    import threading
+
+    import flatbuffers
+
+    from palladion import runner
+    from palladion.client import DaemonError
+    from palladion.runner import jobs_fb as J
+    from palladion.timeline import Scene, Wait
+
+    drawing, hold = threading.Event(), threading.Event()
+
+    def job(self, name, payload, resources=(), reply_root="", deadline=None):
+        assert name == "lint" and self.label == "lint" and self.package_hash == ""
+        assert drawing.wait(20), "the sheet waited for the checks"
+        if sheet == "both lost":
+            raise DaemonError("the checks were lost too")
+        if sheet == "stopped":
+            hold.wait(20)
+        b = flatbuffers.Builder(64)
+        said = b.CreateString(json.dumps(found("TEXT_STRUCK", 1)))
+        J.OutcomeStartDiagnosticsVector(b, 1)
+        b.PrependUOffsetTRelative(said)
+        said = b.EndVector()
+        J.OutcomeStart(b)
+        J.OutcomeAddOk(b, True)
+        J.OutcomeAddDiagnostics(b, said)
+        outcome = J.OutcomeEnd(b)
+        J.LintReplyStart(b)
+        J.LintReplyAddOutcome(b, outcome)
+        J.LintReplyAddWarnings(b, 1)
+        b.Finish(J.LintReplyEnd(b))
+        return bytes(b.Output()), .01
+
+    def draw(self, *args, **kwargs):
+        drawing.set()
+        if "lost" in sheet:
+            raise DaemonError("the device was lost")
+        if sheet == "stopped":
+            raise KeyboardInterrupt
+        return sheet == "drawn"
+
+    monkeypatch.setattr(runner.Runner, "build", lambda self, wire, package: True)
+    monkeypatch.setattr(runner.Runner, "_job", job)
+    monkeypatch.setattr(runner, "make_strip", draw)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "scene.py").write_text("x = 1\n")
+    s = Scene(fps=30)
+    s.timeline = Wait(1)
+    args = ["--strip", "0-3", "--lint", "--out", str(tmp_path / "out")]
+    if sheet == "stopped":  # at once, whatever the checks still do
+        with pytest.raises(KeyboardInterrupt):
+            runner.run(s, args, script=tmp_path / "scene.py")
+        return hold.set()
+    status = runner.run(s, args, script=tmp_path / "scene.py")
+    assert status == {"drawn": 0, "failed": runner.EXIT_ERROR}.get(sheet, runner.EXIT_DAEMON)
+    if sheet == "both lost":
+        report = json.loads((tmp_path / "out" / "report.json").read_text())
+        assert (report["daemon_error"], report["lint_error"]) == ("the device was lost", "the checks were lost too")
+        return
+    assert [d["code"] for d in json.loads((tmp_path / "out" / "scene.lint.json").read_text())["diagnostics"]] == ["TEXT_STRUCK"]
 
 
 @needs_daemon

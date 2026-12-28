@@ -2,10 +2,11 @@
 
   tools/gate list [--json]
   tools/gate run <job|group>... [--host h1,h2] [--as h1,h2] [--run-dir DIR]
-                 [--post] [--landing] [--resume] [--skip-consumers] [--no-remote]
+                 [--post] [--landing] [--resume] [--skip-consumers] [--no-remote] [--all-tests]
                  [--lane L [--shard K/N]]
   tools/gate hold <host> [--timed] [--timeout MIN] [--landing] -- <command>
   tools/gate queue <host>
+  tools/gate mend [PATH...]
   tools/gate blobs run <manifest> '<command>' | add <manifest> <name> <file>
   tools/gate ci-workflow [--check]
   tools/gate ci-verify --host <host> <lanes dir>
@@ -18,6 +19,10 @@ entry's keys:
   run       a bash command, run from the checkout root inside tools/env
   hosts     hosts (ci/hosts.toml) the entry runs on
   needs     jobs that run first on the same host           (optional)
+  ahead_of  jobs of the same host that, in a run that has both, wait for this
+            one and are skipped where it fails: a check of minutes before those
+            that its faults would stop one by one. A run of such a job by its
+            name goes without it, unlike `needs` (optional)
   consumes  [{job = "...", hosts = [...]}]: that job's artifacts from those
             hosts, under $PALLADION_GATE_INPUTS/<job>/<host>/  (optional)
   groups    groups the job belongs to, e.g. "premerge", "xbackend" (optional)
@@ -29,7 +34,8 @@ entry's keys:
             niced, rather than measure below normal priority (optional)
 
 A job's entries for one host form one node; nodes on one machine run one at a
-time in dependency order, machines run in parallel. A command sees
+time in dependency order (which first of those that are ready: run_order), machines
+run in parallel. A command sees
 $PALLADION_ARTIFACTS (its output directory), $PALLADION_GATE_HOST,
 $PALLADION_GATE_JOB, when it consumes $PALLADION_GATE_INPUTS, and when it names
 a blob manifest $PALLADION_GATE_BLOBS (the blobs are in that host's store, sent
@@ -50,6 +56,18 @@ there and its nodes there wait until the hold ends, the pick passes over a held
 machine, and a run whose environment carries the hold's token ($PALLADION_HOST_HOLD)
 goes on.
 
+`precheck` is the group of premerge's jobs that a landing's faults have most often been
+in. `run precheck --landing` runs them on a closed head, and `run premerge --post
+--resume --run-dir <that run>` goes on from it. In a landing's run a
+role that is `apart` (ci/hosts.toml) has a machine of its own and takes half of the
+suites it `shares` (take_shares).
+
+`--resume` runs what has not passed in `--run-dir`. At a commit that contains the one that run
+tested, a job's pass is taken over where the job reads nothing of what differs (ci/areas.toml
+[reads]; `stands`), and said to be: in summary.json with the commit and the run it is from,
+and in the posted status. `tools/gate mend` says what each kind of change costs such a run, in
+jobs and in the minutes that they took in the newest runs.
+
 `--post` (with `premerge`) needs a clean, pushed HEAD, syncs every machine to
 that exact commit, and sets a commit status on GitHub per host `status` context
 (ci/hosts.toml) for the hosts that ran on their own machine. `tools/land` reads
@@ -61,6 +79,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -81,6 +100,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import areas
 import gate_blobs
 import gate_announce
 import host_hold
@@ -91,17 +111,22 @@ import shard as shards_lib
 ROOT = Path(__file__).resolve().parents[2]
 RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
-# A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header.
+ENTRY_KEYS = {"name", "run", "hosts", "needs", "ahead_of", "consumes", "groups", "timeout", "blobs", "timed"}
+# A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header. `ci_pull_requests` says
+# nothing any more: tools/land reads the trunk's file with it until the landing that takes it out.
 HOST_KEYS = {"description", "machine", "prefer", "standby", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras",
              "ci_env", "ci_lanes", "ci_advisory", "ci_setup", "ci_pull_requests",
-             "ci_test_timeouts", "ci_advisory_lanes", "ci_job_timeouts"}
+             "ci_test_timeouts", "ci_advisory_lanes", "ci_job_timeouts", "apart", "shares"}
 LANE_KEYS = {"name", "jobs", "shards", "after"}
 MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "foreign_job", "foreign_wait_min",
                 "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb", "ci_turn"}
 # a file without [machine.*] tables keeps the machine's keys on its roles
 LEGACY_HOST_KEYS = (HOST_KEYS | MACHINE_KEYS) - {"machine", "prefer", "standby", "others", "wake_s", "build_load", "test_workers",
-                                                  "budget_gb"}
+                                                  "budget_gb", "apart", "shares"}
+# The jobs a landing's faults have most often been in (ci/jobs.d gives them this group): what `tools/gate run
+# precheck --landing` runs on a closed head, and what every run starts with. Those that are in the group `first` too go
+# before the rest of them: a few pictures drawn, before any suite.
+PRECHECK, FIRST = "precheck", "first"
 KEEP_RUNS_DAYS = 14
 ARRIVED = "=== on the machine\n"  # what a remote node prints first
 STARTED = "=== started\n"  # and once it holds its slot
@@ -136,6 +161,7 @@ class Entry:
     blobs: str | None = None  # the manifest's path
     manifest: list[dict] | None = None  # its blobs (read when the configuration comes from disk)
     timed: bool = False  # a timed measurement: never below normal priority
+    ahead_of: list[str] = field(default_factory=list)  # jobs that wait for it in a run that has both
 
 
 @dataclass
@@ -252,6 +278,8 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
                             "others: each machine has one place")
         if type(spec.get("gpu", True)) is not bool:
             raise GateError(f"ci/hosts.toml: {h}: gpu is true or false")
+        if type(spec.get("apart", False)) is not bool or spec.get("shares") and not spec.get("apart"):
+            raise GateError(f"ci/hosts.toml: {h}: apart is true or false, and shares goes with it")
         extras = spec.get("bootstrap_extras", [])
         if not isinstance(extras, list) or len(set(map(str, extras))) != len(extras) or \
                 not all(isinstance(x, str) and NAME_RE.match(x) for x in extras):
@@ -277,10 +305,6 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
                 not all(type(v) is int and v > 0 for v in limits.values()):
             raise GateError(f"ci/hosts.toml: {h}: ci_job_timeouts maps jobs to whole minutes, beside ci_advisory, "
                             f"not {limits!r}")
-        heads = spec.get("ci_pull_requests")
-        if heads is not None and not (spec.get("ci_advisory") and re.fullmatch(r"[A-Za-z0-9_./-]*\*[A-Za-z0-9_./-]*", str(heads))):
-            # a required check that a pull request skips would refuse its landing
-            raise GateError(f"ci/hosts.toml: {h}: ci_pull_requests is a branch glob with one `*`, beside ci_advisory, not {heads!r}")
         bounds = spec.get("ci_test_timeouts", {})
         if not isinstance(bounds, dict) or not all(re.fullmatch(r"[A-Za-z0-9_.-]+", k) and type(v) is int and v > 0
                                                    for k, v in bounds.items()):
@@ -326,6 +350,7 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             if type(raw.get("timed", False)) is not bool:
                 raise GateError(f"{path}: job {raw['name']!r}: timed is true or false")
             entry.timed = raw.get("timed", False)
+            entry.ahead_of = list(raw.get("ahead_of", []))
             if "blobs" in raw:
                 try:
                     entry.blobs = gate_blobs.check_path(raw["blobs"])
@@ -356,6 +381,11 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             for j in lane.get("jobs", []):
                 if j not in cfg.jobs:
                     raise GateError(f"ci/hosts.toml: {h}: lane {lane['name']!r} names unknown job {j!r}")
+        for j in spec.get("shares", []):
+            of = [x for x in beside(cfg, h) if x in cfg.job_hosts(j)] if j in cfg.jobs else []
+            if len(of) != 1 or h in cfg.job_hosts(j) or any(e.consumes or e.timed for e in cfg.jobs[j] if of[0] in e.hosts):
+                raise GateError(f"ci/hosts.toml: {h}: shares names {j!r}: an untimed job that consumes nothing, of one "
+                                f"role that shares {h}'s machines, and not of {h}")
     for e in entries:
         for n in e.needs:
             if n not in cfg.jobs:
@@ -363,6 +393,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             for h in e.hosts:
                 if h not in cfg.job_hosts(n):
                     raise GateError(f"{e.source}: job {e.name!r} on {h} needs {n!r}, which does not run on {h}")
+        for n in e.ahead_of:
+            if n not in cfg.jobs or not set(e.hosts) & set(cfg.job_hosts(n)):
+                raise GateError(f"{e.source}: job {e.name!r} is ahead of {n!r}, no job of its hosts")
         for c in e.consumes:
             if c["job"] not in cfg.jobs:
                 raise GateError(f"{e.source}: job {e.name!r} consumes unknown job {c['job']!r}")
@@ -391,6 +424,9 @@ class Node:
     shard: tuple[int, int] | None = None  # (K, N): it runs the K-th of N slices of its suites (--lane --shard)
     cause: str = ""  # a skipped node's root cause: "fail" when any dependency failed, else "lost"
     foreign_wait_s: int | None = None  # a timed node's wait for another project's job
+    of: str = ""  # the role whose entries it runs, when not its own (take_shares)
+    taken: dict | None = None  # a pass of another commit that stands here: {"commit", "run_id", "attempt"} it is from
+    earlier: dict | None = None  # its pass in the run resumed, where that hangs on whether its inputs stand: {"inputs", "taken"}
 
     @property
     def key(self) -> tuple[str, str]:
@@ -477,6 +513,81 @@ def lane_nodes(nodes: dict, lanes: list[dict], name: str) -> tuple[dict, set]:
     return {k: n for k, n in nodes.items() if k in keep}, own
 
 
+def share_twin(nodes: dict, job: str, of: str, role: str) -> Node:
+    """`role`'s own node of a job of `of`'s: its entries, after the same jobs run by `role` too."""
+    if (job, role) not in nodes:
+        base = nodes[(job, of)]
+        twin = nodes[(job, role)] = Node(job, role, base.entries, groups=base.groups, of=of)
+        for need in dict.fromkeys(n for e in base.entries for n in e.needs):
+            twin.deps.append(share_twin(nodes, need, of, role).key)
+    return nodes[(job, role)]
+
+
+def take_shares(cfg: Config, nodes: dict, role: str) -> list[tuple[str, str, str]]:
+    """A role `apart` has a machine of its own in a landing's run. Of each job in its `shares` it takes the
+    second half of the suites (tools/lib/shard.py), as a node of its own, and the role whose job it is keeps
+    the first. What the job needs is run there too; and since nothing else has built there, `role`'s other
+    nodes that build into a tree such a need builds go after it. Returns (job, its role, `role`) for each job
+    halved: once both halves passed they must be the whole (halves_problems)."""
+    halved, own = [], [n for n in nodes.values() if n.host == role]
+    for job in cfg.hosts[role].get("shares", []):
+        of = next((h for h in beside(cfg, role) if (job, h) in nodes), None)
+        if of is None:
+            continue
+        share_twin(nodes, job, of, role).shard, nodes[(job, of)].shard = (2, 2), (1, 2)
+        halved.append((job, of, role))
+    built = {p: n.key for n in nodes.values() if n.host == role and n.of and not n.shard
+             for p in presets_built([e.run for e in n.entries])}
+    for n in own:
+        for p in presets_built([e.run for e in n.entries]):
+            if p in built and built[p] not in n.deps:
+                n.deps.append(built[p])
+    return halved
+
+
+def halves_problems(run_dir: Path, job: str, of: str, role: str) -> list[str]:
+    """Why the two halves of a halved job that both passed are not its whole suites, or []."""
+    found = {k: [json.loads(p.read_text()) for p in sorted((node_dir(run_dir, h, job) / "artifacts").glob("shard-*.json"))]
+             for k, h in ((1, of), (2, role))}
+    return shards_lib.check(2, found)
+
+
+def run_order(cfg: Config, nodes: dict) -> list[tuple[str, str]]:
+    """The order a machine takes its nodes in, among those that are ready: first the jobs a landing's faults
+    have most often been in (PRECHECK) and what they need, those of FIRST and then the one with the shortest
+    limit before the others, so that a fault is heard of early; then those whose artifacts another role waits for; then the rest, each
+    as planned."""
+    after: dict[tuple[str, str], list[Node]] = {k: [] for k in nodes}
+    for n in nodes.values():
+        for d in n.deps:
+            after[d].append(n)
+    first: dict[tuple[str, str], bool] = {}
+    feeds: dict[tuple[str, str], bool] = {}
+
+    def visit(k) -> None:  # plan() has refused cycles
+        if k in first:
+            return
+        for x in after[k]:
+            visit(x.key)
+        first[k] = any(PRECHECK in e.groups for e in nodes[k].entries) or \
+            any(first[x.key] for x in after[k] if x.host == k[1])
+        feeds[k] = any(x.host != k[1] or feeds[x.key] for x in after[k])
+
+    for k in nodes:
+        visit(k)
+
+    def key(k) -> tuple:
+        es = nodes[k].entries
+        return (0, not any(FIRST in e.groups for e in es), sum(e.timeout for e in es)) if first[k] else (1, not feeds[k], 0)
+
+    return sorted(nodes, key=key)  # stable
+
+
+def entries_key(entries: list[Entry]) -> str:
+    """What a node runs, as its record says it, so that a run may tell another's selection to be the same."""
+    return hashlib.sha256(json.dumps([[e.source, e.name, e.run, e.blobs, e.timeout] for e in entries]).encode()).hexdigest()
+
+
 def selection_key(groups) -> str:
     return "all" if groups is None else ",".join(sorted(groups))
 
@@ -533,6 +644,10 @@ def plan(cfg: Config, names: list[str], hosts: list[str]) -> dict[tuple[str, str
                         node.inputs.append((c["job"], ch))
     for k, why in skipped.items():
         nodes[k].status, nodes[k].reason = "skip", why
+    for (job, host), node in nodes.items():
+        for n in dict.fromkeys(n for e in node.entries for n in e.ahead_of):
+            if (n, host) in nodes and (job, host) not in nodes[(n, host)].deps:
+                nodes[(n, host)].deps.append((job, host))
     # cycle check
     state: dict[tuple[str, str], int] = {}
 
@@ -583,6 +698,32 @@ def write_status(d: Path, status: dict) -> None:
     tmp = d / "status.json.tmp"
     tmp.write_text(json.dumps(status, indent=2) + "\n")
     os.replace(tmp, d / "status.json")
+
+
+# A line of a job's output that says a test of it did not pass (ctest's, a gtest case's, pytest's, a check
+# script's) or a step of its build (the compiler's, ninja's). The driver prints it as it comes (Faults); the node's verdict comes at its end, an hour later for some.
+FAULT_RE = re.compile(r"^\s*\d+/\d+ Test\s+#\d+: .*\*\*\*|^\[  FAILED  \] \S+ \(\d+ ms\)|^FAILED \S|^FAIL\b|^ERROR \S+::"
+                      r"|^FAILED: |^\S+:\d+:\d+: (?:fatal )?error: ")
+FAULTS_SHOWN = 20  # of one node
+
+
+class Faults:
+    """What a node's output says of tests that did not pass, printed once each as it comes."""
+
+    def __init__(self, node: Node):
+        self.node, self.seen = node, set()
+
+    def look(self, text: str) -> None:
+        if not FAULT_RE.search(text):
+            return
+        what = text.strip().split(" - ")[0]  # pytest's summary says it again with the reason
+        if what in self.seen:
+            return
+        self.seen.add(what)
+        if len(self.seen) <= FAULTS_SHOWN:
+            print(f"gate: {self.node.job}@{self.node.host}: {text.strip()[:240]}", flush=True)
+        elif len(self.seen) == FAULTS_SHOWN + 1:
+            print(f"gate: {self.node.job}@{self.node.host}: more in its log", flush=True)
 
 
 FOREIGN_WAIT = "=== foreign-wait: "  # then the seconds a timed node waited for a foreign job
@@ -1142,9 +1283,14 @@ def node_env(cfg: Config, host: str, machine: str) -> dict[str, str]:
     return env
 
 
-def shard_env(n: Node) -> dict[str, str]:
-    """A sharded lane's own node runs the K-th of N slices of its suites (tools/lib/shard.py)."""
-    return {"PALLADION_GATE_SHARD": str(n.shard[0]), "PALLADION_GATE_SHARDS": str(n.shard[1])} if n.shard else {}
+def part_env(shard: tuple[int, int] | None, of: str = "", all_tests: bool = False, changed: str | None = None) -> dict[str, str]:
+    """What says which part of its job a node runs: the K-th of N slices of its suites (tools/lib/shard.py; a
+    sharded lane's node, or a half of take_shares), as its host the role whose job it is, whether tests that
+    nothing changed for since they passed there run too (tools/lib/unchanged.py), and the areas that the change
+    under test touches, where that could be told (tools/lib/areas.py)."""
+    return {**({"PALLADION_GATE_SHARD": str(shard[0]), "PALLADION_GATE_SHARDS": str(shard[1])} if shard else {}),
+            **({"PALLADION_GATE_HOST": of} if of else {}), **({"PALLADION_ALL_TESTS": "1"} if all_tests else {}),
+            **({areas.VAR: changed} if changed is not None else {})}
 
 
 # ------------------------------------------------------------------ build trees across a power loss
@@ -1368,7 +1514,7 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
     env = dict(os.environ)
     env.pop(on.LIVE_ENV, None)  # a job's own tools/on is not the run's sync
     for k in ("PALLADION_CTEST_LABEL_EXCLUDE", "PALLADION_BUILD_LOAD", "PYTEST_XDIST_AUTO_NUM_WORKERS",
-              "PALLADION_GATE_SHARD", "PALLADION_GATE_SHARDS"):
+              "PALLADION_GATE_SHARD", "PALLADION_GATE_SHARDS", "PALLADION_ALL_TESTS", areas.VAR):
         env.pop(k, None)  # only the node's machine, role and lane set these
     env.update(extra or {})
     rt = runtime_dir(run_id)
@@ -1381,7 +1527,8 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
     # instead: shared by the run's jobs on this machine, outside the checkout, removed with the
     # run, so no job reads bytecode another run or a person's edits left.
     env.pop("PYTHONDONTWRITEBYTECODE", None)
-    env.update({"PALLADION_GATE_HOST": host, "PALLADION_GATE_JOB": job, "PALLADION_ARTIFACTS": str(art),
+    env.update({"PALLADION_GATE_HOST": (extra or {}).get("PALLADION_GATE_HOST", host),
+                "PALLADION_GATE_JOB": job, "PALLADION_ARTIFACTS": str(art),
                 "PALLADION_GATE_RUN_ID": run_id,
                 # the run's daemons, apart from any other's, and reaped with the run (reap_here)
                 "PALLADION_RUNTIME_DIR": rt,
@@ -1773,10 +1920,16 @@ def exe_of(pid: int) -> str:
     return ""
 
 
+def of_build(root: Path, exe: str) -> bool:
+    """Whether the executable is of `root`'s own build, and not of a checkout inside it (.claude/worktrees)."""
+    return exe.startswith(str(root.resolve()).rstrip("/") + "/build/")
+
+
 def daemons_from(root: Path) -> dict[int, str]:
-    """This user's palladiond processes whose executable lies inside `root` (a run's checkout,
-    so its build), wherever they work and whatever their environment (a test's fixture starts
-    one under an environment of its own, out of the run's runtime directory): pid ->
+    """This user's palladiond processes whose executable is of `root`'s build (a run's checkout),
+    wherever they work and whatever their environment (a test's fixture starts one under an
+    environment of its own, out of the run's runtime directory), then the build's shader
+    compilers, one of which a daemon that was killed leaves for a while: pid ->
     `palladiond <file relative to root>`. Found by pid and confirmed by the executable's path,
     never by a name alone: another checkout's daemon is never one of them."""
     base = str(root.resolve()).rstrip("/") + "/"
@@ -1791,16 +1944,48 @@ def daemons_from(root: Path) -> dict[int, str]:
         if pid <= 1 or pid == os.getpid():
             continue
         exe = exe_of(pid)
-        if not exe.startswith(base):
+        if not of_build(root, exe):
             continue
         name = exe.rsplit("/", 1)[-1]
         if name.startswith(".nfs") and os.path.isdir("/proc/self"):  # rebuilt under NFS: its command line says
             with contextlib.suppress(OSError):
                 name = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].decode(errors="replace")
                 name = name.rsplit("/", 1)[-1]
-        if name == on.DAEMON:
-            found[pid] = f"{on.DAEMON} {exe[len(base):]}"
-    return found
+        if name in (on.DAEMON, on.COMPILER):
+            found[pid] = f"{name} {exe[len(base):]}"
+    return dict(sorted(found.items(), key=lambda x: x[1].startswith(on.COMPILER)))
+
+
+def parent_of(pid: int) -> int:
+    """The process that started `pid` and is still there; else 0, or the one that takes such orphans."""
+    if os.path.isdir("/proc/self"):
+        try:
+            up = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1]
+        except (OSError, IndexError):
+            return 0
+    else:
+        up = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return int(up) if up.isdigit() else 0
+
+
+def processor_time(pid: int) -> float:
+    """The seconds of processor that `pid` has used (0 when it is gone)."""
+    if os.path.isdir("/proc/self"):
+        try:
+            f = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
+        except (OSError, IndexError):
+            return 0.0
+    said = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return sum(float(x) * 60 ** i for i, x in enumerate(reversed(re.findall(r"[\d.]+", said))))
+
+
+def at_work(pids: list[int], over: float = 3.0) -> list[int]:
+    """Those that use more than a twentieth of a processor for the next seconds: a daemon that nobody asks anything uses a
+    three hundredth, and one that renders several whole ones."""
+    was = {p: processor_time(p) for p in pids}
+    time.sleep(over)
+    return [p for p in pids if processor_time(p) - was[p] > over / 20]
 
 
 def started_at(pid: int) -> str:
@@ -1868,7 +2053,10 @@ def reap_pass(root: Path, run_id: str, before: dict[int, str] | None, grace: flo
 
     def owned() -> dict[int, str]:
         found = {}
-        for pid, label in daemons_from(root).items():
+        its = daemons_from(root)
+        for pid, label in its.items():  # the daemons first
+            if label.startswith(on.COMPILER) and (up := parent_of(pid)) in its and up not in found:
+                continue  # the daemon that keeps it isn't the run's to end, so neither is it
             if synced:
                 found[pid] = label
             elif before is None:
@@ -1877,12 +2065,11 @@ def reap_pass(root: Path, run_id: str, before: dict[int, str] | None, grace: flo
                 kept[pid] = f"{pid} {label} (running before the run began: not the run's)"
             else:
                 found[pid] = label
-        base = str(root.resolve()).rstrip("/") + "/"
         rows = (x.split("\t") for x in procs_in_checkout(root) if on.own(x, run_id))
         for f in rows:  # the run's own, by its environment or runtime directory
             if not (f[1].isdigit() and int(f[1]) > 1) or int(f[1]) in found or int(f[1]) in kept:
                 continue  # never a group or init; a daemon of this checkout is decided above
-            if f[2] == on.DAEMON and not (exe := exe_of(int(f[1]))).startswith(base):
+            if f[2] in (on.DAEMON, on.COMPILER) and not of_build(root, exe := exe_of(int(f[1]))):
                 if exe:  # unreadable: gone since the scan, or not to be signalled unknown
                     kept[int(f[1])] = f"{f[1]} {f[2]} (another checkout's executable)"
             else:
@@ -1984,7 +2171,7 @@ def cmd_exec(a) -> int:
             raise GateError("exec --detach needs --token")
         return detach_node(a)
     cfg = load_config(ROOT)
-    entries = entries_for(cfg, a.job, a.host, frozenset(a.group) if a.group else None)
+    entries = entries_for(cfg, a.job, a.of or a.host, frozenset(a.group) if a.group else None)
     machine = a.machine or cfg.hosts[a.host].get("machine") or ""
     spec = cfg.machines.get(machine) or cfg.hosts[a.host]
     d = node_dir(RUNS_ROOT / a.run_id, a.host, a.job)
@@ -2015,7 +2202,8 @@ def cmd_exec(a) -> int:
                 status, reason = "fail", orphans_refusal(f"~/{on.remote_dir()} on {machine or a.host}", left)
             else:
                 status, reason = execute_here(ROOT, a.job, a.host, entries, d, log, a.run_id,
-                                              node_env(cfg, a.host, machine),
+                                              {**node_env(cfg, a.of or a.host, machine),
+                                               **part_env(shards_lib.parse(a.shard) if a.shard else None, a.of, a.all_tests, a.changed)},
                                               detached_paths(d, a.token)[0].with_suffix(".job") if a.detached
                                               else None, d / inputs_name(a.epoch) if a.detached else None)
                 if a.expect_commit and synced_commit() != a.expect_commit:
@@ -2156,8 +2344,12 @@ def cmd_reap(a) -> int:
     record then holds as the run's latest here: a reap asked by an attempt older than one that has
     begun here (a call of a dead driver's, arriving late) cancels and ends only its own attempts'
     nodes, never the run's processes, which are the later attempt's now. Its last line,
-    `gate-reap-done`, says the reap is complete."""
+    `gate-reap-done`, says the reap is complete. `--idle` ends nothing where a daemon of this checkout's
+    build is at work (at_work): what it draws is another's."""
     check_run_id(a.run_id)
+    if a.idle and (busy := at_work(list(daemons_from(ROOT)))):
+        print(f"gate-kept: {', '.join(map(str, busy))} at work", flush=True)
+        return 0
     nodes: list[str] = []
     ended: list[str] = []
     kept: list[str] = []
@@ -2318,8 +2510,11 @@ class Machine:
     """Where nodes run: this machine, or a [machine.*] reached over ssh."""
 
     def __init__(self, name: str, ssh: str | None, spec: dict | None = None, commit: str | None = None,
-                 run_id: str = "", epoch: int = 1, landing: bool = False):
+                 run_id: str = "", epoch: int = 1, landing: bool = False, all_tests: bool = False,
+                 changed: str | None = None):
         self.name = name  # a [machine.*] name, or "local"
+        self.all_tests = all_tests  # no test left out for having passed there unchanged
+        self.changed = changed  # the areas the change under test touches; None: can't be told
         self.run_id = run_id
         self.epoch = epoch  # this driver's attempt at the run (1, then one more per resume): run_state
         self.starts = 0  # its node starts on the machine so far
@@ -2344,6 +2539,7 @@ class Machine:
         self.reap_lock = threading.Lock()
         self.release_lock = threading.Lock()
         self.reaped = False
+        self.others_there = False  # the first contact found another run's or command's processes: nothing of this run began
         self.ended: list[str] = []  # `<pid> <name>` per process its reaping ended
         self.kept: list[str] = []  # `<pid> <name> (why)` per daemon of the checkout it left running
         self.before: dict[int, str] | None = None  # this machine's: daemons_before, as the run began
@@ -2366,8 +2562,8 @@ class Machine:
         with self.reap_lock:
             if self.ssh is None and not self.contacted and not self.reaped:
                 drop_bytecode(run_id)  # a local machine with no first contact (no floor) still had jobs
-            if self.reaped or not self.contacted:
-                return True  # done; or not contacted at all (every node resumed)
+            if self.reaped or not self.contacted or self.others_there:
+                return True  # done; or not contacted at all (every node resumed); or refused for what works there
             if self.lost:
                 return False  # never contacted again: its nodes end themselves (Watch)
             if self.ssh is not None and STOPPING.is_set() and not stopping:
@@ -2480,7 +2676,7 @@ class Machine:
             if ssh_lost(r) and (said := refusal(r.stderr)):  # retrying cannot change it
                 return "refused", f"{self.name} refused the connection: {said}"
             if r.returncode == 124:  # whatever it printed first, its report never finished
-                return "lost", f"{self.name} did not answer within {wake:g} s"
+                return "lost", f"{self.name} did not answer within {time.monotonic() - t0:.0f} s"
             if ssh_lost(r):
                 return "lost", f"{self.name} did not answer (ssh exit 255: {last_line(r.stderr, 'no reason given')})"
             if self.epoch > 1 and not {"gate-reap-done", "retire-none"} & set(lines):
@@ -2517,13 +2713,34 @@ class Machine:
         if not installed:
             return "fail", (f"{name} has no dependency install for this lock ({lock_hash[:12]}): "
                             f"run `tools/on {name} tools/bootstrap`")
-        if procs := others(lines, self.run_id):
+        procs = others(lines, self.run_id)
+        self.others_there = bool(procs)
+        only_daemons = all(x.split("\t")[2] in (on.DAEMON, on.COMPILER) for x in procs)
+        if procs and not only_daemons:
             return "fail", orphans_refusal(f"~/{on.remote_dir()} on {self.name}", procs)
         if probe and "slot-free" not in lines:
             return "busy", f"{self.name}: no slot free"
         if probe and (why := hold_busy(self.host_hold)):  # as a busy slot: a pick passes it over
             return "busy", f"{self.name}: {why}"
+        if procs and (procs := self.end_left(procs)):  # last: nothing is ended on a machine that is passed over
+            return "fail", orphans_refusal(f"~/{on.remote_dir()} on {self.name}", procs)
+        self.others_there = False
         return "", ""
+
+    def end_left(self, procs: list[str]) -> list[str]:
+        """Nothing but daemons, and compilers of daemons, works in the run's checkout there. This run holds the checkout's
+        live lock, so they serve no other run: an earlier one left them, or a hand started them in it. Those of the
+        checkout's own build are ended as at a run's end (reap_here), unless one is at work: a client in another checkout
+        may have found it in the user's runtime directory. Returns what is still there."""
+        rdir, name = on.remote_dir(), self.name
+        cmd = (f"cd ~/{shlex.quote(rdir)} && tools/env tools/gate reap --run-id {shlex.quote(self.run_id)} --epoch 0 "
+               f"--by {self.epoch} --idle; cd / && {scan_command(rdir)}")
+        r = bounded([*SSH, self.ssh, cmd], 120)
+        lines = r.stdout.splitlines()
+        if ended := [x[len("gate-reap: "):] for x in lines if x.startswith("gate-reap: ")]:
+            self.ended += ended
+            print(f"gate: {name}: ended what an earlier run or a hand left in ~/{rdir}: {', '.join(ended)}", flush=True)
+        return others(lines, self.run_id) if "scan-ok" in lines else procs
 
     def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
                  spec: dict, extra: dict) -> tuple[str, str]:
@@ -2614,6 +2831,14 @@ class Machine:
             cmd += ["--expect-commit", self.commit]
         if self.landing:
             cmd += ["--landing"]
+        if node.shard:
+            cmd += ["--shard", f"{node.shard[0]}/{node.shard[1]}"]
+        if node.of:
+            cmd += ["--of", node.of]
+        if self.all_tests:
+            cmd += ["--all-tests"]
+        if self.changed is not None:
+            cmd += [f"--changed={self.changed}"]
         # run from the home, not the checkout: a node refuses to start beside processes working there
         launched = time.time()
         r = self.contact([*on_, "--no-sync", f'cd && exec "$OLDPWD"/tools/gate exec {shlex.join(cmd)} --detach'],
@@ -2780,6 +3005,7 @@ class Machine:
         marks: dict = {"arrived": False, "started": None, "stopped": None}
         base = [node.job, "--host", node.host, "--run-id", run_id, "--token", token]
         pending = b""
+        faults = Faults(node)
 
         def on_line(text: str) -> None:
             if text == ARRIVED:
@@ -2804,6 +3030,7 @@ class Machine:
                 with contextlib.suppress(ValueError):
                     st["rc"] = int(text[len(f"{EXITED}{token}: "):])
                 return  # nor this
+            faults.look(text)
             st["tail"] = (st["tail"] + [text])[-3:]
             log(text)
 
@@ -3008,6 +3235,12 @@ OUR_DIRS = ["c1", ".local/share/palladion-deps", ".local/share/palladion-gate", 
             ".local/share/palladion-shader-store", ".cargo", ".config/palladion"]
 
 
+def scan_command(rdir: str) -> str:
+    """The remote half's `proc` lines (on.PROCS_SH): one per process working in the run's checkout there."""
+    at = f'"$HOME"/{shlex.quote(rdir)}'
+    return "bash -c " + shlex.quote(on.PROCS_SH.rstrip() + f'; [ -d {at} ] && procs_under "$(cd {at} && pwd -P)"; true')
+
+
 def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, budget: bool = False,
                       retire: tuple[str, int] | None = None, hold: str | None = None) -> str:
     """The remote half of Machine.preflight: the home disk's `df` line, then
@@ -3041,8 +3274,7 @@ def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, b
                 f"elif [ -e {q} ]; then echo retire-failed; echo \"gate: ~/{rdir} has no tools/gate it can run\" >&2; "
                 "else echo retire-none; fi")
     if rdir:
-        script = on.PROCS_SH.rstrip() + f'; [ -d {shlex.quote(rdir)} ] && procs_under "$(cd {shlex.quote(rdir)} && pwd -P)"; true'
-        cmd += f"; bash -c {shlex.quote(script)}"
+        cmd += "; " + scan_command(rdir)
     if slots:
         cmd += f"; python3 -c {shlex.quote(f'exec({SLOT_PROBE!r})')} {int(slots)}"  # one line
     if hold:
@@ -3168,7 +3400,7 @@ class MachineHold:
         self.hold_dir, self.run_id, self.say, self.refresh = hold_dir, run_id, say, refresh
         self.name = f"{hold_name(run_id)}-{os.getpid()}"
         self.ssh = ""
-        self.told = self.absent = self.written = self.contacted = self.abandoned = False
+        self.told = self.absent = self.written = self.contacted = self.abandoned = self.removed = False
         self.stop = threading.Event()
         self.thread: threading.Thread | None = None
         self.proc: subprocess.Popen | None = None  # the renewal in flight
@@ -3247,9 +3479,10 @@ class MachineHold:
         with self.lock:
             self.stop.set()
             p = self.proc
+            again, self.removed = self.removed, True
         if p is not None:  # a renewal now could land after the removal
             killpg_quiet(p.pid)
-        if not self.contacted or self.absent or self.abandoned:  # nothing to remove, and no ssh that could wake it
+        if again or not self.contacted or self.absent or self.abandoned:  # nothing to remove, and no ssh that could wake it
             return
         try:
             r = self.ssh_run(self.command(self.ssh, remove=True), REMOVE_WAIT, keep=True)
@@ -3362,8 +3595,20 @@ def group_key(cfg: Config, host: str) -> str | None:
     return None
 
 
-def parse_overrides(cfg: Config, pairs: list[str]) -> dict[str, str]:
-    """--machine ROLE=MACHINE, by group: {group key: machine}."""
+def beside(cfg: Config, host: str) -> list[str]:
+    """The other roles `host` shares a pick with."""
+    key = group_key(cfg, host)
+    return [h for h in cfg.hosts if h != host and key is not None and group_key(cfg, h) == key]
+
+
+def pick_key(cfg: Config, host: str, landing: bool) -> str | None:
+    """The key of the pick `host` runs by: its group's, or in a landing's run its own when it is `apart`."""
+    key = group_key(cfg, host)
+    return f"{key} apart {host}" if key and landing and cfg.hosts[host].get("apart") else key
+
+
+def parse_overrides(cfg: Config, pairs: list[str], landing: bool = False) -> dict[str, str]:
+    """--machine ROLE=MACHINE, by pick: {its key (pick_key): machine}."""
     out: dict[str, str] = {}
     for pair in pairs:
         role, _, m = pair.partition("=")
@@ -3372,7 +3617,7 @@ def parse_overrides(cfg: Config, pairs: list[str]) -> dict[str, str]:
         choices = role_choices(cfg, role)
         if m not in choices:
             raise GateError(f"{role} runs on {' or '.join(choices) or 'this machine only'}, not {m}")
-        key = group_key(cfg, role) or role
+        key = pick_key(cfg, role, landing) or role
         if out.get(key, m) != m:
             raise GateError(f"--machine names two machines for {role}'s group: {out[key]} and {m}")
         out[key] = m
@@ -3391,9 +3636,39 @@ def role_timeouts(cfg: Config, host: str) -> None:
             e.timeout = float(minutes)
 
 
+MEMORY_EVERY_S = 15
+
+
+def memory_says(proc: Path = Path("/proc")) -> str:
+    """The memory in use on this machine, and the programs that hold the most of their own (Linux)."""
+    said = {k: int(v.split()[0]) for k, _, v in (x.partition(":") for x in (proc / "meminfo").read_text().splitlines())}
+    gb = lambda kb: f"{kb / 2 ** 20:.1f}"  # noqa: E731
+    held: dict[str, int] = {}
+    for d in proc.iterdir():
+        if d.name.isdigit():
+            with contextlib.suppress(OSError, ValueError, IndexError):  # gone meanwhile
+                of = dict(x.split(":", 1) for x in (d / "status").read_text().splitlines())
+                held[of["Name"].strip()] = held.get(of["Name"].strip(), 0) + sum(
+                    int(of[k].split()[0]) for k in ("RssAnon", "RssShmem") if k in of)
+    most = ", ".join(f"{name} {gb(kb)}" for name, kb in sorted(held.items(), key=lambda x: -x[1])[:5] if kb > 2 ** 17)
+    return (f"{gb(said['MemTotal'] - said['MemAvailable'])} of {gb(said['MemTotal'])} GB in use, "
+            f"{gb(said.get('SwapTotal', 0) - said.get('SwapFree', 0))} GB swapped; {most}")
+
+
+def say_memory() -> None:
+    """On a hosted runner, until the run ends: GitHub ends a runner that is out of memory with "received a shutdown
+    signal" and nothing else, no record of the run left, so its log is all that can say what filled it."""
+    while True:
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            print(f"gate: memory: {memory_says()}", flush=True)
+        time.sleep(MEMORY_EVERY_S)
+
+
 def cmd_run(a) -> int:
     cfg = load_config(ROOT)
     hosted = os.environ.get("GITHUB_ACTIONS") == "true"
+    if hosted and Path("/proc/meminfo").is_file():
+        threading.Thread(target=say_memory, daemon=True).start()
     # a role that is only an advisory hosted check runs where it is named, never in an unfiltered run
     hosts = a.host.split(",") if a.host else [h for h, s in cfg.hosts.items() if not s.get("ci_advisory")]
     for h in hosts:
@@ -3418,13 +3693,32 @@ def cmd_run(a) -> int:
                     consumers.add(k)
                     changed = True
         nodes = {k: n for k, n in nodes.items() if k not in consumers}
-    # The groups of roles with a choice of machine, and what the caller named for them.
-    overrides = parse_overrides(cfg, a.machine)
+    # The groups of roles with a choice of machine, and what the caller named for them. In a landing's run a
+    # role `apart` is a group of its own, picked after the one it otherwise belongs to (`main_of`), when that
+    # one has nodes in the run.
+    landing = a.post or a.landing
+    overrides = parse_overrides(cfg, a.machine, landing)
     groups: dict[str, list[str]] = {}
-    for h in cfg.hosts:
-        if (not a.no_remote and (key := group_key(cfg, h)) and h not in here
-                and any(n.host == h for n in nodes.values())):
-            groups.setdefault(key, []).append(h)
+    role_pick: dict[str, str] = {}
+    main_of: dict[str, str] = {}
+    halved: list[tuple[str, str, str]] = []
+    choosing = [] if a.no_remote else [h for h in cfg.hosts if group_key(cfg, h) and h not in here
+                                       and any(n.host == h for n in nodes.values())]
+    if landing and not a.no_remote:  # a share brings a role into the run that has no node of its own there
+        for h in [h for h in hosts if cfg.hosts[h].get("apart") and h not in here]:
+            halved += take_shares(cfg, nodes, h)
+            if h not in choosing and any(n.host == h for n in nodes.values()):
+                choosing.append(h)
+    for h in sorted(choosing, key=lambda h: pick_key(cfg, h, landing) != group_key(cfg, h)):
+        key, whole = pick_key(cfg, h, landing), group_key(cfg, h)
+        if key != whole and whole not in groups:
+            key = whole  # nothing of the others' in this run: it picks as they would
+            if (named := overrides.pop(pick_key(cfg, h, landing), None)):
+                overrides[whole] = named
+        elif key != whole:
+            main_of[key] = whole
+        role_pick[h] = key
+        groups.setdefault(key, []).append(h)
     timed_in = {key: any(e.timed for n in nodes.values() if n.host in roles for e in n.entries)
                 for key, roles in groups.items()}
     for key, roles in groups.items():
@@ -3436,16 +3730,20 @@ def cmd_run(a) -> int:
                             f"{' or, named with --machine, '.join(named_ok)}, where its performance record is kept")
 
     head, dirty = head_and_dirty(ROOT)
+    told = areas.changed(ROOT, None if dirty else head)
+    touched = None if told is None else " ".join(told)  # what every job is told (ci/areas.toml)
     if a.post:
         if a.names != ["premerge"] or a.host or a.as_ or a.skip_consumers or a.no_remote or a.lane \
                 or bool(a.run_dir) != a.resume:
             raise GateError("--post runs exactly `tools/gate run premerge --post [--machine ROLE=MACHINE]`: a status "
                             "says the whole of premerge ran at that commit, so no filter goes with it. A posted run "
-                            "that failed is finished with `--resume --run-dir <that run>`, at the same commit")
-        # Each pass resumed is of this very commit, clean, on the machine the node would run on now (below), so the
-        # whole of premerge has still run at it. Only a run that began with --post is taken: it was unfiltered.
-        if a.resume and not (Path(a.run_dir) / "posted").is_file():
-            raise GateError(f"--post --resume: {a.run_dir} was not begun by `premerge --post`")
+                            "that failed is finished with `--resume --run-dir <that run>`")
+        # Each pass resumed is of this very commit, or of one from which nothing differs here that its job reads
+        # (`stands`), clean, on the machine the node would run on now, with the entries it would run now (below), so the
+        # whole of premerge has still run on what is here. Only a run that began with --post, or a landing's precheck
+        # (which its --post run goes on from), is taken: neither was filtered.
+        if a.resume and not any((Path(a.run_dir) / x).is_file() for x in ("posted", PRECHECK)):
+            raise GateError(f"--post --resume: {a.run_dir} was not begun by `premerge --post` or `{PRECHECK} --landing`")
         if dirty or not (ROOT / ".git").exists():
             raise GateError("--post needs a clean worktree (a git checkout, with no changes and no untracked files): "
                             "a status says what one exact commit did")
@@ -3495,26 +3793,40 @@ def cmd_run(a) -> int:
     # .pld-sync-commit names it); a dirty worktree's files as they are when each machine syncs.
     tested = run_dir / "tested"
     was = tested.read_text().split() if a.resume and tested.is_file() else []
+    reads = areas.load(ROOT)
+    differs: dict[str, list[str] | None] = {}  # what differs here from a commit that a pass is of
     if was:
-        if head != was[0] or (was[1:] == ["clean"] and dirty):
+        clean = was[1:] == ["clean"]
+        on_from = head != was[0] and clean and not dirty and contains(head, was[0])
+        if head != was[0] and not on_from or clean and dirty:
             raise GateError(f"--resume: the run tested {was[0][:12]} with a {' '.join(was[1:2]) or 'dirty'} worktree, "
                             "and this worktree is " + (f"at {head[:12]}" if head != was[0] else "no longer clean")
-                            + "; one run's record names one commit, so start a new run (without --resume)")
-        dirty = was[1:] != ["clean"]
+                            + (f", which does not contain {was[0][:12]}" if head != was[0] and clean and not dirty else "")
+                            + "; start a new run (without --resume)")
+        dirty = not clean
+        if on_from:
+            differs[was[0]] = areas.between(ROOT, was[0], head)
+            write_whole(tested, f"{head} clean\n")  # each pass says itself which commit it is of
+            say_difference(reads, was[0], head, differs[was[0]])
+            if differs[was[0]] is not None:
+                again = runs_again(cfg, nodes, reads, differs[was[0]])
+                print(f"gate:   of what passed, {len(again)} of {len(nodes)} jobs run again: {cost_says(again, took(again))}", flush=True)
     elif a.resume and ((run_dir / "run-id").is_file() or tested.is_file()):  # none recorded, or an empty record
         raise GateError("--resume: this run directory does not record what its run tested (a gate from before "
                         "runs recorded it, or a record cut short), so its passes cannot be reused; start a new run "
                         "(without --resume)")
     else:
-        tmp = tested.with_name("tested.tmp")  # renamed into place: a crash never leaves an empty record
-        tmp.write_text(f"{head} {'dirty' if dirty else 'clean'}\n")
-        os.replace(tmp, tested)
+        write_whole(tested, f"{head} {'dirty' if dirty else 'clean'}\n")
     sync_commit = None if dirty else head
     (run_dir / "run-id").write_text(run_id + "\n")
     if a.post:
         (run_dir / "posted").write_text(head + "\n")  # a later --post --resume may finish it
     elif (run_dir / "posted").is_file():
         (run_dir / "posted").unlink()  # reused for a run that was not: nothing here is a whole premerge's now
+    if a.names == [PRECHECK] and a.landing and not dirty and not (a.host or a.as_ or a.skip_consumers or a.no_remote):
+        (run_dir / PRECHECK).write_text(head + "\n")  # `premerge --post --resume` may go on from it
+    elif not a.post:
+        (run_dir / PRECHECK).unlink(missing_ok=True)
     # This driver's attempt at the run: 1, and one more per resume. Its machines refuse an earlier
     # attempt's late start, and a resume retires an earlier attempt's nodes there (run_state).
     epoch = 1
@@ -3522,7 +3834,7 @@ def cmd_run(a) -> int:
         epoch = 2
         with contextlib.suppress(OSError, ValueError):
             epoch = int((run_dir / "attempt").read_text()) + 1
-    (run_dir / "attempt").write_text(f"{epoch}\n")
+    write_whole(run_dir / "attempt", f"{epoch}\n")  # never the same number twice: a pass is known by it (`given`)
     if not a.run_dir:
         prune_runs(RUNS_ROOT)
     prior_picks: dict[str, dict] = {}
@@ -3533,21 +3845,80 @@ def cmd_run(a) -> int:
         with contextlib.suppress(OSError, ValueError):
             prior_lost = json.loads((run_dir / "summary.json").read_text()).get("lost", {})
 
+    def stands(n: Node, rec: dict) -> dict | None:
+        """A pass of another commit, as what is taken over here, or None where the node runs again: where a path that
+        differs from that commit is read, or may be, by its job (ci/areas.toml [reads]). A pass keeps the commit it ran
+        at, however often it is taken over, so it is always that one's difference that is asked. A job in whose tree
+        others run always runs, so that the tree is this commit's; so does a timed one, whose figure is of its own
+        commit, one outside premerge, whose record may be too, and one that ran in a worktree, which may have moved."""
+        was = rec.get("commit")
+        if not was or dirty or n.machine == "local" or at_every_head(cfg, n):
+            return None
+        if was not in differs:
+            differs[was] = areas.between(ROOT, was, head)
+        if differs[was] is None or reads_one(reads, n, differs[was]):
+            return None
+        return {"commit": was, "run_id": rec.get("run_id", run_id), "attempt": rec.get("attempt")}
+
+    def given(n: Node) -> dict[str, list]:
+        """Which run of each job whose artifacts this one takes made them, by that job's record."""
+        out = {}
+        for j, h in n.inputs:
+            try:
+                rec = json.loads((node_dir(run_dir, h, j) / "status.json").read_text())
+            except (OSError, ValueError):
+                rec = {}
+            out[f"{j}@{h}"] = [rec.get("run_id"), rec.get("attempt")]
+        return out
+
+    def after_inputs(k: tuple[str, str]) -> int:
+        """How many jobs, each given the artifacts of the one before, lead to this one."""
+        return max((1 + after_inputs(d) for d in nodes[k].inputs if d in nodes), default=0)
+
     def resume(n: Node) -> None:
-        """A node that passed in the run resumed, on the machine it would run on now."""
+        """A node that passed in the run resumed, on the machine it would run on now. One that was given artifacts
+        stands with them: where a job that made them has not stood yet, that is asked at the node's turn (work)."""
         st = node_dir(run_dir, n.host, n.job) / "status.json"
         if not (a.resume and n.status == "pending" and st.is_file()):
             return
         rec = json.loads(st.read_text())
-        if (rec.get("status") == "pass" and rec.get("selection") == selection_key(n.groups)
+        if (rec.get("status") == "pass"
+                and (rec.get("selection") == selection_key(n.groups) or rec.get("entries") == entries_key(n.entries))
+                and not (a.all_tests and tests_left_out(run_dir, n))
+                and areas.covers(rec.get("changed"), touched)  # nor one that left out what this change may touch
                 and rec.get("machine") == n.machine  # a record that does not say where it ran is rerun
-                and rec.get("shard") == (list(n.shard) if n.shard else None)):  # nor one of another slice
+                and rec.get("shard") == (list(n.shard) if n.shard else None)  # nor one of another slice
+                and (taken := {} if rec.get("commit") == head else stands(n, rec)) is not None):
             if cut := sorted(set(presets_built([e.run for e in n.entries])) & cut_trees(n.machine)):
                 print(f"gate: {n.job}@{n.host} runs again: a node of the earlier attempt that builds into "
                       f"{', '.join(f'build/{p}' for p in cut)} did not pass on {n.machine}, and after a new boot "
                       "that tree is built from nothing", flush=True)
                 return
-            n.status, n.reason = "pass", "resumed"
+            n.earlier = {"inputs": rec.get("inputs", {}), "taken": taken or None}
+            if all(d in nodes and nodes[d].reason == "resumed" for d in n.inputs):
+                stand(n)
+
+    def stand(n: Node) -> bool:
+        """The node's earlier pass, where the artifacts it was given are the ones there now."""
+        if n.earlier is None or n.earlier["inputs"] != given(n):
+            return False
+        n.status, n.reason, n.taken = "pass", "resumed", n.earlier["taken"]
+        return True
+
+    def build_again(hosts: set[str]) -> None:
+        """A build's pass says what its tree held when it ended, and a run of another commit may have built
+        there since (a precheck of the next candidate, before this one's gate goes on). So a tree that a node
+        still to run reads is built again: ninja's few seconds when nothing has."""
+        todo, seen = [n for n in nodes.values() if n.host in hosts and n.status == "pending"], set()
+        while todo:
+            n = todo.pop()
+            for d in n.deps:
+                if d in seen or d in n.inputs or d[1] != n.host:
+                    continue
+                seen.add(d)
+                todo.append(nodes[d])
+                if nodes[d].reason == "resumed" and presets_built([e.run for e in nodes[d].entries]):
+                    nodes[d].status, nodes[d].reason, nodes[d].taken, nodes[d].earlier = "pending", "", None, None
 
     cut_seen: dict[str, set[str]] = {}
 
@@ -3577,13 +3948,16 @@ def cmd_run(a) -> int:
         if name not in machines:
             first = a.post or a.landing
             machines[name] = Machine("local", None, run_id=run_id, landing=first) if name == "local" else \
-                Machine(name, cfg.machines[name]["ssh"], cfg.machines[name], sync_commit, run_id, epoch, first)
+                Machine(name, cfg.machines[name]["ssh"], cfg.machines[name], sync_commit, run_id, epoch, first,
+                        a.all_tests, touched)
             if name == "local":
                 machines[name].before = before_here
         return machines[name]
 
     machine_of: dict[tuple[str, str], str | None] = {}
-    for k, n in nodes.items():
+    turns = sorted(nodes, key=after_inputs)  # what gives artifacts before what takes them
+    for k in turns:
+        n = nodes[k]
         if n.host in here:
             machine_of[k] = "local"
         elif a.no_remote or not cfg.hosts[n.host].get("machine"):
@@ -3591,7 +3965,7 @@ def cmd_run(a) -> int:
             if n.status == "pending":
                 n.status, n.reason = "fail", f"{n.host} is not this machine (--as) and is not reachable here"
             continue
-        elif group_key(cfg, n.host) in groups:
+        elif n.host in role_pick:
             machine_of[k] = None  # until its group's pick
             continue
         else:
@@ -3599,16 +3973,19 @@ def cmd_run(a) -> int:
         n.machine = machine_of[k]
         machine(machine_of[k])
         resume(n)
+    build_again({n.host for n in nodes.values() if n.host not in role_pick})
 
     print(f"gate: run {run_id}  commit {head[:12]}{' (dirty)' if dirty else ''}  log {run_dir}", flush=True)
     cv = threading.Condition()
-    order = list(nodes)
+    order = run_order(cfg, nodes)
     picks: list[dict] = []
 
     def ready(n: Node) -> bool:
         return all(nodes[d].status in ("pass", "fail", "skip", "unfetched", "lost") for d in n.deps)
 
     crashed: list[str] = []  # a worker's own error: the run fails (exit 1), whatever its nodes say
+    open_to: set[str] = set()  # machines a pick still to be made may choose
+    closed: dict[str, tuple[str, str]] = {}  # machines whose worker gave up on them: what their nodes end as
 
     def worker(mkey: str, m: Machine) -> None:
         try:
@@ -3628,7 +4005,11 @@ def cmd_run(a) -> int:
                 try:
                     m.reap(ROOT, run_id)
                 finally:
-                    m.release(ROOT, run_id, cfg.hosts)
+                    try:
+                        m.release(ROOT, run_id, cfg.hosts)
+                    finally:  # and a rented machine is let go as soon as the run has nothing left for it
+                        for h in m.holds:
+                            h.remove()
         except BaseException as e:
             if not crashed or not crashed[-1].endswith(repr(e)):
                 crashed.append(f"{m.name}: {e!r}")
@@ -3639,6 +4020,7 @@ def cmd_run(a) -> int:
 
     def end_all(mkey: str, status: str, why: str) -> None:
         with cv:
+            closed[mkey] = (status, why)  # and for the nodes a pick brings it after this
             for k in order:
                 if machine_of[k] == mkey and nodes[k].status == "pending":
                     nodes[k].status, nodes[k].reason = status, why
@@ -3670,10 +4052,14 @@ def cmd_run(a) -> int:
             with cv:
                 while True:
                     mine = [nodes[k] for k in order if machine_of[k] == mkey and nodes[k].status == "pending"]
+                    if not mine and mkey in open_to:  # a pick not made yet may still bring it a group
+                        cv.wait()
+                        continue
                     if not mine:
                         cv.notify_all()
                         return
                     if m.lost:  # never contacted again in this run, so nothing wakes it
+                        closed[mkey] = ("lost", f"{m.name} was lost earlier in this run ({m.lost})")
                         for x in mine:
                             x.status, x.reason = "lost", f"{m.name} was lost earlier in this run ({m.lost})"
                             report(x)
@@ -3694,21 +4080,30 @@ def cmd_run(a) -> int:
                             report(n)
                             cv.notify_all()
                             continue
+                        if stand(n):
+                            report(n)
+                            cv.notify_all()
+                            continue
                         n.status = "running"
                         break
                     cv.wait()
             d = node_dir(run_dir, n.host, n.job)
             d.mkdir(parents=True, exist_ok=True)
+            (d / "status.json").unlink(missing_ok=True)  # an earlier pass: its artifacts are replaced from here on
             t0, reached = min(time.time(), reached or time.time()), 0.0
             with open(d / "log.txt", "a") as f:
-                def log(s, f=f):
+                faults = Faults(n)
+
+                def log(s, f=f, faults=faults, here=m.ssh is None):
                     f.write(s)
                     f.flush()
+                    if here:  # a remote node's lines are looked at as they are followed
+                        faults.look(s)
                     if a.verbose:
                         sys.stdout.write(s)
                 try:
                     status, reason = m.run_node(ROOT, run_dir, run_id, n, d, log, spec_of(n, mkey),
-                                                {**node_env(cfg, n.host, m.name), **shard_env(n)})
+                                                {**node_env(cfg, n.of or n.host, m.name), **part_env(n.shard, n.of, a.all_tests, touched)})
                 except Lost as e:
                     m.mark_lost(str(e))
                     status, reason = "lost", str(e)
@@ -3724,7 +4119,8 @@ def cmd_run(a) -> int:
                     n.cause = "lost"
                 write_status(d, {"job": n.job, "host": n.host, "machine": n.machine, "status": status,
                                  "reason": reason, "seconds": n.seconds, "run_s": n.run_s, "commit": head,
-                                 "selection": selection_key(n.groups),
+                                 "run_id": run_id, "attempt": epoch, **({"inputs": given(n)} if n.inputs else {}),
+                                 "selection": selection_key(n.groups), "entries": entries_key(n.entries), "changed": touched,
                                  **({"shard": list(n.shard)} if n.shard else {}),
                                  **({"foreign_wait_s": n.foreign_wait_s} if n.foreign_wait_s is not None else {})})
                 report(n)
@@ -3734,13 +4130,19 @@ def cmd_run(a) -> int:
         tag = {"pass": "pass", "fail": "FAIL", "skip": "skip", "unfetched": "UNFETCHED", "lost": "LOST"}[n.status]
         where = f" on {n.machine}" if n.machine and n.machine != "local" else ""
         ran = f" (run {n.run_s:.0f}s)" if n.run_s is not None else ""
-        extra = f"  {n.reason}" if n.reason else ""
+        extra = f"  taken over from {n.taken['commit'][:12]}" if n.taken else f"  {n.reason}" if n.reason else ""
         print(f"gate: [{tag}] {n.job}@{n.host}{where} {n.seconds:.0f}s{ran}{extra}", flush=True)
+
+    passed_over: set[str] = set()  # machines a pick of this attempt probed and did not take
 
     def probe(name: str, roles: list[str], notes: list[str]) -> float | None:
         """The pick's probe of one machine: its seconds when it answered without a prompt, with the
         lock's install and a slot free (it is then contacted, and its nodes start without another
-        first contact); None, with the reason in `notes`, when it is passed over."""
+        first contact); None, with the reason in `notes`, when it is passed over. Its hold is gone then, so
+        no other pick of the attempt asks it again: the contact could wake a paid machine that nothing holds."""
+        if name in passed_over:
+            notes.append(f"{name} was passed over for other roles")
+            return None
         m = machine(name)
         t0 = time.monotonic()
         try:
@@ -3752,6 +4154,7 @@ def cmd_run(a) -> int:
                     if m.used_gb is not None else f"{m.free_gb:.0f} GB free")
             notes.append(f"reached in {time.monotonic() - t0:.0f} s; {disk}; install ok; a slot free")
             return round(time.monotonic() - t0, 1)
+        passed_over.add(name)
         if kind == "lost":
             m.mark_lost(why)  # nothing else in this run contacts it
         else:
@@ -3795,6 +4198,20 @@ def cmd_run(a) -> int:
         if kind == "refused":
             m.verdict = (kind, why)  # its nodes fail on the refusal, named
 
+    def pick_apart(rec: dict, roles: list[str], main: str, notes: list[str]) -> None:
+        """A machine of its own for a role `apart`: the first of its machines, but the one the others
+        got, that comes up and has room; with none, theirs, where its nodes take turns with the others'."""
+        for name in counted(cfg, roles[0]) if main in counted(cfg, roles[0]) else []:
+            if name == main:
+                continue
+            if name in prior_lost or machine(name).lost:
+                notes.append(f"{name} was lost")
+            elif (s := probe(name, roles, notes)) is not None:
+                rec.update(machine=name, how="apart", probe_s=s)
+                return
+        rec.update(machine=main, how="beside")
+        notes.append(f"beside the others on {main}")
+
     def pick(key: str, roles: list[str]) -> dict:
         """The machine for a group's nodes in this run (once per run, before its first node)."""
         spec = cfg.hosts[roles[0]]
@@ -3806,9 +4223,13 @@ def cmd_run(a) -> int:
             rec.update(machine=overrides[key], how="named", reason=f"--machine {roles[0]}={overrides[key]}")
         elif timed_in[key]:
             rec.update(how="timed", reason=f"the run has a timed node, which runs only on {fallback}")
-        elif old and old.get("machine") in cfg.machines and old["machine"] not in prior_lost:
+        elif old and old.get("machine") in cfg.machines and old["machine"] not in {*prior_lost, *passed_over}:
             rec.update(machine=old["machine"], how=old.get("how", "default"),
                        reason=f"the pick of the run resumed ({old.get('reason', '')})")
+        elif key in main_of:
+            notes = []
+            pick_apart(rec, roles, next(p["machine"] for p in picks if p["roles"] == groups[main_of[key]]), notes)
+            rec["reason"] = "; ".join(notes)
         else:
             standby = spec.get("standby", [])
             notes = [f"{x} was lost in the run resumed" for x in [fallback, *prefer, *standby] if x in prior_lost]
@@ -3852,6 +4273,7 @@ def cmd_run(a) -> int:
     # Machines a pick may use wait for it; the others start at once (the mini need not wait
     # while a preferred machine is brought up).
     candidates = {m for roles in groups.values() for m in role_choices(cfg, roles[0])} | set(overrides.values())
+    open_to |= candidates if groups else set()
     started: dict[str, threading.Thread] = {}
 
     def start(mkey: str) -> None:
@@ -3887,13 +4309,22 @@ def cmd_run(a) -> int:
             rec = pick(key, roles)
             picks.append(rec)
             with cv:
-                for k, n in nodes.items():
+                for k in turns:
+                    n = nodes[k]
                     if n.host in roles and machine_of[k] is None and n.status == "pending":
                         machine_of[k] = n.machine = rec["machine"]
                         resume(n)
-                        if n.reason == "resumed":
-                            report(n)
+                build_again(set(roles))
+                for n in nodes.values():
+                    if n.host in roles and n.status == "pending" and rec["machine"] in closed:
+                        n.status, n.reason = closed[rec["machine"]]
+                        report(n)
+                    elif n.host in roles and n.reason == "resumed":
+                        report(n)
+                if len(picks) == len(groups):
+                    open_to.clear()
                 cv.notify_all()
+            start(rec["machine"])  # at once: the next pick may have to bring a machine up
         if groups:
             (run_dir / "picks.json").write_text(json.dumps(
                 {key: rec for key, rec in zip(groups, picks)}, indent=2) + "\n")
@@ -3939,6 +4370,16 @@ def cmd_run(a) -> int:
                     were.setdefault(key, {}).setdefault(k, []).extend(v)
             (run_dir / "ended.json").write_text(json.dumps(were, indent=2) + "\n")
 
+    for job, of, role in halved:  # both halves passed: were they the whole?
+        pair = [nodes[(job, of)], nodes[(job, role)]]
+        for n in pair:
+            if n.status == "unfetched":  # a job run whole has passed; a half has not said what it ran
+                n.status, n.reason = "lost" if n.cause == "lost" else "fail", f"which half it ran is not known: {n.reason}"
+                report(n)
+        if all(n.status == "pass" for n in pair) and (bad := halves_problems(run_dir, job, of, role)):
+            for n in pair:
+                n.status, n.reason = "fail", f"its two halves are not the whole job: {'; '.join(bad)}"
+                report(n)
     lost = {m.name: m.lost for m in machines.values() if m.lost}
     for n in nodes.values():  # a node that did not pass in this run leaves no pass of an earlier one behind
         st = node_dir(run_dir, n.host, n.job) / "status.json"
@@ -3951,15 +4392,18 @@ def cmd_run(a) -> int:
     if changed:
         print("gate: the worktree changed while the run went; nodes run on this machine may have seen the change "
               "(those on other machines ran the commit)", flush=True)
-    summary = {"run_id": run_id, "commit": head, "dirty": dirty, "changed_during_run": changed,
+    unrun = {n.key: x for n in nodes.values() if n.status == "pass" and (x := tests_left_out(run_dir, n))}
+    summary = {"run_id": run_id, "commit": head, "dirty": dirty, "changed_during_run": changed, "areas": touched,
                "requested": a.names, "hosts": hosts, "as": here,
                "picks": picks, "lost": lost, "gate_errors": crashed, "ended": ended, "kept": kept,
                "left_out": [{"job": e.name, "entry": e.source, "hosts": e.hosts} for e in dropped],
-               **(lane_rec or {}),
+               "tests_left_out": [{"job": n.job, "host": n.host, **t} for n in nodes.values() for t in unrun.get(n.key, [])],
+               **(lane_rec or {}), "halved": [list(x) for x in halved],
                "nodes": [{"job": n.job, "host": n.host, "machine": n.machine, "status": n.status, "reason": n.reason,
                           "seconds": round(n.seconds, 1),
                           "run_s": None if n.run_s is None else round(n.run_s, 1),
-                          "wait_s": None if n.run_s is None else round(max(0.0, n.seconds - n.run_s), 1)}
+                          "wait_s": None if n.run_s is None else round(max(0.0, n.seconds - n.run_s), 1),
+                          **({"taken_over": n.taken} if n.taken else {})}
                          for n in nodes.values()]}
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     failed = [n for n in nodes.values() if n.status == "fail"]
@@ -3971,19 +4415,33 @@ def cmd_run(a) -> int:
     print(f"gate: {len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped"
           f"{f', {len(unfetched)} unfetched' if unfetched else ''}"
           f"{f', {len(gone)} lost ({lost_says}; run again)' if gone else ''}; logs in {run_dir}", flush=True)
+    if says := taken_says(passed):
+        print(f"gate: {says}: nothing that they read differs here (summary.json taken_over; ci/areas.toml)", flush=True)
     for n in failed + unfetched + gone:
         print(f"gate:   {n.status.upper()} {n.job}@{n.host}: {n.reason}; "
               f"log {node_dir(run_dir, n.host, n.job) / 'log.txt'}")
+    for (job, host), ts in unrun.items():
+        for why in sorted({t["why"] for t in ts if "why" in t}):
+            print(f"gate: {job}@{host} left out {sum(t.get('why') == why for t in ts)} tests: {why} "
+                  "(summary.json tests_left_out; ci/areas.toml; --all-tests runs them)", flush=True)
+        if there := [t for t in ts if "passed_at" in t]:
+            print(f"gate: {job}@{host} left out {len(there)} tests that passed on that machine at "
+                  f"{', '.join(sorted({t['passed_at'][:12] for t in there}))} and that nothing has changed for since "
+                  "(summary.json tests_left_out; --all-tests runs them)", flush=True)
     if not nodes:
         print("gate: nothing to run for these jobs on these hosts", flush=True)
     if dropped:  # the last line: what was asked for and never ran
         print(f"gate: {len(dropped)} left out by --host ({left_says})", flush=True)
+    if (run_dir / PRECHECK).is_file() and not a.post and not (failed or skipped or unfetched or gone):
+        print(f"gate: the landing's gate goes on from here, and at this commit runs none of it again: tools/gate run "
+              f"premerge --post --resume --run-dir {run_dir}"
+              f"{''.join(f' --machine {x}' for x in a.machine)}", flush=True)
     if a.post:
         ran_on: dict[str, set[str]] = {}
         for k, n in nodes.items():
             if machine_of.get(k):
                 ran_on.setdefault(n.host, set()).add(machine_of[k])
-        post_statuses(cfg, nodes, hosts, here, head, lost, ran_on)
+        post_statuses(cfg, nodes, hosts, here, head, lost, ran_on, unrun)
     if crashed:
         print(f"gate: gate error ({'; '.join(crashed)}): the run failed", flush=True)
         return 1
@@ -3996,7 +4454,146 @@ def cmd_run(a) -> int:
 EXIT_LOST = 75  # EX_TEMPFAIL: no job failed, a machine stopped answering; the run is run again
 
 
-def context_state(mine: list[Node], lost: dict[str, str]) -> tuple[str, str]:
+def contains(head: str, commit: str) -> bool:
+    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, head], cwd=ROOT, capture_output=True).returncode == 0
+
+
+def write_whole(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")  # renamed into place: a crash never leaves an empty record
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def say_difference(reads: dict, was: str, head: str, paths: list[str] | None) -> None:
+    """What a run that goes on at another commit runs again, and for which paths."""
+    by = {p: areas.readers(reads, p) for p in paths or []}
+    print(f"gate: goes on at {head[:12]} from what passed at {was[:12]}: "
+          + (f"{len(by)} path{'s differ' if len(by) != 1 else ' differs'}" if paths is not None else "git can't say what differs, "
+             "so every job runs"), flush=True)
+    if unsaid := [p for p, r in by.items() if r is None]:
+        print(f"gate:   every job runs again for {', '.join(unsaid[:5])}{f' and {len(unsaid) - 5} more' if len(unsaid) > 5 else ''} "
+              "(ci/areas.toml [reads] doesn't say who reads them)", flush=True)
+        return
+    for jobs in sorted({tuple(sorted(r)) for r in by.values() if r}):
+        of = [p for p, r in by.items() if tuple(sorted(r)) == jobs]
+        print(f"gate:   {', '.join(jobs)} run{'s' if len(jobs) == 1 else ''} again for {', '.join(of[:5])}"
+              f"{f' and {len(of) - 5} more' if len(of) > 5 else ''}", flush=True)
+
+
+def at_every_head(cfg: Config, n: Node) -> bool:
+    """A job whose pass is of its own commit alone: one in whose tree others run, a timed one, one outside premerge."""
+    return (any(n.job in e.needs for es in cfg.jobs.values() for e in es)
+            or any(e.timed or "premerge" not in e.groups for e in n.entries))
+
+
+def reads_one(reads: dict, n: Node, paths: list[str]) -> bool:
+    """Whether the node's job reads one of the paths, or may (ci/areas.toml [reads])."""
+    mine = {n.job, f"{n.job}@{n.host}", f"{n.job}@{n.of or n.host}"}
+    return any((by := areas.readers(reads, p)) is None or by & mine for p in paths)
+
+
+def runs_again(cfg: Config, nodes: dict, reads: dict, paths: list[str]) -> list[Node]:
+    """The nodes that run at a head that differs by `paths` from the one at which all of them passed."""
+    again = {k for k, n in nodes.items() if at_every_head(cfg, n) or reads_one(reads, n, paths)}
+    while more := {k for k, n in nodes.items() if k not in again and any(d in again for d in n.inputs)}:
+        again |= more
+    return [n for k, n in nodes.items() if k in again]
+
+
+TOOK_RUNS = 3  # a job's newest passes, whose median is said
+
+
+def took(nodes: list[Node]) -> dict[tuple[str, str], tuple[float, str]]:
+    """For each node, the minutes that it ran and the machine, by its newest passes in this machine's runs."""
+    want = {n.key: [] for n in nodes}
+    for d in sorted(RUNS_ROOT.iterdir(), reverse=True) if RUNS_ROOT.is_dir() else ():  # named for their time
+        todo = [k for k, got in want.items() if len(got) < TOOK_RUNS]
+        if not todo:
+            break
+        for job, host in todo:
+            with contextlib.suppress(OSError, ValueError):
+                rec = json.loads((node_dir(d, host, job) / "status.json").read_text())
+                if rec.get("status") == "pass" and rec.get("run_s") is not None and rec.get("machine") != "local" and not rec.get("shard"):
+                    want[(job, host)].append((rec["run_s"] / 60, rec["machine"]))
+    return {k: (sorted(m for m, _ in got)[len(got) // 2], got[0][1]) for k, got in want.items() if got}
+
+
+def cost_says(again: list[Node], minutes: dict) -> str:
+    """The minutes that these nodes ran, by machine, the longest first: its roles, and what they come to."""
+    at: dict[str, tuple[set[str], list[float]]] = {}
+    for n in again:
+        if n.key in minutes:
+            roles, all_ = at.setdefault(minutes[n.key][1], (set(), []))
+            roles.add(n.host)
+            all_.append(minutes[n.key][0])
+    said = [f"{'+'.join(sorted(roles))} {sum(all_):.0f} min" for roles, all_ in sorted(at.values(), key=lambda x: -sum(x[1]))]
+    never = sorted({n.job for n in again if n.key not in minutes})
+    return ", ".join(said + ([f"and {', '.join(never[:3])}{' and others' if len(never) > 3 else ''}, which never passed in a run here"]
+                             if never else [])) or "no job"
+
+
+def cmd_mend(a) -> int:
+    """What a landing's mend costs."""
+    cfg, reads = load_config(ROOT), areas.load(ROOT)
+    nodes = plan(cfg, ["premerge"], [h for h, s in cfg.hosts.items() if not s.get("ci_advisory")])
+    always = {n.key for n in runs_again(cfg, nodes, reads, [])}
+    minutes = took(list(nodes.values()))
+
+    def say(what: str, paths: list[str]) -> None:
+        mine = [n for n in runs_again(cfg, nodes, reads, paths) if n.key not in always]
+        if len(mine) == len(nodes) - len(always):
+            print(f"{what}\n    every job: {cost_says(list(nodes.values()), minutes)}")
+            return
+        jobs: dict[str, list[str]] = {}
+        for n in mine:
+            jobs.setdefault(n.job, []).append(n.host)
+        print(f"{what}\n    {', '.join(f'{j} ({chr(44).join(on_)})' for j, on_ in jobs.items()) or 'none'}"
+              + (f": {cost_says(mine, minutes)}" if mine else ""))
+
+    print("A gate that goes on at a new head (tools/gate run premerge --post --resume --run-dir <the run>) runs again the jobs\n"
+          "that read what the mend changed (ci/areas.toml [reads]), and those that had not passed. Their minutes are the median of\n"
+          f"each job's newest {TOOK_RUNS} passes in the runs kept on this machine, by the machine they ran on. The machines work side by side,\n"
+          "so the longest one counts; waiting in its line comes on top. Every such run has the builds too: seconds, where nothing changed\n"
+          "that they read.\n")
+    if a.paths:
+        say(", ".join(a.paths), a.paths)
+        return 0
+    same: dict[tuple, list[str]] = {}
+    for pattern, by in reads.get("reads", {}).items():
+        same.setdefault(tuple(sorted(by)), []).append(pattern)
+    files = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True).stdout.split("\0")
+    for patterns in same.values():  # a file of each line says what any of it costs
+        say("\n".join(patterns), [p for x in patterns if (p := next((f for f in files if areas.matches(x, f)), None))])
+    say("any other document", ["docs/other.md"])
+    say("anything else: the SDK itself, a C++ source or test, a shader, the schema, the build, tools, ci", ["other"])
+    whole = []
+    for d in sorted(RUNS_ROOT.iterdir(), reverse=True) if RUNS_ROOT.is_dir() else ():
+        with contextlib.suppress(OSError, ValueError):
+            s = json.loads((d / "summary.json").read_text())
+            if s.get("requested") == ["premerge"] and (d / "posted").is_file() and (d / "attempt").read_text().strip() == "1":
+                whole.append((d / "summary.json").stat().st_mtime - (d / "tested").stat().st_mtime)
+        if len(whole) == TOOK_RUNS:
+            break
+    if whole:
+        print(f"    the newest whole gates took {', '.join(f'{x / 60:.0f}' for x in whole)} min from start to end, their waiting with it")
+    return 0
+
+
+def taken_says(nodes: list[Node]) -> str:
+    """How many of these passes are taken over, and from which commits, or ""."""
+    of = [n.taken["commit"] for n in nodes if getattr(n, "taken", None)]
+    return f"{len(of)} taken over from {', '.join(sorted({x[:10] for x in of}))}" if of else ""
+
+
+def tests_left_out(run_dir: Path, n: Node) -> list[dict]:
+    """The tests a node's job left out: they passed on its machine unchanged (tools/lib/unchanged.py), or go with an
+    area that the change doesn't touch (tools/lib/areas.py)."""
+    with contextlib.suppress(OSError, ValueError):
+        return json.loads((node_dir(run_dir, n.host, n.job) / "artifacts/left-out.json").read_text())
+    return []
+
+
+def context_state(mine: list[Node], lost: dict[str, str], unrun: int = 0) -> tuple[str, str]:
     """A context's commit status from its nodes: (state, description). A node left out by a
     lost machine (lost, or skipped for want of one) is not a failure: the context is an
     `error`, which tools/land refuses as it refuses a failure, and the run is run again."""
@@ -4016,6 +4613,10 @@ def context_state(mine: list[Node], lost: dict[str, str]) -> tuple[str, str]:
         state = "success"
         desc = (f"{len(mine)} job(s) passed" + (f" on {', '.join(where)}" if where else "")) if mine else \
             "no premerge jobs on this host"
+        if says := taken_says(mine):
+            desc += f", {says}"
+        if unrun:
+            desc += f"; {unrun} tests left out, as nothing they read changed"
     return state, (desc + (f"; artifacts of {', '.join(unfetched)} not fetched" if unfetched else ""))[:140]
 
 
@@ -4028,7 +4629,8 @@ def counted(cfg: Config, host: str) -> list[str]:
 
 
 def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], head: str,
-                  lost: dict[str, str] | None = None, ran_on: dict[str, set[str]] | None = None) -> None:
+                  lost: dict[str, str] | None = None, ran_on: dict[str, set[str]] | None = None,
+                  unrun: dict[tuple[str, str], list[dict]] | None = None) -> None:
     """One commit status per context, for contexts whose hosts all ran on their own machine (not
     here through --as) and on a machine that counts for them (`counted`); its description says
     which machine ran them. A context not posted says why."""
@@ -4050,7 +4652,7 @@ def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], h
         if not mine:  # a status says jobs ran: with none planned there is nothing to say
             print(f"gate: not posting {ctx!r}: no job of {', '.join(chosts)} was planned", flush=True)
             continue
-        state, desc = context_state(mine, lost or {})
+        state, desc = context_state(mine, lost or {}, sum(len((unrun or {}).get((n.job, n.host), [])) for n in mine))
         r = subprocess.run(["gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/statuses/{head}",
                             "-f", f"state={state}", "-f", f"context={ctx}", "-f", f"description={desc}",
                             "--silent"], cwd=ROOT, capture_output=True, text=True)
@@ -4075,6 +4677,8 @@ def cmd_list(a) -> int:
             where += f"; standby {', '.join(s['standby'])}"
         if s.get("others"):
             where += f"; --machine may name {', '.join(s['others'])}"
+        if s.get("apart"):
+            where += f"; in a landing apart from {', '.join(beside(cfg, h))}"
         print(f"  {h:8} {s.get('description', '')}" + (f" ({where})" if where else ""))
     print("machines:")
     for m, s in cfg.machines.items():
@@ -4088,6 +4692,8 @@ def cmd_list(a) -> int:
             extra = []
             if e.needs:
                 extra.append("needs " + ",".join(e.needs))
+            if e.ahead_of:
+                extra.append("ahead of " + ",".join(e.ahead_of))
             if e.consumes:
                 extra.append("consumes " + ",".join(f"{c['job']}@{'+'.join(c['hosts'])}" for c in e.consumes))
             if e.blobs:
@@ -4131,6 +4737,11 @@ def advisory_workflow(h: str) -> str:
 # (the `build-<host>-<lane>` artifact), so the build its own nodes need is up to date there: it
 # runs that build node again, and the node finds nothing to do unless the hand-on failed.
 #
+# Which runs there are (HOSTED). All of the owner's repositories share the few runners that GitHub gives the account at
+# once, and only a landing's check admits anything to main. So on a pull request the jobs run where its head is a landing's
+# branch or it carries the label HOSTED_LABEL; on any other they are skipped, which takes no runner. A push to main runs
+# them, for the caches, unless it changes documents alone (areas.DOCUMENTS); on any branch, `gh workflow run gate --ref <branch>`.
+#
 # The caches. A run on main saves them all; a run of a landing's pull request (LANDING) saves its compiler
 # stores; every other pull request restores and never saves, since what it saves serves it alone and pushes the
 # repository past GitHub's 10 GB. A run finds the caches of its own ref (a pull request's is refs/pull/<n>/merge) and
@@ -4167,7 +4778,7 @@ STORE_MB = {"build": 500, "build-sanitize": 1050, "release": 700, "sanitize": 12
 # A step's limit ends the step, and the steps after it still save; a job's limit ends the job. So a job's limit is above
 # its steps' together, with half an hour for the rest. The gate's is above the longest limit of a build job (ci/jobs.d).
 BOOTSTRAP_MINUTES = 40
-GATE_MINUTES = 170
+GATE_MINUTES = 220
 LANE_MINUTES = BOOTSTRAP_MINUTES + GATE_MINUTES + 30
 # Every step about a cache. The two that restore what the bootstrap and the setup install from have no limit: cut off
 # midway, they would leave a package that looks whole.
@@ -4201,6 +4812,10 @@ def heads_match(heads: str) -> str:
 
 
 LANDING = heads_match(LANDING_HEADS)
+HOSTED_LABEL = "hosted"  # read at a pull request's push, not when it is given: every label would start a run, over the one under way
+# A hosted job's `if`. GitHub's own `branches` filter of a pull_request trigger reads the base, never the head.
+HOSTED = (f"github.event_name != 'pull_request' || ({LANDING}) "
+          f"|| contains(github.event.pull_request.labels.*.name, '{HOSTED_LABEL}')")
 HANDOFF = "$RUNNER_TEMP/handoff"
 # The hand-on goes as this many artifacts, which download-artifact fetches at once: one stream of
 # the sanitizer build's 3.2 GB took a shard 1 to 8 minutes while its siblings took one (runs
@@ -4221,7 +4836,7 @@ WORKFLOW_ON = [
     "  pull_request:",
     "  push:",
     "    branches: [main]",
-    "    paths-ignore: ['docs/**']",
+    "    paths-ignore: [" + ", ".join(f"'{x}**'" if x.endswith("/") else f"'{x}'" for x in areas.DOCUMENTS) + "]",
     "  workflow_dispatch:",
 ]
 WORKFLOW_TOP = [
@@ -4257,7 +4872,7 @@ def render_advisory(h: str, spec: dict) -> str:
         "# Generated by `tools/gate ci-workflow` from ci/hosts.toml; edit that and regenerate.",
         f"# Advisory: the hosted lanes of the role `{h}` report on a pull request and tools/land requires",
         "# none of them. Otherwise as gate.yml: the same commands an agent runs by hand, GitHub-hosted",
-        "# runners only, and the caches as there.",
+        "# runners only, on the same pull requests, and the caches as there.",
         f"name: {h}",
         *WORKFLOW_ON,
         "concurrency:",
@@ -4281,6 +4896,8 @@ def render_workflow(cfg: Config) -> str:
         "# host's lanes (ci/hosts.toml ci_lanes) together ran all of its premerge (tools/gate ci-verify).",
         "# The repository is public: no job prints its environment, and no session approves",
         "# a fork's workflow run (.doperpowers/repo-facts.md).",
+        f"# On a pull request the jobs run for a landing's branch ({LANDING_HEADS}) or under the label `{HOSTED_LABEL}`, else",
+        "# they are skipped and take no runner; on any branch by hand: gh workflow run gate --ref <branch>.",
         "# Caches: a run on main saves them, and a landing's pull request its own compiler stores beside them;",
         "# any other pull request restores main's and saves nothing (tools/lib/gate.py, \"The caches\").",
         "name: gate",
@@ -4315,12 +4932,6 @@ def setup_key(h: str, setup: str) -> str:
     return f"setup-{h}-${{{{ hashFiles('{setup}') }}}}"
 
 
-def pull_requests_if(heads: str) -> str:
-    """A job's `if`: every event but a pull request whose head branch `heads` does not match. GitHub's own
-    `branches` filter of a pull_request trigger reads the base, never the head."""
-    return f"github.event_name != 'pull_request' || ({heads_match(heads)})"
-
-
 def gate_step_env(spec: dict) -> dict[str, str]:
     env = dict(spec.get("ci_env", {}))
     if bounds := spec.get("ci_test_timeouts"):
@@ -4335,7 +4946,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         f"  {lane_job_id(h, lane)}:",
         f"    name: {h} {name}" + (f" ${{{{ matrix.shard }}}}/{n}" if n > 1 else ""),
         *([f"    needs: [{h}-{after}]"] if after else []),
-        *([f"    if: {pull_requests_if(spec['ci_pull_requests'])}"] if spec.get("ci_pull_requests") else []),
+        f"    if: {HOSTED}",
         f"    runs-on: {hosted_image(spec)}",
         f"    timeout-minutes: {LANE_MINUTES}",
         *(["    strategy:", "      fail-fast: false", "      matrix:", f"        shard: [{', '.join(map(str, range(1, n + 1)))}]"]
@@ -4433,8 +5044,8 @@ def verdict_job(h: str, spec: dict, lanes: list[dict]) -> list[str]:
         f"  premerge-{h}:",
         f"    name: premerge ({h})",
         f"    needs: [{', '.join(lane_job_id(h, x) for x in lanes)}]",
-        "    # a lane that failed or was skipped fails it, by name; only a cancelled run skips it",
-        "    if: ${{ !cancelled() }}",
+        "    # a lane that failed or was skipped fails it, by name; only a cancelled run, or one that runs no lane, skips it",
+        f"    if: ${{{{ !cancelled() && ({HOSTED}) }}}}",
         f"    runs-on: {spec['ci']}",
         "    timeout-minutes: 20",
         "    steps:",
@@ -4740,6 +5351,9 @@ def main(argv=None) -> int:
                    help="premerge only: sync the exact (clean, pushed) HEAD and set commit statuses on GitHub")
     p.add_argument("--landing", action="store_true",
                    help="a landing's own trial: its jobs go ahead of every other run's (--post implies it)")
+    p.add_argument("--all-tests", action="store_true",
+                   help="run also the tests left out because nothing they read has changed since they passed on that "
+                        "machine (ci/unchanged.toml)")
     p.add_argument("-v", "--verbose", action="store_true", help="stream job output")
     p.set_defaults(fn=cmd_run)
     p = sub.add_parser("exec", help=argparse.SUPPRESS)
@@ -4753,6 +5367,10 @@ def main(argv=None) -> int:
     p.add_argument("--landing", action="store_true")
     p.add_argument("--epoch", type=int, default=1)  # the driver's attempt at the run (detach_node)
     p.add_argument("--seq", type=int, default=0)  # and its start on the machine
+    p.add_argument("--shard", default="")  # K/N: this part of its suites (take_shares)
+    p.add_argument("--of", default="")  # the role whose entries it runs, when not --host's
+    p.add_argument("--all-tests", action="store_true")
+    p.add_argument("--changed")  # the areas the change under test touches (tools/lib/areas.py)
     p.add_argument("--detach", action="store_true")  # start it detached, and return (detach_node)
     p.add_argument("--detached", action="store_true")  # the detached node itself (exit_detached)
     p.set_defaults(fn=cmd_exec)
@@ -4776,6 +5394,10 @@ def main(argv=None) -> int:
     p = sub.add_parser("queue", help="what runs on a host's machine, what waits, and how long each could still wait")
     p.add_argument("host")
     p.set_defaults(fn=cmd_queue)
+    p = sub.add_parser("mend", help="what a landing's mend costs: which jobs run again for a change to these paths, or for each "
+                                    "usual kind, with the minutes they took in the newest runs")
+    p.add_argument("paths", nargs="*", help="the paths that the mend changes (the default: every kind that ci/areas.toml [reads] names)")
+    p.set_defaults(fn=cmd_mend)
     p = sub.add_parser("sweep", help="list, per machine, the synced checkouts (~/c1/<name>) whose worktree is gone, "
                                      "and with --remove delete them (tools/lib/gate_sweep.py)")
     p.add_argument("targets", nargs="+", help="machines or hosts (ci/hosts.toml), or `all`; a sweep wakes them")
@@ -4786,6 +5408,7 @@ def main(argv=None) -> int:
     p.add_argument("--run-id", required=True)
     p.add_argument("--epoch", type=int)
     p.add_argument("--by", type=int)
+    p.add_argument("--idle", action="store_true")
     p.set_defaults(fn=cmd_reap)
     p = sub.add_parser("release", help=argparse.SUPPRESS)
     p.add_argument("--host", required=True)

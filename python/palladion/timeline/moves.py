@@ -230,20 +230,24 @@ class Edit:
     def _one_map(self, nodes, seed, p) -> bool:
         there, first = _Anywhere(seed, turned=True), None
         for n in nodes:
-            new = []
-            for prop in _PLACE:
-                was = there.prop(n, prop)[0]
-                new.append(_numbers(self.template(n, prop), there.leaf(n, prop, p)) if (id(n), prop) in self.values else was)
-            here, now = there.world(n, n.parent)[0], np.identity(4)
-            place, turn, (angle,), *rest = new
-            now[:3, :3] = linear_part(turn, angle, *rest)
-            now[:3, 3] = here[:3, 3] + place - there.prop(n, "translation")[0]
-            above = there.world(n.parent, None)[0]
-            m = above @ now @ np.linalg.inv(above @ here)
+            m = self.takes_to(n, there, p)
             first = m if first is None else first
-            if not np.allclose(m, first, rtol=1e-6, atol=1e-6):
+            if not same_way(m, first):
                 return False
         return True
+
+    def at(self, n, prop, there, p) -> np.ndarray:
+        """What it makes of `n`'s `prop` at progress `p`, `there` being where all stands."""
+        return _numbers(self.template(n, prop), there.leaf(n, prop, p)) if (id(n), prop) in self.values else there.prop(n, prop)[0]
+
+    def takes_to(self, n, there, p) -> np.ndarray:
+        """The map of the scene by which it takes `n` along."""
+        here, now = there.world(n, n.parent)[0], np.identity(4)
+        place, turn, (angle,), *rest = (self.at(n, prop, there, p) for prop in _PLACE)
+        now[:3, :3] = linear_part(turn, angle, *rest)
+        now[:3, 3] = here[:3, 3] + place - there.prop(n, "translation")[0]
+        above = there.world(n.parent, None)[0]
+        return above @ now @ np.linalg.inv(above @ here)
 
     def reads(self, node) -> list:
         """What it read, where it started, of the nodes it moves."""
@@ -305,6 +309,11 @@ class Edit:
     @property
     def instant(self) -> bool:
         return self.first == self.last
+
+
+def same_way(a, b) -> bool:
+    """Whether two maps of the scene are one."""
+    return np.allclose(a, b, rtol=1e-6, atol=1e-6)
 
 
 def in_order(edits) -> list:
@@ -926,7 +935,7 @@ class Moves:
 
         def over(e):
             if id(e.interval) not in held:
-                held[id(e.interval)] = _Held(compiler, e.interval, e.item.site)
+                held[id(e.interval)] = _Held(compiler, e.interval, e.item.site, e.nodes.values())
             return held[id(e.interval)]
 
         def capture(e, x, leaf=None):
@@ -1164,10 +1173,10 @@ def _runs(edits, in_turn) -> list:
 
 class _Held:
     """What moves that start after the first ones, or end before the last, read: taken over their own interval, and
-    held from its end."""
+    held from its end. `moves`: the nodes they move."""
 
-    def __init__(self, compiler, interval, site):
-        self.compiler, self.interval, self.site = compiler, interval, site
+    def __init__(self, compiler, interval, site, moves=()):
+        self.compiler, self.interval, self.site, self.moves = compiler, interval, site, tuple(moves)
         self.reads, self.of = [], {}
 
     def read(self, x):
@@ -1176,6 +1185,7 @@ class _Held:
             if i % 2 == 0:
                 self.tracker = Tracker()
                 self.tracker.site = self.site
+                self.tracker._moves = self.moves  # how they stand is what it holds, and follows nothing (`Lens.check_live`)
             self.reads.append((self.tracker, x))
             self.of[id(x)] = self.tracker.read("value", i % 2)
         return self.of[id(x)]

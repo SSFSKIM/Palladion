@@ -198,6 +198,10 @@ class OpenedScene {
 
   /// Whether something of the scene may lie in the 3D pass, at whatever frame: a surface, or content on a plane in the world.
   bool draws_3d() const;
+  /// The same of the scene or of a view that it shows, or of one in that.
+  bool shows_3d() const;
+  /// This scene's package and those of its views, each once: another scene's among them (package.fbs View.shot).
+  std::vector<const schema::ScenePackage*> packages() const;
   /// Whether a layer may stand in the world, at whatever frame; and whether one does at `frame`. What such a layer is
   /// smeared by is the shutter, though the frame's overlay has one step.
   bool has_world() const;
@@ -276,9 +280,10 @@ struct WorkerOptions {
   /// The scene's light as what follows all of it wants it: a sky gives all of its own, and there is no fill, neither what
   /// stands for light that surfaces send on nor one that an author states.
   bool all_light = false;
-  /// What drawing a layer must take, in readings of one that covers the frame (layers.h), before it is kept. For the tests
+  /// What drawing a layer must take, in readings of one that covers the frame (layers.h), before it is kept among draws that
+  /// aren't; where none is left beside it, less is enough. For the tests
   /// of what a layer is, which ask less; a frame's keys don't name it.
-  double layer_least = 5;
+  double layer_least = 9;
 };
 
 /// What a worker did, counted since it was made.
@@ -373,6 +378,9 @@ struct WorkerCounts {
 
 class Worker {
  public:
+  /// A single view between two poses asks for the shader's numbers there, not an interpolation of
+  /// their binary words. Other readers, including frame effects and textures, keep their own times.
+  enum class Shade { AtSteps, AtMiddle };
   explicit Worker(std::shared_ptr<const OpenedScene> scene, const WorkerOptions& options = {});
   ~Worker();
   Worker(Worker&&) noexcept;
@@ -389,7 +397,11 @@ class Worker {
   /// `layers`, and so are those of the other pictures of the same layer.
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                    ir::Diagnostics& diagnostics, bool layers = false, bool cards = false,
-                                                   std::span<const ir::Hash> drawn = {});
+                                                   std::span<const ir::Hash> drawn = {}, Shade shade = Shade::AtSteps);
+
+  /// Whether a surface or volume may take different shader numbers within this frame's shutter,
+  /// even if the moments already described happen to agree.
+  bool shading_varies(std::int64_t frame, const eval::Shutter& shutter);
 
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not
