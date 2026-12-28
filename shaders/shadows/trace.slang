@@ -535,11 +535,26 @@ CastPoint pointAt(ShadowFrame* f, uint table, uint k, Spot s) {
 #endif
     return a;
 }
+// Whether no point of a lamp is under the surface's horizon, nor turned from it.
+bool seesAll(CastLamp l, Spot s) {
+    const float3 normal = s.normal * sideTo(l, s), to = l.at - s.at;
+    if (l.kind == kCastBall) return dot(to, normal) > l.halfU * 1.0001;
+    const float2 rise = float2(dot(l.u, normal) * l.halfU, dot(l.v, normal) * l.halfV);
+    if (l.kind == kCastSun) return -dot(l.away, normal) > length(rise) + 1e-4;
+    const float leaves = dot(to, l.away);
+    return dot(to, normal) > (abs(rise.x) + abs(rise.y)) * 1.0001 && (l.kind == kCastTwoSided ? leaves != 0.0 : leaves < 0.0);
+}
 // Point k of the pattern, or the next of its run that the surface can see: a lamp half under a surface's horizon leaves
 // some pixels no point of their own, and "nothing asked" must not count as light.
 CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
-    const uint table = pointsFor(castLamp(f, 0u, lamp));
+    const CastLamp still = castLamp(f, 0u, lamp);
+    const uint table = pointsFor(still);
     CastPoint a = pointAt(f, table, k, s);
+#ifdef MOVES
+    if (f->turning == 0u && s.mover == 0u && seesAll(still, s)) return a;
+#else
+    if (f->turning == 0u && seesAll(still, s)) return a;
+#endif
     for (uint q = 1; q < 16; ++q) {
         float far, weight;
         const Spot then = spotThen(f, s, momentOf(a));
