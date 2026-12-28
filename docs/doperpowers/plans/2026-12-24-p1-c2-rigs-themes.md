@@ -276,6 +276,17 @@ Found while time of its own was tested (2026-12-25) and while heads were put on 
 | The lint `JUMPS` on what moves fast in a layer on twos | Warns though all is right | A false warning |
 | `pld-scene describe --digests` on a package with a form | Aborts | A tool for us alone |
 
+Found while drawn figures took over feelings and the walks of the solid ones (2026-12-28):
+
+| What | Now | Why left |
+|---|---|---|
+| A swallow of a drawn face | Seen on the lips, the chin and the lids, and hardly in the throat | The neck is one drawing, and nothing in it goes up and down |
+| A look through what the eyes are on (`dazed`) | Does nothing on drawn eyes | Two irises would have to part |
+| An act that goes past a turn at which two views of a head change | The change is seen, and seen again as it comes back | A head is held in its last view only; say a turn that lies clear of the change |
+| A body whose chest is turned by itself and leans on something | The face of what it leans on is had by the turn of the whole figure | A part turned for itself and resting at once has not been met |
+| A figure of several sides that lands (`lands=`) with what hangs on it | Refused by name | A chain that comes down on it is worked out in one plane |
+| `.points` of a side that is bent | One cubic fitted to what is drawn as many | For reading, not for drawing |
+
 ## Open
 
 - Nothing. How far the usual walk is exaggerated is decided (the owner, 2026-12-24): "Between (Recommended)", natural pushed to about 1.3 times, and "Also let the scene author be able to choose. We'll need broad ranges of expresions". So `USUAL` is the default, every manner can be pushed or mixed, and there are fourteen manners of walking and twenty-five expressions of a face to begin from.
