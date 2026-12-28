@@ -292,6 +292,14 @@ def as_point(v, what: str = "a point"):
     return point(comps)
 
 
+def as_middle(v, what: str):
+    """`v` as the point that a round thing is made about, `what(v, ...)`: a number there is most likely its size."""
+    if is_expr(f := fold(v)) or isinstance(f, (int, float, np.integer, np.floating)):
+        said = f._shown() if is_expr(f) else f"{f:g}"
+        raise TypeError(f"P.{what}({said}): the first is where its middle is, a point. How large it is is radius={'...' if is_expr(f) else said}")
+    return as_point(v, f"{what}'s middle")
+
+
 def constant(v, what: str) -> float:
     """A number the arithmetic needs as one (a factor, an angle): a constant
     expression folds; a varying one raises root I1's diagnostic at the author's line."""

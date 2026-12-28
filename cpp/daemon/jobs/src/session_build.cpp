@@ -17,11 +17,9 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <random>
 #include <chrono>
 #include <filesystem>
 #include <string>
@@ -36,6 +34,7 @@
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
+#include "bake_progress.h"
 #include "hang_report.h"
 #include "opened_packages.h"
 #include "publish_order.h"
@@ -60,21 +59,6 @@ T get(const std::uint8_t*& at) {
   std::uint64_t v = 0;
   for (std::size_t i = 0; i < sizeof(T); ++i) v |= std::uint64_t(*at++) << (8 * i);
   return static_cast<T>(v);
-}
-
-
-// A name of this job's own for the staged package, beside `out` (so the rename that publishes
-// stays on one file system): this process, a counter and a random word.
-fs::path staging_path(const fs::path& out) {
-  static std::atomic<std::uint64_t> counter{0};
-  static const std::uint64_t salt = [] {
-    std::random_device rd;
-    return (std::uint64_t{rd()} << 32) ^ rd();
-  }();
-  char name[96];
-  std::snprintf(name, sizeof name, ".pld-stage.%d.%llu.%016llx", static_cast<int>(::getpid()),
-                static_cast<unsigned long long>(counter.fetch_add(1)), static_cast<unsigned long long>(salt));
-  return out.parent_path() / name;
 }
 
 // Whether `s` is UTF-8 with no NUL: a refusal's name goes into a Result's message as text.
@@ -259,6 +243,7 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
   ir::Diagnostics d;
   std::optional<ir::BuiltPackage> built;
   std::vector<std::pair<std::string, double>> stage_seconds;
+  std::vector<BakeState> bakes;
   try {
     if (hook) {
       ir::Diagnostics hd;  // the build reports the wire's refusals itself
@@ -266,8 +251,9 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     }
     BuildOptions o;
     o.threads = r.threads();
-    o.blob_root = q.roots.blobs;
+    o.blob_root = q.roots.blobs, o.kept_light = &kept_sent_light();
     o.stage_seconds = &stage_seconds;
+    o.bakes = &bakes;
     const HangReport hang(q.hung);
     built = build_package(q.resources[0], d, o);
   } catch (const RebuildAsked& asked) {
@@ -311,8 +297,10 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     try {
       const bool published = publish_in_order(q.arrival, out, [&] {
         session.check_open();
+        const auto put = OpenedPackages::file_at(staged);
         if (!ir::move_over(staged, out))
           throw JobError("writing " + out.string() + ": cannot rename " + staged.string() + " to it: " + std::strerror(errno));
+        opened_packages().written(out, put, opened);
       });
       if (!published) {
         ::unlink(staged.c_str());
@@ -336,7 +324,9 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     ph = fbb.CreateString(built->package_hash.hex());
     ih = fbb.CreateString(built->ir_hash.hex());
   }
+  const auto progress = detail::progress_of(fbb, bakes);
   W::BuildReplyBuilder br(fbb);
+  br.add_bakes(progress);
   br.add_outcome(oc);
   br.add_stages(stages);
   if (built) {

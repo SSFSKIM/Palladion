@@ -128,3 +128,6 @@ add_test(NAME pld_shader_toolchain_test
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(pld_shader_toolchain_test PROPERTIES ENVIRONMENT_MODIFICATION
   "PATH=path_list_prepend:${PALLADION_ENV_VULKAN_SDK}/bin;PATH=path_list_prepend:${PALLADION_ENV_SLANG_DIR}/bin")
+
+# No kernel over 2.5 MB of SPIR-V but those that large_kernels.toml names, in the whole build's own modules (it runs bin/pld-gpu-entries).
+add_test(NAME pld_shader_kernel_sizes COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/kernel_sizes.py" "${CMAKE_BINARY_DIR}")

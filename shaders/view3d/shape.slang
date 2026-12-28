@@ -26,6 +26,8 @@ struct ShapePush {
     uint bits;
     float scale;
     uint under;
+    float ahead;  // two quarters: positive for the first view, negative for the second; zero for explicit ends
+    uint pad;
     DescriptorHandle<Texture2D<float2>> nearest;
     DescriptorHandle<Texture2D<uint2>> given;
 };
@@ -42,7 +44,7 @@ struct ShapePush {
     uint under;    // of the layer under the nearest surfaces: not where the draw is a pixel's nearest, which `nearest` has (1) or `given` (2)
     float ahead;   // not 0: `from` and `to` are half the shutter apart, and the ends so much of their way before `now` and after it
     uint none;
-    DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw
+    DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw, below 0 where its samples differ
     DescriptorHandle<Texture2D<uint2>> given;     // in y, one more than its thingOf (moved.slang)
 };
 #endif
@@ -70,15 +72,77 @@ float4 ended(float3 p, float4 rows[4]) {
     return float4(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q), dot(rows[3], q));
 }
 #ifdef SHAPE_COPIES
-// Where a place puts a point, from the origin; false where the copy is not there at that step.
+// The axes of the same two sides, without their lengths. A child can be flat, or reflected.
+// Its stretch is not lost: we only use the basis to find the turn between the two placements.
+struct Axes { float3 x, y, z; };
+Axes axesOf(Place a) {
+    Axes o;
+    o.x = float3(a.turn[0], a.turn[1], a.turn[2]);
+    o.y = float3(a.turn[3], a.turn[4], a.turn[5]);
+    o.z = float3(a.turn[6], a.turn[7], a.turn[8]);
+    return o;
+}
+float3 corner(Axes a, float3 p) { return a.x * p.x + a.y * p.y + a.z * p.z; }
+float3 centre(Place a) {
+    precise float3 high = float3(a.high[0], a.high[1], a.high[2]) - g.ends->originHigh;
+    precise float3 low = float3(a.low[0], a.low[1], a.low[2]) - g.ends->originLow;
+    precise float3 middle = high + low;
+    return middle;
+}
+float sq(float3 p) { return dot(p, p); }
+bool basis(inout Axes a, float3 normal) {
+    if (!(sq(normal) > 0.0)) return false;
+    a.x = normalize(a.x);
+    a.z = normalize(normal);
+    a.y = cross(a.z, a.x);
+    return true;
+}
+// Unit quaternion for the shorter turn, from the trace and skew part of B A^T. At half
+// a revolution those both vanish, but the axis itself is fixed by the turn.
+float4 turnOf(Axes a, Axes b) {
+    const float4 still = float4(0, 0, 0, 1);
+    if (all(a.x == b.x) && all(a.y == b.y) && all(a.z == b.z)) return still;
+    float3 n = cross(a.x, a.y), m = cross(b.x, b.y);
+    if (!(min(sq(n), sq(m)) > 0.0)) {
+        n = cross(a.x, a.z), m = cross(b.x, b.z);
+        if (!(min(sq(n), sq(m)) > 0.0)) {
+            a.x = a.y, b.x = b.y;
+            n = cross(a.x, a.z), m = cross(b.x, b.z);
+        }
+    }
+    if (!basis(a, n) || !basis(b, m)) return still;
+    const float3 v = cross(a.x, b.x) + cross(a.y, b.y) + cross(a.z, b.z);
+    const float w = 1.0 + dot(a.x, b.x) + dot(a.y, b.y) + dot(a.z, b.z);
+    if (w > 1e-6) return normalize(float4(v, w));
+    float3 axis = a.x + b.x;
+    if (sq(axis) < sq(a.y + b.y)) axis = a.y + b.y;
+    if (sq(axis) < sq(a.z + b.z)) axis = a.z + b.z;
+    return float4(normalize(axis) * (dot(axis, v) < 0.0 ? -1.0 : 1.0), 0.0);
+}
+float3 turn(float3 p, float3 axis, float w) {
+    return p + 2.0 * cross(axis, cross(axis, p) + w * p);
+}
+// Only for views a half-shutter apart. Centre each span on its own view. First undo the
+// relative rotation to measure growth, then rotate by half the angle either way. The
+// origin moves in a straight line, as in scene::Between for an ordinary draw.
+void quarter(Place a, Place b, float3 p, out float3 from, out float3 to) {
+    const Axes l = axesOf(a), r = axesOf(b);
+    const float4 q = turnOf(l, r);
+    const float3 x = corner(l, p), y = corner(r, p);
+    const bool first = g.ahead > 0.0;
+    const float3 own = first ? x : y;
+    const float3 growth = .5 * (first ? turn(y, -q.xyz, q.w) - x : y - turn(x, q.xyz, q.w));
+    const float4 h = normalize(q + float4(0, 0, 0, 1));
+    const float3 here = first ? centre(a) : centre(b), shift = .5 * (centre(b) - centre(a));
+    from = here - shift + turn(own - growth, -h.xyz, h.w);
+    to = here + shift + turn(own + growth, h.xyz, h.w);
+}
+
 bool placed(Place* places, uint place, float3 p, inout float3 to) {
     const Place at = places[place];
-    float3 x = float3(at.turn[0], at.turn[1], at.turn[2]), y = float3(at.turn[3], at.turn[4], at.turn[5]), z = float3(at.turn[6], at.turn[7], at.turn[8]);
-    if (all(x == 0.0) && all(y == 0.0) && all(z == 0.0)) return false;
-    precise float3 high = float3(at.high[0], at.high[1], at.high[2]) - g.ends->originHigh;
-    precise float3 low = float3(at.low[0], at.low[1], at.low[2]) - g.ends->originLow;
-    precise float3 middle = high + low;
-    to = x * p.x + y * p.y + z * p.z + middle;
+    const Axes a = axesOf(at);
+    if (all(a.x == 0.0) && all(a.y == 0.0) && all(a.z == 0.0)) return false;
+    to = corner(a, p) + centre(at);
     return true;
 }
 [shader("vertex")]
@@ -96,7 +160,8 @@ Corner vsShape(uint v : SV_VertexID) {
     o.pos = g.ends->clip[0] * now.x + g.ends->clip[1] * now.y + g.ends->clip[2] * now.z + g.ends->clip[3];
     o.here = here(o.pos);
     float3 from = now, to = now;  // one that is not there at an end stays where the view has it
-    placed(g.from, chunk.place, p, from), placed(g.to, chunk.place, p, to);
+    if (g.ahead != 0.0) quarter(g.from[chunk.place], g.to[chunk.place], p, from, to);
+    else placed(g.from, chunk.place, p, from), placed(g.to, chunk.place, p, to);
     o.from = ended(from, g.ends->from), o.to = ended(to, g.ends->to);
     const bool mirrored = (g.now[chunk.place].word & 1u) != g.ends->mirrored;
     o.faces = chunk.draw << 2 | ((chunk.places & kFlagDoubleSided) != 0u ? 0u : mirrored ? 1u : 2u);
@@ -134,7 +199,7 @@ uint thingIn(Corner i, float code) { return drawOf(code); }
 bool shows(Corner i, bool front) {
     if (left(i, front)) return false;
     const float code = codeOf(i);
-    if (g.under == 1u && g.nearest.Load(int3(int2(i.pos.xy), 0)).y == code) return false;
+    if (g.under == 1u && abs(g.nearest.Load(int3(int2(i.pos.xy), 0)).y) == code) return false;
     return !(g.under == 2u && g.given.Load(int3(int2(i.pos.xy), 0)).y == thingIn(i, code) + 1u);
 }
 [shader("fragment")]

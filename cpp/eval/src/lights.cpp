@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <numbers>
 #include <numeric>
 #include <span>
@@ -90,8 +91,9 @@ std::array<std::array<double, 3>, 3> as_sky(std::span<const NodePrep::SkyImage::
   std::array<std::array<double, 3>, 3> out{};
   out[2] = below;
   for (std::size_t k = 0; k < 3; ++k) {
-    // Neither below 0: then all of the light is at the one, and as much of it as the mean has.
-    const double horizon = std::clamp(4 * mean[k] - 6 * up[k], 0.0, 2 * mean[k]);
+    // Overhead may come out below 0, where the horizon is more than twice as bright as the mean (a low sun's red): held at 0, an
+    // open floor would get up to 39 % more of that colour than it does. What reads the three together holds their sum at 0.
+    const double horizon = 4 * mean[k] - 6 * up[k];
     out[1][k] = horizon, out[0][k] = 2 * mean[k] - horizon;
   }
   return out;
@@ -101,7 +103,12 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   using K = S::LightKind;
   constexpr const ir::DiagnosticCode &kLines = ir::code("SURFACE_LINES_INVALID"), &kLight = ir::code("LIGHT_INVALID");
   bool ok = true;
-  std::int64_t environment = -1, sky = -1, fill = -1, automatic = -1, pictured = -1;  // the first of each
+  struct First {
+    std::int64_t environment = -1, sky = -1, fill = -1, automatic = -1, pictured = -1;
+  };
+  std::map<std::uint32_t, First> firsts;  // of each, by the Space it stands in or the scene itself
+  const std::vector<std::uint32_t> space = pkg.composition() ? spaces_of(*pkg.composition()) : std::vector<std::uint32_t>{};
+  const bool of_a_view = pkg.composition() && pkg.composition()->laid_for();  // whose own lights stand among those that it leaves out
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const auto wrong = [&](const ir::DiagnosticCode& code, const std::string& what) {
       refuse(d, code, pkg, i, what);
@@ -143,9 +150,29 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         if (!std::isfinite(w->wind())) wrong(kDensity, "is a Cloud in a wind whose direction is not finite");
         if (const S::Vec3* v = w->seed(); v && !(share(v->x()) && share(v->y()) && share(v->z()))) wrong(kDensity, "is a Cloud whose seed is not three numbers from 0 to 1");
       }
-      if (cloud_or_shader && a->detail() != 1 && a->detail() != .5 && a->detail() != .25) wrong(kDensity, "has a detail that is not 1, 0.5 or 0.25");
+      const S::GasOf* g = a->gas();
+      const bool gas = a->kind() == S::DensityKind::Gas;
+      if (gas != (g != nullptr)) {
+        wrong(kDensity, gas ? "is a Gas, and nothing says what it is made of" : "states what a Gas is made of, and is none");
+      } else if (gas) {
+        const std::uint32_t blobs = pkg.blobs() ? pkg.blobs()->size() : 0;
+        const auto box = [](const S::Vec3* p, const S::Vec3* q) { return (!p && !q) || (p && q && std::isfinite(p->x() + p->y() + p->z() + q->x() + q->y() + q->z()) && p->x() < q->x() && p->y() < q->y() && p->z() < q->z()); };
+        if (!a->covers()) wrong(kDensity, "is a Gas that covers nothing");
+        if (a->core() != S::DensityT().core) wrong(kDensity, "states a core, which a Gas does not have");
+        if (a->shader() != 0xFFFFFFFFu || a->low() || a->high()) wrong(kDensity, "is a Gas and states a shader or a box of its own");
+        if (!g->samples() || !g->samples()->size()) wrong(kDensity, "is a Gas of no moment");
+        if (g->sample_step() <= 0) wrong(kDensity, "is a Gas whose moments are " + std::to_string(g->sample_step()) + " flicks apart");
+        if (!box(g->low(), g->high())) wrong(kDensity, "is a Gas whose box is not from low to high along each axis");
+        for (std::uint32_t k = 0; g->samples() && k < g->samples()->size(); ++k) {
+          const S::GasMoment& m = *g->samples()->Get(k);
+          if (m.bricks() >= blobs) wrong(kDensity, "is a Gas, moment " + std::to_string(k) + " of which is blob " + std::to_string(m.bricks()) + ", which there is not");
+          else if (const auto* role = pkg.blobs()->Get(m.bricks())->role(); !role || role->string_view() != "field") wrong(kDensity, "is a Gas, moment " + std::to_string(k) + " of which is a blob of another role than \"field\"");
+          if (!box(m.low(), m.high())) wrong(kDensity, "is a Gas, moment " + std::to_string(k) + " of which has a box that is not from low to high along each axis");
+        }
+      }
+      if ((cloud_or_shader || gas) && a->detail() != 1 && a->detail() != .5 && a->detail() != .25) wrong(kDensity, "has a detail that is not 1, 0.5 or 0.25");
       if (const bool shader = a->kind() == S::DensityKind::Shader; !shader) {
-        if (!cloud_or_shader && (a->shader() != 0xFFFFFFFFu || a->low() || a->high() || a->detail() != 1)) wrong(kDensity, "states a shader, a box or a detail, which it does not have");
+        if (!cloud_or_shader && !gas && (a->shader() != 0xFFFFFFFFu || a->low() || a->high() || a->detail() != 1)) wrong(kDensity, "states a shader, a box or a detail, which it does not have");
       } else {
         if (!a->covers()) wrong(kDensity, "is drawn by a shader and covers nothing: the shader says what it lets through");
         if (a->core() != S::DensityT().core) wrong(kDensity, "states a core, which what a shader draws does not have");
@@ -159,6 +186,8 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!l) return;
     const K kind = l->kind();
     const std::string name = S::EnumNameLightKind(kind);
+    First alone;
+    auto& [environment, sky, fill, automatic, pictured] = of_a_view ? alone : firsts[space[i]];
     if (kind == K::Directional) {
       if (!(l->angular_size() >= 0 && l->angular_size() <= std::numbers::pi)) wrong(kLight, "is a sun whose angular_size is not from 0 to pi radians");
     } else if (l->angular_size() != ir::kSunAngularSize) {

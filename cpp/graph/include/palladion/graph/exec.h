@@ -105,6 +105,12 @@ struct Component {
   /// none, and no ids port is stored in a form with one (Registry::add_form, add_implementation).
   std::string defined_by;
   std::uint32_t samples = 1;  // Texture: a pixel's, more than one only of what a raster draws and kernels read (gpu.h, msaaRefusal)
+  /// Texture: with every smaller copy of it, each half the one before, down to one texel, which a sampler reads between.
+  /// A kernel's handle writes the first alone, so a producer fills them by copies (gpu::List::copy's level). It is read by
+  /// place and whole, as a table is by index, so a Records product may be one (types.h), of the extent that its node's type
+  /// states. Its readers find it through records: where a reader has CPU work, that is late, and is told the handle
+  /// (Fragment::late).
+  bool levels = false;
   bool operator==(const Component&) const = default;
 };
 
@@ -143,12 +149,12 @@ struct Form {
   bool operator==(const Form&) const = default;
 };
 
-/// Whether every component of a form is bytes or structures (no texture, no surface plane): the only forms a Records
-/// product is stored in or read from (types.h).
-inline bool bytes_only(const Form& f) {
+/// Whether each component of a form is bytes, structures or a texture with levels: the only forms a Records product is
+/// stored in or read from (types.h).
+inline bool read_whole(const Form& f) {
   if (f.surface || f.components.empty()) return false;
   for (const Component& c : f.components)
-    if (c.kind == gpu::SlotKind::Texture) return false;
+    if (c.kind == gpu::SlotKind::Texture && !c.levels) return false;
   return true;
 }
 
@@ -296,7 +302,8 @@ struct UseTemplate {
 /// A chunk of e units of an axis of extent E is estimated in total at dispatches * fixed + unit * e + sum over counts of
 /// coefficient * min(total, e * per unit), times dispatches for a Count::per_dispatch count, the per-unit figure being
 /// the count's worst unit where its sizes count one (Count::worst) and otherwise its average times kCostMargin
-/// (saturating). So the whole pass (e = E) totals dispatches * fixed + unit * E + every count's total (a per-dispatch
+/// (saturating). Of a count with running totals (Count::prefix) a chunk the bound cut is charged what its own units
+/// hold. So the whole pass (e = E) totals dispatches * fixed + unit * E + every count's total (a per-dispatch
 /// one times dispatches), and a pass on no axis dispatches * fixed + the same counts; its single dispatch, which the
 /// bound holds, is the same with dispatches taken as 1. A dispatch whose extent the GPU writes is estimated at the maximum its argument writer clamps to: that maximum
 /// is the count its sizes give.
@@ -398,7 +405,9 @@ inline constexpr std::string_view kTexels = "texels";
 /// An axis of its own that a pass's work divides along (the plan's Cut axis row): a range of tiles, chunks of a list,
 /// samples. Rows are not declared here: a regional implementation's passes are cut by rows (Executable::regional, L8).
 /// Its extent is the work count `extent` (Sizes::counts). The lowering cuts the pass into the fewest chunks whose
-/// estimates each stay within `dispatch_ns`, every chunk but the last a multiple of `finest` units, and each chunk is
+/// estimates each stay within `dispatch_ns`, every chunk but the last a multiple of `finest` units. They are equally long
+/// but for the last, or where a count has running totals (Count::prefix) each is as long as what it holds allows: a record
+/// callback takes its range from its Chunk, and nothing works one out from another's length. Each chunk is
 /// one record call of at most Cost::dispatches dispatches, the worst of them held to the bound, handed its range (RecordContext::chunk). A later chunk's Write of a slot is recorded as a ReadWrite, so
 /// what an earlier chunk wrote is kept. Chunks never change a byte: a pass that writes partials per chunk declares its
 /// combine, a later template of the fragment that reads them (handed the chunk count). An extent of 0 is no chunk: the
@@ -443,6 +452,9 @@ struct PassTemplate {
 /// calls the judge with this point's index. In a frame that has none of the slots (Sizes::absent) the point is not
 /// judged: no segment ends there, and what is known of its capacities stands. The other points keep their indices. Which
 /// products the frame's unit hosts is chosen before anything is sized, so there it counts as a point still.
+/// A point of the name kToldPoint has words for whoever asked for the frame: what the node found out of its own product, such as how
+/// good it is, by which the asker decides what it asks for next (loop::JobSource::told). A few kilobytes, one such point a frame.
+inline constexpr char kToldPoint[] = "told";
 struct JudgedPoint {
   std::string name;
   std::vector<std::uint32_t> readbacks;  // own Readback slots
@@ -477,6 +489,13 @@ struct Fragment {
   /// (how small a mesh's structure compacts), which says nothing of another node.
   bool node_capacities = false;
   bool cpu = false;  // it has CPU work (Executable::cpu)
+  /// Its CPU work writes the handles of these textures of its inputs, which exist only while a pass is recorded: where the
+  /// fragment says nothing, the lowering says it of every input with levels (Component::levels), by port and element. So it
+  /// runs then, as the work's first pass with a kernel is opened, and not before the graph is
+  /// recorded; every Stream slot of the work is memory of each recording's own (SlotTemplate::recorded), and the work of a
+  /// retry runs again. The lowering gives that pass a read of all it writes and names; every pass whose kernel reads one of
+  /// the textures through what was written names it like any other. In the plan's print.
+  std::optional<std::vector<SlotRef>> late;
   /// Declares its main product recyclable: private per view, so that where one work reads a list of such products a
   /// few at a time (a shutter's fold), each batch may take the storage of the batch before it once that one has been
   /// read (instance.cpp, L4's recycling rule; Unit::recycling says whether it applied, or why not). The property
@@ -553,6 +572,21 @@ struct Count {
   /// where one dispatch is held to dispatch_ns, and Cost::dispatches times in totals, as the fixed term is. Default
   /// false: charged once everywhere. Like the rest of Sizes, in no key, hash or print.
   bool per_dispatch = false;
+  /// The running totals along the axis: the units before `end` hold `total`.
+  struct Upto {
+    std::uint64_t end = 0, total = 0;
+    bool operator==(const Upto&) const = default;
+  };
+  /// Where the units differ much, what they hold one by one, so that a dense patch of the axis shortens the chunks that
+  /// lie in it and no others: the running totals of the axis on which the passes this count prices are cut (CutAxis), in
+  /// its order, with an entry for each unit that holds any, `end` the unit after it (more entries say nothing new). A
+  /// chunk is then charged what its own units hold; of a count that each dispatch does again, whose totals are those of
+  /// what one unit asks (it may share another count's), the greatest unit's. Null: as if every unit were the worst one.
+  /// Refused by name, as a Defect, since a wrong one would underprice a dispatch: totals without a `worst`, that go
+  /// back or fall, rise by more than `worst` at a unit, don't end at `total` (whose greatest rise isn't `total`, where
+  /// each dispatch does it again), or run past the axis. Only a class that holds a bound reads them
+  /// (SizeContext::dispatch_bound_ps): elsewhere they aren't counted. The lowering lets go of them once it has cut.
+  std::shared_ptr<const std::vector<Upto>> prefix = {};
   bool operator==(const Count&) const = default;
 };
 
@@ -969,6 +1003,8 @@ struct CpuContext {
   std::span<const std::span<std::byte>> stream;
   const void* frame = nullptr;
   std::uint32_t width = 0, height = 0;  // as SizeContext's
+  /// Of late work (Fragment::late): the handles of the textures it names, in its order; 0 for an absent input.
+  std::span<const std::uint64_t> handles = {};
 };
 
 /// A pointwise implementation's function, usable inside a fused form: the Slang function and its output's rounding.
@@ -1156,7 +1192,9 @@ class Pipelines {
   /// asks was tried on 2026-12-23 and made the first picture 0.15 to 0.5 s later: the compiles that it did not need held up
   /// those that it did.) What `base` has begun is
   /// shared as what it has made is, and so is what any set has that was begun from `base`, or that `base` was begun from:
-  /// whichever of them makes a pipeline, it is made once. One that the device refuses, or whose creation throws, is told
+  /// whichever of them makes a pipeline, it is made once. The last pipelines that such further sets had made are kept
+  /// when the set goes, and the next one takes those that it declares alike, of the same code: so a package that is opened
+  /// anew at each edit, whose items are others every time, waits for what is new in it. One that the device refuses, or whose creation throws, is told
   /// to who asks for it (first), and stops no other; a further set tries it again. Null only as `warm` is for a wrong
   /// base or preset. The last set of those that share a base waits, as it goes, for the creations under way and drops the
   /// rest.

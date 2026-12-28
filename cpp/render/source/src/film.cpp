@@ -137,12 +137,12 @@ FilmSource::Opened FilmSource::open(const Shot& s, const std::vector<std::int64_
   OverlayStores kept = with_.kept.outlines || asked.empty() ? with_.kept : OverlayStores::make();
   kept.refused = with_.kept.refused;
   const auto in_steps = with_.in_steps ? std::make_shared<InSteps>(with_.in_steps, s.name) : nullptr;
-  const auto source = [&](const std::vector<std::int64_t>& frames, Positions positions, std::span<const ir::Hash> keys) {
+  const auto source = [&](const std::vector<std::int64_t>& frames, Positions positions, std::span<const ir::Hash> keys, std::uint32_t beside) {
     return frames.empty() ? nullptr
                           : std::make_shared<PackageSource>(workers, frames, with_.registry, with_.preset, with_.store, with_.roots,
-                                                            ViewBounds::Whole, positions, keys, kept, plans_, with_.flat, with_.whose, in_steps);
+                                                            ViewBounds::Whole, positions, keys, kept, plans_, with_.flat, with_.whose, in_steps, beside);
   };
-  return {source(s.frames, Positions::Runs, s.keys), source(asked, Positions::Frames, {})};
+  return {source(s.frames, Positions::Runs, s.keys, 1), source(asked, Positions::Frames, {}, 2)};  // two shots in one frame of a passage share the device
 }
 
 FilmSource::Opening FilmSource::opening(std::size_t shot) {
@@ -203,11 +203,12 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
       if (out->refusal.empty()) out->refusal = frame->refusal, out->fault = frame->fault;
       continue;  // the second is described all the same: its shot is let go of after its last frame
     }
-    pictures[side] = graph::Input::of(b.graft(*frame->graph, std::uint32_t(out->contexts.size())));
-    const std::size_t first = out->contexts.size();
+    const std::size_t first = std::max(out->contexts.size(), out->neighbours.size());  // a frame beside the first's may show more views than it
+    out->contexts.resize(first);
+    pictures[side] = graph::Input::of(b.graft(*frame->graph, std::uint32_t(first)));
     out->contexts.insert(out->contexts.end(), frame->contexts.begin(), frame->contexts.end());  // its own, and those of the views in it
     flat.resize(out->contexts.size(), frame->preset != nullptr);
-    out->neighbours.resize(out->contexts.size());  // of its own alone
+    out->neighbours.resize(first + std::max(frame->contexts.size(), frame->neighbours.size()));  // of its own alone
     std::ranges::copy(frame->neighbours, out->neighbours.begin() + std::ptrdiff_t(first));
     // By the nodes' hashes, which a graft keeps; a node that both have is one, made from either's.
     out->others.insert(frame->others.begin(), frame->others.end());
@@ -235,7 +236,7 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
   const std::size_t shown = out->contexts.size();
   if (with_.flat && std::size_t(std::ranges::count(flat, true)) == shown) out->preset = with_.flat;
   for (std::size_t i = 0; i < shown && !out->preset; ++i)
-    if (flat[i]) out->contexts[i] = through_shutter(out->contexts[i], *with_.preset->table.settings);
+    if (flat[i] && out->contexts[i]) out->contexts[i] = through_shutter(out->contexts[i], *with_.preset->table.settings);
   out->refusal = plan_into(*out, b.build(), *plans_, out->preset ? *out->preset : *with_.preset, *with_.registry);
   if (!out->refusal.empty()) out->refusal = out->name + ": " + out->refusal;
   return out;

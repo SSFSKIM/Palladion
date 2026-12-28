@@ -51,7 +51,8 @@ struct KindsPush {
     [MayBeNull] uint* cards;  // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
     uint moments;
 };
-struct FilePush { Params* p; uint* kinds; uint* queue; [MayBeNull] OverlayRef* overlays; uint moments; };
+// `cards`: as KindsPush's, of tiles whose kinds were decided without them; `to` has the words with them, where they are kept.
+struct FilePush { Params* p; uint* kinds; uint* queue; [MayBeNull] OverlayRef* overlays; [MayBeNull] uint* cards; [MayBeNull] uint* to; uint moments; };
 [[vk::push_constant]] ConstantBuffer<SweepPush> forSweep;
 [[vk::push_constant]] ConstantBuffer<ClearPush> forClear;
 [[vk::push_constant]] ConstantBuffer<AgainPush> forAgain;
@@ -268,11 +269,22 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         forNeed.second[6] = 1u;
     }
     if (tile == 0u && forNeed.finished != nullptr) openTileList(forNeed.finished, 0u, 1u, countOf(forNeed.p));
-    if (tile >= countOf(forNeed.p) || !ofPicture(forNeed.p, tile)) return;
+    if (tile >= countOf(forNeed.p)) return;
+    // A clear or off-screen pane leaves no motion from which to find its second footprint.
+    // Open the swept region even in the margin, and keep its destinations from using one view.
+    bool swept = false;
+    if ((forNeed.p->flags & SWEPT) != 0u) {
+        swept = (((uint*)(forNeed.p + 1))[tile >> 5u] & (1u << (tile & 31u))) != 0u;
+        if (swept && forNeed.second != nullptr) {
+            Opening open;
+            open.at(uint2(tile % forNeed.p->tiles.x, tile / forNeed.p->tiles.x));
+        }
+    }
+    if (!ofPicture(forNeed.p, tile)) return;
     const uint layers = (forNeed.kinds[tile] & kSees) != 0u ? 2u : 1u;
     const float3 time = forNeed.p->time[0].xyz;
     Meeting meet;
-    meet.met = {float2(1e30), float2(-1e30), 0.0, false, false};
+    meet.met = {float2(1e30), float2(-1e30), 0.0, false, swept};
     for (uint layer = 0; layer < layers; ++layer) {
         meet.layer = layer;
         const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
@@ -282,13 +294,14 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     }
     const float whole = 1.0 / (time.z - time.y);  // a view's motions are over its own part of the shutter
-    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out, meet.met.changing);
+    if (meet.met.changing && (forNeed.p->flags & TIMED_PAINT) != 0u) InterlockedOr(forNeed.kinds[tile], kChanging);
+    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out, meet.met.changing, forNeed.p->unit);
     if (enough != 0u) {
         InterlockedOr(forNeed.kinds[tile], enough);
         if (enough == kHeld || layers < 2u || forNeed.finished == nullptr) return;
         // Past the way: a read's filter, what kAlike allows between the motions, and how far one that the lists take for
         // another goes from it by the shutter's end.
-        const float past = 2.0 + kAlike + forNeed.p->tolerance * whole * max(time.x, 1.0 - time.x);
+        const float past = 2.0 + kAlike * forNeed.p->unit + forNeed.p->tolerance * whole * max(time.x, 1.0 - time.x);
         Finishing finish;
         for (uint layer = 0; layer < layers; ++layer) {
             const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
@@ -340,6 +353,18 @@ bool bareAt(Params* p, OverlayRef* overlays, uint moments, uint tile) {
     }
     return true;
 }
+// The `i`th tile of the picture in blocks of 8 by 8 tiles. The lists have the tiles in the order in which they are filed, and are drawn in it. In whole
+// rows those drawn at one time spread over the width of the picture, each reading the views as far off as things move: at 2160p more than
+// the card keeps at hand, and the picture's pass took a sixth longer. (Blocks of 6 gain half as much: a power of two lies as the images do in memory.)
+uint inBlocks(Params* p, uint i) {
+    static const uint kBlock = 8u;
+    const uint2 of = p->tiles;
+    if (i >= of.x * of.y) return i;
+    const uint row = i / (kBlock * of.x), high = min(kBlock, of.y - row * kBlock);
+    const uint inRow = i - row * kBlock * of.x, column = inRow / (kBlock * high), wide = min(kBlock, of.x - column * kBlock);
+    const uint inBlock = inRow - column * kBlock * high;
+    return (row * kBlock + inBlock / wide) * of.x + column * kBlock + inBlock % wide;
+}
 void file(Params* p, uint* queue, OverlayRef* overlays, uint moments, uint tile, uint word) {
     fileTile(queue, listOf(word, kindIn(word), bareAt(p, overlays, moments, tile)), kTileLists, countOf(p), uint2(tile % p->tiles.x, tile / p->tiles.x));
 }
@@ -347,15 +372,21 @@ void open(Params* p, uint* queue, uint tile) {
     if (tile == 0u)
         for (uint k = 0; k < kTileLists; ++k) openTileList(queue, k, kTileLists, countOf(p));
 }
+// A tile's word with what it has of the cards that are read as pictures: moment_cards.slang's CardWord, whose sixth bit says
+// that they are still, and the eighteenth that one is cut.
+uint amongCards(uint word, uint own) {
+    const uint cards = (own & (35u | 1u << 17u)) == 35u && (word & 0xffffu) == 0u ? 4u : own & 3u;
+    return (word & ~(0xfu << kKindAt)) | withCards(kindIn(word), cards) << kKindAt | (cards == 1u ? kOverCards : 0u);
+}
 // The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
 uint instantsOver(float way, uint least) { return max(uint(ceil(way / forKinds.p->apart)), min(uint(ceil(way / forKinds.p->close)), least)); }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csKinds(uint3 id : SV_DispatchThreadID) {
-    const uint tile = id.x;
+    const uint tile = inBlocks(forKinds.p, id.x);
     open(forKinds.p, forKinds.queue, tile);
     if (tile >= countOf(forKinds.p) || !ofPicture(forKinds.p, tile)) return;
-    uint word = forKinds.kinds[tile] & (kSees | kOne | kHeld | kSecond);
+    uint word = forKinds.kinds[tile] & (kSees | kOne | kHeld | kSecond | kChanging);
     const bool sees = (word & kSees) != 0u;
     bool still = false, alone = false;
     if ((word & kOne) != 0u) {
@@ -369,9 +400,8 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
             longest[k] = forKinds.lists[slotOf(forKinds.p, k, 0, 0, tile)].longest;
             if (sees) longest[k] = max(longest[k], forKinds.lists[slotOf(forKinds.p, k, 1, 0, tile)].longest);
         }
-        // Where nothing moves the picture is the first view's, so that a held shot stays as it is when something elsewhere
-        // begins to move.
-        still = max(longest[0], longest[1]) < kStill;
+        // Lines and cards need an instant in each half even if only the paint changes.
+        still = max(longest[0], longest[1]) < kStill && (word & kChanging) == 0u;
         alone = !sees && forKinds.p->views > 1u;
         const int2 lo = int2(tile % forKinds.p->tiles.x, tile / forKinds.p->tiles.x) * int(kTile), hi = lo + int(kTile);
         for (uint k = 0; k < forKinds.p->views && !still; ++k) {
@@ -384,16 +414,20 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
             word |= clamp(instantsOver(longest[k], forKinds.p->least), 1u, 255u) << (8u * k);
         }
     }
-    const uint own = forKinds.cards == nullptr ? 0u : forKinds.cards[tile];  // moment_cards.slang's CardWord, whose sixth bit says that they are still
-    const uint cards = (own & 35u) == 35u && (word & 0xffffu) == 0u ? 4u : own & 3u;
-    if (cards == 1u) word |= kOverCards;
-    word |= withCards(kindOf(word, still, alone), cards) << kKindAt;
+    word |= kindOf(word, still, alone) << kKindAt;
+    if (forKinds.cards != nullptr) word = amongCards(word, forKinds.cards[tile]);
     forKinds.kinds[tile] = word;
     file(forKinds.p, forKinds.queue, forKinds.overlays, forKinds.moments, tile, word);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFile(uint3 id : SV_DispatchThreadID) {
-    open(forFile.p, forFile.queue, id.x);
-    if (id.x < countOf(forFile.p) && ofPicture(forFile.p, id.x)) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, id.x, forFile.kinds[id.x]);
+    const uint tile = inBlocks(forFile.p, id.x);
+    open(forFile.p, forFile.queue, tile);
+    if (tile >= countOf(forFile.p)) return;
+    uint word = forFile.kinds[tile];
+    const bool shown = ofPicture(forFile.p, tile);
+    if (shown && forFile.cards != nullptr) word = amongCards(word, forFile.cards[tile]);
+    if (forFile.to != nullptr) forFile.to[tile] = word;
+    if (shown) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, tile, word);
 }

@@ -24,6 +24,7 @@
 #include "frame_keys.h"
 #include "jobs_fixture.h"
 #include "mixed.h"
+#include "opened_packages.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
@@ -89,6 +90,30 @@ TEST(Jobs, AMasterThatDrawsOneFrameAtATimeForWantOfMemorySaysSo) {
       told += q.look(kLimit, bound, ms % 500 < 20 ? 0 : 4160 * kMb, Squeeze::Time{} + std::chrono::milliseconds(ms)).has_value();
     EXPECT_EQ(told, 1) << bound;
   }
+}
+
+TEST(Jobs, AJobThatFindsNoRoomBesideOthersSaysForWhatItWaitsAndWhoHoldsIt) {
+  using namespace std::chrono_literals;
+  using palladion::daemon::jobs::detail::Crowded;
+  Crowded c;
+  const Crowded::Time t{};
+  const Crowded::Wait wait{2'100'000'000, 22'300'000'000, 24'200'000'000, std::chrono::seconds(600)};
+  int asked = 0;
+  const auto who = [&] { return ++asked, std::string("python3 (pid 41) 19.0 GB"); };
+  EXPECT_FALSE(c.look({}, who, t));
+  EXPECT_EQ(c.gave_up(), "");
+  const auto told = c.look(wait, who, t + 1s);
+  ASSERT_TRUE(told);
+  EXPECT_EQ(*told, "waits for memory: a frame needs 2.1 GB of the GPU's, and other programs hold 22.3 of its 24.2 GB (python3 (pid 41) 19.0 GB); "
+                   "it gives up 600 s after it began to wait");
+  EXPECT_FALSE(c.look(wait, who, t + 60s));
+  EXPECT_EQ(asked, 1);
+  const auto still = c.look(wait, who, t + 61s);
+  ASSERT_TRUE(still);
+  EXPECT_TRUE(still->starts_with("still waits for memory")) << *still;
+  EXPECT_EQ(c.gave_up(), "a frame needs 2.1 GB of the GPU's memory, and for 600 s other programs held 22.3 of its 24.2 GB (python3 (pid 41) 19.0 GB)");
+  EXPECT_TRUE(c.look({}, who, t + 62s));
+  EXPECT_FALSE(c.look({}, who, t + 63s));
 }
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
@@ -674,7 +699,7 @@ std::string contents(const fs::path& path) {
 }
 
 // What opens no device runs beside what does, and nothing that opens one is said not to. What an author waits to see goes
-// beside a video of the loop's; what may be a video itself takes turns with it.
+// beside a video of the loop's; what may be a video itself takes turns with it. A simulation is waited for, and makes room by itself.
 TEST(Jobs, TheLaneOfEachJob) {
   JobRegistry registry;
   register_jobs(registry);
@@ -682,15 +707,16 @@ TEST(Jobs, TheLaneOfEachJob) {
   std::map<Lane, Names> of;
   for (const std::string& name : registry.names()) {
     of[registry.find(name)->lane].push_back(name);
-    EXPECT_EQ(registry.find(name)->patient != Patient::No, registry.find(name)->lane == Lane::Device) << name;
+    EXPECT_EQ(registry.find(name)->patient != Patient::No, registry.find(name)->lane == Lane::Device && name != "bake") << name;
   }
   EXPECT_EQ(of[Lane::Processor], (Names{"blobs", "build", "dump", "lint", "motion", "storyboard"}));
   EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "meter", "pick", "sheet"}));
-  EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "render"}));
+  EXPECT_EQ(of[Lane::Device], (Names{"bake", "chunk_encode", "chunk_plan", "render"}));
 }
 
-/// A slide with an equation and a label over it, as the builder sends it.
-Bytes captioned_square(std::int64_t frames, const std::string& equation) {
+/// A slide with an equation and a label over it, as the builder sends it. `line`: both painted, the label at that line of the
+/// script, so that lint finds the one on the other and says where.
+Bytes captioned_square(std::int64_t frames, const std::string& equation, std::uint32_t line = 0) {
   et::Package p;
   const std::uint32_t sq = p.path(0, et::unit_square());
   p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
@@ -707,8 +733,11 @@ Bytes captioned_square(std::int64_t frames, const std::string& equation) {
   t.source = "about " + equation;
   t.style = std::make_unique<S::TextStyleT>(style);
   text.Set(std::move(t));
-  p.add(std::move(math), 0, "MathTex");
-  p.add(std::move(text), 0, "Text");
+  const std::uint32_t formula = p.add(std::move(math), 0, "MathTex"), caption = p.add(std::move(text), 0, "Text");
+  if (line) {
+    for (const std::uint32_t n : {formula, caption}) p.base(n, S::PropertyId::FillOpacity, et::constant({1.0}));
+    p.pkg->composition->nodes[caption]->provenance = et::at_line(line);
+  }
   const std::uint32_t slide = p.frames(frames, "slide");
   p.t().root = slide;
   p.tween(sq, S::PropertyId::Translation, slide, et::constant({-3, 0, 0}), et::constant({3, 0, 0}));
@@ -768,6 +797,18 @@ TEST(Jobs, WhatNeedsNoDeviceRunsSideBySide) {
   for (std::thread& t : threads) t.join();
 }
 
+// A package's hash is that of what it shows, without the lines of the script; what lint finds names them.
+TEST(Jobs, FindingsOfOnePictureNameTheLinesOfTheScriptThatAsks) {
+  Daemon daemon;
+  std::map<std::string, std::string> first = edit(daemon, captioned_square(180, "x^2", 11)),
+                                     moved = edit(daemon, captioned_square(180, "x^2", 23));
+  EXPECT_EQ(first["build"], moved["build"]);
+  EXPECT_NE(first["lint"].find("TEXT_OVERLAP"), std::string::npos) << first["lint"];
+  EXPECT_NE(first["storyboard"].find(":11: "), std::string::npos) << first["storyboard"];
+  EXPECT_NE(moved["storyboard"].find(":23: "), std::string::npos) << moved["storyboard"];
+  EXPECT_EQ(moved["storyboard"].find(":11: "), std::string::npos);
+}
+
 // Two requests that name one path: whichever ends first, the later one's file stays, as it did when jobs ran one after
 // another. Each is answered for its own.
 TEST(Jobs, TheLatestRequestsFileStays) {
@@ -794,6 +835,17 @@ TEST(Jobs, TheLatestRequestsFileStays) {
   EXPECT_EQ(held(), second) << "the earlier request ended later";
   const std::string third = build(1003, 30);
   EXPECT_EQ(held(), third);
+  // What a build has just put there is known without reading it, and another's file isn't taken for it.
+  auto& opened = palladion::daemon::jobs::detail::opened_packages();
+  ir::Diagnostics d;
+  const auto before = opened.counts();
+  EXPECT_EQ(opened.open(out, d)->container().package_hash.hex(), third);
+  EXPECT_EQ(opened.counts().known, before.known + 1);
+  EXPECT_EQ(opened.counts().compared, before.compared);
+  fs::copy_file(out, daemon.dir / "same.pldn");
+  fs::rename(daemon.dir / "same.pldn", out);
+  EXPECT_EQ(opened.open(out, d)->container().package_hash.hex(), third);
+  EXPECT_EQ(opened.counts().compared, before.compared + 1);
 }
 
 // A reused frame is another name of the frame it repeats; a frame listed twice is already that

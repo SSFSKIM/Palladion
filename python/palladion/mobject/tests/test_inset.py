@@ -155,8 +155,8 @@ def test_what_cannot_be_is_refused():
         P.View(width=3, height=3)
     with pytest.raises(ValueError, match="bloom.*finished picture is the scene's"):
         P.View(P.Camera(bloom=1))
-    with pytest.raises(TypeError, match="P.View takes a P.Camera, or an object"):
-        P.View("shots/two.py")
+    with pytest.raises(TypeError, match="P.View takes a P.Camera, a P.Stage, an object"):
+        P.View(3)
     s = P.Scene()
     s.add(ball, P.View(P.Square(), width=3))
     s.wait(1)
@@ -233,6 +233,21 @@ def test_a_caption_fixed_to_the_frame_beside_layers(pld_ir):
     comp = composition(s)
     (_, v), = views(comp)
     assert comp.Nodes(v.Frame()).Parent() == comp.Nodes(comp.ViewGroup()).Parent()
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_a_caption_fixed_to_the_frame_beside_solids(pld_ir):
+    """No group tells what the camera moves there: it is left out by name, and shown where it is named."""
+    s = P.Scene(fps=60)
+    word = P.Dot((0, -3, 0), key="word").fix_in_frame()
+    s.add(P.Sphere(), word, P.View(width=3).to_corner(P.UR), P.View(only=word, width=3).to_corner(P.UL))
+    s.wait(1)
+    comp = composition(s)
+    at = next(i for i in range(comp.NodesLength()) if (comp.Nodes(i).Key() or b"").endswith(b"word"))
+    whole, named = (v.Sees() for _, v in views(comp))
+    assert comp.ViewGroup() == 0xFFFFFFFF
+    assert [whole.But(k) for k in range(whole.ButLength())] == [at] and whole.OnlyLength() == 0
+    assert named.ButLength() == 0 and at in [named.Only(k) for k in range(named.OnlyLength())]
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 
@@ -336,3 +351,58 @@ def test_a_view_has_an_end_only_where_its_seconds_have():
         with pytest.raises(ValueError, match=r"no end: say which seconds it shows, trim="):
             view.end
     assert P.View(width=3, trim=(2, 4)).end - 1 is not None
+
+
+# -- as a colour ---------------------------------------------------------------------------------------------------------
+def test_a_view_is_the_colour_or_the_light_of_a_thing(pld_ir):
+    s = P.Scene(fps=60)
+    ball = P.Sphere(radius=.5).shift(2 * P.LEFT)
+    s.add(ball)
+    screen = P.Box(3.2, .1, 1.8, color=P.BLACK, emission=P.ViewPaint(P.Camera(look_at=ball, distance=4), ratio=16 / 9))
+    poster = P.Circle(1, fill_color=P.ViewPaint(only=ball), fill_opacity=1).to_corner(P.UR)
+    s.add(screen, poster)
+    s.wait(1)
+    comp = composition(s)
+    found = views(comp)
+    assert len(found) == 2
+    through, = (v for _, v in found if v.Camera() != 0xFFFFFFFF)
+    assert np.isclose(through.Size().X() / through.Size().Y(), 16 / 9)
+    assert sum(v.Sees() is not None and v.Sees().OnlyLength() > 0 for _, v in found) == 1
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_a_view_of_a_stage_brings_the_stage(pld_ir):
+    s = P.Scene(fps=60)
+    cell = P.Stage(P.Sphere(radius=1))
+    s.add(P.Box(2, .1, 2, emission=P.ViewPaint(cell)))
+    s.wait(1)
+    assert len(views(composition(s))) == 1 and any(m is cell for m in s._handles)
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_a_view_may_be_read_by_an_effect_alone(tmp_path):
+    (tmp_path / "look.slang").write_text("""import palladion.shader;
+struct Look : IFrameEffect {
+    struct Params { Tex2D other; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(lerp(c.rgb, p.other.Load(int3(at.pixel, 0)).rgb, .5), c.a); }
+};
+""")
+    s = P.Scene(fps=60)
+    dot = P.Dot()
+    s.add(dot, P.Square())
+    s.camera.add_effects(P.ShaderEffect(tmp_path / "look.slang", "Look", other=P.ViewPaint(only=dot)))
+    s.play(dot.animate.shift(P.UP), run_time=.2)
+    comp = composition(s)
+    (_, view), = views(comp)
+    assert view.Sees().OnlyLength() == 1
+
+
+def test_what_a_painted_view_is_not():
+    with pytest.raises(DiagnosticError, match="nothing else of it yet"):
+        P.Sphere(roughness=P.ViewPaint())
+    with pytest.raises(ValueError, match="own colours"):
+        P.ViewPaint(color=P.RED)
+    with pytest.raises(ValueError, match="no pixels of its own"):
+        P.ViewPaint(pixelated=True)
+    with pytest.raises(ValueError, match="ratio"):
+        P.ViewPaint(P.Camera(), ratio=0)

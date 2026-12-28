@@ -2,6 +2,7 @@
 // of each, for the tests on a device and on the trace.
 #pragma once
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -113,11 +114,12 @@ struct PicturesWorld {
   std::optional<graph::ResolvedPreset> preset;
   schema::PresetSettingsT settings;
   DrawnNow now = std::make_shared<std::shared_ptr<const DrawnLayers>>();
+  std::function<void(const graph::Instance&, const FrameData&)> look;  // of each run, once it is instantiated
 
-  PicturesWorld(gpu::Device& d, const Options& options, bool timed = false) : device(d) {
+  PicturesWorld(gpu::Device& d, const Options& options, bool timed = false, std::vector<std::pair<std::string, uint64_t>> tuning = {}) : device(d) {
     graph::Registry r;
     graph::register_graph_tuning(r);
-    register_layer2d(r);
+    register_layer2d(r, options);
     register_layers2d(r, options);
     register_pictures_check(r, now);
     std::string error;
@@ -130,10 +132,11 @@ struct PicturesWorld {
     auto p = graph::builtin_preset("preview", *reg);
     if (!p) throw std::runtime_error("no preview preset");
     p->settings->shutter_steps = 1, p->settings->output_width = 16, p->settings->output_height = 16;
-    if (timed) {
+    if (timed) tuning.emplace_back("timed", 1);
+    for (const auto& [name, value] : tuning) {
       if (!p->tuning) p->tuning = std::make_unique<schema::TuningT>();
       auto t = std::make_unique<schema::TuningEntryT>();
-      t->name = "timed", t->value = 1;
+      t->name = name, t->value = value;
       p->tuning->entries.push_back(std::move(t));
     }
     settings = *p->settings;
@@ -167,6 +170,8 @@ inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const Dr
   empty.view(view);
   const auto frame = empty.finish();
   regions::Producers producers;
+  if (!store) store = std::make_shared<LayerStore>();
+  store->draw_on(w.device.deviceClass());
   producers.layers = LayerData::make(drawn->contents(), store);
   producers.coverage = FrameData::make(frame, nullptr, nullptr, nullptr, LightSteps::Cpu, nullptr, nullptr, nullptr, drawn);
   const regions::FrameContext context(frame, w.settings, resources, producers);
@@ -190,6 +195,7 @@ inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const Dr
   if (room) room_for_layers(ic, room);
   const auto in = graph::instantiate(ic);
   if (!in.instance) return out.error = in.error, out;
+  if (w.look) w.look(*in.instance, *producers.coverage);
   for (const graph::Work& work : in.instance->works)
     if (work.implementation.starts_with("coverage2d.layers")) out.member = work.implementation;
   if (!run) return out;

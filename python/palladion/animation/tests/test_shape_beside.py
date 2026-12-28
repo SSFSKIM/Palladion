@@ -526,7 +526,7 @@ def test_a_change_that_begins_in_a_pose_of_the_moment_is_refused(film, over) -> 
 
 
 @pytest.mark.parametrize("also", (lambda h: P.Rotate(h, P.PI / 2), lambda h: h.animate.scale(2)), ids=("turn", "size"))
-def test_parts_that_go_one_after_the_other_beside_a_turn_are_refused_and_one_part_is_right(film, also) -> None:
+def test_parts_that_go_one_after_the_other_come_to_where_the_line_reads_them_beside_a_turn(film, also) -> None:
     s, a = P.Scene(fps=10), sq(0., s=.5)
     s.play(P.Transform(a, sq(0., 2., s=.5), lag_ratio=.4), also(a))
     assert np.allclose(a.get_center(), [0, 2, 0])
@@ -535,6 +535,14 @@ def test_parts_that_go_one_after_the_other_beside_a_turn_are_refused_and_one_par
     assert np.allclose([x0 + x1, y0 + y1], [0, 4], atol=1e-6)
 
     s, h = P.Scene(fps=10), P.VGroup(sq(0.), sq(1.))
+    s.play(P.Transform(h, P.VGroup(sq(0., 2.), sq(1., 2.)), lag_ratio=.4), also(h))
+    assert np.allclose(h.get_center(), [.5, 2, 0])
+    ev = film(s)
+    its = np.array(boxes(ev, last(ev), h))
+    assert np.allclose([its[:, 0].min() + its[:, 2].max(), its[:, 1].min() + its[:, 3].max()], [1, 4], atol=1e-6)
+
+    s, h, v = P.Scene(fps=10), P.VGroup(sq(0.), sq(1.)), P.ValueTracker(0.)
+    h[0].always.set_x(v.value)
     s.play(P.Transform(h, P.VGroup(sq(0., 2.), sq(1., 2.)), lag_ratio=.4), also(h))
     with pytest.raises((DiagnosticError, SceneInvalid), match="Leave out lag_ratio"):
         s.to_wire()
@@ -615,3 +623,110 @@ def test_what_lies_about_a_target_begins_where_that_will_stand(film) -> None:
         its = {i for i, *_ in ink(ev, f, a, b)}
         seen += [box(p) for i, p, _ in ink(ev, f) if i not in its]
     assert np.allclose(seen[-1], [-1.6, .4, -.4, 1.6], atol=1e-5)  # drawn out by then
+
+
+def last_with_and_without(film, plays) -> list:
+    """What is seen at the end, by `plays(whether the accent plays)`: `(a scene, its plays)`."""
+    out = []
+    for accent in (True, False):
+        s, its = plays(accent)
+        s.play(*its)
+        ev = film(s)
+        out.append([np.concatenate([np.ravel(corners(p)[:, :2]), look[:9]]) for _, p, look in ink(ev, last(ev))])
+    assert len(out[0]) == len(out[1])
+    return out
+
+
+@pytest.mark.parametrize("sizes", ((2, 1, 2), (3, 2, 3), (2, 1, 1), (1, 2, 1), (3, 1, 2)))
+@pytest.mark.parametrize("begins", (0., .1, .3))
+def test_an_opacity_for_the_moment_leaves_parts_that_go_and_come_as_the_last_target_has_them(film, sizes, begins) -> None:
+    """Over two changes that overlap, the first of which loses a part that the second takes up again."""
+    def plays(accent):
+        a, b, c = (P.VGroup(*(sq(1.5 * k, color=(P.RED, P.GREEN, P.BLUE)[k], fill_opacity=o) for k in range(n)))
+                   for n, o in zip(sizes, (1., .5, .6)))
+        s = P.Scene(fps=10)
+        s.add(a)
+        t = P.Transform(a, b, rate_func=linear)
+        its = [t, P.Transform(a, c, run_time=.6, rate_func=linear).at(t.start + .2)]
+        if accent:
+            its.append(a.animate(rate_func=P.there_and_back, run_time=.3).set_opacity(.2).at(t.start + begins))
+        return s, its
+
+    assert np.allclose(*last_with_and_without(film, plays), atol=1e-6)
+
+
+def test_an_accent_over_a_paint_that_ends_leaves_the_next_change_its_paint(film) -> None:
+    def plays(accent):
+        s, a = P.Scene(fps=10), sq(0., color=P.RED, fill_opacity=1)
+        s.add(a)
+        t = P.Transform(a, ci(0., color=P.BLUE, fill_opacity=1), run_time=.6)
+        its = [t, P.Transform(a, sq(1., color=P.PURPLE, fill_opacity=1), run_time=.6).at(t.start + .4),
+               a.animate(run_time=.4).set_color(P.GREEN)]
+        return s, [*its, P.Indicate(a, 1, run_time=.8)] if accent else its
+
+    assert np.allclose(*last_with_and_without(film, plays), atol=1e-6)
+
+
+def test_a_gradient_that_shows_one_colour_is_what_a_part_becomes(film) -> None:
+    s, a = P.Scene(fps=10), sq(0., fill_opacity=1, fill_color=[P.RED, P.GREEN])
+    s.add(a)
+    s.play(P.Transform(a, P.VGroup(ci(0., fill_opacity=1), sq(2., fill_opacity=1, fill_color=[P.BLUE] * 3))), run_time=.3)
+    assert np.allclose(fills(ev := film(s), last(ev))[1, :3], rgb(P.BLUE), atol=1e-6)
+
+
+@pytest.mark.parametrize("numbers", ((2, 2, 3, 2), (2, 3, 2, 2), (2, 2, 3, 0), (0, 2, 3, 2)))
+@pytest.mark.parametrize("sizes", ((2, 1, 2, 1), (1, 3, 3, 1)))
+@pytest.mark.parametrize("edit", (False, True))
+def test_parts_of_gradients_of_other_numbers_of_colours_become_one_another_in_turn(film, numbers, sizes, edit) -> None:
+    def thing(size, number):
+        its = [sq(1.5 * k, fill_opacity=1, fill_color=[P.RED, P.GREEN, P.BLUE][:number] if number and k == size - 1 else P.YELLOW)
+               for k in range(size)]
+        return P.VGroup(*its) if size > 1 else its[0]
+
+    s, (a, b, c, d) = P.Scene(fps=10), map(thing, sizes, numbers)
+    alone = P.Scene(fps=10)
+    alone.add(d.copy())
+    want = [look for *_, look in ink(film(alone), 0)]
+    s.add(a)
+    s.play(P.ReplacementTransform(a, b), run_time=.2)
+    s.play(P.Transform(b, c), run_time=.2)
+    s.play(P.ReplacementTransform(b, d, run_time=.2), *([P.Indicate(b, 1, run_time=.2)] if edit else []))
+    ev = film(s)
+    assert np.allclose([look for *_, look in ink(ev, last(ev))], want, atol=1e-6)
+
+
+def test_moves_at_once_beside_a_change_in_a_layer_follow_no_point_of_the_shape(film) -> None:
+    s, a, b = P.Scene(fps=10), P.Triangle(), ci(1.)
+    s.add(P.Layer(a).scale(1.5))
+    t = P.Transform(a, b)
+    s.play(t, a.animate.next_to(P.ORIGIN, P.UP), P.Wiggle(a, run_time=.8).at(t.start + .1))
+    film(s)
+
+
+def _dots(*at) -> P.VGroup:
+    return P.VGroup(*(P.Circle(radius=.5, fill_opacity=1, stroke_width=0).shift(x * P.RIGHT + y * P.UP) for x, y in at))
+
+
+@pytest.mark.parametrize("how", ["plain", "lagged", "at once", "in a layer", "a line"])
+@pytest.mark.parametrize("target, ends", [
+    ([(3, 2), (5, 2)], [(-2, 2), (5, 2)]),
+    ([(-1, 2), (1, 2)], [(-2, 2), (1, 2)]),  # its middle stays where it was
+])
+def test_a_part_that_a_value_places_on_one_axis_stays_there_and_goes_with_the_target_on_the_other(
+        how, target, ends, release, tmp_path, pld_ir) -> None:
+    s, v, a = P.Scene(fps=10), P.ValueTracker(-2), _dots((0, 0), (2, 0))
+    a[0].always.set_x(v.value)
+    s.add(P.Layer(a) if how == "in a layer" else a)
+    s.wait(.2)
+    if how == "a line":
+        a.become(_dots(*target))
+        s.wait(.4)
+    else:
+        s.play(P.Transform(a, _dots(*target), run_time=0 if how == "at once" else .4, **({"lag_ratio": .5} if how == "lagged" else {})))
+        s.wait(.4 if how == "at once" else .1)
+    s.play(v.animate.set_value(-1), run_time=.4)
+    s.wait(.4)
+    ev = run(s, tmp_path, pld_ir)
+    for frame, moved in ((6, 0), (13, 1)):
+        got = [p[:, :2].min(0) / 2 + p[:, :2].max(0) / 2 for _, p, _ in ink(ev, frame)]
+        np.testing.assert_allclose(got, [np.add(ends[0], (moved, 0)), ends[1]], atol=.01)

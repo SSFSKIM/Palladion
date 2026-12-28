@@ -79,6 +79,17 @@
 #define SHEET_GAIN 6      // the opacity times the brightness
 #define SHEET_NEAREST 7   // nearer than this none of it shows, and all from twice that on
 #define SHEET_FLAGS 8     // WORLD_IS_PLUS, WORLD_IS_MULTIPLY
+#define SHEET_IS_KEPT 1       // it is a key's picture (keys.h), in light; SHEET_FIRST is the word of the table where its KEY_WORDS begin
+#define SHEET_IS_COLOURED 2   // of one: it lets through more of one colour than of another, as PLANE_IS_COLOURED
+// How it is read: the map from the plane's pixels, (0, 0) the first one's middle, to the cells of its first part's square,
+// by three rows; then how many squares of KEY_PART_CELLS each way there are across and down; then a record each of the
+// parts, row after row: which of the products, the first of its tiles from the first square's, and its tiles.
+#define KEY_WORDS 12
+#define KEY_ACROSS 9
+#define KEY_DOWN 10
+#define KEY_PART_WORDS 4  // the product, or KEY_NONE; x and y, int; across, and down in the upper half
+#define KEY_NONE 0xffffffffu
+#define KEY_PART_CELLS 2016
 
 // What a layer is under a tile of the frame, four bits each, eight to a word: whether it shows, whether anything finer
 // than a smooth change does, and whether it hides all behind it.

@@ -23,8 +23,9 @@ namespace palladion::render::view3d {
 
 inline constexpr char kGlowLight[] = "engine.finish.source3d";
 
-/// After loop::register_finish, register_shutter_lookup's forms where a registry has them, and the engine's forms.
-void register_glow_light(graph::Registry&);
+/// After loop::register_finish, register_shutter_lookup's forms where a registry has them, and the engine's forms. `with_cards`: with what draws frames
+/// whose cards are read as pictures (ShutterOptions).
+void register_glow_light(graph::Registry&, bool with_cards = false);
 /// The node, of `seen`, for `finish`'s level and exposure.
 graph::NodeRef add_glow_light(graph::GraphBuilder&, const graph::Seen& seen, const loop::Finish& finish, schema::Look look);
 

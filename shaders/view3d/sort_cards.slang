@@ -14,7 +14,7 @@ struct SortCards {
     uint4 shown;      // tiles of the part, from and up to
     uint2 at;         // the part's first tile, from the picture's first part
     uint across;      // tiles in a row of the part
-    uint pad;
+    uint apart;       // opaque ones too are read by the pixels, and none is drawn
 };
 [[vk::push_constant]] ConstantBuffer<SortCards> g;
 
@@ -35,7 +35,7 @@ void csSortCards(uint3 t : SV_DispatchThreadID) {
         uint now = 0u;
         if (x < end) {
             const uint word = words[y * g.across + x];
-            now = (word & 7u) == LAYER_EMPTY ? 0u : (word & LAYER_OPAQUE) != 0u && !card.leans() ? 1u : 2u;  // a run has one depth
+            now = (word & 7u) == LAYER_EMPTY ? 0u : (word & LAYER_OPAQUE) != 0u && !card.leans() && g.apart == 0u ? 1u : 2u;  // a run has one depth
         }
         if (now == kind) continue;
         const uint2 at = g.at + uint2(from, y);

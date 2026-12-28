@@ -35,7 +35,11 @@ else()
   set_tests_properties(pld_gpu_core_model_smoke PROPERTIES PROCESSORS 8 ENVIRONMENT "PALLADION_ROOM_MODEL=smoke")
 endif()
 
-# A generated module holds the code the shader tool wrote, whole, and a damaged one is refused.
+# Slots that share memory: the placement, and that need and record agree on it.
+pld_test(pld_gpu_lives_test SOURCES lives_test.cpp DEPS pld_gpu_trace)
+target_compile_options(pld_gpu_lives_test PRIVATE ${_pld_gpu_prefix_map})
+
+# A generated module holds the code the shader tool wrote, whole, and a damaged one is refused; a pipeline gets its entry's part.
 pld_test(pld_gpu_packed_module_test SOURCES packed_module_test.cpp DEPS pld_gpu pld_gpu_battery_shaders)
 target_compile_options(pld_gpu_packed_module_test PRIVATE ${_pld_gpu_prefix_map})
 pld_source_paths(packed_module_test.cpp PLD_BATTERY_CODE=${CMAKE_BINARY_DIR}/shaders/gpu/pld_gpu_battery_shaders)
@@ -66,7 +70,7 @@ add_custom_command(OUTPUT "${_classic_h}"
 # M3's cases: ownership across graphs, budget, refusal and faults; and #343's named cases, whose lowered shapes are
 # asserted with no device (so the flow ctests check them on the CPU) before their bytes are compared on a GPU.
 set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp battery/steady_test.cpp battery/rate_test.cpp
-  battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp
+  battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/upload_cost_test.cpp battery/executor_test.cpp
   battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp battery/msaa_test.cpp
   battery/indexed_test.cpp battery/rays_test.cpp battery/tile_test.cpp battery/export_test.cpp battery/import_test.cpp battery/queue_memory_test.cpp)
 add_executable(pld_gpu_battery

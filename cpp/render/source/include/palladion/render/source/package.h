@@ -18,6 +18,7 @@
 #include <tuple>
 #include <vector>
 
+#include "palladion/graph/neighbours.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/residency.h"
@@ -29,6 +30,7 @@ class CpuReuse;
 class LayerStore;
 class OutlineStore;
 class PictureHistory;
+class PicturesSeen;
 class ProcessorTally;
 class SoftStore;
 namespace bin { class PathStore; }
@@ -97,6 +99,24 @@ bool has_3d(const scene::FrameDescription&);
 // Whether the frame's picture is made from those at graph::kRecordOffsets too. By its description alone, since a frame that
 // is, is named by what those show as well: where one is outside the scene, by itself in its place.
 bool reads_beside(const scene::FrameDescription&, const Blur&);
+// Which those are, of frame `frame` of the scene (graph::frames_beside).
+std::array<std::int64_t, graph::kRecordOffsets.size()> frames_beside(const scene::OpenedScene&, std::int64_t frame);
+// The set of rays of each frame's record (graph/neighbours.h): the frame's place, modulo graph::kRecordSets, in the item of the
+// timeline that it lies in, so that an edit which lengthens a pause or a play changes the pictures of no other item. What lies
+// between two items counts on from the end of the one before, and so do items shorter than kCounted: each beginning anew, a row
+// of them would show every frame under the same few sets. An edit in such a row reaches the next long one. At thirty frames
+// the four at a border, two of which may have one set, are an eighth of an item at most.
+class RecordSets final {
+ public:
+  static constexpr std::int64_t kCounted = 30;  // frames
+  explicit RecordSets(const scene::OpenedScene&);
+  std::uint32_t at(std::int64_t frame) const;
+  // Of a frame and of those at graph::kRecordOffsets from it, in their order.
+  std::array<std::uint32_t, 5> around(std::int64_t frame) const;
+
+ private:
+  std::vector<std::int64_t> from_;  // the frames that a count begins at, in order
+};
 // Whether a preset's frames read kept pictures of what stands still on the overlay, wherever a scene has it; and whether it
 // has the nodes for any kept picture, a card's or a layer's in the world.
 bool keeps_layers(const graph::ResolvedPreset&);
@@ -143,12 +163,13 @@ class SceneWorkers final {
   explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {}, Ahead ahead = {},
                         std::shared_ptr<const ir::PictureSource> footage = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
-  // The pictures of its videos (package.fbs Footage); null for a scene without, or who has no blob store: a frame that shows
-  // one then fails by name.
+  // The pictures that it has as files, and those of its videos (package.fbs Footage), where there is a blob store: a frame that
+  // shows one else fails by name.
   const std::shared_ptr<const ir::PictureSource> footage;
   const std::string name;
   // brought_by(scene), once.
   const Brought brought;
+  const RecordSets sets;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn = {});
 
  private:
@@ -184,6 +205,9 @@ class InSteps final {
   void add(const std::string& why, std::size_t steps, const std::string& frame);
   // The views of a scene that may hold more than an sRGB screen shows, in a video that goes brighter than its white.
   void white(const scene::OpenedScene& scene);
+  // The things of a frame that traced::held names, and the scene that they are of.
+  void held(std::span<const std::uint32_t> entities);
+  void scene(std::shared_ptr<const scene::OpenedScene>);
   // A warning for each reason and each such view, once.
   void tell(ir::Diagnostics&);
 
@@ -194,16 +218,21 @@ class InSteps final {
   };
   void add(const std::string& why, std::size_t steps, const std::string& shot, const std::string& frame);
   void white(const scene::OpenedScene& scene, const std::string& shot);
+  void held(std::span<const std::uint32_t> entities, const std::string& shot);
+  void scene(std::shared_ptr<const scene::OpenedScene>, const std::string& shot);
   const std::shared_ptr<InSteps> of_;
   const std::string shot_;
   std::mutex mutex_;
   std::map<std::string, Frames> why_;
   std::map<std::tuple<std::string, std::string, std::uint32_t, std::uint64_t>, std::string> white_;  // shot, file, line and entity: the node's name
+  std::set<std::pair<std::string, std::uint32_t>> held_;  // by shot
+  std::map<std::string, std::shared_ptr<const scene::OpenedScene>> scenes_;
 };
 
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
 // CPU. The one way there, for a package's frames (PackageSource) and for a description that no package gave, such as a
 // closed-form fixture's (tests/closedform.cpp). Any thread.
+class MeshSpreads;
 class FrameMaker final {
  public:
   // As PackageSource takes them, `flat` too: what it draws a frame with nothing in the 3D pass by.
@@ -222,16 +251,18 @@ class FrameMaker final {
       regions::ResourceFn resources, const Brought& brought, bool alone = false, std::uint32_t beside = 1) const;
 
   // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
-  void tell_white(const scene::OpenedScene& scene) const;
-  // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null outside the scene.
-  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const;
+  void tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const;
+  // A frame it made that has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null where
+  // frames_beside has none. `sets`: RecordSets::around the frame.
+  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames,
+                                          const std::array<std::uint32_t, 5>& sets) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
   // How a frame that it makes is described.
   Blur blur() const {
-    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.samples);
-    if (roots_.samples) out.all_light = true, out.beside = false;
+    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.sums);
+    if (roots_.sums) out.all_light = true, out.beside = false;
     return out;
   }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
@@ -257,9 +288,11 @@ class FrameMaker final {
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
   std::shared_ptr<view3d::DrawSets> draw_sets_;
   std::shared_ptr<cuts::Faced> cuts_;
+  std::shared_ptr<MeshSpreads> spreads_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;
+  std::shared_ptr<coverage2d::PicturesSeen> seen_;
   std::shared_ptr<coverage2d::ProcessorTally> refused_;
 };
 
@@ -283,7 +316,7 @@ class PackageSource final : public loop::JobSource {
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
                 std::span<const ir::Hash> keys = {}, OverlayStores kept = {},
                 std::shared_ptr<graph::PlanMemo> plans = {}, std::shared_ptr<const graph::ResolvedPreset> flat = {},
-                Kept whose = Kept::All, std::shared_ptr<InSteps> in_steps = {});
+                Kept whose = Kept::All, std::shared_ptr<InSteps> in_steps = {}, std::uint32_t beside = 1);
 
   // The positions of `frames` where their keys say which are equal, with nothing opened: `duration` is the scene's.
   static std::vector<scene::OpenedScene::Run> runs_of(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys,
@@ -305,6 +338,7 @@ class PackageSource final : public loop::JobSource {
 
   const std::shared_ptr<SceneWorkers> workers_;
   const FrameMaker maker_;
+  const std::uint32_t beside_;  // how many scenes' frames are drawn as one: two of a film in a passage
   std::vector<scene::OpenedScene::Run> runs_;
   std::mutex m_;
   std::deque<std::pair<std::int64_t, std::shared_future<std::shared_ptr<const loop::Described>>>> kept_;  // the last asked for last

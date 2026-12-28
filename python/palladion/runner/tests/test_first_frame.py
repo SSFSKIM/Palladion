@@ -300,6 +300,21 @@ Scene.to_wire = to_wire
     assert report["first_frame"]["none"].startswith(why) and "only here" not in said
 
 
+def test_a_picture_that_takes_the_daemon_long_is_waited_for(run) -> None:
+    """The whole build would ask for the same one again, from its beginning."""
+    status, report, drawn, said, *_ = run("", *AT, before="""import os, time
+from palladion.runner import Runner
+here, real = os.getpid(), Runner.frame
+def frame(self, *a, **k):
+    if os.getpid() != here:
+        time.sleep(3)
+    return real(self, *a, **k)
+Runner.frame = frame
+""")
+    assert status == 0 and [who for who, _ in drawn] == ["False"], (said, report["first_frame"])
+    assert report["first_frame"]["same"] is True
+
+
 def test_a_script_with_threads_is_not_copied(run) -> None:
     status, report, drawn, *_ = run("", *AT, before="""import threading
 threading.Thread(target=threading.Event().wait, daemon=True).start()

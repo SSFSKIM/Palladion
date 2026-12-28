@@ -134,7 +134,7 @@ class Capture {
     for (std::size_t i = 0; i < next_; ++i) f << (i ? "," : "") << times_[i];
     f << "]}\n";
     f.close();
-    // PLD_PICTURES: the frames too, RGBA one after another, beside the result. Only of a job short enough to be kept whole.
+    // PLD_PICTURES: the frames too, RGBA one after another, beside the result, which are all held until then.
     if (std::getenv("PLD_PICTURES") && !ring_) {
       f.open(path.string() + ".rgba", std::ios::binary);
       f.write(reinterpret_cast<const char*>(bytes_.data()), std::streamsize(stride_ * next_));

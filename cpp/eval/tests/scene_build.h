@@ -110,6 +110,18 @@ inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t h
   return finish(fbb, S::CreateImageDataDirect(fbb, width, height, &pixels));
 }
 
+/// A blob of 32 bytes `k`, and an ImageData that names it as its file. None of these opens it.
+inline S::BlobDigest blob_digest(std::uint8_t k) {
+  std::array<std::uint8_t, 32> bytes;
+  bytes.fill(k);
+  return S::BlobDigest(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
+}
+inline std::vector<std::uint8_t> image_file(std::uint32_t width, std::uint32_t height, std::uint8_t k, bool opaque) {
+  flatbuffers::FlatBufferBuilder fbb;
+  const S::BlobDigest file = blob_digest(k);
+  return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, nullptr, 0, nullptr, &file, opaque));
+}
+
 /// An ImageData of numbers, `channels` a pixel.
 inline std::vector<std::uint8_t> number_data(std::uint32_t width, std::uint32_t height, std::uint8_t channels, const std::vector<std::uint16_t>& numbers) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -282,6 +294,14 @@ struct Package : Scene {
     k.Set(std::move(p));
     return add(std::move(k), parent, "ImagePaint");
   }
+  /// One more blob, after those that there are: its place, which is one less than the byte that it is named by (blob_digest).
+  std::uint32_t blob(const std::string& role) {
+    auto b = std::make_unique<S::BlobT>();
+    b->digest = std::make_unique<S::BlobDigest>(blob_digest(std::uint8_t(pkg->blobs.size() + 1)));
+    b->role = role;
+    pkg->blobs.push_back(std::move(b));
+    return std::uint32_t(pkg->blobs.size() - 1);
+  }
   /// A Footage of a file of 120 frames at 30 a second, 64 by 36, and an ImagePaint that shows node `of`.
   std::uint32_t footage(std::uint32_t parent = 0, std::function<void(S::FootageT&)> with = {}) {
     S::FootageT f;
@@ -289,12 +309,7 @@ struct Package : Scene {
     f.file->blob = std::uint32_t(pkg->blobs.size());
     f.file->frames = 120, f.file->rate = std::make_unique<S::Rational>(30, 1), f.file->width = 64, f.file->height = 36;
     f.file->primaries = 1, f.file->transfer = 1, f.file->matrix = 1;
-    std::array<std::uint8_t, 32> bytes;
-    bytes.fill(std::uint8_t(pkg->blobs.size() + 1));
-    auto blob = std::make_unique<S::BlobT>();
-    blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
-    blob->role = "footage";
-    pkg->blobs.push_back(std::move(blob));
+    blob("footage");
     if (with) with(f);
     S::NodeKindUnion k;
     k.Set(std::move(f));
@@ -448,6 +463,24 @@ struct Package : Scene {
     value.resize(4, 0);
     base(i, S::PropertyId::ShaderElement, constant(value));
     return i;
+  }
+  /// `graph`'s outputs as the formula `field` of `shader`, over its Params: the first `takes` what the shader asks it at. A Time in it is
+  /// the Param `takes`, for which the scene gives `<field>.given`.
+  void shader_formula(std::uint32_t shader, const std::string& field, std::uint32_t takes, const Graph& graph, std::vector<std::uint32_t> outputs) {
+    const auto before = std::uint32_t(b.graph.nodes.size());
+    for (ExprNode n : graph.nodes) {
+      for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+        if (*o != kNone) *o += before;
+      for (std::uint32_t& o : n.args) o += before;
+      if (n.op == ExprOp::Time) n.op = ExprOp::Param, n.index = takes;
+      b.graph.nodes.push_back(std::move(n));
+    }
+    for (std::uint32_t& o : outputs) o += before;
+    auto f = std::make_unique<S::ShaderFormulaT>();
+    f->field = field, f->takes = std::uint8_t(takes);
+    f->formula = std::make_unique<S::ExprRefT>();
+    f->formula->outputs = std::move(outputs);
+    shader_of(shader).formulas.push_back(std::move(f));
   }
   /// The texture `field` of `shader`, from an image, or from what node `made` makes.
   void shader_texture(std::uint32_t shader, const std::string& field, std::vector<std::uint8_t> image, std::uint32_t made = 0xFFFFFFFFu) {
@@ -791,12 +824,12 @@ inline std::string messages(const ir::Diagnostics& d) {
 
 /// Builds through K1's stages, then `later` (standing in for a later child's stage,
 /// such as K9's layout); fails the test on any diagnostic.
-inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::PackageBuild&)>& later = {}) {
+inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::PackageBuild&)>& later = {}, const ir::Blobs* blobs = nullptr) {
   ir::Diagnostics d;
   const std::vector<std::uint8_t> wire = p.wire();
   std::optional<ir::BuiltPackage> built;
   if (!later) {
-    built = ir::build_package(wire, d);
+    built = ir::build_package(wire, d, {.blobs = blobs});
   } else if (auto pb = ir::PackageBuild::from_wire(wire, d);
              pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
              ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
