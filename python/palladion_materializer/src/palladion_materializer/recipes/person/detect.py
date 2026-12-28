@@ -9,6 +9,7 @@ import hashlib
 import io
 import urllib.request
 import zipfile
+from importlib.metadata import PackageNotFoundError, version
 from typing import NamedTuple
 
 import numpy as np
@@ -51,12 +52,24 @@ def file(name: str) -> bytes:
     return data
 
 
+#: LiteRT has no package for an older Python (pyproject.toml).
+_LACKS = "a person is made with Python 3.11 or later, where the package ai-edge-litert is"
+
+
+def reader() -> dict[str, str]:
+    """What runs the models, for a recipe's ``tools``."""
+    try:
+        return {"ai-edge-litert": version("ai-edge-litert")}
+    except PackageNotFoundError:
+        raise NotMade(_LACKS) from None
+
+
 class _Net:
     def __init__(self, data: bytes):
         try:
             from ai_edge_litert.interpreter import Interpreter
         except ImportError:
-            raise NotMade("a person is made with Python 3.11 or later, where the package ai-edge-litert is") from None
+            raise NotMade(_LACKS) from None
         self.net = Interpreter(model_content=data, num_threads=4)
         self.net.allocate_tensors()
         self.into = self.net.get_input_details()[0]

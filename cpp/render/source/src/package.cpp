@@ -403,7 +403,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   // The rows of what is copied are worked out at the steps of the description alone (scene::with_middle).
   if (blur.middle && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
   if (blur.given && at_steps_there(*two)) return nullptr;
-  if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
+  if (!still && !blur.lit && (view3d::has_lines(*two) || !two->scene3->densities.empty())) return nullptr;  // engine.shutter alone draws neither
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
   if (!still && !blur.lit && view3d::needs_lit(*two->scene3)) return nullptr;
   if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_whole(*two->scene3) || clears(*two)))) {
@@ -1406,7 +1406,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // A view whose edges are cleaned reads which triangles lie beside each.
   roots.edges = has_3d(*description) && graph::views_of(*description, roots) == graph::Views::One && view3d::edge_contrast(preset, roots.lit) > 0;
   if (roots.edges) {
-    auto more = view3d::edge_requests(*description->scene3, resources, description->picture_height);
+    auto more = view3d::edge_requests(*description->scene3, resources, description->picture_height, brought.blobs);
     also.insert(also.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
   }
   const auto view_of = [&] {

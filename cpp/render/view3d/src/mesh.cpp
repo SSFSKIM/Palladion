@@ -9,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -311,16 +312,18 @@ std::vector<uint32_t> rings_by(std::span<const uint32_t> place, std::span<const 
 
 class ShapeRingLoader final : public loop::ResidentLoader {
  public:
-  explicit ShapeRingLoader(ResourceFn resources) : resources_(std::move(resources)) {}
+  ShapeRingLoader(ResourceFn resources, std::shared_ptr<const ir::Blobs> blobs) : resources_(std::move(resources)), blobs_(std::move(blobs)) {}
   loop::ResidentLayout measure(const ir::Hash& id) const override {
-    const auto of = bytes_of(resources_, id);
+    const Bytes from = bytes(id, false);
+    const auto of = from.view;
     if (const std::string why = of.empty() ? "is missing" : eval::shape_mesh_problem(of); !why.empty()) throw std::runtime_error("SHAPE_INVALID: view3d.shape " + id.hex() + " " + why);
     loop::ResidentLayout out;
     out.bytes = std::uint64_t(flatbuffers::GetRoot<schema::ShapeMesh>(of.data())->indices()->size()) * sizeof(uint32_t);
     return out;
   }
   void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> dst) const override {
-    const auto& mesh = *flatbuffers::GetRoot<schema::ShapeMesh>(bytes_of(resources_, id).data());
+    const Bytes from = bytes(id, true);
+    const auto& mesh = *flatbuffers::GetRoot<schema::ShapeMesh>(from.view.data());
     const bool same = !mesh.vertices() || !mesh.vertices()->size();  // a corner is a point
     std::vector<uint32_t> place(same ? mesh.points() : mesh.vertices()->size());
     for (uint32_t i = 0; i < place.size(); ++i) place[i] = same ? i : mesh.vertices()->Get(i);
@@ -330,7 +333,18 @@ class ShapeRingLoader final : public loop::ResidentLoader {
   }
 
  private:
+  struct Bytes {
+    std::span<const std::uint8_t> view;
+    std::optional<ir::Blobs::Held> held;
+  };
+  // Of the package, or, where a sample has faces of its own, of the blobs.
+  Bytes bytes(const ir::Hash& id, bool whole) const {
+    Bytes out{bytes_of(resources_, id), {}};
+    if (out.view.empty() && blobs_) out.held = blobs_->open(id, whole), out.view = out.held->bytes;
+    return out;
+  }
   const ResourceFn resources_;
+  const std::shared_ptr<const ir::Blobs> blobs_;
 };
 
 }  // namespace
@@ -361,8 +375,8 @@ std::vector<uint32_t> rings_of(std::span<const double> positions, std::span<cons
 loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources, bool rungs) {
   return {rungs ? kRungRingLayout : kRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<RingLoader>(resources, rungs)};
 }
-loop::ResidentRequest shape_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
-  return {kShapeRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<ShapeRingLoader>(resources)};
+loop::ResidentRequest shape_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources, std::shared_ptr<const ir::Blobs> blobs) {
+  return {kShapeRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<ShapeRingLoader>(resources, std::move(blobs))};
 }
 
 double reaches(const scene::Draw3& d, double reach) {

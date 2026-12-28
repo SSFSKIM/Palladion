@@ -1415,6 +1415,55 @@ TEST_F(PackageTest, TwoViewsOfACutThroughAStillOrMovingMesh) {
     }
 }
 
+// Two views draw what is in the air where nothing else is in the scene, as they draw lines alone. The frame is described at two moments then: a graph that
+// drew each step would have two pictures for a composite of eight.
+TEST_F(PackageTest, TwoViewsOfAirWithNothingInIt) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  auto device = gpu::trace::TraceDevice::running(cls);
+  loop::Engine engine(*device, {});
+  Parts parts;
+  parts.overlay = coverage2d::kGroup, parts.two_views = parts.rays = true;
+  const auto r = make_registry(cls, parts);
+  auto input = graph::builtin_preset("preview", *r).value();
+  input.settings->shutter_steps = 8;
+  auto facts = gpu::trace::factsFor(cls);
+  facts.rays.enabled = true;
+  auto resolved = graph::resolve_preset(input, *r, cls, facts);
+  ASSERT_TRUE(resolved);
+  const auto film = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+  for (const bool moves : {false, true}) {
+    SCOPED_TRACE(moves ? "the camera moves" : "only the light of the glow changes");
+    eval::test::Package p;
+    p.t().root = p.frames(60);
+    const auto camera = p.camera(), glow = p.density(schema::DensityKind::Halo);
+    p.base(glow, P::LightColor, constant({4, 2, 1})), p.base(camera, P::Translation, constant({0, 0, 10}));
+    if (moves) p.tween(camera, P::Translation, p.t().root, constant({0, 0, 10}), constant({9, 0, 10}));
+    else p.tween(glow, P::LightColor, p.t().root, constant({4, 2, 1}), constant({40, 20, 10}));
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false};
+    roots.two_views = true;
+    PackageSource source(std::make_shared<SceneWorkers>(scene), {30}, r, film, engine.residents(), roots);
+    const auto made = source.describe(0, 0);
+    ASSERT_TRUE(made->graph) << made->refusal;
+    const auto& nodes = made->graph->nodes();
+    EXPECT_EQ(std::ranges::any_of(nodes, [](const auto& n) { return n.kind->id == "engine.shutter.lookup"; }), moves);
+    for (const auto& n : nodes)
+      if (n.kind->id == "engine.composite") EXPECT_EQ(n.inputs[0].size(), 1u);
+    // A device whose views have no air asks for every step; a glow's own light is one within the shutter.
+    Describer by(scene);
+    for (const bool lit : {false, true}) {
+      const auto d = by.describe(30, Blur{.shutter = {8, 180}, .size = {320, 180}, .lit = lit}, diag);
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      EXPECT_EQ(scene::scene3_steps(*d), !moves ? 1u : lit ? 2u : 8u);
+    }
+  }
+}
+
 // How far the arc bends in pixels counts, not the angle alone. The description must have all the poses that the
 // graph asks for, and the graph must not look up just two of them again.
 TEST_F(PackageTest, ALongBladeNeedsStepsBeforeATinyScrewDoes) {

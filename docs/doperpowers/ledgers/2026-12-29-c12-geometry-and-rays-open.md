@@ -55,6 +55,14 @@ In `life_and_the_body` and `history` most of a frame is `many_lamps`, `lamp_shar
 
 *Weighed and left:* clusters for rays (`c12/n4-clusters`): built and faster in a trial, not in use, because an L40S stalled under them and the cause isn't known. One raster's fold on `c12/n4-raster-fold`: an unfinished trial with its measuring arms. Motion read from the triangle's number where one view serves the shutter.
 
+## The curve between samples, and the faces under it
+
+`c12/n4-samples-between`, for the fifty-sixth: a surface that reads a given field goes through its samples by a curve, with slopes that are stored once a moment. The exact renderer's own writing of the rule agrees with it to rounding, slopes too (exact-3d), and C9 accepted its pictures against the exact ones: `field_paints` 20 at .23 codes RMS at 1080p, `relief` 100 at .24. Slopes for a map of 1000 x 1000 that changes every frame cost 1.9 ms on twelve threads.
+
+*Open:*
+- **`mends`' blue ring shows teeth along its crest** (C9). The curve isn't the cause: the ring as a plain formula has them as well. It has 32 faces each way, under four across the crest, and its light follows the formula more finely than its faces do. With 128 faces the error over the ring falls from 9.1 codes RMS to 3.2, and a dark dotted line on the crest and a too dark inner wall are left, neither traced. It is the test of triangles by the picture as the default, and then for surfaces that read a field, which have a fixed grid of 129 x 129 today.
+- **How far normals carried at the corners lie from the curve's own** on `mends` and `relief`: the largest angle, promised to C9. exact-3d has both packages and their exact pictures.
+
 ## Not known
 
 Nothing of this has been timed on a Mac, and `engine.copy_rungs` has not run on one.

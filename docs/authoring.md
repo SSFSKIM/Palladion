@@ -529,7 +529,7 @@ P.run(scene)
   You place nothing. The names stand left and right of the thing, clear of it and of each other, each with a leader to its part, for as long as they show and whatever moves, the camera too; a name goes as its part goes behind something and comes back with it. Glass and what is less than 60 % opaque hides nothing, nor does what is cut away; a cut face hides, and carries leaders. A key is a solid or a part of a model, a point of a thing in its own coordinates (`thing.point_at((x, y, z))`), a point of the scene, one of many copies (`field[17]`), a flat drawing, or several in a tuple for a leader each. Words are text or any flat object. `names["Aorta"]` is one name, to bring on as the voice comes to it (`P.FadeIn(names["Aorta"])`), to colour or to fade, with its `.label`, `.leader` and `.dot`; `names["Aorta"].seen` is 1 while its part is seen and 0 while it is hidden, a value like any other. The first in the list have the first choice where there isn't room for all.
 
   `beside=True` puts them near their parts, for things that travel and for a thing that fills the frame (where they go there by themselves), `on=True` on their places without leaders. `hidden_opacity=.35` leaves a hidden name there, dimmed. `around=heart` says what they keep clear of, if that is more than what is named, `within=P.Area(...)` where they may stand. A new name in the list, or another way of the camera, may put the others elsewhere: look at the film again. The camera can't follow a name. Drawings on cards, light and mist in the air and shaders that draw in space don't hide a name: give it an opacity of your own there.
-- **Solids:** `Sphere`, `Box(width, depth, height, bevel=.1)`, `Cylinder` and `Cone` (with `bevel=` too), `Torus`, `Dot3D`, `Line3D(a, b)`, `Arrow3D(a, b)`. `P.Extrusion(shape, depth)` draws a flat shape up, its holes too. `P.Tetrahedron(edge_length)`, `Octahedron`, `Dodecahedron`, `Icosahedron`, `P.ConvexHull3D(*points)` and `P.Polyhedron(corners, faces)`, a face as the numbers of its corners, have parts of their own: `body.faces[2]`, the ball `body.graph[0]` and the rod `body.graph.edges[0, 1]`, seen with `graph_config={"edge_config": {"stroke_width": 2}}`. They move, turn about any axis (`P.Rotate(gear, P.PI, axis=P.RIGHT)`) and are placed as 2D things are; several are a `P.Group(ball, box)`, for a `VGroup` holds drawings only. Two faces in one plane show through each other in stripes: set one .002 in front. A radius, a height or an end follows a value: `P.Line3D(a.live.get_center(), b.live.get_center())`.
+- **Solids:** `Sphere`, `Box(width, depth, height, bevel=.1)`, `Cylinder` and `Cone` (with `bevel=` too), `Torus`, `Dot3D`, `Line3D(a, b)`, `Arrow3D(a, b)`. `P.Extrusion(shape, depth)` draws a flat shape up, its holes too. What is none of these you [make of them](#solids-of-your-own). `P.Tetrahedron(edge_length)`, `Octahedron`, `Dodecahedron`, `Icosahedron`, `P.ConvexHull3D(*points)` and `P.Polyhedron(corners, faces)`, a face as the numbers of its corners, have parts of their own: `body.faces[2]`, the ball `body.graph[0]` and the rod `body.graph.edges[0, 1]`, seen with `graph_config={"edge_config": {"stroke_width": 2}}`. They move, turn about any axis (`P.Rotate(gear, P.PI, axis=P.RIGHT)`) and are placed as 2D things are; several are a `P.Group(ball, box)`, for a `VGroup` holds drawings only. Two faces in one plane show through each other in stripes: set one .002 in front. A radius, a height or an end follows a value: `P.Line3D(a.live.get_center(), b.live.get_center())`.
 - **Turned things,** a pot, a vase: `P.SolidOfRevolution(P.Polygon((0, 0, 0), (.046, 0, 0), (.06, .088, 0), ...), axis=P.UP)` turns a shape of the x-y plane, whose left edge is on the axis, about y; `.rotate(90*P.DEGREES, axis=P.RIGHT)` stands it up along z, and `angle=turned.value` sweeps it as far as a value says.
 - **A solid cut open:** `head.cut_by(P.HalfSpace(P.RIGHT))` takes away all of it to the right of its middle, or of `at=` a point, and closes what is left with a face. A `Box`, `Cube`, `Prism`, `Sphere` or `Cylinder` cuts as well; none is then drawn, and each is moved, turned and sized like any object, which opens the solid bit by bit:
 
@@ -577,6 +577,56 @@ P.run(scene)
 - **Quick light, for looks while you work:** `--light quick`, on a script's run or on any `palladion` command that draws, leaves out what polished surfaces mirror of the things beside them: metal and gloss then show the sky, the lamps and the light's mean at their place. And half as many rays go through what is `clear`. And where planes meet out of focus or in motion, a wall on its floor or one card through another, a pixel takes fewer looks at them. It saves 4 to 6 ms of a 1080p frame full of metal on a data-centre card, and most of what such a meeting costs; draw the finished film without it.
 - **A sky of colours:** `P.Scene(sky=("#0f1737", "#75405a", "#d98a5e"))`, from overhead down to the horizon, stands behind everything and lights it. `sky=P.SkyPicture((...), strength=.12)` is as dark as an evening, in which a lamp is seen to burn.
 - **A photograph as the sky:** `P.Scene(sky="harbour_dusk.hdr")` lights the scene with a picture of all directions and shows it behind everything, moving with the camera as the world would. It takes the place of the lamps that are there without a word, and the picture's sun is a lamp of its own that throws shadows. The file is a `.hdr` or an `.exr`, twice as wide as high (search for "HDRI"). `P.SkyPicture("harbour_dusk.hdr", ...)` in its place says more: `turn=30*P.DEGREES` brings another part of it before the camera, `strength=.5` dims it and `color=` tints it, `seen=False` leaves your `background` behind the scene and keeps the light. Later it is `scene.sky`: `scene.play(scene.sky.animate.set(strength=.2, turn=90*P.DEGREES))`, and `scene.sky.remove(scene.sky.suns[0])` takes the sun out of the light. Two things are not there yet: matte things are lit by how high the light comes from and not from which side, but for the sun, and shiny things mirror the picture's colours by height and not the picture itself. `P.Scene(sky="#9db8d8")` is a clear sky of a colour, which gives light alone. Things keep the light of either sky off one another and are mirrored in what is polished, so a room without a window is black under it: give it a lamp. `scene.sky.casts_shadows = False` is the fast form and leaves both out, for the whole film: a 1080p frame of 260 boxes then takes 4.5 ms and not 9.8 on a data-centre card, one that is half a mirror, water and chrome, 7.5 ms and not 47.
+
+### Solids of your own
+
+The ready-made solids are the raw material. What makes a thing look made and not placed is where two of them meet, that no edge is a knife's, and that it has been used:
+
+```python
+import palladion as P
+
+wood, brass = dict(color="#7a4a2b", roughness=.55), dict(color="#b98d4f", metalness=1, roughness=.3)
+
+box = P.Difference(P.Box(1.2, .8, .6, bevel=.02, **wood), P.Box(1.08, .68, .6).move_to((0, 0, .08)), bevel=.008)
+foot = P.Extrusion([(0, 0), (.05, 0), (.05, .02), (.02, .06), (0, .06)], **wood,          # a moulding, mitred at its corners
+                   along=[(.6, .4, -.3), (-.6, .4, -.3), (-.6, -.4, -.3), (.6, -.4, -.3), (.6, .4, -.3)])
+knob = P.Weathered(P.Union(P.Sphere((0, -.48, 0), .05), P.Tube([(0, -.4, 0), (0, -.48, 0)], (.05, .02)), inner_radius=.02), "bronze")
+stone = P.Weathered(P.Relief(P.Sphere(radius=.3), "rock", seed=2), "stone").move_to((1.1, -.2, -.1))
+
+scene = P.Scene()
+scene.add(P.Box(8, 8, .1, color="#8d8578", roughness=.9).move_to((0, 0, -.36)), box, foot, knob, stone)
+scene.camera.set(look_at=(.2, 0, 0), distance=4, azimuth=-65 * P.DEGREES, elevation=22 * P.DEGREES)
+scene.play(scene.camera.animate.orbit(25 * P.DEGREES), run_time=3)
+P.run(scene)
+```
+
+- **Joined, cut, shared:** `P.Union(a, b, ...)`, `P.Difference(a, b, ...)`, `P.Intersection(a, b, ...)` make one solid of several, as they make [one shape of several](#shapes-from-shapes). `inner_radius=.03` fills the seam as a cast or a weld has it, and grows limbs out of a body; `bevel=.005` on the other two rounds the rim of the cut. Each part keeps its colour unless you say one for the whole; what is cut away shows the `inside=` of the first. They take a model too, if it is closed. What you give is taken as it stands on that line, needn't be added, and may change later without effect: for a cut that moves while the scene plays there is `cut_by`.
+- **`P.Rounded(solid, .02)`** rounds all outer edges of any solid. Nothing real has an edge without a radius: that thin line of light is much of what one takes for real. Where a solid has a `bevel=` of its own, take that: it is exact and light.
+- **`P.Tube(points, radii)`** is a round body along a way, one radius or one for each point: a neck, an arm, a branch, a horn. Several, joined with an `inner_radius=`, are a creature.
+- **A shape along a way:** `P.Extrusion(shape, along=way)`: a moulding, a picture's frame, a gutter, a road, a ribbon. `way` is points or a curve; it runs smoothly through points and is mitred where it turns by more than `crease=`, 30° unless you say: `crease=P.PI` has no corner at all. The origin of the shape's own drawing runs on the way, its x to the right as one goes and its y up. `size=(1, .6, 0)` and `turn=(0, P.PI)` change along it, by a list or by a function from 0 to 1, and `up=P.OUT` keeps a road level.
+- **A relief on any solid:** `P.Relief(solid, "rock")`, or `"stone"`, `"clay"`, `"plaster"`, `"hammered"`, `"bark"`, `"cracked"`, `"concrete"`, `"wood"`; `height=` is how far it goes and `size=` how large the largest thing in it is, in metres, and `seed=` another one of the kind. Your own is a function of all the points at once: `P.Relief(coin, lambda r: .002 * P.noise(r.place, .01, "cells"))`. It is for what changes the outline or throws a shadow; what is finer belongs into the [material](#a-surface-of-your-own), as `at.uneven`.
+- **What has been used:** `P.Weathered(solid, "painted metal", color="#3b6f5c")` rubs the edges bare, lays dirt in the hollows and dust on what faces up. It is made of `"painted metal"`, `"painted wood"`, `"steel"`, `"rusty iron"`, `"bronze"`, `"copper"`, `"stone"`, `"concrete"`, `"terracotta"`, `"plaster"`, `"wood"`, `"rough wood"`, `"leather"` or `"plastic"`. Wood that is planed and waxed needs no relief under it: its rings and fibres are in the look, and hands make its edges darker and smoother; `"rough wood"` was sawn and left outside. `wear=`, `dirt=`, `dust=` and `growth=` (rust, patina, lichen) go from 0 to 1, and a thing ages before our eyes by `crate.animate.set(wear=.8, dirt=.7)`. Join the parts first, so that dirt lies along their seams.
+- **How fine:** the mesh follows the smallest radius that you ask for. `finest=.002` says it in metres; half as large is four times the triangles.
+- **`P.noise(places, size, kind=)`** gives a number for each of an array of places, `"soft"`, `"ridges"`, `"billows"`, `"cells"`, `"cracks"` or `"pieces"`, for points and rows of your own. Its soft kind is a shader's `noise`, number for number.
+
+### Land
+
+```python
+import palladion as P
+
+land = P.Terrain(400, 400, 70, "mountains", seed=3)
+spots = P.Rows.on(land, 1800, gap=2.5, up=P.OUT, size=lambda r: .6 + .7 * r.chance,
+                  where=lambda r: (r.place[2] < 24) & (r.normal[2] > .72))
+trees = P.Copies(P.Cone(1.6, 7, color="#2f4a2c", roughness=.9).shift(3 * P.OUT), spots)
+
+scene = P.Scene(sky=P.ClearSky(elevation=25 * P.DEGREES, clouds=.3, from_camera=70 * P.DEGREES))
+scene.add(land, trees, P.Haze(half_at=900))
+scene.camera.set(look_at=(0, 0, 25), distance=430, azimuth=-70 * P.DEGREES, elevation=13 * P.DEGREES)
+scene.play(scene.camera.animate.orbit(12 * P.DEGREES), run_time=5)
+P.run(scene)
+```
+
+`P.Terrain(width, depth, height, kind)` is land that rivers have cut and slopes have slid on, so that its valleys lead somewhere: `"mountains"`, `"hills"`, `"canyon"`, `"dunes"` or `"island"`, whose sea is at z = 0 (add a [`P.Sea`](#water)). `rain=` from 0 to 1 is how long the water worked, `seed=` another land. Rock, scree, soil, grass and snow lie by how steep and how high it is and where water runs; they are fields of its `material`, `land.material.animate.set(snow=.3)` for a winter that comes down, and `color=` replaces them all. For land of your own drawing `ground=lambda x, y: ...` gives the large forms, x and y two arrays in metres, and the water does the rest. [`P.Rows.on(land, ...)`](#scatter-things-over-a-surface) plants it; `land(x, y)` is how high it lies, `land.point_at(x, y)` that point, of numbers, arrays or values that change: `cart.always.move_to(land.point_at(way.value, 0))`. Light it low and from the side, and give it a `P.Haze`: that is what makes it large.
 
 ### A lamp of your own
 

@@ -264,6 +264,17 @@ TEST(View3dMesh, ARingOfAPosedMeshGoesByItsPoints) {
     std::vector<std::uint32_t> out(faces.size());
     EXPECT_EQ(TestStore::range(*set)->bytes(), out.size() * 4);
     std::memcpy(out.data(), TestStore::range(*set)->cpu(), out.size() * 4);
+    // The same of the blobs, where a sample has faces of its own.
+    struct Kept final : ir::Blobs {
+      explicit Kept(const Bytes& b) : bytes(b) {}
+      Held open(const ir::Hash&, bool) const override { return {bytes, nullptr}; }
+      const Bytes bytes;
+    };
+    TestStore other(trace->device());
+    const std::vector<loop::ResidentRequest> kept{shape_rings({ir::blake3(bytes)}, [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, std::make_shared<const Kept>(bytes))};
+    const auto theirs = other.request(kept);
+    EXPECT_EQ(TestStore::range(*theirs)->bytes(), out.size() * 4);
+    EXPECT_EQ(std::memcmp(out.data(), TestStore::range(*theirs)->cpu(), out.size() * 4), 0);
     return out;
   };
   EXPECT_EQ(rings(4, {0,1,2, 0,2,3}, {}), (std::vector<std::uint32_t>{0,0,1, 0,1,1}));
