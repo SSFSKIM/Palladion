@@ -42,6 +42,9 @@ DUST = 4e-4
 TOLD = (0.0, .25, .5, .75, 1.0)
 #: How far a line of area 1 melts at the most, as a time of the flow, and the shares of the way there at which it is told: the time goes with their square.
 MELTS, LEVELS = .015, tuple(np.arange(9) / 8)
+#: But no further than till the two are as like as this, a wing becomes a wing: by how unlike the ways are that they go along together, 0 to 2, and how far apart, in sizes. So much of `MELTS` is
+#: tried first.
+LIKE, LESS = .42, (.08, .2)
 #: The shares of the way at which it is told how what is left of the two goes over into one another.
 BENT = (0.0, .25, .5, .75, 1.0)
 
@@ -358,11 +361,11 @@ def _needed(p: np.ndarray, slack: float, longest: float) -> np.ndarray:
 
 
 class _Round:
-    """A closed line told by how far along it one is, 0 to 1 and round again; and the same line smoothed, or melted (`melts`)."""
+    """A closed line told by how far along it one is, 0 to 1 and round again; and the same line smoothed, or melted, by so much of `MELTS` (`melts`)."""
 
     N = 2048
 
-    def __init__(self, line: np.ndarray, wide: float, colour: Callable | None = None, melts: bool = False):
+    def __init__(self, line: np.ndarray, wide: float, colour: Callable | None = None, melts: float = 0.0):
         from scipy import ndimage
 
         self.line, self.colour, self.melted = line, colour, None
@@ -374,7 +377,7 @@ class _Round:
         once = ndimage.gaussian_filter1d(even, k, axis=0, mode="wrap")
         self._large = 2 * once - ndimage.gaussian_filter1d(once, k, axis=0, mode="wrap")  # it does not shrink by being smoothed
         if melts:
-            self.melted = _melted(even, [MELTS * abs(area(line)) * v * v for v in LEVELS[1:]])
+            self.melted = _melted(even, [melts * MELTS * abs(area(line)) * v * v for v in LEVELS[1:]])
             its = self._large = self.melted[-1]
             s = np.r_[0, np.cumsum(np.linalg.norm(np.roll(its, -1, 0) - its, axis=1) + 1e-9)]
             self._along = s / s[-1]
@@ -532,7 +535,7 @@ def pair(first: Silhouette, second: Silhouette, marks: Sequence[tuple] = (), tol
 
     sides = [[(p - s.middle) * s.size for p in s.outer] for s in (first, second)]
     size = math.sqrt(max(sum(map(area, x)) for x in sides))
-    rounds = [[_Round(p / size, SMALL, lambda q, s=s: s.colours(q * size), told is None) for p in x] for x, s in zip(sides, (first, second))]
+    rounds = [[_Round(p / size, SMALL, lambda q, s=s: s.colours(q * size), float(told is None)) for p in x] for x, s in zip(sides, (first, second))]
     middles = [np.array([r(np.arange(64) / 64).mean(0) for r in x]) for x in rounds]
     much = [np.array([area(r.line) for r in x]) for x in rounds]
     far = ((middles[0][:, None] - middles[1][None]) ** 2).sum(2) + (np.sqrt(much[0])[:, None] - np.sqrt(much[1])[None]) ** 2
@@ -549,7 +552,9 @@ def pair(first: Silhouette, second: Silhouette, marks: Sequence[tuple] = (), tol
             continue
         taken[0].add(i)
         taken[1].add(j)
-        out.append(_line(a, b, _together(a, b, known, costs, middles[1][j] - middles[0][i] if (i, j) in said and (i or j) else 0.0), size, told))
+        apart = middles[1][j] - middles[0][i] if (i, j) in said and (i or j) else 0.0
+        kin = _kin(a, b, known, apart) if told is None else None
+        out.append(_line(*(kin or (a, b, _together(a, b, known, costs, apart))), size, told))
     for of, (mine, its) in enumerate(zip(rounds, taken)):
         for k, r in enumerate(mine):
             if k in its:
@@ -562,6 +567,36 @@ def pair(first: Silhouette, second: Silhouette, marks: Sequence[tuple] = (), tol
             parts = _parts([ends[0]] * len(LEVELS), [ends[1]] * len(LEVELS), False) if told is None else [(1 - t) * ends[0] + t * ends[1] for t in told]
             out.append(Line(tuple(x * size for x in ends), np.stack(parts, 1) * size, (len(p),)))
     return _with_holes(out, first, second, size, told)
+
+
+def kin(first: Silhouette, second: Silhouette) -> bool:
+    """Whether two drawings of two things are built alike: their largest pieces go along together as they are, or nearly."""
+    sides = [(s.outer[0] - s.middle) * s.size for s in (first, second)]
+    size = math.sqrt(max(map(area, sides)))
+    return _kin(*(_Round(p / size, SMALL) for p in sides)) is not None
+
+
+def _kin(a: _Round, b: _Round, marks: Sequence[tuple] = (), apart=0.0) -> tuple | None:
+    """Two lines melted no more than they must be for the one to go the ways of the other, but for one turn of all, and how they are walked along together; None where nothing short of all does."""
+    for less in LESS:
+        a, b = (_Round(r.line, SMALL, r.colour, less) for r in (a, b))
+        steps = _together(a, b, marks, OF_TWO, apart)
+        p, q = a._of(a.melted[-1], steps[:, 0]), b._of(b.melted[-1], steps[:, 1])
+        d, e = ((np.roll(x, -1, 0) - x) @ (1, 1j) for x in (p, q))
+        much, turn = np.abs(d) + np.abs(e), e * np.conj(d) / np.maximum(np.abs(e * d), 1e-30)
+        far = math.sqrt((much * ((p - q + apart) ** 2).sum(1)).sum() / much.sum())
+        if 1 - np.abs((much * turn).sum()) / much.sum() + far < LIKE and not _crossed(_turning(p, q, (.5,))[0]):
+            return a, b, steps
+    return None
+
+
+def _crossed(x: np.ndarray) -> bool:
+    """Whether a closed line crosses itself."""
+    cross = lambda o, u, v: (u[..., 0] - o[..., 0]) * (v[..., 1] - o[..., 1]) - (u[..., 1] - o[..., 1]) * (v[..., 0] - o[..., 0])  # noqa: E731
+    y = np.roll(x, -1, 0)
+    r, s, t, v = x[:, None], y[:, None], x[None], y[None]
+    over = (cross(r, s, t) * cross(r, s, v) < 0) & (cross(t, v, r) * cross(t, v, s) < 0)
+    return bool(over[~np.eye(len(x), dtype=bool)].any())
 
 
 def _with_holes(out: list[Line], first: Silhouette, second: Silhouette, size: float, told) -> list[Line]:
@@ -586,7 +621,7 @@ def _with_holes(out: list[Line], first: Silhouette, second: Silhouette, size: fl
             continue
         other = min(near, key=lambda x: np.linalg.norm(x[4] - at))
         its = [x for x in its if x is not other]
-        a, b = (_Round(q / size, SMALL, None, told is None) for q in (p, other[2]))
+        a, b = (_Round(q / size, SMALL, None, float(told is None)) for q in (p, other[2]))
         ring = _line(a, b, _together(a, b), size, told)
         was = out[k]
         out[k] = Line(tuple(np.vstack([x, y]) for x, y in zip(was.ends, ring.ends)), np.concatenate([was.parts, ring.parts]), (*was.counts, *ring.counts))
@@ -742,4 +777,4 @@ def means(line: np.ndarray, points: np.ndarray, counts: Sequence[int] = ()) -> n
     return out
 
 
-__all__ = ["Gap", "Line", "Silhouette", "means", "pair"]
+__all__ = ["Gap", "Line", "Silhouette", "kin", "means", "pair"]

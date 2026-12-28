@@ -39,8 +39,6 @@ TURNS = .15
 BESIDE, OTHER, ALIKE = 1.8, .6, 1.9
 #: How much of what touches a part must go where it goes; and what two parts may cost by paint and size alone that are held to be one by all that touches them.
 HELD, KIN = .2, .35
-#: Of two things of one build what they are built of is all that is larger than this, of what is seen of them.
-MAIN = .015
 #: What a part may cost that is a twin of another beside it, and how far it may turn to go behind that.
 TWIN, FOLLOWS = .75, 1.0
 #: How many of the other's parts are looked at for each, how many ways turned, how many beside it, and how often it is passed on, and all of it gone through.
@@ -296,22 +294,15 @@ class Met(NamedTuple):
     behind: dict = {}
 
 
-def met(first: Looks, second: Looks, same: Sequence[tuple[set, set]] = (), marks: Sequence[tuple] = (), kin: bool | None = False) -> Met:
-    """`kin`: of two things that are only built alike, a bird and an aeroplane: how they are painted counts little. `same`: numbers of parts of the one and of the other known to be the same, taken together; `marks`: places likewise."""
-    if kin:  # by what they are built of, whatever is painted on it
-        main = [[k for k, p in enumerate(x.parts) if p.seen > MAIN * sum(q.seen for q in x.parts)] for x in (first, second)]
-        got = met(*(Looks([x.parts[k] for k in its], x.touch[np.ix_(its, its)], x.at[np.ix_(its, its)], x.size, x.masks[its], x.low, x.cell) for x, its in zip((first, second), main)),
-                  [tuple({m for m, k in enumerate(its) if k in known} for its, known in zip(main, one)) for one in same], marks, None)
-        pairs = [(main[0][i], main[1][j]) for i, j in got.pairs]
-        both = [sum(x.parts[k].seen for k in {p[of] for p in pairs}) / sum(p.seen for p in x.parts) for of, x in enumerate((first, second))]
-        return Met(pairs, got.turns, tuple([k for k in range(len(x.parts)) if k not in {p[of] for p in pairs}] for of, x in enumerate((first, second))), tuple(both), got.costs)
+def met(first: Looks, second: Looks, same: Sequence[tuple[set, set]] = (), marks: Sequence[tuple] = ()) -> Met:
+    """`same`: numbers of parts of the one and of the other known to be the same, taken together; `marks`: places likewise."""
     if not first.parts or not second.parts:
         return Met([], [], (list(range(len(first.parts))), list(range(len(second.parts)))), (0.0, 0.0), [])
-    alike = _Alike(first, second, same, marks, kin is None)
+    alike = _Alike(first, second, same, marks)
     # an arm may have gone far, or hardly: of both guesses that which it all agrees with better
     pairs, turns, costs = _held(first, second, *min((_agreed(alike, place) for place in PLACE[0]), key=lambda x: x[0])[1:])
     behind: dict = {}
-    if len(pairs) > 1 and kin is not None:
+    if len(pairs) > 1:
         for of in (0, 1):
             _twins((first, second), of, pairs, turns, costs, behind)
     alone = tuple([k for k in range(len(x.parts)) if k not in {p[of] for p in pairs}] for of, x in enumerate((first, second)))
@@ -374,7 +365,7 @@ def _twins(sides: tuple[Looks, Looks], of: int, pairs: list, turns: list, costs:
 class _Alike:
     """What every two parts cost by themselves, but for where they lie, and the ways each lies on each."""
 
-    def __init__(self, first: Looks, second: Looks, same, marks, kin: bool = False):
+    def __init__(self, first: Looks, second: Looks, same, marks):
         self.sides, n, m = (first, second), len(first.parts), len(second.parts)
         value = lambda f: (np.array([f(p) for p in x.parts], float) for x in self.sides)  # noqa: E731
         self.middles = tuple(value(lambda p: p.middle))
@@ -385,13 +376,11 @@ class _Alike:
         cost = COLOUR[0] * np.sqrt(np.minimum(1, off / COLOUR[1]))
         #: How much larger the second is: by what is alike in colour, on the mean.
         self.ratio, self.longer = np.log(b[None] / a[:, None]) / 2, np.log(d[None] / c[:, None])
-        if kin:
-            cost = .15 * cost
         near = np.exp(-(cost / COLOUR[0] / .4) ** 4) * np.sqrt(a[:, None] * b[None])
         self.grows = _middle(self.ratio.ravel(), near.ravel()) if near.sum() > 1e-9 * a.sum() else .5 * math.log(b.sum() / a.sum())
-        if not kin:  # one that is there in its very paint and as large goes to that sooner than to its twin in the shade
-            same_ = (off < .01) & (np.abs(self.ratio - self.grows) < .15)
-            cost = cost + SHADE * (off > .03) * (same_.any(1)[:, None] | same_.any(0)[None])
+        # one that is there in its very paint and as large goes to that sooner than to its twin in the shade
+        itself = (off < .01) & (np.abs(self.ratio - self.grows) < .15)
+        cost = cost + SHADE * (off > .03) * (itself.any(1)[:, None] | itself.any(0)[None])
         rank = [np.arange(k) / max(1, k - 1) for k in (n, m)]
         cost = cost + ORDER[0] * np.minimum(1, np.abs(rank[0][:, None] - rank[1][None]) / ORDER[1])
         both = self.closed[0][:, None] == self.closed[1][None]

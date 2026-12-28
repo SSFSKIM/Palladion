@@ -32,7 +32,7 @@ from palladion.rig.net import net
 from palladion.morph import laid as L
 from palladion.morph.laid import kept
 
-from .contour import LEVELS, TOLD, Silhouette, _inside, _off, _onto, _within, means, most, pair
+from .contour import LEVELS, TOLD, Silhouette, _inside, _off, _onto, _within, kin, means, most, pair
 from .drawn import Drawn, Net, Piece, copied, cover, nothing_seen
 from .inside import Inside, details
 
@@ -90,10 +90,12 @@ class Curve:
         self.one = alike > SURE and (self.laid.apart[0] < LITTLE or len(marks) > 0 and alike > ALIKE)
         #: Where the two are weak as a pair, told about the middles of both, and why: "far", or "inside".
         self.weak = ("far", self.laid.apart[1]) if alike > ALIKE and not self.one else None
-        self.sides = tuple(Silhouette(*x, slits=not self.one) for x in its)
+        self.sides = tuple(Silhouette(*x, slits=False) for x in its)
         for of, s in enumerate(self.sides):
             if not s.outer:
                 raise nothing_seen(of)
+        if not self.one and not kin(*self.sides):  # what is between two fingers is a gap that closes, unless the other has such fingers too
+            self.sides = tuple(Silhouette(*x) for x in its)
         self.lines = pair(*self.sides, marks, AT if self.one else None)
         #: The rings of all lines, a row a place: x and y of each part.
         self.rings = [r for line in self.lines for r in np.split(line.parts.reshape(len(line.parts), -1), np.cumsum(line.counts)[:-1])]
