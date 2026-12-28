@@ -383,10 +383,7 @@ uint amongCards(uint word, uint own) {
 bool parted(uint tile) {
     for (uint view = 0; view < forKinds.p->views; ++view) {
         const List near = forKinds.parts[slotOf(forKinds.p, view, 0, 0, tile)];
-        const uint n = min(near.n & 0xffu, kMost);
-        for (uint j = 1u; j < n; ++j)
-            for (uint k = 0; k < j; ++k)
-                if (distance(unpacked(near.v[j]), unpacked(near.v[k])) > forKinds.p->parts) return true;
+        if (together(near.v, min(near.n & 0xffu, kMost), forKinds.p->parts) != 0u) return true;
     }
     return false;
 }

@@ -113,9 +113,7 @@ void csApart(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_G
     }
     if (i != 0u) return;
     if (tile == 0u) openTileList(g.tiles, 0u, 1u, tileCount());
-    bool parts = false;
-    for (uint j = 0; j < have; ++j)
-        for (uint k = 0; k < j; ++k) parts = parts || distance(unpacked(taken[j]), unpacked(taken[k])) > g.limit;
+    const bool parts = together(taken, have, g.limit) != 0u;
     List* to = g.own + tile;
     to->n = have | (parts ? kApart : 0u);
     to->longest = longest;
