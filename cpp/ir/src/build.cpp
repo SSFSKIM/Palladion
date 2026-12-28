@@ -25,6 +25,7 @@
 #include "palladion/eval/timing.h"
 #include "palladion/eval/trail.h"
 #include "palladion/eval/tracks.h"
+#include "palladion/eval/followed.h"
 #include "palladion/eval/upright.h"
 #include "palladion/eval/validate.h"
 #include "palladion/eval/view_scene.h"
@@ -156,7 +157,8 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
           const schema::Node* to = b->gives()->Get(k) < nodes->size() ? nodes->Get(b->gives()->Get(k)) : nullptr;
           const schema::SampledMesh* mesh = to && to->kind_as_Surface() ? to->kind_as_Surface()->source_as_SampledMesh() : nullptr;
           const schema::GasOf* gas = to && to->kind_as_Density() ? to->kind_as_Density()->gas() : nullptr;
-          more = more || (mesh && count(mesh->samples()) > 1) || (gas && count(gas->samples()) > 1);
+          const schema::SampledField* field = to ? to->kind_as_SampledField() : nullptr;
+          more = more || (field && count(field->samples()) > 1) || (mesh && count(mesh->samples()) > 1) || (gas && count(gas->samples()) > 1);
         }
         if (more) {
           invalid(diagnostics, "node " + std::to_string(i) + ": the wire has a simulation worked out, which only the build puts in (FD4)");
@@ -168,6 +170,9 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
       for (std::uint32_t i = 0; i < nodes->size(); ++i)
         if (const auto* camera = nodes->Get(i)->kind_as_Camera(); camera && camera->upright() && camera->upright()->made()) {
           invalid(diagnostics, "node " + std::to_string(i) + ": the wire has a camera's Upright as made, which only the build makes (FD4)");
+          return std::nullopt;
+        } else if (const auto* f = nodes->Get(i)->kind_as_SampledField(); f && f->followed() && f->followed()->made()) {
+          invalid(diagnostics, "node " + std::to_string(i) + ": the wire has the values that a field follows as worked out, which only the build does (FD4)");
           return std::nullopt;
         } else if (const auto* g = nodes->Get(i)->kind_as_Glyph()) {
           bool bound = g->item() != 0xFFFFFFFFu;
@@ -332,6 +337,11 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
   if (const auto left = eval::plan_uprights(view()); !left.empty()) {
     diagnostics.add(code("PACKAGE_INVALID"), "node " + std::to_string(left.front()) +
                                                  " is a camera whose Upright no stage of this build made; the bake stage (ir::bake_stage) makes every one");
+    return std::nullopt;
+  }
+  if (const auto left = eval::plan_followed(view()); !left.empty()) {
+    diagnostics.add(code("PACKAGE_INVALID"), "node " + std::to_string(left.front()) +
+                                                 " is a field that follows values no stage of this build worked out; the bake stage (ir::bake_stage) does so for every one");
     return std::nullopt;
   }
   // What a shader's source declares is known once it is compiled; the scene is held to it then.
@@ -507,6 +517,32 @@ bool uprights(PackageBuild& build, Diagnostics& diagnostics, bool before_layout,
   return false;
 }
 
+/// What fields hold of how values go over the film (followed.h), of those not worked out yet for which all that they follow is there.
+/// `last`: it has to be.
+/// `by_runs`: those that go by what simulations gave, made or not.
+bool followed(PackageBuild& build, Diagnostics& diagnostics, bool before_layout, bool last = false, bool by_runs = false) {
+  const std::vector<std::uint32_t> nodes = eval::plan_followed(build.view(), by_runs);
+  if (nodes.empty()) return true;
+  const auto so_far = build.standing(diagnostics);
+  if (!so_far) return false;
+  auto made = eval::bake_followed(so_far->container, nodes, before_layout, diagnostics, by_runs);
+  if (!made) return false;
+  for (eval::FollowedBaked& m : *made) {
+    schema::SampledFieldT& f = *build.object().composition->nodes[m.node]->kind.AsSampledField();
+    f.axes[0]->count = m.places;
+    for (std::size_t c = 0; c < m.columns.size(); ++c) f.columns[c]->data = std::make_unique<schema::ResourceRef>(build.add_resource(std::move(m.columns[c])));
+    f.followed->made = true;
+  }
+  if (!last || made->size() == nodes.size()) return true;
+  diagnostics.add(code("BUILD_INTERNAL"), "the bake stage could not work out what node " + std::to_string(nodes.front()) + " follows");
+  return false;
+}
+
+/// Both, which go by nothing of one another's.
+bool gone_over(PackageBuild& build, Diagnostics& diagnostics, bool before_layout, bool last = false) {
+  return uprights(build, diagnostics, before_layout, last) && followed(build, diagnostics, before_layout, last);
+}
+
 }  // namespace
 
 bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -524,7 +560,7 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics) {
     r->predecessor = p.predecessor;
     out.push_back(std::move(r));
   }
-  return uprights(build, diagnostics, /*before_layout=*/true);
+  return gone_over(build, diagnostics, /*before_layout=*/true);
 }
 
 namespace {
@@ -821,21 +857,21 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, const LightOptio
 
 bool moving_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout, eval::ExternalOutcome* step_outcome) {
   // In the order build.h states: each bake evaluates the package with the earlier ones written.
-  // A camera's Upright is made as soon as all that the camera goes by is there: in resolve_stage, before the layout, or here.
-  if (!uprights(build, diagnostics, false)) return false;
+  // A camera's Upright, and what a field follows, is made as soon as all that it goes by is there: in resolve_stage, before the layout, or here.
+  if (!gone_over(build, diagnostics, false)) return false;
   if (!spring_bakes(build, diagnostics, threads)) return false;
-  if (!uprights(build, diagnostics, false)) return false;
+  if (!gone_over(build, diagnostics, false)) return false;
   // The captured outlines as early as what they are made from is there, so that a step may read the box of an object
   // during and after its change of shape.
   if (!outline_bakes(build, false, diagnostics)) return false;
   // The step clips after the springs, which read no stepped value (check_springs_before_steps,
   // and a spring never starts from a step clip's end: eval::resolve_tracks).
   if (!step_bakes(build, diagnostics, threads, step_callout, step_outcome)) return false;
-  if (!uprights(build, diagnostics, false)) return false;
+  if (!gone_over(build, diagnostics, false)) return false;
   // The trails from the step clips' rows (C3 V7); then the outlines that take a stepped value or a trail's points.
   if (!trail_bakes(build, diagnostics)) return false;
   if (!outline_bakes(build, true, diagnostics)) return false;
-  if (!uprights(build, diagnostics, false, /*last=*/true)) return false;
+  if (!gone_over(build, diagnostics, false, /*last=*/true)) return false;
   if (!names_bakes(build, diagnostics, threads)) return false;
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
@@ -851,6 +887,8 @@ bool moving_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned thread
   }
   return true;
 }
+
+bool follow_runs(PackageBuild& build, Diagnostics& diagnostics) { return followed(build, diagnostics, false, false, /*by_runs=*/true); }
 
 bool light_stage(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options) {
   glows(build, diagnostics);

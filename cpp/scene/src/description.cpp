@@ -1014,7 +1014,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
           return out;
         }
         const std::size_t moments = x.shape ? x.shape->skinned() ? x.shape->bent.size() : x.shape->samples.size() : 0;
-        const auto held = [&](const Shape::At& a) { return a.from < moments && a.to < moments && a.share >= 0 && a.share <= 1; };
+        const auto held = [&](const Shape::At& a) { return a.from < moments && a.to < moments && (x.shape->slides ? a.from == a.to && std::isfinite(a.share) : a.share >= 0 && a.share <= 1); };
         if (x.shape && (x.shape->at.empty() || !held(x.shape->middle) || !std::ranges::all_of(x.shape->at, held))) in.fail(at + ".shape", "stands at no sample it has");
         if (x.shape && bent(*x.shape) && (x.shape->bend.outputs.size() != 3 || leaf_steps(x.shape->bend) == 0 || x.shape->bend.params.size() != std::size_t(leaf_steps(x.shape->bend)) * x.shape->bend.leaf_count ||
                                           (x.shape->at.size() > 1 && leaf_steps(x.shape->bend) > 1 && leaf_steps(x.shape->bend) != x.shape->at.size())))

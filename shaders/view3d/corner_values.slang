@@ -18,7 +18,8 @@ struct ImageHead {
                          // kHeadScale, first the first record of a scale's colours (images.slang, ScaleColours); without a `value`
                          // the stride is then the coordinate before the model that it takes for its number. Of a look
                          // that a shader gives: where the corners are at rest, in words from the draw's vertices, and how
-                         // many words apart; 0: there
+                         // many words apart; or, with 0 for that, where the pattern on it lies at each, three words, from
+                         // `skin`; 0 and 0: there
 };
 static const uint kHeadLines = 1u;  // SurfaceLines come after the images
 static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it

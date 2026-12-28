@@ -107,6 +107,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin, BendMixin):
     _held_handles = MappingProxyType({})
     _PATH = LAYS_OUT = KEEPS_ROOM = False
     _grows_within = None
+    _goes_loose = None  # (the play from which on, why): where it is then only the build knows
     _outlined = None
 
     def __init__(self, node: Node | None = None, **manim_kwargs):

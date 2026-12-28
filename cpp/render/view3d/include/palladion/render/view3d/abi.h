@@ -182,7 +182,8 @@ struct ImageHead {
   std::uint32_t bits;            // kHead...
   std::uint32_t place[2];        // of the number, as floats: times the first and the second added is its place in the colours of it. Or,
                                  // with kHeadScale, first the first record of a scale's colours; without a `value` the stride is then the
-                                 // coordinate before the model that it takes for its number
+                                 // coordinate before the model that it takes for its number. Of a shader's look the first is where the
+                                 // pattern on it lies at each corner, three words, in words from `skin`; or 0
 };
 // Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); from kHeadCuts on how many cutters
 // take part of the draw away, whose shapes come after those with as many CutterPlaces; whether a scale gives its colour; from kHeadStride on how many words the

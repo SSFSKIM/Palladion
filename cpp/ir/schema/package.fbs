@@ -1403,7 +1403,12 @@ table ShapeSample {
   points:uint (id: 0);          // an index into ScenePackage.blobs
   low:Vec3 (id: 1);             // the box round its places
   high:Vec3 (id: 2);
-  fastest:Vec3 (id: 3);         // of Carried, no point goes faster along x, y and z here, units a second; absent: they stand
+  fastest:Vec3 (id: 3);         // of Carried, and of one with faces of its own, no point goes faster along x, y and z here, units a second; absent: they stand
+  /// Of a SampledMesh without a mesh, whose samples have faces of their own: an index into ScenePackage.blobs, whose file is a ShapeMesh
+  /// (resources.fbs) of so many points, each a vertex, and triangles, one at least: where nothing is there, one without a size.
+  mesh:uint = 4294967295 (id: 4);
+  count:uint (id: 5);
+  triangles:uint (id: 6);
 }
 
 /// What a point does between two samples. Carried: it is a point of the thing itself, and goes along the curve that has
@@ -1414,8 +1419,11 @@ enum ShapeBetween : ubyte { Carried = 0, Mixed = 1 }
 /// A mesh whose points are data over time: water, cloth, a skin, a simulation, a surface that was solved elsewhere. Where
 /// it lies along its samples is the node's SampleTime, which has to be there; before the first and
 /// after the last it holds still. A frame reads the samples round its moments and no other.
+/// Where each sample has faces of its own (a liquid, which parts and joins), no point of one is a point of the next: a frame shows
+/// the sample that is nearest to the middle of its shutter, the earlier of two as near, each point as far along its speed as the time is
+/// from there. `between` says nothing then.
 table SampledMesh {
-  mesh:ResourceRef (id: 0);     // a ShapeMesh
+  mesh:ResourceRef (id: 0);     // a ShapeMesh; absent: each sample has its own
   samples:[ShapeSample] (id: 1);  // one at least
   sample_step:long (id: 2);     // flicks from one sample to the next, over 0
   between:ShapeBetween (id: 3);
@@ -2011,6 +2019,20 @@ table SampledField {
   /// The Sampled Number column that holds how fast the stuff itself moves, along each axis in the axis' units per second
   /// along the samples, as wide as there are axes; 0xFFFFFFFF for none. No column has a `rate` beside it.
   flow:uint = 4294967295 (id: 4);
+  followed:Followed (id: 5);
+}
+
+/// Numbers that say how something went over the film, for a shader that needs its past: where a hull has been, how fast a tone
+/// changed. The units of the field's first axis are the film's seconds, from 0 in steps above 0; a second one, where there is one, goes
+/// from thing to thing. Its columns are Constant Numbers: at the seconds of a place their components, column by column and for one
+/// thing after another, are the Values of the Trackers `of`.
+///
+/// The build works them out as soon as all that they follow is there, whatever moves it, and sets `made`. In the wire form
+/// the first axis has one place and the columns hold a stand-in; the build puts there a place for every step to the film's end. No
+/// expression reads such a field.
+table Followed {
+  of:[uint] (id: 0);
+  made:bool (id: 1);
 }
 
 /// What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of
@@ -2108,9 +2130,10 @@ table Vent {
   form:VentForm (id: 0);
   size:Vec3 (id: 1);              // a Ball's radius; a Disc's, and half its height along z; half a Box's edges
   unrest:double = 0.25 (id: 2);   // how much of its speed comes and goes
+  patches:double = 0 (id: 3);     // 0: it comes out of all of it alike; 1: in patches that wander over it, with nothing between them
 }
 
-union BakeSolver { ClothSolver, GasSolver, StiffSolver }
+union BakeSolver { ClothSolver, GasSolver, StiffSolver, LiquidSolver }
 
 /// A simulation: something each of whose moments follows from the one before, worked out once and kept
 /// (docs/doperpowers/specs/2026-12-25-bakes.md). It draws nothing. What is drawn are the nodes that it gives, whose samples are as
@@ -2132,7 +2155,7 @@ table Bake {
   gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts, or tables
   metres:double = 1 (id: 15);     // in one of the scene's units: what a solver works with is metres
   from_rest:bool (id: 16);        // in `settle` the figures that it touches or hangs from go from their rest, as their rigs have it, to their first pose
-  with:uint = 4294967295 (id: 17);  // of a cloth: the Bake of the stiff bodies in whose run it is worked out, as they push each other, step by step alike; 0xFFFFFFFF: by itself
+  with:uint = 4294967295 (id: 17);  // of a cloth or a liquid: the Bake of the stiff bodies in whose run it is worked out, as it and they push each other, step by step alike; 0xFFFFFFFF: by itself
   draft:bool (id: 14);            // its points lie further apart than what it is made of asks: a look at its large shapes, of which no finished video is made
   // Written by the build.
   run:Hash256 (id: 12);           // the name of the start, by which the store lists what was worked out
@@ -2191,6 +2214,54 @@ table GasSolver {
   ground:bool (id: 8);            // nothing goes below z = 0 of its space
   warm:double = 300 (id: 9);      // the air: kelvin,
   viscosity:double = 0.000015 (id: 10);  // and square metres a second
+}
+
+/// Water, oil, milk: what runs, falls, splashes and comes to rest level. It goes round what BakeBody names. What it gives is a Surface of a
+/// SampledMesh whose samples have faces of their own, in the scene's space; it is closed, and reaches a hair into what it touches.
+table LiquidSolver {
+  cell:double (id: 0);            // metres: of its flow; its surface is kept twice as fine
+  weight:double = 1000 (id: 1);   // kilograms a cubic metre
+  tension:double (id: 2);         // newtons a metre: what pulls it into drops
+  fills:[LiquidFill] (id: 3);     // where it is as it begins
+  wets:double = 0.7 (id: 4);      // the cosine of the angle in which its surface meets what it touches: 1, it creeps over all; -1, it draws up into a ball
+  thick:double (id: 5);           // pascal seconds: how hard its parts drag on each other. Oil .07, honey 8
+  sea:LiquidSea (id: 6);          // or it is a part of one, and fills nothing
+  heap:HeapStuff (id: 7);         // or it is no liquid at all: sand, snow, mud. `thick` drags on it as it flows; `tension` and `wets` are nothing to it
+}
+/// What keeps its shape until too much is asked of it, and then flows. It bears shear up to friction (pressure + pull) + cohesion, tension up to `pull`
+/// and pressure up to `cap`, beyond which it gets smaller for good. Pascals.
+table HeapStuff {
+  friction:double = 0.6 (id: 0);  // the tangent of the angle in which it stands
+  cohesion:double (id: 1);
+  pull:double (id: 2);
+  cap:double (id: 3);             // 0: nothing presses it together
+  hard:double (id: 4);            // cohesion, pull and cap grow as exp(hard (1 - J)), J being the part of its room that it has left
+  brittle:double (id: 5);         // cohesion and pull go as exp(-brittle strain), and come back where it is pressed together
+  lump:double (id: 6);            // metres: how large the pieces are of which one is stronger than the next; 0: it is the same all over
+  rough:double = 0.6 (id: 7);     // its friction on what it touches,
+  clings:double (id: 8);          // and how much of `pull` it holds on there with
+}
+/// An open sea of which a box is worked out, whose sides and bottom go as the sea's waves do. What it gives is a Surface that is open where the
+/// box ends, and `top`. Metres.
+table LiquidSea {
+  level:double (id: 0);           // where it stands at rest,
+  depth:double = 100000 (id: 1);  // how deep it is,
+  high:double (id: 2);            // and how far its waves go above that at most
+  wide:Vec3 (id: 3);              // the box: along x and y, and from the level downwards
+  waves:ResourceRef (id: 4);      // ColumnData, singles, six a wave: kx and ky, one by metres; radians a second; how much further to and fro than up and down it
+                                  // takes the water at the surface; re and im, metres: it lifts the water at rest at x by re cos p - im sin p, p = kx x + ky y - its radians of its lot's seconds
+  lots:[uint] (id: 5);            // how many of these, in their order, come and go together: 12 lots at most
+  of:[uint] (id: 6);              // Trackers whose Values are: where the box's middle is, x and y; how far the sea has gone as a whole, x and y; then of each lot how much
+                                  // there is of it, and its seconds
+  /// A SampledField, Bake.gives' second: over the cells of the box, an axis for x and one for y, both Repeat, so that a cell lies at its number in
+  /// the scene; one Sampled Number column 3 wide: how high above the level the water stands there, how much of the place foam covers, and how young that is.
+  top:uint = 4294967295 (id: 7);
+}
+table LiquidFill {
+  of:[uint] (id: 0);              // Surfaces, one at least
+  whole:bool (id: 1);             // all that lies in their skins; else the largest hollow among them that holds water as they stand, in which it lies level:
+  litres:double (id: 2);          // so much; or, where this is 0,
+  level:double (id: 3);           // so high, from the hollow's bottom, 0, to its brim, 1
 }
 
 /// Cloth: sheets whose every small piece answers to being stretched, sheared and bent as its fabric does.
