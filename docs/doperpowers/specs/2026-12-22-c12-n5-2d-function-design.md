@@ -211,6 +211,20 @@ One architectural read of this document. Each child's PR gets `doperpowers:revie
 - **Deferred:** colour per 3D sample, as a separate selectable experiment, if a real frame shows a visible error at a moving 3D edge; growing strokes by range; matching tiles across positions, for pans; float-filtered exact edge tests on Metal; a paged GPU route for very deep tiles.
 - **Out of scope:** the compositor itself, gradients, images and filters (`C2`); encoder sessions (`C7`); the scope of the inside-pixel correlation (section 9 item 6a, the owner's, before Phase 2).
 
+## Next Steps, Not Started
+
+Written on 2026-12-28, when the owner paused new work for a review of the roadmap. Nothing here is begun; each item names what is known and the first step.
+
+- **Reuse between frames on the GPU (R's second half).** First ask which films would gain: a moving camera, or grain drawn anew in every frame, leaves nothing to copy.
+  - *Known:* the shares of repeated work under Ordering above. On the CPU today, reuse makes the coverage of single frames about 5 times cheaper on `linearity`, 16 on `projectile` and 13 on `recap`, and saves nothing on `illustration`.
+  - *Known of `orbits`,* a film with kept layers, on an L4: two of its three overlay steps are laid out anew on the processor in every frame, 1.06 ms a frame at 1080p and 2.77 at 4K, of 4.5 and 6.4 ms for putting the whole frame together. The work is in `FrameData::lay_out`; `fits` of the front passes is only the first to ask for it. Whether it holds the film's rate was not known when this was written.
+  - *First step:* time these five films with kept layers on, the overlay's passes on the GPU and the layout on the processor side by side. Build only for the part that a film waits for.
+- **Opaque tiles in steps of solid colours only.** A tile whose pixels are all opaque is stored at 8 bytes a pixel, else at 16. A step without paints or groups never names one, so all its tiles with edges take 16 (`opaqueTile` in `coverage2d_fine_common.slang` and `coverage2d_compose.slang`, `C_UNNAMED` in `src/bin.cpp`).
+  - *Known:* `raindrop` stores about 61 MB a new 4K frame, all of it at 16 bytes, so at most about 30 MB less would be written and as much less read back.
+  - *First step:* child O's trial (`trial/n5-output-tiles`) times what storing and reading back cost there; go on only if half of that is worth having. It follows `c2/levels-54`, and both executors change together, because the record is one.
+- **A very deep tile on Metal, cut along its depth.** Needed only if the timing of real deep tiles on a Mac comes near the ceiling for one dispatch.
+  - *Form agreed with N3:* a pass of its own whose axis is the depth. Its state is 36 bytes a simple and 164 a complex pixel for each open level, and 8 more; a read-and-write slot for that state orders the chunks. N3 adds units at which a chunk must end.
+
 ## Tracking Map
 
 > **Approved baseline commit:** `79a1afc04`
@@ -221,7 +235,7 @@ One architectural read of this document. Each child's PR gets `doperpowers:revie
 | P | direct | `79a1afc04` | #645, #660, #675, #683, #690, #691, #786, #927 | landed | Records on the CPU, with outlines and path preparation shared between frames. *Left:* only the oracle finishes a frame to `Y5` without the GPU, so the member that always fits is not there; the smooth sides of strokes are cut on the GPU in #1104 (open). |
 | G | direct | `373deabaa` | #650, #692, #774, #764, #824, #839, #845, #904, #930 | in-flight | *G.1* on both devices. *G.2* on Vulkan, where it draws every 2D step. *Left:* a Mac's whole frames, which the CPU still covers (the front passes run on Metal for cards and layers from the 54th landing on); a very deep tile's bound on Metal. |
 | O | direct | — | #704, #709 (the loop's) | in-flight | The composite and the output are one pass for a sharp frame, on both devices and in every layout, the L4 encoder's included. The overlay stores pixels only in tiles with edges, and that pass reads them back; an empty or flat tile is one value. *Left:* whether laying tiles straight into the output still saves enough, which a trial measures before anything is built; blurred frames; `O.kernel`. |
-| R | direct | — | #683, #690, #780; kept layers: #907, #933, #954, #975, #978, #1041, #1064 | in-flight | On the CPU, tiles and segments are copied from a recent frame; the encoder's strips are named by changed rows. [Kept layers](2026-12-23-n5-kept-layers-design.md), a product of their own, serve what slides or grows in 1080p masters on Vulkan (4K: #1101, open). *Left:* the GPU half, decided by a timing with kept layers on, after O. |
+| R | direct | — | #683, #690, #780; kept layers: #907, #933, #954, #975, #978, #1041, #1064 | in-flight | On the CPU, tiles and segments are copied from a recent frame; the encoder's strips are named by changed rows. [Kept layers](2026-12-23-n5-kept-layers-design.md), a product of their own, serve what slides or grows in 1080p masters on Vulkan (4K: #1101, open). *Left:* the GPU half, not started (Next Steps). |
 | S | direct | — | #764, #794 | in-flight | The function draws the 2D of all that the frame loop draws, on both devices, unless the old one is asked for. *Left:* the parent's 2D rows and 4.5's two rows with the fused output, retaken here; Parent-Level Acceptance shown as a whole. Closes after G and O. |
 
 ## Outcomes & Retrospective
