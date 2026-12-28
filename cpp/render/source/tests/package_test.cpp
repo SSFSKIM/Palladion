@@ -17,8 +17,10 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
+#include "palladion/graph/neighbours.h"
 #include "palladion/ir/footage.h"
 #include "palladion/ir/look.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
@@ -1020,6 +1022,94 @@ TEST_F(PackageTest, ABrightnessInsideALayerInTheWorldIsItsDraws) {
       const float first = read ? draws[0]->picture->soft->content->draws[0].brightness : draws[0]->brightness;
       EXPECT_EQ(first, float(shines));
     }
+  }
+}
+
+// A metal ball that moves in the sun, and before it a card of squares, whose picture is kept.
+std::shared_ptr<const scene::OpenedScene> lit_ball(bool carded) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  eval::test::Package p;
+  const auto whole = p.frames(10);
+  p.t().root = whole;
+  p.base(p.camera(), P::Translation, constant({0, 0, 10}));
+  const auto ball = p.mesh(0), sun = p.light(0, schema::LightKind::Directional);
+  p.pkg->composition->nodes[ball]->domain = schema::RadiometricDomain::SceneReferred;
+  p.base(ball, P::Metalness, constant({1}));
+  p.tween(ball, P::Translation, whole, constant({0, 0, 0}), constant({3, 0, 0}));
+  p.pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = true;
+  p.base(sun, P::Illuminance, constant({2}));
+  p.base(p.light(0, schema::LightKind::Sky), P::Illuminance, constant({1}));
+  if (carded) {
+    const auto card = p.group(0, schema::Embedding::PlanarInWorld);
+    for (int k = 0; k < 12; ++k) {
+      const auto square = p.path(card, eval::test::unit_square());
+      p.base(square, P::FillOpacity, constant({0.5})), p.base(square, P::StrokeOpacity, constant({0}));
+      p.base(square, P::Translation, constant({.1 * k, .05 * k, 0}));
+    }
+    p.tween(card, P::Translation, whole, constant({0, 0, 1}), constant({3, 0, 1}));
+  }
+  const auto package = eval::test::build(p);
+  ir::Diagnostics diag;
+  auto scene = package ? scene::OpenedScene::open(package->file, diag) : nullptr;
+  if (!scene) ADD_FAILURE() << eval::test::messages(diag);
+  return scene;
+}
+
+// One picture has those beside it described on threads of their own: it is what one thread makes of it, also where all of them
+// read the parts of one kept 2D picture.
+TEST_F(PackageTest, OnePictureIsTheSameWhicheverOfThoseBesideItIsReadyFirst) {
+  struct Set {
+    ~Set() { PackageSource::set_threads_beside(loop::usableCpus()), ir::set_self_check(checked); }
+    const bool checked = ir::self_check();
+  } set;
+  ir::set_self_check(true);
+  for (const bool carded : {false, true}) {
+    SCOPED_TRACE(carded ? "with a card" : "alone");
+    const auto scene = lit_ball(carded);
+    ASSERT_TRUE(scene);
+    gpu::DeviceOptions options;
+    options.rays = true;
+    const auto device = gpu::trace::TraceDevice::running(cls, options);
+    loop::Engine engine(*device, {});
+    Parts parts;
+    parts.rays = true, parts.overlay = "coverage2d";
+    const auto registry = make_registry(cls, parts);
+    const auto preset = make_preset("preview", *registry, *device);
+    const auto plans = std::make_shared<graph::PlanMemo>();
+    const auto described = [&](std::int64_t frame) {  // with nothing kept but the plans, as a picture of a scene that was just opened
+      auto stores = OverlayStores::make();
+      stores.plans = plans;
+      PackageSource source(std::make_shared<SceneWorkers>(scene), {frame}, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
+                           ViewBounds::Whole, Positions::Frames, {}, stores, {}, {}, Kept::All);
+      return source.describe(0, 0);
+    };
+    const auto what = [](const loop::Described& d) {
+      std::vector<std::string> out{d.refusal, std::to_string(d.frameKey), std::to_string(d.contexts.size())};
+      if (!d.graph) return out;
+      out.push_back(d.graph->order_key().hex());
+      for (const graph::Node& n : d.graph->nodes()) out.push_back(std::to_string(n.frame) + " " + n.hash.hex());
+      for (const auto& c : d.contexts) out.push_back(c->description->digest.hex());
+      for (const auto& [node, c] : d.others) out.push_back(node.hex() + " of " + c->description->digest.hex());
+      for (const auto& by : d.neighbours)
+        for (const auto& [offset, c] : by) out.push_back(std::to_string(offset) + ": " + c->description->digest.hex());
+      return out;
+    };
+    int read = 0;  // frames that read the card from its kept picture
+    for (std::int64_t f = 0; f < 10; ++f) {
+      PackageSource::set_threads_beside(0);
+      const auto serial = described(f);
+      ASSERT_EQ(serial->refusal, "");
+      ASSERT_TRUE(graph::has_record(*serial->graph) && !serial->neighbours.empty()) << "the case is one that reads those beside it";
+      read += std::ranges::any_of(serial->graph->nodes(), [](const graph::Node& n) { return n.kind->id == "engine.layer2d"; });
+      for (const std::uint32_t threads : {1, 4, 4, 4, 4}) {
+        PackageSource::set_threads_beside(threads);
+        const auto one = described(f);
+        ASSERT_EQ(what(*one), what(*serial)) << "frame " << f << " with " << threads;
+        EXPECT_EQ(one->plan, serial->plan);
+      }
+    }
+    EXPECT_EQ(read, carded ? 10 : 0);
   }
 }
 
