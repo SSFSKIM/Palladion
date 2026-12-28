@@ -392,6 +392,40 @@ TEST_F(Assembly, AStemFollowsItsLevels) {
     EXPECT_NEAR(rising.samples[size_t(2.5 * 48000)], 0.5 * 0.25, 2e-3);
     EXPECT_NEAR(rising.samples[size_t(3.5 * 48000)], 0.5 * 0.5, 2e-3);
     near(0.2, 1), near(0.5, 1), near(0.75, 0.625), near(1, 0.25), near(1.25, 0.25), near(1.9, 0.25), near(2.5, 1);
+
+    // In decibels it goes straight in them, however short the way: out of silence in the time of a frame.
+    Stem steep = stem(at("dc.wav"), 0);
+    steep.effect = true, steep.decibels = {{kS / 2, -100}, {kS / 2 + kS / 60, -6}, {kS, -6}, {3 * kS / 2, -26}};
+    ASSERT_TRUE(mix({steep}, 2 * kS, {}, &m, &error)) << error;
+    for (size_t k = 0; k <= 24000; ++k) ASSERT_EQ(m.samples[k], 0) << k;
+    for (size_t k = 24001; k < 96000; ++k) {
+        const double db = k < 24800 ? -100 + 94 * double(k - 24000) / 800 : k < 48000 ? -6 : std::max(-26., -6 - 20 * double(k - 48000) / 24000);
+        ASSERT_NEAR(m.samples[k] / (0.5 * std::pow(10, db / 20)), 1, 1e-4) << k;
+    }
+}
+
+// Every moment of a stem goes to its own nearest sample: what ends where another begins leaves no gap and no overlap, between
+// samples too. One that begins further up its rise is the end of the whole one.
+TEST_F(Assembly, AStemsMomentsAreItsOwn) {
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                   "aevalsrc=0.5:s=48000:d=2", "-c:a", "pcm_f32le", at("dc.wav")});
+    ASSERT_EQ(r.status, 0) << r.err;
+    constexpr int64_t kSample = kS / 48000;
+    Stem one = stem(at("dc.wav"), kSample * 2 / 5), two = stem(at("dc.wav"), 1000 * kSample + kSample * 4 / 5);
+    one.effect = two.effect = true, one.duration = two.start - one.start;
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({one, two}, kS, {}, &m, &error)) << error;
+    for (size_t k = 0; k < 48000; ++k) ASSERT_EQ(m.samples[k], 0.5f) << k;
+
+    Stem whole = stem(at("dc.wav"), 0);
+    whole.effect = true, whole.fadeIn = kS, whole.decibels = {{kS / 4, 0}, {kS / 2, -20}};
+    ASSERT_TRUE(mix({whole}, 2 * kS, {}, &m, &error)) << error;
+    Stem rest = whole;
+    rest.start = rest.from = rest.risen = 3 * kS / 8, rest.decibels = {{-kS / 8, 0}, {kS / 8, -20}};
+    Mix late;
+    ASSERT_TRUE(mix({rest}, 2 * kS, {}, &late, &error)) << error;
+    for (size_t k = 18000; k < 96000; ++k) ASSERT_EQ(m.samples[k], late.samples[k]) << k;
 }
 
 // A file that goes round: its last sample is followed by its first, or each round crosses the one before at equal power.

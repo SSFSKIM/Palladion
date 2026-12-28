@@ -255,9 +255,9 @@ bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Sp
       if (s.duration) s.duration -= before;
       s.from += before;
       for (media::Stem::Level& l : s.levels) l.at -= before;
-      s.fadeIn = before ? 0 : c.fade_in();
-      if (s.from) s.fadeIn = std::max(s.fadeIn, kNoClick);  // begun before the video: no click where that is cut
-      if (before < c.fade_in() && before) s.passage = {{0, double(before) / double(c.fade_in())}, {c.fade_in() - before, 1}};  // what is left of its rise
+      s.fadeIn = c.fade_in();
+      if (before && before < c.fade_in()) s.risen = before, s.passage = {{0, 0}, {kNoClick, 1}};  // cut in its rise, which goes on
+      else if (s.from) s.fadeIn = before ? kNoClick : std::max(s.fadeIn, kNoClick);  // no click where it is cut
       s.fadeOut = s.duration ? std::max<std::int64_t>(c.fade_out(), kNoClick) : c.fade_out();
       if (!resolve(o.blobs, hex, s.name, &s.file)) return false;
       p.digests.push_back(hex);
@@ -326,18 +326,7 @@ std::optional<Plan> plan_of(const MasterOptions& o) {
     s.from = std::int64_t(std::llround(double(m.offset_num) / double(m.offset_den) * double(media::kFlicksPerSecond)));
     s.gainDb = m.gain_db, s.fadeIn = m.fade_in * frame, s.fadeOut = m.fade_out * frame;
     if (m.loops) s.loops = true, s.overlap = m.overlap;
-    // Straight in decibels from one place to the next: close enough points of what is straight in loudness.
-    for (std::size_t k = 0; k < m.gain.size(); ++k) {
-      const auto [at, db] = m.gain[k];
-      const auto level = [](double d) { return d > media::kSilenceDb ? std::pow(10, d / 20) : 0.; };
-      if (k) {
-        const auto [was_at, was] = m.gain[k - 1];
-        const std::int64_t parts = std::min(std::int64_t(std::ceil(std::fabs(db - was))), (at - was_at) * frame / kNoClick);
-        for (std::int64_t j = 1; j < parts; ++j)
-          s.levels.push_back({(was_at - m.start) * frame + (at - was_at) * frame * j / parts, level(was + (db - was) * double(j) / double(parts))});
-      }
-      s.levels.push_back({(at - m.start) * frame, level(db)});
-    }
+    for (const auto& [at, db] : m.gain) s.decibels.push_back({(at - m.start) * frame, db});
     if (!resolve(o.blobs, m.blob, s.name, &s.file)) return std::nullopt;
     p.digests.push_back(m.blob);
     p.stems.push_back(std::move(s));
@@ -493,15 +482,17 @@ struct Sound {
 
 // What the track is made of, and nothing of where it is used: an edit that moves no narration finds it again.
 std::string sound_key(const Plan& plan, const std::string& file, double loudness) {
-  std::string s = "palladion.sound.v5 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
+  std::string s = "palladion.sound.v6 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
   for (std::size_t i = 0; i < plan.stems.size(); ++i) {
     s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration) + " " +
          std::to_string(plan.stems[i].fadeOut) + " " + std::to_string(plan.stems[i].from) + " " +
          std::to_string(plan.stems[i].fadeIn) + " " + number17(plan.stems[i].gainDb) + (plan.stems[i].effect ? " effect" : "") +
-         (plan.stems[i].loops ? " round " + std::to_string(plan.stems[i].overlap) : "");
-    for (const media::Stem::Levels& of : {plan.stems[i].levels, plan.stems[i].passage}) {
-      if (!of.empty()) s += " levels";
-      for (const media::Stem::Level& l : of) s += " " + std::to_string(l.at) + ":" + number17(l.level);
+         (plan.stems[i].loops ? " round " + std::to_string(plan.stems[i].overlap) : "") +
+         (plan.stems[i].risen ? " risen " + std::to_string(plan.stems[i].risen) : "");
+    for (const auto& [what, of] : {std::pair(" levels", &plan.stems[i].levels), std::pair(" passage", &plan.stems[i].passage),
+                                   std::pair(" decibels", &plan.stems[i].decibels)}) {
+      if (!of->empty()) s += what;
+      for (const media::Stem::Level& l : *of) s += " " + std::to_string(l.at) + ":" + number17(l.level);
     }
   }
   return hex_of(ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).bytes);

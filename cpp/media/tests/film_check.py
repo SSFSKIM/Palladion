@@ -104,10 +104,8 @@ def rains(b: Bench, scratch: Path, film, shot, hold) -> None:
     turn = (here + .5) / over * np.pi / 2
     cross = (here < over) & (k >= each)
     music = np.where(cross, hit[here] * np.sin(turn) + hit[np.minimum(here + each, len(hit) - 1)] * np.cos(turn), hit[here])
-    levels = [(60, 0.), *((60 + j / 94, 10 ** ((-100 + j) / 20)) for j in range(1, 95)), *((120 + 3 * j, 10 ** ((-6 - j) / 20)) for j in range(21))]
-    level = np.interp(k, [f * RATE / 60 for f, _ in levels], [v for _, v in levels])
-    calm = slice(61 * RATE // 60 + 10, None)
-    off = float(np.abs(left - music * level * by)[calm].max())
+    db = np.interp(k, [f * RATE / 60 for f in (60, 61, 120, 180)], [-100, -6, -6, -26])
+    off = float(np.abs(left - music * np.where(db > -100, 10 ** (db / 20), 0) * by).max())
     hold(off < 2e-3 and told["master"]["limited_db"] > -.01 and not np.abs(left[:RATE - 10]).max() > 1e-4,
          f"over a film's cut too; and music goes round, crossing, at its levels (off by {off:.1e})")
 

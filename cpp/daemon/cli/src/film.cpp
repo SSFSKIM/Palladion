@@ -251,6 +251,7 @@ std::optional<Film> parse_film(std::string_view text, const fs::path& directory,
     if (double(m.offset_num) / double(m.offset_den) > double(kMostSeconds))
       throw Wrong(f.where() + ": its \"offset\" is past the end of any file");
     m.gain_db = f.number("gain_db");
+    if (m.gain_db > Film::kMostGainDb) throw Wrong(f.where() + ": its \"gain_db\" is over 40");
     m.fade_in = f.whole("fade_in"), m.fade_out = f.whole("fade_out");
     if (m.fade_in + m.fade_out > m.end - m.start) throw Wrong(f.where() + ": its fades are longer than it plays");
     if (f.has("loop")) {
@@ -265,7 +266,8 @@ std::optional<Film> parse_film(std::string_view text, const fs::path& directory,
         if (!place || p.items[0].type != Value::Type::Number || p.items[1].type != Value::Type::Number || !std::isfinite(p.items[1].number) ||
             *place > film.frames() || (!m.gain.empty() && *place <= m.gain.back().first))
           throw Wrong(f.where() + ": its \"gain\" is not a list of a frame of the film and decibels, each later than the one before");
-        m.gain.emplace_back(*place, p.items[1].number);
+        if (p.items[1].number > Film::kMostGainDb) throw Wrong(f.where() + ": its \"gain\" goes over 40 decibels");
+        m.gain.emplace_back(*place, std::max(p.items[1].number, Film::kSilenceDb));
       }
     film.music.push_back(std::move(m));
   }

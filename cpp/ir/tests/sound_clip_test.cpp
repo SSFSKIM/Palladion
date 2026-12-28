@@ -117,11 +117,12 @@ TEST(SoundClip, ItsGainIsBaked) {
   const S::SoundGain& g = *gains->Get(0);
   EXPECT_EQ(g.sound(), 0u);
   EXPECT_EQ(g.first(), 22);                   // it begins a quarter of a second before the second interval, at 30 a second
-  ASSERT_EQ(g.factors()->size(), 25u);        // to the frame after 45, where it is over
+  ASSERT_EQ(g.factors()->size(), 24u);        // to frame 45, at whose start it is over
   EXPECT_EQ(g.factors()->Get(0), 0);          // 120 down
   EXPECT_EQ(g.factors()->Get(12), 0);         // 104 down
   EXPECT_NEAR(g.factors()->Get(14), std::pow(10, -96 / 20.), 1e-11);
   EXPECT_NEAR(g.factors()->Get(23), std::pow(10, -60 / 20.), 1e-9);
+  EXPECT_TRUE(built(190, d)) << "over 40 from frame 46 on, when nobody hears it: " << et::messages(d);
   EXPECT_FALSE(built(300, d));
   EXPECT_NE(et::messages(d).find("SOUND_INVALID"), std::string::npos) << et::messages(d);
   EXPECT_NE(et::messages(d).find("pop.wav"), std::string::npos);

@@ -35,7 +35,7 @@ std::optional<std::vector<SoundGainBaked>> bake_sound_gains(const ir::Container&
     };
     const std::int64_t begins = instant(c.interval(), c.at_end(), c.offset()) + c.delay();
     std::int64_t first = std::clamp<std::int64_t>(grid.frame_at(begins), 0, evaluator->duration()), last = evaluator->duration();
-    if (const auto* u = c.until()) last = std::clamp(grid.frame_at(instant(u->interval(), u->at_end(), u->offset())) + 1, first, last);
+    if (const auto* u = c.until()) last = std::clamp(grid.frames_ceil(instant(u->interval(), u->at_end(), u->offset())), first, last);
 
     std::vector<std::uint32_t> steps;
     if (e.clip_graph) {

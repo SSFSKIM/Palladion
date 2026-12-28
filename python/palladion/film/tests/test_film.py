@@ -248,6 +248,7 @@ def test_music_that_cannot_be_is_refused(music, said):
     (lambda a: P.Music("m.wav", fade_out=None), TypeError, "seconds"),
     (lambda a: P.Music("m.wav", gain_db="loud"), TypeError, "decibels"),
     (lambda a: P.Music("m.wav", gain_db=[(0, "loud")]), TypeError, "decibels"),
+    (lambda a: P.Music("m.wav", gain_db=[(0, 1000)]), ValueError, "gain_db is at most 40"),
     (lambda a: P.Music("m.wav", gain_db=[]), TypeError, "pairs of a place of the film and decibels"),
     (lambda a: P.Music("m.wav", gain_db=[-18, -6]), TypeError, "pairs of a place of the film and decibels"),
     (lambda a: P.Music("m.wav", loop=-1), ValueError, "loop is True, or how many seconds"),

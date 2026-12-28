@@ -29,7 +29,11 @@ namespace {
 
 constexpr int64_t kFlicksPerSample = kFlicksPerSecond / kMixRate;  // 14700, exact
 
-int64_t sampleOf(int64_t flicks) { return (flicks + kFlicksPerSample / 2) / kFlicksPerSample; }
+// The sample nearest to a moment, the later of two; of what lies before the start, too.
+int64_t sampleOf(int64_t flicks) {
+    const int64_t at = flicks + kFlicksPerSample / 2, whole = at / kFlicksPerSample;
+    return whole - (at < whole * kFlicksPerSample);
+}
 
 bool fail(std::string* error, std::string why) {
     if (error) *error = std::move(why);
@@ -220,11 +224,15 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     const int64_t total = sampleOf(length);
     struct Part {  // of a file, where it plays
         int64_t start = 0, from = 0, count = 0, in = 0, out = 0;
+        int64_t risen = 0;  // samples of `in` before the first
         int64_t round = 0, over = 0;  // of a file that goes round: from the start of one to the next, and what two have in common
         double gain = 1;
         using Levels = std::vector<std::pair<int64_t, double>>;
-        Levels levels, passage;
-        double level(int64_t k) const { return at(levels, k) * at(passage, k); }
+        Levels levels, passage, decibels;
+        double level(int64_t k) const {
+            const double db = decibels.empty() ? 0 : at(decibels, k);
+            return db > kSilenceDb ? at(levels, k) * at(passage, k) * std::pow(10, db / 20) : 0;
+        }
         static double at(const Levels& levels, int64_t k) {
             const auto after = std::ranges::upper_bound(levels, k, {}, &std::pair<int64_t, double>::first);
             if (after == levels.begin()) return levels.empty() ? 1 : after->second;
@@ -237,19 +245,22 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         const Stem& s = stems[i];
         const int64_t held = int64_t(pcm[of[i]].frames);
         Part p{.start = sampleOf(s.start), .from = std::min(sampleOf(s.from), held), .in = sampleOf(s.fadeIn), .out = sampleOf(s.fadeOut),
-               .gain = std::pow(10, s.gainDb / 20)};
+               .risen = -sampleOf(-s.risen), .gain = std::pow(10, s.gainDb / 20)};
+        // Every moment of it by itself to the nearest sample, so that what ends where another begins meets it there.
+        const auto inIt = [&](int64_t at) { return sampleOf(s.start + at) - p.start; };
         p.count = held - p.from;
         if (s.loops && held > 0) {
             p.over = sampleOf(s.overlap), p.round = held - p.over;
             if (p.over > held / 2)
                 return fail(error, (s.name.empty() ? s.file : s.name) + ": its rounds overlap by more than half of its file's " +
                                        std::to_string(double(held) / kMixRate) + " s");
-            p.from = sampleOf(s.from), p.count = sampleOf(s.duration);
+            p.from = sampleOf(s.from), p.count = inIt(s.duration);
         } else if (s.duration > 0) {
-            p.count = std::min(p.count, sampleOf(s.duration));
+            p.count = std::min(p.count, inIt(s.duration));
         }
-        for (const Stem::Level& l : s.levels) p.levels.emplace_back(sampleOf(l.at), l.level);
-        for (const Stem::Level& l : s.passage) p.passage.emplace_back(sampleOf(l.at), l.level);
+        for (const Stem::Level& l : s.levels) p.levels.emplace_back(inIt(l.at), l.level);
+        for (const Stem::Level& l : s.passage) p.passage.emplace_back(inIt(l.at), l.level);
+        for (const Stem::Level& l : s.decibels) p.decibels.emplace_back(inIt(l.at), l.level);
         out->played.push_back(double(p.count) / kMixRate);
         parts.push_back(std::move(p));
     }
@@ -284,15 +295,15 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
                         }
                     }
                 };
-                const int64_t faded = std::min(p.in, p.count), fading = std::max(faded, p.count - p.out);
+                const int64_t faded = std::clamp<int64_t>(p.in - p.risen, 0, p.count), fading = std::max(faded, p.count - p.out);
                 const auto fade = [&](int64_t k) {
                     double g = p.gain;
-                    if (k < p.in) g *= (double(k) + 0.5) / double(p.in);
+                    if (k + p.risen < p.in) g *= (double(k + p.risen) + 0.5) / double(p.in);
                     if (p.count - k <= p.out) g *= (double(p.count - k) - 0.5) / double(p.out);
                     return g * p.level(k);
                 };
                 play(0, faded, fade);
-                if (p.levels.empty() && p.passage.empty()) play(faded, fading, [g = float(p.gain)](int64_t) { return g; });
+                if (p.levels.empty() && p.passage.empty() && p.decibels.empty()) play(faded, fading, [g = float(p.gain)](int64_t) { return g; });
                 else play(faded, fading, fade);
                 play(fading, p.count, fade);
             }

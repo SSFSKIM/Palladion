@@ -182,6 +182,8 @@ class Music:
         for db in [db for _, db in self.levels] or [gain_db]:
             if isinstance(db, bool) or not isinstance(db, (int, float)) or not math.isfinite(db):
                 raise TypeError(f"music {self.name}: gain_db is a number of decibels, not {db!r}")
+            if db > 40:
+                raise ValueError(f"music {self.name}: gain_db is at most 40, not {db!r}")
         self.start, self.end, self.offset = start, end, offset
         self.gain_db, self.fade_in, self.fade_out = 0. if self.levels else float(gain_db), fade_in, fade_out
         self.loop = loop_of(loop, f"music {self.name}")

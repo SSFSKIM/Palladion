@@ -346,7 +346,7 @@ def music_rows(film: Film, reel: Reel) -> tuple[list[dict], list[str]]:
             what = f"nothing of it plays, from {seconds(start)} to {seconds(end)}"
         elif sum(fades) > end - start:
             what = f"its fades are longer than the {seconds(end - start)} it plays"
-        levels = [[frame(at), float(db)] for at, db in m.levels]
+        levels = [[frame(at), max(float(db), -100.)] for at, db in m.levels]
         for (a, _), (b, _), (at, _) in zip(levels, levels[1:], m.levels[1:]):
             if a >= b and not what:
                 what = f"gain_db: {at!r} is no later than the place before it"

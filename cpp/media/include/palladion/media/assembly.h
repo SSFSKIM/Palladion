@@ -27,6 +27,7 @@ struct Stem {
     int64_t duration = 0;             // Flicks of it to play; 0: all that is left
     double gainDb = 0;                // on top of what the whole mix gets
     int64_t fadeIn = 0, fadeOut = 0;  // Flicks, linear
+    int64_t risen = 0;                // Flicks of `fadeIn` that lie before `start`: it begins that far up its rise
     std::string name;                 // for messages; `file` when empty
     struct Level {
         int64_t at = 0;    // Flicks from `start`
@@ -35,6 +36,7 @@ struct Stem {
     };
     using Levels = std::vector<Level>;  // straight from one to the next, held before the first and after the last; none: 1
     Levels levels = {}, passage = {};   // its own, and what a film's passage leaves of its picture: both count
+    Levels decibels = {};               // a third that counts, each level in decibels and straight in them; kSilenceDb and below: nothing
     bool loops = false;               // its file goes round for `duration`, which is above 0; `from` may lie past its first round
     int64_t overlap = 0;              // Flicks that each round and the next have in common, crossing at equal power
     bool effect = false;              // a sound effect: heard in the mix, and no part of what its gain is worked out from
