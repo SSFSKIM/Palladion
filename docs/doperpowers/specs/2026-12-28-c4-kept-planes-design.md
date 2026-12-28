@@ -1,6 +1,6 @@
 # Kept planes: a still drawing seen askew is drawn once and read
 
-> **Parent:** `2026-12-24-c4-leaning-layers-design.md` (`C4`). Status: **tried on the processor, go; read by a reviewer of architecture, whose findings are worked in below; to be built** (2026-12-28).
+> **Parent:** `2026-12-24-c4-leaning-layers-design.md` (`C4`). Status: **the node is built and passes its tests on `c4/kept-planes`, a draft for no landing; films at 4K, the times and the rest of *What is built* are open** (2026-12-28, when new work paused).
 
 ## What it is for
 
@@ -44,6 +44,35 @@ The keys' names say nothing of a layered world, so that `C12-cards` can take the
 **The read.** The map from the frame's pixel to the key's cells is projective; at a pixel it is taken as its derivative, whose sides may lie askew. Each row of cells is cut at its own two ends along x and each column at its own along y; and of a cell that is cut, what lies on which side is told by its neighbours: an edge between their two colours, a slope, or some of each, as in the kept layers' read. A tile that holds one value is read by its word.
 
 **When not.** Where the eye goes through more than a twelfth of the grid's cell in a frame, by what it does while the shutter is open, the plane is drawn for the frame. So are the largest where the account of binding 4 is past the frame's share (`most_layer_bytes`).
+
+## What is built, and what isn't
+
+Built: the scene's word for what stands still and where (`Card::still`, `Card::rests`: `LayerRule::holds_still`, `StillFinder::stand_of_layer`); the key
+(`render/world2d/keys.h`); runs, parts and the bound by the parts' bytes (`planes.cpp`: `Keeper`, `KeptPart`, `frame_planes`); the shared node and its cards, laid
+out where a part is made (`engine.planes2d.kept`, `coverage2d::LaterCards`); the read (`planes2d.slang`: `keyMean`).
+
+What came out otherwise than above:
+- **The cells don't ask what the drawing holds or where it lies.** They are the asked number, times what the steps can cost at the worst: 1.31 for the
+  place, and for the direction the square of how much wider a pixel sees at the picture's corner (1.31 for a lens of 48 degrees). So a key has 1.7
+  times the asked cells a pixel each way, in the middle. Smaller steps have fewer cells and last less long; which is cheaper was not measured.
+- **Steps of the direction** are counted from the axis of the plane that the eye looks along most, two turns and a roll, so a wall seen face on is no special case.
+- **A layer that goes with the camera** has a picture by itself, named by its drawing's size on the plane to 18 bits; it takes no neighbours in.
+- **A slope in a cell is held to what the cell can hold.** Without that a cell of nothing beside an edge gave the pixel a cover of a few hundredths, and where
+  three walls meet, what lays the planes made a dark pixel of it.
+
+Seen (1080p, shutter open, an L4; kept against drawn, codes of 255 over the whole frame):
+- The clockmaker's room, 160 frames: mean .008, the worst frame .013, no pixel off by more than 11, contrast 1.0001. From one frame to the next the
+  difference moves by .012 on the mean and .023 at the most, so no key's change stands out. The market, 4 frames: mean .006, contrast 1.0002.
+- **Painted planes are very slow where a key is made:** each part puts its paintings' copies through the stream and halves them anew. The market's first
+  4 frames take 78 s with validation on. `LayerData` begins a card early and keeps its paintings resident (`LayerStore::begun`); a part needs the same.
+
+Not built:
+- Resident paintings for parts, as above. This comes first: until then the node is no gain for a film whose floor or walls are painted.
+- 2.83 cells for strokes and letters near a pixel wide.
+- In the account: the copies of the upright layers and the scratch of what is made. A part of 2048 cells each way takes the scratch of its drawings
+  together, some 64 MB for one that covers it; each part is a unit of its own.
+- A part that the front passes refuse ends the frame by name. It would have to be drawn as today, by a rule that every frame knows beforehand.
+- Parts of one key are laid out one after another on one thread.
 
 ## What the trial showed
 

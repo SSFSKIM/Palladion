@@ -237,7 +237,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     engine.read([&](const loop::Core& core) { c = loop::counters(core); });
     return c;
   };
-  rate::Capture measured(count, format.width, format.height, !verify, kRing);
+  rate::Capture measured(count, format.width, format.height, !verify, std::getenv("PLD_PICTURES") ? 0 : kRing);  // or all, to be written out
   const U warm = std::min(std::max(6u, 2 * window), count);  // twice what a job holds, as in the 3D program
   rate::Capture warming(warm, format.width, format.height, false);
   submit(1, warm, warming, false);
