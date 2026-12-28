@@ -23,7 +23,7 @@ P.Act(porter, {1.0: hands(pushes=.3),                                     # a po
 - **`gives`**, 0 to 1: what that hand (or that part) works against gives way at this pose, by so much. Nothing works against it any more until a pose says so again.
 - **`answers`** is the one number: of a figure (`P.Rig(answers=)`), of an act (`P.Act(..., answers=)`), of a pose. Above 1 is louder than life.
 - **`stands`**: a way of standing by name or some of several, `"easy"`, `"stiff"`, `"tired"`, `"eager"`, `"proud"`, `"shy"`, as a walk has moods.
-- **`None`** for a part, `{"hips": None}`, leaves it to the body again, which a pose before had said something of.
+- **`None`** for a part, `{"hips": None}`, leaves it to the body again, which a pose before had said something of; a hand or a foot is put nowhere any more then, and does no work.
 - Everything else is said as before, and **what is said of a part stays as it is said**: hips that a pose shifts are shifted by that, and only what isn't said is worked out round it.
 
 ## What it is made of
@@ -43,9 +43,9 @@ P.Act(porter, {1.0: hands(pushes=.3),                                     # a po
 - *A load is taken* in this order: hands close, arms go straight, hips and back take it, the thing leaves the ground, the later the heavier. A hoist: the knees dip, the body drives, the arms finish.
 - *A heel* is up on the frame as far as the leg needs it, so that a leg that drives stays straight.
 
-**4. Feet** that stand elsewhere at the next pose go there one after the other, each lifted when the hips are over the other one. They stay as long as one stands well where they are. What he goes to finds them on the ground: before a push has all its force, before he is down at what he lifts; and they, the knees and the heels keep out of what he works against. A turn has them step round as far as the hips are ahead of them.
+**4. Feet** that stand elsewhere at the next pose go there one after the other, each lifted when the hips are over the other one. They stay as long as one stands well where they are, also from one act to the next and where a pose has put them. A step takes the time that a step takes: where a pose leaves none for it, the foot lands after it. What he goes to finds them on the ground: before a push has all its force, before he is down at what he lifts; and they, the knees and the heels keep out of what he works against. A turn has them step round as far as the hips are ahead of them.
 
-**5. A head that looks round takes chest and hips along** as far as people do (`people.LOOKS`), also where only the head has an act; and eyes that are on something keep the head up while the back goes down.
+**5. A head that looks round takes chest and hips along** as far as people do (`people.LOOKS`), also where only the head has an act; and eyes that are on something keep the head up while the back goes down. A hand that is put somewhere holds them back, for it would go with them.
 
 **6. Standing** (`rig/waiting.py`). Who has nothing to do has his weight on one leg, hip up there, shoulders against it, now and then goes over to the other, and is never quite still, by people's own numbers for that.
 
@@ -72,7 +72,7 @@ P.Act(porter, {1.0: hands(pushes=.3),                                     # a po
 
 ## How it was judged
 
-Films of a drawn figure that only says hands (`one.py` of the porter: push, pull, lift, what gives way), looked at frame by frame, and stick figures for the rest. `rig/tests/test_answering.py` holds what they taught: weight and work over the feet for long legs and short ones, a push from the ground up, no foot that slides, one foot set before going down, one step that catches him, what a pose says stays, the engine's film as the script reads it and a walk after it. Twelve films without the word (faces, heads, looks, walks, turns, contact, life) have the bytes they had on 83f19b8df4.
+Films of a drawn figure that only says hands (`one.py` of the porter: push, pull, lift, what gives way), looked at frame by frame, and stick figures for the rest. `rig/tests/test_answering.py` holds what they taught: weight and work over the feet for long legs and short ones, a push from the ground up, no foot that slides, one foot set before going down, one step that catches him, what a pose says stays, the engine's film as the script reads it and a walk after it. Thirteen films without the word (faces, heads, looks, walks, turns, contact, life) have the bytes they had on 83f19b8df4. An independent review found what single acts don't show, and that is mended: feet that jumped between acts and after a walk, steps in no time, hands drawn off their places by a look, shoulders thrown about for a balance that a pose denies.
 
 ## What comes next
 
@@ -86,6 +86,7 @@ Nothing here is begun unless it says so. Each has what is known and the first st
 - **The porter's moments** by ends only: a draft of the whole shot is `films-src/porter/night.py` in the notes' folder of this work. Never built to the end: it takes more than 8 minutes, two thirds of them for making the figure, near a third in `against._face_to` at its first read. *First step:* that first read, then one moment at a time beside the old film.
 - **Older scenes before and after, and the default of `answers`.** Untouched. *First step:* `answers=1` in the examples that have figures, two films side by side each; the default follows from what they show.
 - **An error where a word does nothing:** `stands` with `answers=0`, or of a figure without two legs, says nothing now. *First step:* a warning where the act is made.
+- **Small things known and left.** A foot put where its ankle is while its heel is up, `{"at": figure["right foot"].get_center()}` in the middle of a push, counts as held half up: say the place on the ground. `"answers": 0` while he still works brings him down into his knees for a moment before he stands. How he stirs by himself is in the film and not in what a script reads, so a foot is found up to a tenth of a unit from where `get_center()` has it.
 - **Arms** that are free don't help him balance, and a thing gives way only where a pose says so, not by itself when it runs from the hands.
 - **Four legs**: another body between two pairs of legs. *First step:* a `Body` with two pairs of sockets; `balance` counts feet already by how much they bear.
 - **The guide** has nothing on it yet; it comes with the landing that brings this.

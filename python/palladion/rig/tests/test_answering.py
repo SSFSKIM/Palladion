@@ -356,16 +356,15 @@ def test_what_gives_way_does_so_at_the_first_pose_and_at_the_last() -> None:
     assert a.seconds == pytest.approx(1.5)
 
 
-def test_hands_stay_where_they_work_while_he_looks_round() -> None:
-    for a in ({1: {**both(1.5, 2.7), "face": {"turn": -.5}}}, {1: {**both(1.5, 2.7), "face": {"turn": 1.5}}, 2: {"face": {"turn": -.5}}}):
-        g, f = man(views=True), face()
-        g.add(f.scale(.3).move_to(g["head"].get_center()), on="head", name="face")
-        g.set_pose({"turn": 1.57})
-        s = P.Scene()
-        s.add(g)
-        s.play(P.Act(g, a))
-        for x in ("left", "right"):
-            assert np.abs(g[f"{x} hand"].get_center()[:2] - (1.5, 2.7)).max() < .02
+@pytest.mark.parametrize("poses", ({1: {**both(1.5, 2.7), "face": {"turn": -.5}}}, {1: {**both(1.5, 2.7), "face": {"turn": .5}}, 2: {"face": {"turn": -.5}}}), ids=("at once", "after it"))
+def test_hands_stay_where_they_work_while_he_looks_round(poses) -> None:
+    s, g, f = P.Scene(), man(views=True), face()
+    g.add(f.scale(.3).move_to(g["head"].get_center()), on="head", name="face")
+    g.set_pose({"turn": 1.57})
+    s.add(g)
+    s.play(P.Act(g, poses))
+    for x in ("left", "right"):
+        assert np.abs(g[f"{x} hand"].get_center()[:2] - (1.5, 2.7)).max() < .02
 
 
 def test_nobody_throws_his_shoulders_about_for_a_balance_that_a_pose_denies_him() -> None:
