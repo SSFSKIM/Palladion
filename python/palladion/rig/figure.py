@@ -1198,7 +1198,7 @@ class Rig(Answers, DrawnHands, Drapes, Breathes, Stages, Sees):
                 alone[ankle] = alone[ankle]._replace(y=self._longer(leg, mine, alone[ankle].y))
             to = tuple(w + (1 - held) * (a - r) for w, a, r in zip(walk.to, alone[ankle][:2], s.rest[ankle]))
             if (gone := self._foot_goes(ankle)) is not None:
-                to = to[0] + (1 - held) * (gone[0] + gone[1]), to[1] + (1 - held) * gone[2]
+                to = to[0] + gone[0] + (1 - held) * gone[1], to[1] + (1 - held) * gone[2]
                 alone[ankle] = alone[ankle]._replace(turn=alone[ankle].turn + gone[3])
             l1, l2 = (math.hypot(*s.bone(j)) * leg_own.get((j, "stretch"), 1.0) for j in (knee, ankle))
             feet.append((leg, alone, walk, to, l1, l2))
@@ -1259,7 +1259,7 @@ class Rig(Answers, DrawnHands, Drapes, Breathes, Stages, Sees):
     def _step(self, name: str) -> ValueTracker:
         got = self._steps.get(name)
         if got is None:
-            got = self._steps[name] = self._own(ValueTracker(self.limbs.still()[name]))
+            got = self._steps[name] = self._own(ValueTracker(self.limbs.still().get(name, 1.0)))
             self._unsettled = True
             if name == "fist":
                 self._hands_close()

@@ -675,9 +675,9 @@ class _Asked:
         """How much he stands meanwhile as one stands who is told nothing, by hips and by chest: not while he works, nor where poses say how these are. And for how long he does not, for his feet don't stir then."""
         if through:
             times = np.concatenate([it.times for it in through])
-            rows = [(m, it.told.held[k], np.linalg.norm(it.told.force[k].sum(0)) / HARDEST, it.x[k] - m.said - self.frame.still) for it in through for k, m in enumerate(it.moments)]
+            rows = [(m, it.told.held[k], np.linalg.norm(it.told.force[k].sum(0)) / HARDEST, it.x[k] - it.told.wants[k] - self.frame.still) for it in through for k, m in enumerate(it.moments)]
         else:
-            times, rows = np.zeros(1), [(stands[0].m, stands[0].m.told.held[0], stands[0].m.work, stands[0].own)]
+            times, rows = np.zeros(1), [(stands[0].m, stands[0].m.told.held[0], stands[0].m.work, stands[0].own - np.eye(len(_W))[self.frame.axis] * stands[0].feet.mean() / self.frame.body.L)]
         out, h = {}, np.array([w[:4] == "hips" for w in balance.WAYS])
         for c, of in ((HIPS_REST, h), (CHEST_REST, np.array([w[:5] == "chest" for w in balance.WAYS]))):
             v = np.array([1.0 - min(1.0, 4.0 * work + 5.0 * max(np.abs(own[of | h]).max() - .03, 0.0) + (held[of] & ~_UNSEEN[self.frame.axis][of]).any() + m.walks) for m, held, work, own in rows])
@@ -1150,7 +1150,8 @@ class Answers:
         s, b, P, sign = it.skeleton, frame.body, frame.profile, frame.sign
         how = {c[1][1]: v.node.read("value", 0) for c, v in it._said.items() if c[0] == ANSWERS and c[1][0] == STANDS}
         ways, head, feet = stands(clock + first - read(STOOD, 0.0), crc32(repr(sorted(s.rest.items())).encode()) % 9973, how, float(np.abs(b.ankles[:, 1]).mean()) / b.L)
-        rests = {"hips": much * read(HIPS_REST, 1.0), "chest": much * read(CHEST_REST, 1.0)}
+        walks = 1.0 - it._steps["held"].node.read("value", 0) if "held" in it._steps else 1.0
+        rests = {"hips": walks * much * read(HIPS_REST, 1.0), "chest": walks * much * read(CHEST_REST, 1.0)}
         W = {w: v * rests[w.split()[0]] for w, v in ways.items()}
         out = frame.by_joints(s, W)
         lean = W["hips nod"] + W["chest nod"] if P else W["hips tilt"] + W["chest tilt"]
@@ -1182,11 +1183,21 @@ class Answers:
         elif not any(t is not None for t in got):
             return None
         x, y, tips = (0.0 if t is None else t.node.read("value", 0) for t in got)
+        # A walk begins and goes on where he has come to; the foot itself goes there with the first step that it takes, and how it stands by itself comes with its last (`Walk`).
+        read = lambda k: t.node.read("value", 0) if (t := self._steps.get(f"{foot} {k}")) is not None else 1.0  # noqa: E731
+        here = self._has_gone(lambda t: t.node.read("value", 0))
+        x, aside, up = here + read("own") * (x - here), read("idle") * aside, read("idle") * up
         if got[2] is None or self._in_space is None:
             return x + aside, 0.0, y + up, 0.0
         P = self.skeleton.profile
         dx, dz = _tipped(self._in_space.body.sole, tips, X)
         return x + aside, P * dx, y + up + dz, -P * tips
+
+
+    def _has_gone(self, read: Callable):
+        """How far over the ground it has come by itself from where it stands else: the middle between its feet."""
+        legs = self._in_space.legs if self._answers_now() and self._in_space is not None else ()
+        return sum(read(t) for leg in legs if (t := self._itself._said.get((ANSWERS, (leg[2], "goes x")))) is not None) / 2
 
 
 def _tipped(sole: tuple, a, m=np) -> tuple:

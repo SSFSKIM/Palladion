@@ -21,6 +21,7 @@ from palladion.timeline.rests import GoesOn
 from . import walk as G
 from .drawings import switched
 from .figure import Rig
+from .forces import ANSWERS
 from .paces import PACES, Going, Legs, Paces, blend, over
 from .gaze import GAZE
 from .places import STEP, is_place
@@ -628,6 +629,7 @@ class Walk(Animation):
 
     _SETS_VALUES = True
     _known = False
+    _feet_come: list = []  # where its feet come to that had gone anywhere by themselves
 
     def __new__(cls, rig=None, *args, **more):
         solid = getattr(rig, "_walk", None)  # one with bones in the round has a walk of its own (`figures.walking`)
@@ -699,7 +701,7 @@ class Walk(Animation):
     def _stands(self) -> dict:
         """The figure's walking numbers at this line of the script."""
         steps = self._rig._steps
-        return self._rig.limbs.still() | dict(zip(steps, now([current_value(t) for t in steps.values()], "a walk").tolist()))
+        return self._rig.limbs.still() | self._feet_say() | dict(zip(steps, now([current_value(t) for t in steps.values()], "a walk").tolist()))
 
     def _begin(self, row: dict) -> None:
         """Works the walk out from where its numbers `row` have the figure: at the end of another walk, as it was drawn, or in the
@@ -708,12 +710,12 @@ class Walk(Animation):
         before = next((w for w in reversed(rig._walks) if w is not self and w._ends_so(row)), None)
         off = before is None and not _same(row, rig.limbs.still())
         at = before.far if before is not None else row["x"] if off else 0.0
-        by = to - at if by is None else by
+        by = to - at - self._gone() if by is None else by
         if before is not None:
             walk = before._walk.then(by, self._by_step(by), **self._more)
         else:
             walk = Going(rig.limbs, by, self._how, ground=self._ground, row=row if off else None, first=self._more["first"]) if isinstance(rig.limbs, Legs) else \
-                G.Walk(rig.skeleton, by, self._by_step(by), sole=rig._sole, ground=self._ground, begins=None, row=row if off else None, **self._more)
+                G.Walk(rig.skeleton, by, self._by_step(by), sole=rig._sole, ground=self._ground, begins=None, row={n: row[n] for n in rig.limbs.still()} if off else None, **self._more)
         # `far`: how far the figure is then from where it was drawn, along the ground.
         self.__dict__.update(_walk=walk, _sets_off=walk.stops[-2], _was=row, _broke_off=off, far=float(walk.parts[-1].falls[-1]),
                              steps=walk.parts[-1].steps, seconds=walk.seconds(len(walk.parts) - 1))
@@ -721,7 +723,10 @@ class Walk(Animation):
 
     def _starts_here(self, state) -> None:
         """The script has come to where the walk starts (`ScriptState`)."""
-        if not _same(row := self._stands(), self._was):
+        if (goes := self._where_gone()) or self._feet_come:
+            self.__dict__["_feet_come"] = goes
+            self._begin(self._stands())
+        elif not _same(row := self._stands(), self._was):
             self._begin(row)
         self.__dict__["_known"] = True
 
@@ -730,7 +735,7 @@ class Walk(Animation):
         if self._known:
             return
         rig, latest = self._rig, None
-        row = rig.limbs.still() | {n: float(t.node.base("value")[0]) for n, t in rig._steps.items()}
+        row = rig.limbs.still() | self._feet_say() | {n: float(t.node.base("value")[0]) for n, t in rig._steps.items()}
         others = [w for w in rig._walks if w is not self and w.mobjects[0] is self.mobjects[0] and id(w) in compiler.intervals]
         if others and id(self) in compiler.intervals:
             mine = compiler.solved_frame(self, "start")
@@ -761,8 +766,44 @@ class Walk(Animation):
         rows["held"] = (self._was["held"] + (1 - self._was["held"]) * take) * give
         if self._broke_off:  # what its first step takes on from the one it broke off in
             rows = {n: v if n == "held" else v + (self._was[n] - v[0]) * (1 - _smooth(q / .7)) for n, v in rows.items()}
+        self.__dict__["_both_go"] = 1.0
+        if feet := self._feet_say():
+            self._feet_go(rows, feet, q, part.end)
         moving = {n: v for n, v in rows.items() if np.ptp(v) > 1e-12 or abs(v[0] - self._was[n]) > 1e-12}
         self.__dict__.update(_rows=moving, _moving=tuple(moving), _table=None, _end={n: float(v[-1]) for n, v in rows.items()})
+
+    def _feet_say(self) -> dict:
+        """Of a figure whose body answers its limbs, how much each foot stands where it had come to by itself, and as it stands by itself: all of it before a walk and after it."""
+        rig = self._rig
+        return {} if isinstance(rig.limbs, Legs) or not rig._answers_now() else {f"{leg[2]} {k}": 1.0 for leg in rig.limbs.legs for k in ("own", "idle")}
+
+    def _gone(self) -> float:
+        """How far it has come over the ground by itself, before the walk."""
+        return float(self._rig._has_gone(lambda t: float(now([current_value(t)], "a walk")[0])))
+
+    def _feet_go(self, rows: dict, feet: dict, q: np.ndarray, ends: float) -> None:
+        """A foot leaves where it had come to with the first step that it takes; how it stands by itself goes with that, and comes again with its last."""
+        lands = []
+        for foot in dict.fromkeys(n.rpartition(" ")[0] for n in feet):
+            goes = np.abs(np.diff(rows[f"{foot} x"])) > 1e-6
+            edges = np.flatnonzero(np.diff(np.r_[False, goes, False].astype(int)))
+            steps = [(q[a], q[min(b, len(q) - 1)]) for a, b in zip(edges[::2], edges[1::2])] or [(0.0, 1e-6)]
+            went = _smooth((q - steps[0][0]) / max(steps[0][1] - steps[0][0], 1e-6))
+            rows[f"{foot} own"] = np.where(np.arange(len(q)) < len(q) - 1, 1.0 - went, 1.0)
+            comes = _smooth((q - steps[-1][0]) / max(steps[-1][1] - steps[-1][0], 1e-6))
+            rows[f"{foot} idle"] = 1.0 - went + comes if len(steps) > 1 else 0.0 * q + 1.0
+            lands.append(steps[0][1])
+        at = np.flatnonzero(q >= max(lands) - 1e-9)
+        self.__dict__["_both_go"] = float(at[0] + 1) / (len(q) - 1) if len(at) and at[0] + 2 < len(q) else 1.0
+
+    def _where_gone(self) -> list:
+        """The values that say where each foot has come to by itself, of a figure of which one is elsewhere than the other: `[(a value, that, where both are then)]`."""
+        rig = self._rig
+        if not self._feet_say() or rig._in_space is None:
+            return []
+        its = [t for leg in rig._in_space.legs if (t := rig._said.get((ANSWERS, (leg[2], "goes x")))) is not None]
+        here = self._gone()
+        return [(t, here) for t in its] if len(its) == 2 and any(abs(float(now([current_value(t)], "a walk")[0]) - here) > 1e-9 for t in its) else []
 
     def _ends_so(self, row: dict) -> bool:
         return all(abs(row[n] - v) < 1e-6 for n, v in self._end.items())
@@ -772,7 +813,7 @@ class Walk(Animation):
 
     def _handles(self) -> list:
         rig = self.mobjects[0]
-        return [rig, *(rig._step(n) for n in self._moving)]
+        return [rig, *(rig._step(n) for n in self._moving), *(t for t, _ in self._feet_come)]
 
     def changes(self) -> list[Change]:
         rig, out = self.mobjects[0], []
@@ -782,6 +823,8 @@ class Walk(Animation):
         for i, n in enumerate(self._moving):
             out.append(Change(rig._step(n).node, "value", lambda p, cur, i=i: (X.sampled(self._table, self.alpha(p), i), 0.0),
                               destination=(after[n], 0.0)))
+        for t, here in self._feet_come:  # both feet are where he has come to, when neither shows where it was
+            out.append(Change(t.node, "value", lambda p, cur, here=here: (X.where(self.alpha(p) < self._both_go, cur[0], here) if self._both_go < 1 else X.where(p < 1, cur[0], here), 0.0), destination=(here, 0.0)))
         return out
 
 
