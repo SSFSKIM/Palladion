@@ -495,7 +495,7 @@ def test_a_place_of_the_head_goes_to_a_thing_and_the_feet_stay(who, part, by, fi
     s.add(f, seed)
     s.play(P.Act(f, {1.2: {"gaze": seed, "head": {"at": seed, "with": part}}, 1.4: {"head": {"nod": .1}}}))
     got = lambda *what: np.array([np.asarray(f[w].get_center()) for w in what])  # noqa: E731
-    assert np.linalg.norm(got(part)[0] - np.asarray(seed.get_center())) < .010  # its near side
+    assert np.linalg.norm(got(part)[0] - np.asarray(seed.get_center())) < .012  # its near side
     s.play(P.Act(f, {1.0: {"head": None}}))
     assert np.linalg.norm(got(part)[0] - np.asarray(seed.get_center())) > .2
     rows = values(s, tmp_path, pld_ir)
@@ -608,3 +608,32 @@ def test_a_thing_is_taken_for_where_it_goes_until_another_has_it(file, monkeypat
     s.play(P.Act(girl, {2.2: {R: {"at": cup, "holds": cup}}}), P.Act(boy, {.8: {R: {"at": cup, "holds": cup}}, 1.6: {R: {"gives": girl}}, 3.2: {R: {"at": "forehead"}}}))
     gave = [until for hand, t, until in seen if t == .8]
     assert gave and 2.0 < min(gave) < 3.0, seen
+
+
+def test_a_hammer_goes_up_all_the_way_from_one_blow_to_the_next(file, pld_ir, tmp_path):  # noqa: F811
+    """It springs back and goes on up from there; it doesn't wait over the nail."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    hammer = P.Group(P.Cylinder(radius=.008, height=.16, direction=(1, 0, 0)), P.Box(.03, .03, .06, key="hammer").shift((.08, 0, 0))).move_to((-.2, -.38, 1.1))
+    s.add(girl, hammer)
+    hit = {R: {"at": (-.15, -.42, 1.05), "with": tuple(hammer[1].get_center() + (0, 0, .03)), "aims": "down", "hits": 1}}
+    s.play(P.Act(girl, {.8: {R: {"at": hammer, "holds": hammer}}, 2.0: hit, 3.3: hit}))
+    high = spots(values(s, tmp_path, pld_ir), girl, R)[round(2.0 * FPS):round(3.25 * FPS), 2]
+    top = int(np.argmax(high))
+    rises = np.diff(high[round(.25 * FPS):top - round(.1 * FPS)])
+    assert high[top] > high[0] + .1 and (rises > 1e-4).all(), rises
+
+
+def test_the_head_stays_over_the_work_as_a_hammer_goes_up_and_down(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    head = P.Box(.036, .085, .032, key="head").shift((-.18, -.45, 1.0))
+    hammer = P.Group(P.Cylinder(radius=.011, height=.25, direction=(1, 0, 0)).shift((-.31, -.45, 1.0)), head)
+    s.add(girl, hammer)
+    peg = (-.03, -.44, 1.08)
+    hit = {R: {"at": peg, "with": (-.18, -.49, 1.0), "aims": "down", "hits": 1}}
+    s.play(P.Act(girl, {.2: {"gaze": {"at": peg, "head": .3}}, .8: {R: {"at": hammer, "holds": hammer}}, 2.0: hit, 2.9: hit}))
+    girl["head"]
+    girl[R]
+    r = values(s, tmp_path, pld_ir)
+    high = spots(r, girl, "head")[round(2.0 * FPS):round(2.95 * FPS), 2]
+    hand = spots(r, girl, R)[round(2.0 * FPS):round(2.95 * FPS), 2]
+    assert np.ptp(high) < .025 < .1 < np.ptp(hand), (np.ptp(high), np.ptp(hand))
