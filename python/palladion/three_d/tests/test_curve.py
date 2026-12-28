@@ -195,10 +195,14 @@ def test_a_tube_has_what_lies_over_a_solid_and_has_it_as_it_is_drawn_on():
     plain = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0)], thickness=.1)
     scene = P.Scene(fps=10)
     scene.play(P.Create(scarf), P.Create(plain))
+    scene.play(plain.animate.set(coat=1, sheen="#ff0000"))
     scene.to_wire()
     parts = [m[-1] for m in scarf._stretches] + [scarf._rest]
-    assert parts and all(is_expr(p.base("sheen")[0]) and is_expr(p.base("sheen_roughness")) and p.base("coat") == 0 for p in parts)
-    assert not np.any(plain._rest.base("sheen"))
+    assert parts and all(is_expr(p.base("sheen")[0]) and is_expr(p.base("sheen_roughness")) for p in parts)
+    for part in [plain._rest, *(p for _, _, p in plain._stretches)]:
+        for name in ("coat", "sheen"):
+            value = part.base(name) if name == "coat" else part.base(name)[0]
+            assert is_expr(value) and value.owner.node is plain.node and value.owner.property == plain.node.read(name).owner.property
     with pytest.raises(TypeError, match="'shine'"):
         P.Curve3D([(0, 0, 0), (1, 0, 0)], shine=1)
 
