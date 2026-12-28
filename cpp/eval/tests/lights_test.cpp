@@ -358,7 +358,15 @@ TEST(Lights, AFillsNumberIsForWhatSurfacesSendOnAndNotForAGlowItself) {
       const auto bytes = frame(*b);
       const auto* sent = root(bytes).tier1()->sent();
       ASSERT_TRUE(sent) << much;
-      at[much] = sent_at(*sent, {0, 0, -.8}, {0, 0, 1})[0];
+      double sum = 0, floors = 0;  // of the places on the floor, what arrives there from above
+      std::string where;
+      for (std::uint32_t k = 0; k < sent->places()->size(); ++k) {
+        const S::Vec3f& p = *sent->places()->Get(k);
+        where += " (" + std::to_string(p.x()) + ", " + std::to_string(p.y()) + ", " + std::to_string(p.z()) + ")";
+        if (std::fabs(p.z() + .8) < .1) sum += double(sent->values()->Get(k * 15)) + double(sent->values()->Get(k * 15 + 3)), ++floors;
+      }
+      ASSERT_GT(floors, 0) << where;
+      at[much] = sum / floors;
     }
     EXPECT_GT(at[0], .3) << changes;
     EXPECT_GT(at[1], 1.15 * at[0]) << changes;

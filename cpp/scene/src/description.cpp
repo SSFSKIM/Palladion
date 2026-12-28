@@ -146,7 +146,7 @@ std::shared_ptr<const OverlayStep> own_overlay_step(std::vector<Draw2> draws, st
   return groups.empty() ? step : with_groups(std::move(step), std::move(groups));
 }
 
-bool may_mirror(const Scene3& s, bool shaders) {
+bool may_mirror(const Scene3& s, bool shaders, bool metals) {
   // What is alone has only itself to mirror, which shows on a metal; a graph's surface or a solid by itself pays for no rays.
   std::uint32_t things = 0;
   s.each_draw([&](std::uint32_t, const Draw3& d) { things += d.copied ? 2 : 1; });
@@ -158,7 +158,7 @@ bool may_mirror(const Scene3& s, bool shaders) {
       return;
     }
     const auto& m = d.material;
-    if (things == 1 && d.maps.empty() && m.metalness == 0) return;
+    if (m.metalness == 0 && d.maps.empty() && (things == 1 || metals)) return;
     // A map's own words, or a row's, are known on the GPU alone.
     some = m.roughness * m.roughness < (m.metalness > 0 ? kWideMirror : kWideMirrorPlain) ||
            std::ranges::any_of(d.maps, [](const SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||

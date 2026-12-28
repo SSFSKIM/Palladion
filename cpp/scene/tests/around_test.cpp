@@ -85,13 +85,14 @@ TEST(SceneAround, ASkyThatCastsNoShadowsIsNeverDarkened) {
   }
 }
 
-// What is polished shows what stands about it under every light, whether one casts shadows or none. Only a scene that says it is flat, with
-// an automatic fill of 0 beside lights that cast none, has it by the closed form.
+// What is polished shows what stands about it under every light, whether one casts shadows or none. In a flat scene, with an automatic
+// fill of 0 beside lights that cast none, only a metal does.
 TEST(SceneAround, WhatIsPolishedMirrorsWhateverCasts) {
-  const auto asked = [](bool polished, bool casts, bool flat) {
+  const auto asked = [](bool polished, bool casts, bool flat, bool metal = false) {
     Room r(false);
     const auto ball = r.thing(0, 0, 1);
     for (const auto n : {r.floor, ball}) r.base(n, P::Roughness, constant({polished ? .1 : 1.}));
+    if (metal) r.base(ball, P::Metalness, constant({1}));
     const auto sun = r.light();
     r.base(sun, P::Illuminance, constant({8})), r.pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = casts;
     if (flat) {
@@ -111,6 +112,7 @@ TEST(SceneAround, WhatIsPolishedMirrorsWhateverCasts) {
     EXPECT_FALSE(asked(false, casts, false)) << casts;
   }
   EXPECT_FALSE(asked(true, false, true));
+  EXPECT_TRUE(asked(true, false, true, true));
   EXPECT_TRUE(asked(true, true, true));
 }
 

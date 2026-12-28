@@ -1238,8 +1238,8 @@ inline bool answers_light(const Draw3& d) { return d.shader && d.shader->point =
 /// The square of a roughness up to which rays tell what a surface mirrors, of a metal and of what isn't (render/sky/mirror.h).
 inline constexpr float kWideMirror = .3f, kWideMirrorPlain = .25f;
 /// Whether something of a scene in light is polished enough for that, and there is something for it to mirror. `shaders`: one that wears a
-/// shader may be; what that says of its surface is known on the GPU alone.
-bool may_mirror(const Scene3&, bool shaders = true);
+/// shader may be; what that says of its surface is known on the GPU alone. `metals`: metals alone count.
+bool may_mirror(const Scene3&, bool shaders = true, bool metals = false);
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).
 ///
 /// `content` is what lies below the layer's node, in the node's own space: draws that are each Direct, in paint order,
