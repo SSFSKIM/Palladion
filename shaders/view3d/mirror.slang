@@ -813,8 +813,10 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
             says.tint = max(m.shown ? m.colour : m.s.diffuse + m.s.f0, .02), says.leans = lerp(g.frame->widely, g.frame->leans, clear);
         }
         Scattering dull = m.s;
-        const float turns = 2.0 * h.far * width * m.bent * g.frame->bent;
-        const float more = g.frame->dulls * width * width + turns * turns;
+        // And by how far its normals lie apart in what the pixel sees of it: a highlight narrower than that would be met by one ray
+        // and missed by the next, as a line of dots.
+        const float turns = 2.0 * wide * m.bent * g.frame->bent, across = camera()->pixel * gone * m.bent;
+        const float more = g.frame->dulls * width * width + turns * turns + min(2.0 * .31830989 * across * across, kMostApart);  // normalsApart's
         Worn worn = bare;
         worn.widen(dull, more);
         const float2 by = u.next();
