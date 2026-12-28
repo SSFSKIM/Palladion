@@ -503,9 +503,9 @@ class ElevenLabsSpeech(_ElevenLabs):
         return True
 
 
-# Credits a second. An effect costs 40 where its length is said (their documents, 2026-12-28). Of music they say only a price in dollars
-# and that a plan of 40,000 credits has 40 minutes of it, which is 17: reserved at 20, and booked as the reply says.
-SOUND_PER_S = {"eleven_text_to_sound_v3": 40, "music_v2_5": 20}
+# Credits a second, as C7's trial was charged on the starter plan (2026-12-28): their prices in dollars at that plan's rate, where their documents
+# say 40 for an effect. An effect's reply says its own cost; a piece of music's says none, so that is booked by this list.
+SOUND_PER_S = {"eleven_text_to_sound_v3": 10, "music_v2_5": Decimal("12.5")}
 INSTRUMENTAL = ("vocals", "singing", "lyrics")  # what the parts of a piece that nobody sings in are told to leave out
 
 

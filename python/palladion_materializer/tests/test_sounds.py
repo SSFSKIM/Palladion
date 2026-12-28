@@ -169,7 +169,7 @@ def test_a_cost_that_the_reply_does_not_say_is_booked_by_the_list(bought, fake):
     fake.faults = {"no_cost": True}
     m, lock = bought.checkout("a", manifest(effect(ms=2000)))
     entry = _approve(bought, lock, "sfx/door", outcomes(bought.materialize(m, lock))["sfx/door"]["blob"])
-    assert entry["provenance"]["cost"] == {"amount": "80", "unit": "credits"} and "listed" in entry["provenance"]["provider_ids"]["cost"]
+    assert entry["provenance"]["cost"] == {"amount": "20", "unit": "credits"} and "listed" in entry["provenance"]["provider_ids"]["cost"]
 
 
 @pytest.mark.parametrize("fault, state, says", [

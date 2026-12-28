@@ -859,7 +859,7 @@ class Scene:
 
         `takes`: how many to choose from by ear (`palladion-materializer candidates --look`), which are then approved by name as pictures are.
         Another wording asks for another sound; one that is there stays until that is taken again or the old one accepted. A second costs
-        about 40 of ElevenLabs' credits. One that several scenes play is the project's: `P.project.sound(...)`."""
+        about 10 of ElevenLabs' credits. One that several scenes play is the project's: `P.project.sound(...)`."""
         from palladion.generation.sounds import GeneratedSound
 
         return GeneratedSound(self, asset_id, words, seconds=seconds, loop=loop, influence=influence, model=model, takes=takes,
@@ -876,7 +876,7 @@ class Scene:
 
         `scene.add_sound(theme)` plays it in a scene, where it goes quieter by itself while somebody speaks, and a film's music is
         the project's: `P.project.music("theme", ...)` in its assets script and `P.Music(P.project["theme"])` in the film. The rest is as in `sound`;
-        a minute costs about 1,000 of ElevenLabs' credits."""
+        a minute costs about 750 of ElevenLabs' credits."""
         from palladion.generation.sounds import GeneratedSound
 
         return GeneratedSound(self, asset_id, words, seconds=seconds, music=True, sung=sung, model=model, takes=takes, attempt_cap=attempt_cap, **extra)
