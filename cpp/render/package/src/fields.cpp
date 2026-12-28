@@ -10,6 +10,7 @@
 
 #include "palladion/eval/tables.h"
 #include "palladion/ir/schema.h"
+#include "palladion/scene/shaders.h"
 
 namespace palladion::render::package {
 namespace {
@@ -62,11 +63,32 @@ class Loader final : public loop::ResidentLoader {
     l.texture.width = shape.width, l.texture.height = shape.height;
     l.texture.usage = gpu::kTexSampled | gpu::kTexCopyDst;
     l.bytes = gpu::textureBytes(l.texture);
-    if (s.bits == 64 || s.width == 3) l.writeNs = l.bytes / 8;
+    if (s.curve || s.bits == 64 || s.width == 3) l.writeNs = l.bytes / 8;
     return l;
   }
   void write(const ir::Hash& content, const loop::ResidentLayout&, std::span<std::byte> to) const override {
     const FieldSample& s = *samples_.at(content);
+    if (s.curve) {
+      const scene::CurveTexels texel(s);
+      // Four independent binary64 planes become one texel in binary32. Split a long row or tile
+      // a volume exactly as laid() does for the original values.
+      const auto shape = eval::GridTexture::of(s.count);
+      if (std::size_t(shape.width) * shape.height != std::size_t(s.count[0]) * s.count[1] * s.count[2]) std::memset(to.data(), 0, to.size());
+      std::size_t i = 0;
+      for (std::uint32_t z = 0; z < s.count[2]; ++z)
+        for (std::uint32_t y = 0; y < s.count[1]; ++y)
+          for (std::uint32_t x = 0; x < s.count[0];) {
+            const auto [u, v] = shape.texel(x, y, z);
+            const auto n = std::min(s.count[0] - x, shape.kMost - x % shape.kMost);
+            auto* out = reinterpret_cast<float*>(to.data()) + (std::size_t(v) * shape.width + u) * 4;
+            for (std::uint32_t j = 0; j < n; ++j, ++i) {
+              const auto values = texel(i);
+              for (const auto d : values) *out++ = float(d);
+            }
+            x += n;
+          }
+      return;
+    }
     const auto bytes = resources_(s.resource);
     if (bytes.empty()) throw std::runtime_error(name(content) + " is of a resource the package does not hold");
     const auto* data = flatbuffers::GetRoot<schema::ColumnData>(bytes.data());

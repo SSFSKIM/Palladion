@@ -20,6 +20,7 @@ namespace palladion::scene::detail {
 /// A SampledField node that shaders read.
 struct FieldPrep {
   std::uint32_t node = 0;
+  std::shared_ptr<const eval::GridField> grid;
   std::shared_ptr<const eval::RowTable> rows;
   std::vector<std::uint32_t> axes;  // the words of its axes: the counts, the first places, the steps
   std::uint32_t past = 0;           // the form's bits of them
@@ -38,10 +39,10 @@ struct FieldPrep {
   /// Those that frames asked for already, by column and sample.
   struct Kept {
     std::mutex lock;
-    std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const FieldSample>> samples;
+    std::map<std::array<std::uint32_t, 3>, std::shared_ptr<const FieldSample>> samples;
   };
   std::unique_ptr<Kept> kept = std::make_unique<Kept>();
-  std::shared_ptr<const FieldSample> sample(std::uint32_t column, std::uint32_t k) const;
+  std::shared_ptr<const FieldSample> sample(std::uint32_t column, std::uint32_t k, std::uint32_t plane = eval::kNone) const;
 };
 
 struct ShaderPrep {

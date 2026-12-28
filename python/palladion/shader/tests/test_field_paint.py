@@ -137,7 +137,7 @@ def test_beside_a_gap_the_numbers_go_on_straight() -> None:
         node = P.FieldPaint(given["heat"], shown=given["there"])._on[1].field
         numbers, shown = node.columns[node.column("numbers").index], node.columns[node.column("shown").index]
         got = numbers.values.reshape(9, 12)
-        assert numbers.values.dtype == dtype and numbers.between == "curve" and shown.kind == ("whole" if mask.dtype == bool else "number")
+        assert numbers.values.dtype == dtype and [(c.kind, c.between) for c in (numbers, shown)] == [("number", "curve")] * 2
         assert (shown.values.reshape(9, 12) == there).all()
         deep = np.zeros(there.shape, bool)
         deep[4, 5:7] = True  # farther than two samples from any
@@ -145,6 +145,8 @@ def test_beside_a_gap_the_numbers_go_on_straight() -> None:
         assert ramp[there].min() <= got.min() and got.max() <= ramp.max()
     folded = P.Field(dict(heat=ramp, there=there * 1.), corners=True, y=(0, 8), x=(0, 11))
     assert [c.between for c in P.FieldPaint(folded["heat"], shown=folded["there"])._on[1].field.columns] == ["straight", "straight"]
+    moves = P.Field.from_samples(1, dict(heat=np.stack([ramp] * 2), there=np.stack([there, ~there])), corners={"heat": True}, y=(0, 8), x=(0, 11))
+    assert [(c.kind, c.between) for c in P.FieldPaint(moves["heat"], shown=moves["there"])._on[1].field.columns] == [("number", "straight")] * 2
     use = P.Field(dict(use=np.where(there, 3, 0), there=there), smooth=False, y=(0, 8), x=(0, 11))
     assert P.FieldPaint(use["use"], shown=use["there"])._on[0]["numbers"].of is use  # a class has no numbers between two
 

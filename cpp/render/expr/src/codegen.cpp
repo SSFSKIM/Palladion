@@ -218,8 +218,8 @@ struct Walker {
         p.slope = T.bin(Bin::FLe, T.un(Un::FAbs, T.bin(Bin::FSub, free, held)), T.bin(Bin::FMul, T.flit(0x1p-20f), reach));
       }
     }
-    const V start = T.bin(Bin::IAdd, T.load(Buf::Aux, word(k, 0)), p.i);
-    const V a = bits_at(start), b = bits_at(whole(start, 1)), rise = T.bin(Bin::FSub, b, a);
+    const V start = T.bin(Bin::IAdd, T.load(Buf::Aux, word(k, 0)), curve ? T.bin(Bin::IAdd, p.i, p.i) : p.i);
+    const V a = bits_at(start), b = bits_at(whole(start, curve ? 2 : 1)), rise = T.bin(Bin::FSub, b, a);
     const V broken = endless(x.v);
     const auto guard = [&](V y) { return T.sel(broken, T.flit(std::nanf("")), y); };
     if (between == schema::SamplesBetween::Nearest) return {guard(T.sel(T.bin(Bin::FLt, p.f, half), a, b)), {}};
@@ -231,16 +231,12 @@ struct Walker {
     if (!curve && !any(x)) return {value(step(a, rise)), {}};
     const auto result = [&](V v, V d) { return chain(x, value(v), T.sel(p.slope, mul(d, p.scale), zero())); };
     if (!curve) return result(step(a, rise), rise);
-    const V one_before = T.bin(Bin::ULt, T.ulit(0), p.i);
-    const V before = bits_at(T.sel(one_before, whole(start, 0xFFFFFFFFu), start));
-    const V more = T.bin(Bin::FLt, T.un(Un::UToF, whole(p.i, 1)), p.last);
-    const V after = bits_at(T.sel(more, whole(start, 2), start));
-    const auto have = [&](V inside, V v) { return T.bin(Bin::And, inside, T.un(Un::Not, endless(v))); };
-    const V m0 = T.sel(have(one_before, before), mul(half, sub(b, before)), rise);
-    const V m1 = T.sel(have(more, after), mul(half, sub(after, a)), rise);
+    const V m0 = bits_at(whole(start, 1)), m1 = bits_at(whole(start, 3));
     const V two = T.flit(2), three = T.flit(3);
     const V q = sub(sub(mul(three, rise), mul(two, m0)), m1), r = sub(add(m0, m1), mul(two, rise));
-    return result(step(a, step(m0, step(q, r))), step(m0, step(mul(two, q), mul(three, r))));
+    const V begin = T.bin(Bin::FEq, p.f, zero()), end = T.bin(Bin::FEq, p.f, one);
+    return result(T.sel(begin, a, step(a, step(m0, step(q, r)))),
+                  T.sel(begin, m0, T.sel(end, m1, step(m0, step(mul(two, q), mul(three, r))))));
   }
 
   const Dual& get(std::uint32_t s, std::uint32_t node) { return val[L.home(s, node)][node]; }

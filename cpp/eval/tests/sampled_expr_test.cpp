@@ -101,6 +101,38 @@ TEST(SampledExpr, DerivativesAndValuesStayInsideTheCurvesControls) {
   }
 }
 
+TEST(SampledExpr, SlopesOnEveryShortRowIncludingGaps) {
+  // An independent step form over small integers, then one turn whose product would underflow.
+  for (unsigned row = 0; row < 4096; ++row) {
+    std::vector<double> y(6);
+    constexpr double numbers[]{0, 1, 3, NAN};
+    for (unsigned i = 0; i < 6; ++i) y[i] = numbers[(row >> (2 * i)) & 3];
+    const auto t = table(0, 5, 1, y);
+    t->between = schema::SamplesBetween::Curve;
+    t->find_ranges();
+    const auto step = [&](int j) { return j < 0 || j >= 5 ? NAN : y[std::size_t(j + 1)] - y[std::size_t(j)]; };
+    for (int i = 0; i < 6; ++i) {
+      const auto d = t->slope(std::uint32_t(i), 0);
+      if (!std::isfinite(y[std::size_t(i)])) {
+        ASSERT_TRUE(std::isnan(d));
+        continue;
+      }
+      const double a = step(i - 2), b = step(i - 1), c = step(i), e = step(i + 1);
+      double want = std::isfinite(b) ? b : std::isfinite(c) ? c : 0;
+      if (std::isfinite(b) && std::isfinite(c)) {
+        const double l = a * c < 0 ? std::max(std::abs(a), std::abs(b)) : std::abs(b);
+        const double r = b * e < 0 ? std::max(std::abs(e), std::abs(c)) : std::abs(c);
+        const double cap = 3 * std::min(l, r);
+        want = std::clamp((b + c) * .5, -cap, cap);
+      }
+      ASSERT_EQ(d, want) << row << " at " << i;
+    }
+  }
+  const auto tiny = table(0, 4, 1, {0, 1e-190, 1e-190, 0, 0});
+  tiny->between = schema::SamplesBetween::Curve;
+  EXPECT_EQ(tiny->slope(1, 0), 5e-191);
+}
+
 TEST(SampledExpr, MissingOuterSamplesTakeTheOneSidedSlope) {
   // On the bare graph (packages refuse nonfinite data), the missing side contributes no slope.
   const auto t = table(0, 3, 1, {NAN, 1, 3, INFINITY});

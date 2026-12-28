@@ -70,15 +70,15 @@ R sampled(std::span<const std::uint32_t> t, const std::uint32_t* h, const R& A) 
   const float s = 0.0f < free ? (free < last ? free : last) : 0.0f;
   const float whole = std::floor(s), low = whole < last ? whole : last - 1.0f, f = s - low;
   const std::uint32_t i = std::uint32_t(low);
-  const float a = at(i), b = at(i + 1), rise = b - a;
+  const std::uint32_t stride = h[1] & kCurve ? 2 : 1;
+  const float a = at(i * stride), b = at((i + 1) * stride), rise = b - a;
   if (h[1] & kNearest) return {std::isfinite(A.v) ? (f < .5f ? a : b) : std::nanf("")};
   const bool inside = std::fabs(free - s) <= 0x1p-20f * (last + std::fabs(A.v) * scale);
   if (h[1] & kCurve) {
-    const float prev = i > 0 ? at(i - 1) : a, next = i + 2 < count ? at(i + 2) : b;
-    const float before = i > 0 && std::isfinite(prev) ? .5f * (b - prev) : rise;
-    const float after = i + 2 < count && std::isfinite(next) ? .5f * (next - a) : rise;
+    const float before = at(2 * i + 1), after = at(2 * i + 3);
     const eval::SampleCurve<float> p(a, b, before, after);
-    return chain(A, std::isfinite(A.v) ? (f < 1 ? p.value(f) : b) : std::nanf(""), inside ? p.slope(f) * scale : 0.f);
+    const float d = f == 0 ? before : f == 1 ? after : p.slope(f);
+    return chain(A, std::isfinite(A.v) ? (f == 0 ? a : f == 1 ? b : p.value(f)) : std::nanf(""), inside ? d * scale : 0.f);
   }
   const float v = std::isfinite(A.v) ? (f < 1.0f ? a + f * rise : b) : std::nanf("");
   return chain(A, v, inside ? rise * scale : 0.0f);

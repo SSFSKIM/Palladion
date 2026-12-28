@@ -125,7 +125,7 @@ std::array<std::uint32_t, 4> bits(const Texel& t) {
 shaderc::RunTexture numbers_of(std::shared_ptr<const scene::FieldSample> s, const Resource& resource, bool table) {
   const eval::GridTexture shape = eval::GridTexture::of(s->count);
   shaderc::RunTexture out{shape.width, shape.height, 1, nullptr};
-  out.single = table && s->bits != 16;
+  out.single = s->curve || (table && s->bits != 16);
   out.texel = [s = std::move(s), shape, &resource](std::uint32_t, std::uint32_t x, std::uint32_t y) {
     // The other way round from GridTexture::texel.
     std::uint32_t z = 0;
