@@ -51,6 +51,7 @@ struct TracedMoment {
     float near, far;                   // along the camera's axis: what an eye sees lies between
     uint lamps;
     uint bit;                          // as the structures have it
+    SkyPicture picture;                // the sky where it is one, in place of the six
 };
 struct TracedFrame {
     uint seed;
@@ -123,7 +124,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex(), triangle = q.CandidatePrimitiveIndex();
-            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), path, q.CandidateInstanceIndex(), draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
+            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), path, q.CandidateInstanceIndex(), draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
         }
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
@@ -162,7 +163,7 @@ float open(float3 from, float3 way, float end, Path path, uint lamp) {
         q.TraceRayInline(g.veils, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(q.CandidateInstanceID() + q.CandidateGeometryIndex(), lamp))
-                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);
+                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), 0.0, q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }
 #endif
@@ -332,9 +333,13 @@ uint follow(inout Walk w, inout Hit h) {
     if (w.step == kMostSteps) return kEnds;
     h = firstOn(w.from, w.way, w.begin, w.end, w.path, w.step);
     if (h.far >= 1e9) {
-        tell(w, lightLuminance(skyRadiance(w.towards.z, now->overhead.rgb, now->horizon.rgb, now->ground.rgb)));
-        if (w.step != 0u)
-            w.found.light += (w.part - w.glint) * skyRadiance(w.towards.z, now->overhead.rgb, now->horizon.rgb, now->ground.rgb) + w.glint * skyRadiance(w.towards.z, now->mirrored[0].rgb, now->mirrored[1].rgb, now->mirrored[2].rgb);
+        const float3 sky = skyBy(now->picture, now->overhead.rgb, now->horizon.rgb, now->ground.rgb, w.towards, 1e-3);
+        tell(w, lightLuminance(sky));
+        if (w.step != 0u) {
+            const Along there = { w.towards, 1e7 };
+            const float3 seen = now->picture.color.w > 0.0 ? pictureAlong(now->picture, there) : skyRadiance(w.towards.z, now->mirrored[0].rgb, now->mirrored[1].rgb, now->mirrored[2].rgb);
+            w.found.light += (w.part - w.glint) * sky + w.glint * seen;
+        }
         return kEnds;
     }
     Met m = metAt(h, w.from, w.way, 0.0, w.step != 0u);

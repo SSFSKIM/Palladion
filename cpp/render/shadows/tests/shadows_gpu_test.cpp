@@ -77,6 +77,29 @@ TEST(ShadowsGpu, ASunsEdgeIsAsWideAsTheSunIsSeen) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A window far away hides behind a plate's edge evenly from one of its sides to the other, by its width across the edge and by
+// its height along it.
+TEST(ShadowsGpu, AWindowsEdgeIsAsWideAsTheWindowIsSeen) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 960, w.ask->height = 540;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const auto& [wide, high] : {std::pair{.1f, .3f}, {.3f, .1f}}) {
+    const Box plate{{-8, 0, 1}, {8, 8, 1e-4f}};
+    const double r = std::tan(wide / 2);
+    const float tall = 24 * float(r);
+    const auto d = above({box(kFloor), box(plate)}, {window({0, 0, 1}, wide, high)}, tall);
+    w.capacities = {};
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    const Off o = off(w, [&](std::array<double, 2> at) { return .5 + std::clamp(at[0] / r, -1., 1.) / 2; }, 0, tall);
+    std::printf("[shadows] a window of %.1f by %.1f: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", wide, high, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .003);
+    EXPECT_LT(o.worst, .1);
+    EXPECT_GT(o.half, 150u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Plates of a known shape, one behind another, whole and translucent, before a slanting sun and before panels.
 TEST(ShadowsGpu, BlockersOfKnownShapeTakeWhatTheyCover) {
   PLD_SHADOWS_OPEN(dev);
@@ -98,6 +121,86 @@ TEST(ShadowsGpu, BlockersOfKnownShapeTakeWhatTheyCover) {
       EXPECT_LT(o.worst, .25);
       EXPECT_GT(o.half, 100u);
     }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A label painted on a pane of glass takes the light that falls on it, and the glass beside it what it did.
+TEST(ShadowsGpu, WhatIsPaintedOnGlassIsInItsShadow) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  // So much of the glass, and what fades that and the label: glass that nobody sees has the label's shadow too.
+  // Once the label is 25 of its pieces, which lie over one another at their edges: so many are found by their places.
+  struct Case {
+    float own, fade;
+    bool pieces;
+  };
+  for (const auto& [own, fade, pieces] : {Case{.4f, 1, false}, {.01f, 1, false}, {.4f, .5f, false}, {.4f, 1, true}}) {
+  // The label is on the upper of the pane's two faces alone, and a Box here stands for both.
+  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, own * fade}, label{pane.at, {.2f, .15f, 1e-4f}, 1 - std::sqrt((1 - fade) / (1 - own * fade))};
+  scene::Mark m;
+  m.size = {1, 1}, m.near = -3, m.far = 3, m.full = .5f, m.none = .17f;
+  scene::Draw3 glass = box(pane);
+  glass.glass = true, glass.shared_fade = fade;
+  glass.marks = {{std::make_shared<const scene::Mark>(m), {{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}, false}};
+  if (pieces) {
+    glass.marks.clear();
+    const auto side = [](int k) { return std::pair{std::max(-.5 + .2 * k - .03, -.5), std::min(-.3 + .2 * k + .03, .5)}; };
+    for (int k = 0; k < 25; ++k) {
+      const auto [left, right] = side(k % 5);
+      const auto [low, high] = side(k / 5);
+      m.size = {float(right - left), float(high - low)};
+      glass.marks.push_back({std::make_shared<const scene::Mark>(m), {{1, 0, 0, 0, 1, 0, 0, 0, 1, -(left + right) / 2, -(low + high) / 2, 0}}, false});
+    }
+  }
+  const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .1f), panel(2, .3f, .3f, .8f)};
+  const auto d = above({box(kFloor), glass}, lamps);
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  for (U j = 0; j < lamps.size(); ++j) {
+    const CastLamp l = cast_lamp(lamps[j], 0);
+    const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return left({pane, label}, at, v); }, 64); }, j);
+    std::printf("[shadows] a label on glass, %.2f and %.1f, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", own, fade, j, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .004);
+    EXPECT_LT(o.worst, .1);  // the pane is flat: what of its paint fades by how far rays are apart is asked along it
+    EXPECT_GT(o.half, 30u);
+  }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// So does one that keeps its form on a pane that is sheared far: how far rays that share an answer are apart is asked of the mark as
+// the scene has it.
+TEST(ShadowsGpu, WhatIsPaintedOnShearedGlassIsInItsShadow) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  constexpr float kShear = 4;
+  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, .4f};
+  scene::Mark m;
+  m.size = {1, 1}, m.near = -3, m.far = 3, m.full = .5f, m.none = .17f;
+  scene::Draw3 glass = box(pane);
+  glass.glass = true;
+  glass.model[0].turn[4] = kShear * pane.half[1];
+  glass.marks = {{std::make_shared<const scene::Mark>(m), {{1, 0, 0, kShear * pane.half[1] / pane.half[0], 1, 0, 0, 0, 1, 0, 0, 0}}, false}};
+  const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .1f), panel(2, .3f, .3f, .8f)};
+  const auto d = above({box(kFloor), glass}, lamps);
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  for (U j = 0; j < lamps.size(); ++j) {
+    const CastLamp l = cast_lamp(lamps[j], 0);
+    const auto passes = [&](std::array<double, 2> at, const double (&v)[3]) {
+      const double t = pane.at[2] / v[2], x = at[0] + v[0] * t - pane.at[0], y = at[1] + v[1] * t - pane.at[1];
+      const auto one = [](bool in, double alpha) { return in ? (1 - alpha) * (1 - alpha) : 1.; };
+      return one(std::abs(x - kShear * y) < pane.half[0] && std::abs(y) < pane.half[1], pane.alpha) *
+             one(std::abs(x) < .5 * pane.half[0] && std::abs(y) < .5 * pane.half[1] && std::abs(x - kShear * y) < pane.half[0], 1);
+    };
+    const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return passes(at, v); }, 64); }, j);
+    std::printf("[shadows] a label on sheared glass, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", j, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .004);
+    EXPECT_LT(o.worst, .1);
+    EXPECT_GT(o.half, 30u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -484,6 +587,18 @@ TEST(ShadowsGpu, ACutterThatMovesTakesItsPartOfEachMoment) {
     const auto f = faced({box(kFloor), opened({{0, 0, 2}, {.5f, 8, 1e-3f}}, {0})}, {c}, lamps, w.ask->height);
     ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
     look("alone", step, [&](double x) { return left_of(x + .5) + 1 - left_of(x - end(step)); });
+    // A wide view asks over the whole shutter. No receiver, instance or cap moves: only the
+    // skin's cutter does. Every ray must still see the part that is left at its own moment.
+    auto sheet = opened({{0, 0, 2}, {.5f, 8, 1e-3f}}, {0});
+    sheet.body = false;
+    const auto part = faced({box(kFloor), sheet}, {c}, lamps, w.ask->height);
+    w.ask->whole = true;
+    ASSERT_NO_FATAL_FAILURE(w.frame(part.description, part.resources, formulas(part.description)));
+    look("through", step, [&](double x) {
+      double sum = 0;
+      for (U m = 0; m < 8; ++m) sum += left_of(x + .5) + 1 - left_of(x - end(m));
+      return sum / 8;
+    });
   }
   for (const U step : {0u, 1u}) {
     Box plate{{float(-kSpeed / 2), 0, 2}, {.5f, 8, 1e-3f}};
@@ -633,6 +748,53 @@ TEST(ShadowsGpu, ABareFloorIsLitAsFarAsItIsSeen) {
         EXPECT_GT(seen, w.ask->width * w.ask->height / 6);
         EXPECT_EQ(dark, 0u);
       }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Land to the horizon, whose corners stand by floats that are worth millimetres: what stands on it throws the shadow that it
+// throws on a yard, a sheet of a centimetre too, and the land none on itself.
+TEST(ShadowsGpu, AThinThingOnWideLandKeepsItsShadow) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 480, w.ask->height = 270;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const float up : {.35f, 1.2f}) {
+    std::vector<Seen> yard;
+    for (const float half : {30.f, 6e4f}) {
+      scene::DescriptionBuilder b;
+      scene::View v;
+      v.frame_size = {16, 9};
+      scene::CameraStep c;
+      const float s = std::sin(.5f), o = std::cos(.5f);
+      c.view_from_world = {1, 0, 0, 0, 0, s, -o, 0, 0, o, s, 0, 0, 0, 0, 1};
+      c.projection = schema::Projection::Perspective;
+      c.vertical_fov = .6f, c.near = .1f, c.far = 1e6f;
+      v.steps = {c};
+      b.view(v);
+      b.lamp(sun({.6f, .3f, up}, .0093f));
+      b.draw3(box({{0, half * .8f, -1.7f}, {half, half, .5f}}));
+      for (int k = 0; k < 3; ++k) {
+        const float high = std::array{.1f, .03f, .01f}[k];
+        b.draw3(box({{.4f * float(k - 1), 2.2f, -1.2f + high / 2}, {.12f, .12f, high / 2}}));
+      }
+      const auto d = b.finish();
+      w.capacities = {};
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      if (half == 30.f) {
+        yard = w.seen;
+        continue;
+      }
+      ASSERT_EQ(yard.size(), w.seen.size());
+      U seen = 0, shade = 0, other = 0;
+      for (std::size_t i = 0; i < yard.size(); ++i) {
+        if (!(yard[i].arrives[3] > 0) || !(w.seen[i].arrives[3] > 0)) continue;
+        ++seen, shade += yard[i].arrives[0] < .5f, other += std::abs(yard[i].arrives[0] - w.seen[i].arrives[0]) > .25f;
+      }
+      std::printf("[shadows] slabs of 10, 3 and 1 cm on 120 km of land, a sun at %.2f: of %u pixels %u lie in shade on a yard, %u are lit otherwise here\n", double(up), seen, shade, other);
+      EXPECT_GT(shade, 100u);
+      EXPECT_LE(other, shade / 50);
+    }
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -1165,6 +1327,8 @@ TEST(PlacedLight, IsTheSameWhateverItsNumber) {
   const auto u = [&](float a, float b) { return a + (b - a) * float(random() >> 8) / float(1 << 24); };
   std::vector<LightPlace> places;
   for (U k = 0; k < 3000; ++k) places.push_back(at(u(-1.6f, 1.6f), u(-.9f, .9f), 0));
+  // And pieces of a sheet at a moment, a twentieth wide, each with a number of its own (light_place.slang).
+  for (U k = 0; k < 3000; ++k) places.push_back({{u(-1.6f, 1.6f), u(-.9f, .9f), .01f}, octahedral({0, 0, 1}), std::bit_cast<float>(k), 0xff000000u | k % 8, {0x2a66, 0x2a660000}});
   std::map<U, std::vector<float>> first;
   std::vector<U> order(places.size());
   for (U k = 0; k < order.size(); ++k) order[k] = k;

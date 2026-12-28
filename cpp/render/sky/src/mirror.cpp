@@ -18,6 +18,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/form.h"
 #include "palladion/render/shapes/groups.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -35,7 +36,7 @@ using enum gpu::Access;
 namespace id_step = view3d::id_step;
 
 enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach, kOpaque, kSheer, kSet };  // the first three are engine.view3d's, which id_step reads
-enum Port : U { Formulas, Seen, Shares, Round, Scene, Casters, Veils, Materials, Rows, Told, Others };  // the last two are the view's alone
+enum Port : U { Formulas, Seen, Shares, Round, Scene, Casters, Veils, Materials, Rows, Hidden, Told, Others };  // the last two are the view's alone
 enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, More, Report, Table, Means, Sides, Meshes, Tiles };
 enum Pass : U { WriteAddresses, Clear, ClearTiles, First, Share, List, OwnRays, Join, Tell, Find, Over, Spread = Over + 5, Copy };
 constexpr char kRecordForm[] = "mirror_record.v1";
@@ -72,9 +73,9 @@ struct MirrorTable {
   A knots;                      // the round's, or 0
   A sent, linear;  // handles
   A moved;
-  A rows;
+  A rows, hidden;
 };
-static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 128);
+static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 136);
 constexpr A kRay = 16, kKept = 20, kSide = 20, kTold = 32;  // bytes of Ray, Kept, Side, Told there
 struct Push {
   A frame, shaded, own, rays, more, table, kept, sides, tiles;
@@ -83,9 +84,6 @@ struct Push {
 static_assert(sizeof(Push) == shaders::push::mirror::g::size && sizeof(Push) <= gpu::kPushBytes);
 constexpr A kOwnHead = 64;                                   // bytes
 constexpr U kCount = 4, kRest = 5, kGiven = 6;               // words of it
-
-// From these widths of a lobe on a metal and what is none ask nothing (mirror.slang's).
-constexpr float kWide = .3f, kWidePlain = .25f;
 
 bool makes_record(const Node& n) { return n.kind->id != kSkyMirror; }
 // One place in so many pixels along and down has rays (mirror.slang's places): of a picture up to 810 high each pixel, else about as many as
@@ -148,6 +146,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     for (const U port : {U(Scene), U(Casters), U(Veils)})
       for (U e = 0; e < n.inputs[port].size(); ++e) p.uses.push_back({SlotRef::input(port, std::int32_t(e)), Read, cs});
     for (U e = 0; e < n.inputs[Rows].size(); ++e) p.uses.push_back({SlotRef::input(Rows, std::int32_t(e)), Read, cs});
+    if (!n.inputs[Hidden].empty()) p.uses.push_back({SlotRef::input(Hidden, 0), Read, cs});
     p.uses.push_back({SlotRef::own(Table), Read, cs}), p.table = U(Table);
     return p;
   };
@@ -356,7 +355,8 @@ void record(RecordContext& c, bool own) {
   const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : handle(SlotRef::input(port, 0)); };
   MirrorTable to{address(seen(view3d::SurfacesRest)), address(out(view3d::MirrorRest)), address(round(view3d::AroundRest)),
                  handle(seen(view3d::SurfacesK)), handle(seen(view3d::SurfacesS)), handle(seen(view3d::SurfacesMore)), handle(round(view3d::AroundLightPart)), handle(round(view3d::AroundA)), handle(round(view3d::AroundB)),
-                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots))};
+                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots)), 0, 0, 0};
+  if (!n.inputs[Hidden].empty()) to.hidden = address(SlotRef::input(Hidden, 0));
   if (makes_record(n)) {
     to.rest = to.light = 0, to.record = address(SlotRef::output());
   } else {
@@ -440,7 +440,7 @@ void add_members(Registry& r, bool worn) {
     i.group = mirror_group(quality), i.id = worn ? i.group + ".materials" : i.group;
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {tells ? kRecordForm : view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm, view3d::kSentGridForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}, {rows::kForm}}};
+    i.forms = {tells ? kRecordForm : view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm, view3d::kSentGridForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}, {rows::kForm, shapes::kTableForm}, {view3d::kHiddenForm}}};
     if (!tells) i.forms.inputs.insert(i.forms.inputs.end(), 2, {kRecordForm});
     auto& x = i.exec;
     x.modules = worn ? decltype(x.modules){addresses.module, shaders::mirror_materials(), shaders::mirror_materials_glass()} : decltype(x.modules){addresses.module, shaders::mirror(), shaders::mirror_glass()};
@@ -465,25 +465,9 @@ void add_members(Registry& r, bool worn) {
 
 std::string mirror_group(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own) + "." + std::to_string(q.times) + "." + std::to_string(q.steps) + "." + std::to_string(q.least) + "." + std::to_string(q.seen); }
 
-std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
+std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, const std::vector<Input>& hidden, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
   if (!all_) return std::nullopt;  // with nothing in the way the closed form is all
-  bool some = false;
-  // What is alone has only itself to mirror, which shows on a metal; a graph's surface or a solid by itself pays for no rays.
-  U things = 0;
-  d_->scene3->each_draw([&](U, const scene::Draw3& d) { things += d.copied ? 2 : 1; });
-  d_->scene3->each_draw([&](U, const scene::Draw3& d) {
-    if (some || d.domain != schema::RadiometricDomain::SceneReferred || d.translucent || scene::answers_light(d)) return;
-    if (d.shader) {  // what it says of its surface is known on the GPU alone
-      some = !materials.empty();
-      return;
-    }
-    const auto& m = d.material;
-    if (things == 1 && d.maps.empty() && m.metalness == 0) return;
-    // A map's own words, or a row's, are known on the GPU alone.
-    some = m.roughness * m.roughness < (m.metalness > 0 ? kWide : kWidePlain) || std::ranges::any_of(d.maps, [](const scene::SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
-           (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
-  });
-  if (!some) return std::nullopt;
+  if (!scene::may_mirror(*d_->scene3, !materials.empty())) return std::nullopt;
   if (!all_at_) all_at_ = rays::add_scene(b, *all_);
   const auto of = [](const std::optional<NodeRef>& n) { return n ? std::vector{Input::of(*n)} : std::vector<Input>{}; };
   // The scenes of the lamps' nodes, each once.
@@ -499,7 +483,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
       which[sheer] |= U(at + 1) << 4 * k;
     }
   const Params params{Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d_->scene3).hash), Value::f32(d_->around->reach), Value::u32(which[0]), Value::u32(which[1])};
-  const std::vector<Input> rows = rays::met::add_looks(b, *d_->scene3);
+  const std::vector<Input> rows = rays::met::add_looks(b, *d_);
   std::vector<Input> told, lit_by{Input::of(around)};
   lit_by.insert(lit_by.end(), sent.begin(), sent.end());
   const auto rays_of_it = [&](bool shared) {
@@ -507,14 +491,14 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
     // each of those would else have to know what arrives in this one.
     Params record = params;
     record.push_back(Value::u32(0));
-    std::vector<std::vector<Input>> reads{formulas, {Input::of(surfaces)}, shared ? std::vector<Input>{} : shares, shared ? sent : lit_by, of(all_at_), scenes[0], scenes[1], materials, rows};
+    std::vector<std::vector<Input>> reads{formulas, {Input::of(surfaces)}, shared ? std::vector<Input>{} : shares, shared ? sent : lit_by, of(all_at_), scenes[0], scenes[1], materials, rows, hidden};
     return shared ? b.add(kRecord, std::move(record), std::move(reads), kRecordPlace) : b.add(kMirrorRays, std::move(record), std::move(reads));
   };
   if (!record_) record_ = {rays_of_it(beside_), step};
   // Another view of the frame has moved by a part of the shutter, and what moves fast mirrors something else in it: it sends rays of its own too.
   else if (record_->second != step) told.push_back(Input::of(rays_of_it(false)));
   told.push_back(Input::of(record_->first));
-  return b.add(kSkyMirror, params, {formulas, {Input::of(surfaces)}, shares, lit_by, of(all_at_), scenes[0], scenes[1], materials, rows, std::move(told), {}});
+  return b.add(kSkyMirror, params, {formulas, {Input::of(surfaces)}, shares, lit_by, of(all_at_), scenes[0], scenes[1], materials, rows, hidden, std::move(told), {}});
 }
 
 void register_mirror(Registry& r) {
@@ -523,18 +507,19 @@ void register_mirror(Registry& r) {
   const NodeKind* view = r.kind("engine.view3d");
   if (!view || !r.kind(kSkyLight)) throw std::logic_error("register_mirror: after register_sky");
   require(r.add_form({.id = kRecordForm, .components = {{.name = "told", .kind = gpu::SlotKind::Bytes, .record_bytes = 4}}, .rounding = "", .together = true}, &error));
-  PortDecl seen, shares, round, scene, casters, veils, materials, rows, told, others;
+  PortDecl seen, shares, round, scene, casters, veils, materials, rows, hidden, told, others;
   shares.name = "shares", shares.list = true;
   round.name = "around", round.list = true;
   seen.name = "seen", scene.name = "scene", scene.structure = Structure::Records;
   casters = scene, veils = scene, casters.name = "casters", veils.name = "veils", casters.list = veils.list = true;
   materials.name = "materials", materials.list = true;
   rows = scene, rows.name = "rows", rows.list = true;
+  hidden.name = "hidden", hidden.list = true;
   told.name = "records", told.list = true;
   others.name = "others", others.list = others.other_frames = true;
   NodeKind k;
   k.stage = Stage::Data;
-  k.inputs = {view->inputs.at(0), seen, shares, round, scene, casters, veils, materials, rows};
+  k.inputs = {view->inputs.at(0), seen, shares, round, scene, casters, veils, materials, rows, hidden};
   k.params = view->params;
   const auto param = [&](const char* name, ParamType type) {
     ParamDecl p;

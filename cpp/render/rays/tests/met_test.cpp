@@ -42,8 +42,8 @@ struct Field : table::Rows {
 };
 
 /// The words of a frame with a thing and copies of it whose own these are: the last of them, after the copies' chunk.
-std::array<U, 7> own_of(std::array<U, 5> own) {
-  std::array<U, 7> out{};
+std::array<U, 13> own_of(std::array<U, 5> own) {
+  std::array<U, 13> out{};
   Field field;
   const auto built = table::build(field);
   const ir::Container& container = *built->container;
@@ -99,6 +99,19 @@ std::array<U, 7> own_of(std::array<U, 5> own) {
   EXPECT_LE(words.size() * sizeof(U), met::bytes(*data.view));
   EXPECT_EQ(words.at(3), 0u) << "a copied one has no triangles of its own in the scene's list";
   EXPECT_EQ(words.at(4) + sizeof(view3d::abi::Chunk) / sizeof(U) + out.size(), words.size());
+  // Copies of a thing that goes on between two steps: each moment has its own, or the nearer step's.
+  d.model = {here, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1}};
+  auto goes = std::make_shared<scene::FrameDescription>();
+  auto things = std::make_shared<scene::Scene3>();
+  things->add(scene::make_run3({d}));
+  goes->scene3 = things;
+  for (const bool each : {true, false}) {
+    const auto stand = Casters::of(goes, 2, kMoments, {.between = true, .copies = each, .seen = true});
+    EXPECT_TRUE(stand);
+    if (!stand) return out;
+    EXPECT_EQ(stand->copies.size(), each ? 8u : 2u);
+    for (const CopiesOf& c : stand->copies) EXPECT_EQ(c.alone, each ? 0u : 1u);
+  }
   if (words.size() >= out.size()) std::copy(words.end() - out.size(), words.end(), out.begin());
   return out;
 }
@@ -109,6 +122,8 @@ TEST(Met, ACopyIsToldWithWhatItHasOfItsOwn) {
   EXPECT_EQ(tinted[1], 3u);
   EXPECT_NE(tinted[3], none);
   EXPECT_EQ((std::array{tinted[4], tinted[5], tinted[6]}), (std::array{none, none, none}));
+  EXPECT_EQ(tinted[7], 0u) << "one form that they all have";
+  EXPECT_EQ((std::array{tinted[10], tinted[11], tinted[12]}), (std::array{0u, 0u, 0u})) << "and all of its triangles";
   // Its opacity is the fifth, which no ray asks for: it is written nowhere (an address sanitizer says where it would go).
   EXPECT_EQ(own_of({0, none, none, none, 1}), tinted);
   const auto rough = own_of({none, none, 1, none, 1});

@@ -50,6 +50,29 @@ Hash form_hash(const Form& f, Bytes* preimage) {
   return e.done();
 }
 
+namespace {
+void shares_in(Encoder& key, const std::vector<std::shared_ptr<const WideShares>>& all) {
+  key.count(all);
+  for (const auto& s : all) {
+    key.u8(s != nullptr);
+    if (s) key.count(s->gives).raw(s->gives.data(), s->gives.size() * sizeof(double)), shares_in(key, s->within);
+  }
+}
+}  // namespace
+
+Hash wide_room_hash(const WideRoom& room) {
+  Encoder key("palladion.wide.direct.v1");
+  key.raw(&room.factor, sizeof(double)).raw(&room.closed, sizeof(double)).count(room.sheets);
+  for (const auto& s : room.sheets) {
+    key.u8(std::uint8_t(s.kind)).raw(s.sheet.data(), sizeof s.sheet).hash(s.picture->hash)
+      .raw(&s.strength, sizeof(double)).count(s.gives).raw(s.gives.data(), s.gives.size() * sizeof(double));
+    shares_in(key, s.within);
+  }
+  key.count(room.skies);
+  for (const auto& sky : room.skies) key.count(sky).raw(sky.data(), sky.size() * sizeof(sky[0]));
+  return key.done();
+}
+
 Hash form_use_hash(const FormUse& f, Bytes* preimage) {
   Encoder e(kFormUseDomain, preimage);
   const auto real = [&](double v) { e.raw(&v, sizeof v); };
@@ -82,6 +105,10 @@ Hash form_use_hash(const FormUse& f, Bytes* preimage) {
     if (std::ranges::any_of(f.casters, [](const FormCaster& c) { return c.lamp >= 0; }))
       for (const FormLight& l : f.lights) e.u32(l.which);
   }
+  if (f.returning != FormUse::Return::None) e.u8(std::uint8_t(f.returning)), real(f.gives);
+  if (f.wide) e.u8(1).hash(f.wide->room->hash.is_zero() ? wide_room_hash(*f.wide->room) : f.wide->room->hash).raw(f.wide->drawing.data(), sizeof f.wide->drawing).raw(f.wide->standing.data(), sizeof f.wide->standing);
+  if (f.wide || f.wide_gain != 1) real(f.wide_gain);
+  if (f.wide) e.count(f.wide->omit).raw(f.wide->omit.data(), f.wide->omit.size()*sizeof(std::uint32_t));
   return e.done();
 }
 
@@ -155,6 +182,13 @@ std::shared_ptr<const Form> make_form(double melt, std::vector<FormPiece> pieces
 }
 
 std::shared_ptr<const FormUse> make_form_use(FormUse form) {
+  if (form.wide && form.wide->room->hash.is_zero()) {
+    auto room = std::make_shared<WideRoom>(*form.wide->room);
+    room->hash = wide_room_hash(*room);
+    auto use = std::make_shared<WideUse>(*form.wide);
+    use->room = std::move(room);
+    form.wide = std::move(use);
+  }
   form.hash = form_use_hash(form);
   return std::make_shared<const FormUse>(std::move(form));
 }

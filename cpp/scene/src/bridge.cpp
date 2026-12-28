@@ -615,16 +615,16 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       s.tier1->lamps.push_back(std::move(lamp));
     }
     for (const ir::DrawLamps& r : t->draw_lamps) s.tier1->draw_lamps.push_back(S::DrawLamps(r.lights, r.casts));
-    if (!t->sky.dark()) {
+    if (const auto sky = ir::matte_part(t->sky); !sky.dark()) {
       s.tier1->sky = std::make_unique<S::SkyLightT>();
-      for (const SkyValue& v : t->sky.values)
+      for (const SkyValue& v : sky.values)
         s.tier1->sky->values.push_back(S::SkyValue(*vec3f(v.overhead), *vec3f(v.horizon), *vec3f(v.ground)));
-      s.tier1->sky->steps = t->sky.steps;
+      s.tier1->sky->steps = sky.steps;
     }
-    if (!t->fill.dark()) {
+    if (const auto fill = ir::matte_part(t->fill); !fill.dark()) {
       s.tier1->fill = std::make_unique<S::FillLightT>();
-      for (const FillValue& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v.color));
-      s.tier1->fill->steps = t->fill.steps;
+      for (const FillValue& v : fill.values) s.tier1->fill->values.push_back(*vec3f(v.color));
+      s.tier1->fill->steps = fill.steps;
     }
     if (!t->sent.places.empty()) s.tier1->sent = ir::sent_table(t->sent);
     t->each_draw([&](std::uint32_t number, const Draw3& r) {
@@ -655,6 +655,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       if (r.lines) throw std::invalid_argument("a snapshot holds no lines on surfaces");
       if (r.layers || r.material.specular != 1) throw std::invalid_argument("a snapshot holds no gloss of a surface but by its metalness and roughness");
       if (!r.cut_by.empty()) throw std::invalid_argument("a snapshot holds no solid that is cut");
+      if (!r.marks.empty()) throw std::invalid_argument("a snapshot holds nothing painted onto surfaces");
       for (const Pose& p : r.model) draw->model.push_back(mat4f(seen_from(p, t->origin)));
       draw->material = std::make_unique<S::MaterialT>();
       draw->material->base_color = vec4f(r.material.base_color);

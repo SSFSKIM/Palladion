@@ -4,6 +4,8 @@
 
 #include <functional>
 
+#include "../src/scene_impl.h"
+#include "palladion/eval/on_screen.h"
 #include "shape_build.h"
 
 namespace palladion::eval::test {
@@ -64,6 +66,25 @@ TEST(Shapes, ABoxHoldsThePointsBetweenTwoSamples) {
   }
 }
 
+// Water parts and joins: no point of one moment is one of the next. The box holds either of the two that it stands between, as far as its points go from there.
+TEST(Shapes, WhereEachSampleHasItsOwnFacesTheBoxHoldsBothMoments) {
+  Sheet s;
+  s.faces_of_their_own();
+  s.along(expr({s.b.time().id}));
+  const auto built = build(s);
+  ASSERT_TRUE(built && built->container);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const double at : {0., 1., 1.25, 1.75, 3.5}) {
+    const EvaluatedNode n = e->evaluate(std::int64_t(std::llround(at * 60)) * s.frame).nodes[s.mesh];
+    const double along = std::min(at, 3.), k = std::floor(along), w = along - k, next = w > 0 ? k + 1 : k;
+    EXPECT_EQ(n.geometry.along, along);
+    EXPECT_NEAR(n.local_bounds.min[0], std::min(k - w, next - (1 - w) * (next > k)), 1e-9) << at;
+    EXPECT_NEAR(n.local_bounds.max[0], std::max(k + 1 + w, next + 1 + (1 - w) * (next > k)), 1e-9) << at;
+    EXPECT_NEAR(n.local_bounds.max[1], 1 + 4 * (w > 0 ? std::max(w, 1 - w) : 0), 1e-9) << at;
+  }
+}
+
 TEST(Shapes, WhatIsWrongIsRefusedByName) {
   struct Case {
     const char* what;
@@ -79,7 +100,12 @@ TEST(Shapes, WhatIsWrongIsRefusedByName) {
     s.surface().maps.push_back(std::move(m));
   };
   const std::vector<Case> cases{
-      {"names no mesh", [](Sheet& s) { s.shape().mesh = nullptr; }},
+      {"has no points or no faces", [](Sheet& s) { s.shape().mesh = nullptr; }},
+      {"sample 0 has faces of its own beside those of all", [](Sheet& s) { auto all = std::move(s.shape().mesh); s.faces_of_their_own(), s.shape().mesh = std::move(all); }},
+      {"sample 1 has no points or no faces", [](Sheet& s) { s.faces_of_their_own(), s.shape().samples[1]->triangles = 0; }},
+      {"sample 2 has faces that are not in the package's blob table", [](Sheet& s) { s.faces_of_their_own(), s.shape().samples[2]->mesh = 99; }},
+      {"sample 3 has faces in a blob of another role", [](Sheet& s) { s.faces_of_their_own(), s.shape().samples[3]->mesh = 0; }},
+      {"has no coordinates for the images on it", [&](Sheet& s) { s.faces_of_their_own(), map(s, S::SurfaceMapKind::Color); }, "SURFACE_MAP_INVALID"},
       {"has no sample", [](Sheet& s) { s.shape().samples.clear(); }},
       {"has samples 0 flicks apart", [](Sheet& s) { s.shape().sample_step = 0; }},
       {"has no such area of u and v", [](Sheet& s) { s.shape().uv_area = -1; }},
@@ -114,6 +140,21 @@ TEST(Shapes, WhatIsWrongIsRefusedByName) {
   }
 }
 
+TEST(Shapes, AClearOneSaysAfterWhatLengthLightHasItsColour) {
+  for (const bool own : {false, true})
+    for (const double depth : {0., .06}) {
+      Sheet s(4);
+      s.along(constant({0}));
+      if (own) s.faces_of_their_own();
+      s.surface().clear = std::make_unique<S::ClearBodyT>();
+      s.surface().clear->ior = 1.333, s.surface().clear->depth = depth;
+      ir::Diagnostics d;
+      const auto built = ir::build_package(s.wire(), d);
+      const auto open = built ? ir::parse_container(built->file, ir::Verify::Full, d) : std::nullopt;
+      EXPECT_EQ(open && SceneEvaluator::create(*open, d), depth > 0) << messages(d);
+      if (depth == 0) EXPECT_NE(messages(d).find("over time and without a depth"), std::string::npos) << messages(d);
+    }
+}
 TEST(Shapes, AMeshThatKeepsItsShapeHasNoSampleTime) {
   Package s;
   s.camera();
@@ -122,6 +163,82 @@ TEST(Shapes, AMeshThatKeepsItsShapeHasNoSampleTime) {
   ir::Diagnostics d;
   EXPECT_FALSE(ir::build_package(s.wire(), d));
   EXPECT_NE(messages(d).find("whose points are given over time"), std::string::npos) << messages(d);
+}
+
+// Where its points go from where its source puts them (Surface.bend): the box goes along, and a formula's kernel says both places.
+TEST(Bends, ABoxGoesWhereThePointsGo) {
+  for (const bool formula : {false, true}) {
+    Sheet s;
+    std::uint32_t n = s.mesh;
+    s.along(expr({s.b.constant(1).id}));
+    if (formula) n = s.Package::surface(0, s.b.param(0), s.b.param(1), s.b.constant(0));
+    auto& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    of.bend = std::make_unique<S::ExprRefT>();
+    of.bend->outputs = {(2.0 * s.b.param(0) + s.b.time()).id, s.b.param(1).id, (s.b.param(2) - s.b.param(0)).id};
+    const auto built = build(s);
+    ASSERT_TRUE(built && built->container);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const auto scene = e->evaluate(30 * s.frame);
+    const EvaluatedNode& at = scene.nodes[n];
+    EXPECT_NEAR(at.local_bounds.min[0], (formula ? 0 : 2) + .5, 1e-9) << formula;
+    EXPECT_NEAR(at.local_bounds.max[0], (formula ? 2 : 4) + .5, 1e-9) << formula;
+    EXPECT_NEAR(at.local_bounds.min[2], formula ? -1 : -2, 1e-9) << formula;
+    EXPECT_EQ(e->surface_inputs(n, scene), std::vector<double>{.5}) << formula;  // the time that its bend reads
+    if (!formula) continue;
+    const OnScreen screen(*e, [](std::size_t n, const auto& f) { for (std::size_t k = 0; k < n; ++k) f(k); });
+    const auto f = screen.frame(30);
+    const auto seen = screen.seen(*f, std::array{1.5, .5, -.5});
+    ASSERT_TRUE(seen);
+    const auto met = screen.solid_at(*f, (*seen)[0], (*seen)[1]);
+    ASSERT_TRUE(met);
+    EXPECT_EQ(met->node, n);
+    EXPECT_NEAR(met->at[0], 1.5, 1e-3);
+  }
+}
+
+// A mesh's point stays where the bend gives it no finite place, and a formula's shows nothing; the camera is in a closed side of
+// something where it is in the bent whole.
+TEST(Bends, ABoxHoldsWhatStaysAndTheWholeIsBentToo) {
+  for (const bool formula : {false, true}) {
+    Sheet s;
+    std::uint32_t n = s.mesh;
+    s.along(expr({s.b.constant(0).id}));
+    if (formula) n = s.Package::surface(0, 2.0 * s.b.param(0) - 1.0, s.b.param(1), s.b.constant(0));
+    auto& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    of.closed = true, of.closed_box = {-1, -1, -1, 1, 1, 1};
+    of.bend = std::make_unique<S::ExprRefT>();
+    of.bend->outputs = {sqrt(s.b.param(0) - 0.5).id, s.b.param(1).id, (s.b.param(2) + 10.0).id};
+    const auto built = build(s);
+    ASSERT_TRUE(built && built->container);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const auto scene = e->evaluate(0);
+    const EvaluatedNode& at = scene.nodes[n];
+    EXPECT_NEAR(at.local_bounds.min[0], 0, 1e-9) << formula;
+    EXPECT_NEAR(at.local_bounds.max[0], std::sqrt(.5), 1e-9) << formula;
+    EXPECT_NEAR(at.local_bounds.min[2], formula ? 10 : 0, 1e-9) << formula;
+    const Bounds whole = impl_of(*e).nodes[n].closed_in(at, 0, {});
+    EXPECT_NEAR(whole.max[2], 11, 1e-9) << formula;
+    if (formula) EXPECT_NEAR(whole.min[2], 9, 1e-9);
+    ir::Diagnostics d;
+    EXPECT_FALSE(e->snapshot(0, {}, d));
+  }
+}
+
+TEST(Bends, WhatIsWrongIsRefusedByName) {
+  for (const bool mesh : {false, true}) {
+    Sheet s;
+    s.along(expr({s.b.constant(0).id}));
+    const std::uint32_t n = mesh ? s.Package::mesh(0) : s.Package::surface(0, s.b.param(0), s.b.param(1), s.b.constant(0));
+    auto& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    of.bend = std::make_unique<S::ExprRefT>();
+    of.bend->outputs = {s.b.param(0).id, s.b.param(1).id};
+    if (mesh) of.bend->outputs.push_back(s.b.param(2).id);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d)) << mesh;
+    EXPECT_NE(messages(d).find(mesh ? "is a mesh that is bent" : "gives an x, a y and a z"), std::string::npos) << messages(d);
+  }
 }
 
 }  // namespace

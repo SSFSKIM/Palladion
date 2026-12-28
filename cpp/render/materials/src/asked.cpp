@@ -43,12 +43,14 @@ struct Lie {
   std::vector<std::array<U, 2>> cut;  // of each shader, and one more
   U slabs() const { return cut.back()[1]; }
 };
+// What a shader's kernel reads a place's words by. Its own ways come with how it is seen (SeenBy), whoever asks for them.
+U asked_reads(const FrameData& d, U code) { return row_of(d, code).reads() & ~kReadsOwnWays; }
 Lie lie(const FrameData& d, Asked::Room room, Bytes bound_ps, gpu::DeviceClass cls) {
   Lie l;
   const Bytes looks = d.looks().size(), codes = d.codes().size(), runs = (room.slots + kRunPoints - 1) / kRunPoints;
   U slabs = 0;
   for (U k = 0; k < codes; ++k) {
-    l.stride = std::max(l.stride, written_words(row_of(d, k).reads()) + kSeenWords);
+    l.stride = std::max(l.stride, written_words(asked_reads(d, k)) + kSeenWords);
     // As few dispatches as the bound on one allows, 64 runs each at least.
     U shift = 6;
     while ((Bytes(1) << shift) < runs && (((runs - 1) >> shift) + 1 > kMostSlabs / codes || !bound_ps || (kRunPoints * point_ps(d, k, cls) << (shift + 1)) <= bound_ps)) ++shift;
@@ -146,7 +148,7 @@ void Asked::put(const CpuContext& c, Room room, U step) const {
   std::memcpy(to.data(), &h, sizeof h);
   put_looks(d, step, {.draws = l.draws, .codes = l.told, .lamps = 0, .heads = l.heads, .insides = l.insides, .deeps = l.deeps, .looks = l.looks, .values = l.values}, to.data());
   for (std::size_t i = 0; i < d.looks().size(); ++i) {
-    const U code = d.calls()[d.looks()[i].call].code, told = code | row_of(d, code).reads() << 16;
+    const U code = d.calls()[d.looks()[i].call].code, told = code | asked_reads(d, code) << 16;
     std::memcpy(to.data() + l.told + i * sizeof told, &told, sizeof told);
   }
   for (U k = 0; k < h.codes; ++k)

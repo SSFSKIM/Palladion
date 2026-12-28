@@ -1,5 +1,7 @@
 #include "palladion/render/view3d/prepare.h"
 
+#include "palladion/render/view3d/mark_tree.h"
+
 #include "palladion/eval/tables.h"
 #include "palladion/ir/light_colour.h"
 #include "palladion/render/view3d/abi.h"
@@ -277,7 +279,7 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
       try {
         if (only_as_picture({&d, 1}, card.content->groups))
           throw std::invalid_argument("only a card's picture has a stroke, a gradient, an image or another paint, a soft edge, a blend mode or a group that shows as one, and here "
-                                      "the card is drawn from its paths: on a scene-referred card, where entities are requested, "
+                                      "the card is drawn from its paths: on a scene-referred card of a frame with something in its air or drawn step by step, where entities are requested, "
                                       "or where the cards need more than 32 frames' worth of cells in one step");
         for (float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
           if (!(v >= 0 && v <= 1)) throw std::invalid_argument("colour or opacity outside [0, 1]");
@@ -384,6 +386,61 @@ void put_sent(AroundLight& a, const SentPlaces& s, double exposure) {
 }
 double exposure_of(const scene::View& view) { return 1.0 / (1.2 * std::exp2(double(view.exposure_ev100))); }
 
+}  // namespace
+abi::CutterPlace mark_place(const scene::DrawMark& m, const scene::Vec3d& origin, size_t step) {
+  const scene::CutterPlace& into = m.into.size() == 1 ? m.into[0] : m.into.at(step);
+  abi::CutterPlace place{};
+  for (size_t row = 0; row < 3; ++row) {
+    double at = into[9 + row];
+    for (size_t col = 0; col < 3; ++col) {
+      place.rows[row][col] = float(into[3 * col + row]);
+      if (m.from_scene) at += into[3 * col + row] * origin[col];
+    }
+    place.rows[row][3] = float(at);
+  }
+  return place;
+}
+abi::MarkShape mark_shape(const scene::Mark& m) {
+  const auto held = [](float v) { return std::clamp(v, -1e30F, 1e30F); };
+  return {{m.size[0] / 2, m.size[1] / 2}, held(m.near), held(m.far), m.soft, m.full, m.none, {}};
+}
+namespace {
+std::vector<const scene::DrawMark*> all_marks(const scene::Draw3& d) {
+  std::vector<const scene::DrawMark*> out;
+  out.reserve(d.marks.size());
+  for (const scene::DrawMark& m : d.marks) out.push_back(&m);
+  return out;
+}
+// What is painted onto a draw, after `to`, and nothing comes after it: its images' handles come with the others' (FrameData::put_images).
+std::byte* put_marks(const scene::Draw3& d, const scene::Vec3d& origin, size_t step, double exposure, std::byte* to) {
+  const auto put = [&](const auto& v) {
+    static_assert(sizeof v == sizeof(abi::SurfaceImage));
+    std::memcpy(to += sizeof v, &v, sizeof v);
+  };
+  const auto all = all_marks(d);
+  const size_t tree = mark_tree_bytes(all);
+  put(abi::MarkList{uint32_t(d.marks.size()), d.sheet ? 1u : 0u, d.glass && d.shared_fade > 0 ? 1 / d.shared_fade : 0, tree ? 1 + 4 * uint32_t(d.marks.size()) : 0, {}});
+  for (const scene::DrawMark& on : d.marks) {
+    const scene::Mark& m = *on.mark;
+    put(mark_place(on, origin, step));
+    abi::MarkLook look{{m.color[0], m.color[1], m.color[2]}, m.opacity, {m.emission[0], m.emission[1], m.emission[2]}, std::clamp(m.metalness, 0.F, 1.F), std::clamp(m.roughness, 0.F, 1.F), m.coat, m.coat_roughness, 0};
+    ir::turn_to_light(look.emission);
+    for (float& e : look.emission) e = float(std::max(e, 0.F) * exposure);
+    look.bits = (m.colors ? abi::kMarkColours : 0) | (m.metals ? abi::kMarkMetals : 0) | (m.roughens ? abi::kMarkRoughens : 0) | (m.glows ? abi::kMarkGlows : 0) | (m.coats ? abi::kMarkCoats : 0) | (m.coat_roughens ? abi::kMarkCoatRoughens : 0) |
+                (m.sheer ? abi::kMarkSheer : 0) | (m.multiplies ? abi::kMarkMultiplies : 0) | (m.shades ? abi::kMarkShades : 0) | (m.image ? abi::kMarkPictured : 0) | (on.from_scene ? abi::kMarkFromScene : 0) |
+                (m.sides != schema::MarkSides::Back ? abi::kMarkFront : 0) | (m.sides != schema::MarkSides::Front ? abi::kMarkBack : 0);
+    put(look), put(mark_shape(m));
+    abi::SurfaceImage image{};
+    if (m.image) {
+      const auto& t = m.image->to_image;
+      image = {{t[0], t[2], t[4]}, 1, {t[1], t[3], t[5]}, m.image->alpha ? 2u : 0u, 0, 0};
+    }
+    put(image);
+  }
+  if (tree) put_mark_tree(all, d.marks_room ? d.marks_room->data() : nullptr, origin, step, to += sizeof(abi::SurfaceImage));
+  return to;
+}
+
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
                    uint32_t width, uint32_t height, const scene::Around* darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
@@ -420,10 +477,17 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       g.overhead[c] = a.overhead[c], g.horizon[c] = a.horizon[c], g.ground[c] = a.ground[c], g.fill[c] = a.fill[c];
       if (sky.apart != 0)
         for (auto [to, k] : {std::pair{g.overhead, 0}, {g.horizon, 1}, {g.ground, 2}}) to[c] = float(double(sky.mirrored[size_t(k)][c]) * exposure);
-      if (fill.apart != 0) g.fill[c] = float(double(fill.mirrored[c]) * exposure);
+      if (fill.apart != 0) g.fill[c] = float(double(fill.mirrored[c]) * exposure), g.fill[3] = fill.apart == 2 ? 1.F : 0.F;
       g.sent[c] = float(sent.level[c] * exposure);
       for (size_t x = 0; x < 3; ++x) g.along[x][c] = float(sent.slope[x][c] * exposure);
     }
+    if (s.picture)
+      if (const ir::PictureValue& v = s.picture->value.at(k); v.mirrored != std::array<float, 3>{} || v.matte != std::array<float, 3>{})
+        for (size_t c = 0; c < 3; ++c) {
+          g.picture.color[c] = float(double(v.mirrored[c]) * exposure), g.picture.color[3] = 1;
+          for (size_t x = 0; x < 3; ++x) g.picture.turn[c][x] = v.turn[3 * c + x];
+          g.picture.turn[c][3] = float(double(v.matte[c]) * exposure);
+        }
     p.glints.push_back(g);
   }
   const uint32_t cards = uint32_t(s.cards.size());
@@ -460,11 +524,11 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   const uint32_t before_images = p.record_count;
   for (size_t r = 0; r < s.runs.size(); ++r)
     for (uint32_t i = 0; (s.runs[r].run->images || s.runs[r].run->cut) && i < s.runs[r].run->draws.size(); ++i)
-      if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d) || !d.cut_by.empty()) {
+      if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d) || !d.cut_by.empty() || !d.marks.empty()) {
         const uint32_t scale = scale_of(d);  // before the draw's own
         p.images.push_back({s.runs[r].first + i, p.record_count * kImagesARecord, scale});
         look_at(p, s.runs[r], r, i).meta[0] |= p.record_count << kFirstImageFrom;
-        const uint32_t entries = uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0) + (d.layers ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + uint32_t(d.cut_by.size()));
+        const uint32_t entries = before_marks(d) + (d.marks.empty() ? 0 : 1 + 4 * uint32_t(d.marks.size()) + uint32_t(mark_tree_bytes(all_marks(d)) / sizeof(abi::SurfaceImage)));
         p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
       }
   if (p.record_count > before_images && p.record_count > 1u << (32 - kFirstImageFrom)) throw std::invalid_argument("view3d: too many images, lines and cutters on surfaces");
@@ -510,6 +574,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         }
         std::memcpy(at, &shapes, sizeof shapes);
       }
+      if (const scene::Draw3& draw = s.draw(on.draw); !draw.marks.empty()) to = put_marks(draw, s.origin, k, exposure, to);
     }
   for (std::size_t l = 0; l < lists.size(); ++l) {
     auto table = scene::linear_table(*lists[l]->color_by->stops, lists[l]->color_by->share, lists[l]->material.base_color, kColours);
@@ -792,7 +857,10 @@ M4 identity() {
 template <class F>
 void each_placed(const scene::Scene3& s, F&& f) {
   s.each_draw([&](uint32_t i, const scene::Draw3& draw) {
-    f(size_t(i), uint32_t(draw.model.size()), [&](uint32_t step) { return of(seen_from(draw.model[step], s.origin)); });
+    // A cap is a different section of the same cutter in each view. Its model is flattened when another mesh
+    // stands for the section. The cutter's unflattened poses give the motion; its mesh-local offset cancels.
+    const auto poses = draw.cap_on ? std::span(s.cutters[draw.cap_on->cutter].place) : std::span(draw.model);
+    f(size_t(i), uint32_t(poses.size()), [&](uint32_t step) { return of(seen_from(poses[step], s.origin)); });
   });
   for (size_t c = 0; c < s.cards.size(); ++c)
     f(s.draw_count + c, uint32_t(s.cards[c].plane.size()), [&](uint32_t step) { return of(s.cards[c].plane[step]); });
@@ -833,9 +901,12 @@ bool drawn_out(const scene::Scene3& s) {
     return placed.run->layers && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.layers && d.layers->anisotropy > 0; });
   });
 }
+bool mirrors_picture(const scene::Scene3& s) {
+  return s.picture && std::ranges::any_of(s.picture->value.values, [](const ir::PictureValue& v) { return v.mirrored != std::array<float, 3>{}; });
+}
 bool lit_apart(const scene::Scene3& s) {
   const auto apart = [](const auto& v) { return v.apart != 0; };
-  return std::ranges::any_of(s.sky.values, apart) || std::ranges::any_of(s.fill.values, apart);
+  return std::ranges::any_of(s.sky.values, apart) || std::ranges::any_of(s.fill.values, apart) || mirrors_picture(s);
 }
 
 abi::Place place_of(const scene::Pose& pose) {
@@ -847,7 +918,7 @@ abi::Place place_of(const scene::Pose& pose) {
   return p;
 }
 static uint32_t flags_of(const scene::Draw3& d) {
-  uint32_t flags = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
+  uint32_t flags = (scene::bends(d) ? kFlagGlass : d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
                    (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
   if (scene::shows_sky(d)) flags |= kFlagGlass;  // with kFlagDisplay: light of its own, tier1_scene.slang's kOwnLight
   for (const scene::SurfaceMap& m : d.maps)
@@ -855,7 +926,8 @@ static uint32_t flags_of(const scene::Draw3& d) {
   return flags | (says_more(d) ? kFlagMore : 0u) | (d.cut_by.empty() ? 0u : kFlagOpened);
 }
 // Beside a chunk's run.
-static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by && !d.color_by->scale ? kFlagColoured : 0u); }
+// The look of a shader's surface doesn't say that it is painted, by which it is told to be one (images.slang, wearsShader): its chunks do.
+static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by && !d.color_by->scale ? kFlagColoured : 0u) | (d.marks.empty() ? 0u : kFlagMore); }
 abi::Look look_of(const scene::Draw3& d) {
   abi::Look l{};
   const auto& mat = d.material;
@@ -866,6 +938,7 @@ abi::Look look_of(const scene::Draw3& d) {
     std::copy_n(place.data(), 3, l.base);
     l.params[1] = place[3];
   }
+  if (d.clear && d.clear->thin) l.params[1] = d.clear->ior;  // see_through.slang's `film`
   std::copy_n(mat.emission.data(), 3, l.emission);
   if (!emission_turns_at_pixel(flags_of(d))) ir::turn_to_light(l.emission);  // none of what is shown as it is
   l.emission[3] = mat.roughness;
@@ -922,7 +995,8 @@ std::vector<abi::CopyStep> prepare_copies(const scene::FrameDescription& d, uint
   std::vector<abi::CopyStep> out(draws.size() * steps);
   for (uint32_t k = 0; k < steps; ++k) {
     const auto& cam = at_step(d.view->steps, k);
-    const M4 pv = mul(projection(cam, double(width) / height), of(cam.view_from_world));
+    const M4 lens = projection(cam, double(width) / height), pv = mul(lens, of(cam.view_from_world));
+    std::map<std::pair<ir::Hash, uint32_t>, regions::Box> wholes;  // of what one row shows, in all its draws
     for (size_t i = 0; i < draws.size(); ++i) {
       const scene::Draw3& draw = s.draw(draws[i].first);
       const M4 model = of(seen_from(at_step(draw.model, k), s.origin)), clip = mul(pv, model), below = of(at_step(draw.copied->below, k));
@@ -940,6 +1014,70 @@ std::vector<abi::CopyStep> prepare_copies(const scene::FrameDescription& d, uint
       for (int row = 0; row < 3; ++row)
         for (int c = 0; c < 4; ++c)
           to.box[row][c] = float(there.at(row, c)), to.below[row][c] = float(below.at(row, c));
+      to.focal = float(lens.at(1, 1) * height / 2);
+      if (!draw.copied->thins) continue;
+      regions::Box& whole = wholes.try_emplace({draw.copied->places->hash, draw.copied->child}, regions::Box{{HUGE_VALF, HUGE_VALF, HUGE_VALF}, {-HUGE_VALF, -HUGE_VALF, -HUGE_VALF}}).first->second;
+      for (int row = 0; row < 3; ++row) {
+        const double wide = std::abs(there.at(row, 0)) + std::abs(there.at(row, 1)) + std::abs(there.at(row, 2));
+        whole.lo[row] = std::min(whole.lo[row], float(there.at(row, 3) - wide)), whole.hi[row] = std::max(whole.hi[row], float(there.at(row, 3) + wide));
+      }
+    }
+    for (size_t i = 0; i < draws.size(); ++i) {
+      const scene::Copied& c = *s.draw(draws[i].first).copied;
+      if (!c.thins) continue;
+      const regions::Box& whole = wholes.at({c.places->hash, c.child});
+      for (int row = 0; row < 3; ++row) out[i * steps + k].whole[row] = (whole.lo[row] + whole.hi[row]) / 2, out[i * steps + k].half[row] = (whole.hi[row] - whole.lo[row]) / 2;
+    }
+  }
+  return out;
+}
+
+std::vector<uint32_t> prepare_rims(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t margin, ViewPart part) {
+  // moved.slang: the camera, then one word per draw pointing to the first of its cutting surfaces.
+  const auto& scene = *d.scene3;
+  std::vector<uint32_t> out;
+  const auto along = [&](const auto& value) {
+    const auto at = out.size();
+    out.resize(at + sizeof value / sizeof(uint32_t));
+    std::memcpy(out.data() + at, &value, sizeof value);
+  };
+  const size_t first = sizeof(SurfaceCamera) / sizeof(uint32_t);
+  for (const auto& placed : scene.runs) {
+    if (!placed.run->cut) continue;
+    uint32_t draw = placed.first;
+    for (const auto& w : placed.run->draws) {
+      if (!w.cut_by.empty() && !w.translucent && !scene::shape_changes(w)) {
+        const auto local = inverse(of(seen_from(scene::step_of(w.model, part.at), scene.origin)));
+        size_t previous = 0;
+        for (const uint32_t c : w.cut_by) {
+          const auto& cutter = scene.cutters[c];
+          if (!scene::slides(cutter, w, std::max(w.model.size(), cutter.place.size()))) continue;
+          // Map a point on this view's surface into the cutter as the draw moves, without first rounding
+          // the scene's (possibly very large) coordinates to floats.
+          const auto at = [&](uint32_t step) {
+            const auto into = scene::into_cutter(cutter, w, step);
+            if (!into) return std::optional<abi::CutterPlace>{};
+            M4 m = identity();
+            for (size_t i = 0; i < 12; ++i) m.m[4 * (i / 3) + i % 3] = (*into)[i];
+            const M4 combined = mul(m, local);
+            abi::CutterPlace rows;
+            for (int r = 0; r < 3; ++r)
+              for (int k = 0; k < 4; ++k) rows.rows[r][k] = float(combined.at(r, k));
+            return std::optional(rows);
+          };
+          const auto now = at(part.at), from = at(part.from), to = at(part.to);
+          if (!now || !from || !to) continue;
+          if (out.empty()) {
+            along(surface_camera(scene::step_of(d.view->steps, part.at), width, height, margin));
+            out.resize((out.size() + scene.draw_count + 3) & ~size_t(3));
+          }
+          out[previous ? previous : first + draw] = uint32_t(out.size());
+          previous = out.size();
+          along(std::array<uint32_t, 4>{0, uint32_t(cutter.shape), 0, 0});
+          along(*now), along(*from), along(*to);
+        }
+      }
+      ++draw;
     }
   }
   return out;
@@ -959,6 +1097,31 @@ std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescripti
         put_rows<3>({rows[0], rows[1], rows[2]}, way.there[e], identity(), way.unview);
       }
   each_placed(*d.scene3, [&](size_t i, uint32_t places, const auto& model) {
+    // A plane has no distinguished tangent coordinates. Carry the point with the body, then project
+    // it onto the plane at the end. Translation of the cutter within its own plane changes nothing.
+    const auto& s = *d.scene3;
+    const auto cap = !s.cutters.empty() && i < s.draw_count ? s.draw(uint32_t(i)).cap_on : std::nullopt;
+    if (cap && s.cutters[cap->cutter].shape == schema::CutterShape::HalfSpace) {
+      const auto& body = s.draw(cap->body);
+      const auto at = [&](uint32_t k) { return of(seen_from(scene::step_of(body.model, k), s.origin)); };
+      for (size_t k = 0; k < ways.size(); ++k) {
+        const Way& way = ways[k];
+        const M4 back = inverse(at(way.part.at));
+        for (int e = 0; e < 2; ++e) {
+          const uint32_t step = e ? way.part.to : way.part.from;
+          const M4 plane = inverse(model(places == 1 ? 0 : step));
+          double length2 = 0;
+          for (int r = 0; r < 3; ++r) length2 += plane.at(2, r) * plane.at(2, r);
+          M4 onto = identity();
+          if (length2 > 0)
+            for (int r = 0; r < 3; ++r)
+              for (int c = 0; c < 4; ++c) onto.at(r, c) -= plane.at(2, r) * plane.at(2, c) / length2;
+          auto& rows = out[k][i].end[e];
+          put_rows<3>({rows[0], rows[1], rows[2]}, way.there[e], mul(onto, mul(at(step), back)), way.unview);
+        }
+      }
+      return;
+    }
     const bool moves = places > 1;
     if (!moves) {
       for (size_t k = 0; k < still.size(); ++k) out[k][i] = still[k];
@@ -1022,7 +1185,7 @@ std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uin
   uint32_t group = 0;
   for (const exprnodes::Group& g : exprnodes::groups_of(s)) {
     for (const exprnodes::Member& m : g.members) {
-      if (m.value) continue;  // no surface, but the numbers of the one before it
+      if (m.of != exprnodes::Member::Of::Itself) continue;  // no surface, but what goes with one
       const scene::Kernel& k = s.draw(m.draw).kernel;
       const uint32_t steps = exprnodes::leaf_steps(k);
       if ((steps != 1 && steps != steps3d) || (k.leaf_count && k.params.size() != size_t(steps) * k.leaf_count))
@@ -1050,9 +1213,10 @@ bool DrawList::takes_films(const scene::Scene3& s) {
 }
 DrawList::Part DrawList::part(const scene::Draw3& d) const {
   if (!d.translucent) return Part::Opaque;
+  if (scene::bends(d)) return d.material.base_color[3] > 0 ? Part::Clear : Part::Others;
   const bool still = d.model.size() == 1 && (d.kind != scene::Draw3::Kind::Kernel || exprnodes::leaf_steps(d.kernel) == 1) &&
                      (d.kind != scene::Draw3::Kind::Shape || shapes::steps_of(*d.shape) == 1);
-  const bool film = films_taken && still && !d.shader && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
+  const bool film = films_taken && still && d.marks.empty() && !d.shader && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
   if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return film ? Part::OtherFilm : Part::Others;
   return d.glass ? film ? Part::GlassFilm : Part::Glass : film ? Part::FadingFilm : Part::Fading;
 }
@@ -1096,7 +1260,7 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
   for (size_t k = 0; k < parts.size(); ++k) first[k] = uint32_t(l.order.size()), l.order.insert(l.order.end(), parts[k].begin(), parts[k].end());
   const auto at = [&](Part p) { return first[size_t(p)]; };
   l.fading = at(Part::Fading), l.films = at(Part::FadingFilm), l.glass = at(Part::GlassFilm), l.films_end = at(Part::Glass);
-  l.others = at(Part::Others), l.other_films = at(Part::OtherFilm);
+  l.clear = at(Part::Clear), l.others = at(Part::Others), l.other_films = at(Part::OtherFilm);
   return l;
 }
 bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws) const {
@@ -1148,6 +1312,7 @@ double unit_ahead(const M4& world) { return std::hypot(world.at(0, 2), world.at(
 bool only_as_picture(std::span<const scene::Draw2> draws, std::span<const scene::DrawGroup> groups) {
   return !groups.empty() || std::ranges::any_of(draws, [](const scene::Draw2& d) { return d.paint != scene::PaintKind::Solid || d.stroke || d.edge || d.blend != schema::BlendMode::Normal; });
 }
+bool card_as_picture(const scene::Card& c) { return c.content && only_as_picture(c.content->draws, c.content->groups); }
 double unit_ahead(const scene::CameraStep& c) { return unit_ahead(inverse(of(c.view_from_world))); }
 
 SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height, uint32_t margin) {

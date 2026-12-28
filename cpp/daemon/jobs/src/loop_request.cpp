@@ -148,6 +148,15 @@ bool loop_draws_materials() {
   }
 }
 
+bool loop_bends_light() {
+  try {
+    const auto& device = *loop_gpu().device;
+    return device.deviceClass() == gpu::DeviceClass::VulkanCore && device.facts().rays.enabled;  // as source::make_registry has the kind
+  } catch (const JobError&) {
+    return false;
+  }
+}
+
 namespace {
 
 // The request's 2D function, by its name in make_registry's Parts.
@@ -482,6 +491,11 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
   blur = source::blur_of(*preset, *drawing.registry, how.only_3d,
                          source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None, how.two_views);
   if (light) blur.all_light = true, blur.beside = false;  // as they are drawn, and so are their keys
+  if (const std::uint32_t steps = settings ? settings->shutter_steps() : 0; what == For::Video && steps)
+    in_steps->plainly({"`--shutter-steps " + std::to_string(steps) + "` asks for them",
+                       g.device->deviceClass() == gpu::DeviceClass::VulkanCore ? "Without a number of steps the engine blurs from two pictures wherever it can." : "", {}});
+  else if (what == For::Video && g.device->deviceClass() != gpu::DeviceClass::VulkanCore && !blurred_unasked(settings))  // of that the job says so before it begins
+    in_steps->plainly({"a Mac has no quicker way yet", "`--shutter-steps 1` makes a sharp video to look at meanwhile.", {}});
   lap("preset");
 }
 
@@ -725,12 +739,13 @@ loop::Engine& LoopRequest::engine() {
 }
 
 bool LoopRequest::let_go() {
+  const bool bakes = let_go_of_bakes();
   bool left = false;
   g.presence.alone([&] {
     if (!empty(g)) end_daemon(q, "the frame loop did not settle; the daemon ends");
     left = std::exchange(g.last_request, {}) != std::chrono::steady_clock::time_point{};
   });
-  return left;
+  return left || bakes;
 }
 
 void LoopRequest::note(const std::string& what) const {

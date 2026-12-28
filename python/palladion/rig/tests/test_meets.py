@@ -10,10 +10,11 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.face import Run
+from palladion.rig.meets import looks
 from palladion.rig.reads import now, place_of
 from palladion.rig.turnaround import LASTS, OVER
 
-from .test_figure import values
+from .evaluation import iter_values
 from .test_turnaround import NECK, view
 
 COLOURS = dict(fill_opacity=1, stroke_width=0)
@@ -175,7 +176,7 @@ def test_the_one_goes_over_into_the_other_and_nothing_is_ever_seen_through(fps, 
     goes("in a turn", at - .4, .5)
     number = lambda v: float.fromhex(v) if isinstance(v, str) else float(v)  # noqa: E731
     much = lambda p: number(p.get("layer_opacity", [1])[0]) * bool(number(p.get("visible", [1])[0]))  # noqa: E731
-    frames = [tuple(much(f[f"view {k}"]["properties"]) for k in (i, j)) for f in values(s, tmp_path, pld_ir)]
+    frames = [tuple(much(f[f"view {k}"]["properties"]) for k in (i, j)) for f in iter_values(s, tmp_path, pld_ir)]
     assert all(sum(f) == pytest.approx(1) for f in frames)  # and they are added, in a layer of their own
     over = [n for n, f in enumerate(frames[told["slowly"]]) if min(f) > 0]
     assert LASTS * fps * .6 < len(over) <= LASTS * fps + 1 and np.ptp(over) == len(over) - 1
@@ -249,3 +250,52 @@ def test_a_copy_goes_its_own_way(changed) -> None:
     alone = head().set(turn=1.05)
     for a, b in zip(twin.views, alone.views):
         assert np.allclose(outline(a), outline(b), atol=1e-6)
+
+
+def test_parts_of_a_colour_that_changes_are_told_by_what_it_is() -> None:
+    """Two that change at every frame are no one grey: what follows the same is alike, and the blue beside the red is not."""
+    v, s = P.ValueTracker(.1), P.Scene(fps=10)
+    v.add_updater(lambda m, dt: m.increment_value(dt))
+    s.add(v)
+    s.wait(.3)
+    follows = lambda *rgb: P.Circle(.2, fill_color=rgb, fill_opacity=1, stroke_width=0)  # noqa: E731
+    x = v.node.read("value", 0)
+    a, b, c = (looks(follows(*rgb)) for rgb in ((x, .2, .2), (x, .2, .2), (.2, .2, x + .6)))
+    assert a == b and np.abs(np.subtract(a, c)).max() > .3
+
+
+def test_a_part_goes_to_the_one_of_its_own_colour_though_another_is_nearer() -> None:
+    """A cap that the next view has a little lower: its band lies where that one's crown is, which is nearly as dark, and is the band all the same."""
+    from palladion.rig.bend import Marks
+    from palladion.rig.meets import Lies
+    from palladion.rig.parts import outline_of
+    from palladion.rig.twins import pairs
+
+    class Shape:
+        def __init__(self, h):
+            self.verbs, self.points = outline_of(h)
+
+    def cap(down: float) -> list:
+        them = [P.Ellipse(2, 2, fill_color="#334", fill_opacity=1, stroke_width=0)]
+        them += [P.Ellipse(.8, high, fill_color=c, fill_opacity=1, stroke_width=0).shift((0, y - down, 0)) for y, high, c in ((1, .5, "#1d2a50"), (.62, .12, "#1d2a50"), (.76, .14, "#184654"))]
+        still = Lies(Marks({"a": (0, 0)}), np.zeros((1, 2)), np.eye(2), np.zeros(2))
+        return [(still, h, Shape(h)) for h in them]
+
+    assert {k: m for k, (_, _, m) in pairs(cap(0), cap(.22), .16).items()} == {1: 1, 2: 2, 3: 3}
+    assert not pairs(cap(0), cap(.6), .16).keys() & {3}
+
+
+def test_a_face_is_painted_in_colours_that_follow_a_value() -> None:
+    """Its own lines and eyes, and a brow that is a drawing of the author's."""
+    t = P.ValueTracker(0.0)
+    colour = P.interpolate_color("#000000", "#ffffff", t.value)
+    brow = lambda k: P.Polygon(*((k * x, y, 0) for x, y in ((-.62, .36), (-.32, .5), (-.14, .44), (-.32, .42))), fill_color=colour, stroke_color=colour, stroke_width=2, fill_opacity=1)  # noqa: E731
+    f = P.Face(P.Ellipse(2, 2.6, fill_color=colour, fill_opacity=1, stroke_width=0), eyes={"right": ((-.35, .1), (.36, .3)), "left": ((.35, .1), (.36, .3))}, brows={"right": brow(1), "left": brow(-1)},
+               mouth=[(-.2, -.45), (0, -.48), (.2, -.45)], ink={"line": colour, "iris": colour})
+    side = P.Face(P.Ellipse(1.8, 2.6, fill_color=colour, fill_opacity=1, stroke_width=0), eyes={"right": ((.6, .1), (.1, .3))}, brows={"right": brow(-1)}, mouth=[(.5, -.45), (.6, -.48), (.7, -.46)],
+                  view=1.57, ink={"line": colour, "iris": colour})
+    head = P.Head(f, side)
+    for v in (0.0, 1.0):
+        t.set_value(v)
+        for name in ("right eye iris", "right eye lashes", "right brow"):
+            assert np.allclose(now(list(head.views[0][name].node.base("fill_color")), name), v), name

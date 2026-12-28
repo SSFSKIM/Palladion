@@ -335,6 +335,8 @@ Pre picture_content_pre(const PictureContent& c) {
 Pre soft_picture_pre(const SoftPicture& s) {
   Pre p("palladion.scene.soft-picture.v1");
   p.hash(ir::blake3(picture_content_pre(*s.content).bytes())).f64(s.sigma[0]).f64(s.sigma[1]).u8(std::uint8_t(s.light)).u8(s.alpha);
+  if (!s.growth.even())
+    for (const double v : {s.growth.by[0], s.growth.by[1], s.growth.by[2], s.growth.horizon[0], s.growth.horizon[1]}) p.f64(v);
   return p;
 }
 
@@ -811,6 +813,17 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   return out;
 }
 
+// One that does not grow has the name it had before any did.
+TEST(SceneHashes, ABlurThatGrowsSaysHow) {
+  const Draw2 d = picture_draw();
+  SoftPicture p = *d.picture->soft;
+  const Hash even = soft_picture_hash(p);
+  EXPECT_EQ(even, ir::blake3(soft_picture_pre(p).bytes()));
+  p.growth = {{0.5, 1.0 / 3, -0.25}, {0.125, 1e-3}};
+  EXPECT_EQ(soft_picture_hash(p), ir::blake3(soft_picture_pre(p).bytes()));
+  EXPECT_NE(soft_picture_hash(p), even);
+}
+
 TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
   const World w;
   std::map<std::string, Bytes> restated;
@@ -904,6 +917,8 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
   std::vector<std::pair<const char*, void (*)(Scene3&)>> edits = {
       {"angular_size", [](Scene3& s) { s.lamps[1].angular_size = 0.5f; }},
       {"casts_shadows", [](Scene3& s) { s.lamps[1].casts_shadows = false; }},
+      {"a window's width", [](Scene3& s) { s.lamps[1].width = .3f, s.lamps[1].height = .4f; }},
+      {"a window's height", [](Scene3& s) { s.lamps[1].width = .3f, s.lamps[1].height = .5f; }},
       {"kind", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle; }},
       {"width", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].width = 2; }},
       {"height", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].height = 2; }},
@@ -1176,6 +1191,64 @@ TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
   for (const std::size_t end : {0, 1}) another([end](SurfaceLines& l) { l.part[end] = .5f; });
 }
 
+/// So is all that is said of what lies painted on a draw, and where it lies.
+TEST(SceneHashes, AMarkIsHashedWhole) {
+  Draw3 d = World().m;
+  Mark mark;
+  mark.color = {.5f, .2f, .1f}, mark.size = {1, 2}, mark.near = -1, mark.far = 1, mark.full = .5f, mark.none = .2f;
+  mark.image = SurfaceMap{};
+  const CutterPlace here{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+  const auto of = [&](const Mark& m) {
+    Draw3 x = d;
+    x.marks = {{std::make_shared<const Mark>(m), {here}, false}};
+    return x;
+  };
+  std::set<Hash> seen{draw3_hash(d), draw3_hash(of(mark))};
+  const auto another = [&](auto change) {
+    Mark m = mark;
+    change(m);
+    EXPECT_TRUE(seen.insert(draw3_hash(of(m))).second) << seen.size();
+  };
+  for (const std::size_t c : {0, 1, 2}) another([c](Mark& m) { m.color[c] += .1f; }), another([c](Mark& m) { m.emission[c] += .1f; });
+  another([](Mark& m) { m.opacity = .5f; });
+  another([](Mark& m) { m.metalness = 1; });
+  another([](Mark& m) { m.roughness = .3f; });
+  another([](Mark& m) { m.coat = 1; });
+  another([](Mark& m) { m.coat_roughness = .3f; });
+  for (bool Mark::*b : {&Mark::colors, &Mark::metals, &Mark::roughens, &Mark::glows, &Mark::coats, &Mark::sheer, &Mark::multiplies, &Mark::shades, &Mark::coat_roughens}) another([b](Mark& m) { m.*b = !(m.*b); });
+  another([](Mark& m) { m.sides = S::MarkSides::Both; });
+  for (const std::size_t c : {0, 1}) another([c](Mark& m) { m.size[c] = 5; });
+  for (float Mark::*v : {&Mark::near, &Mark::far, &Mark::soft, &Mark::full, &Mark::none}) another([v](Mark& m) { m.*v += .125f; });
+  another([](Mark& m) { m.image.reset(); });
+  another([](Mark& m) { m.image->to_image[4] = .5f; });
+  another([](Mark& m) { m.image->alpha = !m.image->alpha; });
+  another([](Mark& m) { m.image->pixelated = !m.image->pixelated; });
+  const auto elsewhere = [&](auto change) {
+    Draw3 x = of(mark);
+    change(x);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
+  };
+  elsewhere([](Draw3& x) { x.marks[0].into[0][9] = 1e-9; });
+  elsewhere([](Draw3& x) { x.marks[0].into.push_back(x.marks[0].into[0]); });
+  elsewhere([](Draw3& x) { x.marks[0].from_scene = true; });
+  elsewhere([](Draw3& x) { x.marks.push_back(x.marks[0]); });
+  elsewhere([](Draw3& x) { x.sheet = true; });
+  elsewhere([](Draw3& x) { x.shared_fade = .5f; });
+  // However many there are, what is written has the length that was made room for.
+  for (const bool pictured : {false, true}) {
+    if (!pictured) mark.image.reset();
+    else mark.image = SurfaceMap{};
+    Draw3 x = of(mark);
+    for (std::size_t n = 1; n <= 64; ++n) {
+      const std::size_t room = draw3_length(x);
+      std::vector<std::uint8_t> out(room + 64, 0xA5);
+      put_draw3(x, out.data());
+      EXPECT_TRUE(std::all_of(out.begin() + std::ptrdiff_t(room), out.end(), [](std::uint8_t b) { return b == 0xA5; })) << n;
+      x.marks.push_back(x.marks[0]);
+    }
+  }
+}
+
 /// Every field of a cut, and where a cutter stands, makes another scene; one that nothing names too, and a scene without a
 /// cutter is hashed as before there were any (the goldens).
 TEST(SceneHashes, ACutIsHashedWhole) {
@@ -1210,6 +1283,22 @@ TEST(SceneHashes, ACutIsHashedWhole) {
   with([](Scene3& x) { x.cutters[0].place.push_back(x.cutters[0].place[0]); });
   with([](Scene3& x) { x.cutters[0].exact.resize(2); });
   with([](Scene3& x) { x.cutters.push_back(x.cutters[0]); });
+}
+
+/// What a clear solid is of is hashed whole, and a draw that is none is as it was, by the bytes restated above and the goldens.
+TEST(SceneHashes, WhatAClearSolidIsIsHashedWhole) {
+  World w;
+  EXPECT_EQ(draw3_hash(w.m), draw3_hashes(std::vector<Draw3>{w.m})[0]);
+  Draw3 d = w.m;
+  d.translucent = d.glass = true;
+  std::set<Hash> seen{draw3_hash(d)};
+  for (const Clear& c : {Clear{}, Clear{1.333f}, Clear{1.5f, .25f}, Clear{1.5f, 0, true}, Clear{1, 0, true}}) {
+    d.clear = c;
+    EXPECT_TRUE(seen.insert(draw3_hash(d)).second) << c.ior << ' ' << c.depth << ' ' << c.thin;
+    Bytes b;
+    draw3_hash(d, &b);
+    EXPECT_EQ(b.size() % 64, 0u);
+  }
 }
 
 TEST(SceneHashes, GoldenBytesOfEveryKind) {

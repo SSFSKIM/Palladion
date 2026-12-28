@@ -11,6 +11,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
@@ -19,6 +20,25 @@ namespace palladion::sim {
 
 /// What never changes, on the card. Whoever has it retires it.
 std::shared_ptr<gpu::ResidentRange> resident(gpu::Device& device, const std::vector<std::uint8_t>& bytes, const std::string& what);
+
+/// A solver's kernels, made beside each other: the first time that a card sees a large one its driver takes seconds for it.
+class Pipelines {
+ public:
+  Pipelines(gpu::Device& device, std::string whose) : device_(device), whose_(std::move(whose)) {}
+  void operator()(std::shared_ptr<gpu::Pipeline>& into, std::shared_ptr<const gpu::ShaderModule> module, const char* entry) { asked_.push_back({&into, std::move(module), entry}); }
+  /// Makes all that were asked for, or throws.
+  void all();
+
+ private:
+  struct Asked {
+    std::shared_ptr<gpu::Pipeline>* into;
+    std::shared_ptr<const gpu::ShaderModule> module;
+    const char* entry;
+  };
+  gpu::Device& device_;
+  const std::string whose_;
+  std::vector<Asked> asked_;
+};
 
 class Card {
  public:
@@ -104,7 +124,11 @@ class Card {
   std::vector<Pass> passes_;
   std::uint64_t written_ = 0, asked_ = 0;  // bytes of what this submission writes from here, and brings back
   const bool each_ = std::getenv("PLD_SIM_EACH") != nullptr;  // for a kernel's first runs on a card: every dispatch by itself, and at the end how long each took
-  std::map<std::string, double> longest_;
+  struct Took {
+    double most = 0, all = 0, least = 1e9;
+    std::uint32_t n = 0;
+  };
+  std::map<std::string, Took> took_;
   bool begun_ = false;    // the state's slot has been written
   std::shared_ptr<Done> done_ = std::make_shared<Done>();
 };

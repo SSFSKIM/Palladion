@@ -75,6 +75,9 @@ public void writeThrough(uint* to, int2 pixel, float depth, float3 flat, uint sa
 }
 public float3 throughFlat(uint* from) { return fromOctahedral(from[2] & 0xfffffffu); }
 
+// Beside the interface's kReads*, of a kernel whose code looks at `ownX` or `ownY`, or that is asked for `own` at several places of a pixel: the point says them where its triangle's
+// corners have been moved, each by its own way (a bend, a skin), so that they don't follow from its plane; else they are 0.
+public static const uint kReadsOwnWays = 64u;
 // A place that somebody asks about, who has written it (shaders/view3d/asked.slang): light that goes from thing to thing meets surfaces where no
 // view shows them. Each lies in a slot of its asker's, whose number a material's list has, and the answer goes to the record of that number.
 // With it goes how it is met: a view's middle, and a look's one place, know that of none but what the view shows of a thing that stands still.
@@ -101,14 +104,23 @@ public SeenBy heldSeen(SeenBy by) {
 public void writeSeen(uint* to, SeenBy by) {
     to[0] = octahedral(by.way), to[1] = asuint(by.wide);
     to[2] = halves(by.x.x, by.x.y), to[3] = halves(by.x.z, by.y.x), to[4] = halves(by.y.y, by.y.z);
-    const float own = max(max(length(by.ownX), length(by.ownY)), 1e-30);  // a thing's own scale is any, and a half's reach is not
-    by.ownX /= own, by.ownY /= own;
-    to[5] = asuint(own), to[6] = halves(by.ownX.x, by.ownX.y), to[7] = halves(by.ownX.z, by.ownY.x), to[8] = halves(by.ownY.y, by.ownY.z);
+    writeWays(to + 5u, by.ownX, by.ownY);
+}
+// The changes in a thing's own space, whose scale is any, and a half's reach is not.
+void writeWays(uint* to, float3 x, float3 y) {
+    const float own = max(max(length(x), length(y)), 1e-30);
+    x /= own, y /= own;
+    to[0] = asuint(own), to[1] = halves(x.x, x.y), to[2] = halves(x.z, y.x), to[3] = halves(y.y, y.z);
+}
+void readWays(uint* from, out float3 x, out float3 y) {
+    const float2 d = fromHalves(from[1]), e = fromHalves(from[2]), f = fromHalves(from[3]);
+    const float own = asfloat(from[0]);
+    x = float3(d, e.x) * own, y = float3(e.y, f) * own;
 }
 public SeenBy readSeen(uint* from) {
-    const float2 a = fromHalves(from[2]), b = fromHalves(from[3]), c = fromHalves(from[4]), d = fromHalves(from[6]), e = fromHalves(from[7]), f = fromHalves(from[8]);
-    const float own = asfloat(from[5]);
-    const SeenBy by = { fromOctahedral(from[0]), asfloat(from[1]), float3(a, b.x), float3(b.y, c), float3(d, e.x) * own, float3(e.y, f) * own };
+    const float2 a = fromHalves(from[2]), b = fromHalves(from[3]), c = fromHalves(from[4]);
+    SeenBy by = { fromOctahedral(from[0]), asfloat(from[1]), float3(a, b.x), float3(b.y, c), 0.0, 0.0 };
+    readWays(from + 5u, by.ownX, by.ownY);
     return by;
 }
 // Two ways across one, as `right` and `down` are to a line of sight.
@@ -120,7 +132,7 @@ public void waysAcross(float3 way, out float3 x, out float3 y) {
 
 // How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
 public uint materialPointWords(uint reads) {
-    return 13u + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u) + ((reads & kReadsColor) != 0u ? 6u : 0u) + ((reads & kReadsValue) != 0u ? 3u : 0u);
+    return ((reads & kReadsOwnWays) != 0u ? 16u : 13u) + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u) + ((reads & kReadsColor) != 0u ? 6u : 0u) + ((reads & kReadsValue) != 0u ? 3u : 0u);
 }
 // Where a point's record goes: the first surface of a pixel, or another by its place among the others.
 public static const uint kOfRest = 1u << 31;
@@ -153,8 +165,8 @@ float2 fromHalves(uint v) {
     }
 }
 
-// `at.position` in the view's space, not the scene's; the changes of the two positions, `toEye`, and what `reads` leaves out are
-// not written.
+// `at.position` in the view's space, not the scene's; the changes of `position`, `toEye`, and what `reads` leaves out are not
+// written, and those of `own` where kReadsOwnWays asks.
 public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, MaterialPoint at) {
     to[0] = target;
     to[1] = look | (at.front ? 1u << 31 : 0u);
@@ -178,7 +190,8 @@ public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, Mat
         to[n + 4u] = halves(at.colorY.x, at.colorY.y), to[n + 5u] = halves(at.colorY.z, at.colorY.w);
         n += 6u;
     }
-    if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value), to[n + 1u] = asuint(at.valueX), to[n + 2u] = asuint(at.valueY);
+    if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value), to[n + 1u] = asuint(at.valueX), to[n + 2u] = asuint(at.valueY), n += 3u;
+    if ((reads & kReadsOwnWays) != 0u) to[n] = halves(at.ownX.x, at.ownX.y), to[n + 1u] = halves(at.ownX.z, at.ownY.x), to[n + 2u] = halves(at.ownY.y, at.ownY.z);
 }
 
 // On a flat tile the normal is constant. In its place keep the changes in
@@ -337,7 +350,8 @@ public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook
     float3 x = view.across * depth, y = view.down * depth;
     if (asked) x = by.x * (by.wide / view.steps), y = by.y * (by.wide / view.steps);
     at.positionX = besideOn(way, at.flatNormal, x), at.positionY = besideOn(way, at.flatNormal, y);
-    at.ownX = asked ? by.ownX : own(look, at.positionX), at.ownY = asked ? by.ownY : own(look, at.positionY);
+    if (asked) at.ownX = by.ownX, at.ownY = by.ownY;
+    else if (all(at.ownX == 0.0) && all(at.ownY == 0.0)) at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);  // else the point has said them
     at.toEye = -normalize(way);
     at.frame = length(x) * view.steps * view.high;
     at.steps = view.steps;
@@ -361,7 +375,7 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
     if ((from[8] & kTileFootprint) != 0u) {
         at.positionX = at.normalX, at.positionY = at.normalY;
         at.normalX = at.normalY = 0.0;
-        at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
+        at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);  // no such tile's corners are moved each by its own way
     }
     return at;
 }
@@ -388,7 +402,11 @@ public MaterialPoint storedPoint(uint* from, uint reads) {
         at.colorX = float4(fromHalves(from[n + 2u]), fromHalves(from[n + 3u])), at.colorY = float4(fromHalves(from[n + 4u]), fromHalves(from[n + 5u]));
         n += 6u;
     }
-    if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]), at.valueX = asfloat(from[n + 1u]), at.valueY = asfloat(from[n + 2u]);
+    if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]), at.valueX = asfloat(from[n + 1u]), at.valueY = asfloat(from[n + 2u]), n += 3u;
+    if ((reads & kReadsOwnWays) != 0u) {
+        const float2 d = fromHalves(from[n]), e = fromHalves(from[n + 1u]), f = fromHalves(from[n + 2u]);
+        at.ownX = float3(d, e.x), at.ownY = float3(e.y, f);
+    }
     return at;
 }
 

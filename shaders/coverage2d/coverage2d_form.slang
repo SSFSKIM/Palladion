@@ -2,6 +2,7 @@
 // its order. `coverage2d_paint.slang` includes it, after the other paints.
 #pragma once
 #include "../../cpp/render/coverage2d/src/ground.h"
+#include "../../cpp/render/coverage2d/src/wide_read.h"
 
 struct Bump {  // a height, its slope and what that gains along x and y
     float h;
@@ -444,7 +445,10 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, PixelPlace 
     // What the own normal gains along the form's axes, less its part along itself.
     const float2 self = ((own.g.x * own.c.xy + own.g.y * own.c.yz) * per) * per;
     Surface surface = { float3(0.0f), 0.0f, 0.0f };
-    if (DIRECT == 0u && w[FORM_UNDER] != 0u) surface = surfaceOf(under);
+    if (w[FORM_UNDER] != 0u) {
+        // A direct tile has either no underpaint, or a solid one.
+        surface = surfaceOf(DIRECT == 0u ? under : ((uint4*)w)[FORM_ROW / 4]);
+    }
     float4 shown = float4(0.0f);
     [loop] for (uint i = 0u; i < many; ++i) {
         float3 n = n0;
@@ -475,8 +479,15 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, PixelPlace 
             }
         }
         float4 sum = asfloat(((uint4*)w)[FORM_BASE / 4]);
-        if (DIRECT == 0u && w[FORM_UNDER] != 0u) {
-            sum = float4(surface.times(asfloat(((uint4*)w)[FORM_SHADE / 4])) * surface.alpha, surface.alpha);
+        if (w[FORM_UNDER] != 0u) {
+            const float4 shade = asfloat(((uint4*)w)[FORM_SHADE / 4]);
+            [branch] if (w[FORM_WIDE] != 0u) {
+                uint* field = (uint*)places + (w[FORM_WIDE] - 1u);
+                if (field[7]==0u) field=(uint*)(((uint64_t*)field)[2]);
+                const float3 light = wideRead(field, out_, n);
+                const float3 glow = min(shade.xyz * (surface.b + shade.w * surface.s) + surface.b * light, float3(1.0f));
+                sum = float4(float3(codeOf(glow.x), codeOf(glow.y), codeOf(glow.z)) * surface.alpha, surface.alpha);
+            } else sum = float4(surface.times(shade) * surface.alpha, surface.alpha);
         }
         uint4* lights = (uint4*)(w + w[FORM_LIGHTS]);
         const uint count = w[FORM_COUNT];
@@ -537,7 +548,7 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, PixelPlace 
                 one = edgeColour(List(table + third[LIGHT_LIST % 4], what >> 8), ends, t, wide, rough);
             }
             // On the paint under it: as far as what it lies on covers, whose alpha stays.
-            if (DIRECT == 0u && (what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);
+            if ((what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);
             const float much = share * kWhole;  // through glass each colour has its own
             const float3 of = much * glass, less = (what & LIGHT_ADD) != 0u ? float3(1.0f) : 1.0f - of * one.w;
             sum.xyz = of * one.xyz + less * sum.xyz;

@@ -74,6 +74,8 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
       register_exact(r, many);
     };
+  else if (also_registered)
+    parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r), also_registered(r); };
   const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film || ask.plain ? ask.angle : s.shutter_angle;
@@ -82,6 +84,11 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       if (ask.edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(*ask.edges)};
       if (line->node == graph::kRecord && !ask.beside) line->implementations.clear();
       if (line->node == graph::kRecord && ask.beside && !ask.mirror.empty()) line->implementations = {ask.mirror};
+    }
+    if (parts.formulas && std::ranges::any_of(parts.formulas->surfaces(), [](const auto& f) { return f.error.empty() && !f.tape_error.empty(); })) {  // as the daemon has it
+      s.expr_evaluator = schema::ExprEvaluator::Kernel;
+      for (auto& line : preset.class_preferences)
+        if (line->implementations == std::vector{std::string(graph::expr_group(schema::ExprEvaluator::Tape))}) line->implementations = {std::string(graph::expr_group(s.expr_evaluator))};
     }
     if (!many) return choose(preset, ask.group);
     for (auto& line : preset.class_preferences)

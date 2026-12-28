@@ -77,7 +77,7 @@ bool RowColumns::compile(std::uint32_t value, const Graph& graph, std::string& e
         if (!ahead) f.reads.push_back(r);
         break;
       }
-      case ExprOp::Sampled: n.resource = leaves[n.resource].index; break;
+      case ExprOp::Sampled: n.resource = tables_->tables_.at(v.table).formulas[v.column]->functions[n.resource]; break;
       case ExprOp::Field: n.index = leaves[n.index].index; break;
       case ExprOp::Column: {
         const RowPlan::Value::Use u = v.uses[n.index];

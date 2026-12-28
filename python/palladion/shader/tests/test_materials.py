@@ -158,10 +158,12 @@ def test_each_copy_has_a_materials_numbers_of_its_row():
 def test_a_mesh_gives_a_material_its_vertices_colours_and_numbers():
     corners, faces = [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]
     s = pl.Scene()
-    s.add(pl.Mesh(corners, faces, vertex_colors=[pl.WHITE, pl.BLACK, pl.WHITE], values=[1, 2, 4], material=marble()))
+    s.add(pl.Mesh(corners, faces, vertex_colors=[pl.WHITE, pl.BLACK, pl.WHITE], values=[1, 2, 4], uvs2=[(0, 0), (1, 0), (0, .5)], material=marble()))
     s.wait(1)
     w = Worn(s)
     mesh = w.mesh(w.surfaces[0])
-    assert mesh.ValuesAsNumpy().tolist() == [1, 2, 4] and mesh.ColorsLength() == 9
+    assert mesh.ValuesAsNumpy().tolist() == [1, 2, 4] and mesh.ColorsLength() == 9 and mesh.Uvs2AsNumpy().tolist() == [0, 0, 1, 0, 0, .5]
     with pytest.raises(TypeError, match="for a material to read"):
         pl.Mesh(corners, faces, values=[1, 2, 4])
+    with pytest.raises(TypeError, match="uvs2"):
+        pl.Mesh(corners, faces, uvs2=[(0, 0), (1, 0), (0, .5)])

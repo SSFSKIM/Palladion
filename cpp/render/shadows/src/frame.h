@@ -66,6 +66,7 @@ struct Movers {
   std::vector<std::uint32_t> draws;   // those whose surfaces move with a transform
   std::vector<std::uint32_t> shapes;  // those that change their shape: none of the others, though they may move as well
   bool copies = false;                // whether some draw is of copies that move: which do so and how the GPU alone knows
+  bool cuts = false;                  // a cutter moves relative to the surface, even if the surface itself is still
 };
 Movers movers(const scene::FrameDescription&, std::uint32_t step);
 /// Of each of its `draws` and each of kMoments moments the three rows that take a point of it there from where it is at `step`.
@@ -137,6 +138,7 @@ std::vector<graph::Input> inputs_of(const CastScenes&), copies_of(const Reads&, 
 
 /// placed.cpp's part of register_shadows, and clouds.cpp's.
 void register_placed(graph::Registry&);
+void register_sheets(graph::Registry&);  // sheets.cpp
 void register_clouds(graph::Registry&);
 
 }  // namespace palladion::render::shadows

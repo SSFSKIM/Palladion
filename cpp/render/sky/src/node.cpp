@@ -323,7 +323,7 @@ std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
   const std::size_t chunks = even(view3d::chunk_draws(view).size());
   const std::size_t moves = form_of(n) != Form::Key && n.params[kWhole].u ? movers_of(*view.source, n.params[kStep].u).size() : 0;
-  return sizeof(Frame) + 4 * chunks * (form_of(n) == Form::Key ? 1 : 2) + 4 * moves + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
+  return sizeof(Frame) + 4 * chunks * (form_of(n) == Form::Key ? 2 : 3) + 4 * moves + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
 }
 
 namespace {
@@ -613,9 +613,11 @@ U divide_of(const ResolvedPreset& p, const char* kind) {
   return std::min(divide, view3d::kMostDivide);
 }
 
-Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes, bool between) {
+Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes,
+                    const std::function<double(const ir::Hash&)>& reach, bool between) {
   const scene::Around& a = *d->around;
-  const auto of = [&](std::span<const std::uint8_t> only, bool at_each = false) { return rays::Casters::of(d, steps, kMoments, {.between = at_each, .only = only, .bytes = bytes}); };
+  // Copies are asked about as they stand at the view's step (movers_of), so they stand there for all of its rays.
+  const auto of = [&](std::span<const std::uint8_t> only, bool at_each = false) { return rays::Casters::of(d, steps, kMoments, {.between = at_each, .copies = false, .veils = true, .only = only, .bytes = bytes, .reach = reach}); };
   Casting out;
   out.all = of({});
   if (!out.all) return out;
@@ -629,18 +631,19 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   out.still = out.moves ? of(a.still) : out.all;
   if (out.moves) out.moving = of(moving, between);
   if (out.still)
-    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.bytes = bytes}));
+    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.veils = true, .bytes = bytes, .reach = reach}));
   return out;
 }
 
-Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPreset& preset, const std::function<std::size_t(const ir::Hash&)>& bytes, bool between) {
+Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPreset& preset, const std::function<std::size_t(const ir::Hash&)>& bytes,
+            const std::function<double(const ir::Hash&)>& reach, bool between) {
   if (!d || !d->around) throw std::invalid_argument("sky: a frame that no light from all round falls on");
   const scene::Around& a = *d->around;
   if (a.still.size() != d->scene3->draw_count || a.keys.size() > kMostKeys) throw std::invalid_argument("sky: the frame's draws or key views are not what it says of them");
   Lit l;
   const auto& settings = *preset.table.settings;
   l.settings_ = settings, l.divide_ = divide_of(preset, kKeyLight), l.by_ = kNowBy * divide_of(preset, kSkyNow), l.beside_ = !preset.group(kRecord).empty();
-  Casting c = Casting::of(d, U(scene::scene3_steps(*d)), bytes, between);
+  Casting c = Casting::of(d, U(scene::scene3_steps(*d)), bytes, reach, between);
   l.all_ = std::move(c.all), l.asked_ = std::move(c.asked), l.moving_ = std::move(c.moving), l.still_ = std::move(c.still), l.moved_ = c.moves;
   l.d_ = d;
   if (!l.all_) return l;
@@ -775,7 +778,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
     if (moving_ && still_) own.emplace_back(moving_, *moving_at_), own.emplace_back(still_, *still_at_);
     for (const auto& [casters, node] : own) {
       regions::Producers data;
-      data.view = view, data.rays = rays_of(casters, view), data.rows = rows;
+      data.view = view, data.rays = rays_of(casters, view), data.rows = rows, data.shaders = shaders;
       if (samples) data.shapes = shapes::FrameData::make(*d_->scene3, samples);
       give(node, std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data)));
     }
@@ -795,9 +798,9 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       small.shutter_steps = 1;
       regions::Producers data;
       data.view = std::make_shared<const view3d::FrameData>(k.seen, small, resources, *view);
-      data.rays = rays_of(k.casters, data.view), data.rows = rows;
+      data.rays = rays_of(k.casters, data.view), data.rows = rows, data.shaders = shaders;
       if (!data.view->view3d.list->copied.empty()) data.copies = view3d::Copies::of(data.view, 0);
-      if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas), data.shaders = shaders;
+      if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas);
       if (shaped) data.shapes = shapes::FrameData::make(*k.seen->scene3, samples);
       return std::make_shared<const regions::FrameContext>(k.seen, small, resources, std::move(data));
     });

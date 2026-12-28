@@ -69,7 +69,11 @@ void gasCarry(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_G
             if ((b.near >> o.shape & 1) == 0 || !(q.amount > 0)) continue;
             const float held = fills(k, P.when, p, h);
             if (held <= 0) continue;
-            const float2 comes = held * float2(q.amount, q.heat) * (1 + .35 * airValue(ownPlace(o.shape, P.when, p) / o.size * 4 + float3(0, 0, -4.4 * q.way / o.size), 7));
+            const float3 y = ownPlace(o.shape, P.when, p) / o.size;
+            const float along = q.way / o.size;
+            // Off a cup, a wet road or a slow fire it comes in patches: half as wide as the mouth, and longer along the way that it goes.
+            const float patch = lerp(1, saturate(.5 + 1.5 * airValue(1.9 * y + float3(0, 0, -1.1 * along), 8)), o.patches);
+            const float2 comes = held * patch * float2(q.amount, q.heat) * (1 + .35 * airValue(y * 4 + float3(0, 0, -4.4 * along), 7));
             s.x = max(s.x, comes.x);
             // As far from the air's heat as the source's share of the cell takes it, upwards or down; what lies on the other side of the
             // air's is drawn over by that share, carrying by carrying.

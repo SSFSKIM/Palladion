@@ -16,6 +16,7 @@
 #include <string>
 
 #include "palladion/ir/hash.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/bin.h"
 #include "palladion/render/coverage2d/drawn_layers.h"
 #include "palladion/render/coverage2d/layer_view.h"
@@ -78,6 +79,16 @@ struct KeepPictures {
   uint64_t room = uint64_t(1) << 30;  // bytes of that memory they may take; the others go with the frame too
 };
 
+// One shared graph product per receiver, not per frame or overlay. Each
+// step's order here is the order of its fields on the paints port.
+inline constexpr char kFieldForm[]="coverage2d.field.v1";
+struct FieldInputs {
+  std::unordered_map<ir::Hash,std::shared_ptr<const WideField>,NameHash> fields;
+  std::unordered_map<ir::Hash,std::vector<ir::Hash>,NameHash> reads;
+};
+std::shared_ptr<const FieldInputs> field_inputs(const scene::FrameDescription&, const FrameLayers*, std::vector<graph::LayeredStep>&,
+                                                int width, int height, const CpuResources&, SoftStore&);
+
 class ProcessorFrame;
 class DrawnSoft;
 struct PaintsWith;
@@ -97,14 +108,18 @@ class FrameData {
                                                LightSteps light = LightSteps::Cpu,
                                                std::shared_ptr<SoftStore> soft = nullptr, const KeepPictures* keep = nullptr,
                                                std::shared_ptr<const FrameLayers> layers = nullptr,
-                                               std::shared_ptr<const DrawnLayers> pictures = nullptr);
+                                               std::shared_ptr<const DrawnLayers> pictures = nullptr,
+                                               std::shared_ptr<const FieldInputs> fields = nullptr);
+  const FieldInputs* fields() const { return fields_.get(); }
+  std::span<const ir::Hash> field_names(const ir::Hash& step) const;
   // The same in two parts, for whoever makes the frame's graph between them: engine.overlay2d and engine.layers2d then read
   // the nodes of soft(). `keep`: what is known of a frame's pictures by its store alone is asked for by `settle`. `device`:
   // those that change are drawn there, not by the CPU, and of its buffers it binds `most` bytes at once.
   static std::shared_ptr<FrameData> open(std::shared_ptr<const scene::FrameDescription> frame, std::shared_ptr<OutlineStore> outlines,
                                          std::shared_ptr<CpuReuse> reuse, std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft,
                                          const KeepPictures* keep, std::shared_ptr<const FrameLayers> layers,
-                                         std::shared_ptr<const DrawnLayers> pictures, bool device, uint64_t most = UINT64_MAX);
+                                         std::shared_ptr<const DrawnLayers> pictures, bool device, uint64_t most = UINT64_MAX,
+                                         std::shared_ptr<const FieldInputs> fields = nullptr);
   void settle(LightSteps light, const KeepPictures* keep);
   ~FrameData();
 
@@ -143,6 +158,8 @@ class FrameData {
   // The description that the steps are of. What is fixed over a finish (scene::Finish::fixed) is the last of them.
   const std::shared_ptr<const scene::FrameDescription>& drawn() const { return layers_ ? layers_->drawn : all_ ? all_ : frame_; }
   LightSteps light_steps() const { return light_; }
+  // Another number for every one that is made in this process.
+  uint64_t serial() const { return serial_; }
   // The pictures that the frame reads from resident memory; null: none.
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
   // The blurred pictures that the frame draws for itself; null: none.
@@ -169,6 +186,8 @@ class FrameData {
   // By picture that lies in the device's memory where: in a range of that set, or, numbered from its size on, of the product
   // of one of drawn_soft_'s nodes.
   ResidentPlaces resident_;
+  uint64_t serial_ = next_serial();
+  static uint64_t next_serial();
   std::shared_ptr<const DrawnSoft> drawn_soft_;
   std::vector<PaintsWith> standing_, going_;  // the pictures that stand, and all of the frame's; until `settle`
   LightSteps light_ = LightSteps::Cpu;
@@ -177,6 +196,7 @@ class FrameData {
   mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent
   std::vector<std::unique_ptr<Slot>> slots_;
   std::shared_ptr<const DrawnLayers> pictures_;
+  std::shared_ptr<const FieldInputs> fields_;
   std::vector<std::unique_ptr<Slot>> picture_slots_;
 };
 

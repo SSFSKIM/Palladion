@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -24,8 +25,9 @@ namespace palladion::render::loop {
 // known to be too small for that, it says nothing: the guess leaves room for the frames to come, and this does not. The
 // names used last are kept; one that has gone is drawn as one never seen. A name may be of several scenes, one to a line: a
 // frame of all their pictures, which are drawn with one size. Until such frames have shown what they need themselves, that
-// is the most that the scenes' own frames did, and it teaches those nothing. Read and learned from pool threads, and from the
-// hooks of a recording, which may outlive the engine.
+// is the most that the scenes' own frames did, and it teaches those nothing. Where a name's frames
+// have found no guess too small, what its next larger picture needed goes before the guess (from_larger). Read and learned
+// from pool threads, and from the hooks of a recording, which may outlive the engine.
 class Capacities {
  public:
   // `most`: of names' capacities. One takes about 300 bytes, and a scene of one size ten or so of them.
@@ -33,7 +35,24 @@ class Capacities {
 
   std::optional<std::uint64_t> get(std::string_view name, const graph::CapacityId& id) const {
     std::lock_guard l(m_);
-    return size_of(name, id, [](const Needs& n) { return std::ranges::max(n.by, {}, &Need::most).most; });
+    const auto most = [](const Needs& n) { return std::ranges::max(n.by, {}, &Need::most).most; };
+    const auto shown = [&](std::string_view of) {  // its own frames found a guess too small
+      const Needs* n = find(of, id);
+      return n && most(*n) >= n->past;
+    };
+    const auto size = size_of(name, id, most);
+    if (size && (shown(name) || !name.contains('\n'))) return size;
+    std::uint64_t larger = std::max(size.value_or(0), from_larger(name, id, most));
+    if (name.contains('\n'))
+      for (const auto scene : std::views::split(name, '\n'))
+        if (const std::string_view of(scene); !shown(of)) larger = std::max(larger, from_larger(of, id, most));
+    return larger ? std::optional(larger) : std::nullopt;
+  }
+  // How many pixels a preset's pictures have.
+  void drawn_at(const ir::Hash& preset, std::uint64_t pixels) {
+    std::lock_guard l(m_);
+    if (pixels_.size() >= kMostPresets && !pixels_.contains(preset)) pixels_.clear();
+    pixels_[preset] = pixels;
   }
   // What a node's own capacity takes (Fragment::node_capacities): not an estimate from other frames, so it has no spare,
   // no history and no name: the node's hash says whose it is. Forgotten, it is found again, by one more
@@ -110,6 +129,30 @@ class Capacities {
     const std::uint64_t size = of_name >= past ? of_name : of_scenes;
     return size >= past ? std::optional(size) : std::nullopt;
   }
+  // Of the smallest picture that has at least as many pixels, whose guess was too small. A guess goes by a picture's pixels, so
+  // this one's is as likely too small, and each size a frame finds too small has it drawn once more. A smaller picture
+  // needs more of a pixel, by no more than its side is shorter: edges are as many as the side is long, and what lights a
+  // large picture's pixels in pairs or fours lights each of a small one's. And some guesses are the same for any picture, at most kFloor: the larger one's need is
+  // past such a guess, so it is no less here. `name`: of one scene, or a joined one as it is.
+  std::uint64_t from_larger(std::string_view name, const graph::CapacityId& id, const auto& most) const {
+    const std::uint64_t pixels = pixels_of(id);
+    const auto of = names_.find(name);
+    if (!pixels || of == names_.end()) return 0;
+    std::uint64_t nearest = ~std::uint64_t(0), size = 0;
+    const auto same = [&](const graph::CapacityId& x) { return x.kind == id.kind && x.implementation == id.implementation && x.role == id.role; };
+    for (auto it = of->second.needs.lower_bound({id.kind, id.implementation, id.role}); it != of->second.needs.end() && same(it->first); ++it) {
+      const std::uint64_t at = pixels_of(it->first), needed = most(it->second);
+      if (at < pixels || at > nearest || needed < it->second.past || needed >= graph::kUnmeetableDemand) continue;
+      size = at < nearest ? needed : std::max(size, needed), nearest = at;
+    }
+    return std::max(std::uint64_t(std::ceil(double(size) * std::sqrt(double(pixels) / double(nearest)))), std::min(size, kFloor));
+  }
+  // 0: nobody said.
+  std::uint64_t pixels_of(const graph::CapacityId& id) const {
+    if (id.extent[0] && id.extent[1]) return std::uint64_t(id.extent[0]) * id.extent[1];
+    const auto at = pixels_.find(id.preset);
+    return at == pixels_.end() ? 0 : at->second;
+  }
   const Needs* find(std::string_view name, const graph::CapacityId& id) const {
     const auto of = names_.find(name);
     if (of == names_.end()) return nullptr;
@@ -138,13 +181,15 @@ class Capacities {
     f = std::max(f, demand);
   }
 
-  static constexpr std::size_t kMostFacts = 1 << 16;
+  static constexpr std::size_t kMostFacts = 1 << 16, kMostPresets = 1 << 10;
+  static constexpr std::uint64_t kFloor = 1 << 15;
   const std::size_t most_;
   mutable std::mutex m_;
   std::map<std::string, Name, std::less<>> names_;
   std::size_t size_ = 0;
   std::uint64_t uses_ = 0;
   std::map<graph::CapacityId, std::uint64_t> facts_;  // by node
+  std::map<ir::Hash, std::uint64_t> pixels_;          // of a preset's pictures
 };
 
 // How much of what the table holds a position asks for (FixedCapacities).

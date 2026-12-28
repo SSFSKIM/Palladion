@@ -206,7 +206,7 @@ struct World {
     ASSERT_TRUE(preset) << why;
     const auto settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
 
-    Lit lit = Lit::of(desc, *preset, {}, whole);
+    Lit lit = Lit::of(desc, *preset, {}, {}, whole);
     GraphBuilder b(*registry);
     Params what{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)};
     if (front) what.push_back(Value::u32(0));
