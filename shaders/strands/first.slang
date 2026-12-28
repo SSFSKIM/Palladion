@@ -27,6 +27,7 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
+static const float kFills = 8.0;   // so many times what strands cover in a cell's length: where that is little they send next to nothing
 static const float kSeen = 0.004;  // of the light that a cell sends: where less of it comes to the eye nobody sees it
 BodyOf bodyIn(StrandsBody* b) { return bodyOf(b->head, b->look, b->cells, g.smooth); }
 
@@ -71,7 +72,8 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
     const BodyOf c = bodyIn(b);
     const uint3 cell = cellOf(b->list[t.x]);
     const float3 at = float3(cell) + 0.5, p = fromCells(c, at);
-    if (cellAt(c, at, 0u).all <= 1e-5) return;
+    const float much = cellAt(c, at, 0u).all;
+    if (much <= 1e-5) return;
     // In the picture at any time while the shutter is open?
     const bool deep = g.head->perspective != 0.0;
     const float2 size = float2(g.head->width, g.head->height);
@@ -83,11 +85,10 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
         in = in || (deep && abs(q.z) < 2.0 * r) || (q.z > 0.0 && all(q.xy > -px) && all(q.xy < size * z + px));
     }
     if (!in) return;
-    const float comes = through(c, at, deep ? normalize(b->eye - p) : b->eye, 1.5, 1e6);
-    if (comes < kSeen) return;
+    if (through(c, at, deep ? normalize(b->eye - p) : b->eye, 1.5, 1e6) < kSeen) return;
     StrandsWork* w = g.work + g.body;
     const uint bit = bitOf(cell);
-    InterlockedOr(w->seen[bit >> 2], max(uint(round(255.0 * comes)), 1u) << 8u * (bit & 3u));
+    InterlockedOr(w->seen[bit >> 2], max(uint(round(255.0 * (1.0 - exp(-kFills * much)))), 1u) << 8u * (bit & 3u));
     [loop] for (uint k = 0; k < 9u; ++k) {  // a row of three at a time
         const int y = int(cell.y) + int(k % 3u) - 1, z = int(cell.z) + int(k / 3u) - 1;
         if (y < 0 || z < 0 || y >= int(kGrid) || z >= int(kGrid)) continue;

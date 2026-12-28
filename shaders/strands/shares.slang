@@ -108,10 +108,6 @@ uint otherShare(uint index) { return g.shares != nullptr && index < g.sharesRoom
 [numthreads(8, 8, 1)]
 void csShares(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     SharesHead* h = g.head;
-    const uint mode = h->pad[0];  // TRIAL
-    if (mode == 3u) { g.light.Store(int2(id.xy), ~0u); return; }
-    if (mode == 2u) { g.light.Store(int2(id.xy), g.first.Load(int3(id.xy, 0))); return; }
-    if (mode == 4u) { g.light.Store(int2(id.xy), g.first.Load(int3(id.xy, 0)) + g.k.Load(int3(id.xy, 0)).y); return; }
     if (at == 0u) groupRest = 0u, groupReached = 0u;
     if (all(id.xy == 0u)) g.most[1] = h->room, g.most[kListAt + 1u] = 1u, g.most[kListAt + 2u] = 1u;
     GroupMemoryBarrierWithGroupSync();
@@ -120,7 +116,7 @@ void csShares(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint at 
         const uint2 k = g.k.Load(int3(p, 0));
         const uint count = k.y >> 28;
         g.light.Store(p, count == 0u || g.shares == nullptr ? ~0u : g.first.Load(int3(p, 0)));
-        bool near = mode != 1u && count != 0u && anyReached(middleOf(h->camera, p, asfloat(k.x)));
+        bool near = count != 0u && anyReached(middleOf(h->camera, p, asfloat(k.x)));
         if (count > 1u) {
             const uint from = g.more.Load(int3(p, 0));
             InterlockedMax(groupRest, from + count - 1u);

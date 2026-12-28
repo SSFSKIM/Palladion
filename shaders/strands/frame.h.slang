@@ -18,7 +18,7 @@ static const uint kOwnMoment = 1u << 4u;  // of the shutter's moments (rays::kMo
 struct StrandsHead {             // of the frame
     uint bodies, lamps;
     uint width, height;
-    float perspective; float tryKnee, tryBow, tryFloor;  // TRIAL
+    float perspective; uint pad[3];
     StrandLamp lamp[kStrandLamps];
     float4 ways[kStrandWays];    // wayOf(k, kWays)
 };
@@ -51,7 +51,7 @@ struct StrandsBody {
 struct StrandsWork {
     uint wanted, pad;                  // cells that something seen lies in or beside
     uint groups[3], pad1;              // of 64 of them
-    uint seen[kGrid * kGrid * kGrid / 4u];     // of each cell, how much of the light that it sends comes to the eye, a byte: 1 at least where any does
+    uint seen[kGrid * kGrid * kGrid / 4u];     // of each cell a byte: 0 where nobody sees a strand in it, else how much of a way through it they fill, 1 at least
     uint beside[kGrid * kGrid * kGrid / 32u];  // a bit for each
     uint open[2u * kProbes * kProbes * kProbes];  // from which of the ways the sky reaches there
     uint pad5[2];
@@ -59,8 +59,8 @@ struct StrandsWork {
 };
 // And beside it a list of the wanted cells, room for all of kListed: the cell as the body's list has it, and its place in that.
 static const uint kListed = kGrid * kGrid * kGrid;
-// A point that is drawn: its row in 22 bits, over them how far on from it to the next, in 512ths, and POINT_LAST where no piece goes on from it; and a half, how
-// many of the strands of that width are drawn (strandsKept), and the body from bit 16 on.
+// A point that is drawn: its row in 22 bits, over them how far on from it to the next, in 512ths, and POINT_LAST where no piece goes on from it; and a half, by how
+// much wider its strand is drawn than it is, and the body from bit 16 on.
 struct PointOf { uint row, body; };
 static const uint POINT_LAST = 1u << 31u, POINT_ON = 22u;
 // ---- the product ----
@@ -107,18 +107,14 @@ float3 mapped(float4 rows[3], float3 p) { return float3(dot(rows[0].xyz, p) + ro
 float3 turned3(float4 rows[3], float3 d) { return float3(dot(rows[0].xyz, d), dot(rows[1].xyz, d), dot(rows[2].xyz, d)); }
 uint bitOf(uint3 cell) { return cell.x + kGrid * (cell.y + kGrid * cell.z); }
 uint seenIn(StrandsWork* w, uint bit) { return w->seen[bit >> 2] >> 8u * (bit & 3u) & 255u; }
-float seenAt(StrandsWork* w, float3 at) { return float(seenIn(w, bitOf(uint3(clamp(at, 0.0, float(kGrid) - 1.0))))) / 255.0; }  // in cells
+bool seenAt(StrandsWork* w, float3 at) { return seenIn(w, bitOf(uint3(clamp(at, 0.0, float(kGrid) - 1.0)))) != 0u; }  // in cells
 float skyLuma(float3 c) { return dot(c, float3(0.2627, 0.6780, 0.0593)); }
 
 // A strand that is `px` wide stands for itself where that is at least `least`; of the thinner ones only as many are drawn as are that wide together, the first
 // of the rows, whose order is any. `at`: which part of all strands come before it. How much wider it is drawn, 0 where it is not: the last quarter come and go
 // little by little, less of it as nearly all are drawn.
-// `kept`, that much of the least width: strandsKept, times deepShare.
-float strandsKept(float px, float least) { return min(px / max(least, 1e-6), 1.0); }
-// Of what lies deep, so that little of its light comes to the eye, as many as `seen` says, and those wider: a small part of so little errs by nothing that shows.
-float deepShare(StrandsHead* h, float seen) { return seen > 0.0 ? clamp(seen / h->tryKnee, h->tryFloor, 1.0) : 0.0; }
-float strandWider(float at, float kept) {
-    const float ramp = min(0.25, 1.0 / max(kept, 1e-6) - 1.0);
+float strandWider(float at, float px, float least) {
+    const float kept = min(px / max(least, 1e-6), 1.0), ramp = min(0.25, 1.0 / max(kept, 1e-6) - 1.0);
     const float share = ramp > 1e-4 ? saturate((kept - at) / (ramp * kept)) : at < kept ? 1.0 : 0.0;
     return share / (kept * (1.0 - 0.5 * ramp));
 }

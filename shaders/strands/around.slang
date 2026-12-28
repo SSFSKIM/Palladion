@@ -14,6 +14,7 @@ struct AroundBody {
     [MayBeNull] uint4* knots;     // in every one: this product's, in form kKnottedForm
     StrandsWork* work;            // of engine.strands
     float2 perLight;
+    float4 level;                 // how bright what comes there from all sides whatever stands about it: a fill and what surfaces send on, and before it how much more by x, y and z
     DescriptorHandle<Texture2D<float4>> sent;
     DescriptorHandle<SamplerState> smooth;
 };
@@ -21,7 +22,7 @@ struct AroundHead {
     SurfaceCamera camera;
     uint bodies, room;            // records of `rest`
     uint pad[2];
-    float4 bright;                // of the sky's light from overhead, from the horizon and from the ground, and of a fill
+    float4 bright;                // of the sky's light from overhead, from the horizon and from the ground
 };
 struct Push {
     AroundHead* head;
@@ -63,7 +64,7 @@ void amongStrands(int2 p, Surface s, inout float4 part, inout Opens opens) {
         const float sent = sentAt(b->work, row, openTo(open, up), cell);
         if (sent > 0.0) {
             const float4 all_ = float4(openSky(s.normal.z), 1.0);
-            const float whole = kStrandPi * dot(all_, h->bright);
+            const float whole = kStrandPi * (dot(all_.xyz, h->bright.xyz) + max(b->level.w + dot(b->level.xyz, s.normal), 0.0));
             if (whole > 0.0) more += all_ * (sent * sentOn(b->sent, b->smooth, b->perLight, lightAt(cell), b->volume, up) / whole);
         }
         float4 share;

@@ -118,8 +118,10 @@ void goOn(inout March m, BodyOf b, Strand look, float3 p, float3 d, Going way_, 
         }
         if (y.solid > 0.01) {  // matte, by the light over its face
             const float3 f = cellsAt(b, q, CELLS_FACES, level).xyz, n = f * rsqrt(max(dot(f, f), 1e-12));
-            const Held h = heldAt(t, met + goingOf(b.per, n + 1e-9).on * float(1u << level), way, level);
-            const float3 falls = h.light.w * max(dot(n, to), 0.0) + h.light.rgb * max(0.25 + 0.5 * dot(h.ways.xyz, n), 0.0);
+            // That is known a cell over it, and the strands which stand there are still in the way of the light itself.
+            const float side = float(1u << level), faces = dot(n, to);
+            const Held h = heldAt(t, met + goingOf(b.per, n + 1e-9).on * side, way, level);
+            const float3 falls = h.light.w * max(faces, 0.0) * exp(-covers(y, to) / goingOf(b.per, to).many * side / max(faces, 0.25)) + h.light.rgb * max(0.25 + 0.5 * dot(h.ways.xyz, n), 0.0);
             m.got += cellsAt(b, q, CELLS_SKIN, level).rgb / y.solid * falls * (weight * y.solid / kStrandPi);
         }
         m.dark += thick;

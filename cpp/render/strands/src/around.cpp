@@ -33,9 +33,10 @@ struct AroundBody {
   U others = 0, volume = 0;
   Address knots = 0, work = 0;
   float per_light[2]{};
+  float level[4]{};
   Address sent = 0, smooth = 0;
 };
-static_assert(sizeof(AroundHead) == 96 && sizeof(AroundBody) == 112);
+static_assert(sizeof(AroundHead) == 96 && sizeof(AroundBody) == 128 && offsetof(AroundBody, level) == 96);
 struct AroundPush {
   Address head = 0, bodies = 0, others = 0, rest = 0, round = 0, knots = 0, most = 0, light = 0, a = 0, b = 0, round_light = 0, round_a = 0, round_b = 0, k = 0, s = 0, more = 0;
 };
@@ -90,7 +91,7 @@ void upload(const CpuContext& c) {
   const U step = U(scene::scene3_steps(*context.description)) / 2;  // whose light it is, as the strands have it
   const double exposure = light::exposure(context.description->view->exposure_ev100);
   const auto bright = [&](const scene::Vec3& c) { return float((.2627 * c[0] + .6780 * c[1] + .0593 * c[2]) * exposure); };
-  h.bright[0] = bright(s.sky.at(step).overhead), h.bright[1] = bright(s.sky.at(step).horizon), h.bright[2] = bright(s.sky.at(step).ground), h.bright[3] = bright(s.fill.at(step).color);
+  h.bright[0] = bright(s.sky.at(step).overhead), h.bright[1] = bright(s.sky.at(step).horizon), h.bright[2] = bright(s.sky.at(step).ground);
   std::memcpy(c.stream[Values].data(), &h, sizeof h);
 }
 void record(RecordContext& c, bool knotted) {
@@ -112,6 +113,9 @@ void record(RecordContext& c, bool knotted) {
     b.volume = bodies[k]->body.volumes + 2 * U(std::popcount(bodies[k]->body.lamps));
     b.work = c.address(*e, SlotRef::input(Strands, 0, StrandsWorkOf)) + (bodies[k] - all.bodies.data()) * sizeof(abi::StrandsWork), b.sent = c.handle(*e, SlotRef::input(Strands, 0, StrandsLight)), b.smooth = c.device.samplerHandle({});
     if (knotted) b.knots = c.address(*e, out(view3d::AroundKnots));
+    const auto bright = [](const float* c) { return .2627f * c[0] + .6780f * c[1] + .0593f * c[2]; };
+    for (U a = 0; a < 3; ++a) b.level[a] = bright(bodies[k]->body.sent_along[a]);
+    b.level[3] = bright(bodies[k]->body.sent);
     b.per_light[0] = 1.f / float(extent[0]), b.per_light[1] = 1.f / float(extent[1]);
     std::memcpy(row.bytes.data() + k * sizeof b, &b, sizeof b);
   }

@@ -58,17 +58,13 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
     o.opens = q0.xy * over.x, o.middle = q1.xy * over.y, o.shuts = q2.xy * over.z;
     o.near = 1.0 / max(q1.z, 1e-6), o.goes = packHalf2(q1.z / q0.z - 1.0, q1.z / q2.z - 1.0);
     o.on = last ? 0u : 1u;
-    const LightAt in = lightAt(at);
-    const float2 texel = 1.0 / float2(float(g.columns) * float(kVolume.x), float(g.rows));
-    const uint sky = b->volumes + 2u * countbits(b->lamps);
-    const float4 come = lightIn(g.light, g.smooth, texel, in, sky);
-    const float stands = seenAt(w, at) > 0.0 ? strandWider((float(row / b->each) + 0.5) / float(b->strands), unpackHalf2(of.body).x * deepShare(g.head, come.w)) : 0.0;  // for so many
-    if (!(stands > 0.0)) {  // the piece before it still ends here
+    if (!seenAt(w, at)) {  // the piece before it still ends here
         *to = o;
         return;
     }
     const float3 toEye = deep ? normalize(b->eye - p) : b->eye;
     const float4 lets = lerp(unpackNear(b->near[row].lets), unpackNear(b->near[next].lets), on);
+    const float stands = unpackHalf2(of.body).x;  // for so many
     // What it covers is spread over so many px at least.
     const float width = b->width * (b->widthAt != ~0u ? lerp(b->looks[b->widthAt + row], b->looks[b->widthAt + next], on) : 1.0) * b->scale * b->pixel * over.y * stands, wide = max(width, b->spread);
     const bool sided = width > kSidesFrom * stands;
@@ -83,6 +79,8 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
     const float size = length(way);
     way = size > 1e-20 ? way / size : float3(0, 0, 1);
     const StrandPlace s = strandPlace(c, strandOf(b->roughness, b->tilt, b->specular), way, toEye, toLight(colour), lets, lerp(unpackNear(b->near[row].cells), unpackNear(b->near[next].cells), on));
+    const LightAt in = lightAt(at);
+    const float2 texel = 1.0 / float2(float(g.columns) * float(kVolume.x), float(g.rows));
     const float3 scene = mapped(b->scene, p);
     float3 sum = 0.0, uneven = 0.0;
     uint volume = b->volumes;
@@ -92,7 +90,8 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
         sum += lampLit(c, s, lampSeen(l, scene), b->own, (l.flags & STRAND_CASTS) != 0u, light.w, sided, uneven) + roundLit(s, light, its);
         volume += 2u;
     }
-    sum += skyLit(s, come.rgb, lightIn(g.light, g.smooth, texel, in, sky + 1u).xyz, lightIn(g.light, g.smooth, texel, in, sky + 2u).rgb, lightIn(g.light, g.smooth, texel, in, sky + 3u).xyz);
+    sum += skyLit(s, lightIn(g.light, g.smooth, texel, in, volume).rgb, lightIn(g.light, g.smooth, texel, in, volume + 1u).xyz,
+                  lightIn(g.light, g.smooth, texel, in, volume + 2u).rgb, lightIn(g.light, g.smooth, texel, in, volume + 3u).xyz);
     if (!isPlace(sum)) sum = 0.0;
     sum = clamp(sum, 0.0, 65024.0);
     // Over its width from the left of its way in the picture to the right.

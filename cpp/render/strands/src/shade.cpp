@@ -1,8 +1,6 @@
 // engine.strands.shade and engine.strands.shares (frame.h). shaders/strands: shade.slang and shares.slang have the kernels.
 #include <algorithm>
 #include <bit>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -149,7 +147,6 @@ void put_shares(RecordContext& c, gpu::PassEncoder& e, const TableRow& row) {
   const U step = n.params[ShareStep].u, width = context.width();
   const std::vector<U> lamps = view3d::share_nodes(*d.scene3).at(n.params[ShareNode].u);
   SharesHead h;
-  h.pad[0] = U(tried("PLD_MODE", 0));  // TRIAL
   h.camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)], width, context.height(), (c.width - width) / 2);
   h.room = records_of(c, out(Rest), 4);
   const auto extent = shade_extent(all.shades);
@@ -213,12 +210,6 @@ NodeRef add_shade(GraphBuilder& b, const scene::FrameDescription& d, U width, U 
   const auto say = [&](const void* from, std::size_t bytes) { says.insert(says.end(), static_cast<const std::uint8_t*>(from), static_cast<const std::uint8_t*>(from) + bytes); };
   for (U k = 0; k < all->head.lamps; ++k) say(&all->still[k], sizeof all->still[k]);
   for (const auto& body : all->bodies) say(body.still[0], sizeof body.still[0]), say(&body.body.scale, 4), say(body.shade.data(), sizeof body.shade);
-  if (std::getenv("PLD_SAY")) {  // TRIAL
-    std::fprintf(stderr, "SAY shade: %s origin %.9g %.9g %.9g lamps", ir::blake3(says).hex().substr(0, 8).c_str(), d.scene3->origin[0], d.scene3->origin[1], d.scene3->origin[2]);
-    for (U k = 0; k < all->head.lamps; ++k) std::fprintf(stderr, " [%.9g %.9g %.9g; %.9g %.9g]", all->head.lamp[k].at[0], all->head.lamp[k].at[1], all->head.lamp[k].at[2], all->head.lamp[k].x[0], all->head.lamp[k].size);
-    for (const auto& body : all->bodies) std::fprintf(stderr, " body %.9g %.9g %.9g %.9g", body.body.scene[0][0], body.body.scene[0][3], body.body.scene[1][3], body.body.scene[2][3]);
-    std::fprintf(stderr, "\n");
-  }
   return b.add(kStrandShade, {Value::of(ir::blake3(says)), Value::u32(extent[0]), Value::u32(extent[1])}, {bodies});
 }
 std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> shares, NodeRef shade, NodeRef strands, U step) {

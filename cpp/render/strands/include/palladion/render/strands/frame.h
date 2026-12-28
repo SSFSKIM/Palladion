@@ -22,7 +22,6 @@
 #include <vector>
 
 #include "palladion/eval/tables.h"
-#include <cstdlib>
 #include "palladion/render/light/lamps.h"
 #include "palladion/render/strands/strands.h"
 
@@ -32,14 +31,13 @@ inline constexpr char kStrands[] = "engine.strands", kStrandsForm[] = "strands.v
 enum StrandsComponent : std::uint32_t { StrandsDrawnOf, StrandsPoints, StrandsLight, StrandsWorkOf };
 /// px: as fine as a coat's own grain is told from a coarser one's; the study has the pictures.
 inline constexpr float kDrawnWidth = 0.2f;
-inline float tried(const char* name, float as) { const char* s = std::getenv(name); return s ? std::strtof(s, nullptr) : as; }  // TRIAL
 
 namespace abi {
 inline constexpr std::uint32_t kLamps = 8, kProbes = 8, kCells = kGrid * kGrid * kGrid;
 struct StrandsHead {
   std::uint32_t bodies, lamps, width, height;
   float perspective;
-  float try_knee, try_bow, try_floor;  // TRIAL
+  std::uint32_t pad[3];
   light::LampRecord lamp[kLamps];
   float ways[kWays][4];
 };
@@ -91,7 +89,7 @@ static_assert(sizeof(ShareBody) == 96);
 /// The strands of a frame in a picture of it, from the description alone. Its records have no address yet.
 struct FrameStrands {
   /// Null where the frame has none. Throws std::invalid_argument for strands that it cannot draw, by what is wrong with them.
-  static std::shared_ptr<const FrameStrands> of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, float drawn = tried("PLD_DRAWN", kDrawnWidth));
+  static std::shared_ptr<const FrameStrands> of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, float drawn = kDrawnWidth);
 
   struct Body {
     abi::StrandsBody body{};

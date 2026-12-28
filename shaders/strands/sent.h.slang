@@ -4,7 +4,7 @@
 #include "frame.h.slang"
 
 // Where a place of the rows' space lies among the cells; and how much of the light in them is for a surface there, whose half sphere the strands leave so open: the
-// other part of that is theirs. Light is known in the cells that somebody sees and in all beside them: between those and the rest it goes to nothing.
+// other part of that is theirs. Light is known in the cells where somebody sees strands and in all beside them; past those it goes to nothing.
 float sentAt(StrandsWork* w, float3 row, float open, out float3 at) {
     at = (row - w->from) / w->cell * w->per;
     if (open > 0.999 || any(at < w->least - 0.5) || any(at > w->most + 0.5)) return 0.0;
@@ -13,9 +13,9 @@ float sentAt(StrandsWork* w, float3 row, float open, out float3 at) {
     [ForceUnroll] for (uint j = 0; j < 8u; ++j) {
         const uint3 up = uint3(j, j >> 1, j >> 2) & 1u;
         const float3 r = select(up != 0u, f, 1.0 - f);
-        sum += seenIn(w, bitOf(uint3(low) + up)) != 0u ? r.x * r.y * r.z : 0.0;
+        sum += float(seenIn(w, bitOf(uint3(low) + up))) * r.x * r.y * r.z;
     }
-    return sum * (1.0 - open);
+    return sum / 255.0 * (1.0 - open);
 }
 // How bright what has come round, of the volume and the one after it, makes a surface that faces `n`: by how much light there is and the mean of its ways.
 float sentOn(DescriptorHandle<Texture2D<float4>> t, DescriptorHandle<SamplerState> s, float2 perTexel, LightAt at, uint volume, float3 n) {

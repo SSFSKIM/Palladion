@@ -1,5 +1,4 @@
-"""Scenes that nobody tuned, by the public words alone: PLACE=meadow|fir|heads|person|rug|moss [SECONDS=s] python3 places.py --at 0 ...
-person: HAIR=<name>.hair.npz and its figure's meshes (study of people), in $FINE_DATA."""
+"""Scenes that nobody tuned, by the public words alone: PLACE=meadow|fir|heads|rug|moss|feather [SECONDS=s] python3 places.py --at 0 ..."""
 import os
 import pathlib
 
@@ -111,6 +110,64 @@ def heads():
         out += [body, P.Strands(z["p"] + shift, radius=z["r"], color=S.shown(z["root"]), tip_color=S.shown(z["tip"]), roughness=z["roughness"], scale_tilt=z["tilt"], ground=body)]
     camera = P.Camera(at=(-.3, -2.4, .12), look_at=(0, 0, -.1), fov=20 * P.DEGREES)
     return camera, out + [lamp((-1.6, -1.8, 1.2), (0, 0, 0), (1, 1.2), "#fff3e4", 4), lamp((1.1, 1.7, 1), (0, 0, 0), (.6, .6), "#dbe6ff", 7), sky("#56606e", "#6a665f", "#3c342c", .5)], "#2b2e33"
+
+
+def moss():
+    """a stone with moss on what of it looks up"""
+    n, m = 160, 80
+    u, v = np.meshgrid(np.linspace(0, 2 * np.pi, n), np.linspace(0, np.pi, m), indexing="ij")
+    d = np.stack([np.sin(v) * np.cos(u), np.sin(v) * np.sin(u), np.cos(v)], -1)
+    bumps = 1 + .10 * np.sin(5 * d[..., 0] + 2 * d[..., 2]) * np.cos(4 * d[..., 1]) + .05 * np.sin(11 * d[..., 0]) * np.sin(9 * d[..., 1] + 3 * d[..., 2])
+    at = (d * (bumps * 1.0)[..., None] * (.16, .12, .085) + (0, 0, .05)).reshape(-1, 3)
+    i = (np.arange(n - 1)[:, None] * m + np.arange(m - 1)[None]).ravel()
+    faces = np.concatenate([np.stack([i, i + 1, i + m], 1), np.stack([i + 1, i + m + 1, i + m], 1)])
+    a, b, c = (at[faces[:, k]] for k in range(3))
+    if (np.cross(b - a, c - a) * a).sum() < 0:
+        faces = faces[:, ::-1]
+    stone = P.Mesh(at, faces, color="#6f6a62", roughness=.85)
+    grows = lambda q: np.clip((q[:, 2] - .055 + .02 * np.sin(40 * q[:, 0]) * np.cos(33 * q[:, 1])) / .03, 0, 1)
+    green = P.Fur(stone, many=int(E("MANY", "260000")), where=grows, length=.011, radius=.00016, uneven=.5, lean=25 * P.DEGREES, bend=35 * P.DEGREES, messy=1.2, clump=.8, tufts=5000,
+                  color="#2f4a12", tip_color="#a4bf3c", varied=.2, points=5, roughness=.5)
+    floor = P.Mesh(np.array([[-3, -3, -.01], [3, -3, -.01], [3, 3, -.01], [-3, 3, -.01]]), np.array([[0, 1, 2], [0, 2, 3]]), color="#2b241d", roughness=.9)
+    camera = P.Camera(at=(.12, -.55, .26), look_at=(0, 0, .055), fov=30 * P.DEGREES)
+    return camera, [stone, green, floor, lamp((-.7, .5, .8), (0, 0, .05), (.4, .4), "#fff2dc", 7), sky("#7f98b0", "#86907e", "#2c2a20", .8)], "#14180f"
+
+
+def feather():
+    """a shaft with its barbs, and theirs, as strands"""
+    m = 420
+    t = np.linspace(.04, 1, m)
+    line = lambda t: np.stack([.03 * t ** 2, t * .15, .012 * np.sin(2.2 * t)], -1)
+    shaft = P.Mesh(*tube(line(np.linspace(0, 1, 40)), np.linspace(.0011, .00015, 40), 10), color="#e9dfcc", roughness=.35)
+    long = .034 * np.sin(np.pi * np.clip(t, 0, 1) ** .75) ** .6 * (1 - .35 * t)
+    s = np.linspace(0, 1, 12)
+    barbs, wide, tint = [], [], []
+    for side in (-1, 1):
+        bend = np.stack([side * s * (1 - .15 * s), .55 * s + .45 * s ** 2, .10 * s - .22 * s ** 2], -1)
+        own = 1 + .06 * rng.normal(size=(m, 1, 1))
+        barbs.append(line(t)[:, None] + bend[None] * long[:, None, None] * own)
+    rows = np.concatenate(barbs)
+    k = 60  # barbules on each side of each barb
+    u = rng.random((len(rows), 2 * k)) * .97 + .02
+    f = u * 11
+    i = np.minimum(f.astype(int), 10)
+    w = (f - i)[..., None]
+    which = np.arange(len(rows))[:, None]
+    root = rows[which, i] * (1 - w) + rows[which, i + 1] * w
+    way = rows[which, i + 1] - rows[which, i]
+    way /= np.maximum(np.linalg.norm(way, axis=-1, keepdims=True), 1e-12)
+    aside = np.cross(way, (0, 0, 1.)) * np.where(np.arange(2 * k) % 2, 1, -1)[None, :, None]
+    q = np.linspace(0, 1, 12)[None, None, :, None]
+    small = root[:, :, None] + .0016 * q * (aside[:, :, None] * .8 + way[:, :, None] * .7) + np.array([0, 0, -.0004]) * q ** 2 + .00025 * q * rng.normal(size=(*root.shape[:2], 1, 3))
+    small = small.reshape(-1, 12, 3)
+    p = np.concatenate([rows, small])
+    r = np.concatenate([np.full(len(rows), 7e-5), np.full(len(small), 1.6e-5)])
+    order = rng.permutation(len(p))
+    band = .5 + .5 * np.sin(120 * p[:, 0, 1] + 40 * np.abs(p[:, 0, 0]))
+    tone = np.where(band[:, None] > .5, np.array([.93, .87, .76]), np.array([.36, .23, .15]))
+    barb = P.Strands(p[order], radius=np.repeat(r[order][:, None], 12, 1), color=tone[order], roughness=.3)
+    camera = P.Camera(at=(-.04, .01, .17), look_at=(.012, .083, 0), fov=34 * P.DEGREES)
+    return camera, [shaft, barb, lamp((.4, .5, .35), (0, .07, 0), (.25, .25), "#fff0da", 7), lamp((-.5, -.3, .5), (0, .07, 0), (.6, .6), "#d3e2ff", 2), sky("#5e6e84", "#7a7a78", "#30291f", .5)], "#1a1c20"
 
 
 camera, things, back = globals()[PLACE]()

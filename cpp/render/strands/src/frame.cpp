@@ -6,8 +6,6 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
-#include <cstdio>
-#include <cstdlib>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -217,7 +215,7 @@ Sizes sizes(const SizeContext& c) {
     if (!s.error.empty()) return s;
     if (light[0] != n.params[LightWidth].u || light[1] != n.params[LightHeight].u) s.error = "engine.strands: the frame's light is not of the node's size";
     s.slots = {sizeof(abi::StrandsHead) + sizeof(abi::StrandsDrawn), all.bodies.size() * sizeof(abi::StrandsBody),
-               Address(all.bodies.size()) * abi::kCells * 8, 8 * Address(all.strands), 4 * Address(all.groups), points * abi::kPointOfBytes, sizeof(abi::StrandsDrawn)};
+               Address(all.bodies.size()) * abi::kCells * 8, 4 * Address(all.strands), 4 * Address(all.groups), points * abi::kPointOfBytes, sizeof(abi::StrandsDrawn)};
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -234,7 +232,6 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   abi::StrandsDrawn d{};
   if (!words.empty() && words[0].size() >= sizeof d) std::memcpy(&d, words[0].data(), sizeof d);
-  if (std::getenv("PLD_SAY")) std::fprintf(stderr, "SAY strands: points %u room %u least %g most %g groups %u %u\n", d.points, d.room, d.least, d.most, d.point_groups[0], d.piece_groups[0]);  // TRIAL
   if (!d.room) j.exceeded("invalid report of a frame's strands", 0, 1);
   d.points > d.room ? j.overflowed(0, d.points) : j.needed(0, d.points);
   return j;
@@ -334,7 +331,6 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
   const double exposure = light::exposure(d.view->exposure_ev100);
   const U step = steps / 2;  // whose light it is, as of the surfaces beside them
   abi::StrandsHead& h = out->head;
-  h.try_knee = tried("PLD_KNEE", .2f), h.try_bow = tried("PLD_BOW", .2f), h.try_floor = tried("PLD_FLOOR", .15f);  // TRIAL
   h.width = width, h.height = height, h.perspective = eyes.front().perspective;
   for (U k = 0; k < abi::kWays; ++k) {  // strands.h.slang's wayOf
     const double z = 1 - (2. * k + 1) / abi::kWays, a = 2.399963230 * k, r = std::sqrt(std::max(1 - z * z, 0.));
@@ -475,7 +471,7 @@ NodeRef add_strands(GraphBuilder& b, const scene::FrameDescription& d, U width, 
   std::vector<graph::Input> casts, shade;
   if (scene) casts.push_back(graph::Input::of(*scene));
   if (all->shades) shade.push_back(graph::Input::of(add_shade(b, d, width, height)));
-  return b.add(kStrands, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::f32(tried("PLD_DRAWN", kDrawnWidth)), Value::u32(light_extent(all->volumes)[0]), Value::u32(light_extent(all->volumes)[1])}, {rows, bodies, casts, shade});
+  return b.add(kStrands, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::f32(kDrawnWidth), Value::u32(light_extent(all->volumes)[0]), Value::u32(light_extent(all->volumes)[1])}, {rows, bodies, casts, shade});
 }
 
 void register_strands(Registry& r) {
