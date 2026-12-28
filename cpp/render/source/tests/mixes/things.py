@@ -86,7 +86,7 @@ def picture(**given):  # what is of the whole picture and no body: the camera sa
     return lambda: lambda scene, there: scene.camera.set(**(given if there else away))
 
 
-SOLID, FORMULA = "view3d.opaque|surfaces.view", "exprnodes.kernel|exprnodes.tape"
+SOLID, FORMULA = "view3d.opaque|surfaces.view|fsTileSolid", "exprnodes.kernel|exprnodes.tape"
 THINGS = {
     "body": Thing(lambda: P.Group(P.Box(7, 7, .1, color="#8a8f96").shift(.05*P.IN), P.Box(1.2, 1.2, 1.2, color="#c05a3a").move_to((-1.6, 0, .6))), SOLID),
     "moving body": Thing(lambda: P.Sphere(radius=.7, color="#3a7ac0").move_to((1.2, .4 + X.sin(3*T()), .8)), SOLID),
