@@ -20,7 +20,7 @@ struct ThrownView {
     DescriptorHandle<Texture2D<uint2>> k, s;
     DescriptorHandle<Texture2D<uint>> more;
     DescriptorHandle<WTexture2D<float4>> light;
-    DescriptorHandle<WTexture2D<float>> near;
+    DescriptorHandle<WTexture2D<uint>> stands;
     uint2* rest;
 };
 struct At { float z; uint draw; };  // of a pixel's first surface; 0: there is none that is lit
@@ -262,7 +262,7 @@ void csGather(uint3 t : SV_DispatchThreadID) {
     g.levels[3u * o] = v.x, g.levels[3u * o + 1u] = v.y, g.levels[3u * o + 2u] = v.z;
     if (g.pass != 0u) return;
     g.table->light.Store(t.xy, float4(min(sum, 6e4), 0.0));
-    g.table->near.Store(t.xy, 0.0);
+    g.table->stands.Store(t.xy, 0u);
 }
 // The other surfaces of a pixel have what lies on the same thing beside it.
 [shader("compute")]

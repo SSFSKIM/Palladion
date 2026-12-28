@@ -25,7 +25,7 @@ enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, Table, Bodies, P
 constexpr U kLevels = 7, kCount = 2;  // thrown.slang's
 
 struct ThrownView {
-  A rest_seen, k, s, more, light, near, rest;
+  A rest_seen, k, s, more, light, stands, rest;
 };
 struct Push {
   A frame, shaded, table, scene, bodies, at, count, levels;
@@ -77,7 +77,7 @@ Fragment plan(std::span<const NodeShape> nodes) {
       case Does::Gather:
         of(Places_, Read), of(Levels, ReadWrite);
         if (!s.pass)
-          for (const U part : {view3d::MirrorLight, view3d::MirrorNear}) p.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
+          for (const U part : {view3d::MirrorLight, view3d::MirrorStands}) p.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
         break;
       default: of(Places_, Read), of(Levels, Read), p.uses.push_back({SlotRef::output(graph::Port::Main, view3d::MirrorRest), Write, cs}); break;
     }
@@ -153,7 +153,7 @@ void record(RecordContext& c, const ThrownQuality& q) {
   };
   const auto in = [](U part) { return SlotRef::input(Opaque, 0, part); };
   const auto out = [](U part) { return SlotRef::output(graph::Port::Main, part); };
-  const ThrownView to{address(in(view3d::SurfacesRest)), handle(in(view3d::SurfacesK)), handle(in(view3d::SurfacesS)), handle(in(view3d::SurfacesMore)), handle(out(view3d::MirrorLight)), handle(out(view3d::MirrorNear)),
+  const ThrownView to{address(in(view3d::SurfacesRest)), handle(in(view3d::SurfacesK)), handle(in(view3d::SurfacesS)), handle(in(view3d::SurfacesMore)), handle(out(view3d::MirrorLight)), handle(out(view3d::MirrorStands)),
                       address(out(view3d::MirrorRest))};
   const TableRow row = c.table(*e);
   if (!row.bytes.empty()) std::memcpy(row.bytes.data(), &to, sizeof to);

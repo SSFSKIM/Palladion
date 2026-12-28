@@ -35,7 +35,7 @@ constexpr U kRooms = 4;                // the head's: how many there were of eac
 
 struct ClearTable {
   A front_rest, seen_rest, round_rest, mirror_rest, rest;
-  A front_k, front_s, seen_k, seen_s, front_more, seen_more, part, a, b, mirror, thrown, light, near, scene;
+  A front_k, front_s, seen_k, seen_s, front_more, seen_more, part, a, b, mirror, thrown, light, stands, scene;
   U round_room, mirror_room, room, has, round_size, pad;
   view3d::LampShares shares;
   view3d::ManyShares many;
@@ -129,7 +129,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool between, bool soft, U exact
       default:
         of(Sums, Read), of(Ends, Read);
         if (!exact) of(Mains, Read), of(SeenAt, Read), of(Soft, Read);
-        for (const U part : {view3d::MirrorLight, view3d::MirrorRest, view3d::MirrorNear}) p.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
+        for (const U part : {view3d::MirrorLight, view3d::MirrorRest, view3d::MirrorStands}) p.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
         break;
     }
     f.passes.push_back(std::move(p));
@@ -232,7 +232,7 @@ void record(RecordContext& c, bool between, bool soft, U exact) {
   if (!n.inputs[Mirrored].empty())
     to.mirror_rest = address(in(Mirrored, view3d::MirrorRest)), to.mirror = handle(in(Mirrored, view3d::MirrorLight)), to.mirror_room = U(bytes_of(in(Mirrored, view3d::MirrorRest)) / view3d::kMirrorBytes), to.has |= 2;
   if (!n.inputs[Thrown].empty()) to.thrown = handle(in(Thrown, view3d::MirrorLight)), to.has |= 4;
-  to.rest = address(out(view3d::MirrorRest)), to.light = handle(out(view3d::MirrorLight)), to.near = handle(out(view3d::MirrorNear));
+  to.rest = address(out(view3d::MirrorRest)), to.light = handle(out(view3d::MirrorLight)), to.stands = handle(out(view3d::MirrorStands));
   to.room = U(bytes_of(out(view3d::MirrorRest)) / view3d::kMirrorBytes);
   if (!n.inputs[Scene].empty()) to.scene = handle(in(Scene));
   if (!n.inputs[Shares].empty() && find(in(Shares, view3d::ManyTables)) < c.tmpl.uses.size()) {

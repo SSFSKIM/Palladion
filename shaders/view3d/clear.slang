@@ -58,7 +58,7 @@ struct ClearTable {
     DescriptorHandle<Texture2D<uint>> frontMore, seenMore;
     DescriptorHandle<Texture2D<float4>> part, a, b, mirror, thrown;
     DescriptorHandle<WTexture2D<float4>> light;
-    DescriptorHandle<WTexture2D<float>> near;
+    DescriptorHandle<WTexture2D<uint>> stands;
     Things scene;      // all that a view shows
     uint roundRoom, mirrorRoom, room;  // records of theirs
     uint has;          // 1: roundRest and what goes with it, 2: mirror, 4: thrown
@@ -1094,5 +1094,5 @@ void csJoin(uint3 t : SV_DispatchThreadID) {
         }
     }
     table()->light.Store(t.xy, float4(min(light, 6e4), ends != 0u ? 1.0 : 0.0));
-    table()->near.Store(t.xy, 0.0);
+    table()->stands.Store(t.xy, 0u);
 }
