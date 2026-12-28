@@ -259,9 +259,9 @@ TEST(Lights, AStatedFillIsItsOwnColour) {
   EXPECT_EQ(root(bytes).tier1()->sent(), nullptr) << "nobody asked for it";
 }
 
-// What shines lights what is round it where some light of the scene throws shadows, or there is none but it. Where none throws any, it
-// is only seen, and the scene has the same light from all round with it as without: none.
-TEST(Lights, AGlowLightsOthersWhereSomeLightThrowsShadows) {
+// What shines lights what is round it in every scene in light, whatever throws shadows. Only in a flat one, which says that surfaces send
+// nothing on and whose lights throw none, it is only seen, and the build says so.
+TEST(Lights, AGlowLightsOthersInEverySceneButAFlatOne) {
   struct Case {
     const char* what;
     bool measured, said;
@@ -271,9 +271,11 @@ TEST(Lights, AGlowLightsOthersWhereSomeLightThrowsShadows) {
   const auto lamp = [](K kind, bool casts) {
     return [=](Package& s) { light_of(s, s.light(0, kind)).casts_shadows = casts; };
   };
-  for (const Case& c : {Case{"alone", true, false, [](Package&) {}}, Case{"a sun that casts", true, false, lamp(K::Directional, true)}, Case{"a sun that casts none", false, true, lamp(K::Directional, false)},
-                        Case{"an environment that casts none", false, true, lamp(K::Environment, false)}, Case{"a sky that casts", true, false, lamp(K::Sky, true)},
+  for (const Case& c : {Case{"alone", true, false, [](Package&) {}}, Case{"a sun that casts", true, false, lamp(K::Directional, true)}, Case{"a sun that casts none", true, false, lamp(K::Directional, false)},
+                        Case{"an environment that casts none", true, false, lamp(K::Environment, false)}, Case{"a sky that casts", true, false, lamp(K::Sky, true)},
                         Case{"an automatic fill beside a sun that casts none", true, false, [&](Package& s) { automatic(s), lamp(K::Directional, false)(s); }},
+                        Case{"a sky that casts, and a fill of 0", true, false, [&](Package& s) { lamp(K::Sky, true)(s), automatic(s), s.base(std::uint32_t(s.pkg->composition->nodes.size() - 1), P::Illuminance, constant({0})); }},
+                        Case{"a sun that casts none, and a fill of 0", false, true, [&](Package& s) { lamp(K::Directional, false)(s), automatic(s), s.base(std::uint32_t(s.pkg->composition->nodes.size() - 1), P::Illuminance, constant({0})); }},
                         Case{"a sun that casts none, and it lights nothing by its own word", false, false, lamp(K::Directional, false), false}})
     for (const bool shines : {true, false}) {
       Package s;
@@ -322,14 +324,48 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
     ASSERT_TRUE(b) << (b ? "" : refusal(s));
     const auto bytes = frame(*b);
     const S::Tier1Section& t = *root(bytes).tier1();
-    ASSERT_EQ(t.fill() != nullptr, stated);
-    if (stated) is_light(of(*t.fill()->values()->Get(0)), {1, .5, .25});
+    EXPECT_EQ(t.fill(), nullptr);  // what a surface gets of one is measured, as it takes the colour of what stands in its way
     if (t.sent()) got[stated] = sent_at(*t.sent(), {0, 0, -5}, {0, 0, 1});
   }
-  const auto sky = ir::to_light(kDaylightColor);
+  const auto sky = ir::to_light(kDaylightColor), mine = ir::to_light(std::array<double, 3>{1, .5, .25});
   for (std::size_t k = 0; k < 3; ++k) {
     EXPECT_NEAR(got[0][k], kDaylight * 8 / std::numbers::pi * sky[k], 1e-3);
-    EXPECT_NEAR(got[1][k], 0, 1e-6);
+    EXPECT_NEAR(got[1][k], mine[k], 1e-3);
+  }
+}
+
+// The number of an automatic fill counts for what surfaces have sent on, once, and for nothing that comes straight: a floor under a
+// panel that glows keeps the panel's light at 0, and at a half has half of what the two send each other. `changes`: how it glows.
+TEST(Lights, AFillsNumberIsForWhatSurfacesSendOnAndNotForAGlowItself) {
+  for (const bool changes : {false, true}) {
+    std::map<double, double> at;
+    std::string where;
+    for (const double much : {0., .5, 1.}) {
+      Package s;
+      s.camera();
+      s.base(1, P::Translation, constant({0, 0, .8}));  // between the two
+      const auto floor = s.mesh(0), panel = s.mesh(0);
+      s.base(floor, P::Scale, constant({4, 4, 1}));
+      s.base(panel, P::Translation, constant({0, 0, 1})), s.base(panel, P::Scale, constant({3, 3, 1}));
+      for (const auto n : {floor, panel}) s.base(n, P::BaseColor, constant({.8, .8, .8})), s.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+      s.base(panel, P::Emission, constant({1, 1, 1}));
+      automatic(s);
+      s.base(std::uint32_t(s.pkg->composition->nodes.size() - 1), P::Illuminance, constant({much}));
+      const auto time = s.frames(4);
+      s.t().root = time;
+      if (changes) s.tween(panel, P::Emission, time, constant({1, 1, 1}), constant({1, 1, 1}));
+      const auto b = build(s);
+      ASSERT_TRUE(b) << (b ? "" : refusal(s));
+      const auto bytes = frame(*b);
+      const auto* sent = root(bytes).tier1()->sent();
+      ASSERT_TRUE(sent) << much;
+      for (const double x : {-.4, 0., .4}) at[much] += sent_at(*sent, {x, .1, 0}, {0, 0, 1})[1] / 3;
+      for (std::uint32_t k = 0; k < sent->places()->size(); ++k)
+        where += std::to_string(much) + ": " + std::to_string(sent->places()->Get(k)->z()) + " has " + std::to_string(sent->values()->Get(k * 15 + 5)) + " " + std::to_string(sent->values()->Get(k * 15 + 8)) + "\n";
+    }
+    EXPECT_GT(at[0], .3) << changes;
+    EXPECT_GT(at[1], 1.15 * at[0]) << changes << "\n" << where;
+    EXPECT_NEAR(at[.5], (at[0] + at[1]) / 2, .04 * at[1]) << changes;
   }
 }
 

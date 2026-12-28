@@ -20,6 +20,7 @@
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/eval/watch.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/eval/view_scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
@@ -458,12 +459,12 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
     if (const auto* s = nodes->Get(i)->kind_as_Surface(); s && !ink(*nodes->Get(i))) surface = true, caster = s->casts_shadows();
   if (!surface) return {};
   bool fill = false;
-  for (const schema::Node* n : *nodes)
-    if (const auto* l = n->kind_as_Light()) fill = fill || l->kind() == schema::LightKind::Fill;
+  for (std::uint32_t i = 0; i < nodes->size(); ++i)
+    if (const auto* l = nodes->Get(i)->kind_as_Light()) fill = fill || (l->kind() == schema::LightKind::Fill && !eval::fill_of_none(package, i));
   for (std::uint32_t i = 0; i < nodes->size(); ++i) {
     const schema::Node& n = *nodes->Get(i);
     const schema::Light* l = n.kind_as_Light();
-    if (!l) continue;
+    if (!l || eval::fill_of_none(package, i)) continue;
     const bool sun = l->kind() == schema::LightKind::Directional, lamps = ir::is_lamp(l->kind());
     const char* what = !lamps ? (fill || l->casts_shadows() ? " is light from all round, darker where things stand in its way" : nullptr)
                        : caster && l->casts_shadows() ? " is a lamp that casts shadows"

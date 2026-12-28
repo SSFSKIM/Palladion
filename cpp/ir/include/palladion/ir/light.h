@@ -76,7 +76,8 @@ struct SkyValue {
   float apart = 0;
 };
 
-/// A fill's light at one step: the same scene-linear radiance on all sides. `mirrored` and `apart` as the sky's.
+/// A fill's light at one step: the same scene-linear radiance on all sides. `mirrored` and `apart` as the sky's; `apart` 2: what
+/// matte surfaces get of it is in the SentValue, `color` is 0, and `mirrored` is what a way in the open shows.
 struct FillValue {
   std::array<float, 3> color{}, mirrored{};
   float apart = 0;

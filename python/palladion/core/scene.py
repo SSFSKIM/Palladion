@@ -148,7 +148,7 @@ class Scene:
         self.reflections = mirrored.said(reflections)  # what polished things mirror where nothing stands; True: what the scene has by itself
         self.film_light: str | None = None  # its film's, which it has where it states neither that nor a lamp
         self.clean = False  # whether it is mathematics on a bare page, whose light is even
-        self.fill_light = None if fill_light is None else float(fill_light)  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
+        self.fill_light = None if fill_light is None else float(fill_light)  # None: `lighting.DEFAULT_FILL`'s, beside lights of the author's own
         self.default_lights = bool(default_lights)  # `lighting.default_lamps` where no Light is stated
         self.default_camera = None  # `f(tree)`: the camera to write for a tree of 3D content without one, or None
         self._default_lamps: list[N.Node] | None = None  # with that camera, once settled (`settle_light`)

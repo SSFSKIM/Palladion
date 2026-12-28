@@ -91,15 +91,14 @@ def room_of(n: N.Node) -> N.Node | None:
     return n
 
 
-# Whether a scene that states a lamp, and nothing from all round, gets an automatic fill: with the renderers' first
-# drawing of one, since the build refuses what none draws.
-DEFAULT_FILL = False
-# Whether a sun or a rectangle that says nothing about shadows casts them. It turns on together with DEFAULT_FILL, which
-# lights what then lies in shadow; until then a lamp casts where it states `casts_shadows=True`.
+# Whether surfaces send light on in a scene that states lights of its own and says nothing about it: an automatic fill of 1 is
+# written, but where the author states a fill, which says what comes from all round, where the scene is mathematics on a bare page,
+# or where a surface gives back more than it gets (`_brighter_than_white`).
+DEFAULT_FILL = True
+# Whether a sun or a rectangle that says nothing about shadows casts them; until then it casts where it states `casts_shadows=True`.
 DEFAULT_SHADOWS = False
-# And whether a sky or an environment that says nothing about shadows does. It is judged by itself: a scene whose camera and
-# things move all the time pays for it in every frame.
-DEFAULT_SKY_SHADOWS = False
+# And whether a sky or an environment that says nothing about shadows does.
+DEFAULT_SKY_SHADOWS = True
 
 
 def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
@@ -125,9 +124,10 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     it holds nothing that light falls on. Those of the set `named` (`default_light.SETS`), whatever lamps are stated beside
     them, but nothing from all round where that is stated. With none named, and no lamp of any kind stated, shown or not, those
     of `film`, else `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones, and with a figure in it
-    `default_light.WITH_A_FIGURE`'s; beside a stated one an automatic fill at the most (DEFAULT_FILL, or where every one is a
-    `P.Lamp`, or where `fill` asks for it). `fill` is how many times as strong what comes from all round is, None as it is;
-    beside a stated sky, environment or fill, which stay as they are, how much of their light and the lamps' surfaces send on.
+    `default_light.WITH_A_FIGURE`'s. `fill`, or None where the scene doesn't say it, multiplies what surfaces send on and what comes
+    from all round with a set: the automatic fill that is written holds the number, 0 as well, whatever is stated beside it. With no
+    word there is one of 1 beside a set's lamps, of 0 beside those of a set that sends nothing on, and beside the author's own lights as
+    DEFAULT_FILL says; beside a stated fill none, which says nothing about it.
     `reflections`: what polished things mirror where nothing stands (`reflections.SAID`, or a light of its own), True for what the
     scene has by itself, before its `background`; with `any_lamps` False these alone. `frames()`: where the intervals of the
     timeline lie and how long it is, in seconds."""
@@ -145,28 +145,47 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     if not any_lamps:
         return mirrored()
     lit = first_lit(order)
-    sent = []  # what surfaces send on, by as much as is said for it
-    if stated - LAMPS and fill is not None and lit is not None:
-        sent = [N.Light(kind="fill", key=KEY + "fill")]
-        sent[0].illuminance, sent[0].site = fill, lit.site
-    if named is not None or not stated:
-        what = _set_of(order, named, film, clean)
-        out = default_light.lamps(order, what, frames, around=not stated - LAMPS)
-        out += [*sent, *mirrored(what)]
-        if fill is None or sent:
-            return out
-        around = (fb.LightKind.Fill, fb.LightKind.Sky)  # a set's own sky is light from all round as well
-        for n in out:
-            if n.light_kind in around:
-                n.illuminance = n.illuminance * fill
-        return out if fill != 0 else [n for n in out if n.light_kind not in around]
-    if not _fills(order, fill) or stated - LAMPS or lit is None:
-        return [*sent, *mirrored()]
-    automatic = N.Light(kind="fill", key=KEY + "fill")
+    said = any(n.automatic for n, _ in order if isinstance(n, N.Light))  # by an automatic fill of the scene's own
+
+    def sent(what=None) -> list[N.Node]:
+        if said or lit is None or (much := _sent(order, what, fill, clean)) is None:
+            return []
+        automatic = N.Light(kind="fill", key=KEY + "sent")
+        automatic.illuminance, automatic.site = much, lit.site
+        return [automatic]
+
+    if named is None and stated:
+        return [*sent(), *mirrored()]
+    what = _set_of(order, named, film, clean)
+    out = default_light.lamps(order, what, frames, around=not stated - LAMPS and fill != 0)
+    for n in out:
+        if fill is not None and n.light_kind in (fb.LightKind.Fill, fb.LightKind.Sky):  # a set's own sky is light from all round as well
+            n.illuminance = n.illuminance * fill
+    return [*out, *sent(what), *mirrored(what)]
+
+
+def _sent(order: list[tuple[N.Node, int]], what, fill: float | None, clean: bool) -> float | None:
+    """How many times as much as it is counts what surfaces send on, by the lamps of the set `what` or, with None, by stated ones
+    alone; or None where nothing is said about it."""
     if fill is not None:
-        automatic.illuminance = fill
-    automatic.site = lit.site
-    return [automatic, *mirrored()]
+        return fill
+    lights = [n for n, _ in order if isinstance(n, N.Light)]
+    if what is not None and not what.sent:
+        return 0.0
+    if any(n.light_kind == fb.LightKind.Fill for n in lights):
+        return None
+    if what is not None or all(n.filled for n in lights):  # each a `P.Lamp`
+        return 1.0
+    if not DEFAULT_FILL or _brighter_than_white(order):
+        return None
+    return 0.0 if clean else 1.0
+
+
+def _brighter_than_white(order: list[tuple[N.Node, int]]) -> bool:
+    """Whether a surface in light states a colour that gives back more than all it gets: a way to draw light that the author has worked
+    out by himself, which would grow with every surface that it goes on to."""
+    return any(isinstance(v, (int, float)) and v > 1.01 for n, _ in order if isinstance(n, N.Surface) and n.domain != fb.RadiometricDomain.DisplayReferred
+               for v in n.base("base_color"))
 
 
 def _set_of(order: list[tuple[N.Node, int]], named: str | None, film: str | None, clean: bool):
@@ -174,11 +193,6 @@ def _set_of(order: list[tuple[N.Node, int]], named: str | None, film: str | None
 
     figure = any(n.KIND == fb.NodeKind.Rig for n, _ in order)
     return default_light.SETS[named or film or ("clean" if clean else default_light.WITH_A_FIGURE if figure else default_light.DEFAULT)]
-
-
-def _fills(order: list[tuple[N.Node, int]], fill: float | None) -> bool:
-    """Whether a scene that states a lamp, and nothing from all round, gets an automatic fill."""
-    return DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0
 
 
 def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: str | None = None, film: str | None = None,
@@ -198,12 +212,8 @@ def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: 
         return True
     if not defaults:
         return False
-    if stated - LAMPS and fill is not None:
-        return True
-    if named is None and stated:
-        return not stated - LAMPS and _fills(order, fill)
-    what = _set_of(order, named, film, clean)
-    return not stated - LAMPS and (what.sent and fill != 0 or what.sky is not None)
+    what = None if named is None and stated else _set_of(order, named, film, clean)
+    return bool(_sent(order, what, fill, clean)) or what is not None and what.sky is not None and not stated - LAMPS
 
 
 def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:

@@ -200,7 +200,8 @@ static_assert(sizeof(Lamps) == 336);
 double put_lamps(const scene::Scene3& s, U step, const std::array<double, 3>& middle, Lamps& to) {
   const Chosen lamps = chosen(s, step);
   const auto& sky = s.sky.at(step);
-  const auto& fill = s.fill.at(step);
+  const ir::FillValue& of = s.fill.at(step);
+  const auto& fill = of.apart == 2 ? of.mirrored : of.color;
   struct Of {
     std::array<double, 3> at{}, way{}, light{};
     double area = 0;
@@ -239,7 +240,7 @@ double put_lamps(const scene::Scene3& s, U step, const std::array<double, 3>& mi
   }
   double most = 0;
   const auto take = [&](const auto& v, double by = 1) { for (const auto x : v) most = std::max(most, double(x) * by); };
-  take(sky.overhead), take(sky.horizon), take(sky.ground), take(fill.color);
+  take(sky.overhead), take(sky.horizon), take(sky.ground), take(fill);
   for (const Of& o : suns) take(o.light);
   for (const Of& o : panels) {  // where the nearest of the clouds stands
     double near = INFINITY;
@@ -257,7 +258,7 @@ double put_lamps(const scene::Scene3& s, U step, const std::array<double, 3>& mi
   };
   to = {};
   for (std::size_t c = 0; c < 3; ++c)
-    to.overhead[c] = float(sky.overhead[c] / most), to.horizon[c] = float(sky.horizon[c] / most), to.ground[c] = float(sky.ground[c] / most), to.fill[c] = float(fill.color[c] / most), to.lean[c] = 0;
+    to.overhead[c] = float(sky.overhead[c] / most), to.horizon[c] = float(sky.horizon[c] / most), to.ground[c] = float(sky.ground[c] / most), to.fill[c] = float(fill[c] / most), to.lean[c] = 0;
   to.suns = U(suns.size()), to.panels = U(panels.size());
   for (std::size_t k = 0; k < suns.size(); ++k) put(to.sun_at[k], suns[k].at, 1, 0), put(to.sun_light[k], suns[k].light, 1 / most, 0);
   for (std::size_t k = 0; k < panels.size(); ++k) put(to.panel_at[k], panels[k].at, 1, panels[k].area), put(to.panel_way[k], panels[k].way, 1, panels[k].sides), put(to.panel_light[k], panels[k].light, 1 / most, panels[k].inner);

@@ -2545,7 +2545,7 @@ class Surface(Node):
 
     `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
     `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen. So it is
-    too in a scene whose lights all throw no shadows (GLOW_LIGHTS_NOTHING): where one of them throws some, or none is stated, it lights others.
+    too in a flat scene, `fill_light=0` and lights that all throw no shadows (GLOW_LIGHTS_NOTHING).
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's
@@ -3018,9 +3018,8 @@ class Light(Node):
 
     A scene has one sky or environments, and one fill. `casts_shadows=True`: what a sun or a rectangle lights has
     shadows, on the machines that draw them; False: it has none. Of a sky or an environment: things darken what they
-    shut it out from, corners, the ground under a table, a room; without it, it arrives everywhere, but for a scene with
-    a fill, where both are darkened. Not stated, no light has shadows today (`lighting.DEFAULT_SHADOWS`,
-    `DEFAULT_SKY_SHADOWS`)."""
+    shut it out from, corners, the ground under a table, a room, and False: it arrives everywhere. Not stated, a sky has
+    shadows (`lighting.DEFAULT_SKY_SHADOWS`), and a lamp has none today (`DEFAULT_SHADOWS`)."""
 
     KIND = fb.NodeKind.Light
     NAMES = ("stands_in", "only", "exclude", "casters")

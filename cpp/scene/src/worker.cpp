@@ -1042,9 +1042,12 @@ Worker::StateParts Worker::state_parts() const {
 namespace {
 
 /// Whether light from all round falls on anything of the frame that things darken. Such light has a fill in it, or what
-/// those things send on (eval's frame_light.h). A sky or an environment that casts no shadows arrives whole without either.
+/// those things send on (eval's frame_light.h), or is of a sky that casts shadows: one that casts none arrives whole. Or something is
+/// polished: what stands about it is seen in it, whatever light there is; in a flat scene (AroundTimes::flat), as clean mathematics is, in
+/// metals alone.
 bool lit_around(const OpenedScene::Impl& o, const Scene3& s) {
-  return (!s.fill.dark() || !s.sent.places.empty() || (!s.sky.dark() && o.around->times(o).sky_casts())) &&
+  return (!s.fill.dark() || !s.sent.places.empty() || (!s.sky.dark() && o.around->times(o).sky()) ||
+          ((!s.lamps.empty() || !s.sky.dark()) && may_mirror(s, !o.around->times(o).flat(), o.around->times(o).flat()))) &&
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 

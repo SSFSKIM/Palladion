@@ -938,6 +938,9 @@ class SentLightOf(object):
     Glow = 4
     Even = 5
     Shine = 6
+    Around = 7
+    GlowOn = 8
+    ShineOn = 9
 
 
 # What a field of a shader's Params holds.
@@ -10293,8 +10296,8 @@ class Light(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
-    # Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
-    # in any case beside a Fill, which holds true.
+    # Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, and else
+    # all of it arrives at what is matte. A Fill holds true.
     # Light
     def CastsShadows(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))

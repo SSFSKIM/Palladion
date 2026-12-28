@@ -4091,9 +4091,7 @@ void Writer::tier1_opening(const Scene& s0) {
   // transforms in it, which `s0` may not have (Varies::opening_steps): it is taken at the first step (tier1_first).
   // Nothing of it changes in the frame.
   scene3_ = std::make_shared<Scene3>();
-  boxes_ = std::ranges::any_of(o_.lights, [&](std::uint32_t i) {
-    return !ir::is_lamp(prep(i).light) || prep(i).stands_in >= 0;
-  }) || !e_.lamp_reach.sort.empty() || e_.sent;  // what surfaces send on is asked all round (worker.cpp lit_around), of a scene without a light too
+  boxes_ = !o_.lights.empty() || !e_.lamp_reach.sort.empty() || e_.sent;  // what surfaces send on and mirror is asked all round (worker.cpp lit_around), of a scene without a light too
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
     if (shares_run3(x)) {

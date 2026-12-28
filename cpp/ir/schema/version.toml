@@ -135,6 +135,7 @@
 # 87: triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
 #     And of what stands so close that far copies may be fewer and larger: Copies.thins.
 #     And clear solids: Surface.clear (ClearBody).
-#     And a window far away: Light.width and Light.height of a Directional, in radians.
+#     And a window far away: Light.width and Light.height of a Directional, in radians. A Fill's light in the colour of what
+#     stands about, measured: SentLightOf.Around; and of what glows, apart, what surfaces send on: GlowOn, ShineOn.
 version = 87
-fingerprint = "d4f9cabeab5b4a03c60354b2bff8ca8942791ad17b2ab7ae64bf197baf47452a"
+fingerprint = "c771c130e7ae90d5fed1f8333f313f6327b2050a276b59b49de957f7f500a775"

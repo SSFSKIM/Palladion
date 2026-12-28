@@ -662,14 +662,15 @@ bool shows_ink(const eval::EvaluatedNode& e) {
 }
 /// Lays what the package's surfaces send on (SentLight) into `world` at an instant: `given` is the light of each lamp by its
 /// node, lux or lumens times its colour; `scale` how much of the lamps' and the sky's counts; `far` comes evenly from far off.
-void sent_on(World& world, const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& now, const std::vector<eval::EvaluatedNode>& then,
+/// Whether what a surface gets of the stated fills is among it, which `world` then has no more of.
+bool sent_on(World& world, const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& now, const std::vector<eval::EvaluatedNode>& then,
              const std::map<std::uint32_t, Vec>& given, double scale, const Vec& far) {
   std::string error;
   const auto sent = eval::held_sent_light(package, error);
   if (!error.empty()) throw std::runtime_error(error);
   if (!sent || sent->places.empty()) {
     world.fill.radiance += far * scale;
-    return;
+    return false;
   }
   world.fill.reach = sent->near;
   // The numbers are of light over Rec. 2020's primaries.
@@ -677,6 +678,7 @@ void sent_on(World& world, const ir::Container& package, const eval::SceneEvalua
   const std::array<Vec, 3> sky = world.sky.as_three();
   const auto [one, next, share] = sent->between(evaluator.grid(), now.time);
   std::vector<Fill::Sent> sums(sent->places.size());
+  bool around = false;
   for (std::size_t l = 0; l < sent->lights.size(); ++l) {
     using Of = eval::SentLight::Of;
     const auto [of, node] = sent->lights[l];
@@ -687,9 +689,11 @@ void sent_on(World& world, const ir::Container& package, const eval::SceneEvalua
     else if (of == Of::Ground) much = sky[2] * scale;
     else if (of == Of::Even) much = far * scale;
     else if (of == Of::Glow) much = {1, 1, 1};
-    else if (of == Of::Shine) much = then[node].visible ? lit_in(world.primaries, vec(then[node][PropertyId::Emission])) : Vec{};
+    else if (of == Of::GlowOn) much = Vec{1, 1, 1} * scale;
+    else if (of == Of::Shine || of == Of::ShineOn) much = then[node].visible ? lit_in(world.primaries, vec(then[node][PropertyId::Emission])) * (of == Of::Shine ? 1 : scale) : Vec{};
+    else if (of == Of::Around) much = world.fill.radiance, around = true;
     else throw std::runtime_error("light sent on of a light that this renderer does not know");
-    if (srgb && of != Of::Glow) much = to_rec2020(much);
+    if (srgb && of != Of::Glow && of != Of::GlowOn) much = to_rec2020(much);
     const std::array<double, 3> by{much.x, much.y, much.z};
     for (std::size_t p = 0; p < sums.size(); ++p)
       for (std::size_t c = 0; c < 3; ++c)
@@ -704,6 +708,8 @@ void sent_on(World& world, const ir::Container& package, const eval::SceneEvalua
     const auto& at = sent->places[p];
     world.fill.places.push_back({{at[0], at[1], at[2]}, sent->reaches[p], sums[p]});
   }
+  if (around) world.fill.radiance = {};
+  return around;
 }
 
 }  // namespace
@@ -1964,8 +1970,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     for (Sky* sky : {&world.sky, &sky_mirrored}) sky->overhead += far, sky->horizon += far, sky->ground += far;
   } else {
     const Vec stated_light = world.fill.radiance;
-    sent_on(world, package, evaluator, now, then, given, scale, far);
-    fill_mirrored += world.fill.radiance - stated_light;
+    if (sent_on(world, package, evaluator, now, then, given, scale, far)) weighed = true;  // what is mirrored of a fill is as it was stated
+    else fill_mirrored += world.fill.radiance - stated_light;
     // A sky that casts nothing is everywhere, while nothing else comes from all round.
     const auto shines = [](const Fill::Place& p) { return p.sent != Fill::Sent{}; };
     world.sky_kept_off = casts || largest(world.fill.radiance) > 0 || largest(fill_mirrored) > 0 || std::any_of(world.fill.places.begin(), world.fill.places.end(), shines);
