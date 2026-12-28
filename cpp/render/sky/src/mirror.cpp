@@ -110,7 +110,7 @@ constexpr U kLit = 4;                                       // the word of it wh
 // From these widths of a lobe on, of a metal and of what is none, what a thing that a ray has met mirrors is the mean of what arrives there (mirror.slang's).
 constexpr float kNarrow = .15f, kWide = .3f, kWidePlain = .25f;
 // Whether a surface of any roughness asks; else those up to the same widths.
-constexpr bool kEvery = false;
+constexpr bool kEvery = true;
 
 // Whether a record asks another view's before it sends rays.
 bool asks_first(const Node& n) { return n.kind->id == kMirrorRays && !n.inputs[Told].empty(); }
