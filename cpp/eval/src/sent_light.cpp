@@ -363,7 +363,7 @@ class Gatherer {
       Instant before;
       const auto next = [&](std::size_t k, const EvaluatedScene& scene) {
         Instant now = watch.at(std::int64_t(from + k) - 1, scene);
-        if (k) changes.push_back(change(before, now));
+        if (k) changes.push_back(watch.change(before, now));
         before = std::move(now);
       };
       if (whole || !e_.domains.empty())  // with time of their own what stands still is not known

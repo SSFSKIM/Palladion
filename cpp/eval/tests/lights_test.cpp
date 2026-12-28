@@ -543,6 +543,34 @@ TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
   EXPECT_EQ(kept.counts().watches, 4u);
 }
 
+// How far a camera goes counts against how far away the things are that it sees: over a wide scene one that flies half a metre a frame goes
+// evenly, and one that is suddenly ten metres on is a cut.
+TEST(SceneWatch, ACameraThatFliesFastOverAWideSceneStillCuts) {
+  using Jumps = std::vector<std::int64_t>;
+  const auto made = [](double leaps) {
+    Package s;
+    const auto eye = s.camera();
+    const auto cut = select(lt(s.b.time() * 60.0, s.b.constant(32 - .5)), s.b.constant(0), s.b.constant(leaps));
+    s.base(eye, P::Translation, expr({(s.b.time() * 30.0 + cut).id, s.b.constant(0).id, s.b.constant(60).id}));
+    for (const double x : {-20., 0., 20., 40.}) {
+      const auto n = s.mesh(0);
+      s.base(n, P::Translation, constant({x, 0, 1})), s.base(n, P::Scale, constant({8, 8, 8}));
+    }
+    s.t().root = s.frames(80);
+    s.light();
+    return build(s);
+  };
+  for (const double leaps : {0., 10.}) {
+    const auto b = made(leaps);
+    ASSERT_TRUE(b);
+    const Jumps cuts = leaps > 0 ? Jumps{32} : Jumps{};
+    const auto held = jumps(*b->container->package());
+    EXPECT_EQ(Jumps(held.begin(), held.end()), cuts);
+    EXPECT_EQ(watch_scene(*b->container, 2).jumps, cuts);                             // with the bodies
+    EXPECT_EQ(watch_scene(*b->container, 2, {}, nullptr, nullptr, true).jumps, cuts);  // and by the camera and the lights alone
+  }
+}
+
 // A view through another camera goes by that camera's cuts and not by the film's, and the film not by its.
 TEST(SceneWatch, AViewHasTheJumpsOfItsOwnCamera) {
   using Jumps = std::vector<std::int64_t>;
