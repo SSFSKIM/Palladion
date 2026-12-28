@@ -610,7 +610,12 @@ float3 lampsBy(Met m, uint draw, uint moment, inout Numbers u) {
         if (!hasLamp(mine, k)) continue;
         const LampLight one = lampLight<kLitLamps>(m.s, lobe, lamps()[k]);
         if (one.cosine <= 0.0) continue;
-        const float3 all = one.diffusePart();
+        float3 all = one.diffusePart();
+        if (STUDY(6)) {  // by the lamp's angle: a rough floor in a low sun mirrors several times what it does seen from above
+            Scattering from = m.s;
+            from.nv = clamp(one.cosine, 1e-3, 1.0);
+            all *= sendsOnBy(lobeOf(from)) / max(lobe.matte, 1e-6);
+        }
         const float weighs = dot(all, float3(1));
         if (weighs <= 0.0) continue;
         sum += weighs;
