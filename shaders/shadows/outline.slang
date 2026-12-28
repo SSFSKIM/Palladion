@@ -647,6 +647,10 @@ float drawnOn(uint2 id) {
     return saturate(sqrt(least) / kGivesWay);
 }
 
+// An outline foretells every ray where it is right. Where it is wrong of more than this part of the rays about a place, it runs where
+// nothing stands, and there it gives way to them too.
+static const float kWrong = .08;
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
@@ -860,7 +864,7 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             const Seen o = seenFrom(about, j, float2(p) + s.place);
             if (!(o.trust > 0.0) || !everFaces(f, j, spot)) continue;
             if (!gathered) less = gatherLess<true>(p, m, width * along[1] / side.y, false, known), gathered = true;
-            result[j] = lerp(result[j], saturate(partBy(o, castLamp(f, kMoments / 2u, j), spot) + less[j]), saturate(o.trust) * on);
+            result[j] = lerp(result[j], saturate(partBy(o, castLamp(f, kMoments / 2u, j), spot) + less[j]), saturate(o.trust) * on * saturate(2.0 - abs(less[j]) / kWrong));
         }
         keepLight(p, s.index, packLight(result, kept >> 30));
     }
