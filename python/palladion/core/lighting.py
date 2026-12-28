@@ -176,7 +176,7 @@ def _brighter_than_white(order: list[tuple[N.Node, int]]) -> bool:
     """Whether a surface in light states a colour that gives back more than all it gets: a way to draw light that the author has worked
     out by himself, which would grow with every surface that it goes on to."""
     return any(isinstance(v, (int, float)) and v > 1.01 for n, _ in order if isinstance(n, N.Surface) and n.domain != fb.RadiometricDomain.DisplayReferred
-               for v in (n.base("base_color") or ()))
+               for v in n.base("base_color"))
 
 
 def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:

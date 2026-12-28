@@ -224,7 +224,7 @@ def test_a_films_light_is_that_of_the_scenes_that_state_none(bench):
     p = bench.python(script, "--out", out)
     assert p.returncode == 0, p.stderr
     got = {s["name"]: lights(out / s["package"]) for s in film_of(out)["shots"]}
-    assert "sky" in got["plain"] and "lamp" in got["named"] and got["lamp"] == ["own"] and got["dark"] == []
+    assert "sky" in got["plain"] and "lamp" in got["named"] and got["lamp"] == ["own", "sent"] and got["dark"] == []
     p = bench.python(script, "--scene", "plain", "--out", out / "one")
     assert p.returncode == 0 and lights(next((out / "one").glob("*.pldn"))) == got["plain"], p.stderr
     with pytest.raises(ValueError, match="'evening', a low sun"):

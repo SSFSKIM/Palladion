@@ -37,11 +37,11 @@ def test_a_picture_lights_as_much_as_a_scene_that_says_nothing_and_its_sun_is_a_
     assert np.allclose(cap[:3], 3**-.5, atol=.01) and sun.node.casts_shadows
     scene = P.Scene(sky=sky)
     scene.add(P.Sphere())
-    of_sky, of_sun = lights(scene)
+    of_sky, of_sun, _ = lights(scene)  # and what surfaces send on
     assert of_sky.Kind() == fb.LightKind.Environment and of_sky.CapsLength() == 1 and not of_sky.Unseen()
     assert of_sun.Kind() == fb.LightKind.Directional and scene.sky is sky
     sky.remove(sun)
-    assert len(lights(scene)) == 1 and lights(scene)[0].CapsLength() == 1  # it stays in the picture, and out of the light
+    assert len(lights(scene)) == 2 and lights(scene)[0].CapsLength() == 1  # it stays in the picture, and out of the light
 
 
 def test_a_sun_brighter_than_a_half_holds_is_kept_whole():
@@ -82,8 +82,8 @@ def _tracks(scene):
 def test_a_colour_is_a_clear_sky():
     scene = P.Scene(sky="#9db8d8")
     scene.add(P.Box())
-    (only,) = lights(scene)
-    assert only.Kind() == fb.LightKind.Sky and scene.sky.strength == pytest.approx(1)
+    only, sent = lights(scene)
+    assert only.Kind() == fb.LightKind.Sky and sent.Automatic() and scene.sky.strength == pytest.approx(1)
 
 
 @pytest.mark.parametrize("ending, depth", [("exr", "gbrpf32le"), ("hdr", "gbrpf32le")])

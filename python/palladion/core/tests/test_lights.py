@@ -72,14 +72,14 @@ def test_a_ball_holds_its_size_its_cone_and_what_it_stands_in():
     s = Scene()
     s.add(floor, glass, lamp)
     c = package(s).Composition()
-    n, = (n for n in map(c.Nodes, range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light)
+    n, _ = (n for n in map(c.Nodes, range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light)  # and what surfaces send on
     t = fb.Light()
     t.Init(n.Kind().Bytes, n.Kind().Pos)
     assert t.Kind() == fb.LightKind.Ball and c.Nodes(t.StandsIn()).Key() == b"glass"
     got = constants(n)
     assert [got[k] for k in (fb.PropertyId.LampRadius, fb.PropertyId.ConeAngle, fb.PropertyId.ConeSoftness, fb.PropertyId.Power)] == [
         (0.05,), (1.2,), (0.3,), (400,)]
-    (plain, n), = written(surface(), Light(kind="ball"))
+    (plain, n), _ = written(surface(), Light(kind="ball"))
     assert plain.StandsIn() == 0xFFFFFFFF and not constants(n).keys() & {fb.PropertyId.LampRadius, fb.PropertyId.ConeAngle}
 
 
@@ -87,7 +87,7 @@ def test_a_ball_aimed_at_a_point_gives_it_the_light_asked_for():
     lamp = Light(kind="ball", radius=0.1, cone=0.5)
     lamp.translation = (0, 0, 3)
     lamp.aim((0, 4, 0), illuminance=20)
-    (_, n), = written(surface(), lamp)
+    (_, n), _ = written(surface(), lamp)
     assert constants(n)[fb.PropertyId.Power] == pytest.approx((20 * 4 * math.pi * 25,))
 
 
@@ -242,7 +242,7 @@ def test_a_sky_of_one_blue_is_paler_at_the_horizon_and_dim_below_and_follows_it(
     assert np.ptp(horizon) < np.ptp(over) / 2 and light(horizon) > 1.5 * light(over)
     assert light(ground) < light(over) and ground.max() - ground.min() < np.ptp(over) / 2
     assert horizon.argmax() == ground.argmax() == 2  # blue still
-    (_, node), = written(surface(), sky)
+    (_, node), _ = written(surface(), sky)
     held = constants(node)
     assert held[fb.PropertyId.HorizonColor] == pytest.approx(tuple(horizon))
     assert held[fb.PropertyId.GroundColor] == pytest.approx(tuple(ground))
@@ -496,9 +496,7 @@ def test_a_frame_alone_reads_the_surfaces_of_the_whole_scene():
     assert len(one) < len(whole) and fill(one) == fill(whole) and fill(whole)[0] == pytest.approx(41)
 
 
-def test_no_fill_is_added_until_one_is_drawn_and_a_scene_can_do_without():
-    lamp = lambda **kw: [t.Kind() for t, _ in written(surface(), Light(), **kw)]
-    assert lamp() == [fb.LightKind.Directional]
+def test_how_much_is_sent_on_is_a_number_from_0():
     for no in (-1, "white", True, math.nan):
         with pytest.raises(ValueError, match="1 as it is and 0 for none"):
             Scene(fill_light=no)
@@ -590,8 +588,8 @@ def test_a_lamp_is_for_some_things_alone():
             t = fb.Light()
             t.Init(n.Kind().Bytes, n.Kind().Pos)
             got.append((things(t.Lights()), things(t.Casts()), t.CastsShadows()))
-    assert got[-6:] == [(([group], []), None, Light(only=her).casts_shadows), (([], [last]), None, Light().casts_shadows),
-                        (([group], []), ([], []), True), (([group, last], []), ([last], []), True), (None, None, True), (([group], []), None, False)]
+    assert got[-7:] == [(([group], []), None, Light(only=her).casts_shadows), (([], [last]), None, Light().casts_shadows),
+                        (([group], []), ([], []), True), (([group, last], []), ([last], []), True), (None, None, True), (([group], []), None, False), (None, None, True)]  # and what surfaces send on
 
 
 @pytest.mark.parametrize("make, says", [

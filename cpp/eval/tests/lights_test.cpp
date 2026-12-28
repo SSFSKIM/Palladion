@@ -363,7 +363,7 @@ TEST(Lights, AFillsNumberIsForWhatSurfacesSendOnAndNotForAGlowItself) {
       for (std::uint32_t k = 0; k < sent->places()->size(); ++k) {
         const S::Vec3f& p = *sent->places()->Get(k);
         where += " (" + std::to_string(p.x()) + ", " + std::to_string(p.y()) + ", " + std::to_string(p.z()) + ")";
-        if (std::fabs(p.z() + .8) < .1) sum += double(sent->values()->Get(k * 15)) + double(sent->values()->Get(k * 15 + 3)), ++floors;
+        if (std::fabs(p.z()) < .1) sum += double(sent->values()->Get(k * 15)) + double(sent->values()->Get(k * 15 + 3)), ++floors;
       }
       ASSERT_GT(floors, 0) << where;
       at[much] = sum / floors;
