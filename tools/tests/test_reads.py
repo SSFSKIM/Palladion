@@ -187,6 +187,8 @@ def test_the_lines_name_jobs_and_files_there_are_and_a_machine_that_reads_all_co
     ("python/palladion/timeline/tests/lens_audit/record.py", {"unit"}),
     ("python/palladion/tex/tests/measured_structures.json", None),  # a C++ suite's Python reads it too
     ("python/palladion/core/scene.py", None),
+    ("python/palladion_materializer/tests/test_none.py", {"materializer", "materializer-engine", "unit@linux"}),
+    ("python/palladion_materializer/tests/entries.py", None),
     ("tests/reference/scene/world.cpp", {"unit", "unit-sanitize"}), ("tests/reference/paint/CMakeLists.txt", {"unit", "unit-sanitize"}),
     ("tests/reference/CMakeLists.txt", None), ("tools/lib/gate.py", None), ("ci/areas.toml", None), ("shaders/a.slang", None), ("cpp/CLAUDE.md", None),
     ("docs/doperpowers/specs/none.md", set()), ("CLAUDE.md", set()), (".doperpowers/repo-facts.md", set()),
