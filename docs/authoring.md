@@ -1805,10 +1805,10 @@ scene.play(P.Act(hedda, {.2: {"chest": .2}, .75: "sit", 1.1: hedda.pose("sit", {
 
 ```sh
 tools/env python3 -m palladion.library             # all there are, and one picture of them; "old man" or plant lists those alone
-tools/env python3 -m palladion.library nurse       # her page: from all round, near and acting
+tools/env python3 -m palladion.library rain        # her page: from all round, near and acting
 ```
 
-It prints for each what you write: `P.Figure("nurse")` for one that acts ([a solid figure that acts](#a-solid-figure-that-acts)), `P.Model("fern")` for one that stands. The names here are examples; the list has the real ones, and says so while there are none. Open the pictures whose paths it prints before you choose; a name says little. Nothing has to be set up: the files are fetched the first time a script names one, and need no network after that. A name means the same files for good, so a film you finished stays as it is; a better nurse is `nurse-2`. A file or a figure's folder of your own that has the name goes before it.
+It prints for each what you write: `P.Figure("rain")` for one that acts ([a solid figure that acts](#a-solid-figure-that-acts)), `P.Model("fern")` for one that stands. The list grows, and has the names that there are. Open the pictures whose paths it prints before you choose; a name says little. Nothing has to be set up: the files are fetched the first time a script names one, and need no network after that. A name means the same files for good, so a film you finished stays as it is; a better Rain is `rain-2`. A file or a figure's folder of your own that has the name goes before it.
 
 Some licences ask that the end titles name somebody. `P.library.credits()` has the lines, as text, for all that the script has taken by then; an end title in a scene of its own names them, `P.library.credits("nurse", "fern")`.
 
