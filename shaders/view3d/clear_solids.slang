@@ -187,7 +187,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, uint moment) {
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return o;
     o.far = q.CommittedRayT(), o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4(), o.instance = q.CommittedInstanceIndex();
     const uint geometry = q.CommittedGeometryIndex();
-    if (geometry != 0u) { uint* things = words() + g.frame->things; o.draw = things[things[3u * o.draw + 2u] + geometry - 1u]; }
+    if (geometry != 0u) { uint* things = words() + g.frame->things; o.draw = things[things[kThing * o.draw + 2u] + geometry - 1u]; }
     return o;
 }
 // A pixel's place may lie a little past the edge of the triangle that the pixel shows. On that one's plane it is under the next face where the two make a

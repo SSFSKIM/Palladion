@@ -14,6 +14,7 @@
 //   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows. Then after a copied one's Chunk comes an OwnLook, and a
 //                copy met has its own colour, metalness, roughness and glow; without it all have the draw's
 #pragma once
+static const uint kThing = 4u;  // MET_THINGS' words a draw (cpp/render/rays/src/met.cpp)
 #include "../rays/let_by.slang"
 #include "../sky/leaves.slang"
 
@@ -66,7 +67,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
         const uint geometry = q.CommittedGeometryIndex();
         if (geometry != 0u) {
             uint* things = MET_WORDS + MET_THINGS;
-            o.draw = things[things[4u * o.draw + 2u] + geometry - 1u];
+            o.draw = things[things[kThing * o.draw + 2u] + geometry - 1u];
         }
     }
 #ifdef GLASS
@@ -129,13 +130,13 @@ struct MetTriangle {
 };
 Chunk chunkOfHit(Hit h) {
     uint* things = MET_WORDS + MET_THINGS;
-    const uint id = things[4u * h.draw];
-    return id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[4u * h.draw + 1u]);
+    const uint id = things[kThing * h.draw];
+    return id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[kThing * h.draw + 1u]);
 }
 // The look of a thing for who runs no shader.
 Look lookMet(Hit h, Chunk chunk) {
     uint* things = MET_WORDS + MET_THINGS;
-    const uint stands = things[4u * h.draw + 3u];
+    const uint stands = things[kThing * h.draw + 3u];
     if (stands == 0u) return lookOf(chunk);
     float4 of[3];  // words, which lie as they come
     [ForceUnroll] for (uint k = 0u; k < 3u; ++k) of[k] = asfloat(uint4(things[stands + 4u * k], things[stands + 4u * k + 1u], things[stands + 4u * k + 2u], things[stands + 4u * k + 3u]));
@@ -177,7 +178,7 @@ Met metAt(Hit h, float3 from, float3 way, float wide, bool holds = false) {
     Look d = lookMet(h, chunk);
 #ifdef MET_ROWS
     uint* things = MET_WORDS + MET_THINGS;
-    if (things[4u * h.draw] == 0u) wearOwn(d, (OwnLook*)(things + things[4u * h.draw + 1u] + 7u), h.instance);
+    if (things[kThing * h.draw] == 0u) wearOwn(d, (OwnLook*)(things + things[kThing * h.draw + 1u] + 7u), h.instance);
 #endif
     const MetTriangle t = triangleOf(h, chunk);
     const Placed place = t.place;
