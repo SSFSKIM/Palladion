@@ -572,7 +572,8 @@ TEST(SceneShaders, WhatRowsGiveACopysShaderIsAmongItsCalls) {
   const auto calls = shader_calls(*scene, d);
   ASSERT_TRUE(calls && !calls->empty()) << messages(d);
   std::set<float> gains;
-  for (const auto& [c, _] : *calls) {
+  for (const auto& met : *calls) {
+    const auto& c = met.call;
     ASSERT_EQ(c->values.size(), 5u);
     EXPECT_EQ(number(c->values[0]), 5);
     EXPECT_EQ(number(c->values[4]), 7);
