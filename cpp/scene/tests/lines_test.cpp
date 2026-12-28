@@ -334,9 +334,9 @@ TEST(SceneLines, AFramesNameHasAllThatShowsAndNothingElse) {
   const auto d = described(w, 0);
   ASSERT_EQ(d->scene3->lines.size(), 1u);
   const Lines l = d->scene3->lines[0];
-  const auto name = [](const Lines& x, S::Look look = S::Look::Film) { return lines_hash({&x, 1}, look); };
-  std::set<Hash> names{name(l), name(l, S::Look::Vivid)};
-  std::size_t count = 2;
+  const auto name = [](const Lines& x, S::Look look = S::Look::Film, float exposure = 1) { return lines_hash({&x, 1}, look, exposure); };
+  std::set<Hash> names{name(l), name(l, S::Look::Vivid), name(l, S::Look::Film, 2)};
+  std::size_t count = 3;
   const auto changes = [&](const char* what, auto&& change) {
     Lines x = l;
     change(x);

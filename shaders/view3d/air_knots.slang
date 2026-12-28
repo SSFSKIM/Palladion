@@ -31,7 +31,7 @@ struct AirKnot {
     float mixed; uint look;
     __init() { sent = float3(0), left = 1.0, weight = 0.0, open = 0.0, near = 0.0, plain = float3(0), hides = float3(1), mixed = 0.0, look = 0u; }
     uint4 first() { return uint4(packHalf2(sent.r, sent.g), packHalf2(sent.b, left), packHalf2(weight, open), asuint(near)); }
-    uint4 second() { return uint4(packHalf2(plain.r, plain.g), packHalf2(plain.b, hides.r), packHalf2(hides.g, hides.b), packHalf2(mixed, float(look))); }
+    uint4 second() { return uint4(packHalf2(plain.r, plain.g), packHalf2(plain.b, hides.r), packHalf2(hides.g, hides.b), uint(saturate(mixed) * 8191.0 + 0.5) << 3u | (look & 0xffff0007u)); }
 };
 
 // The knots of one part of the shutter at a pixel, and what lies between two of them: evenly by one over the distance. So a texel on an edge, whose nearness is
@@ -57,8 +57,8 @@ struct AirHere {
             red[i] = x.x, green[i] = x.y, blue[i] = y.x, left[i] = y.y, weight[i] = z.x, open[i] = z.y, near[i] = asfloat(a.w);
             if (!wide) continue;
             const uint4 b = k[j * records + 1u];
-            const float2 u = unpackHalf2(b.x), v = unpackHalf2(b.y), w = unpackHalf2(b.z), y1 = unpackHalf2(b.w);
-            mixed[i] = y1.x, look = uint(y1.y + 0.5);
+            const float2 u = unpackHalf2(b.x), v = unpackHalf2(b.y), w = unpackHalf2(b.z);
+            mixed[i] = float(b.w >> 3u & 0x1fffu) / 8191.0, look = b.w & 0xffff0007u;
             plain[0][i] = u.x, plain[1][i] = u.y, plain[2][i] = v.x, hides[0][i] = v.y, hides[1][i] = w.x, hides[2][i] = w.y;
         }
     }

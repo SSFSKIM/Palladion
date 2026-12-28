@@ -1057,6 +1057,8 @@ struct Scene3 {
   std::vector<Lines> lines;
   /// The frame's look, where the view develops light because of them (develops), else Film.
   schema::Look air_look = schema::Look::Film;
+  /// And the finish's exposure, by which that sees its light: else 1.
+  float air_exposure = 1;
   /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at
   /// (moments.h, with_middle).
   bool middle = false;

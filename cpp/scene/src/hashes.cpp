@@ -336,16 +336,16 @@ Hash cloud_shapes_hash(const Scene3& s) {
   return e.done();
 }
 
-Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage) {
+Hash densities_hash(std::span<const Density> all, schema::Look look, float exposure, Bytes* preimage) {
   Encoder e(kDensitiesDomain, preimage);
-  e.u8(std::uint8_t(look)).count(all);
+  e.u8(std::uint8_t(look)).f32(exposure).count(all);
   for (const Density& d : all) put_density(e, d);
   return e.done();
 }
 
-Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage) {
+Hash lines_hash(std::span<const Lines> all, schema::Look look, float exposure, Bytes* preimage) {
   Encoder e(kLinesDomain, preimage);
-  e.u8(std::uint8_t(look)).count(all);
+  e.u8(std::uint8_t(look)).f32(exposure).count(all);
   for (const Lines& l : all) {
     e.hash(l.places ? l.places->hash : Hash{}).present(bool(l.looks));
     if (l.looks) e.hash(l.looks->hash);
@@ -380,8 +380,8 @@ Hash uncut_scene_hash(const Scene3& s, Bytes* preimage) {
     e.u64(steps);
     for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
   }
-  if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look));  // the lights before it say how many hashes are theirs
-  if (!s.lines.empty()) e.hash(lines_hash(s.lines, s.air_look));              // of another domain than the one before
+  if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look, s.air_exposure));  // the lights before it say how many hashes are theirs
+  if (!s.lines.empty()) e.hash(lines_hash(s.lines, s.air_look, s.air_exposure));              // of another domain than the one before
   if (!s.lamps_of.empty()) {
     Encoder of(kDrawLampsDomain);
     of.count(s.draw_lamps);
