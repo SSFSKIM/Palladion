@@ -15,16 +15,21 @@ ACCESS, SECRET, TRIPO_KEY = "hi-access", "hi-secret", "tr-key"
 
 
 class FakeServices(_Server):
-    """``mesh``: what each job gives. ``once``: {what goes wrong: how often, or the answer that is given once}; ``faults``: what is so all the time
+    """``mesh``: what each job gives; ``meshes``: what those give that were created first, in their order. ``once``: {what goes wrong: how often, or the answer that is given once}; ``faults``: what is so all the time
     (``credits``: another number that a job took, None for none said; ``credits_once``: it is said the first time that a finished job is asked for; ``echoes``: what every answer repeats, as a careless service would).
     ``jobs``: those that were created, in their order."""
 
     def __init__(self, mesh: bytes):
         super().__init__(Handler)
+        self.meshes: list[bytes] = []
         self.mesh, self.once, self.faults, self.jobs, self.refused, self.links, self.tokens, self.asked, self.running = mesh, {}, {}, [], [], 0, 0, [], False
 
     def env(self) -> dict:
         return {"PALLADION_HI3D_API": self.url + "/open-api/v1", "PALLADION_TRIPO_API": self.url + "/v3", "HI3D_ACCESS_KEY": ACCESS, "HI3D_SECRET_KEY": SECRET, "TRIPO_API_KEY": TRIPO_KEY}
+
+    def mesh_of(self, path: str) -> bytes:
+        n = int(path.split("/")[2])
+        return self.meshes[n] if n < len(self.meshes) else self.mesh
 
     def token(self) -> str:
         return f"token-{self.tokens}-of-some-length"
@@ -119,19 +124,20 @@ class Handler(_Handler):
     def do_GET(self):
         at = urlsplit(self.path)
         if at.path.startswith("/file/"):
+            mesh = self.s.mesh_of(at.path)
             if self.s.met("expired"):
                 return self.reply(403, b"<Error>Request has expired</Error>")
             if self.s.met("cut"):  # it breaks off, as its length says
                 self.send_response(200)
-                self.send_header("Content-Length", str(len(self.s.mesh)))
+                self.send_header("Content-Length", str(len(mesh)))
                 self.end_headers()
-                self.wfile.write(self.s.mesh[:len(self.s.mesh) // 2])
+                self.wfile.write(mesh[:len(mesh) // 2])
                 self.close_connection = True
                 return
             if self.s.met("short"):  # it is shorter than it says itself to be
-                return self.reply(200, self.s.mesh[:len(self.s.mesh) // 2])
+                return self.reply(200, mesh[:len(mesh) // 2])
             assert not self.headers.get("Authorization")
-            return self.reply(200, self.s.mesh)
+            return self.reply(200, mesh)
         if at.path == "/open-api/v1/query-task":
             if self.headers["Authorization"] != f"Bearer {self.s.token()}" or self.s.met("token_ran_out"):
                 return self.reply(200, {"code": 40010001, "msg": "token expired"})
@@ -166,7 +172,7 @@ class Handler(_Handler):
         job["told"] = True
         said = {} if took is None else {"credits_consumed": took}
         self.s.links += 1
-        url = f"{self.s.url}/file/{self.s.links}?signed=secret"
+        url = f"{self.s.url}/file/{self.s.jobs.index(job)}/{self.s.links}?signed=secret"
         if hi:
             return self.reply(200, {"code": 200, "data": {"task_id": id_, "state": "success", **said, "url": url}, "msg": "success"})
         gone = bool(self.s.faults.get("gone"))

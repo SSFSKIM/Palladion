@@ -302,6 +302,29 @@ def test_credits_that_were_seen_once_are_kept_even_by_the_next_run(env, shop, wh
     assert bought(env, m, lock)["outcome"] == "locked" and entry_said(lock)["cost"]["amount"] == {"hi3d": "0.4", "tripo": "0.2"}[who]
 
 
+@both
+def test_credits_that_only_the_finding_of_a_job_was_told_are_kept(env, shop, who):
+    shop.once["lose_reply"], shop.running = 1, True
+    m, lock = env.checkout("a", chain(solid(env, who)))
+    assert bought(env, m, lock)["code"] == UNKNOWN
+    shop.faults.update(credits=20, credits_once=True, busy=0)
+    p = env.cli("resolve", "a/mesh", "--found", shop.jobs[0]["id"], "--by", "owner", "--note", "in the console")
+    assert outcomes(p)["a/mesh"]["outcome"] == "locked" and entry_said(lock)["cost"]["amount"] == {"hi3d": "0.4", "tripo": "0.2"}[who]
+
+
+def test_credits_that_a_job_says_as_it_answers_again_are_kept(env, shop):
+    shop.once["poll"] = (404, {"code": 2001, "message": "The task is not found"})
+    shop.faults.update(credits=20, credits_once=True, busy=0)
+    m, lock = env.checkout("a", chain(solid(env, "tripo")))
+    assert bought(env, m, lock)["outcome"] == "locked" and entry_said(lock)["cost"]["amount"] == "0.2"
+
+
+@pytest.mark.parametrize("header, said", [("20", " (again in 20 s)"), ("Mon, 28 Dec 2026 10:00:00 GMT", " (again at 2026-12-28 10:00:00 UTC)"), ("0" * 30 + "a-key-that-is-long", ""), ("soon", "")])
+def test_when_to_ask_again_is_shown_as_a_number_or_a_date_alone(tmp_path, header, said):
+    its = named("tripo", Env(tmp_path), TRIPO_API_KEY="a-key-that-is-long")
+    assert its._said(http.Response(429, {"retry-after": header}, b'{"message": "slow down"}')) == "HTTP 429 slow down" + said
+
+
 SIGNED = "https://files.example/x,y;z)?Expires=9&Signature=s1gnature"
 
 
@@ -421,14 +444,12 @@ def test_a_reply_that_names_a_job_which_another_attempt_has_is_a_person_s_case(e
     for _ in range(2):
         p = env.materialize(m, lock, "b/mesh")
         assert outcomes(p)["b/mesh"]["code"] == UNKNOWN and env.states() == ["LOCKED", UNKNOWN] and len(shop.jobs) == 2, p.stdout
-    assert env.rows()[0]["client_request_id"] in events(env)
-
-
-def events(env):
-    import sqlite3
-
-    with sqlite3.connect(env.home / "ledger.sqlite3") as db:
-        return " ".join(n for (n,) in db.execute("SELECT note FROM events WHERE note IS NOT NULL"))
+        assert all(x in p.stdout for x in (*(r["client_request_id"] for r in env.rows()), shop.jobs[1]["id"])), p.stdout  # both, however often it is asked
+    ruled = ("--by", "owner", "--note", "looked it up")
+    p = env.cli("resolve", "b/mesh", "--not-created", *ruled)  # there is a job, and it was paid for
+    assert p.returncode != 0 and shop.jobs[1]["id"] in p.stderr and env.states()[1] == UNKNOWN
+    assert outcomes(env.cli("resolve", "b/mesh", "--found", shop.jobs[0]["id"], *ruled))["b/mesh"]["outcome"] == "locked"
+    assert "contested" not in entry_said(lock, "b/mesh")["provider_ids"] and len(shop.jobs) == 2
 
 
 def test_a_job_that_is_found_by_itself_after_a_person_gave_it_to_another_stays_with_a_person(env, shop):
@@ -442,8 +463,14 @@ def test_a_job_that_is_found_by_itself_after_a_person_gave_it_to_another_stays_w
     env.cli(*wrong)
     assert outcomes(env.cli(*wrong))["a/mesh"]["outcome"] == "locked"  # nothing says yet that it is another's
     shop.running = False
-    p = env.materialize(m, lock, "b/mesh")
-    assert outcomes(p)["b/mesh"]["code"] == UNKNOWN and "another attempt" in p.stdout and len(shop.jobs) == 2, p.stdout
+    for _ in range(2):
+        p = env.materialize(m, lock, "b/mesh")
+        assert outcomes(p)["b/mesh"]["code"] == UNKNOWN and len(shop.jobs) == 2, p.stdout
+        assert all(x in p.stdout for x in (*(r["client_request_id"] for r in env.rows()), shop.jobs[1]["id"])) and "--not-created" not in p.stdout, p.stdout
+    ruled = ("--by", "owner", "--note", "looked it up")
+    assert env.cli("resolve", "b/mesh", "--not-created", *ruled).returncode != 0 and env.states()[1] == UNKNOWN
+    env.cli("resolve", "b/mesh", "--charged-lost", "--cost", "0.50", *ruled)
+    assert env.states() == ["LOCKED", "LOST"]
 
 
 def test_a_job_that_tripo_has_under_another_attempt_s_id_isn_t_taken(env, shop):

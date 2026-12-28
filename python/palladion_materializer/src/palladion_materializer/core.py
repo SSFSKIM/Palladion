@@ -23,6 +23,7 @@ from . import faults
 from .adapters.base import (
     Adapter,
     Ambiguous,
+    CONTESTED,
     COST,
     Call,
     Failed,
@@ -516,6 +517,8 @@ class Materializer:
         if s == L.UNKNOWN:
             if UNUSABLE in row.provider_ids:  # a charged delivery ruled unusable: only a person closes it
                 return False, "the delivery cannot be used; resolve --charged-lost --cost with what was charged"
+            if CONTESTED in row.provider_ids:  # which of the two is whose, no provider can say again
+                return False, self._contested(row)
             view = replace(self._view(row), others=self._others(row))
             rec = adapter.recover(view)
             if isinstance(rec, Found):
@@ -529,14 +532,18 @@ class Materializer:
                     try:
                         self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids=ids,
                                                note="recovered by client request id", check=check)
+                    except L.ProviderIdBound as e:
+                        if "job" not in rec.provider_ids:
+                            return False, f"recovery found a result another attempt holds or may have made ({e}); left to a person"
+                        return False, self._contested(self._contest(row, rec.provider_ids["job"], str(e)))
                     except L.StateConflict as e:  # the binding transaction says it is, or may be, another attempt's
                         return False, f"recovery found a result another attempt holds or may have made ({e}); left to a person"
                     return True, ""
                 # Recovery names the job already stored, the one that stopped answering: that is
                 # progress only if it answers now. The row keeps its job id (in M3 the relay
                 # archive is the fetch source for this case); it is never resubmitted.
-                if not isinstance(adapter.poll(self._view(row)), Ambiguous):
-                    self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, note="the stored job answers again")
+                if not isinstance(now := adapter.poll(self._view(row)), Ambiguous):
+                    self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids={**row.provider_ids, **now.provider_ids}, note="the stored job answers again")
                     return True, ""
                 if time.monotonic() >= deadline:
                     return False, f"the provider's job {ids} no longer answers polls; left UNKNOWN with its id (rerun, or resolve)"
@@ -547,6 +554,17 @@ class Materializer:
                 return False, ""
             return False, adapter.lost(view) if hasattr(adapter, "lost") else ""
         raise AssertionError(s)
+
+    def _contest(self, row: L.Row, job: str, why: str) -> L.Row:
+        """Keeps with an attempt the job that is its own and that another one holds: a job exists for it, whatever else is found or not."""
+        return self.ledger.transition(row.id, (L.SUBMITTING, L.UNKNOWN), L.UNKNOWN, provider_ids={**row.provider_ids, CONTESTED: job}, note=f"its own job is taken: {why}")
+
+    def _contested(self, row: L.Row) -> str:
+        job = row.provider_ids[CONTESTED]
+        other = next((o for o in self.ledger.find("provider = ? AND id != ?", (row.provider, row.id)) if o.provider_ids.get("job") == job), None)
+        by = f"attempt {other.client_request_id} of {other.project}/{other.scene} {other.asset} ({other.state})" if other is not None else "another attempt"
+        return (f"{row.provider}'s job {job} is that of attempt {row.client_request_id} of {row.asset}, and {by} holds it. One of the two was given the wrong job, and both were paid for: "
+                f"`resolve --found <its task_id>` for the job that is this one's all the same, or `resolve --charged-lost --cost`. Nothing is sent again")
 
     def _submit(self, row: L.Row, adapter: Adapter) -> tuple[bool, str]:
         call = Call.from_json(row.call)
@@ -585,8 +603,7 @@ class Materializer:
             try:
                 self.ledger.transition(row.id, L.SUBMITTING, L.SUBMITTED, provider_ids={**row.provider_ids, **res.provider_ids})
             except L.ProviderIdBound as e:  # one of the two was bound wrongly: a person decides, and nothing is sent again
-                self.ledger.transition(row.id, L.SUBMITTING, L.UNKNOWN, note=f"its reply names a job that is taken: {e}")
-                return False, f"its reply names a job that another attempt holds ({e}): which is whose is a person's to say; nothing is sent again"
+                return False, self._contested(self._contest(row, res.provider_ids["job"], str(e)))
             return True, ""
         return self._fetch(row, adapter, res.provider_ids)
 
@@ -1604,6 +1621,8 @@ class Materializer:
             if UNUSABLE in fresh.provider_ids:
                 raise UsageError(f"{asset}: the provider delivered this attempt's result (unusable); it was charged: "
                                  "--charged-lost --cost")
+            if CONTESTED in fresh.provider_ids:
+                raise UsageError(f"not --not-created: {self._contested(fresh)}")
 
         if outcome == "not-created":
             try:
@@ -1631,7 +1650,7 @@ class Materializer:
             if not hasattr(adapter, "named") or adapter.account != row.account or UNUSABLE in row.provider_ids:
                 raise UsageError(f"{row.asset}: a job of {row.provider} can't be bound by its name here")
             ids = adapter.named(job or "", self._view(row))
-            self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids={**row.provider_ids, **ids}, by=by, note=note)
+            self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids={**{k: v for k, v in row.provider_ids.items() if k != CONTESTED}, **ids}, by=by, note=note)
         except Exception as e:  # noqa: BLE001 - it stays as it is, for the next word of whoever rules on it
             self.ledger.release(row.id)
             raise UsageError(str(e)) from None
