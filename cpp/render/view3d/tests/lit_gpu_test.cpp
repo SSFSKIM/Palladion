@@ -655,9 +655,8 @@ TEST(LitGpu, AnImageOfALayerIsItsNumbers) {
 }
 
 // Rays are asked by a surface's own normal, and of a lamp behind that they say nothing, which reads as all of its light. So where a lamp
-// gives the bare surface nothing it gives none to the relief of an image or of a coat that leans towards it either. (All the light lets it
-// shine there where nothing is in its way along the face; until rays are asked for that, nothing is nearer to it than everything.)
-TEST(LitGpu, ALampBehindASurfaceGivesItsReliefNothing) {
+// gives the bare surface nothing it gives none to a coat's relief that leans towards it either. For an image's relief they are asked.
+TEST(LitGpu, WhatRaysAreNotAskedForGivesReliefNothing) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   using Kind = schema::SurfaceMapKind;
@@ -707,7 +706,9 @@ TEST(LitGpu, ALampBehindASurfaceGivesItsReliefNothing) {
     std::printf("[lit] relief of %s: %u places that a lamp is behind, at %u of them it shines; elsewhere %u differ by it\n", kind == Kind::Normal ? "an image" : "a coat", behind, shines, leant);
     EXPECT_GT(behind, 1000u);
     EXPECT_GT(leant, 300u) << "the relief doesn't show";
-    EXPECT_LE(shines, behind / 500);
+    // Of an image the rays are asked along the relief (shadows/trace.slang, normalTo), so what they say is taken: here, that all arrives.
+    if (kind == Kind::Normal) EXPECT_GT(shines, behind / 20);
+    else EXPECT_LE(shines, behind / 500);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
