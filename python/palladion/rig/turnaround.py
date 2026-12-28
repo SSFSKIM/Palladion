@@ -367,6 +367,10 @@ class Head(Acting):
     def _nearness(self, row: np.ndarray, yaw):
         return X.sampled(X.SampledTable(-math.pi, math.pi, row[:, None]), yaw, 0) if isinstance(yaw, X.Expr) else float(np.interp(yaw, ROUND, row))
 
+    def _nearest_to(self, yaw: float) -> Face:
+        """The view that one sees of the head turned so."""
+        return self.views[int(next((v for edge, v in reversed(self._edges) if _round(yaw) >= edge), self._edges[-1][1] if self._edges else 0))]
+
     def _goes_over(self, yaw) -> None:
         """Which change of view the head is in, and how far that is: twice its number, and 0 to 1 from the view before it to the one after; -1 in none.
         A head that turns slowly through it goes over from the one to the other in `LASTS`, or sooner where the two are less alike (`_join`); one that is through
