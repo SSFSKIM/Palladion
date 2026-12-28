@@ -133,10 +133,41 @@ class Solid:
         return self._boxes[those]
 
 
+class Moving:
+    """A box that goes somewhere, as it is at some seconds: `(the middle, the ways, half the size)`, a row for each."""
+
+    def __init__(self, seconds, rows):
+        self.seconds, self.rows = numpy.asarray(seconds, float), rows
+
+    def along(self, seconds) -> tuple:
+        """The same at other seconds, for places that are a row for each of these (`depth`)."""
+        middle, turn, half = (numpy.stack([numpy.interp(seconds, self.seconds, v) for v in rows.reshape(len(rows), -1).T], 1).reshape(-1, *rows.shape[1:]) for rows in self.rows)
+        u, _, v = numpy.linalg.svd(turn)
+        return middle, u @ v, half
+
+
+def some(box, rows) -> tuple:
+    """A box at some of the seconds that it is known at; one that stands is the same at all."""
+    return tuple(v[rows] for v in box) if box[0].ndim > 1 else box
+
+
+still = some  # at one of them
+
+
+def nearest(points, box, thick=0.0) -> bool:
+    """Whether any of some places is ever in a box that is larger by `thick` all round."""
+    return any(bool((depth(points, tuple(v[k] for v in box.rows), thick)[0] > 0).any()) for k in range(len(box.seconds))) if isinstance(box, Moving) else bool((depth(points, box, thick)[0] > 0).any())
+
+
 def depth(points, box, thick=0.0):
-    """How deep points are in a box that is larger by `thick` all round, less than 0 outside, and by which of its faces each is out soonest: `(depth, the axis, the sign)`."""
+    """How deep points are in a box that is larger by `thick` all round, less than 0 outside, and by which of its faces each is out soonest: `(depth, the axis, the sign)`. Of a box that is known at some seconds the points are
+    a row for each."""
     middle, turn, half = box
-    q = (points - middle) @ turn
+    if middle.ndim > 1:
+        between = (slice(None), *[None] * (points.ndim - 2))
+        q, half = numpy.einsum("n...i,nij->n...j", points - middle[between], turn), half[between]
+    else:
+        q = (points - middle) @ turn
     room = half + thick - numpy.abs(q)
     k = room.argmin(-1)
     return numpy.take_along_axis(room, k[..., None], -1)[..., 0], k, numpy.where(numpy.take_along_axis(q, k[..., None], -1)[..., 0] < 0, -1.0, 1.0)
@@ -192,4 +223,4 @@ def way_out(points, box, clear: float, beside):
     return None if most[k] == numpy.inf else turn[:, k % 3] * (most[k] if k < 3 else -most[k])
 
 
-__all__ = ["CLEAR", "GIVES", "InTheWayWarning", "RATE", "Solid", "arm_in", "boxes", "depth", "goes_round", "slices", "stretches", "way_out"]
+__all__ = ["CLEAR", "GIVES", "InTheWayWarning", "RATE", "Moving", "Solid", "arm_in", "boxes", "depth", "goes_round", "nearest", "slices", "some", "still", "stretches", "way_out"]

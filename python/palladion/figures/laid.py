@@ -164,6 +164,8 @@ def on_somebody(hand, tris, place, inside: bool, prefers, shoulder, elbow, arm: 
     else:
         q, n = p, _looks(tris, p, AROUND * long, p + .5 * (p - shoulder))
         n = n if n @ (shoulder - p) > -.3 * numpy.linalg.norm(shoulder - p) else -n
+    if not (numpy.linalg.norm(tris - q, axis=2).min(1) < MEETS * long).any():  # told to be somewhere beside it
+        return None
     way = q - elbow
     way = way - (way @ n) * n
     if not numpy.linalg.norm(way) > 1e-6:

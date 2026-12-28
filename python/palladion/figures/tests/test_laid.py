@@ -74,6 +74,20 @@ def test_a_hand_lies_on_somebodys_shoulder(file, which):  # noqa: F811
     ways = {f_: grasp.places(hand, f_, np.asarray(a)[None, :len(hand.bones[f_])])[0] for f_, a in joints.items()}
     field = skin.Field(body @ F + at, at, 3 * long)
     assert not {f_ for f_, q in ways.items() if field.through(q[:-1], q[1:]).any()}
+    assert laid.on_somebody(hand, body, np.array((0, 0, 5.0)) * long, False, prefers, shoulder, elbow, 5.0 * long) is None  # told to be beside them, in the air
+
+
+def test_a_hand_that_carries_or_lets_go_is_not_laid_on_somebody(file, monkeypatch):  # noqa: F811
+    s, girl, boy, cup = P.Scene(), P.Figure(file, alive=0), P.Figure(file, alive=0).shift((-.1, -.5, 0)), P.Cylinder(radius=.03, height=.1).move_to((-.2, -.35, 1.1))
+    s.add(girl, boy, cup)
+    laid_ = []
+    monkeypatch.setattr(type(girl), "_lies_on_somebody", lambda *a: laid_.append(a[1]))
+    act = P.Act(girl, {.6: {"right hand": {"at": cup, "holds": cup}}, 1.4: {"right hand": {"at": boy["left shoulder"]}}, 2.0: {"right hand": {"at": boy["left shoulder"], "holds": None}}})
+    laid_.clear()  # who has what is known once it is played
+    s.play(act)
+    assert not laid_
+    s.play(P.Act(girl, {1.0: {"left hand": {"at": boy["left shoulder"]}}}))
+    assert set(laid_) == {"left hand"}
 
 
 def test_skin_is_where_the_rig_has_it_whatever_space_its_mesh_is_kept_in(file):  # noqa: F811

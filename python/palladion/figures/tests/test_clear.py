@@ -121,16 +121,18 @@ def test_nothing_that_it_is_in_and_nothing_small_is_in_its_way(file):  # noqa: F
     assert [m for m, _ in girl._stands_about(np.array([(0, 0, 1.2)]), 1.0)] == [cup, table]
 
 
-def test_other_figures_are_in_its_way_but_not_one_whom_it_touches(file):  # noqa: F811
+def test_other_figures_are_in_its_way_but_not_one_whom_it_rests_on(file):  # noqa: F811
     s, girl, boy, far = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0).shift((.55, -.1, 0)), P.Figure(file, alive=0).shift((4, 0, 0))
     s.add(girl, boy, far)
     boy.plain.__dict__["_room"] = girl.plain.__dict__["_room"] = "head", np.array((0, -.02, 1.55)), np.array((.09, .11, .13))
     boy.plain.__dict__["trunk"] = [("hips", np.array((0, 0, .95)), .12), ("chest", np.array((0, 0, 1.2)), .13), ("chest", np.zeros(3), .1), ("chest", np.zeros(3), .1)]
     chest = np.array([(0, 0, 1.2)])
-    (who, (trunk, head)), = girl._who_stands_about(chest, .7, [])
+    (who, (trunk, head)), = girl._who_stands_about(chest, .7, 1.0, [])
     assert who is boy and np.allclose(trunk[0], (.55, -.1, 1.08), atol=.02) and abs(head[0][0] - .55) < .01
-    assert not girl._who_stands_about(chest, .7, [stage.Goal(boy["left hand"])])  # whom one embraces one goes to
-    assert not girl._who_stands_about(chest, .2, [])
+    says = lambda name, w: [((name, (w, stage.Goal(boy["left hand"]))), 1.0)]  # noqa: E731
+    assert not girl._who_stands_about(chest, .7, 1.0, says("chest", "against"))  # on whom one rests
+    assert girl._who_stands_about(chest, .7, 1.0, says("gaze", "eyes")) and girl._who_stands_about(chest, .7, 1.0, says(R, "on"))  # and not at whom one looks
+    assert not girl._who_stands_about(chest, .2, 1.0, [])
 
 
 def test_a_hand_told_to_be_in_a_wall_is_said(file):  # noqa: F811

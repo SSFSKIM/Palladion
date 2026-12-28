@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import warnings
+import weakref
 from fractions import Fraction
 from typing import Mapping, NamedTuple, Sequence
 
@@ -186,6 +187,7 @@ class Act(Animation):
         hands = dict.fromkeys(c[0] for m in self._moments for c, v in m.pose.items() if c[1] == "reach" and v)
         about = {h: at for h in hands if arc and (at := rig._round(h)) is not None}
         self._how, self._rig = {**how, "about": about, "arc": arc, **rig._by_order()}, rig
+        self._is_of(self._how)
         self._work_out(rig._starts([*self._says_now().values()]))
         self._moves()
         super().__init__(subject, run_time=(0, None) if self._cued else self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
@@ -199,9 +201,15 @@ class Act(Animation):
         """Another time that it is done: with a timing of its own, and the script has not come to it yet."""
         new = super()._copy_tree(made)
         new.__dict__["_how"] = {**self._how, **self._rig._by_order()}
+        new._is_of(new._how)
         for name in ("_comes", "_known", "_short"):
             new.__dict__.pop(name, None)
         return new
+
+    def _is_of(self, how) -> None:
+        """What is known of when it is played knows it too, for acts that go by what it does (`holding.When.goes_by`)."""
+        if (when := how.get("when")) is not None:
+            when.act = weakref.ref(self)
 
     def _moves(self) -> None:
         for c in self._ways:  # each has its value from here on, whichever play comes first
