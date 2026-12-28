@@ -489,6 +489,7 @@ class Preparer {
   std::vector<char> flat_copies_;                           // copies.h's
   std::map<std::uint32_t, std::uint32_t> copied_children_;  // of a Copies: how many of its children that are content were met
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
+  std::map<const S::RigPart*, RigPartOf> rig_parts_;  // in their resources' bytes
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
@@ -558,6 +559,9 @@ bool Preparer::run() {
     e_.shines = may_shine(*comp_), e_.above_white = e_.shines || may_pass_white(*comp_), e_.grain = may_have_grain(*comp_);
   }
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
+  e_.seen_by_several = comp_->laid_for() != nullptr;
+  for (std::uint32_t i = 0; comp_->nodes() && !e_.seen_by_several && i < comp_->nodes()->size(); ++i)
+    if (const S::Footage* f = comp_->nodes()->Get(i)->kind_as_Footage()) e_.seen_by_several = f->view() && !f->view()->shot();
   e_.view_group = comp_->view_group();  // a node, or none (validate_expressions' check_view_group)
   // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
   // 2160 lines; Manim's 8-unit frame where none is set), carried into each curve's
@@ -4530,11 +4534,23 @@ bool Preparer::rig(std::uint32_t i) {
   if (from->outputs()) out->outputs.assign(from->outputs()->begin(), from->outputs()->end());
   std::vector<std::uint32_t> outputs;
   if (s.values() && s.values()->outputs()) outputs.assign(s.values()->outputs()->begin(), s.values()->outputs()->end());
-  if (!outputs.empty()) {
-    out->values = compile(outputs, 0, [&] { return node_name(i) + "'s inputs"; }, std::int32_t(i));
-    if (!out->values) return false;
-    out->timed = timed(outputs);
-    if (!column_reads_of(e_.graph, outputs).empty()) out->rows = e_.rows;
+  // Together those that go by the same of the numbers that rigs give: these are there one after another.
+  std::map<std::vector<std::uint32_t>, std::vector<std::uint32_t>> together;
+  for (std::uint32_t k = 0; k < outputs.size(); ++k) {
+    std::vector<std::uint32_t> rigs = reads_of(e_.graph, std::span(outputs).subspan(k, 1));
+    std::erase_if(rigs, [&](std::uint32_t r) { return comp_->reads()->Get(r)->channel() != S::ReadChannel::RigNumber; });
+    together[std::move(rigs)].push_back(k);
+  }
+  for (auto& [_, of] : together) {
+    std::vector<std::uint32_t> some;
+    for (const std::uint32_t k : of) some.push_back(outputs[k]);
+    RigPrep::Told told;
+    told.values = compile(some, 0, [&] { return node_name(i) + "'s inputs"; }, std::int32_t(i));
+    if (!told.values) return false;
+    told.of = std::move(of), told.timed = timed(some), out->timed = out->timed || told.timed;
+    if (!column_reads_of(e_.graph, some).empty()) told.rows = e_.rows;
+    told.reads = reads_of(e_.graph, some);
+    out->values.push_back(std::move(told));
   }
   // A reading waits for all the inputs that reach it, or it would be taken before what it goes by.
   std::size_t at = 0;
@@ -4629,7 +4645,9 @@ bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t read
   std::vector<std::uint32_t> places = out.numbers;
   for (const std::uint32_t at : out.joints)
     for (std::uint32_t k = 0; k < 12; ++k) places.push_back(at + k);
-  out.part = rig_part(out.rig->program, places);
+  const auto [of, unknown] = rig_parts_.try_emplace(&part);  // a crowd has few programs
+  if (unknown) of->second = rig_part(out.rig->program, places);
+  out.part = of->second;
   out.points = mesh->points(), out.triangles = mesh->indices()->size() / 3;
   out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
   p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
