@@ -244,12 +244,12 @@ class Sea(SurfaceHandle):
             out.append((story.once(("asked for", len(story.asked), body), lambda: afloat.Waves.of_tile(*asked, chop, depth, in_step=True).carried(body)), now[1]))
         return out
 
-    def _moves(self, groups: list, lean: bool = False) -> Callable:
+    def _moves(self, groups: list, lean: bool = False, roughly: bool = False) -> Callable:
         """How the water whose place at rest is (x, y) is moved: what rides on a formula of the author's rides on it."""
         vx, vy = self._current
 
         def move(x, y) -> tuple:
-            waves = afloat.moved(groups, x - vx * X.time() if vx else x, y - vy * X.time() if vy else y, lean=lean)
+            waves = afloat.moved(groups, x - vx * X.time() if vx else x, y - vy * X.time() if vy else y, lean=lean, roughly=roughly)
             return waves if self._shape_by is None else (*(a + b for a, b in zip(waves, shaped(self._shape_by, x, y))), *waves[3:])
 
         return move
@@ -259,7 +259,7 @@ class Sea(SurfaceHandle):
         What drifts is where the water is that was at rest about it; what is held has other water come to it."""
         groups, (vx, vy) = self._groups(body), self._current
         away = (vx * seconds if vx else 0.0, vy * seconds if vy else 0.0) if drifts else (0.0, 0.0)
-        rx, ry = (x + away[0], y + away[1]) if drifts else afloat.rest(self._moves(groups), x, y)
+        rx, ry = (x + away[0], y + away[1]) if drifts else afloat.rest(self._moves(groups), x, y, self._moves(groups, roughly=True))
         dx, dy, up, *lean = self._moves(groups, lean=True)(rx, ry)
         if self._shape_by is not None:
             lean = [a + b for a, b in zip(lean, slopes_of(self._shape_by, rx, ry, body.half))]
@@ -316,7 +316,7 @@ class Sea(SurfaceHandle):
         self.__dict__["_as_asked"] = [(up.node, up.node.value) for *_, up in story.asks]
         for x, y, up in story.asks:
             groups = self._groups(afloat.Body())
-            up.node.value = up._components(self._moves(groups, lean=True)(*afloat.rest(self._moves(groups), x, y))[2])
+            up.node.value = up._components(self._moves(groups, lean=True)(*afloat.rest(self._moves(groups), x, y, self._moves(groups, roughly=True)))[2])
         root = self.node
         while root.parent is not None:
             root = root.parent
