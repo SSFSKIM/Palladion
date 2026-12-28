@@ -673,12 +673,13 @@ def _exprs_of(n: Node) -> list:
 
 
 def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = None, alone: bool = False,
-                  numbers: bool = False) -> None:
+                  numbers: bool = False, among=None) -> None:
     """Each read in any value the nodes under `root` hold (their properties, geometry,
     layout members, clips and formulas of rows) replaced by `leaf(read)` where that is not None; by
     `of_node(node)(read)` where what it becomes depends on the node that holds it. `known`: whole
     expressions with what is written for each, by id, before its reads are replaced. `alone`: of `root` itself only.
-    `numbers`: a property left with nothing that varies is written as the numbers it comes to."""
+    `numbers`: a property left with nothing that varies is written as the numbers it comes to. `among(node)`: the
+    expressions that are looked at with `of_node`, where those are not all."""
     from palladion.mobject.values import fold
 
     nodes = [root] if alone else _subtree(root)
@@ -697,7 +698,7 @@ def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = N
         return _mapped(v, new)
 
     for n in nodes:
-        if of_node is not None and not (new := made(_exprs_of(n), of_node(n))):
+        if of_node is not None and not (new := made((among or _exprs_of)(n), of_node(n))):
             continue
         props = n.stated_properties()
         framed = {name: chosen(v) for name, v in props.items()}

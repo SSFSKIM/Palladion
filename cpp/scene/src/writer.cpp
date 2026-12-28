@@ -1992,7 +1992,7 @@ void Writer::plane_eyes() {
   if (!ctx_.stand || !ctx_.stand->any_plane()) return;
   const std::vector<eval::FrameLayers::Seer> eyes = ctx_.stand->eyes();
   if (eyes.empty()) return;
-  origin_ = eval::counted_from(eyes[0].pose, eval::nearest_height(S::Projection::Perspective, eyes[0].fov, eyes[0].near, 0));
+  origin_ = eval::counted_from(eyes[0].pose, S::Projection::Perspective, eval::nearest_height(S::Projection::Perspective, eyes[0].fov, eyes[0].near, 0), e_.seen_by_several);
   camera_steps_.clear();
   for (const eval::FrameLayers::Seer& e : eyes) {
     CameraStep step;
@@ -3979,7 +3979,7 @@ void Writer::tier1_first() {
   const Scene& s0 = *scenes_[0];
   const std::uint32_t camera = std::uint32_t(e_.camera);
   const eval::Mat4& cam = world(at(s0, camera), Reader::W9);
-  origin_ = eval::counted_from(cam, eval::nearest_height(prep(camera).projection, node(s0, camera)));
+  origin_ = eval::counted_from(cam, prep(camera).projection, eval::nearest_height(prep(camera).projection, node(s0, camera)), e_.seen_by_several);
   exposure_ = f32(node(s0, camera)[P::ExposureEv100][0]);
 }
 
@@ -4219,7 +4219,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     c.leaf = card_leaf(c);
     t.cards.push_back(std::move(c));
   }
-  if (t.develops()) t.air_look = e_.look;
+  if (t.develops()) t.air_look = e_.look, t.air_exposure = finish_ ? finish_->exposure : 1;
   if (shows_light(t)) {
     if (sky3_.empty()) light = light_->done();
     if (eval::FrameReach reach(e_, light.lamps); reach.asks()) {

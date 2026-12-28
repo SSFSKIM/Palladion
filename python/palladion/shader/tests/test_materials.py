@@ -81,7 +81,7 @@ def test_a_field_moves_on_all_that_wear_it_and_a_copy_goes_its_own_way():
 
 
 def test_a_surface_that_enters_later_brings_its_material():
-    s, stone = pl.Scene(), marble()
+    s, stone = pl.Scene(default_lights=False), marble()  # with lamps the first picture has it too, for the light it will send on
     ball = pl.Sphere(material=stone)
     s.wait(1)
     s.play(pl.FadeIn(ball))

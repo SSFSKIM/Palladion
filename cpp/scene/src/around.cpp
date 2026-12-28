@@ -93,6 +93,15 @@ void AroundTimes::cut(const OpenedScene::Impl& o, std::int64_t frames) {
       if (s.first == s.end) at[index(s.first)].push_back(n);
       for (std::size_t k = index(s.first); cuts[k] < s.end; ++k) during[k].push_back(n);
     }
+  // Of what changes in each, what does not in the next. Going back from a cut the others are counted already: a scene of a thousand
+  // surfaces, most of which change for long, has hundreds of thousands to go through, and a handful that are new.
+  std::vector<std::vector<std::uint32_t>> ends(cuts.size());
+  std::vector<std::size_t> next(of.size(), cuts.size());
+  for (std::size_t i = cuts.size(); i-- > 0;) {
+    for (const std::uint32_t n : during[i])
+      if (next[n] != i + 1 && next[n] != i) ends[i].push_back(n), next[n] = i;
+    for (const std::uint32_t n : during[i]) next[n] = i;
+  }
   // The cheapest way to cut up to each: a stretch costs `rest` and, for each thing that changes in it, its frames.
   std::vector<double> best(cuts.size(), std::numeric_limits<double>::infinity());
   std::vector<std::size_t> from(cuts.size(), 0);
@@ -105,7 +114,7 @@ void AroundTimes::cut(const OpenedScene::Impl& o, std::int64_t frames) {
         if (std::exchange(seen[n], j) != j) ++things;
     };
     for (std::size_t i = j; i-- > 0;) {
-      add(during[i]);
+      add(i + 1 == j ? during[i] : ends[i]);
       if (i + 1 < j) add(at[i + 1]);
       // What changes in a shorter one moves in a longer. The ends of the scene may be short, so that there is a way.
       if (cuts[j] - cuts[i] < rules_.least && i > 0 && j + 1 < cuts.size()) continue;
