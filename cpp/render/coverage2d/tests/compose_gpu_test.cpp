@@ -7,7 +7,7 @@
 //   PLD_N5_VIDEOS  the directory of packages.py's packages: the frames of
 //                  video_frames.h at 1080p and 4K, and three at eight steps
 //   PLD_N5_DRAWS   lists of draws (draws_file.h), by ':', at 1080p
-//   PLD_N5_WIRES   packages that aren't built (wire_file.h), by ':', their first frames at 1080p and 4K
+//   PLD_N5_WIRES   packages that aren't built, by ':', their first frames or those said as `file@frame` (wire_file.h), at 1080p and 4K
 //   PLD_N5_ONLY    of the made frames those with one of these, by '|', in their names
 //   PLD_N5_SCALES  of the captures: 1 is 1080p (default "1,2")
 //   PLD_N5_FRAMES  most frames of a capture, spread over it (default 2)
@@ -80,23 +80,18 @@ std::vector<Input> made() {
     d.rest = testing::grid(6, 60, [](const testing::Point& p) { return testing::Point{24 * std::sin(.07 * p[0]) + .3 * p[1], .8 * p[1] + .25 * p[0]}; });
     one(tinted ? "folded sheet, tinted" : "folded sheet, coloured", {d}, {106, 76});
   }
-  // On a plane that leans, blurred along one axis of the picture alone, or much more along one than along the other.
-  for (const auto& [sx, sy] : {std::pair{1., 0.}, {0., 1.5}, {3., .6}, {.6, 3.}})
+  // Blurred along one axis of the picture alone or more along one than along the other, evenly and so that it grows, on a net that bends.
+  for (const auto& [sx, sy, grows] : {std::tuple{3., 0., false}, {0., 3., false}, {4., .7, false}, {.7, 4., false}, {2., 0., true}, {0., 2., true}, {3., .6, true}})
     for (bool tinted : {false, true}) {
-      auto d = star(70, .2f, 0, 0, {1, 1, 1, 1}, 4);
-      auto content = scene::make_picture_content({star(38, .5f, 0, 0, {1, .2f, .3f, .8f}, 1), star(18, .2f, -5, 2, {0, 0, 1, 1}, 2)});
-      scene::paint_with(d, scene::make_soft_picture(content, {sx, sy}, schema::Interpolation::Encoded, tinted), {1, 0, 0, 1, 0, 0},
+      auto d = star(140, .2f, 0, 0, {1, 1, 1, 1}, 4);
+      auto content = scene::make_picture_content({star(18, .5f, 0, 0, {1, .2f, .3f, .8f}, 1), star(10, .2f, -5, 2, {0, 0, 1, 1}, 2)});
+      const ir::Growth growth = grows ? ir::Growth{{1, .02, .01}, {0, 0}} : ir::Growth{};
+      scene::paint_with(d, scene::make_soft_picture(content, {sx, sy}, schema::Interpolation::Encoded, tinted, false, false, growth), {1, 0, 0, 1, 0, 0},
                         tinted ? std::optional(scene::Vec4{.2f, .9f, .6f, 1.f}) : std::nullopt, .9f, false);
-      const double f = 130, c = std::cos(.9), s = std::sin(.9), u = std::cos(.3), v = std::sin(.3);
-      const PlaneMap map{{f * u, -f * v, 0}, {f * c * v, f * c * u, 0}, {s * v, s * u, f}, {{s * v, s * u, f - 1}}};
-      const auto on = plane_drawing(*scene::make_picture_content({d}), map, {-60, -45, 60, 45}, std::cref(paths));
+      d.rest = testing::grid(8, 30, [](const testing::Point& p) { return testing::Point{p[0] * (1.7 + .035 * p[0]) + .2 * p[1], p[1] * (.9 + .01 * p[0])}; });
       std::ostringstream name;
-      name << "leaning, blurred " << sx << " by " << sy << (tinted ? ", tinted" : ", coloured");
-      out.push_back({name.str(), {}, 1, {106, 76}, std::cref(paths)});
-      scene::DescriptionBuilder b;
-      b.view(overlay2d::test::view(106, 76));
-      b.overlay_step(on.value().content->draws);
-      out.back().frame = b.finish();
+      name << "sheet blurred " << sx << " by " << sy << (grows ? " and growing" : "") << (tinted ? ", tinted" : ", coloured");
+      one(name.str().c_str(), {d}, {106, 76});
     }
   std::vector<scene::Draw2> crowd;
   for (uint32_t i = 0; i < 48; ++i) {
@@ -695,7 +690,7 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
     EXPECT_GT(inside, 5u);
     EXPECT_GT(softened, 5u);
     EXPECT_GT(narrow, 20u);
-    EXPECT_GE(uneven, 8u);
+    EXPECT_GE(uneven, 4u);
     EXPECT_GT(shared, 20u);
     EXPECT_GT(halved, 5u);
     EXPECT_EQ(diff.all(), 0u) << diff.first;
@@ -749,6 +744,21 @@ TEST(CoverageCompose, AHardLightAt4KIsTheCpus) {
   EXPECT_GT(cells, 1u << 23);  // it was drawn there
   EXPECT_EQ(diff.all(), 0u) << diff.first;
   EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// A drawing on a plane is a card's, whose kernels alone know what a pixel covers there. The others would take the plane's numbers for a net's
+// counts and addresses, and a card not come back: no node is made of such a step.
+TEST(CoverageCompose, ADrawingOnAPlaneIsRefusedInAFlatStep) {
+  static PathStore paths;
+  auto d = overlay2d::test::fill(overlay2d::test::star(70), {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1, 4, schema::FillRule::NonZero);
+  scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content({d}), {1, 0}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
+  const double f = 130, c = std::cos(.9), s = std::sin(.9);
+  const auto on = plane_drawing(*scene::make_picture_content({d}), {{f, 0, 0}, {0, f * c, 0}, {0, s, f}, {{0, s, f - 1}}}, {-60, -45, 60, 45}, std::cref(paths));
+  ASSERT_TRUE(on);
+  scene::DescriptionBuilder b;
+  b.view(overlay2d::test::view(106, 76));
+  b.overlay_step(on->content->draws);
+  EXPECT_THROW(FrameData::make(b.finish()), std::invalid_argument);
 }
 
 // Many pictures of many sizes by one node, each as the CPU draws it alone: by the front passes, where they take all of the
@@ -849,7 +859,9 @@ TEST(CoverageCompose, ChunksOfAnyLengthGiveTheSameBytes) {
   Bench bench(*d, arm);
   Differences diff;
   uint64_t uneven = 0;  // works whose chunks have three lengths and more
-  for (const Input& in : made())
+  for (const Input& in : made()) {
+    // The light a room gives is cut between its probes, and one of them alone is longer than so short a dispatch.
+    bench.tuning = in.name.starts_with("forms wide") ? Tuning{{"dispatch_ns", 160'000}} : arm.tuning;
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& instance, const Pixels& got) {
       compare(in.name, got, finished(f), diff);
       for (const graph::Work& w : instance.works)
@@ -859,6 +871,7 @@ TEST(CoverageCompose, ChunksOfAnyLengthGiveTheSameBytes) {
           uneven += lengths.size() > 2;
         }
     });
+  }
   EXPECT_GT(uneven, 5u);
   EXPECT_EQ(diff.all(), 0u) << diff.first;
   EXPECT_TRUE(tk::noErrors(*d));

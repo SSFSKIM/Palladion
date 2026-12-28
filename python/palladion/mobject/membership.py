@@ -36,6 +36,7 @@ method, `Owner._member_groups`.
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import weakref
 
@@ -165,6 +166,25 @@ def member_read(handle) -> None:
 
 HELD = [False]  # whether anything lies in a hand of a figure at some time of the film (`rig.holding`)
 CHANGES: list = []  # who is told that something is about to be edited, or that a play begins: `[f()]` (`rig.holding.Lay`)
+_WITHIN = [0]  # how many of `one_edit` this line is in
+
+
+def about_to() -> None:
+    """Something is about to be edited, or a play begins."""
+    if not _WITHIN[0]:
+        for told in CHANGES:
+            told()
+
+
+@contextlib.contextmanager
+def one_edit():
+    """What is said within is one edit, whose first is told and none after that: things stand there as half of it has them."""
+    about_to()
+    _WITHIN[0] += 1
+    try:
+        yield
+    finally:
+        _WITHIN[0] -= 1
 
 
 def alone(handle) -> bool:

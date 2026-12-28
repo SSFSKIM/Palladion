@@ -70,8 +70,9 @@ struct DrawnSoft::Wanted {
     return out = found->second.level + 1;
   }
   Of lay(const ir::Hash& name, CellsJob job) {
-    // What the frame loop alone draws, in textures of its own: who makes the cells refuses it by name.
-    if (std::ranges::any_of(job.content->draws, [](const scene::Draw2& d) { return scene::shader_of(d) || (d.picture && d.picture->view); })) return {};
+    // What the frame loop alone draws, in textures of its own: who makes the cells refuses it by name. And what lies on a plane, which only a
+    // card's kernels know: the CPU draws it.
+    if (std::ranges::any_of(job.content->draws, [](const scene::Draw2& d) { return scene::shader_of(d) || (d.picture && d.picture->view) || (d.rest && d.rest->plane); })) return {};
     try {
       auto frame = cells_frame(job, resources);
       uint32_t level = 0;
