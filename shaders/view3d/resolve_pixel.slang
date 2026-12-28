@@ -122,11 +122,11 @@ float4 leanOfAll(AirHead* air, int2 p) {
     const float2 own = airLean(air, 0.25 * (z.x + z.y + z.z + z.w), slope) * saturate(2.0 - 4.0 * off / max(far, 1e-30));  // one that folds there has no plane
     const HaloAt halo = *(HaloAt*)((uint64_t*)viewBodies() + air->halos);
     const float by = haloAside(halo);
-    const float2 low = halo.from + 8.0 / halo.perPixel, high = halo.from + (1.0 / halo.perCell - 8.0) / halo.perPixel;  // the picture that has a light, within its margins
+    const float2 size = 2.0 / abs(air->scale);  // the view's
     float4 beside;
     [ForceUnroll] for (uint i = 0; i < 4; ++i) {
         const int2 at = p + int(by) * (i == 0u ? int2(1, 0) : i == 1u ? int2(-1, 0) : i == 2u ? int2(0, 1) : int2(0, -1));
-        beside[i] = all(float2(at) >= low) && all(float2(at) < high) ? 1.0 / airDistance(air, loadMS(gRes.opaqueDepth, at, 0)) : 0.0;
+        beside[i] = all(at >= 0) && all(float2(at) + 0.5 < size) ? 1.0 / airDistance(air, loadMS(gRes.opaqueDepth, at, 0)) : 0.0;
     }
     return haloLean(1.0 / airDistance(air, z.x), beside, by, own);
 }

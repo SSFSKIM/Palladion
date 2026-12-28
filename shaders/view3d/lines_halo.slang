@@ -5,6 +5,9 @@
 // white as three; each goes to the grid on which it is between 1.25 and 2.5 cells wide, narrower by what is made of it after that: csSplats sets a piece up for it,
 // vsSplat and fsSplat add to the grid all that it sends while it goes by, csBlur blurs all grids alike, and csGather puts the wider ones into the finest. A piece is
 // there whether anything stands before it or not: of that the grid only says how near it is and where, and who reads it asks at each pixel what stands there.
+//
+// Sums of floats go by their order, and one frame is to be the same however often it is drawn: so the splats lie in the order of their points. csSplats runs twice,
+// first to count each point's, of which csCounted and csBegins make where they begin.
 import palladion.gpu.push;
 #include "lines_piece.slang"
 #include "lines_halo.h.slang"
@@ -37,7 +40,8 @@ struct Push {
     HaloGrid* grid;
     HaloSplat* splats;
     HaloArgs* args;
-    uint along, pad;  // csBlur: 0 across the picture, 1 down
+    uint* begins;     // of each block of points where its splats begin, and behind those of each point, in its block; first how many each has
+    uint along, pad;  // csBlur: 0 across the picture, 1 down; csSplats: 1 to write what it counted before
     DescriptorHandle<RWTexture2D<float4>> light, where;            // written
     DescriptorHandle<Texture2D<float4>> fromLight, fromWhere;
     DescriptorHandle<SamplerState> between;
@@ -66,7 +70,7 @@ float4 shownAt(Piece i, float share) {
 // The light of a glow in the middle of its line, and how much of that the Gaussians have that are four times and twice as wide as the narrowest: decoded, what is dim
 // falls off sooner than what is bright.
 struct Round {
-    float3 light, wide, half_;
+    float3 light, wide, half_;  // by the channels that a picture has, for which the shares hold
     float3 whites;  // how many times white it is
     float most;     // how bright its brightest channel is, encoded
 };
@@ -93,7 +97,7 @@ Round glowOf(LineDraw d, float4 c, float size, float width, float long, float st
     // Within .04 of an encoded value of 2D's, as far as four times white; up to white within .02.
     Round o;
     o.whites = light / most;
-    o.light = g.grid->shown != 0u ? light : toLight(light);
+    o.light = light;
     o.wide = lerp(0.0034 + 0.3612 / (1.0 + pow(e / 0.0819, 1.4415)), 0.0302 + 0.5958 / (1.0 + pow(e / 0.0740, 1.1586)), straight) * (1.0 - 0.0847 * over);
     o.half_ = 0.0704 * over, o.most = max(max(e.r, e.g), e.b);
     return o;
@@ -103,20 +107,19 @@ float4 endsAt(Stand s, float t) {
     return t < 0.5 ? lerp(float4(s.B0, s.C0), float4(s.Bm, s.Cm), 2.0 * t) : lerp(float4(s.Bm, s.Cm), float4(s.B1, s.C1), 2.0 * t - 1.0);
 }
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csSplats(uint3 id : SV_DispatchThreadID) {
-    const uint k = id.y * 32768u * 64u + id.x;
+// Point k's, from the n-th on where they are written; returns how far they go.
+uint splatsOf(uint k, uint n) {
     LinesHead* h = g.head;
     HaloGrid* grid = g.grid;
-    if (k >= h->points) return;
     Piece i;
     Stand s;
-    if (!pieceOf(h, 0u, grid->shown, k, i, s)) return;
+    if (!pieceOf(h, 0u, grid->shown, k, i, s)) return n;
+    const LinePoint first = linePoints(h)[s.b];
     const LineDraw d = lineDraw(h, lineSlid(h)[s.b]);
-    if (d.glows == 0u) return;
+    if (d.glows == 0u) return n;
     const bool deep = h->perspective != 0u, space = (d.flags & LINE_SPACE) != 0u;
-    const float unitB = linePoints(h)[s.b].unit, unitC = linePoints(h)[s.c].unit;
+    const float unitB = first.unit, unitC = linePoints(h)[s.c].unit;
+    const float pieces = float(max(first.last - first.first + (lineRound(lineSlid(h)[s.b]) ? 1u : 0u), 1u));  // of its line
     // One that goes into the depth is cut where it grows: its light is as wide as it is near.
     const float grows = max(i.z.x, i.z.y) / max(min(i.z.x, i.z.y), 1e-20);
     const uint parts = grows > 1.2 ? uint(clamp(ceil(4.0 * log2(grows)), 1.0, 16.0)) : 1u;
@@ -168,7 +171,7 @@ void csSplats(uint3 id : SV_DispatchThreadID) {
                 if (kept.y <= kept.x) continue;
             }
             const float2 of_part = saturate((kept - from_to.x) * float(parts));
-            const float4 lightA = float4(roundA.light * shareA, near.x * (1.0 + deeper.x)), lightB = float4(roundB.light * shareB, near.y * (1.0 + deeper.y));
+            const float2 seen_to = near * (1.0 + deeper);
             const float2 soft = 0.3 * deeper * near;
             const bool bends = max(distance(s.Bm, 0.5 * (s.B0 + s.B1)), distance(s.Cm, 0.5 * (s.C0 + s.C1))) * perPixel > 0.3;
             [loop] for (uint j = 0; j < seen; ++j)
@@ -190,30 +193,72 @@ void csSplats(uint3 id : SV_DispatchThreadID) {
                         // Beside its grid nothing of it is kept.
                         const float2 reach = kReach * spread * of.cell + 0.5 * max(abs(goesA), abs(goesB)), low = of.from, high = of.from + float2(of.size) * of.cell;
                         if (any(max(a, b) + reach < low) || any(min(a, b) - reach > high)) continue;
-                        // All that the part sends: a piece of a line without ends as much as its length, and all of one that is a dot as much as that is round.
-                        float mass = kRootPi2 * whole;
-                        if (long <= 1e-3 * whole) mass *= mass;
-                        else {
-                            const float so = max(distance(at.xy, at.zw), 1e-3 * whole) / max(own, 1e-3 * whole);  // how long it is then, over what it is half-way
-                            mass *= own * (kept.y - kept.x) * so / erfOf((long - 2.0 * pulled) * so / (kRoot8 * whole));
+                        // All that the part sends: a piece of a line without ends as much as its length, and all of one that is a dot as much as that is round. Of
+                        // a line that is no longer than nothing each piece has the same share.
+                        const float least = 1e-4 * whole, so = (distance(at.xy, at.zw) + least) / (own + least);  // how long it is then, over what it is half-way
+                        const float mass = kRootPi2 * whole * (own + least) * (kept.y - kept.x) * so / erfOf((long + pieces * least - 2.0 * pulled) * so / (kRoot8 * whole));
+                        const float much = mass * perPixel * perPixel * (when.y - when.x) / float(moments);
+                        if (much <= 0.0) continue;
+                        if (g.along == 0u || n >= grid->room) {
+                            ++n;
+                            continue;
                         }
-                        const float4 much = float4(float3(mass * perPixel * perPixel * (when.y - when.x) / float(moments)), 1.0);
-                        if (much.x <= 0.0) continue;
-                        uint n;
-                        InterlockedAdd(g.args->splats, 1u, n);
-                        if (n >= grid->room) continue;
                         HaloSplat o;
                         o.ends = float4(a, b), o.goes = float4(goesA, goesB);
                         const float2 ab = b - a, goes = 0.5 * (goesA + goesB);
                         const float aside = lerp(length(goes), abs(dot(goes, across(ab))) / max(length(ab), 1e-6), straight), passes = which != 1u ? saturate(aside / max(far, 1e-6)) : 0.0;
-                        o.a = lerp(lightA, lightB, of_part.x) * much * float4(lerp(float3(1.0), leftA, passes), 1.0);
-                        o.b = lerp(lightA, lightB, of_part.y) * much * float4(lerp(float3(1.0), leftB, passes), 1.0);
+                        const float3 lightA = roundA.light * shareA, lightB = roundB.light * shareB;
+                        const float3 sentA = lerp(lightA, lightB, of_part.x) * lerp(float3(1.0), leftA, passes), sentB = lerp(lightA, lightB, of_part.y) * lerp(float3(1.0), leftB, passes);
+                        const bool light = grid->shown == 0u;
+                        o.a = float4(much * (light ? toLight(sentA) : sentA), lerp(seen_to.x, seen_to.y, of_part.x));
+                        o.b = float4(much * (light ? toLight(sentB) : sentB), lerp(seen_to.x, seen_to.y, of_part.y));
                         o.soft = lerp(soft.xx, soft.yy, of_part), o.spread = sqrt(spread * spread - kWhole + kSharp), o.level = float(level);
-                        g.splats[n] = o;
+                        g.splats[n++] = o;
                     }
                 }
         }
     }
+    return n;
+}
+// Points go by blocks of 1024, sixteen for each lane, and blocks likewise: as many as a frame's lines may have points (2^20).
+static const uint kBlock = 1024u, kEach = 16u;
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csSplats(uint3 id : SV_DispatchThreadID) {
+    const uint k = id.y * 32768u * 64u + id.x;
+    if (k >= g.head->points) return;
+    uint* own = g.begins + kBlock + k;
+    if (g.along == 0u) *own = splatsOf(k, 0u);
+    else splatsOf(k, g.begins[k / kBlock] + *own);
+}
+groupshared uint gLane[64];
+// Of `count` numbers from `at` on, a group's at most: each becomes the sum of those before it; returns the sum of all.
+uint summed(uint* at, uint count, uint lane) {
+    uint own[kEach], all = 0u;
+    [ForceUnroll] for (uint j = 0; j < kEach; ++j) own[j] = kEach * lane + j < count ? at[kEach * lane + j] : 0u, all += own[j];
+    gLane[lane] = all;
+    GroupMemoryBarrierWithGroupSync();
+    uint before = 0u, whole = 0u;
+    [loop] for (uint l = 0; l < 64u; ++l) before += l < lane ? gLane[l] : 0u, whole += gLane[l];
+    [ForceUnroll] for (uint j = 0; j < kEach; ++j) {
+        if (kEach * lane + j < count) at[kEach * lane + j] = before;
+        before += own[j];
+    }
+    return whole;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csCounted(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint from = gid.x * kBlock, points = g.head->points;
+    if (from >= points) return;
+    const uint all = summed(g.begins + kBlock + from, min(points - from, kBlock), lane);
+    if (lane == 0u) g.begins[gid.x] = all;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csBegins(uint lane : SV_GroupIndex) {
+    const uint all = summed(g.begins, (g.head->points + kBlock - 1u) / kBlock, lane);
+    if (lane == 0u) g.args->splats = all;
 }
 
 struct SplatSeen {
@@ -224,7 +269,7 @@ struct SplatSeen {
     nointerpolation float4 b : A3;
     nointerpolation float4 of : A4;      // its softness at either end, its deviation, and its length, cells
     nointerpolation float4 inside : A5;  // its grid's cells
-    nointerpolation float4 px : A6;      // where it begins, px, and its cells' size; below 0 where what it sweeps is its way and not its length
+    nointerpolation float other : A6;    // whether what it sweeps is its way and not its length
 };
 [shader("vertex")]
 SplatSeen vsSplat(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
@@ -250,7 +295,7 @@ SplatSeen vsSplat(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     const float2 by = 0.5 * abs(o.sweeps.xz), x0x1 = float2(min(-by.x, len - by.y) - reach, max(by.x, len + by.y) + reach);
     const float2 x = a + u * ((corner & 1u) != 0u ? x0x1.y : x0x1.x) + n * ((corner & 2u) != 0u ? side : -side);
     o.at = float4(x.x * grid->perCell.x * 2.0 - 1.0, 1.0 - x.y * grid->perCell.y * 2.0, 0.5, 1.0);
-    o.from = float4(a, u), o.a = s.a, o.b = s.b, o.of = float4(s.soft, s.spread, len), o.px = float4(ends.xy, of.cell, other ? -1.0 : 1.0);
+    o.from = float4(a, u), o.a = s.a, o.b = s.b, o.of = float4(s.soft, s.spread, len), o.other = other ? 1.0 : 0.0;
     o.inside = float4(float2(of.at), float2(of.at + of.size));
     return o;
 }
@@ -270,9 +315,11 @@ float overTwo(float x, float p, float q, float s) {
     return (under(x + 0.5 * most, s) - under(x - 0.5 * most, s)) / most;
 }
 struct SplatOut {
-    float4 light : SV_Target0;
-    float4 where : SV_Target1;  // each times how bright it is, all channels: up to which nearness it is seen; the square of that; and where it comes from, px
+    float4 light : SV_Target0;  // and down to where it comes from, as `where` has it, over kDown: the half floats have room for that as for the light
+    float4 where : SV_Target1;  // how bright it is, all channels, and times that: up to which nearness it is seen; the square of that; and how far to the right of the
+                                // cell it comes from, cells
 };
+static const float kDown = 48.0;
 [shader("fragment")]
 SplatOut fsSplat(SplatSeen i) {
     SplatOut o;
@@ -298,12 +345,14 @@ SplatOut fsSplat(SplatSeen i) {
         }
         much *= overTwo(t - 0.5 * len - goes.x * when, len, abs(goes.x) * for_, s);
     }
-    const float along = i.px.w < 0.0 ? when + 0.5 : share;
+    const float along = i.other > 0.5 ? when + 0.5 : share;
     const float4 at = lerp(i.a, i.b, along);
     const float soft = lerp(i.of.x, i.of.y, along);
-    o.light = float4(at.rgb * max(much, 0.0), 0.0);
-    const float weighs = o.light.r + o.light.g + o.light.b;
-    o.where = weighs * float4(at.w, at.w * at.w + soft * soft, i.px.xy + i.px.z * (u * (share * len + goes.x * when) + across(u) * goes.y * when));
+    const float3 light = at.rgb * max(much, 0.0);
+    const float weighs = light.r + light.g + light.b;
+    const float2 from = u * (share * len + goes.x * when) + across(u) * goes.y * when - away;
+    o.light = float4(light, weighs * from.y / kDown);
+    o.where = weighs * float4(1.0, at.w, at.w * at.w + soft * soft, from.x);
     return o;
 }
 
@@ -324,7 +373,10 @@ void csBlur(uint3 id : SV_DispatchThreadID) {
             all += w;
             const int2 p = int2(id.xy) + k * way;
             if (any(p < low) || any(p > high)) continue;
-            light += w * g.fromLight.Load(int3(p, 0)), where += w * g.fromWhere.Load(int3(p, 0));
+            const float4 its = g.fromWhere.Load(int3(p, 0));
+            light += w * g.fromLight.Load(int3(p, 0)), where += w * its;
+            if (g.along == 0u) where.w += w * float(k) * its.x;
+            else light.w += w * float(k) * its.x / kDown;
         }
         g.light[id.xy] = light / all, g.where[id.xy] = where / all;
         return;
@@ -338,9 +390,9 @@ void csGather(uint3 id : SV_DispatchThreadID) {
     const HaloLevel to = grid->of[0];
     if (any(id.xy >= to.size)) return;
     const float2 x = to.from + (float2(id.xy) + 0.5) * to.cell;
-    float3 light = g.fromLight.Load(int3(id.xy, 0)).rgb;
-    float weighs = light.r + light.g + light.b;
-    float4 where = g.fromWhere.Load(int3(id.xy, 0));
+    const float4 finest = g.fromLight.Load(int3(id.xy, 0));
+    float3 light = finest.rgb, where = g.fromWhere.Load(int3(id.xy, 0)).xyz;
+    float2 from = to.cell * float2(g.fromWhere.Load(int3(id.xy, 0)).w, finest.w * kDown);
     [loop] for (uint l = 1; l < grid->levels; ++l) {
         const HaloLevel of = grid->of[l];
         const float2 at = float2(of.at) + (x - of.from) / of.cell;
@@ -350,14 +402,15 @@ void csGather(uint3 id : SV_DispatchThreadID) {
         [ForceUnroll] for (uint c = 0; c < 4u; ++c) {
             const int2 by = int2(c & 1u, c >> 1u);
             const float w = (by.x != 0 ? f.x : 1.0 - f.x) * (by.y != 0 ? f.y : 1.0 - f.y);
-            const float3 its = g.fromLight.Load(int3(p + by, 0)).rgb;
-            weighs += w * (its.r + its.g + its.b), where += w * g.fromWhere.Load(int3(p + by, 0));
+            const float4 its = g.fromWhere.Load(int3(p + by, 0));
+            where += w * its.xyz;
+            from += w * of.cell * (float2(its.w, g.fromLight.Load(int3(p + by, 0)).w * kDown) + (float2(p + by) + 0.5 - at) * its.x);
         }
     }
     float4 o = float4(0.0, 1.0, 0.0, 0.0);
-    if (weighs > 0.0) {
-        const float4 mean = where / weighs;
-        o = float4(mean.x, sqrt(max(mean.y - mean.x * mean.x, 1e-8 * mean.x * mean.x)), mean.zw - x);
+    if (where.x > 0.0) {
+        const float2 mean = where.yz / where.x;
+        o = float4(mean.x, sqrt(max(mean.y - mean.x * mean.x, 1e-8 * mean.x * mean.x)), from / where.x);
     }
     g.light[id.xy] = float4(min(light, 65024.0), 0.0), g.where[id.xy] = o;
 }

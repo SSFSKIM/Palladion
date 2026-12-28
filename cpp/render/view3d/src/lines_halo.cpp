@@ -23,10 +23,10 @@ using shutter_step::U;
 using enum gpu::Access;
 
 enum Param : U { View, Scene, Shown, Width, Height, Across, Down };
-enum Slot : U { Grid_, Begins, Splats, Args, Light, Where, LightAcross, WhereAcross, Report };
-enum Pass : U { Begin, Set, Draw, BlurAcross, BlurDown, Gather, Keep };
-enum Pipeline : U { CsSplats, CsBlur, CsGather, DrawSplat };
-constexpr U kFold = 32768, kLanes = 64;  // lines_halo.slang's
+enum Slot : U { Grid_, Given, Order, Splats, Args, Light, Where, LightAcross, WhereAcross, Report };
+enum Pass : U { Begin, Count, Counted, Begins, Set, Draw, BlurAcross, BlurDown, Gather, Keep };
+enum Pipeline : U { CsSplats, CsCounted, CsBegins, CsBlur, CsGather, DrawSplat };
+constexpr U kFold = 32768, kLanes = 64, kBlock = 1024;  // lines_halo.slang's
 
 struct HaloGrid {
   HaloShape::Level of[HaloShape::kLevels];
@@ -41,7 +41,7 @@ struct HaloArgs {
 };
 constexpr Address kSplatBytes = 80;  // HaloSplat
 struct HaloPush {
-  Address head = 0, grid = 0, splats = 0, args = 0;
+  Address head = 0, grid = 0, splats = 0, args = 0, begins = 0;
   U along = 0, pad = 0;
   Address light = 0, where = 0, from_light = 0, from_where = 0, between = 0;
 };
@@ -81,7 +81,7 @@ Fragment plan(const NodeShape&) {
   constexpr U read = gpu::kTexSampled | gpu::kTexStorage;
   Fragment f;
   f.cpu = true;
-  f.slots = {{"grids", Bytes, Stream}, {"begins", Bytes, Stream}, {"splats"}, {"splats to draw"},
+  f.slots = {{"grids", Bytes, Stream}, {"given", Bytes, Stream}, {"begins"}, {"splats"}, {"splats to draw"},
              {"light", Texture, Scratch, Format::RGBA16Float, read | gpu::kTexColorTarget}, {"where", Texture, Scratch, Format::RGBA32Float, read | gpu::kTexColorTarget},
              {"light across", Texture, Scratch, Format::RGBA16Float, read}, {"where across", Texture, Scratch, Format::RGBA32Float, read}, {"report", Bytes, Readback}};
   const auto compute = [&](const char* name, std::vector<UseTemplate> uses, const char* count, Address fs) {
@@ -94,8 +94,11 @@ Fragment plan(const NodeShape&) {
   PassTemplate draw{"lines.halo.draw", gpu::PassKind::Render, 0, Axis::None,
                     {own(Light, Write, target), own(Where, Write, target), own(Grid_, Read, vs | fr), own(Splats, Read, vs), own(Args, Read, gpu::kStageIndirect)}, {}, {}};
   draw.cost = cost("pieces", 100'000'000);
-  f.passes = {{"lines.halo.begin", gpu::PassKind::Copy, 0, Axis::None, {own(Begins, Read, copy), own(Args, Write, copy)}, {}, {}},
-              compute("lines.halo.set", {use(SlotRef::input(0, 0), Read), own(Splats, Write), own(Args, ReadWrite)}, "pieces", 20'000'000),
+  f.passes = {{"lines.halo.begin", gpu::PassKind::Copy, 0, Axis::None, {own(Given, Read, copy), own(Args, Write, copy)}, {}, {}},
+              compute("lines.halo.count", {use(SlotRef::input(0, 0), Read), own(Order, Write)}, "pieces", 10'000'000),
+              compute("lines.halo.counted", {use(SlotRef::input(0, 0), Read), own(Order, ReadWrite)}, "pieces", 100'000),
+              compute("lines.halo.begins", {use(SlotRef::input(0, 0), Read), own(Order, ReadWrite), own(Args, ReadWrite)}, "pieces", 10'000),
+              compute("lines.halo.set", {use(SlotRef::input(0, 0), Read), own(Order, Read), own(Splats, Write)}, "pieces", 10'000'000),
               std::move(draw),
               compute("lines.halo.across", {own(LightAcross, Write), own(WhereAcross, Write), own(Light, Read), own(Where, Read)}, "cells", 200'000),
               compute("lines.halo.down", {own(Light, Write), own(Where, Write), own(LightAcross, Read), own(WhereAcross, Read)}, "cells", 200'000),
@@ -121,10 +124,12 @@ Sizes sizes(const SizeContext& c) {
     if (shape.of[0].size[0] != n.params[Across].u || shape.of[0].size[1] != n.params[Down].u) return s.error = "the light round a frame's lines: the grid is another one than its node says", s;
     const Address splats = kSplatBytes * room_of(c), cells = Address(shape.width) * shape.height;
     if (c.slot_bytes_limit && splats > c.slot_bytes_limit) return s.error = "the light round the lines of a frame needs " + std::to_string(splats) + " bytes as one buffer; the device binds at most " + std::to_string(c.slot_bytes_limit), s;
-    s.slots = {sizeof(HaloGrid), sizeof(HaloArgs), splats, sizeof(HaloArgs), 0, 0, 0, 0, sizeof(HaloArgs)};
+    const U points = lines_of(c.frame).head.points;
+    if (points > kBlock * kBlock) return s.error = "the light round a frame's lines: " + std::to_string(points) + " points are more than a frame's lines may have", s;
+    s.slots = {sizeof(HaloGrid), sizeof(HaloArgs), 4 * (Address(kBlock) + points), splats, sizeof(HaloArgs), 0, 0, 0, 0, sizeof(HaloArgs)};
     const std::array<U, 2> none{0, 0}, all{shape.width, shape.height};
-    s.extents = {none, none, none, none, all, all, all, all, none};
-    s.counts = {{"pieces", lines_of(c.frame).head.points, std::nullopt}, {"cells", cells, std::nullopt}};
+    s.extents = {none, none, none, none, none, all, all, all, all, none};
+    s.counts = {{"pieces", points, std::nullopt}, {"cells", cells, std::nullopt}};
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -142,7 +147,7 @@ void upload(const CpuContext& c) {
   std::memcpy(c.stream[Grid_].data(), &g, sizeof g);
   HaloArgs a;
   a.room = g.room;
-  std::memcpy(c.stream[Begins].data(), &a, sizeof a);
+  std::memcpy(c.stream[Given].data(), &a, sizeof a);
 }
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
@@ -169,12 +174,20 @@ void record(RecordContext& c) {
   HaloPush p;
   p.grid = by.address(SlotRef::own(Grid_));
   switch (c.template_index) {
+    case Count:
     case Set: {
-      p.head = by.address(SlotRef::input(0, 0)), p.splats = by.address(SlotRef::own(Splats)), p.args = by.address(SlotRef::own(Args));
+      p.head = by.address(SlotRef::input(0, 0)), p.begins = by.address(SlotRef::own(Order)), p.along = c.template_index == Set;
+      if (p.along) p.splats = by.address(SlotRef::own(Splats));
       const U groups = over(lines_of(c.frame).head.points, kLanes);
       e->dispatch(c.pipelines[CsSplats], &p, sizeof p, std::min(groups, kFold), over(groups, kFold));
       break;
     }
+    case Counted:
+    case Begins:
+      p.head = by.address(SlotRef::input(0, 0)), p.begins = by.address(SlotRef::own(Order));
+      if (c.template_index == Begins) p.args = by.address(SlotRef::own(Args));
+      e->dispatch(c.pipelines[c.template_index == Begins ? CsBegins : CsCounted], &p, sizeof p, c.template_index == Begins ? 1 : over(lines_of(c.frame).head.points, kBlock));
+      break;
     case Draw:
       p.splats = by.address(SlotRef::own(Splats));
       e->drawIndirect(c.pipelines[DrawSplat], &p, sizeof p, by.use(SlotRef::own(Args)), 0);
@@ -298,7 +311,7 @@ void register_lines_halo(Registry& r) {
   i.forms = {kLineHaloForm, "", {{kLinesForm}}};
   const auto module = shaders::lines_halo();
   i.exec.modules = {module};
-  for (const char* entry : {"csSplats", "csBlur", "csGather"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("lines.halo.") + entry});
+  for (const char* entry : {"csSplats", "csCounted", "csBegins", "csBlur", "csGather"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("lines.halo.") + entry});
   gpu::RenderPipelineDesc splat;
   splat.module = module, splat.vertex = "vsSplat", splat.fragment = "fsSplat", splat.label = "lines.halo.splat";
   for (const auto format : {gpu::Format::RGBA16Float, gpu::Format::RGBA32Float}) splat.colors.push_back({format, true, gpu::BlendFactor::One, gpu::BlendFactor::One});

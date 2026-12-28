@@ -129,6 +129,49 @@ TEST_F(LinesGlow, GoesWithItsLine) {
   EXPECT_LT(most / least - 1, .006);
 }
 
+/// One frame is the same to the last bit however often it is drawn: the light of hundreds that lie over one another is always summed in one order.
+TEST_F(LinesGlow, IsTheSameEachTime) {
+  Shot s = black();
+  s.steps = 8;
+  Strand l = glowing({}, 1.5, 24, .3);
+  l.light = true, l.covers = false;
+  double r = .5;
+  const auto next = [&](double from, double to) { return r = std::fmod(r * 9301.7 + .49297, 1.), from + r * (to - from); };
+  for (int k = 0; k < 900; ++k) {
+    const double x = next(20, 300), y = next(15, 165), z = next(7, 12);
+    l.from.push_back(seen_at(kWide, x, y, z)), l.from.push_back(seen_at(kWide, x + next(-15, 15), y + next(-15, 15), z + next(-1, 1)));
+    l.ids.insert(l.ids.end(), 2, k);
+  }
+  l.to = moved(l.from, [](D3 p) { return p + D3{.3, .1, 0}; });
+  s.strands = {l};
+  for (const How how : {How::Views, How::Steps}) {
+    const Picture first = picture(s, "same", how);
+    for (int k = 0; k < 4; ++k) {
+      const Picture again = picture(s, "same", how);
+      ASSERT_FALSE(HasFatalFailure());
+      EXPECT_TRUE(again == first);
+    }
+  }
+}
+
+/// A straight line seen from its end glows as a dot does, of however many rows it is made.
+TEST_F(LinesGlow, OfALineSeenFromItsEnd) {
+  const auto light = [&](U rows) {
+    Shot s = black();
+    Strand l = glowing({}, 4, 40, 1);
+    for (U k = 0; k < rows; ++k) l.from.push_back(seen_at(kWide, 160, 90, rows > 1 ? 8 + 2. * k / (rows - 1) : 9));
+    l.dots = rows == 1;
+    s.strands = {l};
+    return srgb(at(s, picture(s, "end-on-" + std::to_string(rows)), 170, 90)[1]);
+  };
+  const double dot = light(1), two = light(2), many = light(17);
+  ASSERT_FALSE(HasFatalFailure());
+  std::printf("a dot %.3f, a line of two rows from its end %.3f, of seventeen %.3f\n", dot, two, many);
+  EXPECT_GT(dot, .05);
+  EXPECT_NEAR(two, dot, .02);
+  EXPECT_NEAR(many, dot, .02);
+}
+
 /// A line that goes by, before a wall and behind it.
 Shot walled(bool lit) {
   Shot s = black();
