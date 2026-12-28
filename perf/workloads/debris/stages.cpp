@@ -47,11 +47,15 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include "../../../cpp/render/source/tests/loop_rate.h"
 #include "palladion/eval/scene.h"
@@ -60,6 +64,7 @@
 #include "palladion/graph/probe.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/look.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/film.h"
 #include "palladion/render/source/package.h"
@@ -642,6 +647,73 @@ void planned(const Given& g, gpu::Device& device, Jobs& jobs, const std::vector<
       out << "R\t" << round << '\t' << (r.pos == UINT32_MAX ? -1 : int(r.pos)) << '\t' << r.phase << '\t' << r.name << '\t' << r.ns << '\t' << r.spans << '\t' << r.from << '\t' << r.to << '\n';
   }
 }
+
+// Every frame of each package planned twice over by one memo, each time with a registry of its own, as a daemon that keeps the
+// memo meets a package again: what the memo gives is lowered again and compared (PlanMemo, under self_check). Nothing is drawn.
+void compared(const Given& g, gpu::Device& device, const std::vector<std::string>& packages) {
+  ir::set_self_check(true);
+  loop::Engine engine(device, {});
+  const auto stores = source::OverlayStores::make();
+  const auto memo = std::make_shared<graph::PlanMemo>();
+  std::vector<std::unique_ptr<Jobs>> jobs;  // alive to the end: the memo tells registries apart by address
+  std::vector<source::FrameMaker> makers;
+  const U every = std::getenv("EVERY") ? U(std::atoi(std::getenv("EVERY"))) : 1;
+  std::size_t differ = 0, refused = 0;
+  std::set<const graph::Plan*> seen;
+  std::vector<std::shared_ptr<const graph::Plan>> held;
+  const auto bytes_of = [&]([[maybe_unused]] std::size_t from) -> std::size_t {  // of the plans from there on, copied
+#ifdef __GLIBC__
+    std::vector<graph::Plan> copies;
+    copies.reserve(held.size() - from);
+    const std::size_t before = ::mallinfo2().uordblks;
+    for (std::size_t i = from; i < held.size(); ++i) copies.push_back(*held[i]);
+    return (::mallinfo2().uordblks - before) / std::max<std::size_t>(1, copies.size());
+#else
+    return 0;
+#endif
+  };
+  for (const std::string& package : packages) {
+    ir::Diagnostics said;
+    const Scene scene = scene::OpenedScene::open_file(package, said);
+    require(scene && !said.has_errors(), "no such package: " + package);
+    const source::SceneWorkers workers(scene);
+    const regions::ResourceFn resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
+    std::uint64_t frames = 0, last[4] = {memo->order_hits(), memo->hits(), memo->misses(), memo->compared()};
+    std::string why;
+    const std::size_t shapes = held.size();
+    for (int round = 0; round < 2; ++round) {
+      jobs.push_back(std::make_unique<Jobs>(device));
+      const auto made = jobs.back()->of(g, workers.brought, false, false);
+      for (const auto kind : {graph::OutputKind::Rgba8, graph::OutputKind::Surface}) {
+        const auto& maker = makers.emplace_back(made.job.registry, made.job.preset, engine.residents(), roots_of(g, kind), source::ViewBounds::Whole, stores, memo, made.flat);
+        const auto blur = maker.blur();
+        source::Describer worker(scene);
+        for (std::int64_t f = 0; f < scene->duration(); f += every) {
+          std::shared_ptr<loop::Described> d;
+          try {
+            d = maker.make("frame", [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) { ir::set_self_check(false);  // the scene's own checks are its tests' business
+              auto made = worker.describe(f, blur, diagnostics, drawn);
+              ir::set_self_check(true);
+              return made; }, resources, workers.brought);
+          } catch (const std::logic_error& e) {
+            ++differ, why = e.what();
+            continue;
+          }
+          ++frames;
+          if (!d->refusal.empty()) ++refused, why = d->refusal;
+          else if (d->plan && seen.insert(d->plan.get()).second) held.push_back(d->plan);
+        }
+      }
+    }
+    std::cout << "V\t" << package.substr(package.rfind('/') + 1) << '\t' << frames << '\t' << held.size() - shapes << '\t' << memo->order_hits() - last[0] << '\t' << memo->hits() - last[1] << '\t'
+              << memo->misses() - last[2] << '\t' << memo->compared() - last[3] << '\t' << bytes_of(shapes) << '\t' << why << std::endl;
+  }
+  std::cout << "ALL\tframes' plans " << held.size() << "\torder hits " << memo->order_hits() << "\tshape hits " << memo->hits() << "\tlowered " << memo->misses() << "\tcompared " << memo->compared()
+            << "\tdiffer " << differ << "\trefused " << refused << std::endl;
+  makers.clear();
+  require(engine.settle(std::chrono::seconds(60)), "the engine did not settle");
+  require(!differ, "plans differ");
+}
 }  // namespace
 
 // The debris field as columns: what a copy's place is made of, and its pose at a time.
@@ -715,6 +787,16 @@ int main(int argc, char** argv) try {
     Jobs made(*device);
     planned(g, *device, made, {argv + 10, argv + argc}, U(std::stoul(mode.substr(mode.find(':') + 1))), how != "film", how == "edit-kept", out);
     device->wait(device->mark());
+    return 0;
+  }
+  if (argc >= 7 && std::string(argv[1]) == "plans") {  // plans vulkan_core|apple_tile W H STEPS PACKAGE...
+    const std::string on = argv[2], steps = argv[5];
+    Given g{.mode = "plans", .width = U(std::stoul(argv[3])), .height = U(std::stoul(argv[4]))};
+    g.film = steps == "film", g.two_views = g.film || steps.ends_with('v'), g.steps = g.film ? 8 : U(std::stoul(steps));
+    gpu::DeviceOptions o;
+    o.rays = true;
+    const auto device = gpu::trace::TraceDevice::running(on == "apple_tile" ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore, o);
+    compared(g, *device, {argv + 6, argv + argc});
     return 0;
   }
   // One device for all that a program asks for, made at the first line that draws.
