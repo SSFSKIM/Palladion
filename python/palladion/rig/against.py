@@ -24,7 +24,6 @@ from palladion.mobject.frame import Frame
 from palladion.mobject.membership import _PROBE, _affine, alone, to_scene
 
 from .chain import Chain
-from .head import ALONE, Acting
 from .parts import Carried, all_along, edge_of, map_of, outlines
 from .passing import Joined
 from .places import GROUND, Follow
@@ -135,7 +134,9 @@ class Round(NamedTuple):
     tilt: object
 
     @staticmethod
-    def of(head: Acting, holder) -> "Round":
+    def of(head, holder) -> "Round":
+        from .head import ALONE
+
         back, (M, t), u = np.linalg.inv(holder._Mi), map_of(head, holder), np.linspace(0, 2 * math.pi, PLACES[0], endpoint=False)
         turn, tilt = (head._value((ALONE, ("number", n))).node.read("value", 0) for n in ("turn", "tilt"))
         (least, most), rows = head._goes_to()[0], []
@@ -417,6 +418,8 @@ class Rests:
     def _skin_of(self, joint: str) -> Skin | None:
         """The places round what is drawn at a joint: of each drawing those nearer to it than to any other joint that the drawing goes with. What lies on the body belongs to
         the joints of the back, and at a shoulder to the shoulder too."""
+        from .head import Acting
+
         s, loose, found, heads = self.skeleton, {*self._loose}, {}, []
         limbs = s.limbs()
         firsts = {next((j for j in s.own[c] if s.parent[j] is not None), None) for c in s.chains if c.startswith(SIDES)}
@@ -632,6 +635,7 @@ class Rests:
         drawn = lambda pairs: [(j, skin) for j, on in pairs if (skin := self._skin(on, or_none=True)) is not None]  # noqa: E731
         head = drawn([(above[0], above[-1])] if above else [])
         arms = [them for a, b, c in (self._arms_near(contacts) if legs else ()) if (them := drawn([(a, b), (b, c)]))]
+        off = [*arms, head] if head else arms
         limbs = {n for c in contacts for p in c.skin.patches if not isinstance(p.on, str) for n in self._moved_by[p.on][0]} & s.limbs()
         limbs |= {n for them in arms for j, _ in them for n in s._down(j)} & s.limbs()
 
@@ -683,7 +687,7 @@ class Rests:
                 start = placed[s.root]
                 about = self._between_feet(legs) if legs else start[:2]
             elif step < STEPS - 1:  # an arm that goes out of the way takes with it what lies there of the shoulder
-                placed = keeps_off([*arms, head], placed)
+                placed = keeps_off(off, placed)
             by = brings(placed)
             if step == 0:
                 self._takes_along(contacts, was)
@@ -698,8 +702,8 @@ class Rests:
                 contacts = [c._replace(much=c.much * stays[id(c.face)]) for c in contacts]
                 by = brings(placed)
             if step == STEPS - 1:
-                there = keeps_off([*arms, head], placed, by)
-                keeps_off([*arms, head], there, by := brings(there))
+                there = keeps_off(off, placed, by)
+                keeps_off(off, there, by := brings(there))
             does = [a + b for a, b in zip(does, by)]
             turns, x, y, bent = 0.0, 0.0, 0.0, 0.0
             for w, v in zip(ways, does):

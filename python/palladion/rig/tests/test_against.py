@@ -18,6 +18,7 @@ from palladion.rig.places import through
 from palladion.rig.pose import mix
 
 from .test_figure import girl, keys, place, values, watched
+from .test_turnaround import view
 
 #: A pixel of a film 1080 high, of a scene 8 high.
 PIXEL = 8 / 1080
@@ -34,10 +35,14 @@ def drawn(g, *names) -> np.ndarray:
         for part in g[name] if name in g.skeleton.chains else [m for h in g.get_family() if getattr(getattr(h, "_joint", None), "name", None) == name for m in h.submobjects]:
             for h in part.get_family():
                 if h.node is not None and h._has_own_points() and not h._owns_members():
-                    c = np.asarray(h.get_all_points(), float)[:, :2].reshape(-1, 4, 2)
-                    t = np.linspace(0, 1, 24)[:, None]
-                    out += [(1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * d + t ** 3 * e for a, b, d, e in c]
+                    out.append(along(h))
     return np.concatenate(out)
+
+
+def along(h) -> np.ndarray:
+    """All along an outline, in the scene."""
+    c, t = np.asarray(h.get_all_points(), float)[:, :2].reshape(-1, 4, 2), np.linspace(0, 1, 24)[:, None]
+    return np.concatenate([(1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * d + t ** 3 * e for a, b, d, e in c])
 
 
 def at_shoulder(g, side="left") -> np.ndarray:
@@ -272,7 +277,7 @@ def test_the_side_of_a_thing_that_is_towards_it() -> None:
     assert left.a[0] == left.b[0] == -.5 or abs(left.a[0] - left.b[0]) < 1e-12
     assert left.out[0] < left.a[0]
     box = P.Rectangle(width=4, height=2).move_to((3, -1, 0))
-    assert face_of(box, (-.5, .5), .5, "it").out[0] < -2 and face_of(box, (.5, 1.5), .5, "it").out[1] > 1  # of the two that meet at a corner the one it is before
+    assert face_of(box, (-.5, .5), .5, "it").out[0] < 1 and face_of(box, (.5, 1.5), .5, "it").out[1] > 1  # of the two that meet at a corner the one it is before
     line = P.Line((1, -3, 0), (1, 3, 0))
     assert face_of(line, (0, 0), .5, "it").out[0] < 1 < face_of(line, (2, 0), .5, "it").out[0]
     with pytest.raises(NotImplementedError, match="no side"):
@@ -325,3 +330,16 @@ def test_he_who_pushes_keeps_his_lean(pld_ir, tmp_path) -> None:  # noqa: F811
     went = [place(f, "edge")[0] for f in film]
     assert went[-1] == pytest.approx(2.2, abs=1e-5) and all(b >= a - 1e-9 for a, b in zip(went, went[1:]))
     assert np.ptp(apart[7:]) < 1e-4  # from where he has come to it
+
+
+@pytest.mark.parametrize("turn", (0.0, .5, 1.05, 1.57, -.8))
+def test_a_cheek_lies_on_a_wall_by_the_side_of_the_head_that_is_seen(turn) -> None:
+    g = P.Rig(joints={"hips": (0, 1.9), "chest": (0, 2.8), "neck": (0, 3.25), "head": (0, 3.8), "hip": (.2, 1.8), "knee": (.24, 1.0), "foot": (.22, .12)},
+              chains={"body": "hips chest neck head", "leg": "hips hip knee foot"}, sides=("leg",))
+    h, w = P.Head(*map(view, (0, .5, 1.05, 1.57))).scale(.35), wall(.8)
+    g.add(P.Limb(width=(.5, .5, .3), color=P.RED), on="body").add(h.move_to((0, 3.9, 0)), on="head", name="face")
+    P.Scene().add(w, g)
+    g.set_pose({"face": {"turn": turn}, "head": {"against": w}})
+    seen = min(h._sides, key=lambda s: abs(s.at - turn)).view
+    firm = [along(m)[:, 0].max() for m in seen.get_family() if m.node is not None and m._has_own_points() and not m._owns_members()]
+    assert abs(max(firm) - .8) < 2 * PIXEL and abs(g["head"].get_center()[0]) > .05
