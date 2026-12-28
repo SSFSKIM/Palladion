@@ -2,7 +2,7 @@
 set -u
 O=build/books; rm -rf $O; mkdir -p $O; [ "$(uname)" = Linux ] && export PLD_MEMORY_BUDGET=${PLD_MEMORY_BUDGET:-12713115648}
 one() { n=$1 s=$2; shift 2; D=$O/$n; mkdir -p $D
-  env BOOK_REST=${REST:-3} BOOK_FILM=${F:-120} PLD_MEMLOG=$PWD/$D/mem PLD_LOOPLOG=$PWD/$D/loop "$@" python3 tests/landing/first.py --out $D $s > $D/out 2>&1
+  env BOOK_REST=${REST:-3} BOOK_FILM=${F:-12} PLD_MEMLOG=$PWD/$D/mem PLD_LOOPLOG=$PWD/$D/loop "$@" python3 tests/landing/first.py --out $D $s > $D/out 2>&1
   grep -E "drawn|FAILED" $D/out | cut -c1-120 | sed "s/^/$n: /" | if [ -z "$s" ]; then tail -3; else cat; fi; [ "$(uname)" = Darwin ] && { sysctl -n vm.swapusage kern.memorystatus_vm_pressure_level; uptime; }; }
 if [ -n "${ALL:-}" ]; then F=12 one all "" A=1; [ "$ALL" = 1 ] || F=12 one all-queue "" PALLADION_GPU_QUEUE_MEMORY=1; fi
 for s in ${SCENES-glass formula}; do

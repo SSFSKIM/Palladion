@@ -85,7 +85,7 @@ class Tree:
         self.work.mkdir(parents=True, exist_ok=True)
         self.runtime.mkdir(mode=0o700, exist_ok=True)
         # Nothing of the caller's tools/env: another checkout's install, SDK and daemon.
-        self.env = {k: os.environ[k] for k in KEPT if k in os.environ} | {
+        self.env = {k: v for k, v in os.environ.items() if k in KEPT or k.startswith(("PLD_", "PALLADION_GPU_"))} | {  # measurement only
             "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "PALLADION_FRAME_PATH": "loop",
             "PALLADION_RUNTIME_DIR": str(self.runtime), "PALLADION_CACHE_DIR": str(self.work / "cache"),
             "PALLADION_DAEMON": str(self.bin / "palladiond"), "PYTHONDONTWRITEBYTECODE": "1"}
