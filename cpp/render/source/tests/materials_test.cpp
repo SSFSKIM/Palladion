@@ -309,6 +309,16 @@ struct Board : IPaintedSurface {
     }
     static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(p, at.own.xy)); }
 };
+// A control for repeated points: ask for a fitted quantity with a zero coefficient so the engine writes the
+// whole point. Unlike a materialPlace the first word then names the destination even at a second surface.
+struct BoardWritten : IPaintedSurface {
+    struct Params { float rings, cells, line, zero; };
+    static const uint reads = 0u, lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const Board.Params q = { p.rings, p.cells, p.line };
+        return shown(Board.seen(q, at.own.xy) + p.zero * light.together.value);
+    }
+};
 // The same drawn from what the corners of a mesh hold; by one who asks for one place a pixel; and as each pixel shows it.
 struct Contours : IPaintedSurface {
     struct Params { float bands, line; };
@@ -1036,6 +1046,16 @@ TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
     EXPECT_GT(ink, blurred ? 1000u : 1500u) << exposure << (blurred ? ", while it moves" : "");
     EXPECT_EQ(wrong, 0u) << exposure << (blurred ? ", while it moves" : "");
   }
+}
+
+TEST_F(Materials, RepeatedPaintAtACardEdgeReachesItsOwnSurface) {
+  const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
+  Values values = {{"rings", {5.3}}, {"cells", {6.7}}, {"line", {0.08}}};
+  Pictures compact, written;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none)}, compact));
+  values.emplace_back("zero", std::vector<double>{0});
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("BoardWritten", values, +none)}, written));
+  EXPECT_EQ(compact, written);  // include the multisurface pixels which the comparison to a dense reference excludes
 }
 
 TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {

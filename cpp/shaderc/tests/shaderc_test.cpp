@@ -1059,6 +1059,8 @@ TEST(Shaderc, OnlyAnAffineAnswerCanUseUnfittedShares) {
         }
         return asLight(sum * p.x + light.open.value * at.base);)"));
   EXPECT_FALSE(raw("return shown(step(0.4, light.lamps[0].arrives.value));"));
+  EXPECT_FALSE(raw("return shown(step(0.4, at.own.x) * light.lamps[0].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(at.own.x > 0.4 ? light.open.value : 0.0);"));
   EXPECT_FALSE(raw("return shown(step(light.open, 0.4, 0.01));"));
   EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.value * light.lamps[1].arrives.value);"));
   EXPECT_FALSE(raw("return shown(p.x / (1.0 + light.open.value));"));

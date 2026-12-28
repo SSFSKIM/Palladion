@@ -824,6 +824,7 @@ bool affine_shares(const Module& m, const Given& given) {
       }
     }
   }
+  if (std::ranges::none_of(depends, [](bool b) { return b; })) return true;
   const auto first = std::ranges::find(m.instructions, std::uint16_t(OpFunction), &Instruction::op);
   for (bool more = true; std::exchange(more, false);) {
     for (const Instruction& i : std::span(first, m.instructions.end())) {
@@ -831,6 +832,10 @@ bool affine_shares(const Module& m, const Given& given) {
       const auto any = [&](std::span<const U> ids) {
         return std::ranges::any_of(ids, [&](U id) { return id < depends.size() && depends[id]; });
       };
+      // Even a linear sum can mask off half a pixel. At an abrupt boundary through a shadow, the wrapper
+      // itself reads slopes when it asks again (arrivingAside). Keep the fit on either kind of step.
+      if ((i.op >= OpFOrdEqual && i.op <= OpFUnordGreaterThanEqual) ||
+          (i.op == OpExtInst && o[0] == m.standard && o[1] == GLSLstd450Step)) return false;
       if (!any(o)) continue;
       switch (i.op) {
         case OpLine: case OpNoLine: case OpImageWrite: continue;

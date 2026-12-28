@@ -331,7 +331,8 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "        if (i >= pldCount) return;\n"
          "        pldWord = pldEntries[kAgainWords * i + 1u];\n"
          "        const float4 pldNear = ofSeenWord(pldEntries[kAgainWords * i + 2u]);\n"
-         "        pldTo = " + of("pldPush.points[pldEntries[kAgainWords * i]]", "targetAt(pldEntries[kAgainWords * i], pldPush.more)") + ";\n"
+         "        const uint pldFinal = " + of("pldPush.points[pldEntries[kAgainWords * i]]", "pldEntries[kAgainWords * i]") + ";\n"
+         "        pldTo = " + of("pldWritten ? pldFinal : ", "") + "targetAt(pldFinal, pldPush.more);\n"
          "        const uint pldAsked = (pldMore >> i & 1u) == 0u ? 0x8421u : (pldPush.asking & kFewPlaces) != 0u ? 0x9669u : 0xffffu;\n"  // all places, or the outer ones
          "        uint pldAll = 0u, pldOther = 0u;\n"
          "        bool pldLight = false;\n"  // a drawing's colours have no curve to go through
