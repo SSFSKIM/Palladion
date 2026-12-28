@@ -4267,6 +4267,51 @@ TEST(Beside, WhatNobodyAsksForIsLetGoOfWithItsSetThoughSomebodyDraws) {
   EXPECT_EQ(device.created, plain->size()) << "one was made for nobody";
 }
 
+TEST(Beside, WhatAPackageHadMadeIsThereWhenItIsOpenedAgain) {
+  World w;
+  HoldingDevice device(w.td->device());
+  device.let_all();
+  std::string e;
+  const auto plain = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1, nullptr, [] { return false; });
+  ASSERT_TRUE(plain) << e;
+  std::weak_ptr<const gpu::ShaderModule> beside;  // another module of the last request's item
+  // Each request's own item and module; `code`: what is in it.
+  const auto request = [&](std::uint8_t code, bool empty = false, std::uint32_t constant = 0) {
+    Registry more(*w.snapshot());
+    fused(more, "t.fuse.offset_tint", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}}, true, nullptr, false, false,
+          [&](const std::string&, Executable& x) {
+            auto& desc = std::get<gpu::ComputePipelineDesc>(x.pipelines.at(0));
+            auto its = std::make_shared<gpu::ShaderModule>(*desc.module);
+            its->spirv.assign(empty ? 0 : 8, code), its->msl = empty ? "" : std::string(4, char('a' + code));
+            if (constant) its->constants.push_back({"kOf", constant});
+            std::ranges::replace(x.modules, desc.module, std::shared_ptr<const gpu::ShaderModule>(its));
+            desc.module = its;
+            auto other = std::make_shared<gpu::ShaderModule>(*its);
+            other->id += ".other";
+            beside = other, x.modules.push_back(other);
+          });
+    const auto registry = more.freeze();
+    const auto set = Pipelines::begin(*registry, device, plain.get(), &e, 1);
+    EXPECT_FALSE(beside.expired());
+    EXPECT_TRUE(set) << e;
+    const auto* const of = set->of("", "t.fuse.offset_tint");
+    EXPECT_EQ(set->await(*of), "");
+    std::vector<gpu::Pipeline*> now = *of;
+    EXPECT_TRUE(Pipelines::fill(now));
+    return std::pair(now.at(0), set->created());
+  };
+  const auto first = request(1);
+  EXPECT_EQ(first.second, 1u);
+  EXPECT_TRUE(beside.expired()) << "a pipeline is kept, and not all that its package brought";
+  EXPECT_EQ(request(1), std::pair(first.first, std::size_t(0))) << "the same code, in a module of its own";
+  EXPECT_EQ(request(2).second, 1u) << "other code by the same name";
+  EXPECT_EQ(request(1), std::pair(first.first, std::size_t(0))) << "still there";
+  EXPECT_EQ(request(1, false, 1).second, 1u);
+  EXPECT_EQ(request(1, false, 2).second, 1u) << "the same code, whose constant is another";
+  EXPECT_EQ(request(0, true).second, 1u);
+  EXPECT_EQ(request(0, true).second, 1u) << "without code nothing says that they are the same";
+}
+
 TEST(Beside, WhoWaitsForAllGetsThemHoweverLongOthersDraw) {
   World w;
   HoldingDevice device(w.td->device());
@@ -4389,51 +4434,6 @@ TEST(Beside, SetsThatShareABaseMakeEachPipelineOnce) {
   const auto warmed = Pipelines::warm(*B, device, second.get(), &e);
   ASSERT_TRUE(warmed) << e;
   EXPECT_EQ(warmed->created(), 0u);
-}
-
-/// A registry with a package's own on it, as each request makes it: an implementation of its own with the engine's code and with
-/// its shader's, which lie where nothing has been before.
-std::shared_ptr<const RegistrySnapshot> opened(const RegistrySnapshot& engine, std::uint8_t shader) {
-  Registry r(engine);
-  Implementation i = *r.implementation("t.tint", "t.tint");
-  i.id = i.group = "t.tint.package";
-  auto own = *std::get<gpu::ComputePipelineDesc>(i.exec.pipelines.front()).module;
-  i.exec.modules.clear(), i.exec.pipelines.clear();
-  for (const std::string label : {"package.lit", "package.veil"}) {
-    own.id = label;
-    if (label == "package.veil") own.spirv.push_back(shader);  // under the same name, as the worst case
-    i.exec.modules.push_back(std::make_shared<const gpu::ShaderModule>(own));
-    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules.back(), own.entries.front().name, label});
-  }
-  EXPECT_TRUE(r.add_implementation(std::move(i)));
-  return r.freeze();
-}
-
-TEST(Beside, APackageThatIsOpenedAgainAsksForNoOtherPipelines) {
-  World w;
-  const auto engine = w.snapshot();
-  CountingDevice device(w.td->device());
-  std::string e;
-  const auto base = Pipelines::begin(*engine, device, nullptr, &e, 2);
-  ASSERT_TRUE(base && completes(*base)) << e;
-  const auto lists = [](const Pipelines& set) { return *set.of("t.tint", "t.tint.package"); };
-  auto first = Pipelines::begin(*opened(*engine, 1), device, base.get(), &e, 2);
-  ASSERT_TRUE(first && completes(*first)) << e;
-  EXPECT_EQ(first->created(), 2u);
-  const std::uint32_t made = device.created;
-  const auto again = Pipelines::begin(*opened(*engine, 1), device, base.get(), &e, 2);
-  ASSERT_TRUE(again && completes(*again)) << e;
-  EXPECT_EQ(again->created(), 0u);
-  EXPECT_EQ(device.created, made);
-  EXPECT_EQ(lists(*again), lists(*first));
-  EXPECT_TRUE(again->covers(*first) && first->covers(*again) && again->covers(*base));
-  EXPECT_FALSE(base->covers(*first));
-  const auto edited = Pipelines::begin(*opened(*engine, 2), device, base.get(), &e, 2);
-  ASSERT_TRUE(edited && completes(*edited)) << e;
-  EXPECT_EQ(edited->created(), 1u) << "the shader's alone";
-  EXPECT_EQ(lists(*edited)[0], lists(*first)[0]);
-  EXPECT_NE(lists(*edited)[1], lists(*first)[1]);
-  EXPECT_FALSE(edited->covers(*first));
 }
 
 TEST(Threading, MembersOfOneKernelHaveOnePipelineOfIt) {

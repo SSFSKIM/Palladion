@@ -96,12 +96,17 @@ class Stage {
   std::map<std::string, double> times;  // of the last frame, by pass, us; those of a frame's first passes alone where it has many
   double whole = 0;                     // us from its submission until it was done, its picture's copy for the host included
 
-  explicit Stage(std::uint32_t instants = 128) {
+  /// `room`: Options::room, for what pixels ask of their looks. PLD_WORLD_ROOM says another, to see or to time a frame with more or less;
+  /// and PLD_WORLD_QUICK that it is Options::quick.
+  explicit Stage(std::uint32_t instants = 128, double room = 0) {
     std::string why;
-    device = gpu::testkit::open(gpu::testkit::options(), &why);
+    auto options = gpu::testkit::options();
+    options.timestampsPerList = 4096;  // two of each pass, and a film's frame has hundreds
+    device = gpu::testkit::open(options, &why);
     if (!device) throw std::runtime_error("no device: " + why);
     store->draw_on(device->deviceClass());
-    registry = make({.alone = std::getenv("PLD_WORLD_ALONE") != nullptr}), exact = make({.exact = instants});
+    if (const char* other = std::getenv("PLD_WORLD_ROOM"); other && *other) room = std::stod(other);
+    registry = make({.alone = std::getenv("PLD_WORLD_ALONE") != nullptr, .room = room, .quick = std::getenv("PLD_WORLD_QUICK") != nullptr}), exact = make({.exact = instants});
     pipelines = graph::Pipelines::begin(*registry, *device, nullptr, &why, 0);
     if (!pipelines) throw std::runtime_error(why);
     exact_pipelines = graph::Pipelines::begin(*exact, *device, nullptr, &why, 0);

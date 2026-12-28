@@ -453,12 +453,12 @@ class Job {
   }
 
   /// The texts round the type that are compiled. Shell and Part together are Far (splice.h), and those of a place PlaceFar; of an asker, Shell and Part;
-  /// FirstShell and Part are First, a surface's kernel for its first answers alone.
-  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, Shell, Part, PlaceShell, PlacePart, First, FirstShell };
+  /// FirstShell and Part are First, a surface's kernel for its first answers alone. BeforePacking is Near with the answer as the author's code gives it.
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, Shell, Part, PlaceShell, PlacePart, First, FirstShell, BeforePacking };
   static bool is_far(Of of) { return of == Of::Far || of == Of::PlaceFar || of == Of::Asker || of == Of::Part || of == Of::PlacePart || of == Of::First; }
   std::string text_of(Of of, std::size_t asker = 0, bool marked = false) const {
     const bool place = of == Of::Place || of == Of::PlaceFar || of == Of::PlaceShell || of == Of::PlacePart, shell = of == Of::Shell || of == Of::PlaceShell || of == Of::FirstShell, far = is_far(of) || shell;
-    Kernel kernel{point_, format_, is_far(of) && !in_place_.empty() ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, (out_->reads & ~(kLetsThrough | kUsesBase | kDrawsByPlace)) | std::uint32_t(out_->lamps) << 8, {}, {}};  // no more than is told: a shell is one for all that say the same
+    Kernel kernel{point_, format_, is_far(of) && !in_place_.empty() ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, (out_->reads & ~(kLetsThrough | kUsesBase | kDrawsByPlace)) | std::uint32_t(out_->lamps) << 8, of == Of::BeforePacking, {}, {}};  // no more than is told: a shell is one for all that say the same
     kernel.first = of == Of::First || of == Of::FirstShell;
     if (!shell) formula_code(kernel, formulas_, q_.formulas, marked);
     kernel.role = shell ? Role::Shell : of == Of::Part || of == Of::PlacePart ? Role::Part : Role::Whole;
@@ -469,7 +469,7 @@ class Job {
   }
   /// One of them, linked. Null after its message.
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "shell", "part", "place_shell", "place_part", "first", "first_shell"};
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "shell", "part", "place_shell", "place_part", "first", "first_shell", "before_packing"};
     const std::string text = text_of(of, asker, marked);
     const std::string name = names[int(of)] + (point_ == kMatter && of != Of::Near ? std::to_string(asker) : "") + (is_far(of) && !in_place_.empty() ? "_in_place" : "") + (marked ? "_marked" : "");
     const Step step(*this, "link " + name);
@@ -805,6 +805,8 @@ class Job {
   void metal_only() {
     const Block block = block_of(out_->fields, repeats_, point_);
     if (block.painted || point_ == kMatter || (block.surface && may_be_asked_once())) {  // what it looks at decides what it is handed, or which kernels it has
+      std::optional<Beside> raw;
+      if (block.painted && !placed_) raw.emplace(*this, makes(Of::BeforePacking, kShipped));
       const auto pushed = linked(Of::Near);
       Fault why;
       const auto m = pushed ? parse(words_of(emit(pushed, kShipped)), why) : std::nullopt;
@@ -813,6 +815,7 @@ class Job {
       if (!scanned(*m, with).empty()) return;
       if (point_ == kMatter) looks_at(*m, with);
       else if (!reads(*m, with, block)) return;
+      if (raw) affine(*raw, with);
     }
     struct One {
       std::vector<std::unique_ptr<wire::CodeT>>& to;
@@ -847,7 +850,7 @@ class Job {
     }
     const bool later = block.painted;  // once it is known what of its light it looks at, as that alone lies there
     // What of the kernels that are shipped is the author's alone waits for nothing.
-    std::optional<Beside> part, all, metal, metal_first, place_part, place_near, place_plain, counts, counts_plain;
+    std::optional<Beside> part, all, metal, metal_first, place_part, place_near, place_plain, counts, counts_plain, raw;
     if (!whole_ && (block.surface || block.paint || block.space)) part.emplace(*this, makes(Of::Part, kShipped));
     if (block.far && !part && !later) all.emplace(*this, makes(Of::Far, kShipped));
     if (repeats_) counts.emplace(*this, makes(Of::Passes, kShipped)), counts_plain.emplace(*this, makes(Of::Passes, kPlain));
@@ -856,6 +859,7 @@ class Job {
       if (!whole_) place_part.emplace(*this, makes(Of::PlacePart, kShipped));
       place_near.emplace(*this, makes(Of::Place, kShipped)), place_plain.emplace(*this, makes(Of::Place, kPlain));
     }
+    if (block.painted && !placed_) raw.emplace(*this, makes(Of::BeforePacking, kShipped));
     const auto pushed = linked(Of::Near);
     if (!pushed) return;
     out_->kernel = kernel_name(point_, format_, repeats_);
@@ -879,6 +883,7 @@ class Job {
       const std::vector<Fault> faults = scanned(*m, with);
       for (const Fault& f : faults) fault(f);
       if (faults.empty() && (block.surface || block.paint) && !reads(*m, with, block)) return;
+      if (faults.empty() && raw) affine(*raw, with);
       if (faults.empty() && later && q_.metal) metal.emplace(*this, makes(Of::Far, kMetal));
       const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
       if (loops) {
@@ -945,6 +950,14 @@ class Job {
       if (count(any) != count(plain)) return true;
     }
     return false;
+  }
+
+  /// Whether a painted answer is proved to go straight with its lamps' shares, by which what arrives there is gathered. What `raw` has wrong, if anything,
+  /// is not the author's to hear.
+  void affine(Beside& raw, const Given& with) {
+    if (out_->reads & kLetsThrough) return;
+    Fault why;
+    if (const auto m = parse(words_of(raw.get()), why); m && scan(*m, with).empty() && affine_shares(*m, with)) out_->reads |= kAffineShares;
   }
 
   bool faulty() const {

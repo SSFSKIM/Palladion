@@ -102,6 +102,13 @@ def test_a_chain_goes_from_words_to_a_thing_with_two_approvals(env):
     assert tree(lock) == before and len(env.calls()) == 4
 
 
+def test_a_run_that_was_cut_short_goes_on_to_all_the_takes(env):
+    m, lock = env.checkout("a", manifest(*chain(takes=3)))
+    assert env.materialize(m, lock, faults="journal:after-write=kill").returncode == -9 and len(env.calls()) == 1
+    env.materialize(m, lock)
+    assert len(set(candidates(env, "people/nurse/picture"))) == 3 == len(env.calls())
+
+
 def test_a_take_that_was_not_picked_can_be_picked_later_without_a_call(env):
     m, lock = env.checkout("a", manifest(*chain(takes=2)))
     env.materialize(m, lock)
@@ -149,6 +156,44 @@ def test_what_the_author_changed_makes_it_stale_and_renewing_goes_step_by_step(e
     old = read_lock(lock).assets["people/nurse"]["blob"]
     approve(env, lock, "people/nurse")
     assert read_lock(lock).assets["people/nurse"]["blob"] != old
+
+
+def lose(env, blob):
+    """As on another machine, where the remote never got it."""
+    held = [f for f in env.home.parent.rglob(blob.removeprefix("sha256:")) if f.is_file()]
+    assert len(held) > 1  # the store's and the remote's
+    for f in held:
+        f.unlink()
+
+
+def test_what_is_renewed_is_replaced_though_its_file_is_lost(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    paid, held = len(env.calls()), {k: v["blob"] for k, v in read_lock(lock).assets.items()}
+    for blob in held.values():
+        lose(env, blob)
+    # nothing has changed: what is made for nothing is made again, and what is bought isn't bought again unasked
+    got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))
+    assert got["people/nurse/picture"].get("code") == "LOCK_BLOB_MISSING", got
+    assert got["people/nurse/picture"]["code"] == "LOCK_BLOB_MISSING" and "--regenerate people/nurse/picture" in got["people/nurse/picture"]["message"]
+    assert len(env.calls()) == paid and {k: v["blob"] for k, v in read_lock(lock).assets.items()} == held
+    m.write_bytes(dump_bytes(manifest(*chain(prompt="an old nurse"))))
+    assert outcomes(env.materialize(m, lock))["people/nurse"]["code"] == "LOCK_BLOB_MISSING" and len(env.calls()) == paid
+    assert outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))["people/nurse/picture"]["outcome"] == "candidate"
+    approve(env, lock, "people/nurse/picture")
+    got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))
+    assert got["people/nurse/mesh"]["outcome"] == "locked" and got["people/nurse"]["outcome"] == "candidate" and len(env.calls()) == paid + 2
+    approve(env, lock, "people/nurse")
+    assert read_lock(lock).assets["people/nurse"]["blob"] != held["people/nurse"]
+
+
+def test_a_lost_file_that_nothing_is_paid_for_is_made_again_by_renewing(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    paid, was = len(env.calls()), read_lock(lock).assets["people/nurse"]["blob"]
+    lose(env, was)
+    got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))["people/nurse"]
+    assert got["outcome"] in ("candidate", "locked") and BlobStore(env.home / "blobs").has(got["blob"]) and len(env.calls()) == paid
 
 
 def test_nothing_is_made_of_a_picture_that_another_took_the_place_of(env):
@@ -228,6 +273,56 @@ def test_a_thing_that_was_made_before_gets_a_picture_of_its_own_by_a_renewal_tha
     assert len(env.calls()) == paid and read_lock(lock).assets["people/nurse"]["blob"] == old
     approve(env, lock, "people/nurse")
     assert [i["role"] for i in read_lock(lock).assets["people/nurse"]["inputs"]] == ["mesh", "picture"]
+
+
+def longer(**more):
+    """The chain, with a step more, whose result the recipe can do without."""
+    picked, mesh, last = chain(version=2, **more)
+    step = {k: picked[k] for k in ("for", "asked", "tier")}
+    unlit = {**image("people/nurse/unlit"), **step, "conditioning": [asset("people/nurse/picture", "base")], "approve": "on-delivery"}
+    last["inputs"] = [*last["inputs"], asset("people/nurse/picture", "picture"), asset("people/nurse/unlit", "unlit")]
+    return manifest(picked, mesh, unlit, last)
+
+
+def test_a_thing_that_stands_is_made_again_on_what_is_there_without_the_step_that_its_chain_got_since(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    paid = len(env.calls())
+    m.write_bytes(dump_bytes(longer()))
+    got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--regenerate",)))["people/nurse"]
+    assert got["outcome"] == "candidate" and "without people/nurse/unlit" in got["message"] and "--renew people/nurse" in got["message"], got
+    approve(env, lock, "people/nurse")
+    assert [i["role"] for i in read_lock(lock).assets["people/nurse"]["inputs"]] == ["mesh", "picture"]
+    assert outcomes(env.materialize(m, lock))["people/nurse"]["outcome"] == "locked" and len(env.calls()) == paid
+    m.write_bytes(dump_bytes(longer(form={**FORM, "extent": ["0.5", "0.4", "1.9"]})))  # and it is kept as it is as well
+    assert outcomes(env.materialize(m, lock))["people/nurse"]["outcome"] == "stale"
+    p = env.cli("accept", "--lock-dir", lock, "--manifest", m, "people/nurse", "--by", "owner")
+    assert outcomes(p)["people/nurse"]["outcome"] == "accepted", p.stdout + p.stderr
+    outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))
+    approve(env, lock, "people/nurse")
+    assert [i["role"] for i in read_lock(lock).assets["people/nurse"]["inputs"]] == ["mesh", "picture", "unlit"] and len(env.calls()) == paid + 1
+
+
+def test_a_thing_that_was_never_made_waits_for_every_step(env):
+    m, lock = env.checkout("a", longer())
+    env.materialize(m, lock)
+    approve(env, lock, "people/nurse/picture")
+    env.materialize(m, lock, "people/nurse/mesh")
+    got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--regenerate",)))["people/nurse"]
+    assert got["outcome"] == "waiting" and "people/nurse/unlit" in got["message"], got
+
+
+def test_a_step_that_a_chain_got_since_is_all_that_a_renewal_buys(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    was, paid = read_lock(lock).assets, len(env.calls())
+    m.write_bytes(dump_bytes(longer()))
+    assert outcomes(env.materialize(m, lock))["people/nurse"]["outcome"] == "locked" and len(env.calls()) == paid
+    assert outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))["people/nurse"]["outcome"] == "candidate"
+    approve(env, lock, "people/nurse")
+    now = read_lock(lock).assets
+    assert len(env.calls()) == paid + 1 and [i["role"] for i in now["people/nurse"]["inputs"]] == ["mesh", "picture", "unlit"]
+    assert all(now[f"people/nurse/{s}"]["blob"] == was[f"people/nurse/{s}"]["blob"] for s in ("picture", "mesh"))
 
 
 def test_a_fresh_clone_shows_the_thing_and_can_make_it_again_without_spending(env):
@@ -844,3 +939,35 @@ def test_a_stand_in_hangs_from_its_socket_and_shows_its_room(tmp_path):
     assert abs(low[1] + 1.7) < 1e-6 and abs(high[1]) < 1e-6
     assert {n["name"]: tuple(m[:3, 3]) for _, n, m in g.nodes()}["hook"] == (0, 0, 0)
     assert measure(tmp_path / "s.glb")["extent"] == form["extent"]
+
+
+@pytest.mark.parametrize("already", [1, 3])
+def test_a_new_chain_finishes_a_pending_page_without_buying_the_same_pictures_again(env, already):
+    rid = "people/nurse/picture"
+    m, lock = env.checkout("a", manifest(*chain(takes=already)))
+    env.materialize(m, lock)
+    first = candidates(env, rid)
+    m.write_bytes(dump_bytes(manifest(*chain(prompt="a nurse, legs apart", takes=3, said="a nurse", version=2))))
+    env.materialize(m, lock)
+    assert len(candidates(env, rid)) == len(env.calls()) == 3
+    approve(env, lock, rid, first[0])
+    assert outcomes(env.materialize(m, lock))[rid]["outcome"] == "locked"
+    assert len(env.calls()) == 4  # the mesh, no more pictures
+    env.materialize(m, lock, rid, extra=("--regenerate",))
+    assert len(env.calls()) == 5
+
+
+def test_a_rewording_does_not_reuse_pictures_of_a_different_reference(env):
+    def draw(prompt, version):
+        requests = chain(prompt=prompt, said="a nurse", version=version)
+        requests[0]["conditioning"] = [asset("reference", "reference")]
+        return manifest(image("reference"), *requests)
+    m, lock = env.checkout("a", draw("a nurse", 1))
+    env.materialize(m, lock)
+    approve(env, lock, "reference")
+    env.materialize(m, lock)
+    env.materialize(m, lock, "reference", extra=("--regenerate",))
+    approve(env, lock, "reference")
+    m.write_bytes(dump_bytes(draw("a nurse, legs apart", 2)))
+    env.materialize(m, lock)
+    assert len(candidates(env, "people/nurse/picture")) == 2

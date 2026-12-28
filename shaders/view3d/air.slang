@@ -19,7 +19,8 @@ struct AirHead {
     float2 half_;           // the picture's half sides at distance 1
     uint perspective;
     uint own;               // the number that stands for the air's own shown light among the draws
-    uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
+    uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is; above bit 15 as a half
+                            // the exposure that the finish gives all of the picture after that, by which the look sees the light, or 0 for 1
     uint bodies;            // the word of the view's table from which on it has its bodies' products
 };
 struct AirLayer {
@@ -147,7 +148,8 @@ float2 airTurn(float2 place, uint turn) {
 }
 static const float kSlabApart = 1.5;  // px of the picture between the places of a slab's two ends
 static const uint kMostSlabs = 8u;
-BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q) {
+// `one`: it has been found that one place says all of it here, and that isn't asked again.
+BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q, bool one) {
     BodySeen o;
     o.body = airBody(l), o.place = place, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
     o.deep = o.one = false, o.by = 0.0, o.ends = 0.0, o.per = o.rest = 0.0, o.first = o.inScale = 0.0;
@@ -177,7 +179,7 @@ BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q
         lies = walked.x <= walked.y ? clamp(float2(o.back(walked.x), o.back(walked.y)), way.near, way.far) : float2(way.near);  // where nothing is, any place says so
     }
     o.ends = deep ? 1.0 / lies : lies;
-    o.slabs = clamp(uint(ceil(length(o.placeOf(lies.y) - o.placeOf(lies.x)) / kSlabApart)), 1u, kMostSlabs);
+    o.slabs = one ? 1u : clamp(uint(ceil(length(o.placeOf(lies.y) - o.placeOf(lies.x)) / kSlabApart)), 1u, kMostSlabs);
     if (o.slabs > 1u) {
         if (way.turn != 0u) o.one = true, o.by = airTurn(place, way.turn);
         return o;
@@ -463,7 +465,9 @@ float2 airBehind(AirHead* air, uint* bits, uint covering, uint k, uint j, float2
     float begins = 0.0;
     bool itself = true;
     uint word = 0u, nearer = airOthers(bits, covering, 0u, k);
-    [loop] for (;;) {
+    // Of each it asks once, whatever the count of slabs comes to: that is rounded, and where it is worked out twice the two may differ. So the turns
+    // are counted as well: a loop that a rounding can keep going loses the card.
+    [loop] for (uint turn = 0u; turn < 2u * covering + 2u; ++turn) {
         uint i = j;
         if (!itself) {
             if (nearer == 0u) {
@@ -476,7 +480,7 @@ float2 airBehind(AirHead* air, uint* bits, uint covering, uint k, uint j, float2
         }
         const AirLayer l = layer[i];
         if ((l.kind & AIR_KIND) != AIR_BODY) break;
-        const BodySeen body = bodySeenFrom(air, l, row[i], place, q);
+        const BodySeen body = bodySeenFrom(air, l, row[i], place, q, itself);  // the one that is asked about: whoever asks has found it so
         if (body.slabs > 1u) continue;
         const AirFront front = airFront(body);
         const float there = body.back(front.reach.x);
@@ -551,7 +555,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                 const bool plains = (other.kind & AIR_SHOWN) != 0u;
                 float2 more;
                 if (kAirBodies && (other.kind & AIR_KIND) == AIR_BODY) {
-                    const BodySeen body = bodySeenFrom(air, other, row[j], place, q);
+                    const BodySeen body = bodySeenFrom(air, other, row[j], place, q, false);
                     if (!dimmed) dimmed = true, grows.dims = max(before.y - before.x, 0.0) * 1.7320508;
                     if (!walked && body.slabs < 2u) {
                         // Those that are walked apart lie one behind another, or nearly: each hides its part of what comes through
@@ -633,8 +637,9 @@ AirMeets airMeets(uint look, float3 S, float W, float o) {
     AirMeets m;
     m.black = m.white = float3(0), m.open = 1.0 / max(1.0 - W, 1e-6);
     if (any(S > 0.0)) {
-        m.black = o * developed(look, S / max(o, 1e-6));
-        if (W > 1e-4) m.white = abs(o - W) < 1e-4 ? m.black : W * developed(look, S / W);
+        const float much = look >> 16 != 0u ? unpackHalf2(look >> 16).x : 1.0;
+        m.black = o * developed(look & 0xffffu, S * (much / max(o, 1e-6))) / much;
+        if (W > 1e-4) m.white = abs(o - W) < 1e-4 ? m.black : W * developed(look & 0xffffu, S * (much / W)) / much;
     }
     return m;
 }

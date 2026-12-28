@@ -532,7 +532,18 @@ def small(made) -> Scene:
     return s
 
 
-@pytest.mark.parametrize("made", [_captured, _hidden, _off, _reshaped, _lit, _ranged, _shared, _at_its_end, _masked, _blended_later, _one_draw,
+def _carried_in_light(s, first, second, third, *_) -> None:
+    """A solid with time of its own, in a group that moves by the scene's: the light it sends on is measured from all of that."""
+    solid = lambda **kw: N.Surface(lambda u, v: (u - .5, v - .5, .5 + u * v), **kw)
+    s.add(eye := N.Camera(), solid(), carrier := N.Group(late := N.Group(solid())), *(off := [N.Tracker() for _ in range(12)]))
+    eye.translation = (0., 0., 6.)
+    late.own_time = lambda t: t * .5
+    carrier.tween("translation", start=(0., 0., 1.), to=(1., 0., 1.), during=third)
+    for n in off:
+        n.tween("value", start=(0., 0.), to=(1., 0.), during=first)
+
+
+@pytest.mark.parametrize("made", [_carried_in_light, _captured, _hidden, _off, _reshaped, _lit, _ranged, _shared, _at_its_end, _masked, _blended_later, _one_draw,
                                   _curves, _glass, _cut, _in_a_row, _late, _held])
 def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
     assert wrong(small(made), tmp_path) == []
