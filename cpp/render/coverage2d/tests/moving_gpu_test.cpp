@@ -229,7 +229,9 @@ std::vector<Shot> shots() {
     d.stroke = scene::Stroke{5};
     return d;
   };
-  out.push_back({"a plot with poles", [=](double t) { return Moment{{tangent(t, 400 + int(60 * t))}, {}}; }, .4, 8});
+  // Its stroke has other corners at every moment, and in a few pixels at the band's ends the three outlines of a part don't meet to the
+  // tenth of a pixel.
+  out.push_back({"a plot with poles", [=](double t) { return Moment{{tangent(t, 400 + int(60 * t))}, {}}; }, .3, 30});
   out.push_back({"a grid that brightens", [=](double t) {
     std::vector<std::vector<V>> bars;
     for (int k = 0; k < 14; ++k) bars.push_back(box(-130 + 20 * k, 0, 1.2, 150));

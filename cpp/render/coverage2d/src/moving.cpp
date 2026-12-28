@@ -142,9 +142,17 @@ Laid lay(const bin::Swept& swept, const bin::Rooms& rooms) {
   out.at.back()[Sums] = 4ull * nt * (SW_TILE_SUMS + 256 * SW_PIXEL_SUMS);
   return out;
 }
-bin::Rooms rooms_of(const Sizes& s) {
+// A frame's looks, and the pixels that its pieces come near, are about as many whether its shutter is in one part or in eight, so what one
+// frame says of them to the next is for all its parts together. Of the others each part has as many.
+bool by_frame(size_t room) { return room <= size_t(bin::Room::DrawnLooks); }
+static_assert(size_t(bin::Room::Near) == 0 && size_t(bin::Room::Looks) == 1 && size_t(bin::Room::DrawnLooks) == 2);
+// What a part has.
+bin::Rooms rooms_of(const Sizes& s, size_t parts) {
   bin::Rooms r{};
-  for (size_t k = 0; k < r.size(); ++k) r[k] = U(std::ranges::find(s.counts, std::string_view(kMovingRooms[k]), &Count::name)->total);
+  for (size_t k = 0; k < r.size(); ++k) {
+    const uint64_t total = std::ranges::find(s.counts, std::string_view(kMovingRooms[k]), &Count::name)->total;
+    r[k] = U(by_frame(k) ? (total + parts - 1) / parts : total);
+  }
   return r;
 }
 
@@ -155,13 +163,15 @@ Sizes sizes(const SizeContext& c) {
     if (ctx.settings.output_width != c.width || ctx.settings.output_height != c.height) throw std::invalid_argument("coverage2d: the step was not laid out at the node's size");
     const bin::Swept& swept = swept_of(c.frame, c.nodes);
     // Room for what was asked, else for what frames before took and some more, else for what such parts take.
-    bin::Rooms rooms{};
-    for (size_t k = 0; k < rooms.size(); ++k) {
-      for (const auto& part : swept.parts) rooms[k] = std::max(rooms[k], part.first[k]);
-      if (k < c.learned.size() && c.learned[k]) rooms[k] = U(std::min<uint64_t>(UINT32_MAX / 32, c.demanded(U(k)) ? *c.learned[k] : *c.learned[k] + *c.learned[k] / 4 + 256));
-      s.counts.push_back({kMovingRooms[k], rooms[k], std::nullopt});
+    const size_t parts = swept.parts.size();
+    for (size_t k = 0; k < bin::kRooms.size(); ++k) {
+      uint64_t room = 0;
+      for (const auto& part : swept.parts) room = std::max<uint64_t>(room, part.first[k]);
+      if (by_frame(k)) room *= parts;
+      if (k < c.learned.size() && c.learned[k]) room = c.demanded(U(k)) ? *c.learned[k] : *c.learned[k] + *c.learned[k] / 4 + 256 * parts;
+      s.counts.push_back({kMovingRooms[k], std::min<uint64_t>(UINT32_MAX / 32, room), std::nullopt});
     }
-    const Laid laid = lay(swept, rooms);
+    const Laid laid = lay(swept, rooms_of(s, parts));
     s.slots.assign(laid.at.back().begin(), laid.at.back().end());
     size_t places = 0;
     for (const auto& part : swept.parts) places += part.upload.paints.places.size();
@@ -177,7 +187,7 @@ Sizes sizes(const SizeContext& c) {
 
 void cpu(const CpuContext& c) {
   const bin::Swept& swept = swept_of(c.frame, c.nodes);
-  Laid laid = lay(swept, rooms_of(c.sizes));
+  Laid laid = lay(swept, rooms_of(c.sizes, swept.parts.size()));
   for (size_t i = 0; i < swept.parts.size(); ++i) {
     const bin::Upload& u = swept.parts[i].upload;
     auto& constants = laid.constants[i];
@@ -196,7 +206,7 @@ void cpu(const CpuContext& c) {
 
 void record(RecordContext& c) {
   const bin::Swept& swept = swept_of(c.frame, c.nodes);
-  const bin::Rooms rooms = rooms_of(c.sizes);
+  const bin::Rooms rooms = rooms_of(c.sizes, swept.parts.size());
   const Laid laid = lay(swept, rooms);
   const size_t n = swept.parts.size();
   if (c.tmpl.name == kReport) {
@@ -291,7 +301,7 @@ void record(RecordContext& c) {
   e->end();
 }
 
-// A part's report each. What a part had too little room for is one capacity for all of them.
+// A part's report each. What a part had too little room for is one capacity for all of them, by the part that needs the most.
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   std::array<U, K_WORDS> r{};
@@ -303,7 +313,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   std::array<bool, bin::kRooms.size()> past{};
   bool any = false;
   U errors = 0;
-  for (size_t at = 0; at + sizeof r <= words[0].size(); at += kReportStride) {
+  uint64_t parts = 0;
+  for (size_t at = 0; at + sizeof r <= words[0].size(); at += kReportStride, ++parts) {
     std::memcpy(r.data(), words[0].data() + at, sizeof r);
     for (size_t k = 0; k < bin::kRooms.size(); ++k) {
       const U room = r[K_PAIRS + 2 * bin::kRooms[k]], n = r[K_PAIRS + 2 * bin::kRooms[k] + 1];
@@ -312,8 +323,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
     for (U k = 0; k < K_PAIRS - K_ERROR; ++k) errors |= r[K_ERROR + k] ? 1u << k : 0;
   }
   for (size_t k = 0; k < took.size(); ++k)
-    if (past[k]) j.overflowed(U(k), took[k]);
-    else if (!any) j.needed(U(k), took[k]);
+    if (past[k]) j.overflowed(U(k), took[k] * (by_frame(k) ? parts : 1));
+    else if (!any) j.needed(U(k), took[k] * (by_frame(k) ? parts : 1));
   if (!any && errors) j.exceeded("coverage2d: errors of a front pass", 0, errors);
   return j;
 }

@@ -437,7 +437,7 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
     r[size_t(Room::Near)] = plus(times(256,edges),65536);
     const U tiles_ = p ? U(nt)-out.still : U(nt);
     const bool drawn = std::ranges::any_of(u.draws,[](const Draw& d) { return (d.flags&(G2_PAINTED|G2_GROUPED)) != 0; });
-    r[size_t(Room::Looks)] = plus(times(384,tiles_),65536);
+    r[size_t(Room::Looks)] = plus(times(1024/U(out.parts.size()),tiles_),65536);
     r[size_t(Room::DrawnLooks)] = drawn ? r[size_t(Room::Looks)] : 4096;
     const auto axis = [](U n, const char* why) {
       if (n > 65535*64) throw Refused{why};
