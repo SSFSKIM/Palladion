@@ -660,6 +660,45 @@ struct Asked {
   decltype(ir::parse_container({}, ir::Verify::Structure, std::declval<ir::Diagnostics&>())) package;
 };
 
+TEST(ShaderLight, WhatIsPaintedHasNoLightOfItsOwnByHoweverItGoesByALamp) {
+  // By both together, by how much arrives and an angle that it works out itself, and by the angle alone.
+  for (const std::string by : {"lit.value", "arrives.value * saturate(dot(at.normal, l.toLamp))", "facing.value"}) {
+    SCOPED_TRACE(by);
+    Room worn(kGrey);
+    const auto n = worn.wear(At::PaintedSurface, "By", R"(import palladion.shader;
+struct By : IPaintedSurface {
+    struct Params { float3 colour; };
+    static const uint reads = 0u, lamps = 1u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const ArrivingLamp l = light.lamps[0];
+        return asLight(p.colour * l.light * l.)" + by + R"();
+    }
+};
+)");
+    worn.colour(n, "colour", kRed);
+    Asked of(worn.s.wire());
+    ASSERT_TRUE(of.package) << said(of.d);
+    const auto scene = ev::SceneEvaluator::create(*of.package, of.d);
+    ASSERT_TRUE(scene);
+    const auto answers = of.shaders->answers()(*of.package, *scene);
+    ASSERT_TRUE(answers);
+    const auto call = answers->call(worn.wall, scene->evaluate(scene->grid().frame_start(0)));
+    ASSERT_TRUE(call);
+    ev::SurfacePoint point;
+    point.x = {1, 0, 0}, point.y = {0, 1, 0}, point.normal = {0, 0, 1};
+    ev::SurfaceAnswer a;
+    call->at({&point, 1}, {&a, 1});
+    ASSERT_TRUE(a.known);
+    for (std::size_t c = 0; c < 3; ++c) {
+      EXPECT_EQ(a.glow[c], 0);
+      EXPECT_GT(a.matte[c], .99 * kRed[c]);
+      if (by != "facing.value") {  // that one no shadow darkens
+        EXPECT_LT(a.matte[c], 1.01 * kRed[c]);
+      }
+    }
+  }
+}
+
 TEST(ShaderLight, APointHasOneAllowanceWhoeverAskedBefore) {
   // The surface reads a picture made in six passes, each of whose texels stands on three.
   std::string text = kLook;

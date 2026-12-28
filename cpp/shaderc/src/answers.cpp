@@ -84,7 +84,8 @@ void arrive(std::span<std::uint32_t> words, const Three& normal, float much, std
   const auto put = [&](std::initializer_list<float> v) { for (const float x : v) words[at++] = bits(x); };
   for (std::uint32_t l = 0; l < kMostLamps; ++l) {
     const bool lit = l < lamps;
-    put({lit ? 1.f : 0.f, 0, 0}), put({lit ? much : 0, 0, 0});
+    // What arrives says how much, so that a shader which works out the angle by itself from toLamp has its dark too; and one that goes by the angle alone.
+    put({lit ? much : 0, 0, 0}), put({lit && much > 0 ? 1.f : 0.f, 0, 0});
     for (int c = 0; c < 3; ++c) put({lit ? white : 0});
     for (const float n : normal) put({n});
   }
