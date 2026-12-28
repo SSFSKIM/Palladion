@@ -1215,8 +1215,8 @@ def settle(core, nets: dict, compiler) -> None:
                     top.visible = 0.0
             if lamp.wide:
                 continue
-            if lamp._kind == "near" and lamp.over is None and (middle := _middle(lamp)) is not None:
-                lamp._lamp.translation = (*middle, depth.front(lamp))
+            if lamp._kind == "near" and lamp.over is None:
+                lamp._lamp.translation = (*(_middle(lamp) or lamp._lamp.base("translation")[:2]), depth.front(lamp))
             lamp._lamp.fill_color = _now(lamp.node)
         _turn_lamps(core, node, paint, turned)
         node.rest = at_rest(core, node, nets)
