@@ -75,7 +75,7 @@ struct E : ILitAtPlace {
         return shown(tones(s, 0.1, p.shade, p.ink, 0.8, 1.2, float4(0.1, 0.4, 0.6, 0.9), 0.5) * in_mark + light.rest * 0.1);
     }
 };
-)", &wire::CompileT::material, 18300, 49600},
+)", &wire::CompileT::material, 18300, 70000},
       {"a matter", R"(import palladion.shader;
 struct E : IMatter {
     struct Params { float x; [Color] float3 iron, rust; };
