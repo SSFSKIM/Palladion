@@ -44,6 +44,16 @@ void same_film(Way way, std::vector<How> hows, bool instances = false) {
   way.travel = instances, way.copies = instances;
   const auto nodes = single.open(way);
   ASSERT_TRUE(field && nodes);
+  if (instances) {
+    // Neither the holes nor the alternating absent rows should make this an instance-vs-instance test.
+    scene::Worker worker(field);
+    ir::Diagnostics said;
+    const auto d = worker.describe(1, {1, 360}, said);
+    ASSERT_TRUE(d && !said.has_errors()) << eval::test::messages(said);
+    const auto scene = rays::Casters::of(d, 1);
+    ASSERT_TRUE(scene);
+    ASSERT_EQ(std::ranges::count_if(scene->parts, [](const auto& p) { return bool(p.field); }), 2);
+  }
   const auto workers = [](const Film& f, const auto& scene) {
     source::Brought brought = source::brought_by(scene);
     brought.blobs = f.blobs;
@@ -93,7 +103,7 @@ void same_film(Way way, std::vector<How> hows, bool instances = false) {
       for (const auto& [name, pictures] : {std::pair{"copies", &of}, std::pair{instances ? "instances" : "nodes", &one}}) {
         const std::string path = std::string(to) + "/" + name + (way.sways ? "_sways" : "_leans") + (way.mirror ? "_mirror" : "") + (way.alike ? "_alike" : "") + std::to_string(h.steps) + (h.film ? "film" : "") + ".ppm";
         if (std::FILE* out = std::fopen(path.c_str(), "wb")) {
-          std::fprintf(out, instances ? "P6\n256 144\n255\n" : "P6\n640 360\n255\n");
+          std::fprintf(out, "P6\n%u %u\n255\n", instances ? 256u : 640u, instances ? 144u : 360u);
           for (std::size_t i = 0; i < pictures->at(1).size(); i += 4) std::fwrite(pictures->at(1).data() + i, 1, 3, out);
           std::fclose(out);
         }

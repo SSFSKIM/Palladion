@@ -8,6 +8,7 @@
 namespace palladion::render::rows {
 
 inline constexpr char kForm[] = "rows.v1";
+inline constexpr char kWordsLayout[] = "rows.words";  // a resident column as floats, or the word lists (rows.h)
 
 /// Registers the form where the registry has none.
 inline void ensure_form(graph::Registry& r) {

@@ -22,6 +22,9 @@ struct RayImage {
                         // own, how much of u and v a square unit of it has in the mean, as a float's bits
     uint more;        // whether another image of the same surface follows
     float opacity;
+    float* sizes;     // of a field, across is triangles per copy and sizes its row's constant scale, if any
+    uint width;
+    float volume;     // how much the transform below those matrices scales a volume
 };
 
 struct RayCuts {  // view3d/abi.h's
@@ -121,7 +124,8 @@ uint takenByImages(uint64_t base, uint word, uint triangle, float2 corner, float
             b = float2(second % h->across, second / h->across) * sides - a;
             c = float2(third % h->across, third / h->across) * sides - a;
         } else {
-            uint* corners = h->mesh + h->indices + 3u * triangle;
+            const uint each = h->across;
+            uint* corners = h->mesh + h->indices + 3u * (each != 0u ? triangle % each : triangle);
             const uint3 i = uint3(corners[0], corners[1], corners[2]);
             float2* uv = (float2*)(h->mesh + h->uv);
             a = uv[i.x], b = uv[i.y] - a, c = uv[i.z] - a;
@@ -135,7 +139,14 @@ uint takenByImages(uint64_t base, uint word, uint triangle, float2 corner, float
                 if (area > 0.0) finer = sqrt(abs(s.x * t.y - s.y * t.x) * n.x * n.y / area);
             } else {
                 const float2 n = texelsOf(m);
-                const float larger = abs(dot(placed[0].xyz, cross(placed[1].xyz, placed[2].xyz)));  // what it holds, by the way it is placed
+                float larger = abs(dot(placed[0].xyz, cross(placed[1].xyz, placed[2].xyz)));  // what it holds, by the way it is placed
+                if (each != 0u) {
+                    larger *= h->volume;
+                    if (h->width != 0u) {
+                        float* atSize = h->sizes + (triangle / each) * h->width;
+                        larger *= abs(h->width == 1u ? atSize[0] * atSize[0] * atSize[0] : atSize[0] * atSize[1] * atSize[2]);
+                    }
+                }
                 if (larger > 0.0) finer = sqrt(abs(m.u.x * m.v.y - m.u.y * m.v.x) * n.x * n.y * asfloat(h->down)) / pow(larger, 1.0 / 3.0);
             }
         }

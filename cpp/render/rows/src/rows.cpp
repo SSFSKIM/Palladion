@@ -135,7 +135,7 @@ Residents::Residents(std::span<const std::shared_ptr<const eval::RowWork>> works
   auto loader = std::make_shared<Loader>();
   loader->owner = std::move(owner);
   loop::ResidentRequest request;
-  request.layout = "rows.words", request.version = 1;
+  request.layout = kWordsLayout, request.version = 1;
   const auto need = [&](const ir::Hash& content, Source source) {
     if (!index_.try_emplace(content, request.contents.size()).second) return;
     request.contents.push_back(content);

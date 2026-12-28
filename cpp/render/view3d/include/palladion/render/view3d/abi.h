@@ -227,8 +227,13 @@ struct RayImage {
   std::uint32_t uv, indices;  // in words from there; of a formula, whether its triangles wind the other way about
   std::uint32_t across, down, more;  // down: of a mesh 0, or where its vertices are elsewhere scene::Shape::uv_area's bits, which are not 0
   float opacity;
+  // Of a field, across is triangles per row; the image filter reads a row's constant size from the
+  // same resident range as engine.rows. The volume is the part of its scale from inside the copied group.
+  std::uint64_t sizes;
+  std::uint32_t width;
+  float volume;
 };
-static_assert(sizeof(RayImage) == 80);
+static_assert(sizeof(RayImage) == 96);
 // And the cutters that take part of a surface away: what lies in one of them takes nothing of a ray.
 struct RayCuts {
   std::uint32_t count, shape[4];
