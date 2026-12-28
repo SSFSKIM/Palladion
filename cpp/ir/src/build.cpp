@@ -737,11 +737,11 @@ bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, const Light
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const eval::SceneWatch watch = eval::watch_scene(*package, options.threads, options.answers, options.says);
-  if (!watch.jumps.empty()) baked(build).jumps = watch.jumps;
-  if (!measured) return true;
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .answers = options.answers, .watch = &watch, .blobs = options.blobs, .says = options.says});
+  // Where no light is measured a build goes over the frames by the camera and the lights alone: at every edit its author waits for it.
+  if (!measured) return baked(build).jumps = eval::watch_scene(*package, options.threads, options.answers, options.says, nullptr, true).jumps, true;
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .answers = options.answers, .blobs = options.blobs, .says = options.says});
   if (!sent) return false;
+  baked(build).jumps = sent->jumps;
   if (eval::sends_nothing(*package->package(), *sent)) return true;
   auto out = std::make_unique<schema::SentLightT>();
   for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));

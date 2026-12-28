@@ -249,6 +249,8 @@ class Along:
     def _change(self, leaf) -> None:
         """What becomes of who goes along with what as all comes that takes another's place with `leaf` (`holding.after`), or as that
         gives something another shape."""
+        from .script_state import _as_one
+
         state, moments = self.state, self.state.facts.members.moments
         changes = [c for m in moments if any(c.went and c.item is leaf.item for c in m.changes) for c in m.changes
                    if c.went and id(c) not in self.done]
@@ -282,7 +284,10 @@ class Along:
             if then.now is not h.to:
                 by = next(x for x in self._leaves if x.item is then.by_what)
                 change = next(c for c in changes if c.item is then.by_what and c.instead(h.to) is not None)
-                if id(h.to) in change.over:
+                if _as_one(change.item):  # a part goes the way of the whole
+                    source, target = swaps(change.item)[0]
+                    went, come = [source], each(target)
+                elif id(h.to) in change.over:
                     went = [x for x in h.its if id(x) in change.over]
                     come = [t for x in went for t in each(change.over[id(x)])]
                 else:
