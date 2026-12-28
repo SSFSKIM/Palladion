@@ -5,6 +5,7 @@
 #include <set>
 #include <thread>
 
+#include "blades.h"
 #include "frames.h"
 #include "palladion/gpu/testkit.h"
 #include "table_build.h"
@@ -769,6 +770,34 @@ TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
   }
   ASSERT_EQ(pictures[0].size(), std::size_t(ask.width) * ask.height * 4);
   ASSERT_NO_FATAL_FAILURE(alike(pictures[0], pictures[1], "copies beside things"));
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Copies that are each bent by their row are met where the row bends them, and send light on from there.
+TEST(TracedFrames, EachCopyIsMetInItsOwnForm) {
+  namespace blades = shapes::testing::blades;
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  FramesAsk ask;
+  ask.width = 240, ask.height = 135, ask.enough = {0, 256};
+  Pixels seen;
+  seen.keep(ask);
+  std::array<std::vector<std::uint8_t>, 2> pictures;
+  for (const bool copies : {false, true}) {
+    blades::Film film;
+    const auto scene = film.open({.copies = copies, .fill = false});
+    ASSERT_TRUE(scene);
+    source::Brought brought = source::brought_by(scene);
+    brought.blobs = film.blobs;
+    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene, brought), {1}, ask);
+    ASSERT_EQ(made.failure, "");
+    pictures[copies] = seen.bytes;
+  }
+  ASSERT_EQ(pictures[0].size(), std::size_t(ask.width) * ask.height * 4);
+  ASSERT_NO_FATAL_FAILURE(alike(pictures[0], pictures[1], "copies of a form of their own beside things"));
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

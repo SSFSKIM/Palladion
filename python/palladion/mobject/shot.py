@@ -96,7 +96,7 @@ def _run(script: Path, scene: str | None, site: tuple) -> Shot:
     for i in range(package.BlobsLength()):
         b = package.Blobs(i)
         role = (b.Role() or b"").decode()
-        if role in ("footage", "generated-video", "interpolated-video", "shape", "picture"):  # its pictures and moving forms; what is said and heard in it isn't here
+        if role in ("footage", "generated-video", "interpolated-video", "shape", "faces", "picture"):  # its pictures and moving forms; what is said and heard in it isn't here
             digest = b.Digest().BytesAsNumpy().tobytes()
             blobs.append((digest, b.Size(), role, (b.Name() or b"").decode()))
             files.known(digest.hex(), BlobStore(built.blobs).get("sha256:" + digest.hex()))

@@ -267,12 +267,11 @@ private:
 
 class UsualBlobs final : public ir::Blobs {
 public:
-    Held open(const ir::Hash& sha256, bool whole) const override {
+    Held open(const ir::Hash& sha256, bool) const override {
         const std::string hex = sha256.hex();
         const std::filesystem::path path = root_ / "sha256" / hex.substr(0, 2) / hex;
         std::ifstream f(path, std::ios::binary);
         if (!f) throw std::runtime_error("LOCK_BLOB_MISSING: blob sha256:" + hex + " is not in the store at " + root_.string());
-        if (!whole) return {};
         auto bytes = std::make_shared<std::vector<uint8_t>>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
         return {*bytes, bytes};
     }

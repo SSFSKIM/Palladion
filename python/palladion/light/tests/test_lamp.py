@@ -119,8 +119,8 @@ def test_what_a_lamp_is_follows_from_its_words(film) -> None:
 
 
 @pytest.mark.parametrize("words, match", [
-    (dict(at=(0, 0, 3), direction=(1, 0, 0)), "say one of the two"),
-    (dict(), "say one of the two"),
+    (dict(at=(0, 0, 3), direction=(1, 0, 0)), "say one of the four"),
+    (dict(), "say one of the four"),
     (dict(size=(2, 1)), "place"),
     (dict(direction=(1, 0, 0), size=(2, 1)), "angular_size="),
     (dict(direction=(1, 0, 0), aim=(0, 0, 0)), "size="),
@@ -153,9 +153,8 @@ def test_the_words_of_later_lamps_are_refused_by_name() -> None:
     for word in ("radius", "angle"):
         with pytest.raises(NotImplementedError, match=f"{word}=.*local lamps"):
             P.Lamp((0, 0, 3), **{word: .1})
-    for word in ("picture", "spread"):
-        with pytest.raises(TypeError, match=f"unexpected keyword argument '{word}'"):
-            P.Lamp((0, 0, 3), size=(2, 1), **{word: .1})
+    with pytest.raises(TypeError, match="unexpected keyword argument 'spread'"):
+        P.Lamp((0, 0, 3), size=(2, 1), spread=.1)
 
 
 def test_a_word_of_another_lamp_is_refused_where_it_is_set() -> None:
@@ -354,11 +353,11 @@ def test_its_strength_counts_once_beside_that_of_a_light(film) -> None:
         close([x.illuminance for x in f.lights(frame)], (lux, lux))
 
 
-@pytest.mark.parametrize("fill, said", [(None, 1), (.3, .3), (0, None)])
+@pytest.mark.parametrize("fill, said", [(None, 1), (.3, .3), (0, 0)])
 def test_lamps_alone_have_the_light_that_things_send_on(film, fill, said) -> None:
     s = P.Scene(fps=4, fill_light=fill)
     s.add(P.Box(), P.Lamp(direction=(1, 0, 1)), P.Lamp((0, 0, 5), size=1))
-    close([x.illuminance for x in film(s).lights(0, FILL)], [] if said is None else [said])
+    close([x.illuminance for x in film(s).lights(0, FILL)], [said])
 
 
 def test_a_lamp_for_some_things_names_them() -> None:
@@ -730,17 +729,17 @@ def test_it_takes_the_place_of_the_default_lamps(film) -> None:
     assert len(f.lights()) == 1 and len(f.lights(0, FILL)) == 1
     s = P.Scene(fps=4, fill_light=0)
     s.add(P.Box(), P.Lamp(direction=(0, 0, 1)))
-    assert not film(s).lights(0, FILL)
+    close([x.illuminance for x in film(s).lights(0, FILL)], [0])
 
 
-def test_a_scene_with_the_packages_own_light_is_as_it_was(film) -> None:
+def test_the_packages_own_light_beside_it_changes_nothing(film) -> None:
     f = film(scene_of(P.Box(), P.Mobject(core.Light(kind="directional")), P.Lamp(direction=(0, 0, 1))))
-    assert len(f.lights()) == 2 and not f.lights(0, FILL)
+    assert len(f.lights()) == 2 and len(f.lights(0, FILL)) == 1
 
 
-def test_a_sky_beside_it_needs_no_fill(film) -> None:
+def test_surfaces_send_on_beside_a_sky_too(film) -> None:
     f = film(scene_of(P.Box(), P.Mobject(core.Light(kind="environment", color=(.2, .2, .2))), P.Lamp(direction=(0, 0, 1))))
-    assert not f.lights(0, FILL)
+    assert len(f.lights(0, FILL)) == 1
 
 
 def test_no_drawing_is_written_for_it() -> None:

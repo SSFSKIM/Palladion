@@ -247,6 +247,11 @@ def at_distance(h, distance, seen_at=None, motion_blur=None, **leaning):
         h._distance = ValueTracker(distance)
     else:
         h._distance.set_value(distance)
+    if not from_there and (state := at_line.script()) is not None and not at_line.is_shadow(h):
+        from . import sides
+
+        for item in sides.taken(h, True, distance, came):  # the camera as it stands at this line
+            state._scene()._at_line(item)
     return h
 
 
@@ -379,6 +384,8 @@ def _line(stands: str, method: str):
     def item(h, distance=..., seen_at=None, motion_blur=None, **leaning):
         from palladion.timeline.animation import Parallel
 
+        from . import sides
+
         if any(v is not None for v in leaning.values()):
             _too_late("at_distance(left=, right=, ...)")(h)
         if stands == WORLD and distance is ...:
@@ -393,7 +400,7 @@ def _line(stands: str, method: str):
             to = FLAT if stands == WORLD else stands
             for m in alone or [h]:
                 m.__dict__["_restood"] = to
-            items = [Stand(m, to) for m in alone or [h]]
+            items = [*(Stand(m, to) for m in alone or [h]), *sides.taken(h, False)]
             return items[0] if len(items) == 1 else Parallel(*items)
         if planes.of(h) is not None:
             raise NotImplementedError(f"{method}(...) after a play: {h!r} is on a plane or a ground, and comes off it only into the picture, "
@@ -406,10 +413,11 @@ def _line(stands: str, method: str):
         state = at_line.script()
         stand = Stand(h, WORLD, motion_blur, 0.0 if state is None else _came_to(state._scene(), distance, method), distance)
         h.__dict__["_restood"] = WORLD
+        kept = sides.taken(h, True, distance, stand.came)
         if (tracker := h.__dict__.get("_distance")) is None:
             h._distance = ValueTracker(distance)
-            return stand
-        return Parallel(at_line.change(tracker, "set_value", (distance,)), stand)
+            return Parallel(stand, *kept) if kept else stand
+        return Parallel(at_line.change(tracker, "set_value", (distance,)), stand, *kept)
 
     return item
 
@@ -453,10 +461,43 @@ def _middle(h) -> tuple | None:
     from palladion.three_d.facing import starts
 
     try:
-        at = starts(h.get_center()[:2])
+        middle = h.get_center()[:2]
+        at = starts(middle)
+        if at is None:  # it goes by where another object is
+            at = starts(_followed(middle))
     except (DiagnosticError, NotImplementedError, TypeError, ValueError):
         return None
     return None if at is None or not all(map(math.isfinite, at)) else tuple(at)
+
+
+def _followed(values) -> list:
+    """`values`, with where another object stands or ends made what says so of that: the place of a label is known that keeps beside a dot."""
+    from palladion.mobject.membership import _is_root
+    from palladion.mobject.plain_reads import _box_component
+    from palladion.timeline.settled import _world
+
+    state, found = at_line.script(), []
+
+    def leaf(e):
+        r = e.owner if e.op == Op.Read else None
+        if r is None or r.captured or r.channel not in ("world", "anchor_box", "points_box") or r.frame is not None and not _is_root(r.frame):
+            return None
+        whose = getattr(r, "group", None)
+        if whose is not None and whose.node is None:
+            whose = next((m for m in whose.get_family() if m.node is r.node), None)
+        if (whose := whose or getattr(r.node, "_palladion_owner", None)) is None:
+            return None
+        if state is not None:
+            whose = state.answer(whose, "get_center") or whose
+        found.append(e)
+        return X.lift(_world(whose, r.component) if r.channel == "world" else _box_component(whose, r.channel, r.component))
+
+    for _ in range(16):  # what it follows may follow another
+        found.clear()
+        values = X.replace_leaves([X.lift(v) for v in values], leaf)
+        if not found:
+            break
+    return list(map(fold, values))
 
 
 # -- the values that follow a place on the screen ----------------------------------------------------
@@ -619,6 +660,7 @@ def place(compiler) -> None:
     for x in layers:
         _write(compiler, x, moves, laid)
     _on_grounds(compiler, layers)
+    compiler.__dict__["_world_layers"] = {id(x.node): x for x in layers if x.node is not None and x.node.world}  # for the light between them
     _refuse_across(root, layers)
     for c in () if world else cameras:
         c._without_layers(root)
@@ -626,7 +668,7 @@ def place(compiler) -> None:
 
 
 def _handles(compiler) -> list:
-    return compiler.__dict__.get("_reached") or compiler._declaring_handles()
+    return [*(compiler.__dict__.get("_reached") or compiler._declaring_handles()), *compiler.__dict__.get("_lamps_there", ())]
 
 
 def _layers(compiler) -> list:
@@ -1238,7 +1280,7 @@ def _one_node(compiler, x: _Layer, entries: list) -> Node:
     for n in nodes:
         for a in _above(n):
             if a.isolate or a.blend != fb.BlendMode.Normal or a.group_part != fb.Part.Content or any(
-                    c.group_part != fb.Part.Content for c in a.children):
+                    c.group_part not in (fb.Part.Content, fb.Part.Source) for c in a.children):  # a source isn't drawn there: the window of a lamp
                 _refuse(f"{_said(x.handle)} is given a distance inside {_name(a)}, which is drawn as one picture and stands at one "
                         "distance: give the whole of it the distance, or take this part out", x.site)
     alone = not any(e.stands == FIXED for e in entries)

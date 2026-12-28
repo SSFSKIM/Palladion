@@ -45,6 +45,11 @@ gpu::ComputePipelineDesc addresses_pipeline();
 /// `lit`: lit_step's head comes first, for a pass that has its uses and a step's lamps after its records. `moments`: the steps of those above.
 void record_addresses(graph::RecordContext&, gpu::Pipeline*, bool lit = false, bool pictures = false, std::span<const std::uint32_t> moments = {});
 
+/// Behind a step's abi::Shaded, in bytes of the same table: where its bodies' products stand (air.slang's BodyAt), in a frame with some in its air; and in words,
+/// as put_air wants it.
+std::uint64_t bodies_at(const FrameData&);
+std::uint32_t bodies_word(const FrameData&);
+
 /// The pass that draws, and its pipeline.
 graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);

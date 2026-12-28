@@ -31,9 +31,8 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     return r && r->index() < e.container->resources.size() ? e.container->resources[r->index()].hash : Hash{};
   };
   const auto place = [&](std::uint32_t node) { return std::uint32_t(std::find(nodes.begin(), nodes.end(), node) - nodes.begin()); };
-  std::map<std::uint32_t, std::shared_ptr<const FieldPrep>> fields;
   const auto field_of = [&](std::uint32_t node) {
-    auto& at = fields[node];
+    auto& at = out.fields[node];
     if (at) return at;
     const S::SampledField& f = *comp.nodes()->Get(node)->kind_as_SampledField();
     auto p = std::make_shared<FieldPrep>();
@@ -119,8 +118,18 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
       }
     }
   }
-  for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
-    for (const eval::KernelInfo::Field& f : e.nodes[i].kernel.fields) out.surfaces[i].push_back({field_of(f.node), f.column});
+  const auto kernel = [&](const eval::KernelField& f) {
+    if (const auto maker = field_of(f.node)->columns[f.column].maker; maker >= 0) out.makers.insert(std::uint32_t(maker));
+  };
+  for (const auto& n : e.nodes) {
+    for (const auto& f : n.kernel.fields) kernel(f);
+    if (const auto* rows = n.by_rows())
+      for (const auto& ask : {rows->places, rows->looks})
+        if (ask && ask->plan.textures)
+          for (const auto& v : ask->plan.values)
+            if (v.fields)
+              for (const auto& f : v.fields->reads) kernel(f);
+  }
   if (comp.effects())
     for (const std::uint32_t i : *comp.effects()) out.effects.push_back(place(i));
   return out;
@@ -306,24 +315,47 @@ std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint3
   return Calls{plan, value, view, stated, shading}(std::uint32_t(plan.place(node)));
 }
 
-void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
+static void field_at(Calls& call, const eval::KernelField& f, eval::RowTable::Moment m, std::vector<FrameTexture>& out) {
+  const FieldPrep& p = *call.plan.fields.at(f.node);
+  const FieldPrep::Column& column = p.columns[f.column];
+  if (column.maker >= 0) {
+    out.push_back({.field = call.made_field(column)});
+    return;
+  }
+  // At a sample's own moment its share is 0, and what the kernel mixes in with it is that sample again.
+  const std::uint32_t next = m.share > 0 ? m.k + 1 : m.k, beside = p.flow != eval::kNone ? p.flow : column.rate;
+  const std::array<std::pair<std::uint32_t, std::uint32_t>, kFieldTextures> all{{{f.column, m.k}, {f.column, next}, {beside, m.k}, {beside, next}}};
+  for (std::uint32_t t = 0; t < f.textures; ++t) out.push_back({.sample = p.sample(all[t].first, all[t].second)});
+}
+
+void surface_fields_at(const ShaderPlan& plan, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
                        std::vector<FrameTexture>& out, const ViewAt& view) {
   Calls call{plan, value, view};
-  const std::vector<KernelField>& reads = plan.surfaces.at(node);
-  for (std::size_t k = 0; k < reads.size(); ++k) {
-    const eval::KernelInfo::Field& f = kernel.fields[k];
-    const FieldPrep& p = *reads[k].field;
-    const FieldPrep::Column& column = p.columns[f.column];
-    if (column.maker >= 0) {
-      out.push_back({.field = call.made_field(column)});
-      continue;
-    }
-    const eval::RowTable::Moment m = f.moment == eval::kNone ? eval::RowTable::Moment{} : p.rows->after(tables[f.moment]);
-    // At a sample's own moment its share is 0, and what the kernel mixes in with it is that sample again.
-    const std::uint32_t next = m.share > 0 ? m.k + 1 : m.k, beside = p.flow != eval::kNone ? p.flow : column.rate;
-    const std::array<std::pair<std::uint32_t, std::uint32_t>, kFieldTextures> all{{{f.column, m.k}, {f.column, next}, {beside, m.k}, {beside, next}}};
-    for (std::uint32_t t = 0; t < f.textures; ++t) out.push_back({.sample = p.sample(all[t].first, all[t].second)});
+  for (const auto& f : kernel.fields)
+    field_at(call, f, f.moment == eval::kNone ? eval::RowTable::Moment{} : f.field->rows().after(tables[f.moment]), out);
+}
+
+void WorkingRows::take(const eval::RowTables::Instant& at, const ShaderPlan& plan, const PropertyAt& value, const ViewAt& view) {
+  Calls call{plan, value, view};
+  step(at, [&](const eval::KernelField& f, eval::RowTable::Moment m) {
+    const auto first = textures.size();
+    field_at(call, f, m, textures);
+    if (f.textures == 1) return texture_hash(textures[first]);
+    std::array<Hash, kFieldTextures> hashes;
+    for (std::uint32_t t = 0; t < f.textures; ++t) hashes[t] = texture_hash(textures[first + t]);
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(hashes.data()), f.textures * sizeof(Hash)});
+  });
+}
+
+eval::RowWork WorkingRows::done() {
+  auto w = RowWorking::done();
+  if (!textures.empty()) {
+    // A non-finite shader input and a true zero have the same encoded bits. Check before folding equal steps.
+    for (const FrameTexture& t : textures) w.finite &= !t.maker() || t.maker()->finite;
+    textures.resize(std::size_t(w.steps) * w.ask->plan.textures);
+    w.textures = std::make_shared<const std::vector<FrameTexture>>(std::move(textures));
   }
+  return w;
 }
 
 }  // namespace palladion::scene::detail
@@ -539,14 +571,23 @@ class RowValues {
       const S::Copies& c = *e_.pkg->composition()->nodes()->Get(w.copies)->kind_as_Copies();
       const std::uint32_t rows = e_.rows->table(c.table())->rows();
       const auto [time, reads] = e_.taken_by(w.copies, scene);
-      const eval::RowTables::Instant now{time, reads};
-      const auto number = [&](std::uint32_t column, std::uint32_t row, std::span<double> out) { return e_.rows->value(c.table(), column, row, now, out); };
+      auto now = eval::rows_at(time, reads, scene.nodes[w.copies].along);
+      const auto& copies = *e_.nodes[w.copies].copies;
+      const auto known = [&](std::uint32_t column) { return !copies.places->plan.needs_card(c.table(), column); };
+      const auto number = [&](std::uint32_t column, std::uint32_t row, std::span<double> out) {
+        // Try a shader with numbers the field can give it, not a CPU read of a texture that doesn't exist yet.
+        constexpr double samples[] = {.5, 0, 1};
+        now.trial = copies.looks->plan.needs_card(c.table(), column) ? samples[(turn + row) % 3] : -1;
+        return e_.rows->value(c.table(), column, row, now, out);
+      };
       std::set<std::uint32_t> had;
       const auto tried = [&](std::uint32_t row) {
         double one = 0;
         std::array<double, 4> v{};
-        if (!had.insert(row).second || (c.shown() != eval::kNone && !(number(c.shown(), row, {&one, 1}) && one != 0))) return false;
-        if (c.which() != eval::kNone ? !(number(c.which(), row, {&one, 1}) && std::floor(one + 0.5) == w.child) : w.child != 0) return false;
+        // If only the card knows who is shown, any of the children can be. Still respect every known filter.
+        if (!had.insert(row).second) return false;
+        if (c.shown() != eval::kNone && known(c.shown()) && !(number(c.shown(), row, {&one, 1}) && std::isfinite(one) && one != 0)) return false;
+        if (c.which() == eval::kNone ? w.child != 0 : known(c.which()) && !(number(c.which(), row, {&one, 1}) && std::floor(one + 0.5) == w.child)) return false;
         auto o = std::make_shared<ShaderCall>(call);
         for (const auto& [to, word, column] : w.values) {
           if (!number(column, row, std::span(v).first(e_.rows->width(c.table(), column)))) return false;
@@ -594,10 +635,7 @@ std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& sce
   const S::Composition& comp = *e.pkg->composition();
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
     for (const std::uint32_t s : eval::shaders_worn(comp, i)) materials.insert(s);
-  std::set<std::uint32_t> makers;  // of the fields that surfaces' formulas read, by their places in the plan
-  for (const auto& [node, reads] : plan->surfaces)
-    for (const detail::KernelField& f : reads)
-      if (const std::int32_t maker = f.field->columns[f.column].maker; maker >= 0) makers.insert(std::uint32_t(maker));
+  const auto& makers = plan->makers;
   if (plan->effects.empty() && materials.empty() && makers.empty()) return out;
   std::map<std::uint32_t, Root> roots;  // by their place in the plan
   // What a Matter's node is asked for: the skins that are carved out of it, and what lies inside of the bodies that name it or whose

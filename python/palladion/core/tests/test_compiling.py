@@ -24,6 +24,7 @@ from palladion.core.footage import Footage
 from palladion.core.shaders import Inside, Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.mobject.bending import OfCopy
 from palladion.mobject.own_time import Word
 from palladion.mobject.world import Glass
 from palladion.timeline.trails import TraceNode
@@ -174,7 +175,7 @@ def one_of(cls: type) -> N.Node:
         Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(), N.Density: lambda: N.Density(),
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
-        N.Cutter: lambda: N.Cutter("ball"), N.CutterPlace: lambda: N.CutterPlace(N.Cutter()),
+        N.SurfaceMark: lambda: N.SurfaceMark(size=(2, 1)), N.Cutter: lambda: N.Cutter("ball"), N.CutterPlace: lambda: N.CutterPlace(N.Cutter()),
         N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),
         TraceNode: lambda: TraceNode([], []), Glass: lambda: Glass(),
         N.GradientStop: lambda: N.GradientStop(), N.StopList: lambda: N.StopList(),
@@ -185,11 +186,13 @@ def one_of(cls: type) -> N.Node:
         N.Form: lambda: N.Form([N.FormPiece("capsule", (0, 0))], [(0, 0, 0, 1)]), N.FormLamp: lambda: N.FormLamp(),
         N.RestMesh: lambda: N.RestMesh([(0, 0), (1, 0), (0, 1)], [(0, 1, 2)], [(np.eye(3), [(1, 0), (0, 1), (E.time(), 0)])]),
         N.FormPaint: lambda: N.FormPaint(N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])),
+        N.WideLight: lambda: N.WideLight([1, 4, 0, 1, 0, .2, .3, E.time()], [N.WideGiver("sky", (2,))], factor=1, closed=.5),
         N.Edge: lambda: N.Edge(N.EdgePlace()), N.EdgePlace: lambda: N.EdgePlace(),
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
         Table: lambda: a_table(), SampledField: lambda: a_field(), Footage: lambda: Footage(clip="gen/clip"),
         Word: lambda: Word(Group(), "speed"),
-        Copies: lambda: Copies(Table(1)), Lines: lambda: Lines(Table(1), place="at"),
+        Copies: lambda: Copies(Table(1)), OfCopy: lambda: OfCopy(Copies(Table(1)), (0, 0, 1)),
+        Lines: lambda: Lines(Table(1), place="at"),
         ColorScale: lambda: ColorScale([((0, 0, 0), 0), ((1, 1, 1), 1)], missing=(1, 0, 0)),
         Rig: lambda: Rig(b"program", {0: E.time(), 2: 1.5}, [("hand", 3, (0,))]), BentSurface: lambda: BentSurface(Bent(Rig(b"program", {}), 0, b"skin"), mesh=(np.zeros(9), np.arange(3), np.zeros(0))),
         ShaderValue: lambda: ShaderValue("tint", 0, 3), Inside: lambda: Inside(Shader((("a.slang", "x"),), "A", matter=True), .1),

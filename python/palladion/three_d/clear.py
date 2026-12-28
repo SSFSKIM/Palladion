@@ -212,7 +212,10 @@ def make_clear(node, what: str, clear: Clear, *, plain=None, own: float | None =
 
 
 def _close(node, what: str) -> None:
-    """Gives `node` its mesh as a closed body, and what its vertices have beside where more of them were needed."""
+    """Gives `node` its mesh as a closed body, and what its vertices have beside where more of them were needed. One given over time is asked at its
+    first moment and stays as it is, and a liquid is closed at each."""
+    if node.__dict__.get("liquid") is not None or node.__dict__.get("_of_liquid"):
+        return
     body = closed(node.mesh)
     if body.open:
         in_ = f", round {body.holes} hole{'s' if body.holes != 1 else ''}" if body.holes else ""
@@ -222,10 +225,20 @@ def _close(node, what: str) -> None:
     if not body.thickness:
         refuse(f"{what}: its mesh has no volume, so there is no inside that light could go through",
                'A flat pane is one sheet, clear=P.Clear("glass", thin=True), or a P.Box with a thickness.')
+    if node.shape is not None:
+        if body.turned:
+            refuse(f"{what}: its faces look inwards at the first moment, so its inside is outside", "Turn them round, faces[:, ::-1].")
+        return
     if body.source is not None:
         node.uvs, node.uvs2, node.tangents = (None if a is None else a.reshape(len(node.mesh[0]) // 3, -1)[body.source].reshape(-1)
                                               for a in (node.uvs, node.uvs2, node.tangents))
     node.mesh = body.mesh
+
+
+def closed_again(node) -> None:
+    """Of a clear solid whose mesh was made again, finer (`roundness.py`)."""
+    if not node.clear.thin:
+        _close(node, node.type_name)
 
 
 def _as_a_body(node, what: str, clear: Clear) -> float | None:

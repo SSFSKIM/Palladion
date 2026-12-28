@@ -68,6 +68,52 @@ double rms(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& 
   return std::sqrt(sum / double(a.size()));
 }
 
+// A plane reveals a stationary skin from left to right, then takes it away. Following the draw's
+// velocity alone leaves two sharp steps in place of the exposure ramp, or even holds the first view.
+TEST(ShutterCutsGpu, AStillSkinHasAMovingEdge) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  draw.wide = true;
+  const auto frame = [&](U steps, float way) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f};
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 100.f});
+    b.view(v);
+    scene::Draw3 d;
+    d.mesh = meshes.cube;
+    d.model = {scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    d.material = {{1, .5f, .2f, 1}, 0, .5f, {}};
+    d.cut_by = {0};
+    b.draw3(d);
+    scene::Cutter cutter;
+    for (U i = 0; i < steps; ++i) {
+      const float x = way * ((float(i) + .5f) / float(steps) - .5f);
+      cutter.place.emplace_back(scene::Mat4{0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, x, 0, 0, 1});
+    }
+    b.cutters({std::move(cutter)});
+    return b.finish();
+  };
+  for (const float way : {-.5f, .5f}) {
+    const auto read = [&](U steps, bool two) { return draw.of(frame(steps, way), steps, two, "Khronos PBR Neutral"); };
+    const auto many = read(64, false), eight = read(8, false), two = read(8, true);
+    const auto error = [&](const auto& picture) {
+      double sum = 0;
+      for (U x = kWidth / 2 - 12; x < kWidth / 2 + 12; ++x) {
+        const auto i = 4 * ((kHeight / 2) * kWidth + x);
+        const double off = double(picture[i]) - many[i];
+        sum += off * off;
+      }
+      return std::sqrt(sum / 24);
+    };
+    EXPECT_GT(error(eight), 1.);
+    EXPECT_LE(error(two), error(eight) + 1.) << way;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Each by engine.shutter from a frame described at eight steps and at two, and by engine.shutter.lookup over views that
 // other nodes draw and light.
 enum class Views { Own, OfTwoMoments, Given };
