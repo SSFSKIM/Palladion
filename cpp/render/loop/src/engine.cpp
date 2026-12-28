@@ -3754,7 +3754,7 @@ void Engine::doRecord(const Effect& e) {
   gpu::Recording* raw = rec.get();
   std::weak_ptr<UnitTrack> wt = t;
   rec->onSegment([in = inbox_, wt, raw, sizes = capacities_, sizedAs = keep ? keep->sizedAs : std::string(),
-                  refuse = options_.refuseHold](gpu::SegmentEvent& ev) {
+                  refuse = options_.refuseHold, rejects = options_.onReject](gpu::SegmentEvent& ev) {
     auto tr = wt.lock();
     if (!tr) return;
     const gpu::Completion& c = ev.completion();
@@ -3774,6 +3774,7 @@ void Engine::doRecord(const Effect& e) {
         tr->rows = std::move(rows);
       }
       if (so.verdict.reject) {
+        if (rejects) rejects(tr->pos);
         ev.reject("overflowed");
       } else {
         // The output's readback holds (S2): constant work, no copy. A hold refused for good ends the job by name; any

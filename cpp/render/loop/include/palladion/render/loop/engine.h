@@ -241,6 +241,9 @@ struct EngineOptions {
   std::function<bool(std::uint32_t pos, std::uint32_t round, bool noLoan)> refuseHold;
   // Tests only: true gives the first try of that position no room in any pool whose size is learned, so it overflows.
   std::function<bool(std::uint32_t pos)> startSmall;
+  // Tests only: told on the completion thread that what a unit of that position made is about to be thrown away. Nobody
+  // knows it before this returns.
+  std::function<void(std::uint32_t pos)> onReject;
   // Tests only: true refuses that unit's preparation before it asks its frame for anything.
   std::function<bool(JobId, AttemptId, const graph::Unit&)> refusePrepare;
   // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
