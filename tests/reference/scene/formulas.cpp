@@ -323,6 +323,16 @@ struct Curves {
     return pen.add(pen.add(a, pen.mul(f, d)), pen.mul(pen.mul(f, left), bends));
   }
 
+  /// The straight line at `q` between the two samples about it, as `curve`.
+  std::uint32_t line(std::uint32_t q, std::optional<double> count, const std::function<std::uint32_t(std::uint32_t)>& at) {
+    if (count == 1) return at(pen.number(0));
+    if (count) q = pen.held(q, 0, *count - 1);
+    std::uint32_t k = pen.op(Op::Floor, q);
+    if (count) k = least(k, pen.number(*count - 2));
+    const std::uint32_t a = at(k), b = at(pen.add(k, pen.number(1)));
+    return pen.add(a, pen.mul(pen.sub(q, k), pen.sub(b, a)));
+  }
+
   std::uint32_t entry(const eval::FieldReading& of, std::uint32_t column, std::uint32_t component) {
     const auto [at, fresh] = fields.try_emplace({of.field.get(), column, component}, next_field);
     if (fresh) graph.fields[next_field++] = std::make_shared<const eval::FieldReading>(eval::FieldReading{of.field, column, component});
@@ -332,8 +342,8 @@ struct Curves {
     place.push_back(when);
     return pen.put({.op = Op::Field, .index = entry(of, column, component), .args = std::move(place)});
   }
-  /// Along the axes from the first to the last.
-  std::uint32_t curved(const eval::FieldReading& of, std::uint32_t column, std::uint32_t component, const std::vector<std::uint32_t>& place, std::uint32_t when) {
+  /// Along the axes from the first to the last, by curves or by straight lines.
+  std::uint32_t written(const eval::FieldReading& of, std::uint32_t column, std::uint32_t component, const std::vector<std::uint32_t>& place, std::uint32_t when, bool curves) {
     const eval::GridField& field = *of.field;
     std::vector<std::uint32_t> at(field.axes());
     const std::function<std::uint32_t(std::uint32_t)> from = [&](std::uint32_t axes) {  // over the first `axes`, the others at whole places
@@ -345,21 +355,24 @@ struct Curves {
       const auto& axis = field.axis(axes - 1);
       const std::uint32_t first = pen.number(axis.first), step = pen.number(axis.step);
       const std::uint32_t q = pen.op(Op::Div, pen.sub(place[axes - 1], first), step);
-      return curve(q, axis.past == schema::Spread::Pad ? std::optional<double>(axis.count) : std::nullopt, [&](std::uint32_t k) {
+      const auto there = [&](std::uint32_t k) {
         at[axes - 1] = pen.add(first, pen.mul(k, step));
         return from(axes - 1);
-      });
+      };
+      const std::optional<double> held = axis.past == schema::Spread::Pad ? std::optional<double>(axis.count) : std::nullopt;
+      return curves ? curve(q, held, there) : line(q, held, there);
     };
     return from(field.axes());
   }
 
-  std::uint32_t of(const eval::FieldReading& reading, const eval::ExprNode& n, const std::function<schema::SamplesBetween(std::uint32_t)>& between) {
+  std::uint32_t of(const eval::FieldReading& reading, const eval::ExprNode& n, const std::function<std::optional<schema::SamplesBetween>(std::uint32_t)>& between) {
     const eval::GridField& field = *reading.field;
     const std::uint32_t axes = field.axes(), column = reading.column, component = reading.component;
     const std::vector<std::uint32_t> place(n.args.begin(), n.args.begin() + axes);
     const std::uint32_t seconds = n.args[axes];
     const auto at = [&](std::uint32_t which, std::uint32_t j, const std::vector<std::uint32_t>& where, std::uint32_t when) {
-      return between(which) == schema::SamplesBetween::Curve ? curved(reading, which, j, where, when) : plain(reading, which, j, where, when);
+      const bool curves = between(which) == schema::SamplesBetween::Curve;
+      return curves || field.kind(which) == schema::ColumnKind::Number ? written(reading, which, j, where, when, curves) : plain(reading, which, j, where, when);
     };
     const bool moves = field.moves(column) && field.rows().samples() > 1;
     const std::uint32_t rate = field.rate(column), flow = moves ? field.flow() : kNone;
@@ -393,7 +406,7 @@ struct Curves {
     const auto at = [&](std::uint32_t k) { return pen.put({.op = Op::Sampled, .a = k, .index = n.index, .resource = entry->second}); };
     const std::uint32_t q = pen.held(pen.mul(pen.op(Op::Div, pen.sub(n.a, pen.number(t.domain_min)), pen.number(t.domain_max - t.domain_min)), pen.number(last)), 0, last);
     if (between == schema::SamplesBetween::Nearest) return at(least(pen.op(Op::Floor, pen.add(q, pen.number(.5))), pen.number(last)));
-    return curve(q, last + 1, at);
+    return between == schema::SamplesBetween::Curve ? curve(q, last + 1, at) : line(q, last + 1, at);
   }
 };
 
@@ -406,17 +419,18 @@ WrittenOut::WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> w
   for (std::size_t i = from.nodes.size(); i-- > 0;)
     if (reached[i])
       for (const std::uint32_t o : from.nodes[i].operands()) reached[o] = 1;
-  const auto curved = [&](const eval::ExprNode& n) {
-    if (n.op == Op::Sampled) return says.of_table(n.resource) != Between::Straight;
+  const auto to_write = [&](const eval::ExprNode& n) {
+    if (n.op == Op::Sampled) return says.of_table(n.resource).has_value();
     if (n.op != Op::Field) return false;
     const eval::FieldReading& reading = *from.fields.at(n.index);
     const auto of = [&](std::uint32_t column) { return column != kNone && says.of_field(n.index, column) == Between::Curve; };
     const bool is = of(reading.column) || (reading.field->moves(reading.column) && (of(reading.field->flow()) || of(reading.field->rate(reading.column))));
-    if (is && n.args.size() > reading.field->axes() + 1) throw Refused("a formula that asks the mean over a width of samples that are a curve");
-    return is;
+    const bool mean = n.args.size() > reading.field->axes() + 1;
+    if (is && mean) throw Refused("a formula that asks the mean over a width of samples that are a curve");
+    return is || (!mean && reading.field->kind(reading.column) == schema::ColumnKind::Number && says.of_field(n.index, reading.column) == Between::Straight);
   };
   bool any = false;
-  for (std::uint32_t i = 0; i < from.nodes.size(); ++i) any |= reached[i] && curved(from.nodes[i]);
+  for (std::uint32_t i = 0; i < from.nodes.size(); ++i) any |= reached[i] && to_write(from.nodes[i]);
   if (!any) return;
   graph.tables = from.tables, graph.scales = from.scales, graph.contents = from.contents, graph.fields = from.fields;
   Curves curves{graph, own, from.fields.empty() ? 0 : from.fields.rbegin()->first + 1, from.tables.empty() ? 0 : from.tables.rbegin()->first + 1};
@@ -427,10 +441,10 @@ WrittenOut::WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> w
     for (std::uint32_t* o : {&n.a, &n.b, &n.c})
       if (*o != kNone) *o = to[*o];
     for (std::uint32_t& o : n.args) o = to[o];
-    if (!curved(from.nodes[i])) {
+    if (!to_write(from.nodes[i])) {
       to[i] = std::uint32_t(graph.nodes.size());
       graph.nodes.push_back(std::move(n));
-    } else if (n.op == Op::Sampled) to[i] = curves.of(*from.tables.at(n.resource), n, says.of_table(n.resource));
+    } else if (n.op == Op::Sampled) to[i] = curves.of(*from.tables.at(n.resource), n, *says.of_table(n.resource));
     else to[i] = curves.of(*from.fields.at(n.index), n, [&](std::uint32_t column) { return says.of_field(n.index, column); });
   }
   own.resize(graph.nodes.size());
@@ -529,7 +543,7 @@ std::string read_otherwise(const eval::Graph& graph, const SaysBetween& says) {
     const eval::GridField& field = *reading->field;
     if (field.made(reading->column) || !asked.insert({&field, reading->column, reading->component}).second) continue;
     for (const std::uint32_t c : {reading->column, field.flow(), field.rate(reading->column)})
-      if (c != kNone) kinds.insert(says.of_field(entry, c));
+      if (c != kNone && says.of_field(entry, c)) kinds.insert(*says.of_field(entry, c));
     std::vector<std::vector<double>> places(40);
     for (auto& p : places) {
       for (std::uint32_t a = 0; a < field.axes(); ++a) p.push_back(field.axis(a).first + field.axis(a).step * any(-1.5, field.axis(a).count + .5));
@@ -538,7 +552,7 @@ std::string read_otherwise(const eval::Graph& graph, const SaysBetween& says) {
     if (field_differs(entry, reading, says, places)) return "column " + std::to_string(reading->column) + " of numbers on a grid";
   }
   for (const auto& [resource, table] : graph.tables) {
-    kinds.insert(says.of_table(resource));
+    if (const auto between = says.of_table(resource)) kinds.insert(*between);
     std::vector<std::vector<double>> places(40);
     for (auto& p : places) p = {table->domain_min + (table->domain_max - table->domain_min) * any(-.1, 1.1)};
     for (std::uint32_t c = 0; c < table->dims; ++c)

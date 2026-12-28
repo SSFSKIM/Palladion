@@ -160,7 +160,7 @@ double between(double x, double y, F&& at) {
   return (at(i, k) * (1 - f) + at(i + 1, k) * f) * (1 - g) + (at(i, k + 1) * (1 - f) + at(i + 1, k + 1) * f) * g;
 }
 
-// The slope that a surface over a grid is lit by: a sample's from its two sides, and between the samples a mix of those.
+// The slope that a surface over what a shader made on a grid is lit by, or over light there: a sample's from its two sides, and between the samples a mix of those.
 TEST(ExactFormulas, SamplesAlongASurfaceAreLitAsASmoothThing) {
   std::mt19937 random(7);
   const auto any = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(random); };
@@ -210,14 +210,6 @@ TEST(ExactFormulas, SamplesAlongASurfaceAreLitAsASmoothThing) {
       ASSERT_NEAR(two.d[1], 3 * (-along[0] + along[1] * 1.5), 1e-7) << n << " " << k;
     }
   }
-}
-
-TEST(ExactFormulas, AStraightTableIsLitAsFolded) {
-  const auto table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = -1, .domain_max = 2, .dims = 2, .values = {0, 5, 1, 5, 4, 5, 2, 5}});
-  eval::Builder b;
-  const std::array outputs{b.sampled(table, 0, b.param(0) * 2.0, 0).id};
-  std::string error;
-  EXPECT_TRUE(Smoothed(b.graph, eval::validate(b.graph, error), outputs, 0).outputs.empty());
 }
 
 // Samples over time, a second apart: along rates by the cubic, and carried by a flow, whose own slopes move the place that is asked.
@@ -313,7 +305,6 @@ TEST(ExactFormulas, SamplesOnAGridThatAreACurveGoByThePage) {
     eval::Builder b;
     const eval::E place[] = {b.param(0), b.param(1), b.constant(0)};
     const std::array outputs{b.field(std::make_shared<const eval::FieldReading>(eval::FieldReading{g.grid, 0, 0}), 0, place).id};
-    EXPECT_TRUE(WrittenOut(b.graph, outputs, all_say(S::SamplesBetween::Straight)).outputs.empty());
     const WrittenOut written(b.graph, outputs, all_say(S::SamplesBetween::Curve));
     ASSERT_EQ(written.outputs.size(), 1u);
     // It is lit by its own slope: nothing is left to smooth.
@@ -344,6 +335,56 @@ TEST(ExactFormulas, SamplesOnAGridThatAreACurveGoByThePage) {
   }
 }
 
+// Given numbers that are straight between their samples are folded there, on a grid and in a table, and a surface over them is lit so.
+TEST(ExactFormulas, GivenNumbersThatAreStraightAreLitAsFolded) {
+  std::mt19937 random(6);
+  const auto any = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(random); };
+  const std::array pasts{S::Spread::Pad, S::Spread::Reflect, S::Spread::Repeat};
+  for (int n = 0; n < 60; ++n) {
+    std::vector<eval::GridField::Axis> axes;
+    for (std::uint32_t a = 0; a < 2; ++a) axes.push_back({std::uint32_t(random() % 6 == 0 ? 1 : 2 + random() % 6), pasts[random() % 3], any(-3, 3), any(.3, 2) * (random() % 3 ? 1 : -1)});
+    const Grid1or2 g(axes, 1, S::ColumnKind::Number, random);
+    eval::Builder b;
+    const eval::E place[] = {b.param(0), b.param(1), b.constant(0)};
+    const std::array outputs{b.field(std::make_shared<const eval::FieldReading>(eval::FieldReading{g.grid, 0, 0}), 0, place).id};
+    const WrittenOut written(b.graph, outputs, all_say(S::SamplesBetween::Straight));
+    ASSERT_EQ(written.outputs.size(), 1u);
+    EXPECT_TRUE(Smoothed(written.graph, written.facts, written.outputs, 0, written.own).outputs.empty());
+    std::string error;
+    const auto program = eval::Program::compile(written.graph, written.outputs, 2, error, written.facts);
+    ASSERT_TRUE(program) << error;
+    for (int k = 0; k < 40; ++k) {
+      const std::array<double, 2> uv{axes[0].first + axes[0].step * any(-3, axes[0].count + 2.), axes[1].first + axes[1].step * any(-3, axes[1].count + 2.)};
+      const std::array<double, 2> q{(uv[0] - axes[0].first) / axes[0].step, (uv[1] - axes[1].first) / axes[1].step};
+      eval::Dual got;
+      program->evaluate({.time = 0, .params = uv}, std::span(&got, 1));
+      ASSERT_NEAR(got.v, g.at(0, false, q[0], q[1]), 1e-9) << n << " " << k;
+      for (std::size_t a = 0; a < 2; ++a) {  // that of the cell which the place is in, by its own two sides
+        const double low = std::floor(q[a]), last = axes[a].count - 1.;
+        const bool past = axes[a].past == S::Spread::Pad && (q[a] < 0 || q[a] > last);
+        const auto side = [&](double at) { return a ? g.at(0, false, q[0], at) : g.at(0, false, at, q[1]); };
+        ASSERT_NEAR(got.d[a], past ? 0 : (side(low + 1) - side(low)) / axes[a].step, 1e-8) << n << " " << k << " " << a;
+      }
+    }
+  }
+}
+
+// What a package says nothing of, since a shader made it, is left to be read and smoothed; and so is light on a grid, whatever is said.
+TEST(ExactFormulas, WhatIsNotGivenOrIsLightIsNotWrittenOut) {
+  std::mt19937 random(8);
+  const std::vector<eval::GridField::Axis> axes(2, {4, S::Spread::Pad, 0, 1});
+  const auto as = [&](S::ColumnKind kind, std::optional<S::SamplesBetween> said) {
+    const Grid1or2 g(axes, kind == S::ColumnKind::Light ? 4 : 1, kind, random);
+    eval::Builder b;
+    const eval::E place[] = {b.param(0), b.param(1), b.constant(0)};
+    const std::array outputs{b.field(std::make_shared<const eval::FieldReading>(eval::FieldReading{g.grid, 0, 0}), 0, place).id};
+    return WrittenOut(b.graph, outputs, {.of_field = [&](std::uint32_t, std::uint32_t) { return said; }, .of_table = [&](std::uint32_t) { return said; }}).outputs.empty();
+  };
+  EXPECT_FALSE(as(S::ColumnKind::Number, S::SamplesBetween::Straight));
+  EXPECT_TRUE(as(S::ColumnKind::Number, std::nullopt));
+  EXPECT_TRUE(as(S::ColumnKind::Light, S::SamplesBetween::Straight));
+}
+
 TEST(ExactFormulas, ATableIsACurveOrStepsWhereItSaysSo) {
   const auto table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = -1, .domain_max = 2, .dims = 2, .values = {0, 5, 1, 5, 1, 5, 2, 7}});
   eval::Builder b;
@@ -371,6 +412,11 @@ TEST(ExactFormulas, ATableIsACurveOrStepsWhereItSaysSo) {
   EXPECT_EQ(at(S::SamplesBetween::Curve, -4)[0].v, 0);
   EXPECT_EQ(at(S::SamplesBetween::Curve, -4)[0].d[0], 0);
   EXPECT_EQ(at(S::SamplesBetween::Curve, 9)[1].v, 7);
+  // Straight: folded at its samples, and lit so. Past its ends nothing changes.
+  for (const auto& [x, value, slope] : {std::array{-.75, .25, 1.}, std::array{.5, 1., 0.}, std::array{1.75, 1.75, 1.}, std::array{2.5, 2., 0.}, std::array{-3., 0., 0.}}) {
+    EXPECT_NEAR(at(S::SamplesBetween::Straight, x)[0].v, value, 1e-12) << x;
+    EXPECT_NEAR(at(S::SamplesBetween::Straight, x)[0].d[0], 2 * slope, 1e-12) << x;
+  }
   // One step between two levels, by at most .074 past them.
   double most = 0;
   for (double x = 0; x < 1; x += .001) most = std::max(most, 5 - at(S::SamplesBetween::Curve, x)[1].v);
@@ -493,6 +539,14 @@ TEST(ExactFormulas, SlopesOfSmallNumbersAreAsGood) {
   double want = 0;
   for (std::size_t k = 1; k < 4; ++k) want += (wide.numbers[k + 1] - wide.numbers[k - 1]) / 2 * .75 + (wide.numbers[k + 2] - wide.numbers[k]) / 2 * .25;
   EXPECT_NEAR(lit_at(Smoothed(c.graph, known, out, 0), 0, {1.25, 0}).d[0], want, 1e-6);
+  // Written out as given numbers in the loop, each is lit by the segment that it is in.
+  const WrittenOut written(c.graph, out, all_say(S::SamplesBetween::Straight));
+  ASSERT_EQ(written.outputs.size(), 1u);
+  const auto folded = eval::Program::compile(written.graph, written.outputs, 2, error, written.facts);
+  ASSERT_TRUE(folded) << error;
+  eval::Dual by;
+  folded->evaluate({.time = 0, .params = std::array{1.25, 0.}}, std::span(&by, 1));
+  EXPECT_NEAR(by.d[0], wide.numbers[4] - wide.numbers[1], 1e-12);
 }
 
 // Where nothing counts by its alpha there is nothing, whatever the sums round by.

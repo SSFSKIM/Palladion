@@ -1848,12 +1848,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         world.bodies[at].shape = std::make_shared<Shape>();
         continue;
       }
-    // And samples that are a curve or steps are read as the page has it.
+    // And given numbers are between their samples as the page has it.
     const WrittenOut written(*graph, outputs, {.of_field = [&](std::uint32_t entry, std::uint32_t column) {
-                                                 return graph->fields.at(entry) == kept_->graph->fields.at(entry) ? kept_->says.of_field(entry, column) : schema::SamplesBetween::Straight;
+                                                 return graph->fields.at(entry) == kept_->graph->fields.at(entry) ? kept_->says.of_field(entry, column) : std::nullopt;
                                                },
                                                .of_table = [&](std::uint32_t resource) {
-                                                 return kept_->graph->tables.contains(resource) ? kept_->says.of_table(resource) : schema::SamplesBetween::Straight;
+                                                 return kept_->graph->tables.contains(resource) ? kept_->says.of_table(resource) : std::nullopt;
                                                }});
     if (!written.outputs.empty()) graph = &written.graph, facts = written.facts, outputs = written.outputs;
     Reader::Kept::Traced& kept = kept_->formulas[node];
