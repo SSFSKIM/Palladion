@@ -260,10 +260,11 @@ std::shared_ptr<const scene::Patches> held(const scene::Draw3& d, const Ready& r
 
 /// One with an image that lets light through keeps its grid: a ray that asks the image finds its place by the grid's numbers
 /// (rays/let_by.slang), and a patch's places are known on the card alone. So does one that is cut, whose cut faces are made of its
-/// grid (render/cuts), one that reads a field from place to place, of which no bound is known, and one that is drawn for the rows of a
-/// table: one cut can't be as fine as each of its copies asks from where it stands.
+/// grid (render/cuts), one that reads a field from place to place, of which no bound is known, one that is drawn for the rows of a
+/// table: one cut can't be as fine as each of its copies asks from where it stands; and one that is folded at the entries of a table,
+/// whose light comes from its corners (expr::slopes_are_meant): on each side of a fold they have a normal of its own, on a line of the grid.
 bool asked(const scene::Draw3& d) {
-  return d.kind == scene::Draw3::Kind::Kernel && d.kernel.bases[0] && !d.kernel.patches && !d.kernel.texture_count && d.cut_by.empty() && !d.copied &&
+  return d.kind == scene::Draw3::Kind::Kernel && d.kernel.bases[0] && !d.kernel.patches && !d.kernel.texture_count && d.cut_by.empty() && !d.copied && !d.kernel.folds &&
          std::ranges::none_of(d.maps, [&](const scene::SurfaceMap& m) { return scene::lets_light(d, m); });
 }
 }  // namespace
@@ -316,8 +317,6 @@ std::shared_ptr<const scene::FrameDescription> by_the_picture(std::shared_ptr<co
       leaves.at(i) = (Name() << leaves[i].bytes << patches->hash.bytes).done();
       all << std::uint64_t(placed.first + i) << patches->hash.bytes;
       k.patches = std::move(patches);
-      // Its cells follow a fold as any bend, and the light there is the formula's own: no corner has two normals.
-      k.folds = 0;
       changed = true;
     }
     if (!changed) continue;

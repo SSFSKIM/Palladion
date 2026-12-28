@@ -255,23 +255,25 @@ TEST(Chooser, WhatIsCopiedKeepsItsGrid) {
   const Shape sphere = shape("sphere");
   scene::Draw3 d = all.draw(sphere, 0);
   const auto grid = std::array{d.kernel.u_samples, d.kernel.v_samples};
-  d.copied = std::make_shared<const scene::Copied>();
+  auto copied = std::make_shared<scene::Copied>();
+  copied->places = std::make_shared<const eval::RowWork>();
+  d.copied = copied;
   const auto made = by_the_picture(all.frame({d, all.draw(sphere, 0)}, sphere.flight(0)), all.find, {1080});
   EXPECT_FALSE(made->scene3->draw(0).kernel.patches);
   EXPECT_EQ((std::array{made->scene3->draw(0).kernel.u_samples, made->scene3->draw(0).kernel.v_samples}), grid);
   EXPECT_TRUE(made->scene3->draw(1).kernel.patches);
 }
 
-// A fold has its two normals from the formula at the pixel: patches have no corners of a side, and a grid keeps them.
-TEST(Chooser, WhatIsFoldedIsCutToo) {
+// A fold lies on a line of the grid, whose corners have a normal for each side of it. The light on it comes from those.
+TEST(Chooser, WhatIsFoldedKeepsItsGrid) {
   Scenes all;
   const Shape crease = shape("crease");
-  scene::Draw3 asked = all.draw(crease, 0), kept = all.draw(crease, 0, false);
-  asked.kernel.folds = kept.kernel.folds = 1;
-  const auto made = by_the_picture(all.frame({asked, kept}, crease.flight(0)), all.find, {1080});
-  EXPECT_TRUE(made->scene3->draw(0).kernel.patches);
-  EXPECT_EQ(made->scene3->draw(0).kernel.folds, 0u);
-  EXPECT_EQ(made->scene3->draw(1).kernel.folds, 1u);
+  scene::Draw3 folded = all.draw(crease, 0);
+  folded.kernel.folds = 1;
+  const auto made = by_the_picture(all.frame({folded, all.draw(crease, 0)}, crease.flight(0)), all.find, {1080});
+  EXPECT_FALSE(made->scene3->draw(0).kernel.patches);
+  EXPECT_EQ(made->scene3->draw(0).kernel.folds, 1u);
+  EXPECT_TRUE(made->scene3->draw(1).kernel.patches);
 }
 
 // What light from all round is worked out from shows the surface as finely, and once for all the frames that share it.
