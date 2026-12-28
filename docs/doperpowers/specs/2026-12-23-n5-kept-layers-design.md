@@ -136,6 +136,16 @@ A film's shadows multiply and its shafts of light screen what they fall on, so o
 - **A layer may be a shade itself.** One draw, or a group, that multiplies or screens in the frame's own space is a kept layer whose draw has the mode (`Found::blend`). The picture holds it as if it blended normally.
 - **A shape that moves by itself** is a layer in its own space where its paint is a costly one: a soft edge, a blurred picture, a form under lights (`LayerTimes::own`). Before, only what lay in a group that moved was kept, and an author who slid a cloud paid for its edge in every frame.
 
+What it takes: `painted` under two shadows that multiply and three shafts that screen, 360 frames with `pld-source-2d … hardware` on an L4 (2026-12-27, two runs within 2% of one another, clock not held):
+
+| | no layers kept | kept, before | kept, now |
+|---|---|---|---|
+| 1080p | 1.21 s | 2.52 | 1.25 |
+| 4K | 4.01 s | 8.10 | 3.88 |
+| 4K, the shadows and shafts in layers of their own | 4.05 s | 8.17 | 3.91 |
+
+So keeping no longer doubles such a film, and does not yet make it faster. The pass takes 1.0 ms a frame at 1080p for 0.6 without shades, and the three shafts, which the rule leaves drawn, 0.7. By the rule they are worth less than a reading each, so what a soft edge with grain takes is counted too low, or their run's own cost is.
+
 ## Whole frames, measured (2026-12-24, NVIDIA L4, `pld-n5-layer-frames`)
 
 The 14 layers as one step. A frame drawn alone has the same bytes, and a frame whose parts are all stored makes and lays out none.
@@ -494,6 +504,7 @@ Not there yet: which entity each cell shows (a second product, wanted by picks),
 | A straight edge that lies level or upright breathed by 0.07 to 0.09 of a pixel's cover as a slow pan carried it across the cells (`C4`, `pld-world2d edge 270 TILT DIR`) | by the CPU's test it is now within 2.5 of 255 wherever it lies, corners included (`Layers.AnEdgeAlongTheCellsIsExactWhereverItLies`); one that leans still moves by what its cells hold |
 | Shades inside a group that is laid, or over nothing | what is below may let light through, so what a draw makes of it depends on how much is there: those layers are binned, as before |
 | A shade over added light, as a shadow that falls on a lamp's glow | the pass would have to keep a sum for each shade and cut it at white; until then those layers are binned |
+| The three shafts of the sample film are drawn and take 0.7 ms a frame, a dozen readings | time soft edges with grain alone in a run, and count them by it |
 | A run that both multiplies and screens is drawn twice | the front passes could give both pictures from one binning and one coverage |
 
 ## Order of building
