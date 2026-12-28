@@ -580,6 +580,17 @@ def test_a_focus_given_as_a_distance_is_the_place_there_wherever_the_camera_goes
     assert [focused(rest[k]) for k in (0, 2, 4, 5, 6)] == pytest.approx([16, 13, 9, 7, 7], rel=1e-5)  # an orbit changes nothing
 
 
+def test_the_middle_of_a_group_is_known_where_one_in_it_follows_another(frames):
+    """Under a camera that turns a layer goes by its middle: here that is halfway from the dot to the label beside it, which follows it."""
+    a = dot(1, 1)
+    label = P.Dot().move_to(a.live.get_center() + np.array([2, 0, 0]))
+    far, same = P.VGroup(a, label).at_distance(40), P.VGroup(dot(1, 1), dot(3, 1)).at_distance(40)
+    s = scene(far, same)
+    s.play(s.camera.animate.orbit(.5))
+    one, other = frames(s, 10)[0].world
+    assert one.map == pytest.approx(other.map) and not np.allclose(one.map, (1, 0, 0, 1, 0, 0))
+
+
 def test_a_camera_that_is_put_somewhere_is_no_layer_itself(frames):
     s = P.Scene(fps=10, camera=P.Camera(at=(0, -20, 0), look_at=(0, 0, 0)))
     s.add(dot(1, 0).at_distance(20))
@@ -1028,3 +1039,17 @@ def test_the_guides_scene_runs(measured, monkeypatch):  # noqa: F811
     exec(compile(text.split("```python\n")[1].split("```")[0], "guide.py", "exec"), {"__name__": "guide"})
     m = Model(ran[0].to_wire())
     assert sum(bool(m.comp.Nodes(i).WorldLength()) for i in range(m.comp.NodesLength())) == 6
+
+
+def test_a_drawn_figure_stands_in_the_world_and_beside_what_does() -> None:
+    """It has things of its own that it calls by like names."""
+    from palladion.rig.tests.test_figure import girl
+
+    s, g, tree = P.Scene(fps=24), girl(), P.Rectangle(width=1, height=3).move_to((3, 1, 0)).at_distance(12)
+    s.add(tree, g)
+    s.play(P.Act(g, {.3: {"head": .2}}))
+    s.to_wire()
+    s, g = P.Scene(fps=24), girl().at_distance(12)
+    s.add(g)
+    s.play(P.Act(g, {.3: {"right hand": {"at": (-1.2, 2.6)}}}))
+    s.to_wire()

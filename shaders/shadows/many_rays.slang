@@ -23,6 +23,7 @@
 #define MANY
 #include "../tier1/half16.slang"
 #include "trace.slang"
+#include "many_slots.slang"
 
 struct Push {
     ShadowFrame* frame;
@@ -47,12 +48,6 @@ struct Push {
 uint* copies() { return g.scenes->copied; }
 #endif
 
-// The head of `work`: how many surfaces ask for themselves and how many of those are taken; the most of `rest` that a pixel
-// names; how many asked for a ManyAlone; and what there was room for of the three. Then what was asked, for who measures.
-static const uint kOwnMany = 7u, kTaken = 8u, kRestMost = 9u, kAlones = 10u, kGivenOwn = 11u, kGivenRest = 12u, kGivenAlone = 13u, kAskedSlots = 14u, kAskedRays = 15u, kWorkHead = 16u;
-// Of a surface that asks for itself, two words: its pixel; and its number there, 2 bits, along which way it goes on to share,
-// 2, whether it has none of the tile's slots and asks all lamps, 1, and for each slot by how many rays it asks, 3 bits (raysOf).
-static const uint kAsksAll = 1u << 4, kRaysAt = 5u;
 uint raysOf(uint step) { return step == 0u ? 0u : 1u << (step - 1u); }  // 0, 1, 2, 4 .. 64
 uint askedBy(uint steps, uint k) { return steps >> (3u * k) & 7u; }
 // How many rays a surface's share of a lamp should rest on, its own and those that it hears from neighbours, goes by what the
@@ -119,9 +114,6 @@ void keepHeft(int2 p, uint index, uint v) {
     if (index == kFirstSurface) write1(g.heft, p, v);
     else if (roomFor(index)) spareOf(index)[2] = v;
 }
-float shareIn(uint2 light, uint k) { return float(tenBits(light, k)) * (1.0 / 1023.0); }
-uint2 inTen(uint v, uint k) { return k < 3u ? uint2(v << (10u * k), 0u) : uint2(0u, v << (10u * (k - 3u))); }
-uint2 packShare(float v, uint k) { return inTen(uint(saturate(v) * 1023.0 + .5), k); }
 static const uint kAsked = 31u;  // the heft of a slot that a surface has asked for itself
 uint packHeft(float v) { return min(uint(clamp(4.0 * log2(max(v, 1e-6)) + 20.5, 1.0, 30.0)), 30u); }
 float heftIn(uint word, uint k) {
@@ -484,15 +476,7 @@ void csBlocks(uint3 id : SV_DispatchThreadID) {
     for (uint k = 0; k < 8; ++k) block[2u + k] = v[k];
 }
 
-bool opensOwn(uint o) { return (o & (o < 32768u ? 63u : 255u)) == 0u; }
-void listOwn(uint2 p, uint what) {
-    uint o;
-    InterlockedAdd(g.work[kOwnMany], 1u, o);
-    if (o >= g.frame->list) return;
-    if (opensOwn(o)) InterlockedAdd(g.owns[0], 1u);
-    uint* own = part(manyOf(g.frame)->lists) + 2u * o;
-    own[0] = p.x | p.y << 16, own[1] = what;
-}
+void listOwn(uint2 p, uint what) { listFor(g.work, g.owns, part(manyOf(g.frame)->lists), g.frame->list, p, what); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPlain(uint3 id : SV_DispatchThreadID) {
@@ -515,20 +499,6 @@ void csPlain(uint3 id : SV_DispatchThreadID) {
     }
 }
 
-// The lamps of a tile's slots, and how a ray of the last one finds whose it is where more than one share that.
-struct Slots {
-    uint2 names, rest;
-    uint many;
-    uint lamp(uint k) { return slotLamp(names, k) - 1u; }
-    uint part(uint k) { return slotPart(names, k); }
-    bool shared(uint k) { return k == kLastSlot && any(rest != 0u); }
-};
-Slots slotsOf(ManyTile t) {
-    Slots o = { t.slots, t.rest, 0u };
-    [ForceUnroll] for (uint k = 0; k < kSlots; ++k) if (slotLamp(t.slots, k) != 0u) o.many = k + 1u;
-    if (any(t.rest != 0u)) o.many = kSlots;
-    return o;
-}
 // One of the lamps that share a slot, by what each may give this surface; `to` from 0 to 1. 64: none gives any.
 uint drawn(uint2 rest, Skin skin, float to) {
     float all = 0.0, run = 0.0;
@@ -691,7 +661,10 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
         uint heft = 0u;
         [loop] for (uint j = 0; j < slots.many; ++j) {
             const float2 found = gFound[at][k][j];
-            if (found.y <= 0.0) continue;
+            if (found.y <= 0.0) {
+                light |= inTen(kNotAskedShare, j);
+                continue;
+            }
             const float v = found.x / found.y;
             light |= packShare(v, j), heft |= packHeft(found.y / (float(slots.part(j) == 2u ? gNeeds[j - 1u] : gNeeds[j]) * evenOf(slots, j, skin))) << (5u * j);
             gLowest[at][j] = min(gLowest[at][j], v), gHighest[at][j] = max(gHighest[at][j], v);
@@ -717,29 +690,6 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
     for (uint w = 0; w < 4; ++w) edge[w] = words[w];
 }
 
-// What another tile knows of this one's lamps: for each slot of this, four bits: its slot there; or that all of the lamp's
-// light arrives, or none; or that its blocks know; or that the two can't be compared.
-static const uint kThereOpen = 6u, kThereDark = 7u, kThereBlocks = 8u, kThereNot = 9u;
-uint thereOf(Slots mine, ManyTile t) {
-    uint o = 0u;
-    [ForceUnroll] for (uint k = 0; k < kSlots; ++k) {
-            if (k >= mine.many) continue;
-        uint v = kThereDark;
-        if (mine.shared(k)) v = any(t.rest != 0u) ? kLastSlot : kThereNot;
-        else {
-            const uint name = tenBits(mine.names, k), lamp = (name & 127u) - 1u;
-            if (name == 0u) v = kThereNot;
-            else if (hasLamp(t.open, lamp)) v = kThereOpen;
-            else if (hasLamp(t.part, lamp)) v = kThereBlocks;
-            else if (hasLamp(t.rest, lamp)) v = kLastSlot;
-            else [ForceUnroll] for (uint j = 0; j < kSlots; ++j)  // the same part, or its both
-                if (slotLamp(t.slots, j) == lamp + 1u && (tenBits(t.slots, j) == name || slotPart(t.slots, j) != 2u)) v = j;
-        }
-        o |= v << (4u * k);
-    }
-    return o;
-}
-static const uint kSame = 0x543210u;
 // The tiles that a surface's neighbours lie in, by what they know of its lamps: its own, and along a line one before and after.
 struct Around {
     uint2 tile;
@@ -968,6 +918,7 @@ void widen(int2 p, Pixel x, uint k, Surface s, inout Within to) {
         if ((s.seen >> c & 1u) != 0u && (on >> (c & 1u) & 1u) != 0u && (on >> (2u + (c >> 1)) & 1u) != 0u)
             to.corner[c] = float2(c & 1u, c >> 1) - s.place;
 }
+uint2 firstLamps(uint many) { return uint2(many < 32u ? (1u << many) - 1u : ~0u, many < 33u ? 0u : many < 64u ? (1u << (many - 32u)) - 1u : ~0u); }
 // A surface with none of the tile's slots: five of its lamps by what each may give it, and the others together.
 Slots chosen(uint2 lamps, Skin skin, out uint steps) {
     Slots o = {};
@@ -1041,7 +992,7 @@ void csOwn() {
             widen(p, x, what & 3u, s, spot.within);
             const ManyTile t = g.tables[tileIndex(px / 8u)];
             if ((what & kAsksAll) != 0u) {
-                uint2 lamps = t.open | t.part | t.rest;
+                uint2 lamps = m->was != 0u ? firstLamps(f->lamps) : t.open | t.part | t.rest;  // of a second view a tile says what its others know
                 [ForceUnroll] for (uint k = 0; k < kSlots; ++k) if (slotLamp(t.slots, k) != 0u) lamps |= lampBit(slotLamp(t.slots, k) - 1u);
                 uint steps;
                 slots = chosen(lamps, skin, steps), light = ~0u, set = 0u, what |= steps << kRaysAt;
@@ -1049,7 +1000,7 @@ void csOwn() {
                 slots = slotsOf(t), light = ownLight(p, index);
                 const uint goes = what >> 2 & 3u;
                 set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
-                hefts = keptHeft(p, index);
+                hefts = m->was != 0u ? 0u : keptHeft(p, index);
             }
             left = pairs = 0u;
             [ForceUnroll] for (uint k = 0; k < kSlots; ++k) if (askedBy(what >> kRaysAt, k) != 0u) left |= 1u << k;
@@ -1083,11 +1034,12 @@ void csOwn() {
                 const ManyAlone a = { slots.names, light, slots.rest };
                 ((ManyAlone*)(uint64_t(g.tables) + uint64_t(m->alone)))[k] = a;
             }
-            keepLight(p, index, uint2(0u, kAlone | k)), keepHeft(p, index, 0u);
+            keepLight(p, index, uint2(0u, kAlone | k));
+            if (m->was == 0u) keepHeft(p, index, 0u);
             continue;
         }
         keepLight(p, index, light);
-        keepHeft(p, index, hefts & 0x3fffffffu | (what >> 2 & 3u) << 30);
+        if (m->was == 0u) keepHeft(p, index, hefts & 0x3fffffffu | (what >> 2 & 3u) << 30);
     }
     InterlockedAdd(g.work[kAskedRays], rays);
 }
@@ -1150,7 +1102,7 @@ void gather<let down : bool>(uint group, uint2 lane) {
                     }
                 }
                 result = 0u;
-                [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j < slots.many) result |= packShare(sum[j] / all[j], j);
+                [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j < slots.many) result |= tenBits(kept, j) == kNotAskedShare ? inTen(kNotAskedShare, j) : packShare(sum[j] / all[j], j);
             }
         }
         if (down) keepLight(p, index, result);

@@ -1,0 +1,41 @@
+## mk_b0 | mk_room mk_shake | midk
+Draw the in-between half way from the first drawing to the second: his head is turning left and up, eyelids closing.
+
+## mk_b1 | mk_room mk_grab | midk
+Draw the in-between half way from the first drawing to the second: he is uncrossing his arms and beginning to lean forward over the bench, one hand on its way to the magnet at the left.
+
+## mk_b2 | mk_grab mk_slid | midk
+Draw the in-between half way from the first drawing to the second: magnet, slide and hand are half way along.
+
+## mk_k1 | mk_near mk_cut1 | midk
+Draw the in-between half way from the first drawing to the second: the knife on its shaft is half way toward the metal cylinder; no shaving yet; the cylinder is still grey and crusted. The steel shaft reaches back to the left edge of the picture without a gap.
+
+## mk_k2 | mk_cut1 mk_cut2 | midk
+Draw the in-between half way from the first drawing to the second: the steel disc's cutting edge is a quarter turn further on; the shaving is half as long, curling down in front of the knife; half of the cylinder's round end is bright silver.
+
+## mk_k3 | mk_cut2 mk_cut3 | midk
+Draw the in-between half way from the first drawing to the second: the knife has drawn back half of the way to the left, the shaving has just come loose and begins to fall; the cylinder's round end is bright and smooth like a mirror.
+
+## mk_r1 | mk_cut3 mk_win | midk
+Draw the in-between: the small wheel has turned CLOCKWISE by 60 degrees from the first drawing: the cylinder with the bright mirror end now points to the UPPER LEFT, one crusted cylinder points to the right, one to the lower left. The shaving is on the bottom of the glass. No light beam yet.
+
+## mk_r2 | mk_cut3 mk_win | midk
+Draw the in-between: the small wheel has turned CLOCKWISE by 120 degrees from the first drawing: the cylinder with the bright mirror end now points to the UPPER RIGHT, one crusted cylinder points to the lower right, one to the left. The shaving is on the bottom of the glass. No light beam yet.
+
+## mk_deskb | mk_desk | keepn
+Edit this picture: ONLY his eyes change: they are closed, brows drawn up, as in a long tired breath. Nothing else changes.
+
+## mk_desk2 | mk_desk | keepn
+Edit this picture: ONLY his head and face change: he has lifted his head a little from his fist, still looking down at the line on the paper; one corner of his mouth has gone up in a small, crooked, unwilling smile, brows raised. Hands, sheet, line, lamp and everything else stay exactly where they are.
+
+## n_lk0 | n_smile n_look_up | mid
+Draw the in-between half way from the first drawing to the second: the girl's head is half way up from the bar to her father's face, her eyes just leaving the bar. The man does not move.
+
+## n_nd0 | n_look_up n_nod2 | mid
+Draw the in-between half way from the first drawing to the second: the man's head is half way down, his smile stays. The girl does not move.
+
+## n_e1b | n_e1 n_e2 | mid
+Draw the in-between half way from the first drawing to the second: the man stands nearly upright behind the pail and takes a step to the right toward the girl, his hand reaching out to her shoulder, his face turned to her. The girl looks out at the stars. Dark night light with a faint blue rim of starlight. The hammer lies on the anvil.
+
+## n_e2coat | n_e2 n_coat | keepn
+Edit the first picture: change ONLY the girl's clothing: over her shoulders hangs the big dark navy work jacket like a cape exactly as in the second picture, much too large for her, closed over her chest, down to her elbows and the back of her hips, but in the light of the FIRST picture: no red at all, only a faint soft blue rim of starlight along its shoulder and back. The man's hand rests on the jacket's shoulder. Her head, hair, face, forearms, cloth, skirt, feet, the man and everything else stay EXACTLY as they are.

@@ -1,0 +1,44 @@
+{
+  "approval": {"at": "2026-12-27T03:12:50Z", "blob": "sha256:687c4c7b910efb6e079ae7f50bdc2a761a021bba1561c0ab7f6325bab0b6e0ee", "by": "policy:speech-auto"},
+  "blob": "sha256:687c4c7b910efb6e079ae7f50bdc2a761a021bba1561c0ab7f6325bab0b6e0ee",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2686983600, "sample_rate": 24000, "samples": 91394},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-30faca2c2a070a3f18dcc747f3d202ab",
+    "cost": {"amount": "20", "unit": "credits"},
+    "delivered_at": "2026-12-27T03:12:49Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:93f37a0bff5a481c38c9e90ddb1c1b5434c26618624065f65d8c1661f4fae210",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "mD7PPTtfWw1zsVV6i2Kc", "request-id": "CErNjFKfDdVsEHAS2uxR"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Why a third? At the lip, the pot widens once more.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:93f37a0bff5a481c38c9e90ddb1c1b5434c26618624065f65d8c1661f4fae210",
+  "size": 182832,
+  "speech": {
+    "alignment_blob": "sha256:9195229ffc66fb8fd59169901761a7a8af7c56d5878b0aef58412f9ab85816dc",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 196862400, "w": "Why"},
+      {"c0": 4, "c1": 5, "t0": 245548800, "t1": 270244800, "w": "a"},
+      {"c0": 6, "c1": 12, "t0": 319636800, "t1": 606110400, "w": "third?"},
+      {"c0": 13, "c1": 15, "t0": 1032292800, "t1": 1146600000, "w": "At"},
+      {"c0": 16, "c1": 19, "t0": 1171296000, "t1": 1220688000, "w": "the"},
+      {"c0": 20, "c1": 24, "t0": 1253145600, "t1": 1392854400, "w": "lip,"},
+      {"c0": 25, "c1": 28, "t0": 1433779200, "t1": 1490932800, "w": "the"},
+      {"c0": 29, "c1": 32, "t0": 1523390400, "t1": 1663099200, "w": "pot"},
+      {"c0": 33, "c1": 39, "t0": 1704024000, "t1": 1990497600, "w": "widens"},
+      {"c0": 40, "c1": 44, "t0": 2039889600, "t1": 2195121600, "w": "once"},
+      {"c0": 45, "c1": 50, "t0": 2228284800, "t1": 2473833600, "w": "more."}
+    ]
+  },
+  "tier": "final"
+}

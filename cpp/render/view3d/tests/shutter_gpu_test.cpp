@@ -451,6 +451,9 @@ TEST_P(ShutterGpu, WhatComesOutFromBehindAPaneLeavesItsColour) {
   for (const Shutter& s : {Shutter{.beside = true}, {.moving_overlay = true, .beside = true}}) {
     const Shutter many{.steps = 64, .moving_overlay = s.moving_overlay, .beside = true};
     const auto two = draw(s, true), eight = draw(s), exposure = draw(many);
+    // Threads take the pixels with changing overlays from an unordered list. Which other pixels are in
+    // the same wave must not change the view read at any moment of this one.
+    if (s.moving_overlay) EXPECT_EQ(two, draw(s, true));
     // In the two tiles beside the pane, which goes no farther than the pixel before them.
     double ours = 0, steps = 0;
     for (U y = 0; y < kHeight; ++y)

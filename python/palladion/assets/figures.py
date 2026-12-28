@@ -108,9 +108,9 @@ def _bone_at(source, p) -> str:
 
 @functools.lru_cache(None)
 def _own() -> str:
-    from palladion_materializer import bodies, standin_figures
+    from palladion_materializer import bodies, resting, standin_figures
 
-    return hashlib.sha256(b"".join(Path(f).read_bytes() for f in (__file__, bodies.__file__, standin_figures.__file__))).hexdigest()
+    return hashlib.sha256(b"".join(Path(f).read_bytes() for f in (__file__, bodies.__file__, resting.__file__, standin_figures.__file__))).hexdigest()
 
 
 def _home() -> Path:

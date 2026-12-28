@@ -128,8 +128,9 @@ class Jaw:
     `line`: the mouth's places from its corner to the front, where the edge is; `high`: as much as lips are. Its pose is a `Swung`."""
 
     #: How much less the chin goes than the lip above it; how far up the upper lip takes along what is over it, in `high`; how far to each side of the
-    #: line the face parts, and how much wider that gets behind the corner, where the cheek stretches.
-    CHIN, OVER, PARTS, STRETCHES = .15, 1.0, .02, .7
+    #: line the face parts, and how much wider that gets behind the corner, where the cheek stretches; and from where on it is the
+    #: jaw that goes, and from where on wholly, 0 at its joint and 1 at the lips.
+    CHIN, OVER, PARTS, STRETCHES, ENDS = .15, 1.0, .02, .7, (-.5, .9)
 
     def __init__(self, line: np.ndarray, joint: Sequence[float], high: float):
         self.line, self.joint, self.high = np.asarray(line, float), np.asarray(joint, float), float(high)
@@ -176,7 +177,10 @@ class Jaw:
         wide = np.maximum(self.way * (self.line[-1, 0] - self.line[0, 0]), 1e-9)
         half = self.PARTS * self.high + self.STRETCHES * np.maximum(-ahead, 0)
         under, high = _step(.5 - over / 2), over * half
-        turned = ((p - self.joint) @ (1, 1j)) / self._lip * under * (1 - self.CHIN * _step(-high / (2 * self.high) - .25))
+        # The jaw ends at its joint, and the nape behind that stays: from the one to the other the skin stretches.
+        begins, whole = self.ENDS
+        jaw = _step((self.way * (p[:, 0] - self.joint[0]) / abs(self._lip.real) - begins) / (whole - begins))
+        turned = ((p - self.joint) @ (1, 1j)) / self._lip * under * jaw * (1 - self.CHIN * _step(-high / (2 * self.high) - .25))
         up = (1 - under) * (1 - _step(high / (self.OVER * self.high))) * _step(ahead / wide + .3)
         return np.stack([turned.real, turned.imag, up], 1)
 
