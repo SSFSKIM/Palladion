@@ -1449,6 +1449,7 @@ In the painted surface use `at.position` with that frame, and `at.toEye` for the
 | a part that hangs or stands alone | the card's own words, `"ears back": .8`, `"curl": 1` | 0 at rest, 1 all of it, and more or less than none where that has a sense |
 | the whole | `"feels": "worried"`, `"hides": .7` | comes to feel so from that moment, lids, breath, brows and mouth one after the other; and how much of it it keeps to itself |
 | the whole | `"startled": 1`, `"greets": 1`, `"swallows": 1`, `"trembles": .6` | gives a start; the face of one who sees somebody; swallows; a lip and a breath that aren't steady, until 0 |
+| tears | `(3.0, 4.2): {"tears": .2}`, then `(4.2, 7.0): {"tears": 1}`, `"tearsLeft": 1` | how far they are: at `.2` the eyes are full, at `1` one has run from each down to the jaw and left its way wet, at `2` a second. Between those one stands on the cheek for as long as you leave it there. Give it the seconds it takes, two or three a tear; a lamp from the side shows it |
 | the breath | `"breath": 1`, `"breath": "sigh"`, `"breath": "quick"` | how full the chest is, held until it is told less; once; from then on |
 
 A walk goes by its mood. How long it takes until it stands there, for a grown figure of 1.6 m and an elephant calf of .9 m:

@@ -36,7 +36,9 @@ SIDED = ("eyeBlink", "eyeWide", "eyeSquint", "eyeLookUp", "eyeLookDown", "eyeLoo
          "mouthSmile", "mouthFrown", "mouthDimple", "mouthStretch", "mouthPress", "mouthUpperUp", "mouthLowerDown",
          # the upper lid's line and the lower one's, falling to the outside; the brow drawn in, its outer end down, its inner end up alone;
          # a cheek alone; the corner of the mouth drawn in
-         "eyeLidFall", "eyeLidLowFall", "browIn", "browOuterDown", "browInnerLift", "cheekPuffOne", "mouthNarrow")
+         "eyeLidFall", "eyeLidLowFall", "browIn", "browOuterDown", "browInnerLift", "cheekPuffOne", "mouthNarrow",
+         # how far the tears of an eye are: at .2 it is full, each whole number is one that has run down (`tears.py`)
+         "tears")
 WHOLE = ("browInnerUp", "cheekPuff", "jawOpen", "jawForward", "jawLeft", "jawRight", "mouthClose", "mouthFunnel", "mouthPucker", "mouthLeft", "mouthRight",
          "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper", "tongueOut",
          # the lips rolled out; the mouth turned as a whole, up at her left; pupils wide (1) or small (-1)

@@ -40,7 +40,7 @@ from palladion.three_d.coloring import SpaceHandle, SurfaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
 from palladion.timeline.stepped import Stepped
 
-from . import arms, clear, drives, grasp, lamps, leaning, made, record, riding, skin, usual
+from . import arms, clear, drives, grasp, lamps, leaning, made, record, riding, skin, tears, usual
 from . import turns as T
 from .bones import Row
 from .figure import HAPPENS, OVERLAP, STAYS_IN, WITHIN, Gazes, _frame, _rolled, breathing, calmed, darting, darts, happens, held_faces, not_wide, shifts, speaks, round_box, spoken, sways, turned, went
@@ -163,6 +163,7 @@ class _Looking:
 
 
 _LIDS = ("gaze", "down")
+_TEARS = ("face", ("number", "tearsLeft")), ("face", ("number", "tearsRight"))
 #: How long two hands both hold a thing that goes from one to the other, in seconds from when the second is there.
 BOTH_HOLD = .16
 #: How far a hand goes down that takes over a thing as heavy as itself, in arms, in how many seconds and in how many it is back; and how much of that the other one goes up that is rid of it.
@@ -683,7 +684,23 @@ class Figure(Hands, Posable, SpaceHandle):
         if control == breath.RATE and it._clock is None:
             it._clock = it._own(ValueTracker(0.0))
             it._clock.node._called = repr(it), "the seconds of its breath"
+        if control in _TEARS and tears.NAME not in it.meshes:
+            it._weeps()
         return super()._value(control)
+
+    def _weeps(self) -> None:
+        """Puts the skin of its tears among what is drawn of it (`tears.py`), from the first time that they are spoken of."""
+        F = self.plain
+        if not tears.lay(F):
+            warnings.warn_explicit(f"{self!r}: no face is found under its eyes for tears to run down: they don't show", UserWarning, *call_site())
+            return
+        skin_, own, rest, _ = _skins(F.file, tears.NAME, None)
+        s = rigs.BentSurface(rigs.Bent(self.rig, len(self.meshes), skin_, own[0] if own else None, 0), mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), key=tears.NAME, type_name="Mesh")
+        surface_look(s, "Figure", material=None, color=(1.0, 1.0, 1.0), default=(1, 1, 1), metalness=1.0, roughness=tears.ROUGH)
+        s.opacity, s.double_sided, s.casts_shadows = tears.MIRRORS, False, False
+        self.meshes = [*self.meshes, tears.NAME]
+        self._drawn.append(s)
+        self.node.add(s)
 
     def _step(self, name) -> ValueTracker:
         it = self._itself

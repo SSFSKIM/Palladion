@@ -19,7 +19,7 @@ from palladion.rig import breath, feels, looks, people
 from palladion.rig.pose import Pose, Way, _slopes, act
 from palladion.rig.spring import Spring
 
-from . import arms, draft, files, laid, leaning, limbs, riding, sheet, standing, walking
+from . import arms, draft, files, laid, leaning, limbs, riding, sheet, standing, tears, walking
 from . import turns as T
 from .card import Card, add
 from .tape import np
@@ -209,7 +209,7 @@ class Figure:
         heads = {b for b, _ in c.body.get("head", ())}
         self._controls = SolidControls(heads=[n for n, (bone, *_) in c.places.items() if bone and heads & {bone, *limbs.above(bone, self.rig.bones)}], expressions=c.data.get("expressions"), shapes=c.data.get("shapes"), hands=("right", "left") if "hand" in c.body else (), feet=("right foot", "left foot") if "foot" in c.body else (),
             limbs={n: limb.ends for n, limb in c.limbs.items()}, places=self.own_places, own=self.rig.bones,
-            words=c.own, has=c.face, sees=self.sees, key_sides=tuple(c.key_sides.values()))
+            words=c.own, has={**c.face, **dict.fromkeys(("tearsLeft", "tearsRight") if tears.weeps(c) else (), ())}, sees=self.sees, key_sides=tuple(c.key_sides.values()))
         self.chains = {n: limbs.Chain(limb, self.rig.bones) for n, limb in limbs.in_turn(c.limbs, self.rig.bones)}
         self._controls.rests = leaning.names(self)
         self.wants: dict = {}  # where each limb was last told to have its end, which may be further than it reaches
@@ -405,8 +405,13 @@ class Figure:
         if looks:
             for k, v in self._look(out, values, n).items():
                 values["face", ("number", k)] = values.get(("face", ("number", k)), 0.0) + v
+        weeps = {}
         for name, v in face_of(values, self._controls).items():
+            if name in ("tearsLeft", "tearsRight"):
+                weeps[name[5:].lower()] = v
             add(out, c.face.get(name, ()), v if np.ndim(v) else full(v), n)
+        if weeps and tears.weeps(c):
+            tears.run(out, c.body["head"][0][0], weeps, n)
         self._as_turns(out)  # what hangs and where a limb begins go by how the bones above them are turned
         self._hangs(out, values, n, settled, goes)
         ended = self._limbs(out, values, n, sits, steps, hung) if "hand" in c.body or "foot" in c.body else {}

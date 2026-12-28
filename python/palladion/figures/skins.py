@@ -17,6 +17,20 @@ class Mesh:
             setattr(self, k.replace(".", "_"), v)
         self.keys = [(*k, A[f"key{i}.at"], A[f"key{i}.by"]) for i, k in enumerate(meta["keys"])]
         self.n = len(self.points)
+        self.like, self.asks = None, {}
+
+
+class _Meshes(dict):
+    """The meshes of a figure's own, which one goes through; and by its name also one that was made for it (`Skins.more`)."""
+
+    def __init__(self, those, more):
+        super().__init__(those)
+        self._more = more
+
+    def __missing__(self, name):
+        if self._more.get(name) is None:
+            raise KeyError(name)
+        return self._more[name]
 
 
 class Skins:
@@ -27,7 +41,8 @@ class Skins:
                 continue
             m, a = k.split("/", 1)
             by.setdefault(m, {})[a] = v
-        self.meshes = {n: Mesh(n, by[n], m) for n, m in meta.items() if "stages" in m}
+        self.more = {}  # meshes that were made for the figure: `Mesh.like` is the one whose shape keys they share, and `asks` where the rig is told of each of their own (`tears.py`)
+        self.meshes = _Meshes({n: Mesh(n, by[n], m) for n, m in meta.items() if "stages" in m}, self.more)
         self.lattices = {n: {**m, **by[n]} for n, m in meta.items() if "hooks" in m}
         for m in self.meshes.values():
             self._bind(m)
@@ -75,7 +90,11 @@ class Skins:
     def key_values(self, m, state):
         out = []
         for name, v, lo, hi, _, _ in m.keys:
-            x = state.driven(f'key_blocks["{name}"].value', 0, "keys:" + m.name)
+            if name in m.asks:
+                bone, what = m.asks[name].split("|", 1)
+                x = state.said.get((bone, what))
+            else:
+                x = state.driven(f'key_blocks["{name}"].value', 0, "keys:" + (m.like or m.name))
             out.append(np.full(state.n, v) if x is None else np.clip(x, lo, hi))
         return out
 
