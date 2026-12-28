@@ -405,7 +405,6 @@ struct Kept {
   Place box;
   std::uint32_t filled;
 };
-constexpr std::uint32_t kAbout = 7;  // rounds of the bell by which what is thin is told, an odd number
 constexpr char kMagic[16] = "pld.liquid/5";  // and behind these of each thing that it moves two LiquidAfloat: `stood_`; and last the foam
 
 template <class T>
@@ -542,7 +541,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     }
     const std::uint32_t f = lay_.flows;
     Bytes top = tops();
-    for (std::uint32_t a = 0; a <= 3 * kAbout; ++a) run(k_.thin, {.a = a}, f);
+    for (std::uint32_t a = 0; a < 4; ++a) run(k_.thin, {.a = a}, f);
     std::vector<Block> thin;
     meshed(thin, true);
     run(k_.sink, {}, f * 8ull);
