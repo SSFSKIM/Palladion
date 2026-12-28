@@ -53,6 +53,7 @@ struct Shot {
   bool finished = false;
   Rods rods = Rods::None;
   bool covered = false;  // by an overlay, for the first half of the time
+  double cut = 0;        // how far a plane goes to the right that takes away what of the last box lies left of it
 };
 
 scene::Pose placed(D3 at, D3 s, double turn = 0) {
@@ -138,7 +139,13 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     d.domain = c.sends ? kScene : kShown;
     d.material = c.sends ? scene::Material{{0, 0, 0, c.alpha}, 0, 1, c.colour} : scene::Material{{c.colour[0], c.colour[1], c.colour[2], c.alpha}, 0, 0, {}};
     d.translucent = c.alpha < 1;
+    if (s.cut != 0 && &c == &s.boxes.back()) d.cut_by = {0};
     b.draw3(d);
+  }
+  if (s.cut != 0) {
+    scene::Cutter plane;  // its third axis is the way that it keeps
+    for (double t : times) plane.place.emplace_back(scene::Mat4{0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, float(t * s.cut), 0, 0, 1});
+    b.cutters({std::move(plane)});
   }
   if (s.rods != Rods::None)
     for (U k = 0, count = s.rods == Rods::Row ? 8 : s.rods == Rods::Cross ? 2 : 1; k < count; ++k) {
@@ -335,6 +342,10 @@ std::vector<Shot> shots() {
   rods.name = "a rod goes through a cloud in depth";
   rods.rods = Rods::Plunge;
   out.push_back(rods);
+  // What a cut opens has more air before it than what it took away.
+  Shot opened{"a cut goes through a box in mist, by a halo", all(kRoom, std::vector{Box{still({0, .2, 1.5}), {1.5, 1.2, .4}, {.5f, .3f, .1f}}}), {mist(), halo({1.5f, .5f, .1f}, 1, .15f, 1.4, still({.3, .3, -.5}))}};
+  opened.cut = .6;
+  out.push_back(opened);
   // Mist that is shown as it is among that light: the light stays light, and the pane lies over light.
   const Mist shown{density(Kind::Haze, true, kShown, {.3f, .35f, .42f}, .03f), [](double) { return scene::Pose{}; }};
   out.push_back({"that beam behind that pane, in shown mist", all(kRoom, std::vector{lit}), {beam, shown}, 0, {.4, 0, 0}});
@@ -357,7 +368,7 @@ TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
     if (only && std::to_string(number) != only) continue;
     SCOPED_TRACE(shot.name);
     const bool bodies = std::ranges::any_of(shot.air, [](const Mist& m) { return m.what.kind == Kind::Cloud; });
-    const U moments = bodies ? 8 : 2;
+    const U moments = bodies || shot.cut != 0 ? 8 : 2;  // as Describer::at_two has them
     std::array<Off, 2> two, eight, change;
     // Whether there is something that moves in the frame without its air.
     const auto goes = [&](const Shot& of) { return scene::moving_steps(*describe(meshes, of, 8, 0, false)) > 1; };
