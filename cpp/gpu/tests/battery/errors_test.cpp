@@ -690,42 +690,6 @@ TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionI
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// Products' textures lie in shared blocks of memory where the device gives an image none of its own (Vulkan): a film with
-// a lens makes many a frame, and each allocation takes the driver a third of a millisecond. A place given back is taken
-// again, a large texture has memory of its own, and when the last texture has gone nothing is held.
-TEST(ImageMemory, ProductsTexturesShareBlocksAndGiveThemBack) {
-    DeviceOptions o = testkit::options();
-    o.reclaimThread = false;
-    PLD_GPU_OPEN(d, o);
-    if (d->facts().backend != Backend::Vulkan || !testkit::runsKernels(*d)) GTEST_SKIP() << "Vulkan's blocks";
-    const auto madeOf = [] {
-        const testkit::DriverCounts k = testkit::driverCounts();
-        uint64_t n = 0;
-        for (size_t r = 0; r < testkit::kRoles; ++r) n += k.madeOf[size_t(testkit::DriverClass::Memory)][r];
-        return n;
-    };
-    const auto product = [&](uint32_t side) {
-        auto p = d->product(d->derivedBudget(), {{SlotKind::Texture, 0, {Format::RGBA8Unorm, side, side, 1, 1, 1, kTexSampled | kTexStorage}, "t"}}, "shared");
-        EXPECT_EQ(p->state(), ProductState::Empty) << p->refusal();
-        return p;
-    };
-    const uint64_t made = madeOf(), released = releasedOf(testkit::DriverClass::Memory);
-    std::vector<decltype(product(1))> all;
-    for (uint32_t i = 0; i < 24; ++i) all.push_back(product(i % 3 ? 512 : 300));  // 1 MB or .36 MB each
-    EXPECT_EQ(madeOf() - made, 1u);
-    for (size_t i = 0; i < all.size(); i += 2) all[i].reset();
-    ASSERT_TRUE(d->reclaim());
-    for (size_t i = 0; i < all.size(); i += 2) all[i] = product(i % 3 ? 512 : 300);
-    EXPECT_EQ(madeOf() - made, 1u) << "a place given back was not taken again";
-    all.push_back(product(2048));  // 16 MB
-    EXPECT_EQ(madeOf() - made, 2u) << "a large texture has memory of its own";
-    all.clear();
-    d->wait(d->mark());
-    ASSERT_TRUE(d->reclaim());
-    EXPECT_EQ(releasedOf(testkit::DriverClass::Memory) - released, madeOf() - made) << "a block was held with nothing in it";
-    EXPECT_TRUE(testkit::noErrors(*d));
-}
-
 // The same for a texture placed in an arena, freed by the reclaim step under the pool's pressure: a frame's recording
 // places it and is dropped unsubmitted (a cancelled frame), an unrelated submission's head initialises it, and the
 // frame's chunk goes idle with the image kept in it. An admission of another shape at the pool's bound waits and marks

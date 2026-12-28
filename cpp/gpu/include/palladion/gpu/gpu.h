@@ -141,8 +141,9 @@ struct BudgetLimits {
     // opens; a machine may cap it in machine.env. The frame budget's default is met by as much of what the system leaves
     // this process, reading by reading (Room, "The system's budget"); a limit an owner sets is not.
     // The fractions are tuning, N4's to set for production: frames a half, the other three an eighth each. They leave room
-    // for what a budget does not count: size classes and kept memory hold at most 9/8 of a limit (Budget), so with the
-    // defaults the device holds at most about 0.92 of its memory. On Vulkan the memory the CPU maps on the device, of
+    // for what a budget does not count: resident ranges hold at most 9/8 of their limit with their size classes and kept
+    // memory, and products 5/4 of theirs (Budget, "A product's memory"), so with the defaults the device holds about 0.92 of
+    // its memory at most. On Vulkan the memory the CPU maps on the device, of
     // which there can be much less (10.5 GB of an L4's 24), takes streams and at most 9/8 of the resident limit. New
     // fractions keep both.
     uint64_t resident = 0, derived = 0, frame = 0, surface = 0;
@@ -202,6 +203,10 @@ struct DeviceOptions {
     // under poison or guard: Device::options says what the device took. PALLADION_GPU_SHARE_MEMORY=0 or 1 in the
     // environment sets it.
     bool shareMemory = true;
+    // Whether products lie in chunks their root holds (Budget, "A product's memory"). Off, each component has memory of its own
+    // that goes with it: the control in tests and timings, for the pictures are the same. PALLADION_GPU_POOL_PRODUCTS=0 or 1
+    // in the environment sets it.
+    bool poolProducts = true;
     // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). It takes less memory
     // and waits more: every frame's work there for the frame before it. None given: off, or on under
     // PALLADION_GPU_QUEUE_MEMORY=1 (to measure it). Never under poison or guard, whose memory is each slot's own.
@@ -655,8 +660,9 @@ private:
 // divided into child budgets, which is how N4 gives a job or a priority class its share (NX7). Staging memory counts
 // against the resident budget until its copy has completed.
 // A budget counts the bytes its owners asked for, 256-byte aligned, so what an owner adds up is what used() says and
-// what the limit is compared with. The device can hold more: byte ranges and products' components but textures take size
-// classes (Device::allocate), so what they and their kept memory (Release) hold is at most an eighth over the limit.
+// what the limit is compared with. The device can hold more. Resident ranges take size classes (Device::allocate), so
+// what they and their kept memory (Release) hold is at most an eighth over the limit. What products hold, with the gaps,
+// kept chunks and roundings, is kept within a quarter over it (Release, "A product's memory").
 class Budget {
 public:
     virtual ~Budget() = default;
@@ -671,6 +677,8 @@ public:
     // calls nobody (Reclaimed::frameBound tells it to who reclaims). It is an estimate's, not a limit: it counts the
     // memory of the GPU's own heap alone, and a frame larger than it is admitted once none but its asker's hold any.
     virtual uint64_t bound() const { return limit(); }
+    // What is charged now. A root's also has what its products hold past its hold (Release, "A product's memory"): there it is
+    // more than its owners add up, until they let go of so much.
     virtual uint64_t used() const = 0;
     // Changes the limit, under the device's lock, from any thread (an owner's call). Raising it is a real return: every
     // waiter under the root whose retry now gets further is answered, as a release answers it. Lowering it revokes
@@ -925,13 +933,13 @@ struct SurfaceAnswer {
 // that uploads makes again what more frames at once used longer ago than DeviceOptions::reclaimKeptMs). Nor does a
 // thread that lets go of what it owns (a range, a texture, a product, a surface, a frame), whether a frame is in flight
 // or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. The memory of a
-// plain resident range, or of a product's component of bytes or structures, is the exception to the list, not to the rule, unless a wait
-// on the device stands: then it is retired like the rest and its memory returns to the device. Otherwise it is kept for
-// the next allocation of its size class and kind (Device::allocate, Device::product, Product::resize; reused, never
-// freed on the thread either), a range's for a range and a component's for a component, and counts among the kept
-// ranges the reasons below reach; a device's refusal gives them all up at the next step (Room: a kept range is memory
-// that can come back). Only the reclaim step frees, and what it frees depends on what it is. A texture component's
-// memory is retired, not kept: its image is made with it. What is retired is asked of the backend at the reclaim
+// plain resident range, or a product's chunk with nothing left in it ("A product's memory", below), is the exception to
+// the list, not to the rule, unless a wait on the device stands: then it is retired like the rest and its memory returns
+// to the device. Otherwise it is kept for the next allocation of its size and kind (Device::allocate, Device::product,
+// Product::resize; reused, never freed on the thread either), a range's for a range and a product's for a product, and
+// counts among the kept ranges the reasons below reach; a device's refusal gives them all up at the next step (Room: a
+// kept range is memory that can come back). Only the reclaim step frees, and what it frees depends on what it is. What is
+// retired is asked of the backend at the reclaim
 // thread's next step, with frames in flight or not (nothing reuses it, so waiting gains nothing). The backend frees it
 // then unless a submission still uses it; then it answers with that submission's serial, the entry is asked again once
 // that serial is delivered, and the backend may answer with a later serial still: a delivery makes an entry due to be
@@ -948,7 +956,8 @@ struct SurfaceAnswer {
 //    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
 //    together to another.
 //  - the kept memory's own bound and age, with frames in flight or not. The kept ranges are held beside what the
-//    budgets are charged, so a root's, each counted as it was last charged, never exceed what its limit leaves of it: a
+//    budgets are charged, so a root's, each counted as it was last charged, never exceed what its limit leaves of it
+//    ("A product's memory" says what a product's chunks may come to): a
 //    charge, a credit or a lowered limit that puts them past it sends the longest kept to their free at once, on no
 //    thread but the reclaim step's, and no request is refused or waits for it (the device holds more than the limit
 //    until that step, by what was sent). Idle staging is no budget's: with what copies hold it stays within the most
@@ -1018,6 +1027,54 @@ struct SurfaceAnswer {
 //    as any share is, and since only frames for the same work join it, that is in full. It is idle from the frame's finish on. Under a
 //    lowered limit of the system's ("The system's budget") it counts as any chunk of the frame's: with the request that asks
 //    for it, then among the memory in use, and as an asker's own where that names this frame (Reservation::beside).
+// A product's memory. What outlives the recording that made it (Device::product) lies in chunks that its root holds, each of
+// buffers or of textures, so that a product made or let go asks nothing of the driver's memory where there is a place for it.
+//  - Side by side: a component of up to 8 MiB lies in a shared chunk of its kind, at the first place that holds it as the
+//    backend places it, in the oldest chunk that has one, so that the younger ones empty. A shared chunk has 32 MiB, or
+//    about a quarter of what the root's shared chunks of the kind have together where that is less, from 4 MiB on, and at least
+//    four times what is asked. So a few small products hold little, and one that lives on keeps a chunk that was a small
+//    part of what stood beside it.
+//  - Alone: a larger one has a chunk of its own size class, eight a doubling, which stays when the product goes and takes the
+//    next of the class. A texture's keeps its image as well: the next one of the same description asks nothing of the driver, and
+//    for another the image is made there. A structure is alone at any size, since driver objects stay with its place (Rays),
+//    and under poison every component is.
+//  - Apart, in memory of its own as the driver makes it: a texture that the driver says requires that, one larger than
+//    DeviceLimits::textureBorder, and under DeviceOptions::guard, or without poolProducts, every component, at its exact size.
+//  - What a share costs: a buffer's is a range of the chunk's one buffer, which was made, mapped and given its address with
+//    the chunk, so nothing (Product::location says where it begins). A texture's is its image and that image's views.
+//  - When a place is free again: a buffer's as the product's last holder lets it go, the recordings that bound it among
+//    them, since by then no work names it. A texture's once no submission not yet delivered prepares its image at its head,
+//    whosever recordings that one carries: whoever looks for a place asks the backend that, and else the reclaim step that
+//    destroys the image finds it. Where the place comes later than the product's credit it is a credit of its root's too
+//    (Room), so that one refused in between is called.
+//  - A chunk with nothing in it is kept memory (Release, above) of its kind and size: the next product that wants such a
+//    chunk takes it, and it goes for kept memory's reasons. One that holds a product stays, whatever the reason.
+//  - Who is charged what. A product is charged its bytes, aligned, along its budget's chain, and that is credited as its last
+//    holder lets it go. No refusal and no wait is for more than those bytes against the limits: a chunk or a rounding is
+//    no owner's, and a wait that only a gap's end answered would be one that nothing need end. What the root's products
+//    *hold* is counted at the root alone: every chunk whole, with its gaps, its places not free yet and its class's rounding;
+//    textures at the driver's size, which may be a seventh more than their bytes; what is kept, and what is on its way to its
+//    free. For the derived root that may come to the limit and a quarter, for another to the limit and an eighth: *its hold*.
+//  - What keeps it there. What is kept goes first, the longest kept before the rest, whatever puts the root past it. While
+//    the system is short of memory (its warning level, Release above) what is kept goes from the limit on, with nothing more,
+//    on a Mac before a new scene's frames ask for what it had; at its critical level all of it goes. A
+//    shared chunk is made only where it fits there whole, else the component is alone, and where its class doesn't fit
+//    either, alone at its exact size. Chunks thinned out by what was let go can still stand where new products of other
+//    sizes don't fit; then the root holds more than that, and Budget::used() of the root says how much more, beside what
+//    is charged. So an owner that makes room by used() lets go of as much more, and one that can let go of nothing is
+//    served all the same, by its bytes: beyond that stands the device's own refusal.
+//  - A refusal by the device: a call refused a larger chunk asks for the component's exact size before it counts as
+//    refused; then it waits as any creation does (Room), and at the next step every kept chunk goes to its free. A place that
+//    comes free in a chunk is no memory of the device's: the credit that goes with it calls its root's tickets, and
+//    nothing calls another's. A call that came to nothing gives back the places it took; one that an image of its was in is
+//    speculative memory till the image is gone, as what such a call made is, and calls nobody as a credit does.
+//  - Ahead (Device::makeAhead): an owner that knows what it will ask for next, as after an edit, whose next one makes
+//    the same sizes again, has the chunks made in its pause that such products would find missing. They are kept memory,
+//    charged to nobody, and of all that is kept they go first. None is made that would send anything to its free, nor
+//    while the device refuses memory, a wait on it stands, or the system is short (its warning level: on a Mac the memory
+//    pressure that every program there adds to). It waits for nothing, and a make the device refuses is nobody's refusal.
+//  - A lowered limit sends kept chunks to their free until the hold is kept; a device's refusal, a wait on the device,
+//    and a system at its critical level or with its budget passed, all of them.
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, with the chunk it makes of the
 // queue's memory, if it makes one; or a placement's one chunk), under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit: each
@@ -2366,7 +2423,7 @@ struct Outstanding {
     uint64_t makersInFlight = 0;  // fresh-making calls between their reservation and their exit
     uint64_t idleBytes = 0;       // every root's frame-pool chunks held by no frame
     uint64_t stagingBytes = 0;    // staging memory held, by copies in flight and idle
-    uint64_t spareRanges = 0;     // memories kept for the next range or product, idle staging: a pressure step frees them
+    uint64_t spareRanges = 0;     // memories kept for the next range or product's chunk, idle staging: a pressure step frees them
     uint64_t spareBytes = 0;      // their bytes
 };
 
@@ -2528,14 +2585,19 @@ public:
     // What a structure of `desc` takes (Rays), from the driver: from any thread, under no lock, the same answer each time.
     virtual StructureSizes structureSizes(const StructureDesc& desc) const = 0;
 
-    // A product of these components under `budget` (normally the derived budget or a child of it). Its components
-    // of bytes and of structures take their size classes and are charged their aligned bytes, as a byte range is (allocate). It takes the memory a
-    // dropped product left (Release) for all of its components or for none; one with a texture component is always made,
-    // since an image is made with its memory. A new product's memory holds what was there before, an earlier product's
+    // A product of these components under `budget` (normally the derived budget or a child of it), charged their aligned
+    // bytes, a texture's as textureBytes gives them. Where they lie is Budget's, "A product's memory". A new product's memory holds what was there before, an earlier product's
     // bytes among them: a producer writes all that a reader reads, and the poison mode shows one that does not
     // (DeviceOptions::poison).
     virtual std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
                                              Lineage retryOf = {}) = 0;
+    // Memory for products to come (Budget, "A product's memory", "Ahead"): makes and keeps the chunks that products of these
+    // components, one a component, would have to make if they were asked for now, one after another. The bytes made; 0
+    // where they would find all of it, where the root's hold has no room for more beside what it has, and where the device or
+    // the system is short of memory. It makes driver calls on the calling thread, one a chunk, so it is for an owner's thread
+    // in a pause: on a frame's path it makes nothing and answers 0. It promises nothing: another owner's product may take
+    // what it made, and pressure frees it.
+    virtual uint64_t makeAhead(Budget&, std::span<const ComponentDesc>) { return 0; }
     // Encoder surfaces are made by the encoder's session (Metal: imported from its pool; Vulkan: an exportable
     // allocation) and, for tests, by testing::surfaces (M5) and the trace device (trace.h).
 

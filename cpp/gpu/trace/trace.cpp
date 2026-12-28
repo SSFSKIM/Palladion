@@ -537,6 +537,11 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         placed.erase(id);
         return 0;
     }
+    // As if a submission of those holdFrees stands for had each texture at its head.
+    bool textureClear(uint64_t) override {
+        std::lock_guard<std::mutex> l(m);
+        return !holdUntil || ended.load() >= holdUntil;
+    }
     void reuseTexture(uint64_t) override {
         std::lock_guard<std::mutex> l(m);
         ++texturesReused;
