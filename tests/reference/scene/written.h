@@ -109,11 +109,36 @@ struct Grid {
   bool nearest = false;   // the nearest place's
   bool weighed = false;   // a colour counts by its alpha, the fourth
   bool encoded = false;   // a colour is mixed as it is encoded, and is light after that
-  /// At a place counted in samples from the first one.
+  /// What `reading` goes by between the samples of the column, and between those of `from` and `to`: the package's own words (SamplesBetween).
+  enum class Way : std::uint8_t { Straight, Curve, Nearest } way = Way::Straight, change_way = Way::Straight;
+  /// Keeps what is worked out once of a moment's numbers for whoever reads them again: of `now`, `next`, `from` or `to` (0 to 3), its
+  /// component, and after how many places along x they begin again (0 as the axis says). None: worked out for each reader.
+  using Made = std::shared_ptr<const std::vector<double>>;
+  std::function<Made(unsigned which, unsigned component, int around, const std::function<Made()>& make)> kept;
+  /// At a place counted in samples from the first one, mixed straight: what a shader takes of a grid by `at`, `sample` and `mean`.
   std::array<double, 4> at(std::array<double, 3> samples) const;
 
  private:
   std::array<double, 4> mixed(const Of& of, const std::array<double, 3>& samples, unsigned width, bool value) const;
+};
+
+/// A column of one number on one axis or two as a shader's `reading` has it: between its samples by the column's own word at each moment, and
+/// then between the moments. With `around` the first place along x comes again after so many, whatever the axis says of its ends.
+class GridReading {
+ public:
+  GridReading(std::shared_ptr<const Grid> grid, int around);
+  /// At a place counted in samples: the number, and what it changes by for each step along x and along y. Past an end that is held nothing changes.
+  std::array<double, 3> at(std::array<double, 2> samples) const;
+
+ private:
+  struct Moment {
+    Grid::Way way = Grid::Way::Straight;
+    Grid::Made numbers;  // of a curve four to a place (two on one axis): the number, its slopes along x and y, and the mixed one
+  };
+  std::array<double, 3> of(const Moment& moment, const std::array<double, 2>& samples) const;
+  std::shared_ptr<const Grid> grid_;
+  std::array<Grid::Axis, 2> axes_;
+  std::array<Moment, 2> values_, changes_, flows_;  // at the sample before and the one after; what carries them along x and along y
 };
 
 /// A frame's colours or what a pass makes of them, four numbers to a pixel, rows from the top: light over sRGB's primaries, 1 is white, held to nothing.

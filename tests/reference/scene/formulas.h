@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/fields.h"
 
 namespace palladion::reference::scene {
 
@@ -36,6 +37,10 @@ struct GridsMade {
 /// tables from the number `next` on are free. A mean over less than a 1000th of a step is one over that. The mean of a colour with an
 /// alpha is by it.
 std::uint32_t put_mean(eval::Graph& graph, std::uint32_t& next, const eval::FieldReading& reading, std::span<const std::uint32_t> place, std::uint32_t width);
+
+/// What the patches of a curve go by, of numbers on places along `axes`, the first the fastest: at every place 2^axes, bit a of whose
+/// index says that it is a slope along axis a, for each step: the number, its slopes, and the mixed ones, the mean over every order of the axes.
+std::vector<double> curve_numbers(const std::vector<double>& values, std::span<const eval::GridField::Axis> axes);
 
 /// What a package says of the samples that a graph reads (common.fbs SamplesBetween): of column `column` of the field that the entry
 /// `entry` of `Graph::fields` reads, and of the table `resource`. Nothing of what a shader made and of this renderer's own tables.

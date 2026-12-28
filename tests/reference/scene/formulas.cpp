@@ -329,8 +329,8 @@ double curve_slope(std::array<double, 2> before, std::array<double, 2> after) {
   return std::clamp((before[0] + after[0]) / 2, -most, most);
 }
 
-/// What the patches of a curve go by, of numbers on places along `axes`, the first the fastest: at every place 2^axes, bit a of whose
-/// index says that it is a slope along axis a, for each step: the number, its slopes, and the mixed ones, the mean over every order of the axes.
+}  // namespace
+
 std::vector<double> curve_numbers(const std::vector<double>& values, std::span<const eval::GridField::Axis> axes) {
   const std::size_t places = values.size(), many = std::size_t(1) << axes.size();
   constexpr double none = std::numeric_limits<double>::quiet_NaN();
@@ -359,8 +359,9 @@ std::vector<double> curve_numbers(const std::vector<double>& values, std::span<c
   return out;
 }
 
+namespace {
 /// `curve_numbers` of a component of a field's column, as a field of its own.
-std::shared_ptr<const eval::GridField> curve_numbers(const eval::GridField& field, std::uint32_t column, std::uint32_t component) {
+std::shared_ptr<const eval::GridField> curve_field(const eval::GridField& field, std::uint32_t column, std::uint32_t component) {
   std::vector<eval::GridField::Axis> axes;
   for (std::uint32_t a = 0; a < field.axes(); ++a) axes.push_back(field.axis(a));
   const auto count = turns(field);
@@ -449,7 +450,7 @@ struct Curves {
     std::shared_ptr<const eval::GridField> read = of.field;
     if (curves) {
       const auto [at, fresh] = patches.try_emplace({&field, column, component});
-      if (fresh) at->second = curve_numbers(field, column, component);
+      if (fresh) at->second = curve_field(field, column, component);
       read = at->second;
     }
     std::vector<std::uint32_t> at(field.axes());
