@@ -4,7 +4,7 @@ plain head itself, larger, turned and coloured, is what a generator is taken to 
 from __future__ import annotations
 
 import json
-import tomllib
+import sys
 from dataclasses import replace
 
 import numpy as np
@@ -20,7 +20,13 @@ from palladion_materializer.recipes.measure import measure
 from palladion_materializer.recipes.person import detect, fit, gaze, head, make, marks, paint, plain, wears, whole, within
 from palladion_materializer.recipes.person import surface as S
 
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # the materializer's Python 3.10 hosts
+    import tomli as tomllib
+
 SKIN = np.array([198, 150, 128], "u1")
+finds_faces = pytest.mark.skipif(sys.version_info < (3, 11), reason="a person is made with Python 3.11 or later, where the package ai-edge-litert is")
 
 
 @pytest.fixture(scope="module")
@@ -117,6 +123,7 @@ def as_glb(s: S.Surface) -> bytes:
     return g.bytes()
 
 
+@finds_faces
 def test_a_person_has_a_face_that_acts_on_the_body_of_a_rigger(tmp_path, monkeypatch):
     theirs, its = other()
     (tmp_path / "body.glb").write_bytes(rig("person"))
@@ -317,6 +324,7 @@ def test_without_a_face_a_person_is_a_figure_and_says_so(tmp_path):
     assert done["ok"] and "none that acts" in done["tools"]["face"]
 
 
+@finds_faces
 def test_the_head_is_cut_out_of_a_picture_and_a_mask_is_refused(tmp_path, monkeypatch):
     im = np.full((600, 400, 3), 200, "u1")
     im[60:160, 160:240] = (180, 120, 100)

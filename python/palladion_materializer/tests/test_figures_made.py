@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import tomllib
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -16,6 +16,11 @@ from palladion_materializer.recipes import figure as made
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
 from palladion_materializer.standins import standin
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # the materializer's Python 3.10 hosts
+    import tomli as tomllib
 
 SIZE = {"person": ("0.924", "0.37", "1.68"), "upright": ("0.36", "0.24", "0.6"), "four-legged": ("0.33", "1.4", "1"), "bird": ("0.4", "0.8", "0.95"), "songbird": ("0.07", "0.168", "0.14"),
         "fish": ("0.25", "1", "0.4"), "snake": ("0.15", "1", "0.1")}
