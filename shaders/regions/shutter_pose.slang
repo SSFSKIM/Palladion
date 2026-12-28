@@ -630,10 +630,11 @@ bool freeLight<let layered : bool>(Source source, PosedRef q, Middle m, float2 x
         // What holds still together is one thing, and parts by its depth where the camera goes.
         if (s.z > m.hit.z && !(s.set == m.hit.set && goesOn(keptOf(s.z), keptOf(m.hit.z))) && part(its, seenOf(source.r, q, float2(on) + 0.5, t))) free[j] = ~s.samples & 15u;
         any = any || free[j] != 15u;
-        share[j] = ((j & 1u) != 0u ? about.f.x : 1.0 - about.f.x) * ((j & 2u) != 0u ? about.f.y : 1.0 - about.f.y) * 0.25 * float(countbits(free[j]));
+        // Never nothing: a place in the middle of a pixel that is all of the nearer thing takes what is seen beside that.
+        share[j] = (((j & 1u) != 0u ? about.f.x : 1.0 - about.f.x) * ((j & 2u) != 0u ? about.f.y : 1.0 - about.f.y) + 1.0 / 256.0) * float(countbits(free[j]));
         all += share[j];
     }
-    if (!any || all < 1e-3) return false;
+    if (!any || all == 0.0) return false;
     [loop] for (uint j = 0u; j < 4u; ++j) {
         if (share[j] == 0.0) continue;
         const int3 on = int3((j & 1u) != 0u ? about.b.x : about.a.x, (j & 2u) != 0u ? about.b.y : about.a.y, 0);
