@@ -277,10 +277,10 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
   PLD_RAYS_OPEN(dev);
   namespace table = eval::test;
   namespace S = schema;
-  constexpr U kRows = 150;
-  for (const bool moving : {false, true}) {
-    SCOPED_TRACE(moving ? "moving" : "standing");
-    const U steps = 8, samples = moving ? 2 : 1;
+  for (const auto& [moving, changing] : {std::pair{false, false}, {true, true}, {false, true}}) {
+    SCOPED_TRACE(moving ? "moving" : changing ? "changing child" : "standing");
+    const U steps = 8, samples = changing ? 2 : 1;
+    const U kRows = moving ? 150 : 432;
     struct Field : table::Rows {
       U table, copies;
     } field;
@@ -293,18 +293,21 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
       double q[4], n = 0;
       for (double& x : q) x = u(rng), n += x * x;
       for (const double x : q) turn.push_back(float(x / std::sqrt(n)));
-      size.push_back(float(.2 + .25 * std::abs(u(rng))));
+      size.push_back(float((moving ? 1. : .6) * (.2 + .25 * std::abs(u(rng)))));
       for (U k = 0; k < 3; ++k) place[3 * r + k] = 1e4 + 3.2 * u(rng);
       which[r] = std::floor(1.5 + 1.5 * u(rng));
     }
-    field.column(field.table, "place", table::Kind::Place, 3, S::ColumnSource::Sampled);
+    if (moving) field.column(field.table, "place", table::Kind::Place, 3, S::ColumnSource::Sampled);
+    else field.constants(field.table, "place", table::Kind::Place, 3, std::vector<float>(place.begin(), place.end()));
     field.constants(field.table, "turn", table::Kind::Turn, 4, turn);
     field.constants(field.table, "size", table::Kind::Number, 1, size);
     field.column(field.table, "which", table::Kind::Whole, 1, S::ColumnSource::Sampled);
     for (U k = 0; k < samples; ++k) {
-      field.samples(field.table, {place, which});
+      if (moving) field.samples(field.table, {place, which});
+      else field.samples(field.table, {which});
       for (double& x : place) x += .25 * u(rng);
       for (U r = 0; r < kRows; r += 5) which[r] = std::floor(1.5 + 1.5 * u(rng));
+      if (!moving) for (U r = 0; r < kRows; r += 7) which[r] = 3;  // no such child
     }
     {
       S::CopiesT c;
@@ -325,9 +328,9 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     const auto tables = std::make_shared<const eval::RowTables>(std::move(*opened));
     const auto ask = std::make_shared<const eval::RowAsk>(tables->placing(*container.package()->composition()->nodes()->Get(field.copies)->kind_as_Copies(), 3));
     std::vector<eval::RowTables::Instant> at;
-    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (moving ? (k + .5) / steps : .5)), {}});
+    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (changing ? (k + .5) / steps + .5 : .5)), {}});
     const auto work = std::make_shared<const eval::RowWork>(eval::RowTables::work(tables, ask, at));
-    EXPECT_EQ(work->steps, moving ? steps : 1u);
+    EXPECT_EQ(work->steps, changing ? steps : 1u);
     const auto& origin = ask->placing->origin;
 
     std::vector<scene::Draw3> draws{draw(meshes().hills, {turned(.15f, .2f, -.3f, -4, 4.4f)})}, each = draws;
@@ -348,6 +351,9 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
       d.model.assign(own.begin(), own.end());
       auto copied = std::make_shared<scene::Copied>();
       copied->places = work, copied->child = i % 3, copied->below = {below[i]};
+      if (shapes[i] == meshes().cube) copied->vertices = 24, copied->triangles = 12;
+      if (shapes[i] == meshes().fan) copied->vertices = 120, copied->triangles = 40;
+      if (shapes[i] == meshes().hills) copied->vertices = 121 * 121, copied->triangles = 28800;
       for (U r = 0; r < kRows; ++r) {
         scene::Draw3 one = draw(shapes[i], {}, i == 1);
         std::vector<scene::Pose> poses;
@@ -392,7 +398,32 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     const auto copied = frame(draws), alone = frame(each);
     const auto casters = Casters::of(copied, steps);
     // A row shows one of three children, so theirs share its places; the first has a second mesh.
-    ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 2 * 8 : 8 + 1));
+    if (moving) {
+      ASSERT_EQ(casters->instances, 1 + kRows * 2 * steps);
+    } else {
+      // Both cubes join their rows. The fan and the hills still use instances.
+      ASSERT_EQ(std::ranges::count_if(casters->parts, [](const auto& p) { return p.field && p.field->rigid; }), 2);
+      ASSERT_EQ(casters->instances, 1 + steps + (changing ? steps : 1) + kRows * (changing ? steps : steps + 1));
+      if (changing) {
+        // Many different meshes of one table share one allowance, even when the choice changes.
+        std::vector<scene::Draw3> many;
+        for (int j = 0; j < 210; ++j) {
+          auto& one = many.emplace_back(draws[1]);
+          auto part = std::make_shared<scene::Copied>(*one.copied);
+          part->below[0][12] += float(j);
+          one.copied = std::move(part);
+        }
+        const auto crowded = Casters::of(frame(std::move(many)), steps);
+        std::uint64_t bytes = 0, triangles = 0;
+        for (const auto& p : crowded->parts)
+          if (const auto& f = p.field) {
+            triangles += f->count * f->triangles;
+            bytes += f->indices() + 12ull * f->count * (f->triangles + (steps + 1) * f->vertices);
+          }
+        EXPECT_LE(triangles, 1u << 20);
+        EXPECT_LE(bytes, 128u << 20);
+      }
+    }
     for (const auto answer : {Answer::Publish, Answer::Keep}) {
       w.resolver.forget();
       w.resolver.policy = [=](const ProductRequest&) { return answer; };

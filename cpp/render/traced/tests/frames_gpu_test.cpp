@@ -613,7 +613,7 @@ TEST(TracedFrames, AFieldBesideInstances) {
     std::array<std::array<std::vector<std::uint8_t>, 2>, 2> pictures;
     for (const bool travel : {true, false}) {
       blades::Film film;
-      const auto scene = film.open({.sways = steps == 1, .mirror = true, .fill = false, .travel = travel, .perforated = true, .changes = true, .tinted = true});
+      const auto scene = film.open({.sways = steps == 1, .mirror = true, .fill = false, .travel = travel, .perforated = true, .changes = steps > 1, .tinted = true});
       ASSERT_TRUE(scene);
       source::Brought brought = source::brought_by(scene);
       brought.blobs = film.blobs;

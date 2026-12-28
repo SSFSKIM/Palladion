@@ -22,13 +22,21 @@ TEST(FormsFrames, AFieldIsOneStructureButAFlightIsInstances) {
     ASSERT_TRUE(scene);
     scene::Worker worker(scene);
     ir::Diagnostics said;
-    for (const std::uint32_t steps : {1u, 8u}) {
+    for (const std::uint32_t steps : {1u, 2u, 8u}) {
       const auto d = worker.describe(1, {steps, 360}, said);
       ASSERT_TRUE(d && !said.has_errors()) << eval::test::messages(said);
-      const auto casters = rays::Casters::of(d, steps);
+      rays::Casters::Choice choice;
+      choice.between = steps == 2;
+      const auto casters = rays::Casters::of(d, steps, rays::kMoments, choice);
       ASSERT_TRUE(casters);
       EXPECT_EQ(casters->structures.size(), 1 + 2 * steps * (travel ? kRows : 1));
       EXPECT_EQ(casters->instances, 1 + steps * (travel ? kRows : 2));
+      if (!travel) {
+        std::size_t blades = 0;
+        for (const auto& p : casters->parts)
+          if (p.field) blades += p.field->count;
+        EXPECT_EQ(blades, kRows);  // one blade per row, not one (perhaps collapsed) per child per row
+      }
     }
   }
 }
@@ -145,6 +153,8 @@ void same_film(Way way, std::vector<How> hows, bool instances = false) {
 }
 
 TEST(FormsFrames, AFieldBesideInstances) { same_film({.mirror = true, .perforated = true, .changes = true, .tinted = true}, {{8, true}, {1, false}}, true); }
+
+TEST(FormsFrames, AFieldOfFixedKinds) { same_film({.mirror = true, .perforated = true, .tinted = true}, {{8, true}}, true); }
 
 TEST(FormsFrames, BladesThatShareAFewForms) { same_film({.sways = false}, {{1, false}, {8, true}}); }
 TEST(FormsFrames, BladesThatEachHaveTheirOwn) { same_film({}, {{1, false}}); }
