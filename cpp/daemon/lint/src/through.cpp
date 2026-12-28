@@ -47,9 +47,15 @@ bool near_triangles(const Solid& a, const Solid& b, double within, F&& f) {
     const Shape::Node &p = x.nodes[i], &q = y.nodes[j];
     if (!p.box.meets(q.box.by(into_a), grow)) continue;
     if (p.count && q.count) {
-      for (std::uint32_t k = 0; k < p.count; ++k)
+      std::array<Box3, 4> others;  // of a leaf's triangles
+      for (std::uint32_t l = 0; l < q.count; ++l)
+        for (const V3 v : b.shape->triangle(y.order[q.first + l])) others[l].add(point_by(into_a, v));
+      for (std::uint32_t k = 0; k < p.count; ++k) {
+        Box3 own;
+        for (const V3 v : a.shape->triangle(x.order[p.first + k])) own.add(v);
         for (std::uint32_t l = 0; l < q.count; ++l)
-          if (f(x.order[p.first + k], y.order[q.first + l])) return true;
+          if (own.meets(others[l], grow) && f(x.order[p.first + k], y.order[q.first + l])) return true;
+      }
     } else if (q.count || (!p.count && p.box.across() * scale_a >= q.box.across() * scale_b)) {
       stack.emplace_back(p.second, j), stack.emplace_back(i + 1, j);
     } else {
@@ -129,6 +135,7 @@ bool stand_apart(const Solid& a, const Solid& b) {
   const Box3 x = a.shape->box().by(a.world), y = b.shape->box().by(b.world);
   const double gap = kApart * std::min(x.across(), y.across());
   if (!x.meets(y, gap)) return true;
+  if (a.shape->tree().nodes.empty() || b.shape->tree().nodes.empty()) return false;  // one is not there yet
   return !near_triangles(a, b, gap, [&](std::uint32_t i, std::uint32_t j) {
     const auto s = a.triangle(i), t = b.triangle(j);
     V3 from, to;
