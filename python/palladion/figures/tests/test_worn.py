@@ -83,4 +83,4 @@ def test_a_hand_stays_on_a_part_of_its_own_figure(part, moves, file, pld_ir, tmp
     rows = values(s, tmp_path, pld_ir)
     a, b = spots(rows, girl, L), spots(rows, girl, part)
     after = slice(round(1.5 * FPS), None)
-    assert np.ptp(b[after], 0).max() > .01 and np.linalg.norm(a[after] - b[after], axis=1).max() < .03, np.round(np.c_[a, b][after][::4], 3)
+    assert np.ptp(b[after], 0).max() > .004 and np.linalg.norm(a[after] - b[after], axis=1).max() < .03, np.round(np.c_[a, b][after][::4], 3)

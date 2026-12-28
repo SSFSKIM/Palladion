@@ -50,7 +50,7 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     #   relief true     paints what the triangles lose into the normal map;
     #   crease "50"     degrees from which an edge is a hard one.
     # ``picture``: the one that a generator made the mesh from, which is laid on it (``recipes.likeness``); ``unlit``: the same without light (``recipes.light``).
-    "thing": RecipeSpec(5, "solid", {"mesh": ("solid", 1, 1), "picture": ("picture", 0, 1), "unlit": ("picture", 0, 1)}, _THING),
+    "thing": RecipeSpec(6, "solid", {"mesh": ("solid", 1, 1), "picture": ("picture", 0, 1), "unlit": ("picture", 0, 1)}, _THING),
     # Fits a mesh on bones as ``thing`` does, and has it act: its bones named by where they are, a card with it.
     # ``body``: "person", or a creature's kind of body (``bodies.BODIES``). The rest is ``thing``'s,
     # but that ``faced`` goes by its bones, and by the mesh only where they can't say. ``wings`` 2: it has a pair that opens, which are
