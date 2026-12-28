@@ -2152,7 +2152,10 @@ std::vector<Hot> hot_places(const Instant& in, const Tracer& tracer) {
       }
       const V3 way = unit(z * up + (x * std::cos(turn) + y * std::sin(turn)) * std::sqrt(std::max(0.f, 1 - up * up)));
       const Hit h = tracer.meet(from, way, Extent::kFar, Tracer::Of::Back, r, lamp.node);
-      if (h.any() && h.t > 0) lit[int(std::floor(std::log2(h.t)))].push_back(from + way * h.t);
+      if (!h.any() || !(h.t > 0)) continue;
+      int twos;
+      std::frexp(h.t, &twos);
+      lit[twos].push_back(from + way * h.t);
     }
     std::size_t met = 0;
     for (const auto& [_, at] : lit) met += at.size();
