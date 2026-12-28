@@ -24,7 +24,7 @@ P.Act(eve, {2: {"back": {"against": crate, "pushes": .9, "moves": True}}})      
 
 ## What it is made of
 
-1. **Skin** (of a part): some two dozen places round the drawings there, as expressions that go with the figure's bending, so that the farthest of them one way is as far as the outline goes there. A **head** that turns shows another outline from each side: its skin is a table over its turn (`Round`), read by the turn and the tilt that a pose says. A figure drawn from several sides has the skin of the drawing that is seen, foreshortened as that is.
+1. **Skin** (of a part): some two dozen places round the drawings there, as expressions that go with the figure's bending, so that the farthest of them one way is as far as the outline goes there. A **head** that turns shows another outline from each side: its skin is a table over its turn (`Round`), read by the turn and the tilt that a pose says. The body of a figure drawn from several sides has the skin of its side drawing, foreshortened as it is turned, and lies on nothing as it faces us.
 2. **Face** (of a thing): the straight side that is toward the part where the contact begins; an act looks for it where it will have the part by then, not where that is as the act begins.
 3. **The face between two figures** is a line found anew on every frame: of the ways in which the two parts lie to each other the one in which most is between them. One who leans on somebody that leans on nobody goes by where that one is. Two backs that lean on each other both come to the line in the middle, as their poses alone would have them. His head on her shoulder and hers on his head: he, whose support is nearer to its own hips, goes by her as she would be without him, and she by him as he is.
 4. **The body answers.** Of all ways to bring the skin to the face the one that costs least, in closed form (weighted least squares, looked at three times): to lean from the feet is cheap, to shift the hips without leaning dear, to bend back and neck dearer; each contact one condition, across the face only. The feet stay, the hips go no farther from them than the legs reach, what stands on the back beyond the part rights itself by seven tenths. The pose is what the body wants, the contact what it can't avoid.
@@ -52,8 +52,20 @@ Everything is a formula of the frame, without memory, but what `moves`, whose wa
 
 ## Not built yet, in this order
 
-1. **Faces that aren't straight**: a round thing, a cushion, a hill; today it is refused with the reason.
-2. **Hanging things on what they meet**: `lands` for a figure drawn from several sides (his keys lie on the stone while he does), and a loose chain against another body. A skin and a straight face are what it needs from here.
-3. **The give**: where the skin is still in the face, by `press` of what the part can give (`soft=` where it is added, a share of its thickness), it is laid onto it and comes out beside it along the face. These are columns more in the bending that a drawing has anyway (`skin.Added`, as a jaw's), so vector, painted and imported parts, their light, brush marks and shadows follow, and the engine needs nothing new. In numbers: a soft round part with 24 places comes out flat to .3 % of its size on a wall and .6 % on a round face, with 97 to 99 % of its area.
-4. **Limbs**: an elbow on a table, a chin in a hand, a palm that leans. The limb turns first and the body gives the rest; an elbow is held at the table's height and not at a place on it.
-5. **What a raised hand does to the body**, measured by `PC-characters-3d` from people (`pc/raised`), for the limbs' step and the body's own answers: at the shoulder's height the chest tilts 1.5° away, at the head's 5 to 6, at the arm's end 11 to 14, the hips 5 of that, and the head goes along with three quarters of it; with both hands up it doesn't tilt, the chest goes back by 7 to 14 and the hips by 1 to 6.
+Work stands still from 2026-12-28 at the owner's word. Each item has its first step, so that it can be taken up from here.
+
+1. **`lands` for a figure drawn from several sides** (his keys lie on the stone while he does). `Rig.lands` and `Stages.drawn` refuse it, since a chain swings in the plane in which the figure is posed and lies on things
+   where it is seen. *First step:* in `Rig._write_out`, where the `hung` chains get their steps, give `steps_of` the stage and the linear part of the picture in place of the figure's: about the seen place of the joint
+   the chain hangs from, x of the posed plane times `aside` (not nearer to 0 than `SIDEWAYS`, with its sign), the tilt with that sign too. Then drop both refusals. The test: the same strap over the same box, seen from the
+   right and from the left, is its mirror picture.
+2. **Faces that aren't straight**: a round thing, a cushion, a hill; today it is refused with the reason. *First step:* `face_of` gives, for a bent outline, places with their ways out, and `_deepest` asks each skin place for its own
+   nearest one; `_Contact.face` is then the plane at the deepest, and all after that stays.
+3. **The give**: where the skin is still in the face, by `press` of what the part can give (`soft=` where it is added, a share of its thickness), it is laid onto it and comes out beside it along the face. These are columns more in
+   the bending that a drawing has anyway (`skin.Added`, as a jaw's), so vector, painted and imported parts, their light, brush marks and shadows follow, and the engine needs nothing new. In numbers: a soft round part with 24 places
+   comes out flat to .3 % of its size on a wall and .6 % on a round face, with 97 to 99 % of its area. *First step:* `_comes_to_rest` leaves a soft part in the face by its give, and what it left is the depth those columns read.
+4. **Limbs**: an elbow on a table, a chin in a hand, a palm that leans. The limb turns first and the body gives the rest; an elbow is held at the table's height and not at a place on it. *First step:* `_joints_of` and `ways` take a
+   joint of a limb, whose own two turns come before the back's and cost a tenth.
+5. **What a raised hand does to the body**, measured by `PC-characters-3d` from people (`pc/raised`), for the limbs' step and the body's own answers: at the shoulder's height the chest tilts 1.5° away, at the head's 5 to 6, at the
+   arm's end 11 to 14, the hips 5 of that, and the head goes along with three quarters of it; with both hands up it doesn't tilt, the chest goes back by 7 to 14 and the hips by 1 to 6.
+6. **A body's skin from each of its drawings.** It is taken from the drawings of the figure as it was made; one that is drawn from the front too comes off a wall beside it as it turns to us, and one drawn sitting (`stances`) has the
+   standing one's outline. *First step:* `_skin_of` no longer leaves out what is `laid.elsewhere` but gives each stance its own places, mixed by `Chooser.share_of`; then `_sideways` can go.
