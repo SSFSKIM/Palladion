@@ -41,15 +41,15 @@ constexpr LowerRow kRows[] = {
     {ExprOp::Pow, "Pow", op_tape(ExprOp::Pow), F::Composite, GlslPow, "fast::pow",
      "pow(|a|, b) with C's cases: b = 0 or a = 1 gives 1, a = 0 by the sign of b, a < 0 needs an integer b "
      "(sign by its parity) and is NaN otherwise"},
-    {ExprOp::Sin, "Sin", op_tape(ExprOp::Sin), F::Glsl, GlslSin, "fast::sin", ""},
+    {ExprOp::Sin, "Sin", op_tape(ExprOp::Sin), F::Glsl, GlslSin, "fast::sin", "a - a^3 / 6 where |a| < 2^-5 and Lowered::divided"},
     {ExprOp::Cos, "Cos", op_tape(ExprOp::Cos), F::Glsl, GlslCos, "fast::cos", ""},
-    {ExprOp::Tan, "Tan", op_tape(ExprOp::Tan), F::Glsl, GlslTan, "fast::tan", ""},
+    {ExprOp::Tan, "Tan", op_tape(ExprOp::Tan), F::Glsl, GlslTan, "fast::tan", "a + a^3 / 3 where |a| < 2^-5 and Lowered::divided"},
     {ExprOp::Asin, "Asin", op_tape(ExprOp::Asin), F::Glsl, GlslAsin, "fast::asin", ""},
     {ExprOp::Acos, "Acos", op_tape(ExprOp::Acos), F::Glsl, GlslAcos, "fast::acos", ""},
     {ExprOp::Atan, "Atan", op_tape(ExprOp::Atan), F::Glsl, GlslAtan, "fast::atan", ""},
     {ExprOp::Atan2, "Atan2", op_tape(ExprOp::Atan2), F::Composite, GlslAtan2, "fast::atan2",
      "atan2(a, b), with the origin, where GLSL leaves it undefined, as C's +-0 or +-pi by the signs"},
-    {ExprOp::Sinh, "Sinh", op_tape(ExprOp::Sinh), F::Glsl, GlslSinh, "fast::sinh", ""},
+    {ExprOp::Sinh, "Sinh", op_tape(ExprOp::Sinh), F::Glsl, GlslSinh, "fast::sinh", "a + a^3 / 6 where |a| < 2^-5 and Lowered::divided"},
     {ExprOp::Cosh, "Cosh", op_tape(ExprOp::Cosh), F::Glsl, GlslCosh, "fast::cosh", ""},
     {ExprOp::Tanh, "Tanh", op_tape(ExprOp::Tanh), F::Glsl, GlslTanh, "fast::tanh", ""},
     {ExprOp::Exp, "Exp", op_tape(ExprOp::Exp), F::Glsl, GlslExp, "fast::exp", ""},
@@ -141,7 +141,7 @@ std::uint8_t node_tangents(const eval::ExprNode& n, F t) {
     case ExprOp::Random:
       return 0;
     case ExprOp::Param:
-      return static_cast<std::uint8_t>(1u << n.index);
+      return n.index < 8 ? static_cast<std::uint8_t>(1u << n.index) : 0;
     case ExprOp::Select:
       return t(n.b) | t(n.c);
     default: {
@@ -238,13 +238,14 @@ void put32(std::vector<std::uint8_t>& b, std::uint32_t v) {
 }  // namespace
 
 static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
-                                      bool rows, std::string& error) {
-  if (rows ? outputs.empty() || outputs.size() > 4 : outputs.size() != 3) {
+                                      bool rows, std::uint32_t arguments, std::string& error) {
+  if (arguments && (outputs.empty() || outputs.size() > 4)) return error = "a formula of a place gives 1 to 4 numbers, not " + std::to_string(outputs.size()), std::nullopt;
+  if (!arguments && (rows ? outputs.empty() || outputs.size() > 4 : outputs.size() != 3)) {
     if (rows) return error = "a column has 1 to 4 outputs, not " + std::to_string(outputs.size()), std::nullopt;
     error = "an expression surface has three outputs (x, y, z), not " + std::to_string(outputs.size());
     return std::nullopt;
   }
-  if (!rows && (params < 1 || params > kMaxParams)) {
+  if (!rows && !arguments && (params < 1 || params > kMaxParams)) {
     error = "an expression surface has 1 or 2 parameters, not " + std::to_string(params);
     return std::nullopt;
   }
@@ -284,6 +285,11 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
               " node, which only the CPU evaluates" + (rows ? " for the rows of a table" : "");
       return std::nullopt;
     }
+  for (std::uint32_t i = 0; arguments && i < nodes.size(); ++i)
+    if (a.live[i] && (nodes[i].op == ExprOp::Time || nodes[i].op == ExprOp::Read || nodes[i].op == ExprOp::Sampled)) {
+      error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) + " node, and a formula of a place is given all that it knows as arguments";
+      return std::nullopt;
+    }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
     if (a.live[i] && nodes[i].op == eval::kFetch) out.textures = std::max(out.textures, nodes[i].index / 4 + 1);
   out.column_of.assign(nodes.size(), kNone);
@@ -305,7 +311,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
     out.columns.push_back(std::move(c));
   }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (a.live[i] && nodes[i].op == ExprOp::Param && nodes[i].index >= (rows ? 1 : params)) {
+    if (a.live[i] && nodes[i].op == ExprOp::Param && nodes[i].index >= (arguments ? arguments : rows ? 1 : params)) {
       error = "expression node " + std::to_string(i) + " reads Param " + std::to_string(nodes[i].index) +
               ", but the surface has " + std::to_string(params) + " parameter(s)";
       return std::nullopt;
@@ -339,6 +345,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
   out.graph = graph;
   out.outputs.assign(outputs.begin(), outputs.end());
   out.rows = rows;
+  out.arguments = arguments;
   out.params = params;
   Scope top;
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
@@ -366,6 +373,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
   b.insert(b.end(), tag.begin(), tag.end());
   put32(b, params);
   if (rows) put32(b, std::uint32_t(outputs.size()));
+  if (arguments) put32(b, kNone), put32(b, arguments), put32(b, std::uint32_t(outputs.size()));
   std::vector<std::uint32_t> dense(nodes.size(), kNone);
   std::uint32_t next = 0;
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
@@ -394,6 +402,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
   }
   for (std::uint32_t k = 0; k < outputs.size(); ++k) operand(kNone, k, outputs[k]);
   out.structure = ir::blake3(b);
+  out.divided = divided_again(out);
   // Of the graph's order and the lightest, the one whose tape needs fewer registers: `held` counts a formula's numbers, and not
   // where they lie, so a formula that the interpreter can draw in one of the two is drawn.
   const auto put = [&](std::vector<std::vector<std::uint32_t>>& order) {
@@ -401,7 +410,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
   };
   std::vector<std::vector<std::uint32_t>> order;
   for (std::uint32_t s = 0; s < out.scopes.size(); ++s) order.push_back(lightest_order(out, s));
-  const bool taped = !rows && !out.textures;
+  const bool taped = !rows && !arguments && !out.textures;
   const std::uint32_t own = taped ? tape_registers(out) : 0;
   put(order);
   if (taped && tape_registers(out) > own) put(order);
@@ -410,11 +419,16 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
 
 std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
                              std::string& error) {
-  return lowered(graph, outputs, params, false, error);
+  return lowered(graph, outputs, params, false, 0, error);
 }
 
 std::optional<Lowered> lower_rows(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::string& error) {
-  return lowered(graph, outputs, 0, true, error);
+  return lowered(graph, outputs, 0, true, 0, error);
+}
+
+std::optional<Lowered> lower_place(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t arguments, std::string& error) {
+  if (!arguments) return error = "a formula of a place takes one number at least", std::nullopt;
+  return lowered(graph, outputs, 0, false, arguments, error);
 }
 
 bool slopes_are_meant(const Lowered& l) {

@@ -828,17 +828,31 @@ C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const 
   const auto real = [](std::span<const uint32_t> w, size_t at) { return std::bit_cast<float>(w[at]); };
   const uint32_t n = head[FIELD_SETS];
   float d = real(head, FIELD_OFFSET), s = real(head, FIELD_SOFTNESS), gx = 0, gy = 0, parts = 0;  // the slope along the paint's own axes
+  // Past a picture's edge its distance is held. So where a pixel lies across one, it is in two parts along that axis: the one on the
+  // pictures, as much of it as `on`, and the one past the edge. The distance changes by `over` in each, about a middle `off` farther.
+  std::array<std::array<float, 2>, 2> over{}, off{};  // by the part and the axis
+  std::array<float, 2> on{1, 1};
   for (uint32_t k = 0; k < n; ++k) {
     const std::span<const uint32_t> w = sets[k].place;
     const FieldCells& cells = **sets[k].cells;
     std::array<uint32_t, 2> first;
-    std::array<float, 2> part;
+    std::array<float, 2> at, held, part;
+    std::array<std::array<float, 2>, 2> met, to;
     const std::array<uint32_t, 2> size{cells.width, cells.height};
     for (size_t i = 0; i < 2; ++i) {
-      const float at = (real(w, PICTURE_TURN + i) * x + real(w, PICTURE_TURN + 2 + i) * y) + real(w, PICTURE_FROM + i);
-      const float held = std::clamp(at, 0.f, float(size[i] - 2));  // to a cell inside the picture's edge
-      const float whole = std::min(std::floor(held), float(size[i] - 3));
-      first[i] = uint32_t(whole), part[i] = held - whole;
+      at[i] = (real(w, PICTURE_TURN + i) * x + real(w, PICTURE_TURN + 2 + i) * y) + real(w, PICTURE_FROM + i);
+      held[i] = std::clamp(at[i], 0.f, float(size[i] - 2));  // to a cell inside the picture's edge
+      const float whole = std::min(std::floor(held[i]), float(size[i] - 3));
+      first[i] = uint32_t(whole), part[i] = held[i] - whole;
+    }
+    const auto wide = through(turn, {real(w, PICTURE_TURN), real(w, PICTURE_TURN + 1), real(w, PICTURE_TURN + 2), real(w, PICTURE_TURN + 3)});
+    for (size_t i = 0; i < 2; ++i) {
+      const float most = float(size[i] - 2), width = length(wide[i], wide[i + 2]), half = .5f * width;
+      const float from = std::clamp(at[i] - half, 0.f, most), until = std::clamp(at[i] + half, 0.f, most);
+      const bool inside = at[i] - half >= 0.f && at[i] + half <= most, across = !inside && until > from;
+      met[0][i] = inside ? 1.f : (until - from) * inverse(width), met[1][i] = across ? 0.f : met[0][i];
+      to[0][i] = across ? .5f * (from + until) - held[i] : 0.f, to[1][i] = across ? (at[i] + at[i] < most ? 0.f : most) - held[i] : 0.f;
+      if (across) on[i] = std::min(on[i], met[0][i]);
     }
     const float a = part[0], b = part[1], e = 1.f - a, f = 1.f - b;
     const float p0 = .5f * (e * e), p2 = .5f * (a * a), p1 = (1.f - p0) - p2;
@@ -846,33 +860,45 @@ C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const 
     const std::array q{q0, (1.f - q0) - q2, q2}, r{-f, f - b, b};
     float distance = 0, soft = 0, du = 0, dv = 0;
     for (uint32_t m = 0; m < 3; ++m) {
-      const uint32_t* at = cells.words.data() + size_t(first[1] + m) * size[0] + first[0];
-      const float c0 = cell(at[0] & 0xffffu), c1 = cell(at[1] & 0xffffu), c2 = cell(at[2] & 0xffffu);
+      const uint32_t* row = cells.words.data() + size_t(first[1] + m) * size[0] + first[0];
+      const float c0 = cell(row[0] & 0xffffu), c1 = cell(row[1] & 0xffffu), c2 = cell(row[2] & 0xffffu);
       const float along = (p0 * c0 + p1 * c1) + p2 * c2;
       distance = distance + q[m] * along;
       dv = dv + r[m] * along;
       du = du + q[m] * ((a * c2 - e * c0) + (e - a) * c1);
-      soft = soft + q[m] * ((p0 * cell(at[0] >> 16) + p1 * cell(at[1] >> 16)) + p2 * cell(at[2] >> 16));
+      soft = soft + q[m] * ((p0 * cell(row[0] >> 16) + p1 * cell(row[1] >> 16)) + p2 * cell(row[2] >> 16));
     }
     d = d + real(w, FIELD_DISTANCE) * distance;
     s = s + real(w, FIELD_SOFT) * soft;
     const float ex = real(w, FIELD_SLOPE) * du, ey = real(w, FIELD_SLOPE + 1) * dv;
     gx = gx + ex, gy = gy + ey;
+    for (size_t j = 0; j < 2; ++j) {
+      over[j][0] = over[j][0] + ex * met[j][0], over[j][1] = over[j][1] + ey * met[j][1];
+      off[j][0] = off[j][0] + real(w, FIELD_DISTANCE) * (du * to[j][0]), off[j][1] = off[j][1] + real(w, FIELD_DISTANCE) * (dv * to[j][1]);
+    }
     parts = parts + length(ex, ey);
   }
   // How much of its parts' slope the mix keeps: the edge is that much steeper than the distances have it.
   const float kept = std::clamp((length(gx, gy) + 0x1p-10f) * inverse(parts + 0x1p-10f), real(head, FIELD_LEAST), 1.f);
-  // Its change over the pixel: through the frame it lies in, and that one's pixels.
-  const float fx = real(head, FIELD_TURN) * gx + real(head, FIELD_TURN + 1) * gy, fy = real(head, FIELD_TURN + 2) * gx + real(head, FIELD_TURN + 3) * gy;
-  const float slope = length(turn[0] * fx + turn[1] * fy, turn[2] * fx + turn[3] * fy);
-  const float per = inverse(std::max(std::max(s, 0.f) * kept, std::max(slope * 0x1p-10f, 0x1p-20f)));
   float grain = 0;
   if (head[FIELD_GRAIN]) {
     grain = real(head, FIELD_STRENGTH) * (grain_at(all[head[FIELD_GRAIN] / (PICTURE_WORDS / 4)], place)[0] - .5f);
   }
   const ColourList& colours = *sets[0].list;
   const List list{colours.words.data(), colours.entries(), PAINT_BITS(what)};
-  const F4 c = edge_colour(list, {real(head, FIELD_PER), real(head, FIELD_START), real(head, FIELD_PLAIN)}, std::clamp(d * per, -0x1p20f, 0x1p20f), slope * per, grain);
+  F4 c{};
+  for (size_t k = 0; k < 4; ++k) {
+    const size_t i = k & 1, j = k >> 1;
+    const float much = (i ? 1.f - on[0] : on[0]) * (j ? 1.f - on[1] : on[1]);
+    if (!(much > 0.f)) continue;
+    // Its change over the part: through the frame it lies in, and that one's pixels.
+    const float hx = over[i][0], hy = over[j][1];
+    const float fx = real(head, FIELD_TURN) * hx + real(head, FIELD_TURN + 1) * hy, fy = real(head, FIELD_TURN + 2) * hx + real(head, FIELD_TURN + 3) * hy;
+    const float slope = length(turn[0] * fx + turn[1] * fy, turn[2] * fx + turn[3] * fy);
+    const float per = inverse(std::max(std::max(s, 0.f) * kept, std::max(slope * 0x1p-10f, 0x1p-20f)));
+    const F4 its = edge_colour(list, {real(head, FIELD_PER), real(head, FIELD_START), real(head, FIELD_PLAIN)}, std::clamp(((d + off[i][0]) + off[j][1]) * per, -0x1p20f, 0x1p20f), slope * per, grain);
+    for (size_t m = 0; m < 4; ++m) c[m] = c[m] + much * its[m];
+  }
   const float alpha = std::clamp(c[3] * kWhole, 0.f, 1.f);
   C4 out;
   for (size_t k = 0; k < 3; ++k) out[k] = fixed(std::clamp(c[k] * kWhole, 0.f, alpha) * by[k]);

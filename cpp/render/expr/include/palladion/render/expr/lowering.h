@@ -114,6 +114,7 @@ struct Lowered {
   std::vector<std::uint32_t> outputs;      // x, y, z; of rows, as many as the column is wide
   std::uint32_t params = 1;                // tangents emitted: 1 (curve) or 2 (surface); of rows none
   bool rows = false;                       // of the rows of a table (rows.h)
+  std::uint32_t arguments = 0;             // of a formula of a place, how many numbers it is a formula of; else 0
   std::vector<Scope> scopes;               // scopes[0] is the top level
   /// Per graph node: Time and Read nodes, their leaf slot (their order
   /// among the graph's leaf nodes, KernelGeometry.params' order); else kNone.
@@ -125,6 +126,7 @@ struct Lowered {
   std::vector<float> constants;            // f32 values per use (a Bool constant is 0 or 1)
   std::vector<Column> columns;             // one per live Sampled node, in node order
   std::vector<std::uint32_t> column_of;    // per graph node: a Sampled node's index in `columns`; else kNone
+  std::vector<std::uint8_t> divided;       // per graph node: divided_again
   std::uint32_t max_depth = 0;             // deepest loop nesting
   std::uint32_t textures = 0;              // it reads those below, by their place in a step (eval::kFetch); no old pre-pass has any
   ir::Hash structure;                      // the structure key
@@ -154,6 +156,14 @@ std::vector<std::uint32_t> lightest_order(const Lowered& lowered, std::uint32_t 
 /// How many numbers a scope's nodes hold at once at most, in the order that they are in, tangents counted.
 std::uint64_t held_at_once(const Lowered& lowered, std::uint32_t scope);
 
+/// Per graph node: whether what its value is off by may be made visible again, by a quotient, a power, a logarithm or an arctangent
+/// of two. There a sine, a tangent and a sinh, and the slopes of a cosine and a cosh, are worked out to their last digits near 0,
+/// where a card's own are 0 or have lost them: `sin(r) / r` has a hole at a ripple's middle otherwise. That costs a sea of waves
+/// a twentieth of its frame, and what a card is off by is far below anything that a plain sum shows, so elsewhere the card's own
+/// stands. It goes by what a structure says alone, since surfaces of one structure share a kernel: that a divisor is a constant
+/// counts, and which one doesn't, so every power may be a negative one.
+std::vector<std::uint8_t> divided_again(const Lowered& lowered);
+
 /// Whether its derivatives say more of the shape that is meant than the normals at a grid's corners. Not where it reads
 /// samples along the surface (Sampled, at a place that u or v changes): between two of them it goes straight, and its slope is
 /// that line's or a blend of the samples' own. One that reads them at a time alone is as any other. Nor where it reads a field
@@ -163,5 +173,9 @@ bool slopes_are_meant(const Lowered& lowered);
 /// Lowers a column that is worked out for every row (eval/tables.h RowPlan): 1 to 4 outputs, Param 0 the row, and Column
 /// leaves by the index of a value used (rows.h Use). A Sampled leaf is refused.
 std::optional<Lowered> lower_rows(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::string& error);
+
+/// Lowers a formula of a place, which a package's shader asks where it likes (package.fbs ShaderFormula): 1 to 4 outputs of `arguments`
+/// numbers, which are its Params, without slopes. All that it knows is there, so Time, Read, Sampled, Column and Field leaves are refused.
+std::optional<Lowered> lower_place(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t arguments, std::string& error);
 
 }  // namespace palladion::render::expr

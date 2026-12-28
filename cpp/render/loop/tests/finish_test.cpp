@@ -136,6 +136,30 @@ TEST(Finish, TheGridsSpreadLightAsItsDefinitionDoes) {
   EXPECT_LE(most, 4.0);
 }
 
+// The frame's border gets nothing back of the glow of a lamp that stands beside it: over black it falls all the way out.
+TEST(Finish, ALampsGlowFallsToTheFramesBorder) {
+  const U width = 480, height = 540;
+  std::vector<reference::Glowing> px(std::size_t(width) * height, reference::Glowing{});
+  for (U y = 268; y < 272; ++y)
+    for (U x = 60; x < 64; ++x) px[std::size_t(y) * width + x] = {900, 900, 900, 899};
+  const reference::Light glow = reference::glow_gridded(width, height, reference::records_of(width, height, px), 1, 1);
+  for (U x = 1; x < 60; ++x) EXPECT_GE(glow.at(x, 270)[0], .995 * glow.at(x - 1, 270)[0]) << x;
+}
+
+// Of a preview too, whose narrow glow is finer than the grids can carry.
+TEST(Finish, AnEvenPictureStaysEvenToItsBorder) {
+  for (const U height : {180u, 320u, 540u}) {
+    const U width = height;
+    const std::vector<reference::Glowing> px(std::size_t(width) * height, reference::Glowing{1, 1, 1, 1});
+    const reference::Light glow = reference::glow_gridded(width, height, reference::records_of(width, height, px), 1, 0);
+    double least = 2, most = 0;
+    for (const auto& v : glow.px) least = std::min(least, v[0]), most = std::max(most, v[0]);
+    std::printf("[finish] even light at %u lines: %.3f to %.3f\n", height, least, most);
+    EXPECT_GE(least, .96) << height;
+    EXPECT_LE(most, 1.02) << height;
+  }
+}
+
 TEST(Finish, GrainIsAlikeAtEverySizeOfThePicture) {
   // The mean over what a pixel of 1080 lines covers, or the picture itself where it is smaller.
   const auto at = [](U height) {

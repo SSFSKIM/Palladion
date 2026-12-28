@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from palladion.runner.accepted import accept
+from palladion.runner.accepted import accept, accepted_of_a_video
 
 from .test_runner import needs_daemon, runtime  # noqa: F401 (fixture)
 
@@ -45,6 +45,26 @@ def test_a_comment_accepts_its_code_anywhere_in_its_statement(script):
     out = accept([found("TEXT_STRUCK", 1), found("TEXT_OVERLAP", 5)], script)
     assert [d.get("accepted") for d in out] == ["the needle sweeps over the scale",
                                                 "the two readings are meant to merge"]
+
+
+def test_what_an_encode_finds_is_accepted_there_and_not_missed_by_lint(script):
+    script.write_text("flash = Rectangle()  # lint: ok FRAME_ALONE the lightning\nline = Line(a, b)  # lint: ok TEXT_STRUCK meant\n")
+    assert [d["code"] for d in accept([], script)] == ["ACCEPTANCE_UNUSED"]  # the line's alone
+    out = accepted_of_a_video([found("FRAME_ALONE", 1), found("FRAME_ALONE", 9), found("FRAME_LOOP_REFUSED", 1)], [script])
+    assert [(d["line"], d.get("accepted")) for d in out] == [(1, "the lightning"), (9, None)]
+
+
+def test_a_shots_script_does_not_accept_anothers_of_the_same_name(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()  # files are named from it
+    scripts = [tmp_path / d / "scene.py" for d in ("a", "b")]
+    for s, text in zip(scripts, ("flash = Rectangle()  # lint: ok FRAME_ALONE the lightning\n", "flash = Rectangle()\n")):
+        s.parent.mkdir()
+        s.write_text(text)
+    from palladion.core.scene import _site_path
+
+    of = [{**found("FRAME_ALONE", 1), "message": "Rectangle (scene.py:1) is there", "file": _site_path(str(s.resolve()))} for s in scripts]
+    assert [d.get("accepted") for d in accepted_of_a_video(of, scripts)] == ["the lightning", None]
 
 
 def test_one_comment_accepts_one_finding_unless_it_says_which(script):

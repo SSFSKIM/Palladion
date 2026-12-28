@@ -36,8 +36,9 @@ constexpr uint32_t kMostPlaces = 1 << 14;  // one pass writes: as many as thousa
 // It names the pictures that the package's shaders make for the node too, whose addresses it writes, and then those that draw the
 // frame's blurred pictures (drawn_soft.h), each kind's last port. A kind that draws such pictures itself has that one port alone.
 graph::PassTemplate places_pass(gpu::DeviceClass, uint32_t paints, uint32_t places, const graph::NodeShape& shape);
-// The uses of the shaders' pictures, by a pass that draws with them.
-void read_shaded(graph::PassTemplate&, const graph::NodeShape&);
+// The uses of those pictures: of the places pass, and of every pass that reads the places, for it reads the pictures at the addresses
+// in them. One that says nothing of them reads what another slot has written there since: their memory is given on after their last use.
+void read_placed(graph::PassTemplate&, const graph::NodeShape&);
 std::string shaded_error(const regions::FrameContext&, std::span<const graph::Node* const>);  // empty: the graph and the frame's data agree on them
 std::vector<uint64_t> front_slots(const bin::Upload&);  // the bytes that the front passes take for it, by buffer
 gpu::ComputePipelineDesc places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules);
@@ -74,8 +75,9 @@ inline graph::Implementation member(const char* id) {
 // two of each run, its pixels and its tiles, then the layers'. `read_products` adds the slot and the uses.
 uint32_t layers_of(const graph::NodeShape&);
 uint32_t views_of(const graph::NodeShape&);
+uint32_t view_port(std::string_view kind);  // which of the inputs they are
 // Before all of them stand the handles of its views, the first one last: the table's address is that of what follows.
-void read_products(graph::Fragment&, graph::PassTemplate&, uint32_t runs, uint32_t layers, uint32_t views = 0);
+void read_products(graph::Fragment&, graph::PassTemplate&, uint32_t runs, uint32_t layers, uint32_t views = 0, uint32_t view_port = 0);
 uint64_t product_table_bytes(size_t runs, size_t layers, size_t views = 0);
 // Its address; 0: the pass has none. `reads`: the layers that the node reads, whose parts may lie in nodes of many (StepLayers::made).
 uint64_t write_products(const graph::RecordContext&, const gpu::PassEncoder&, const StepLayers* reads);
@@ -84,7 +86,7 @@ size_t view_count(std::span<const graph::Node* const>);
 size_t product_count(const graph::SizeContext&);  // how many layers the table of an uncut step names
 // Of a node that draws several pictures (engine.layers2d), whose layers are held once each: by picture, where in the table
 // its own addresses begin, one for each of its reads.
-uint64_t picture_table_bytes(const DrawnLayers&);
+uint64_t picture_table_bytes(const DrawnLayers&, size_t views);  // before each picture's stand the views' handles, as above
 std::vector<uint64_t> write_picture_products(const graph::RecordContext&, const gpu::PassEncoder&, const DrawnLayers&);
 // The bytes of a stored tile's pixels, and of a tile's record.
 constexpr uint64_t kTilePixels = uint64_t(regions::kOverlayTile) * regions::kOverlayTile * 16, kTileRecord = 16;

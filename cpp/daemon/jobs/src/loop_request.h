@@ -122,6 +122,19 @@ struct LoopGpu {
 #endif
 };
 
+/// The loop's device, for a job that computes on it for long beside the frames that others draw (bake.cpp). It is no request
+/// of the loop, which would hold up whoever wants to be alone in it: it has a frame of the device to itself, and holds little.
+/// While there is one, loop_beside is Now.
+class Computing {
+ public:
+  Computing();
+  ~Computing();
+  Computing(const Computing&) = delete;
+  Computing& operator=(const Computing&) = delete;
+  gpu::Device& device;
+  const std::string name;  // the backend, the adapter and its driver
+};
+
 class LoopRequest {
  public:
   enum class For : std::uint8_t { Pictures, Video, Openings };  // the last: pictures without the settings' blur
@@ -174,14 +187,15 @@ class LoopRequest {
   // Has the engine give the device back what nobody reads, once the other requests are over. This one may have no job, and
   // asks for the engine again afterwards. False where no request had left anything since it last did.
   bool let_go();
-  // A stream's window in the engine: this machine's, and fewer frames where they are blurred. Each of those
-  // holds about a gigabyte at 1080p: more at once keep the GPU no busier, and wait for memory that the driver has to make.
-  std::uint32_t window() const;
   // `of`, a source of frames with the first so many of their sums, as the source of them made part by part (source/sums.h). `has`: by
   // frame, whether it has 3D.
   std::shared_ptr<render::source::SumsSource> in_parts(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,
                                                       std::vector<bool> has, render::loop::Engine&) const;
-  static std::uint32_t widest_window();
+  static std::uint32_t widest_window();  // a stream's in the engine, on this machine
+  std::uint32_t window() const;          // ... of this request: a traced film has as many as it traces at once
+  // JobSpec::begun: set where frames are blurred. Each of those holds about a gigabyte at 1080p: more at once keep the
+  // GPU no busier, and wait for memory that the driver has to make.
+  std::uint32_t begun() const;
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::loop::JobSource>, std::uint32_t positions,
                                  std::shared_ptr<render::loop::Sink>, render::loop::Class = render::loop::Class::Master) const;
