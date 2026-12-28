@@ -97,6 +97,9 @@ static const uint kLampCasts = 1u << 7;  // of a lamp's flags: things are in its
 static const uint kMostSteps = 4096u;  // paths end by chance long before: from kLong steps on, one in fifty at each
 static const uint kLong = 64u;
 // Which numbers of a sample say what.
+// TRIAL, not to land: what of a sample's chance is taken away, by the words of PALLADION_TRY.
+static const uint kTryFirst = 16u, kTryRest = 32u, kTryOpen = 64u, kTryKnown = 256u;
+bool tries(uint what) { return (g.frame->has & what) != 0u; }
 static const uint kSpot = 0u, kMoment = 1u, kLens = 2u, kSteps = 4u, kEachStep = 4u;
 
 struct Path {
@@ -185,7 +188,7 @@ float counts(float mine, float other) {
     return 1.0 / (1.0 + share * share);
 }
 float arriving(Lamp l, uint lamp, Met m, LampWay to, Path path) {
-    if ((l.flags & kLampCasts) == 0u) return 1.0;
+    if ((l.flags & kLampCasts) == 0u || tries(kTryOpen)) return 1.0;
     return open(rayOf(m.from, above(to.way, m.flat), to.far * .99999), path, lamp);
 }
 
@@ -410,7 +413,8 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     const Lobe lobe = lobeOf(m.s, table);
     const float least = min(min(w.spread, kSoftest), kSeenAs * m.bent * h.far) * pow(1.0 + float(w.path.numbers.index) / 16.0, -1.0 / 6.0);
     const uint2 mine = f->reach != 0u ? lampsThatLight(MET_WORDS + f->reach, h.draw) : uint2(~0u);
-    const Ways ways = waysOf(m.s, lobe);
+    Ways ways = waysOf(m.s, lobe);
+    const bool closed = tries(w.step == 0u ? kTryFirst : kTryRest);
     const uint at = kSteps + kEachStep * w.step;
     const uint scattered = seedOf(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u, 0x200u + w.step);
     const SurfaceCamera eye = g.frame->moment[0].camera;
@@ -434,7 +438,11 @@ bool sendOn(inout Walk w, Hit h, Met m) {
         const float2 place = w.path.numbers.pair(at + 2u);
         const LampWay to = lampWay(lamps[which], m.from, place);
         const float3 sent = sendsFrom(ways, m.s, lobe, lamps[which], least, table, to.way).of(lamps[which]) * to.radiance;
-        if (any(sent != 0.0)) {
+        if (closed) {
+            const Shape as = shapeFor(m.s, lobe, lamps[which], least, table);
+            const float3 light = lampLight<kLitLamps>(as.s, as.lobe, lamps[which]).total() * (all / brought * arriving(lamps[which], which, m, to, w.path));
+            w.found.light += w.part * light, sentOn += lightLuminance(light);
+        } else if (any(sent != 0.0)) {
             const float share = brought / all;
             const float by = to.density == 0.0 ? 1.0 / share : counts(share * to.density, sendsAlong(ways, guide, to.way).density) / (share * to.density);
             const float3 light = sent * (by * arriving(lamps[which], which, m, to, w.path));
@@ -442,6 +450,12 @@ bool sendOn(inout Walk w, Hit h, Met m) {
         }
     }
 
+    if (tries(kTryKnown) && guide.share > .5 && ways.mirrored < 1.0) {  // what arrives at a matte place is known by its cell, and only what is mirrored is followed
+        const float3 light = max(lobe.matte, 0.0) * guide.light;
+        w.found.light += w.part * light;
+        ways.matte = 0.0, ways.mirrored = 1.0;
+        if (dot(lobe.reflected * lobe.bounces, float3(1)) < 1e-6) { tell(w, sentOn); return false; }
+    }
     // And a way on, which may find a lamp too.
     tell(w, sentOn);
     // Whether it goes on at all, before a way is chosen: a way that is taken often because much light comes along it carries as much less, and
@@ -466,7 +480,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     w.part /= sends.density;
     for (uint k = 0u; k < f->lamps; ++k) {
         LampWay to;
-        if (lamps[k].kind == kLampDirectional || (k < 64u && !hasLamp(mine, k)) || !lampAlong(lamps[k], m.from, w.towards, to)) continue;
+        if (closed || lamps[k].kind == kLampDirectional || (k < 64u && !hasLamp(mine, k)) || !lampAlong(lamps[k], m.from, w.towards, to)) continue;
         const float by = all > 0.0 ? counts(sends.density, brings(shapeFor(m.s, lobe, lamps[k], least, table), lamps[k]) / all * to.density) : 1.0;
         if (!(by > 0.0)) continue;
         const float3 light = to.radiance * (by * arriving(lamps[k], k, m, to, w.path));
