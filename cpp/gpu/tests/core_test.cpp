@@ -2998,19 +2998,22 @@ void stallDelivery(Stall how) {
 // fresh parent and its child must judge the same sleeping stall the same way (on palladion-cpu they did not while
 // availability asked for a non-zero delay, which a young process truly reads as zero).
 std::string asleep() { return detail::runWaitSource() ? "blocked" : "little CPU"; }
+/// The line that ends it. A machine without a free core lets its threads wait to run for longer than they work: then it is named starved,
+/// at four times the bound.
+std::string stallLine(const char* is, int ended) {
+    const auto line = [&](const char* after, const char* bound, const std::string& kind) {
+        return std::string("\\[gpu\\]\\[trace\\] watchdog: submission 1 is ") + is + ", with no delivery progress for " + after +
+               "\\.[0-9] s \\(delivered through 0, made through 1, the device ended through " + std::to_string(ended) +
+               "; 0 delivered in the last minute, 0 since; bound " + bound + "; the process used [0-9.]+ s of CPU over the "
+               "stall and (its threads waited [0-9.]+ s to run|no run-queue wait known): " + kind + "\\): aborting";
+    };
+    return "(" + line("1", "1 s", asleep()) + "|" + line("4", "4 s, given to a starved process", "starved") + ")";
+}
 TEST(DeviceDeathTest, AStalledDeliveryEndsTheProcessByNameWithinTheBound) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     const auto t0 = std::chrono::steady_clock::now();
-    EXPECT_DEATH(stallDelivery(Stall::Parked),
-                 "\\[gpu\\]\\[trace\\] watchdog: submission 1 is finished on the device and not delivered, with no "
-                 "delivery progress for 1\\.[0-9] s \\(delivered through 0, made through 1, the device ended through "
-                 "1; 0 delivered in the last minute, 0 since; bound 1 s; the process used [0-9.]+ s of CPU over the "
-                 "stall and (its threads waited [0-9.]+ s to run|no run-queue wait known): " +
-                     asleep() + "\\): aborting");
-    EXPECT_DEATH(stallDelivery(Stall::NeverEnded),
-                 "submission 1 is outstanding on the device, with no delivery progress for 1\\.[0-9] s \\(delivered "
-                 "through 0, made through 1, the device ended through 0;.*: " +
-                     asleep() + "\\)");
+    EXPECT_DEATH(stallDelivery(Stall::Parked), stallLine("finished on the device and not delivered", 1));
+    EXPECT_DEATH(stallDelivery(Stall::NeverEnded), stallLine("outstanding on the device", 0));
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(20)) << "not within the bound";
 }
 
