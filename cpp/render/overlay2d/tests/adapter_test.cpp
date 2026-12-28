@@ -44,6 +44,19 @@ void expect_transform(const curve::Affine& t, const std::array<float, 6>& want) 
   EXPECT_EQ((std::array<float, 6>{t.a, t.b, t.c, t.d, t.e, t.f}), want);
 }
 
+// A picture of a part of what is laid out: the drawing of a card, or a view's part that the frame shows.
+TEST(Adapter, AViewLooksAtItsMiddle) {
+  scene::DescriptionBuilder b;
+  auto v = view();
+  v.middle = {1, -.5f};
+  b.view(v), b.overlay_step({fill(star(), kIdentity, {1, 1, 1, 1}, 1, 1)});
+  const auto d = b.finish();
+  PathCache cache;
+  StepList l;
+  display_list(*d->overlay[0], 0, d->view->frame_size, 640, 360, {}, cache, tier0::kFlattenTolerance, l, d->view->middle);
+  expect_transform(l.list.draws.at(0).transform, {80, 0, 0, -80, 240, 140});
+}
+
 TEST(Adapter, AFillIsItsPathItsRuleItsEntityItsPremultipliedColourAndItsPlaceInPixels) {
   const StepList l = list_of({fill(star(), {0.5f, 0.25f, -0.75f, 1.5f, -2.f, 1.f}, {0.5f, 0.25f, 1.f, 0.5f}, 0.5f, 7, S::FillRule::EvenOdd),
                               fill(star(0.5f), kIdentity, {1, 1, 1, 1}, 1, 9)});

@@ -65,10 +65,10 @@ struct StepList {
 };
 
 /// Overlay step `step` (described step index `index`, for messages) at width x height pixels under
-/// the view's `frame_size`, stroked within `tolerance` px. Throws std::invalid_argument with
+/// the view's `frame_size` and `middle`, stroked within `tolerance` px. Throws std::invalid_argument with
 /// a message ("overlay.steps[k].draws[i]: ...") for a stroke that curve refuses or a
 /// PathData that does not verify; it checks nothing else of the description.
 void display_list(const scene::OverlayStep& step, std::uint32_t index, const scene::Vec2& frame_size, int width,
-                  int height, const Resources& resources, PathCache& cache, float tolerance, StepList& out);
+                  int height, const Resources& resources, PathCache& cache, float tolerance, StepList& out, const scene::Vec2& middle = {});
 
 }  // namespace palladion::render::overlay2d

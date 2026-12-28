@@ -98,7 +98,7 @@ PathCache& thread_path_cache() {
 }
 
 void display_list(const scene::OverlayStep& step, std::uint32_t index, const scene::Vec2& frame_size, int width,
-                  int height, const Resources& resources, PathCache& cache, float tolerance, StepList& out) {
+                  int height, const Resources& resources, PathCache& cache, float tolerance, StepList& out, const scene::Vec2& middle) {
   out.paths.clear();
   out.held.clear();
   out.list.width = width;
@@ -106,7 +106,7 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
   out.list.draws.clear();
   out.list.draws.reserve(step.draws.size());
   const float s = float(width) / frame_size[0];
-  const curve::Affine view_px{s, 0, 0, -s, float(width) * 0.5f, float(height) * 0.5f};
+  const curve::Affine view_px{s, 0, 0, -s, float(width) * 0.5f - s * middle[0], float(height) * 0.5f + s * middle[1]};
   const std::string step_at = "overlay.steps[" + std::to_string(index) + "]";
   if (step.base) fail(step_at, "lies on a base, for draws that blend, which Tier 0 does not draw");
   if (std::ranges::any_of(step.draws, [](const scene::Draw2* d) { return d->brightness != 1; })) fail(step_at, "holds a draw with a brightness, which Tier 0 does not draw");
