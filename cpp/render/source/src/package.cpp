@@ -273,7 +273,9 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_,
                               blur.middle ? scene::Worker::Shade::AtMiddle : scene::Worker::Shade::AtSteps);
   if (!two || later.has_errors()) return nullptr;
-  if (scene::cutters_slide(*two)) return nullptr;  // each step has cut faces of its own
+  // Keep the actual cuts at the rays' instants, even where just two views will be lit. Interpolating a cap's
+  // visibility matrices would make it shrink to a point every time the tessellation changes.
+  if (scene::cutters_slide(*two)) return nullptr;
   const bool still = scene::scene3_steps(*two) == 1;
   // Equal quarters cannot prove a shader held through the exposure. The single-view mode already
   // asked at its actual middle; a moving frame already has its two views.
@@ -761,6 +763,22 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
   return made;
 }
 
+// What of a moving cut two views can't show, and the author's cure; nothing where they can.
+static InSteps::Why why_cut(const scene::FrameDescription& d) {
+  InSteps::Why out;
+  if (!scene::cutters_slide(d)) return out;
+  using enum scene::Scene3::CutSteps;
+  switch (d.scene3->cut_steps) {
+    case None: return out;
+    case Transient: out = {"a cut reaches or leaves a part of a solid within the frame", "The frames before and after are quick.", {}}; break;
+    case Layered: out = {"a cut moves through something transparent", "Frames in which the cut rests are quick, and so is a cut through what is solid.", {}}; break;
+    case Deforming: out = {"a cut goes through something that changes its shape", "Frames in which the shape holds still are quick.", {}}; break;
+    case Unbounded: out = {"a cut moves over an open surface given by a formula", "The same as a `P.Mesh`, or a closed solid, is quick.", {}}; break;
+  }
+  for (const std::uint32_t e : scene::cut_in_motion(d)) out.things.push_back({"", e});
+  return out;
+}
+
 // Why a frame that could be drawn from two views is drawn at each step of its shutter, to its author. What stops falling back goes from here
 // with its condition.
 static InSteps::Why why_in_steps(const scene::FrameDescription& d, std::uint32_t width, std::uint32_t height) {
@@ -781,11 +799,7 @@ static InSteps::Why why_in_steps(const scene::FrameDescription& d, std::uint32_t
     case No3d:
     case Nothing: break;
   }
-  if (scene::cutters_slide(d)) {
-    InSteps::Why out{"a cut moves through a solid", "Frames in which the cut and what it cuts go together or rest are quick.", {}};
-    for (const std::uint32_t e : scene::cut_in_motion(d)) out.things.push_back({"", e});
-    return out;
-  }
+  if (InSteps::Why cut = why_cut(d); !cut.why.empty()) return cut;
   // One view would do if the 2D rested (graph::views_of).
   if (scene::moving_steps(d) == 1 && d.overlay.size() > 1)
     return {"a light changes while flat drawing over the 3D changes too", "A frame in which only the one or the other changes is quick.", {}};
@@ -891,8 +905,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return out;
     };
   const bool layers_only = world2d::world_alone(*description);  // layers there, and nothing else in 3D
-  // Two views don't tell what lies between them where a cut goes through a body (Describer::at_two).
-  const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !scene::cutters_slide(*description);
+  // Only the wide views carry the tiles of newly uncovered surfaces, even when no visible point moves.
+  const bool sliding = scene::cutters_slide(*description);
+  const bool cut_steps = sliding && (description->scene3->cut_steps != scene::Scene3::CutSteps::None || !registry_->kind(view3d::kShutterLookup));
+  const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !cut_steps;
   roots.two_views = roots.two_views && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
   if (view3d::has_lines(*description) && !registry_->kind(view3d::kShutterLookup)) roots.two_views = false;  // engine.shutter alone draws none
   const bool two = by_two && looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup);
@@ -944,7 +960,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return refuse(e.what());
     }
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
-                       const graph::TodayRoots::FirstView* first) { return lit->add(b, surfaces, step, whole, opacity, nearest, first, copied); };
+                       const graph::TodayRoots::FirstView* first) {
+      // Each view sees its own cut in the sky. A union of all the caps would shadow the moving section itself.
+      return lit->add(b, surfaces, step, whole && !sliding, opacity, nearest, sliding ? nullptr : first, copied);
+    };
     if (registry_->kind(sky::kSkyMirror))
       roots.mirrored = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
                            const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
@@ -1082,7 +1101,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
   // in all its frames: its glow reads one. And those of a frame with lines, which are laid against what two such views show.
-  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || view3d::has_lines(*description));
+  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || sliding || view3d::has_lines(*description));
   view3d::CardFrames pictures;
   std::vector<graph::Params> card_parts;
   std::vector<graph::Params> drawn;

@@ -1252,6 +1252,63 @@ TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
     }
 }
 
+// A sliding cut changes visibility even on a motionless draw. The film should light two views, not every step.
+// The mesh has the same corners with and without its lid: a closed body also exercises the generated cut face.
+TEST_F(PackageTest, TwoViewsOfACutThroughAStillOrMovingMesh) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  auto device = gpu::trace::TraceDevice::running(cls);
+  loop::Engine engine(*device, {});
+  Parts parts;
+  parts.overlay = coverage2d::kGroup, parts.two_views = parts.rays = true;
+  const auto r = make_registry(cls, parts);
+  auto input = graph::builtin_preset("preview", *r).value();
+  input.settings->shutter_steps = 8;
+  auto facts = gpu::trace::factsFor(cls);
+  facts.rays.enabled = true;
+  auto resolved = graph::resolve_preset(input, *r, cls, facts);
+  ASSERT_TRUE(resolved);
+  const auto film = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+  for (const bool closed : {false, true})
+    for (const auto& [move_body, transient] : {std::pair{false, false}, {true, false}, {false, true}}) {
+      SCOPED_TRACE(::testing::Message() << closed << " closed, body moves " << move_body << ", transient " << transient);
+      eval::test::Package p;
+      p.t().root = p.frames(60);
+      p.camera(), p.light();
+      schema::MeshDataT m;
+      for (int k = 0; k < 8; ++k)
+        for (int a = 0; a < 3; ++a) m.positions.push_back(k >> a & 1 ? 1.f : -1.f);
+      m.indices = {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5};
+      if (!closed && transient) m.indices = {4, 5, 7, 4, 7, 6};  // the parallel sheet passes all at once
+      else if (!closed) m.indices.erase(m.indices.begin() + 6, m.indices.begin() + 12);
+      const auto body = p.mesh(0);
+      flatbuffers::FlatBufferBuilder b;
+      b.ForceDefaults(true);
+      p.resources.back() = eval::test::finish(b, schema::MeshData::Pack(b, &m));
+      p.pkg->composition->nodes[body]->kind.AsSurface()->body = closed;
+      schema::NodeKindUnion kind;
+      kind.Set(schema::CutterT{});
+      const auto cutter = p.add(std::move(kind), 0, "HalfSpace");
+      p.pkg->composition->nodes[body]->cut_by = {cutter};
+      p.base(move_body ? cutter : body, P::Translation, constant({0, 0, -8}));
+      // In the last case the plane passes the top of the box inside this exposure.
+      const double z = transient ? -7.01 : -8;
+      p.tween(move_body ? body : cutter, P::Translation, p.t().root, constant({0, 0, z - 1}), constant({0, 0, z + 1}));
+      const auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const auto scene = scene::OpenedScene::open(package->file, diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false};
+      roots.two_views = true;
+      PackageSource source(std::make_shared<SceneWorkers>(scene), {30}, r, film, engine.residents(), roots);
+      const auto made = source.describe(0, 0);
+      ASSERT_TRUE(made->graph) << made->refusal;
+      const auto& nodes = made->graph->nodes();
+      EXPECT_EQ(std::ranges::any_of(nodes, [](const auto& n) { return n.kind->id == "engine.shutter.lookup"; }), !transient);
+    }
+}
+
 // Neither quarter sees the pulse, but the requested shutter does. In the next frame the control really is still.
 TEST(PackageShutter, MatchingQuartersDoNotHideAPulseInPaintOrMist) {
   using At = schema::ShaderPoint;
@@ -2107,17 +2164,28 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
   }
   {
     SCOPED_TRACE("a cut that moves in what it cuts");
-    const auto cut = [&](eval::test::Package& p, bool alone) {
-      const auto body = from(p, p.mesh(0), 7);
+    const auto cut = [&](eval::test::Package& p, std::uint32_t body) {
       schema::NodeKindUnion k;
       k.Set(schema::CutterT{});
       const auto cutter = p.add(std::move(k), 0, "HalfSpace");
-      p.pkg->composition->nodes[body]->cut_by = {cutter};
-      moves(p, cutter);
-      if (!alone) moves(p, body);
+      p.pkg->composition->nodes[from(p, body, 7)]->cut_by = {cutter};
+      return cutter;
     };
-    one([&](auto& p) { cut(p, true); }, "a cut moves through a solid", {"the `Mesh` (scene.py:7)"});
-    one([&](auto& p) { cut(p, false); }, "", {});
+    const auto rippled = [](eval::test::Package& p, bool goes) {
+      const auto u = p.b.param(0), v = p.b.param(1);
+      return p.surface(0, u, v, goes ? u * v * p.b.time() : u * v);
+    };
+    one([&](auto& p) { moves(p, cut(p, p.mesh(0))); }, "", {});  // which two views show
+    one([&](auto& p) {  // a sheet that it goes through at once, in the middle of the exposure
+      p.tween(cut(p, p.mesh(0)), P::Translation, p.t().root, constant({0, 0, -3.025}), constant({0, 0, 2.975}));
+    }, "a cut reaches or leaves a part of a solid within the frame", {"the `Mesh` (scene.py:7)"});
+    one([&](auto& p) {
+      const auto pane = p.mesh(0);
+      p.base(pane, P::Opacity, constant({.5}));
+      moves(p, cut(p, pane));
+    }, "a cut moves through something transparent", {"the `Mesh` (scene.py:7)"});
+    one([&](auto& p) { moves(p, cut(p, rippled(p, true))); }, "a cut goes through something that changes its shape", {"the `Surface` (scene.py:7)"});
+    one([&](auto& p) { moves(p, cut(p, rippled(p, false))); }, "a cut moves over an open surface given by a formula", {"the `Surface` (scene.py:7)"});
   }
   {
     SCOPED_TRACE("a light that changes under flat drawing that does");

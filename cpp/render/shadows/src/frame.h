@@ -64,6 +64,7 @@ struct Movers {
   std::vector<std::uint32_t> draws;   // those whose surfaces move with a transform
   std::vector<std::uint32_t> shapes;  // those that change their shape: none of the others, though they may move as well
   bool copies = false;                // whether some draw is of copies that move: which do so and how the GPU alone knows
+  bool cuts = false;                  // a cutter moves relative to the surface, even if the surface itself is still
 };
 Movers movers(const scene::FrameDescription&, std::uint32_t step);
 /// What follows Frame, as trace.slang has it: `taken` (taken_by's, or empty), and where `m.any` how each mover moves and

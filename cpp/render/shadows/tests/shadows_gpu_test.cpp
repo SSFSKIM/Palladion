@@ -483,6 +483,18 @@ TEST(ShadowsGpu, ACutterThatMovesTakesItsPartOfEachMoment) {
     const auto f = faced({box(kFloor), opened({{0, 0, 2}, {.5f, 8, 1e-3f}}, {0})}, {c}, lamps, w.ask->height);
     ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
     look("alone", step, [&](double x) { return left_of(x + .5) + 1 - left_of(x - end(step)); });
+    // A wide view asks over the whole shutter. No receiver, instance or cap moves: only the
+    // skin's cutter does. Every ray must still see the part that is left at its own moment.
+    auto sheet = opened({{0, 0, 2}, {.5f, 8, 1e-3f}}, {0});
+    sheet.body = false;
+    const auto part = faced({box(kFloor), sheet}, {c}, lamps, w.ask->height);
+    w.ask->whole = true;
+    ASSERT_NO_FATAL_FAILURE(w.frame(part.description, part.resources, formulas(part.description)));
+    look("through", step, [&](double x) {
+      double sum = 0;
+      for (U m = 0; m < 8; ++m) sum += left_of(x + .5) + 1 - left_of(x - end(m));
+      return sum / 8;
+    });
   }
   for (const U step : {0u, 1u}) {
     Box plate{{float(-kSpeed / 2), 0, 2}, {.5f, 8, 1e-3f}};
