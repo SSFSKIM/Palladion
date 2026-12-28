@@ -4393,6 +4393,57 @@ TEST(TraceLoop, AJobNeverEndsForItsSpareRoom) {
   }
 }
 
+// Another program holds so much of the device that no frame fits what is left: the job waits, says for what, and is drawn once
+// that program gives it back, which nothing tells but the system's own figure. One who stays ends it, after the time the job
+// waits, by that name. What the loop itself holds too much of the device for is final at once.
+TEST(TraceLoop, AJobWaitsForWhatOtherProgramsHold) {
+  constexpr std::uint64_t kCard = 256 * kMiB;
+  const auto with = [&](std::chrono::nanoseconds most, bool products) {
+    auto w = std::make_unique<ShotRig>(false, gpu::DeviceOptions{}, [&](EngineOptions& o) {
+      o.publishAll = products;
+      o.core.othersForNs = std::uint64_t(most.count());
+      o.core.othersGapNs = 20'000'000;
+    });
+    w->teach();
+    return w;
+  };
+  constexpr std::uint64_t kLeft = 1 << 16;  // no frame fits it
+  const auto leaves = [&](ShotRig& w, std::uint64_t card) { w.r.w.td->memoryBudget(kLeft, card), w.r.w.td->capMemory(kLeft); };
+  for (const bool products : {false, true}) {  // what is refused first
+    SCOPED_TRACE(products ? "products" : "a frame");
+    const auto w = with(60s, products);
+    leaves(*w, kCard);
+    const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+    EXPECT_FALSE(w->r.engine->wait(1, 300ms)) << w->r.engine->failureText(1);
+    std::optional<Core::OthersWait> waits;
+    ASSERT_TRUE(within(20s, [&] { return (waits = w->r.engine->othersWait(1)) && waits->asks > 2; }));
+    EXPECT_EQ(waits->room.card, kCard);
+    EXPECT_GT(waits->room.others, kCard / 2);
+    EXPECT_GT(waits->refused, 0u);
+    w->r.w.td->memoryBudget(kCard, kCard);
+    w->r.w.td->capMemory(~0ull);
+    ASSERT_TRUE(w->r.engine->wait(1, 20s));
+    EXPECT_EQ(w->r.engine->failure(1), Failure::None) << w->r.engine->failureText(1);
+    EXPECT_FALSE(w->r.engine->othersWait(1));
+  }
+  {
+    const auto w = with(100ms, false);
+    leaves(*w, kCard);
+    const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+    ASSERT_TRUE(w->r.engine->wait(1, 20s));
+    EXPECT_EQ(w->r.engine->failure(1), Failure::OthersHold) << w->r.engine->failureText(1);
+    EXPECT_NE(w->r.engine->failureText(1).find("other programs held"), std::string::npos) << w->r.engine->failureText(1);
+    EXPECT_FALSE(w->r.engine->faulted(1));
+  }
+  {
+    const auto w = with(60s, false);
+    leaves(*w, 2 * kLeft);
+    const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+    ASSERT_TRUE(w->r.engine->wait(1, 20s));
+    EXPECT_EQ(w->r.engine->failure(1), Failure::Impossible) << w->r.engine->failureText(1);
+  }
+}
+
 // Room that comes back without a word, from a thread that is late. The device: what had been made of a frame before the
 // device refused the rest is freed on the layer's reclaim thread, and that free calls nobody. The store: a pool task that
 // recorded or submitted a frame lets go of its instance, and so of the products it names, after its event. Here those

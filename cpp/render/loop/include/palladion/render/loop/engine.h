@@ -302,6 +302,8 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // Where a frame of the job waits for memory that other programs hold (Config::othersForNs).
+  std::optional<Core::OthersWait> othersWait(JobId job) const;
   // How much of what a description makes for later (graph::Form::for_later) is there to go on from: how many products were made,
   // each from the one before, up to the last one that is stored and trusted; 0: none is. Of several such chains, the least.
   // `preset`, `registry`, `epoch`: its job's. For a source whose positions leave such products to the next one (frames() is 0):
@@ -586,6 +588,7 @@ class Engine {
   // last one, one of them takes no master's task but a submit. A pool of one keeps none back.
   std::uint32_t masters_ = 0;   // threads inside a master's task, a submit not counted
   std::uint32_t edits_ = 0;     // live edit jobs
+  std::uint64_t dueNs_ = 0;  // Core::dueNs after the last step; the scheduler's own
   std::chrono::steady_clock::time_point keptUntil_{};
   bool keptForEdits() const;
   bool masterMayRun() const;

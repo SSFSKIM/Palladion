@@ -1046,7 +1046,7 @@ struct SurfaceAnswer {
 // (below); and the trim past the floor once the device has been idle for its time.
 // The system's budget, where the driver tells one (VK_EXT_memory_budget: what the process may hold now of the heap the
 // GPU's own memory comes from): it is read as the device opens and by each reclaim step, never between steps. It is met
-// in three ways:
+// in four ways:
 //  - A share of it: where no owner set the frame budget's limit, new frames are held to the fraction of the reading that
 //    the limit is of the device's memory (a half), so that on a device others fill, frames leave the rest of what is
 //    there to the other budgets. It follows each reading, down and up, and the limit holds again once the reading is
@@ -1056,6 +1056,9 @@ struct SurfaceAnswer {
 //    stays. The reclaim thread takes a step to read it when that shorter time has passed with idle memory a trim would
 //    take, and again each time it passes until the idle time itself; a device at work takes none for it.
 //  - Passed: the process holds more than the budget (below).
+//  - Others hold a part (the budget is more than a sixteenth under the heap's size): the device's refusal is a wait, also
+//    where this process holds nothing that could come back, since they may give theirs back. Nothing tells of it but the next
+//    reading, so a caller that must end sets itself a time (Outstanding::systemOthers).
 // A driver whose budget is what is free and what the process holds together (NVIDIA's on Linux, read on 615.71) never
 // tells a process that it is over it: there the last way never acts. It is for a driver that asks for memory back, or
 // keeps a part of the heap out of its budget.
@@ -2365,6 +2368,11 @@ struct Outstanding {
     uint64_t stagingBytes = 0;    // staging memory held, by copies in flight and idle
     uint64_t spareRanges = 0;     // memories kept for the next range or product, idle staging: a pressure step frees them
     uint64_t spareBytes = 0;      // their bytes
+    // As the last reclaim step read them, where the driver tells (0: it doesn't): the size of the heap the GPU's own memory
+    // comes from, what other programs hold of it (0 up to a sixteenth, which the driver keeps of an empty device too), and what
+    // this process holds (0 also where a free ran beside the reading, which may still have counted what it gave back). While
+    // others hold some, no refusal of the device's is final: they may give it back.
+    uint64_t systemHeap = 0, systemOthers = 0, systemUsed = 0;
 };
 
 class Device {

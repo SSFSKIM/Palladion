@@ -16,6 +16,7 @@
 #include "loop_seam.h"
 #include "saved_shaders.h"
 #include "palladion/daemon/ipc/frame_path.h"
+#include "palladion/gpu/export.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/ir/container.h"
@@ -417,6 +418,15 @@ void Running::wait() {
 }
 
 void Running::look() {
+  std::optional<Crowded::Wait> wait;
+  for (const loop::JobId id : jobs_)
+    if (const auto w = wait ? std::nullopt : engine.othersWait(id)) {
+      wait = {w->refused, w->room.others, w->room.card,
+              std::chrono::duration_cast<std::chrono::seconds>(std::chrono::nanoseconds(loop::Config{}.othersForNs))};
+    }
+  const auto who = [&] { return holders(gpu::exportFacts(*by_.g.device).deviceUuid); };
+  if (const auto what = crowded_.look(wait, who, std::chrono::steady_clock::now())) by_.note(*what);
+  if (wait) return;  // the other's words say less of the same
   const gpu::Budget& frames = by_.g.device->frameBudget();
   if (const auto what = squeeze_.look(frames.limit(), frames.bound(), frames.used(), std::chrono::steady_clock::now())) by_.note(*what);
 }
@@ -430,6 +440,9 @@ void Running::refuse_failure(loop::JobId id) const {
   if (!id) id = jobs_.back();
   const loop::Failure failure = engine.failure(id);
   if (failure == loop::Failure::None) return;
+  // Another renderer would find no more room.
+  if (const std::string words = crowded_.gave_up(); failure == loop::Failure::OthersHold && !words.empty())
+    throw JobError("gave up waiting for memory: " + words + ". Ask again once they have ended.");
   if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id))
     throw LoopRefusal(engine.failureText(id));
   throw JobError(engine.failureText(id));
