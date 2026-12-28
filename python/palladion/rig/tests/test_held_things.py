@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.animation.tests.golden import Evaluated
 from palladion.core.tests.test_order_and_skew import film, pld_ir  # noqa: F401  (fixtures)
 
 from ..reads import now
@@ -341,3 +342,46 @@ def test_a_place_on_a_thing_is_told_beside_another_scene() -> None:
         s.play(P.Act(g, {.8: {R: {"at": (-1.0, 2.4), "with": tuple(end), "aims": "down"}}}))
         assert np.allclose(at(pen), (-1.0, 2.65), atol=2e-3)
         kept.append((s, g, pen))
+
+
+@pytest.mark.parametrize("to", ["a joint", "a part"])
+def test_a_hat_attached_to_a_figure_goes_by_its_acts(to, pld_ir, tmp_path) -> None:  # noqa: F811
+    """Its joints and parts follow values, and an act changes nothing but those."""
+    s, g = P.Scene(fps=FPS), girl()
+    face, hat = P.Circle(.4).move_to((0, 3.9, 0)), P.Square(.3, key="hat").move_to((.1, 4.5, 0))
+    g.add(face, on="head")
+    s.add(g, hat)
+    s.wait(.1)
+    hat.attach_to(g["head"] if to == "a joint" else face)
+    s.play(P.Act(g, {.4: {"head": .5, "body": -.2}}))
+    s.play(P.Act(g, {.4: {"head": -.3}}), g.animate.shift((.7, 0, 0)))
+    says = hat.get_center()[:2]
+    assert np.linalg.norm(says - (.8, 4.5)) > .1  # not where the shift alone would have it
+    hat.detach()
+    s.play(P.Act(g, {.4: {"head": .4}}))
+    s.wait(.1)
+    assert np.allclose(hat.get_center()[:2], says, atol=1e-6)
+    x, y, angle, *_ = frames(s, tmp_path, pld_ir, "hat")[-1, 0]
+    assert np.allclose((x, y) + np.array(turn((.1, 4.5), angle)), says, atol=2e-3)
+
+
+def test_what_took_the_place_of_a_part_goes_on_with_the_figure(pld_ir, tmp_path) -> None:  # noqa: F811
+    """An act says values, whoever follows them: the star that stands for the face goes where that would have gone, as the patch does that lay with it."""
+    s, g = P.Scene(fps=FPS), girl()
+    face, patch, star = (P.Square(.4, key=key).move_to((0, 3.9, 0)) for key in ("face", "patch", "star"))
+    g.add(face, on="head")
+    g.add(patch, on="head")
+    s.add(g)
+    s.play(P.Act(g, {.4: {"head": .4}}))
+    s.wait(.4)
+    star.move_to(face)
+    s.play(P.ReplacementTransform(face, star), run_time=.2)
+    s.play(P.Act(g, {.4: {"head": -.3, "body": .2}}))
+    s.play(g.animate.shift((.7, 0, 0)), run_time=.2)
+    s.wait(.1)
+    ev, last = Evaluated(pld_ir, s, tmp_path), []
+    for k in range(round(1 * FPS) + 1, len(ev.frames)):
+        at = [(q.min(0) + q.max(0)) / 2 for name in ("star", "patch") for q in (np.asarray(ev.points(name, k))[:, :2],)]
+        assert np.allclose(*at, atol=2e-3), k
+        last.append(at[0])
+    assert np.linalg.norm(last[-1] - last[0]) > .5  # and it did go

@@ -106,8 +106,8 @@ Steps 1 to 3 are independent of each other, and 4 waits only for its number.
 |---|---|
 | 1 to 3, the package's half of 4, overlapping moves, and rule 8 | On `main` with the 50th (#980) |
 | 4, the words for authors | On `main`: layouts whose lines go along with what moves (51st), the lean by any turn, stretch and mirror, and order by a named object (52nd) |
-| 5 | On `main` with the 52nd, with [its page](2026-12-24-c3-change-of-shape.md). One record of what an object is made of since a change, which film and script both read, is built for the 54th (`c3/one-answer`) |
-| 6 | Built on `c3/core-members` with `attach_to`, for the 54th |
+| 5 | On `main` with the 52nd, with [its page](2026-12-24-c3-change-of-shape.md). One record of what an object is made of since a change, which film and script both read, is built for the 54th (`c3/one-answer`): it is in `c3/row-53b`, the 54th's row |
+| 6 | Built on `c3/core-members` with `attach_to` and `detach`, for the 54th, in `c3/row-53b`: [its page](2026-12-24-c3-members-and-presence.md) |
 | `frames_held` and a time of its own | In the 51st (`C2-rigs`, #994) |
 
 **Next in this part: an edit says what it is when it is made.** Today `x.animate.scale(2).shift(UP)` records what it does to the object's points or numbers, and the code that joins overlapping moves finds out what kind of move that was by trying it on numbers. Recorded as a map about a point, a displacement or a place to reach, the trying goes, and with it the refusals that exist only because the trial can't tell. It follows step 5, which changes the same records.

@@ -22,6 +22,7 @@ struct Ways {
     float width;
     float under;      // Smith's sum for the eye
     float mirrored;   // the share of the ways that are taken by the lobe; the others lie as the cosine does
+    float widest(float by) { return width; }
 };
 float smithSum(float width, float z) { return .5 * sqrt(1.0 + width * width * max(1.0 / (z * z) - 1.0, 0.0)) - .5; }
 Ways waysOf(Scattering s, Lobe lobe) {

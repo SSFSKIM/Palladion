@@ -67,7 +67,9 @@ struct MirrorFrame {
   U keeps;
   float asks, cell_least;
   float quiet;
-  U stops, pad[2];
+  U stops;
+  float past;
+  U pad;
 };
 static_assert(sizeof(MirrorFrame) == 256);
 struct MirrorTable {
@@ -200,9 +202,10 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
         if (n.kind == kMirrorRays)
           for (U e = 0; e < n.inputs[Told].size(); ++e) p.uses.push_back({SlotRef::input(Told, std::int32_t(e)), Read, cs});
         break;
-      case SettleFirst: of(Tiles, Read, indirect), of(Rays, Read), of(Stops, Read), of(Marks, ReadWrite); break;
-      case SettleOwn: of(Own, Read, indirect), of(Stops, Read), of(Marks, ReadWrite); break;
-      case SettleMark: of(Tiles, Read, indirect), of(Stops, Read), of(Marks, ReadWrite); break;
+      // One entry for the three: what one of them reads, all have.
+      case SettleFirst: case SettleOwn: case SettleMark:
+        of(Own, Read, pass == SettleOwn ? indirect : cs), of(Tiles, Read, pass == SettleOwn ? cs : indirect), of(Stops, Read), of(Marks, ReadWrite);
+        break;
       case Keep: of(News, Read, indirect), of(Marks, Read), of(Stops, Read), of(Own, ReadWrite), keeps(ReadWrite); break;
       case FirstLit: of(Tiles, Read, indirect), of(Rays, ReadWrite), keeps(Read), had(); break;
       case OwnLit: of(Own, Read, indirect), of(More, Write), keeps(Read), had(); break;
@@ -334,7 +337,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = U(kept_bytes(c) / kCell), f.cell_step = .5f, f.keeps = 4, f.cell_least = 1, f.quiet = .015f, f.stops = kStops, f.asks = asks_first(n) ? 4.f : 0.f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
+  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = U(kept_bytes(c) / kCell), f.cell_step = .5f, f.keeps = 4, f.cell_least = 1, f.quiet = .015f, f.stops = kStops, f.past = 1, f.asks = asks_first(n) ? 4.f : 0.f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
   f.overs = f.grid > 1 ? 4 : 5, f.turns = .5f, f.found = .5f, f.bent = .5f, f.dulls = .5f, f.chance = 2, f.far = .02f, f.slack = .5f, f.patches = 3, f.alike = 3;
   f.turn = makes_record(n) ? n.params[kSet].u : 0, f.records = makes_record(n) ? 0 : U(n.inputs[Told].size() + n.inputs[Others].size());
   f.set = set_of(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)]);

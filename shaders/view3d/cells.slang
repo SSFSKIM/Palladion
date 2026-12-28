@@ -101,8 +101,8 @@ extension Cells {
         }
         InterlockedAdd(marks[0], 1u);
     }
-    // Once all have marked. A ticket that nobody left anything at says what lay there before: no cell's rank is of that, but for one
-    // of an earlier turn, which has its light.
+    // Once all have marked. A ticket that nobody left anything at says what lay there before: a cell of this turn has the rank of that only
+    // where it is the very same stop.
     void settle(uint ticket) {
         const CellStop s = stops[ticket];
         if (s.place < size && marks[kCellsHead + size + s.place] == rankOf(s)) InterlockedMax(marks[kCellsHead + 2u * size + s.place], ticket + 1u);

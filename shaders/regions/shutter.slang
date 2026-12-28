@@ -734,9 +734,8 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     Read all = reading();
     across = 0.0, down = 0.0, shows = false, bare = true;
     float3 first = float3(0);
-    // Row after row: with all sixteen texels waited for at once the kernels take longer.
-    [loop] for (uint row = 0; row < 4u; ++row) [ForceUnroll] for (uint col = 0; col < 4u; ++col) {
-        const uint j = 4u * row + col;
+    // All sixteen are asked for before the first is waited for: row after row is faster at 1080p, but takes half as long again at 2160p.
+    for (uint j = 0; j < 16u; ++j) {
         float4 a;
         float3 b;
         if (from.read<layered, false>(texel(q, j), 0u, a, b)) bare = false;

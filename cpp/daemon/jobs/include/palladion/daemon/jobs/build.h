@@ -11,7 +11,8 @@
 //   moving_stage                                       K1
 //   the simulations (src/bakes.h)                      here: P3's, what of them is worked out (the `bake` job does)
 //   the shaders (src/shader_stage.h)                   here: C12 N6's compile, beside all of the above
-//   light_stage                                        K1, which asks the shaders what things look like
+//   light_stage                                        K1; it asks the shaders what things look like: here (src/shader_answers.cpp and
+//                                                      shader_stage.cpp's says())
 //   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
 //   the shaders' check                                 here: each run on what the finished scene gives it
@@ -94,6 +95,7 @@ struct BlobEntry {
   std::string id;           // "sha256:<64 hex>", as C6 names blobs
   std::uint64_t size = 0;   // as the package states it; 0 is a size not stated
   std::string role;         // the package's non-semantic label ("narration", ...)
+  std::string name;         // what the script calls it, where the package says so (a picture's file)
   bool present = false;     // a file at its store path
   std::uint64_t stored = 0; // the stored file's size, when present
 };

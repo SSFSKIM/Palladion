@@ -32,6 +32,7 @@ Module layered(const Module& images) {
       {sky::shaders::mirror_materials_images(), sky::shaders::mirror_materials_layers()},
       {sky::shaders::mirror_materials_glass_images(), sky::shaders::mirror_materials_glass_layers()},
       {traced::shaders::traced_images(), traced::shaders::traced_layers()}, {traced::shaders::traced_glass_images(), traced::shaders::traced_glass_layers()},
+      {traced::shaders::traced_asks_images(), traced::shaders::traced_asks_layers()},
   });
   const auto it = std::ranges::find(pairs, images, [](const auto& p) { return p[0]; });
   return it == pairs.end() ? images : (*it)[1];

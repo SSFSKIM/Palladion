@@ -52,6 +52,9 @@ struct LayerWays {
     Lobe fibres;
     float under, coated;   // what each of the two gets
     float2 taken;          // the shares of the ways taken by the own gloss and by the coat; the others lie as the cosine does
+    property float mirrored { get { return taken.x + taken.y; } }
+    property float3x3 axes { get { return own.axes; } }
+    float widest(float by) { return by < taken.x ? max(own.width.x, own.width.y) : max(coat.width.x, coat.width.y); }  // of what sends the way that `taken` has for it
 };
 LayerWays waysOf(Over over, Scattering s, Lobe lobe) {
     LayerWays o;

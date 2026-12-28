@@ -42,3 +42,7 @@ set_target_properties(pld-sky-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE
 add_executable(pld-lit-count tests/count_main.cpp)
 target_link_libraries(pld-lit-count PRIVATE pld_render_sky pld_render_shadows pld_package_source pld_exprnodes_layout)
 set_target_properties(pld-lit-count PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# Once more with no GPU, for what the layer refuses to push.
+foreach(suite sky_frames mirror copies_frames shapes_frames)
+  pld_pushes_test(pld_render_${suite})
+endforeach()
