@@ -240,11 +240,11 @@ def by_content(kind: str, key: str, make):
     return result
 
 
-def each_by_content(kind: str, keys: list[str], make, sizes: list[int] | None = None, *, keeps: bool = True):
+def each_by_content(kind: str, keys: list[str], make, sizes: list[int] | None = None, *, keeps: bool = True, of: list | None = None):
     """`by_content` for several keys, all different: yields each one's place in the list and its result, those that are kept first.
     `make(places)` gives at once what isn't, of `sizes` that together are at most _AT_ONCE. What doesn't fit into the store beside
     the others of the list isn't kept: written, it would push those out, and be pushed out itself, at every run. Without `keeps`
-    none is."""
+    none is. `of`: what each is made from; those of one thing are made at once, and its size counts once."""
     from .store import Packed, holds
 
     checks, kept, missing, room, wrote = os.environ.get("PALLADION_CACHED") == "check", None, [], 0.0, False
@@ -285,11 +285,15 @@ def each_by_content(kind: str, keys: list[str], make, sizes: list[int] | None = 
             yield k, found[1]
             found = None  # not held while others are made
     try:
-        while missing:
+        alike: dict = {}
+        for k in missing:
+            alike.setdefault(k if of is None else of[k], []).append(k)
+        waiting = list(alike.values())
+        while waiting:
             some, size = [], 0
-            while missing and (not some or size + (sizes[missing[0]] if sizes else 0) <= _AT_ONCE):
-                size += sizes[missing[0]] if sizes else 0
-                some.append(missing.pop(0))
+            while waiting and (not some or size + (sizes[waiting[0][0]] if sizes else 0) <= _AT_ONCE):
+                size += sizes[waiting[0][0]] if sizes else 0
+                some += waiting.pop(0)
             began = time.perf_counter()
             made = list(make(some))
             if len(made) != len(some):
@@ -355,6 +359,22 @@ def _store(f=None):
     if home not in _stores:
         _stores[home] = Store(Roots.for_project(_project_root(home)).cache / "results")
     return _stores[home]
+
+
+def kept_by(kind: str, by: tuple, make, *files):
+    """`by_content` of numbers and arrays: `by`, all that `make()` works from, whose text tells it apart and whose arrays are told by their bytes, and the
+    text of `files`, the modules that make it."""
+    import hashlib
+
+    import numpy as np
+    import scipy
+
+    name = hashlib.sha256(f"{np.__version__} {scipy.__version__} ".encode())
+    for f in files:
+        name.update(Path(f).read_bytes())
+    for v in by:
+        name.update(f"{v.dtype} {v.shape} ".encode() + v.tobytes() if isinstance(v, np.ndarray) else repr(v).encode() + b"|")
+    return by_content(kind, name.hexdigest()[:40], make)
 
 
 # ------------------------------------------------------------------ what a function says and reaches for
