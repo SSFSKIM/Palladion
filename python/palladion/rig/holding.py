@@ -28,6 +28,7 @@ import itertools
 import math
 import sys
 import weakref
+import zlib
 from typing import Mapping
 
 import numpy as np
@@ -244,6 +245,11 @@ class When:
     def own(self, t: float) -> float:
         return (t - self.later) / self.slow
 
+    def told(self, second: float) -> float:
+        """The second of its ways at one of the play's, as the act is played (`Act._told_at`); less than 0 before it begins."""
+        own, act = self.own(second), self.act()
+        return own if own < 0 or not act.seconds else act._told_at(own / act.seconds)
+
     def beside(self, other: "When") -> bool:
         """Whether another act is in the same play and does what it does not before this one."""
         return other is not self and self.play is not None and other.play == self.play and other not in self.over
@@ -261,12 +267,20 @@ class When:
             self._beside[me] = sorted(its, key=lambda w: (w.later, len(w.act()._going)))
         return self._beside[me]
 
-    def goes_by(self, other: "When", what: str = "all", of=lambda control: True, near: float = 1e-7) -> None:
-        """It goes by what an act beside it does, and is worked out anew if the ways of those controls are found to go otherwise, by more than `near`. `what`: a name of `of`."""
+    def goes_by(self, other: "When", what: str, rate: int, of=lambda control: True, near: float = 1e-7) -> None:
+        """It goes by what an act beside it does, looked at `rate` times a second of the play, and is worked out anew if the ways of those controls are found to go otherwise then, by more than `near`. `what`: a name of `of`."""
         if (id(other), what) not in self._whom:
             self._whom.add((id(other), what))
-            ways = lambda a: [w for c, w in a._going.items() if of(c)]  # noqa: E731
-            self.asks(lambda: None if (a := other.act()) is None else [(other.later, other.slow), *(tuple(np.asarray(w(np.linspace(0.0, a._whole, 9)), float).tolist()) for w in ways(a))], near)
+            name = lambda c: float(zlib.crc32(f"{c[0]} {c[1] if isinstance(c[1], str) else c[1][0]}".encode()) % 9973)  # noqa: E731  a goal is another each time that its act is worked out
+
+            def does():
+                if (a := other.act()) is None:
+                    return None
+                t = np.array([other.told(k / rate) for k in range(math.ceil(other.seconds(a._whole) * rate) + 1)])
+                ways = {c: w for c, w in a._going.items() if of(c)}
+                return [t, tuple(map(name, ways)), *(np.asarray(w(np.clip(t, 0.0, a._whole)), float) for w in ways.values())]
+
+            self.asks(does, near)
 
     def anew(self) -> None:
         self._asked, self._whom, self._beside = [], set(), {}
@@ -277,7 +291,7 @@ class When:
             if (now_ := question()) is None or was is None:
                 if now_ is not was:
                     return True
-            elif len(now_) != len(was) or not np.allclose([v for p in now_ for v in p], [v for p in was for v in p], atol=near):
+            elif [*map(len, now_)] != [*map(len, was)] or not np.allclose([v for p in now_ for v in p], [v for p in was for v in p], atol=near):
                 return True
         return False
 

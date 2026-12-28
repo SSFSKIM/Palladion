@@ -116,6 +116,17 @@ def boxes(those, turn) -> list:
     return out
 
 
+def joined(those, near: float) -> list:
+    """Boxes that stand, `[(whose, the box)]`, by what hangs together: those of one owner of which a corner or an end's middle of either is in the other or no further off than `near`."""
+    ends = lambda box: box[0] + (numpy.concatenate([CORNERS, numpy.eye(3), -numpy.eye(3)]) * box[2]) @ box[1].T  # noqa: E731
+    out = []
+    for whose, box in those:
+        meets = lambda other, box=box: any((depth(ends(a), b, near)[0] > 0).any() for a, b in ((box, other), (other, box)))  # noqa: E731
+        with_ = [run for run in out if run[0] == whose and any(map(meets, run[1]))]
+        out = [run for run in out if not any(run is w for w in with_)] + [(whose, [*(b for _, run in with_ for b in run), box])]
+    return [run for _, run in out]
+
+
 class Solid:
     """A solid of the scene by its pieces, of which those that are near somewhere are taken for boxes (`boxes`)."""
 
@@ -223,4 +234,4 @@ def way_out(points, box, clear: float, beside):
     return None if most[k] == numpy.inf else turn[:, k % 3] * (most[k] if k < 3 else -most[k])
 
 
-__all__ = ["CLEAR", "GIVES", "InTheWayWarning", "RATE", "Moving", "Solid", "arm_in", "boxes", "depth", "goes_round", "nearest", "slices", "some", "still", "stretches", "way_out"]
+__all__ = ["CLEAR", "GIVES", "InTheWayWarning", "RATE", "Moving", "Solid", "arm_in", "boxes", "depth", "goes_round", "joined", "nearest", "slices", "some", "still", "stretches", "way_out"]

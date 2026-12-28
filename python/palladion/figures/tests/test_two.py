@@ -275,6 +275,90 @@ def test_who_walks_up_is_where_the_walk_has_them(file):  # noqa: F811
     assert who is boy and x[0] == pytest.approx(3, abs=.05) and x[-1] == pytest.approx(.6, abs=.05)
 
 
+def _in_the_film(s, tmp_path, pld_ir, name) -> np.ndarray:
+    return np.array([[float.fromhex(v) for v in r[name]["world"][12:15]] for r in values(s, tmp_path, pld_ir) if name in r])
+
+
+@pytest.mark.parametrize("does", ["walks", "turns, late and then fast"])
+def test_a_part_of_another_is_where_the_film_will_have_it(file, pld_ir, tmp_path, does):  # noqa: F811
+    """A hand that swings on a walk with no act beside, and a shoulder in an act that goes by a clock of its own; how a hanging arm swings after its body isn't foreseen."""
+    part, near = ("left hand", .045) if does == "walks" else ("left shoulder", .01)
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0).shift((3 if does == "walks" else .6, 0, 0))
+    s.add(girl, boy)
+    watched(his=boy[part])
+    his = P.Walk(boy, to=(.6, 0)) if does == "walks" else P.Act(boy, {1.0: {"chest": {"turn": .9}}, 2.0: {"chest": {"turn": 0}}}, run_time=2.4, rate_func=lambda t: t ** 3)
+    s.play(his, P.Act(girl, {1.0: {"right hand": {"at": (-.2, -.35, 1.1)}}}))
+    then = {}
+    for k in (2, 4, 6, 8, 10, 12, 14, 16):
+        with girl._others_as_at(k / stage.LOOKS_AT_OTHERS):
+            then[k] = boy._part_now(part)
+    p = _in_the_film(s, tmp_path, pld_ir, "his")
+    off = [float(np.linalg.norm(q - [np.interp(k / stage.LOOKS_AT_OTHERS * FPS, np.arange(len(p)), v) for v in p.T])) for k, q in then.items()]
+    assert max(off) < near, off
+
+
+def test_who_comes_from_far_is_in_the_way_by_the_time_he_is_there(file):  # noqa: F811
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0).shift((20, 0, 0))
+    _broad(boy)
+    s.add(girl, boy)
+    seen, was = [], stage.Figure._who_stands_about
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(stage.Figure, "_who_stands_about", lambda self, *a: seen.append(was(self, *a)) or seen[-1])
+        s.play(P.Walk(boy, to=(.6, 0)), P.Act(girl, {1.0: {"right hand": {"at": (-.2, -.35, 1.1)}}, 30.0: {"left hand": {"at": (.3, -.35, 1.1)}}}))
+    assert [who for who, _ in seen[-1]] == [boy]
+
+
+def test_an_arm_on_one_who_turns_is_foreseen_as_it_is_played(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0).shift((.42, -.05, 0))
+    _broad(boy)
+    s.add(girl, boy)
+    watched(hers=girl["left hand"])
+    goal, seen = {"at": boy["right shoulder"], "hold": 1}, []
+    was = stage._Clears.left
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(stage._Clears, "left", lambda self: seen.append((self.fine, self._looks("left hand")[2])) or was(self))
+        s.play(P.Act(boy, {1.0: {}, 2.0: {"chest": {"turn": .7}}}), P.Act(girl, {.9: {"left hand": goal}, 2.4: {"left hand": goal}}))
+    p = _in_the_film(s, tmp_path, pld_ir, "hers")
+    fine, wrist = seen[-1]
+    at = np.stack([np.interp(fine * FPS, np.arange(len(p)), v) for v in p.T], 1)
+    on = (fine > 1.0) & (fine < 2.4)
+    assert np.linalg.norm(p[int(2.4 * FPS)] - p[FPS]) > .04
+    off = np.linalg.norm(at - wrist, axis=1)[on].max()
+    assert off < .03, off
+
+
+def test_a_short_change_of_what_another_does_is_noticed():
+    """However long that one's act is."""
+    from palladion.rig import holding
+
+    class Way:
+        def __init__(self, bump):
+            self.bump = bump
+
+        def __call__(self, t):
+            return np.where(np.abs(t - 5.4) < .3, self.bump, 0.0)
+
+    class Does:
+        seconds = _whole = 16.0
+        _going = {("chest", "nod"): Way(0.0)}
+
+        def _told_at(self, share):
+            return share * self.seconds
+
+    does, one, other = Does(), holding.When(holding.Held), holding.When(holding.Held)
+    other.act = lambda: does
+    one.goes_by(other, "all", stage.LOOKS_AT_OTHERS)
+    assert not one.stale()
+    does._going = {("chest", "nod"): Way(.2)}
+    assert one.stale()
+    does._whole = 20.0
+    assert one.stale()
+    one.anew()
+    one.goes_by(other, "all", stage.LOOKS_AT_OTHERS)
+    does._going = {("chest", "tilt"): Way(.2)}
+    assert one.stale()
+
+
 def test_a_hand_comes_to_a_far_shoulder_round_the_back(file, pld_ir, tmp_path):  # noqa: F811
     """And not through the one whom it is laid on, neither as it comes nor as it goes."""
     deep = {}
