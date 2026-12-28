@@ -10,10 +10,9 @@ namespace palladion::render::world2d::parts {
 inline constexpr std::uint64_t kAppleGuess = 8;
 
 const FrameWorld& world_of(const void* frame);
-enum CopyPart : std::uint32_t { kCopyWords, kCopyCells };  // of a copy's form
 
-/// The addresses of the pass's uses from `first` on in its table (graph::PassTemplate::table), and behind them the handles
-/// of the cells of those that are copies; where that is.
+/// The addresses of the pass's uses from `first` on, or the handles of those that are copies, in its table
+/// (graph::PassTemplate::table); where that is.
 struct Copies {
   std::size_t from = 0, count = 0;  // from `first` on
 };

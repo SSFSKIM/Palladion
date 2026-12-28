@@ -35,16 +35,40 @@ float4 lightOf(float4 v, bool adding, float most) {
 }
 float4 halves4(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
 
-// Where a tile's word lies, of a picture's parts: null where it has none.
-uint* tileWord(uint partsAt, uint2 parts, uint first, int2 tile, uint side) {
-    if (any(tile < 0)) return nullptr;
-    const uint2 of = uint2(tile) / side;
-    if (any(of >= parts)) return nullptr;
-    uint4* part = (uint4*)(g.table + partsAt) + LAYER_PART_WORDS / 4 * (of.y * parts.x + of.x);
-    const uint4 where = part[0];
-    const uint2 own = uint2(tile) - where.xy;
-    if (any(own >= where.zw)) return nullptr;
-    return (uint*)g.products[first + part[1].x] + own.y * where.z + own.x;
+// What a tile of a lens's copy is (SEEN_SHOWS, SEEN_FINE, SEEN_HIDES) lies in one of its cells, in the lowest bits of the
+// halves of the three colours: a thousandth of that light at most. No other tile's group looks at that cell.
+static const uint kCopyWordAt = 8u;
+float4 withCopyWord(float4 v, uint word) {
+    const uint2 h = uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w));
+    return halves4(uint2((h.x & ~0x10001u) | ((word & SEEN_SHOWS) != 0u ? 1u : 0u) | ((word & SEEN_FINE) != 0u ? 0x10000u : 0u),
+                         (h.y & ~1u) | ((word & SEEN_HIDES) != 0u ? 1u : 0u)));
+}
+uint copyWord(float4 v) {
+    const uint2 h = uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w));
+    return ((h.x & 1u) != 0u ? SEEN_SHOWS : 0u) | ((h.x & 0x10000u) != 0u ? SEEN_FINE : 0u) | ((h.y & 1u) != 0u ? SEEN_HIDES : 0u);
+}
+
+// Where a tile of a picture's parts lies: in which product, and there; or nowhere.
+struct PartTile {
+    bool there;
+    uint product, wide;
+    uint2 own;
+    __init(uint partsAt, uint2 parts, int2 tile, uint side) {
+        there = false, product = wide = 0u, own = uint2(0u);
+        if (any(tile < 0)) return;
+        const uint2 of = uint2(tile) / side;
+        if (any(of >= parts)) return;
+        uint4* part = (uint4*)(g.table + partsAt) + LAYER_PART_WORDS / 4 * (of.y * parts.x + of.x);
+        const uint4 where = part[0];
+        own = uint2(tile) - where.xy, wide = where.z, product = part[1].x;
+        there = all(own < where.zw);
+    }
+};
+// A kept picture's tile's word: null where it has none.
+uint* tileWord(uint partsAt, uint2 parts, int2 tile) {
+    const PartTile at = PartTile(partsAt, parts, tile, uint(LAYER_PART));
+    if (!at.there) return nullptr;
+    return (uint*)g.products[at.product] + at.own.y * at.wide + at.own.x;
 }
 
 // A tile's cells around p, for one of many reads of a layer that moves: the plain mean over a square along the cells' axes,

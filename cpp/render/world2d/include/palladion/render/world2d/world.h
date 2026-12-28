@@ -61,7 +61,7 @@ struct Copy {
   float most = 1;                        // WORLD_MOST
   std::uint32_t across() const { return place.across * COPY_TILE + 2; }  // cells, with those beside
   std::uint32_t down() const { return place.down * COPY_TILE + 2; }
-  std::uint64_t words() const { return place.tiles() + 2 * std::uint64_t(across()) * down(); }
+  std::uint64_t words() const { return 2 * std::uint64_t(across()) * down(); }
 };
 struct Disc {
   std::array<std::uint32_t, 2> reach{};
