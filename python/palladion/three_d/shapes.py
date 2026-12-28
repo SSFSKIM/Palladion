@@ -30,10 +30,12 @@ def sides_for(radius: float) -> int:
 
 class Shape(tuple):
     """`(points, triangles, normals)`, kept and shared, so never written to; `mesh` is it as the core takes it. `uvs`: u and
-    v for each point, where the shape has a place for an image; `closes`: whether u and v come round to where they began."""
+    v for each point, where the shape has a place for an image; `closes`: whether u and v come round to where they began;
+    `body`: whether it bounds a body."""
 
-    def __new__(cls, points, triangles, normals, uvs=None, closes=(False, False)):
+    def __new__(cls, points, triangles, normals, uvs=None, closes=(False, False), body=True):
         self = super().__new__(cls, (points, triangles, normals))
+        self.body = body
         self.closes = closes
         self.uvs = None if uvs is None else np.ascontiguousarray(uvs, np.float64).reshape(-1)
         if uvs is not None:
@@ -133,7 +135,7 @@ def cone(n: int, base: bool = True):
     if base:
         shape = join(shape, turned([(0, -.5), (1, -.5)], [(0, -1), (0, -1)], n))
         uvs = np.vstack([uvs, _wrapped([(0, -1), (1, -1)], n)])
-    return Shape(*shape, uvs, (True, False))
+    return Shape(*shape, uvs, (True, False), base)
 
 
 @functools.lru_cache(64)
@@ -141,7 +143,7 @@ def standing(make, n: int):
     """A cylinder's or a cone's mesh whose middle, here its foot, is the origin: a line drawn on from its start."""
     shape = make(n)
     points, triangles, normals = shape
-    return Shape(points + (0.0, 0.0, 0.5), triangles, normals, shape.uvs, shape.closes)
+    return Shape(points + (0.0, 0.0, 0.5), triangles, normals, shape.uvs, shape.closes, shape.body)
 
 
 @functools.lru_cache(64)
@@ -237,13 +239,14 @@ def extruded(pieces: list, height: float, bevel: float, steps: int) -> Shape:
         rows = [(0.0, 0.0, 1.0, 0.0), (0.0, height, 1.0, 0.0)]
     parts = []
     for piece in pieces:
-        ends = [outlines.inset(line, bevel) if bevel else line.points for line in piece]
+        ways = [outlines.inwards(line) if bevel else None for line in piece]
+        ends = [outlines.inset(line, bevel, way) if bevel else line.points for line, way in zip(piece, ways)]
         found = _fill(ends, "it")
         flat = np.vstack(ends)
         for z, up in ((0.0, -1.0), (height, 1.0)):
             parts.append((np.column_stack([flat, np.full(len(flat), z)]), found if up > 0 else found[:, ::-1],
                           np.tile((0.0, 0.0, up), (len(flat), 1))))
-        for line in piece:
+        for line, way in zip(piece, ways):
             smooth = line.smooth()
             out = lambda t: np.stack([t[:, 1], -t[:, 0]], 1)  # noqa: E731
             arrive, leave = out(line.arrive), out(line.leave)
@@ -259,7 +262,7 @@ def extruded(pieces: list, height: float, bevel: float, steps: int) -> Shape:
             normal[goes] = np.where(smooth[:, None], both, leave)
             points, normals = [], []
             for by, z, a, up in rows:
-                q = (outlines.inset(line, by) if by else line.points)[at]
+                q = (outlines.inset(line, by, way) if by else line.points)[at]
                 points.append(np.column_stack([q, np.full(len(q), z)]))
                 normals.append(np.column_stack([a * normal, np.full(len(q), up)]))
             pairs = np.stack([goes, np.roll(comes, -1)], 1)

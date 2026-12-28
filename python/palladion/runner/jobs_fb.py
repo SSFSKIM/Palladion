@@ -118,8 +118,43 @@ class RenderSettings(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # RenderSettings
+    def MovingPlaces(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # RenderSettings
+    def Edges(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # RenderSettings
+    def LightSamples(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # RenderSettings
+    def Light(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # RenderSettings
+    def LightGrain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def RenderSettingsStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(13)
 
 def RenderSettingsAddPreset(builder, preset):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(preset), 0)
@@ -144,6 +179,21 @@ def RenderSettingsAddLook(builder, look):
 
 def RenderSettingsAddOutputTransform(builder, outputTransform):
     builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(outputTransform), 0)
+
+def RenderSettingsAddMovingPlaces(builder, movingPlaces):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(movingPlaces), 0)
+
+def RenderSettingsAddEdges(builder, edges):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(edges), 0)
+
+def RenderSettingsAddLightSamples(builder, lightSamples):
+    builder.PrependUint32Slot(10, lightSamples, 0)
+
+def RenderSettingsAddLight(builder, light):
+    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(light), 0)
+
+def RenderSettingsAddLightGrain(builder, lightGrain):
+    builder.PrependFloat32Slot(12, lightGrain, 0.0)
 
 def RenderSettingsEnd(builder):
     return builder.EndObject()
@@ -428,6 +478,112 @@ def StageTimeEnd(builder):
 
 
 
+class BakeProgress(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = BakeProgress()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsBakeProgress(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # BakeProgress
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # BakeProgress
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # BakeProgress
+    def Called(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # BakeProgress
+    def Done(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # BakeProgress
+    def Of(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # BakeProgress
+    def Begin(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # BakeProgress
+    def Step(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # BakeProgress
+    def Before(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # BakeProgress
+    def OwnTime(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def BakeProgressStart(builder):
+    builder.StartObject(8)
+
+def BakeProgressAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
+
+def BakeProgressAddCalled(builder, called):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(called), 0)
+
+def BakeProgressAddDone(builder, done):
+    builder.PrependUint32Slot(2, done, 0)
+
+def BakeProgressAddOf(builder, of):
+    builder.PrependUint32Slot(3, of, 0)
+
+def BakeProgressAddBegin(builder, begin):
+    builder.PrependInt64Slot(4, begin, 0)
+
+def BakeProgressAddStep(builder, step):
+    builder.PrependInt64Slot(5, step, 0)
+
+def BakeProgressAddBefore(builder, before):
+    builder.PrependUint32Slot(6, before, 0)
+
+def BakeProgressAddOwnTime(builder, ownTime):
+    builder.PrependBoolSlot(7, ownTime, 0)
+
+def BakeProgressEnd(builder):
+    return builder.EndObject()
+
+
+
 class BuildReply(object):
     __slots__ = ['_tab']
 
@@ -543,8 +699,32 @@ class BuildReply(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # BuildReply
+    def Bakes(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = BakeProgress()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # BuildReply
+    def BakesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # BuildReply
+    def BakesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        return o == 0
+
 def BuildReplyStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(12)
 
 def BuildReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -582,7 +762,228 @@ def BuildReplyAddWriteSeconds(builder, writeSeconds):
 def BuildReplyAddJobSeconds(builder, jobSeconds):
     builder.PrependFloat64Slot(10, jobSeconds, 0.0)
 
+def BuildReplyAddBakes(builder, bakes):
+    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(bakes), 0)
+
+def BuildReplyStartBakesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
 def BuildReplyEnd(builder):
+    return builder.EndObject()
+
+
+
+class BakeRequest(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = BakeRequest()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsBakeRequest(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # BakeRequest
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # BakeRequest
+    def JobsSchema(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # BakeRequest
+    def Package(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # BakeRequest
+    def PackageHash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # BakeRequest
+    def Until(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 9223372036854775807
+
+    # BakeRequest
+    def Seconds(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def BakeRequestStart(builder):
+    builder.StartObject(5)
+
+def BakeRequestAddJobsSchema(builder, jobsSchema):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
+
+def BakeRequestAddPackage(builder, package):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(package), 0)
+
+def BakeRequestAddPackageHash(builder, packageHash):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
+
+def BakeRequestAddUntil(builder, until):
+    builder.PrependInt64Slot(3, until, 9223372036854775807)
+
+def BakeRequestAddSeconds(builder, seconds):
+    builder.PrependFloat64Slot(4, seconds, 0.0)
+
+def BakeRequestEnd(builder):
+    return builder.EndObject()
+
+
+
+class BakeReply(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = BakeReply()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsBakeReply(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # BakeReply
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # BakeReply
+    def Outcome(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Outcome()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # BakeReply
+    def Bakes(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = BakeProgress()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # BakeReply
+    def BakesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # BakeReply
+    def BakesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # BakeReply
+    def Whole(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # BakeReply
+    def WorkedOut(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # BakeReply
+    def Repeated(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # BakeReply
+    def Differed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # BakeReply
+    def Device(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # BakeReply
+    def JobSeconds(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # BakeReply
+    def WaitsFor(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def BakeReplyStart(builder):
+    builder.StartObject(9)
+
+def BakeReplyAddOutcome(builder, outcome):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
+
+def BakeReplyAddBakes(builder, bakes):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(bakes), 0)
+
+def BakeReplyStartBakesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def BakeReplyAddWhole(builder, whole):
+    builder.PrependBoolSlot(2, whole, 0)
+
+def BakeReplyAddWorkedOut(builder, workedOut):
+    builder.PrependUint32Slot(3, workedOut, 0)
+
+def BakeReplyAddRepeated(builder, repeated):
+    builder.PrependUint32Slot(4, repeated, 0)
+
+def BakeReplyAddDiffered(builder, differed):
+    builder.PrependUint32Slot(5, differed, 0)
+
+def BakeReplyAddDevice(builder, device):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(device), 0)
+
+def BakeReplyAddJobSeconds(builder, jobSeconds):
+    builder.PrependFloat64Slot(7, jobSeconds, 0.0)
+
+def BakeReplyAddWaitsFor(builder, waitsFor):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(waitsFor), 0)
+
+def BakeReplyEnd(builder):
     return builder.EndObject()
 
 
@@ -865,8 +1266,22 @@ class RenderReply(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # RenderReply
+    def LightGrain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # RenderReply
+    def LightSamples(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def RenderReplyStart(builder):
-    builder.StartObject(15)
+    builder.StartObject(17)
 
 def RenderReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -912,6 +1327,12 @@ def RenderReplyAddCacheErrors(builder, cacheErrors):
 
 def RenderReplyAddJobSeconds(builder, jobSeconds):
     builder.PrependFloat64Slot(14, jobSeconds, 0.0)
+
+def RenderReplyAddLightGrain(builder, lightGrain):
+    builder.PrependFloat32Slot(15, lightGrain, 0.0)
+
+def RenderReplyAddLightSamples(builder, lightSamples):
+    builder.PrependFloat32Slot(16, lightSamples, 0.0)
 
 def RenderReplyEnd(builder):
     return builder.EndObject()
@@ -1044,8 +1465,15 @@ class SheetPart(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # SheetPart
+    def NewRow(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def SheetPartStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def SheetPartAddPackage(builder, package):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(package), 0)
@@ -1076,6 +1504,9 @@ def SheetPartAddMixed(builder, mixed):
 
 def SheetPartStartMixedVector(builder, numElems):
     return builder.StartVector(48, numElems, 8)
+
+def SheetPartAddNewRow(builder, newRow):
+    builder.PrependBoolSlot(6, newRow, 0)
 
 def SheetPartEnd(builder):
     return builder.EndObject()
@@ -1418,8 +1849,22 @@ class SheetReply(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # SheetReply
+    def LightGrain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # SheetReply
+    def LightSamples(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def SheetReplyStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(11)
 
 def SheetReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -1450,6 +1895,12 @@ def SheetReplyAddJobSeconds(builder, jobSeconds):
 
 def SheetReplyAddRenderer(builder, renderer):
     builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
+
+def SheetReplyAddLightGrain(builder, lightGrain):
+    builder.PrependFloat32Slot(9, lightGrain, 0.0)
+
+def SheetReplyAddLightSamples(builder, lightSamples):
+    builder.PrependFloat32Slot(10, lightSamples, 0.0)
 
 def SheetReplyEnd(builder):
     return builder.EndObject()
@@ -1857,6 +2308,104 @@ def KeysReplyEnd(builder):
 
 
 
+class AloneArea(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 16
+
+    # AloneArea
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # AloneArea
+    def Left(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # AloneArea
+    def Top(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # AloneArea
+    def Right(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # AloneArea
+    def Bottom(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(12))
+
+def CreateAloneArea(builder, left, top, right, bottom):
+    builder.Prep(4, 16)
+    builder.PrependFloat32(bottom)
+    builder.PrependFloat32(right)
+    builder.PrependFloat32(top)
+    builder.PrependFloat32(left)
+    return builder.Offset()
+
+
+class AloneFrame(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = AloneFrame()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsAloneFrame(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # AloneFrame
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # AloneFrame
+    def Frame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # AloneFrame
+    def Beside(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # AloneFrame
+    def Area(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = AloneArea()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # AloneFrame
+    def Called(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def AloneFrameStart(builder):
+    builder.StartObject(4)
+
+def AloneFrameAddFrame(builder, frame):
+    builder.PrependInt64Slot(0, frame, 0)
+
+def AloneFrameAddBeside(builder, beside):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(beside), 0)
+
+def AloneFrameAddArea(builder, area):
+    builder.PrependStructSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(area), 0)
+
+def AloneFrameAddCalled(builder, called):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(called), 0)
+
+def AloneFrameEnd(builder):
+    return builder.EndObject()
+
+
+
 class LintRequest(object):
     __slots__ = ['_tab']
 
@@ -1896,8 +2445,32 @@ class LintRequest(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # LintRequest
+    def Alone(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = AloneFrame()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LintRequest
+    def AloneLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LintRequest
+    def AloneIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
 def LintRequestStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def LintRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -1907,6 +2480,12 @@ def LintRequestAddPackage(builder, package):
 
 def LintRequestAddPackageHash(builder, packageHash):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
+
+def LintRequestAddAlone(builder, alone):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(alone), 0)
+
+def LintRequestStartAloneVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def LintRequestEnd(builder):
     return builder.EndObject()
@@ -3042,407 +3621,6 @@ def MeterReplyEnd(builder):
 
 
 
-class EncodeRequest(object):
-    __slots__ = ['_tab']
-
-    @classmethod
-    def GetRootAs(cls, buf, offset=0):
-        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
-        x = EncodeRequest()
-        x.Init(buf, n + offset)
-        return x
-
-    @classmethod
-    def GetRootAsEncodeRequest(cls, buf, offset=0):
-        """This method is deprecated. Please switch to GetRootAs."""
-        return cls.GetRootAs(buf, offset)
-    # EncodeRequest
-    def Init(self, buf, pos):
-        self._tab = flatbuffers.table.Table(buf, pos)
-
-    # EncodeRequest
-    def JobsSchema(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # EncodeRequest
-    def Package(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # EncodeRequest
-    def PackageHash(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # EncodeRequest
-    def Settings(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
-        if o != 0:
-            x = self._tab.Indirect(o + self._tab.Pos)
-            obj = RenderSettings()
-            obj.Init(self._tab.Bytes, x)
-            return obj
-        return None
-
-    # EncodeRequest
-    def Out(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # EncodeRequest
-    def Sink(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # EncodeRequest
-    def Frames(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
-        if o != 0:
-            a = self._tab.Vector(o)
-            return self._tab.Get(flatbuffers.number_types.Int64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
-        return 0
-
-    # EncodeRequest
-    def FramesAsNumpy(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
-        if o != 0:
-            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int64Flags, o)
-        return 0
-
-    # EncodeRequest
-    def FramesLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
-        if o != 0:
-            return self._tab.VectorLen(o)
-        return 0
-
-    # EncodeRequest
-    def FramesIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
-        return o == 0
-
-    # EncodeRequest
-    def Cache(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
-        if o != 0:
-            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
-        return True
-
-    # EncodeRequest
-    def CacheWrite(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
-        if o != 0:
-            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
-        return False
-
-def EncodeRequestStart(builder):
-    builder.StartObject(9)
-
-def EncodeRequestAddJobsSchema(builder, jobsSchema):
-    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
-
-def EncodeRequestAddPackage(builder, package):
-    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(package), 0)
-
-def EncodeRequestAddPackageHash(builder, packageHash):
-    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
-
-def EncodeRequestAddSettings(builder, settings):
-    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(settings), 0)
-
-def EncodeRequestAddOut(builder, out):
-    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(out), 0)
-
-def EncodeRequestAddSink(builder, sink):
-    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(sink), 0)
-
-def EncodeRequestAddFrames(builder, frames):
-    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(frames), 0)
-
-def EncodeRequestStartFramesVector(builder, numElems):
-    return builder.StartVector(8, numElems, 8)
-
-def EncodeRequestAddCache(builder, cache):
-    builder.PrependBoolSlot(7, cache, 1)
-
-def EncodeRequestAddCacheWrite(builder, cacheWrite):
-    builder.PrependBoolSlot(8, cacheWrite, 0)
-
-def EncodeRequestEnd(builder):
-    return builder.EndObject()
-
-
-
-class EncodeReply(object):
-    __slots__ = ['_tab']
-
-    @classmethod
-    def GetRootAs(cls, buf, offset=0):
-        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
-        x = EncodeReply()
-        x.Init(buf, n + offset)
-        return x
-
-    @classmethod
-    def GetRootAsEncodeReply(cls, buf, offset=0):
-        """This method is deprecated. Please switch to GetRootAs."""
-        return cls.GetRootAs(buf, offset)
-    # EncodeReply
-    def Init(self, buf, pos):
-        self._tab = flatbuffers.table.Table(buf, pos)
-
-    # EncodeReply
-    def Outcome(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
-        if o != 0:
-            x = self._tab.Indirect(o + self._tab.Pos)
-            obj = Outcome()
-            obj.Init(self._tab.Bytes, x)
-            return obj
-        return None
-
-    # EncodeReply
-    def Out(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # EncodeReply
-    def Sink(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # EncodeReply
-    def Frames(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def Rendered(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def Reused(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def Cached(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def Width(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def Height(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def RateNum(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def RateDen(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def BitstreamBytes(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def SinkCpuFrameBytes(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def FrameBytesReadOnCpu(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def HostBarriers(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def Readbacks(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def RenderEpoch(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # EncodeReply
-    def PresetKey(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # EncodeReply
-    def Device(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # EncodeReply
-    def TypesetCalls(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def BackendErrors(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(44))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
-        return 0
-
-    # EncodeReply
-    def JobSeconds(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(46))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
-        return 0.0
-
-    # EncodeReply
-    def CacheReadbackBytes(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(48))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
-
-def EncodeReplyStart(builder):
-    builder.StartObject(23)
-
-def EncodeReplyAddOutcome(builder, outcome):
-    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
-
-def EncodeReplyAddOut(builder, out):
-    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(out), 0)
-
-def EncodeReplyAddSink(builder, sink):
-    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(sink), 0)
-
-def EncodeReplyAddFrames(builder, frames):
-    builder.PrependUint64Slot(3, frames, 0)
-
-def EncodeReplyAddRendered(builder, rendered):
-    builder.PrependUint64Slot(4, rendered, 0)
-
-def EncodeReplyAddReused(builder, reused):
-    builder.PrependUint64Slot(5, reused, 0)
-
-def EncodeReplyAddCached(builder, cached):
-    builder.PrependUint64Slot(6, cached, 0)
-
-def EncodeReplyAddWidth(builder, width):
-    builder.PrependUint32Slot(7, width, 0)
-
-def EncodeReplyAddHeight(builder, height):
-    builder.PrependUint32Slot(8, height, 0)
-
-def EncodeReplyAddRateNum(builder, rateNum):
-    builder.PrependUint32Slot(9, rateNum, 0)
-
-def EncodeReplyAddRateDen(builder, rateDen):
-    builder.PrependUint32Slot(10, rateDen, 0)
-
-def EncodeReplyAddBitstreamBytes(builder, bitstreamBytes):
-    builder.PrependUint64Slot(11, bitstreamBytes, 0)
-
-def EncodeReplyAddSinkCpuFrameBytes(builder, sinkCpuFrameBytes):
-    builder.PrependUint64Slot(12, sinkCpuFrameBytes, 0)
-
-def EncodeReplyAddFrameBytesReadOnCpu(builder, frameBytesReadOnCpu):
-    builder.PrependUint64Slot(13, frameBytesReadOnCpu, 0)
-
-def EncodeReplyAddHostBarriers(builder, hostBarriers):
-    builder.PrependUint64Slot(14, hostBarriers, 0)
-
-def EncodeReplyAddReadbacks(builder, readbacks):
-    builder.PrependUint64Slot(15, readbacks, 0)
-
-def EncodeReplyAddRenderEpoch(builder, renderEpoch):
-    builder.PrependUOffsetTRelativeSlot(16, flatbuffers.number_types.UOffsetTFlags.py_type(renderEpoch), 0)
-
-def EncodeReplyAddPresetKey(builder, presetKey):
-    builder.PrependUOffsetTRelativeSlot(17, flatbuffers.number_types.UOffsetTFlags.py_type(presetKey), 0)
-
-def EncodeReplyAddDevice(builder, device):
-    builder.PrependUOffsetTRelativeSlot(18, flatbuffers.number_types.UOffsetTFlags.py_type(device), 0)
-
-def EncodeReplyAddTypesetCalls(builder, typesetCalls):
-    builder.PrependUint64Slot(19, typesetCalls, 0)
-
-def EncodeReplyAddBackendErrors(builder, backendErrors):
-    builder.PrependUint32Slot(20, backendErrors, 0)
-
-def EncodeReplyAddJobSeconds(builder, jobSeconds):
-    builder.PrependFloat64Slot(21, jobSeconds, 0.0)
-
-def EncodeReplyAddCacheReadbackBytes(builder, cacheReadbackBytes):
-    builder.PrependUint64Slot(22, cacheReadbackBytes, 0)
-
-def EncodeReplyEnd(builder):
-    return builder.EndObject()
-
-
-
 class FrameRequest(object):
     __slots__ = ['_tab']
 
@@ -3721,8 +3899,22 @@ class FrameReply(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # FrameReply
+    def LightGrain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FrameReply
+    def LightSamples(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def FrameReplyStart(builder):
-    builder.StartObject(15)
+    builder.StartObject(17)
 
 def FrameReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -3768,6 +3960,12 @@ def FrameReplyAddJobSeconds(builder, jobSeconds):
 
 def FrameReplyAddRenderer(builder, renderer):
     builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
+
+def FrameReplyAddLightGrain(builder, lightGrain):
+    builder.PrependFloat32Slot(15, lightGrain, 0.0)
+
+def FrameReplyAddLightSamples(builder, lightSamples):
+    builder.PrependFloat32Slot(16, lightSamples, 0.0)
 
 def FrameReplyEnd(builder):
     return builder.EndObject()
@@ -4355,6 +4553,339 @@ def StoryboardReplyAddJobSeconds(builder, jobSeconds):
     builder.PrependFloat64Slot(4, jobSeconds, 0.0)
 
 def StoryboardReplyEnd(builder):
+    return builder.EndObject()
+
+
+
+class MotionRequest(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = MotionRequest()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsMotionRequest(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # MotionRequest
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # MotionRequest
+    def JobsSchema(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # MotionRequest
+    def Package(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # MotionRequest
+    def PackageHash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # MotionRequest
+    def FirstFrame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # MotionRequest
+    def LastFrame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return -1
+
+def MotionRequestStart(builder):
+    builder.StartObject(5)
+
+def MotionRequestAddJobsSchema(builder, jobsSchema):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
+
+def MotionRequestAddPackage(builder, package):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(package), 0)
+
+def MotionRequestAddPackageHash(builder, packageHash):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
+
+def MotionRequestAddFirstFrame(builder, firstFrame):
+    builder.PrependInt64Slot(3, firstFrame, 0)
+
+def MotionRequestAddLastFrame(builder, lastFrame):
+    builder.PrependInt64Slot(4, lastFrame, -1)
+
+def MotionRequestEnd(builder):
+    return builder.EndObject()
+
+
+
+class MotionPart(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = MotionPart()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsMotionPart(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # MotionPart
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # MotionPart
+    def Name(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # MotionPart
+    def Where(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def MotionPartStart(builder):
+    builder.StartObject(2)
+
+def MotionPartAddName(builder, name):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
+
+def MotionPartAddWhere(builder, where):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(where), 0)
+
+def MotionPartEnd(builder):
+    return builder.EndObject()
+
+
+
+class MotionReply(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = MotionReply()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsMotionReply(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # MotionReply
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # MotionReply
+    def Outcome(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Outcome()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # MotionReply
+    def Frames(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # MotionReply
+    def FramesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int64Flags, o)
+        return 0
+
+    # MotionReply
+    def FramesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MotionReply
+    def FramesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # MotionReply
+    def Picture(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # MotionReply
+    def PictureAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # MotionReply
+    def PictureLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MotionReply
+    def PictureIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # MotionReply
+    def Part(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # MotionReply
+    def PartAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # MotionReply
+    def PartLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MotionReply
+    def PartIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+    # MotionReply
+    def Which(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Int32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # MotionReply
+    def WhichAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int32Flags, o)
+        return 0
+
+    # MotionReply
+    def WhichLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MotionReply
+    def WhichIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
+    # MotionReply
+    def Parts(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = MotionPart()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # MotionReply
+    def PartsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MotionReply
+    def PartsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
+    # MotionReply
+    def JobSeconds(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def MotionReplyStart(builder):
+    builder.StartObject(7)
+
+def MotionReplyAddOutcome(builder, outcome):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
+
+def MotionReplyAddFrames(builder, frames):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(frames), 0)
+
+def MotionReplyStartFramesVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def MotionReplyAddPicture(builder, picture):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(picture), 0)
+
+def MotionReplyStartPictureVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def MotionReplyAddPart(builder, part):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(part), 0)
+
+def MotionReplyStartPartVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def MotionReplyAddWhich(builder, which):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(which), 0)
+
+def MotionReplyStartWhichVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def MotionReplyAddParts(builder, parts):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(parts), 0)
+
+def MotionReplyStartPartsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def MotionReplyAddJobSeconds(builder, jobSeconds):
+    builder.PrependFloat64Slot(6, jobSeconds, 0.0)
+
+def MotionReplyEnd(builder):
     return builder.EndObject()
 
 

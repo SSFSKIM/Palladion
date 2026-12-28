@@ -68,21 +68,24 @@ from palladion.compat import idioms
 from palladion.core import PLACING, ExprPath, Path
 from palladion.expr import Expr, lift
 from palladion.ir import schema_fb as fb
+from palladion.paint.gradients import Paint
+from palladion.paint.node import _MADE, go, goes_along, lay_anew
 from palladion.theme import constants as C
 from palladion.theme.colors import BLACK
 from palladion.theme.default import current_theme
 
-from . import guards
+from . import guards, turn_to
 from . import manim_math as mm
 from .frame import (Frame, Placed, Turned, add, add_column, affine_vector, hand, inverse, is_live, less, linear_of, map_rows,
-                    matrix_quaternion, moved_place, mul, numbers, tilts, unrounded)
+                    matrix_quaternion, moved_place, mul, numbers, stand_plain, tilts, unrounded)
 from .handle import Mobject, _guard_edit
-from .membership import is_item_group, member_read, owner_of, scene_affine, to_scene
+from .membership import alone, is_item_group, member_read, owner_of, scene_affine, to_scene
 from .placement import _stack
 from . import stepping as _stepping
 from .stepping import CALL
+from .style import _paint_color
 from .vector import VectorFamily
-from .values import Static, Vector, all_numbers, as_point, fold, is_expr, objects, pack, point, split_constant, static
+from .values import _NUMBERS, Static, Vector, all_numbers, as_point, fold, is_expr, objects, pack, point, split_constant, static
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -217,6 +220,11 @@ def closed_corners(groups) -> np.ndarray | None:
     return straight(starts, starts[after], object if values else float)
 
 
+def _turns(L) -> bool:
+    """Whether an edit by numbers in the picture's plane, an author's, does more than size what is upright."""
+    return not (_MADE[0] or is_live(*L.reshape(-1)) or tilts(L) or L[0, 0] > 0 and L[1, 1] > 0 and L[0, 1] == L[1, 0] == 0)
+
+
 def _mixes_z(L) -> bool:
     """Whether a linear map's x or y takes anything from z."""
     return any(isinstance(fold(L[i, 2]), Expr) or fold(L[i, 2]) != 0 for i in (0, 1))
@@ -237,7 +245,7 @@ def _brief(e) -> str:
     return e._shown() if isinstance(e, Expr) else repr(e)
 
 
-_CURVES: dict[int, tuple] = {}  # by the number of curves of one unbroken subpath: its verbs, and its points' rows
+_CURVES: dict[int, tuple] = {}  # by the number of curves of one unbroken subpath: its verbs, and where its rows' x and y are
 
 
 def _one_subpath(k: int) -> tuple[np.ndarray, np.ndarray]:
@@ -245,8 +253,12 @@ def _one_subpath(k: int) -> tuple[np.ndarray, np.ndarray]:
     if got is None:
         verbs = np.full(k + 1, V.CubicTo, dtype=np.uint8)
         verbs[0] = V.MoveTo
-        got = _CURVES[k] = verbs, np.insert(np.delete(np.arange(4 * k), np.s_[::4]), 0, 0)
+        rows = np.insert(np.delete(np.arange(4 * k), np.s_[::4]), 0, 0)
+        got = _CURVES[k] = verbs, np.stack([3 * rows, 3 * rows + 1], axis=1).reshape(-1)
     return got
+
+
+_ALL = np.logical_and.reduce  # an array's own `all`, less a call of Python's around it
 
 
 def _unbroken(P: np.ndarray) -> bool:
@@ -254,7 +266,7 @@ def _unbroken(P: np.ndarray) -> bool:
     if P.dtype == object or len(P) < 4:
         return False
     ends = P[3:-1:4, :2]
-    return bool((ends == P[4::4, :2]).all()) and bool(np.isfinite(ends).all())
+    return bool(_ALL(ends == P[4::4, :2], axis=None)) and bool(_ALL(np.isfinite(ends), axis=None))
 
 
 def _subpaths(P: np.ndarray, breaks, tolerance: float, alias: frozenset = frozenset()) -> list:
@@ -283,8 +295,8 @@ def _lowered(P: np.ndarray, structure) -> tuple[np.ndarray, np.ndarray]:
     spans = structure()
     if len(spans) == 1:
         (start, end), = spans
-        verbs, rows = _one_subpath((end - start) // 4)
-        return verbs.copy(), P[start:end, :2][rows].reshape(-1)
+        verbs, at = _one_subpath((end - start) // 4)
+        return verbs.copy(), P[start:end].take(at)
     spans = np.array(spans, dtype=int).reshape(-1, 2)
     curves = (spans[:, 1] - spans[:, 0]) // 4
     moves = np.cumsum(curves + 1) - curves - 1  # the place of each subpath's MoveTo among the verbs
@@ -308,6 +320,10 @@ _EDITED_BY = ("apply_points_function_about_point", "set_anchors_and_handles", "_
               "_geo_skip", "_geometry_children", "_carries", "_shift_own", "_affine_own", "_shift_in", "_affine_in",
               "_set_points", "_admit", "_fold", "_clear_transform", "_in_layout", "_move_translation", "_view", "_points",
               "_T", "_equation")
+# What a read of a plain path's ends asks besides.
+_ENDS_BY = ("_refuse_point_reads", "throw_error_if_no_points", "has_no_points", "has_points", "get_num_points")
+_SIZED_BY = ("stretch_to_fit_width", "stretch_to_fit_height", "rescale_to_fit", "stretch", "length_over_dim",
+             "get_critical_point")  # what a shape made to a width and a height is made of
 _PUT_BY = ("scale", "rotate", "shift", "rotate_sheen_direction")  # what `put_start_and_end_on` is made of
 _OWN_WAY: dict[tuple, bool] = {}  # (class, names) -> whether it answers one of them its own way
 
@@ -452,7 +468,17 @@ class VMobject(VectorFamily, Mobject):
         edit of where and how it stands is the node's."""
         if _IN_CALL and CALL.get() is not None:
             return False
-        return self._bent is not None or not self.node.is_unturned() and not numbers(self.node)
+        return self._bent is not None or not self.node.is_unturned() and (not numbers(self.node) or self._turned_whole())
+
+    def _turned_whole(self) -> bool:
+        """Whether its node keeps a turn by numbers too: its points follow values, and it is painted with what goes with its
+        shape, whose place in a box that changes would be no number."""
+        return self._expression_path and goes_along(self.node)
+
+    def _set_paint(self, name: str, value) -> None:
+        if name.endswith("color") and self._turned_whole() and isinstance(_paint_color(value, self), Paint):
+            self._take_in(np.asarray(self._view()[0]))  # laid upright in the box it has now
+        super()._set_paint(name, value)
 
     def _seen(self, a: np.ndarray) -> tuple:
         """Rows of the path's outline (`_outline`) where its node puts them, as a point group."""
@@ -483,8 +509,7 @@ class VMobject(VectorFamily, Mobject):
         # the same cut needn't multiply that path by the same matrix again.
         if "_cut_view" in self.__dict__:
             held = self._cut_view
-            key = (self._pts, node.stored("translation"), node.stored("angle"),
-                   node.stored("rotation"), node.stored("scale"))
+            key = (self._pts, *map(node.stored, PLACING))
             if held is not None and all(x is y for x, y in zip(held[0], key)):
                 return held[1]
         if self._live:
@@ -507,7 +532,8 @@ class VMobject(VectorFamily, Mobject):
         if node.is_unplaced():
             return
         if not _identity(node):
-            node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+            self._paints_go(linear_of(node), edit=False)
+            stand_plain(node)
         T, constant_part = [], False
         for v in node.base("translation"):
             e, c = split_constant(v)
@@ -527,9 +553,18 @@ class VMobject(VectorFamily, Mobject):
     def _take_in(self, A: np.ndarray) -> None:
         if A is not self._pts:
             self._learn(A, mixes_z=True)
-            self._pts = A
+            by = linear_of(self.node)
             self._clear_transform()
+            self._pts, self._paint_by = A, by
             self._lower_to_node()
+
+    def _paints_go(self, L, edit: bool = True) -> None:
+        """Before its points go through `L`: see `paint.node.go`."""
+        node = self.node
+        if edit and "_paint_stays" in self.__dict__:  # so a constructor makes it
+            return
+        if (node.fill_paint is not None or node.stroke_paint is not None) and not is_live(*L.reshape(-1)):
+            go(node, self._pts, L, edit)
 
     def _follow_values(self) -> None:
         """Makes the outline one whose points may follow values, in place: the node is the one it was, with its order, its
@@ -642,7 +677,7 @@ class VMobject(VectorFamily, Mobject):
         owners above applied), detached from the path's own array."""
         member_read(self)
         a, T = self._seen(a)
-        if T == _NONE3 and owner_of(self) is None:
+        if T == _NONE3 and alone(self):
             return np.array(a, dtype=object).view(Vector) if a.dtype == object else static(np.array(a))
         return _stack(to_scene(self, [(a, T)]))
 
@@ -650,7 +685,7 @@ class VMobject(VectorFamily, Mobject):
         """One point of the outline in scene coordinates: a float64 array, or a `Vector` (AD3)."""
         member_read(self)
         a, T = self._seen(p.reshape(1, 3))
-        if T == _NONE3 and owner_of(self) is None:
+        if T == _NONE3 and alone(self):
             return point(list(a[0])) if a.dtype == object else static(np.array(a[0], dtype=float))
         return point(list(_stack(to_scene(self, [(a, T)]))[0]))
 
@@ -674,7 +709,14 @@ class VMobject(VectorFamily, Mobject):
             self._alias = self._alias_closed = frozenset()
         if breaks is not None or not keep:
             self._breaks = breaks or ()
-        self._lower_to_node()
+        still = keep and "_paint_stays" not in self.__dict__  # none of them moved: they are reversed, or more of them
+        if still:
+            self._paint_stays = True
+        try:
+            self._lower_to_node()
+        finally:
+            if still:
+                del self._paint_stays
         return self
 
     def _append_points(self, new_points) -> VMobject:
@@ -689,9 +731,11 @@ class VMobject(VectorFamily, Mobject):
         points = self._admit(points)  # refused before anything changes
         if not self._in_layout() and (self._live or self._T != _NONE3):
             _guard_edit(self)
-            self.node.rotation, self.node.angle, self.node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+            stand_plain(self.node)
             self.node.translation = (0.0, 0.0, 0.0)
-        return self._set_points(points)
+        self._set_points(points)
+        lay_anew(self.node)
+        return self
 
     def _local(self, p, new: bool = False) -> np.ndarray:
         """A point an author gives, in the coordinates of the outline (`_outline`): the
@@ -718,10 +762,10 @@ class VMobject(VectorFamily, Mobject):
         a = points if isinstance(points, np.ndarray) else _rows(points)
         if not a.size:
             return np.zeros((0, 3))
-        if a.dtype != object and owner_of(self) is None and a.shape[-1:] == (3,) and \
+        if a.dtype != object and alone(self) and a.shape[-1:] == (3,) and \
                 (new and not self._in_layout() or not self._live and self._T == _NONE3):
             return a.astype(float).reshape(-1, 3)
-        if a.dtype == object and owner_of(self) is None and a.shape[-1:] == (3,) and self._T == _NONE3 and not self._live:
+        if a.dtype == object and alone(self) and a.shape[-1:] == (3,) and self._T == _NONE3 and not self._live:
             flat, varies, plain = X.folded(a.reshape(-1).tolist(), fold)
             if plain:  # as below, all at once
                 return objects(flat).reshape(-1, 3).view(Vector) if varies else np.array(flat, dtype=float).reshape(-1, 3)
@@ -733,7 +777,11 @@ class VMobject(VectorFamily, Mobject):
             out[i] = list(r)
         return out.view(Vector)
 
+    #: By what linear map the points have just been moved, where the edit knows it, for a paint that goes along: those of a line don't tell.
+    _paint_by = None
+
     def _lower_to_node(self) -> None:
+        by = self.__dict__.pop("_paint_by", None)
         if "_unlowered" in self.__dict__:
             return
         _guard_edit(self)
@@ -741,10 +789,15 @@ class VMobject(VectorFamily, Mobject):
             self._follow_values()  # which says why not
         node = self.node
         verbs, points = self._lower()
+        old = None if node.fill_paint is None and node.stroke_paint is None or "_paint_stays" in self.__dict__ or _MADE[0] else node.points
         if isinstance(node, ExprPath):
             node.verbs, node.points = verbs, tuple(map(lift, X.folded(points.tolist(), fold)[0]))
         else:
-            node.verbs, node.points = verbs, points.astype(float)
+            node.verbs, node.points = verbs, points.astype(float, copy=False)
+        if old is not None:
+            from palladion.paint.node import carried
+
+            carried(node, old, by)
 
     def _structure(self, P: np.ndarray) -> list:
         """The subpaths Cairo is told, as (start, end) index pairs of whole curves: a curve
@@ -810,7 +863,11 @@ class VMobject(VectorFamily, Mobject):
         just started) is one null curve there, as Manim's `align_points` makes it: it draws nothing,
         a morph grows from it or shrinks to it, and the engine's box of what holds it takes it in,
         as a read in Python does."""
-        return _lowered(self._pts, lambda: self._structure(self._pts))
+        P = self._pts
+        if not self._breaks and _unbroken(P) and type(self)._structure is VMobject._structure:  # the common path
+            verbs, at = _one_subpath(len(P) // 4)
+            return verbs.copy(), P.take(at)
+        return _lowered(P, lambda: self._structure(P))
 
     def _reveal(self, start, end) -> list:
         """A path shows a part of itself by its visible range (`Mobject._reveal`): the
@@ -827,9 +884,13 @@ class VMobject(VectorFamily, Mobject):
 
     def _plain_points(self) -> np.ndarray | None:
         P = self._pts
-        if P.dtype == object or self._submobjects or _own_way(type(self), _READ_BY):
+        if P.dtype == object or self._submobjects or self._bent is not None or _own_way(type(self), _READ_BY):
             return None
-        return P if self.node.is_unplaced() and owner_of(self) is None else None  # not in a stepped bake's call either
+        return P if self.node.is_unplaced() and alone(self) else None  # not in a stepped bake's call either
+
+    def _plain_end(self, i: int) -> np.ndarray | None:
+        P = self._plain_points()
+        return np.array(P[i]) if P is not None and len(P) and not _own_way(type(self), _ENDS_BY) else None
 
     def _takes_points(self) -> bool:
         """Whether a constructor may give this path its points as numbers all at once, for the edits that make them:
@@ -841,12 +902,36 @@ class VMobject(VectorFamily, Mobject):
         return not self._submobjects and self.node.parent is None and self.node.is_unplaced() \
             and not _own_way(type(self), _EDITED_BY)
 
+    def _is_alone(self) -> bool:
+        return len(self._pts) > 0 and self._bent is None and self._is_new()
+
+    def _size_at_once(self, width, height) -> bool:
+        """`stretch_to_fit_width` and `stretch_to_fit_height` of a new shape, by numbers, as one edit."""
+        if (_IN_CALL or type(width) not in _NUMBERS or type(height) not in _NUMBERS or not len(self._pts)
+                or not self._takes_points() or _own_way(type(self), _SIZED_BY) or self._plain_points() is None
+                or self.node.fill_paint is not None or self.node.stroke_paint is not None):  # which would go with it
+            return False
+        P, ends = self._pts, mm.anchor_rows(len(self._pts))
+        for dim, length in enumerate((width, height)):
+            old = float(P[:, dim].max()) - float(P[:, dim].min())
+            if old != 0:
+                lo, hi = P[ends].min(0), P[ends].max(0)
+                about = (lo + hi) / 2
+                P = P - about
+                P[:, dim] *= length / old
+                P += about
+        if P is not self._pts:
+            self._set_points(P, breaks=self._breaks)
+        return True
+
     def _put_at_once(self, curr_start, start, size, angle, axis) -> bool:
         if _IN_CALL or not self._takes_points() or _own_way(type(self), _PUT_BY):
             return False
         _guard_edit(self)
+        self._paints_go(size * mm.rotation_matrix(angle, axis))
         self._set_points(mm.put_on_ends(self._pts, curr_start, start, size, angle, axis), breaks=self._breaks)
         self.rotate_sheen_direction(float(angle), axis)
+        turn_to.note(self, mm.rotation_matrix(angle, axis))
         return True
 
     # -- the primitives of placement ---------------------------------------------------
@@ -861,6 +946,19 @@ class VMobject(VectorFamily, Mobject):
             return []
         P = self._outline
         return [self._seen(_anchors(P) if anchors else P)]
+
+    def _placed_local_groups(self, anchors: bool) -> list:
+        if not self._bent_far() or self._base_box("anchor" if anchors else "points") is not None:
+            return super()._placed_local_groups(anchors)
+        P = self._bent.seen(self)  # as the engine's box of it
+        return [self._seen(_anchors(P) if anchors else P)] if len(P) else self._point_groups(anchors)
+
+    def _gives_boxes(self) -> bool:
+        return self._bent_far() or super()._gives_boxes()
+
+    def _bent_far(self) -> bool:
+        """Whether it is a part of a rig that bends by more than its own points say (`Posed._BENDS_FAR`)."""
+        return self._bent is not None and self._bent.by()._BENDS_FAR
 
     # An item of a layout container (AD11): a shift offsets it from its slot, so it goes to
     # the node's translation and leaves the shape alone; a linear edit changes the room it
@@ -895,6 +993,7 @@ class VMobject(VectorFamily, Mobject):
             self._lower_to_node()
             return
         self._fold()
+        self._paint_by = np.identity(3)
         if v.dtype != object and self._T == _NONE3:
             if self._pts.dtype == object:
                 self._map_points(map_rows(self._pts, None, v), mixes_z=False)
@@ -910,22 +1009,28 @@ class VMobject(VectorFamily, Mobject):
         objects = self._pts.dtype == object
         self._refuse_captured_operands(L, about)  # refused before anything changes
         if L is not None and (self._live or is_live(*L.reshape(-1)) and (
-                not objects or isinstance(L, Turned) and not tilts(L))):
+                not objects or isinstance(L, Turned) and not tilts(L))
+                or objects and self._turned_whole() and _turns(L)):
             self._transform(L, about)
             return
         if self._in_layout() and L is not None:
             node = self.node
             P = self._pts if _identity(node) else map_rows(self._pts, linear_of(node))
+            by = L @ linear_of(node)
             # about the shape's own origin; computed whole before anything is written
             P = map_rows(P, L) if objects else func(P.astype(float))
             T = tuple(affine_vector(L, list(node.base("translation")), about))
             self._learn(P, mixes_z=True)
-            node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
-            self._pts = P
+            self._clear_transform()
+            self._paints_go(L)
+            self._pts, self._paint_by = P, by
             node.translation = T
             self._lower_to_node()
             return
         self._fold()
+        self._paint_by = L
+        if L is not None:
+            self._paints_go(L)
         if objects and L is not None:
             # An expression path: its points by object arithmetic, the about-point and the
             # translation through the translation (whose constant part folds into the points).
@@ -978,6 +1083,7 @@ class VMobject(VectorFamily, Mobject):
                 self._refuse_depth()
             P, turn, at = flat
             middle = middle + at
+            self._paints_go(turn.T, edit=False)
         self._pts = P
         node.translation = tuple(add(0.0 if t is None else t, float(m)) for t, m in zip(self._T, middle, strict=True))
         if turn is not None:
@@ -994,13 +1100,13 @@ class VMobject(VectorFamily, Mobject):
 
     def _lie_flat(self) -> None:
         """Before a play turns it in space: its points in a plane of their own, which the node turns, where they lie in one."""
-        from palladion.paint.node import lie_flat
-
-        if self._live or self._in_layout() or type(self.node) is not Path or _flat(self._pts) is None:
+        if self._live or self._in_layout() or type(self.node) is not Path:
             return
         self._fold()
+        if _flat(self._pts) is None:
+            return
         self._stand_apart((), _SPACE)
-        lie_flat(self.node)
+        self.node._laid_flat = True
 
     def _refuse_depth(self) -> None:
         raise TypeError(f"{type(self).__name__}: a turn out of the picture's plane by a value, of a path whose points lie in "
@@ -1211,7 +1317,7 @@ class VMobject(VectorFamily, Mobject):
         _guard_edit(self)  # refused before any alias is written
         together = not self._live and not vectorized_mobject._live and all(
             a is b if is_expr(a) or is_expr(b) else a == b for a, b in zip(vectorized_mobject._T, self._T, strict=True))
-        if together and owner_of(self) is None and owner_of(vectorized_mobject) is None:
+        if together and alone(self) and alone(vectorized_mobject):
             new = vectorized_mobject._points
         else:  # the other path where it is drawn, in this one's coordinates
             new = self._local_array(vectorized_mobject.points)
@@ -1339,7 +1445,7 @@ class VMobject(VectorFamily, Mobject):
         a turn or a size that follows a value, the points as they are with their map
         (`Placed`): a length is theirs times the size."""
         member_read(self)
-        if owner_of(self) is None:
+        if alone(self):
             return self._seen(self._outline)
         (a, off), = to_scene(self, [self._seen(self._outline)])
         return a, off

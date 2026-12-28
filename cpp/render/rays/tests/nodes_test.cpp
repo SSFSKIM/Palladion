@@ -59,6 +59,36 @@ TEST_F(Traced, WhatIsKeptIsBuiltInTheFramesOwnGraphAndIsNeverMeasured) {
   EXPECT_EQ(w->judged, 0u);
 }
 
+// A device builds several structures in about the time of one where none of them waits on another.
+TEST_F(Traced, WhatAFrameBuildsForItselfIsBuiltTogether) {
+  open(8);
+  ASSERT_NO_FATAL_FAILURE(w->open());
+  w->resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
+  w->apart = true;
+  std::vector<scene::Mat4> moving;
+  for (U s = 0; s < 8; ++s) moving.push_back(at(.1f * float(s)));
+  ASSERT_NO_FATAL_FAILURE(ask(frame({draw(meshes().cube, moving), draw(meshes().hills, {at(1)}, true), draw(meshes().fan, {at(2)}), ring(8)})));
+  const Unit& u = w->attempts.back().units.back();
+  std::map<std::string, std::vector<std::size_t>> at_pass;  // where a kind's pass of each number is
+  std::map<std::string, std::size_t> works;
+  std::set<U> had;
+  for (std::size_t p = 0; p < u.passes.size(); ++p) {
+    if (u.passes[p].kind != PassSite::Kind::Work) continue;
+    const std::string& of = w->attempts.back().works[u.passes[p].work].implementation;
+    at_pass[of + std::to_string(u.passes[p].tmpl)].push_back(p);
+    if (had.insert(u.passes[p].work).second) ++works[of];
+  }
+  EXPECT_EQ(works["scene_rays"], 2u);
+  EXPECT_EQ(works["mesh_rays"], 3u);
+  const auto together = [&](const std::string& pass, std::size_t many) {
+    const auto& all = at_pass[pass];
+    ASSERT_EQ(all.size(), many) << pass;
+    EXPECT_EQ(all.back() - all.front() + 1, many) << pass << ": others lie between";
+  };
+  for (const char* pass : {"scene_rays0", "scene_rays1", "scene_rays2"}) together(pass, works["scene_rays"]);
+  together("mesh_rays0", works["mesh_rays"]);
+}
+
 /// The structures that the pass which asks reads: one use of the scene is all its fragment names.
 std::set<std::string> asked(const World& w) {
   std::set<std::string> out;
@@ -138,7 +168,7 @@ TEST_F(Traced, AMeshIsStoredAtTheSizeItIsFoundToTake) {
   open(1);
   ASSERT_NO_FATAL_FAILURE(w->open());
   const auto d = frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(1)})});
-  // As World::frame has it, but for what the first attempt is told.
+  // As World::frame has it, but for what the first attempt is told, whose submission was rejected with another's.
   U told = 0;
   w->change = [&](InstanceContext& c) {
     if (told) return;
@@ -155,7 +185,8 @@ TEST_F(Traced, AMeshIsStoredAtTheSizeItIsFoundToTake) {
       if (work.nodes[0]->params[0].hash != meshes().hills) continue;
       mesh = &u;
       Verdict& v = outcomes.back()[u.judged[0].segment].verdict;
-      v.retry = v.reject = true, v.count = 1, v.demands[0] = {work.capacities[0], 100'001};
+      ASSERT_EQ(u.judged[0].product, u.product);
+      v.retry = v.reject = true, v.smaller = {{*u.product, work.capacities[0], 100'001}};
       ++told;
     }
     ASSERT_TRUE(mesh);
@@ -173,6 +204,40 @@ TEST_F(Traced, AMeshIsStoredAtTheSizeItIsFoundToTake) {
   EXPECT_EQ(told, 1u);
 }
 
+// What a mesh's judge says of the words that its passes left: the size the device found, and the room it was made in.
+TEST_F(Traced, AMeshStoredAsBuiltIsRightAndToldToBeSmaller) {
+  open(1);
+  ASSERT_NO_FATAL_FAILURE(w->open());
+  ASSERT_NO_FATAL_FAILURE(ask(frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(1)})})));
+  const Instance& i = w->attempts.back();
+  U large = 0, small = 0;
+  for (const Unit& u : i.units) {
+    if (u.judged.empty()) continue;
+    const Work& work = i.works[u.judged[0].work];
+    const std::uint64_t made = i.answers[*u.product].product->component(0).bytes;
+    const auto judged = [&](std::uint64_t size, std::uint32_t room) {
+      const std::array<std::span<const std::byte>, 2> words{std::as_bytes(std::span(&size, 1)), std::as_bytes(std::span(&room, 1))};
+      return work.exec->judge(0, words);
+    };
+    const std::uint32_t room = std::uint32_t(work.sizes.counts.at(0).total);
+    const Judgement less = judged(made / 2, room), same = judged(made, room);
+    EXPECT_TRUE(less.fits() && same.fits());
+    EXPECT_EQ(less.needs[0].demand, made / 2);
+    EXPECT_FALSE(same.less);
+    // A small one is not worth it: it is stored as built, for good.
+    const bool worth = made > kCompactFrom;
+    EXPECT_EQ(less.less.has_value(), worth);
+    if (less.less) EXPECT_EQ(less.less->demand, made / 2);
+    // At a size it was found to take, it takes it: more is a wrong promise.
+    const std::uint32_t found = std::uint32_t(made / 512);
+    EXPECT_TRUE(judged(found * 256ull, found).fits() && !judged(found * 256ull, found).less);
+    EXPECT_TRUE(judged(found * 256ull + 1, found).broken);
+    ++(worth ? large : small);
+  }
+  EXPECT_EQ(large, 1u);
+  EXPECT_EQ(small, 1u);
+}
+
 /// A kind that asks the scene as a 3D view would: Shared, with ids, and judged after each of its two passes.
 void register_looked(Registry& r) {
   NodeKind k = *r.kind(kCast);
@@ -185,7 +250,7 @@ void register_looked(Registry& r) {
   Implementation i;
   i.kind = "check.looked", i.id = "looked";
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {"check.hits", "check.ids", {{kSceneForm}, {exprnodes::kForm}}};
+  i.forms = {"check.hits", "check.ids", {{kSceneForm}, {exprnodes::kForm}, {kSceneForm}}};
   i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
     using enum gpu::Access;
     Fragment f;
@@ -261,7 +326,7 @@ TEST_F(Traced, ARetryBuildsAPrivateSceneAgain) {
     for (const JudgedSegment& j : of.judged)
       if (j.segment == 1) {
         Verdict& v = outcomes.back()[1].verdict;
-        v.retry = true, v.count = 1, v.demands[0] = {in.instance->works[j.work].capacities[0], 512}, ++told;
+        v.retry = true, v.demands = {{in.instance->works[j.work].capacities[0], 512}}, ++told;
       }
     w->resolver.forget();  // the meshes'
     const Instantiated again = retry(*in.instance, outcomes, c);
@@ -300,7 +365,7 @@ ir::Hash key(const World& w, const std::shared_ptr<const scene::FrameDescription
   GraphBuilder b(*w.registry);
   const auto c = Casters::of(d, w.steps);
   if (!c) return {};
-  b.picture(b.add(kCast, {Value::u32(camera)}, {{Input::of(add_scene(b, *c))}, {}}));
+  b.picture(b.add(kCast, {Value::u32(camera)}, {{Input::of(add_scene(b, *c))}, {}, {}}));
   const auto g = b.build();
   EXPECT_TRUE(g.graph);
   for (const Node& n : g.graph->nodes())

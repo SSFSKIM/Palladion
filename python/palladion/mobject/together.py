@@ -10,15 +10,38 @@ numbers, or what follows something outside the group (`standing`)."""
 
 from __future__ import annotations
 
+import itertools
 from functools import partial
 from types import SimpleNamespace
 
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 
 from .frame import Turned, _is, add, along_axes, is_live, less, mul
+from .making_order import SEQ
 from .values import fold, is_expr, pack
+
+
+_SAID = itertools.count(1)
+LED = "_palladion_led"  # of a node: `(when, what `follows` noted of what it draws)`, for the lines after a play too
+
+
+def noted(node, said) -> None:
+    """Keeps on `node` itself what `follows` noted of what it draws, with its place in the order of the script's lines."""
+    when = next(SEQ)
+    setattr(node, LED, (*getattr(node, LED, ()), *((when, x) for x in said)))
+
+
+def follows(h, members) -> None:
+    """Notes on each of `members`, what draws `h`, that a value places it from here on: 0 where that was said of the member
+    itself, else a number that `h`, a group, has too (`timeline.led`)."""
+    said = next(_SAID) if h.node is None else 0
+    for x in {id(x): x for x in (*members, *([h] if said else ()))}.values():
+        vars(x)["_follows"] = (*vars(x).get("_follows", ()), said)
+        if x.node is not None:
+            noted(x.node, (said,))
 
 
 def _away(same=()) -> SimpleNamespace:
@@ -79,8 +102,15 @@ class Followers:
         moves = {id(m.node): (m.node, {p: _away(same if p != "angle" and _upright(m.node) else ()) for p in props})
                  for m in (*carriers, *moved)}
         acts = [not (_is(x, 0.0) if L is None else k) for x, k in zip((1.0,) * 3 if v is None else v, same or (False,) * 3)]
-        goes_along = Along(moves, lambda node, name: node.current(name))
-        tries = [_Moved(moves, lambda node, name: node.current(name), lambda r: [r.node], (), seed) for seed in range(2)]
+        ids = {id(m) for m in (*carriers, *moved)}
+
+        def current(node, name):
+            if (goes := node.__dict__.get("goes_with")) is not None and (line := goes(ids)) is not None:
+                return line  # where one of what flows along a line is, whose points this moves
+            return node.current(name)
+
+        goes_along = Along(moves, current)
+        tries = [_Moved(moves, current, (), seed) for seed in range(2)]
         for m in carriers:
             if _reads_another(m):
                 goes = {p: _goes_along(m.node, p, tries) for p in props}
@@ -164,7 +194,7 @@ def _dot(row, v):
 
 def _exprs(node) -> list:
     out = []
-    for prop in ("translation", "scale", "angle", "rotation"):
+    for prop in PLACING:
         v = node.current(prop)
         out += [x for x in (v if isinstance(v, tuple) else (v,)) if is_expr(x)]
     return out
@@ -177,8 +207,7 @@ def _reads_another(m) -> bool:
     if m.node.is_unplaced():
         return False
     exprs = _exprs(m.node)
-    return bool(exprs) and any(r.node is not m.node and not (isinstance(r.node, Tracker) and not is_expr(r.node.current("value")))
-                               for r in _read_targets(exprs))
+    return bool(exprs) and any(r.node is not m.node and (not isinstance(r.node, Tracker) or "goes_with" in r.node.__dict__) for r in _read_targets(exprs))
 
 
 def _drawn_from_another(node) -> bool:
@@ -186,7 +215,7 @@ def _drawn_from_another(node) -> bool:
     from palladion.timeline.mapped import _outline_of
     from palladion.timeline.presence import _read_targets
 
-    return any(r.node is not node and not isinstance(r.node, Tracker) for r in _read_targets(
+    return any(r.node is not node and (not isinstance(r.node, Tracker) or "goes_with" in r.node.__dict__) for r in _read_targets(
         [e for e in _outline_of(node) if is_expr(e)]))
 
 

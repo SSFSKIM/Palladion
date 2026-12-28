@@ -1,4 +1,3 @@
-//! targets spirv
 // The light from all round of every surface by many rays of its own, for the tests and for pictures to compare with: a
 // pass asks 64 more of each, and for its Opens 64 of its own, evenly over the half sphere. Which one it is, is in `edge`;
 // the sums are in `work`, four a surface.
@@ -14,7 +13,8 @@ float4 many(uint n, uint2 px, uint k) {  // evenly over four dimensions, set asi
     return frac(aside + float4((step * (n + 1u)) >> 8) / 16777216.0);
 }
 // What gets by along a way, of the sky and of a fill, by the rule as it is written and in plain numbers: nothing of `ask` is
-// in it. A thing leaves t / 2R of a fill where it stands t off, within the reach R, and all of it past that. What of each
+// in it. A thing leaves t / 2R of a fill where it stands t off, within .7 of the reach R, all of it past 16/13 of that, and
+// between them as much as a straight line does. What of each
 // thing is seen from the surface, past those before it and as far as it is opaque itself, comes with what it leaves.
 #ifdef GLASS
 // The part that all before `end` let through; and the nearest at which an image lets nothing through.
@@ -24,13 +24,14 @@ float seenAt(float3 from, float3 way, float end, inout float blocks) {
     q.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, end));
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE || q.CandidateTriangleRayT() >= end) continue;
-        const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), q.CandidateTriangleRayT());
+        const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), q.CandidateTriangleRayT());
         if (take >= kTakesAll) blocks = min(blocks, q.CandidateTriangleRayT());
         else seen *= exp2(-float(take) / 1048576.0);
     }
     return seen;
 }
 #endif
+float loses(float t, float reach) { return t < .7 * reach ? 1.0 - t / (2.0 * reach) : max(.65 * (16.0 / 13.0 * reach - t) / ((16.0 / 13.0 - .7) * reach), 0.0); }
 float2 gets(float3 from, float3 way) {
     const float reach = g.frame->reach;
     float far = 1e9;
@@ -48,15 +49,15 @@ float2 gets(float3 from, float3 way) {
     float none = 1e9;
     seen = seenAt(from, way, min(far, 1e6), none);
     RayQuery<RAY_FLAG_CULL_OPAQUE> thin;
-    thin.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, min(far, reach)));
+    thin.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, min(far, 1.25 * reach)));
     while (thin.Proceed()) {
         if (thin.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         const float t = thin.CandidateTriangleRayT();
-        const uint take = takes(thin.CandidateInstanceID() + thin.CandidateGeometryIndex(), thin.CandidatePrimitiveIndex(), thin.CandidateTriangleBarycentrics(), thin.CandidateObjectToWorld3x4(), t);
-        if (t < min(far, reach) && take != 0u) lost += seenAt(from, way, t, none) * (1.0 - exp2(-float(take) / 1048576.0)) * (1.0 - t / (2.0 * reach));
+        const uint take = takes(thin.CandidateInstanceID() + thin.CandidateGeometryIndex(), thin.CandidatePrimitiveIndex(), thin.CandidateTriangleBarycentrics(), thin.CandidateObjectRayOrigin() + t * thin.CandidateObjectRayDirection(), thin.CandidateObjectToWorld3x4(), t);
+        if (t < min(far, 1.25 * reach) && take != 0u) lost += seenAt(from, way, t, none) * (1.0 - exp2(-float(take) / 1048576.0)) * loses(t, reach);
     }
 #endif
-    if (far < reach) lost += seen * (1.0 - far / (2.0 * reach));
+    lost += seen * loses(far, reach);
     return float2(far < 1e9 ? 0.0 : seen, 1.0 - lost);
 }
 [shader("compute")]

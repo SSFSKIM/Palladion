@@ -195,7 +195,7 @@ CASES = {
     "together_off_list": lambda s, o: [[o.a.animate.shift(T.RIGHT), T.ReplacementTransform(o.b, o.c)]],
     "together_unknown_end": lambda s, o: [[T.FadeIn(o.a, shift=T.UP, rate_func=there_and_back),
                                            o.b.animate.shift(T.UP)]],
-    # a TransformFromCopy beside others where no other one touches its source or target; refused where one does
+    # a TransformFromCopy beside others, one that acts on its source among them
     "tfc_beside_fade_in": lambda s, o: [[T.TransformFromCopy(o.a, o.b), T.FadeIn(o.c, shift=T.UP)]],
     "tfc_beside_write": lambda s, o: [[T.TransformFromCopy(o.a, o.b), T.Write(o.c)]],
     "tfc_source_faded_in": lambda s, o: [[T.TransformFromCopy(o.a, o.b), T.FadeIn(o.a, shift=T.UP)]],
@@ -218,18 +218,12 @@ REFUSED = {
     "together_unknown_end": ("a",),  # its own rate; what plays beside it answers
 }
 # Plays of several animations where two share an object and nothing orders them
-# (`ScriptState._in_order`), by case: the objects left unknown. Each read of one is refused, or
-# (where every animation touching it writes paint alone) its geometry answers the release's.
-# Everything else in the play answers.
+# (`ScriptState._in_order`), by case: the objects left unknown. Everything else in the play answers.
 SEVERAL = {
     "move_along_moving_path": ("dot",),  # the path's own end is its edit's
     "parallel_operand": ("c",),  # c's target reads a, which the play moves
     "parallel_operand_after": ("c",),
-    "two_paint_writers": ("a",),
-    "tfc_source_faded_in": ("b",),  # another animation touches the source the copy is taken from
-    "tfc_source_written": ("b",),
 }
-PAINT_ONLY = {"two_paint_writers"}
 # Two that move one object at once each move it here (`moves.py`); the release keeps what the one listed later
 # does: where the object's middle is after them.
 TOGETHER = {
@@ -238,7 +232,6 @@ TOGETHER = {
     "two_writers_last_finishes_first": (1.3, 1.0, 0.0),
     "together_nested": (1.3, 0.0, 0.0),
 }
-PAINT_FIELDS = {"fill_opacity", "stroke_opacity", "stroke_color"}
 # Refused where the base is right but a replay of the edit is not: the release's remap of a
 # ChangeSpeed under smooth (whose value at 1 is the int 1) leaves `a` where it began; under
 # linear (a float) it ends at 1 ("speed_linear", "speed_linear_short": answered).
@@ -246,6 +239,9 @@ UNDONE = {"speed_animate": ("a",)}
 # A group with lag_ratio=1 plays its members one after another here; the release's begins them
 # all at its start. Its end is checked against the package in test_narrated_reads.py.
 NATIVE = {"lagged_group_fade_after_move"}
+# After these the name of what went (`a`) is that of what came (`timeline/members.py`).
+REPLACED = {"fade_transform": "b", "fade_transform_there_and_back": "b", "fade_transform_pieces": "b", "replacement_transform": "c",
+            "replacement_transform_there_and_back": "c", "succession_replacement": "c"}
 ANSWERED = sorted(set(CASES) - set(REFUSED) - set(SEVERAL) - set(TOGETHER) - set(UNDONE) - NATIVE)
 
 
@@ -279,6 +275,8 @@ def _matches(case: str, name: str, key: str, before, value) -> bool:
 
 
 def _answers_as_the_release(case: str, name: str, before: dict, after: dict) -> None:
+    if name == "a" and case in REPLACED:
+        return  # a name of what took its place, where the release's object is left as it was made (below)
     for key, value in after.items():
         assert not _refused(value), (case, name, key, value)
         assert _matches(case, name, key, before[key], value), (case, name, key, value)
@@ -331,9 +329,7 @@ def test_a_read_after_a_play_off_the_list_is_refused_where_the_read_is_wrong(cas
 @pytest.mark.parametrize("case", sorted(SEVERAL))
 def test_a_read_after_a_play_of_several_animations_is_refused_naming_separate_plays(case):
     """A play of several animations: each read of an object two of them share in no order is
-    refused by name with the remedies (an order, separate plays), or answers the release's value;
-    where every animation touching it writes paint alone, its geometry answers and only its paint
-    is refused."""
+    refused by name with the remedies (an order, separate plays), or answers the release's value."""
     s, o, before = _play(case)
     for n in NAMES:
         got = _each_read(getattr(o, n), n)
@@ -348,8 +344,6 @@ def test_a_read_after_a_play_of_several_animations_is_refused_naming_separate_pl
         for k, v in got.items():
             if k not in refused:
                 assert _matches(case, n, k, before[n][k], v), (case, n, k, v)
-        if case in PAINT_ONLY:
-            assert refused == PAINT_FIELDS & set(got), (case, n, refused)
 
 
 @pytest.mark.parametrize("case", sorted(TOGETHER))
@@ -398,21 +392,14 @@ def test_the_stale_operand_records_each_play_made_at_its_own_line():
     assert _close(after["a"]["center"], (1.8, 0.0, 0.0)) and _close(after["b"]["center"], (1.8, 0.0, 0.0))
 
 
-@pytest.mark.parametrize("case,name", [("transform_from_copy", "b"), ("transform_from_copy_there_and_back", "b"),
-                                       ("replacement_transform", "a"),
-                                       ("replacement_transform_there_and_back", "a")])
-def test_a_morphs_aligned_points_are_refused_and_its_box_answers(case, name):
-    """Manim aligns a morph's points to the other shape's (a square's four curves to a
-    triangle's, or back): the box answers the release's (above), a read of the points is
-    refused by name."""
+@pytest.mark.parametrize("case", sorted(REPLACED))
+def test_the_name_of_what_was_replaced_reads_what_took_its_place(case):
     s, o, before = _play(case)
-    m = getattr(o, name)
-    _answers_as_the_release(case, name, before[name], _each_read(m, name))
-    for read in (lambda: m.get_all_points(), lambda: m.points, lambda: m.get_last_point(),
-                 lambda: m.get_nth_curve_points(0), lambda: m.get_num_curves()):
-        with pytest.raises(DiagnosticError) as e:
-            read()
-        assert e.value.code == "PLAY_READ_UNKNOWN" and "aligned" in str(e.value), str(e.value)
+    new = getattr(o, REPLACED[case])
+    _answers_as_the_release(case, REPLACED[case], before[REPLACED[case]], got := _each_read(new, REPLACED[case]))
+    assert _each_read(o.a, REPLACED[case]) == got
+    np.testing.assert_array_equal(o.a.get_all_points(), new.get_all_points())
+    np.testing.assert_array_equal(o.a.points, new.points)
 
 
 @pytest.mark.parametrize("make", [
@@ -687,18 +674,14 @@ def test_class_5_a_read_of_state_an_earlier_play_left_unknown_answers_once_that_
     assert r.returncode == 0, r.stderr
 
 
-def test_class_6_a_transform_from_copys_points_are_refused_and_its_box_answers(pld_ir):
-    """After `TransformFromCopy(a, b)`, `b.points` and `b.copy()` are refused, naming the box
-    reads; the box reads it names (get_center, width) answer where Manim leaves `b`, and the
-    scene builds."""
+def test_class_6_a_transform_from_copys_target_answers_with_the_outline_it_draws(pld_ir):
+    """After `TransformFromCopy(a, b)`, `b.points` and `b.copy()` are `b`'s own outline, where Manim
+    leaves it (with points added on the same outline), and the scene builds."""
     s = Scene(fps=10)
     a, b = P.Square(), P.Triangle().shift(2 * P.RIGHT)
     s.add(a, b)
-    before, width = [float(x) for x in b.get_center()], float(b.width)
+    before = np.array(b.points)
     s.play(P.TransformFromCopy(a, b))
-    for read in (lambda: b.points, b.copy):
-        said = _refusal(read)
-        assert "This is a read of a TransformFromCopy's points" in said and "read those instead" in said, said
-    assert _close(b.get_center(), before) and _close(float(b.width), width)
+    assert np.array_equal(b.points, before) and np.array_equal(b.copy().points, before)
     r = pld_ir.build(s)
     assert r.returncode == 0, r.stderr

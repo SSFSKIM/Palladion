@@ -8,9 +8,12 @@
 #include <numbers>
 #include <random>
 
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/tier0/pattern.h"
 #include "palladion/scene/pictures.h"
+#include "palladion/scene/rest.h"
+#include "tiles_told.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -303,6 +306,78 @@ TEST(Soft, AStrokeIsBentWithItsPicture) {
   across = 0;
   for (int x = 0; x < 64; ++x) across += pixel(wide, 64, x, 32)[3];
   EXPECT_NEAR(across, 48, .05);
+}
+
+TEST(Soft, SeenFromItsEdgeItIsNothingAndItsInverseAll) {
+  // A sheet on its way through edge on, as thin as a millionth of a pixel: its places lie further apart than an address goes.
+  SoftStore store;
+  for (const bool inverse : {false, true}) {
+    const Draw2 d = soft({box(-1.2f, -11.5f, 9.8f, 1.3f)}, {1.06, .52}, {.6, -.8, -9e-7, -7e-7, 31, 205}, Vec4{0, 0, 0, 1}, S::Interpolation::Encoded, inverse);
+    std::vector<PlacedPicture> placed;
+    const Paint p = paint_picture(d, {1, 0, 0, -1, 96, 330}, 191, 245, {}, store, placed);
+    EXPECT_EQ(p.kind(), PAINT_SOLID);
+    EXPECT_TRUE(placed.empty());
+    EXPECT_EQ(p.color[3], inverse ? 1 : 0);
+  }
+}
+
+// Shadows of a few things, wide and narrow, under all kinds of maps: the tiles where they show nothing are told.
+TEST(Soft, TilesAreToldWhereItShowsNothing) {
+  std::mt19937 rng(5);
+  const auto within = [&](double a, double b) { return a + (b - a) * double(rng()) / 4294967296.; };
+  SoftStore store;
+  Told all;
+  for (int k = 0; k < 60; ++k) {
+    std::vector<Draw2> things;
+    for (int n = 0; n < 3; ++n) {
+      const float x = float(within(-90, 80)), y = float(within(-60, 50));
+      things.push_back(box(x, y, x + float(within(2, 40)), y + float(within(2, 30)), {1, .5f, 0, 1}));
+    }
+    const double wide = k % 3 ? within(1, 8) : within(.2, 1.3);  // in the end, of pixels: kept, mixed and narrow ones
+    const double size = std::exp2(within(-1, 1.5));
+    const Draw2 d = soft(std::move(things), {wide / size, wide / size * (k % 5 ? 1 : .4)}, turned(k % 2 ? within(0, 360) : 0, size, k % 7 == 1 ? .1 * size : size, within(-60, 60), within(-40, 40)),
+                         k % 4 ? std::optional(Vec4{0, 0, 0, .5f}) : std::nullopt);
+    std::vector<PlacedPicture> placed;
+    const Paint p = paint_picture(d, {1, 0, 0, -1, 160, 120}, 320, 240, {}, store, placed);
+    store.look(p, placed);
+    all.look(p, Paints({}, {}, {}, nullptr, placed), 320, 240);
+    if (HasFailure()) FAIL() << "at picture " << k;
+  }
+  EXPECT_GT(all.told[1], .65 * all.are[1]);
+  EXPECT_GT(all.told[1], 5000);
+}
+
+// A soft edge is as wide every way in cells, however uneven they are: under a blur far narrower along one axis than along
+// the other its cells there are small, and the edge reaches past what its width in the content would say.
+TEST(Soft, ASoftEdgesTilesAreToldInCells) {
+  for (const double other : {3., .1875}) {
+    Draw2 d = box(-30, -10, -20, 10);
+    d.edge = scene::make_edge({48, {}});
+    // The second draw keeps the picture's window wide enough to hold the first one's edge.
+    const Draw2 picture = soft({d, box(150, -60, 152, 60)}, {3, other}, {1, 0, 0, 1, 0, 0}, Vec4{0, 0, 0, 1});
+    SoftStore store;
+    std::vector<PlacedPicture> placed;
+    const Paint p = paint_picture(picture, {1, 0, 0, -1, 160, 120}, 320, 240, {}, store, placed);
+    store.look(p, placed);
+    Told told;
+    told.look(p, Paints({}, {}, {}, nullptr, placed), 320, 240);
+    EXPECT_GT(told.told[1], 0) << other;
+  }
+}
+
+// The passes that draw a frame's own pictures have none of what a package's shader paints: whoever makes such a one's cells
+// refuses it by name.
+TEST(Soft, OneOfAShadersPaintIsNotDrawnWithTheFrame) {
+  const auto drawn = [](const Draw2& d) {
+    SoftStore store;
+    std::vector<PlacedPicture> placed;
+    paint_picture(soft({d}, {12, 12}, {1, 0, 0, 1, 0, 0}), {1, 0, 0, -1, 160, 120}, 320, 240, {}, store, placed);
+    return DrawnSoft::make({placed.at(0).kept}, {}, store, nullptr) != nullptr;
+  };
+  Draw2 d = box(-30, -10, 20, 10);
+  EXPECT_TRUE(drawn(d));
+  d.paint = scene::PaintKind::Shader, d.shader = scene::make_shader_use({std::make_shared<scene::ShaderCall>(), {1, 0, 0, 1, 0, 0}, {-30, -10, 20, 10}, {}});
+  EXPECT_FALSE(drawn(d));
 }
 
 TEST(Soft, ABellsWeightsAddUpToOne) {

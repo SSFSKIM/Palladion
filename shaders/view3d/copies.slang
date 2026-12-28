@@ -4,9 +4,11 @@
 //
 // A unit is 64 rows of one draw. Its passes: copiesTest, one unit a group; the counts of all units before each one, in
 // blocks of 256 (copiesBlocks, copiesStarts, copiesBefore); copiesWrite, one unit a group; copiesArguments.
+#include "../common/palladion/light_colour.slang"
+#include "surface_image.slang"
 static const uint kFold = 32768;  // workgroups along x
 static const uint kNone = 0xFFFFFFFFu, kBlock = 256;
-static const uint kRunFrom = 12;  // of Chunk::looks and places
+static const uint kRunFrom = 13;  // of Chunk::looks and places
 
 struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
 struct Place {
@@ -15,6 +17,7 @@ struct Place {
     uint word;      // bit 0: it mirrors; bit 1: it is not at the same place at every step (copied.slang); then the row
 };
 struct Look { float base[4], emission[4], params[4]; uint meta[4]; };  // of the draws' records, with the roughness in emission[3], the metalness in params[0]
+#include "copy_finish.slang"
 struct Draw {
     uint* which;      // which child each row shows (rows.h), at the first step
     float* matrices;  // where each stands: three rows of four
@@ -25,7 +28,8 @@ struct Draw {
     uint firstStep;   // its first Step
     Chunk chunk;      // the first one's, with all its triangles
     uint chunks;      // each copy's
-    uint own[4];      // of the first row, words in `values`: its colour, metalness, roughness, emission; kNone: it is the look's
+    uint own[5];      // of the first row, words in `values`: its colour, metalness, roughness, emission, opacity; kNone: it is the look's
+    uint params, paramCount;  // what its shader is called with by the row, among the Params
     Look look;
 };
 struct Step {
@@ -42,8 +46,16 @@ struct Head {
     uint firstChunk[5];
     float2 reach;             // how far past the frame's edge something is still asked for, times half its size
     uint chunksAt, placesAt;  // words from the start of the product
-    uint pad0, pad1;
+    uint ownAt, ownStride;    // likewise, for each place where ownStride is not 0: its draw, then its values of that one's Params
+    uint paramsAt;            // words from here
+    uint pad[3];
 };
+struct Param { uint at, width; };  // a number of the first row, a word in the draw's `values`; and the words to the next row's, with kBare
+static const uint kBare = 1u << 31;  // it may be infinite or no number: a formula of the shader's goes by it
+uint numberOf(Draw d, Param p, uint row) { return asuint(d.values[p.at + (p.width & ~kBare) * row]); }
+static const uint kShown = 16;     // the word of the product that says how many places there are
+static const uint kTurned = 17;    // and the one with a bit for each kind of which some copy mirrors
+static const uint kFacing = 20, kAsking = 36;  // where the arguments of copiesArguments' second and third four are
 struct Push {
     Draw* draws;
     Head* head;     // then the steps, at 16 bytes' places
@@ -53,6 +65,7 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
 Step* steps() { return (Step*)(gPush.head + 1); }
+Param* params() { return (Param*)((uint*)gPush.head + gPush.head->paramsAt); }
 uint* sums() { return gPush.scratch + 2 * gPush.head->units; }
 uint* blocks() { return gPush.scratch + 4 * gPush.head->units; }
 uint* before() { return blocks() + 2 * kBlock; }
@@ -75,9 +88,14 @@ void rowOf(Draw d, uint step, uint row, out float4 r[3]) {
 // next frame, and is not drawn before.
 bool looked(Draw d, uint row) {
     bool all = true;
-    for (uint k = 0; k < 4; ++k)
+    for (uint k = 0; k < 5; ++k)
         for (uint j = 0; d.own[k] != kNone && j < (k % 3 == 0 ? 3 : 1); ++j)
             all = all && (asuint(d.values[d.own[k] + (k % 3 == 0 ? 3 * row + j : row)]) & 0x7F800000u) != 0x7F800000u;
+    for (uint k = 0; k < d.paramCount; ++k) {
+        const Param p = params()[d.params + k];
+        // One that isn't there as the shutter opens has no numbers at all.
+        all = all && ((numberOf(d, p, row) & 0x7F800000u) != 0x7F800000u || (p.width & kBare) != 0 && d.which[row] == d.child);
+    }
     return all;
 }
 
@@ -159,6 +177,7 @@ void copiesStarts(uint3 thread : SV_GroupThreadID) {
     if (thread.x == kBlock - 1) {
         all += gCounts[kBlock - 1];
         before()[2 * units] = all.x, before()[2 * units + 1] = all.y;
+        gPush.out[kTurned] = 0;
     }
 }
 [numthreads(kBlock, 1, 1)]
@@ -185,7 +204,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint row = (unit - d.firstUnit) * 64 + thread.x, place = before()[2 * unit] + rank;
     Place* places = (Place*)(gPush.out + head.placesAt);
     Place start = {};
-    bool moves = false;
+    bool moves = false, mirrors = false;
     for (uint s = 0; s < head.steps; ++s) {
         Place p = {};
         p.word = row << 2;
@@ -204,23 +223,26 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 p.turn[k] = at[0][k], p.turn[3 + k] = at[1][k], p.turn[6 + k] = at[2][k];
                 p.high[k] = t.place.high[k], p.low[k] = t.place.low[k] + at[3][k];
             }
-            if (dot(cross(at[0], at[1]), at[2]) < 0) p.word |= 1;
+            if (dot(cross(at[0], at[1]), at[2]) < 0) p.word |= 1, mirrors = true;
         }
         places[s * head.places + place] = p;
         if (s == 0) start = p;
         for (uint k = 0; k < 9; ++k) moves = moves || p.turn[k] != start.turn[k];
         for (uint k = 0; k < 3; ++k) moves = moves || p.high[k] != start.high[k] || p.low[k] != start.low[k];
     }
+    if (mirrors) InterlockedOr(gPush.out[kTurned], 1u << d.kind);
     for (uint s = 0; moves && s < head.steps; ++s) places[s * head.places + place].word |= 2;
     if (((d.chunk.looks ^ d.chunk.places) >> kRunFrom) == 0) {  // it has a look of its own, by its place
-        Look look = d.look;
-        for (uint k = 0; k < 3; ++k) {
-            if (d.own[0] != kNone) look.base[k] = d.values[d.own[0] + 3 * row + k];
-            if (d.own[3] != kNone) look.emission[k] = d.values[d.own[3] + 3 * row + k];
-        }
-        if (d.own[1] != kNone) look.params[0] = d.values[d.own[1] + row];
-        if (d.own[2] != kNone) look.emission[3] = d.values[d.own[2] + row];
+        const Look look = finishOf(d.look, d.own, d.values, row);
         ((Look*)(gPush.out + head.looksAt))[place] = look;
+    }
+    if (head.ownStride != 0) {
+        uint* own = gPush.out + head.ownAt + place * head.ownStride;
+        own[0] = d.chunk.draw;
+        for (uint k = 0; k < d.paramCount; ++k) {
+            const Param p = params()[d.params + k];
+            own[1 + k] = numberOf(d, p, row);
+        }
     }
     Chunk* chunks = (Chunk*)(gPush.out + head.chunksAt);
     const uint first = head.firstChunk[d.kind] + before()[2 * unit + 1] - before()[2 * head.firstUnit[d.kind] + 1] + rank * d.chunks;
@@ -233,12 +255,17 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     }
 }
 
-// An indirect draw's four words for each kind.
+void drawOf(uint at, uint corners) { gPush.out[at] = corners, gPush.out[at + 1] = 1, gPush.out[at + 2] = 0, gPush.out[at + 3] = 0; }
+// An indirect draw's four words for each kind. Then the same twice more, of which one draws nothing: of a kind of which no copy
+// mirrors, so that a raster can leave out the faces turned away, and of one of which some do.
 [numthreads(1, 1, 1)]
 void copiesArguments() {
     const Head head = *gPush.head;
     for (uint k = 0; k < 4; ++k) {
         const uint chunks = before()[2 * head.firstUnit[k + 1] + 1] - before()[2 * head.firstUnit[k] + 1];
-        gPush.out[4 * k] = 3 * (chunks << head.bits), gPush.out[4 * k + 1] = 1, gPush.out[4 * k + 2] = 0, gPush.out[4 * k + 3] = 0;
+        const uint corners = 3 * (chunks << head.bits);
+        const bool turned = (gPush.out[kTurned] >> k & 1u) != 0u;
+        drawOf(4 * k, corners), drawOf(kFacing + 4 * k, turned ? 0 : corners), drawOf(kAsking + 4 * k, turned ? corners : 0);
     }
+    gPush.out[kShown] = before()[2 * head.units];
 }

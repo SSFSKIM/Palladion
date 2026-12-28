@@ -52,7 +52,7 @@ INSIDE = R.FILM_SHOT  # in the environment of a film's scenes: a film there is r
 
 def _environment(film: Film) -> dict[str, str]:
     """Of a scene's own process."""
-    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or "", R.FILM_FINISH: film.finish}
+    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or "", R.FILM_FINISH: film.finish, R.FILM_LIGHT: film.light or ""}
 
 
 def _say(text: str) -> None:
@@ -98,6 +98,7 @@ def pick(film: Film, flags: argparse.Namespace, argv: list[str] | None, script):
     if core.look is None:
         core.look = film.look
     say_film(core, film.finish)
+    core.film_light = film.light
     return scene
 
 
@@ -131,6 +132,8 @@ class Built:
     job: dict  # the build's, of its report
     blobs: str | None  # the store the build read
     rehearsed: bool = False  # whether silence stands in for some of its speech
+    still: bool = False  # whether its script plays and waits for nothing, so that it lasts 0 s
+    smeared: bool = False  # whether something in it alone has motion blur
 
 
 def _built(out: Path) -> Built | None:
@@ -153,7 +156,7 @@ def _built(out: Path) -> Built | None:
         speech = [((c.Key() or b"").decode(), baked.Solved(c.Interval()).Start()) for c in clips]
         shape = size.X(), size.Y()
     return Built(Path(job["package"]), job["package_hash"], job["frames"], Fraction(*job["rate"]), shape, speech, job,
-                 job.get("blob_root"), "rehearsal" in report)
+                 job.get("blob_root"), "rehearsal" in report, report.get("still", False), bool(report.get("shutter_angle")))
 
 
 def frame_of(seconds, rate: Fraction) -> int:
@@ -265,7 +268,9 @@ def cuts(film: Film, built: list[Built]) -> tuple[Reel, list[str]]:
         first = 0 if shot.picture_from is None else frame_of(shot.picture_from, b.rate)
         end = b.frames if shot.until is None else frame_of(shot.until, b.rate)
         shown.append((first, end))
-        if end > b.frames:
+        if b.still:
+            refuse(place, shot, "its script plays and waits for nothing, so it lasts 0 s: end it with `scene.wait(1)`")
+        elif end > b.frames:
             refuse(place, shot, f"until={shot.until}: the scene ends at {length}")
         elif first >= b.frames:
             refuse(place, shot, f"picture_from={shot.picture_from}: the scene ends at {length}")
@@ -388,8 +393,8 @@ def film_file(film: Film, built: list[Built], reel: Reel, music: list[dict], out
 def _refused(flags: argparse.Namespace) -> str | None:
     if os.environ.get(INSIDE):
         return "a film can't be a shot of a film: list its scenes in the film that holds it"
-    if flags.strip:
-        return "--strip shows frames of one scene: say which, --scene NAME --strip A-B"
+    if flags.strip is not None:
+        return "--strip shows frames of one scene: say which, --scene NAME --strip"
     if flags.measure_exposure is not None:
         return "--measure-exposure measures a frame of one scene: say which, --scene NAME --at SECONDS --measure-exposure"
     return None
@@ -403,7 +408,7 @@ def _shot_flags(flags: argparse.Namespace) -> list[str]:
                                                         "rehearse", "no_cache")
              if name in every or name != "sheet" and getattr(flags, name)]
     given += ["--preset", flags.preset]
-    for name in ("size", "every", "look", "shutter_angle", "shutter_steps", "blob_root"):
+    for name in ("size", "every", "look", "shutter_angle", "shutter_steps", "moving_places", "edges", "light", "blob_root"):
         if value := getattr(flags, name):
             given += [f"--{name.replace('_', '-')}", str(value)]
     return given
@@ -518,6 +523,9 @@ def _plan(film: Film, flags: argparse.Namespace, script: Path, out: Path, built:
             p.status, p.wrong, p.error = _find_music(film, p.blobs, script, music)
         p.text = json.dumps(film_file(film, built, p.reel, music, out), indent=1) + "\n"
     p.rehearsed = [place for b, place in zip(built, film.places) if b.rehearsed]
+    if not flags.shutter_angle and not flags.shutter_steps and (smeared := [place for b, place in zip(built, film.places) if b.smeared]):
+        _say(f"{', '.join(smeared)}: what has motion blur of its own there (`set_motion_blur`) is sharp in the film, which opens its shutter for all "
+             "of its scenes alike: `--shutter-angle 180` smears it, and whatever moves in the others")
     p.status = worst([p.status, EXIT_ERROR if p.wrong else EXIT_OK])
     return p
 
@@ -527,7 +535,8 @@ class _Ahead:
 
     def __init__(self, film: Film, flags: argparse.Namespace, script: Path, out: Path, runner: Runner):
         self.film, self.flags, self.script, self.out = film, flags, script, out
-        self.runner = Runner(out=out, stem=runner.stem, project=runner.project, shutter=runner.shutter, look=runner.look)
+        self.runner = Runner(out=out, stem=runner.stem, project=runner.project, shutter=runner.shutter, look=runner.look,
+                             moving_places=runner.moving_places, edges=runner.edges, light=runner.light)
         self.file = out / f".{runner.stem}.{os.getpid()}.film.json"
         self.held: R.Held | None = None
         self.plan: _Plan | None = None
@@ -616,9 +625,10 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
         raise SystemExit(EXIT_USAGE)
     size = R._size(flags.size)
     runner = Runner(out=out, stem=stem, project=R._project_root(script_path.parent),
-                    shutter=(flags.shutter_angle, flags.shutter_steps), look=flags.look or "")
+                    shutter=(flags.shutter_angle, flags.shutter_steps), look=flags.look or "",
+                    moving_places=flags.moving_places or "", edges=flags.edges or "", light=flags.light or "")
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "look": runner.look,
-                          "film_look": film.look or "", "film_finish": film.finish,
+                          "film_look": film.look or "", "film_finish": film.finish, "film_light": film.light or "",
                           "shots": []})
     ahead = None
     try:
@@ -689,7 +699,7 @@ def _film(film: Film, flags: argparse.Namespace, runner: Runner, script: Path, f
         runner.needs_blobs = bool(film.music)
         try:
             R._write_atomic(file, plan.text)
-            return _pictures(film, flags, runner, of_shots, plan, size, file, held)
+            return _pictures(film, flags, runner, script, of_shots, plan, size, file, held)
         except BaseException:
             if held is not None:
                 held.refuse()
@@ -728,7 +738,7 @@ def _video(flags: argparse.Namespace, out: Path, stem: str, rehearsed: bool) -> 
     return out / f"{stem}{'.rehearsal' if rehearsed else ''}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
 
 
-def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list[Built], plan: _Plan,
+def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, script: Path, built: list[Built], plan: _Plan,
               size: tuple[int, int], file: Path, held: R.Held | None) -> int:
     """The frame of `--at`, the sheet of `--sheet` and the video of `--encode`, which `held` has begun: the run's
     status."""
@@ -746,6 +756,7 @@ def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list
                 ok = runner.encode(file, _video(flags, runner.out, runner.stem, bool(plan.rehearsed)), flags.preset, size,
                                    sink=flags.sink, bits=flags.bits, output_transform=flags.output_transform, cache=cache,
                                    cache_write=cache and flags.cache_write,
+                                   scripts=tuple(Path(_scene_command(film, s, script)[0]) for s in film.shots),
                                    narrated=True, held=held) and ok  # `master` in the report is the join of a silent film too
             finally:
                 if held is not None and held.failed:
@@ -806,7 +817,7 @@ def _frame(film: Film, flags, runner: Runner, built: list[Built], reel: Reel, si
     _say(seconds + scene(i, frame))
     runner.report["at"] = {"seconds": float(flags.at), "name": film.places[i], "scene": film.shots[i].name, "frame": frame}
     alone = Runner(out=runner.out, stem=runner.stem, project=runner.project, shutter=runner.shutter,
-                   look=runner.look, package_hash=b.package_hash, blob_root=Path(b.blobs) if b.blobs else None)
+                   look=runner.look, moving_places=runner.moving_places, edges=runner.edges, light=runner.light, package_hash=b.package_hash, blob_root=Path(b.blobs) if b.blobs else None)
     alone.report["jobs"].append(b.job)
     try:
         return alone.frame(b.package, out, flags.preset, size, frame / rate, cache=not flags.no_cache)

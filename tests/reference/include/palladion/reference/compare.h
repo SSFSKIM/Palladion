@@ -106,9 +106,10 @@ EntityDiff entity_diff(const ImageU32& ref, const ImageU32& cand);
 
 // ---- decode and compare -------------------------------------------------------------------
 
-enum class YuvLayout { NV12, YUV420P };
-struct YuvFrame {  // planes as the encoder sees them; NV12's interleaved chroma is split into u and v
+enum class YuvLayout { NV12, YUV420P, P010 };
+struct YuvFrame {  // planes as the encoder sees them; NV12's and P010's interleaved chroma is split into u and v
   std::vector<uint8_t> y, u, v;
+  int sample_bytes = 1;  // 2: P010's samples, ten bits at the top of sixteen, low byte first
 };
 std::vector<YuvFrame> read_yuv_frames(const std::string& path, int width, int height, YuvLayout layout);
 
@@ -141,6 +142,7 @@ struct DecodeCompare {
 };
 // `search`: compare each decoded plane with every other source's (FD15's "nearer its own source
 // than any other frame's"); `window` > 0 restricts that to nearby sources, a diagnostic only.
+// Errors are in codes of 8 bits whatever the samples have; `quality_detail` is for samples of 8.
 DecodeCompare decode_compare(const std::vector<YuvFrame>& sources, const std::vector<YuvFrame>& decoded, bool search,
                              int window = 0, int threads = 0, bool quality_detail = false);
 // One presentation time per line as `PTS TB_NUM/TB_DEN` (ffprobe's pts and time_base) or a

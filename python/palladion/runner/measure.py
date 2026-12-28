@@ -15,13 +15,14 @@ diagnostic for it, raised at the author's line.
 
 from __future__ import annotations
 
-import hashlib
 import marshal
+import queue
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 from palladion import files
-from palladion.client import DaemonError, JobFailed, MeasureStatus, ProtocolError, measure_item
+from palladion.client import Client, DaemonError, JobFailed, MeasureStatus, ProtocolError, measure_item
 from palladion.expr import call_site
 from palladion.mobject.typeset import TypesetMeasureError, TypesetRequest, _grid_batch
 from palladion.ir.diagnostics import DiagnosticError
@@ -52,7 +53,6 @@ class DaemonMeasure(VectorProvider):
         self._connect = connect
         self._measured = measured
         self._lock = threading.Lock()
-        self._layout_wire = None
 
     def ink_box(self, request) -> tuple[float, float, float, float]:
         kept, name = self._kept(request, False)
@@ -108,26 +108,19 @@ class DaemonMeasure(VectorProvider):
         """The daemon build id covers its linked typesetter. Do not reuse
         even the same tree across builds or protocol revisions."""
         from palladion.client import layout, protocol
-        from palladion.layout.projection import project, projection_key
+        from palladion.layout.projection import inputs_name, project, wire_name
 
-        # Reuse the last serialization, not its answer. Even on a hit we
-        # check the connected engine and protocol before looking up a reply.
-        key = projection_key(request, nodes)
-        last = self._layout_wire
-        if key is not None and last is not None and key == last[0]:
-            wire, indices = last[1]
-        else:
-            wire, indices = project(request, nodes)
-            self._layout_wire = None if key is None else (key, (wire, indices))
+        name = inputs_name(request, nodes) or wire_name(request, nodes)
         try:
             with self._lock:
                 build_id = self._connect().build_id
         except (OSError, ProtocolError, DaemonError) as e:
             _layout_failed(e)
-        return layout.LayoutQuery(indices, layout.encode(indices), wire, protocol.protocol_id(), build_id)
+        return layout.LayoutQuery(range(len(nodes)), name, protocol.protocol_id(), build_id,
+                                  [lambda: project(request, nodes)])
 
     def layout_boxes(self, request):
-        """The solved boxes of the static wire produced by _prepare_layout."""
+        """The solved boxes of the layout _prepare_layout named, whose static wire is written if they are not kept."""
         from palladion.client import BuildMismatch, layout, protocol
         from palladion.ir.diagnostics import registry
         from palladion.layout.measure import LayoutResult
@@ -140,15 +133,16 @@ class DaemonMeasure(VectorProvider):
                                         "with one matching client and daemon")
                 kept, name = self._measured, None
                 if kept is not None:
-                    name = "layout", request.protocol_id, hashlib.blake2b(
-                        hashlib.blake2b(request.payload).digest() + request.wire, digest_size=32).digest()
+                    name = "layout", request.protocol_id, request.name
                     if (known := kept.open(request.build_id).get(name)) is not None:
+                        request.write.clear()  # as below
                         return LayoutResult(known[0], dict(known[1]))
                 # The daemon ends a typesetting call after 60 s and says what it was setting: this
                 # is for a hang elsewhere, so it comes later.
-                files.hand(client, request.wire)
-                reply = client.call("layout_boxes", request.payload, (request.wire,), deadline=150)
-            boxes, inks, errors = layout.decode(reply.payload, request.nodes)
+                wire, indices = request.write[0]()
+                files.hand(client, wire)
+                reply = client.call("layout_boxes", layout.encode(indices), (wire,), deadline=150)
+            boxes, inks, errors = layout.decode(reply.payload, indices)
         except (OSError, ProtocolError, DaemonError) as e:
             _layout_failed(e)
         if errors:
@@ -159,6 +153,7 @@ class DaemonMeasure(VectorProvider):
             raise DiagnosticError(d["code"], d["message"], *site)
         if name is not None:
             kept.put(name, (tuple(boxes), tuple(inks.items())))
+        request.write.clear()  # it holds the nodes, and the query is kept beside their container
         return LayoutResult(tuple(boxes), inks)
 
     def structure(self, request):
@@ -218,6 +213,39 @@ class DaemonMeasure(VectorProvider):
             return self._call(lambda client: getattr(client, name)(*args, **options), name)
         except JobFailed as e:
             raise VectorRefused(e.message) from None
+
+    @property
+    def build_id(self) -> str:
+        with self._lock:
+            return self._connect().build_id
+
+    def _side_by_side(self, ask, of):
+        """Over connections of their own: the daemon does as many such jobs at once as its machine has processors for."""
+        if (several := min(len(of), _AT_ONCE)) < 2:
+            return super()._side_by_side(ask, of)
+        with self._lock:
+            c = self._connect()
+        free, clients = queue.SimpleQueue(), [Client(roots=c.roots, daemon=c.daemon, socket=c.socket, daemon_args=c.daemon_args,
+                                                     report=c.report, no_edit=c.no_edit) for _ in range(several)]
+
+        def one(x):
+            provider = free.get()
+            try:
+                return ask(provider, x)
+            finally:
+                free.put(provider)
+
+        for client in clients:
+            free.put(DaemonMeasure(client.connect))
+        try:
+            with ThreadPoolExecutor(several) as pool:
+                return list(pool.map(one, of))
+        finally:
+            for client in clients:
+                client.close()
+
+
+_AT_ONCE = 8  # palladiond's most (job_queue.cpp processors_here)
 
 
 class _GridIndex(NamedTuple):

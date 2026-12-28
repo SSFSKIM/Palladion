@@ -96,9 +96,9 @@ BIG = """
 [[job]]
 name = "big"
 hosts = ["r", "c"]
-run = 'truncate -s 65M "$PALLADION_ARTIFACTS/frames.raw"; printf "a last line without its newline"'
+run = 'truncate -s 129M "$PALLADION_ARTIFACTS/frames.raw"; printf "a last line without its newline"'
 """
-OVER = "its artifacts are 65.0 MiB, over the cap of 64 MiB, so none are copied"
+OVER = "its artifacts are 129.0 MiB, over the cap of 128 MiB, so none are copied"
 
 
 def test_artifacts_over_the_cap_fail_the_node_before_any_copy_and_stay_on_the_machine(remote, tmp_path):
@@ -113,7 +113,7 @@ def test_artifacts_over_the_cap_fail_the_node_before_any_copy_and_stay_on_the_ma
     assert "/artifacts/" not in (home / "rsync.log").read_text()
     assert list((rd / "c/big/artifacts").iterdir()) == []  # nothing left for CI to upload
     for kept in (there, rd / "c/big/artifacts.over-cap"):  # a measurement a named fetch can still read
-        assert (kept / "frames.raw").stat().st_size == 65 * 2**20
+        assert (kept / "frames.raw").stat().st_size == 129 * 2**20
 
 
 def test_the_hosted_runner_keeps_no_over_cap_artifacts(remote, tmp_path):
@@ -155,7 +155,7 @@ def test_a_run_whose_reader_goes_away_still_ends(remote, tmp_path):
                           "--run-dir", str(tmp_path / "run")], cwd=checkout, env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     try:
-        assert p.stdout.readline().startswith(b"gate: run ")
+        assert any(x.startswith(b"gate: run ") for x in iter(p.stdout.readline, b""))  # on GitHub its line on memory may be first
         p.stdout.close()  # before any node reports
         assert p.wait(timeout=120) == 1  # a failure, never a pass or a loss
         summary = json.loads((tmp_path / "run/summary.json").read_text())  # and the run still recorded itself

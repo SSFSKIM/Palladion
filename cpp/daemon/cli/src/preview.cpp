@@ -242,8 +242,8 @@ std::optional<Stamp> stamp(const std::string& path) {
 bool read_at_start(std::string_view entry) {
   static constexpr std::string_view kPrefixes[] = {
       "PYTHON", "_PYTHON", "__PYVENV", "LD_",   "DYLD_", "GLIBC_", "MALLOC_", "LANG=", "LANGUAGE=", "LC_",  "TZ=",      "HOME=",
-      "OPENBLAS_", "GOTO_", "OMP_", "MKL_",  "BLIS_",  "VECLIB_", "NPY_",  "NUMPY_",    "KMP_", "COVERAGE_",
-      "PALLADION_EXPR_NODES=", "ARCHFLAGS="};  // the last is sysconfig's, on macOS
+      "OPENBLAS_", "GOTO_", "OMP_", "MKL_",  "BLIS_",  "VECLIB_", "NPY_",  "NUMPY_",    "SCIPY_", "KMP_", "COVERAGE_",
+      "PALLADION_EXPR_NODES=", "SOURCE_DATE_EPOCH=", "ARCHFLAGS="};  // the last is sysconfig's, on macOS
   return std::ranges::any_of(kPrefixes, [&](std::string_view p) { return entry.starts_with(p); });
 }
 
@@ -397,7 +397,8 @@ class Keeper {
     ::unlink(said.c_str());
     cloexec(out.fd);
     Fd null(::open("/dev/null", O_RDONLY | O_CLOEXEC));
-    const char* const argv[] = {"python3", "-c", kBoot, nullptr};
+    const std::string used = socket_ + ".used";  // what a run leaves to the next spare (spare.py's `_Used`)
+    const char* const argv[] = {"python3", "-c", kBoot, used.c_str(), nullptr};
     const pid_t pid = ::fork();
     if (pid < 0) return;
     if (pid == 0) {
@@ -583,8 +584,10 @@ class Keeper {
 // ------------------------------------------------------------------ the command
 
 constexpr const char* kPreviewUsage =
-    "usage: palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]\n"
+    "usage: palladion preview <script> [--at SECONDS] [--strip [A-B]] [--no-sheet] [the script's other flags]\n"
     "  --at SECONDS  the frame shown at this time, written first, as <stem>.frame.png\n"
+    "  --strip       how the scene moves, or its frames A to B, in place of the contact sheet: how fast the picture\n"
+    "                goes, and the last strip beside this one\n"
     "  --no-sheet    leave out the contact sheet\n";
 
 [[noreturn]] void run_fresh(const std::string& python, const std::vector<std::string>& args) {
@@ -779,6 +782,7 @@ int preview(int argc, char** argv) {
     if (i == 0 && (a == "-h" || a == "--help")) return std::fputs(kPreviewUsage, stdout), 0;
     if (a == "--no-sheet") sheet = false;
     else args.emplace_back(a);
+    if (a == "--strip" || a.starts_with("--strip=")) sheet = false;  // it is one, of the moments asked for
   }
   if (args.empty() || args[0].starts_with('-')) return std::fputs(kPreviewUsage, stderr), 2;
   if (sheet) args.insert(args.begin() + 1, "--sheet");

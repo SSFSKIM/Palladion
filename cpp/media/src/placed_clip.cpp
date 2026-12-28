@@ -2,6 +2,8 @@
 
 #include "palladion/ir/schema.h"
 
+#include <algorithm>
+
 namespace palladion::media {
 
 namespace {
@@ -49,14 +51,25 @@ ir::Hash PlacedClip::picture(int64_t source) const {
     return c.picture(source);
 }
 
-PlacedClip placedClip(const schema::ScenePackage& p, const ir::FootageClip& f) {
+// What the package says of a file.
+static PlacedClip fileOf(const schema::ScenePackage& p, const schema::ClipFile& f) {
     PlacedClip x;
+    x.timing.frames = f.frames();
+    if (f.rate()) x.timing.rate = {uint32_t(f.rate()->num()), uint32_t(f.rate()->den())};
+    x.colour = {f.primaries(), f.transfer(), f.matrix(), f.full_range(), f.chroma_location()};
+    x.width = f.width(), x.height = f.height();
+    x.turned = f.turned(), x.uneven = f.uneven();
+    x.alpha = f.alpha() != schema::ClipAlpha::None, x.premultiplied = f.alpha() == schema::ClipAlpha::Premultiplied;
+    x.blob = digestOf(p, f.blob());
+    if (f.matte()) x.matte = std::make_shared<const PlacedClip>(fileOf(p, *f.matte()));
+    return x;
+}
+
+PlacedClip placedClip(const schema::ScenePackage& p, const ir::FootageClip& f) {
+    PlacedClip x = fileOf(p, *f.file);
     x.key = f.clip && f.clip->key() ? f.clip->key()->str() : "";
     x.first = f.first;
     x.timing = {f.cadence.frames, {f.cadence.num, f.cadence.den}, f.cadence.slot, {f.cadence.master_num, f.cadence.master_den}, f.cadence.pinned};
-    x.colour = {f.file->primaries(), f.file->transfer(), f.file->matrix(), f.file->full_range(), f.file->chroma_location()};
-    x.width = f.file->width(), x.height = f.file->height();
-    x.blob = digestOf(p, f.file->blob());
     if (f.clip) x.opening = digestOf(p, f.clip->first()), x.ending = digestOf(p, f.clip->last());
     x.name = f.name;
     return x;
@@ -70,6 +83,19 @@ std::vector<PlacedClip> placedClips(const schema::ScenePackage& p) {
     return out;
 }
 
+static int64_t frameNear(const ClipFile& f, double seconds) {
+    // Its own times have six decimals: one that is as near as the frame before by less than that is not nearer.
+    const double at = f.times[0] + seconds;
+    const auto next = std::lower_bound(f.times.begin(), f.times.end(), at);
+    if (next == f.times.end()) return f.frames - 1;
+    const int64_t k = next - f.times.begin();
+    return k > 0 && at - f.times[size_t(k - 1)] <= *next - at + 2e-6 ? k - 1 : k;
+}
+int64_t fileFrame(const PlacedClip& c, const ClipFile& f, int64_t n) {
+    return c.uneven ? frameNear(f, double(n) * c.timing.rate.den / c.timing.rate.num) : n;
+}
+int64_t matteFrame(const ClipFile& matte, const ClipFile& of, int64_t k) { return frameNear(matte, of.times[size_t(k)] - of.times[0]); }
+
 std::optional<ClipFile> openClip(const PlacedClip& c, const std::filesystem::path& blobs, std::string* error) {
     const auto refuse = [&](const std::string& why) {
         if (error) *error = "clip \"" + c.key + "\": " + why;
@@ -77,10 +103,18 @@ std::optional<ClipFile> openClip(const PlacedClip& c, const std::filesystem::pat
     };
     if (const std::string why = validate(c.colour); !why.empty()) return refuse(why);
     std::string why;
-    const std::optional<ClipFile> f = openClip(pathOf(blobs, c.blob).string(), &why);
+    std::optional<ClipFile> f = openClip(pathOf(blobs, c.blob).string(), &why);
     if (!f) return refuse(why);
-    if (f->width != c.width || f->height != c.height || f->frames != c.timing.frames ||
-        uint64_t(f->rate.num) * c.timing.rate.den != uint64_t(c.timing.rate.num) * f->rate.den)
+    if (f->rgb != (c.colour.matrix == 0)) return refuse("the file " + f->file + (f->rgb ? " holds red, green and blue, and the package says luma and colour" : " holds luma and colour, and the package says red, green and blue"));
+    // Who asks for no alpha of its own has the picture as it is without.
+    const bool own = c.alpha && !c.matte;
+    if (own && !f->alpha && f->codec != "hevc") return refuse("the file " + f->file + " has no alpha, and the package says that it has");
+    f->alpha = own;
+    if (!f->even && !c.uneven) return refuse("the frames of the file " + f->file + " are not evenly spaced, and the package says that they are");
+    if (f->turned != c.turned)
+        return refuse("the file " + f->file + " is to be shown turned by " + std::to_string(f->turned) + " quarters, and the package says " + std::to_string(c.turned));
+    if (f->width != c.width || f->height != c.height ||
+        (!c.uneven && (f->frames != c.timing.frames || uint64_t(f->rate.num) * c.timing.rate.den != uint64_t(c.timing.rate.num) * f->rate.den)))
         return refuse("the file " + f->file + " holds " + std::to_string(f->frames) + " frames of " + std::to_string(f->width) +
                       "x" + std::to_string(f->height) + " at " + f->rate.str() + ", and the package says " +
                       std::to_string(c.timing.frames) + " of " + std::to_string(c.width) + "x" + std::to_string(c.height) +
@@ -97,7 +131,7 @@ std::optional<ColourMatch> colourMatch(const PlacedClip& c, const ClipFile& file
         if (digest.empty()) continue;
         const std::optional<std::vector<float>> want = picture(pathOf(blobs, digest), c.width, c.height, error);
         ClipFrame frame;
-        if (!want || !cursor.read(end ? c.timing.frames - 1 : 0, &frame, error)) return std::nullopt;
+        if (!want || !cursor.read(fileFrame(c, file, end ? c.timing.frames - 1 : 0), &frame, error)) return std::nullopt;
         const std::vector<float> have = toRgb(frame.planes, c.colour);
         got.insert(got.end(), have.begin(), have.end());
         wanted.insert(wanted.end(), want->begin(), want->end());

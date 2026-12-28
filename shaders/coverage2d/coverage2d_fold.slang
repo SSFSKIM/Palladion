@@ -189,6 +189,10 @@ Folding fold(uint n) {
     }
     uint k = sGroup[ENT(i)];
     if (last == 0u && k == around) {
+      if ((sFlags[ENT(i)]&F_GONE) != 0u) {
+        ++i;
+        continue;
+      }
       const uint top = f.levels-1u;
       if ((what&(E_EDGED|E_OPAQUE)) == E_OPAQUE && clip == 0u) {  // it hides what its level holds
         f.steps = sFirst[OPEN(top)];
@@ -245,11 +249,50 @@ bool linear(uint blend) { return BLEND_LINEAR(blend); }
 uint row_of(uint d, uint taken) { return taken == 0u ? d : gDraws[tGroupOf+2u*d+1u]+taken-1u; }
 
 // What P6 and the composite's kernels ask of a draw that is shown.
-static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u, A_DRAWN = 16u;
-uint asks(uint flags) {
-  const uint what = G2_WHAT(flags);
-  return ((flags&G2_PAINTED) != 0u ? A_HELD : 0u)|(!linear(PAINT_BLEND(what)) ? A_SAMPLED : 0u)|((flags&G2_GRADIENT) != 0u ? A_GRADED : 0u)
-       | (PAINT_DRAWN(what) ? A_DRAWN : (what&PAINT_RARE) != 0u ? A_RARE : 0u);
+static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u, A_DRAWN = 16u, A_LEAN = 32u;
+// Whether every pixel of a tile has its centre's colour, though the gradient is PAINT_RARE (paint_layout.h EVEN_*): the same
+// bits as `even_gradient`. `row`: its row in the paint table.
+bool evenGradient(uint what, uint row, uint tile) {
+  if ((what&PAINT_RARE) == 0u || (what&(EVEN_NEEDS|EVEN_BUT)) != EVEN_NEEDS) return false;
+  uint4* at = (uint4*)gDraws+PAINT_WORDS/4*row;
+  const Row of = Row(at[0],at[1]);
+  const Place place = Place(gDraws,of);
+  const float2 middle = float2(pixelOf(tile,0u))+7.5f;
+  float t;
+  float3 unused;
+  place.coordinate(middle,t,unused);
+  const float reach = EVEN_REACH*place.u.w;
+  float lo = t-reach, hi = t+reach;
+  const uint spread = PAINT_SPREAD(what), bits = PAINT_BITS(what);
+  if (spread == SPREAD_PAD) {
+    lo = clamp(lo,0.0f,1.0f);
+    hi = clamp(hi,0.0f,1.0f);
+  } else {
+    const float period = floor(lo);
+    if (floor(hi) != period) return false;
+    lo = lo-period;
+    hi = hi-period;
+    if (spread == SPREAD_REFLECT && period-2.0f*floor(0.5f*period) != 0.0f) {
+      const float was = lo;
+      lo = 1.0f-hi;
+      hi = 1.0f-was;
+    }
+  }
+  const uint cells = 1u<<bits, first = min(uint(lo*float(cells)),cells-1u), last = min(uint(hi*float(cells)),cells-1u);
+  if (last-first > EVEN_CELLS) return false;
+  uint4* list = (uint4*)(gDraws+of.at())+LIST_HEADER/4;
+  bool plain = true;
+  [loop] for (uint i=first; i<=last && plain; ++i) {
+    const uint2 c = list[i].xy;
+    plain = c.x != CELL_NOT_PLAIN || c.y != 0u;
+  }
+  return plain;
+}
+uint asks(uint flags, uint row, uint tile) {
+  const uint what = G2_WHAT(flags), kind = what&15u;
+  const bool even = (kind == PAINT_LINEAR || kind == PAINT_RADIAL) && evenGradient(what,row,tile);
+  return ((flags&G2_PAINTED) != 0u ? A_HELD : 0u)|(!linear(PAINT_BLEND(what)) ? A_SAMPLED : 0u)|(EVEN_PAINT(what) ? 0u : A_GRADED)
+       | DIRECT_FORM(what) | (PAINT_DRAWN(what) ? A_DRAWN : (what&PAINT_RARE) == 0u ? 0u : PAINT_LEAN(what) || even ? A_LEAN : A_RARE);
 }
 
 // The folded list, to where its reader is.
@@ -276,7 +319,7 @@ void put_steps(uint tile, uint first, Folding f) {
     }
     if (kind != S_DRAW) continue;
     const uint flags = (more>>16) == 0u ? sFlags[ENT(k)] : gDraws[G2_DRAW_WORDS*row_of(sDraw[ENT(k)],more>>16)+10u];
-    all |= asks(flags);
+    all |= asks(flags,tRows+row_of(sDraw[ENT(k)],more>>16),tile);
     if ((sWhat[ENT(k)]&E_EDGED) != 0u) ++own;
     if ((sWhat[ENT(k)]&E_EDGED) != 0u || (more&0xffffu) != 0u) ++edged;
     for (uint c = more&0xffffu; c != 0u && !clip_used(c); c = clip_around(c)) sClip[ENT(c-1u)] |= C_USED;
@@ -299,11 +342,12 @@ void put_steps(uint tile, uint first, Folding f) {
   const bool fits = take(B_STEP_WORDS,n+2u*(edged+clips),steps) && take(B_COVERS,own+clips,covers) && take(B_HELD,1u,slot);
   if (!fits) return;
   const bool value = edged == 0u && (all&A_GRADED) == 0u;
-  const uint kind = (all&A_DRAWN) != 0u || cU(C_ABOVE) != 0u ? 3u : (all&A_RARE) != 0u || levels > 2u ? 2u : levels-1u;
+  const uint kind = (all&A_DRAWN) != 0u || cU(C_ABOVE) != 0u ? 3u : (all&A_RARE) != 0u ? 2u : (all&A_LEAN) != 0u || levels > 1u ? 1u : 0u;
   const uint h = at(R_HELD,G2_HELD_WORDS,slot,0u), to = regOff(R_STEPS)+steps, list = at(R_COVERS,G2_COVER_WORDS,covers,0u);
   gWork[h] = tile;
   gWork[h+1u] = steps;
-  gWork[h+2u] = n|kind<<28|((all&A_SAMPLED) != 0u ? H_SAMPLED : 0u)|(value ? H_VALUE : 0u);
+  const uint lit = !value && n == 1u && edged == 0u ? ((all&FORM_SIMPLE) != 0u ? H_LIT : (all&FORM_BRUSH) != 0u ? H_BRUSH : 0u) : 0u;
+  gWork[h+2u] = n|kind<<28|lit|((all&A_SAMPLED) != 0u ? H_SAMPLED : 0u)|(value ? H_VALUE : 0u);
   gWork[h+3u] = edged|clips<<16;
   const uint args = regOff(R_ARGS);
   const uint rows = (covers+own+clips+63u)/64u;
@@ -349,8 +393,21 @@ void put_steps(uint tile, uint first, Folding f) {
   gWork[word] = G2_HELD|(value ? G2_VALUE : 0u)|(opaque && cU(C_UNNAMED) == 0u ? G2_OPAQUE : 0u)|tail;
 }
 
+static const uint F_GONE = 128u;  // in sFlags, whose draw has none there: it paints nothing in the tile
+// What a draw's paint does all over the tile, G2_NOTHING or G2_WHOLE, where it is told.
+uint told(uint d, uint flags, uint tile) {
+  if ((flags&G2_TILED) == 0u) return 0u;
+  uint* where = gDraws+G2_DRAW_WORDS*d+11u;
+  const uint across = cU(C_TX), from = where[1], size = where[2];
+  const uint x = tile%across-(from&0xffffu), y = tile/across-(from>>16), columns = size&0xffffu;
+  if (x >= columns || y >= size>>16) return 0u;
+  return gDraws[where[0]+y*((columns+15u)>>4)+(x>>4)]>>(2u*(x&15u))&3u;
+}
 // A draw of the tile that has the place `rank` there.
-void put_entry(uint rank, uint d, uint pt, uint flags) {
+void put_entry(uint rank, uint d, uint pt, uint flags, uint tile) {
+  const uint is = told(d,flags,tile);
+  if (is == G2_WHOLE) flags |= 2u;
+  if (is == G2_NOTHING) flags |= F_GONE;
   const uint mode = PAINT_BLEND(G2_WHAT(flags));
   sDraw[rank] = d;
   sFlags[rank] = flags;
@@ -370,7 +427,9 @@ groupshared uint sHave[DRAW_WORDS], sBelow[DRAW_WORDS], sCount[LANES];
 void foldAny(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   if (refused(lid)) return;
   constants();
-  uint* deep = gDraws+cU(C_DEEP)+G2_DEEP_WORDS*group.x;
+  const uint which = placed(group.x);
+  if (which >= cU(C_DEEPS)) return;
+  uint* deep = gDraws+cU(C_DEEP)+G2_DEEP_WORDS*which;
   const uint tile = deep[0], word = at(R_TCNT,1u,tile,0u), taken = gWork[word], n = taken&0xffffu, first = gWork[at(R_TOFF,1u,tile,0u)];
   if ((taken&G2_FLAT) != 0u) return;
   const uint words = (cU(C_ND)+31u)/32u, each = DRAW_WORDS/LANES;
@@ -408,7 +467,7 @@ void foldAny(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   bool more = n > tMostEnt;  // than the host has proven
   for (uint i=0u; i<n && !more; ++i) {
     const uint e = at(R_ENT,G2_ENT_WORDS,first+i,0u), d = gWork[e], k = (d>>5)&(DRAW_WORDS-1u);
-    put_entry(ENT(sCount[k/each]+sBelow[k]+countbits(sHave[k]&((1u<<(d&31u))-1u))),d,gWork[e+1u],gDraws[d*G2_DRAW_WORDS+10u]);
+    put_entry(ENT(sCount[k/each]+sBelow[k]+countbits(sHave[k]&((1u<<(d&31u))-1u))),d,gWork[e+1u],gDraws[d*G2_DRAW_WORDS+10u],tile);
   }
   Folding f;
   if (!more) {
@@ -438,7 +497,7 @@ void fold_tile(uint tile, uint lid) {
     uint rank = 0u;
     for (uint j=0u; j<n; ++j) rank += sKeys[j] < d ? 1u : 0u;
     if ((flags&(G2_GROUPED|G2_PAINTED)) != 0u) sSome = 1u;
-    put_entry(rank,d,gWork[at(R_ENT,G2_ENT_WORDS,first+i,1u)],flags);
+    put_entry(rank,d,gWork[at(R_ENT,G2_ENT_WORDS,first+i,1u)],flags,tile);
   }
   GroupMemoryBarrierWithGroupSync();
   if (lid != 0u || sSome == 0u) return;
@@ -458,7 +517,7 @@ void foldDeep(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   constants();
   if (lid == 0u) sDeep = 0u;
   GroupMemoryBarrierWithGroupSync();
-  const uint first = LOOKED*group.x;
+  const uint first = LOOKED*placed(group.x);
   if (lid < LOOKED && first+lid < cU(C_TX)*cU(C_TY) && (gWork[at(R_TCNT,1u,first+lid,0u)]&G2_DEEP) != 0u) InterlockedOr(sDeep,1u<<lid);
   GroupMemoryBarrierWithGroupSync();
   for (uint left=sDeep; left!=0u; left&=left-1u) {
@@ -471,10 +530,12 @@ void foldDeep(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 [shader("compute")]
 [numthreads(LANES,1,1)]
 void foldTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (group.x == 0u && lid < V_FIRST) g.cover[lid] = lid < 3u*V_ARGS && lid%3u != 0u ? 1u : 0u;  // the composite's dispatches, before any has a tile
+  const uint tile = placed(group.x);
+  if (tile == 0u)  // the composite's dispatches, before any has a tile
+    for (uint i=lid; i<V_FIRST; i+=LANES) g.cover[i] = i < 3u*V_ARGS && i%3u != 0u ? 1u : 0u;
   if (refused(lid)) return;
   constants();
-  fold_tile(group.x,lid);
+  if (tile < cU(C_TX)*cU(C_TY)) fold_tile(tile,lid);
 }
 #endif
 #endif

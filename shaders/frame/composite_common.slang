@@ -2,14 +2,15 @@
 // pass's backdrop (Y10), by runs of shutter steps, into the frame's sRGB-encoded 8-bit target.
 // New code, not S3's: S3 folded the overlay into each step in display-linear light.
 //
-// Per step k and pixel: the backdrop parts O', W', S' weighted over the 3D samples by the overlay's
-// alphas b_s, q_s = (1 - b_s) / sum(1 - b_s) (1/4 each when the sum is 0); a pixel whose samples are
-// equal (no entry in the unresolved-sample store) takes (O3, W3, S3) as they are. Consecutive steps
-// whose overlay record (o^, a, b_s: the 16 bytes of Y5) is equal form a run; when a run of m steps
-// closes, B = mean(O') + mean(W') TM(sum S' / sum W') (TM's argument 0 when sum W' is 0), and the run
-// contributes m/n of: B where a = 0, dec(o^) where a = 1, else dec(o^ + (1 - a) enc(B)). A frame of
-// one step, or whose overlay is one step for all (FD6), is one run and compares nothing. A frame
-// with no Tier-1 content has the background as its whole backdrop, with the same arithmetic.
+// Consecutive steps whose overlay record (o^, a, b_s: the 16 bytes of Y5) is equal form a run. Over a
+// run each of a pixel's four 3D samples keeps the sums of its backdrop parts O, W, S and C, and a pixel
+// whose samples are equal (no entry in the unresolved-sample store) one for all four. When a run of m
+// steps closes, B is the mean of the samples' pictures (regions/place_picture.slang, root I4), weighted
+// by what the overlay lets through at each, q_s = (1 - b_s) / sum(1 - b_s) (1/4 each when the sum is
+// 0), and the run contributes m/n of: B where a = 0, dec(o^) where a = 1, else dec(o^ + (1 - a)
+// enc(B)). A frame of one step, or whose overlay is one step for all (FD6), is one run and compares
+// nothing. A frame with no Tier-1 content has the background as its whole backdrop, with the same
+// arithmetic.
 //
 // Output: per pixel the code floor(255 enc(clamp(final, 0, 1)) + 0.5), written as code / 255 into an
 // RGBA8Unorm storage texture (alpha 255), so the store converts exactly on every device.
@@ -22,6 +23,7 @@
 // the build writes, which defines both and includes the build's view_transforms.slang (OpenColorIO's
 // GPU code for each view, shaders/frame/CMakeLists.txt) ahead of the module.
 #pragma once
+#include "../common/palladion/light_colour.slang"
 #include "../tier1/half16.slang"
 
 #define COMPOSITE_ONE 0   // the step of a one-step frame: the target written
@@ -53,9 +55,9 @@ struct CompositeParams {
     WTexture2D<float4> target;             // rgba8unorm, sRGB-encoded; write-only, so Metal gets no texture fence
 #endif
 #if COMPOSITE_STEP == COMPOSITE_RUN
-    RWStructuredBuffer<float4> runOW;      // the open run: sum O', sum W'
-    RWStructuredBuffer<float4> runS;       // sum S', steps in the run
-    RWStructuredBuffer<float4> frameOut;   // the frame so far: the closed runs' shares
+    RWStructuredBuffer<float4> runOW;      // the open run: sum O, sum W; with Tier-1 content the picture four times, a place each
+    RWStructuredBuffer<float4> runS;       // sum S, sum C; the first place's C is negative where the others are not as it is
+    RWStructuredBuffer<float4> frameOut;   // the frame so far: the closed runs' shares; and the open run's first step
 #elif COMPOSITE_STEP == COMPOSITE_LAST
     StructuredBuffer<float4> runOW;
     StructuredBuffer<float4> runS;
@@ -87,17 +89,20 @@ float srgbDecode1(float x) {
 float3 srgbEncode(float3 v) { return float3(srgbEncode1(v.x), srgbEncode1(v.y), srgbEncode1(v.z)); }
 float3 srgbDecode(float3 v) { return float3(srgbDecode1(v.x), srgbDecode1(v.y), srgbDecode1(v.z)); }
 
-float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
+float3 reinhard(float3 light) {  // of a channel over sRGB's primaries
+    const float3 x = fromLight(light);
+    return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0);
+}
 // TM: display-linear colour of pre-exposed scene radiance x. An OpenColorIO view yields its
-// display's sRGB-encoded values (clamped to [0, 1] by the display), decoded here.
+// display's sRGB-encoded values (clamped to [0, 1] by the display), decoded by viewLight.
 // Without Tier-1 content W' is 0 at every pixel, so TM's value is multiplied by 0 and not taken.
 float3 toneMap(float3 x) {
 #if !COMPOSITE_BACKDROP
     return float3(0);
 #else
     uint v = gC.u.view.x;
-    if (v == kViewReinhardW4) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
-    if (v >= kViewOcioFirst) return srgbDecode(ocioViewTransform(v, x));
+    if (v == kViewReinhardW4) return reinhard(x);
+    if (v >= kViewOcioFirst) return viewLight(v, x);
     return float3(0);  // kViewNone: only a frame whose W' is 0 at every pixel runs without one
 #endif
 }
@@ -119,14 +124,18 @@ OverlayRec overlayAt(uint step, uint pix) {
     return r;
 }
 
+float exposureOfLook() { return 1.0; }
+#include "../regions/place_picture.slang"
+
 // One run's contribution before its share: B, then the encoded overlay composite with its two identities.
-// An opaque overlay returns before the backdrop is computed, and the view runs only where the run
-// has scene weight (W' > 0; elsewhere its term is 0 times the view, which is 0): the same values.
-float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
+// An opaque overlay returns before the backdrop is computed.
+float3 closeRun(Places p, float m, OverlayRec ov) {
     if (ov.a == 1.0) return srgbDecode(ov.o);
-    float m = s.w;
-    float3 B = ow.xyz / m;
-    if (ow.w > 0.0) B += (ow.w / m) * toneMap(s.xyz / ow.w);
+    float4 q = float4(1.0) - ov.b;
+    const float all_ = q.x + q.y + q.z + q.w;
+    q = all_ > 0.0 ? q / all_ : float4(0.25);
+    const Held places = { p };
+    const float3 B = pixelPicture(places, q, m, p.apart ? meanOf(places, q, m) : onlyOf(p.at[0]));
     if (ov.a == 0.0) return B;
     return srgbDecode(ov.o + (1.0 - ov.a) * srgbEncode(B));
 }
@@ -139,37 +148,67 @@ void writeFinal(int2 p, float3 lin) {
 }
 #endif
 
-// The step's parts O' (xyz), W' (w) and S' at one pixel, then the run bookkeeping.
-void accumulate(int2 p, uint pix, float4 ow, float3 s, OverlayRec ov) {
+#if COMPOSITE_STEP != COMPOSITE_ONE
+uint placeOfRun(uint pix, uint j) { return j * gC.u.size.x * gC.u.size.y + pix; }
+Places openRun(uint pix) {
+    Places p = everywhere({ gC.runOW[pix], gC.runS[pix] });
+#if COMPOSITE_BACKDROP
+    if ((asuint(p.at[0].s.w) >> 31) != 0u) {
+        p.apart = true;
+        p.at[0].s.w = asfloat(asuint(p.at[0].s.w) & 0x7fffffffu);
+        [ForceUnroll] for (uint j = 1; j < 4; ++j) p.at[j] = { gC.runOW[placeOfRun(pix, j)], gC.runS[placeOfRun(pix, j)] };
+    }
+#endif
+    return p;
+}
+#endif
+
+// The step's parts at one pixel, then the run bookkeeping.
+void accumulate(int2 p, uint pix, Places step, OverlayRec ov) {
 #if COMPOSITE_STEP == COMPOSITE_ONE
-    writeFinal(p, closeRun(ow, float4(s, 1.0), ov));
+    writeFinal(p, closeRun(step, 1.0, ov));
 #else
-    uint k = gC.u.size.z, n = gC.u.size.w;
-    float4 runOW = ow, runS = float4(s, 1.0);
+    uint k = gC.u.size.z, n = gC.u.size.w, from = 0u;
+    Places run = step;
     float3 acc = float3(0);
     bool split = false;
     if (k > 0u) {
-        float4 prevOW = gC.runOW[pix], prevS = gC.runS[pix];
+        const Places prev = openRun(pix);
         if ((gC.u.overlay.w & kFlagRuns) != 0u) {
-            OverlayRec prev = overlayAt(gC.u.overlay.z, pix);
-            split = any(prev.raw != ov.raw);
-            if (split) acc = gC.frameOut[pix].xyz + (prevS.w / float(n)) * closeRun(prevOW, prevS, prev);
+            OverlayRec last = overlayAt(gC.u.overlay.z, pix);
+            split = any(last.raw != ov.raw);
+            if (split) {
+                const float4 before = gC.frameOut[pix];  // w: the step that the run began at
+                acc = before.xyz + (float(k - uint(before.w)) / float(n)) * closeRun(prev, float(k - uint(before.w)), last);
+                from = k;
+            }
         }
         if (!split) {
-            runOW = prevOW + ow;
-            runS = prevS + float4(s, 1.0);
+            run = prev;
+            gather(run, step);
         }
     }
 #if COMPOSITE_STEP == COMPOSITE_LAST
-    if (k > 0u && !split) acc = gC.frameOut[pix].xyz;
-    acc += (runS.w / float(n)) * closeRun(runOW, runS, ov);
-    writeFinal(p, acc);
+    if (k > 0u && !split) {
+        const float4 before = gC.frameOut[pix];
+        acc = before.xyz;
+        from = uint(before.w);
+    }
+    const float m = float(k + 1u - from);
+    writeFinal(p, acc + (m / float(n)) * closeRun(run, m, ov));
 #else
-    gC.runOW[pix] = runOW;
-    gC.runS[pix] = runS;
+    gC.runOW[pix] = run.at[0].ow;
+    gC.runS[pix] = run.apart ? float4(run.at[0].s.xyz, asfloat(asuint(run.at[0].s.w) | 0x80000000u)) : run.at[0].s;
+#if COMPOSITE_BACKDROP
+    if (run.apart)
+        [ForceUnroll] for (uint j = 1; j < 4; ++j) {
+            gC.runOW[placeOfRun(pix, j)] = run.at[j].ow;
+            gC.runS[placeOfRun(pix, j)] = run.at[j].s;
+        }
+#endif
     // The closed runs' shares change only where a run closes; elsewhere frameOut keeps its value
     // (K6.f: reading and rewriting it at every step was 32 of the 132 bytes a step moves per pixel).
-    if (k == 0u || split) gC.frameOut[pix] = float4(acc, 0.0);
+    if (k == 0u || split) gC.frameOut[pix] = float4(acc, float(from));
 #endif
 #endif
 }

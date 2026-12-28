@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <map>
 #include <random>
 
 namespace palladion::gpu {
@@ -349,6 +350,35 @@ TEST(Derive, EncoderBoundariesAreThePublicQuerysPassByPass) {
     }
 }
 
+// What submit asks of a slot (SlotFacts::stages, writes) is what a walk over every use says.
+TEST(Derive, ASlotsStagesAndWritesAreThoseOfItsUses) {
+    for (uint32_t seed = 1; seed <= 200; ++seed) {
+        std::mt19937 rng(seed);
+        const GenGraph gg = randomGraph(rng, sweepOptions(rng, false));
+        const PassGraph& g = gg.graph;
+        const auto of = detail::derive(g, Api::Vulkan);
+        const auto& d = *of;
+        ASSERT_EQ(d.invalid, "");
+        for (uint32_t s = 0; s < g.slots.size(); ++s) {
+            std::map<uint32_t, detail::SlotFacts::Stages> stages;
+            std::vector<uint32_t> writes;
+            for (uint32_t p = 0; p < g.passes.size(); ++p)
+                for (uint32_t u = g.passes[p].firstUse; u < g.passes[p].firstUse + g.passes[p].useCount; ++u) {
+                    if (g.uses[u].slot != s) continue;
+                    detail::SlotFacts::Stages& at = stages[d.segmentOfList[d.listOfPass[p]]];
+                    at.all |= g.uses[u].stages;
+                    if (g.uses[u].access != Access::Write) at.reads |= g.uses[u].stages;
+                    if (g.uses[u].access != Access::Read && (writes.empty() || writes.back() != p)) writes.push_back(p);
+                }
+            const detail::SlotFacts& f = d.slots[s];
+            ASSERT_EQ(f.stages.size(), f.segments.size());
+            ASSERT_EQ(f.segments.size(), stages.size());
+            for (size_t i = 0; i < f.segments.size(); ++i) EXPECT_EQ(f.stages[i], stages.at(f.segments[i]));
+            EXPECT_EQ(f.writes, writes);
+        }
+    }
+}
+
 TEST(Memo, EqualsAFreshDerivationOverRandomGraphs) {
     detail::Memo memo;
     for (uint32_t seed = 1; seed <= 2000; ++seed) {
@@ -450,6 +480,46 @@ TEST(Lowering, OnlyAnIndexRangesUploadReachesTheIndexFetch) {
     EXPECT_EQ(transferWaitStages(true), kStagesAll | kStageIndex);
     EXPECT_EQ(accessOf(kStageIndex, true, false), kAccIndexRead);
     EXPECT_EQ(accessOf(kStageIndex, false, true), 0u) << "an index fetch writes nothing";
+}
+
+// A pass at which a recording begins to use the queue's memory (gpu.h): one full dependency before the pass and its own
+// from outside its encoder gone into it, while what it waits for inside its encoder stays. On Metal it stands at the head
+// of the encoder that the pass begins. Dropped, it is an empty mark and the pass keeps what it had.
+TEST(Lowering, AQueueHeadIsOneFullDependencyBeforeThePassInPlaceOfItsOwn) {
+    using namespace detail;
+    Builder b;
+    const uint32_t s = b.scratch(), t = b.scratch(), u = b.scratch();
+    b.compute({{s, W, kStageCompute}});
+    b.render({{s, R, kStageVertex}, {b.texture(), W, kStageColorTarget}});
+    b.compute({{s, R, kStageCompute}, {t, W, kStageCompute}});
+    b.compute({{t, R, kStageCompute}, {u, W, kStageCompute}});
+    const PassGraph g = b.build();
+    for (Api api : {Api::Vulkan, Api::Metal}) {
+        const Derivation& d = derived(g, api);
+        for (uint32_t p = 0; p < g.passes.size(); ++p) {
+            std::vector<Command> own, head, dropped;
+            const Command before{};  // what the list holds already is not touched
+            for (auto* v : {&own, &head, &dropped}) v->push_back(before), lowerPass(*v, d, p, SyncMode::Derived, Mutation::None, {});
+            lowerQueueHead(head, 1, api, Mutation::None), lowerQueueHead(dropped, 1, api, Mutation::QueueMemory);
+            size_t full = 0, at = 0;
+            for (size_t i = 1; i < head.size(); ++i)
+                if (head[i].kind == Command::Barrier && head[i].barrier.queue) ++full, at = i;
+            ASSERT_EQ(full, 1u);
+            EXPECT_EQ(head[0], before);
+            EXPECT_EQ(head[at].barrier.dep, kFullDep);
+            for (size_t i = 1; i < at; ++i) EXPECT_EQ(head[i].kind, Command::BeginEncoder) << "something runs before it";
+            const Barrier::Kind outside = api == Api::Vulkan ? Barrier::Pipeline : Barrier::Consumer;
+            for (const Command& c : own)
+                if (c.kind != Command::Barrier || c.barrier.kind != outside)
+                    EXPECT_NE(std::find(head.begin(), head.end(), c), head.end()) << "the pass lost what it waits for in its encoder";
+            for (size_t i = 1; i < head.size(); ++i)
+                if (i != at && head[i].kind == Command::Barrier) EXPECT_NE(head[i].barrier.kind, outside) << "a second barrier of its kind";
+            EXPECT_EQ(dropped.size(), own.size() + 1);
+            for (const Command& c : own) EXPECT_NE(std::find(dropped.begin(), dropped.end(), c), dropped.end());
+            for (const Command& c : dropped)
+                if (c.kind == Command::Barrier && c.barrier.queue) EXPECT_FALSE(c.barrier.dep.any());
+        }
+    }
 }
 
 }  // namespace

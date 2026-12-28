@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "palladion/eval/tables.h"
+#include "rig_build.h"
 #include "table_build.h"
 
 namespace palladion::eval::test {
@@ -95,6 +96,51 @@ TEST(Tables, ARateMakesTheWaySmooth) {
   }
 }
 
+TEST(Tables, WhatANodeIsMayBeARowsOfATable) {
+  Rows s;
+  const auto t = s.table(2);
+  s.column(t, "place", Kind::Place, 3, S::ColumnSource::Sampled).rate = 1;
+  s.column(t, "speed", Kind::Number, 3, S::ColumnSource::Sampled);
+  s.samples(t, {{0, 0, 0, 1, 1, 1}, {0, 0, 0, 0, 0, 0}});
+  s.samples(t, {{0, 0, 0, 1, 3, 1}, {0, 0, 0, 0, 0, 0}});
+  s.along(t, s.b.time());
+  const auto g = s.group(), under = s.group(g);
+  const auto of = [&](std::uint32_t k) { return s.b.column(s.reads(t, 0, k), s.b.constant(1)); };
+  s.base(g, P::Translation, expr({of(0).id, (of(1) + 1).id, of(2).id}));
+  s.t().root = s.frames(100);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const double at : {0., .5, 1., 7.}) {
+    const auto now = e->evaluate(std::int64_t(at * double(kStep)));
+    EXPECT_NEAR(now.nodes[under].world[13], at == 0 ? 2 : at == .5 ? 3 : 4, 1e-12) << at;
+    EXPECT_NEAR(now.nodes[under].world[12], 1, 1e-12);
+  }
+  EXPECT_FALSE(e->stands_still(under));
+}
+
+TEST(Tables, ARigMayBeToldARowsNumbers) {
+  Rows s;
+  s.camera(), s.light();
+  const auto t = s.table(2);
+  s.column(t, "bend", Kind::Number, 1, S::ColumnSource::Sampled);
+  s.samples(t, {{5, .2}});
+  s.samples(t, {{5, .6}});
+  s.along(t, s.b.time());
+  const auto [rig, mesh] = add_bent(s, s.b.column(s.reads(t, 0), s.b.constant(1)));
+  s.t().root = s.frames(100);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const auto& [at, angle] : {std::pair{0., .2}, {.5, .4}, {1., .6}, {5., .6}}) {
+    const auto now = e->evaluate(std::int64_t(at * double(kStep)));
+    ASSERT_TRUE(now.nodes[mesh].geometry.bent);
+    EXPECT_NEAR(now.nodes[mesh].geometry.bent->at(12 + 5), std::sin(angle), 1e-6) << at;
+  }
+}
+
 TEST(Tables, ARowComesWholeAndGoesAtTheNextSample) {
   Rows s;
   const auto t = s.table(4);
@@ -163,18 +209,24 @@ TEST(Tables, ATurnOfAFormulaHasLengthOneAndALongWayRoundCostsNoMore) {
   EXPECT_NE(o.key(t, 40, 24), o.key(t, 40, 25));
 }
 
-TEST(Tables, TimeAlongTheSamplesMayBeStated) {
+TEST(Tables, EachStandsAlongItsSamplesWhereItsNodeSays) {
   Rows s;
-  const auto t = s.table(1);
-  s.column(t, "place", Kind::Number, 1, S::ColumnSource::Sampled);
-  s.samples(t, {{0, 1, 2, 3}}, 4);
-  s.of(t).sample_time = std::make_unique<S::ExprRefT>();
-  s.of(t).sample_time->outputs = {(s.b.constant(3.0 / 24) - s.b.time() * .5).id};
+  const auto t = s.table(1), still = s.table(1), other = s.table(1);
+  for (const auto n : {t, other}) s.column(n, "place", Kind::Number, 1, S::ColumnSource::Sampled), s.samples(n, {{0, 1, 2, 3}}, 4);
+  s.constants(still, "size", Kind::Number, 1, {7});
+  s.formula(t, "both", {s.b.column(s.reads(t, 0)) * 10 + s.b.column(s.reads(other, 0), s.b.constant(0))});
   Open o(s);
   ASSERT_TRUE(o.tables);
-  near(o.value(t, 0, 0, 0), {3});
-  near(o.value(t, 0, 0, 1), {2.5}, 1e-7);
-  near(o.value(t, 0, 0, 60), {0});
+  EXPECT_EQ(o.tables->nodes(), (std::vector<std::uint32_t>{t, still, other}));
+  const auto at = [&](double first, double third) {
+    const std::vector<double> along{first / 24, 0, third / 24};
+    double v = NAN;
+    EXPECT_TRUE(o.tables->value(t, 1, 0, {0, {}, along}, {&v, 1}));
+    return v;
+  };
+  EXPECT_NEAR(at(3, .5), 30.5, 1e-7);
+  EXPECT_NEAR(at(1.5, -4), 15, 1e-7);
+  EXPECT_NEAR(at(NAN, 99), 3, 1e-7);
 }
 
 TEST(Tables, AKeyHoldsWhatTheValuesFollowFromAlone) {
@@ -291,8 +343,8 @@ TEST(Tables, WhatDoesNotHoldTogetherIsRefusedByName) {
        }},
       {"and none is here: name the row",
        [](Rows& s, std::uint32_t t) { s.base(0, P::Opacity, expr({s.b.column(s.reads(t, 0)).id})); }},
-      {"which only a formula of a table's column does yet",
-       [](Rows& s, std::uint32_t t) { s.base(0, P::Opacity, expr({s.b.column(s.reads(t, 0), s.b.constant(1)).id})); }, "NOT_DRAWN_YET"},
+      {"that is not drawn yet",
+       [](Rows& s, std::uint32_t t) { s.formula(t, "at", {s.b.time()}), s.base(0, P::Opacity, expr({s.b.column(s.reads(t, 1), s.b.constant(1)).id})); }, "NOT_DRAWN_YET"},
       {"which holds nothing", [](Rows& s, std::uint32_t t) { s.group(t); }},
   };
   for (const Case& c : cases) {

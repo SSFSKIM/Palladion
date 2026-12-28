@@ -134,7 +134,23 @@ def test_a_fade_of_what_was_never_on_draws_nothing(pld_ir) -> None:
     assert all(row == ["under"] for row in keys(pld_ir, s, range(21)).values())
 
 
+@pytest.mark.parametrize("first, then", [(1, 1), (2.3, .1)], ids=["a_second_each", "the_last_of_one_frame"])
+def test_a_source_replaced_later_in_a_succession_is_drawn_until_then(first, then, pld_ir) -> None:
+    s, x, y, z = _scene("x", "y")
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(y, run_time=first), P.ReplacementTransform(x, z, run_time=then)))
+    assert keys(pld_ir, s, [5]) == {5: ["under", "x", "y"]}
+
+
 # -- the copies a fade and a replacement draw ----------------------------------------------------
+def test_a_fade_into_a_group_draws_its_members_in_their_order_over_the_source(pld_ir) -> None:
+    s = TL.Scene(fps=FPS)
+    a, g = P.Circle(key="a"), P.VGroup(P.Square(), P.Star(), P.Triangle())
+    s.add_foreground_mobject(a)
+    s.timeline = TL.Sequential(P.FadeTransform(a, g, key="f"))
+    got = keys(pld_ir, s, (1, 5, 9))
+    assert all(row == ["a", "f.target.0", "f.target.1", "f.target.2"] for row in got.values()), got
+
+
 @pytest.mark.parametrize("said", [False, True])
 def test_a_fade_copy_takes_its_sources_z_index_and_keeps_its_own(said, pld_ir) -> None:
     """The target comes in over its source at z_index 2; one whose script gave it a z_index of 0 draws below."""
@@ -328,22 +344,6 @@ def test_removes_is_asked_only_after_the_animation_planned(nested) -> None:
     assert asked and all(asked)
 
 
-def test_replaces_is_asked_once_in_a_compile() -> None:
-    asked: list = []
-
-    class Once(TL.Animation):
-        def replaces(self):
-            asked.append(self)
-            return []
-
-    s = TL.Scene(fps=FPS)
-    x = P.Square(key="x")
-    s.add(x)
-    s.timeline = TL.Sequential(Once(x, run_time=1), TL.Wait(1))
-    s.to_wire()
-    assert len(asked) == 1
-
-
 class Check(TL.Animation):
     """`_prepare` makes state that `_check` consumes, reading a time expression as a float."""
 
@@ -369,3 +369,18 @@ def test_a_moving_value_read_as_a_float_in_an_authors_hook_is_refused(where) -> 
     with pytest.raises(DiagnosticError) as e:
         s.to_wire()
     assert e.value.code == "TIME_VARYING_READ"
+
+
+@pytest.mark.parametrize("make", [P.ReplacementTransform, P.TransformFromCopy, P.FadeTransform, P.TransformMatchingShapes])
+@pytest.mark.parametrize("run_time", [.02, 0, .1])
+def test_what_a_change_of_shape_draws_on_the_way_is_gone_when_it_ends(pld_ir, make, run_time) -> None:
+    """One of 0.02 s takes no frame at 10 a second: what it drew on the way stayed over the target."""
+    s = TL.Scene(fps=FPS)
+    a, b = P.Square(key="a"), P.Circle(key="b")
+    s.add(a)
+    s.wait(.2)
+    s.play(make(a, b, run_time=run_time))
+    s.wait(.2)
+    assert pld_ir.build(s).returncode == 0
+    at = lambda f: len(pld_ir.entities(f))  # noqa: E731
+    assert at(1) == 1 and at(2 + bool(run_time == .1)) == (2 if make is P.TransformFromCopy else 1)

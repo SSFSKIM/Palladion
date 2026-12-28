@@ -1,0 +1,61 @@
+{
+  "approval": {"at": "2026-12-23T19:16:10Z", "blob": "sha256:426154c6f790e89759c0bb6ac4d15aab4fb25e53b8bd191d9f214402d1e89fd6", "by": "policy:speech-auto"},
+  "blob": "sha256:426154c6f790e89759c0bb6ac4d15aab4fb25e53b8bd191d9f214402d1e89fd6",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6455299200, "sample_rate": 24000, "samples": 219568},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-fbd7181bfd0b9d3c6cade533c58ae274",
+    "cost": {"amount": "53", "unit": "credits"},
+    "delivered_at": "2026-12-23T19:16:09Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:a792bd3da2229e78d866bfde62b375d15260547975004004a54ed020302e0816",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "TmvoHNp4TZ2yHlbRXlyJ", "request-id": "CAW1UFpxFidPbjK70xZa"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "That is the whole number line, all of it, on one circle. No number is left without a point. And so, no number is left without a sine.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:a792bd3da2229e78d866bfde62b375d15260547975004004a54ed020302e0816",
+  "size": 439180,
+  "speech": {
+    "alignment_blob": "sha256:24af9aad45609e8ad3112f90a22d165b3645ff0266d139d4d5805a9e1bbd6449",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 220852800, "w": "That"},
+      {"c0": 5, "c1": 7, "t0": 262483200, "t1": 319636800, "w": "is"},
+      {"c0": 8, "c1": 11, "t0": 352094400, "t1": 401486400, "w": "the"},
+      {"c0": 12, "c1": 17, "t0": 433944000, "t1": 598348800, "w": "whole"},
+      {"c0": 18, "c1": 24, "t0": 630806400, "t1": 802972800, "w": "number"},
+      {"c0": 25, "c1": 30, "t0": 835430400, "t1": 1073217600, "w": "line,"},
+      {"c0": 31, "c1": 34, "t0": 1155067200, "t1": 1311004800, "w": "all"},
+      {"c0": 35, "c1": 37, "t0": 1343462400, "t1": 1375920000, "w": "of"},
+      {"c0": 38, "c1": 41, "t0": 1417550400, "t1": 1515628800, "w": "it,"},
+      {"c0": 42, "c1": 44, "t0": 1589011200, "t1": 1687795200, "w": "on"},
+      {"c0": 45, "c1": 48, "t0": 1753416000, "t1": 1892419200, "w": "one"},
+      {"c0": 49, "c1": 56, "t0": 1924876800, "t1": 2326363200, "w": "circle."},
+      {"c0": 57, "c1": 59, "t0": 2678457600, "t1": 2825928000, "w": "No"},
+      {"c0": 60, "c1": 66, "t0": 2875320000, "t1": 3055953600, "w": "number"},
+      {"c0": 67, "c1": 69, "t0": 3096878400, "t1": 3154032000, "w": "is"},
+      {"c0": 70, "c1": 74, "t0": 3203424000, "t1": 3358656000, "w": "left"},
+      {"c0": 75, "c1": 82, "t0": 3391819200, "t1": 3587976000, "w": "without"},
+      {"c0": 83, "c1": 84, "t0": 3621139200, "t1": 3637368000, "w": "a"},
+      {"c0": 85, "c1": 91, "t0": 3678292800, "t1": 3932308800, "w": "point."},
+      {"c0": 92, "c1": 95, "t0": 4374720000, "t1": 4489027200, "w": "And"},
+      {"c0": 96, "c1": 99, "t0": 4546886400, "t1": 4767739200, "w": "so,"},
+      {"c0": 100, "c1": 102, "t0": 5013288000, "t1": 5112072000, "w": "no"},
+      {"c0": 103, "c1": 109, "t0": 5169225600, "t1": 5349153600, "w": "number"},
+      {"c0": 110, "c1": 112, "t0": 5390078400, "t1": 5447937600, "w": "is"},
+      {"c0": 113, "c1": 117, "t0": 5488862400, "t1": 5644094400, "w": "left"},
+      {"c0": 118, "c1": 125, "t0": 5677257600, "t1": 5881881600, "w": "without"},
+      {"c0": 126, "c1": 127, "t0": 5914339200, "t1": 5931273600, "w": "a"},
+      {"c0": 128, "c1": 133, "t0": 5979960000, "t1": 6233976000, "w": "sine."}
+    ]
+  },
+  "tier": "final"
+}

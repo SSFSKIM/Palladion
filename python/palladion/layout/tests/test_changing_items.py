@@ -227,7 +227,7 @@ def said_of(m):
 
 @pytest.mark.parametrize("holder", [P.VGroup, lambda *m: P.Flex(*m, gap=.2), lambda *m: P.Grid(*m, columns=1, row_gap=.2)],
                          ids=["free", "flex", "grid"])
-@pytest.mark.parametrize("seed", range(20))
+@pytest.mark.parametrize("seed", [*range(20), 50, 76])
 def test_what_is_read_after_any_plays_is_what_is_drawn(seed, holder, pld_ir, tmp_path) -> None:  # noqa: F811
     """The corner read of each text, square and readout after each play, against a dot that follows it."""
     r, v = random.Random(seed), P.ValueTracker(5.)

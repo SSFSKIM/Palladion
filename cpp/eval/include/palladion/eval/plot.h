@@ -107,7 +107,8 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 /// derivative, so a smooth curve takes a fiftieth of the enclosures and a tenth of the vertices; where
 /// the curve has no such derivative (a corner, a pole's last steps) it is chords. One such enclosure answers for
 /// up to eight cubics, and those segments have a quarter of the budget; the others have all of it, as in chords.
-/// A table read along the parameter (Sampled) says where its corners are: the curve is cut at them.
+/// A table read along the parameter (Sampled) says where its corners are, and so do a lesser, a greater and a size of what
+/// is a line of it: the curve is cut at them, and a cubic that ends at one has the slope there of its own side.
 enum class CurveForm : std::uint8_t { Lines, Cubics };
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
                            std::span<const double> reads, double tolerance, std::vector<double>* params = nullptr,
@@ -121,6 +122,14 @@ struct CurveCuts {
   enum class Reached : std::uint8_t { Starts, Chord, Cubic };
   std::vector<double> t;
   std::vector<Reached> reached;
+  /// A cubic with a corner at an end has the slope there that the curve has just inside it, at `t`: of cubic `cubic` (by the
+  /// cut it ends at), as it comes to its end or leaves its start. By cubic, a start before an end.
+  struct Corner {
+    std::uint32_t cubic;
+    bool comes;
+    double t;
+  };
+  std::vector<Corner> corners;
   /// Between two runs, where some value in the box may give the curve a jump or a pole.
   std::vector<std::array<double, 2>> gaps;
 };

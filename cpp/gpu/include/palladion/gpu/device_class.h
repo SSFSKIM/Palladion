@@ -49,6 +49,12 @@ constexpr uint32_t kMaxDrawIndexValue = 0xFFFFFFFEu;
 
 struct DeviceLimits {
     uint64_t maxSlotBytes = 0;  // the largest single slot or binding
+    // No texture lies across a multiple of this many bytes, counted from the start of the memory it is placed in, and
+    // the layer places none so; a texture larger than it is refused by name. A power of two. 0: the device has no such
+    // border. NVIDIA's is 4 GiB: a frame's textures in one memory of 5632 MB lost the card where images lay across or
+    // past its 4 GiB, on an L4 (driver 615.71.10) and an L40S (620.70.06), and were drawn from memories of 4 GiB with no
+    // image across two. Buffers past 4 GiB of one memory did no harm. DeviceOptions::textureBorder sets it for a test.
+    uint64_t textureBorder = 0;
     uint32_t maxTextureExtent = 0;
     uint32_t maxDispatch[3] = {0, 0, 0};  // groups per dimension
     uint32_t timestampsPerSubmission = 0, timestampsInFlight = 0;
@@ -149,6 +155,13 @@ struct DeviceFacts {
     bool deviceLocalMapped = false;
     uint64_t deviceLocalMappedBytes = 0;
     bool transferQueue = false;
+    // How far from a buffer's bytes a shader may read or write by a pointer into it, though nothing is there: a read gives 0 and
+    // a write is dropped. 32 GiB is any index of 32 bits, which SPIR-V takes with its sign, of elements of 16 bytes. 0: such an
+    // access is not defined, and can hold the GPU for seconds or lose the device. Exported surfaces and textures are not meant,
+    // nor is what is made once a process holds more than the card has. Nobody is told of an access that is let through, and the
+    // picture is wrong: what finds it is the guard (DeviceOptions::guard) on the software driver, so the suites under it stay.
+    // The addresses are the process's: a device open beside the first may have none.
+    uint64_t strayReach = 0;
     uint32_t subgroupSize = 0;
     uint32_t sampleCounts = 1;  // bit n: 2^n samples per pixel supported for a colour target (by format and use: msaa)
     MsaaFacts msaa;

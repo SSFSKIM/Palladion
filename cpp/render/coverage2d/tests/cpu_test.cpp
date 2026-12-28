@@ -109,6 +109,7 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
   for (const auto& scene : testing::PaintScenes::all()) {
     SCOPED_TRACE(scene.name);
     const auto& from = *scene.frame->overlay.at(0);
+    if (!from.groups.empty()) continue;  // its draws are numbered with what the groups are made of: groups_fixture.h judges those
     std::vector<Draw2> bare;
     std::vector<Paint> draws;
     Placed placed;
@@ -117,6 +118,7 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
     for (const auto* d : from.draws) {
       const auto map = to_pixels(*d, from.header, px, scene.width, scene.height);
       draws.push_back(paint_draw(*d, map, scene.width, scene.height, testing::scene_images, soft, placed, from.over_scene));
+      soft.look(draws.back(), placed.pictures);
       forms += draws.back().kind() == PAINT_FORM, fields += draws.back().kind() == PAINT_FIELD, bent += draws.back().net != 0;
       if (draws.back().kind() == PAINT_PICTURE && !d->rest) {
         const auto& at = seen[draws.back().gradient].reach;

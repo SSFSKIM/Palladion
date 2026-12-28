@@ -18,6 +18,8 @@
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/fields.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/expr_program.h"
+#include "palladion/eval/testing/reference_exprs.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
@@ -397,7 +399,7 @@ class Drawer {
     std::string why;
     const auto preset = resolve_preset(*p, *registry_, device_.deviceClass(), device_.facts(), &why);
     ASSERT_TRUE(preset) << why;
-    const auto built = build_today(*cut, *registry_, {{OutputKind::Rgba8}}, {}, {}, nullptr, passes_at(f, kWide, kHigh));
+    const auto built = build_today(*cut, *registry_, {{OutputKind::Rgba8}}, {}, {}, {}, passes_at(f, kWide, kHigh));
     ASSERT_TRUE(built.graph) << built.errors.at(0).message;
     const auto asked = pictures(*cut, *f.package, f.resources());
     regions::Producers producers;
@@ -841,6 +843,376 @@ TEST(PackageGpu, NumbersOnAGridAreWhatTheirDefinitionSays) {
   EXPECT_TRUE(tk::noErrors(*device));
 }
 
+// Every expression that the evaluators are held to, as a field of a shader: one source, and for each a code of its own.
+const std::string kAsks = R"(import palladion.shader;
+float4 bytes(float v) { return float4(uint4(asuint(v) >> uint4(0u, 8u, 16u, 24u)) & 255u) / 256.0; }
+struct Line : IFrameEffect {
+    struct Params { Formula1<float3> f; float2 u; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        return bytes(p.f.at(p.u.x + p.u.y * ((float(at.pixel.x / 3 + 32 * at.pixel.y) + 0.5) / 1728.0))[at.pixel.x % 3]);
+    }
+};
+struct Sheet : IFrameEffect {
+    struct Params { Formula2<float3> f; float2 u, v; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        return bytes(p.f.at(float2(p.u.x + p.u.y * ((float(at.pixel.x / 3) + 0.5) / 32.0), p.v.x + p.v.y * ((float(at.pixel.y) + 0.5) / 54.0)))[at.pixel.x % 3]);
+    }
+};
+struct Two : IFrameEffect {  // of several one is not there, one gives a colour, and one is handed on
+    struct Params { Formula1<float> missing; [Color] Formula4<float4> ink; Formula1<float> twice, half; };
+    static float most(Formula1<float> f, float x) { return f.at(f.at(x)); }
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float x = float(at.pixel.x) / 128.0;
+        if (p.missing.given) return p.missing.at(1.0);
+        return at.pixel.y < 27 ? p.ink.at(float4(x, 0.25, 0.5, 0.75)) : float4(most(p.twice, x), most(p.half, x), p.twice.at(1.0), 1.0);
+    }
+};
+)";
+
+TEST(PackageGpu, AFormulaIsWhatTheScriptsFunctionGives) {
+  const auto all = eval::testing::reference_expressions();
+  const Film film(kFrameHeight, [&](et::Package& s) {
+    std::vector<U> effects;
+    for (const auto& e : all) {
+      const U x = s.shader(At::FrameEffect, e.params == 1 ? "Line" : "Sheet", kAsks);
+      s.shader_formula(x, "f", e.params, e.graph, {e.outputs.begin(), e.outputs.end()});
+      if (std::ranges::any_of(e.graph.nodes, [](const auto& n) { return n.op == eval::ExprOp::Time; })) s.shader_value(x, "f.given", {e.time});
+      s.shader_value(x, "u", {e.u0, e.u1 - e.u0});
+      if (e.params == 2) s.shader_value(x, "v", {e.v0, e.v1 - e.v0});
+      effects.push_back(x);
+    }
+    const U two = s.shader(At::FrameEffect, "Two", kAsks);
+    eval::Builder ink, twice, half;
+    const auto r = ink.param(0), g = ink.param(1), b = ink.param(2), a = ink.param(3) + ink.param(4);  // of the scene's, 0.25
+    s.shader_formula(two, "ink", 4, ink.graph, {r.id, g.id, b.id, a.id});
+    s.shader_value(two, "ink.given", {0.25});
+    const auto by_half = half.param(0) * half.param(1), by_two = twice.param(0) * 2.0;
+    s.shader_formula(two, "half", 1, half.graph, {by_half.id});
+    s.shader_value(two, "half.given", {0.5});
+    s.shader_formula(two, "twice", 1, twice.graph, {by_two.id});
+    effects.push_back(two);
+    s.pkg->composition->effects = effects;
+  });
+  ASSERT_TRUE(film.package) << film.error;
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, film.package);
+  for (std::size_t k = 0; k < all.size(); ++k) {
+    const auto& e = all[k];
+    Drawer::Drawn now;
+    ASSERT_NO_FATAL_FAILURE(drawer.draw(k + 1, now, 0, film));
+    std::string why;
+    const auto program = eval::Program::compile(e.graph, e.outputs, e.params, why);
+    ASSERT_TRUE(program) << why;
+    double reach = e.extent;
+    for (int r = 0; r < 3; ++r) reach = std::max(reach, e.hi[r] - e.lo[r]);
+    int wrong = 0, seen = 0;
+    std::string first;
+    for (U i = 0; i < kWide * kHigh; ++i) {
+      const U x = i % kWide, y = i / kWide, part = x % 3;
+      U word = 0;
+      for (int b = 0; b < 4; ++b) word |= U(std::lround(now.picture[i][b] * 256)) << 8 * b;
+      const float got = std::bit_cast<float>(word);
+      double at[2] = {e.u0 + (e.u1 - e.u0) * (e.params == 1 ? (x / 3 + 32 * y + 0.5) / 1728 : (x / 3 + 0.5) / 32), e.v0 + (e.v1 - e.v0) * (y + 0.5) / 54};
+      // What it is there and a hair beside it: a place in 32 bits is not quite the one in 64, and may be past an edge.
+      double low = INFINITY, high = -INFINITY;
+      bool number = true;
+      for (int side = -1; side <= 1; ++side) {
+        const double near[2] = {at[0] + side * 2e-7 * (std::fabs(e.u0) + std::fabs(e.u1)), at[1] + side * 2e-7 * (std::fabs(e.v0) + std::fabs(e.v1))};
+        double v[3];
+        program->evaluate(eval::Point{e.time, std::span(near, e.params)}, v);
+        number = number && std::isfinite(v[part]);
+        low = std::min(low, v[part]), high = std::max(high, v[part]);
+      }
+      if (!number || low > 1e3 * reach || high < -1e3 * reach) continue;
+      const double off = std::max({low - got, got - high, 0.0});
+      ++seen;
+      if (off <= 1e-4 * reach + 1e-5 * std::max(std::fabs(low), std::fabs(high))) continue;
+      if (!wrong++) first = std::to_string(x) + ", " + std::to_string(y) + ": " + std::to_string(got) + ", not " + std::to_string(low) + " to " + std::to_string(high);
+    }
+    EXPECT_EQ(wrong, 0) << e.id << " " << e.name << " at " << first;
+    EXPECT_GT(seen, 1000) << e.id;
+  }
+  Drawer::Drawn now;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(all.size() + 1, now, 0, film));
+  const auto light = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+  for (U y : {3u, 40u})
+    for (U x = 0; x < kWide; x += 5) {
+      const double at = x / 128.0;
+      const Pixel want = y < 27 ? Pixel{float(light(at)), float(light(0.25)), float(light(0.5)), 1} : Pixel{float(4 * at), float(at / 4), 2, 1};
+      for (int c = 0; c < 4; ++c) EXPECT_NEAR(now.picture[y * kWide + x][c], want[c], 2e-3) << x << ", " << y << " part " << c;
+    }
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
+// At the film's first instant what a formula goes by is infinite, -0 and no number, in branches that it doesn't take there or does.
+TEST(PackageGpu, WhatAFormulaGoesByIsGivenAsItIs) {
+  const Film film(kFrameHeight, [&](et::Package& s) {
+    const U odd = s.shader(At::FrameEffect, "Odd", R"(import palladion.shader;
+struct Odd : IFrameEffect {
+    struct Params { Formula1<float3> f; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(p.f.at(at.position.x), 1.0); }
+};
+)");
+    eval::Builder b;
+    const auto x = b.param(0), late = lt(b.constant(0.5), b.param(1));
+    const auto far = select(late, x * b.param(2), b.constant(0)), turned = b.op(eval::ExprOp::Atan2, b.param(3), x), kept = select(late, x * b.param(4), x);
+    s.shader_formula(odd, "f", 1, b.graph, {far.id, turned.id, kept.id});
+    const auto t = s.b.time(), none = s.b.constant(0);
+    const eval::E given[] = {select(lt(none, t), s.b.constant(1), none), s.b.constant(1) / t, -abs(t), t / t};
+    for (U k = 0; k < 4; ++k) {
+      const U v = s.shader_value(odd, "f.given", {0}, k);
+      s.pkg->composition->nodes[v]->properties.clear();
+      s.base(v, P::ShaderElement, et::expr({given[k].id, none.id, none.id, none.id}));
+    }
+    s.pkg->composition->effects = {odd};
+  });
+  ASSERT_TRUE(film.package) << film.error;
+  EXPECT_EQ(film.frame->effects[0]->values, (std::vector<U>{0, 0x7f800000, 0x80000000, 0x7fc00000}));
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, film.package);
+  Drawer::Drawn now;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(1, now, 0, film));
+  for (U x = 0; x < kWide; ++x) {
+    const double at = (x + 0.5 - 0.5 * kWide) * kFrameHeight / kHigh;
+    EXPECT_EQ(now.picture[x][0], 0) << x;
+    EXPECT_NEAR(now.picture[x][1], at < 0 ? -3.14159265 : 0, 2e-3) << x;  // from below, where +0 would come from above
+    EXPECT_NEAR(now.picture[x][2], at, 5e-3) << x;
+  }
+}
+
+// Makers of fields, past what their columns state in places, and who shows a level of their copies, one place a pixel.
+const std::string kMakers = R"(import palladion.shader;
+struct Hill : IDataTexel {
+    struct Params { float up; };
+    typealias Texel = float2;
+    static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) { return float2(float(xy.x * 3u % 17u) - 4.0 + p.up, float((xy.x ^ xy.y * 5u) & 15u) / 4.0); }
+};
+struct Glow : IDataTexel {
+    struct Params { Field2<float2> hill; };
+    typealias Texel = float4;
+    static float4 eval(Params p, uint2 xy, uint2 extent, uint seed) { return float4(p.hill.sample(int2(xy)), float(xy.x & 3u), (xy.x + xy.y) % 3u == 0u ? 0.0 : 0.5); }
+};
+struct Level2 : IFrameEffect {
+    struct Params { Field2<float2> f; [Range(0, 9)] int level; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float size = float(1u << uint(p.level));
+        if (any(at.pixel > (p.f.count - 1) >> p.level)) return float4(0.0);
+        return float4(p.f.mean(p.f.first + p.f.step * ((float2(at.pixel) + 0.5) * size - 0.5), float2(p.f.step.x * size, 0.0), float2(0.0, p.f.step.y * size)), p.f.at(at.position) * float2(1.0, 0.25));
+    }
+};
+struct Level4 : IFrameEffect {
+    struct Params { Field2<float4> f; [Range(0, 9)] int level; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float size = float(1u << uint(p.level));
+        if (any(at.pixel > (p.f.count - 1) >> p.level)) return float4(0.0);
+        return p.f.mean(p.f.first + p.f.step * ((float2(at.pixel) + 0.5) * size - 0.5), abs(p.f.step.x) * size);
+    }
+};
+struct ByCard : IFrameEffect {  // how far the card's mixing is from the other, over cells of many shapes and across the seam
+    struct Params { Field2<float2> f; Sampler s; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float2 place = p.f.first + p.f.step * (float2(at.pixel) * float2(1.37, 0.83) - 9.0);
+        const float2 right = p.f.step * float2(0.3 + 0.21 * float(at.pixel.x), 0.4), down = p.f.step * float2(-0.6, 0.2 + 0.35 * float(at.pixel.y));
+        return float4((p.f.mean(p.f.cell(place, right, down), p.s) - p.f.mean(place, right, down)) / 16.0 + 0.5, 0.5, 0.5);
+    }
+};
+struct Along : IFrameEffect {
+    struct Params { Field1<float2> f; float width; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(p.f.mean(float(at.pixel.x), p.width), p.f.sample(at.pixel.x) * float2(1.0, 0.25)); }
+};
+)";
+
+TEST(PackageGpu, AMadeFieldIsHeldToWhatItStatesAndHasItsMeansBeside) {
+  using Four = std::array<double, 4>;
+  struct Shown {
+    U width, height, level;
+    bool light;
+  };
+  // The levels up to a mean of the first pass, then past it; higher than wide; and one whose grid no copy fits.
+  const std::vector<Shown> all = {{37, 21, 0, false}, {37, 21, 1, false}, {37, 21, 3, true}, {37, 21, 6, false}, {512, 128, 6, false}, {512, 128, 9, true}, {60, 300, 2, true}, {60, 300, 7, false}};
+  const auto hill = [](U x, U y) { return Four{std::clamp(double(x * 3 % 17) - 4 + 0.5, -2.0, 9.0), std::min(double((x ^ y * 5) & 15) / 4, 3.0), 0, 0}; };
+  const auto glow = [&](U x, U y) { return Four{hill(x, y)[0], hill(x, y)[1], double(std::min(x & 3, 2u)), (x + y) % 3 ? 0.5 : 0.0}; };
+  std::vector<U> makers;
+  const Film f(kFrameHeight, [&](et::Package& s) {
+    std::vector<U> effects;
+    std::map<std::array<U, 2>, U> grids;
+    const auto grid = [&](U width, U height) {
+      const U g = height ? s.grid({et::axis(width, 1, 0.5, S::Spread::Repeat), et::axis(height, -2, -0.5)}) : s.grid({et::axis(width, 0, 1)});
+      const auto column = [&](const char* type, S::TexelFormat format, U parts, std::vector<double> least, std::vector<double> greatest) {
+        const U m = s.shader(At::DataTexel, type, kMakers);
+        s.shader_of(m).width = width, s.shader_of(m).height = std::max(height, 1u), s.shader_of(m).format = format;
+        S::ColumnT& c = s.grid_column(g, type, std::uint8_t(parts));
+        c.source = S::ColumnSource::Made, c.maker = m, c.least = std::move(least), c.greatest = std::move(greatest);
+        if (parts == 4) c.kind = S::ColumnKind::Light;
+        return m;
+      };
+      makers.push_back(column("Hill", S::TexelFormat::Float2, 2, {-2, 0}, {9, 3}));
+      s.shader_value(makers.back(), "up", {0.5});
+      if (height) s.shader_grid(column("Glow", S::TexelFormat::Half4, 4, {-2, 0, 0, 0}, {9, 3, 2, 1}), "hill", g, 0);
+      return g;
+    };
+    for (const Shown& x : all) {
+      auto [at, fresh] = grids.try_emplace({x.width, x.height});
+      if (fresh) at->second = grid(x.width, x.height);
+      const U e = s.shader(At::FrameEffect, x.light ? "Level4" : "Level2", kMakers);
+      s.shader_grid(e, "f", at->second, x.light ? 1 : 0);
+      s.shader_value(e, "level", {double(x.level)});
+      effects.push_back(e);
+    }
+    const U line = s.shader(At::FrameEffect, "Along", kMakers);
+    s.shader_grid(line, "f", grid(64, 0), 0);
+    s.shader_value(line, "width", {4});
+    effects.push_back(line);
+    for (const std::array<U, 2> g : {std::array<U, 2>{37, 21}, {512, 128}, {60, 300}}) {
+      const U e = s.shader(At::FrameEffect, "ByCard", kMakers);
+      s.shader_grid(e, "f", grids.at(g), 0);
+      effects.push_back(e);
+    }
+    s.pkg->composition->effects = effects;
+  });
+  ASSERT_TRUE(f.package) << f.error;
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, f.package);
+  const double step = kFrameHeight / kHigh;
+  for (std::size_t k = 0; k <= all.size() + 3; ++k) {
+    Drawer::Drawn now;
+    ASSERT_NO_FATAL_FAILURE(drawer.draw(k + 1, now, 0, f));
+    if (k > all.size()) {
+      const Off o = off(now.picture, Picture(kWide * kHigh, Pixel{.5f, .5f, .5f, .5f}), 1.0 / 256);
+      EXPECT_LE(o.by, 1.5) << "effect " << k << " at " << o.at;
+      continue;
+    }
+    Picture want(kWide * kHigh, Pixel{0, 0, 0, 0});
+    const auto mean = [](const auto& of, U x0, U x1, U y0, U y1, bool light) {
+      Four sum{};
+      for (U y = y0; y < y1; ++y)
+        for (U x = x0; x < x1; ++x) {
+          const Four v = of(x, y);
+          for (std::size_t c = 0; c < 4; ++c) sum[c] += v[c] * (light && c < 3 ? v[3] : 1);
+        }
+      const double places = double(x1 - x0) * (y1 - y0);
+      for (std::size_t c = 0; c < 4; ++c) sum[c] /= light && c < 3 ? (sum[3] > 0 ? sum[3] : 1) : places;
+      return sum;
+    };
+    for (U y = 0; y < kHigh; ++y)
+      for (U x = 0; x < kWide; ++x) {
+        Four v{};
+        if (k == all.size()) {
+          const auto at = [&](int i) { return hill(U(std::clamp(i, 0, 63)), 0); };
+          // Level 2 of the copies: a mean of 4 about 1.5, 5.5 ..., mixed between.
+          const double q = (x + 0.5) / 4 - 0.5, low = std::floor(q);
+          const auto four = [&](double i) { const U c = U(std::clamp(i, 0.0, 15.0)); return mean([&](U a, U) { return at(int(a)); }, 4 * c, 4 * c + 4, 0, 1, false); };
+          for (std::size_t c = 0; c < 2; ++c) v[c] = four(low)[c] + (four(low + 1)[c] - four(low)[c]) * (q - low), v[2 + c] = at(int(x))[c];
+        } else {
+          const Shown& s = all[k];
+          if (x > (s.width - 1) >> s.level || y > (s.height - 1) >> s.level) continue;
+          const auto of = [&](U a, U b) { return s.light ? glow(a, b) : hill(a, b); };
+          v = mean(of, x << s.level, std::min((x + 1) << s.level, s.width), y << s.level, std::min((y + 1) << s.level, s.height), s.light);
+          if (!s.light) {  // and what lies at the pixel's own place
+            const double px = ((x + 0.5 - 0.5 * kWide) * step - 1) / 0.5, py = ((0.5 * kHigh - y - 0.5) * step + 2) / -0.5;
+            const auto corner = [&](double i, double j) {
+              const int n = int(s.width), r = (int(i) % n + n) % n;
+              return hill(U(r), U(std::clamp(j, 0.0, s.height - 1.0)));
+            };
+            const double i = std::floor(px), j = std::floor(py);
+            for (std::size_t c = 0; c < 2; ++c) {
+              const double a = corner(i, j)[c] + (corner(i + 1, j)[c] - corner(i, j)[c]) * (px - i), b = corner(i, j + 1)[c] + (corner(i + 1, j + 1)[c] - corner(i, j + 1)[c]) * (px - i);
+              v[2 + c] = a + (b - a) * (py - j);
+            }
+          }
+        }
+        want[y * kWide + x] = {float(v[0]), float(v[1]), float(v[2]), float(k < all.size() && all[k].light ? v[3] : v[3] / 4)};  // an alpha is 1 at the most
+      }
+    const Off o = off(now.picture, want, 1.0 / 256);
+    EXPECT_LE(o.by, 2.0) << "effect " << k << " at " << o.at;
+  }
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
+// A table given to a Tex2D, and beside it a long one in Params: every bit of what each pixel reads.
+const std::string kTables = R"(import palladion.shader;
+float4 bytes(float v) { return float4(uint4(asuint(v) >> uint4(0u, 8u, 16u, 24u)) & 255u) / 256.0; }
+struct Single : IFrameEffect {
+    struct Params { Tex2D table; int part; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float4 v = p.table.Load(int3(at.pixel % int2(37, 23), 0));
+        return bytes(p.part == 0 ? v.x : v.y) + float4(v.zw - float2(0.0, 1.0), 0.0, 0.0);
+    }
+};
+struct Halves : IFrameEffect {
+    struct Params { Tex2D table; Sampler smp; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        return at.pixel.x < 48 ? p.table.Load(int3(at.pixel % int2(16, 9), 0)) : p.table.SampleLevel(p.smp, (float2(at.pixel % int2(16, 9)) + 0.5) / float2(16.0, 9.0), 0.0);
+    }
+};
+struct Rows : IFrameEffect {
+    struct Params { float x; float3 rows[250]; Tex2D table; bool flags[33]; float2x3 turns[20]; int whole[70]; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const int k = at.pixel.x + 96 * at.pixel.y;
+        if (at.pixel.y % 3 == 0) return bytes(p.rows[k % 250][k % 3]);
+        return float4(p.turns[k % 20][k % 2][k % 3], float(p.whole[k % 70]), p.flags[k % 33] ? 1.0 : 0.0, p.x);
+    }
+};
+)";
+
+TEST(PackageGpu, ATableIsReadBitForBit) {
+  const std::vector<float> one = Grids::noise(37 * 23, 21, 1000), two = Grids::noise(37 * 23 * 2, 22, 1e-3f), rows = Grids::noise(750, 23, 1e6f);
+  std::vector<float> turns = Grids::noise(120, 24);
+  for (float& x : turns) x = std::floor(x * 1024) / 1024;  // what a half holds
+  std::vector<std::uint16_t> halves;
+  for (const float x : Grids::noise(16 * 9 * 4, 25)) halves.push_back(std::uint16_t(0x1c00 + int(x * 0x2000)));
+  const Film f(kFrameHeight, [&](et::Package& s) {
+    const auto table = [&](U effect, U width, U height, std::uint8_t parts, std::vector<std::uint8_t> data) {
+      const U t = s.grid({et::axis(width, 0, 1), et::axis(height, 0, 1)});
+      s.grid_column(t, "numbers", parts, std::move(data));
+      s.shader_grid(effect, "table", t, 0);
+    };
+    std::vector<U> effects;
+    for (const int k : {0, 1, 2}) {
+      effects.push_back(s.shader(At::FrameEffect, "Single", kTables));
+      s.shader_value(effects.back(), "part", {k == 2 ? 1.0 : 0.0});
+      if (k == 0) table(effects.back(), 37, 23, 1, et::column_data(one));
+      else table(effects.back(), 37, 23, 2, et::column_data(two));
+    }
+    effects.push_back(s.shader(At::FrameEffect, "Halves", kTables));
+    table(effects.back(), 16, 9, 4, et::column_data(halves));
+    const U e = s.shader(At::FrameEffect, "Rows", kTables);
+    effects.push_back(e);
+    s.shader_value(e, "x", {0.375});
+    for (U k = 0; k < 250; ++k) s.shader_value(e, "rows", {rows[3 * k], rows[3 * k + 1], rows[3 * k + 2]}, k);
+    table(e, 37, 23, 1, et::column_data(one));
+    for (U k = 0; k < 33; ++k) s.shader_value(e, "flags", {k % 5 == 1 ? 1.0 : 0.0}, k);
+    for (U k = 0; k < 40; ++k) s.shader_value(e, "turns", {turns[3 * k], turns[3 * k + 1], turns[3 * k + 2]}, k);
+    for (U k = 0; k < 70; ++k) s.shader_value(e, "whole", {double(k) - 30}, k);
+    s.pkg->composition->effects = effects;
+  });
+  ASSERT_TRUE(f.package) << f.error;
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, f.package);
+  const auto bytes = [](float v) {
+    const U b = std::bit_cast<U>(v);
+    return Pixel{float(b & 255) / 256, float(b >> 8 & 255) / 256, float(b >> 16 & 255) / 256, float(b >> 24) / 256};
+  };
+  for (std::size_t k = 0; k < 5; ++k) {
+    Drawer::Drawn now;
+    ASSERT_NO_FATAL_FAILURE(drawer.draw(k + 1, now, 0, f));
+    ASSERT_EQ(now.picture.size(), kWide * kHigh);
+    std::size_t wrong = 0;
+    for (U y = 0; y < kHigh; ++y)
+      for (U x = 0; x < kWide; ++x) {
+        const std::size_t at = y % 23 * 37 + x % 37, h = (y % 9 * 16 + x % 16) * 4, n = x + kWide * y;
+        const Pixel want = k == 0   ? bytes(one[at])
+                           : k < 3  ? bytes(two[2 * at + (k == 2 ? 1 : 0)])
+                           : k == 3 ? Pixel{eval::half_value(halves[h]), eval::half_value(halves[h + 1]), eval::half_value(halves[h + 2]), eval::half_value(halves[h + 3])}
+                           : y % 3 == 0 ? bytes(rows[3 * (n % 250) + n % 3])
+                                        : Pixel{turns[6 * (n % 20) + 3 * (n % 2) + n % 3], float(n % 70) - 30, n % 33 % 5 == 1 ? 1.0f : 0.0f, 0.375f};
+        wrong += now.picture[n] != want;
+      }
+    EXPECT_EQ(wrong, 0u) << "effect " << k;
+  }
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
 TEST(PackageGpu, APictureIsTheSameDrawnInParts) {
   const Film& f = film();
   ASSERT_TRUE(f.package) << f.error;
@@ -911,7 +1283,7 @@ TEST(PackagePasses, HowOftenAShaderRunsIsInThePlanAndInNoKey) {
   const Film& f = passes_film();
   ASSERT_TRUE(f.package) << f.error;
   const auto r = registry(f.package);
-  const auto at = [&](U width, U height) { return build_today(*f.frame, *r, {{OutputKind::Rgba8}}, {}, {}, nullptr, passes_at(f, width, height)); };
+  const auto at = [&](U width, U height) { return build_today(*f.frame, *r, {{OutputKind::Rgba8}}, {}, {}, {}, passes_at(f, width, height)); };
   const auto small = at(kWide, kHigh), large = at(1920, 1080), unasked = build_today(*f.frame, *r, {{OutputKind::Rgba8}});
   ASSERT_TRUE(small.graph && large.graph && unasked.graph);
   EXPECT_EQ(frame_key(*small.graph), frame_key(*large.graph));

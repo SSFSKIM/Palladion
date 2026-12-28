@@ -13,12 +13,14 @@
 //  - A loop counts to a limit with a greatest value, or the shader is refused: a pixel that never ends stops the GPU for all
 //    programs. for (int i = 0; i < 200 && more; ++i), with clamp(p.count, 0, 64) or a [Range] on the field where it is given.
 //  - `seed` is a random number's only source. One shader has one seed, in every frame and at every size, whatever its values
-//    are: so a pattern made from it holds still while a colour fades. What should flicker takes a value that moves, and two
+//    are, and it is its type's name alone: so a pattern made from it holds still while a colour fades, and while its author edits it. What should flicker takes a value that moves, and two
 //    uses that should differ take a number each from the scene: see random().
 //  - A pattern finer than a pixel has to fade to its mean, or it shimmers when it moves:
 //        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))
 //  - Colours are linear light in the sRGB primaries, but for a paint's, which are sRGB-encoded.
+//  - A build says what it would advise of a shader. A file that has a line `// advice: off` is as its author wants it.
 module shader;
+#include "palladion/light_colour.slang"
 
 [__AttributeUsage(_AttributeTargets.Var)]
 public struct ColorAttribute {}
@@ -35,17 +37,84 @@ public typealias Sampler = DescriptorHandle<SamplerState>;
 // 1 where a pattern that repeats every `period` can be drawn by pixels `step` apart, 0 where it is as fine as they are.
 public float resolved(float period, float step) { return saturate(0.5 * period / max(step, 1e-30) - 1.0); }
 
+// Steps and what repeats, as a pixel sees them that covers `width` of `x`: the exact mean over it, so that an edge is a pixel wide, and what is
+// finer than pixels its mean. By x = length(at.place.xy) / year, a log's rings, `width` is at.width / year.
+//   past(edge, x, width): how much of it lies past the edge, step(edge, x).
+//   striped(x, share, width): the first `share` of each unit, frac(x) < share: stripes, contour lines, joints between tiles.
+//   rising(x, width): frac(x), which rises through each unit and falls back at once: what a ring's or a wave's own shape is made of,
+//       as smoothstep(0.3, 1.0, rising(x, width)).
+public float past(float edge, float x, float width) { return width > 0.0 ? saturate((x - edge) / width + 0.5) : step(edge, x); }
+public float striped(float x, float share, float width) {
+    if (width <= 0.0) return frac(x) < share ? 1.0 : 0.0;
+    const float wide = max(width, 1e-5), from = x - 0.5 * wide, a = from - floor(from), b = a + wide, held = saturate(share);
+    return saturate((floor(b) * held + min(b - floor(b), held) - min(a, held)) / wide);
+}
+public float rising(float x, float width) {
+    if (width <= 0.0) return frac(x);
+    const float wide = max(width, 1e-5), from = x - 0.5 * wide, a = from - floor(from), b = a + wide, n = floor(b), left = b - n;
+    return n == 0.0 ? a + 0.5 * wide : saturate(0.5 * (n + left * left - a * a) / wide);
+}
+
 // A random number in [0, 1) for each cell of a grid, the same bits on every machine. `number` tells apart what draws from
 // one seed: let it be a value of Params, or two shapes with one paint have the same grain. A grain that looks alike at
 // every size has cells of the frame's units: int3(int2(floor(at.position / size)), 0).
-public float random(uint seed, uint number, int3 cell) {
+public float random(uint seed, uint number, int3 cell) { return random3(seed, number, cell).x; }
+public float3 random3(uint seed, uint number, int3 cell) {  // three of them at once
     uint3 v = uint3(cell) ^ uint3(seed, number * 0x9e3779b9u, seed * 0x85ebca6bu + number);
     // PCG's three-dimensional hash (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020).
     v = v * 1664525u + 1013904223u;
     v += v.yzx * v.zxy;
     v ^= v >> 16u;
     v += v.yzx * v.zxy;
-    return float(v.x >> 8) * 0x1p-24;
+    return float3(v >> 8) * 0x1p-24;
+}
+
+// Clouds, smoke, marble, worn paint: a field that goes smoothly up and down about once a unit, 0 to 1 and 0.5 in the mean, with
+// no direction or grid to be seen (Perlin's, 1985). Of several `octaves`, up to 8, each is twice as fine as the one before it and half
+// as strong; those finer than `width`, how wide a pixel or a step is there, fade out and are not worked out: they cost no time. What
+// scales the place scales the width: noise(seed, 3.0 * at.place, 3.0 * at.width, 5). On a surface at.noise(3.0, 5) does so by itself.
+public float noise(uint seed, float3 at, float width = 0.0, int octaves = 1) { return saturate(0.5 + rises(seed, at, width, octaves).value); }
+
+// The same before it is held to 0 to 1, how it changes with the place, and what of its change is too fine to be seen: the mean square
+// along any one axis.
+struct Rise {
+    float value;
+    float3 slope;
+    float lost;
+};
+static const float kRise = 0.85, kSteep = 0.248;  // of one octave of strength 1, the mean square of its change along an axis
+Rise rises(uint seed, float3 at, float width, int octaves) {
+    Rise o = { 0.0, float3(0.0), 0.0 };
+    const uint start = seed * 0x85ebca6bu + 0x6a09e667u;
+    float share = kRise, often = 1.0;
+    for (int k = 0; k < 8 && k < octaves; ++k) {
+        const float seen = resolved(1.0, width);
+        if (seen <= 0.0) {  // nor any after it: their changes are all as steep
+            o.lost += float(min(octaves, 8) - k) * (kRise * kRise * kSteep);
+            break;
+        }
+        const float3 cell = floor(at), t = at - cell, w = t * t * t * (t * (t * 6.0 - 15.0) + 10.0), d = 30.0 * t * t * (t - 1.0) * (t - 1.0);
+        // A corner's number is made of one for each axis, so eight corners need six of those.
+        const uint3 low = uint3(int3(cell)) * uint3(0x9e3779b1u, 0x85ebca77u, 0xc2b2ae3du), high = low + uint3(0x9e3779b1u, 0x85ebca77u, 0xc2b2ae3du);
+        const uint own = start + uint(k) * 0x9e3779b9u;
+        float here = 0.0;
+        float3 slope = 0.0;
+        [ForceUnroll] for (uint c = 0u; c < 8u; ++c) {
+            const bool3 far = bool3((c & 1u) != 0u, (c & 2u) != 0u, (c & 4u) != 0u);
+            uint h = (far.x ? high.x : low.x) ^ (far.y ? high.y : low.y) ^ (far.z ? high.z : low.z) ^ own;
+            h ^= h >> 15u, h *= 0x2c1b3c6du, h ^= h >> 15u;
+            const float3 leans = float3(uint3(h, h >> 10u, h >> 20u) & 1023u) * (2.0 / 1023.0) - 1.0;
+            const float3 side = select(far, w, 1.0 - w), turn = select(far, d, -d);
+            const float rise = dot(leans, t - select(far, float3(1.0), float3(0.0)));
+            here += side.x * side.y * side.z * rise;
+            slope += side.x * side.y * side.z * leans + rise * float3(turn.x * side.y * side.z, side.x * turn.y * side.z, side.x * side.y * turn.z);
+        }
+        o.value += share * seen * here;
+        o.slope += share * often * seen * slope;
+        o.lost += (1.0 - seen * seen) * (kRise * kRise * kSteep);
+        at *= 2.0, width *= 2.0, share *= 0.5, often *= 2.0;
+    }
+    return o;
 }
 
 // sRGB's curve and its inverse, for each part of a colour: carried on above 1, and below 0 the same curve turned over. What
@@ -71,6 +140,15 @@ public float3 linear(float3 encoded) {
 // at(place) takes a place in the axes' own units, metres or degrees as the scene has them, and mixes the samples round it;
 // past the ends it goes on as the scene says. sample(index) is a sample itself. Both are of the frame's own moment. What
 // is steep (a colour, how much a gas glows) is worked out from the mixed numbers, not mixed itself.
+//
+// mean(place, width) is the mean over a cell that wide, in the axes' units: what a pixel wants that covers many places, or
+// they glitter as the camera moves. mean(place, right, down) takes the two sides of a cell that is longer than wide, as a
+// pixel of a floor far away is: how the place changes to the next pixel to the right and to the next one below. A field that
+// a shader makes has smaller copies of itself for it; of any other a few places are read, enough for a cell of four by four of them.
+//
+// Several fields that a shader makes on one grid are read over one cell for less: cell(place, right, down) works out once
+// which of their numbers it takes, and mean(cell, sampler) of each has the card mix them, whose weights go in steps of 1/256
+// from one number to the next: enough for slopes and colours, too coarse for how high a thing stands.
 public interface IFieldValue { static This of(float4 v); }
 public extension float : IFieldValue { public static float of(float4 v) { return v.x; } }
 public extension float2 : IFieldValue { public static float2 of(float4 v) { return v.xy; } }
@@ -82,6 +160,7 @@ public struct Field1<T : IFieldValue> {
     public __init(FieldGrid grid) { this.grid = grid; }  // for the engine
     public T at(float place) { return T.of(grid.at<1>(float3(place, 0.0, 0.0))); }
     public T sample(int index) { return T.of(grid.sample<1>(int3(index, 0, 0))); }
+    public T mean(float place, float width) { return T.of(grid.mean<1>(float2(place, 0.0), float2(width, 0.0), float2(0.0))); }
     public property int count { get { return grid.count.x; } }
     public property float first { get { return grid.first.x; } }  // the place of sample 0
     public property float step { get { return grid.step.x; } }    // from one to the next
@@ -91,6 +170,10 @@ public struct Field2<T : IFieldValue> {
     public __init(FieldGrid grid) { this.grid = grid; }
     public T at(float2 place) { return T.of(grid.at<2>(float3(place, 0.0))); }
     public T sample(int2 index) { return T.of(grid.sample<2>(int3(index, 0))); }
+    public T mean(float2 place, float width) { return T.of(grid.mean<2>(place, float2(width, 0.0), float2(0.0, width))); }
+    public T mean(float2 place, float2 right, float2 down) { return T.of(grid.mean<2>(place, right, down)); }
+    public FieldCell cell(float2 place, float2 right, float2 down) { return grid.cell(place, right, down); }
+    public T mean(FieldCell cell, Sampler sampler) { return T.of(grid.mean(cell, sampler)); }
     public property int2 count { get { return grid.count.xy; } }
     public property float2 first { get { return grid.first.xy; } }
     public property float2 step { get { return grid.step.xy; } }
@@ -104,6 +187,52 @@ public struct Field3<T : IFieldValue> {
     public property float3 first { get { return grid.first; } }
     public property float3 step { get { return grid.step; } }
 }
+
+// A cell of a field with smaller copies, as places of the two of them that it is read from.
+public struct FieldCell {
+    internal float2 first, step;  // the first place it is read at, in numbers from the grid's first, and from it to the next
+    internal int many, level;     // how many places; the larger of the two copies
+    internal float share;         // how much the smaller one counts
+    internal float2 place, right, down;
+}
+
+// A rule that the script says once: a function of 1 to 4 numbers that it gives for this field, `way=lambda x, y, t: ...`, and by which
+// it may move things too. Asked where you like, as often as you like: p.way.at(float3(x, y, at.seconds)). What the function reads of the
+// scene, and the time, are as they are in the frame. T is float, float2, float3 or float4; [Color] is for one that gives colours.
+public struct Formula1<T : IFieldValue> {
+    internal FormulaCall call;
+    public __init(FormulaCall call) { this.call = call; }  // for the engine, as the next
+    public T at(float at) { return T.of(call.at(float4(at, 0.0, 0.0, 0.0))); }
+    public property bool given { get { return call.which >= 0; } }  // whether the script gives one: a field may be None
+}
+public struct Formula2<T : IFieldValue> {
+    internal FormulaCall call;
+    public __init(FormulaCall call) { this.call = call; }
+    public T at(float2 at) { return T.of(call.at(float4(at, 0.0, 0.0))); }
+    public property bool given { get { return call.which >= 0; } }
+}
+public struct Formula3<T : IFieldValue> {
+    internal FormulaCall call;
+    public __init(FormulaCall call) { this.call = call; }
+    public T at(float3 at) { return T.of(call.at(float4(at, 0.0))); }
+    public property bool given { get { return call.which >= 0; } }
+}
+public struct Formula4<T : IFieldValue> {
+    internal FormulaCall call;
+    public __init(FormulaCall call) { this.call = call; }
+    public T at(float4 at) { return T.of(call.at(at)); }
+    public property bool given { get { return call.which >= 0; } }
+}
+// For the engine: which of the shader's formulas, a number that the compiler knows. Their code is in the kernel round the author's type,
+// which this module is linked with (cpp/shaderc's wrapper.h): so nothing is left of the choice, and a formula can be handed on.
+public struct FormulaCall {
+    internal int which;
+    public __init(int which) { this.which = which; }
+    internal float4 at(float4 x) { return PldFormulas.at(which, x); }
+}
+public interface IPldFormulas { static float4 at(int which, float4 x); }
+public struct PldNoFormulas : IPldFormulas { public static float4 at(int which, float4 x) { return 0.0; } }
+public extern struct PldFormulas : IPldFormulas = PldNoFormulas;
 
 // For the engine: a column at a frame's moment, between two of its samples (cpp/scene's description.h FieldForm). It is
 // mixed here and not by a sampler, whose weights have 8 bits: steps show as soon as a camera goes in.
@@ -130,7 +259,7 @@ public struct FieldGrid {
     }
 
     static const uint kMixed = 1u, kCubic = 2u, kFollowed = 3u;  // of the two lowest bits
-    static const uint kNearest = 4u, kLight = 8u, kEncoded = 16u;
+    static const uint kNearest = 4u, kLight = 8u, kEncoded = 16u, kCopied = 1u << 11;
     static const uint kNumbers = 0u;
 
     // Sample `i` of `n` along an axis, whose ends are the scene's to say: 0 keeps the end's, 1 runs back, 2 starts again.
@@ -173,6 +302,94 @@ public struct FieldGrid {
         }
         return o;
     }
+    // The same in level `l` of a texture's smaller copies (cpp/eval's tables.h GridCopies), 0 the numbers themselves.
+    static int before(int n, int l) {
+        const int whole = 2 << int(firstbithigh(uint(max(n - 1, 1))));
+        return whole - (2 * whole >> l);
+    }
+    float4 copied<let D : int>(Tex2D t, float2 place, uint kind, int l) {
+        const int2 n = ((count.xy - 1) >> l) + 1;
+        const int2 corner = l == 0 ? int2(0) : count.x >= count.y ? int2(before(count.x, l), count.y) : int2(count.x, before(count.y, l));
+        const float2 q = (clamp(place, -1e9, 1e9) + 0.5) / float(1 << l) - 0.5;
+        const float2 low = floor((kind & kNearest) != 0u ? q + 0.5 : q), w = q - low;
+        const uint pastX = form >> 5 & 3u, pastY = form >> 7 & 3u;
+        const int2 a = corner + int2(within(int(low.x), n.x, pastX), D > 1 ? within(int(low.y), n.y, pastY) : 0);
+        const float4 v = weighed(t.Load(int3(a, 0)), kind);
+        if ((kind & kNearest) != 0u) return v;
+        const int2 b = corner + int2(within(int(low.x) + 1, n.x, pastX), D > 1 ? within(int(low.y) + 1, n.y, pastY) : 0);
+        float4 o = between(v, weighed(t.Load(int3(b.x, a.y, 0)), kind), w.x);
+        if (D > 1) o = between(o, between(weighed(t.Load(int3(a.x, b.y, 0)), kind), weighed(t.Load(int3(b, 0)), kind), w.x), w.y);
+        return o;
+    }
+    static const int kMostProbes = 8, kSide = 4;
+    FieldCell cell(float2 place, float2 right, float2 down) {
+        FieldCell c;
+        c.place = place, c.right = right, c.down = down;
+        const float2 q = (place - first.xy) / step.xy, r = right / step.xy, d = down / step.xy;
+        const float x = length(r), y = length(d), longer = max(x, y), shorter = max(min(x, y), 1.0);
+        c.many = clamp(int(ceil(longer / shorter - 0.1)), 1, kMostProbes);
+        c.step = (x >= y ? r : d) / float(c.many);
+        c.first = q - c.step * (0.5 * float(c.many - 1));
+        const int last = int(firstbithigh(uint(max(max(count.x, count.y) - 1, 1)))) + 1;
+        const float level = clamp(log2(max(shorter, longer / float(c.many))), 0.0, float(last));
+        c.level = min(int(level), last - 1);
+        c.share = level - float(c.level);
+        return c;
+    }
+    // One place of one copy, mixed by the card; across the seam of a field that starts again, by hand.
+    float4 mixedByCard<let D : int>(Tex2D t, float2 place, int l, Sampler s, float2 extent) {
+        const int2 n = ((count.xy - 1) >> l) + 1;
+        const uint2 past = uint2(form >> 5 & 3u, form >> 7 & 3u);
+        float2 q = (place + 0.5) / float(1 << l) - 0.5;
+        if (past.x == 2u) q.x -= floor(q.x / float(n.x)) * float(n.x);
+        if (past.y == 2u) q.y -= floor(q.y / float(n.y)) * float(n.y);
+        if (past.x == 0u) q.x = clamp(q.x, 0.0, float(n.x - 1));
+        if (past.y == 0u) q.y = clamp(q.y, 0.0, float(n.y - 1));
+        if (any(q < 0.0) || any(q > float2(n - 1))) return copied<D>(t, place, form, l);
+        const int2 corner = l == 0 ? int2(0) : count.x >= count.y ? int2(before(count.x, l), count.y) : int2(count.x, before(count.y, l));
+        return t.SampleLevel(s, (float2(corner) + q + 0.5) / extent, 0.0);
+    }
+    float4 mean(FieldCell c, Sampler s) {
+        if ((form & (kCopied | kNearest | kLight)) != kCopied || (form & 3u) != 0u) return mean<2>(c.place, c.right, c.down);
+        const int most = max(count.x, count.y), end = before(most, int(firstbithigh(uint(max(most - 1, 1)))) + 1) + 1;  // of the texture
+        const float2 extent = float2(count.x >= count.y ? int2(max(count.x, end), count.y + (count.y + 1) / 2) : int2(count.x + (count.x + 1) / 2, max(count.y, end)));
+        float4 all = 0.0;
+        for (int i = 0; i < kMostProbes && i < c.many; ++i) {
+            const float2 p = c.first + c.step * float(i);
+            float4 v = mixedByCard<2>(now, p, c.level, s, extent);
+            if (c.share > 0.0) v = between(v, mixedByCard<2>(now, p, c.level + 1, s, extent), c.share);
+            all += v;
+        }
+        return told(all / float(c.many));
+    }
+    [ForceInline] float4 mean<let D : int>(float2 place, float2 right, float2 down) {
+        const float2 q = (place - first.xy) / step.xy, r = right / step.xy, d = down / step.xy;
+        const float x = length(r), y = length(d), longer = max(x, y);
+        if (!(longer > 1.0)) return at<D>(float3(place, 0.0));
+        float4 all = 0.0;
+        if ((form & kCopied) == 0u) {
+            const int across = clamp(int(ceil(x)), 1, kSide), below = clamp(int(ceil(y)), 1, kSide);
+            for (int j = 0; j < kSide && j < below; ++j)
+                for (int i = 0; i < kSide && i < across; ++i)
+                    all += weighed(atSamples<D>(float3(q + r * ((float(i) + 0.5) / float(across) - 0.5) + d * ((float(j) + 0.5) / float(below) - 0.5), 0.0)), form);
+            all /= float(across * below);
+            if ((form & kLight) != 0u) all.rgb /= all.a > 0.0 ? all.a : 1.0;
+            return all;
+        }
+        // Probes one after another along the longer side, each as wide as the other.
+        const float shorter = D > 1 ? max(min(x, y), 1.0) : longer;
+        const float2 along = x >= y ? r : d;
+        const int probes = clamp(int(ceil(longer / shorter - 0.1)), 1, kMostProbes);
+        const int last = int(firstbithigh(uint(max(count.x, count.y) - 1))) + 1;
+        const float level = clamp(log2(max(shorter, longer / float(probes))), 0.0, float(last));
+        const int low = min(int(level), last - 1);
+        const float w = (form & kNearest) != 0u ? floor(level - float(low) + 0.5) : level - float(low);
+        for (int i = 0; i < kMostProbes && i < probes; ++i) {
+            const float2 p = q + along * ((float(i) + 0.5) / float(probes) - 0.5);
+            all += between(copied<D>(now, p, form, low), copied<D>(now, p, form, low + 1), w);
+        }
+        return told(all / float(probes));
+    }
     float4 told(float4 v) {
         if ((form & kLight) != 0u) v.rgb /= v.a > 0.0 ? v.a : 1.0;
         if ((form & kEncoded) != 0u) v.rgb = linear(v.rgb);
@@ -204,11 +421,19 @@ public struct FieldGrid {
     [ForceInline] float4 sample<let D : int>(int3 index) {
         const int3 i = within<D>(index);
         const uint mode = form & 3u;
-        if (mode == kFollowed) return atSamples<D>(float3(i));
         float4 v = weighed(load<D>(now, i), form);
         if (mode != 0u) {
-            const float4 y = weighed(load<D>(next, i), form);
-            v = mode == kCubic ? curved(v, y, load<D>(from, i), load<D>(to, i)) : between(v, y, share);
+            float4 y = weighed(load<D>(next, i), form);
+            float4 a = 0.0, b = 0.0;
+            if (mode != kMixed) {
+                a = load<D>(from, i);
+                b = load<D>(to, i);
+            }
+            if (mode == kFollowed) {
+                v = mixed<D>(now, float3(i) - a.xyz * (share * seconds) / step, form);
+                y = mixed<D>(next, float3(i) + b.xyz * ((1.0 - share) * seconds) / step, form);
+            }
+            v = mode == kCubic ? curved(v, y, a, b) : between(v, y, share);
         }
         return told(v);
     }
@@ -388,7 +613,7 @@ public interface IPassSize {
 
 // ---- A 2D paint --------------------------------------------------------------------------------------------------------
 
-// A point of a shape. ...X and ...Y are the change to the next pixel to the right and below. The engine also asks for
+// A point of a shape. ...X and ...Y are the change over the area that the answer is for, to the right and below. The engine also asks for
 // points outside the shape, and may keep what it gets and move or scale it with the shape.
 public struct PaintPoint {
     public float2 position, positionX, positionY;  // in the shape's own coordinates, y up
@@ -398,16 +623,39 @@ public struct PaintPoint {
     // pixel to the right and below. All 0 on a fill.
     public float along, length, width, across;
     public float2 alongStep, acrossStep;
+    public float steps;                            // for the engine: how many of ...X and ...Y go to a pixel
 
-    // A picture that fills the box upright, filtered to what the pixel covers.
+    // For the engine: of a fill.
+    public __init(float2 position, float2 positionX, float2 positionY, float2 box, float2 boxX, float2 boxY) {
+        this.position = position;
+        this.positionX = positionX;
+        this.positionY = positionY;
+        this.box = box;
+        this.boxX = boxX;
+        this.boxY = boxY;
+        this.along = this.length = this.width = this.across = 0.0;
+        this.alongStep = this.acrossStep = float2(0.0);
+        this.steps = 1.0;
+    }
+    // The side of the area that the answer is for, in the units of `position`: what a pattern is compared with, resolved(period, at.step).
+    // A part of a pixel, since a pixel is asked at several places.
+    public property float step {
+        get { return sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); }  // `length` is a stroke's here
+    }
+    // The side of a whole pixel: a line two pixels wide is 2.0 * at.pixel.
+    public property float pixel { get { return steps * step; } }
+    // A picture that fills the box upright, filtered to what the answer is for.
     public float4 sample(Tex2D texture, Sampler sampler) {
         return texture.SampleGrad(sampler, float2(box.x, 1.0 - box.y), float2(boxX.x, -boxX.y), float2(boxY.x, -boxY.y));
     }
 }
-public static const uint kReadsStroke = 16u;
+public static const uint kReadsStroke = 32u;
 
-// The colour is sRGB-encoded and premultiplied, 0 to 1; the shape's opacity is the engine's to apply. `reads` is
-// kReadsStroke or 0.
+// The colour is sRGB-encoded and premultiplied, 0 to 1; the shape's opacity is the engine's to apply. [Color] fields arrive
+// sRGB-encoded too, and so do a [Color] Tex2D's and a column's of colours: linear() and encoded() lead to light and back.
+// A pixel is asked at four of its places, and at sixteen where they or the pixels beside it say that an edge goes by; the picture is
+// their mean. `reads` is 0, or kAskedOnce for a paint that draws its own edges a pixel wide and is asked in the middle of each alone;
+// one that asks for kReadsStroke is refused until strokes tell it.
 public interface IPaint {
     associatedtype Params;
     static const uint reads;
@@ -421,6 +669,9 @@ public static const uint kReadsUv = 1u;
 public static const uint kReadsUv2 = 2u;
 public static const uint kReadsColor = 4u;
 public static const uint kReadsValue = 8u;
+// Of a painted surface or a paint whose code draws its own edges a pixel wide, by `at.pixel` or an Amount: it is asked at one place a pixel. Else
+// where its answers change within a pixel it is asked at up to 16 of its places, and the picture is their mean.
+public static const uint kAskedOnce = 16u;
 
 // A normal, and how much the ones it stands for differ inside the pixel: the mean square of their angle to it, over all
 // directions. A polished surface whose spread is left out sparkles.
@@ -437,19 +688,57 @@ public struct MaterialPoint {
     public float3 flatNormal;                      // the triangle's, likewise
     public float3 toEye;                           // unit, back to who sees the point: the camera, or a mirror
     public bool front;                             // the side the triangle faces
+    public bool cut;                               // it lies inside the thing, where that is cut open: `own` is the place there, and
+                                                   // what is read of the mesh is 0
+    public bool insideGiven;                       // then: `inside=` is stated, and `base` is that colour
     public float2 uv, uvX, uvY;                    // kReadsUv
     public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
-    public float4 color;                           // kReadsColor
-    public float value;                            // kReadsValue
+    public float4 color, colorX, colorY;           // kReadsColor
+    public float value, valueX, valueY;            // kReadsValue
     public float3 base;                            // the surface's own `color=`, linear
     public float frame;                            // the metres that the picture's height covers at this distance: a pattern of a
                                                    // width that is a share of it looks alike near and far, in a preview and a master
     // For the engine: the mesh's tangent in the scene, and its (u, v)'s hand, 1 or -1, turned over by a transform that
-    // mirrors; a hand of 0 where the mesh has none.
+    // mirrors; its triangle's own where the mesh has none, and a hand of 0 where its (u, v) say no way.
     public float4 tangent;
+    public float steps;                            // for the engine: how many of ...X and ...Y go to a pixel: 1, and 1024 where a
+                                                   // place is asked for without its pixel (docs/doperpowers/specs/2026-12-25-materials-exactly.md)
 
     // The metres that a pixel covers here, along the way it covers most.
-    public property float pixel { get { return sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); } }
+    public property float pixel { get { return steps * sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); } }
+
+    // noise() that goes with the surface, `often` times a unit of its own space, or as often as each part of it says along each axis:
+    // at.noise(float3(1.0, 30.0, 30.0)) is the grain of wood along x. What is finer than the pixel fades. Another `number`, or a place
+    // `moved`, is another cloud.
+    public float noise(float3 often, int octaves = 5, float3 moved = 0.0, uint number = 0u) {
+        return saturate(0.5 + rises(number, often * own + moved, finest(often), octaves).value);
+    }
+    internal float finest(float3 often) { return steps * sqrt(max(dot(often * ownX, often * ownX), dot(often * ownY, often * ownY))); }
+
+    // The normal of a surface that such a noise raises and sinks, `high` metres from its lowest to its highest: hammered metal, plaster,
+    // skin. metalRough(...).withNormal(at.uneven(40.0, 0.002)). What is finer than the pixel makes the surface rougher there, so it neither
+    // sparkles nor turns smooth from afar.
+    public SpreadNormal uneven(float3 often, float high, int octaves = 5, float3 moved = 0.0, uint number = 0u) {
+        const Rise r = rises(number, often * own + moved, finest(often), octaves);
+        const float3 slope = high * often * r.slope;
+        SpreadNormal o = raised(Amount(high * r.value, float2(dot(slope, ownX), dot(slope, ownY))));
+        // The surface's own space may be another size than the scene's.
+        const float size = (dot(ownX, ownX) + dot(ownY, ownY)) / max(dot(positionX, positionX) + dot(positionY, positionY), 1e-30);
+        o.spread = (2.0 / 3.0) * high * high * dot(often, often) * r.lost * size;
+        return o;
+    }
+    // The normal where the surface is `height` metres higher, out of its front, than its mesh: the change from pixel to pixel tilts it.
+    // (Mikkelsen, "Bump Mapping Unparametrized Surfaces on the GPU", 2010.)
+    public SpreadNormal raised(Amount height) {
+        const float3 a = cross(positionY, normal), b = cross(normal, positionX);
+        const float size = dot(positionX, a);
+        const float2 up = height.slope * (front ? 1.0 : -1.0) * (size < 0.0 ? -1.0 : 1.0);
+        const float3 turned = abs(size) * normal - up.x * a - up.y * b;
+        SpreadNormal o;
+        o.direction = dot(turned, turned) > 0.0 ? turned : normal;
+        o.spread = 0.0;
+        return o;
+    }
 
     // A picture upright over (u, v) from 0 to 1, v upwards, filtered to what the pixel covers. (`nonuniform`: one dispatch shades
     // surfaces whose textures differ.)
@@ -460,22 +749,11 @@ public struct MaterialPoint {
         return nonuniform(texture).SampleGrad(nonuniform(sampler), float2(uv2.x, 1.0 - uv2.y), float2(uv2X.x, -uv2X.y), float2(uv2Y.x, -uv2Y.y));
     }
 
-    // The normal a normal map gives: `n` is its texel times 2 minus 1, x along u and y along falling v (glTF's), `scale`
+    // The normal a normal map gives: `n` is its texel times 2 minus 1, x along rising u and y along rising v, upwards in the picture, `scale`
     // its strength. The map belongs to the front: from behind, what rises there sinks.
     public SpreadNormal tangentNormal(float3 n, float scale = 1.0) {
         const float side = front ? 1.0 : -1.0;
-        float3 t = tangent.xyz, b;
-        if (tangent.w != 0.0) b = cross(normal * side, t) * tangent.w;
-        else {
-            // As a mesh's tangents are made (MikkTSpace): t where u alone rises, b square to it on falling v's side.
-            const float turn = uvX.x * uvY.y - uvX.y * uvY.x < 0.0 ? -1.0 : 1.0;
-            t = (positionX * uvY.y - positionY * uvX.y) * turn;
-            t -= normal * dot(normal, t);
-            const float size = dot(t, t);
-            t *= size > 0.0 ? rsqrt(size) : 0.0;
-            b = cross(normal, t);
-            if (dot(b, positionY * uvX.x - positionX * uvY.x) * turn > 0.0) b = -b;
-        }
+        const float3 t = tangent.xyz, b = cross(normal * side, t) * tangent.w;
         SpreadNormal o;
         const float3 turned = (t * n.x + b * n.y) * (scale * side) + normal * n.z;
         o.direction = dot(turned, turned) > 1e-12 ? turned : normal;
@@ -510,7 +788,7 @@ public struct Material {
     internal float share;
 
     // Light of its own, in cd/m2.
-    [mutating] internal void emit(float3 light) { radiance = max(light, 0.0); }
+    [mutating] internal void emit(float3 light) { radiance = light; }
     public Material emitting(float3 light) {
         Material m = this;
         m.emit(light);
@@ -555,22 +833,24 @@ public struct Material {
         return m;
     }
 
-    // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance.
+    // For the engine: with what a body sends inside, where it is cut open, on top.
+    public Material shiningBy(float3 more) {
+        Material m = this;
+        m.radiance += more;
+        return m;
+    }
+    // For the engine: the 16 bytes a surface's material is handed on in, as light: turned to its primaries, and only then held
+    // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
-        if (alone) return packedLight(radiance * exposure, share);
-        const uint3 b = uint3(sqrt(base) * 1023.0 + 0.5);
-        const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
-        const uint flags = bends ? kBends : 0u;
-        uint last = bends ? octahedral(bent.direction, kHalfFine) : 0u;
-        if (share < 1.0) last = 1u << 31 | (bends ? octahedral(bent.direction, kHalfCoarse) | uint(share * 127.0 + 0.5) << 24 : uint(share * 65535.0 + 0.5));
-        return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(radiance * exposure), last);
+        const float3 light = toLight(radiance) * exposure;
+        return alone ? packedLight(light, share) : packedLit(toLight(base), metal, roughness, open, light, bends, bent, share);
     }
 }
 
 // A metal (1) or not (0), rough (1) or polished (0). `base` is the colour of what it sends back.
 public Material metalRough(float3 base, float metal, float roughness) {
     Material m;
-    m.base = saturate(base);
+    m.base = base;
     m.metal = saturate(metal);
     m.roughness = saturate(roughness);
     m.radiance = 0.0;
@@ -646,7 +926,10 @@ public struct ArrivingLamp {
 }
 public static const uint kMostLamps = 4u;
 
-// What arrives at a point of a surface. Every light is linear and in cd/m2, whatever the camera's exposure.
+// What arrives at a point of a surface. Every light is linear and in cd/m2, whatever the camera's exposure, in the sRGB
+// primaries as every colour here. Light can be more saturated than those hold, a red lamp's on red say: a part of it is then
+// a little below 0. So take a power or a root of max(light, 0.0), and let a step() go by an Amount: those are made of the
+// light itself and are never below 0.
 public struct Arriving {
     public ArrivingLamp lamps[kMostLamps];  // those that the scene names (`lamps=[sun]`), in that order
     public Amount together;   // of all lamps, named or not, their shadows and angles in it: 1 is what the strongest alone gives a
@@ -689,7 +972,7 @@ public struct Answer {
 
     // For the engine: the 16 bytes that it is handed on in.
     public uint4 packed(float exposure) {
-        return light ? packedLight(colour * exposure, share) : packedShown(colour, share);
+        return light ? packedLight(toLight(colour) * exposure, share) : packedShown(colour, share);
     }
 }
 // A linear colour as the picture is to show it: no look and no exposure changes it, as they change none of a drawing. Brighter
@@ -710,6 +993,97 @@ public Answer asLight(float3 amount) {
     return a;
 }
 
+// For the engine: an answer that is the one for a share 1 - w of the shutter, and for the rest the other. Of a drawing's colour and of
+// light there is no middle: the longer one stands.
+public Answer mixedAnswers(Answer a, Answer b, float w) {
+    const bool later = w > 0.5;
+    if (a.light != b.light) {
+        Answer o = a;
+        if (later) o = b;
+        o.share = lerp(a.share, b.share, w);
+        return o;
+    }
+    const float2 covers = float2((1.0 - w) * a.share, w * b.share);
+    const float all = covers.x + covers.y;
+    a.colour = all > 0.0 ? (covers.x * a.colour + covers.y * b.colour) / all : a.colour;
+    a.share = all;
+    return a;
+}
+
+// What light a surface sends back straight on, unscattered (light/lamps.slang's mirroredStraight).
+static const float kMirrored = 0.04;
+float3 mirroredOf(float3 base, float metal) { return kMirrored * (1.0 - metal) + base * metal; }
+// For the engine: the mean of what a surface is at several places of a pixel, as one record. What it scatters and what it mirrors are the
+// means of theirs. Its highlight is as wide as theirs together, and wider by how far the authors' normals lie apart: what is finer than
+// a pixel is a rougher surface. Of a drawing's colour and of light there is no middle: that of which there is more stands, for all.
+public struct RecordsMean {
+    float3 scattered, mirrored, light, shown, normal;
+    float3 more;  // the square of the highlight's width, `open`, 1 - metal
+    float all, drawn, lit, bent;
+    public __init() { scattered = mirrored = light = shown = normal = 0.0, more = 0.0, all = drawn = lit = bent = 0.0; }
+    [mutating] public void add(MaterialRecord r) {
+        all += 1.0;
+        if (r.shown) {
+            shown += r.emitted, drawn += 1.0;
+            return;
+        }
+        light += r.emitted;
+        if (r.alone) return;
+        const float width = max(r.roughness * r.roughness, 0.002);
+        scattered += r.base * (1.0 - r.metal), mirrored += mirroredOf(r.base, r.metal);
+        if (r.bent) normal += r.normal, bent += 1.0;
+        more += float3(min(width * width + r.spread, 1.0), r.open, 1.0 - r.metal), lit += 1.0;
+    }
+    public uint4 packed() {
+        if (2.0 * drawn > all) return packedShown(shown / drawn, 1.0);
+        const float of = max(all - drawn, 1.0);
+        const float3 own = light / of;
+        if (lit == 0.0) return packedLight(own, 1.0);
+        // The base and the metal that send back as much of both. Of the two there may be, the one like theirs.
+        const float3 s = scattered / of, f = mirrored / of, eye = float3(0.2126, 0.7152, 0.0722);
+        const float part = dot(s, eye), both = part + dot(f, eye), root = sqrt(max(both * both - 4.0 * kMirrored * part, 0.0));
+        const float theirs = more.z / lit, other = (both + root) / (2.0 * kMirrored);
+        float dull = saturate(2.0 * part / max(both + root, 1e-6));
+        if (other <= 1.0 && abs(other - theirs) < abs(dull - theirs)) dull = other;
+        SpreadNormal n;
+        n.direction = normal, n.spread = 0.0;
+        const float size = length(normal) / max(bent, 1.0);
+        const bool bends = 2.0 * bent >= lit && size > 1e-3;
+        const float width = more.x / lit + (bends ? 2.0 * saturate(1.0 - size) : 0.0);
+        return packedLit(max(s + f - kMirrored * dull, 0.0), 1.0 - dull, sqrt(sqrt(min(width, 1.0))), more.y / lit, own, bends, n, 1.0);
+    }
+}
+
+// For the engine: an answer as an eye takes it, near enough to compare two; 1/255 is a code. `light` is as exposed, and is brought within
+// what a picture shows.
+public float4 seenAnswer(float3 colour, bool light, float share) {
+    const float3 c = max(colour, 0.0), shown = light ? c / (1.0 + max(c.x, max(c.y, c.z))) : min(c, 1.0);
+    return float4(sqrt(shown) * share, share);
+}
+public float4 seenAnswer(Answer a, float exposure) { return seenAnswer(a.light ? a.colour * exposure : a.colour, a.light, a.share); }
+// And a surface that lamps light, as far as its look can be told before they have: in a light from one side, which a normal of the
+// author's meets otherwise, and in some from all round, as open as it is; its highlight is as wide as the spread of such normals makes it.
+// `light`: its own, as exposed.
+float4 seenSurface(float3 base, float metal, float roughness, float open, bool bent, float3 normal, float spread, float3 light) {
+    const float2 way = bent ? float2(dot(normal, float3(0.36, 0.48, 0.8)), dot(normal, float3(0.8, -0.6, 0.0))) * 0.5 + 0.5 : 0.5;
+    const float3 own = max(light, 0.0), sent = (base * (1.0 - metal) + mirroredOf(base, metal)) * (0.35 * open + 0.65 * way.x);
+    const float width = roughness * roughness, dull = bent && spread > 0.0 ? sqrt(sqrt(min(width * width + spread, 1.0))) : roughness;
+    return float4(sqrt(saturate(sent + own / (1.0 + max(own.x, max(own.y, own.z))))), 0.4 * dull + 0.3 * metal + 0.3 * way.y);
+}
+public float4 seenAnswer(Material m, float exposure) {
+    const float3 light = toLight(m.radiance) * exposure;
+    if (m.alone) return seenAnswer(light, true, m.share);
+    return seenSurface(saturate(toLight(m.base)), m.metal, m.roughness, m.open, m.bends, m.bends ? normalize(m.bent.direction) : float3(0.0), m.bent.spread, light);
+}
+public float4 seenAnswer(MaterialRecord r) {
+    return r.alone ? seenAnswer(r.emitted, !r.shown, r.opacity) : seenSurface(r.base, r.metal, r.roughness, r.open, r.bent, r.normal, r.spread, r.emitted);
+}
+public float answersApart(float4 seen, float4 other) {
+    const float4 off = abs(seen - other);
+    return max(max(off.x, off.y), max(off.z, off.w));
+}
+public bool answersPart(float4 seen, float4 other) { return answersApart(seen, other) > 8.0 / 255.0; }
+
 // A surface that is painted: what it shows follows from how much light arrives there, by a rule of the author's. A shade with a
 // colour of its own, a shadow with a drawn edge. Nothing is added to the answer, and glass, air, bloom and focus lie over it as
 // over anything else. `reads` is of kReads*; `lamps` is how many the scene names, 0 to 4. In a blurred frame it is asked once, for
@@ -719,6 +1093,132 @@ public interface IPaintedSurface {
     static const uint reads;
     static const uint lamps;
     static Answer eval(Params p, MaterialPoint at, Arriving light);
+}
+
+// A painted surface whose light is told at a place that it says: the middle of a brush mark, of a tile, of a leaf. Every pixel that
+// says one place is told the same light, that of the place and not the pixel's own. So a mark has one tone from edge to edge,
+// holds still from frame to frame, and changes as a whole as the sun goes round:
+//
+//     struct Strokes : ILitAtPlace {
+//         struct Params { float size; [Color] float3 shade, light; }
+//         static const uint reads = 0, lamps = 1;
+//         static LightPlace place(Params p, PlacePoint at) {
+//             const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;
+//             return { ontoSurface(at, middle, 0.01), at.normal, 0.02 };  // on the surface, or it is in its own shadow
+//         }
+//         static Answer eval(Params p, MaterialPoint at, Arriving light) {
+//             return shown(lerp(p.shade, p.light, light.lamps[0].lit.value));
+//         }
+//     }
+//
+// `eval` runs at each pixel as ever, and its Arriving is the place's but for `open` and `around`, which stay the pixel's; no amount of
+// a place has a slope. `place` is told nothing that hangs on who looks: a mark that did would swim.
+public interface ILitAtPlace : IPaintedSurface {
+    static LightPlace place(Params p, PlacePoint at);
+}
+public struct PlacePoint {
+    public float3 own, normal;  // in the surface's own space, the normal unit and of its front
+    public float2 uv, uv2;      // kReadsUv, kReadsUv2
+    public float4 color;        // kReadsColor
+    public float value;         // kReadsValue
+}
+public struct LightPlace {
+    public float3 own, normal;  // likewise; the normal of any length. Seen from behind, the engine turns it over
+    public float clear;         // metres along the normal, 0 or more: what stands nearer throws no shadow on it, the surface itself most of all
+}
+
+// A mark's middle, which mostly lies beside the surface, moved along the normal onto it. Every pixel works that out from its own
+// point, and all of a mark have to say one place to the last bits or so, or each is a place of its own, with its own light and at the
+// cost of its own rays: so the way is held to steps of `step`, a tenth of a mark say, in the surface's own space. The normal, too, has
+// to be the mark's and not the pixel's: on what is round, one that follows from `middle`.
+public float3 ontoSurface(PlacePoint at, float3 middle, float step) {
+    const float3 out = normalize(at.normal);
+    return middle + out * (rint(dot(at.own - middle, out) / step) * step);
+}
+
+// ---- What a body is made of, inside ---------------------------------------------------------------------------------
+
+// What a solid is made of below its skin, place by place: the rings of a log, the layers of the ground, rust that eats its way in
+// from the rim. Everything that gets below the skin asks the one function: a cut face, a surface that was carved out of it, and
+// with a way the light that goes through it.
+//
+//     struct Rust : IMatter {
+//         struct Params { [Color] float3 iron, rust; float deep; }
+//         static Matter at(Params p, InsidePoint at, uint seed) {
+//             const float edge = p.deep * (0.6 + 0.8 * noise(seed, 20.0 * at.place, 20.0 * at.width, 4));
+//             return Matter(lerp(p.rust, p.iron, smoothstep(0.8 * edge, 1.2 * edge, at.depth)));
+//         }
+//     };
+//
+// A place asked for is one of the body at rest, before it was moved, bent or grew: so layers bend with a body that bends. What
+// moves through a body goes by at.seconds, or by a value of Params that moves.
+public struct InsidePoint {
+    public float3 place;   // in the body's own space at rest, in metres: of a solid from its middle, along its own axes
+    public float width;    // how wide what is asked for is there, a pixel or a step on the way, in metres: detail finer than that should
+                           // fade, as noise(seed, k * at.place, k * at.width, octaves) does. 0 where the exact line is asked for
+    public float seconds;  // the body's time, which is the film's for one that has none of its own
+    public float depth;    // how far below its skin, in metres at rest; 0 on it. Worked out only for a type that reads it
+}
+
+// What it is made of there. What a type never says stays as it is stated for the whole body: a type that says a colour alone is
+// opaque, unless the body states a way.
+public struct Matter {
+    internal float3 ofColor, ofWay, ofLight;
+    // Which of them the type says: apart, so that the build finds out which it can say at all.
+    internal bool colorSaid, waySaid, lightSaid;
+
+    // What a thick piece of it sends back of even light, by channel, 0 to 1. It alone says how much of the light goes on at each
+    // meeting: 0 is glass, which only swallows, and near 1 is milk.
+    public property float3 color {
+        get { return ofColor; }
+        set { ofColor = newValue; colorSaid = true; }
+    }
+    // How far light goes in it before it meets something, by channel, in metres of the body at rest: 0 is opaque, and there is no end
+    // to it where there is nothing, as in 1.0 / density.
+    public property float3 way {
+        get { return ofWay; }
+        set { ofWay = newValue; waySaid = true; }
+    }
+    // Light that it sends itself: of what is opaque in cd/m2 from its face, of what has a way so much from each metre of it.
+    public property float3 light {
+        get { return ofLight; }
+        set { ofLight = newValue; lightSaid = true; }
+    }
+
+    public __init() {
+        ofColor = ofWay = ofLight = 0.0;
+        colorSaid = waySaid = lightSaid = false;
+    }
+    public __init(float3 color) {
+        ofColor = color, ofWay = ofLight = 0.0;
+        colorSaid = true, waySaid = lightSaid = false;
+    }
+    public __init(float3 color, float3 way) {
+        ofColor = color, ofWay = way, ofLight = 0.0;
+        colorSaid = waySaid = true, lightSaid = false;
+    }
+    public __init(float3 color, float3 way, float3 light) {
+        ofColor = color, ofWay = way, ofLight = light;
+        colorSaid = waySaid = lightSaid = true;
+    }
+
+    // For the engine: with what is stated for the whole body where the type says nothing, and all of it held to what it can be.
+    public Matter over(float3 color, float3 way, float3 light) {
+        return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : max(light, 0.0));
+    }
+    public property bool saysWay { get { return waySaid; } }
+    // For the build, which asks what a body sends: its colour in thirty bits, one that says whether it says any and one of its light, and
+    // that light.
+    public uint4 told() {
+        const uint3 c = uint3(sqrt(saturate(toLight(ofColor))) * 1023.0 + 0.5);
+        return uint4(c.r | c.g << 10 | c.b << 20 | (colorSaid ? 1u << 30 : 0u) | (lightSaid ? 1u << 31 : 0u), asuint(max(toLight(ofLight), 0.0)));
+    }
+}
+static const float kNoEnd = 1e30;
+
+public interface IMatter {
+    associatedtype Params;
+    static Matter at(Params p, InsidePoint at, uint seed);
 }
 
 // ---- For the engine: a packed material read again ------------------------------------------------------------------
@@ -734,9 +1234,21 @@ uint4 packedAlone(uint kind, float3 v, float share) {
     if (share < 1.0) first |= 1u << 29 | uint(share * 65535.0 + 0.5);
     return uint4(first, asuint(held.r), asuint(held.g), asuint(held.b));
 }
+uint4 packedLit(float3 base, float metal, float roughness, float open, float3 light, bool bends, SpreadNormal bent, float share) {
+    const uint3 b = uint3(sqrt(saturate(base)) * 1023.0 + 0.5);
+    const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
+    const uint flags = bends ? kBends : 0u;
+    uint last = bends ? octahedral(bent.direction, kHalfFine) : 0u;
+    if (share < 1.0) last = 1u << 31 | (bends ? octahedral(bent.direction, kHalfCoarse) | uint(share * 127.0 + 0.5) << 24 : uint(share * 65535.0 + 0.5));
+    return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(max(light, 0.0)), last);
+}
 uint4 packedLight(float3 light, float share) { return packedAlone(kAlone, light, share); }
 // And of a display-linear colour that no look touches.
 uint4 packedShown(float3 colour, float share) { return packedAlone(kShown, colour, share); }
+// Of a pixel that shows two materials of one surface, or light of its own beside another's: where the record of the first lies among
+// the view's others, the second's after it, and how many sixteenths of what the surface covers there are the second's.
+public uint4 packedPair(uint at, uint second) { return uint4(kAlone << 30 | 1u << 28 | second, at, 0u, 0u); }
+public bool isPair(uint4 record) { return record.x >> 28 == (kAlone << 2 | 1u); }
 public struct MaterialRecord {
     public float3 base;
     public float metal, roughness;

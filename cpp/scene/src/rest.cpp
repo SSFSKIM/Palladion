@@ -66,16 +66,34 @@ Hash form_use_hash(const FormUse& f, Bytes* preimage) {
   if (f.surface) e.hash(draw2_hash(surface_draw(*f.surface, {}))).u8(f.surface->at_rest).raw(f.shade.data(), sizeof f.shade), real(f.shade_sheen);
   if (!f.casters.empty()) {
     e.count(f.casters);
-    for (const FormCaster& c : f.casters) e.hash(c.form ? c.form->hash : Hash{}).raw(c.place.data(), sizeof c.place), real(c.rise), real(c.alpha);
+    for (const FormCaster& c : f.casters) {
+      e.hash(c.form ? c.form->hash : Hash{}).raw(c.place.data(), sizeof c.place), real(c.rise), real(c.alpha);
+      if (!c.picture) continue;
+      const auto picture = [&](const PictureUse& p) { e.hash(p.soft->hash).raw(p.place.data(), sizeof p.place); };
+      picture(*c.picture);
+      e.u8(std::uint8_t(c.lies | c.inverse << 1 | c.over_all << 2 | bool(c.stands) << 3 | c.shadow << 4)).u32(std::uint32_t(c.lamp)), real(c.far);
+      if (c.stands) {
+        e.raw(c.stands->data(), sizeof *c.stands).count(c.softer);
+        for (const auto& level : c.softer) picture(*level);
+      }
+    }
     real(f.shadow_reach), real(f.shadow_softness), real(f.shadow_lift), real(f.shadow_spread);
     for (const FormLight& l : f.lights) real(l.shadowed);
+    if (std::ranges::any_of(f.casters, [](const FormCaster& c) { return c.lamp >= 0; }))
+      for (const FormLight& l : f.lights) e.u32(l.which);
   }
+  return e.done();
+}
+
+Hash shader_use_hash(const ShaderUse& u, Bytes* preimage) {
+  Encoder e(kShaderUseDomain, preimage);
+  e.hash(u.call ? u.call->hash : Hash{}).raw(u.place.data(), sizeof u.place).raw(u.box.data(), sizeof u.box);
   return e.done();
 }
 
 Draw2 surface_draw(const FormSurface& s, Draw2 d) {
   d.paint = s.paint, d.color = s.color, d.opacity = 1, d.blend = schema::BlendMode::Normal;
-  d.gradient = s.gradient, d.picture = s.picture, d.field = s.field, d.form = nullptr, d.edge = nullptr;
+  d.gradient = s.gradient, d.picture = s.picture, d.field = s.field, d.shader = s.shader, d.form = nullptr, d.edge = nullptr;
   if (!s.at_rest) d.rest = nullptr;
   return d;
 }
@@ -128,7 +146,9 @@ std::shared_ptr<const FieldUse> make_field(FieldUse field) {
 }
 
 std::shared_ptr<const Form> make_form(double melt, std::vector<FormPiece> pieces) {
-  std::erase_if(pieces, [](const FormPiece& p) { return p.from[3] < 0 || (p.shape == FormPiece::Shape::Capsule && p.to[3] < 0); });
+  std::erase_if(pieces, [](const FormPiece& p) {
+    return (p.shape != FormPiece::Shape::Plane && p.from[3] < 0) || (p.shape == FormPiece::Shape::Capsule && p.to[3] < 0);
+  });
   auto f = std::make_shared<Form>(Form{melt, std::move(pieces), {}});
   f->hash = form_hash(*f);
   return f;
@@ -137,6 +157,11 @@ std::shared_ptr<const Form> make_form(double melt, std::vector<FormPiece> pieces
 std::shared_ptr<const FormUse> make_form_use(FormUse form) {
   form.hash = form_use_hash(form);
   return std::make_shared<const FormUse>(std::move(form));
+}
+
+std::shared_ptr<const ShaderUse> make_shader_use(ShaderUse use) {
+  use.hash = shader_use_hash(use);
+  return std::make_shared<const ShaderUse>(std::move(use));
 }
 
 std::shared_ptr<const EdgeUse> make_edge(EdgeUse edge) {

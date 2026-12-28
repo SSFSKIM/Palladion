@@ -15,11 +15,14 @@
 #include <span>
 #include <utility>
 
+#include "palladion/eval/view_scene.h"
 #include "palladion/ir/container.h"
+#include "palladion/scene/clouds.h"
 #include "palladion/scene/frame_program.h"
 #include "frame_layers.h"
 #include "palladion/scene/rest.h"
 #include "around.h"
+#include "cloud_rows.h"
 #include "program.h"
 #include "shaders.h"
 #include "still.h"
@@ -37,6 +40,24 @@ double ms_since(Clock::time_point t0) {
 std::size_t scene_bytes(const eval::EvaluatedScene& s) {
   return s.nodes.capacity() * sizeof(eval::EvaluatedNode) + s.reads.capacity() * sizeof(double) +
          s.has_read.capacity() + s.in_frame.size() * (sizeof(eval::Mat4) + 32);
+}
+
+/// What there is of the Cloud at node i before a frame asks (Impl::clouds).
+void open_cloud(OpenedScene::Impl& o, std::uint32_t i) {
+  const eval::SceneEvaluator::Impl& e = *o.e;
+  const eval::NodePrep& p = e.nodes[i];
+  OpenedScene::Impl::CloudUse use;
+  use.from = first_places(*e.rows, *p.density.cloud);
+  if (p.density.boxed) use.always = CloudBox{p.density.low, p.density.high};
+  const auto [time, reads] = e.taken_by(i, o.resident);
+  const auto& along = o.resident.nodes[i].along;
+  Puffs now = puffs_at(*e.rows, *p.density.cloud, {time, reads, along ? std::span<const double>(*along) : std::span<const double>{}}, use.from);
+  if (!p.density.cloud->time && !along) {
+    const auto same = std::ranges::find_if(o.clouds, [&](const auto& x) { return x.second.cloud && *x.second.puffs == now; });
+    if (same != o.clouds.end()) use.puffs = same->second.puffs, use.cloud = same->second.cloud;
+    else use.puffs = std::make_shared<const Puffs>(std::move(now)), use.cloud = std::make_shared<const Cloud>(cloud_of(*use.puffs));
+  }
+  o.clouds.emplace(i, std::move(use));
 }
 
 /// The paint order's skeleton, its segments and the tables its movers are placed by (Impl::paint_list), laid out as
@@ -105,7 +126,7 @@ class Skeleton {
     std::vector<std::uint32_t> constant;
     const std::size_t first = o_.movers.size();
     for (std::uint32_t i : siblings) {
-      if (nodes_[i].part == schema::Part::Source) continue;  // no frame paints it
+      if (nodes_[i].part == schema::Part::Source || nodes_[i].sourced) continue;  // no frame paints it, but where it is shown or copied
       if (moves_[i]) {
         set_aside(i);
       } else if (!away_[i]) {
@@ -161,6 +182,100 @@ class Skeleton {
   std::uint32_t segment_ = 0, gaps_ = 0;
 };
 
+/// Whether every edge of `mesh` has a triangle on either side: points in one place are one, as along the seam of an image.
+bool closed(const schema::MeshData& mesh) {
+  std::map<std::array<float, 3>, std::uint32_t> places;
+  std::vector<std::uint32_t> of(mesh.positions()->size() / 3);
+  for (std::uint32_t k = 0; k < of.size(); ++k) {
+    const auto x = [&](std::uint32_t c) { return float(mesh.positions()->Get(3 * k + c) + 0.f); };  // -0 is 0
+    of[k] = places.try_emplace({x(0), x(1), x(2)}, k).first->second;
+  }
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;
+  for (std::uint32_t k = 0; k + 2 < mesh.indices()->size(); k += 3) {
+    const std::uint32_t v[3] = {of[mesh.indices()->Get(k)], of[mesh.indices()->Get(k + 1)], of[mesh.indices()->Get(k + 2)]};
+    if (v[0] == v[1] || v[1] == v[2] || v[2] == v[0]) continue;
+    for (int c = 0; c < 3; ++c) edges.push_back(std::minmax({v[c], v[(c + 1) % 3]}));
+  }
+  std::ranges::sort(edges);
+  for (std::size_t k = 0; k < edges.size();) {
+    const std::size_t first = k;
+    while (k < edges.size() && edges[k] == edges[first]) ++k;
+    if ((k - first) % 2) return false;
+  }
+  return !edges.empty();
+}
+
+/// Of a mesh that is seen from all sides; null of a sheet that has a back.
+std::shared_ptr<const Facing> facing(const schema::MeshData& mesh, bool double_sided) {
+  // A line of sight goes in and out of a closed solid. A sheet is met once, and one that has a back without light is not a lamp all round.
+  const bool solid = closed(mesh);
+  if (!solid && !double_sided) return nullptr;
+  auto to = std::make_shared<Facing>();
+  using V = std::array<double, 3>;
+  const auto at = [&](std::uint32_t k) { return V{mesh.positions()->Get(3 * k), mesh.positions()->Get(3 * k + 1), mesh.positions()->Get(3 * k + 2)}; };
+  V low{INFINITY, INFINITY, INFINITY}, high{-INFINITY, -INFINITY, -INFINITY};
+  // Those that look nearly one way, or against it, are one: a fortieth of the way round at most.
+  constexpr int kCells = 24;
+  std::map<std::array<int, 2>, V> cells;
+  for (std::uint32_t k = 0; k + 2 < mesh.indices()->size(); k += 3) {
+    const V a = at(mesh.indices()->Get(k)), b = at(mesh.indices()->Get(k + 1)), c = at(mesh.indices()->Get(k + 2));
+    V u, v;
+    for (std::size_t x = 0; x < 3; ++x) u[x] = b[x] - a[x], v[x] = c[x] - a[x], low[x] = std::min({low[x], a[x], b[x], c[x]}), high[x] = std::max({high[x], a[x], b[x], c[x]});
+    const double half = solid ? .25 : .5;
+    V n{half * (u[1] * v[2] - u[2] * v[1]), half * (u[2] * v[0] - u[0] * v[2]), half * (u[0] * v[1] - u[1] * v[0])};
+    const double all = std::abs(n[0]) + std::abs(n[1]) + std::abs(n[2]);
+    if (!(all > 0) || !std::isfinite(all)) continue;
+    if (n[2] < 0 || (n[2] == 0 && (n[1] < 0 || (n[1] == 0 && n[0] < 0))))
+      for (double& x : n) x = -x;
+    V& cell = cells[{int(std::lround(kCells * n[0] / all)), int(std::lround(kCells * n[1] / all))}];
+    for (std::size_t x = 0; x < 3; ++x) cell[x] += n[x];
+  }
+  if (cells.empty()) return nullptr;
+  for (const auto& [_, n] : cells) to->faces.push_back({float(n[0]), float(n[1]), float(n[2])});
+  // The foremost along each of 98 ways, some 20 degrees apart.
+  std::set<std::uint32_t> rim;
+  for (int way = 0; way < 125; ++way) {
+    const V w{way % 5 - 2., way / 5 % 5 - 2., way / 25 - 2.};
+    if (std::max({std::abs(w[0]), std::abs(w[1]), std::abs(w[2])}) < 2) continue;
+    double most = -INFINITY;
+    std::uint32_t found = 0;
+    for (const std::uint32_t k : *mesh.indices()) {
+      const V p = at(k);
+      if (const double far = w[0] * p[0] + w[1] * p[1] + w[2] * p[2]; far > most) most = far, found = k;
+    }
+    rim.insert(found);
+  }
+  for (const std::uint32_t k : rim) {
+    const V p = at(k);
+    to->rim.push_back({float(p[0] - .5 * (low[0] + high[0])), float(p[1] - .5 * (low[1] + high[1])), float(p[2] - .5 * (low[2] + high[2]))});
+  }
+  return to;
+}
+
+/// OpenedScene::Impl::shining. `changes`: by node, whether its emission does.
+std::vector<std::shared_ptr<const Facing>> shining(const OpenedScene::Impl& o, const std::vector<char>& changes) {
+  const eval::SceneEvaluator::Impl& e = *o.e;
+  std::vector<std::shared_ptr<const Facing>> to(e.nodes.size());
+  const auto round = std::make_shared<const Facing>();
+  std::map<std::pair<const void*, bool>, std::shared_ptr<const Facing>> known;  // by mesh
+  for (const std::uint32_t i : o.parts3.nodes) {
+    const eval::NodePrep& p = e.nodes[i];
+    const auto& light = o.resident.nodes[i][schema::PropertyId::Emission];
+    if (!changes[i] && !(std::max({light[0], light[1], light[2]}) > 1)) continue;
+    if (p.domain == schema::RadiometricDomain::DisplayReferred || p.shader >= 0 || p.copied >= 0 || std::ranges::any_of(p.maps, [](const auto& m) { return m.kind == schema::SurfaceMapKind::Emission || m.kind == schema::SurfaceMapKind::Cut; })) continue;
+    if (p.geometry.kind != eval::NodeGeometry::Kind::Mesh) {
+      to[i] = round;
+      continue;
+    }
+    const auto bytes = o.evaluator->resource(p.geometry.resource);
+    if (!bytes) continue;
+    const auto [found, first] = known.try_emplace({bytes->data(), p.double_sided});
+    if (first) found->second = facing(*flatbuffers::GetRoot<schema::MeshData>(bytes->data()), p.double_sided);
+    to[i] = found->second;
+  }
+  return to;
+}
+
 }  // namespace
 
 OpenedScene::OpenedScene() : impl_(std::make_unique<Impl>()) {}
@@ -174,7 +289,9 @@ const OpenStages& OpenedScene::stages() const { return impl_->stages; }
 const OpenCounts& OpenedScene::counts() const { return impl_->counts; }
 // What the arrays counted here point to is about as much again.
 std::size_t OpenedScene::held_bytes() const {
-  return 2 * (impl_->package->held_bytes() + impl_->counts.resident_scene_bytes);
+  std::size_t views = 0;
+  for (const View& v : impl_->views) views += v.scene->held_bytes();  // of one that several show, more than once
+  return 2 * (impl_->package->held_bytes() + impl_->counts.resident_scene_bytes) + views;
 }
 
 std::vector<ir::Hash> OpenedScene::meshes() const {
@@ -187,9 +304,21 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
 }
 
 bool OpenedScene::may_finish() const { return impl_->e->finish >= 0 || impl_->e->above_white; }
+bool OpenedScene::may_layer() const { return impl_->e->overlaid; }
 bool OpenedScene::has_finish() const { return impl_->e->finish >= 0; }
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
+bool OpenedScene::shows_3d() const {
+  return draws_3d() || std::ranges::any_of(impl_->views, [](const View& v) { return v.scene->shows_3d(); });
+}
+std::vector<const schema::ScenePackage*> OpenedScene::packages() const {
+  std::vector<const schema::ScenePackage*> out{container().package()};
+  for (const View& v : impl_->views)
+    for (const schema::ScenePackage* p : v.scene->packages())
+      if (std::ranges::find(out, p) == out.end()) out.push_back(p);
+  return out;
+}
 bool OpenedScene::has_world() const { return impl_->e->in_world; }
+bool OpenedScene::has_planes() const { return impl_->e->planes; }
 bool OpenedScene::shows_world(std::int64_t frame) const {
   return impl_->e->in_world && impl_->e->grid.frame_in_range(frame) && eval::FrameLayers(*impl_->e, frame, {}).world();
 }
@@ -211,8 +340,8 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
 std::vector<std::shared_ptr<const eval::RowAsk>> OpenedScene::row_asks() const {
   std::vector<std::shared_ptr<const eval::RowAsk>> out;
   for (const auto& n : impl_->e->nodes)
-    if (n.copies)
-      for (const auto& ask : {n.copies->places, n.copies->looks})
+    if (const eval::NodePrep::RowsPrep* rows = n.by_rows())
+      for (const auto& ask : {rows->places, rows->looks})
         if (ask) out.push_back(ask);
   return out;
 }
@@ -285,8 +414,21 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned) {
 
 }  // namespace detail
 
+struct OpenedScene::Beside {
+  std::map<std::pair<const eval::OpenedPackage*, std::uint32_t>, std::shared_ptr<const OpenedScene>> made;  // by the package that it is a view of, and the Footage
+  std::map<std::uint32_t, std::shared_ptr<const OpenedScene>> shots;  // another scene's, by the resource that it is
+};
+
 std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval::OpenedPackage> package,
                                                      ir::Diagnostics& diagnostics, const OpenOptions& options) {
+  Beside none;
+  return open(std::move(package), diagnostics, options, none);
+}
+
+const std::vector<OpenedScene::View>& OpenedScene::views() const { return impl_->views; }
+
+std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval::OpenedPackage> package,
+                                                     ir::Diagnostics& diagnostics, const OpenOptions& options, Beside& beside) {
   std::shared_ptr<OpenedScene> out(new OpenedScene());
   Impl& o = *out->impl_;
   o.package = std::move(package);
@@ -308,9 +450,24 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     o.shaders = std::make_shared<const detail::ShaderPlan>(std::move(*plan));
   }
 
+  for (const std::uint32_t node : o.package->views()) {
+    auto& seen = beside.made[{o.package->whole(), node}];
+    if (!seen) {
+      const schema::View& v = *eval::view_of(*o.package->container().package()->composition(), node);
+      const std::shared_ptr<const OpenedScene> known = v.shot() ? beside.shots[v.shot()->index()] : nullptr;
+      auto of = known ? nullptr : eval::OpenedPackage::view(o.package, node, diagnostics);
+      Beside its;  // views of its own, where it is another package's
+      auto made = of ? open(std::move(of), diagnostics, options, v.shot() ? its : beside) : known;
+      if (!made) return nullptr;
+      if (v.shot()) beside.shots[v.shot()->index()] = made;
+      seen = std::move(made);
+    }
+    o.views.push_back({node, seen});
+  }
+
   t = Clock::now();
   const detail::Carry carry = detail::carry_of(e, options);
-  o.varies = std::make_unique<detail::Varies>(e, options.every_step_varies, &carry, options.unknown_read);
+  o.varies = std::make_unique<detail::Varies>(e, options.every_step_varies, &carry, options.unknown_read, o.views);
   o.stages.analysis_ms = ms_since(t);
 
   t = Clock::now();
@@ -326,13 +483,39 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.kind == schema::NodeKind::Surface) o.parts3.nodes.push_back(i);
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
-    if (p.kind == schema::NodeKind::Density) o.densities.push_back(i);
+    if (p.kind == schema::NodeKind::Cutter) o.cutters.push_back(i);
+    if (p.body_with != eval::kNone && !std::ranges::binary_search(o.joints, p.body_with)) o.joints.insert(std::ranges::upper_bound(o.joints, p.body_with), p.body_with);
+    if (e.holds_density(i)) o.densities.push_back(i);
+    if (p.space_lines) o.lines.push_back(i);
+    if (p.density.cloud) open_cloud(o, i);
   }
+  std::vector<char> ages(o.clouds.empty() ? 0 : count, 0);  // whose Age isn't 1 for good
+  for (const auto& [i, cloud] : o.clouds) ages[i] = o.resident.nodes[i][schema::PropertyId::Age][0] != 1;
+  for (std::uint32_t s = 0; !o.clouds.empty() && s < e.order.size(); ++s)
+    if (const detail::EvalStep& step = e.order[s]; step.kind == detail::EvalStep::Kind::Property && step.property == schema::PropertyId::Age && o.varies->step_ever(s)) ages[step.node] = 1;
+  for (auto& [i, cloud] : o.clouds)
+    if (ages[i] && !cloud.always && cloud.cloud) cloud.always = cloud_box(*cloud.puffs);
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
+  o.shining.assign(count, nullptr);
+  if (e.finish >= 0) {
+    std::vector<char> glows(count, 0), spreads(1, 0);  // whose emission changes, and whether what the finish spreads does
+    for (std::uint32_t s = 0; s < e.order.size(); ++s) {
+      const detail::EvalStep& step = e.order[s];
+      if (step.kind != detail::EvalStep::Kind::Property) continue;
+      using P = schema::PropertyId;
+      if (step.property == P::Emission && !glows[step.node]) glows[step.node] = o.varies->step_ever(s);
+      if (std::int32_t(step.node) == e.finish && (step.property == P::Bloom || step.property == P::Halation || step.property == P::Glare) && o.varies->step_ever(s)) spreads[0] = 1;
+    }
+    const auto& finish = o.resident.nodes[std::size_t(e.finish)];
+    if (spreads[0] || finish[schema::PropertyId::Bloom][0] > 0 || finish[schema::PropertyId::Halation][0] > 0 || finish[schema::PropertyId::Glare][0] > 0) o.shining = shining(o, glows);
+    for (std::size_t i = 0; i < count; ++i)
+      if (o.shining[i]) drawn_varying[i] = 1;  // each frame's own: from far away a small one is drawn otherwise
+  }
   for (const std::uint32_t i : o.parts3.nodes)
     if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
   o.parts3.part(drawn_varying);
+  for (const auto& p : o.parts3.parts) o.shining_parts.push_back(std::any_of(o.parts3.nodes.begin() + p.begin, o.parts3.nodes.begin() + p.end, [&](std::uint32_t i) { return o.shining[i] != nullptr; }));
   o.varies->index_presence(o.resident, &o.parts3);
   o.card_times = std::make_shared<const std::vector<detail::StillTimes>>(detail::card_times(o));
   o.stages.presence_ms = ms_since(t);
@@ -346,6 +529,11 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     const detail::EvalStep& step = e.order[s];
     using P = schema::PropertyId;
     const eval::NodePrep& p = e.nodes[step.node];  // a clip's place and a mask's are fixed, and no frame paints a Source
+    // Follow the receiver, not the ShaderElement in isolation: its clock may be the receiver's own.
+    if (step.kind == detail::EvalStep::Kind::Gradient && o.varies->step_ever(s) &&
+        (p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density) &&
+        std::ranges::any_of(p.shader_values, [&](std::uint32_t v) { return e.nodes[v].at_hit && (p.shader_from != eval::kHere || o.varies->node_varies(v)); }))
+      o.shading_steps.push_back(s);
     if (step.kind == detail::EvalStep::Kind::Property && o.varies->step_ever(s) &&
         p.part == schema::Part::Content && !p.sourced &&
         (step.property == P::ZIndex || step.property == P::PaintRank || (step.property == P::Order && p.ordered)))
@@ -365,10 +553,10 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   o.draw_slot.assign(count, -1);
   o.geometry_slot.assign(count, -1);
   o.constant_geometry.assign(count, 0);
-  const bool contents = e.pictures || !e.layers.empty();
+  const bool contents = e.pictures || !e.layers.empty() || std::ranges::any_of(e.nodes, &eval::NodePrep::flat_copies);
   if (contents) o.picture_slot.assign(count, -1);
   for (std::uint32_t i = 0; contents && i < count; ++i)
-    if (e.nodes[i].pictured || e.nodes[i].layered) o.picture_slot[i] = std::int32_t(o.picture_slots++);
+    if (e.nodes[i].pictured || e.nodes[i].layered || e.nodes[i].flat_copies()) o.picture_slot[i] = std::int32_t(o.picture_slots++);
   for (const eval::NodePrep& p : e.nodes) {
     if (!p.net || o.nets.contains(p.net)) continue;
     const auto& xy = *p.net->places();
@@ -380,16 +568,16 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   bool overlay_resident = o.order_static && e.layers.empty();
   for (std::uint32_t i = 0; i < count; ++i) {
     const eval::NodePrep& p = e.nodes[i];
-    if (!p.draws_2d()) continue;
+    if (!p.paints_2d()) continue;
     const std::int32_t g = geometry_step[i];
     const bool geometry_varies = g >= 0 && o.varies->step_ever(std::uint32_t(g));
     // A geometry step whose sources N1 states an input list for goes through the worker's memo
     // (D7; worker.cpp geometry_key): a curve (not under a box read in a frame, whose stretch is
-    // its locals'), a per-instant ExprPath or LinearPath, a switch, a morph, or a trim or dash, with no warp. Anything
-    // else is run as it is (D3).
+    // its locals'), a per-instant ExprPath or LinearPath, a node with alternates, or a trim or dash, with no warp.
+    // Anything else is run as it is (D3).
     const bool warped = p.track[std::size_t(schema::PropertyId::Geometry)] >= 0;
     if (geometry_varies && !warped && !p.surface && e.masked.empty() && !(p.samples_curve() && p.in_framed_box) &&
-        (p.per_instant() || p.switches || p.morph || p.ops.any || p.curve))
+        (p.per_instant() || !p.alternates.empty() || p.path_ops() || p.samples_curve()))
       o.geometry_slot[i] = std::int32_t(o.geometry_slots++);
     if (p.embedding != schema::Embedding::Screen || p.sourced) continue;
     o.record_resident[i] = !o.varies->node_varies(i) && !(p.lattice && view_moves);
@@ -410,7 +598,11 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   }
   for (std::uint32_t i = 0; i < count; ++i) {
     if (e.nodes[i].kind != schema::NodeKind::Footage) continue;
-    OpenedScene::Impl::FootageUse use{i, {}, {}};
+    OpenedScene::Impl::FootageUse use{i, {}, {}, {}};
+    for (std::uint32_t n = 0; e.nodes[i].footage->view && n < count; ++n)
+      e.nodes[n].each_paint([&](const eval::PaintPrep& paint) {
+        if (paint.footage == i) use.users.push_back(n);
+      });
     for (const std::uint32_t s : o.varies->led_by(i)) {
       const std::uint32_t n = e.order[s].node;
       if (e.order[s].kind == detail::EvalStep::Kind::Content) use.pictures.push_back(std::uint32_t(o.picture_slot[n]));
@@ -446,7 +638,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       o.above_view[std::size_t(m)] = 1;
     for (std::uint32_t i = 0; i < count; ++i) {
       const eval::NodePrep& p = e.nodes[i];
-      if (!p.draws_2d() || p.embedding != schema::Embedding::Screen || !p.in_view || p.lattice || p.clipped_curve)
+      if (!p.paints_2d() || p.embedding != schema::Embedding::Screen || !p.in_view || p.lattice || p.clipped_curve)
         continue;
       bool still = true;  // no layout pose or travel from the node up to just below the group
       for (std::int32_t m = std::int32_t(i); still && m >= 0 && std::uint32_t(m) != e.view_group;
@@ -494,7 +686,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
         if (x == sg.end) break;
         const std::uint32_t i = list[x].node;
         const eval::NodePrep& p = e.nodes[i];
-        const bool draws = p.draws_2d() && p.embedding == schema::Embedding::Screen;
+        const bool draws = p.paints_2d() && p.embedding == schema::Embedding::Screen;
         if (visibility_varies[i]) {
           flush(run_at);
           open_checks.emplace_back(list[x].end, o.walk.size());
@@ -536,7 +728,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       for (const Impl::Walk& w : o.walk) {
         const eval::NodePrep& p = e.nodes[w.index];
         const bool member = w.kind != Impl::Walk::Kind::Run && o.inexact[w.index] && !o.record_resident[w.index] &&
-                            p.draws_2d() && p.embedding == schema::Embedding::Screen;
+                            p.paints_2d() && p.embedding == schema::Embedding::Screen;
         if (!member) {
           close();
           continue;
@@ -676,6 +868,15 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       o.owned.push_back(i);
     }
   detail::check_place(o.place, o.owned.size());
+  if (!e.layers.empty()) {
+    o.layer_place.assign(count, -1);
+    std::vector<std::uint32_t> steps;
+    o.varies->layer_steps(steps);
+    for (std::uint32_t s : steps)
+      if (std::int32_t& place = o.layer_place[e.order[s].node]; place < 0)
+        place = std::int32_t(o.layer_owned.size()), o.layer_owned.push_back(e.order[s].node);
+    detail::check_place(o.layer_place, o.layer_owned.size());
+  }
   o.resident.in_frame.clear();  // the scene maps' framed products: published empty (D6)
   o.resident_set = o.empty_generation();
   o.stages.records_ms = ms_since(t);
@@ -766,6 +967,7 @@ std::shared_ptr<const detail::ResidentHold> OpenedScene::Impl::hold(std::shared_
   epoch = resident_epoch.load(std::memory_order_relaxed);
   h->generation = resident_set;
   h->held3.resize(parts3.parts.size());
+  h->inside3.resize(parts3.parts.size());
   h->held_cards.resize(card_roots.size());
   resident_holds.push_back(h);
   return h;

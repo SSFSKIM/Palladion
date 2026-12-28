@@ -150,8 +150,15 @@ class Registry : public RegistryContent {
   /// member registered for the class; a tuning field with an empty or taken name, no default or no sweep.
   bool add_kind(NodeKind k, std::string* error = nullptr);
   bool add_implementation(Implementation i, std::string* error = nullptr);
+  /// The same implementation, by kind and id, with other modules in the places of its own: the same pipelines, made from those. For
+  /// a package whose surfaces need more code of the shaders that are there. False where it is not registered.
+  bool replace_modules(std::string_view kind, std::string_view id,
+                       const std::function<std::shared_ptr<const gpu::ShaderModule>(const std::shared_ptr<const gpu::ShaderModule>&)>& by,
+                       std::string* error = nullptr);
   bool prefer(std::string_view kind, gpu::DeviceClass c, std::initializer_list<std::string_view> groups,
               std::string* error = nullptr);
+  /// In place of a line: a preset draws no node of the kind on the class, unless it names a group for it itself.
+  bool leave_out(std::string_view kind, gpu::DeviceClass c, std::string* error = nullptr);
   bool add_tuning(TuningField f, std::string* error = nullptr);
   /// A form: refused when its id is empty or taken, it has no component, a texture component has no format or a byte
   /// component no record size, or is in stream memory. A surface form's components are the surface's planes, in order: a

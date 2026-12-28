@@ -3,10 +3,11 @@
 import numpy as np
 
 from palladion import expr as X
-from palladion.theme.colors import LiveColor, _computed
+from palladion.theme.colors import LiveColor, ManimColor, _computed
 
 
 PLAIN = frozenset((int, float, bool, str, bytes, type(None)))  # what holds none, told by its type alone
+_NONE = PLAIN | {ManimColor}
 
 
 def expressions(v, out: list) -> list:
@@ -15,15 +16,17 @@ def expressions(v, out: list) -> list:
         out.append(v)
     elif isinstance(v, (tuple, list, frozenset)):
         for x in v:
-            if type(x) not in PLAIN:
+            if type(x) not in _NONE:
                 expressions(x, out)
     elif isinstance(v, dict):
         for x in v.values():
-            if type(x) not in PLAIN:
+            if type(x) not in _NONE:
                 expressions(x, out)
     elif isinstance(v, np.ndarray) and v.dtype == object:
         for x in v.flat:
             expressions(x, out)
+    elif (stands := getattr(type(v), "_stands_for", None)) is not None:  # one of many copies: the point where it is
+        expressions(stands(v), out)
     return out
 
 
@@ -62,4 +65,7 @@ def _mapped(v, new, memo):
             out.flat[i] = y = mapped(x, new, memo)
             changed = changed or y is not x
         return out if changed else v
+    if (stands := getattr(type(v), "_stands_for", None)) is not None:
+        at = stands(v)
+        return v if (now := mapped(at, new, memo)) is at else now
     return v

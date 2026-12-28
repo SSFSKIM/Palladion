@@ -10,3 +10,7 @@ float4 unlightOf(float4 l) { return float4(unlight1(l.x, l.w), unlight1(l.y, l.w
 // Of the front passes' colours, 2^24 for one.
 float4 lightOfFixed(uint4 c) { return lightOf(float4(c) * (1.0f / 16777216.0f)); }
 uint4 fixedOfLight(float4 l) { return uint4(max(unlightOf(l), float4(0.0f)) * 16777216.0f + 0.5f); }
+// What is there where something covers a part of it, of 65536.
+uint4 mixedLight(uint4 below, uint4 above, uint cov) {
+    return cov >= 65536u ? above : cov == 0u ? below : fixedOfLight(lerp(lightOfFixed(below), lightOfFixed(above), float(cov) * (1.0f / 65536.0f)));
+}

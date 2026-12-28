@@ -45,6 +45,8 @@ class DrawnLayers {
   // The kept parts that they read, once each, in the order of the node's inputs; and of what contents they are.
   const std::vector<LayerName>& names() const { return names_; }
   const std::vector<std::shared_ptr<const scene::PictureContent>>& contents() const { return contents_; }
+  // What shaders of the package make for their draws, each once, in the order of the node's inputs.
+  const std::vector<ShaderPicture>& shaders() const { return shaders_; }
   bool folds() const { return folds_; }  // whether a picture has groups or paints: then all go through the passes for those
   bool above() const { return above_; }  // whether a colour of a picture may pass white
   const ir::Hash& hash() const { return hash_; }
@@ -52,6 +54,7 @@ class DrawnLayers {
  private:
   std::vector<Picture> pictures_;
   std::vector<LayerName> names_;
+  std::vector<ShaderPicture> shaders_;
   std::vector<std::shared_ptr<const scene::PictureContent>> contents_;
   uint64_t tiles_ = 0;
   bool folds_ = false, above_ = false;

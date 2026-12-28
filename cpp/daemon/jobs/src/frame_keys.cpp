@@ -15,9 +15,12 @@
 #include <utility>
 
 #include "opened_packages.h"
+#include "palladion/graph/today.h"
 #include "palladion/ir/light.h"
 #include "palladion/daemon/ipc/frame_path.h"
+#include "palladion/eval/watch.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/view_scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
 #include "palladion/scene/scene_cache.h"
@@ -96,22 +99,43 @@ eval::LooseCurves PlannedFrames::loose() const {
   return loose_;
 }
 
-void PlannedFrames::tell_as_before(std::size_t frame, const ir::Hash& key) {
+void PlannedFrames::tell_as_before(std::size_t frame, const Shown& before) {
   {
     std::lock_guard l(m_);
     if (!loose_.empty()) loose_.add_as(std::int64_t(frame), std::int64_t(frame) - 1);
   }
-  tell(frame, key);
+  tell(frame, before);
 }
 
-void PlannedFrames::tell(std::size_t frame, const ir::Hash& key, std::span<const eval::IncompleteDraw> loose) {
+void PlannedFrames::tell(std::size_t frame, const Shown& shown, std::span<const eval::IncompleteDraw> loose) {
   if (!loose.empty()) {
     std::lock_guard l(m_);
     for (const eval::IncompleteDraw& x : loose) loose_.add(std::int64_t(frame), x.node, x.loose);
   }
   std::uint8_t was = kUnknown;
+  if (!told_[frame].compare_exchange_strong(was, kTelling)) return;
+  shown_[frame] = shown;
+  told_[frame].store(kKnown);
+  // Of two threads that tell the last two of what a third frame reads, at least one sees both.
+  name(frame);
+  for (const std::int32_t o : graph::kRecordOffsets)
+    if (const std::int64_t reader = std::int64_t(frame) - o; reader >= 0 && reader < std::int64_t(keys_.size())) name(std::size_t(reader));
+}
+
+void PlannedFrames::name(std::size_t frame) {
+  if (!told(frame)) return;
+  Near near{};
+  if (shown_[frame].beside) {
+    const auto from = graph::frames_beside(std::int64_t(frame), std::int64_t(keys_.size()), jumps_);
+    for (std::size_t k = 0; k < near.size(); ++k) {
+      if (from[k] == graph::kNoFrame) continue;
+      if (!told(std::size_t(from[k]))) return;
+      near[k] = &shown_[std::size_t(from[k])];
+    }
+  }
+  std::uint8_t was = kUnknown;
   if (!state_[frame].compare_exchange_strong(was, kTelling)) return;
-  keys_[frame] = key;
+  keys_[frame] = named(shown_[frame], near, std::int64_t(frame));
   state_[frame].store(kKnown, std::memory_order_release);
   known_.fetch_add(1, std::memory_order_acq_rel);
 }
@@ -128,22 +152,55 @@ std::string scene_name(const std::filesystem::path& package) {
   return package.string();
 }
 
-Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d) {
+namespace {
+
+// A frame, or a view that it shows, is true of `is`.
+template <class F>
+bool any_of(const scene::FrameDescription& d, const F& is) {
+  if (is(d)) return true;
+  const auto shown = [&](const std::shared_ptr<const scene::OverlayStep>& step) {
+    return graph::shows_views(*step) && std::ranges::any_of(step->draws, [&](const scene::Draw2* x) { return x->picture && x->picture->view && any_of(*x->picture->view->frame, is); });
+  };
+  return std::ranges::any_of(d.overlay, shown) || (d.finish && d.finish->fixed && shown(d.finish->fixed));
+}
+
+}  // namespace
+
+ir::Hash named(const Shown& own, const Near& near, std::int64_t frame) {
+  if (!own.beside) return own.key;
+  constexpr std::string_view kDomain = "palladion.beside.v2";
+  std::vector<std::uint8_t> all(kDomain.begin(), kDomain.end());
+  const auto add = [&](const ir::Hash& h) { all.insert(all.end(), h.bytes.begin(), h.bytes.end()); };
+  add(own.key);
+  bool still = true;
+  for (const Shown* n : near) {
+    const ir::Hash& key = n && n->beside ? n->key : own.key;
+    add(key), still = still && key == own.key;
+  }
+  // Which of the sets is whose, where they aren't all of one content.
+  if (!still) all.push_back(std::uint8_t(frame % graph::kRecordSets));
+  return ir::blake3(all);
+}
+
+Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d, const render::source::Blur& blur) {
   ir::Hash key = scene::sections_digest(d);
   // What the engine that built the package wrote round its shaders (package.fbs, ShaderBuild): the picture does not say it.
-  if (!d.effects.empty() || (d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& p) { return p.run->shaded; }))) {
-    const auto* generator = scene.container().package()->baked()->shader_build()->generator()->bytes();
+  if (any_of(d, [](const auto& x) { return !x.effects.empty() || (x.scene3 && std::ranges::any_of(x.scene3->runs, [](const auto& p) { return p.run->shaded; })); })) {
     std::vector<std::uint8_t> both(key.bytes.begin(), key.bytes.end());
-    both.insert(both.end(), generator->begin(), generator->end());
+    for (const schema::ScenePackage* p : scene.packages())  // the scene's, and those of others that it shows
+      if (const auto* build = p->baked() ? p->baked()->shader_build() : nullptr) {
+        const auto* generator = build->generator()->bytes();
+        if (both.size() < 64 || !std::equal(generator->begin(), generator->end(), both.end() - 32)) both.insert(both.end(), generator->begin(), generator->end());
+      }
     key = ir::blake3(both);
   }
-  return {key, render::source::has_3d(d)};
+  return {key, any_of(d, render::source::has_3d), render::source::reads_beside(d, blur)};
 }
 
 // Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what
 // changed since its last one, so a block's first frame costs the most: about four blocks for each thread, and none under 8
 // frames. A sheet's lie far apart: each is a block of its own.
-std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
+static std::optional<std::vector<Shown>> describe_each(const std::shared_ptr<const scene::OpenedScene>& scene,
                                                   std::span<const std::int64_t> frames, const render::source::Blur& blur,
                                                   ir::Diagnostics& d, eval::LooseCurves& loose) {
   const std::size_t threads = std::max(1u, std::thread::hardware_concurrency());
@@ -157,17 +214,17 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   std::atomic<std::size_t> next{0};
   std::atomic<bool> failed{false};
   // Of frames that need not all be under it, the shutter proves what the frame's start alone would.
-  const eval::Shutter shutter = blur.only_3d && !scene->draws_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter;
+  const eval::Shutter shutter = blur.only_3d && !scene->shows_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter;
   const auto describe = [&](std::size_t t) {
     try {
-      render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
+      render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20, .all_light = blur.all_light});
       for (std::size_t first; !failed && (first = next.fetch_add(block)) < frames.size();)
         for (std::size_t i = first; i < std::min(first + block, frames.size()) && !failed; ++i) {
           if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter)) {
             out[i] = out[i - 1];
             drawn[t].add_as(frames[i], frames[i - 1]);
           } else if (const auto description = worker.describe(frames[i], blur, said[t])) {
-            out[i] = shown_by(*scene, *description);
+            out[i] = shown_by(*scene, *description, blur);
             add_loose(*description, frames[i], drawn[t]);
           } else {
             failed = true;
@@ -192,6 +249,37 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
     for (const ir::Diagnostic& i : x.items())
       if (i.severity() == ir::Severity::Error) d.add(*i.code, {}) = i;
   return std::nullopt;
+}
+
+std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
+                                                  std::span<const std::int64_t> frames, const render::source::Blur& blur,
+                                                  ir::Diagnostics& d, eval::LooseCurves& loose) {
+  auto out = describe_each(scene, frames, blur, d, loose);
+  if (!out || std::ranges::none_of(*out, &Shown::beside)) return out;
+  std::map<std::int64_t, Shown> shown;
+  for (std::size_t i = 0; i < frames.size(); ++i) shown.emplace(frames[i], (*out)[i]);
+  std::set<std::int64_t> read;
+  for (std::size_t i = 0; i < frames.size(); ++i)
+    if ((*out)[i].beside)
+      for (const std::int64_t at : render::source::frames_beside(*scene, frames[i]))
+        if (at != graph::kNoFrame && !shown.contains(at)) read.insert(at);
+  if (!read.empty()) {
+    const std::vector<std::int64_t> more(read.begin(), read.end());
+    eval::LooseCurves theirs;  // of frames that nobody asked for
+    const auto there = describe_each(scene, more, blur, d, theirs);
+    if (!there) return std::nullopt;
+    for (std::size_t i = 0; i < more.size(); ++i) shown.emplace(more[i], (*there)[i]);
+  }
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    Near near{};
+    if ((*out)[i].beside) {
+      const auto from = render::source::frames_beside(*scene, frames[i]);
+      for (std::size_t k = 0; k < near.size(); ++k)
+        if (from[k] != graph::kNoFrame) near[k] = &shown.at(from[k]);
+    }
+    (*out)[i].key = named(shown.at(frames[i]), near, frames[i]);
+  }
+  return out;
 }
 
 void add_loose(const scene::FrameDescription& description, std::int64_t frame, eval::LooseCurves& to) {
@@ -257,7 +345,7 @@ std::shared_ptr<PlannedFrames> begun(const ir::Hash& package, const Opener& open
     if (auto plan = p.find(package, blur)) return plan;
   }
   const std::shared_ptr<const scene::OpenedScene> scene = open();
-  auto plan = std::make_shared<PlannedFrames>(std::size_t(scene->duration()), render::source::brought_by(scene));
+  auto plan = std::make_shared<PlannedFrames>(std::size_t(scene->duration()), render::source::brought_by(scene), eval::jumps(*scene->container().package()));
   std::lock_guard lock(p.m);
   if (auto other = p.find(package, blur)) return other;
   p.kept.insert(p.kept.begin(), {package, blur, std::move(plan)});
@@ -271,12 +359,12 @@ PackagePlan plan_of(const ir::Hash& package, const Opener& open, const render::s
   if (plan->whole()) return plan;
   std::vector<std::int64_t> frames;
   for (std::size_t i = 0; i < plan->keys().size(); ++i)
-    if (!plan->known(i)) frames.push_back(std::int64_t(i));
+    if (!plan->told(i)) frames.push_back(std::int64_t(i));
   eval::LooseCurves loose;
-  const std::optional<std::vector<Shown>> shown = describe_frames(open(), frames, blur, d, loose);
+  const std::optional<std::vector<Shown>> shown = describe_each(open(), frames, blur, d, loose);
   if (!shown) return nullptr;
   plan->add(loose);
-  for (std::size_t i = 0; i < frames.size(); ++i) plan->tell(std::size_t(frames[i]), (*shown)[i].key);
+  for (std::size_t i = 0; i < frames.size(); ++i) plan->tell(std::size_t(frames[i]), (*shown)[i]);
   while (!plan->whole()) std::this_thread::yield();  // another request's thread is writing the same key
   return plan;
 }
@@ -296,24 +384,6 @@ std::vector<std::int64_t> beats_of(const schema::ScenePackage& p) {
   return out;
 }
 
-// By the nodes alone: a Surface or a Density that states no other domain is in light, and so are a plane in the world that states
-// it and a sky's picture that the camera sees.
-bool light_of(const schema::ScenePackage& p) {
-  const auto* nodes = p.composition() ? p.composition()->nodes() : nullptr;
-  if (!nodes) return false;
-  using enum schema::RadiometricDomain;
-  std::vector<schema::RadiometricDomain> domain;  // through the parents, which come first
-  for (const schema::Node* n : *nodes) {
-    if (const auto* l = n->kind_as_Light(); l && l->picture() && !l->unseen()) return true;
-    const bool inherits = n->domain() == Inherit && n->parent() >= 0 && std::size_t(n->parent()) < domain.size();
-    domain.push_back(inherits ? domain[std::size_t(n->parent())] : n->domain());
-    if (n->kind_type() == schema::NodeKind::Surface || n->kind_type() == schema::NodeKind::Density ? domain.back() != DisplayReferred
-                                                    : n->embedding() == schema::Embedding::PlanarInWorld && domain.back() == SceneReferred)
-      return true;
-  }
-  return false;
-}
-
 }  // namespace
 
 std::string loop_only(const schema::ScenePackage& package) {
@@ -323,7 +393,8 @@ std::string loop_only(const schema::ScenePackage& package) {
     return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + does +
            ", which only the frame loop draws";
   };
-  const std::string shines = " has a brightness", fades = " fades what it holds as one picture";
+  const auto finish = [](schema::PropertyId id) { return id == schema::PropertyId::LightSpecular || id == schema::PropertyId::LightDiffuse || (id >= schema::PropertyId::Specular && id <= schema::PropertyId::SheenRoughness); };
+  const std::string parts = " states its gloss by itself", shines = " has a brightness", fades = " fades what it holds as one picture";
   const auto is_one = [](const schema::Property& p) {  // and makes no group (ir::isolates)
     const auto* c = p.value_as_Constant();
     return c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1;
@@ -334,20 +405,26 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (n.blend() != schema::BlendMode::Normal) return it(i, std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()));
     if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
     if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Rectangle) return it(i, " is a rectangle that shines");
+    if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Ball) return it(i, " is a lamp at a place");
+    if (const auto* l = n.kind_as_Light(); l && (l->lights() || l->casts())) return it(i, " is a lamp for some things and not for others");
     if (const auto* l = n.kind_as_Light(); l && l->picture()) return it(i, " is a sky with a picture");
     if (n.kind_as_Path2D() && eval::uses_paint(n))
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
     if (n.kind_as_Density()) return it(i, " is light or mist in the air");
+    if (n.kind_as_Lines()) return it(i, " is lines in space");
     if (const auto* s = n.kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu) return it(i, " wears a shader");
     if (n.kind_as_Copies()) return it(i, " draws copies");
+    if (n.kind_as_ColorScale()) return it(i, " is a scale from value to colour");
     if (const auto* s = n.kind_as_Surface(); s && s->color_by() && s->color_by()->value() > schema::SurfaceValue::Z)
       return it(i, " has a colour by a number of its own");
     if (const auto* s = n.kind_as_Surface(); s && s->lines()) return it(i, " has lines drawn on it");
+    if (n.cut_by() && n.cut_by()->size()) return it(i, " is cut open");
     if (n.properties())
       for (const schema::Property* p : *n.properties()) {
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
         if (p->id() == schema::PropertyId::Brightness && !is_one(*p)) return it(i, shines);
+        if (finish(p->id()) && !is_one(*p)) return it(i, parts);
       }
     if (n.world() && n.world()->size()) return it(i, " stands before the camera in a way of its own");
   }
@@ -358,6 +435,7 @@ std::string loop_only(const schema::ScenePackage& package) {
       if (t->node() < nodes->size()) {
         if (t->property() == schema::PropertyId::LayerOpacity) return it(t->node(), fades);
         if (t->property() == schema::PropertyId::Brightness) return it(t->node(), shines);
+        if (finish(t->property())) return it(t->node(), parts);
       }
   return {};
 }
@@ -380,11 +458,21 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
     const schema::Node& n = *nodes->Get(i);
     const schema::Light* l = n.kind_as_Light();
     if (!l) continue;
-    const bool sun = l->kind() == schema::LightKind::Directional, lamps = sun || l->kind() == schema::LightKind::Rectangle;
+    const bool sun = l->kind() == schema::LightKind::Directional, lamps = ir::is_lamp(l->kind());
     const char* what = !lamps ? (fill || l->casts_shadows() ? " is light from all round, darker where things stand in its way" : nullptr)
                        : caster && l->casts_shadows() ? " is a lamp that casts shadows"
                        : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;
     if (what) return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + what;
+  }
+  return {};
+}
+
+std::string wears_a_shader(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (n.kind_as_Surface() && !eval::shaders_worn(*package.composition(), i).empty())
+      return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + " wears a shader";
   }
   return {};
 }
@@ -444,16 +532,46 @@ bool sooner_by_present([[maybe_unused]] const schema::ScenePackage& package) {
 #endif
 }
 
+// Whether a view of the package may show 3D: of what stands beside its scene, which that has none of itself, or of another scene.
+static bool views_show_3d(const ir::Container& package) {
+  const auto solid = [](const schema::ScenePackage& p) {
+    return p.composition() && p.composition()->nodes() && std::ranges::any_of(*p.composition()->nodes(), [](const schema::Node* n) {
+      return n->kind_as_Surface() || n->kind_as_Density() || n->kind_as_Lines() || n->embedding() == schema::Embedding::PlanarInWorld || (n->kind_as_Light() && n->kind_as_Light()->picture());
+    });
+  };
+  const schema::Composition* comp = package.package()->composition();
+  bool any = false;
+  for (std::uint32_t i = 0; comp && comp->nodes() && i < comp->nodes()->size() && !any; ++i) any = eval::view_of(*comp, i) != nullptr;
+  if (!any) return false;
+  any = solid(*package.package());
+  eval::each_shot(package, [&](const ir::Container& shot) { any = any || solid(*shot.package()); });
+  return any;
+}
+
 PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
   PackageFacts out{package.frame_count(), package.frame_size(),
-                   rate_of(package),      beats_of(scene),
-                   light_of(scene),       loop_only(scene),
-                   lamp_that_casts(scene), /*sooner_by_present=*/{},
-                   package.evaluator().draws_3d()};
+                   rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), wears_a_shader(scene), /*sooner_by_present=*/{},
+                   package.evaluator().draws_3d() || views_show_3d(package.container()),
+                   media::pictureFiles(package.container())};
+  eval::each_shot(package.container(), [&](const ir::Container& shot) {
+    for (media::PictureFile& f : media::pictureFiles(shot)) out.pictures.push_back(std::move(f));
+    if (!out.wears.empty()) return;
+    out.wears = wears_a_shader(*shot.package());
+    if (!out.wears.empty()) out.wears = "in another scene that a view shows, " + out.wears;
+  });
+  const auto jumps = eval::jumps(scene);
+  out.jumps.assign(jumps.begin(), jumps.end());
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);
+  if (const auto* nodes = scene.composition() ? scene.composition()->nodes() : nullptr)
+    for (const schema::Node* n : *nodes)
+      if (const schema::Bake* b = n->kind_as_Bake()) {
+        const std::string called = n->type_name() ? n->type_name()->str() : "a simulation";
+        if (b->draft() && out.draft.empty()) out.draft = called;
+        if (b->done() <= b->steps() && out.unfinished.empty()) out.unfinished = called + " is worked out to sample " + std::to_string(b->done()) + " of " + std::to_string(b->steps() + 1);
+      }
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

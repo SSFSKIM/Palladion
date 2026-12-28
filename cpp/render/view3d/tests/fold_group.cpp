@@ -296,7 +296,7 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   const std::string impl = view_implementation(d.deviceClass(), CountLinks::Granted);
   const A pixels = A(width) * height;
   const bool small = pixels < 1'000'000;  // smaller pixels, more triangle edges in each
-  if (!capacities.size()) for (auto [role, n] : {std::pair{"nodes", pixels * (small ? 8 : 2)}, {"edges", pixels / (small ? 1 : 8)}, {"tail32", pixels / 4},
+  if (!capacities.size()) for (auto [role, n] : {std::pair{"nodes", pixels * (small ? 8 : 2)}, {"edges", light_records(width, height) + pixels / (small ? 1 : 8)}, {"tail32", pixels / 4},
                          {"tail128", small ? pixels / 8 : 4096}, {"lists", small ? pixels : pixels / 2}})
     capacities.learn({"engine.view3d", impl, role, resolved->key}, std::string_view(role) == "nodes" ? pixels / 4 : n);
   regions::Producers data;
@@ -331,7 +331,7 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   ASSERT_EQ(u.judged.size(), 8u);
   ASSERT_EQ(u.recycling.views, arm.views == 8 && !arm.bounded ? 0u : 8u) << u.recycling.declined;
   ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), !arm.bounded ? 0 : arm.views > 1 ? 7 : 6);
-  out.reserved = u.reservation.total();
+  out.reserved = u.reservation.total() + u.reservation.queueScratch + u.reservation.queueTextures;
   const auto box = frame.middle_bounds();
   out.active = arm.bounded ? double(frame.active()) * 64 / (double(width) * height) : 1;
   out.box = double(box.x1 - box.x0) * (box.y1 - box.y0) / (double(width) * height);
@@ -359,7 +359,7 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
       if (!trace && (verdict.retry || verdict.reject)) {  // a trace runs no kernel and reports nothing
         EXPECT_FALSE(verdict.stray);
         out.overflowed = true;
-        for (const auto& [i, n] : std::span(verdict.demands).first(verdict.count)) capacities.learn(inst.instance->capacities.at(i), n);
+        for (const auto& [i, n] : verdict.demands) capacities.learn(inst.instance->capacities.at(i), n);
       }
       judged = true;
     });

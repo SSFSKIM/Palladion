@@ -5,7 +5,10 @@
 #include <vector>
 
 #include "exposure.h"
+#include "palladion/render/source/package.h"
 #include "palladion/render/view3d/meter.h"
+#include "palladion/scene/frame_program.h"
+#include "scene_build.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -131,6 +134,73 @@ TEST(Exposure, OfTheMiddleIsMostlyThatOfItsCentreAndOfNoEmptyPart) {
   EXPECT_LT(m.light, .5) << "a quarter of the frame, by which the plain mean would be 1.1";
   f.show(0, 0, kWide, kHigh, 0, 0).show(40, 22, 120, 68, .09, 4);
   EXPECT_EQ(f.meter().stops, 1) << "black where nothing stands says nothing of the light";
+}
+
+// A lamp, a screen, a flame before a wall: they are no measure of the light on the wall. A white thing is.
+TEST(Exposure, WhatShinesByItselfCountsWhereItIsNamed) {
+  Frame f;
+  f.show(0, 0, kWide, kHigh, .045, 8).show(60, 25, 100, 65, 30, 4);
+  EXPECT_LT(f.meter().stops, 1) << "a bright thing that is lit";
+  f.ask.shining = {{box(60, 25, 100, 65, 4, 4.5), 30, false}};
+  EXPECT_EQ(f.meter().stops, 2);
+  f.show(60, 25, 80, 65, .045, 4);
+  EXPECT_NEAR(f.meter().share, 1 - 20. * 40 / (kWide * kHigh), 1e-3) << "of a glowing thing its dark parts count";
+  f.show(80, 25, 100, 65, 30, 8);
+  EXPECT_LT(f.meter().stops, 1) << "what stands behind it is another";
+  f.ask.shining[0].through = true;
+  EXPECT_EQ(f.meter().stops, 2) << "a flame is seen through";
+  Frame lit;
+  lit.show(0, 0, kWide, kHigh, .72, 4);
+  lit.ask.shining = {{box(0, 0, kWide, kHigh, 4, 4.5), .72, false}};
+  EXPECT_EQ(lit.meter().stops, -2) << "where nothing else is seen";
+  f.ask.solid = {box(60, 25, 100, 65, 8, 8.5)}, f.ask.named = true;
+  EXPECT_LT(f.meter().stops, -4) << "named";
+}
+
+// Light stones with dark cracks between them, seen through something in the air that is .08 bright. A beam is the light that they
+// are seen in, and counts with them; a lamp's glow stays out, and takes with it what is brighter than half of it.
+TEST(Exposure, ABeamIsLightThatThingsAreSeenInAndAGlowIsALamp) {
+  using P = schema::PropertyId;
+  using eval::test::constant;
+  const auto seen_through = [](schema::DensityKind kind, bool shines) {
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    const std::uint32_t camera = p.camera();
+    p.base(camera, P::Translation, constant({0, 0, 10}));
+    p.base(camera, P::ExposureEv100, constant({-std::log2(1.2)}));
+    const std::uint32_t wall = p.mesh(0);
+    if (shines) p.base(wall, P::Emission, constant({5, 5, 5}));
+    const std::uint32_t air = p.density(kind);
+    p.pkg->composition->nodes[air]->kind.AsDensity()->core = .5f;
+    p.base(air, P::Translation, constant({0, 0, -10}));
+    p.base(air, P::Scale, constant({30, 30, 30}));
+    p.base(air, P::LightColor, constant({1, 1, 1}));
+    p.base(air, P::Strength, constant({.08}));
+    const auto package = eval::test::build(p);
+    ir::Diagnostics diag;
+    const auto scene = package ? scene::OpenedScene::open(package->file, diag) : nullptr;
+    const auto d = scene ? render::source::Describer(scene).describe(0, {}, diag) : nullptr;
+    EXPECT_TRUE(d) << eval::test::messages(diag);
+    Frame f;
+    if (!d) return f;
+    f.show(0, 0, kWide, kHigh, .17, 10);
+    for (std::uint32_t x = 4; x < kWide; x += 9) f.show(x, 0, x + 1, kHigh, .024, 10);
+    const auto built = ir::parse_container(package->file, ir::Verify::Full, diag);
+    see_by(f.ask, {}, *built->package()->composition(), scene->evaluator(), scene->evaluator().evaluate(0), *d);
+    return f;
+  };
+  for (const auto beam : {schema::DensityKind::Cone, schema::DensityKind::Shaft}) {
+    Frame f = seen_through(beam, false);
+    EXPECT_TRUE(f.ask.shining.empty());
+    EXPECT_EQ(f.meter().stops, .3);
+    EXPECT_EQ(f.meter().share, 1);
+    EXPECT_EQ(seen_through(beam, true).ask.shining.size(), 1u) << "the wall, which shines";
+  }
+  Frame lamp = seen_through(schema::DensityKind::Halo, false);
+  ASSERT_EQ(lamp.ask.shining.size(), 1u);
+  EXPECT_NEAR(lamp.ask.shining[0].light, .08, 1e-6);
+  EXPECT_EQ(lamp.meter().stops, 2.9);
+  EXPECT_NEAR(lamp.meter().share, 1. / 9, .01);
 }
 
 // Polished metal is black and white bands: its plain mean is that of its highlights, its logarithm's that of what it reflects

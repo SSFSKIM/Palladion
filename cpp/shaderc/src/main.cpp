@@ -37,7 +37,8 @@ constexpr auto kIdle = std::chrono::minutes(10);
 int seconds_allowed() {
   if (const char* s = std::getenv("PALLADION_SHADER_LIMIT"))
     if (const int v = std::atoi(s); v > 0) return v;
-  return 30;  // of the processor's time, which a busy machine does not use up
+  // Of the processor's time: against a compiler that hangs. A march of 64 steps has taken 24 to 30 s of an L4 machine's.
+  return 120;
 }
 
 bool write_all(int fd, const char* at, std::size_t n) {
@@ -88,7 +89,7 @@ struct Child {
 Child start(Compiler& compiler, std::uint32_t id, std::string body, int tries) {
   int fd[2];
   if (::pipe(fd)) return {-1, -1, id, std::move(body), {}, tries};
-  const pid_t pid = ::fork();
+  const pid_t parent = ::getpid(), pid = ::fork();
   if (pid == 0) {
     ::setpgid(0, 0);  // with the child it makes for Metal
     ::close(fd[0]);
@@ -98,6 +99,11 @@ Child start(Compiler& compiler, std::uint32_t id, std::string body, int tries) {
     const rlimit no_core = {0, 0};
     ::setrlimit(RLIMIT_CORE, &no_core);
     ::signal(SIGXCPU, SIG_DFL);
+    // A parent that is killed can't end it: then it ends itself, with what it started.
+    std::thread([parent] {
+      while (::getppid() == parent) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      ::kill(0, SIGKILL);
+    }).detach();
     std::string out;
     try {
       out = answer(compiler, body);

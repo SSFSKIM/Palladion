@@ -5,48 +5,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <unordered_map>
 #include <utility>
 
-#include "modules.h"
-#include "palladion/shaderc/passes.h"
-#include "palladion/shaderc/spirv.h"
-#include "wrapper.h"
+#include "shader_run.h"
 
 namespace palladion::shaderc {
 namespace {
-
-// An invocation this long could be drawn by no GPU: at 1920 x 1080 it is 8e12 steps a frame. And all of a check's, with
-// those of the textures it reads: a shader that takes them all is tried at fewer places and on less of its ranges.
-constexpr std::uint64_t kMostSteps = 4'000'000, kAllSteps = 40'000'000;
-// Of a shader with several passes, whose last stands on all before it, the same; and of a texture such a shader makes, for one that reads it.
-constexpr std::uint64_t kPassesSteps = 15'000'000, kMakerSteps = 2'000'000;
-constexpr std::uint32_t kDeepest = 100;  // passes that stand on one another in one try, each a run inside the next's
-
-/// The steps a pixel of a late pass may take, with all it stands on, are spent, or it stands on too many: it is not tried.
-struct Enough {};
-/// An earlier pass went wrong where a later one reads it.
-struct Below {
-  Fault fault;
-  std::uint32_t pass, x, y;
-};
-
-/// The same numbers on every machine.
-struct Random {
-  std::uint64_t s;
-  std::uint32_t next() {
-    s += 0x9e3779b97f4a7c15ull;
-    std::uint64_t z = s;
-    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
-    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
-    return std::uint32_t((z ^ (z >> 31)) >> 32);
-  }
-  float unit() { return float(next() >> 8) * 0x1p-24f; }
-  std::uint32_t below(std::uint32_t n) { return std::uint32_t(std::uint64_t(next()) * n >> 32); }
-};
-std::uint32_t hashed(std::uint32_t a, std::uint32_t b, std::uint32_t c) { return Random{std::uint64_t(a) << 40 ^ std::uint64_t(b) << 20 ^ c}.next(); }
-std::uint32_t bits(float v) { return std::bit_cast<std::uint32_t>(v); }
-float real(std::uint32_t v) { return std::bit_cast<float>(v); }
 
 std::string shown(double v) {
   char s[32];
@@ -54,22 +18,6 @@ std::string shown(double v) {
   return s;
 }
 
-using Bits = std::array<std::uint32_t, 4>;
-
-/// A colour of a frame: black, white, clear, brighter than white, outside sRGB (a negative part), and all between.
-Bits frame_colour(std::uint32_t x, std::uint32_t y, std::uint32_t kind) {
-  static const float fixed[][4] = {{0, 0, 0, 1}, {1, 1, 1, 1}, {0, 0, 0, 0}, {12, 9, 4, 1}, {-0.05f, 0.8f, 0.2f, 1}, {0.2f, 0.1f, 0, 0.25f}};
-  Bits o;
-  if (kind < std::size(fixed)) {
-    for (int k = 0; k < 4; ++k) o[std::size_t(k)] = bits(fixed[kind][k]);
-    return o;
-  }
-  Random r{hashed(x, y, kind)};
-  const float alpha = r.below(4) ? 1.0f : r.unit();
-  for (std::size_t k = 0; k < 3; ++k) o[k] = bits(r.unit() * alpha);
-  o[3] = bits(alpha);
-  return o;
-}
 constexpr std::uint32_t kColours = 6;
 
 /// A point of some surface: on one of a hand's size or a mountain's, in the scene's middle or far from it, flat or bent, seen from
@@ -111,6 +59,9 @@ Point3 surface_point(std::uint32_t k, std::uint32_t reads) {
   put3(bent), put3(times(across(unit(), bent), turn)), put3(times(across(unit(), bent), turn));
   put3(flat), put3(eye);
   p.words[at++] = k % 4 != 3;
+  const bool cut = k % 5 == 3;  // on a cut face, which has nothing of the mesh
+  p.words[kPointCut] = cut, p.words[kPointInsideGiven] = cut && k % 2;
+  if (cut) reads = 0;
   if (reads & 1) {
     const float u = k == 1 ? 1 : k ? 3 * r.unit() - 1 : 0, v = k == 1 ? 1 : k ? 3 * r.unit() - 1 : 0, s = k % 7 == 5 ? 0 : kSteps[(k / 4) % 4];
     put({u, v, side() * s, side() * s, side() * s, side() * s});
@@ -118,9 +69,12 @@ Point3 surface_point(std::uint32_t k, std::uint32_t reads) {
   at = kPointUv2;
   if (reads & 2) put({k == 1 ? 1 : r.unit(), k == 1 ? 1 : r.unit(), side() * step, side() * step, side() * step, side() * step});
   at = kPointColor;
-  if (reads & 4) put({r.unit(), r.unit(), r.unit(), k % 2 ? 1 : r.unit()});
+  if (reads & 4) {
+    put({r.unit(), r.unit(), r.unit(), k % 2 ? 1 : r.unit()});
+    for (int c = 0; c < 8; ++c) put({k % 2 && c % 4 == 3 ? 0 : side() * kSteps[(k / 4) % 4]});
+  }
   at = kPointValue;
-  if (reads & 8) put({k ? 10 * side() : 0});
+  if (reads & 8) put({k ? 10 * side() : 0, side() * kSteps[(k / 4) % 4], side() * kSteps[(k / 4) % 4]});
   at = kPointTangent;
   if (reads & 1 && k % 2) {
     put3(made_unit(across(unit(), bent)));
@@ -164,273 +118,141 @@ std::array<std::uint32_t, kArrivingWords> arriving(std::uint32_t k, std::uint32_
   put(kind == 0 ? 0 : kind == 1 ? 1 : 40 * r.unit() * r.unit()), slopes();
   return words;
 }
+/// A ray that something in space is asked for: from outside its box to a place in it, from inside, past it and along its sides;
+/// for the whole of its way in the box or a part; the pixel nothing or wide, the lens closed or open.
+struct RayAsked {
+  std::array<std::uint32_t, kRayWords> words{};
+  std::string where;
+};
+RayAsked ray_asked(std::uint32_t k, const std::vector<float>& box) {
+  Random r{hashed(k, 3, 17)};
+  const bool all = box.size() != 6;
+  std::array<float, 3> low{-10, -10, -10}, high{10, 10, 10}, from, to;
+  if (!all) std::copy_n(box.begin(), 3, low.begin()), std::copy_n(box.begin() + 3, 3, high.begin());
+  const bool within = k % 3 == 2;
+  for (std::size_t a = 0; a < 3; ++a) {
+    const float middle = low[a] + (high[a] - low[a]) / 2, wide = high[a] - low[a];
+    to[a] = k ? low[a] + wide * r.unit() : middle;
+    from[a] = within ? low[a] + wide * r.unit() : middle + wide * (4 * r.unit() - 2);
+  }
+  if (k % 7 == 3)  // along an axis
+    for (std::size_t a = 0; a < 3; ++a)
+      if (a != k % 3) from[a] = to[a];
+  std::array<float, 3> way;
+  float size = 0;
+  for (std::size_t a = 0; a < 3; ++a) way[a] = to[a] - from[a], size += way[a] * way[a];
+  size = std::sqrt(size);
+  if (!(size > 0)) way = {0, 0, 1}, size = 1;
+  float near = 0, far = INFINITY;
+  for (std::size_t a = 0; a < 3; ++a) {
+    way[a] /= size;
+    if (all || way[a] == 0) continue;
+    const float x = (low[a] - from[a]) / way[a], y = (high[a] - from[a]) / way[a];
+    near = std::max(near, std::min(x, y)), far = std::min(far, std::max(x, y));
+  }
+  if (k % 4 == 3) {  // what lies before a solid, or behind it
+    const float cut = near + (std::isfinite(far) ? far - near : 20.0f) * r.unit();
+    (k % 8 == 3 ? far : near) = cut;
+  }
+  RayAsked o;
+  const float pixel = k % 5 == 0 ? 0 : k % 5 == 1 ? 0.2f : 0.002f;
+  const float words[] = {from[0], from[1], from[2], way[0], way[1], way[2], near, std::max(near, far), k % 2 ? pixel : 0, k % 2 ? 0 : pixel, k % 6 == 5 ? 0.1f : 0, size, k % 4 ? r.unit() : 0.5f};
+  for (std::size_t i = 0; i < std::size(words); ++i) o.words[i] = bits(words[i]);
+  o.where = "along a ray from (" + shown(from[0]) + ", " + shown(from[1]) + ", " + shown(from[2]) + ") towards (" + shown(way[0]) + ", " + shown(way[1]) + ", " + shown(way[2]) + "), between the distances " + shown(words[6]) + " and " + shown(words[7]);
+  return o;
+}
+/// A place in a body that what it is made of is asked at: one of `places` (CheckValues), or where there are none any in cubes of
+/// several sizes; for the exact line, a pixel or a wide step. `inside`: the time and what holds for the whole body, as the scene gives them.
+struct PlaceAsked {
+  std::array<std::uint32_t, kInsideWords> words{};
+  std::string where;
+};
+PlaceAsked place_asked(std::uint32_t k, const std::vector<float>& places, const std::vector<float>& inside) {
+  Random r{hashed(k, 3, 23)};
+  static constexpr float kSizes[] = {1, 0.05f, 10, 1000}, kSteps[] = {0.002f, 0, 0.05f, 0.0001f, 0.7f};
+  PlaceAsked o;
+  std::array<float, 3> at;
+  float depth, size = kSizes[k % 4];
+  const std::size_t count = places.size() / 4;
+  if (count) {
+    std::array<float, 3> low, high;
+    low.fill(INFINITY), high.fill(-INFINITY);
+    for (std::size_t i = 0; i < 4 * count; ++i)
+      if (i % 4 < 3) low[i % 4] = std::min(low[i % 4], places[i]), high[i % 4] = std::max(high[i % 4], places[i]);
+    size = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
+    std::copy_n(places.begin() + std::ptrdiff_t(4 * (k % count)), 3, at.begin()), depth = places[4 * (k % count) + 3];
+  } else {
+    for (float& x : at) x = size * (r.unit() - 0.5f);
+    depth = k % 4 == 1 ? 0 : size / 2 * r.unit() * r.unit();
+  }
+  for (std::size_t a = 0; a < 3; ++a) o.words[kInPlace + a] = bits(at[a]);
+  o.words[kInWidth] = bits(size * kSteps[k % 5]), o.words[kInDepth] = bits(depth), o.words[kInOne] = 1;
+  std::size_t from = 0;
+  for (std::uint32_t c = 0; c < 3; ++c) o.words[kInColor + c] = bits(0.5f);
+  for (const auto& f : kInsideFields)
+    for (std::uint32_t c = 0; c < f.size; ++c, ++from)
+      if (from < inside.size()) o.words[f.word + c] = bits(inside[from]);
+  o.where = "at (" + shown(at[0]) + ", " + shown(at[1]) + ", " + shown(at[2]) + ") in a body, " + shown(depth) + " below its skin, after " + shown(real(o.words[kInSeconds])) + " s" + (count ? "" : "; how far the body reaches was not known");
+  return o;
+}
+
+/// A place that a shape's paint is asked for: in the middle of its box, at its corners, in it and round it; the shape as large as a
+/// letter or as the frame, near the scene's middle or far from it, upright, turned or mirrored, seen from so close by that a
+/// pixel is nothing of it or so far that it is within one.
+struct PlaceOfPaint {
+  std::array<std::uint32_t, kPaintWords> words{};
+  std::string where;
+};
+PlaceOfPaint paint_place(std::uint32_t k) {
+  Random r{hashed(k, 7, 13)};
+  static constexpr float kSides[] = {2, 0.3f, 8, 0.05f, 100}, kSteps[] = {0.003f, 0.05f, 1e-5f, 0.5f, 2};
+  static constexpr float kFixed[][2] = {{0.5f, 0.5f}, {0, 0}, {1, 1}, {1, 0}, {0, 1}};
+  const float wide = kSides[k % 5], high = k % 3 ? wide * (0.2f + r.unit()) : wide, turn = k % 4 < 2 ? 0 : 6.2831853f * r.unit(), flip = k % 7 == 6 ? -1.0f : 1.0f;
+  const float x0 = k % 3 == 0 ? -wide / 2 : 20 * r.unit() - 10, y0 = k % 3 == 0 ? -high / 2 : 10 * r.unit() - 5;
+  const float u = k < 5 ? kFixed[k][0] : k % 2 ? r.unit() : 2 * r.unit() - 0.5f, v = k < 5 ? kFixed[k][1] : k % 2 ? r.unit() : 2 * r.unit() - 0.5f;
+  const float step = wide * kSteps[(k / 5 + k) % 5], c = std::cos(turn), s = std::sin(turn);
+  const std::array<float, 2> x = {flip * step * c, flip * step * s}, y = {step * s, -step * c};
+  const float all[kPaintSeed] = {x0 + u * wide, y0 + v * high, x[0], x[1], y[0], y[1], u, v, x[0] / wide, x[1] / high, y[0] / wide, y[1] / high};
+  PlaceOfPaint p;
+  for (std::size_t i = 0; i < std::size(all); ++i) p.words[i] = bits(all[i]);
+  p.where = "at (" + shown(all[0]) + ", " + shown(all[1]) + "), which is (" + shown(u) + ", " + shown(v) + ") of the shape's box, with pixels " + shown(step) + " wide";
+  return p;
+}
 constexpr std::uint32_t kLeastFilm = 360;  // rows of the smallest film
 
-class Shader {
+/// A shader on what tries it.
+class Tried : public ShaderRun {
  public:
-  explicit Shader(const wire::CheckT& q) : q_(q), block_(block_of(q.fields, !q.passes.empty(), q.point)) {
-    std::vector<std::uint32_t> words(q.examined.size() / 4);
-    std::memcpy(words.data(), q.examined.data(), words.size() * 4);
-    Fault why;
-    module_ = parse(words, why);
-    if (!module_) return;
-    given_ = {block_.handles_from(), block_.leaves(), {}, {}};
-    for (const EngineModule& m : modules()) given_.engine_files.emplace_back(m.path);
-    runner_ = std::make_unique<Runner>(*module_, given_);
-    if (block_.repeats) {
-      std::vector<std::uint32_t> rule(q.passes.size() / 4);
-      std::memcpy(rule.data(), q.passes.data(), rule.size() * 4);
-      rule_ = PassRule::open(rule, block_.words, given_, why);
-      if (!rule_) runner_ = nullptr;
-    }
-    // Its resources, by its handles, then the frame.
-    frame_ = block_.handles;
-    resources_.resize(frame_);
-    resources_.push_back({RunTexture{q.width, q.height, 1,
-                                     [this](std::uint32_t, std::uint32_t x, std::uint32_t y) {
-                                       far_x_ = std::max(far_x_, std::abs(std::int64_t(x) - at_[0]));
-                                       far_y_ = std::max(far_y_, std::abs(std::int64_t(y) - at_[1]));
-                                       return frame_colour(x, y, colour_);
-                                     }},
-                          {}});
-  }
-  explicit operator bool() const { return runner_ != nullptr; }
-  bool effect() const { return q_.point == kFrameEffect || q_.point == kFrameFilter; }
-
-  /// The textures and samplers of one moment, for what runs after.
-  void give(const wire::CheckValuesT& moment) {
-    if (&moment == given_from_ || !runner_) return;
-    given_from_ = &moment;
-    std::size_t texture = 0, sampler = 0, k = 0;
-    for (const auto& f : q_.fields) {
-      if (f->type <= kBool) continue;
-      RunResource r;
-      if (f->type == kSampler) {
-        if (sampler < moment.samplers.size()) r.sampler = {moment.samplers[sampler]->smooth, moment.samplers[sampler]->wrap_u, moment.samplers[sampler]->wrap_v};
-        ++sampler;
-      } else if (grid_axes(f->type)) {
-        for (std::uint32_t t = 0; t < kGridTextures; ++t, ++texture)
-          resources_[k++].texture = texture < moment.textures.size() ? grid(*moment.textures[texture], std::uint32_t(texture)) : image(std::uint32_t(texture));
-        continue;
-      } else {
-        const wire::CheckT* maker = texture < moment.textures.size() ? moment.textures[texture]->maker.get() : nullptr;
-        r.texture = maker ? made(*maker) : image(std::uint32_t(texture));
-        ++texture;
-      }
-      resources_[k++] = std::move(r);
-    }
-    passes_.clear();
-  }
-
-  /// How the passes stand for these numbers at this size, by the author's own rule.
-  std::optional<PassExtents> passes_of(const std::vector<std::uint32_t>& words, std::uint32_t width, std::uint32_t height, Fault& why) const {
-    return rule_->run(words, width, height, effect() ? float(q_.frame_height / height) : 0.0f, why);
-  }
-
-  /// Of a shader with several passes: the numbers it is tried on next, and the picture under it. Null with `why`.
-  const std::vector<std::array<std::uint32_t, 2>>* begin(const std::vector<std::uint32_t>& words, std::uint32_t colour, Fault& why) {
-    if (!passes_.empty() && words == words_ && colour == colour_) return &extents_.each;
-    auto all = passes_of(words, wide_, high_, why);
-    if (!all) return nullptr;
-    words_ = words, colour_ = colour, extents_ = std::move(*all);
-    passes_.assign(extents_.each.size(), {});
-    return &extents_.each;
-  }
-  /// Of a frame shader with several passes: the size of the frame it is tried on, the question's until then.
-  void sized(std::uint32_t width, std::uint32_t height) {
-    if (width == wide_ && height == high_) return;
-    wide_ = width, high_ = height;
-    resources_[frame_].texture->width = width, resources_[frame_].texture->height = height;
-    passes_.clear();
-  }
-  /// One texel of a pass, and of those before it what it reads, each once. Throws Enough past `most` steps in all, and Below.
-  Outcome pass(std::uint32_t k, std::uint32_t x, std::uint32_t y, std::uint64_t most) {
-    most_ = most;
-    spent_ = 0;
-    Outcome o = one_of(k, x, y);
-    o.steps = spent_;
-    return o;
-  }
-  std::uint64_t spent() const { return spent_; }
-
-  /// Its steps are with those of the textures it had made. `x` of what is on a surface: which point.
+  explicit Tried(const wire::CheckT& q) : ShaderRun(q), of_(q) {}
+  /// `x` of what is on a surface, in space or in a body, or a shape's paint: which point, which ray or which place.
   Outcome at(const std::vector<std::uint32_t>& words, std::uint32_t reach, std::uint32_t x, std::uint32_t y, std::uint32_t colour) {
-    std::vector<std::uint32_t> push(block_.leaves());
-    if (block_.surface) {
-      std::ranges::copy(surface_point(x, q_.reads).words, push.begin());
-      if (block_.painted) std::ranges::copy(arriving(x, q_.lamps), push.begin() + kPointWords);
-      x = y = 0;
+    std::array<std::uint32_t, kPointWords + kArrivingWords> front{};
+    static_assert(std::size(front) >= std::max({std::uint32_t(kRayWords), std::uint32_t(kPaintWords), std::uint32_t(kInsideWords)}));
+    if (block().surface) {
+      std::ranges::copy(surface_point(x, of_.reads).words, front.begin());
+      if (block().painted) std::ranges::copy(arriving(x, of_.lamps), front.begin() + kPointWords);
+    } else if (block().space) {
+      std::ranges::copy(ray_asked(x, of_.box).words, front.begin());
+      front[kRaySeed] = of_.seed;
+    } else if (block().inside) {
+      std::ranges::copy(place_asked(x, moment() ? moment()->places : std::vector<float>(), moment() ? moment()->inside : std::vector<float>()).words, front.begin());
+    } else if (block().paint) {
+      std::ranges::copy(paint_place(x).words, front.begin());
+      front[kPaintSeed] = of_.seed;
     } else {
-      push[2] = q_.width;  // the region: the whole
-      push[3] = q_.height;
-      push[4] = q_.width;
-      push[5] = q_.height;
-      push[6] = q_.seed;
-      push[7] = reach;
+      return texel(words, reach, x, y, colour);
     }
-    std::copy_n(words.begin(), std::min<std::size_t>(words.size(), block_.words), push.begin() + block_.wrapper_words());
-    for (std::uint32_t k = 0; k < block_.handles; ++k) push[block_.handles_from() + 2 * k] = k;
-    push[block_.handles_to()] = 0xffffu;
-    push[block_.handles_to() + 2] = frame_;
-    at_ = {x, y};
-    colour_ = colour;
-    far_x_ = far_y_ = 0;
-    Outcome o = runner_->run(push, {x, y, 0}, resources_, kMostSteps);
-    o.steps += std::exchange(*making_, 0);
-    return o;
+    return on(front, words, 0, 0, colour);
   }
-  std::int64_t farthest() const { return std::max(far_x_, far_y_); }
 
  private:
-  Outcome one_of(std::uint32_t k, std::uint32_t x, std::uint32_t y) {
-    std::vector<RunResource>& with = passes_[k].resources;
-    if (with.empty()) {
-      with = resources_;
-      if (k)  // what the pass before wrote; what its texels lack reads as 0, and as 1 in alpha
-        with.push_back({RunTexture{extents_.each[k - 1][0], extents_.each[k - 1][1], 1,
-                                   [this, k](std::uint32_t, std::uint32_t u, std::uint32_t v) {
-                                     const std::uint64_t at = std::uint64_t(v) << 32 | u;
-                                     auto& had = passes_[k - 1].texels;
-                                     if (const auto t = had.find(at); t != had.end()) return t->second;
-                                     Outcome o = one_of(k - 1, u, v);
-                                     if (o.fault) throw Below{*o.fault, k - 1, u, v};
-                                     for (const auto& odd : o.odd)
-                                       if (odd) throw Below{{odd->at, "returns what is no finite number, from " + odd->what}, k - 1, u, v};
-                                     return had.emplace(at, stored(o.bits)).first->second;
-                                   }},
-                        {}});
-    }
-    std::vector<std::uint32_t> push(block_.leaves());
-    const auto both = [](const std::array<std::uint32_t, 2>& e) { return e[0] | e[1] << 16; };
-    push[2] = extents_.each[k][0], push[3] = extents_.each[k][1];
-    push[kOwnExtent] = both(extents_.each[k]);
-    push[kResultExtent] = both({wide_, high_});
-    push[kRepeatSeed] = q_.seed;
-    push[kBeforeExtent] = k ? both(extents_.each[k - 1]) : effect() ? push[kResultExtent] : 0;
-    push[kPassIndex] = k, push[kPassCount] = std::uint32_t(extents_.each.size());
-    std::copy_n(words_.begin(), std::min<std::size_t>(words_.size(), block_.words), push.begin() + kRepeatWords);
-    for (std::uint32_t h = 0; h < block_.handles; ++h) push[block_.handles_from() + 2 * h] = h;
-    push[block_.handles_to()] = 0xffffu;
-    push[block_.handles_to() + 2] = frame_;
-    push[block_.handles_to() + 4] = k ? frame_ + 1 : frame_;
-    if (spent_ > most_ || deep_ == kDeepest) throw Enough{};
-    struct Deeper {
-      std::uint32_t& n;
-      ~Deeper() { --n; }
-    } deeper{++deep_};
-    Outcome o = runner_->run(push, {x, y, 0}, with, kMostSteps);
-    spent_ += o.steps + std::exchange(*making_, 0);
-    return o;
-  }
-  Bits stored(Bits b) const {
-    if (effect()) return b;
-    for (std::size_t k = std::size_t(1) << q_.format % 3; k < 4; ++k) b[k] = k < 3 ? 0 : q_.format >= 6 ? 1u : bits(1.0f);
-    return b;
-  }
-
-  // An image: 8 bits a number, whatever the scene's holds.
-  static RunTexture image(std::uint32_t which) {
-    return {64, 64, 7, [which](std::uint32_t level, std::uint32_t x, std::uint32_t y) {
-              Bits o;
-              Random r{hashed(x, y, which * 8 + level)};
-              for (std::size_t k = 0; k < 4; ++k) o[k] = bits(float(k == 3 && r.below(4) ? 255u : r.below(256)) / 255.0f);
-              return o;
-            }};
-  }
-  // A sample of numbers on a grid: any that its least and its greatest leave, and often those themselves.
-  static RunTexture grid(const wire::CheckTextureT& t, std::uint32_t which) {
-    return {t.width, t.height, 1, [&t, which](std::uint32_t, std::uint32_t x, std::uint32_t y) {
-              Bits o{0, 0, 0, bits(1.0f)};
-              Random r{hashed(x, y, which + 500)};
-              for (std::size_t k = 0; k < std::min<std::size_t>(t.least.size(), 4); ++k) {
-                const std::uint32_t pick = r.below(8);
-                o[k] = bits(pick == 0 ? t.least[k] : pick == 1 ? t.greatest[k] : t.least[k] + (t.greatest[k] - t.least[k]) * r.unit());
-              }
-              return o;
-            }};
-  }
-  // A texture another shader makes: that shader, where it is read, once for each texel. What its format lacks reads as 0,
-  // and as 1 in alpha.
-  RunTexture made(const wire::CheckT& q) {
-    auto from = std::make_shared<Shader>(q);
-    if (!*from || q.scene.empty()) return {q.width, q.height, 1, [](std::uint32_t, std::uint32_t, std::uint32_t) { return Bits{}; }};
-    from->give(*q.scene[0]);
-    if (from->rule_) return made_in_passes(q, from);
-    auto had = std::make_shared<std::unordered_map<std::uint64_t, Bits>>();
-    const std::size_t parts = std::size_t(1) << q.format % 3;
-    const std::uint32_t one = q.format >= 6 ? 1u : bits(1.0f);
-    return {q.width, q.height, 1, [from, &q, had, parts, one, making = making_](std::uint32_t, std::uint32_t x, std::uint32_t y) {
-              const auto [t, fresh] = had->try_emplace(std::uint64_t(y) << 32 | x);
-              if (fresh) {
-                const Outcome o = from->at(q.scene[0]->words, 0, x, y, 0);
-                *making += o.steps;
-                t->second = o.bits;
-                for (std::size_t k = parts; k < 4; ++k) t->second[k] = k == 3 ? one : 0;
-              }
-              return t->second;
-            }};
-  }
-
-  // By a shader with several passes: its own texels as far as they are not too dear, and any past that, as of an image.
-  RunTexture made_in_passes(const wire::CheckT& q, std::shared_ptr<Shader> from) {
-    Fault why;
-    const auto* all = from->begin(q.scene[0]->words, 0, why);
-    const std::uint32_t last = all ? std::uint32_t(all->size()) - 1 : 0;
-    const bool whole = q.format >= 6;
-    struct Texels {
-      std::uint64_t left;
-      std::unordered_map<std::uint64_t, Bits> had;
-    };
-    const auto texels = std::make_shared<Texels>(Texels{all ? kMakerSteps : 0, {}});
-    return {q.width, q.height, 1, [from, last, whole, texels, making = making_](std::uint32_t, std::uint32_t x, std::uint32_t y) {
-              std::uint64_t& left = texels->left;
-              const auto [t, fresh] = texels->had.try_emplace(std::uint64_t(y) << 32 | x);
-              if (!fresh) return t->second;
-              Random r{hashed(x, y, 77)};
-              for (std::uint32_t& b : t->second) b = whole ? r.below(4) : bits(r.unit());
-              t->second = from->stored(t->second);
-              if (!left) return t->second;
-              try {
-                const Outcome o = from->pass(last, x, y, left);
-                *making += o.steps;
-                left -= std::min(left, o.steps);
-                if (!o.fault) t->second = from->stored(o.bits);
-              } catch (const Enough&) {
-                *making += std::exchange(left, 0);
-              } catch (const Below&) {  // told where that shader is tried itself
-              }
-              return t->second;
-            }};
-  }
-
-  const wire::CheckT& q_;
-  Block block_;
-  std::optional<Module> module_;
-  Given given_;
-  std::unique_ptr<Runner> runner_;
-  std::vector<RunResource> resources_;
-  const wire::CheckValuesT* given_from_ = nullptr;
-  std::shared_ptr<std::uint64_t> making_ = std::make_shared<std::uint64_t>(0);  // the steps of textures made for this run
-  std::uint32_t frame_ = 0, colour_ = 0;
-  std::array<std::int64_t, 2> at_{};
-  std::int64_t far_x_ = 0, far_y_ = 0;
-  // Of several passes, by the pass: what it is given, and the texels of it that were read.
-  struct Pass {
-    std::vector<RunResource> resources;
-    std::unordered_map<std::uint64_t, Bits> texels;
-  };
-  std::unique_ptr<PassRule> rule_;
-  std::uint32_t wide_ = q_.width, high_ = q_.height;
-  std::vector<std::uint32_t> words_;
-  PassExtents extents_;
-  std::vector<Pass> passes_;
-  std::uint64_t most_ = 0, spent_ = 0;
-  std::uint32_t deep_ = 0;
+  const wire::CheckT& of_;
 };
 
 class Check {
  public:
-  explicit Check(const wire::CheckT& q) : q_(q), shader_(q), out_(std::make_unique<wire::CheckedT>()), random_{q.seed} {}
+  /// `place`: the question is of where a surface's light is asked (place_wrapper).
+  explicit Check(const wire::CheckT& q, bool place = false) : q_(q), shader_(q), out_(std::make_unique<wire::CheckedT>()), random_{q.seed}, place_(place) {}
 
   std::unique_ptr<wire::CheckedT> run() {
     if (!shader_ || q_.scene.empty()) {
@@ -443,18 +265,24 @@ class Check {
     }
     // The corners and the middle, then anywhere; each on another colour.
     std::vector<std::array<std::uint32_t, 2>> places = {{q_.width / 2, q_.height / 2}, {0, 0}, {q_.width - 1, q_.height - 1}, {q_.width - 1, 0}, {0, q_.height - 1}};
-    while (places.size() < 40) places.push_back({random_.below(q_.width), random_.below(q_.height)});
-    if (on_surface(q_.point))
+    while (places.size() < 64) places.push_back({random_.below(q_.width), random_.below(q_.height)});
+    if (on_surface(q_.point) || space() || paint() || inside())
       for (std::uint32_t k = 0; k < places.size(); ++k) places[k] = {k, 0};
     const bool any = std::any_of(q_.fields.begin(), q_.fields.end(), [](const auto& f) { return f->ranged; });
-    // Every moment at a few places before any at more, and the ranges have a part of the steps for themselves.
+    // Every moment at a few places before any at more, and the ranges have a part of the steps for themselves. The more moments,
+    // the fewer places each: they come with those first that differ most, and share the places among them.
     most_ = any ? kAllSteps / 4 * 3 : kAllSteps;
-    constexpr std::uint32_t kFirst = 5;
+    constexpr std::uint32_t kFirst = 5, kEach = 40, kTries = 320;
+    const std::uint32_t moments = std::uint32_t(q_.scene.size()), each = std::clamp(kTries / moments, kFirst, kEach);
     for (const std::uint32_t from : {0u, kFirst})
-      for (const auto& moment : q_.scene) {
-        shader_.give(*moment);
-        for (std::uint32_t k = from; k < (from ? places.size() : kFirst); ++k) one(moment->words, moment->reach, places[k], shader_.effect() ? k % 10 : 0, "");
-        if (!from && q_.point == kFrameFilter) reach(*moment);
+      for (std::uint32_t m = 0; m < moments; ++m) {
+        const auto& moment = *q_.scene[m];
+        shader_.give(moment);
+        for (std::uint32_t k = from; k < (from ? each : kFirst); ++k) {
+          const std::uint32_t p = m < kTries / kEach || !k ? k : (m * each + k) % std::uint32_t(places.size());
+          one(moment.words, moment.reach, places[p], shader_.effect() ? p % 10 : 0, "");
+        }
+        if (!from && q_.point == kFrameFilter) reach(moment);
       }
     most_ = kAllSteps;
     std::vector<std::uint32_t> words;
@@ -476,15 +304,16 @@ class Check {
   // that the passes before it did for it, so a share of the steps is held for each. Its count at each size a film is drawn at.
   void in_passes() {
     const bool any = std::any_of(q_.fields.begin(), q_.fields.end(), [](const auto& f) { return f->ranged; });
-    const std::uint32_t rounds = std::uint32_t(q_.scene.size()) + (any ? 16 : 0);
+    // Of many moments the first, which differ most: a round of it is dear.
+    const std::uint32_t moments = std::min(std::uint32_t(q_.scene.size()), 12u), rounds = moments + (any ? 16 : 0);
     static constexpr std::uint32_t kPictures[] = {6, 3, 7, 4, 8, 1};
     std::vector<std::uint32_t> words;
     for (std::uint32_t round = 0; round < rounds && out_->messages.size() < 8; ++round) {
-      const bool own = round < q_.scene.size();
+      const bool own = round < moments;
       const auto& moment = *q_.scene[round % q_.scene.size()];
       shader_.give(moment);
       words = moment.words;
-      const std::string with = own ? "" : ranged(words, std::uint32_t(round - q_.scene.size()));
+      const std::string with = own ? "" : ranged(words, round - moments);
       if (!counted(words, with)) continue;
       Fault why;
       const std::uint32_t colour = shader_.effect() ? kPictures[round % std::size(kPictures)] : 0;
@@ -520,13 +349,14 @@ class Check {
       const Outcome o = shader_.pass(k, p[0], p[1], most);
       out_->steps += o.steps;
       ++out_->runs;
-      judge(o, where(k, p[0], p[1]), shader_.effect() && k == last);
+      if (!shader_.absent()) judge(o, where(k, p[0], p[1]), shader_.effect() && k == last);
       return o.steps;
     } catch (const Enough&) {
+      shader_.absent();
       out_->steps += most;
       return most;
     } catch (const Below& b) {
-      say(b.fault, where(b.pass, b.x, b.y));
+      if (!shader_.absent()) say(b.fault, where(b.pass, b.x, b.y));
     }
     out_->steps += shader_.spent();
     return std::max<std::uint64_t>(shader_.spent(), 1);
@@ -547,8 +377,8 @@ class Check {
       if (each > Work::kAdvised) {
         char took[16];
         std::snprintf(took, sizeof took, "%.2g", each);
-        say({{}, "takes up to " + std::string(took) + " operations for each pixel of a 1920 x 1080 frame in its " + std::to_string(all->each.size()) + " passes, which " +
-                     (each > Work::kMost ? "no GPU draws in a time worth waiting for" : "is up to a second a frame on an M2 Pro and a sixth of one on an L4") + "; fewer passes, or smaller ones, take less"},
+        say({{}, "takes up to " + std::string(took) + " operations for each pixel of a 1920 x 1080 frame in its " + std::to_string(all->each.size()) + " passes, " +
+                     (each > Work::kMost ? "which no GPU draws in a time worth waiting for" : "with each loop at its limit. What a frame takes is not known from that: it goes by how far the loops do run, often a small part") + "; fewer passes, or smaller ones, take less"},
             with.empty() ? "" : "with " + with, each > Work::kMost);
         if (each > Work::kMost) return false;
       }
@@ -578,18 +408,34 @@ class Check {
 
   void one(const std::vector<std::uint32_t>& words, std::uint32_t reach, std::array<std::uint32_t, 2> p, std::uint32_t colour, const std::string& with) {
     if (out_->steps > most_ || out_->messages.size() >= 8) return;
+    guessed_ = inside() && shader_.moment() && shader_.moment()->places.empty();
     const Outcome o = shader_.at(words, reach, p[0], p[1], colour);
     out_->steps += o.steps;
     ++out_->runs;
-    const std::string where = on_surface(q_.point) ? surface_point(p[0], q_.reads).where + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
+    if (shader_.absent()) return;
+    const std::string where = inside() ? place_asked(p[0], shader_.moment()->places, shader_.moment()->inside).where + (with.empty() ? "" : ", with " + with) : on_surface(q_.point) || space() || paint() ? (space() ? ray_asked(p[0], q_.box).where : paint() ? paint_place(p[0]).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
                               std::to_string(q_.height) + (shader_.effect() && colour < kColours ? ", on the colour " + colour_text(p, colour) : "") + (with.empty() ? "" : ", with " + with);
-    judge(o, where, shader_.effect());
+    judge(o, where, shader_.effect() || paint());
   }
+  bool space() const { return q_.point == kAlongRay; }
+  bool inside() const { return q_.point == kMatter; }
+  bool paint() const { return q_.point == kPaint; }
   void judge(const Outcome& o, const std::string& where, bool colour) {
     if (o.fault) return say(*o.fault, where);
     for (const auto& odd : o.odd)
       if (odd) return say({odd->at, "returns what is no finite number, from " + odd->what}, where);
     if (!o.stored) return say({{}, "returns nothing"}, where);
+    if (place_) {
+      if (!(real(o.bits[kSaidLength]) > 0)) say({{}, "says in `place` a normal without a length"}, where);
+      else if (!(real(o.bits[kSaidClear]) >= 0)) say({{}, "says in `place` a `clear` of " + shown(real(o.bits[kSaidClear])) + "; it is a length, 0 or more"}, where);
+      return;
+    }
+    if (const float way = real(o.bits[kSaidWay]); inside() && way < 0)
+      return say({{}, "says a `way` of " + shown(way) + "; it is how far light goes there before it meets something, 0 for what is opaque"}, where);
+    if (const float light = real(o.bits[kSaidLight]); inside() && light < 0)
+      return say({{}, "says a `light` of " + shown(light) + "; what is dark sends none, 0"}, where);
+    if (const float share = real(o.bits[3]); space() && share < 0)
+      return say({{}, share < -1.5f ? "sends light below 0; what is dark lets less through" : "lets a share through that is not between 0, a wall, and 1, nothing there"}, where);
     if (const float alpha = real(o.bits[3]); colour && !(alpha >= -0.002f && alpha <= 1.002f))
       say({{}, "returns an alpha of " + shown(alpha) + "; it is 0 to 1"}, where);
   }
@@ -604,12 +450,13 @@ class Check {
     const std::array<std::uint32_t, 2> middle = {q_.width / 2, q_.height / 2};
     const Outcome o = shader_.at(moment.words, 1u << 20, middle[0], middle[1], kColours);
     out_->steps += o.steps;
-    if (!o.fault && shader_.farthest() > moment.reach)
+    if (!shader_.absent() && !o.fault && shader_.farthest() > moment.reach)
       say({{}, "reads a pixel " + std::to_string(shader_.farthest()) + " away, and its reach there is " + std::to_string(moment.reach) + ": what lies further is not read"},
           "in a frame of " + std::to_string(q_.width) + " x " + std::to_string(q_.height));
   }
 
   void say(const Fault& f, const std::string& where, bool error = true) {
+    error = error && !guessed_;
     // The first example of each; a refusal takes the place of the advice on the same.
     const auto same = std::find_if(out_->messages.begin(), out_->messages.end(), [&](const auto& m) {
       return m->line == (f.at.line ? f.at.line : q_.type_line) && m->text.starts_with(f.what.substr(0, f.what.find_first_of("0123456789")));
@@ -627,14 +474,26 @@ class Check {
   }
 
   const wire::CheckT& q_;
-  Shader shader_;
+  Tried shader_;
   std::unique_ptr<wire::CheckedT> out_;
   std::uint64_t most_ = kAllSteps;
   Random random_;
+  bool place_ = false;
+  bool guessed_ = false;  // asked at a place that no body is known to have: a fault there is one that may never be met
 };
 
 }  // namespace
 
-std::unique_ptr<wire::CheckedT> check(const wire::CheckT& q) { return Check(q).run(); }
+std::unique_ptr<wire::CheckedT> check(const wire::CheckT& q) {
+  auto out = Check(q).run();
+  if (q.examined_place.empty()) return out;
+  wire::CheckT place(q);
+  place.examined = std::exchange(place.examined_place, {});
+  place.point = kMaterial;  // it is told no light
+  auto more = Check(place, true).run();
+  out->steps += more->steps, out->runs += more->runs;
+  std::ranges::move(more->messages, std::back_inserter(out->messages));
+  return out;
+}
 
 }  // namespace palladion::shaderc

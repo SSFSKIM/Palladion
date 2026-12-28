@@ -186,33 +186,42 @@ TEST(OutputKinds, ModuleIsPinned) {
   }
 }
 
-// A band's hash is the sum of its cells': a cell that changes changes its band's and no other, and the last band is short.
-TEST(OutputKinds, BandsAreTheSumsOfTheirCells) {
-  constexpr U width = 1366, height = 41;  // 11 cells across, 42 even rows: 11 down in bands of 4, 4 and 3
-  ASSERT_EQ(row_cells_bytes(kWideCells, width, height), 8u * 11 * 11);
-  std::vector<std::uint64_t> cells(121);
-  for (std::size_t i = 0; i < cells.size(); ++i) cells[i] = 0x9E3779B97F4A7C15ull * (i + 1);
-  const auto fold = [&] { return fold_row_cells(kWideCells, std::as_bytes(std::span(cells)), width, height); };
-  const RowHashes before = fold();
-  ASSERT_EQ(before.size(), 3u);
-  for (const std::size_t cell : {0u, 43u, 44u, 87u, 88u, 120u}) {
-    cells[cell] += 1ull << 40;
-    const RowHashes after = fold();
-    for (std::size_t b = 0; b < 3; ++b) EXPECT_EQ(after[b] != before[b], b == cell / 44) << cell << " band " << b;
-    cells[cell] -= 1ull << 40;
+// A place's hash is the sum of its cells': a cell that changes changes its place's and no other, and the last places are
+// short.
+TEST(OutputKinds, PlacesAreTheSumsOfTheirCells) {
+  constexpr U width = 1366, height = 41;  // 11 places across, the last of 86 px; 42 even rows: bands of 16, 16 and 10
+  for (const RowCells& of : {kWideCells, kSquareCells}) {
+    SCOPED_TRACE(of.point);
+    const std::size_t across = (1366 + of.width - 1) / of.width, down = (42 + of.height - 1) / of.height;
+    struct Cell { std::uint64_t hash, samples; };
+    std::vector<Cell> cells(across * down);
+    ASSERT_EQ(row_cells_bytes(of, width, height), sizeof(Cell) * cells.size());
+    for (std::size_t i = 0; i < cells.size(); ++i) cells[i].hash = 0x9E3779B97F4A7C15ull * (i + 1);
+    const auto fold = [&] { return fold_row_cells(of, std::as_bytes(std::span(cells)), width, height).rows; };
+    const RowHashes before = fold();
+    ASSERT_EQ(before.size(), 33u);
+    for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+      cells[cell].hash += 1ull << 40;
+      const RowHashes after = fold();
+      const std::size_t place = cell / across * of.height / 16 * 11 + cell % across * of.width / 128;
+      for (std::size_t p = 0; p < 33; ++p) ASSERT_EQ(after[p] != before[p], p == place) << cell << " place " << p;
+      cells[cell].hash -= 1ull << 40;
+    }
+    EXPECT_THROW(fold_row_cells(of, std::as_bytes(std::span(cells)).first(sizeof(Cell) * cells.size() - 8), width, height), std::invalid_argument);
   }
-  EXPECT_THROW(fold_row_cells(kWideCells, std::as_bytes(std::span(cells).first(120)), width, height), std::invalid_argument);
 }
 
-// Two passes with groups of other shapes give a picture one hash: a band's is the sum of its blocks' parts.
-TEST(OutputKinds, ABandsHashIsTheSameInEveryShapeOfCells) {
+// Two passes with groups of other shapes give a picture the same hashes: a place's is the sum of its blocks' parts.
+TEST(OutputKinds, APlacesHashIsTheSameInEveryShapeOfCells) {
   constexpr U width = 1366, height = 41;
   for (const U bits : {8u, 10u}) {
     std::vector<std::uint8_t> plane(linear_surface_bytes(width, height, bits));
     for (std::size_t i = 0; i < plane.size(); ++i) plane[i] = std::uint8_t(i * 2654435761u >> 24);
     const auto hashes = [&](const RowCells& of) {
       const auto cells = test::cells_of(plane, width, height, bits, of);
-      return fold_row_cells(of, std::as_bytes(std::span(cells)), width, height);
+      const auto folded = fold_row_cells(of, std::as_bytes(std::span(cells)), width, height);
+      EXPECT_EQ(folded.small, test::small_of(plane, width, height, bits));
+      return folded.rows;
     };
     EXPECT_EQ(hashes(kWideCells), hashes(kSquareCells)) << bits;
   }
@@ -329,6 +338,7 @@ class CaptureEncoder final : public gpu::PassEncoder {
   void draw(gpu::Pipeline*, const void*, std::uint32_t, U, U) override { ++indirect; }
   void drawIndirect(gpu::Pipeline*, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { ++indirect; }
   void drawIndexed(gpu::Pipeline*, const void*, std::uint32_t, const gpu::IndexSource&, U, U) override { ++indirect; }
+  void cull(gpu::CullFaces) override {}
   void tile(gpu::Pipeline*, const void*, std::uint32_t) override { ++indirect; }
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
@@ -421,7 +431,7 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
   EXPECT_EQ(tmpl.cut->extent, output_axis(c.kind));
-  const U finest = ten ? kChromaSquare / 2 : linear ? kWideCells.pairs() : 1;  // a square has one chunk, and a cell one writer
+  const U finest = ten || (c.kind == OutputKind::Surface && !linear) ? kChromaSquare / 2 : linear ? kWideCells.pairs() : 1;  // a square has one chunk, and a cell one writer
   EXPECT_EQ(tmpl.cut->finest, finest);
   ASSERT_EQ(work->cuts.size(), 1u);
   const graph::PassCut& cut = work->cuts[0];
@@ -711,6 +721,7 @@ class SurfaceSink final : public Sink {
       used_.push_back(o.surface);
       if (o.surface < 0) return;
       rows_.push_back(o.rows ? *o.rows : RowHashes{});
+      small_.push_back(o.small ? *o.small : SmallPicture{});
       if (const auto& s = surfaces_.at(U(o.surface))) given_ += s->state() == gpu::SurfaceState::ConsumerHeld;
       held_.push_back(U(o.surface));
     }
@@ -752,6 +763,10 @@ class SurfaceSink final : public Sink {
     std::lock_guard l(m_);
     return rows_;
   }
+  std::vector<SmallPicture> small() const {
+    std::lock_guard l(m_);
+    return small_;
+  }
 
  private:
   // Releases the oldest held surfaces down to `keep`: the surface first, then the ring's wake. Whether any was.
@@ -781,6 +796,7 @@ class SurfaceSink final : public Sink {
   std::vector<std::uint32_t> committed_;
   std::vector<std::int32_t> used_;
   std::vector<RowHashes> rows_;
+  std::vector<SmallPicture> small_;
   U given_ = 0, released_ = 0;
 };
 
@@ -837,6 +853,7 @@ struct EngineRun {
   std::vector<std::int32_t> used;
   U given = 0, released = 0, drains = 0;
   std::vector<RowHashes> rows;
+  std::vector<SmallPicture> small;
   std::vector<gpu::SurfaceState> ring;  // at the end
 };
 
@@ -911,8 +928,17 @@ EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
       for (const SubmittedSegment& x : segments)  // the GPU's part: position p's cells are p + 1 each
         for (const U slot : x.readbacks) {
           const std::span<std::byte> cells = w.td->bytes(*x.recording, slot);
-          const std::uint64_t cell = x.pos + 1;
-          for (std::size_t at = 0; at + 8 <= cells.size(); at += 8) std::memcpy(cells.data() + at, &cell, 8);
+          if (cls == gpu::DeviceClass::AppleTile) {
+            for (std::size_t i = 0; i < cells.size() / 8; ++i) {  // 66x34 pixels are five squares across and three down.
+              const U pixels = (i % 5 == 4 ? 2 : 16) * (i / 5 == 2 ? 2 : 16);
+              const std::uint64_t sum = 4 * pixels * (x.pos + 1);
+              std::memcpy(cells.data() + 8 * i, &sum, 8);
+            }
+          } else for (std::size_t at = 0; at + 16 <= cells.size(); at += 16) {
+            const U pixels = 66 * (at + 16 == cells.size() ? 2 : 4);
+            const std::uint64_t cell[] = {x.pos + 1, 4 * pixels * (x.pos + 1)};
+            std::memcpy(cells.data() + at, cell, sizeof cell);
+          }
         }
     };
     EngineTestPeer::Sync s(w.td->device(), options);
@@ -941,6 +967,7 @@ EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
   out.ring = sink->states();
   out.released = sink->released();
   out.rows = sink->rows();
+  out.small = sink->small();
   return out;
 }
 
@@ -957,6 +984,8 @@ TEST(OutputKinds, AnAttemptTakenOutBeforeItsFramesReleaseStillGivesItsSurface) {
     EXPECT_EQ(r.released, 6u);
     for (gpu::SurfaceState s : r.ring) EXPECT_EQ(s, gpu::SurfaceState::Free);
     ASSERT_EQ(r.rows.size(), 6u);
+    ASSERT_EQ(r.small.size(), 6u);
+    for (std::uint8_t p = 1; p <= 6; ++p) EXPECT_EQ(r.small[p - 1], SmallPicture({p, p, p, 0, 0, 0, 0, 0, 0}));
     for (std::uint64_t p = 0; p < 6; ++p)  // 34 rows of one cell across: bands of four cells, four and one
       EXPECT_EQ(r.rows[p], cls == gpu::DeviceClass::VulkanCore ? RowHashes({4 * (p + 1), 4 * (p + 1), p + 1}) : RowHashes{}) << p;
   }
@@ -1537,7 +1566,7 @@ TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
 
 // ---- Chroma sharpened for the player that spreads it ----------------------------------------------------------------
 
-// Cb and Cr of every texel, in codes, unrounded, and samples whose chroma is no more than the mean of a block's.
+// Cb and Cr of every texel, in codes, unrounded, and samples whose chroma is no more than a mean about its place.
 struct Plain {
   std::vector<double> pixels;  // two a texel
   std::vector<std::uint16_t> samples;
@@ -1560,8 +1589,8 @@ Plain plain_of(const reference::Picture& p, ir::OutputTransform t) {
         double sum = 0, weight = 0;
         const bool top_left = chroma_top_left(t);
         for (int j = top_left ? -1 : 0; j < 2; ++j)
-          for (int i = top_left ? -1 : 0; i < 2; ++i) {
-            const double by = top_left ? (2 - std::abs(i)) * (2 - std::abs(j)) : 1;
+          for (int i = -1; i < 2; ++i) {
+            const double by = (2 - std::abs(i)) * (top_left ? 2 - std::abs(j) : 1);
             sum += by * at(x + i, y + j, c), weight += by;
           }
         out.samples[std::size_t(h + y / 2) * std::size_t(w) + std::size_t(x + c)] = std::uint16_t(std::uint16_t(std::floor(sum / weight + .5)) << 6);
@@ -1578,8 +1607,8 @@ double off(const std::vector<std::uint16_t>& samples, const Plain& want, U w, U 
   double sum = 0;
   for (int y = 0; y < int(h); ++y)
     for (int x = 0; x < int(w); ++x) {
-      const int nx = x / 2 + (x % 2 || top_left ? 1 : -1), ny = y / 2 + (y % 2 || top_left ? 1 : -1);
-      const double wx = !top_left ? .25 : x % 2 ? .5 : 0, wy = !top_left ? .25 : y % 2 ? .5 : 0;
+      const int nx = x / 2 + 1, ny = y / 2 + (y % 2 || top_left ? 1 : -1);
+      const double wx = x % 2 ? .5 : 0, wy = !top_left ? .25 : y % 2 ? .5 : 0;
       for (int c = 0; c < 2; ++c) {
         const double is = (1 - wy) * ((1 - wx) * chroma(x / 2, y / 2, c) + wx * chroma(nx, y / 2, c)) +
                           wy * ((1 - wx) * chroma(x / 2, ny, c) + wx * chroma(nx, ny, c));

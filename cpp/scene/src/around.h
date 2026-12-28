@@ -62,6 +62,8 @@ class AroundTimes {
   /// Around::Box::loose of a surface that is not still in a stretch.
   float loose(std::size_t stretch, std::int64_t frame, std::uint32_t node) const;
   double reach() const { return rules_.reach; }
+  bool sky() const { return sky_; }  // Around::sky
+  bool sky_casts() const { return sky_casts_; }  // what stands in the way of one keeps it off
   std::size_t camera_steps() const { return camera_steps_; }  // run again at each frame to find where the camera is
 
  private:
@@ -74,6 +76,7 @@ class AroundTimes {
   void place_keys(const OpenedScene::Impl&);
   const AroundRules rules_;
   double per_frame_ = 1;  // sixtieths
+  bool sky_ = false, sky_casts_ = false;
   std::vector<std::int32_t> place_;
   std::vector<std::uint32_t> surfaces_;
   std::vector<Stretch> stretches_;

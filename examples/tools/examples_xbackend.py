@@ -15,7 +15,8 @@ on Metal; renders the same package here the same way (replay_check.render_every)
 Vulkan, the same frame count and size, and a class on every frame (a daemon that writes none is
 refused, never guessed at); and compares every frame, by id, with K4's pld-compare under FD15's
 profile for it: `within-1` (every pixel within one code) for a 2D-only frame, `xbackend-3d`
-(which includes the entity measure) for a frame with Tier-1 content. A frame the two hosts class
+(which includes the entity measure) for a frame with Tier-1 content, or `psnr-48` and the same bound on its ids where rays
+sample its light (SAMPLED_LIGHT). A frame the two hosts class
 differently fails uncompared. A pair whose colour (and, for a Tier-1 frame, entity) bytes are
 identical passes every profile, so it is recorded as identical without running pld-compare.
 A scene whose shadows one host draws and the other doesn't (the manifests' `undrawn`, LAMP_SHADOWS_NOT_DRAWN) has two
@@ -58,6 +59,12 @@ import replay_check  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPARE = ROOT / "build" / "release" / "bin" / "pld-compare"
+# Scenes whose light is sampled by rays where things stand close together: two makes of ray hardware meet a triangle's edge
+# differently in the last digits, so another sample counts and the narrow gaps differ by chance, to both sides alike
+# (disc_method: up to 2.6 % of the pixels beyond a code, 50 dB at the least). Their 3D frames are held to `psnr-48`, and
+# to the same ids as every other.
+SAMPLED_LIGHT = {"disc_method"}
+SAME_IDS = 1e-5  # xbackend-3d's bound on the entity ids that differ
 
 
 def sized_of(mac_scene: Path) -> list[str]:
@@ -143,9 +150,11 @@ def keep_report(text: str) -> bool:
 def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here: Path, work: Path, size: str,
             out: Path, colours: bool = True) -> dict:
     """One frame: the mini's buffers (`mine`) against this host's render of it (`g`, from render_every's manifest,
-    files under `here`), under the profile of its class. Without `colours`, its class and its ids alone."""
+    files under `here`), under the profile of its class. Without `colours`, which only shadows are left out for, a frame of
+    the 3D pass has its class and its ids compared alone."""
     n = f["frame"]
-    profile = "xbackend-3d" if f["tier1"] else "within-1"
+    colours = colours or not f["tier1"]
+    profile = "within-1" if not f["tier1"] else "psnr-48" if scene in SAMPLED_LIGHT else "xbackend-3d"
     row = {"scene": scene, "frame": n, "profile": profile} | ({} if colours else {"colours": "left out"})
     if f["tier1"] != g["tier1"]:
         return {**row, "pass": False, "why": f"the hosts class it differently: the 3D pass ran on Metal {f['tier1']}, "
@@ -159,7 +168,7 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
     if not colours:
         rgba = cand.read_bytes()
     if rgba == cand.read_bytes() and (ent is None or ent == cand_ent.read_bytes()):
-        return {**row, "pass": True, "identical": True, "isolated": [], "excepted": 0, "beyond_1": 0.0, "max_code": 0,
+        return {**row, "pass": True, "identical": colours, "isolated": [], "excepted": 0, "beyond_1": 0.0, "max_code": 0,
                 "entity_fraction": 0.0 if ent is not None else None}
     ref = work / f"{n:06d}.rgba"
     ref.write_bytes(rgba)
@@ -188,7 +197,8 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
     else:  # a frame that fails the first clause anyway: its count only, so a broad failure keeps the summary small
         row["isolated"] = None
         row["isolated_over_bound"] = True
-    if p.returncode == 0:
+    ids = profile != "psnr-48" or (row["entity_fraction"] is not None and row["entity_fraction"] <= SAME_IDS)
+    if p.returncode == 0 and ids:
         if row["excepted"] and keep_report(p.stdout):  # what the profile let through is kept for a reader
             (out / f"{scene}-{n:06d}.json").write_text(p.stdout)
             row["report"] = f"{scene}-{n:06d}.json"
@@ -197,8 +207,10 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
         (out / f"{scene}-{n:06d}.json").write_text(p.stdout)
         row["report"] = f"{scene}-{n:06d}.json"
     failed = [c for c in report.get("checks", []) if not c.get("pass")]
-    return {**row, "pass": False,
-            "why": "; ".join(f"{c.get('check')}: {c.get('value')}" for c in failed) or f"pld-compare exited {p.returncode}"}
+    whys = [f"{c.get('check')}: {c.get('value')}" for c in failed]
+    if not ids:
+        whys.append(f"entity fraction differing <= {SAME_IDS}: {row['entity_fraction']}")
+    return {**row, "pass": False, "why": "; ".join(whys) or f"pld-compare exited {p.returncode}"}
 
 
 def carried_bytes(mac_scene: Path) -> int | None:

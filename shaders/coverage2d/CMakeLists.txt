@@ -1,7 +1,7 @@
 # N5, the 2D function on the GPU (C12). Contraction is off, so an output can
 # be fused over these kernels.
 pld_gpu_shader_library(pld_coverage2d_shaders NAMESPACE palladion::render::coverage2d::shaders NO_CONTRACT
-  SOURCES coverage2d_compose.slang coverage2d_compose_paint.slang coverage2d_places.slang coverage2d_stack.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/regions")
+  SOURCES coverage2d_compose.slang coverage2d_compose_paint.slang coverage2d_compose_paint_light.slang coverage2d_places.slang coverage2d_stack.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/regions")
 # Test-only: the check build of the counts, and the harness's controls, each
 # with one bounded fault.
 set(_controls "")

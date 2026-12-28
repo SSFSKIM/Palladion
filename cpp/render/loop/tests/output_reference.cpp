@@ -296,11 +296,18 @@ std::vector<std::uint16_t> p010(const Picture& p, OutputTransform output) {
     const Row& r = rows[c];
     std::vector<float> plain(std::size_t(across) * std::size_t(down));
     const auto block = [&](int bx, int by_) -> float& { return plain[std::size_t(by_) * std::size_t(across) + std::size_t(bx)]; };
+    const auto coded = [&](Rgb s, float by) { return ((s.r * by * r.r + s.g * by * r.g) + s.b * by * r.b) + r.offset; };
+    const auto column = [&](int x, int y, std::uint32_t i) { return coded(add(at(x, y, i, 0), at(x, y, i, 1)), 0.5f); };
+    const auto lesser = [](float u, float v) { return u > 0 ? std::max(std::min(u, v), 0.0f) : std::min(std::max(u, v), 0.0f); };
     for (int y = 0; y < down; ++y)
       for (int x = 0; x < across; ++x) {
-        const Rgb s = top_left ? sited(p, 2 * std::uint32_t(x), 2 * std::uint32_t(y), output)
-                               : add(add(at(x, y, 0, 0), at(x, y, 0, 1)), add(at(x, y, 1, 0), at(x, y, 1, 1)));
-        block(x, y) = ((s.r * 0.25f * r.r + s.g * 0.25f * r.g) + s.b * 0.25f * r.b) + r.offset;
+        if (top_left) {
+          block(x, y) = coded(sited(p, 2 * std::uint32_t(x), 2 * std::uint32_t(y), output), 0.25f);
+          continue;
+        }
+        const float left = column(x, y, 0), right = column(x, y, 1);
+        const float before = x % 8 ? column(x - 1, y, 1) : left - (x + 1 < across ? lesser(right - left, column(x + 1, y, 0) - right) : 0.0f);
+        block(x, y) = ((before + right) + 2.0f * left) * 0.25f;
       }
     // How much more the two neighbours along an axis have than block (x, y) has together.
     const auto neighbours = [&](int x, int y, bool level) {
@@ -312,7 +319,6 @@ std::vector<std::uint16_t> p010(const Picture& p, OutputTransform output) {
       const Rgb a = at(x, y, 0, 0), b = at(x, y, level ? 0 : 1, level ? 1 : 0), e = at(x, y, level ? 1 : 0, level ? 0 : 1), f = at(x, y, 1, 1);
       const Rgb far = add(e, f), near = add(a, b);
       const float rise = ((far.r - near.r) * r.r + (far.g - near.g) * r.g) + (far.b - near.b) * r.b;
-      const auto lesser = [](float u, float v) { return u > 0 ? std::max(std::min(u, v), 0.0f) : std::min(std::max(u, v), 0.0f); };
       if (low && first) before = lesser(-rise, -after);
       if (high && last) after = lesser(rise, -before);
       return before + after;

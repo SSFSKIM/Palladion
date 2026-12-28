@@ -127,6 +127,23 @@ std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& d
     }
     trackers.push_back(n);
   }
+  // Of every other scene, numbers that count and go by the film's frame, each in some group or one of several in a group of
+  // their own; and outside every group what says times, one directly and one through another value.
+  std::vector<std::uint32_t> says;
+  if (seed % 2 == 0) {
+    const auto counts = [&](std::uint32_t up, bool marked) {
+      const auto n = tracker(s, up);
+      s.base(n, P::Value, expr({(floor(t * real(4, 30)) * real(0.03, 0.2)).id, zero.id}));
+      s.pkg->composition->nodes[n]->at_opening = marked;
+      return n;
+    };
+    const auto together = s.group(groups[below(groups.size())]);
+    s.pkg->composition->nodes[together]->at_opening = true;
+    trackers.push_back(counts(groups[below(groups.size())], true));
+    trackers.push_back(counts(together, false)), trackers.push_back(counts(together, false));
+    says.push_back(counts(0, true)), says.push_back(tracker(s, 0));
+    s.base(says[1], P::Value, expr({(read(s, says[0], C::Property, 0, P::Value) * 0.7 + t * (seed % 4 ? 0.0 : 0.3)).id, zero.id}));
+  }
   const auto stops = s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}});
   const auto wash = s.gradient<S::LinearGradientT>(stops, {-1, 0, 0}, {1, 0, 0});
   s.tween(wash, P::GradientTo, span(4, 8), constant({1, 0, 0}), constant({3, 0, 0}));
@@ -276,13 +293,15 @@ std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& d
   for (const std::uint32_t n : all) {
     if (below(3)) continue;
     ++domains;
-    const std::uint32_t how = below(7);
+    const std::uint32_t how = below(says.empty() ? 7 : 10);
     if (how <= 2 || how == 6) hold(s, n, double(2 + below(3)));
     if (how == 2 || how == 3) own_time(s, n, t - real(-0.3, 0.5));
     if (how == 4) own_time(s, n, t * real(0.2, 2.5));
     if (how == 5) own_time(s, n, t - floor(t / 0.25) * 0.25);
     if (how == 6) own_time(s, n, read(s, seed % 2 ? last : trackers[0], C::Property, 0, P::Value));  // outside every group
+    if (how >= 7) own_time(s, n, read(s, says[how == 7], C::Property, 0, P::Value) + t * (how == 9 ? 0.4 : 0.0));
   }
+  if (seed % 2 == 0 && below(2)) s.pkg->composition->nodes[trackers[below(trackers.size())]]->at_opening = true;
   span.finish(frames);
   ir::Diagnostics d;
   auto built = ir::build_package(s.wire(), d);
@@ -399,46 +418,140 @@ TEST(SceneOwnTimes, AFormulaSeesWhatStandsAtItsOwnInstant) {
 
 TEST(SceneOwnTimes, CopiesInALayerHaveTheirRowsAtItsTime) {
   // Meshes for the rows of a table that stands outside, whose samples go on with the time, whose sizes follow a tracker
-  // outside and whose colours the time itself: in a layer that is late by fifteen frames, and in none.
+  // outside and whose colours the time itself: in a layer that is late by fifteen frames, and in none. Where the table stands
+  // along its samples goes on with the time, is moved by a clip, and is that of a table in the layer.
   struct Made {
     std::shared_ptr<const FrameDescription> at;
     const Draw3& draw() const { return at->scene3->draw(0); }
   };
-  std::vector<std::vector<Made>> seen;
-  for (const double late : {0.0, 0.25}) {
+  enum class Table { Goes, Moved, Inside };
+  const auto rows = [](const Made& m) { return std::array{m.draw().copied->places->hash, m.draw().copied->looks->hash}; };
+  const auto frames_of = [&](double late, Table table, bool only_table = false) {
+    std::vector<Made> frames;
     eval::test::Rows s;
     s.camera(), s.light();
     const auto out = tracker(s);
     Spans span{s, {}};
     s.tween(out, P::Value, span(5, 9), constant({1, 0}), constant({2, 0}));
+    const auto layer = s.group();
+    if (late != 0) own_time(s, layer, s.b.time() - late);
     const auto rocks = s.table(3);
+    if (table == Table::Inside || only_table) s.pkg->composition->nodes[rocks]->parent = layer;
     s.column(rocks, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
     for (int k = 0; k < 12; ++k) s.samples(rocks, {{0, 0, 0, 1, double(k), 0, 2, 0, 0}});
     s.formula(rocks, "size", {read(s, out, C::Property, 0, P::Value) * s.b.constant(0.5)});
     s.formula(rocks, "tint", {s.b.time() * s.b.param(0), s.b.constant(0), s.b.constant(1)}, eval::test::Kind::Color);
+    if (table != Table::Goes) {
+      s.along(rocks, s.b.constant(0));
+      s.tween(rocks, P::SampleTime, span(3, 14), constant({0}), constant({9.3 / 24}));
+    }
     S::CopiesT c;
     c.table = rocks, c.place = 0, c.size = 1;
     S::NodeKindUnion u;
     u.Set(std::move(c));
-    const auto layer = s.group();
-    if (late != 0) own_time(s, layer, s.b.time() - late);
-    const auto copies = s.add(std::move(u), layer, "Copies"), rock = s.mesh(copies);
+    const auto copies = s.add(std::move(u), only_table ? 0 : layer, "Copies"), rock = s.mesh(copies);
     s.base(rock, P::BaseColor, expr({s.b.column(s.reads(rocks, 2, 0)).id, s.b.column(s.reads(rocks, 2, 1)).id, s.b.column(s.reads(rocks, 2, 2)).id}));
     const auto o = opened(s, span, 40);
-    ASSERT_TRUE(o.scene);
+    EXPECT_TRUE(o.scene);
+    if (!o.scene) return frames;
     expect_same("copies in a layer", *o.built);
+    Worker w(o.scene);
+    for (std::int64_t f = 0; f < 40; ++f) {
+      ir::Diagnostics d;
+      frames.push_back({w.describe(f, {4}, d)});
+      EXPECT_TRUE(frames.back().at) << messages(d);
+      if (!frames.back().at || !frames.back().draw().copied || !frames.back().draw().copied->looks) return std::vector<Made>{};
+    }
+    return frames;
+  };
+  for (const Table table : {Table::Goes, Table::Moved, Table::Inside}) {
+    const auto at_once = frames_of(0, table), late = frames_of(0.25, table);
+    ASSERT_EQ(at_once.size() + late.size(), 80u) << int(table);
+    for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(rows(late[f]), rows(at_once[f - 15])) << int(table) << " at " << f;
+    EXPECT_NE(rows(at_once[3]), rows(at_once[9])) << int(table);
+    if (table != Table::Moved) continue;
+    // Copies outside of a table in the layer have it where the layer shows it. What else their rows follow stands from frame 14 on.
+    const auto of_it = frames_of(0.25, table, true);
+    ASSERT_EQ(of_it.size(), 40u);
+    for (std::size_t f = 29; f < 40; ++f) EXPECT_EQ(rows(of_it[f])[0], rows(at_once[f - 15])[0]) << f;
+    EXPECT_NE(rows(of_it[29])[0], rows(of_it[30])[0]);
+  }
+}
+
+TEST(SceneOwnTimes, LinesInALayerHaveTheirRowsAtItsTime) {
+  // Their places are samples that go on with the time, their widths follow a tracker outside and their colours the time itself.
+  std::vector<std::vector<Lines>> seen;
+  for (const double late : {0.0, 0.25}) {
+    eval::test::Rows s;
+    s.camera();
+    const auto out = tracker(s);
+    Spans span{s, {}};
+    s.tween(out, P::Value, span(5, 9), constant({1, 0}), constant({2, 0}));
+    const auto path = s.table(3);
+    s.column(path, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
+    for (int k = 0; k < 12; ++k) s.samples(path, {{0, 0, 0, 1, double(k), 0, 2, 0, 0}});
+    s.formula(path, "wide", {read(s, out, C::Property, 0, P::Value) * s.b.constant(0.5)});
+    s.formula(path, "tint", {s.b.time() * s.b.param(0), s.b.constant(0), s.b.constant(1)}, eval::test::Kind::Color);
+    const auto layer = s.group();
+    if (late != 0) own_time(s, layer, s.b.time() - late);
+    const auto line = s.lines(path, 0, layer);
+    s.of_lines(line).width = 1, s.of_lines(line).color = 2;
+    s.base(line, P::Emission, constant({1, 1, 1}));
+    s.base(line, P::StrokeWidth, constant({.02}));
+    const auto o = opened(s, span, 40);
+    ASSERT_TRUE(o.scene);
+    expect_same("lines in a layer", *o.built);
     Worker w(o.scene);
     auto& frames = seen.emplace_back();
     for (std::int64_t f = 0; f < 40; ++f) {
       ir::Diagnostics d;
-      frames.push_back({w.describe(f, {4}, d)});
-      ASSERT_TRUE(frames.back().at) << messages(d);
-      ASSERT_TRUE(frames.back().draw().copied && frames.back().draw().copied->looks);
+      const auto at = w.describe(f, {4}, d);
+      ASSERT_TRUE(at) << messages(d);
+      ASSERT_EQ(at->scene3->lines.size(), 1u) << f;
+      frames.push_back(at->scene3->lines[0]);
+      ASSERT_TRUE(frames.back().looks);
     }
   }
-  const auto rows = [](const Made& m) { return std::array{m.draw().copied->places->hash, m.draw().copied->looks->hash}; };
+  const auto rows = [](const Lines& l) { return std::array{l.places->hash, l.looks->hash}; };
   for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(rows(seen[1][f]), rows(seen[0][f - 15])) << f;
   EXPECT_NE(rows(seen[0][3]), rows(seen[0][9]));
+}
+
+TEST(SceneOwnTimes, LinesInALayerFollowWhereTheirTableStands) {
+  // The same threads in a layer that is late by fifteen frames, and in none, of a table that a clip takes along its samples.
+  const auto frames_of = [&](double late) {
+    std::vector<ir::Hash> frames;
+    eval::test::Rows s;
+    s.camera();
+    const auto layer = s.group();
+    if (late != 0) own_time(s, layer, s.b.time() - late);
+    const auto table = s.table(3);
+    s.column(table, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
+    for (int k = 0; k < 12; ++k) s.samples(table, {{0, 0, 0, 1, double(k), 0, 2, 0, 0}});
+    s.along(table, s.b.constant(0));
+    Spans span{s, {}};
+    s.tween(table, P::SampleTime, span(3, 14), constant({0}), constant({9.3 / 24}));
+    const auto line = s.lines(table, 0, layer);
+    s.base(line, P::Emission, constant({4, 2, 1}));
+    s.base(line, P::StrokeWidth, constant({.02}));
+    const auto o = opened(s, span, 40);
+    EXPECT_TRUE(o.scene);
+    if (!o.scene) return frames;
+    expect_same("lines in a layer", *o.built);
+    Worker w(o.scene);
+    for (std::int64_t f = 0; f < 40; ++f) {
+      ir::Diagnostics d;
+      const auto at = w.describe(f, {4}, d);
+      EXPECT_TRUE(at && at->scene3->lines.size() == 1) << messages(d);
+      if (!at || at->scene3->lines.size() != 1) return frames;
+      frames.push_back(at->scene3->lines[0].places->hash);
+    }
+    return frames;
+  };
+  const auto at_once = frames_of(0), late = frames_of(0.25);
+  ASSERT_EQ(at_once.size() + late.size(), 80u);
+  for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(late[f], at_once[f - 15]) << f;
+  EXPECT_NE(at_once[4], at_once[9]);
 }
 
 TEST(SceneOwnTimes, AGlowInALayerIsAsAtTheLayersTime) {
@@ -744,6 +857,74 @@ TEST(SceneOwnTimes, WhatAFrameHasOnceIsOfItsOpeningInTheThingsOwnTime) {
   const auto o = opened(s, span, 16);
   ASSERT_TRUE(o.scene);
   expect_same("opened in their own time", *o.built);
+}
+
+/// Which of a frame's eight moments show what the moment before does not; of a held frame, one moment is described.
+std::array<bool, 8> changing(const Opened& o, std::int64_t frame) {
+  Worker w(o.scene);
+  ir::Diagnostics d;
+  const auto got = w.describe(frame, {8}, d);
+  std::array<bool, 8> out{};
+  EXPECT_TRUE(got && (got->overlay.size() == 8 || got->overlay.size() == 1)) << messages(d);
+  if (!got || got->overlay.size() != 8) return out;
+  const auto drawn = [&](std::size_t k) {
+    std::vector<std::uint8_t> bytes;
+    for (const Draw2* r : got->overlay[k]->draws) {
+      const auto one = draw2_encoding(*r);
+      bytes.insert(bytes.end(), one.begin(), one.end());
+    }
+    return bytes;
+  };
+  for (std::size_t k = 1; k < 8; ++k) out[k] = drawn(k) != drawn(k - 1);
+  return out;
+}
+
+TEST(SceneOwnTimes, AMoveThatStartsOrEndsWhileTheShutterIsOpen) {
+  // A square moves over [3, 7) of its own frames and its time is late by two frames and a half, so it sets off in the middle
+  // of frame 5 and stops in the middle of frame 9.
+  Package s(24);
+  Spans span{s, {}};
+  const auto late = s.group();
+  own_time(s, late, s.b.time() - s.b.constant(2.5 / 24));
+  const auto moves = s.path(late, unit_square());
+  styled(s, moves);
+  s.tween(moves, P::Translation, span(3, 4), constant({0, 0, 0}), constant({3, 0, 0}));
+  const auto alone = opened(s, span, 12);
+  ASSERT_TRUE(alone.scene);
+  expect_same("a move while the shutter is open", *alone.built);
+  EXPECT_EQ(changing(alone, 4), (std::array<bool, 8>{}));
+  EXPECT_EQ(changing(alone, 5), (std::array<bool, 8>{0, 0, 0, 0, 1, 1, 1, 1}));
+  EXPECT_EQ(changing(alone, 7), (std::array<bool, 8>{0, 1, 1, 1, 1, 1, 1, 1}));
+  EXPECT_EQ(changing(alone, 9), (std::array<bool, 8>{0, 1, 1, 1, 1, 0, 0, 0}));
+  EXPECT_EQ(changing(alone, 10), (std::array<bool, 8>{}));
+}
+
+TEST(SceneOwnTimes, AMoveCutByAScenesEdge) {
+  // What moves over [2, 10) is shown over [4, 8), and again at the end: its scene opens and closes while it moves. A worker
+  // that goes from any of the frames to any other has at each what a new one has.
+  Package s(24);
+  Spans span{s, {}};
+  const auto scene = s.group(), n = s.path(scene, unit_square()), other = s.path(0, unit_square());
+  styled(s, n), styled(s, other);
+  s.tween(n, P::Translation, span(2, 8), constant({0, 0, 0}), constant({3, 1, 0}));
+  s.tween(n, P::FillOpacity, span(7, 3), constant({1}), constant({0.2}));
+  s.base(other, P::Angle, expr({s.b.time().id}));
+  for (const auto& [at, on] : {std::pair{0, 0.0}, {4, 1.0}, {8, 0.0}, {11, 1.0}})
+    s.tween(scene, P::Visible, span(at, 0), constant({on}), constant({on}));
+  const auto o = opened(s, span, 14);
+  ASSERT_TRUE(o.scene);
+  expect_same("a move cut by a scene's edge", *o.built);
+  Worker goes(o.scene);
+  ir::Diagnostics d;
+  for (std::int64_t from = 0; from < 14; ++from)
+    for (std::int64_t to = 0; to < 14; ++to)
+      for (const std::uint32_t angle : {360u, 180u}) {
+        ASSERT_TRUE(goes.describe(from, {8, angle}, d)) << messages(d);
+        Worker fresh(o.scene);
+        const auto a = goes.describe(to, {8, angle}, d), b = fresh.describe(to, {8, angle}, d);
+        ASSERT_TRUE(a && b) << messages(d);
+        ASSERT_EQ(a->digest, b->digest) << from << " to " << to << " at " << angle;
+      }
 }
 
 TEST(SceneOwnTimes, AThingStoppedAtAnInstantNeverVaries) {

@@ -16,7 +16,9 @@
 //       The frame loop on the GPU, the pictures staying there, as for an encoder that takes no time. `rate`: frames a second,
 //       and per frame the pool's threads' time, the writing of what the passes read, the placing and the encoding of
 //       commands. `held`: the same with every frame described and prepared before the clock starts, so without those stages.
-//       `passes`: the GPU time of each pass, with a pair of timestamps round every one, in program order.
+//       `passes`: the GPU time of each pass, with a pair of timestamps round every one, in program order. TIMELINE names a
+//       file that gets a line a submission, in the order they were made (of a ladder a file each, .rate, .held and .passes): when it had been handed over (this machine's clock, ns),
+//       from when to when the card had it (the card's), and its segments: frame, unit, round, and p for one made for a product.
 //   pld-frame-stages table COUNT STEPS
 //       No package and no engine: the least that placing COUNT moving copies costs a processor, from a table of their places,
 //       axes, sizes and rates, evaluated as the debris moves, into one 3 x 4 matrix a copy and step. The figure that a node
@@ -26,7 +28,8 @@
 // of itself (cpp/daemon/jobs/src/loop_request.cpp, blur_of): 8v for a frame with 3D in it, and 1 for one without. One JSON
 // object on standard output. With PATHS in the environment the cards are drawn from their paths, and not read as pictures
 // (view3d/card_pictures.h); with TAPE the preset is `preview`, whose formulas the interpreter works out and not kernels of
-// their own; with TIER0 the 2D is drawn by today's function; DUMP names a file that gets the frames' RGBA.
+// their own; with TIER0 the 2D is drawn by today's function; DUMP names a file that gets the frames' RGBA; EDGES is from how much
+// on a sharp frame's edges are cleaned (view3d's kEdgeContrasts, 0 none, as a video has them; else the engine's).
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -52,11 +55,13 @@
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/look.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/hashes.h"
@@ -139,12 +144,18 @@ class Jobs {
     Made made;
     loop::EngineJob& job = made.job;
     job.registry = source::add_kernels(*base, brought.formulas);
+    if (brought.finish) job.registry = source::add_finish(*job.registry);
     if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
     if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
+    if (brought.layers) job.registry = source::add_layers(*job.registry);
     const auto preset = [&](U steps) {
       return source::make_preset(std::getenv("TAPE") ? "preview" : "master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
         p.settings->output_width = g.width, p.settings->output_height = g.height;
         p.settings->shutter_steps = steps, p.settings->shutter_angle = steps > 1 ? 180 : 360;
+        if (const char* edges = std::getenv("EDGES"))
+          for (auto& line : p.class_preferences)
+            if (view3d::cleans(line->node)) line->implementations = {view3d::edge_group(std::strtof(edges, nullptr))};
+        if (const char* places = std::getenv("MOVING_PLACES")) p.settings->moving_places = ir::moving_places_of(places)->id;
         if (timed) source::rate::time_nodes(p);
       });
     };
@@ -200,10 +211,10 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   for (U i = 0; i <= g.count && (i < 4 || ms(Clock::now() - begun) < 400); ++i) {
     double took = 0;
     const auto t0 = Clock::now();
-    const auto frame = maker.make("frame", [&](ir::Diagnostics& diagnostics) {
+    const auto frame = maker.make("frame", [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
       const auto t1 = Clock::now();
-      auto d = worker.describe(g.first + i, blur, diagnostics);
-      took = ms(Clock::now() - t1);
+      auto d = worker.describe(g.first + i, blur, diagnostics, drawn);
+      took += ms(Clock::now() - t1);
       return middle = d;
     }, resources, workers.brought);
     require(frame->refusal.empty(), frame->refusal);
@@ -381,7 +392,8 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   loop::EngineOptions options;
   options.poolThreads = g.pool;
   if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = true; };
-  source::rate::GpuTimes times(device);
+  const char* const lines = std::getenv("TIMELINE");
+  source::rate::GpuTimes times(device, lines != nullptr);
   times.hook(options);
   std::optional<source::rate::PassTimes> spent;
   if (passes) spent.emplace(device, 32), spent->hook(options);
@@ -449,11 +461,11 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     require(delivered.at.size() == n, "a frame is missing");
     if (!measured) return delivered.steady();
     const auto now = engine.recordTimes();
-    times.finish();
+    times.finish(lines ? lines + (g.mode == "ladder" ? "." + mode : std::string()) : std::string());
     add("frames", double(n)), add("pool", double(engine.poolThreads())), add("window", double(window));
     add("frame_ms", delivered.steady()), add("first_ms", delivered.at.front()), add("whole_ms", wall / n);
     add("gpu_busy", double(times.busy()) / 1e6 / wall), add("gpu_ms", double(times.busy()) / 1e6 / n);
-    add("loop_describe_ms", double(describing) / 1e6 / n);
+    add("made_again", double(times.again())), add("loop_describe_ms", double(describing) / 1e6 / n);
     add("write_ms", double(now.writeNs - records.writeNs) / 1e6 / n), add("place_ms", double(now.placeNs - records.placeNs) / 1e6 / n);
     add("encode_ms", double(now.encodeNs - records.encodeNs) / 1e6 / n), add("units", double(now.units - records.units) / n);
     return delivered.steady();

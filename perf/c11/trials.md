@@ -492,7 +492,7 @@ distinct positive link seeds per head for shuffled placement; only use
 `mode: same-executable` for routes in one binary. Freeze the input digest,
 project, split, extent, preset, shutter steps, budget, cache, endpoint,
 frame count and method, not just the scene name. For NA4 use the exact
-section 5 first-column text as `id`. A spike or estimate in that table is
+first-column text of [ceiling.md](ceiling.md) as `id`. A spike or estimate in that table is
 context, not an implementation measurement. Missing implementation cases
 are visible even for unrelated reports.
 

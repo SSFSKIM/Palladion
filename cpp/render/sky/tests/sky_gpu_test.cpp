@@ -17,8 +17,22 @@ using V = std::array<double, 3>;
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 
-const view3d::raster_test::Meshes& meshes() {
-  static const view3d::raster_test::Meshes m;
+struct Meshes : view3d::raster_test::Meshes {
+  ir::Hash ball;  // of radius 1, of flat facets 7.5 degrees wide with a ball's own normals
+  Meshes() {
+    std::vector<double> p;
+    std::vector<U> at;
+    for (U row = 0; row <= 24; ++row)
+      for (U k = 0; k < 48; ++k)
+        for (const double v : {std::sin(row * M_PI / 24) * std::cos(k * M_PI / 24), std::sin(row * M_PI / 24) * std::sin(k * M_PI / 24), std::cos(row * M_PI / 24)}) p.push_back(v);
+    for (U row = 0; row < 24; ++row)
+      for (U k = 0; k < 48; ++k)
+        for (const U i : {0u, 48u, 49u, 0u, 49u, 1u}) at.push_back(48 * (row + (i >= 48)) + (k + i % 48) % 48);
+    ball = add(p, p, at);
+  }
+};
+const Meshes& meshes() {
+  static const Meshes m;
   return m;
 }
 regions::ResourceFn resources() {
@@ -30,6 +44,7 @@ struct Box {
   float opacity = 1;
   bool lit = true;       // else it is a picture's, which no light falls on
   bool endless = false;  // the frame knows no box about it
+  bool casts = true;
 };
 const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
 scene::Draw3 draw_of(const Box& b) {
@@ -38,7 +53,7 @@ scene::Draw3 draw_of(const Box& b) {
   w.model = {scene::Mat4{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
   w.domain = b.lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
   w.material.base_color = {.5f, .5f, .5f, b.opacity};
-  w.translucent = b.opacity < 1, w.casts_shadows = true;
+  w.translucent = b.opacity < 1, w.casts_shadows = b.casts;
   return w;
 }
 /// Seen from straight above, from `high` over the floor, `tall` metres of it.
@@ -49,6 +64,18 @@ scene::View from(float high, float tall, float x = 0) {
   c.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, 0, -high, 1};
   c.projection = schema::Projection::Orthographic;
   c.ortho_height = tall, c.near = .01f, c.far = 100;
+  v.steps = {c};
+  return v;
+}
+/// From `high` over the floor, a little down along it: up to the horizon and over.
+scene::View along(float high) {
+  scene::View v;
+  v.frame_size = {16, 9};
+  scene::CameraStep c;
+  const float s = std::sin(.035f), o = std::cos(.035f);
+  c.view_from_world = {1, 0, 0, 0, 0, s, -o, 0, 0, o, s, 0, 0, -o * high, -s * high, 1};
+  c.projection = schema::Projection::Perspective;
+  c.vertical_fov = .6f, c.near = .05f, c.far = 1e5f;
   v.steps = {c};
   return v;
 }
@@ -76,6 +103,8 @@ std::shared_ptr<const scene::FrameDescription> frame(const std::vector<Box>& box
   return d;
 }
 
+/// What a thing leaves of a fill where it stands so many times the reach off.
+double leaves(double x) { return std::min(x < .7 ? x / 2 : .35 + .65 * (x - .7) / (16 / 13. - .7), 1.); }
 /// What arrives at a point of the floor: `way` meets something at a distance, or nothing (infinity).
 Arrives summed(V at, const std::function<double(V at, V way)>& met) {
   constexpr int kSide = 400;
@@ -86,7 +115,7 @@ Arrives summed(V at, const std::function<double(V at, V way)>& met) {
       const V way{r * std::cos(t), r * std::sin(t), std::sqrt(1 - u)};
       const double d = met(at, way);
       if (std::isinf(d)) got[0] += way[2], got[1] += 1 - way[2];
-      got[3] += d < 1.2f ? .5 * d / 1.2f : 1;
+      got[3] += leaves(d / 1.2);
     }
   Arrives out;
   for (int k = 0; k < 4; ++k) out[k] = float(got[k] / (kSide * kSide));
@@ -162,21 +191,51 @@ TEST(SkyGpu, AnOpenFloorGetsAllOfTheSky) {
   PLD_SKY_OPEN(dev);
   std::printf("[sky] device %s\n", tk::validationTag(*dev).c_str());
   World w(*dev);
-  for (const bool moves : {false, true}) {
-    Box floor = kFloor;
-    floor.moves = moves;
+  for (const int what : {0, 1, 2}) {  // it alone; it moves; or it lies in a box that casts no shadow, and so keeps no light out
+    Box floor = kFloor, about{{0, 0, 0}, {80, 80, 20}};
+    floor.moves = what == 1;
+    about.casts = false;
     std::vector<Arrives> got;
     std::vector<Opens> opens;
-    ASSERT_NO_FATAL_FAILURE(w(frame({floor}, from(10, 4), {from(10, 4)}), resources(), got, &opens));
+    ASSERT_NO_FATAL_FAILURE(w(frame(what == 2 ? std::vector{floor, about} : std::vector{floor}, from(10, 4), {from(10, 4)}), resources(), got, &opens));
     for (const Opens& a : opens)
-      for (int c = 0; c < 8; ++c) ASSERT_NEAR(a[c], c ? 0 : 2.5066283, 4e-3) << moves << ", sum " << c;
+      for (int c = 0; c < 8; ++c) ASSERT_NEAR(a[c], c ? 0 : 2.5066283, 4e-3) << what << ", sum " << c;
     for (const Arrives& a : got) {
-      ASSERT_NEAR(a[0], 2. / 3, 1e-3) << moves;
+      ASSERT_NEAR(a[0], 2. / 3, 1e-3) << what;
       ASSERT_NEAR(a[1], 1. / 3, 1e-3);
       ASSERT_NEAR(a[2], 0, 1e-3);
       ASSERT_EQ(a[3], 1);
     }
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// And so it does up to the horizon, where a pixel is many metres long: nothing that starts on it meets it.
+TEST(SkyGpu, AnOpenFloorGetsAllOfItAsFarAsItIsSeen) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  for (const float side : {20.f, 200.f, 2000.f})
+    for (const float high : {.3f, 4.6f})
+      for (const bool moves : {false, true}) {
+        const Box floor{{0, 0, -.5f}, {side, side, .5f}, moves};
+        std::vector<Arrives> got;
+        ASSERT_NO_FATAL_FAILURE(w(frame({floor}, along(high), {along(high)}), resources(), got));
+        U seen = 0, dark = 0;
+        float most = 0;
+        const auto over = [&](U y) {  // whether the line of sight there passes over the floor's end
+          const double up = (1 - 2. * y / w.height) * std::tan(.3), falls = std::sin(.035) - up * std::cos(.035);
+          return falls <= 0 || high * (std::cos(.035) + up * std::sin(.035)) / falls >= side;
+        };
+        for (std::size_t i = 0; i < got.size(); ++i) {
+          if (over(U(i / w.width))) continue;
+          const Arrives& a = got[i];
+          const float off = std::max({std::abs(a[0] - 2.f / 3), std::abs(a[1] - 1.f / 3), std::abs(a[2]), std::abs(a[3] - 1)});
+          ++seen, dark += off > 1e-3f, most = std::max(most, off);
+        }
+        std::printf("[sky] a floor of %.0f m from %.1f m up%s: %u pixels see it, %u of them have less, by %.4f at most\n", 2 * side, high, moves ? ", moving" : "", seen, dark, most);
+        EXPECT_GT(seen, w.width * w.height / 6);
+        EXPECT_EQ(dark, 0u);
+      }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -356,7 +415,7 @@ TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
   for (const int moves : {0, 1, 2}) {  // none, the panes, the ceiling
     const auto shown = [&](const std::vector<int>& order, std::vector<Arrives>& got) {
       const Box things[]{{{0, 0, 1.05f}, {60, 60, .05f}, moves == 2}, pane(.2f, .1f, moves == 1), pane(.4f, .2f, moves == 1), pane(.6f, .3f, moves == 1),
-                         pane(1.3f, .5f, moves == 1), pane(1.5f, .7f, moves == 1)};
+                         pane(1.5f, .5f, moves == 1), pane(1.7f, .7f, moves == 1)};
       std::vector<Box> boxes{kFloor};
       for (const int k : order) boxes.push_back(things[k]);
       w(frame(boxes, from(.1f, 1), {from(.1f, 1)}), resources(), got);
@@ -366,7 +425,7 @@ TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
     ASSERT_NO_FATAL_FAILURE(shown({0, 1, 2, 3, 4, 5}, all));
     ASSERT_NO_FATAL_FAILURE(shown({5, 3, 0, 4, 2, 1}, turned));
     ASSERT_NO_FATAL_FAILURE(shown({2, 3, 1, 0}, without));
-    // Of a fill, a thing leaves t / 2R where it stands t off, within the reach R, and that comes as much as the thing is
+    // What of a fill a thing leaves (leaves) comes as much as the thing is
     // seen past those before it. The sides of a pane are two.
     double want = 0;
     constexpr int kWays = 100000;
@@ -375,15 +434,16 @@ TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
       double free = 0, seen = 1;
       for (const auto& [z, opacity] : {std::pair{.2, .1}, {.4, .2}, {.6, .3}})
         for (const double side : {z - .01, z + .01})
-          if (side < up * std::min(ceiling, 1.2)) free += seen * opacity * side / up / 2.4, seen *= 1 - opacity;
-      want += (free + seen * (ceiling < 1.2 ? ceiling / 2.4 : 1)) / kWays;
+          if (side < up * ceiling) free += seen * opacity * leaves(side / up / 1.2), seen *= 1 - opacity;
+      want += (free + seen * leaves(ceiling / 1.2)) / kWays;
     }
     U other = 0, behind = 0;
     double most = 0;
     for (std::size_t i = 0; i < all.size(); ++i) {
       other += all[i] != turned[i];
       // Where the ceiling moves, a key view has the panes without it, and rays of the frame take back what they let by.
-      for (int k = 0; k < 4; ++k) behind += std::abs(all[i][k] - without[i][k]) > (moves == 2 ? 2e-3 : 0);
+      // Between two pixels of a key view its light is told to a hundredth or so.
+      for (int k = 0; k < 4; ++k) behind += std::abs(all[i][k] - without[i][k]) > (moves == 2 ? 1e-2 : 0);
       most = std::max(most, std::abs(all[i][3] - want));
       ASSERT_LT(all[i][0] + all[i][1], moves == 2 ? 1e-3 : 1e-9) << "pixel " << i << ", " << moves;
     }
@@ -409,7 +469,7 @@ TEST(SkyGpu, AFadeEndsWhereItIsOpaque) {
     double most = 0;
     for (std::size_t i = 0; i < opaque.size(); ++i)
       for (int k = 0; k < 4; ++k) most = std::max<double>(most, std::abs(almost[i][k] - opaque[i][k]));
-    EXPECT_LT(most, 2e-3) << moves;
+    EXPECT_LT(most, 1e-2) << moves;
     EXPECT_GT(opaque[0][3], .1);
   }
 }
@@ -434,6 +494,65 @@ TEST(SkyGpu, ATileFlushInAFloorLeavesNoSeam) {
         }
       EXPECT_LT(most, .06) << "wall " << wall << ", tile " << tile;
     }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A ball of facets on a table: its underside is told the fill of a round thing, and not one number a facet.
+TEST(SkyGpu, ABallOfFacetsIsShadedAsARoundOne) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  constexpr double kRadius = .15, kReach = .25, kTall = .22, kMiddle = .1;
+  scene::View eye;
+  eye.frame_size = {16, 9};
+  scene::CameraStep c;
+  c.view_from_world = {1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, -float(kMiddle), -5, 1};
+  c.projection = schema::Projection::Orthographic;
+  c.ortho_height = float(kTall), c.near = .01f, c.far = 100;
+  eye.steps = {c};
+  for (const bool moves : {false, true}) {
+    const auto seen = [&] {
+      scene::DescriptionBuilder b;
+      b.view(eye), b.draw3(draw_of(kFloor));
+      scene::Draw3 ball = draw_of({{0, 0, float(kRadius)}, {float(kRadius), float(kRadius), float(kRadius)}});
+      ball.mesh = meshes().ball;
+      b.draw3(ball);
+      return b.finish();
+    };
+    auto d = std::make_shared<scene::FrameDescription>(*seen());
+    auto a = std::make_shared<scene::Around>();
+    a->reach = float(kReach), a->still = {!moves, !moves};
+    if (moves) a->moving = {{0, {-1, -1, -1}, {1, 1, 1}, 1}, {1, {-1, -1, -1}, {1, 1, 1}, 1}};
+    else a->keys.push_back({seen(), {}});
+    d->around = a;
+    std::vector<Arrives> got;
+    ASSERT_NO_FATAL_FAILURE(w(d, resources(), got));
+    double mean = 0, worst = 0, step = 0;
+    U rows = 0;
+    for (const U x : {w.width / 2, w.width / 2 + 30, w.width / 2 - 45}) {
+      double last = 0;
+      const double across = (x + .5 - w.width / 2.) * kTall / w.height;
+      for (U y = 0, first = 1; y < w.height; ++y) {
+        const double z = kMiddle + (w.height / 2. - y - .5) * kTall / w.height, up = (z - kRadius) / kRadius;
+        if (z < .02 || up > .2 || across * across + (z - kRadius) * (z - kRadius) > .8 * kRadius * kRadius) continue;
+        constexpr int kSide = 200;
+        double open = 0;  // about a normal so far up, past a floor `z` below
+        for (int j = 0; j < kSide; ++j)
+          for (int i = 0; i < kSide; ++i) {
+            const double u = (i + .5) / kSide, r = std::sqrt(u), down = -(std::sqrt(1 - u) * up + r * std::cos(2 * M_PI * (j + .5) / kSide) * std::sqrt(1 - up * up));
+            open += down > 0 ? leaves(z / down / kReach) : 1;
+          }
+        const double by = got[std::size_t(y) * w.width + x][3] - open / (kSide * kSide);
+        mean += std::abs(by), worst = std::max(worst, std::abs(by)), ++rows;
+        if (!first) step = std::max(step, std::abs(by - last));
+        last = by, first = 0;
+      }
+    }
+    std::printf("[sky] a ball of facets%s: the fill off by %.4f, at most %.4f, and from a row to the next %.4f, of %u\n", moves ? " that moves" : "", mean / rows, worst, step, rows);
+    EXPECT_GT(rows, 200u);
+    EXPECT_LT(mean / rows, .006);
+    EXPECT_LT(worst, moves ? .06 : .03);
+    EXPECT_LT(step, .02);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

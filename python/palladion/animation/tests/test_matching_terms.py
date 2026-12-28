@@ -6,12 +6,18 @@ import pytest
 import palladion as P
 from palladion.rate import ease_in_sine, linear, not_quite_there, there_and_back
 
+from . import golden
 from .test_transform_owned_build import _run
 from .test_transform_typeset_build import daemon, release  # noqa: F401
 
 
 def midpoint(points):
     return (points.min(0) + points.max(0)) / 2
+
+
+def alpha(ev, node, frame):
+    """How much of a glyph's paint shows."""
+    return ev.style(node, frame)[3]
 
 
 @pytest.mark.parametrize("swap", [False, True])
@@ -41,13 +47,14 @@ def test_unisolated_x_split_or_merge_has_two_arms_and_only_one_extra_copy(split,
         a, b = b, a
     s = P.Scene(fps=10)
     s.add(a)
-    s.timeline = P.Sequential(P.TransformMatchingTex(a, b, rate_func=linear, key="rewrite"), P.Wait(.1))
+    rewrite = P.TransformMatchingTex(a, b, rate_func=linear)
+    s.timeline = P.Sequential(rewrite, P.Wait(.1))
     ev = _run(s, tmp_path, pld_ir)
-    paths = [k for k in ev.ids if k.startswith("rewrite.morph.")]
+    paths = golden.drawers(rewrite)
     # x→x, second x arm, '+' and '2'. Do not morph a plus into a digit.
     assert len(paths) == 4
     for f in range(11):
-        opacity = sorted(float.fromhex(ev.node(k, f)["opacity"]) for k in paths)
+        opacity = sorted(alpha(ev, k, f) for k in paths)
         t = f / 10 if split else 1. - f / 10
         np.testing.assert_allclose(opacity, sorted([1., t, t, 1. - t]), atol=1e-6)
 
@@ -66,16 +73,16 @@ def test_one_part_may_go_to_several_and_several_to_one(split, release, pld_ir, t
     a, b = (one, two) if split else (two, one)
     s = P.Scene(fps=10)
     s.add(a)
-    s.play(P.TransformMatchingTex(a, b, term_pairs=pairs if split else [(j, i) for i, j in pairs], rate_func=linear, key="edit"))
+    rewrite = P.TransformMatchingTex(a, b, term_pairs=pairs if split else [(j, i) for i, j in pairs], rate_func=linear)
+    s.play(rewrite)
     s.wait(.1)
     ev = _run(s, tmp_path, pld_ir)
-    paths = [k for k in ev.ids if k.startswith("edit.morph.")]
+    paths = golden.drawers(rewrite)
     assert len(paths) == 3  # the two arms, and the plus that comes or goes
     still = 9 if split else 1  # nearly there, or nearly not begun
     for place in places:
         assert min(np.abs(midpoint(ev.points(k, still)) - place)[1] for k in paths) < .3
-    shown = [float.fromhex(ev.node(k, 9 if split else 1)["opacity"]) for k in paths]
-    assert min(shown) == pytest.approx(.9)
+    assert min(alpha(ev, k, 9 if split else 1) for k in paths) == pytest.approx(.9)
 
 
 def test_a_part_kept_out_of_the_match_fades_in_place(release, pld_ir, tmp_path):
@@ -83,10 +90,10 @@ def test_a_part_kept_out_of_the_match_fades_in_place(release, pld_ir, tmp_path):
     a, b = P.MathTex("a", "+", "b").shift(2 * P.LEFT), P.MathTex("b", "+", "a").shift(2 * P.RIGHT)
     s = P.Scene(fps=10)
     s.add(a)
-    s.timeline = P.Sequential(P.TransformMatchingTex(a, b, term_pairs=[(0, None)], rate_func=linear, key="rewrite"),
-                              P.Wait(.1))
+    rewrite = P.TransformMatchingTex(a, b, term_pairs=[(0, None)], rate_func=linear)
+    s.timeline = P.Sequential(rewrite, P.Wait(.1))
     ev = _run(s, tmp_path, pld_ir)
-    paths = [k for k in ev.ids if k.startswith("rewrite.morph.")]
+    paths = golden.drawers(rewrite)
     still = [k for k in paths if abs(midpoint(ev.points(k, 1)) - midpoint(ev.points(k, 9)))[0] < 1e-6]
     assert len(paths) == 4 and len(still) == 2  # a out, a in; + and b travel
 
@@ -143,35 +150,37 @@ def test_selection_uses_only_surviving_ink_after_the_join(effect, release, pld_i
     tag = P.Dot(key="tag").move_to(sel.live.get_center())
     s = P.Scene(fps=10)
     s.add(a, tag)
-    s.timeline = P.Sequential(P.TransformMatchingTex(a, b, key="edit", rate_func=linear),
-                              effect(sel), P.FadeOut(sel), P.Wait(.2))
+    edit = P.TransformMatchingTex(a, b, rate_func=linear)
+    s.timeline = P.Sequential(edit, effect(sel), P.FadeOut(sel), P.Wait(.2))
     ev = _run(s, tmp_path, pld_ir)
-    paths = [k for k in ev.ids if k.startswith("edit.morph.")]
+    paths = golden.drawers(edit)
     # The disintegrating selection still spans all three paths during the morph.
     moving = np.concatenate([ev.points(k, 5) for k in paths])
     np.testing.assert_allclose(midpoint(ev.points("tag", 5)), midpoint(moving), atol=2e-5)
-    survivor, = [k for k in paths if float.fromhex(ev.node(k, 9)["opacity"]) == 1.]
+    survivor, = [k for k in paths if alpha(ev, k, 9) == 1.]
     np.testing.assert_allclose(midpoint(ev.points(survivor, 15)), b.get_center(), atol=2e-5)
     for k in paths:
         assert not ev.visible(k, 30)  # physical removal includes retired arms
         if k != survivor:
-            assert all(float.fromhex(ev.node(k, f)["opacity"]) == 0. for f in range(10, 21))
+            assert all(alpha(ev, k, f) == 0. for f in range(10, 21))
 
 
 @pytest.mark.parametrize("pinned", [False, True])
 def test_survivor_is_still_an_action_target_after_an_insertion(pinned, release, pld_ir, tmp_path):
     a = P.MathTex("x")
     b = P.MathTex("b", "+", "x").shift(P.RIGHT)
-    edit = P.TransformMatchingTex(a, b, term_pairs=[(0, 0)] if pinned else (), key="edit")
+    edit = P.TransformMatchingTex(a, b, term_pairs=[(0, 0)] if pinned else ())
     s = P.Scene(fps=10)
     s.add(a)
     s.timeline = P.Sequential(edit, P.Indicate(a[0]), a[0].animate.shift(P.UP), P.Wait(.2))
     ev = _run(s, tmp_path, pld_ir)
     end = b[0 if pinned else 2].get_center()
-    original = ev.points("edit.morph.0", 10)
-    np.testing.assert_allclose(ev.points("edit.morph.0", 15), end + 1.2 * (original - end), atol=2e-5)
-    np.testing.assert_allclose(midpoint(ev.points("edit.morph.0", 30)), end + P.UP, atol=2e-5)
-    for k in ("edit.morph.1", "edit.morph.2"):
+    survivor, *others = golden.drawers(edit)
+    assert len(others) == 2
+    original = ev.points(survivor, 10)
+    np.testing.assert_allclose(ev.points(survivor, 15), end + 1.2 * (original - end), atol=2e-5)
+    np.testing.assert_allclose(midpoint(ev.points(survivor, 30)), end + P.UP, atol=2e-5)
+    for k in others:
         np.testing.assert_allclose(ev.points(k, 30), ev.points(k, 10), atol=2e-5)
 
 
@@ -182,13 +191,14 @@ def test_roundoff_at_completion_does_not_leave_a_partial_drawing(rate, lag, chai
     b = P.MathTex("y").shift(P.RIGHT)
     s = P.Scene(fps=10)
     s.add(a, P.Dot(key="tag").move_to(a.live.get_center()))
-    s.play(P.TransformMatchingTex(a, b, key="edit", rate_func=rate, lag_ratio=lag))
+    edit = P.TransformMatchingTex(a, b, rate_func=rate, lag_ratio=lag)
+    s.play(edit)
     s.wait(.2)
     if chain:
         s.play(P.TransformMatchingTex(a, P.MathTex("y").shift(P.UP)))
         s.wait(.2)
     ev = _run(s, tmp_path, pld_ir)
-    assert float.fromhex(ev.node("edit.morph.2", 10)["opacity"]) == 0.
+    assert sorted(alpha(ev, k, 10) for k in golden.drawers(edit)) == [0., 0., 1.]
     np.testing.assert_allclose(midpoint(ev.points("tag", 10)), b.get_center(), atol=2e-5)
     if chain:
         np.testing.assert_allclose(midpoint(ev.points("tag", 22)), P.UP, atol=2e-5)

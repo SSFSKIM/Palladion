@@ -98,10 +98,10 @@ TEST(LoopSinks, AFileIsTaggedAsItsKindCodesIt) {
   for (const auto& [output, bits] : {std::pair{OutputTransform::Srgb, 8u}, {OutputTransform::Srgb, 10u}, {OutputTransform::Rec709, 10u},
                                      {OutputTransform::DisplayP3, 10u}, {OutputTransform::Pq, 10u}}) {
     SCOPED_TRACE(std::string(ir::name(output)) + " in " + std::to_string(bits) + " bits");
-    const media::ColourTags& tags = media::videoTags(output);
+    const media::ColourTags tags = media::videoTags(output, bits);
     EXPECT_FALSE(tags.fullRange);
     EXPECT_EQ(tags.matrix, output == OutputTransform::Pq ? 9 : 1);
-    EXPECT_EQ(tags.chromaLocation, chroma_top_left(output) ? 2 : 1);
+    EXPECT_EQ(tags.chromaLocation, chroma_top_left(output) ? 2 : bits == 10 ? 0 : 1);
     const double kr = tags.kr, kb = tags.kb, kg = 1 - kr - kb, unit = 1 << (bits - 8);
     const double luma[] = {kr, kg, kb}, blue[] = {-kr, -kg, 1 - kb}, red[] = {1 - kr, -kg, -kb};
     const VideoRows rows = video_rows(bits, output);
@@ -1201,6 +1201,7 @@ TEST(SinkLoop, AColdReplayKeepsWhatItsPositionKept) {
   const auto other = std::make_shared<HeldRing>();
   Rig r(true, 0, 0, [&](EngineOptions& o) {
     o.publishAll = false;
+    o.narrowStart = false;  // the other job's first position doesn't wait for the second to be described
     o.refuseHold = [&](std::uint32_t, std::uint32_t, bool noLoan) { return !noLoan; };
     o.onInstance = [&](JobId job, std::uint32_t, bool, const graph::Instance& i) {
       if (job != kJob) return;

@@ -136,7 +136,7 @@ void point_update(Pixel& s, const Paint& p, unsigned bits) {
   float a = p.color[3];
   for (int k = 0; k < 4; ++k)
     if ((bits >> k) & 1) s.t[k] = s.t[k] * (1 - a);
-  if ((bits & 1) && a > 0) s.entity = p.entity;
+  if (bits && a > 0) s.entity = p.entity;
 }
 
 }  // namespace

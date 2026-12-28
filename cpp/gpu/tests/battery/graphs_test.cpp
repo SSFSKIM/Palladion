@@ -453,7 +453,8 @@ TEST(TraceDevice, MakesPipelinesFromAToolBuiltModuleAndChecksItsPushedBlock) {
             return b.build();
         }());
         ASSERT_TRUE(f);
-        uint8_t push[kPushBytes] = {};
+        uint8_t push[kPushBytes];
+        std::ranges::fill(push, uint8_t(1));  // no pointer is null, and the device reads through none
         const auto dispatch = [&](uint32_t bytes) {
             Builder b;
             const uint32_t s = b.scratch(256);
@@ -539,6 +540,28 @@ TEST(TimedRows, ADeviceThatValidatesIsRefusedByWhatItReports) {
     t->setValidationState({false, true, "MTL_SHADER_VALIDATION=1"});
     EXPECT_FALSE(testkit::unvalidated(d)) << "shader validation alone";
     EXPECT_EQ(testkit::validationTag(d), "validation ON (shader: MTL_SHADER_VALIDATION=1)");
+}
+
+// What is left of a device's validation by each switch: a run that asks for the API's checks alone keeps them.
+TEST(Options, TheApisChecksAloneAreStillAskedForWhereTheyCanBe) {
+    const char* const names[] = {"PALLADION_GPU_EXECUTOR", "PALLADION_GPU_API_VALIDATION_ONLY", "PALLADION_GPU_NO_VALIDATION"};
+    std::map<std::string, std::string> was;
+    for (const char* n : names)
+        if (const char* v = std::getenv(n)) was[n] = v;
+    const auto validates = [&](const char* executor, const char* on) {
+        for (const char* n : names) unsetenv(n);
+        setenv(names[0], executor, 1);
+        if (on) setenv(on, "1", 1);
+        return testkit::options().validation;
+    };
+    for (const char* e : {"vulkan", "lavapipe", "metal"}) {
+        EXPECT_TRUE(validates(e, nullptr)) << e;
+        EXPECT_FALSE(validates(e, names[2])) << e;
+    }
+    EXPECT_TRUE(validates("vulkan", names[1])) << "the layer is loaded: its checks of the API rewrite no shader";
+    EXPECT_TRUE(validates("lavapipe", names[1]));
+    EXPECT_FALSE(validates("metal", names[1])) << "the option asks for Metal's checks of shaders too";
+    for (const char* n : names) was.contains(n) ? setenv(n, was[n].c_str(), 1) : unsetenv(n);
 }
 
 }  // namespace

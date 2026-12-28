@@ -253,7 +253,7 @@ cov=$tmp/out-l4-ok/n4-2d-vulkan-cover.log
   [[ $(tail -1 "$cov") == "n4-2d: vulkan cover: 3 shape-signature lines left out of this copy (the job log has them)" ]] &&
   grep -q '^\[       OK \] Overlay2dCheck.AForcedCutToTheFinestChunkGivesEqualBytes' "$cov" &&
   ! grep -q 'shape-signature' "$tmp/out-l4-ok/n4-2d-vulkan-identity.log" &&
-  grep -qE "^n4-2d: artifacts [0-9]+ bytes \([0-9.]+ MiB\), within the near mark of 48\.0 MiB, three quarters of the gate's cap of 64 MiB\$" "$tmp/log" ||
+  grep -qE "^n4-2d: artifacts [0-9]+ bytes \([0-9.]+ MiB\), within the near mark of 96\.0 MiB, three quarters of the gate's cap of 128 MiB\$" "$tmp/log" ||
   { echo "FAIL: the signature lines' artifact copy, or the guard's reading of the gate's cap"; cat "$tmp/log" "$cov"; exit 1; }
 expect 1 mac missingcase
 expect 1 mac skip

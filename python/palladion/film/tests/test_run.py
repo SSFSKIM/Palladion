@@ -203,6 +203,34 @@ def test_what_a_film_does_to_the_picture_holds_for_what_a_scene_does_not_say(ben
         P.Film("shots/plain.py", grain=-1)
 
 
+def test_a_films_light_is_that_of_the_scenes_that_state_none(bench):
+    from palladion.ir import container
+    from palladion.ir import schema_fb as fb
+
+    ball = ("import palladion as P\nfrom palladion.core import Light\ns = P.Scene(fps=30{})\ns.add(P.Sphere())\n{}s.wait(.1)\n"
+            "if __name__ == '__main__':\n    P.run(s)\n")
+    bench.write("shots/plain.py", ball.format("", ""))
+    bench.write("shots/named.py", ball.format(", light='night'", ""))
+    bench.write("shots/lamp.py", ball.format("", "s.core.add(Light(kind='directional', key='own'))\n"))
+    bench.write("shots/dark.py", ball.format(", light=None", ""))
+    script = lesson(bench, "'shots/plain.py', 'shots/named.py', 'shots/lamp.py', 'shots/dark.py', light='evening'")
+
+    def lights(package: Path) -> list[str]:
+        nodes = fb.ScenePackage.GetRootAs(container.read(package.read_bytes()).ir).Composition()
+        nodes = [nodes.Nodes(k) for k in range(nodes.NodesLength())]
+        return sorted(n.Key().decode().rpartition(".")[2] for n in nodes if n.KindType() == fb.NodeKind.Light)
+
+    out = bench.root / "lights"
+    p = bench.python(script, "--out", out)
+    assert p.returncode == 0, p.stderr
+    got = {s["name"]: lights(out / s["package"]) for s in film_of(out)["shots"]}
+    assert "sky" in got["plain"] and "lamp" in got["named"] and got["lamp"] == ["own"] and got["dark"] == []
+    p = bench.python(script, "--scene", "plain", "--out", out / "one")
+    assert p.returncode == 0 and lights(next((out / "one").glob("*.pldn"))) == got["plain"], p.stderr
+    with pytest.raises(ValueError, match="'evening', a low sun"):
+        P.Film("shots/plain.py", light="noon")
+
+
 def test_scene_names_everything_after_itself(bench):
     script = lesson(bench, "question, struck, tall")
     p = bench.python(script, "--scene", "struck", "--strict")
@@ -342,8 +370,8 @@ def test_the_films_frame_is_drawn_by_the_scene_that_showed_it_last_time(bench, m
     assert first is None and its == {"question": None, "tall": None}  # nothing says yet how long they are
     first, its = run(film, "1.5")
     assert first == {"scene": "tall", "frame": 15, "same": True} and its["question"] is None
-    build, *_ = its["tall"]["jobs"]
-    assert build["job"] == "build" and build["ok"]  # what it draws, a host without a device refuses: not this run's fault
+    for build in its["tall"]["jobs"][:1]:  # none where a busy host had built the whole scene before it
+        assert build["job"] == "build" and build["ok"]  # what it draws, a host without a device refuses: not this run's fault
     first, its = run(P.Film(P.Shot(str(script), scene="question", until=.5), tall), "1.5")
     assert first == {"scene": "tall", "frame": 30, "same": True}  # the list says that itself
     script.write_text(script.read_text().replace("seconds=1.", "seconds=1.2"))
@@ -607,7 +635,7 @@ def test_which_scenes_a_newer_file_seems_to_touch(tmp_path):
         now = time.time_ns()
         time.sleep(.02)
         for name, loaded in ({"a": [str(script)], "b": [str(script), helper], "c": [c]} | files).items():
-            write(f"out/{name}/{ahead.LOADED}", json.dumps({"since": max(now, ahead._newest(ahead.SDK)), "files": loaded, "look": "", "finish": ""}))
+            write(f"out/{name}/{ahead.LOADED}", json.dumps({"since": max(now, ahead._newest(ahead.SDK)), "files": loaded, "look": "", "finish": "", "light": ""}))
         ahead.keep_text(out, script, script.read_text())
 
     ran()
@@ -623,6 +651,7 @@ def test_which_scenes_a_newer_file_seems_to_touch(tmp_path):
     ran()
     assert ahead.touched(P.Film(a, b, "c.py", look="vivid"), script, out, daemon) == {"a", "b", "c"}
     assert ahead.touched(P.Film(a, b, "c.py", grain=1), script, out, daemon) == {"a", "b", "c"}
+    assert ahead.touched(P.Film(a, b, "c.py", light="evening"), script, out, daemon) == {"a", "b", "c"}
     ran(c=[helper])  # another script had its name
     assert "c" in ahead_of()
 

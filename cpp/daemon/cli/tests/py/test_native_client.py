@@ -29,6 +29,7 @@ from test_daemon import rt  # noqa: E402,F401  the fixture: a private directory,
 
 from palladion.client import build_id_of, protocol  # noqa: E402
 from palladion.client import wire_fb as w  # noqa: E402
+from palladion.runner import jobs_fb as J  # noqa: E402
 
 PROBE = os.environ["PLD_CLIENT_PROBE"]
 DAEMON, WAIT = k3.DAEMON, k3.WAIT
@@ -37,7 +38,7 @@ BUILD = build_id_of(DAEMON)
 
 def argv(rt, *command, sock=None, daemon=DAEMON, project="native", raw_project=None, hello=None, stall=None,
          start=None, replay=True, resources=(), zeros=(), payload_zeros=None, progress=None, progress_throw=None,
-         hold_after_throw=None, go=None, between=None, at_stop_expiry=None, out=None, daemon_args=()):
+         hold_after_throw=None, go=None, between=None, at_stop_expiry=None, out=None, notes=False, daemon_args=()):
     (rt.dir / project).mkdir(exist_ok=True)
     a = [PROBE, "--socket", str(sock or rt.socket), "--daemon", str(daemon), "--project", str(rt.dir / project)]
     for x in ("--test-jobs", "--idle-exit", "900", *daemon_args):
@@ -51,6 +52,8 @@ def argv(rt, *command, sock=None, daemon=DAEMON, project="native", raw_project=N
             a += [flag, str(v)]
     if not replay:
         a.append("--no-replay")
+    if notes:
+        a.append("--notes")
     for r in resources:
         a += ["--resource", r]
     for n in zeros:
@@ -475,6 +478,16 @@ def test_a_shutdown_that_loses_its_daemon_has_what_it_asked_for(rt):
 
 
 # ------------------------------------------------------------------ blocked and broken sends
+
+
+def test_what_the_daemon_says_of_a_running_job_reaches_a_client_that_asks(rt):
+    release = rt.dir / "release"
+    release.touch()
+    told = probe(rt, "call", "test.note", release, notes=True)
+    assert told["ok"] and [e for e in told["events"] if e.startswith("note")] == ["note: waits: for its release"], told
+    # One that doesn't ask gets none: after Started the first byte is its answer's.
+    assert probe(rt, "call", "test.note", release)["ok"]
+    assert rt.client(rt.roots("python")).call("test.note", str(release).encode(), deadline=WAIT).payload == b""
 
 
 def test_a_send_that_stops_making_progress_is_given_up_without_a_kill(rt):
@@ -1105,3 +1118,37 @@ def test_a_sheet_of_a_run_of_frames_or_of_a_list(rt, given, asked):
     done()
     assert ran.returncode == 0, ran.stderr
     assert got == [asked]
+
+
+# --------------------------------------------------------------------------- the command line
+
+
+@pytest.mark.parametrize("command", ["frame", "chunks"])
+@pytest.mark.parametrize("said, name, grain, samples", [
+    ([], "", 0, 0),
+    (["--light", "quick"], "quick", 0, 0),
+    (["--light", "all"], "", 2, 0),
+    (["--light", "all", "--light-grain", "3", "--light-samples", "64"], "", 3, 64),
+])
+def test_a_picture_and_a_video_are_asked_for_with_the_light_that_was_said(rt, command, said, name, grain, samples):
+    """A video's request is written elsewhere than a picture's, and a light that is left out there makes an ordinary video without a word."""
+    package = rt.dir / "scene.pldn"
+    package.write_bytes(b"PLDN" + bytes(4) + b"\1" + bytes(119))  # the header of a built one, which the hash is read from
+    asked = []
+
+    def script(conn):
+        greet(conn)
+        submit = w.Message.GetRootAs(k3.read_frame(conn), 0)
+        of = w.Submit()
+        of.Init(submit.Body().Bytes, submit.Body().Pos)
+        asked.append((of.Job().decode(), of.PayloadAsNumpy().tobytes()))
+
+    done = k3.fake_daemon(rt.socket, script)
+    out = ["--frame", '{"v": 1, "frame": 0}', "--png", rt.dir / "a.png"] if command == "frame" else ["--out", rt.dir / "chunks"]
+    subprocess.run([Path(DAEMON).with_name("palladion"), command, package, "--preset", "preview", *out, *said],
+                   env={**os.environ, "PALLADION_RUNTIME_DIR": str(rt.dir), "PALLADION_DAEMON": str(DAEMON)}, capture_output=True, timeout=WAIT)
+    done()
+    job, payload = asked[0]
+    kinds = {"frame": J.FrameRequest, "chunk_plan": J.ChunkPlanRequest}
+    settings = kinds[job].GetRootAs(payload, 0).Settings()
+    assert ((settings.Light() or b"").decode(), settings.LightGrain(), settings.LightSamples()) == (name, grain, samples)

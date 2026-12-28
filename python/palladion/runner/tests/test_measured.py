@@ -119,11 +119,17 @@ def test_a_layout_is_kept_too_and_another_one_is_asked_for(tmp_path, client):
         def __getattr__(self, name):
             return getattr(self.client, name)
 
-    def a_run(gap, build=None):
+    def a_run(gap, build=None, key="words", lines=0, letter=False):
         counted, kept = Calls(client, build), Measured(tmp_path / "scene.py", tmp_path / "cache")
         with using_measure_provider(DaemonMeasure(lambda: counted, kept)):
-            text = P.Text("One two three four five six seven", key="words", font_size=24)
-            row = P.Flex(text, P.Square(key="box"), direction="column", width=2., gap=gap, align="stretch", key="row")
+            made = {"P": P, "key": key, "gap": gap, "width": None if letter else 2.}
+            exec(compile("\n"*lines + """
+text = P.Text("One two three four five six seven", key=key, font_size=24)
+row = P.Flex(text, P.Square(key="box"), direction="column", width=width, gap=gap, align="stretch", key="row")
+""", str(tmp_path / "scene.py"), "exec"), made)
+            text, row = made["text"], made["row"]
+            if letter:
+                text[0].shift(.1*P.UP)
             got = [float(v) for v in (row.height, text.width, text.height, text.get_y())]
         kept.save()
         return got, counted.asked.count("layout_boxes")
@@ -133,4 +139,8 @@ def test_a_layout_is_kept_too_and_another_one_is_asked_for(tmp_path, client):
     other, asked = a_run(1.)
     assert asked == 1 and other != first
     assert a_run(.5) == (first, 0) and a_run(1.) == (other, 0)
+    # Its lines and names say nothing of its boxes: an edit above it moves the one, and asks for nothing.
+    assert a_run(.5, lines=7, key="others") == (first, 0)
+    moved, asked = a_run(.5, letter=True)  # with a letter of its own its wire names it
+    assert asked == 1 and a_run(.5, lines=7, key="others", letter=True) == (moved, 0)
     assert a_run(1., build="another") == (other, 1)

@@ -16,6 +16,7 @@
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/hash.h"
+#include "palladion/media/small.h"
 #include "palladion/media/video.h"
 #include "render_job.h"
 
@@ -38,6 +39,8 @@ struct ChunkFile {
   std::uint32_t package = 0;          // of the request's
   // Where not empty, `count` frames each made of two pictures (mixed.h), and `first` and `package` say nothing.
   std::span<const W::MixedFrame> mixed;
+  // Its frames made small, where the pass that coded them said so: whoever keeps the file keeps them beside it.
+  media::SmallFrames small{};
 };
 
 struct ChunkCounts {
@@ -64,6 +67,13 @@ struct ChunkOrder {
 class ChunkSupply {
  public:
   virtual ~ChunkSupply() = default;
+  // All that is asked for, in its order, whether or not its files are there yet. As ChunkFile has its frames.
+  struct Stretch {
+    std::uint32_t package = 0;
+    std::int64_t first = 0, count = 0;
+    std::span<const W::MixedFrame> mixed;
+  };
+  virtual std::vector<Stretch> film() const = 0;
   // By package; empty for one that no file is of. It may wait until they are all open.
   virtual std::vector<render::source::Brought> brought() = 0;
   // Those that came since the last call, which stay where they are; waits for one where there is none, `most` at the

@@ -461,7 +461,7 @@ double ArcLengths::to(const Spline& spline, CurvePos pos) const {
   return cumulative[pos.index] + curve_length(spline.curves()[pos.index], pos.t);
 }
 
-void Spline::extract(CurvePos from, CurvePos to, PathD& out) const {
+void Spline::extract(CurvePos from, CurvePos to, PathD& out, std::vector<std::uint32_t>* pieces) const {
   if (curves_.empty() || to.index < from.index || (to.index == from.index && to.t < from.t)) return;
   auto whole = [&](const Subpath& sp) {
     const std::uint32_t last = sp.first + sp.count - 1;
@@ -500,6 +500,10 @@ void Spline::extract(CurvePos from, CurvePos to, PathD& out) const {
       out.verbs.push_back(std::uint8_t(Verb::Move));
       out.points.push_back(c.p[0]);
       out.points.push_back(c.p[1]);
+    }
+    if (pieces) {
+      if (i == from.index || uncut_.empty() || std::binary_search(uncut_.begin(), uncut_.end(), i)) pieces->push_back(0);
+      ++pieces->back();
     }
     out.verbs.push_back(std::uint8_t(c.degree == 1 ? Verb::Line : c.degree == 2 ? Verb::Quad : Verb::Cubic));
     if (numbers) out.numbers.insert(out.numbers.end(), numbers + each_, numbers + (c.degree + 1) * each_);

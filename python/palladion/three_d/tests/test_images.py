@@ -214,6 +214,27 @@ def test_roughness_and_metalness_are_animated_as_numbers():
             animated()
 
 
+def test_how_much_white_gloss_a_surface_has_is_a_number_or_an_image():
+    grey = np.stack([np.full((2, 3), v, np.uint8) for v in (10, 20, 30)], -1)
+    plain, told, worn = P.Sphere(), P.Box(specular=.25), P.Sphere(specular=P.ImagePaint(grey), roughness=P.ImagePaint(picture()))
+    assert (plain.specular, told.specular) == (1, .25) and "specular" not in plain.node.stated_properties()
+    gloss = {m.kind: m for m in worn.node.maps}["specular"].paint.node.pixels
+    assert (gloss[..., :3] == 255).all() and (gloss[..., 3] == 20).all() and worn.specular.pixels.shape == (2, 3, 4)
+    alpha = P.ImagePaint(picture(a=90))
+    assert P.Box(specular=alpha).node.maps[0].paint.node.pixels is alpha.pixels  # as glTF has it
+    worn.specular = 0
+    assert worn.specular == 0 and [m.kind for m in worn.node.maps] == ["metal_rough"]
+    told.set(specular=4)
+    for made in (P.Mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]], specular=.5), P.ParametricSurface(lambda u, v: (u, v, 0), specular=.5),
+                 P.Curve3D(lambda t: (t, 0, t), specular=.5), told.set(specular=.5)):
+        assert made.specular == .5
+    ball, scene = P.Sphere(), P.Scene()
+    scene.add(ball)
+    scene.play(ball.animate.set(specular=0))
+    whole = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir).Composition()
+    assert [whole.Tracks(i).Property() for i in range(whole.TracksLength())] == [fb.PropertyId.Specular]
+
+
 def test_an_image_stays_in_place_as_create_uncovers_the_surface():
     def sheet(**given):
         return P.ParametricSurface(lambda u, v: (u, v, 0), color=P.ImagePaint(picture(), **given), resolution=(4, 4))
@@ -265,3 +286,47 @@ def test_an_image_with_holes():
         P.Square(fill_color=P.ImagePaint(leaf, alpha_cutoff=.5))
     with pytest.raises(DiagnosticError, match="holes are cut"):
         P.Box(roughness=P.ImagePaint(leaf, alpha_cutoff=.5))
+
+
+def test_what_lies_over_a_surface_is_said_by_numbers_colours_and_images():
+    plain = P.Sphere()
+    assert (plain.coat, plain.anisotropy, plain.sheen_roughness, tuple(plain.sheen)) == (0, 0, .3, (0, 0, 0))
+    assert not {"coat", "anisotropy", "sheen"} & plain.node.stated_properties().keys()
+    red = np.stack([np.full((2, 3), v, np.uint8) for v in (10, 20, 30)], -1)
+    car = P.Sphere(coat=P.ImagePaint(red), coat_roughness=.1, coat_normal=P.ImagePaint(picture(), strength=.5))
+    maps = {m.kind: m for m in car.node.maps}
+    assert set(maps) == {"coat", "coat_normal"} and maps["coat_normal"].strength == .5
+    assert (maps["coat"].paint.node.pixels[..., 0] == 10).all() and (maps["coat"].paint.node.pixels[..., 1] == 255).all()
+    assert (car.node.coat, car.coat_roughness) == (1, .1)
+    car.coat, car.coat_normal = .5, None
+    assert car.coat == .5 and not car.node.maps
+    cloth = P.Box(sheen="#ffffff", sheen_roughness=P.ImagePaint(red))
+    (m,) = cloth.node.maps
+    assert m.kind == "sheen" and (m.paint.node.pixels[..., :3] == 255).all() and (m.paint.node.pixels[..., 3] == 20).all()
+    assert tuple(P.Box(sheen=.25).sheen) == (.25,) * 3 and tuple(cloth.sheen) == (1, 1, 1)
+    metal = P.Cylinder(anisotropy=P.ImagePaint(picture()), anisotropy_turn=.5)
+    assert [m.kind for m in metal.node.maps] == ["anisotropy"] and (metal.node.anisotropy, metal.anisotropy_turn) == (1, .5)
+    with pytest.raises(DiagnosticError, match="drawn out"):
+        P.Mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]], anisotropy=.5)
+    with pytest.raises(TypeError, match="varnish"):
+        P.Sphere(varnish=1)
+
+
+def test_a_gloss_drawn_out_has_its_mesh_with_tangents_and_what_lies_over_is_animated():
+    scene, ball, bowl = P.Scene(), P.Sphere(), P.SolidOfRevolution(P.Polygon([0, 0, 0], [1, 0, 0], [1, 1, 0]), P.OUT, anisotropy=.5)
+    scene.add(ball, bowl, P.Sphere())
+    scene.play(ball.animate.set(coat=1, sheen="#ff0000"), run_time=1)
+    wire = container.read(scene.to_wire())
+    comp = fb.ScenePackage.GetRootAs(wire.ir).Composition()
+    assert {comp.Tracks(i).Property() for i in range(comp.TracksLength())} == {fb.PropertyId.Coat, fb.PropertyId.Sheen}
+    ways = [d.TangentsAsNumpy().reshape(-1, 4) for d in (fb.MeshData.GetRootAs(r) for _, r in wire.resources) if d.TangentsLength()]
+    assert len(ways) == 1
+    size = np.linalg.norm(ways[0][:, :3], axis=1)
+    assert (np.isclose(size, 1) | (size == 0)).all() and (size > 0).any() and (size == 0).any()  # on the axis there is no way
+
+
+def test_a_solid_of_several_parts_hands_its_words_on():
+    bowl = P.SolidOfRevolution(P.Polygon([0, 0, 0], [1, 0, 0], [1, 1, 0]), P.OUT)
+    bowl.anisotropy, bowl.roughness, bowl.coat = .8, .2, .5
+    assert len(bowl) and all((part.node.anisotropy, part.node.roughness, part.node.coat) == (.8, .2, .5) for part in bowl)
+    assert (bowl.anisotropy, bowl.coat) == (.8, .5)

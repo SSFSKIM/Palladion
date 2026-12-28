@@ -8,8 +8,11 @@
 //                                                      after layout, to bind re-wrapped text)
 //   solve_stage, resolve_stage                         K1
 //   layout_stage                                       here: Y6's layout at key poses
-//   bake_stage                                         K1
+//   moving_stage                                       K1
+//   the simulations (src/bakes.h)                      here: P3's, what of them is worked out (the `bake` job does)
 //   the shaders (src/shader_stage.h)                   here: C12 N6's compile, beside all of the above
+//   light_stage                                        K1; it asks the shaders what things look like: here (src/shader_answers.cpp and
+//                                                      shader_stage.cpp's says())
 //   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
 //   the shaders' check                                 here: each run on what the finished scene gives it
@@ -22,6 +25,7 @@
 #include <optional>
 #include <span>
 
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/diagnostics.h"
 
@@ -91,12 +95,16 @@ struct BlobEntry {
   std::string id;           // "sha256:<64 hex>", as C6 names blobs
   std::uint64_t size = 0;   // as the package states it; 0 is a size not stated
   std::string role;         // the package's non-semantic label ("narration", ...)
+  std::string name;         // what the script calls it, where the package says so (a picture's file)
   bool present = false;     // a file at its store path
   std::uint64_t stored = 0; // the stored file's size, when present
 };
 
 /// The store path of a blob: `<root>/sha256/<2 hex>/<64 hex>` (C6's local layout).
 std::filesystem::path blob_path(const std::filesystem::path& root, const std::string& id);
+
+/// The blobs in the store at `root`, for whoever draws from them: each mapped, and hashed when it is first read whole.
+std::shared_ptr<const ir::Blobs> blobs_at(const std::filesystem::path& root);
 
 /// Every blob the package names, in its table's (digest) order, looked up in the store
 /// at `root` (none present when `root` is empty).
@@ -123,13 +131,29 @@ namespace detail {
 void set_blob_clock_offset(std::chrono::nanoseconds offset);
 }  // namespace detail
 
+/// How far a simulation of the scene (package.fbs Bake) is worked out.
+struct BakeState {
+  std::uint32_t node = 0;  // the Bake
+  std::string called;      // the first thing that it moves, as a script calls it
+  std::uint32_t done = 0;  // samples there are
+  std::uint32_t of = 0;
+  std::uint32_t before = 0;  // steps still to be worked out before the first of them
+  std::int64_t begin = 0, step = 0;  // Flicks: the scene's time at the first of them, and from one to the next
+  bool own_time = false;  // that is a time of its own, not the scene's
+};
+
 struct BuildOptions {
   unsigned threads = 0;
   std::filesystem::path blob_root;  // the request's blobs root (C6's store); empty: none given
   /// When set, each stage that ran, in order, with its wall time in seconds ("finish" last):
   /// the edit loop's build phases, by owner (K9.c).
   std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
+  /// What builds before this one measured of the light that surfaces send on, by what that read: same bytes, less waiting.
+  eval::KeptSentLight* kept_light = nullptr;
+  std::vector<BakeState>* bakes = nullptr;  // when set, the scene's simulations
 };
+/// The one that the daemon's build jobs share.
+eval::KeptSentLight& kept_sent_light();
 
 /// Every stage, in FD3's order, from the wire to the package.
 std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire, ir::Diagnostics& diagnostics,

@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "corpus.h"
+#include "frame_light.h"   // eval::kDaylight
 #include "k5d_clip_fixtures.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/scene_cache.h"
@@ -156,12 +157,14 @@ TEST(SceneCorpus, BlendModes) {
 // Groups over draws that hold and draws that move: a fade over still ones, a clip that moves, empties and hides, a mask
 // that comes and goes, a node that changes its place among its siblings (and never passes the clip or the mask), and
 // all of it under a view group that zooms past K5.d's switch, where a clip far off the view is left out of its record.
+// The same on a card in the world, whose content has its groups.
 TEST(SceneCorpus, GroupsThatShowAsOne) {
-  for (const std::string name : {"groups", "groups-moving", "groups-zoomed"}) {
-    const bool moving = name != "groups";
+  for (const std::string name : {"groups", "groups-moving", "groups-zoomed", "groups-on-a-card", "groups-on-a-card-that-fades"}) {
+    const bool moving = name != "groups", card = name.starts_with("groups-on-a-card"), fades = name.ends_with("fades");
     Package s;
     Spans span{s, {}};
-    const auto view = s.group();
+    if (card) s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    const auto view = card ? s.group(0, S::Embedding::PlanarInWorld) : s.group();
     if (name == "groups-zoomed") {
       s.pkg->composition->view_group = view;
       s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
@@ -176,6 +179,7 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
     const auto faded = s.group(view);
     shape(faded), shape(faded);
     s.tween(faded, P::LayerOpacity, span(2, 6), constant({1}), constant({0.25}));
+    if (fades) s.tween(view, P::LayerOpacity, span(16, 4), constant({1}), constant({0.5}));  // once all else on it stands still
     const auto cut = s.group(view);
     const auto low = shape(cut), high = shape(cut);
     s.base(high, P::ZIndex, constant({2}));
@@ -219,9 +223,13 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
     const auto of = [&](std::int64_t f) {
       const auto desc = w.describe(f, {1}, d);
       EXPECT_TRUE(desc) << messages(d);
-      return desc ? desc->overlay[0]->groups : std::vector<DrawGroup>{};
+      return !desc ? std::vector<DrawGroup>{} : card ? desc->scene3->cards.at(0).content->groups : desc->overlay[0]->groups;
     };
     const auto first = of(0), later = of(19);
+    if (fades) {
+      EXPECT_LT(of(18).at(0).opacity, of(17).at(0).opacity);
+      continue;
+    }
     ASSERT_EQ(first.size(), 3u);  // the fade is at 1, and nothing blends in it
     EXPECT_TRUE(first[0].clipped);
     EXPECT_EQ(first[0].mask, MaskKind::Luminance);
@@ -351,6 +359,188 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
     EXPECT_EQ(late[1].lights.back().shadowed, 0.5);
     EXPECT_EQ(late[1].casters[0].form->pieces.size(), 1u);
     EXPECT_NE(at(18)[1].hash, late[1].hash);  // the hand turns
+  }
+}
+
+// A drawing in its own light (C2): what is in a mouth is shaded by the mouth's rim, and the mouth by its own, as it opens, is moved and
+// fades, and as the lamp goes. The picture that takes the light is by what covers, another when an outline is and the same when a lamp
+// or a colour is; that of the same mouth in a mirror has its light.
+TEST(SceneCorpus, AHollowInItsOwnShadow) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group(), face = s.group(view), mouth = s.group(face), mirror = s.path(view, unit_square());
+  const auto inside = s.path(mouth, unit_square()), tongue = s.path(mouth, unit_square());
+  for (const auto n : {mirror, inside, tongue}) styled(s, n);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto lamp = s.form_lamp({1, 1, 2}, view), candle = s.form_lamp({-1, 1, 1}, view), stops = s.stop_list({{0, {1, 1, 0.8}}, {1, {0.1, 0.1, 0.3}, 0}});
+  const auto ball = s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+  const auto deep = s.form_paint(ball, {0.3, 0.1, 0.1}), wet = s.form_paint(ball, {0.7, 0.3, 0.3});
+  const auto rim = s.soft_picture(inside, {0.05, 0.05}, true), all = s.soft_picture(mouth, {0.05, 0.05}, true);
+  for (const auto paint : {deep, wet}) {
+    s.base(s.form_light(paint, lamp, stops, 0.2, 0.1), P::LightShadowed, constant({0.9})), s.form_light(paint, candle, stops);
+    for (const auto& [node, picture, only] : {std::tuple{inside, rim, 0xFFFFFFFFu}, std::tuple{mouth, all, candle}}) {
+      auto& c = s.cast(paint, node);
+      c.picture = picture, c.height = 0.4, c.inverse = true, c.lamp = only;
+    }
+  }
+  s.paint_with(inside, true, deep), s.paint_with(tongue, true, wet), s.paint_with(mirror, true, s.soft_picture(mouth, {0.05, 0.05}));
+  s.tween(lamp, P::Translation, span(2, 4), constant({1, 1, 2}), constant({-1, 1, 2}));
+  s.tween(wet, P::FillColor, span(4, 3), constant({0.7, 0.3, 0.3}), constant({0.3, 0.3, 0.7}));
+  s.tween(face, P::Translation, span(6, 3), constant({0, 0, 0}), constant({2, 1, 0}));
+  s.tween(inside, P::Scale, span(10, 4), constant({1, 1, 1}), constant({1, 0.2, 1}));
+  s.tween(tongue, P::Angle, span(13, 3), constant({0}), constant({1}));
+  s.tween(face, P::Opacity, span(15, 3), constant({1}), constant({0.5}));
+  s.tween(wet, P::Opacity, span(17, 2), constant({1}), constant({0.5}));
+  // A light on the tongue's own colour, which lies there with less than all of it; and a badge on an image in that colour.
+  for (const auto of : {wet, deep}) s.pkg->composition->nodes[s.form_light(of, candle, stops, 0.3, 0.2)]->kind.AsFormLight()->on_base = true;
+  auto& print = *s.pkg->composition->nodes[deep]->kind.AsFormPaint();
+  print.base = std::make_unique<S::PaintUseT>(), print.base->node = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), true), print.base->unit = S::PaintUnit::Box;
+  s.tween(deep, P::FillColor, span(8, 3), constant({0.3, 0.1, 0.1}), constant({0.1, 0.3, 0.1}));
+  // Leaves that no frame paints: their pictures alone show them, a lit one and one that is there as far as its paint is.
+  const auto leaves = s.group(view), lit = s.path(leaves, unit_square());
+  s.pkg->composition->nodes[leaves]->part = S::Part::Source;
+  styled(s, lit);
+  const auto green = s.form_paint(ball, {0.2, 0.5, 0.2});
+  s.form_light(green, lamp, stops, 0.1, 0.1);
+  s.paint_with(lit, true, green);
+  s.tween(green, P::Opacity, span(5, 6), constant({1}), constant({0.25}));
+  s.tween(green, P::FillColor, span(15, 3), constant({0.2, 0.5, 0.2}), constant({0.5, 0.1, 0.2})), s.base(lit, P::Brightness, constant({0.5}));
+  auto& shade = s.cast(wet, leaves);
+  shade.picture = s.soft_picture(leaves, {0.1, 0.1}, true), shade.height = 1, shade.lamp = lamp;
+  // The same leaves as glass before the other lamp: by their colours, the lit one's its own.
+  auto& glass = s.cast(wet, leaves);
+  glass.picture = s.soft_picture(leaves, {0.1, 0.1}), glass.height = 1, glass.lamp = candle, glass.inverse = true;
+  span.finish(20);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("hollow", *built);
+
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  struct Seen {
+    std::shared_ptr<const FrameDescription> held;
+    std::vector<const Draw2*> forms;
+    std::shared_ptr<const PictureContent> own, all, mirrored;
+  };
+  const auto at = [&](std::int64_t f) {
+    Seen out;
+    out.held = w.describe(f, {1}, d);
+    EXPECT_TRUE(out.held) << messages(d);
+    for (const Draw2* x : out.held->overlay[0]->draws) {
+      if (x->form) out.forms.push_back(x);
+      if (x->picture) out.mirrored = x->picture->soft->content;
+    }
+    const FormUse& f0 = *out.forms.at(0)->form;
+    EXPECT_EQ(f0.casters.size(), 2u);
+    out.own = f0.casters.at(0).picture->soft->content, out.all = f0.casters.at(1).picture->soft->content;
+    return out;
+  };
+  const Seen first = at(0), later = at(9), closing = at(12), turned = at(16), last = at(19);
+  ASSERT_EQ(first.forms.size(), 2u);
+  const FormUse& deep_ = *first.forms[0]->form;
+  EXPECT_EQ(deep_.casters[0].lamp, -1);
+  EXPECT_EQ(deep_.casters[1].lamp, 1);
+  EXPECT_EQ(deep_.lights[1].which, 1u);
+  EXPECT_TRUE(deep_.casters[0].inverse);
+  EXPECT_EQ(deep_.casters[0].place, (Affine2d{1, 0, 0, 1, 0, 0}));
+  ASSERT_EQ(first.own->draws.size(), 2u);  // its fill and its stroke
+  ASSERT_EQ(first.all->draws.size(), 4u);
+  for (const Draw2& x : first.all->draws) EXPECT_FALSE(x.form);
+  EXPECT_EQ(first.own->draws[0].color, (Vec4{0, 0, 0, 1}));
+  EXPECT_TRUE(first.mirrored->draws[0].form);
+  // The lamp has gone, the tongue has another colour, and the face has moved: what covers is what it was.
+  EXPECT_EQ(first.own, later.own);
+  EXPECT_EQ(first.all, later.all);
+  EXPECT_NE(first.mirrored->hash, later.mirrored->hash);
+  EXPECT_NE(first.all->hash, closing.all->hash);
+  EXPECT_EQ(closing.own->hash, first.own->hash);  // it grows and shrinks as its user does, whose light it is in
+  EXPECT_NE(closing.all->hash, turned.all->hash);
+  EXPECT_EQ(turned.own, last.own);
+  EXPECT_EQ(last.all->draws[2].color[3], 0.5f);
+  // A frame alone has the leaf as the film has it.
+  for (const std::int64_t f : {14, 3, 9, 19}) {
+    Worker alone(o);
+    const auto leaf = [&](Worker& by) {
+      const auto desc = by.describe(f, {1}, d);
+      const Draw2* wet_ = nullptr;
+      for (const Draw2* x : desc->overlay[0]->draws)
+        if (x->form && x->form->casters.size() == 4) wet_ = x;
+      if (wet_) {
+        const FormCaster &shade = wet_->form->casters[2], &glass = wet_->form->casters[3];
+        EXPECT_TRUE(shade.over_all && glass.over_all && shade.picture->tinted && !glass.picture->tinted && !glass.picture->soft->alpha);
+        const Draw2 &there = shade.picture->soft->content->draws.at(0), &of = glass.picture->soft->content->draws.at(0);
+        EXPECT_EQ(of.color, (f <= 15 ? Vec4{0.2f, 0.5f, 0.2f, there.color[3]} : f >= 18 ? Vec4{0.5f, 0.1f, 0.2f, there.color[3]} : of.color));
+        EXPECT_EQ(there.brightness, 1);
+        EXPECT_EQ(of.brightness, 0.5f);
+      }
+      return wet_ ? wet_->form->casters[2].picture->soft->content->draws.at(0).color[3] : -1.f;
+    };
+    EXPECT_EQ(leaf(alone), leaf(w)) << f;
+    EXPECT_NEAR(leaf(w), f <= 5 ? 1 : f >= 11 ? 0.25 : 1 - 0.75 * double(f - 5) / 6, f <= 5 || f >= 11 ? 1e-6 : 0.2) << f;
+  }
+}
+
+// A sheet shadows one lamp and filters another. Its clarity and the width of its softest picture change
+// without moving the glass or the light.
+TEST(SceneCorpus, GlassOverAPlane) {
+  Package s;
+  Spans span{s, {}};
+  const auto wall = s.path(0, unit_square()), glass = s.path(0, unit_square());
+  styled(s, wall), styled(s, glass);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  S::FormPieceT plane;
+  plane.shape = S::FormShape::Plane, plane.to = 1;
+  const auto ground = s.form({zero.id, zero.id, one.id, s.b.constant(-0.25).id, zero.id, s.b.constant(0.125).id, s.b.constant(0.1).id, zero.id}, {plane});
+  const auto sheet = s.form({zero.id, zero.id, one.id, s.b.constant(-1).id,
+                             one.id, zero.id, zero.id, zero.id, zero.id, one.id, zero.id, zero.id, zero.id, zero.id, zero.id, one.id,
+                             one.id, s.b.constant(0.02).id, s.b.constant(0.04).id, (s.b.time() + 0.5).id}, {plane});
+  const auto paint = s.form_paint(ground, {0.1, 0.2, 0.3}), lamp = s.form_lamp({1, 1, 2});
+  const auto stops = s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 0}, 0}});
+  s.base(s.form_light(paint, lamp, stops), P::LightShadowed, constant({0.75}));
+  const auto second = s.form_lamp({0, 1, 3});
+  s.form_light(paint, second, stops);
+  s.paint_with(wall, true, paint);
+  auto& c = s.cast(paint, glass);
+  c.picture = s.soft_picture(glass, {0.02, 0.02}, true), c.stands = sheet, c.lamp = lamp, c.shadow = true;
+  c.softer = {s.soft_picture(glass, {0.04, 0.04}, true), s.soft_picture(glass, {0.08, 0.08}, true)};
+  s.tween(c.softer.back(), P::BlurSigma, span(3, 3), constant({0.08, 0.08}), constant({0.12, 0.12}));
+  auto& colour = s.cast(paint, glass);
+  colour.picture = s.soft_picture(glass, {0.02, 0.02}), colour.stands = sheet, colour.lamp = second;
+  span.finish(8);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("glass-over-a-plane", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::set<Hash> seen;
+  for (const std::int64_t frame : {0, 6, 2}) {
+    const auto desc = w.describe(frame, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const auto& f = desc->overlay[0]->draws[0]->form;
+    ASSERT_TRUE(f);
+    ASSERT_EQ(f->form->pieces.size(), 1u);
+    const auto& p = f->form->pieces.front();
+    EXPECT_EQ(p.shape, FormPiece::Shape::Plane);
+    EXPECT_EQ(p.from, (std::array<double, 4>{0, 0, 1, -0.25}));
+    EXPECT_EQ(p.to, (std::array<double, 4>{0, 0.125, 0.1, 0}));
+    ASSERT_EQ(f->casters.size(), 2u);
+    EXPECT_EQ(f->lights.at(0).shadowed, 0.75);
+    const FormCaster& by = f->casters.front();
+    ASSERT_TRUE(by.picture && by.stands && by.shadow && by.lamp == 0);
+    EXPECT_TRUE(by.picture->tinted);
+    const FormCaster& filtered = f->casters.back();
+    ASSERT_TRUE(filtered.picture && filtered.stands && filtered.lamp == 1);
+    EXPECT_NEAR((*filtered.stands)[19], 0.5 + double(frame) / 60, 1e-12);
+    EXPECT_FALSE(filtered.picture->tinted || filtered.inverse || filtered.shadow);
+    ASSERT_EQ(by.softer.size(), 2u);
+    EXPECT_EQ(by.softer[0]->soft->sigma[0], 0.04);
+    EXPECT_EQ(by.softer[1]->soft->sigma[0], frame == 6 ? 0.12 : 0.08);
+    for (const auto& level : by.softer) EXPECT_EQ(level->soft->content, by.picture->soft->content);
+    EXPECT_TRUE(seen.insert(f->hash).second);
   }
 }
 
@@ -624,12 +814,15 @@ TEST(SceneCorpus, LightBetweenPlacesOfALamp) {
 
 // Pictures as paint (C2): the shadow and the inner glow of a walker that moves whole, then moves an arm, fades and goes;
 // a badge blurred in place, by more and more; a picture in a picture; an image; and all of it under a view group that
-// zooms.
+// zooms, or on a card that turns in the world.
 TEST(SceneCorpus, PicturesOfNodes) {
-  for (const std::string name : {"pictures", "pictures-zoomed"}) {
+  for (const std::string name : {"pictures", "pictures-zoomed", "pictures-on-a-card"}) {
+    const bool card = name == "pictures-on-a-card";
     Package s;
     Spans span{s, {}};
-    const auto view = s.group();
+    if (card) s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    const auto view = card ? s.group(0, S::Embedding::PlanarInWorld) : s.group();
+    if (card) s.tween(view, P::Rotation, span(3, 9), constant({1, 0, 0, 0}), constant({0.8, 0.6, 0, 0}));
     if (name == "pictures-zoomed") {
       s.pkg->composition->view_group = view;
       s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
@@ -696,7 +889,10 @@ TEST(SceneCorpus, PicturesOfNodes) {
       Seen out;
       const auto desc = w.describe(f, {1}, d);
       EXPECT_TRUE(desc) << messages(d);
-      if (desc)
+      if (desc && card)
+        for (const Draw2& x : desc->scene3->cards.at(0).content->draws)
+          if (x.picture) out.pictures.push_back(x);
+      if (desc && !card)
         for (const Draw2* x : desc->overlay[0]->draws)
           if (x->picture) out.pictures.push_back(*x);
       out.held = desc;
@@ -739,6 +935,44 @@ TEST(SceneCorpus, PicturesOfNodes) {
     // a pixel to the right is one up. The box is two wide and high.
     const Affine2d turned{0, 1, 2, 0, -1, 0};
     for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(waved[3].place[k], turned[k], 1e-12) << k;
+  }
+}
+
+// A card is a sheet of its own: what lies on it takes the picture of a node, or the light of a lamp, that does not lie on it
+// as if the two sheets lay on one another, wherever the card stands and whatever holds it (package.fbs SoftPicture).
+TEST(SceneCorpus, OnACardTheSceneLiesAsOnTheCard) {
+  Package s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, -9, 0}));
+  auto& nodes = s.pkg->composition->nodes;
+  const auto source = s.path(0, unit_square());
+  styled(s, source);
+  nodes[source]->part = S::Part::Source;
+  s.base(source, P::Translation, constant({1, 0.5, 0}));
+  const auto held = s.group();
+  s.base(held, P::Translation, constant({7, 0, 0}));
+  const auto card = s.group(held, S::Embedding::PlanarInWorld);
+  s.base(card, P::Translation, constant({0, 4, 1}));
+  s.tween(card, P::Rotation, span(0, 6), constant({1, 0, 0, 0}), constant({0.8, 0.6, 0, 0}));
+  const auto user = s.path(card, unit_square());
+  styled(s, user, 0);
+  s.base(user, P::Translation, constant({0.25, 0, 0}));
+  s.paint_with(user, true, s.soft_picture(source, {0.1, 0.1}));
+  span.finish(8);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("sheets", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (const std::int64_t f : {0, 3, 7}) {
+    const auto desc = w.describe(f, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const CardContent& c = *desc->scene3->cards.at(0).content;
+    ASSERT_EQ(c.draws.size(), 1u);
+    ASSERT_TRUE(c.draws[0].picture);
+    EXPECT_EQ(c.draws[0].picture->place, (Affine2d{1, 0, 0, 1, 0.75, 0.5}));
   }
 }
 
@@ -830,9 +1064,247 @@ TEST(SceneCorpus, AGlyphThatChooses) {
   expect_same("glyph-choice", *built);
 }
 
+TEST(SceneCorpus, ObjectsThatChangeTheirShape) {
+  // An object that becomes a triangle, from halfway through it a ring by an arc, and then its own square again, its
+  // drawings with looks of their own, trimmed, moving and warped before; painted by a gradient over its box; a letter
+  // that becomes the triangle and comes back; a dot on the object's box, one on the box of its square alone; and a
+  // group that holds another change and moves.
+  Package s;
+  const auto square = eval::test::unit_square();
+  const auto tri = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 2, 0, 1, 2}));
+  const auto ring = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close, V::MoveTo,
+                                                     V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                                    {-2, -2, 2, -2, 2, 2, -2, 2, -1, -1, 1, -1, 1, 1, -1, 1}));
+  for (const auto n : {tri, ring}) s.base(n, P::Visible, constant({0}));
+  std::vector<std::uint32_t> spans;
+  const auto span = [&](std::int64_t from, std::int64_t length) {
+    const auto iv = s.frames(length);
+    spans.push_back(from ? s.seq({s.frames(from), iv}) : iv);
+    return iv;
+  };
+  const auto progress = [&](std::uint32_t iv) {
+    const auto t = tracker(s);
+    s.tween(t, P::Value, iv, constant({0, 0}), constant({1, 0}));
+    return read(s, t, C::Property, 0, P::Value);
+  };
+  const E zero = s.b.constant(0);
+  const auto straight = [&](E a) { return std::vector<E>{1.0 - a, zero, zero, 1.0 - a, a, zero, zero, a}; };
+  const auto one = span(3, 8), two = span(7, 6), home = span(15, 4), letters = span(4, 6);
+  const E a = progress(one), b = progress(two), c = progress(home), l = progress(letters);
+  // By an arc of a quarter turn: c1 = (1 - e^(i b pi/2)) / (1 - i).
+  const E co = cos(b * (std::numbers::pi / 2)), si = sin(b * (std::numbers::pi / 2));
+  const E re = (1.0 - co + si) * 0.5, im = (1.0 - co - si) * 0.5;
+  const std::vector<E> arc = {1.0 - re, zero, zero, 1.0 - re, re, zero, zero, re, -im, zero, zero, -im, im, zero, zero, im};
+  const auto node = std::uint32_t(s.pkg->composition->nodes.size());
+  std::vector<S::PathSourceUnion> k(1);
+  S::PathResourceT own;
+  own.data = std::make_unique<S::ResourceRef>(s.ref(square));
+  k[0].Set(std::move(own));
+  k.push_back(s.captured({node, 1}, {tri}, one, straight(a)));
+  k.push_back(s.captured({node, 2}, {ring}, two, arc));
+  k.push_back(s.captured({node, 3}, {node, 1}, home, straight(c)));
+  s.path_switch(0, std::move(k));
+  styled(s, node);
+  s.base(node, P::Choice, constant({1}));
+  auto& alternates = s.pkg->composition->nodes[node]->kind.AsPath2D()->source.AsPathSwitch()->alternates;
+  for (const std::size_t x : {2, 3}) {
+    alternates[x]->look = std::make_unique<S::PathLookT>();
+    alternates[x]->look->fill_rule = S::FillRule::EvenOdd;
+    alternates[x]->look->join = x == 2 ? S::LineJoin::Round : S::LineJoin::Miter;
+  }
+  alternates[3]->look->dash = std::make_unique<S::DashT>();
+  alternates[3]->look->dash->count = 7;
+  s.tween(node, P::TrimEnd, span(9, 8), constant({0.6}), constant({1}));
+  s.tween(node, P::Translation, span(0, 24), constant({-2, 0, 0}), constant({2, 1, 0}));
+  {
+    S::WarpClipT w;
+    w.map = std::make_unique<S::ExprRefT>();
+    w.map->outputs = {(s.b.param(1) + s.b.param(0) * s.b.param(2) * 0.3).id, s.b.param(2).id};
+    S::ClipContentUnion u;
+    u.Set(std::move(w));
+    s.clip(node, P::Geometry, span(1, 2), std::move(u));
+  }
+  const auto choose = [&](std::uint32_t n, std::int64_t frame, double choice) {
+    s.tween(n, P::Choice, span(frame, 0), eval::test::from_current(), constant({choice}));
+  };
+  for (const auto& [frame, choice] : {std::pair{3, 2.0}, std::pair{7, 3.0}, std::pair{15, 4.0}, std::pair{19, 1.0}})
+    choose(node, frame, choice);
+  s.paint_with(node, true, s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0}),
+               S::PaintUnit::Box);
+  eval::test::HandEquation h = eval::test::three_items(s, true);
+  s.base(h.node, P::Translation, constant({0, -2, 0}));
+  auto& glyph = *s.pkg->composition->nodes[h.glyphs[1]]->kind.AsGlyph();
+  glyph.outlines.push_back(std::make_unique<S::PathAlternateT>());
+  glyph.outlines[0]->source = s.captured({h.glyphs[1], 0}, {tri}, letters, straight(l));
+  choose(h.glyphs[1], 4, 1);
+  choose(h.glyphs[1], 12, 0);
+  for (const std::uint32_t drawing : {eval::kAnyDrawing, 1u}) {
+    const auto dot = s.path(0, square);
+    styled(s, dot);
+    const E x = read(s, node, C::PointsBox, 3);
+    s.pkg->composition->reads.back()->drawing = drawing;
+    s.base(dot, P::Translation, expr({x.id, s.b.constant(3).id, zero.id}));
+    s.base(dot, P::Scale, constant({0.1, 0.1, 1}));
+  }
+  const auto g = s.group();
+  s.tween(g, P::Angle, span(2, 20), constant({0}), constant({1}));
+  const auto between = s.mixture(g, tri, ring, one);
+  styled(s, between);
+  s.tween(between, P::Value, one, constant({0, 0}), constant({1, 0}));
+  spans.push_back(s.frames(24));
+  s.t().root = s.par(spans);
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  expect_same("changes-of-shape", *built);
+}
+
+/// A plot with a pole whose shape changes from frame 3 to 7 (a line, and back at 9), and one that a line becomes then,
+/// beside one whose fill goes over those frames, at rest or under a group that moves: each is cut to the view where its own
+/// drawing is drawn without a fill, and whole while the change runs. Every frame equals the evaluator's in every order, so
+/// no record, cut or picture of one instant stays for another; with a view group too, where the deep zoom's form writes what
+/// a whole plot draws from points near the frame.
+TEST(SceneCorpus, APlotIsCutToTheViewOnlyWhileItStandsAtRest) {
+  for (const auto& [name, moving, camera] : {std::tuple{"plots-at-rest", false, false}, std::tuple{"plots-moved", true, false},
+                                             std::tuple{"plots-under-a-camera", true, true}}) {
+    SCOPED_TRACE(name);
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (camera) s.pkg->composition->view_group = view;
+    if (moving) s.tween(view, P::Translation, span(0, 14), constant({0, 0, 0}), constant({1, 2, 0}));
+    const E t = s.b.param(0), zero = s.b.constant(0);
+    const auto line = s.path(view, eval::test::path_data({V::MoveTo, V::LineTo}, {-1, 0, 1, 1}));
+    s.base(line, P::Visible, constant({0}));
+    const auto during = span(3, 4);
+    const auto pole = [&] {
+      S::ParametricCurveT c;
+      c.x = t.id, c.y = (1.0 / t).id, c.t_min = -4, c.t_max = 4;
+      S::PathSourceUnion u;
+      u.Set(std::move(c));
+      return u;
+    };
+    const auto choose = [&](std::uint32_t n, std::int64_t frame, double choice) {
+      s.tween(n, P::Choice, span(frame, 0), constant({choice}), constant({choice}));
+    };
+    for (const bool into : {false, true}) {
+      const auto n = std::uint32_t(s.pkg->composition->nodes.size());
+      const E a = read(s, n, C::Property, 0, P::Value);
+      std::vector<S::PathSourceUnion> k;
+      k.push_back(pole());
+      const Package::End plot{n, 1}, other{line};
+      k.push_back(s.captured(into ? other : plot, into ? plot : other, during, {1.0 - a, zero, zero, 1.0 - a, a, zero, zero, a}));
+      s.path_switch(view, std::move(k));
+      styled(s, n, 0.03, 0);
+      s.tween(n, P::Value, during, constant({0, 0}), constant({1, 0}));
+      s.base(n, P::Choice, constant({into ? 0.0 : 1.0}));
+      choose(n, 3, 2);
+      choose(n, into ? 7 : 9, 1);
+    }
+    const auto filled = s.curve(view, t, 1.0 / t, 0.0, 4);
+    styled(s, filled, 0.03, 0);
+    s.tween(filled, P::FillOpacity, during, constant({0.5}), constant({0}));
+    span.finish(14);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker forth(o), back(o);
+    const auto reach = [&](Worker& w, std::int64_t f) {  // of each draw's points, the farthest
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<float> out;
+      for (const Draw2* x : desc->overlay[0]->draws) {
+        out.push_back(0);
+        for (const Vec2& p : x->geometry.path->points) out.back() = std::max(out.back(), std::fabs(p[1]));
+      }
+      return out;
+    };
+    std::vector<std::vector<float>> at(14);
+    for (std::int64_t f = 0; f < 14; ++f) at[std::size_t(f)] = reach(forth, f);
+    for (std::int64_t f = 13; f >= 0; --f) EXPECT_EQ(reach(back, f), at[std::size_t(f)]) << f;
+    if (camera) continue;
+    const auto cut = [](float y) { return y < 2000; };
+    for (std::size_t f = 0; f < 14; ++f) {
+      SCOPED_TRACE(f);
+      // In paint order: the one that becomes a line, the one a line becomes from frame 3 on, and the filled one's draws.
+      ASSERT_GE(at[f].size(), f < 3 ? 2u : 3u);
+      if (f < 3 || f >= 9) EXPECT_TRUE(cut(at[f][0]));
+      if (f > 3 && f < 7) EXPECT_FALSE(cut(at[f][0]) || cut(at[f][1]));
+      if (f >= 7) EXPECT_TRUE(cut(at[f][1]));
+      EXPECT_EQ(cut(at[f].back()), f < 3 || f >= 7);
+    }
+  }
+}
+
+TEST(SceneCorpus, AClipAndWhatAPictureIsOfThatChangeTheirShape) {
+  // A clip and a square, each of which becomes a ring, drawn by a rule of its own; and the blurred picture of the square,
+  // which shows it as it is drawn there, that rule with it.
+  Package s;
+  Spans span{s, {}};
+  const auto ring = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close, V::MoveTo,
+                                                     V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                                    {-2, -2, 2, -2, 2, 2, -2, 2, -1, -1, 1, -1, 1, 1, -1, 1}));
+  s.base(ring, P::Visible, constant({0}));
+  const auto now = span(4, 0), change = span(4, 8);
+  const auto changing = [&](std::uint32_t parent) {
+    const auto n = std::uint32_t(s.pkg->composition->nodes.size());
+    const E a = read(s, n, C::Property, 0, P::Value), zero = s.b.constant(0);
+    std::vector<S::PathSourceUnion> k(1);
+    S::PathResourceT own;
+    own.data = std::make_unique<S::ResourceRef>(s.ref(eval::test::unit_square()));
+    k[0].Set(std::move(own));
+    k.push_back(s.captured({n, 1}, {ring}, change, {1.0 - a, zero, zero, 1.0 - a, a, zero, zero, a}));
+    s.path_switch(parent, std::move(k));
+    auto& look = s.pkg->composition->nodes[n]->kind.AsPath2D()->source.AsPathSwitch()->alternates[1]->look;
+    look = std::make_unique<S::PathLookT>();
+    look->fill_rule = S::FillRule::EvenOdd;
+    look->join = S::LineJoin::Round;
+    styled(s, n);
+    s.base(n, P::Choice, constant({1}));
+    s.tween(n, P::Choice, now, eval::test::from_current(), constant({2}));
+    s.tween(n, P::Value, change, constant({0, 0}), constant({1, 0}));
+    return n;
+  };
+  const auto g = s.group();
+  s.pkg->composition->nodes[changing(g)]->part = S::Part::Clip;
+  const auto shown = changing(g);
+  s.whole_picture(0, s.soft_picture(shown, {0.2, 0.1}), 0.5);
+  span.finish(16);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("changes-in-groups-and-pictures", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (const auto& [frame, changed] : {std::pair{3, false}, std::pair{4, true}, std::pair{15, true}}) {
+    SCOPED_TRACE(frame);
+    const auto desc = w.describe(frame, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const auto rule = changed ? S::FillRule::EvenOdd : S::FillRule::NonZero;
+    const auto join = changed ? S::LineJoin::Round : S::LineJoin::Miter;
+    std::size_t pictures = 0;
+    for (const Draw2* x : desc->overlay[0]->draws) {
+      if (!x->picture) {
+        EXPECT_EQ(x->fill_rule, x->stroke ? S::FillRule::NonZero : rule);
+        continue;
+      }
+      ++pictures;
+      const auto& draws = x->picture->soft->content->draws;
+      ASSERT_EQ(draws.size(), 2u);
+      EXPECT_EQ(draws[0].fill_rule, rule);
+      ASSERT_TRUE(draws[1].stroke);
+      EXPECT_EQ(draws[1].stroke->join, join);
+    }
+    EXPECT_EQ(pictures, 1u);
+  }
+}
+
 TEST(SceneCorpus, UnderAZoomingViewGroup) {
   // view_group_scene.h's content (a moving path, a trimmed and dashed path, a curve cut to the
-  // view, a moving warp, a morph with its style, glyphs, a box read in the group's frame) under a
+  // view, a moving warp, a change of shape, glyphs, a box read in the group's frame) under a
   // view group that zooms and pans: every overlay draw carries its scene map; and a lattice.
   Package s;
   const auto view = s.group();
@@ -1927,6 +2399,8 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   s.mesh(0);
   const auto shy = s.mesh(0);
   s.pkg->composition->nodes[shy]->kind.AsSurface()->casts_shadows = false;
+  const auto pair = s.group();
+  s.mesh(pair), s.mesh(pair);
   const auto carrier = s.group();
   s.tween(carrier, P::Translation, span(2, 8), constant({0, 0, 1}), constant({1, 2, 3}));
   const auto panel = s.light(carrier, S::LightKind::Rectangle);
@@ -1934,8 +2408,18 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   l.width = 2, l.height = 1, l.two_sided = true;
   s.base(panel, P::Power, constant({900}));
   s.tween(panel, P::LightColor, span(6, 6), constant({1, 1, 1}), constant({0, 0, 0}));  // out
+  const auto shade = s.group(carrier);  // a ball in a thing of its own, which goes along and opens its cone
+  s.mesh(shade);
+  const auto bulb = s.light(carrier, S::LightKind::Ball);
+  s.pkg->composition->nodes[bulb]->kind.AsLight()->stands_in = shade;
+  s.base(bulb, P::Power, constant({400})), s.base(bulb, P::LampRadius, constant({0.05}));
+  s.tween(bulb, P::ConeAngle, span(4, 6), constant({0.5}), constant({6.283185307179586}));
   const auto sun = s.light();
   s.pkg->composition->nodes[sun]->kind.AsLight()->angular_size = 0.2;
+  auto lit = std::make_unique<S::ThingsT>(), casts = std::make_unique<S::ThingsT>();  // each lamp for some of them
+  lit->only = {pair, shy}, casts->but = {pair};
+  s.pkg->composition->nodes[panel]->kind.AsLight()->lights = std::move(lit);
+  s.pkg->composition->nodes[sun]->kind.AsLight()->casts = std::move(casts);
   s.tween(sun, P::Rotation, span(8, 8), constant({1, 0, 0, 0}), constant({0.92388, 0.38268, 0, 0}));
   const auto sky = s.light(0, S::LightKind::Sky);
   s.base(sky, P::LightColor, constant({0.1, 0.2, 0.6}));
@@ -1953,6 +2437,74 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("lamps", *built);
+}
+
+// The frames of `--light all` (WorkerOptions::all_light) have no fill, and are checked as such.
+TEST(SceneCorpus, AllTheLightWithoutAFillThatTheSnapshotHas) {
+  Package s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  s.tween(s.mesh(0), P::Translation, span(2, 6), constant({0, 0, 0}), constant({1, 0, 0}));
+  s.base(s.light(), P::Illuminance, constant({2}));
+  s.base(s.light(0, S::LightKind::Sky), P::Illuminance, constant({1}));
+  const auto fill = s.light(0, S::LightKind::Fill);
+  s.tween(fill, P::Illuminance, span(4, 6), constant({0.3}), constant({0.6}));  // which moves alone in the last frames
+  span.finish(12);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  for (const std::uint32_t steps : {1u, 2u, 8u}) {
+    VerifyMode m{"all-light-s" + std::to_string(steps), {steps}};
+    m.all_light = true;
+    const auto r = verify(built->file, m, 0, 14, d);
+    ASSERT_TRUE(r) << messages(d);
+    EXPECT_TRUE(clean(*r)) << (r->examples.empty() ? "" : r->examples[0]);
+    WorkerOptions all;
+    all.all_light = true;
+    const SelfCheckAs on(true);  // and as a worker checks its own frames
+    const auto lit = Worker(o, all).describe(3, {steps}, d), plain = Worker(o).describe(3, {steps}, d);
+    ASSERT_TRUE(lit && plain) << messages(d);
+    EXPECT_TRUE(lit->scene3->fill.dark());
+    EXPECT_FALSE(plain->scene3->fill.dark());
+    EXPECT_FALSE(lit->scene3->sky.dark());
+  }
+}
+
+// Suns with an automatic fill beside them have a little daylight from all round (frame_light.h's kDaylight): with all the light as a sky, even
+// all round. Beside a fill that the author states there is none.
+TEST(SceneCorpus, DaylightIsASkyWithAllTheLight) {
+  for (const bool stated : {false, true}) {
+    Package s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.mesh(0);
+    s.base(s.light(), P::Illuminance, constant({8}));
+    const auto fill = s.light(0, S::LightKind::Fill);
+    S::LightT& l = *s.pkg->composition->nodes[fill]->kind.AsLight();
+    l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0, 0, 0), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
+    s.base(fill, P::Illuminance, constant({.5}));
+    if (stated) s.base(s.light(0, S::LightKind::Fill), P::Illuminance, constant({2}));
+    s.t().root = s.frames(1);
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    WorkerOptions all;
+    all.all_light = true;
+    const SelfCheckAs on(true);
+    const auto lit = Worker(o, all).describe(0, {1}, d);
+    ASSERT_TRUE(lit) << messages(d);
+    EXPECT_TRUE(lit->scene3->fill.dark());
+    ASSERT_EQ(lit->scene3->sky.dark(), stated);
+    if (stated) continue;
+    const SkyValue& sky = lit->scene3->sky.at(0);
+    const auto light = ir::to_light(eval::kDaylightColor);
+    for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(sky.overhead[k], eval::kDaylight * 8 / std::numbers::pi * .5 * light[k], 1e-6);
+    EXPECT_EQ(sky.horizon, sky.overhead);
+    EXPECT_EQ(sky.ground, sky.overhead);
+  }
 }
 
 TEST(SceneCorpus, LayoutPosesAndTravels) {

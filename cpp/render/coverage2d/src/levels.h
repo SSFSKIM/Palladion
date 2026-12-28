@@ -136,11 +136,13 @@ class PixelWalk {
   // Coverage in 2^-16 and its four point bits, for a simple pixel; the samples
   // for a complex one.
   void area(const WalkPaint& p, uint32_t cov, unsigned bits) {
+    if (p.entity == kNobody) return;  // no colour: what lies below isn't even cut by it
     Level& at = levels_.back();
     if (cov) at.simple = put(p.blend, at.simple, scale(p.color, cov));
     points(p, bits);
   }
   void samples(const WalkPaint& p, uint64_t mask) {
+    if (p.entity == kNobody) return;  // no colour: what lies below isn't even cut by it
     levels_.back().fr.apply(mask, p.color, p.blend);
     unsigned bits = 0;
     for (int j = 0; j < 4; ++j) bits |= unsigned((mask >> points_[size_t(j)]) & 1) << j;
@@ -189,7 +191,7 @@ class PixelWalk {
     }
     if (!BLEND_KEEPS(end.blend))
       for (size_t j = 0; j < 4; ++j) lets(below.keep[j], end.blend, 1.f - (1.f - top.keep[j]) * let[j] * end.opacity);
-    if (top.entity != kNobody && let[0] != 0) below.entity = top.entity;
+    if (top.entity != kNobody && std::ranges::any_of(let, [](float x) { return x != 0; })) below.entity = top.entity;
     levels_.resize(levels_.size() - 1 - masked);
   }
 
@@ -224,7 +226,7 @@ class PixelWalk {
   }
   void points(const WalkPaint& p, unsigned bits) {
     Level& at = levels_.back();
-    if (bits & 1 && p.entity != kNobody) at.entity = p.entity;
+    if (bits && p.entity != kNobody) at.entity = p.entity;
     for (size_t j = 0; j < 4; ++j) {
       if ((bits >> j) & 1) lets(at.keep[j], p.blend, p.keep[j]);
     }

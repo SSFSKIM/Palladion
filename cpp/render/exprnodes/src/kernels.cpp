@@ -10,8 +10,8 @@
 namespace palladion::render::exprnodes {
 
 namespace {
-// ExprPush's four words after the five pointers, and the entry finding its surface (bind.py's chunkUnit, for one pass).
-constexpr char kMslChunkWords[] = "    uint unit_base;\n    uint unit_end;\n    uint first;\n    uint count;\n";
+// ExprPush's address and four words after the five pointers, and the entry finding its surface (bind.py's chunkUnit, for one pass).
+constexpr char kMslChunkWords[] = "    ulong textures;\n    uint unit_base;\n    uint unit_end;\n    uint first;\n    uint count;\n";
 constexpr char kMslChunkEntry[] =
     "(uint3 pld_grp [[threadgroup_position_in_grid]], uint3 pld_lt [[thread_position_in_threadgroup]], "
     "PldExprGroup constant* pld_push [[buffer(0)]]) {\n"
@@ -20,20 +20,24 @@ constexpr char kMslChunkEntry[] =
     "    uint pld_at = pld_push->first;\n"
     "    for (uint pld_n = pld_push->count; pld_n > 1u;) {\n"
     "        uint pld_half = pld_n / 2u;\n"
-    "        if (pld_push->job[(pld_at + pld_half) * 24u + 19u] <= pld_unit) { pld_at += pld_half; pld_n -= pld_half; }\n"
+    "        if (pld_push->job[(pld_at + pld_half) * 26u + 19u] <= pld_unit) { pld_at += pld_half; pld_n -= pld_half; }\n"
     "        else pld_n = pld_half;\n"
     "    }\n"
     "    PldExprGroup pld_own = *pld_push;\n"
-    "    pld_own.job += pld_at * 24u;\n"
+    "    pld_own.job += pld_at * 26u;\n"
     "    pld_own.leaves += pld_own.job[16];\n"
     "    pld_own.aux += pld_own.job[17];\n"
     "    pld_own.uv += pld_own.job[18];\n"
     "    thread const PldExprGroup* g = &pld_own;\n"
     "    pld_unit -= g->job[19];\n"
     "    uint3 gid = uint3((pld_unit % g->job[21]) * 64u + pld_lt.x, pld_unit / g->job[21], 0u);\n";
-static_assert(kFold == 32768 && expr::abi::kGroupSize == 64 && sizeof(Record) == 24 * 4 && offsetof(Record, leaves) == 16 * 4 &&
+// Where the kernel reads textures: those of its own surface (Record::textures).
+constexpr char kMslTextures[] =
+    "    texture2d<float, access::sample> device* g_textures = (texture2d<float, access::sample> device*)(pld_push->textures) + g->job[23];\n";
+static_assert(kFold == 32768 && expr::abi::kGroupSize == 64 && sizeof(Record) == 26 * 4 && offsetof(Record, leaves) == 16 * 4 &&
                   offsetof(Record, aux) == 17 * 4 && offsetof(Record, uv) == 18 * 4 && offsetof(Record, first) == 19 * 4 &&
-                  offsetof(Record, main) == 21 * 4 && offsetof(Record, seam) == 22 * 4,
+                  offsetof(Record, main) == 21 * 4 && offsetof(Record, seam) == 22 * 4 && offsetof(Record, textures) == 23 * 4 &&
+                  offsetof(Record, first_folds) == 24 * 4 && offsetof(Record, folds) == 25 * 4,
               "kMslChunkEntry's literals, and bind.py's");
 
 std::string replace_once(std::string text, const std::string& old, const std::string& with) {
@@ -62,7 +66,7 @@ std::string kernel_msl(const expr::Lowered& lowered, const expr::EmitOptions& op
   std::string s = expr::emit_msl(lowered, options);
   s = replace_once(std::move(s), "    device uint* out;\n};\n", "    device uint* out;\n" + std::string(kMslChunkWords) + "};\n");
   s = replace_once(std::move(s), "(uint3 gid [[thread_position_in_grid]], PldExprGroup constant* g [[buffer(0)]]) {\n",
-                   std::string(kMslChunkEntry));
+                   std::string(kMslChunkEntry) + (lowered.textures ? kMslTextures : ""));
   return "#pragma METAL fp contract(off)\n" + s;
 }
 

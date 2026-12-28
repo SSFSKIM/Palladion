@@ -2,7 +2,7 @@
 //
 //   pld-scene verify <package> [--all-modes | --steps n [--order in|shuffled|random] [--every-step]
 //                    [--no-shortcut] [--threads n [--deal blocks|interleaved|claimed]]
-//                    [--memo-cap n | --no-memo] [--empty-memos]] [--frames a:b]
+//                    [--memo-cap n | --no-memo] [--empty-memos] [--all-light]] [--frames a:b]
 //       Every frame's description against the snapshot of a second evaluator, byte for byte, and
 //       the two key partitions, on one worker or one per thread. Exits 0 when every run has
 //       differing 0, refused_one_side 0, merged 0, runs_differing 0; a split (a lost reuse, never a
@@ -59,7 +59,7 @@
 //                      [--no-memo] [--no-formulas] [--no-gate] [--counts] [--digests <file>]
 //       Describing alone, for a profiler: the frames dealt to the threads in blocks of k (1) as each comes
 //       free, as the frame loop deals them; what a frame cost by part, and with --digests a line per frame,
-//       its digest and the hash of its snapshot's bytes (untimed). --hold n keeps the last n descriptions, as the
+//       its digest and the hash of its snapshot's bytes, where one can have it (untimed). --hold n keeps the last n descriptions, as the
 //       loop's window does: a thread that has described a frame reads one described half a window before, record by
 //       record and point by point, and lets go of the one a window before, each made on any thread; what each cost
 //       is printed apart. (describe_cmd, below)
@@ -124,7 +124,7 @@ Args parse(int argc, char** argv) {
     if (s.rfind("--", 0) == 0) {
       const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut" || s == "--no-memo" ||
                         s == "--empty-memos" || s == "--no-stretch" || s == "--production-only" || s == "--no-formulas" || s == "--counts" ||
-                        s == "--no-gate";
+                        s == "--no-gate" || s == "--all-light";
       a.opt[s] = flag || i + 1 >= argc ? "" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -302,12 +302,13 @@ int verify(const Args& a) {
     m.memo_cap = std::uint32_t(std::stoul(a.get("--memo-cap", "0")));
     m.memos = !a.has("--no-memo");
     m.empty_memos = a.has("--empty-memos");
+    m.all_light = a.has("--all-light");
     m.name = order + "-s" + std::to_string(m.shutter.steps) +
              (m.shutter.angle != 360 ? "-a" + std::to_string(m.shutter.angle) : "") + (m.every_step_varies ? "-every-step" : "") +
              (m.shortcut ? "" : "-no-shortcut") +
              (m.threads > 1 ? "-threads" + std::to_string(m.threads) + "-" + deal : "") +
              (!m.memos ? "-no-memo" : m.memo_cap ? "-memo" + std::to_string(m.memo_cap) : "") +
-             (m.empty_memos ? "-emptied" : "");
+             (m.empty_memos ? "-emptied" : "") + (m.all_light ? "-all-light" : "");
     modes.push_back(m);
   }
   const auto [first, last] = frames_of(a);
@@ -2201,10 +2202,14 @@ int describe_cmd(const Args& a) {
             reading[k] += std::chrono::duration<double, std::milli>(a2 - a1).count();
             letting_go[k] += std::chrono::duration<double, std::milli>(Clock::now() - a3).count();
           }
-          if (!digests.empty())
-            lines[std::size_t(f - first)] =
-                std::to_string(f) + (desc ? " " + hex(desc->digest) + " " + hex(ir::blake3(scene::to_snapshot(*desc)))
-                                          : " refused " + messages(x));
+          if (!digests.empty()) {
+            std::string bytes = " none";  // of what no snapshot has
+            try {
+              if (desc) bytes = " " + hex(ir::blake3(scene::to_snapshot(*desc)));
+            } catch (const std::invalid_argument&) {
+            }
+            lines[std::size_t(f - first)] = std::to_string(f) + (desc ? " " + hex(desc->digest) + bytes : " refused " + messages(x));
+          }
         }
       }
       busy[k] = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();

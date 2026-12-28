@@ -6,19 +6,38 @@
 #define LAYER_PITCH 22  // LAYER_TILE and a border on each side
 #define LAYER_NEAR 16   // of 65535, a quarter of a 10-bit step: how far apart the values of LAYER_ONE are
 #define LAYER_CURVE 40  // and how far off those of LAYER_EIGHTH: the overlay's halves alone are off by 16
+// The nine values of LAYER_EIGHTH are fitted to the tile's cells, borders and all: what the LAYER_PITCH cells of a row, from
+// the first border's on, count for the value at cell 0, at 8 and at 16, by least squares, of 1 << LAYER_FIT_BITS. Read from
+// three cells alone, the halves' own steps would grow past LAYER_CURVE at the borders of most tiles of a bright gradient.
+#define LAYER_FIT_BITS 13
+#define LAYER_FIT_0 1425, 1263, 1110, 967, 832, 708, 592, 486, 388, 301, 222, 153, 92, 42, 0, -32, -56, -69, -74, -70, -56, -32
+#define LAYER_FIT_8 -486, -250, -37, 153, 319, 463, 583, 680, 754, 805, 833, 837, 819, 777, 712, 625, 513, 379, 222, 42, -162, -389
+#define LAYER_FIT_16 194, 88, 0, -69, -120, -153, -167, -162, -139, -97, -37, 42, 139, 254, 389, 541, 712, 902, 1110, 1337, 1582, 1846
 #define LAYER_STILL 1000.0f  // the square, over four channels, of how far apart cells are that show no edge
 // A tile's word: what it is, LAYER_OPAQUE, and from bit 4 the first of its words.
 #define LAYER_EMPTY 0
 #define LAYER_ONE 1
 #define LAYER_EIGHTH 2
 #define LAYER_FULL 3
+#define LAYER_PAIRS 4  // as LAYER_FULL, but its cells in blocks of 4 x 4
 #define LAYER_OPAQUE 8
 // What each takes, so that every one of them starts at a multiple of four.
 #define LAYER_ONE_WORDS 4
 #define LAYER_EIGHTH_WORDS 20
 #define LAYER_FULL_WORDS 488
+// LAYER_PAIRS after its least and span: LAYER_BLOCKS each way, whose last cells past the border repeat it. A block's four
+// words are two of its cells, the greater word first, and where between them each cell lies, four bits a cell. Of those with
+// a cell that lies elsewhere by more than LAYER_PAIR_OFF, the LAYER_MOST_CELLS that are off most keep their cells: the first
+// word is less than the second, which says where after the least and span the 16 of them are.
+#define LAYER_BLOCKS 6
+#define LAYER_PAIRS_WORDS 148  // before those
+#define LAYER_CELLS_WORDS 16
+#define LAYER_PAIR_OFF 771     // of 65535: three 255ths in one channel of one cell. A pixel is the mean of 2 to 8
+#define LAYER_MOST_CELLS 14
+#define LAYER_MOST_WORDS 372   // so a tile takes no more, whatever is in it
+#define LAYER_EDGE_WORDS 200   // what a tile with an edge is taken to need
 // The pack pass's report: a bump counter's four, then the tiles of each kind.
-#define LAYER_REPORT_WORDS 8
+#define LAYER_REPORT_WORDS 12
 
 // A layer's place in the paint table (PAINT_LAYER), binary32 unless said, then LAYER_PART_WORDS for each of its parts that
 // the frame can see, row after row.

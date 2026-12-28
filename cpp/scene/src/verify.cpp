@@ -121,7 +121,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   WorkerOptions worker_options;
   if (!mode.memos) worker_options.memo_entries = 0;
   else if (mode.memo_cap) worker_options.memo_entries = mode.memo_cap;
-  worker_options.formulas = mode.formulas;
+  worker_options.formulas = mode.formulas, worker_options.all_light = mode.all_light;
   const std::uint32_t lanes = std::max<std::uint32_t>(1, mode.threads);
   struct Lane {
     VerifyResult r;
@@ -160,13 +160,14 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       previous_frame = f;
       const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.shutter.steps) + " steps";
       ++r.oracle_frames;
-      if (!opened->impl().e->has_snapshots()) {  // no snapshot holds them: the same writer over full evaluations, nothing kept
+      if (!opened->impl().has_snapshots()) {  // no snapshot holds them: the same writer over full evaluations, nothing kept
         const auto whole = got ? worker.describe_oracle(f, mode.shutter) : nullptr;
         const std::string d = !got ? "refused\n" + messages(got_d) : !whole ? "refused by the oracle only" : detail::compare_with_oracle(*got, *whole);
         if (!d.empty()) ++r.differing, example(at + ": " + d);
         return;
       }
-      const auto want = oracle->snapshot(f, mode.shutter, want_d);
+      auto want = oracle->snapshot(f, mode.shutter, want_d);
+      if (mode.all_light && want) want = detail::with_all_light(*want, got.get());
       if (!got || !want) {
         if (!got != !want) {
           ++r.refused_one_side;

@@ -54,9 +54,54 @@ void earlierList(Harness& h) {
     h.completeAll();
 }
 
+// Two frames in flight whose recordings use the same bytes and the same image of the queue's memory (gpu.h): the second's
+// writes meet the first's reads and writes.
+void queueMemory(Harness& h) {
+    std::vector<std::shared_ptr<Recording>> keep;
+    for (int i = 0; i < 2; ++i) {
+        Builder b;
+        const uint32_t s = b.scratch(), x = b.texture(kTexStorage | kTexSampled, Format::RGBA8Unorm, 8, 8);
+        b.compute({{s, W, kStageCompute}});
+        b.compute({{s, R, kStageCompute}, {x, W, kStageCompute}});
+        b.render({{x, R, kStageFragment}});
+        auto f = h.admit();
+        keep.push_back(h.record(f, b.build()));
+        f->release();
+    }
+    for (const auto& r : keep) h.submit({{r, 0}});
+    h.completeAll();
+}
+
+// Slots of one graph in the same bytes, one after another (gpu.h, "Slots that share memory"): the second is written at a stage
+// that waits for nothing the first was read at. A barrier stands between them, so they share.
+void sharedMemory(Harness& h) {
+    Builder b;
+    const uint32_t s = b.scratch(1024), other = b.scratch(), t = b.scratch(1024);
+    b.compute({{s, W, kStageCompute}, {other, W, kStageCompute}});
+    b.render({{s, R, kStageFragment}});
+    b.compute({{other, R, kStageCompute}});
+    b.compute({{other, RW, kStageCompute}});
+    b.fill(t);
+    b.compute({{t, R, kStageCompute}});
+    auto f = h.admit();
+    auto r = h.record(f, b.build());
+    h.submit({{r, 0}});
+    h.completeAll();
+}
+
 }  // namespace
 
 std::string run(Mutation m) {
+    if (m == Mutation::SharedMemory) {
+        Config v = kVulkan, a = kMetal;
+        v.share = a.share = true;
+        return judge(v, m, sharedMemory) + judge(a, m, sharedMemory);
+    }
+    if (m == Mutation::QueueMemory) {
+        Config v = kVulkan, a = kMetal;
+        v.queue = a.queue = true;
+        return judge(v, m, queueMemory) + judge(a, m, queueMemory);
+    }
     const Scenario s = m == Mutation::InList ? inList : m == Mutation::EarlierList ? earlierList : nullptr;
     if (!s) return std::string("no witness here for the mutation ") + mutationName(m);
     constexpr int kRAW = int(sc::Violation::ReadAfterWrite);

@@ -111,7 +111,7 @@ std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> pac
           std::vector<eval::CutSeam> seams;  // the cut's, held with it across decide_rebase
           switch (n.geometry.kind) {
             case NodeGeometry::Kind::Path:
-              if (p.clipped_curve) {
+              if (p.clipped(n)) {
                 held = eval::drawn_path(e, m, i, map, &in.bounds, &seams);
                 in.path = held.get();
                 in.seams = seams;
@@ -142,7 +142,7 @@ std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> pac
           in.fill = fills;
           in.stroke = strokes;
           in.soft = n.paints && n.paints->edge ? n.paints->edge->widest() : 0;
-          in.reach = strokes ? eval::stroke_reach(e, n, i) : 0;
+          in.reach = strokes ? eval::stroke_reach(n, p.drawn(n)) : 0;
           in.frame_size = e.frame_size;
           in.form = form;
           return eval::decide_rebase(in);

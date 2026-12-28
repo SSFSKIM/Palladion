@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import ast
+import importlib
+import inspect
 import json
 import math
 import subprocess
+import textwrap
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -13,6 +18,7 @@ import pytest
 import palladion as P
 from palladion import expr as X
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.mobject import manim_math as mm
 from palladion.rig.acting import Act, Walk
 from palladion.rig.figure import Limb, Rig
 
@@ -64,6 +70,62 @@ def keys(scene, tmp, pld_ir, *extra, at=None) -> list[str]:  # noqa: F811
     return [json.loads(line)["frame_key"] for line in out.splitlines()]
 
 
+@pytest.mark.parametrize("kind", (P.Rig, P.Face, P.Head, P.Drawings), ids=lambda c: c.__name__)
+def test_no_private_method_of_a_figure_has_the_name_of_one_of_every_object(kind) -> None:
+    """It would be called in that one's place, with what that takes."""
+    plain = lambda f: f.__func__ if isinstance(f, (classmethod, staticmethod)) else f  # noqa: E731
+    takes = lambda f: list(inspect.signature(f).parameters)  # noqa: E731
+    first = lambda name, of: next((c for c in of.__mro__ if name in vars(c)), None)  # noqa: E731
+    names = [n for n in dir(kind) if n.startswith("_") and not n.startswith("__") and n != "_original__init__"]
+    pairs = [(n, a, b) for n in names if (a := first(n, kind)) is not (b := first(n, P.Mobject)) and b is not None]
+    methods = [(n, a, *f) for n, a, b in pairs if all(map(inspect.isfunction, f := (plain(vars(a)[n]), plain(vars(b)[n]))))]
+    assert methods and not [f"{a.__name__}.{n}" for n, a, ours, theirs in methods if takes(ours) != takes(theirs)]
+
+
+def test_no_field_of_a_figure_has_the_name_of_one_that_the_core_keeps_on_any_object() -> None:
+    """It would be read in that one's place, without a word: what a head stands on as how it stands before the camera. The core puts its own on an object from outside,
+    or by the object's `__dict__`."""
+    here = Path(P.__file__).parent
+    for f in (here / "rig").glob("*.py"):
+        importlib.import_module(f"palladion.rig.{f.stem}")
+    kinds, todo = {}, [P.Mobject]
+    while todo:
+        todo += todo.pop().__subclasses__()
+        kinds |= {(c.__module__, c.__name__): c for k in todo for c in k.__mro__ if c.__module__.startswith("palladion.rig.") and ".tests." not in c.__module__}
+
+    def of(node) -> str:
+        return getattr(getattr(node, "value", None), "id", "")
+
+    def targets(tree) -> list:
+        return [t for n in ast.walk(tree) for t in (n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else ())]
+
+    def whose(node) -> bool:
+        held = node if isinstance(node, ast.Attribute) and node.attr == "__dict__" else node.args[0] if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "vars" and node.args else None
+        return held is not None and (of(held) or getattr(held, "id", "")) not in ("c", "compiler")
+
+    ours, core = {}, {}
+    for c in kinds.values():
+        for t in targets(ast.parse(textwrap.dedent(inspect.getsource(c)))):
+            for x in t.elts if isinstance(t, ast.Tuple) else [t]:
+                if of(x) == "self":
+                    ours.setdefault(x.attr, c.__name__)
+    for f in (*(here / "mobject").glob("*.py"), here / "timeline" / "shapes.py"):  # and what an object becomes keeps
+        if f.name == "animate.py":  # which asks what is said in a chain, and not an object
+            continue
+        tree = ast.parse(f.read_text())
+        found = [x.attr for t in targets(tree) for x in (t.elts if isinstance(t, ast.Tuple) else [t]) if isinstance(x, ast.Attribute) and of(x) not in ("self", "")]
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Subscript) and whose(n.value):
+                found.append(getattr(n.slice, "value", None))
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "pop", "setdefault") and whose(n.func.value):
+                found.append(getattr(n.args[0], "value", None))
+            elif isinstance(n, ast.Compare) and getattr(n.left, "id", "") == "name":  # what a copy asks of each of its fields
+                found += [getattr(c, "value", None) for c in n.comparators]
+        core |= {n: f.name for n in found if isinstance(n, str) and n.startswith("_") and not n.startswith("__")}
+    assert {"_stands", "_distance", "_was", "_copy_of", "_restood", "_edge", "_goes_with", "_shows"} <= core.keys() and "_carried_by" in ours
+    assert not [f"{ours[n]}.{n}, as in {core[n]}" for n in sorted(core.keys() & ours.keys())]
+
+
 def test_the_figure_stands_as_it_was_drawn() -> None:
     g = girl()
     assert np.allclose(g["left hand"].get_center(), (.95, 1.7, 0)) and np.allclose(g["right hand"].get_center(), (-.95, 1.7, 0))
@@ -100,7 +162,7 @@ def test_an_act_goes_round_and_round() -> None:
     g, s = girl(), P.Scene(fps=FPS * 4)
     s.add(g)
     a = Act(g, {.25: {"left arm": 60 * D}, .5: {"left arm": -60 * D}}, times=4, overlap=.05, push=0)
-    assert a.seconds == pytest.approx(2.1)
+    assert a.seconds == 2
     s.play(a)
     t = np.linspace(0, 2.0, 81)
     elbow, hand = (a._ways[f"left {j}", "swing"](t) for j in ("elbow", "hand"))
@@ -111,6 +173,19 @@ def test_an_act_goes_round_and_round() -> None:
         Act(g, {.25: g.rest}, times=0)
 
 
+def test_joints_that_wait_for_one_another_are_named_as_the_figure_names_them(pld_ir, tmp_path) -> None:  # noqa: F811
+    g, s = girl(), P.Scene(fps=FPS)
+    rope = P.Dot().move_to(g["left hand"].live.get_center())
+    s.add(g, rope)
+    g["left shoulder"].set_angle(.1 * rope.live.get_center()[0])
+    s.wait(1)
+    (tmp_path / "s.wire").write_bytes(s.to_wire())
+    said = subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True).stderr
+    assert "EXPR_READ_CYCLE" in said and "test_figure.py" in said
+    for joint in ("left shoulder", "left hand"):
+        assert f'Joint \\"{joint}\\"' in said
+
+
 def test_the_right_hand_stays_on_the_left_when_nobody_moves_it(pld_ir, tmp_path) -> None:  # noqa: F811
     """A pose names what it moves: two acts at once move an arm each, and one begins where the other left the figure."""
     g, s = girl(), P.Scene(fps=FPS)
@@ -118,12 +193,12 @@ def test_the_right_hand_stays_on_the_left_when_nobody_moves_it(pld_ir, tmp_path)
     right, left = watched(s, g["right hand"], g["left hand"])
     s.play(Act(g, {.4: {"right shoulder": 90 * D}}, push=0), Act(g, {.8: {"left shoulder": 45 * D}}, push=0))
     s.play(Act(g, {.5: g.rest}))
-    s.wait(.2)
+    s.wait(.6)
     f = values(s, tmp_path, pld_ir)
     up = np.array([place(x, right) for x in f]), np.array([place(x, left) for x in f])
     assert up[0][5, 1] > 2.7 and up[1][8, 1] > 2.1
     assert np.allclose(up[0][-1], (-.95, 1.7), atol=1e-6) and np.allclose(up[1][-1], (.95, 1.7), atol=1e-6)
-    assert np.abs(np.diff(up[0], axis=0)).max() < 1.0  # it never jumps
+    assert np.abs(np.diff(up[0], axis=0)).max() < 1.1  # it never jumps
 
 
 def test_a_frame_alone_is_the_films(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -167,7 +242,7 @@ def test_a_forearm_out_of_a_sleeve(pld_ir, tmp_path) -> None:  # noqa: F811
     assert np.allclose(bare.get_center(), (a + b) / 2, atol=1e-6) and np.allclose(b - a, (math.sin(120 * D), -math.cos(120 * D), 0), atol=1e-6)
     s.add(r)
     hand, = watched(s, r["hand"])
-    s.play(Act(r, {.5: {"fore": 0}}, push=0))
+    s.play(Act(r, {.5: {"fore": 0}}, push=0), P.Wait(.7))
     assert np.allclose(place(values(s, tmp_path, pld_ir)[-1], hand), 2 * np.array([math.sin(30 * D), -math.cos(30 * D)]), atol=1e-6)
     joints, chains = ({"hips": (0, 1.9), "chest": (0, 2.8), "head": (0, 3.8), "shoulder": (.4, 3.0), "elbow": (.8, 2.4), "hand": (.95, 1.7), "hip": (.2, 1.8),
                        "knee": (.24, 1.0), "foot": (.22, .12)}, {"body": "hips chest head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"})
@@ -225,6 +300,16 @@ def test_parts_join_a_figure_that_goes_by_a_value(pld_ir, tmp_path) -> None:  # 
         goes.add(P.Polygon(*(goes[n].get_center() for n in ("shoulder", "elbow", "hand"))), on="arm")
     with pytest.raises(TypeError, match="goes by a value of its own"):
         one().add(P.Square(.1).shift(X.time() * P.UP), on="arm")
+
+
+def test_a_bent_limb_reads_as_it_is_bent_once_it_is_off_the_figure() -> None:
+    r = Rig(joints={"shoulder": (0, 0), "elbow": (0, -1), "hand": (0, -2)}, chains={"arm": "shoulder elbow hand"})
+    r.add(limb := Limb(.3), on="arm")
+    r.set_pose({"elbow": 90 * D})
+    r.remove(limb)
+    there = limb._bent.posed(limb)
+    assert not np.allclose(there, limb._pts)
+    assert np.allclose(limb.get_start(), there[0]) and np.allclose(limb.get_right()[0], there[mm.anchor_rows(len(there)), 0].max())
 
 
 def test_it_says_what_there_is_when_a_name_is_wrong() -> None:

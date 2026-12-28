@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
@@ -11,8 +12,11 @@
 
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/mapped_path.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
+#include "palladion/ir/named.h"
 
 namespace palladion::eval {
 
@@ -118,12 +122,35 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
   return ok ? std::string() : "is malformed (counts, or an index past its vertices)";
 }
 
+std::string shape_mesh_problem(std::span<const std::uint8_t> bytes) {
+  const auto* mesh = verified<S::ShapeMesh>(bytes);
+  if (!mesh) return "is not a ShapeMesh buffer";
+  const auto size = [](const auto* v) { return v ? std::size_t(v->size()) : std::size_t(0); };
+  const std::size_t points = mesh->points(), vertices = size(mesh->vertices()) ? size(mesh->vertices()) : points;
+  if (!points || !size(mesh->indices()) || size(mesh->indices()) % 3) return "has no points or no whole triangles";
+  const auto below = [&](const flatbuffers::Vector<std::uint32_t>* v, std::size_t n) { return !v || std::ranges::all_of(*v, [&](std::uint32_t k) { return k < n; }); };
+  if (!below(mesh->indices(), vertices)) return "has a triangle with a vertex that there is not";
+  if (!below(mesh->vertices(), points)) return "has a vertex of a point that there is not";
+  if (size(mesh->shares()) && (size(mesh->shares()) != vertices || !below(mesh->shares(), vertices))) return "says of its vertices what no vertices have";
+  if (size(mesh->numbers()) && size(mesh->numbers()) != points) return "has numbers for other points than there are";
+  if ((size(mesh->uvs()) && size(mesh->uvs()) != 2 * vertices) || (size(mesh->colors()) && size(mesh->colors()) != 3 * vertices && size(mesh->colors()) != 4 * vertices))
+    return "has coordinates or colours for other vertices than there are";
+  for (const auto* v : {mesh->uvs(), mesh->colors()})
+    if (v && !std::ranges::all_of(*v, [](float x) { return std::isfinite(x); })) return "has a coordinate or a colour that is not finite";
+  return {};
+}
+
 std::string image_data_problem(std::span<const std::uint8_t> bytes) {
   const auto* image = verified<S::ImageData>(bytes);
   if (!image) return "is not an ImageData buffer";
   if (image->halves()) return "holds linear light in 16-bit floats, which only a sky's picture is read as";
   if (image->numbers() || image->channels()) return "holds numbers, which are no colours";
   const std::uint64_t w = image->width(), h = image->height(), pixels = image->pixels() ? image->pixels()->size() : 0;
+  if (image->file()) {
+    if (image->pixels()) return "holds pixels and a file of them";
+    if (!w || !h || w > 65535 || h > 65535) return "is " + std::to_string(w) + " x " + std::to_string(h) + " pixels of a file";
+    return {};
+  }
   if (w == 0 || h == 0 || pixels == 0 || pixels / 4 / w != h || pixels != w * h * 4)
     return "holds " + std::to_string(pixels) + " bytes for " + std::to_string(w) + " x " + std::to_string(h) + " pixels of four";
   return {};
@@ -174,7 +201,9 @@ std::string form_picture_problem(const S::FormPiece& piece, std::span<const std:
 
 std::string image_numbers_problem(std::span<const std::uint8_t> bytes) {
   if (std::string p = image_data_problem(bytes); !p.empty()) return p;
-  const auto* pixels = flatbuffers::GetRoot<S::ImageData>(bytes.data())->pixels();
+  const auto* image = flatbuffers::GetRoot<S::ImageData>(bytes.data());
+  const auto* pixels = image->pixels();
+  if (!pixels) return image->opaque() ? "" : "has alpha; an image that is read as numbers has none, since a hole would be one too";
   for (std::uint32_t k = 3; k < pixels->size(); k += 4)
     if (pixels->Get(k) != 255) return "has alpha; an image that is read as numbers has none, since a hole would be one too";
   return {};
@@ -213,6 +242,22 @@ bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t cou
   return ok;
 }
 
+/// Whether a blob is one of those that the package names.
+static bool names(const S::ScenePackage& package, const S::BlobDigest& blob) {
+  const auto order = [](const S::BlobDigest& a, const S::BlobDigest& b) {
+    return a.algorithm() != b.algorithm() ? int(a.algorithm()) - int(b.algorithm()) : std::memcmp(a.bytes()->data(), b.bytes()->data(), 32);
+  };
+  const auto* all = package.blobs();
+  std::uint32_t low = 0, high = all ? all->size() : 0;
+  while (low < high) {  // which are sorted (ir/build.cpp)
+    const std::uint32_t mid = (low + high) / 2;
+    const int o = order(*all->Get(mid)->digest(), blob);
+    if (o == 0) return true;
+    (o < 0 ? low = mid + 1 : high = mid);
+  }
+  return false;
+}
+
 bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t count,
                               const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource,
                               ir::Diagnostics& diagnostics) {
@@ -235,36 +280,25 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       std::string p = ref == nullptr || ref->index() >= count ? std::string("is missing or out of range")
                                                               : problem(resource(ref->index()));
       if (!p.empty())
-        refuse((n.type_name() ? n.type_name()->str() : "node") + " (node " + std::to_string(i) + "): its " + what +
-               " resource " + p);
+        refuse(ir::named(n, i) + ": its " + what + " resource " + p);
     };
+    // A source of the node's own, or one of its alternates: as evaluation words it, the key in the name.
+    const auto source = [&](const auto& p, const std::string& kind, const std::string& which, const S::OutlineBake* bake) {
+      std::string why;
+      if (const auto* e = p.source_as_ExprPath()) why = expr_path_refusal(*e, count, resource);
+      if (const auto* l = p.source_as_LinearPath()) why = linear_path_refusal(*l, bake, count, resource);
+      if (const auto* m = p.source_as_MappedPath()) why = mapped_path_refusal(*m, count, resource);
+      if (!why.empty())
+        refuse(ir::named(n, i) + which + ": " + why);
+      if (const auto* r = p.source_as_PathResource()) check(r->data(), (kind + "path").c_str(), path_data_problem);
+      if (const auto* c = p.source_as_SampledCurve())
+        check(c->data(), (kind + "sampled function").c_str(), sampled_function_problem);
+    };
+    if (const auto* alternates = alternates_of(n))
+      for (std::uint32_t k = 0; k < alternates->size(); ++k)
+        source(*alternates->Get(k), "alternate ", "'s alternate " + std::to_string(k + 1), outline_bake(package, i, k));
     if (const S::Path2D* path = n.kind_as_Path2D()) {
-      if (const auto* r = path->source_as_PathResource()) check(r->data(), "path", path_data_problem);
-      if (const auto* e = path->source_as_ExprPath())  // as evaluation words it (expr_path.h), the key in the name
-        if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
-          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
-                 " (node " + std::to_string(i) + "): " + why);
-      const auto linear = [&](const S::LinearPath* l, const std::string& which) {
-        if (!l) return;
-        if (auto why = linear_path_refusal(*l, count, resource); !why.empty())
-          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
-                 " (node " + std::to_string(i) + ")" + which + ": " + why);
-      };
-      linear(path->source_as_LinearPath(), "");
-      if (const auto* s = path->source_as_PathSwitch(); s && s->alternates())
-        for (std::uint32_t k = 0; k < s->alternates()->size(); ++k) {
-          const S::PathAlternate& a = *s->alternates()->Get(k);
-          const std::string which = "'s alternate " + std::to_string(k + 1);
-          linear(a.source_as_LinearPath(), which);
-          if (const auto* e = a.source_as_ExprPath())
-            if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
-              refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
-                     " (node " + std::to_string(i) + ")" + which + ": " + why);
-          if (const auto* r = a.source_as_PathResource()) check(r->data(), "alternate path", path_data_problem);
-          if (const auto* c = a.source_as_SampledCurve())
-            check(c->data(), "alternate sampled function", sampled_function_problem);
-        }
-      if (const auto* c = path->source_as_SampledCurve()) check(c->data(), "sampled function", sampled_function_problem);
+      source(*path, "", "", nullptr);
       if (const auto* c = path->source_as_PathChoice(); c && c->alternates()) {  // a redraw slot's (C3's redraw floor)
         if (alternate_ok.empty()) alternate_ok.assign(count, 0);
         for (const S::PathAlt* a : *c->alternates()) {
@@ -279,8 +313,17 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       }
     } else if (const S::Surface* s = n.kind_as_Surface()) {
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
+      if (const auto* m = s->source_as_SampledMesh()) check(m->mesh(), "mesh", shape_mesh_problem);
+      if (const auto* m = s->source_as_SkinnedMesh()) (m->mesh() ? check(m->mesh(), "mesh", shape_mesh_problem) : void()), check(m->skin(), "skin", skin_data_problem);
+    } else if (const S::Rig* rig = n.kind_as_Rig()) {
+      check(rig->program(), "program", rig_program_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
-      if (image->footage() == 0xFFFFFFFFu) check(image->data(), "image", image_data_problem);
+      if (image->footage() == 0xFFFFFFFFu) {
+        check(image->data(), "image", image_data_problem);
+        const auto* data = image->data() && image->data()->index() < count ? verified<S::ImageData>(resource(image->data()->index())) : nullptr;
+        if (data && data->file() && !names(package, *data->file()))
+          refuse((n.type_name() ? n.type_name()->str() : "ImagePaint") + " (node " + std::to_string(i) + "): its picture's file is not in the package's blob table");
+      }
     } else if (const S::Light* light = n.kind_as_Light(); light && light->picture()) {
       const std::uint32_t at = light->picture()->index();
       if (const std::string p = at < count ? sky_picture_problem(resource(at)) : "is out of range";
@@ -324,7 +367,10 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       check(shader->source(), "shader source", shader_source_problem);
       if (shader->textures())
         for (const S::ShaderTexture* t : *shader->textures())
-          if (t->image()) check(t->image(), "image", image_data_problem);
+          if (t->image()) check(t->image(), "image", [](std::span<const std::uint8_t> bytes) {
+            std::string p = image_data_problem(bytes);
+            return p.empty() && flatbuffers::GetRoot<S::ImageData>(bytes.data())->file() ? std::string("is a file, which an ImagePaint alone has") : p;
+          });
     }
   }
   return ok;

@@ -92,6 +92,9 @@ struct PortDecl {
   bool optional = false;
   /// A Data port that reads a rendered image at another raster; T6 then wants a render-to-texture kind on the edge.
   bool resampled = false;
+  /// Of a Data port whose kernel reads whole textures, at places that it chooses: it takes a table as well (Records), which a
+  /// texture of an extent of its own is that comes with smaller copies of itself, as a shown view's (render/pictures/map.h).
+  bool tables = false;
   /// Reads products of other frames, each element at a stated offset in frames (never zero, B19). A frame outside the
   /// scene's own frame range has no product: the element is then absent, whatever range a job asks for.
   bool other_frames = false;
@@ -106,6 +109,9 @@ struct PortDecl {
   /// element's ids is refused when it is lowered, and on the Step axis an undeclared element's ids are bound to nothing.
   /// A port that reads other frames reads no ids (they are frame-local) and declares none but `All`.
   IdsRead ids_reads = IdsRead::All;
+  /// What it reads follows from the node's parameters and only says who makes it: it never enters the node's hash. Two nodes
+  /// of one hash are the same bytes, whether what they need of it comes through the port or from elsewhere.
+  bool derived = false;
 };
 
 /// The input types a node's kind computes its output type from: per port, per element, the producer's type (none for

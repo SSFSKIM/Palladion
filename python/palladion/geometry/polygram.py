@@ -266,9 +266,9 @@ class Rectangle(Polygon):
                  **kwargs):
         # `mark_paths_closed` and `close_new_points` are taken and unused, as in Manim.
         super().__init__(UR, UL, DL, DR, color=color, **kwargs)
-        self.stretch_to_fit_width(width)
-        self.stretch_to_fit_height(height)
-        v = self.get_vertices()
+        if not self._size_at_once(width, height):
+            self.stretch_to_fit_width(width)
+            self.stretch_to_fit_height(height)
         self.grid_lines = VGroup()
         if grid_xstep or grid_ystep:
             from .line import Line

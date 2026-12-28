@@ -23,6 +23,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
@@ -145,14 +146,14 @@ inline void register_tiled_capture(graph::Registry& r, bool stepped) {
   for (const auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
 }
 
-// Most checks are of one member at a time.
+// Most checks are of one member at a time, and to the bit.
 inline Options records(Options o = {}) {
-  o.members = Options::Members::Records;
+  o.members = Options::Members::Records, o.exact = true;
   return o;
 }
 // Both, the front passes wherever they fit.
 inline Options fronted(Options o = {}) {
-  o.members = Options::Members::Both;
+  o.members = Options::Members::Both, o.exact = true;
   o.front_from = 0;
   return o;
 }
@@ -164,15 +165,17 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   graph::register_graph_tuning(r);
   overlay2d::ensure_overlay_form(r);
   std::string error;
-  if (!r.add_form(regions::overlay_tiled_form(), &error)) throw std::logic_error(error);
+  for (graph::Form f : {regions::overlay_tiled_form(), regions::picture_form()})
+    if (!r.add_form(std::move(f), &error)) throw std::logic_error(error);
   register_tiled_capture(r, stepped);
   overlay2d::Options other;
   other.line = false;
   overlay2d::register_overlay2d(r, other);
   register_coverage2d(r, o);
-  register_layer2d(r, o), register_parts2d(r, o);
-  for (const char* kind : {kLayerKind, kPartsKind})
-    if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {kGroup}, &error)) throw std::logic_error(error);
+  register_layer2d(r, o), register_parts2d(r, o), register_soft2d(r, o);
+  for (const char* kind : {kLayerKind, kPartsKind, kSoftKind})
+    for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+      if (std::ranges::any_of(r.members(kind, kGroup), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kind, c, {kGroup}, &error)) throw std::logic_error(error);
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (std::ranges::any_of(r.members(kKind, kGroup), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kKind, c, {kGroup}, &error)) throw std::logic_error(error);
   return r.freeze();
@@ -215,6 +218,7 @@ struct NodeFrame {
   bool ids;
   std::shared_ptr<LayerStore> kept;
   size_t parts = 0;  // of kept layers that its steps read
+  size_t layer_ranges = 0;  // of resident memory, that hold the pictures which paint those parts
   size_t makers = 0;  // the nodes that make them where they are for this frame alone (frame_parts.h)
   // Whether the front passes drew it (all steps have one pick here or fail), or any run of a step that is cut.
   bool fronted(const graph::Instance& in) const;
@@ -223,9 +227,10 @@ struct NodeFrame {
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
             graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true,
             LightSteps light = LightSteps::Cpu, loop::ResidentStore* store = nullptr, std::shared_ptr<LayerStore> layer_store = {},
-            bool alone = false)
+            bool alone = false, bool drawn_soft = false)
       : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids),
         kept(layer_store ? std::move(layer_store) : std::make_shared<LayerStore>()) {
+    kept->draw_on(device.deviceClass());
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
     auto p = graph::builtin_preset("preview", *reg);
@@ -258,12 +263,31 @@ struct NodeFrame {
       if (reads.parts) producers.parts = reads.parts, makers = reads.parts->makers().size();
       if (std::ranges::any_of(layers->steps, [](const auto& s) { return s.stack != nullptr; })) ids = false;  // such a step has none
       producers.layers = reads.data;
+      if (store && reads.data) {
+        std::vector<LayerName> names;
+        const auto add = [&](const StepLayers& s) { names.insert(names.end(), s.names.begin(), s.names.end()); };
+        for (const StepLayers& s : layers->read) add(s);
+        for (const FrameLayers::Step& s : layers->steps) add(s.laid);
+        const LayerResidents lie{*store, uint64_t(1) << 30, names};
+        producers.layers = LayerData::make(layers->contents, kept, nullptr, nullptr, {&reads.data, 1}, &lie);
+        if (const auto& set = producers.layers->residents()) layer_ranges = set->size();
+      }
     }
-    data = FrameData::make(d, nullptr, nullptr, nullptr, light, nullptr, keep ? &*keep : nullptr, layers);
+    if (drawn_soft) {  // as if the frame before had shown others in their places
+      std::vector<std::pair<PictureHistory::Draw, ir::Hash>> before;
+      for (uint32_t s = 0; s < d->overlay.size(); ++s)
+        for (const scene::Draw2* x : d->overlay[s]->draws)
+          for (uint32_t k = 0; k < 64; ++k) before.push_back({{s, x->entity, k / 4, k % 4}, {}});
+      history.standing(before);
+    }
+    const auto own = FrameData::open(d, nullptr, nullptr, nullptr, nullptr, keep ? &*keep : nullptr, layers, nullptr, drawn_soft && preset->group(kSoftKind) == kGroup);
+    own->settle(light, keep ? &*keep : nullptr);
+    data = own;
+    const std::vector<graph::BlurredNode> soft = own->soft() ? soft2d_nodes(*own->soft()) : std::vector<graph::BlurredNode>{};
     if (preset->group(kKind) == kGroup) producers.coverage = data;
     else producers.overlay = overlay2d::FrameData::make(*d);
     context = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), std::move(producers));
-    auto built = graph::build_today(*overlay_only(d), *reg, {{}, false, ids}, read);
+    auto built = graph::build_today(*overlay_only(d), *reg, {{}, false, ids}, read, {}, {}, {}, nullptr, {}, soft);
     if (!built.graph) {
       error = built.errors.at(0).to_string();
       return;
@@ -311,7 +335,7 @@ struct Pixels {
 inline std::vector<uint32_t> node_passes(const graph::Unit& u, std::string_view name = "coverage2d.") {
   std::vector<uint32_t> out;
   for (uint32_t p = 0; p < u.labels.passes.size(); ++p)
-    if (u.labels.passes[p].find(name) != std::string::npos && !u.labels.passes[p].starts_with(kLayerKind) && !u.labels.passes[p].starts_with(kPartsKind)) out.push_back(p);
+    if (u.labels.passes[p].find(name) != std::string::npos && !u.labels.passes[p].starts_with(kLayerKind) && !u.labels.passes[p].starts_with(kPartsKind) && !u.labels.passes[p].starts_with(kSoftKind)) out.push_back(p);
   return out;
 }
 
@@ -471,9 +495,12 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
   }
   return p;
 }
-inline void room_for_layers(NodeFrame& f, uint64_t words) {
-  for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) f.ic.demands[{kLayerKind, member, "words", f.preset->key}] = words;
+inline void room_for_layers(graph::InstanceContext& ic, uint64_t words) {  // each part's own
+  for (const graph::Node& n : ic.graph->nodes())
+    if (n.kind->id == kLayerKind)
+      for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", ic.preset->key, n.hash}] = words;
 }
+inline void room_for_layers(NodeFrame& f, uint64_t words) { room_for_layers(f.ic, words); }
 inline void room_for_step(NodeFrame& f, const std::array<uint64_t, 2>& rooms) {
   for (size_t k = 0; k < 2; ++k)
     if (rooms[k]) f.ic.demands[{kKind, kFrontGroups, k ? "cover_chunks" : "cover_pixels", f.preset->key}] = rooms[k];
@@ -535,7 +562,7 @@ inline Pixels finished(const NodeFrame& f) {
 }
 
 // Lines of `points` that turn about inside 40 pixels of a 1080p frame.
-inline Frame knots(uint32_t points, uint32_t copies = 1) {
+inline std::vector<scene::Draw2> knot_draws(uint32_t points, uint32_t copies) {
   std::vector<uint8_t> verbs(points, uint8_t(curve::Verb::Line));
   std::vector<scene::Vec2> at(points);
   verbs.at(0) = uint8_t(curve::Verb::Move);
@@ -546,9 +573,53 @@ inline Frame knots(uint32_t points, uint32_t copies = 1) {
   for (uint32_t k = 0; k < copies; ++k)
     draws.push_back(overlay2d::test::fill(path, {1, 0, 0, 1, 64.f * float(k % 28) - 900, 64.f * float(k / 28 % 16) - 480},
                                           {.9f, .5f, .2f, 1}, .7f, k + 1, schema::FillRule::EvenOdd));
+  return draws;
+}
+inline Frame knots(uint32_t points, uint32_t copies = 1, bool held = false) {
   scene::DescriptionBuilder b;
   b.view(overlay2d::test::view(1920, 1080));  // a pixel a unit
-  b.overlay_step(std::move(draws));
+  std::vector<scene::DrawGroup> groups;
+  if (held) groups.push_back({.first = 0, .last = copies, .opacity = .6f});
+  b.overlay_step(knot_draws(points, copies), std::nullopt, std::nullopt, std::move(groups));
+  return b.finish();
+}
+
+// A heap in each of `tiles` tiles of a 1080p frame: `depth` draws there, each a polygon of `points` corners that lies in the
+// tile (at most `radius` from its middle), and all of a draw's one path. `held`: in a group whose tiles the passes of steps
+// that fold take the coverage of. `heavy`: under them one of 300 corners in each tile, more than the batches take. Of no
+// corners each draw covers the whole frame.
+struct Heaps {
+  uint32_t depth = 1, points = 4, tiles = 1;
+  float radius = 7;
+  bool held = false, heavy = false;
+};
+inline Frame heaps(const Heaps& h) {
+  const auto [depth, corners, tiles, radius, held, heavy] = h;
+  std::vector<scene::Draw2> draws;
+  for (uint32_t k = 0; k < depth + heavy; ++k) {
+    const uint32_t points = heavy && !k ? 300 : corners;
+    if (!points) {
+      draws.push_back(overlay2d::test::fill(scene::make_path32({0, 1, 1, 1, 4}, {{-999, -999}, {999, -999}, {999, 999}, {-999, 999}}), {1, 0, 0, 1, 0, 0}, {.9f, .5f, .01f * float(k % 100), .5f}, .1f, k + 1));
+      continue;
+    }
+    std::vector<uint8_t> verbs;
+    std::vector<scene::Vec2> at;
+    for (uint32_t t = 0; t < tiles; ++t) {
+      const float x = 16.f * float(t % 120) - 952, y = 532 - 16.f * float(t / 120), r = radius * (.4f + .6f * std::abs(std::sin(.7f * float(k) + float(t))));
+      for (uint32_t i = 0; i < points; ++i) {
+        const float a = 6.2831853f * float(i) / float(points) + .3f * float(k);
+        verbs.push_back(uint8_t(i ? curve::Verb::Line : curve::Verb::Move));
+        at.push_back({x + r * std::cos(a) + .4f * std::sin(3.f * float(k)), y + r * std::sin(a)});
+      }
+      verbs.push_back(uint8_t(curve::Verb::Close));
+    }
+    draws.push_back(overlay2d::test::fill(scene::make_path32(std::move(verbs), std::move(at)), {1, 0, 0, 1, 0, 0}, {.9f, .5f, .01f * float(k % 100), .5f}, .7f, k + 1));
+  }
+  std::vector<scene::DrawGroup> groups;
+  if (held) groups.push_back({.first = 0, .last = uint32_t(draws.size()), .opacity = .6f});
+  scene::DescriptionBuilder b;
+  b.view(overlay2d::test::view(1920, 1080));
+  b.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
   return b.finish();
 }
 

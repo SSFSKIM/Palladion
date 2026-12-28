@@ -38,9 +38,15 @@ target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SO
 pld_library(pld_media_clip SOURCES src/clip.cpp src/conform.cpp src/placed_clip.cpp src/footage.cpp PUBLIC_DEPS pld_ir pld_media_io)
 target_compile_options(pld_media_clip PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
+# The pictures that a package names as files (resources.fbs ImageData.file), read by the library that reads an SVG's.
+pld_library(pld_media_pictures SOURCES src/pictures.cpp PUBLIC_DEPS pld_ir DEPS pld_typeset)
+target_compile_options(pld_media_pictures PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+pld_test(pld_media_pictures_test SOURCES tests/pictures_test.cpp DEPS pld_media_pictures)
+
 # Chunks and the store they are kept in (C7): the plan, the keys and the entries on disk, for the daemon that encodes
 # them and the client that joins them.
-pld_library(pld_media_chunks SOURCES src/chunks.cpp src/store.cpp PUBLIC_DEPS pld_ir pld_media_io)
+find_package(zstd CONFIG REQUIRED)  # small.cpp
+pld_library(pld_media_chunks SOURCES src/chunks.cpp src/store.cpp src/small.cpp DEPS zstd::libzstd_static PUBLIC_DEPS pld_ir pld_media_io)
 target_compile_options(pld_media_chunks PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 set(_media_sources src/convert.cpp src/output.cpp src/readback.cpp src/sink.cpp)
@@ -70,17 +76,17 @@ endif()
 
 # HEVC repeat pictures (C12 N4): a bitstream library alone, without a device, an encoder or a file. Its test decodes with
 # the pinned ffmpeg; pld-hevc-repeats rewrites a file, times the writer and counts its allocations.
-pld_library(pld_hevc_repeats SOURCES src/hevc_messages.cpp src/hevc_repeats.cpp src/hevc_skip.cpp src/hevc_strips.cpp
+pld_library(pld_hevc_repeats SOURCES src/hevc_messages.cpp src/hevc_repeats.cpp src/hevc_skip.cpp src/hevc_cells.cpp
   src/hevc_syntax.cpp PUBLIC_DEPS pld_ir)
 target_compile_options(pld_hevc_repeats PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 pld_test(pld_hevc_repeats_test SOURCES tests/hevc_repeats_test.cpp DEPS pld_hevc_repeats)
 target_compile_definitions(pld_hevc_repeats_test PRIVATE
   PLD_HEVC_REPEATS_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_repeats")
-# One picture from strips of several encoder sessions, on the same syntax.
-pld_test(pld_hevc_strips_test SOURCES tests/hevc_strips_test.cpp DEPS pld_hevc_repeats)
-target_compile_definitions(pld_hevc_strips_test PRIVATE
-  PLD_HEVC_STRIPS_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_strips")
-pld_test(pld_strip_rule_test SOURCES tests/strip_rule_test.cpp DEPS pld_loop)
+# One picture from cells of several encoder sessions, on the same syntax.
+pld_test(pld_hevc_cells_test SOURCES tests/hevc_cells_test.cpp DEPS pld_hevc_repeats)
+target_compile_definitions(pld_hevc_cells_test PRIVATE
+  PLD_HEVC_CELLS_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_cells")
+pld_test(pld_cell_rule_test SOURCES tests/cell_rule_test.cpp src/cell_fit.cpp DEPS pld_loop pld_hevc_repeats)
 add_executable(pld-hevc-repeats tools/pld_hevc_repeats.cpp)
 target_compile_options(pld-hevc-repeats PRIVATE -Wall -Wextra)
 target_link_libraries(pld-hevc-repeats PRIVATE pld_hevc_repeats)
@@ -100,7 +106,7 @@ pld_source_paths(tests/clip_test.cpp PLD_MEDIA_TEST_DATA=${CMAKE_CURRENT_SOURCE_
 pld_source_paths(tests/footage_test.cpp PLD_MEDIA_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
 pld_source_paths(tests/placed_clip_test.cpp PLD_MEDIA_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
 
-pld_test(pld_media_chunks_test SOURCES tests/chunks_test.cpp tests/store_test.cpp DEPS pld_media_chunks)
+pld_test(pld_media_chunks_test SOURCES tests/chunks_test.cpp tests/store_test.cpp tests/small_test.cpp DEPS pld_media_chunks)
 add_executable(pld-chunk-seal tests/chunk_seal.cpp)  # for worker_check.py
 target_compile_options(pld-chunk-seal PRIVATE -Wall -Wextra)
 target_link_libraries(pld-chunk-seal PRIVATE pld_media_chunks)
@@ -132,7 +138,7 @@ set(_loop_encoder)
 if(APPLE)
   set(_loop_encoder src/loop_videotoolbox.mm)
 elseif(PLD_FFNVCODEC_INCLUDE)
-  set(_loop_encoder src/loop_nvenc.cpp)
+  set(_loop_encoder src/loop_nvenc.cpp src/cell_fit.cpp)
 endif()
 if(_loop_encoder)
   pld_library(pld_loop_encoder SOURCES ${_loop_encoder} src/loop_file.cpp PUBLIC_DEPS pld_media_io pld_loop pld_gpu

@@ -30,7 +30,11 @@
 // picture's values reach is the sRGB search's, into a constant array of the module, in range by construction.
 //
 // The arithmetic and the cut are output_codes.slang's, which a kernel that computes its picture itself includes too.
+import palladion.gpu.push;
 #include "output_codes.slang"
+#define ROW_CELLS_ONE
+#define ROW_CELLS_MANY
+#define ROW_CELLS_PLANES
 #include "row_cells.slang"
 
 #ifdef FINISHED
@@ -39,11 +43,11 @@
 #include "finish_picture.slang"
 typedef uint64_t PictureWord;
 struct Texels {
-    Finish finish;
+    Finish* finish;  // not the record itself: a copy of all of it for each pixel costs more than what is read of it
     float3 at(uint2 xy) { return finished(finish, xy); }
 };
 Texels texelsOf(PictureWord w) {
-    const Texels t = { *(Finish*)w };
+    const Texels t = { (Finish*)w };
     return t;
 }
 #else
@@ -113,7 +117,7 @@ struct Nv12Push {
     uint pairs;
     uint pitch;      // csPack32: the bytes from one row to the next, a multiple of 4 (csNv12's rows are `width` apart)
     uint pad1;
-    uint2* cells;    // of a linear plane (row_cells.slang), or null
+    [MayBeNull] uint2* cells;  // of a linear plane (row_cells.slang), or null
     float* output;   // csPackWide: the output's block
     PictureWord picture;
 };
@@ -139,12 +143,13 @@ uint cellOf(uint2 group) { return (gNv12.pair0 / 2u + group.y) * ((gNv12.width +
 [shader("compute")]
 [numthreads(32, 2, 1)]
 void csPack32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
-    uint2 part = uint2(0u);
+    uint4 part = uint4(0u);
     if (blockInside(t.xy, 3u)) {
         const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
         const Stored picture = { texelsOf(gNv12.picture) };
-        part = cellPart(uint2(t.x, pair), nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows,
-                                                    gNv12.bytes, stride, gNv12.height * stride, pair, t.x));
+        const uint3 words = nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows,
+                                      gNv12.bytes, stride, gNv12.height * stride, pair, t.x);
+        part = cellPart(uint2(t.x, pair), gNv12.width, words);
     }
     closeCell<64>(gNv12.cells, part, thread, cellOf(group.xy));
 }
@@ -156,15 +161,15 @@ void pack10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 group, 
     Kept42 kept;
     if (mine) {
         const Block42 b = block42(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), video.topLeft(), t.x * 4u, pair * 2u);
-        kept = keep42<64>(gNv12.rows, b, place, gNv12.bytes, stride, pair, t.x);
+        kept = keep42<64>(gNv12.rows, b, video.topLeft(), place, gNv12.bytes, stride, pair, t.x);
     }
     GroupMemoryBarrierWithGroupSync();
-    uint2 part = uint2(0u);
+    uint4 part = uint4(0u);
     if (mine) {
         const uint2 first = uint2(t.x * 2u, pair) - place * uint2(2u, 1u), whole = uint2(gNv12.width, gNv12.height) / 2u;
         uint2 words[3];
-        write42<64>(kept, place, int2(first), int2(whole), gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
-        part = cellPart10(uint2(t.x, pair), words);
+        write42<64>(kept, video.topLeft(), place, int2(first), int2(whole), gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
+        part = cellPart10(uint2(t.x, pair), gNv12.width, words);
     }
     const uint across = (gNv12.width + 127u) / 128u, row = gNv12.pair0 / 2u + 4u * group.y;
     closeCells<64, 4>(gNv12.cells, part, thread, row * across + group.x, across, (gNv12.height + 3u) / 4u - row);
@@ -196,8 +201,7 @@ struct PlanesPush {
     uint srcHeight;
     uint pair0;      // the chunk: row pairs [pair0, pair0 + pairs)
     uint pairs;
-    uint pad0;
-    uint pad1;
+    uint2* cells;
     float* output;   // csPlanesWide: the output's block
     PictureWord picture;
     DescriptorHandle<RWTexture2D<float>> luma;     // R8Unorm (csPlanes10: R16Unorm), the even extent
@@ -209,11 +213,13 @@ struct PlanesPush {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPlanes(uint3 t : SV_DispatchThreadID) {
-    if (t.y >= gPlanes.pairs) return;  // the local pair index, before the base
-    if (t.x * 2u >= gPlanes.width) return;
-    const Stored picture = { texelsOf(gPlanes.picture) };
-    planesBlock(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma,
-                uint2(t.x, gPlanes.pair0 + t.y));
+    const uint2 block = uint2(t.x, gPlanes.pair0 + t.y);
+    uint3 codes = uint3(0u);
+    if (t.y < gPlanes.pairs && t.x * 2u < gPlanes.width) {
+        const Stored picture = { texelsOf(gPlanes.picture) };
+        codes = planesBlock(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma, block);
+    }
+    closePlane(gPlanes.cells, codes, block, gPlanes.width);
 }
 
 // csPlanes for 10-bit samples (samples10.slang): a group is a square, and a chunk starts at one's first row.
@@ -221,13 +227,16 @@ void planes10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 place
     const bool mine = t.y < gPlanes.pairs && t.x * 2u < gPlanes.width;
     const uint2 block = uint2(t.x, gPlanes.pair0 + t.y);
     ChromaRises rises;
+    uint y;
     if (mine) {
         const Block22 b = block22(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), video.topLeft(), block);
-        rises = keep22(gPlanes.rows, b, place, gPlanes.luma, block);
+        rises = keep22(gPlanes.rows, b, video.topLeft(), place, gPlanes.luma, block, y);
     }
     GroupMemoryBarrierWithGroupSync();
-    const ChromaPlace at = { place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
-    if (mine) write22(rises, at, gPlanes.chroma, block);
+    const ChromaPlace at = { video.topLeft(), place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
+    uint3 codes = uint3(0u);
+    if (mine) codes = write22(rises, at, gPlanes.chroma, block, y);
+    closePlane(gPlanes.cells, codes, block, gPlanes.width);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]

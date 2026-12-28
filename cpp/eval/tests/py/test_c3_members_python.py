@@ -16,7 +16,8 @@ import numpy as np
 import pytest
 
 from palladion import expr as E
-from palladion.core import (Dash, Equation, ExprPath, Glyph, Group, Morph, Path, Scene, TextStyle, Tracker)
+from palladion.core import (Dash, Equation, ExprPath, Glyph, Group, Path, Scene, TextStyle, Tracker)
+from palladion.core.nodes import Captured, OutlineEnd, draw
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 
@@ -42,12 +43,21 @@ def every_member() -> tuple[Scene, dict]:
     a.stroke_scale = 2.0
     a.trim_start, a.trim_end, a.dash_offset = 0.25, 0.75, 0.5
     curve = ExprPath([V.MoveTo, V.CubicTo], [(0, 0), (tracker.read("value"), 1), (2, E.time()), (3, 0)], key="e")
-    eq = Equation("x+y", Glyph((0, 1), key="x"), Glyph(None, 2, key="u"), style=TextStyle(font_size=0.5))
+    letter = Glyph((0, 1), key="x")
+    eq = Equation("x+y", letter, Glyph(None, 2, key="u"), style=TextStyle(font_size=0.5))
     b1, b2 = s.beat(1), s.beat(1)
     s.timeline = s.seq(b1, b2)
-    morph = Morph(a, curve, during=b2, path_arc=1.5, rule="topology", key="m")
+    # Two objects that change their shape over the second beat: a path along an arc into the curve as it is at the end,
+    # which comes less a move and is drawn in a look of its own, and a letter that shrinks to a point.
+    m = Path(*SQUARE, key="m")
+    p = E.time() - 1.0
+    way = (curve.read_world(12), 2.0)
+    draw(m, Captured(OutlineEnd(m, 1), OutlineEnd(curve, at_end=True, move=way), b2, (1.0 - p, 0.5, p, -0.5), turned=True,
+                     rule=fb.MorphRule.Topology,
+                     look=(fb.FillRule.EvenOdd, fb.LineJoin.Round, fb.LineCap.Butt, 4.0)))
+    draw(letter, Captured(OutlineEnd(letter, 0), OutlineEnd(None, point=True), b2, (1.0 - p, 0.0, p, 0.0)))
     g = Group(a, curve, key="g")
-    s.add(tracker, g, eq, morph)
+    s.add(tracker, g, eq, m)
     tracker.tween("value", to=(3.0, 0.0), during=b1)
     # A scale by 2 of the current value about the group's captured centre x.
     centre = a.read_box("anchor", 0, captured=True)
@@ -55,8 +65,7 @@ def every_member() -> tuple[Scene, dict]:
     a.translation = (curve.read_world(12), tracker.read("value", 1), 0.0)
     a.opacity = curve.read_box("points", 4, frame=g) * 0.0 + 1.0  # in the group's coordinates
     curve.warp(lambda p, x, y: (x + p * y, y), during=b2, smooth_handles=True)
-    morph.morph_progress = 0.0
-    return s, {"tracker": tracker, "a": a, "curve": curve, "eq": eq, "morph": morph}
+    return s, {"tracker": tracker, "a": a, "curve": curve, "eq": eq, "m": m}
 
 
 def nodes_by_key(comp) -> dict:
@@ -94,14 +103,37 @@ def test_every_member_round_trips_through_the_wire() -> None:
     assert list(verbs.VerbsAsNumpy()) == [V.MoveTo, V.CubicTo]
     assert src.Points().OutputsLength() == 8
 
-    # The morph: its ends, span, arc and rule.
-    m = comp.Nodes(at["m"])
-    p.Init(m.Kind().Bytes, m.Kind().Pos)
-    assert p.SourceType() == fb.PathSource.Morph
-    mo = fb.Morph()
-    mo.Init(p.Source().Bytes, p.Source().Pos)
-    assert (mo.Source(), mo.Target(), mo.PathArc(), mo.Rule()) == (at["a"], at["e"], 1.5, fb.MorphRule.Topology)
-    assert mo.Interval() == 1
+    # The two that change their shape: their own drawing first, then the captured outline, with its ends, span and rule.
+    def captured(alternate):
+        assert alternate.SourceType() == fb.PathSource.LinearPath
+        line = fb.LinearPath()
+        line.Init(alternate.Source().Bytes, alternate.Source().Pos)
+        assert line.Verbs() is None and line.TermsLength() == 1 and line.Terms(0).Data() is None
+        return line.Captured(), line.Terms(0).Values().OutputsLength()
+
+    def end_of(end):
+        return end.Node(), end.Choice(), end.AtEnd(), end.Point(), end.Move() and end.Move().OutputsLength()
+
+    nothing = 0xFFFFFFFF
+    p.Init(comp.Nodes(at["m"]).Kind().Bytes, comp.Nodes(at["m"]).Kind().Pos)
+    assert p.SourceType() == fb.PathSource.PathSwitch
+    switch = fb.PathSwitch()
+    switch.Init(p.Source().Bytes, p.Source().Pos)
+    assert switch.AlternatesLength() == 2 and switch.Alternates(0).SourceType() == fb.PathSource.PathResource
+    c1, values = captured(switch.Alternates(1))
+    assert (c1.Interval(), c1.Rule(), c1.Turned(), c1.Place(), values) == (1, fb.MorphRule.Topology, True, nothing, 16)
+    assert end_of(c1.Source()) == (at["m"], 1, False, False, None)
+    assert end_of(c1.Target()) == (at["e"], nothing, True, False, 2)
+    look = switch.Alternates(1).Look()
+    assert (look.FillRule(), look.Join(), look.Cap(), look.MiterLimit(), look.Dash()) == (
+        fb.FillRule.EvenOdd, fb.LineJoin.Round, fb.LineCap.Butt, 4.0, None)
+    g = fb.Glyph()
+    g.Init(comp.Nodes(at["x"]).Kind().Bytes, comp.Nodes(at["x"]).Kind().Pos)
+    assert g.OutlinesLength() == 1 and g.Outlines(0).Look() is None
+    c2, values = captured(g.Outlines(0))
+    assert (c2.Interval(), c2.Rule(), c2.Turned(), c2.Place(), values) == (1, fb.MorphRule.Manim, False, nothing, 8)
+    assert end_of(c2.Source()) == (at["x"], 0, False, False, None)
+    assert end_of(c2.Target()) == (nothing, nothing, False, True, None)
 
     # Glyphs: their keys, the unknown range, the unbound item.
     for key, want in (("x", (0, 1, 0)), ("u", (0xFFFFFFFF, 0xFFFFFFFF, 2))):
@@ -195,7 +227,7 @@ def glyph_of(comp, i: int):
 
 def test_a_glyphs_alternates_and_choice_round_trip_through_the_wire() -> None:
     # Choice 0 is the node's own key, alternates[i] choice i + 1, each item left for the build to
-    # bind; `choice` is the Choice property, on a Glyph only.
+    # bind; `choice` is the Choice property, on what draws one of several.
     s = Scene(fps=30)
     g = Glyph((0, 1), alternates=[((1, 2), 0), (None, 3), [(2, 3), 1]], key="g")
     g.choice = 2
@@ -203,7 +235,7 @@ def test_a_glyphs_alternates_and_choice_round_trip_through_the_wire() -> None:
     s.add(Equation("xyzw", g, plain))
     assert g.alternates == ((1, 2, 0), (0xFFFFFFFF, 0xFFFFFFFF, 3), (2, 3, 1))
     assert g.choice == 2.0 and plain.choice == 0.0
-    assert not hasattr(Group, "choice") and not hasattr(Path, "choice")
+    assert not hasattr(Group, "choice")
     pkg, _ = package(s)
     comp = pkg.Composition()
     at = nodes_by_key(comp)
@@ -286,7 +318,6 @@ def test_an_alternate_is_a_key() -> None:
     ("not_an_integer", "its choice is the constant 1.5, which selects no item"),
     ("past_the_alternates", "its choice is the constant 2, which selects no item: a constant choice is an "
                             "integer from 0 to 1"),
-    ("under_a_warp", "its choice varies with time and its Geometry track holds a WarpClip"),
 ])
 def test_the_build_refuses_a_choice_that_selects_nothing_or_is_not_a_glyphs(tmp_path: FsPath, case: str,
                                                                             named: str) -> None:
@@ -301,12 +332,6 @@ def test_the_build_refuses_a_choice_that_selects_nothing_or_is_not_a_glyphs(tmp_
         eq = Equation("xy", g)
         eq._props[fb.PropertyId.Choice] = (1.0,)
         s.add(eq)
-    elif case == "under_a_warp":
-        b1, b2 = s.beat(1), s.beat(1)
-        s.timeline = s.seq(b1, b2)
-        g.warp(lambda p, x, y: (x, y * (1 + p)), during=b1)
-        g.follow("choice", lambda t: 1.0, during=b2)  # a step after the warp's end: its geometry holds there
-        s.add(Equation("xy", g))
     else:
         g.choice = 1.5 if case == "not_an_integer" else 2
         s.add(Equation("xy", g))
@@ -396,9 +421,12 @@ def one(member: str) -> Scene:
         a = Path(*SQUARE)
         a.warp(lambda p, x, y: (x, y + p), during=b)
         s.add(a)
-    elif member == "Morph":
+    elif member == "OutlineCapture":
         a, z = Path(*SQUARE), Path(*SQUARE)
-        s.add(a, z, Morph(a, z, during=b))
+        p = E.time()
+        draw(a, Captured(OutlineEnd(a, 1), OutlineEnd(z), b, (1.0 - p, 0.0, p, 0.0)))
+        a.choice = 2.0
+        s.add(a, z)
     elif member == "Glyph":
         s.add(Equation("x", Glyph((0, 1))))
     elif member == "frame":  # a world and a box read in an ancestor's coordinates
@@ -426,7 +454,7 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
 
 
 @pytest.mark.parametrize("member", ["Read", "Tracker", "value", "stroke_scale", "ProgressClip", "dash", "trim_start",
-                                    "join", "ExprPath", "WarpClip", "Morph", "frame"])
+                                    "join", "ExprPath", "WarpClip", "OutlineCapture", "frame"])
 def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
     wire = tmp_path / "s.wire"
     one(member).write_wire(wire)

@@ -3,8 +3,8 @@
     python3 -B -m perf.c11.unseen_writers TREE DIRECTORY --hosts HOST ... --used 1
 
 TREE is the frozen commit, whole. Each host has it built in ~/c1/c11-unseen-tree. DIRECTORY stays outside the repository, and nobody
-who works on the renderer or the SDK hears what is in it until the set is read. It gets NAME/{run, brief.txt, then.txt} for each shot and
-set.json, which goes into unseen/SET/ with the scripts afterwards."""
+who works on the renderer or the SDK hears what is in it until the set is read. It gets NAME/{run, brief.txt} for each shot,
+then.json, the second request to each, which stays out of its sight until its first script is done, and set.json, which goes into unseen/SET/ with the scripts afterwards."""
 import argparse
 import json
 from pathlib import Path
@@ -42,6 +42,15 @@ mkdir -p "$PALLADION_RUNTIME_DIR" "$PALLADION_CACHE_DIR"; chmod 700 "$PALLADION_
 case $1 in preview) exec nice -n5 timeout 600 $tree/build/release/bin/palladion "$@";; *) exec nice -n5 timeout 600 "$@";; esac
 '''
 
+IN_SHOT_ON_A_GPU = r'''# The same where one card is shared by a line of jobs (~/bin/l4-run): each command waits for its turn, and its daemon ends with it.
+tree=$PWD; name=$1; shift; cd ../c11-unseen/shots/$name
+export PALLADION_RUNTIME_DIR=/tmp/c11-unseen-$name PALLADION_CACHE_DIR=$HOME/c1/c11-unseen/cache/$name PALLADION_DAEMON=$tree/build/release/bin/palladiond PALLADION_DAEMON_IDLE_EXIT=60
+mkdir -p "$PALLADION_RUNTIME_DIR" "$PALLADION_CACHE_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
+export CLI=$tree/build/release/bin/palladion
+case $1 in preview) set -- "$CLI" "$@";; esac
+~/bin/l4-run --name "C11 authors: $name" --limit 5 --cores 4 --gb ${C11_GB:-14} --gpu --ahead ${C11_AHEAD:-14} -- bash -c 'timeout --foreground 280 "$@"; status=$?; "$CLI" daemon stop --wait 15 > /dev/null 2>&1; exit $status' - "$@" 2> >(grep -v "^queue: " >&2)
+'''
+
 AFTER_SHOT = r'''# What a command of the guide left goes into out/, large pictures as JPEG under their own names: whoever opens them can't tell, and they arrive in a twentieth of the time.
 cd ../c11-unseen/shots/$1; mkdir -p out
 for made in *.out/; do [ ! -d "$made" ] || rsync -a --exclude '*.pldn' "$made" out/; done
@@ -51,9 +60,9 @@ done
 '''
 
 
-def set_up(host):
+def set_up(host, gpu=False):
     """What a build host needs beside the frozen tree."""
-    for file, said in (("in-shot.sh", IN_SHOT), ("after-shot.sh", AFTER_SHOT)):
+    for file, said in (("in-shot.sh", IN_SHOT_ON_A_GPU if gpu else IN_SHOT), ("after-shot.sh", AFTER_SHOT)):
         subprocess.run(["ssh", host, f"mkdir -p c1/c11-unseen/shots c1/c11-unseen/cache && cat > c1/c11-unseen/{file} && test -x c1/c11-unseen-tree/build/release/bin/palladion"], input=said, text=True, check=True)
 
 
@@ -96,13 +105,15 @@ def stage(tree, directory, hosts, used=()):
             require(name(topic) not in shots, f"two shots named {name(topic)}")
             shots[name(topic)] = dict(family=family, topic=topic, maker=MAKERS["other" if k % 2 or family == "illustrated film" else "ours"])
     directory.mkdir(parents=True)
+    later = {}
     for k, (shot, about) in enumerate(shots.items()):
         at = directory/shot
         at.mkdir()
-        brief, then = briefs(at, about["family"], about["topic"])
-        for file, said in (("brief.txt", brief), ("then.txt", then), (".host", hosts[k % len(hosts)]), ("run", RUN)):
+        brief, later[shot] = briefs(at, about["family"], about["topic"])
+        for file, said in (("brief.txt", brief), (".host", hosts[k % len(hosts)]), ("run", RUN)):
             (at/file).write_text(said.rstrip("\n")+"\n")
         (at/"run").chmod(0o755)
+    (directory/"then.json").write_text(json.dumps(later, indent=1) + "\n")
     (directory/"set.json").write_text(json.dumps(dict(tree=tree, shots=shots), indent=1) + "\n")
     return shots
 

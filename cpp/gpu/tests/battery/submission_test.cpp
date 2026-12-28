@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <fcntl.h>
@@ -746,14 +747,14 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
         if (const size_t cl = out.find("pipeline-cache close"); cl != std::string::npos)
             lines[run] += "; " + out.substr(cl + 15, out.find('\n', cl) - cl - 15);
         std::error_code ec;
-        for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+        for (const auto& e : std::filesystem::recursive_directory_iterator(dir, ec))
             if (e.is_regular_file()) c.dirFiles++, c.dirBytes += e.file_size();
         lines[run] += c.initialReported
                           ? "; initial data: loaded " + std::to_string(c.initialBytes) + " bytes, " +
                                 (c.initialAccepted ? "accepted" : c.initialBytes ? "refused" : "none") + ", held " +
                                 std::to_string(c.initialHeldBytes) + " bytes"
                           : std::string("; initial data not reported");
-        lines[run] += "; the cache file after it: " + std::to_string(c.dirBytes) + " bytes in " +
+        lines[run] += "; kept after it: " + std::to_string(c.dirBytes) + " bytes in " +
                       std::to_string(c.dirFiles) + " file(s)";
     }
     for (int run = 0; run < 3; ++run) {
@@ -776,15 +777,127 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
     std::filesystem::remove_all(dir);
 }
 
-// A device that stays open saves its cache, and a second one beside it finds every pipeline there. A file cut short, or
-// changed inside, is offered to no driver: its device makes them all, without an error, and saves a whole file again.
-TEST(PipelineCache, SavedByAnOpenDeviceAndNothingWhereItsFileIsDamaged) {
+// What processes keep is taken by those after them, whatever each made before. NVIDIA's driver packs by a dictionary of its own once a
+// process has made some 30 MB, and holds one: without a common one a third process compiled what one of two had kept, without a word
+// (palladion/gpu/kept_pipeline.h). So two begin on an empty folder at once and make that much each. What the later of them packed by its own
+// dictionary is not there for the third, which leaves it for the fourth.
+TEST(Child, MakeManyPipelines) {
+    const char* v = std::getenv("PALLADION_GPU_CHILD");
+    if (!v || std::string(v) != "many") GTEST_SKIP() << "run by PipelineCache.WhatProcessesKeptTheNextTakes";
+    const auto make = [](Device& d, uint32_t from, uint32_t to) {
+        std::atomic<uint32_t> next{from}, refused{0};
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; ++t)
+            threads.emplace_back([&] {
+                for (uint32_t i; (i = next++) < to;)
+                    refused += !d.computePipeline({.module = shaders::basics(), .entry = "csConstants", .label = "constants", .constants = {{"kAdds", 1000 + i}}});
+            });
+        for (std::thread& t : threads) t.join();
+        EXPECT_EQ(refused.load(), 0u);
+    };
+    const uint32_t from = uint32_t(std::atoi(std::getenv("PALLADION_GPU_MANY_FROM"))), to = uint32_t(std::atoi(std::getenv("PALLADION_GPU_MANY_TO")));
+    DeviceOptions o = testkit::options();
+    if (const char* other = std::getenv("PALLADION_GPU_OTHER_DIR")) {  // the process has a dictionary before it comes to the folder
+        o.pipelineCache = other;
+        PLD_GPU_OPEN(d, o);
+        make(*d, 2 * to, 3 * to);
+    }
+    o.pipelineCache = std::getenv("PALLADION_GPU_CACHE_DIR");
+    PLD_GPU_OPEN(d, o);
+    make(*d, from, to);
+    const Device::PipelineCounts n = d->pipelineCounts();
+    std::printf("many: compiled %llu kept %llu\n", (unsigned long long)n.compiled, (unsigned long long)n.kept);
+    EXPECT_EQ(n.missed, 0u) << "given to the driver as kept, and not found";
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+TEST(PipelineCache, WhatProcessesKeptTheNextTakes) {
     if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    {
+        PLD_GPU_OPEN(d, testkit::options());
+        if (d->facts().adapter.find("NVIDIA") == std::string::npos) GTEST_SKIP() << testkit::executor() << ": its driver draws no dictionary";
+    }
+    const std::string dir = scratchDir() + "/pipeline-cache-many";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const int many = 5000;
+    const auto child = [&](int from, int to, int run, const std::string& other = {}, const std::string& in = {}) {
+        const std::string log = scratchDir() + "/pipeline-cache-many-" + std::to_string(run) + ".log";
+        std::vector<std::string> env{"PALLADION_GPU_CACHE_DIR=" + (in.empty() ? dir : in), "PALLADION_GPU_MANY_FROM=" + std::to_string(from),
+                                     "PALLADION_GPU_MANY_TO=" + std::to_string(to)};
+        if (!other.empty()) env.push_back("PALLADION_GPU_OTHER_DIR=" + other);
+        const int status = runChild("Child.MakeManyPipelines", "many", log, std::chrono::seconds(300), env);
+        const std::string out = slurp(log);
+        EXPECT_TRUE(status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) << out;
+        std::pair<int, int> n{-1, -1};
+        if (const size_t at = out.find("many: compiled"); at != std::string::npos)
+            std::sscanf(out.c_str() + at, "many: compiled %d kept %d", &n.first, &n.second);
+        return n;
+    };
+    std::pair<int, int> first, second;
+    std::thread beside([&] { second = child(many, 2 * many, 1); });
+    first = child(0, many, 0);
+    beside.join();
+    EXPECT_EQ(first, std::pair(many, 0));
+    EXPECT_EQ(second, std::pair(many, 0));
+    const std::pair<int, int> third = child(0, 2 * many, 2);
+    EXPECT_EQ(third.first + third.second, 2 * many);
+    EXPECT_EQ(child(0, 2 * many, 3), std::pair(0, 2 * many)) << "a kept pipeline was compiled again";
+    uintmax_t bytes = 0;
+    std::filesystem::path seed;
+    for (const auto& e : std::filesystem::recursive_directory_iterator(dir))
+        if (e.is_regular_file() && (bytes += e.file_size(), e.path().extension() == ".seed")) seed = e.path();
+    if (!seed.empty()) {
+        // One that had drawn another before compiles what that folder has by its own, and spoils nothing.
+        const std::string other = dir + "-other";
+        std::filesystem::create_directories(other);
+        const std::pair<int, int> with = child(0, many, 4, other);
+        EXPECT_GT(with.first, 0);
+        EXPECT_EQ(with.first + with.second, many);
+        EXPECT_EQ(child(0, 2 * many, 5), std::pair(0, 2 * many)) << "a process with another dictionary spoilt the folder";
+        std::filesystem::remove_all(other);
+        // A seed that a process can't read, by a fault of its own that passes, is neither taken away nor replaced: it compiles, and the
+        // next has all again. In a copy, since the files that it writes meanwhile need no seed.
+        if (::geteuid() != 0) {  // whom no mode stops
+            const std::string copy = dir + "-copy";
+            std::filesystem::remove_all(copy);
+            std::filesystem::copy(dir, copy, std::filesystem::copy_options::recursive);
+            const std::filesystem::path its = copy / std::filesystem::relative(seed, dir);
+            const std::filesystem::perms was = std::filesystem::status(its).permissions();
+            std::filesystem::permissions(its, std::filesystem::perms::none);
+            const std::pair<int, int> without = child(0, 2 * many, 6, {}, copy);
+            EXPECT_GT(without.first, 0);
+            EXPECT_EQ(without.first + without.second, 2 * many);
+            EXPECT_TRUE(std::filesystem::exists(its));
+            std::filesystem::permissions(its, was);
+            EXPECT_EQ(slurp(its.string()), slurp(seed.string()));
+            EXPECT_EQ(child(0, 2 * many, 7, {}, copy), std::pair(0, 2 * many)) << "what a process without the seed left isn't taken";
+            std::filesystem::remove_all(copy);
+        }
+        // A damaged seed is no seed: the next to draw one leaves it, and what was packed by the lost one is made and kept again.
+        std::filesystem::resize_file(seed, std::filesystem::file_size(seed) / 2);
+        const std::pair<int, int> again = child(0, 2 * many, 8);
+        EXPECT_GT(again.first, 0);
+        EXPECT_EQ(again.first + again.second, 2 * many);
+        const std::pair<int, int> after = child(0, 2 * many, 9);
+        EXPECT_EQ(after, std::pair(0, 2 * many)) << "a damaged seed was not made good";
+    }
+    std::printf("[gpu-battery] %s: %d pipelines kept by two processes at once: a third compiled %d, a fourth none; %llu bytes, %s\n",
+                testkit::executor().c_str(), 2 * many, third.first, (unsigned long long)bytes,
+                seed.empty() ? "the driver drew no dictionary" : "a dictionary shared");
+    std::filesystem::remove_all(dir);
+}
+
+// What a device made is there for the next one at once, while it stays open: a file for each pipeline. One cut short, or
+// changed inside, is offered to no driver: that pipeline is made anew, without an error, and its file is whole again.
+TEST(PipelineCache, KeptByAnOpenDeviceAndMadeAnewWhereAFileIsDamaged) {
+    if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    namespace fs = std::filesystem;
     const std::string dir = scratchDir() + "/pipeline-cache-open";
     DeviceOptions o = testkit::options();
     o.pipelineCache = dir;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
+    fs::remove_all(dir);
+    fs::create_directories(dir);
     const auto made = [](Device& d) {
         Kernels k(d);
         for (const char* e : {"csWrite", "csScaleAdd"}) EXPECT_TRUE(k.compute(shaders::basics(), e));
@@ -796,45 +909,49 @@ TEST(PipelineCache, SavedByAnOpenDeviceAndNothingWhereItsFileIsDamaged) {
     if (const std::string why = testkit::exclusion(*first, "pipelineCache"); !why.empty())
         GTEST_SKIP() << testkit::executor() << ": the manifest's exclusion pipelineCache: " << why;
     made(*first);
-    if (!testkit::pipelineCacheStats(*first).initialReported) {
-        EXPECT_FALSE(first->savePipelines()) << "this backend writes its cache only at the close";
+    if (!testkit::pipelineCacheStats(*first).initialReported)
         GTEST_SKIP() << testkit::executor() << ": its cache is written only at the close";
-    }
-    ASSERT_TRUE(first->savePipelines());
-    ASSERT_EQ(std::distance(std::filesystem::directory_iterator(dir), std::filesystem::directory_iterator()), 1);
-    const std::filesystem::path file = std::filesystem::directory_iterator(dir)->path();
-    const std::string whole = slurp(file.string());
-    std::filesystem::remove(file);
-    EXPECT_TRUE(first->savePipelines());
-    EXPECT_FALSE(std::filesystem::exists(file)) << "written again with nothing new in it";
-
-    const auto opened = [&](const std::string& bytes) {
-        std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes;
+    const auto files = [&] {
+        std::map<fs::path, std::string> out;
+        for (const auto& e : fs::recursive_directory_iterator(dir))
+            if (e.is_regular_file()) out[e.path()] = slurp(e.path().string());
+        return out;
+    };
+    const auto whole = files();
+    ASSERT_EQ(whole.size(), 3u);
+    const auto opened = [&] {
         testkit::CacheStats s;
         [&] {
             PLD_GPU_OPEN(d, o);
             s = made(*d);
-            EXPECT_TRUE(d->savePipelines());
         }();
         return s;
     };
-    const testkit::CacheStats found = opened(whole);
-    EXPECT_GT(found.initialBytes, 0u);
+    const testkit::CacheStats found = opened();
     EXPECT_TRUE(found.initialAccepted);
     EXPECT_TRUE(found.misses == 0 || found.hits == 0) << found.hits << " hits, " << found.misses << " misses";
-    std::string changed = whole;
+    EXPECT_EQ(files(), whole);
+    const auto& [path, bytes] = *whole.begin();
+    std::string changed = bytes;
     changed[changed.size() / 2] ^= 1;
-    for (const std::string& bytes : {whole.substr(0, whole.size() / 2), changed}) {
-        const testkit::CacheStats s = opened(bytes);
-        EXPECT_EQ(s.initialBytes, 0u) << "a damaged file reached the driver";
-        EXPECT_EQ(s.hits, 0u);
-        EXPECT_GT(std::filesystem::file_size(file), 32u);
-        EXPECT_NE(slurp(file.string()), bytes) << "the damaged file was left";
-        EXPECT_GT(opened(slurp(file.string())).initialBytes, 0u);
+    for (const std::string& damaged : {bytes.substr(0, bytes.size() / 2), changed}) {
+        std::ofstream(path, std::ios::binary | std::ios::trunc) << damaged;
+        const testkit::CacheStats s = opened();
+        EXPECT_LT(s.initialBytes, found.initialBytes) << "a damaged file reached the driver";
+        EXPECT_EQ(s.hits, found.hits ? found.hits - 1 : 0);
+        EXPECT_NE(slurp(path.string()), damaged) << "the damaged file was left";
+        EXPECT_EQ(opened().hits, found.hits);
     }
-    std::printf("[gpu-battery] %s: a cache of %zu bytes, saved open: %llu hits, %llu misses\n", testkit::executor().c_str(),
-                whole.size(), (unsigned long long)found.hits, (unsigned long long)found.misses);
-    std::filesystem::remove_all(dir);
+    if (found.hits) {  // whole, and offered, and another pipeline's: a driver that finds nothing in it says so, and it is counted
+        fs::copy_file(std::next(whole.begin())->first, path, fs::copy_options::overwrite_existing);
+        PLD_GPU_OPEN(d, o);
+        made(*d);
+        EXPECT_EQ(d->pipelineCounts().missed, 1u);
+        EXPECT_EQ(d->pipelineCounts().kept, 2u);
+    }
+    std::printf("[gpu-battery] %s: 3 pipelines kept while open: %llu hits, %llu misses\n", testkit::executor().c_str(),
+                (unsigned long long)found.hits, (unsigned long long)found.misses);
+    fs::remove_all(dir);
 }
 
 // What archive serialisation leaves in Apple's cache. Each serialisation leaves a gpuarchiver-<hex> staging folder that

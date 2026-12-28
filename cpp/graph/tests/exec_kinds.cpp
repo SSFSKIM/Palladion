@@ -730,7 +730,7 @@ ir::Hash made_up(const std::string& s) { return ir::blake3({reinterpret_cast<con
 BuildResult today_2d(const RegistrySnapshot& r, bool ids, bool cache) {
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
-  const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step")), Value::f32s(size)});
+  const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step")), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), Value::f32s(size), Value::u32(0)},
                              {{Input::absent()}, {Input::of(ov)}});
   b.picture(comp);
@@ -745,7 +745,7 @@ BuildResult today_3d(const RegistrySnapshot& r, std::uint32_t steps, bool ids, b
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
   std::vector<Input> views, overlays;
-  const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step")), Value::f32s(size)});
+  const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step")), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
   for (std::uint32_t k = 0; k < steps; ++k) {
     views.push_back(Input::of(b.add("engine.view3d", {Value::of(made_up("view")), Value::of(made_up("scene3")),
                                                       Value::u32(steps == 1 ? 0 : k)}, {{}})));
@@ -787,7 +787,7 @@ BuildResult today_3d_window(const RegistrySnapshot& r, std::uint32_t steps, std:
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
   const std::string now = still ? "" : " " + std::to_string(f);
-  const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step" + now)), Value::f32s(size)});
+  const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step" + now)), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
   std::vector<Input> views, overlays;
   for (std::uint32_t s = 0; s < steps; ++s) {
     const std::string place = "view." + std::to_string(s);

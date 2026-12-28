@@ -22,18 +22,20 @@ from __future__ import annotations
 
 from collections.abc import Hashable, Iterable, Mapping
 
+from palladion.expr import call_site
+
 from .handle import Mobject
 from .in_frame import goes_with
+from .making_order import SEQ
 from .vector import VectorFamily
 from .vmobject import VMobject
 
 
 class Group(Mobject):
     def __init__(self, *mobjects):
-        from palladion.expr import call_site
-
         self.node = None
         self._made_at = call_site()  # the line that made it, which a message names it by (a group has no node)
+        self._made_turn = next(SEQ)  # and when: a member given to it is a name by then (`timeline.members`)
         self._init_family()
         if mobjects:
             self.add(*mobjects)

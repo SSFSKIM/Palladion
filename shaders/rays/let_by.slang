@@ -1,6 +1,8 @@
 // What a ray loses at a triangle that is not opaque: by its draw, what the glass takes, or what the images on it say at the
-// place that the ray meets (view3d/takes.h has the words and the records). For every kernel that asks rays of the scene.
+// place that the ray meets, and nothing where a cutter took the surface away (view3d/takes.h has the words and the records).
+// For every kernel that asks rays of the scene.
 #pragma once
+#include "../view3d/cutter.slang"
 #include "../view3d/surface_image.slang"
 
 // In whole numbers, whose sum is the same in any order: half the light; and all of it, which blocks as a wall does.
@@ -14,19 +16,38 @@ struct RayImage {
     uint* mesh;       // six words a vertex, a position first; 0 for a surface given as a formula
     uint uv;          // from there to the image's u and v, in words, two a vertex
     uint indices;     // and to the indices; of a formula 1 where its triangles wind the other way about (expr/abi.h, I)
-    uint across, down;  // of a formula, the samples of its grid
+    uint across, down;  // of a formula, the samples of its grid; of a mesh, 0 and 0; or where its places are not there but the frame's
+                        // own, how much of u and v a square unit of it has in the mean, as a float's bits
     uint more;        // whether another image of the same surface follows
     float opacity;
 };
 
-// A draw's word: with the upper bit, where its images are, in sixteens of a byte from `base`; else what it takes.
+struct RayCuts {  // view3d/abi.h's
+    uint count, shape[4];
+    uint next;  // what is left of the surface takes this: a word without cutters
+    uint pad[2];
+    CutterPlace places[4];
+};
+
+// A draw's word: with the upper bit, where its images are, in sixteens of a byte from `base`; with the one below it too, its
+// cutters; else what it takes.
 bool imaged(uint word) { return (word >> 31) != 0u; }
-// `corner`: how much the triangle's second and third corner count at the place; `placed`: from the mesh to the scene.
+// `corner`: how much the triangle's second and third corner count at the place, and `at`: where that is in the mesh;
+// `placed`: from the mesh to the scene.
 // `wide`: how far the rays that share an answer are apart there. As far as it is less than a texel each asks the image
 // itself; past that, what the image says of its smaller copies, or a mesh of leaves far off would be noise.
-uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3x4 placed, float wide) {
+uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
+    if ((word >> 30) == 3u) {
+        RayCuts* cuts = (RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu));
+        for (uint c = 0u; c < cuts->count; ++c) {
+            const CutterPlace p = cuts->places[c];
+            if (inCutter(cuts->shape[c], p.into(at), p.least(abs(at)))) return 0u;
+        }
+        word = cuts->next;
+        if (!imaged(word)) return word;
+    }
     float share = 1.0;
-    for (RayImage* h = (RayImage*)(base + 16u * uint64_t(word & 0x7fffffffu));; ++h) {
+    for (RayImage* h = (RayImage*)(base + 16u * uint64_t(word & 0x3fffffffu));; ++h) {
         const SurfaceImage m = h->image;
         float2 a, b, c;
         float finer = 0.0;  // texels to a metre
@@ -40,17 +61,23 @@ uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3x4 pl
             b = float2(second % h->across, second / h->across) * sides - a;
             c = float2(third % h->across, third / h->across) * sides - a;
         } else {
-            uint* at = h->mesh + h->indices + 3u * triangle;
-            const uint3 i = uint3(at[0], at[1], at[2]);
+            uint* corners = h->mesh + h->indices + 3u * triangle;
+            const uint3 i = uint3(corners[0], corners[1], corners[2]);
             float2* uv = (float2*)(h->mesh + h->uv);
             a = uv[i.x], b = uv[i.y] - a, c = uv[i.z] - a;
-            float* v = (float*)h->mesh;
-            const float3 o = float3(v[6u * i.x], v[6u * i.x + 1u], v[6u * i.x + 2u]);
-            const float3 p = mul(placed, float4(float3(v[6u * i.y], v[6u * i.y + 1u], v[6u * i.y + 2u]) - o, 0.0));
-            const float3 q = mul(placed, float4(float3(v[6u * i.z], v[6u * i.z + 1u], v[6u * i.z + 2u]) - o, 0.0));
-            const float2 s = float2(dot(m.u.xy, b), dot(m.v.xy, b)), t = float2(dot(m.u.xy, c), dot(m.v.xy, c)), n = texelsOf(m);
-            const float area = length(cross(p, q));
-            if (area > 0.0) finer = sqrt(abs(s.x * t.y - s.y * t.x) * n.x * n.y / area);
+            if (h->down == 0u) {
+                float* v = (float*)h->mesh;
+                const float3 o = float3(v[6u * i.x], v[6u * i.x + 1u], v[6u * i.x + 2u]);
+                const float3 p = mul(placed, float4(float3(v[6u * i.y], v[6u * i.y + 1u], v[6u * i.y + 2u]) - o, 0.0));
+                const float3 q = mul(placed, float4(float3(v[6u * i.z], v[6u * i.z + 1u], v[6u * i.z + 2u]) - o, 0.0));
+                const float2 s = float2(dot(m.u.xy, b), dot(m.v.xy, b)), t = float2(dot(m.u.xy, c), dot(m.v.xy, c)), n = texelsOf(m);
+                const float area = length(cross(p, q));
+                if (area > 0.0) finer = sqrt(abs(s.x * t.y - s.y * t.x) * n.x * n.y / area);
+            } else {
+                const float2 n = texelsOf(m);
+                const float larger = abs(dot(placed[0].xyz, cross(placed[1].xyz, placed[2].xyz)));  // what it holds, by the way it is placed
+                if (larger > 0.0) finer = sqrt(abs(m.u.x * m.v.y - m.u.y * m.v.x) * n.x * n.y * asfloat(h->down)) / pow(larger, 1.0 / 3.0);
+            }
         }
         const float level = log2(max(wide * finer, 1.0));
         const float4 over = nonuniform(m.image).SampleLevel(nonuniform(m.sampler), imageAt(m, a + b * corner.x + c * corner.y), level);

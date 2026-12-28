@@ -2,9 +2,13 @@
 
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <set>
+#include <tuple>
+#include <unordered_map>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/expr_ops.h"
 #include "palladion/ir/schema.h"
 #include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/tape.h"
@@ -25,8 +29,11 @@ std::uint64_t operations_of(const expr::Lowered& l) {
   for (std::size_t s = 0; s < l.scopes.size(); ++s) {
     const expr::Scope& sc = l.scopes[s];
     std::uint64_t per = sc.nodes.size();
-    for (std::uint32_t x : sc.nodes)
+    for (std::uint32_t x : sc.nodes) {
       if (l.graph.nodes[x].op == eval::ExprOp::Sampled) per += 16;  // its place in the table, four samples and two mixes
+      else if (l.graph.nodes[x].op == eval::kFetch) per += 8;       // a read, and most are of a texel read already
+      if (l.graph.nodes[x].op == eval::ExprOp::Random) per += 24;   // three numbers made whole, and pcg3d
+    }
     if (sc.loop != eval::kNone && sc.parent != eval::kNone) {
       times[s] = sat_mul(times[sc.parent], l.graph.nodes[sc.loop].index);
       per = sat_add(per, l.graph.nodes[sc.loop].args.size() / 2 + 1);  // the state moves and the loop's control
@@ -60,6 +67,25 @@ std::uint64_t tape_run(const std::vector<std::uint32_t>& w, std::uint32_t a, std
   return n;
 }
 
+/// A surface's folds. One whose place has no tape, for it holds more than 64 values at a time, is left out: it is lit as smooth across.
+std::vector<Surface::Fold> folds_in(const eval::Graph& graph, std::span<const std::uint32_t> outputs) {
+  std::vector<Surface::Fold> out;
+  std::set<std::tuple<std::uint32_t, double, double, std::uint32_t>> met;  // a table's columns are read at one place
+  for (const eval::Fold& f : eval::folds_of(graph, outputs)) {
+    const eval::ExprNode& n = graph.nodes[f.node];
+    const eval::SampledTable& t = *graph.tables.at(n.resource);
+    if (!met.emplace(n.a, t.domain_min, t.domain_max, t.count()).second) continue;
+    std::string error;
+    const std::uint32_t place[3] = {n.a, n.a, n.a};
+    const auto lowered = expr::lower(graph, place, 2, error);
+    auto tape = lowered ? expr::compile_tape(*lowered, error) : std::nullopt;
+    if (!tape) continue;
+    expr::put_samples(tape->words, tape->headers(), *lowered);
+    out.push_back({f.axis, std::move(tape->words), float(t.domain_min), float((t.count() - 1) / (t.domain_max - t.domain_min)), float(t.count() - 1)});
+  }
+  return out;
+}
+
 }  // namespace
 
 std::uint64_t tape_operations(const std::vector<std::uint32_t>& words) {
@@ -67,8 +93,7 @@ std::uint64_t tape_operations(const std::vector<std::uint32_t>& words) {
   return std::max<std::uint64_t>(1, tape_run(words, 1, words[0] + 1, 0));
 }
 
-std::shared_ptr<const Package> Package::open(
-    const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resources, std::vector<SurfaceKey> keys) {
+std::shared_ptr<const Package> Package::open(const ir::ResourceFn& resources, std::vector<SurfaceKey> keys) {
   auto p = std::make_shared<Package>();
   std::map<ir::Hash, std::shared_ptr<const eval::Graph>> graphs;
   std::map<ir::Hash, std::uint32_t> structures;
@@ -83,7 +108,7 @@ std::shared_ptr<const Package> Package::open(
       const std::span<const std::uint8_t> bytes = resources ? resources(s.key.kernel) : std::span<const std::uint8_t>();
       std::shared_ptr<const eval::Graph> graph;
       if (!bytes.empty()) {
-        if (auto read = eval::kernel_graph(bytes, resources, tables)) graph = std::make_shared<const eval::Graph>(std::move(*read));
+        if (auto read = eval::kernel_graph(bytes, resources.bytes(), tables)) graph = std::make_shared<const eval::Graph>(std::move(*read));
       }
       g = graphs.emplace(s.key.kernel, graph).first;
     }
@@ -100,6 +125,7 @@ std::shared_ptr<const Package> Package::open(
         s.leaf_count = l->leaf_count;
         s.structure = l->structure;
         s.operations = operations_of(*l);
+        s.slopes = expr::slopes_are_meant(*l);
         s.constants = expr::constant_words(*l), s.headers = std::uint32_t(l->constants.size());
         for (const expr::Column& c : l->columns) {
           auto& samples = columns[{c.table.get(), c.component}];
@@ -115,6 +141,7 @@ std::shared_ptr<const Package> Package::open(
         const auto [at, first] = structures.try_emplace(s.structure, std::uint32_t(structures.size()));
         if (first) p->structures_.push_back(s.structure);
         s.kernel = at->second;
+        s.folds = folds_in(*g->second, s.key.outputs);
         s.lowered = std::make_shared<const expr::Lowered>(std::move(*l));
       }
     }
@@ -144,12 +171,36 @@ const Surface* Package::find(const ir::Hash& kernel, std::span<const std::uint32
   return it == index_.end() ? nullptr : &surfaces_[it->second];
 }
 
+Auxiliary::Auxiliary(std::span<const Surface* const> surfaces, bool tape, std::uint64_t from) : words(from), tape_(tape) {
+  std::unordered_map<const Surface*, std::uint32_t> seen;
+  for (const Surface* s : surfaces) {
+    const auto [it, first] = seen.try_emplace(s, std::uint32_t(words));
+    if (first) distinct_.emplace_back(s, words), words += own(*s).size();
+    at.push_back(it->second);
+  }
+  for (const auto& [surface, place] : distinct_)
+    for (const auto& column : surface->columns)
+      if (samples_.try_emplace(column.get(), words).second) words += column->size();
+}
+void Auxiliary::write(std::byte* to) const {
+  for (const auto& [surface, place] : distinct_) {
+    if (const auto& aux = own(*surface); !aux.empty()) std::memcpy(to + 4 * place, aux.data(), 4 * aux.size());
+    // Its headers count from its own first word, which every sample follows.
+    const std::uint64_t headers = place + (tape_ ? surface->tape_headers : surface->headers);
+    for (std::size_t k = 0; k < surface->columns.size(); ++k) {
+      const std::uint32_t from = std::uint32_t(samples_.at(surface->columns[k].get()) - place);
+      std::memcpy(to + 4 * (headers + expr::kColumnHeader * k), &from, 4);
+    }
+  }
+  for (const auto& [samples, place] : samples_) std::memcpy(to + 4 * place, samples->data(), 4 * samples->size());
+}
+
 std::optional<std::array<float, 6>> about(const Package& package, const scene::Kernel& k, std::uint32_t step) {
   constexpr std::array kPlaces{0.f, .13f, .29f, .47f, .575f, .68f, .86f, 1.f};  // of each side of the domain; uneven, or a wave could be 0 at them all
   static_assert(kPlaces.size() * kPlaces.size() == expr::kTapePlaces);
   constexpr std::uint64_t kMost = 2000;  // instructions a place
   const Surface* s = package.find(k.kernel, k.outputs);
-  if (!s || s->tape.empty() || !s->columns.empty() || s->tape_operations > kMost || k.outputs.size() != 3) return std::nullopt;
+  if (!s || k.texture_count || s->tape.empty() || !s->columns.empty() || s->tape_operations > kMost || k.outputs.size() != 3) return std::nullopt;
   const std::uint32_t of = std::min(step, leaf_steps(k) - 1);
   if (k.params.size() < std::size_t(of + 1) * k.leaf_count) return std::nullopt;
   const auto leaves = std::span(k.params).subspan(std::size_t(of) * k.leaf_count, k.leaf_count);
@@ -181,6 +232,37 @@ std::optional<std::array<float, 6>> about(const Package& package, const scene::K
     box[a] -= more, box[3 + a] += more;
   }
   return keep(box);
+}
+
+void put_folds(std::vector<std::uint32_t>& to, const Surface* surface, const scene::Kernel& k, const StreamsLayout& l) {
+  to.insert(to.end(), {l.folds, l.side_corners()});
+  const std::uint32_t samples[2] = {k.u_samples, k.v_samples}, words[2] = {(k.u_samples + 31) / 32, (k.v_samples + 31) / 32};
+  const std::size_t at = to.size();
+  to.resize(at + std::size_t(l.steps) * (words[0] + words[1]), 0);
+  if (!surface || surface->leaf_count != k.leaf_count || k.params.size() < std::size_t(l.steps) * k.leaf_count) return;  // node.cpp refuses it
+  for (std::uint32_t step = 0; step < l.steps; ++step)
+    for (const Surface::Fold& f : surface->folds) {
+      const std::uint32_t n = samples[f.axis];
+      const float a = k.domain[2 * f.axis], b = k.domain[2 * f.axis + 1];
+      std::uint32_t* const bits = &to[at + std::size_t(step) * (words[0] + words[1]) + (f.axis ? words[0] : 0)];
+      std::vector<float> places(n);
+      for (std::uint32_t first = 0; first < n; first += std::uint32_t(expr::kTapePlaces)) {
+        expr::TapePlaces own, other;
+        other.fill(k.domain[2 - 2 * f.axis]);  // where along the other way is the same
+        for (std::uint32_t i = 0; i < own.size(); ++i) own[i] = a + (b - a) * (float(std::min(first + i, n - 1)) / float(n - 1));  // as the evaluators have it
+        const auto x = expr::run_tape_over(f.tape, f.axis ? other : own, f.axis ? own : other, std::span(k.params).subspan(std::size_t(step) * k.leaf_count, k.leaf_count))[0];
+        for (std::uint32_t i = 0; i < own.size() && first + i < n; ++i) places[first + i] = (x[i] - f.from) * f.scale;
+      }
+      // A line lies on an entry where its place is that one's but for rounding, that of the place or of the parameter that it was
+      // worked out from, which a place says nothing of (v - 1000). So a share of a cell is asked for, too, or of a stretch of
+      // the table where that is less: too small to see, and a quarter of the way to where a side is evaluated.
+      for (std::uint32_t i = 0; i < n; ++i) {
+        const float place = places[i], entry = std::round(place);
+        const float rounded = 0x1p-21f * (f.last + std::abs(place));
+        const float cell = std::min(i ? std::abs(place - places[i - 1]) : INFINITY, i + 1 < n ? std::abs(places[i + 1] - place) : INFINITY);
+        if (entry >= 0 && entry <= f.last && std::abs(place - entry) <= std::max(std::min(rounded, .25f), 0x1p-8f * std::min(cell, 1.f))) bits[i / 32] |= 1u << (i % 32);
+      }
+    }
 }
 
 std::vector<SurfaceKey> surfaces_of(std::span<const std::shared_ptr<const scene::FrameDescription>> frames) {

@@ -33,9 +33,11 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 from palladion.shader.source import pixels
 from palladion.timeline.animation import Animation
+from palladion.video_files import VideoFile
 
 PROVIDER = "openrouter"
 VIDEO_MODEL = "alibaba/wan-3.0"
+IMAGE_MODEL = "openai/gpt-image-2.6-flare"
 ASSET_ID = ("an asset id is one or more '/'-separated segments of [a-z0-9][a-z0-9._-]*, at most 200 characters, "
             "none ending in .json (C6's grammar)")
 
@@ -89,6 +91,8 @@ def _source(scene, ref, role: str, drop: str, asset_id=None) -> dict:
         return {"kind": "render", "frame": ref.descriptor}
     if isinstance(ref, _Generated):
         if ref.scene is not scene:
+            if hasattr(ref.scene, "_source_for"):  # the project's own
+                return ref.scene._source_for(scene, ref, role)
             raise ValueError(f"{role} {ref.asset_id!r} is an asset of another scene, and a conditioning asset is "
                              f"declared in the same scene: {drop}")
         if role in ("first", "last") and isinstance(ref, GeneratedVideo):
@@ -285,17 +289,22 @@ def _validator_drop(request: dict, where: str, message: str) -> str | None:
 
 def _status(request: dict, entry, lock_dir, store):
     """C6's binding status, its conditioning inputs checked as C6's driver checks them
-    (`Conditioner.input_fresh`) for the blob and asset sources this verb takes: a changed
-    reference is STALE_CONDITIONING. An input that cannot be read yet (an asset not bound,
+    (`Conditioner.input_fresh`) for the blob and asset sources this verb takes, the project's
+    own in the project's lock: a changed reference is STALE_CONDITIONING. An input that cannot be read yet (an asset not bound,
     a blob not in the store), or a changed image whose pixels cannot be compared here, leaves
     the status unchecked, as the driver leaves an input it cannot read."""
     from palladion_materializer.codes import MaterializerError
     from palladion_materializer.conditioning import Conditioner, ConditioningUnavailable
     from palladion_materializer.formats import LockDirectory, binding_status
+    from palladion_materializer.formats.lockfile import lock_dir_for
+    from palladion_materializer.formats.made import sources
+    from palladion_materializer.formats.project import assets_script, project_of_directory
 
-    if entry is None or not request.get("conditioning"):
+    inputs = sources(request)
+    if entry is None or not inputs:
         return binding_status(request, entry, store)
-    inner = Conditioner(store).input_fresh(request, LockDirectory(lock_dir), remember=False)
+    conditioner = Conditioner(store)
+    inner = conditioner.input_fresh(request, LockDirectory(lock_dir), remember=False)
 
     def fresh(i, pin) -> bool:
         try:
@@ -303,6 +312,8 @@ def _status(request: dict, entry, lock_dir, store):
         except ImportError:  # a changed reference image, whose pixels need the materializer's image
             raise ConditioningUnavailable("no image comparison here") from None  # libraries: unchecked
     try:
+        if any("scope" in i["source"] for i in inputs) and (own := assets_script(project_of_directory(Path(lock_dir).parent).root)):
+            conditioner.project_lock = LockDirectory(lock_dir_for(own))
         return binding_status(request, entry, store, input_fresh=fresh)
     except (ConditioningUnavailable, MaterializerError):
         return binding_status(request, entry, store)
@@ -343,11 +354,11 @@ def _extend(spec: dict, extra: dict) -> None:
     spec.update(extra)
 
 
-# C6's `media.colour` names (its own for what it measured, ffprobe's otherwise) as H.273 code points. HDR transfers are
-# left out: nothing here shows them.
+# C6's `media.colour` names (its own for what it measured, ffprobe's otherwise) as H.273 code points.
 _PRIMARIES = {"bt709": 1, "bt470bg": 5, "smpte170m": 6, "smpte240m": 7, "bt2020": 9, "smpte432": 12}
-_TRANSFER = {"bt709": 1, "smpte170m": 6, "srgb": 13, "iec61966-2-1": 13, "bt2020-10": 14, "bt2020-12": 15}
-_MATRIX = {"bt709": 1, "bt470bg": 5, "bt601": 6, "smpte170m": 6, "bt2020": 9, "bt2020nc": 9}
+_TRANSFER = {"bt709": 1, "smpte170m": 6, "srgb": 13, "iec61966-2-1": 13, "bt2020-10": 14, "bt2020-12": 15,
+             "smpte2084": 16, "arib-std-b67": 18}
+_MATRIX = {"rgb": 0, "bt709": 1, "bt470bg": 5, "bt601": 6, "smpte170m": 6, "bt2020": 9, "bt2020nc": 9}
 _CHROMA = {"left": 0, "center": 1, "topleft": 2}
 
 
@@ -356,7 +367,7 @@ def clip_media(media: dict) -> ClipMedia:
     with the reason, for a file the engine cannot decode as it stands."""
     from palladion_materializer.ingest import UNTAGGED_COLOUR
 
-    if media.get("irregular"):
+    if media.get("irregular") and "shown" not in media:  # an author's own is read as it is (`video_files.py`)
         raise ValueError(f"the file has {', '.join(media['irregular'])}")
     stated = media.get("colour", {})
     colour = {**UNTAGGED_COLOUR, **({"chroma_location": "left"} if stated.get("tagged") else {}),
@@ -463,13 +474,14 @@ class _Generated:
 
 
 class GeneratedImage(_Generated):
-    """A generated image declared by `Scene.image`: a handle, not a drawn node.
+    """A generated image declared by `Scene.image`: a handle, not a drawn node. `P.ImageMobject(image, height=5)` draws it, and
+    `P.ImagePaint(image)` paints with it.
 
     Carries `.request`, `.status` (C6's binding status), `.bound`, `.size` (the final
     rendition's declared output size, whatever the tier and whether or not bound),
     `.entry`, `.blob` and `.media` when bound, and `.plate` (C6's placeholder) when not."""
 
-    def __init__(self, scene, /, asset_id: str, prompt: str, *, model, aspect=None, background=None, seed=None,
+    def __init__(self, scene, /, asset_id: str, prompt: str, *, model=IMAGE_MODEL, aspect=None, background=None, seed=None,
                  references=(), tier="draft", quality=None, attempt_cap=None, **extra):
         scene._unique(asset_id)  # before anything else the call could refuse
         spec = {"provider": PROVIDER, "model": model, "prompt": prompt, "aspect": _aspect(scene, aspect)}
@@ -483,6 +495,10 @@ class GeneratedImage(_Generated):
                                    renditions={"final": {"quality": quality}} if quality is not None else None,
                                    attempt_cap=attempt_cap)
         self._bind(file, line)
+
+    def as_picture(self):
+        """Its pixels for whoever draws it (`ImageMobject`, `ImagePaint`): the bound file's, or its plate's until one is bound."""
+        return pixels(Path(self.scene._lock_sources()[1].get(self.blob or self.plate.blob)), repr(self))
 
     def __repr__(self) -> str:
         return f"GeneratedImage({self.asset_id!r}, {self.status.status})"
@@ -527,7 +543,32 @@ class GeneratedVideo(_Generated, Animation):
         self.frames = frames
         self._bind(file, line)  # last: nothing of the scene changes before
         picture._painted(ImagePaint(None, footage=(clip := Footage(clip=asset_id)), type_name="Video").add(clip)
-                         if self.bound else ImagePaint(pixels(Path(scene._lock_sources()[1].get(self.plate.blob)), repr(self))))
+                         if self.bound else ImagePaint(self._plate()))
+
+    def _plate(self):
+        """The pixels of what stands for it until it is bound."""
+        return pixels(Path(self.scene._lock_sources()[1].get(self.plate.blob)), repr(self))
+
+    def _file_media(self) -> ClipMedia:
+        from palladion_materializer.ingest import has_alpha
+
+        try:
+            if has_alpha(self.entry["media"].get("pix_fmt") or ""):
+                raise ValueError("the file has an alpha, which a generated clip is drawn without; the file itself, as a P.VideoMobject, has it")
+            return clip_media(self.entry["media"])
+        except ValueError as why:
+            raise DiagnosticError("CLIP_NOT_READABLE", f"video {self.asset_id!r} ({self.entry['blob']}): {why}", *self.declared_at) from None
+
+    def as_file(self) -> VideoFile:
+        """The clip as what a `VideoMobject` shows. Its size and its seconds are those it was asked for, bound or not, so that nothing
+        moves when it is."""
+        wide, high = self.size
+        lasts = self.request["spec"]["duration_s"]
+        if self.bound:
+            return VideoFile(self.asset_id, self.entry["blob"].removeprefix("sha256:"), self.entry["size"], self._file_media(), wide / high,
+                             lasts=lasts)
+        return VideoFile(self.asset_id, "", 0, ClipMedia(lasts * 30, Fraction(30), wide, high, 1, 1, 1), wide / high, lasts=lasts,
+                         plate=self._plate())
 
     # The picture is on the scene while the clip plays, over what is there; what comes on later stands over it.
     def introduces(self):
@@ -589,13 +630,8 @@ class GeneratedVideo(_Generated, Animation):
         those the entry was conditioned on."""
         bound = {}
         if (e := self.entry) is not None:
-            try:
-                media = clip_media(e["media"])
-            except ValueError as why:
-                raise DiagnosticError("CLIP_NOT_READABLE", f"video {self.asset_id!r} ({e['blob']}): {why}",
-                                      *self.declared_at) from None
             pins = {p["role"]: (p["blob"].removeprefix("sha256:"), 0) for p in e["conditioning"]}
-            bound = {"sha256": e["blob"].removeprefix("sha256:"), "size": e["size"], "media": media,
+            bound = {"sha256": e["blob"].removeprefix("sha256:"), "size": e["size"], "media": self._file_media(),
                      "first": pins.get("first_frame"), "last": pins.get("last_frame")}
         compiler.core.generated_clip(self.asset_id, iv, duration_flicks=self.duration_flicks, site=self.site, **bound)
 
@@ -854,7 +890,8 @@ def check_requests(scene) -> None:
     declared and placed on no timeline as authored (main's ruling): its declaration still
     orders it, so the materializer would buy a draft no frame shows. A copy of a video placed
     on the timeline places it."""
-    placed = {it.asset_id for it in scene._timeline_items() if isinstance(it, GeneratedVideo) and it.scene is scene}
+    placed = {g.asset_id for g in scene.generated if "shown_apart" in vars(g)}  # by a VideoMobject or a VideoPaint
+    placed |= {it.asset_id for it in scene._timeline_items() if isinstance(it, GeneratedVideo) and it.scene is scene}
     for g in scene.generated:
         for code, message, file, line in g.__dict__.get("_warned", ()):
             again = GenerationWarning(code, g.asset_id, message)

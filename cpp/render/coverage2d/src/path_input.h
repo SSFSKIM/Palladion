@@ -7,6 +7,11 @@
 #include "palladion/render/coverage2d/cpu.h"
 
 namespace palladion::render::coverage2d {
+// A soft edge brings its own shape. On a plane its path cuts that paint at the plane's borders.
+inline bool whole_pixels(const scene::Draw2& d) {
+  return d.geometry.kind == scene::GeometryRef::Kind::Whole || (d.edge && !(d.rest && d.rest->plane));
+}
+
 inline void check_verbs(const scene::Path32& path) {
   static constexpr uint8_t points[] = {1, 1, 2, 3, 0};  // curve::verb_points, inline
   size_t count = 0;

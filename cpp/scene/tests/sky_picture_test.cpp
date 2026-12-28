@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "corpus.h"
+#include "palladion/ir/light_colour.h"
 #include "scene_build.h"
 
 namespace palladion::scene::test {
@@ -64,11 +65,13 @@ TEST(SceneSkyPicture, AFrameHoldsItsImageItsCapsAndItsTurnByStep) {
   ASSERT_EQ(p.value.values.size(), 1u);
   EXPECT_EQ(p.value.at(0).color, (Vec3{2, 1, .5}));
   EXPECT_EQ(p.value.at(0).turn, (std::array<float, 9>{1, 0, 0, 0, 1, 0, 0, 0, 1}));
-  // It is 1 all round, so what it lights with is as even, and what surfaces send on is part of it.
+  // It is 1 all round, so what it lights with is as even, and what surfaces send on is part of it: light, where the picture
+  // and its colour are as they were stated.
+  const Vec3 light = ir::to_light(p.value.at(0).color);
   const auto& all = d->scene3->sky.at(0);
   const auto& sent = d->scene3->fill.at(0).color;
   for (std::size_t k = 0; k < 3; ++k) {
-    EXPECT_NEAR(all.overhead[k] + sent[k], p.value.at(0).color[k], 1e-5);
+    EXPECT_NEAR(all.overhead[k] + sent[k], light[k], 1e-5);
     EXPECT_NEAR(all.horizon[k], all.overhead[k], 1e-5);
     EXPECT_NEAR(all.ground[k], all.overhead[k], 1e-5);
   }
@@ -99,7 +102,7 @@ TEST(SceneSkyPicture, TheCameraSeesItOnABoxThatGoesWithIt) {
   EXPECT_EQ(sky.maps[0].image, s.picture->image);
   EXPECT_EQ(sky.material.emission, s.picture->value.at(0).color);
   for (std::size_t k = 0; k < 2; ++k) {
-    EXPECT_EQ(sky.model[k].at, s.origin);
+    for (std::size_t a = 0; a < 3; ++a) EXPECT_EQ(sky.model[k].at[a], s.origin[a] - d->view->steps[0].view_from_world[12 + a]) << "where the camera is, which isn't turned";
     const auto& turn = s.picture->value.at(k).turn;
     const float reach = d->view->steps[0].far / 2;
     for (std::size_t c = 0; c < 3; ++c)

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -40,7 +41,43 @@ struct Run {
   std::vector<std::uint32_t> live, captured;  // its step's reads (ClipGraph::Clip)
   Vec4 prev{}, out{};
   bool refused = false;  // STEP_NOT_FINITE reported: its first bad frame only
+  std::vector<double> taken;  // at the frame in hand: what it reads, `live` and then `captured`; and what its step is given
+  double params[7] = {};
+  std::int32_t joint = -1;  // of the Joints
 };
+
+/// Clips whose steps are one long loop between them, a chain that lies on something: worked out together once a frame, where
+/// they are given the same and find the same at every read.
+struct Joint {
+  std::vector<std::size_t> runs;
+  Program program;
+  std::vector<double> out;
+  std::int64_t frame = std::numeric_limits<std::int64_t>::min();
+  bool same = false;  // at `frame`
+};
+
+/// Those of the runs, and in each its Joint. Never of clips whose step reads its own sample before.
+std::vector<Joint> joints_of(const SceneEvaluator::Impl& e, std::vector<Run>& runs) {
+  std::vector<Joint> out;
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::int64_t, std::int64_t, std::uint32_t>, std::vector<std::vector<std::size_t>>> of;
+  for (std::size_t i = 0; i < runs.size(); ++i) {
+    const Run& r = runs[i];
+    if (!r.clip->expr || r.clip->expr->reads_param(1, 1 + r.dims)) continue;
+    auto& groups = of[{e.domains.empty() ? 0u : e.domain_of[r.plan->node], r.plan->order, r.plan->f0, r.plan->f1, r.dims}];
+    const auto g = std::ranges::find_if(groups, [&](const auto& x) { return runs[x[0]].clip->expr->shares_loop(*r.clip->expr); });
+    if (g != groups.end()) g->push_back(i);
+    else if (r.clip->expr->shares_loop(*r.clip->expr)) groups.push_back({i});
+  }
+  for (const auto& [_, groups] : of)
+    for (const std::vector<std::size_t>& g : groups) {
+      if (g.size() < 2) continue;
+      std::vector<const Program*> programs;
+      for (const std::size_t i : g) programs.push_back(runs[i].clip->expr.get()), runs[i].joint = std::int32_t(out.size());
+      Joint& j = out.emplace_back(Joint{g, Program::joined(programs), {}});
+      j.out.resize(j.program.output_count());
+    }
+  return out;
+}
 
 /// The runs in the order their loops go: one loop, but where nodes with time of their own are stepped (own_time.h). A step
 /// clip runs along its own node's time, so what another domain reads of it can be any of its samples, a later frame's
@@ -180,6 +217,7 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
     order[{p.track, p.clip}] = p.order;
     runs.push_back(std::move(r));
   }
+  std::vector<Joint> joints = joints_of(e, runs);
 
   // Every clip's start and end, frames: W(r, k) is the same at every frame strictly between two.
   std::vector<std::int64_t> bounds;
@@ -195,6 +233,7 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
 
   // The defect of row 10 (C3 AD13, BUILD_INTERNAL): a read reached a sample not yet written.
   auto defect = [&](const Run& reader, std::int64_t k) {
+    if (met_late_outline(e, *reader.plan, k, d)) return true;
     if (!e.step_defect.set) return false;
     const auto& x = e.step_defect;
     const TrackEval& tr = e.tracks[x.track];
@@ -229,7 +268,7 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
   std::map<std::uint32_t, States> states;
   const auto domain_of = [&](const Run& r) { return e.domains.empty() ? 0u : e.domain_of[r.plan->node]; };
   std::map<std::tuple<std::uint32_t, std::uint32_t, std::int64_t, bool>, std::shared_ptr<const ClipGraph::Walk>> walks;
-  std::map<std::tuple<std::size_t, std::uint32_t, std::int64_t>, bool> taken_now;  // (run, read, interval)
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::int64_t>, bool> taken_now;  // (domain, order, read, interval)
   std::vector<std::pair<std::uint32_t, std::uint32_t>> reached;
 
   // Read r's value in state `st` at frame f: the steps it waits for run there first.
@@ -336,6 +375,14 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
   views.has = [&](std::uint32_t d, const DomainState& at, std::uint32_t r) { return written(d, at, r, false); };
 
   std::vector<double> reads(e.read_entries.size(), 0.0);
+  // What a read takes before a clip's end goes by the frame, the order and the domain alone (Leave::self): it is taken once
+  // for all the clips that ask. `asked_in`: the asking it was found in.
+  struct Found {
+    std::uint64_t asked_in = 0;
+    double value = 0;
+  };
+  std::vector<Found> found(reads.size());
+  std::uint64_t asking = 0;
   std::vector<std::size_t> group;
   bool refused = false;
   const bool reversed = groups_reversed.load(std::memory_order_relaxed);
@@ -372,10 +419,13 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
       for (std::size_t x = g; x < h; ++x)
         if (const std::size_t i = batch[x]; runs[i].plan->f0 < k && k <= runs[i].plan->f1) group.push_back(i);
       if (reversed) std::reverse(group.begin(), group.end());
+      std::uint32_t asks = 0;  // the domain that did last
+      ++asking;
       for (std::size_t i : group) {
         Run& run = runs[i];
         const StepClipPlan& p = *run.plan;
         const std::uint32_t domain = domain_of(run);
+        if (domain != asks) asks = domain, ++asking;
         auto& [scenes, cur, prev, left] = states.at(domain);
         const std::int64_t j = k - p.f0, n = p.f1 - p.f0;
         if (j == 1) {
@@ -390,19 +440,24 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
         for (std::uint32_t r : run.live) {
           // W(r, k) by reach, in the state the read is taken in at k (S1 at the clip's end).
           const bool at_end = j == n;
+          const auto& mis = e.step_misread;
+          const bool amiss = mis.on && mis.track == p.track && mis.clip == p.clip && mis.frame == k && mis.read == r;
+          if (!at_end && !amiss && found[r].asked_in == asking) {
+            reads[r] = found[r].value;
+            continue;
+          }
           const std::int64_t iv = at_end ? -1 : interval_of(k);
           bool now;
-          if (auto it = taken_now.find({i, r, iv}); iv >= 0 && it != taken_now.end()) {
+          if (auto it = taken_now.find({domain, p.order, r, iv}); iv >= 0 && it != taken_now.end()) {
             now = it->second;
           } else {
             reached.clear();
             graph.steps_reached({r}, at_end ? Leave{k, true, false, false} : Leave{k, false, false, true},
                                 Memo{Memo::Kind::End, p.track, p.clip}, reached);
             now = std::all_of(reached.begin(), reached.end(), [&](const auto& x) { return order.at(x) < p.order; });
-            if (iv >= 0) taken_now[{i, r, iv}] = now;
+            if (iv >= 0) taken_now[{domain, p.order, r, iv}] = now;
           }
-          const auto& mis = e.step_misread;
-          if (mis.on && mis.track == p.track && mis.clip == p.clip && mis.frame == k && mis.read == r) now = !now;
+          if (amiss) now = !now;
           // What stands at a time of its own is reached at that time, whichever is stepped first: at this frame where
           // its samples there are written, else as the frame before shows it.
           if (now && by_other_times(i, r)) {
@@ -419,21 +474,54 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
             if (prev->frame != k - 1) prev->reset(e, k - 1, domain);
             reads[r] = take(*prev, k - 1, false, r, run);
           }
+          if (!at_end && !amiss) found[r] = {asking, reads[r]};
           if (defect(run, k)) return std::nullopt;
         }
         // Progress, the previous sample, elapsed seconds and the frame period (package.fbs StepClip).
         const std::int64_t local = e.grid.frame_start(k) - run.clip->start;
-        double params[7] = {double(local) / double(run.clip->end - run.clip->start)};
-        for (std::uint32_t c = 0; c < run.dims; ++c) params[1 + c] = run.prev[c];
-        params[1 + run.dims] = FrameGrid::seconds(local);
-        params[2 + run.dims] = FrameGrid::seconds(F);
-        run.clip->expr->evaluate(
-            Point{FrameGrid::seconds(e.grid.frame_start(k)), std::span<const double>(params, 3 + run.dims),
-                  reads},
-            std::span<double>(run.out.data(), run.dims));
+        run.params[0] = double(local) / double(run.clip->end - run.clip->start);
+        for (std::uint32_t c = 0; c < run.dims; ++c) run.params[1 + c] = run.prev[c];
+        run.params[1 + run.dims] = FrameGrid::seconds(local);
+        run.params[2 + run.dims] = FrameGrid::seconds(F);
+        run.taken.clear();
+        for (const std::uint32_t r : run.live) run.taken.push_back(reads[r]);
+        for (const std::uint32_t r : run.captured) run.taken.push_back(reads[r]);
+      }
+      // What each of the group becomes: of all it took.
+      const double seconds = FrameGrid::seconds(e.grid.frame_start(k));
+      const auto give = [&](const Run& run) {
+        for (std::size_t q = 0; q < run.live.size(); ++q) reads[run.live[q]] = run.taken[q];
+        for (std::size_t q = 0; q < run.captured.size(); ++q) reads[run.captured[q]] = run.taken[run.live.size() + q];
+      };
+      const auto together = [&](Joint& x) {
+        if (x.frame == k) return x.same;
+        x.frame = k, x.same = true;
+        for (const std::size_t i : x.runs) give(runs[i]);
+        const auto same = [](double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); };
+        for (const std::size_t i : x.runs) {
+          const Run& run = runs[i];
+          for (std::size_t q = 0; q < run.live.size(); ++q) x.same = x.same && same(reads[run.live[q]], run.taken[q]);
+          for (std::size_t q = 0; q < run.captured.size(); ++q) x.same = x.same && same(reads[run.captured[q]], run.taken[run.live.size() + q]);
+        }
+        if (x.same) x.program.evaluate(Point{seconds, std::span<const double>(runs[x.runs[0]].params, 3 + runs[x.runs[0]].dims), reads}, std::span<double>(x.out));
+        return x.same;
+      };
+      for (std::size_t i : group) {
+        Run& run = runs[i];
+        const StepClipPlan& p = *run.plan;
+        const std::int64_t j = k - p.f0, n = p.f1 - p.f0;
+        if (run.joint >= 0 && together(joints[std::size_t(run.joint)])) {
+          const Joint& x = joints[std::size_t(run.joint)];
+          const std::size_t at = std::size_t(std::ranges::find(x.runs, i) - x.runs.begin());
+          std::copy_n(x.out.begin() + std::ptrdiff_t(at * run.dims), run.dims, run.out.begin());
+        } else {
+          give(run);
+          run.clip->expr->evaluate(Point{seconds, std::span<const double>(run.params, 3 + run.dims), reads},
+                                   std::span<double>(run.out.data(), run.dims));
+        }
         if (run.refused) continue;
         // Refusal 2: a value that is not finite, or a change a mix per component overflows on.
-        const bool mixed = !run.clip->copies && p.property != S::PropertyId::Rotation;  // held: never mixed
+        const bool mixed = !run.clip->copies && !is_turn(p.property);  // held: never mixed
         for (std::uint32_t c = 0; c < run.dims && !run.refused; ++c) {
           const double v = run.out[c], before = run.prev[c];
           if (std::isfinite(v) && (!mixed || std::isfinite(v - before))) continue;
@@ -556,37 +644,7 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
   if (!layouts_before_steps(*evaluator, d)) return std::nullopt;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
   const S::Composition& comp = *e.pkg->composition();
-  // Refusal 7: a step clip on a node that reaches a bake made after this stage (a Morph), or
-  // whose step reads such a node, before any step is taken. A node is taken with what it
-  // reaches (its ancestors and its values' reads: NodeReach; and what says at which time the step
-  // finds it, own_time.h), not its children: a step clip on
-  // a group never reads its morph child. A box read takes its target's subtree, as
-  // check_springs_before_steps does. A read's frame is its target or an ancestor of it
-  // (validation), so the target's reach covers it.
   bool ok = true;
-  for (const StepClipPlan& p : plan) {
-    if (e.unbaked.empty()) break;
-    auto refuse = [&](std::uint32_t node, bool subtree, const std::string& how) {
-      ir::Diagnostics why;
-      if (reaches_no_later_bake(*evaluator, p.node, node, subtree, why)) return;
-      ok = false;
-      for (const ir::Diagnostic& x : why.items())
-        at_clip(d, *x.code, comp, p,
-                "track " + std::to_string(p.track) + ", clip " + std::to_string(p.clip) + ": the StepClip on " +
-                    node_name(comp, p.node) + "." + property_name(p.property) + how + ": " + x.message);
-    };
-    refuse(p.node, false, "");
-    const ClipGraph::Clip& gc = e.clip_graph->clip(p.track, p.clip);
-    std::map<std::uint32_t, bool> targets;  // node -> whether a box read takes its subtree
-    for (const auto* list : {&gc.step_live, &gc.captured})
-      for (std::uint32_t r : *list) {
-        const auto& re = e.read_entries[r];
-        for (const std::uint32_t n : nodes_read(comp, re.node, re.channel, re.frame))
-          targets[n] |= re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
-      }
-    for (const auto& [x, box] : targets)
-      if (x != p.node || box) refuse(x, box, " reads " + node_name(comp, x));
-  }
   // Refusal 8 (C3 V7): a step whose read can take a StepTrail's geometry, which the trail stage
   // writes from the step clips' samples after this stage (trail.h TrailReach), asked per read.
   // Its start (sample 0) included: the base value's reads, or its predecessor's end's, back along
@@ -633,7 +691,7 @@ bool check_springs_before_steps(const S::ScenePackage& pkg, ir::Diagnostics& d) 
       for (const S::Clip* c : *tr->clips())
         if (c->content_type() == S::ClipContent::StepClip) any = stepped[tr->node()] = 1;
   if (!any) return true;
-  // The roots of a spring's track, as check_springs_before_morphs takes them (morph_bake.cpp):
+  // The roots of a spring's track:
   // every clip's expressions and the property's base value. A StepClip's step is no root: at a
   // spring's bake its value is its samples.
   auto roots_of = [&](const S::Track& tr, std::vector<std::uint32_t>& out) {

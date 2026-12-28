@@ -747,8 +747,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
     ASSERT_TRUE(o.submitted);
     ASSERT_EQ(o.outcome, gpu::Outcome::Completed);
     ASSERT_FALSE(o.verdict.reject);
-    for (U n = 0; n < o.verdict.count; ++n) {
-      const auto [cap, demand] = o.verdict.demands[n];
+    for (const auto& [cap, demand] : o.verdict.demands) {
       std::cout << "overflow segment=" << (&o - out.data()) << " pool=" << inst.capacities.at(cap).role
                 << " demand=" << demand << " records\n";
     }
@@ -817,7 +816,7 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
     // One segment overflowed: the one judging the view whose node pool the test shrank.
     ASSERT_EQ(j.segment, failed) << "view " << step;
     shrunk |= step == cycle.fail;
-    ASSERT_EQ(verdict.count, 1u);
+    ASSERT_EQ(verdict.demands.size(), 1u);
     ASSERT_EQ(verdict.demands[0].first, w.capacities.front());
     ASSERT_GT(verdict.demands[0].second, 1u);
   }
@@ -985,7 +984,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     impl = tail_implementation(d.deviceClass(), counts,
                                cycle.tail == tail_control::Trial::Parallel ? TailSort::Parallel : TailSort::Serial);
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
-  capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
+  capacities.learn({"engine.view3d", impl, "edges", resolved->key}, graph::light_records(width, height) + count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
   // are separate tests. No more than one ticket per pixel.
   // Roughly twice the 8,427–8,468 tickets measured on this 320px W-3d
@@ -1033,6 +1032,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.device = &d;
   ctx.frame = view.context();
   ctx.lifetime_fill = cycle.fill;
+  ctx.count_dispatches = !cycle.group_limit;  // fewer groups than any device allows take more dispatches than a Cost speaks of
   struct FullLists final : Chooser {
     U choose(std::string_view kind, std::string_view group, std::span<const std::string> members) override {
       if (kind != "engine.view3d") return 0;
@@ -1074,7 +1074,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto a = (cycle.capacity_only || cycle.compare_policy) ? testing::serial_admit(d, need) : d.admit(d.frameBudget(), need);
   ASSERT_TRUE(a.frame) << a.what;
   result = {};
-  result.initial_bytes = inst.instance->units.front().reservation.total();
+  result.initial_bytes = need.total() + need.queueScratch + need.queueTextures;
   result.before_pick = views_before_pick(*inst.instance, *plan.plan);
   result.middle = bounds;
   result.node_pool = {"engine.view3d", impl, "nodes", resolved->key};
@@ -1127,8 +1127,10 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     const auto slot = std::ranges::find(slots, "runs", &SlotTemplate::role);
     ASSERT_NE(slot, slots.end());
     const auto runs = work.sizes.slots.at(slot - slots.begin());
-    EXPECT_EQ(runs, view.run_bytes());
-    EXPECT_LT(runs, pixels * (ink ? 64u : 32u));
+    // On Metal the sums of a pixel's other three places lie behind the runs in the same slot, from a multiple of 256 on.
+    const A own = view.run_bytes(), rest = own / (view.single_run() ? 32 : 64) * 96;
+    EXPECT_EQ(runs, d.deviceClass() == gpu::DeviceClass::AppleTile ? (own + 255) / 256 * 256 + rest : own);
+    EXPECT_LT(own, pixels * (ink ? 64u : 32u));
   }
   std::cout << "composite: " << view.active() << " active tiles, " << view.run_bytes()
             << " run bytes, unit reservation " << u.reservation.total() << "\n";

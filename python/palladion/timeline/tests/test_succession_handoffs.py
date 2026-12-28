@@ -77,29 +77,6 @@ def test_an_instant_removal_and_readd_in_a_nested_succession_keep_their_order(pl
     assert _frames(suc) == _frames(seq)
 
 
-@pytest.mark.parametrize("form", ["plain", "remover"])
-def test_a_succession_that_removes_does_not_hand_its_replacement_over_early(form):
-    """What `g` holds as the Indicate after the replacement begins, in the owners' table: the
-    target; the authored members where the Succession is a remover (its members cleaned up
-    together at its end)."""
-    from palladion.timeline.compile import Compiler
-
-    p, r, t, x = P.Square(), P.Circle(), P.Triangle(), P.Dot()
-    g = P.VGroup(p, r)
-    rt, ind = P.ReplacementTransform(p, t), P.Indicate(x)
-    succession = P.Succession(rt, ind)
-    if form == "remover":
-        succession.remover = True
-    s = TL.Scene(fps=30)
-    s.add(g, x)
-    s.timeline = TL.Sequential(succession, TL.Wait(1))
-    held = Compiler(s).owners.held(ind, g)
-    if form == "plain":
-        assert held.members == (t, r)
-    else:
-        assert held is None
-
-
 def _beside(order, form):
     """`g = VGroup(a, c)`; beside `ReplacementTransform(a, b)` then Wait(1), a shift of `g`
     that begins at 1 s: both as Successions, the shift pinned there, or both as native
@@ -135,8 +112,8 @@ def test_a_replacement_ending_beside_a_shift_starting_on_its_frame_is_handed_ove
 def test_an_instant_edit_in_a_shared_play_reads_the_owner_at_its_solved_cut(
         pld_ir, tmp_path, order, before, cut):
     """The 1.54 s branches share one play. At 10 fps the .92 s shift lands a frame
-    before the replacement ends, even though replay samples both at frame 10.
-    At .98 s the solved cuts really coincide, so the replacement goes first."""
+    before the replacement ends, the .98 s one on its end: at either the group holds the circle
+    in the square's place, and moves it with the triangle from the cut on."""
     a, b, c = P.Square(key="a"), P.Circle(key="b"), P.Triangle(key="c")
     g = P.VGroup(a, c)
     edit = g.animate(run_time=0, key="shift").shift(P.UP)
@@ -146,7 +123,6 @@ def test_an_instant_edit_in_a_shared_play_reads_the_owner_at_its_solved_cut(
     ev = Evaluated(pld_ir.exe, _scene(TL.Parallel(*branches), g), tmp_path)
     assert ev.spans["shift"] == (cut, cut)
     assert ev.spans["replace"] == (0, 10)
-    moved = (1, 0, 1) if cut < 10 else (0, 1, 1)
     for f in (cut - 1, cut, 11):
         y = tuple(ev.prop(key, "translation", f)[1] for key in ("a", "b", "c"))
-        assert y == ((0, 0, 0) if f < cut else moved), f
+        assert y == ((0, 0, 0) if f < cut else (0, 1, 1)), f

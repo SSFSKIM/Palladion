@@ -149,11 +149,13 @@ static const uint kOnly = 0u, kCensus = 1u, kDraw = 2u;
 [shader("compute")]
 [numthreads(256,1,1)]
 void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (failed()) return;
 #if BATCHED
+  if (elsewhere(group.x) || failed()) return;
   const uint tile = gWork[at(R_DENSE,1u,group.x,3u)]&0xffffffu;
 #else
-  const uint tile = gWork[at(R_TLIST,1u,group.x,0u)];
+  const uint item = placed(group.x);
+  if ((g.hard >> 16u != 0u && item >= g.report[K_PAIRS+2u*B_LIVE+1u]) || failed()) return;
+  const uint tile = gWork[at(R_TLIST,1u,item,0u)];
 #endif
 #if !BATCHED
   if (folded(tile)) return;
@@ -536,7 +538,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
         colour = partly(d,colour,v&0x1ffffu);
         points = v>>17;
       }
-      if ((points&1u) != 0u) entity = gDraws[sEnt[s].x+15u];
+      if (points != 0u) entity = gDraws[sEnt[s].x+15u];
       const float f = d.keep.x;
       keep *= float4((points&1u) != 0u ? f : 1.0f,(points&2u) != 0u ? f : 1.0f,
                      (points&4u) != 0u ? f : 1.0f,(points&8u) != 0u ? f : 1.0f);

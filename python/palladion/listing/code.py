@@ -183,7 +183,7 @@ class Code(KeyedGroup):
         from palladion.timeline.script_state import current
 
         lines = self.code_lines
-        if (state := current()) is not None and id(lines.__dict__.get("_real", lines)) in state.unseen:
+        if (state := current()) is not None and id(lines.__dict__.get("_real", lines)) in state.redrawn:
             raise NotImplementedError(
                 f"{name}(...) of {self!r} after a Transform of it: it shows another listing, whose lines and place are the ones "
                 "to take. Name that one: b = code.with_code(two); scene.play(P.ReplacementTransform(code, b)); then "

@@ -68,6 +68,7 @@ class Layers {
   bool any_in_world() const;
   enum class Way { Plain, Flat, World };  // Flat: flat or fixed, and not where the view group's transform puts it
   Way way(std::uint32_t node) const;
+  bool fixed(std::uint32_t node) const;  // to the frame
   bool smeared(std::uint32_t node) const;
   /// Of a node that isn't plain. Nothing where it is on the eye or behind it.
   std::optional<Seen> seen(std::uint32_t node, const eval::EvaluatedScene& at) const;
@@ -75,9 +76,11 @@ class Layers {
   Seen laid(std::uint32_t node) const;
   Place place(std::uint32_t node, double z, const eval::EvaluatedScene& at) const;
   /// Of a layer in the world: whether it is on a plane; and the node whose plane that is, or on whose plane it stands:
-  /// the last one down of those on which it lies or stands. Nothing of one that stands by itself.
+  /// the last one down of those on which it lies or stands. Nothing of one that stands by itself, or on what is on no plane now.
   bool on_plane(std::uint32_t node) const;
   std::optional<std::uint32_t> ground(std::uint32_t node) const;
+  /// Of one that lies on another, that one.
+  std::optional<std::uint32_t> lies_on(std::uint32_t node) const;
   /// Of one on a plane: its layout to the plane's own coordinates, for good (nothing where it was laid out from its edge),
   /// and those to the frame's units, the third number being the distance ahead of the eye. Of one that lies on another,
   /// the plane is that one's.
@@ -93,6 +96,8 @@ class Layers {
   /// The disc's diameter in the frame's units, and what the lens leaves of the opacity, z ahead of the eye.
   double disc(double z, const eval::EvaluatedScene& at) const;
   double fade(double z) const;
+  /// Of half the camera's angle across the height of the picture.
+  double half_tan(const eval::EvaluatedScene& at) const { return 0.5 * c_.frame_size()->y() / eye(at, true).lens; }
 
   // The page's formulas, for tests.
   struct Layout {

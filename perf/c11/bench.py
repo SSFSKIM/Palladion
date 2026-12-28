@@ -18,7 +18,7 @@ import screen
 import validity
 from pressure import pressure, replication, transfer
 
-DESIGN = Path(__file__).resolve().parents[2] / "docs/doperpowers/specs/2026-12-11-below-package-design.md"
+CEILING = Path(__file__).with_name("ceiling.md")
 
 
 def _unique(pairs):
@@ -33,9 +33,8 @@ def parse(line):
 
 def section5():
     """Read the actual table: projections and component figures must stay labelled as such."""
-    text = DESIGN.read_text().split("\n## 5. ", 1)[1].split("\n## 6. ", 1)[0].split("\n### ", 1)[0]
     rows = {}
-    for line in text.splitlines():
+    for line in CEILING.read_text().splitlines():
         if line.startswith("| ") and not line.startswith("| Workload |"):
             key, today, target, route = map(str.strip, line.strip("|").split("|"))
             evidence.require(key not in rows, "duplicate design row")
@@ -124,9 +123,6 @@ def main():
     work.add_argument("control", type=Path)
     work.add_argument("candidate", type=Path)
     commands.add_parser("replay-audit", help="test GPU and resolution proxies on C1's second replay")
-    clips = commands.add_parser("quality", help="read K9's hardware encode-check and K4 scene comparisons")
-    clips.add_argument("directory", type=Path)
-    clips.add_argument("--host", choices=("mac", "l4"), required=True)
     clip = commands.add_parser("quality-clip", help="reduce one time-aligned K4 YUV record without a new verdict")
     clip.add_argument("report", type=Path)
     clip.add_argument("--option", type=Path, help="active preset, encoder settings and artifact digests")
@@ -221,8 +217,6 @@ def main():
             result = reuse.compare(parse(args.control.read_text()), parse(args.candidate.read_text()))
         elif args.command == "replay-audit":
             result = history.replay_audit()
-        elif args.command == "quality":
-            result = quality.quality(args.directory, args.host)
         elif args.command == "quality-clip":
             raw = args.report.read_bytes()
             option = parse(args.option.read_text()) if args.option else None

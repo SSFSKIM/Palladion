@@ -1,26 +1,24 @@
-"""A morph of typeset subjects built the way a script runs (`palladion.run(scene)` with
+"""A change of shape between typeset subjects built the way a script runs (`palladion.run(scene)` with
 `--build`, its measurements from the typesetting library's tool): one export, handed to
-the daemon, whose package check refuses a morph that ends at an equation or a text drawn
-by its glyphs. The wire-level tests (`test_transform_typeset`) never reach that check.
-What is asserted is read from the package the run wrote, which holds what the author's
-one export built. Needs the release build's palladiond and pld-measure: skips
-without them, unless PALLADION_REQUIRE_PLD_IR=1."""
+the daemon, whose package check a glyph whose outline changes has to pass. The wire-level tests
+(`test_transform_typeset`) never reach that check. What is asserted is read off the frames of the
+package the run wrote (`test_transform_owned_build._run`). Needs the release build's palladiond and
+pld-measure: skips without them, unless PALLADION_REQUIRE_PLD_IR=1."""
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from palladion.ir import schema_fb as fb
 from palladion.mobject import using_measure_provider
 from palladion.timeline import Scene, Sequential, Wait
-from palladion.timeline.tests.wiremodel import Model
 
 from . import golden
+from .test_transform_typeset import keyed_pairs
 
 
 @pytest.fixture(scope="module")
@@ -54,90 +52,125 @@ def release(daemon):
         yield p
 
 
+def _run(scene, tmp_path, pld_ir):
+    from .test_transform_owned_build import _run
+
+    return _run(scene, tmp_path, pld_ir)
+
+
 def _cell(case: str):
+    """What is on screen, the plays, the last of them the change of shape."""
     from palladion import (RED, DecimalNumber, FadeToColor, MathTex, ReplacementTransform, Text,
                            TransformFromCopy)
 
     if case == "equation into fewer glyphs":
         a = MathTex("a^2", "+", "b^2")
-        return a, ReplacementTransform(a, MathTex("c^2"))
+        return a, [ReplacementTransform(a, MathTex("c^2"))]
     if case == "copy of an equation into more glyphs":
         a = MathTex("c^2")
-        return a, TransformFromCopy(a, MathTex("a^2", "+", "b^2"))
+        return a, [TransformFromCopy(a, MathTex("a^2", "+", "b^2"))]
     if case == "text":
         a = Text("Hello")
-        return a, ReplacementTransform(a, Text("World"))
+        return a, [ReplacementTransform(a, Text("World"))]
     if case == "number":
         a = DecimalNumber(3.14)
-        return a, ReplacementTransform(a, DecimalNumber(42.5))
-    a = MathTex("x", "+", "y")  # reddened, then morphed
-    return a, Sequential(FadeToColor(a, RED), ReplacementTransform(a, MathTex("x", "-", "y")))
+        return a, [ReplacementTransform(a, DecimalNumber(42.5))]
+    a = MathTex("x", "+", "y")  # reddened, then changed
+    return a, [FadeToColor(a, RED), ReplacementTransform(a, MathTex("x", "-", "y"))]
 
 
-def _built(package: Path) -> list[tuple[int, int, tuple, tuple]]:
-    """Each morph of the built package (what an author's one export built): its source's
-    and its target's node kind, and the paint its bake holds for each end (fill rgb,
-    fill opacity, stroke rgb, stroke opacity, stroke width, at the morph's start and
-    end)."""
-    from palladion.ir import container
-
-    c = container.read(package.read_bytes())
-    pkg = fb.ScenePackage.GetRootAs(c.ir, 0)
-    nodes = pkg.Composition()
-    baked = pkg.Baked()
-    bakes = {}
-    for k in range(baked.MorphsLength()):
-        b = baked.Morphs(k)
-        data = fb.MorphData.GetRootAs(c.resources[b.Data().Index()][1], 0)
-        bakes[b.Node()] = (tuple(data.SourceStyleAsNumpy().tolist()), tuple(data.TargetStyleAsNumpy().tolist()))
-    out = []
-    for i in range(nodes.NodesLength()):
-        n = nodes.Nodes(i)
-        if n.KindType() != fb.NodeKind.Path2D:
-            continue
-        path = fb.Path2D()
-        path.Init(n.Kind().Bytes, n.Kind().Pos)
-        if path.SourceType() == fb.PathSource.Morph:
-            morph = fb.Morph()
-            morph.Init(path.Source().Bytes, path.Source().Pos)
-            out.append((nodes.Nodes(morph.Source()).KindType(), nodes.Nodes(morph.Target()).KindType(), *bakes[i]))
-    return out
+def _figure(points: np.ndarray) -> np.ndarray:
+    """What a filled outline covers: its area, and its moments about the axes to the second order. The outline is
+    known by them however its curves are cut, and with each contour closed or left to the fill to close."""
+    curves = points[:, :2].reshape(-1, 4, 2)
+    pieces, start = list(curves), 0
+    for i, c in enumerate(curves):
+        if i + 1 == len(curves) or not np.array_equal(curves[i + 1][0], c[3]):
+            a, b = c[3], curves[start][0]
+            pieces.append(np.array([a, a + (b - a) / 3, a + 2 * (b - a) / 3, b]))
+            start = i + 1
+    p = np.array(pieces)
+    at, weight = np.polynomial.legendre.leggauss(8)
+    t = ((at + 1) / 2)[:, None, None]
+    x, y = np.moveaxis((1 - t) ** 3 * p[:, 0] + 3 * (1 - t) ** 2 * t * p[:, 1] + 3 * (1 - t) * t ** 2 * p[:, 2]
+                       + t ** 3 * p[:, 3], -1, 0)
+    dy = np.moveaxis(3 * ((1 - t) ** 2 * (p[:, 1] - p[:, 0]) + 2 * (1 - t) * t * (p[:, 2] - p[:, 1])
+                          + t ** 2 * (p[:, 3] - p[:, 2])), -1, 0)[1]
+    each = np.stack([x, x ** 2 / 2, x * y, x ** 3 / 3, x * y ** 2]) * dy
+    return np.einsum("i,kij->k", weight / 2, each)
 
 
-def _red() -> tuple:
-    """The fill a square's `FadeToColor(RED)` comes to, on the wire."""
-    from palladion import RED, FadeToColor, Square
+def assert_glyph_into_glyph(ev, play, before: int, after: int) -> None:
+    """Every pair of the change `play` is a glyph that becomes a glyph. At the play's first frame, `before` + 1, the
+    pair's outline is the one its source glyph drew the frame before, on its own; at `after`, where the play has
+    ended, its target glyph draws its own, and the pair's a frame earlier is all but there."""
+    def apart(node, k, glyph, own):
+        return np.abs(_figure(ev.points(node, k)) - _figure(ev.points(glyph.node, own))).max()
 
-    square = Square()
-    square.node.key = "sq"
-    scene = Scene(fps=30)
-    scene.add(square)
-    scene.timeline = Sequential(FadeToColor(square, RED))
-    m = Model(scene.to_wire())
-    [clip] = m.clips(m.node("sq"), fb.PropertyId.FillColor)
-    return m.clip_value(clip, 1.0, (1.0, 1.0, 1.0))
+    pairs = golden.pairs(play)
+    assert pairs
+    for node, (source, _, target, faded) in zip(golden.drawers(play), pairs, strict=True):
+        assert source.item is not None and target.item is not None  # each a glyph of its layout
+        assert apart(node, before + 1, source, before) < 1e-6, source
+        assert apart(node, after - 1, target, after) < 5e-3, target
+        assert faded or node is target.node, target  # the target's own glyph is what changes
 
 
 @pytest.mark.parametrize("case", ["equation into fewer glyphs", "copy of an equation into more glyphs", "text",
                                   "number", "reddened equation"])
-def test_a_typeset_morph_builds_through_the_daemon(case, release, tmp_path) -> None:
-    """The package the run built morphs glyphs into glyphs, each end's paint baked; a
-    reddened equation's glyphs start the morph red."""
-    from palladion import runner
+def test_a_typeset_morph_builds_through_the_daemon(case, release, pld_ir, tmp_path) -> None:
+    """The package the run built changes glyphs into glyphs; a reddened equation's start red and end in the
+    target's white."""
+    from palladion import RED
 
-    subject, play = _cell(case)
+    subject, plays = _cell(case)
     scene = Scene(fps=30)
     scene.add(subject)
-    scene.timeline = Sequential(play, Wait(1 / 30))
-    out = tmp_path / "out"
-    status = runner.run(scene, ["--build", "--out", str(out)], script=tmp_path / "cell.py")
-    assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
-    morphs = _built(out / "cell.pldn")
-    assert morphs and {(s, t) for s, t, _, _ in morphs} == {(fb.NodeKind.Glyph, fb.NodeKind.Glyph)}
+    scene.timeline = Sequential(Wait(1 / 30), *plays, Wait(1 / 30))
+    ev = _run(scene, tmp_path, pld_ir)
+    last = len(ev.frames) - 1
+    assert_glyph_into_glyph(ev, plays[-1], last - 32, last - 1)
     if case == "reddened equation":
-        red = _red()
-        for _, _, source, target in morphs:
-            assert source[:3] == pytest.approx(red) and target[:3] == pytest.approx((1.0, 1.0, 1.0))
+        for node in golden.drawers(plays[-1]):
+            assert ev.style(node, last - 31)[:3] == pytest.approx(RED.to_rgb(), abs=1e-6)
+            assert ev.style(node, last)[:3] == pytest.approx((1.0, 1.0, 1.0))
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_a_number_that_follows_a_value_changes_from_and_into_what_it_shows(back, release, pld_ir, tmp_path) -> None:
+    """Its slots that show nothing (a sign, digits of larger numbers) come out of points, and go into points."""
+    from palladion import DecimalNumber, MathTex, ReplacementTransform, ValueTracker
+
+    v, word = ValueTracker(3.14), MathTex("ab")
+    number = DecimalNumber(v.value)
+    a, b = (word, number) if back else (number, word)
+    scene = Scene(fps=30)
+    scene.add(a, v)
+    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(a, b), Wait(2 / 30))
+    ev = _run(scene, tmp_path, pld_ir)
+
+    def shown(frame) -> list:
+        return sorted(tuple(box[:4]) for box, _ in golden.look(ev, frame) if box[2] - box[0] > .01)
+
+    at, change = (31, 30) if back else (0, 1)
+    assert len(shown(at)) == (4 if not back else len(shown(at + 1)))
+    for box in shown(change):
+        assert min(np.abs(np.subtract(box, x)).max() for x in shown(at)) < .02
+
+
+def test_a_label_goes_to_where_a_number_that_follows_a_value_will_stand(release, pld_ir, tmp_path) -> None:
+    from palladion import DOWN, RIGHT, UP, DecimalNumber, MathTex, ReplacementTransform, Square, ValueTracker
+
+    v, word, label = ValueTracker(3.14), MathTex("ab"), Square(.2, key="label")
+    number = DecimalNumber(v.value).move_to((2, 1, 0))
+    scene = Scene(fps=30)
+    scene.add(word, v, label.shift(2 * DOWN))
+    scene.play(ReplacementTransform(word, number), label.animate.next_to(number, RIGHT))
+    scene.play(label.animate.shift(UP))
+    ev = _run(scene, tmp_path, pld_ir)
+    x = ev.prop("label", "translation", 30)[0]
+    digits = [box[2] for box, _ in golden.look(ev, 30) if box[2] - box[0] > .01 and box[2] < x - .11]
+    assert len(digits) == 4 and x - .1 - max(digits) == pytest.approx(.25, abs=1e-6)
 
 
 _AFTER_WRITE = golden.load("v5_transform_after_write_typeset")
@@ -145,145 +178,81 @@ _COPIES = [c for c in _AFTER_WRITE if c["steps"][-1][2] == "TransformFromCopy"]
 _S08 = [c for c in _AFTER_WRITE if c["name"].startswith("S08")]
 
 
-def _copy_after_write(arc: float) -> Scene:
+def _keyed(equation, side: str) -> int:
+    """The glyphs of `equation` keyed `<side><index>` in their family's order; how many. An equation declares its
+    members when they are read, as the change of shape reads them."""
+    def declared(h) -> None:
+        for k in h.submobjects:
+            declared(k)
+
+    declared(equation)
+    glyphs = equation.family_members_with_points()
+    for j, g in enumerate(glyphs):
+        g.node.key = f"{side}{j}"
+    return len(glyphs)
+
+
+def _copy_after_write(arc: float) -> tuple:
     """The owner's S10 and S13 shape (`v5_transform_after_write_typeset`'s steps): `Write(l1)`,
-    then `TransformFromCopy(l1[4], l2[2], path_arc=arc)`, three glyphs into five; the source
-    part's glyphs keyed `s0`..`s2` and the target's `t0`..`t4`, in their family's order."""
+    then `TransformFromCopy(l1[4], l2[2], path_arc=arc)`, three glyphs into five; the change with its scene."""
     from palladion import DOWN, MathTex, TransformFromCopy, Write
 
     l1 = MathTex("a", "+", "b", "=", "xyz")
     l2 = MathTex("y", "=", "abcde").shift(2 * DOWN)
-    for prefix, part in (("s", l1[4]), ("t", l2[2])):
-        for j, g in enumerate(part.family_members_with_points()):
-            g.node.key = f"{prefix}{j}"
-    assert (len(l1[4].family_members_with_points()), len(l2[2].family_members_with_points())) == (3, 5)
+    assert (_keyed(l1[4], "s"), _keyed(l2[2], "t")) == (3, 5)
+    play = TransformFromCopy(l1[4], l2[2], path_arc=arc)
     scene = Scene(fps=30)
-    scene.timeline = Sequential(Write(l1, key="w"), TransformFromCopy(l1[4], l2[2], path_arc=arc, key="m"),
-                                Wait(1 / 30))
-    return scene
+    scene.timeline = Sequential(Write(l1), Wait(1 / 30), play, Wait(1 / 30))
+    return scene, play
 
 
-def _s08() -> Scene:
+def _s08() -> tuple:
     """S08's line (`tests/parity/transform/elastic.py:177`, the golden's third case):
     `Write(kform)`, then `ReplacementTransform(kform, karith)` of the whole equation at arc
-    0, eight glyphs into seventeen; `kform`'s glyphs keyed `s0`..`s7` and `karith`'s
-    `t0`..`t16`, in their family's order."""
-    import numpy as np
-
+    0, eight glyphs into seventeen; the change with its scene."""
     from palladion import MathTex, ReplacementTransform, Write
 
     kform = MathTex(r"K = \tfrac{1}{2} m v^2", color="#6FCF8B", font_size=30).move_to(np.array([0.0, -2.95, 0.0]))
     karith = MathTex(r"\tfrac{1}{2}(2)(3.0)^2 = 9.0\ \text{J}", color="#6FCF8B",
                      font_size=26).move_to(np.array([0.0, -2.95, 0.0]))
-    def declared(h) -> None:  # an equation declares its members when they are read, as the morph reads them
-        for k in h.submobjects:
-            declared(k)
-
-    for prefix, whole in (("s", kform), ("t", karith)):
-        declared(whole)
-        for j, g in enumerate(whole.family_members_with_points()):
-            g.node.key = f"{prefix}{j}"
-    assert (len(kform.family_members_with_points()), len(karith.family_members_with_points())) == (8, 17)
+    assert (_keyed(kform, "s"), _keyed(karith, "t")) == (8, 17)
+    play = ReplacementTransform(kform, karith, run_time=1.6)
     scene = Scene(fps=30)
-    scene.timeline = Sequential(Write(kform, run_time=2.0, key="w"),
-                                ReplacementTransform(kform, karith, run_time=1.6, key="m"), Wait(1 / 30))
-    return scene
+    scene.timeline = Sequential(Write(kform, run_time=2.0), Wait(1 / 30), play, Wait(1 / 30))
+    return scene, play
 
 
-def _ends(model, key: str) -> tuple[str, str]:
-    """The keys of the nodes the morph node `key` morphs from and into, on the wire."""
-    n = model.comp.Nodes(model.node(key))
-    path = fb.Path2D()
-    path.Init(n.Kind().Bytes, n.Kind().Pos)
-    assert path.SourceType() == fb.PathSource.Morph, key
-    morph = fb.Morph()
-    morph.Init(path.Source().Bytes, path.Source().Pos)
-    return model.keys[morph.Source()], model.keys[morph.Target()]
+def _draws_manims_pairs(case, ev, play) -> None:
+    """The glyphs changing are Manim's pairs, in its order, and each draws its pair's alpha at every frame. The glyph
+    outlines, LaTeX's in Manim, are not compared with Manim's."""
+    [written], frames = case["before_frames"], case["frames"]
+    start = written + 1  # a frame of the finished equation between the two plays
+    assert len(ev.frames) == start + frames + 2
+    assert keyed_pairs(play) == case["pairs_at"] and len(golden.drawers(play)) == case["pairs"]
+    assert_glyph_into_glyph(ev, play, start - 1, start + frames)
+    want = golden.decode(case["style"])  # frames x pairs x 9: fill RGBA, stroke RGBA, width
+    for k in range(frames):
+        for j, node in enumerate(golden.drawers(play)):
+            assert ev.style(node, start + k)[3] == pytest.approx(want[k, j, 3], abs=1e-9), (k, j)
 
 
 @pytest.mark.parametrize("case", _COPIES, ids=lambda c: c["name"])
 def test_a_copy_of_a_written_equations_part_into_more_glyphs_along_an_arc_builds_and_draws_manims_alpha(
-        case, release, tmp_path) -> None:
-    """Manim repeats two source glyphs as faded copies, so the morph's opacity reads each
-    end's paint, which the `Write` changed on the way to its authored value; the morph takes
-    the value the `Write` leaves (it was refused: "Write changes the fill_opacity of
-    <TexGlyph ...>"). The package the run built morphs glyphs into glyphs, one morph per
-    target glyph, each end's fill baked at the authored 1. Each morph node is Manim's pair of
-    the same target glyph (`pairs_at`), from the same source glyph where its source is one,
-    and draws that pair's alpha at each frame: the morph node's opacity times the baked fill
-    between its ends (two faded copies coming on as the rate, three glyphs at 1). The glyph
-    outlines, LaTeX's in Manim, are not compared."""
-    from palladion import runner
-    from palladion.rate import smooth
-
-    arc = case["steps"][-1][-1]["path_arc"]
+        case, release, pld_ir, tmp_path) -> None:
+    """Manim repeats two source glyphs as faded copies, which come on with the rate, and the three others hold at 1.
+    The paint of each end is what the `Write` before it leaves, its authored value."""
     assert case["before_frames"] == [30] and case["frames"] == 30 and case["rate_func"] == "smooth"
-    out = tmp_path / "out"
-    status = runner.run(_copy_after_write(arc), ["--build", "--out", str(out)], script=tmp_path / "cell.py")
-    assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
-    morphs = _built(out / "cell.pldn")
-    assert len(morphs) == case["pairs"] and {(s, t) for s, t, _, _ in morphs} == {(fb.NodeKind.Glyph,) * 2}
-    for _, _, source, target in morphs:  # fill opacity at the morph's start and end: the authored 1
-        assert source[3] == 1.0 and target[3] == 1.0, (source, target)
-    model = Model(_copy_after_write(arc).to_wire())
-    want = golden.decode(case["style"])  # frames x pairs x 9: fill RGBA, stroke RGBA, width
-    at = {}  # morph node -> Manim's pair of the same target glyph
-    for i in range(case["pairs"]):
-        source, target = _ends(model, f"m.morph.{i}")
-        j = next(j for j, (_, _, t, _) in enumerate(case["pairs_at"]) if f"t{t}" == target)
-        if source is not None and source.startswith("s"):
-            assert source == f"s{case['pairs_at'][j][0]}", (i, source, case["pairs_at"][j])
-        at[i] = j
-    assert sorted(at.values()) == list(range(case["pairs"]))
-    for k in range(case["frames"]):
-        a = float(smooth(k / case["frames"]))
-        for i, j in at.items():
-            node = model.node(f"m.morph.{i}")
-            opacity = model.base.get((node, fb.PropertyId.Opacity), (1.0,))
-            for clip in model.clips(node, fb.PropertyId.Opacity):
-                opacity = model.clip_value(clip, k / case["frames"], opacity)
-            drawn = min(max(opacity[0], 0.0), 1.0) * ((1 - a) * 1.0 + a * 1.0)
-            assert abs(drawn - want[k, j, 3]) <= 1e-9, (k, i, j, drawn, want[k, j, 3])
+    scene, play = _copy_after_write(case["steps"][-1][-1]["path_arc"])
+    _draws_manims_pairs(case, _run(scene, tmp_path, pld_ir), play)
 
 
 @pytest.mark.parametrize("case", _S08, ids=lambda c: c["name"])
 def test_s08s_written_equation_replaced_by_one_of_more_glyphs_draws_manims_pairs_and_alpha(
-        case, release, tmp_path) -> None:
+        case, release, pld_ir, tmp_path) -> None:
     """S08's line: Manim pads the written equation's eight glyphs with nine faded copies
-    (the first glyph twice, each other once) to meet the seventeen of the one replacing it,
-    so the morph's opacity reads each end's paint, which the `Write` changed on the way to
-    its authored value (main refused it: "Write changes the fill_opacity of <TexGlyph 0 'K'
-    of MathTex>"). The package the run built morphs glyphs into glyphs, one morph per pair,
-    each end's fill baked at the authored 1. Each morph node is Manim's pair of the same
-    target glyph (`pairs_at`), from the same source glyph, and draws that pair's alpha at
-    each of the morph's 48 frames. The glyph outlines, LaTeX's in Manim, are not compared."""
-    from palladion import runner
-    from palladion.rate import smooth
-
+    (the first glyph twice, each other once) to meet the seventeen of the one replacing it. The paint of each end
+    is what the `Write` before it leaves, its authored value."""
     assert case["before_frames"] == [60] and case["frames"] == 48 and case["rate_func"] == "smooth"
     assert case["glyphs"] == [8, 17] and [p[1] for p in case["pairs_at"] if p[0] == 0] == [False, True, True]
-    out = tmp_path / "out"
-    status = runner.run(_s08(), ["--build", "--out", str(out)], script=tmp_path / "cell.py")
-    assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
-    morphs = _built(out / "cell.pldn")
-    assert len(morphs) == case["pairs"] == 17 and {(s, t) for s, t, _, _ in morphs} == {(fb.NodeKind.Glyph,) * 2}
-    for _, _, source, target in morphs:  # fill opacity at the morph's start and end: the authored 1
-        assert source[3] == 1.0 and target[3] == 1.0, (source, target)
-    model = Model(_s08().to_wire())
-    want = golden.decode(case["style"])  # frames x pairs x 9: fill RGBA, stroke RGBA, width
-    at = {}  # morph node -> Manim's pair of the same target glyph
-    for i in range(case["pairs"]):
-        source, target = _ends(model, f"m.morph.{i}")
-        j = next(j for j, (_, _, t, _) in enumerate(case["pairs_at"]) if f"t{t}" == target)
-        assert source == f"s{case['pairs_at'][j][0]}", (i, source, case["pairs_at"][j])
-        at[i] = j
-    assert sorted(at.values()) == list(range(case["pairs"]))
-    for k in range(case["frames"]):
-        a = float(smooth(k / case["frames"]))
-        for i, j in at.items():
-            node = model.node(f"m.morph.{i}")
-            opacity = model.base.get((node, fb.PropertyId.Opacity), (1.0,))
-            for clip in model.clips(node, fb.PropertyId.Opacity):
-                opacity = model.clip_value(clip, k / case["frames"], opacity)
-            drawn = min(max(opacity[0], 0.0), 1.0) * ((1 - a) * 1.0 + a * 1.0)
-            assert abs(drawn - want[k, j, 3]) <= 1e-9, (k, i, j, drawn, want[k, j, 3])
+    scene, play = _s08()
+    _draws_manims_pairs(case, _run(scene, tmp_path, pld_ir), play)

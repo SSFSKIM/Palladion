@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "layer_stack.h"
+#include "layer_words.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/render/tier0/strips.h"
@@ -74,8 +75,9 @@ CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, std::ar
 }
 
 namespace {
-// What the values at 0, 1 and 2 count at x.
-std::array<float, 3> parabola(float x) { return {(.5f * (x - 1.f)) * (x - 2.f), x * (2.f - x), (.5f * x) * (x - 1.f)}; }
+constexpr int32_t kFit[3][LAYER_PITCH] = {{LAYER_FIT_0}, {LAYER_FIT_8}, {LAYER_FIT_16}};
+// What the values at 0, 8 and 16 count at cell x, of 128.
+constexpr std::array<int32_t, 3> parabola(int32_t x) { return {(x - 8) * (x - 16), 2 * x * (16 - x), x * (x - 8)}; }
 }  // namespace
 
 // As the front passes leave them, whose overlay holds halves: a cell is 65535 times a half.
@@ -94,6 +96,59 @@ Cells drawn_cells(const CellsJob& job, const CpuResources& resources, SoftStore&
     }
   return out;
 }
+
+namespace {
+using Bytes = std::array<int32_t, 4>;
+Bytes unpacked(uint32_t c) { return {int32_t(c & 255), int32_t(c >> 8 & 255), int32_t(c >> 16 & 255), int32_t(c >> 24)}; }
+uint32_t block_cell(uint32_t block, uint32_t k) {  // of its sixteen, its place in the tile
+  return std::min<uint32_t>(4 * (block / LAYER_BLOCKS) + k / 4, LAYER_PITCH - 1) * LAYER_PITCH + std::min<uint32_t>(4 * (block % LAYER_BLOCKS) + k % 4, LAYER_PITCH - 1);
+}
+// A block's cells by two of them, and how far they lie off, as coverage2d_pack.slang's `paired`, in its operations and their order.
+int32_t paired(uint32_t block, std::span<const uint32_t> all, const std::array<uint16_t, 4>& span, std::array<uint32_t, 4>& words) {
+  using Four = std::array<float, 4>;
+  constexpr float kDown = 1.f / 16777216.f;
+  const auto along = [](const Four& a, const Four& b) { return ((a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]) + a[3] * b[3]; };
+  std::array<uint32_t, 16> cells;
+  std::array<Four, 16> d;
+  Bytes mean{};
+  for (uint32_t k = 0; k < 16; ++k) {
+    cells[k] = all[block_cell(block, k)];
+    for (size_t c = 0; c < 4; ++c) mean[c] += unpacked(cells[k])[c] * span[c];
+  }
+  std::array<Four, 4> m{};
+  for (size_t k = 0; k < 16; ++k) {
+    for (size_t c = 0; c < 4; ++c) d[k][c] = float(unpacked(cells[k])[c] * span[c] - (mean[c] >> 4)) * kDown;
+    for (size_t c = 0; c < 4; ++c) for (size_t e = 0; e < 4; ++e) m[c][e] += d[k][c] * d[k][e];
+  }
+  size_t of = 0;
+  for (size_t c = 1; c < 4; ++c) if (m[c][c] > m[of][of]) of = c;
+  const Four axis{along(m[0], m[of]), along(m[1], m[of]), along(m[2], m[of]), along(m[3], m[of])};
+  size_t lo = 0, hi = 0;
+  float low = along(d[0], axis), high = low;
+  for (size_t k = 1; k < 16; ++k) {
+    const float p = along(d[k], axis);
+    if (p < low) low = p, lo = k;
+    if (p > high) high = p, hi = k;
+  }
+  const uint32_t first = std::max(cells[lo], cells[hi]), last = std::min(cells[lo], cells[hi]);
+  const auto off = [&](uint32_t c) {
+    Four out;
+    for (size_t i = 0; i < 4; ++i) out[i] = float((unpacked(c)[i] - unpacked(first)[i]) * span[i]) * kDown;
+    return out;
+  };
+  const Four way = off(last);
+  const float per = first == last ? 0.f : over(along(way, way));
+  words = {first, last, 0, 0};
+  int32_t far = 0;
+  for (uint32_t k = 0; k < 16; ++k) {
+    const auto at = uint32_t(std::clamp(along(off(cells[k]), way) * per, 0.f, 1.f) * 15.f + .5f);
+    words[2 + k / 8] |= at << (4 * (k % 8));
+    const Bytes got = unpacked(layer_between(first, last, at)), its = unpacked(cells[k]);
+    for (size_t i = 0; i < 4; ++i) far = std::max(far, std::abs(got[i] - its[i]) * span[i]);
+  }
+  return far;
+}
+}  // namespace
 
 LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
   constexpr int B = LAYER_BORDER, P = LAYER_PITCH, T = LAYER_TILE;
@@ -116,34 +171,70 @@ LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
     if (most == std::array<uint16_t, 4>{}) continue;
     std::array<uint16_t, 4> span;
     for (size_t i = 0; i < 4; ++i) span[i] = uint16_t(most[i] - least[i]);
+    // In whole numbers, as the pack pass: from the least, a row's three, then the nine; and back, to an eighth, then all.
+    std::array<std::array<int32_t, 4>, 9> nine;
     const auto smooth = [&] {
-      for (int y = -B; y < T + B; ++y)
+      constexpr int32_t kHalf = 1 << (LAYER_FIT_BITS - 1);
+      for (size_t i = 0; i < 4; ++i) {
+        int32_t rows[P][3], of[3][3];
+        for (int y = 0; y < P; ++y)
+          for (int a = 0; a < 3; ++a) {
+            int32_t sum = 0;
+            for (int x = 0; x < P; ++x) sum += kFit[a][x] * int32_t(own[size_t(y) * P + size_t(x)][i] - least[i]);
+            rows[y][a] = (sum + kHalf) >> LAYER_FIT_BITS;
+          }
+        for (int b = 0; b < 3; ++b)
+          for (int a = 0; a < 3; ++a) {
+            int32_t sum = 0;
+            for (int y = 0; y < P; ++y) sum += kFit[b][y] * rows[y][a];
+            nine[size_t(3 * b + a)][i] = std::clamp((sum + kHalf) >> LAYER_FIT_BITS, -int32_t(least[i]), 0xffff - int32_t(least[i]));
+            of[b][a] = nine[size_t(3 * b + a)][i];
+          }
         for (int x = -B; x < T + B; ++x) {
-          const auto wx = parabola(float(x) / 8.f), wy = parabola(float(y) / 8.f);
-          for (size_t i = 0; i < 4; ++i) {
-            float v = 0;
-            for (size_t b = 0; b < 3; ++b)
-              for (size_t a = 0; a < 3; ++a) v += (wx[a] * wy[b]) * float(inside(8 * int(a), 8 * int(b))[i]);
-            if (std::fabs(v - float(inside(x, y)[i])) > float(LAYER_CURVE)) return false;
+          const auto wx = parabola(x);
+          int32_t at_x[3];
+          for (int b = 0; b < 3; ++b) at_x[b] = (wx[0] * of[b][0] + wx[1] * of[b][1] + wx[2] * of[b][2] + 4) >> 3;
+          for (int y = -B; y < T + B; ++y) {
+            const auto wy = parabola(y);
+            const int32_t v = wy[0] * at_x[0] + wy[1] * at_x[1] + wy[2] * at_x[2] - (int32_t(inside(x, y)[i] - least[i]) << 11);
+            if (std::abs(v) > LAYER_CURVE << 11) return false;
           }
         }
+      }
       return true;
     };
-    const uint32_t kind = std::ranges::all_of(span, [](uint16_t s) { return s <= LAYER_NEAR; }) ? LAYER_ONE : smooth() ? LAYER_EIGHTH : LAYER_FULL;
+    const uint32_t kind = std::ranges::all_of(span, [](uint16_t s) { return s <= LAYER_NEAR; }) ? LAYER_ONE : smooth() ? LAYER_EIGHTH : LAYER_PAIRS;
     out[t] = kind | (least[3] == 0xffff ? LAYER_OPAQUE : 0) | uint32_t(out.size()) << 4;
     if (kind == LAYER_ONE) put(inside(8, 8));
     else if (kind == LAYER_EIGHTH) {
-      for (int k = 0; k < 9; ++k) put(inside(8 * (k % 3), 8 * (k / 3)));
+      for (const auto& n : nine) {
+        std::array<uint16_t, 4> c;
+        for (size_t i = 0; i < 4; ++i) c[i] = uint16_t(n[i] + least[i]);
+        put(c);
+      }
     } else {
+      for (size_t i = 0; i < 4; ++i) {  // from a whole 255th on, and a whole number of steps to each, so that 8-bit colours stay themselves
+        least[i] = uint16_t(least[i] - least[i] % 257u);
+        const uint32_t steps = 65535u / std::max(uint32_t(most[i]) - least[i], 1u);
+        span[i] = uint16_t((65535u + steps / 2) / steps);
+      }
       put(least), put(span);
+      std::vector<uint32_t> steps;
       for (const auto& c : own) {
         uint32_t w = 0;
-        for (size_t i = 0; i < 4; ++i) {
-          const uint32_t of = std::max<uint16_t>(span[i], 1);
-          w |= (uint32_t(c[i] - least[i]) * 510 + of) / (2 * of) << (8 * i);
-        }
-        out.push_back(w);
+        for (size_t i = 0; i < 4; ++i) w |= (uint32_t(c[i] - least[i]) * 510 + span[i]) / (2u * span[i]) << (8 * i);
+        steps.push_back(w);
       }
+      std::array<std::array<uint32_t, 4>, LAYER_BLOCKS * LAYER_BLOCKS> blocks;
+      std::vector<std::array<int32_t, 2>> off;  // the blocks that keep their cells: those that are off most
+      for (int32_t b = 0; b < int32_t(blocks.size()); ++b)
+        if (const int32_t far = paired(uint32_t(b), steps, span, blocks[size_t(b)]); far > LAYER_PAIR_OFF * 255) off.push_back({-far, b});
+      std::ranges::sort(off);
+      off.resize(std::min<size_t>(off.size(), LAYER_MOST_CELLS));
+      std::ranges::sort(off, {}, [](const auto& o) { return o[1]; });
+      for (size_t i = 0; i < off.size(); ++i) blocks[size_t(off[i][1])] = {0, LAYER_PAIRS_WORDS - 4 + LAYER_CELLS_WORDS * uint32_t(i), 0, 0};
+      for (const auto& b : blocks) out.insert(out.end(), b.begin(), b.end());
+      for (const auto& [far, b] : off) for (uint32_t k = 0; k < LAYER_CELLS_WORDS; ++k) out.push_back(steps[block_cell(uint32_t(b), k)]);
     }
     while (out.size() % 4) out.push_back(0);
   }
@@ -319,7 +410,7 @@ std::shared_ptr<const LayerWords> window_words(const LayerWords& all, const Laye
       if (kind == LAYER_EMPTY) continue;
       (*out)[y * window.across + x] = (word & 15) | uint32_t(out->size()) << 4;
       const auto from = all.begin() + (word >> 4);
-      out->insert(out->end(), from, from + (kind == LAYER_ONE ? LAYER_ONE_WORDS : kind == LAYER_EIGHTH ? LAYER_EIGHTH_WORDS : LAYER_FULL_WORDS));
+      out->insert(out->end(), from, from + layer_tile_words(word, &*from));
     }
   return out;
 }
@@ -354,7 +445,7 @@ void open_windows(std::vector<std::vector<Seen>>& all, std::vector<std::pair<Lay
     }
 }
 
-// Of a step's draws those that are read, by draw.
+// Of a step's draws those that are read, by draw; nothing at all for a step that shows no kept picture.
 std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
                               const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> drawn, float unit) {
   const bool fine = unit > 0 || fine_frame(width, height);  // a layer's own picture may be of any size, in any frame
@@ -362,7 +453,6 @@ std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step,
   std::vector<Seen> out;
   const scene::OverlayStep& s = *frame.overlay.at(step);
   if (s.over_scene) return out;
-  out.resize(s.draws.size());
   if (!(unit > 0)) unit = float(width) / frame.view->frame_size[0];
   for (size_t i = 0; i < s.draws.size(); ++i) {
     const scene::Draw2* d = s.draws[i];
@@ -370,7 +460,8 @@ std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step,
     const scene::PictureUse& use = *d->picture;
     const auto& content = use.soft->content;
     if (std::ranges::find(drawn, content->hash) != drawn.end()) continue;
-    const Affine2d m = after(to_pixels(*d, s.header, unit, width, height), use.place);  // the content's space, y up, to pixels
+    const Affine2d m = after(to_pixels(*d, s.header, unit, width, height, aside_of(*frame.view, unit)), use.place);  // the content's space, y up, to pixels
+    if (out.empty()) out.resize(s.draws.size());
     if (cells->box(*content, resources)) out[i] = seen_content(content, m, double(use.kept) * double(unit), fine, width, height, resources, cells);
   }
   return out;
@@ -397,13 +488,14 @@ std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const sce
 
 std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
                                                 const std::shared_ptr<LayerCells>& cells, bool cut, std::span<const ir::Hash> anew, bool windows, float unit) {
-  auto out = std::make_shared<FrameLayers>();
-  auto drawn = std::make_shared<scene::FrameDescription>(frame);
-  drawn->overlay.clear();
-  bool any = false;
+  if (frame.keeps_none) return nullptr;
   std::vector<std::vector<Seen>> all;
   for (size_t k = 0; k < frame.overlay.size(); ++k)
     all.push_back(frame.overlay[k] ? seen_layers(frame, k, width, height, resources, cells, anew, unit) : std::vector<Seen>{});
+  if (std::ranges::none_of(all, [](const auto& step) { return std::ranges::any_of(step, [](const Seen& s) { return s.view != nullptr; }); })) return nullptr;
+  auto out = std::make_shared<FrameLayers>();
+  auto drawn = std::make_shared<scene::FrameDescription>(frame);
+  drawn->overlay.clear();
   if (windows) open_windows(all, out->windows);
   for (size_t k = 0; k < frame.overlay.size(); ++k) {
     const auto& step = frame.overlay[k];
@@ -411,7 +503,6 @@ std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& f
     of.first = uint32_t(drawn->overlay.size());
     auto& seen = all[k];
     if (std::ranges::any_of(seen, [](const Seen& s) { return s.view != nullptr; })) {
-      any = true;
       for (size_t i = 0; i < seen.size(); ++i)
         if (const scene::Draw2& d = *step->draws[i]; !seen[i].names.empty())
           if (std::ranges::none_of(out->contents, [&](const auto& have) { return have->hash == d.picture->soft->content->hash; })) out->contents.push_back(d.picture->soft->content);
@@ -421,7 +512,6 @@ std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& f
     }
     of.runs = uint32_t(drawn->overlay.size()) - of.first;
   }
-  if (!any) return nullptr;
   out->drawn = std::move(drawn);
   return out;
 }

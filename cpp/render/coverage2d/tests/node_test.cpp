@@ -2,8 +2,12 @@
 // refusals. Nothing a kernel computes is checked here (compose_gpu_test.cpp).
 #include <algorithm>
 #include <map>
+#include <mutex>
 #include <set>
+#include <thread>
 
+#include "../../view3d/tests/store.h"
+#include "../src/front_cost.h"
 #include "groups_fixture.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
@@ -408,6 +412,166 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   EXPECT_NE(in.error.find("P6 tile segments"), std::string::npos) << in.error;
 }
 
+// The dispatches of each pass as it was recorded, by its label.
+std::map<std::string, uint64_t> dispatches_of(NodeFrame& f, const graph::Instance& in) {
+  std::map<std::string, uint64_t> out;
+  std::mutex mutex;
+  f.ic.recorded_dispatches = [&](uint32_t, uint32_t pass, uint64_t n) {
+    const std::lock_guard lock(mutex);
+    out[in.units.at(0).labels.passes.at(pass)] += n;
+  };
+  const auto r = record_unit(f, in, 0);
+  EXPECT_TRUE(r.error.empty()) << r.error;
+  if (r.frame) r.frame->release();
+  f.ic.recorded_dispatches = {};
+  return out;
+}
+bin::Upload upload_of(const Frame& d, Size size = {1920, 1080}) { return bin::build(*d, 0, int(size.width), int(size.height)); }
+uint64_t count_of(const std::vector<graph::Count>& all, std::string_view name) { return std::ranges::find(all, name, &graph::Count::name)->total; }
+
+// On apple_tile, whose watchdog ends a long dispatch, a list that may take long is drawn in several, each priced below the
+// graph's ceiling; and at once on vulkan_core, which has none.
+TEST(CoverageNode, ALongListIsDrawnInPartsOnAppleTile) {
+  using namespace parts;
+  const Frame light = knots(40), heavy = knots(300, 400);
+  EXPECT_EQ(timed(FineAny, upload_of(light)).parts, 1u);
+  const Timed any = timed(FineAny, upload_of(heavy));
+  EXPECT_GT(any.parts, 4u);
+  EXPECT_LE(any.parts, kMostParts);
+  EXPECT_GT(any.parts * any.ns, 54'618'000u);  // what the list took at once on an M2 Pro
+  EXPECT_LT(any.ns, graph::kAppleTileHardDispatchNs);
+  EXPECT_EQ(count_of(front_counts(upload_of(heavy)), "any_ns"), any.ns);
+  Options o = fronted();
+  o.steps_everywhere = true;
+  for (const DeviceClass c : kClasses) {
+    auto dev = gpu::trace::TraceDevice::running(c);
+    for (const Frame& d : {light, heavy}) {
+      NodeFrame f(*dev, registry(o), d, nothing(), {1920, 1080});
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const auto in = graph::instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      ASSERT_TRUE(f.fronted(*in.instance));
+      const bool cut = c == DeviceClass::AppleTile && d == heavy;
+      for (const auto& [label, n] : dispatches_of(f, *in.instance)) {
+        if (label.ends_with(".any")) EXPECT_EQ(n, cut ? any.parts : 1u) << label;
+        if (label.ends_with(".draws")) EXPECT_EQ(n, 1u) << label;
+      }
+    }
+  }
+}
+
+// A group a tile in foldAny: a part past the last tile can do no work. Depth alone is not parallelism.
+TEST(CoverageNode, DeepFoldsHaveNoEmptyParts) {
+  for (const uint32_t tiles : {1u, 8u, 32u}) {
+    const auto u = upload_of(heaps({.depth = 720, .tiles = tiles, .radius = .5f, .held = true}));
+    ASSERT_TRUE(u) << u.refusal;
+    ASSERT_EQ(u.bounds.deep_tiles, tiles);
+    const auto fold = parts::timed(parts::FoldAny, u);
+    EXPECT_LE(fold.parts, tiles);
+    EXPECT_GT(fold.ns, 2'131'700u);  // least time for one of these tiles alone on an M2 Pro
+    EXPECT_LT(fold.ns, graph::kAppleTileHardDispatchNs);
+  }
+}
+
+// A kept layer with a tile that would take too long by itself, which no parts help, is drawn by the CPU there, and by the front
+// passes elsewhere; and so is one that a frame makes for itself alone.
+TEST(CoverageNode, ALayerTooLongForAppleTileIsTheCpus) {
+  using coverage2d::testing::KeptScenes;
+  std::vector<scene::Draw2> dense = knot_draws(20'000, 1);
+  dense[0].transform = {1, 0, 0, 1, 0, 0};  // in the middle
+  const auto kept = scene::make_picture_content(std::move(dense), {});
+  const Frame d = KeptScenes::frame({KeptScenes::layer(kept, KeptScenes::even(1, 0, false, 0, 0), 1, 1)}, 160, 96);
+  for (const DeviceClass c : kClasses)
+    for (const bool alone : {false, true}) {
+      auto dev = gpu::trace::TraceDevice::running(c);
+      NodeFrame f(*dev, registry(fronted()), d, nothing(), {160, 96}, 1, {}, nullptr, {}, true, LightSteps::Cpu, nullptr, {}, alone);
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const auto in = graph::instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      std::set<std::string> by;
+      for (const graph::Work& w : in.instance->works) by.insert(w.implementation);
+      const bool cpu = c == DeviceClass::AppleTile;
+      EXPECT_EQ(by.contains("coverage2d.layer.packed"), cpu);
+      EXPECT_EQ(by.contains(alone ? "coverage2d.parts" : "coverage2d.layer"), !cpu);
+      EXPECT_EQ(f.makers, alone && !cpu ? 1u : 0u);
+    }
+}
+
+// Each of several uploads is drawn by dispatches of its own: what one lasts is the longest's, and their work the sum.
+TEST(CoverageNode, SeveralUploadsLastAsLongAsTheLongest) {
+  using namespace parts;
+  const auto one = front_counts(upload_of(knots(300, 100))), other = front_counts(upload_of(knots(300, 40)));
+  std::vector<graph::Count> all;
+  join_counts(all, other), join_counts(all, one);
+  ASSERT_EQ(all.size(), one.size());
+  for (size_t k = 0; k < all.size(); ++k)
+    EXPECT_EQ(all[k].total, one[k].per_dispatch ? std::max(one[k].total, other[k].total) : one[k].total + other[k].total) << all[k].name;
+  EXPECT_LT(count_of(all, "any_ns"), count_of(one, "any_ns") + count_of(other, "any_ns"));
+  // The pictures of the layers that change are drawn so, and by the CPU's records where one of them would last too long.
+  for (const DeviceClass c : kClasses)
+    for (const bool dense : {false, true}) {
+      auto dev = gpu::trace::TraceDevice::running(c);
+      PicturesWorld world(*dev, fronted());
+      const Frame a = knots(300, 100), b = dense ? knots(12'000) : knots(300, 40);
+      const auto drawn = DrawnLayers::make({{a->overlay[0], 1920, 1080, 1}, {b->overlay[0], 1920, 1080, 1}}, nothing(), nullptr);
+      const auto got = run_pictures(world, drawn, nothing(), nullptr, false);
+      EXPECT_EQ(got.error, "");
+      EXPECT_EQ(got.member, dense && c == DeviceClass::AppleTile ? "coverage2d.layers.records" : "coverage2d.layers");
+    }
+}
+
+// A pass that reads the places reads the pictures too, at the addresses in them, so it names them as the places pass does: the
+// memory of a picture is given on after the last pass that names it, and one that is not named is drawn as what lies there since.
+TEST(CoverageNode, WhatReadsThePlacesNamesThePictures) {
+  graph::Registry all(*registry(fronted()));
+  register_layers2d(all, fronted());
+  std::string error;
+  const auto reg = all.freeze(&error);
+  ASSERT_TRUE(reg) << error;
+  const auto pictures = [](const graph::PassTemplate& p) {
+    std::set<std::pair<uint32_t, int32_t>> out;  // by port and element
+    for (const graph::UseTemplate& u : p.uses)
+      if (u.slot.space == graph::SlotRef::Space::Input) out.insert({u.slot.index, u.slot.element});
+    return out;
+  };
+  const std::tuple<std::string, size_t, std::set<std::string>> kinds[] = {
+      {kKind, 5, {kRecords, kFrontGroups}}, {kLayersKind, 4, {"coverage2d.layers.records", "coverage2d.layers.groups"}}, {kSoftKind, 1, {"coverage2d.soft"}}};
+  for (const auto& [kind, ports, expected] : kinds) {
+    std::set<std::string> seen;
+    for (const graph::Implementation* m : reg->members(kind, kGroup)) {
+      graph::InputShape made;
+      made.from = graph::InputShape::From::Node;
+      graph::NodeShape shape;
+      shape.kind = kind;
+      shape.shape = {{"room", graph::Value::u32(2)}};
+      shape.inputs.assign(ports, {made, made});
+      graph::PlanContext pc;
+      for (const DeviceClass c : kClasses) {
+        if (!m->runs_on(c)) continue;
+        pc.device_class = c;
+        const graph::Fragment f = m->exec.plan(std::span(&shape, 1), pc);
+        const auto places = std::ranges::find(f.slots, "places", &graph::SlotTemplate::role);
+        const auto writes = std::ranges::find(f.passes, kPlacesPass, &graph::PassTemplate::name);
+        EXPECT_EQ(places == f.slots.end(), writes == f.passes.end()) << m->id;
+        if (places == f.slots.end() || writes == f.passes.end()) continue;
+        const auto named = pictures(*writes);
+        EXPECT_EQ(named.size(), kind == kSoftKind ? 2u : 4u) << m->id;
+        size_t readers = 0;
+        for (const graph::PassTemplate& p : f.passes) {
+          const auto reads = [&](const graph::UseTemplate& u) { return u.access == gpu::Access::Read && u.slot == graph::SlotRef::own(uint32_t(places - f.slots.begin())); };
+          if (std::ranges::none_of(p.uses, reads)) continue;
+          ++readers;
+          const auto own = pictures(p);
+          for (const auto& [port, element] : named) EXPECT_TRUE(own.contains({port, element})) << m->id << ": " << p.name << " says nothing of element " << element << " of port " << port;
+        }
+        EXPECT_GT(readers, 0u) << m->id;
+        seen.insert(m->id);
+      }
+    }
+    EXPECT_EQ(seen, expected);
+  }
+}
+
 // A step with kept layers is one pass that lays them and what its runs show, each a node of its own; what shows nothing is
 // in neither. A draw that blends by what lies below it is one run with all of that.
 TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
@@ -424,7 +588,7 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
   struct Found {
     std::vector<uint32_t> under;  // by run
     std::vector<size_t> draws;
-    uint32_t layers = 0;
+    uint32_t layers = 0, ends = 0;  // of groups that are laid
     bool operator==(const Found&) const = default;
   };
   const auto found = [&](std::vector<scene::Draw2> draws, std::vector<scene::DrawGroup> groups = {}) {
@@ -435,6 +599,9 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
     const auto in = graph::instantiate(f.ic);
     EXPECT_TRUE(in.instance) << in.error;
     if (!in.instance) return Found{};
+    // What one part's pack pass asks for sizes that part and no other.
+    for (const graph::CapacityId& c : in.instance->capacities)
+      if (c.kind == kLayerKind) EXPECT_FALSE(c.node.is_zero()) << c.role;
     const auto r = record_unit(f, *in.instance, 0);
     EXPECT_TRUE(r.error.empty()) << r.error;
     if (r.frame) r.frame->release();
@@ -446,7 +613,10 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
       EXPECT_EQ(drawn, 1u);
       return Found{};
     }
-    Found out{s->stack->under, {}, uint32_t(s->stack->paints.size())};
+    Found out{{}, {}, uint32_t(s->stack->paints.size())};
+    for (const LayerStack::Piece& p : s->stack->pieces)
+      if (p.kind != LayerStack::Piece::Run) ++out.ends;
+      else out.under.push_back(p.at);
     std::set<ir::Hash> steps;  // two runs of the same draws are one node
     for (uint32_t k = 0; k < s->runs; ++k) {
       const auto& run = *f.data->drawn()->overlay[s->first + k];
@@ -461,15 +631,99 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
   EXPECT_EQ(found({one, below, clear, one, beside, one, over, one}), (Found{{0, 1, 2}, {1, 2, 1}, 2}));
   EXPECT_EQ(found({below, one, over, shade, one, over, one}), (Found{{0, 1}, {5, 1}, 1}));
   EXPECT_EQ(found({below, shade}), Found{});
-  EXPECT_EQ(found({below, over, one}, {{.first = 0, .last = 2, .opacity = .5f}}), Found{});
+  // A group with layers is laid with them, its clip and its mask runs of their own; one that multiplies inside it leaves it drawn.
+  EXPECT_EQ(found({below, over, one}, {{.first = 0, .last = 2, .opacity = .5f}}), (Found{{2}, {1}, 2, 2}));
+  EXPECT_EQ(found({below, one, over, one, over, one, one}, {{.first = 1, .last = 7, .mask_first = 5, .mask = schema::MaskKind::Alpha, .clipped = true}, {.first = 3, .last = 5, .opacity = .5f}}),
+            (Found{{2}, {1, 1, 2}, 3, 4}));
+  EXPECT_EQ(found({below, over, shade, one}, {{.first = 1, .last = 3, .opacity = .5f}}), (Found{{1}, {3}, 1}));
+  EXPECT_EQ(found({below, one, over}, {{.first = 1, .last = 3, .clipped = true}}), (Found{{1}, {2}, 1}));  // it cuts each draw
   // One set apart is as one draw; a multiplied one inside it needs nothing of what is below the group. A clip holds all of its.
   EXPECT_EQ(found({below, shade, over, one, over}, {{.first = 1, .last = 4, .opacity = .5f}}), (Found{{1}, {3}, 2}));
   EXPECT_EQ(found({over, one, shade, one, over}, {{.first = 1, .last = 4, .clipped = true}}), (Found{{0}, {4}, 1}));
   // Past the most runs the lowest are one.
-  EXPECT_EQ(found({one, over, one, over, one, over, one, over, one, over, one, over}), (Found{{0, 1, 2, 3}, {5, 1, 1, 1}, 4}));
+  std::vector<scene::Draw2> many;
+  for (uint32_t i = 0; i < kMostRuns + 2; ++i) many.push_back(one), many.push_back(over);
+  Found lowest;
+  for (uint32_t i = 0; i < kMostRuns; ++i) lowest.under.push_back(i), lowest.draws.push_back(i ? 1 : 5);
+  lowest.layers = kMostRuns;
+  EXPECT_EQ(found(many), lowest);
+  // Of many groups the front ones are laid, as far as runs go: here a run and a mask each.
+  many.clear();
+  std::vector<scene::DrawGroup> shots;
+  for (uint32_t i = 0; i < 40; ++i) {
+    shots.push_back({.first = 3 * i, .last = 3 * i + 3, .mask_first = 3 * i + 2, .mask = schema::MaskKind::Alpha});
+    many.push_back(over), many.push_back(one), many.push_back(one);
+  }
+  const Found front = found(many, shots);
+  EXPECT_EQ(front.layers, 3u);
+  EXPECT_EQ(front.ends, 6u);
+  EXPECT_EQ(front.under, (std::vector<uint32_t>{0, 1, 2, 3}));
 }
 
 // Of layers that would take more than a frame's share of memory the largest are drawn in the frame, whoever drew before.
+// Frames that are begun at once name the same new parts: one of them lays each out, and the others take what it found.
+TEST(CoverageNode, FramesBegunTogetherLayAPartOutOnce) {
+  using coverage2d::testing::KeptScenes;
+  KeptScenes make(9);
+  const auto content = make.content(300, 30, true, false);
+  const Frame f = KeptScenes::frame({KeptScenes::layer(content, KeptScenes::even(1, 0, false, .4, 0), 1, 1)}, 640, 400);
+  const auto store = std::make_shared<LayerStore>();
+  std::vector<FrameReads> reads(8);
+  {
+    std::vector<std::jthread> frames;
+    for (FrameReads& r : reads) frames.emplace_back([&] { r = read_layers(*f, 640, 400, coverage2d::testing::scene_images, store); });
+  }
+  ASSERT_TRUE(reads[0].layers);
+  EXPECT_GT(reads[0].layers->parts(), 0u);
+  EXPECT_EQ(store->laid_out(), reads[0].layers->parts());
+}
+
+// What paints a new part's draws lies in resident memory once, for all its parts and for the frames that may make them: not for one that is made again long after.
+TEST(CoverageNode, ThePartsOfALayerReadTheirPicturesFromResidentMemory) {
+  using coverage2d::testing::KeptScenes;
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  view3d::TestStore residents(*dev);
+  const auto spot = scene::make_picture_content({square(200, {1, 0, 0, 1, 0, 0}, {1, .5f, .2f, 1}, 0)});
+  scene::Draw2 blurred = square(1500, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 0);
+  scene::paint_with(blurred, scene::make_soft_picture(spot, {9., 9.}, schema::Interpolation::Encoded, true), {1, 0, 0, 1, 0, 0}, scene::Vec4{.2f, .3f, .4f, 1}, 1, false);
+  const Frame f = KeptScenes::frame({KeptScenes::layer(scene::make_picture_content({blurred}), KeptScenes::even(1, 0, false, .4, 0), 1, 1)}, 3000, 400);
+  const auto store = std::make_shared<LayerStore>();
+  std::shared_ptr<const LayerData> before;  // the frame begun last
+  for (uint32_t frame = 0; frame <= LayerStore::kBegun; ++frame) {
+    const FrameReads reads = read_layers(*f, 3000, 400, coverage2d::testing::scene_images, store);
+    ASSERT_TRUE(reads.layers);
+    std::vector<LayerName> names = reads.layers->steps.at(0).laid.names;
+    for (const StepLayers& r : reads.layers->read) names.insert(names.end(), r.names.begin(), r.names.end());
+    ASSERT_GT(names.size(), 1u);
+    const LayerResidents lie{residents, uint64_t(1) << 30, names};
+    const auto data = LayerData::make(reads.layers->contents, store, nullptr, nullptr, {&reads.data, 1}, &lie);
+    const bool young = frame < LayerStore::kBegun;
+    ASSERT_EQ(data->residents() != nullptr, young) << frame;
+    before = data;
+    if (frame && young) continue;  // it reads what another made
+    size_t read = 0;
+    for (const LayerName& n : names) {
+      const LayerInput* in = data->build(n, coverage2d::testing::scene_images);
+      ASSERT_TRUE(in && in->upload) << in->upload.refusal;
+      const PaintTable& t = in->upload.paints;
+      read += t.sources.size();
+      for (const auto& s : t.sources) EXPECT_EQ(s.resident.has_value(), young);
+      EXPECT_EQ(t.own_words == 0, young || t.sources.empty());
+    }
+    EXPECT_GT(read, young ? data->residents()->size() : 0);
+  }
+  // They hold the package, so none outlives the frames.
+  before = nullptr;
+  std::vector<LayerName> names;
+  {
+    const FrameReads reads = read_layers(*f, 3000, 400, coverage2d::testing::scene_images, store);
+    names = reads.layers->steps.at(0).laid.names;
+    for (const LayerName& n : names) ASSERT_TRUE(reads.data->build(n, coverage2d::testing::scene_images));  // made again
+    EXPECT_TRUE(std::ranges::any_of(names, [&](const LayerName& n) { return !store->begun(n).empty(); }));
+  }
+  EXPECT_TRUE(std::ranges::all_of(names, [&](const LayerName& n) { return store->begun(n).empty(); }));
+}
+
 TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   coverage2d::testing::KeptScenes make(7);
   const std::array contents{make.content(400, 3, true, false), make.content(60, 3, true, false)};
@@ -486,14 +740,74 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
     return out;
   };
   EXPECT_EQ(read(kMostLayerBytes, store).size(), 2u);
-  uint64_t bytes = 0;
+  std::array<std::array<uint64_t, 2>, 3> takes{};  // of each, and of both: what they are taken to need, and the most
   const auto all = read_layers(*f, 160, 96, coverage2d::testing::scene_images, store);
   for (const LayerName& n : all.layers->steps.at(0).laid.names)
-    if (const auto facts = all.data->facts(n, coverage2d::testing::scene_images)) bytes += 4 * (facts->place.first() + facts->words);
+    if (const auto facts = all.data->facts(n, coverage2d::testing::scene_images)) {
+      for (const size_t of : {size_t(n.content == contents[1]->hash), size_t(2)})
+        takes[of][0] += 4 * (uint64_t(facts->place.first()) + facts->words), takes[of][1] += 4 * (uint64_t(facts->place.first()) + facts->most_words);
+    }
+  // The least limit that they are within: the most that they take stays under 15/8 of it.
+  const auto least = [&](size_t of) { return std::max(takes[of][0], (takes[of][1] + 14) / 15 * 8); };
+  const uint64_t bytes = least(2), own[2] = {least(0), least(1)};
+  ASSERT_LT(own[1], own[0]);
   EXPECT_EQ(read(bytes, store).size(), 2u);
   EXPECT_EQ(read(bytes - 1, store), std::vector{contents[1]->hash});
   EXPECT_EQ(read(bytes - 1, std::make_shared<LayerStore>()), std::vector{contents[1]->hash});
   EXPECT_TRUE(read(16, store).empty());
+
+  // It is the lowest that the frame draws itself, whatever its size, but for one that takes too much alone.
+  const auto over = [&](size_t lowest, uint64_t most) {
+    std::vector<scene::Draw2> by;
+    for (uint32_t i = 0; i < 2; ++i) by.push_back(coverage2d::testing::KeptScenes::layer(contents[(lowest + i) % 2], coverage2d::testing::KeptScenes::even(1, 0, false, 3, 0), 1, i + 1, .5f));
+    return read_layers(*coverage2d::testing::KeptScenes::frame(std::move(by), 160, 96), 160, 96, coverage2d::testing::scene_images, store, nullptr, nullptr, most).drawn;
+  };
+  EXPECT_EQ(over(0, bytes - 1), std::vector{contents[0]->hash});
+  EXPECT_EQ(over(1, bytes - 1), std::vector{contents[1]->hash});
+  EXPECT_EQ(over(1, own[0] - 1), std::vector{contents[0]->hash});
+  EXPECT_TRUE(over(0, bytes).empty());
+
+  // One of gradients may need far more than it is taken to. It is read only where all its tiles would find room if full.
+  for (int k = 0; k < 20; ++k) {
+    const auto ground = make.content(900, 0, true, false);
+    const auto g = coverage2d::testing::KeptScenes::frame({coverage2d::testing::KeptScenes::layer(ground, coverage2d::testing::KeptScenes::even(1, 0, false, 3, 0), 1, 1, 1)}, 160, 96);
+    const auto reads = read_layers(*g, 160, 96, coverage2d::testing::scene_images, store);
+    uint64_t need = 0, full = 0;
+    for (const LayerName& n : reads.layers->steps.empty() ? reads.layers->read.at(0).names : reads.layers->steps.at(0).laid.names) {
+      const auto facts = reads.data->facts(n, coverage2d::testing::scene_images);
+      need += 4 * (uint64_t(facts->place.first()) + facts->words), full += 4 * (uint64_t(facts->place.first()) + facts->most_words);
+    }
+    if (full < 3 * need) continue;  // of one colour
+    const auto drawn = [&](uint64_t most) { return read_layers(*g, 160, 96, coverage2d::testing::scene_images, store, nullptr, nullptr, most).drawn; };
+    EXPECT_EQ(drawn(need), std::vector{ground->hash});
+    EXPECT_EQ(drawn(full / 2), std::vector{ground->hash});
+    EXPECT_TRUE(drawn(full / 15 * 8 + 16).empty());
+    return;
+  }
+  FAIL() << "no ground of a gradient";
+}
+
+// A part is given half as much room again as it is taken to need. Where one took more, the others of its content are given as
+// much for their size, but not in a frame that had asked, whose sizes must agree. None is given more than it can take.
+TEST(CoverageNode, APartsRoomFollowsWhatOthersOfItsContentTook) {
+  coverage2d::testing::KeptScenes make(7);
+  const auto content = make.content(60, 3, true, false);
+  const LayerName one{content->hash, {1, 1}, 0, 0}, other{content->hash, {2, 2}, 0, 0}, foreign{make.content(30, 3, true, false)->hash, {1, 1}, 0, 0};
+  LayerFacts facts;
+  facts.words = 1000, facts.most_words = 4000;
+  const auto store = std::make_shared<LayerStore>();
+  const auto began = LayerData::make({content}, store);
+  EXPECT_EQ(began->room(one, facts, std::nullopt), 1500u);
+  EXPECT_EQ(began->room(one, facts, 2000), 2000u);  // it is made again with what it took
+  EXPECT_EQ(began->room(one, facts, std::nullopt), 1500u);
+  const auto next = LayerData::make({content}, store);
+  EXPECT_EQ(next->room(other, facts, std::nullopt), 2200u);
+  EXPECT_EQ(next->room(foreign, facts, std::nullopt), 1500u);
+  store->found(one, facts, 3990);
+  EXPECT_EQ(LayerData::make({content}, store)->room(other, facts, std::nullopt), 4000u);
+  EXPECT_EQ(next->room(other, facts, std::nullopt), 2200u);
+  facts.packed = true;
+  EXPECT_EQ(store->room(foreign, facts), 1000u);  // as it was counted
 }
 
 // The pictures of the layers that change go through one node: by the front passes, or all by the CPU's records where they

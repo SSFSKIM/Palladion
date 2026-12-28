@@ -39,6 +39,16 @@ def _runs_a_film() -> bool:
         return False
 
 
+if "numpy" not in _sys.modules and "OPENBLAS_THREAD_TIMEOUT" not in _os.environ:
+    # As numpy loads, its OpenBLAS starts a thread for each processor, and each of them spins for 2**26 cycles before it
+    # sleeps: a second of processor time in all on 64, taken from the scene that is being built. After 2**20 the next
+    # product of large arrays still finds them awake. It reads this once; the script's environment is as it was.
+    _os.environ["OPENBLAS_THREAD_TIMEOUT"] = "20"
+    try:
+        import numpy as _numpy  # noqa: F401
+    finally:
+        del _os.environ["OPENBLAS_THREAD_TIMEOUT"]
+
 if _runs_a_film():  # before the rest of this import, which it runs beside
     from palladion import copies as _copies
 
@@ -47,6 +57,7 @@ if _runs_a_film():  # before the rest of this import, which it runs beside
 from palladion.expr import time  # noqa: E402,F401 (`P.time()`, the scene's time)
 from palladion.vocabulary import *  # noqa: E402,F401,F403 (C3's export list, AD1)
 from palladion.vocabulary import __all__ as _vocabulary_all  # noqa: E402
+from palladion.assets import project  # noqa: E402,F401 (`P.project`, the assets that all scenes of a film share)
 
 __all__ = [*_vocabulary_all, "run"]  # `import *` gives the vocabulary and the run entry point, and hides no module `time`
 

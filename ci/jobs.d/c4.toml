@@ -9,7 +9,7 @@ name = "output-check"
 hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'python3 cpp/media/tests/output_check.py --out "$PALLADION_ARTIFACTS" && python3 cpp/media/tests/output_check.py --size 3840x2160 --random 512 --out "$PALLADION_ARTIFACTS/4k"'
-groups = ["premerge"]
+groups = ["premerge", "precheck"]
 timeout = 15
 
 [[job]]
@@ -23,14 +23,38 @@ name = "loop-closedform"
 hosts = ["mac", "l4"]
 needs = ["build"]
 run = '''
-export MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert
 rc=0
+if [ "$(uname)" = Darwin ]; then  # Metal's two tools one after the other: together they refuse the larger kernels (closedform.cpp)
+  echo "== the shader checks"
+  MTL_SHADER_VALIDATION=1 build/release/bin/pld-loop-closedform --out "$PALLADION_ARTIFACTS/loop-closedform-shaders" || rc=$?
+  export MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert
+fi
 build/release/bin/pld-loop-closedform --out "$PALLADION_ARTIFACTS/loop-closedform" || rc=$?
 echo "== PALLADION_2D=tier0"
 PALLADION_2D=tier0 build/release/bin/pld-loop-closedform --out "$PALLADION_ARTIFACTS/loop-closedform-tier0" || rc=$?
 exit $rc'''
-groups = ["premerge"]
+groups = ["premerge", "precheck"]
 timeout = 10
+
+[[job]]
+# Every pipeline that the frame loop can make on the mini's GPU, and all that it refuses by name with the limit that each broke, in
+# one go: one refused stops every picture there, and the jobs that draw then say so one at a time, after their build of over an hour.
+# Under Metal's shader checks, where a kernel may be given fewer threads a group than without, and then under the API's, one after
+# the other for the same reason as above. The shader tool refuses the plain cases on every machine (tools/shaders/pld_shaderc.py,
+# check_metal_groups).
+name = "pipelines"
+hosts = ["mac"]
+needs = ["build"]
+run = '''
+rc=0
+MTL_SHADER_VALIDATION=1 build/release/bin/pld-source-pipelines || rc=$?
+MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/bin/pld-source-pipelines || rc=$?
+exit $rc'''
+groups = ["premerge", "precheck", "first"]
+ahead_of = ["first-pictures", "loop-closedform", "loop-check", "output-check", "gpu-smoke", "films", "examples", "replay", "film-check",
+  "footage-check", "worker-check", "master-check", "chunk-check", "chunk-check-present", "c9-geometry-loop", "materializer-engine",
+  "portability-order"]
+timeout = 25
 
 [[job]]
 # The mini's frames (Metal) of that job against the L4's (Vulkan), every pixel within one code; the lit sphere, 3D whose
@@ -44,7 +68,8 @@ cmake --preset release > /dev/null && cmake --build --preset release --target pl
 compare="$PWD/build/release/bin/pld-compare" lit=c9-lit-sphere.png rc=0
 cd "$PALLADION_GATE_INPUTS/loop-closedform" || exit 1
 mkdir -p lit/mac lit/l4 && mv mac/loop-closedform/frames/$lit lit/mac/ && mv l4/loop-closedform/frames/$lit lit/l4/ || exit 1
+rm -f l4/loop-closedform/frames/*.areas.png  # edges by area, which a Mac does not draw yet
 "$compare" dir mac/loop-closedform/frames l4/loop-closedform/frames --profile within-1 --json "$PALLADION_ARTIFACTS/loop-closedform-xbackend.json" || rc=$?
 "$compare" image lit/mac/$lit lit/l4/$lit --max-code 8 --max-fraction-over 1:0.0001 --json "$PALLADION_ARTIFACTS/lit-xbackend.json" || rc=$?
 exit $rc'''
-groups = ["xbackend", "premerge"]
+groups = ["xbackend", "premerge", "precheck"]

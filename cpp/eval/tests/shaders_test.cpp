@@ -146,7 +146,7 @@ TEST(PackageShader, ASurfaceWearsAMaterialThatFitsIt) {
   const Case cases[] = {
       {[](Package&, Surface& m, Surface&, U) { m.shader = 0; }, "is no Shader"},
       {[](Package&, Surface& m, Surface&, U) { m.shader = 99; }, "does not have"},
-      {[](Package& s, Surface& m, Surface&, U) { m.shader = s.shader(At::DataTexel, "Paper", "paper"); }, "is no ISurfaceMaterial and no IPaintedSurface"},
+      {[](Package& s, Surface& m, Surface&, U) { m.shader = s.shader(At::DataTexel, "Paper", "paper"); }, "is no ISurfaceMaterial, no IPaintedSurface and no IMatter"},
       {[](Package& s, Surface&, Surface&, U of) { s.pkg->composition->effects = {of}; }, "is a surface's material; an effect is"},
       {[](Package& s, Surface&, Surface&, U of) { s.base(of, P::ShaderReach, constant({1})); }, "states a reach, and is no effect"},
       {[](Package&, Surface& m, Surface&, U) { m.color_by = std::make_unique<S::ColorByT>(); }, "a shader's material and a colour by value"},
@@ -155,12 +155,76 @@ TEST(PackageShader, ASurfaceWearsAMaterialThatFitsIt) {
       {[](Package&, Surface&, Surface&, U) {}, "reads (u, v), and its mesh has none", kReadsUv},
       {[](Package&, Surface& m, Surface&, U) { m.shader = 0xFFFFFFFFu; }, "reads a second set of coordinates", kReadsUv2},
       {[](Package&, Surface&, Surface&, U) {}, "reads a colour or a value of each vertex", kReadsColor},
-      {[](Package&, Surface&, Surface&, U) {}, "can return an opacity below 1", kLetsThrough},
+      {[](Package&, Surface&, Surface&, U) {}, "", kLetsThrough},
   };
   for (const Case& c : cases) {
     const std::string said = worn(c.change, c.reads);
     if (*c.says) EXPECT_NE(said.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << said;
     else EXPECT_EQ(said, "");
+  }
+}
+
+TEST(PackageShader, AThingIsCarvedOutOfWhatIsOpaque) {
+  const auto matter = [](Package& s, S::SurfaceT&, S::SurfaceT&, std::uint32_t of) { s.shader_of(of).point = At::Matter; };
+  EXPECT_EQ(worn(matter, kReadsDepth), "");
+  const std::string deep = worn(matter, kGivesWay);
+  EXPECT_NE(deep.find("NOT_DRAWN_YET"), std::string::npos) << deep;
+  EXPECT_NE(deep.find("leave `way` out"), std::string::npos) << deep;
+  // Time is given to a type that reads it and one that doesn't: the build says which of them it is.
+  EXPECT_EQ(worn([&](Package& s, S::SurfaceT& m, S::SurfaceT& f, std::uint32_t of) {
+              matter(s, m, f, of);
+              s.shader_value(of, kSecondsField, {1});
+            }),
+            "");
+  // Which is the engine's own field, and no other point's.
+  const std::string other = worn([](Package& s, S::SurfaceT&, S::SurfaceT&, std::uint32_t of) { s.shader_value(of, kSecondsField, {1}); });
+  EXPECT_NE(other.find("does not have as one"), std::string::npos) << other;
+  const std::string effect = worn([&](Package& s, S::SurfaceT& m, S::SurfaceT& f, std::uint32_t of) {
+    matter(s, m, f, of);
+    s.pkg->composition->effects = {of};
+  });
+  EXPECT_NE(effect.find("is what a body is made of"), std::string::npos) << effect;
+}
+
+TEST(PackageShader, WhatDrawsInSpaceIsADensitysAlone) {
+  const auto said = [](const std::function<void(Package&, S::DensityT&, std::uint32_t)>& change) {
+    Package s;
+    const std::uint32_t gas = s.density(S::DensityKind::Shader, true), of = s.shader(At::AlongRay, "Gas", "gas");
+    S::DensityT& d = *s.pkg->composition->nodes[gas]->kind.AsDensity();
+    d.shader = of, d.low = std::make_unique<S::Vec3>(-1, -1, -1), d.high = std::make_unique<S::Vec3>(1, 1, 2), d.detail = .5;
+    s.t().root = s.frames(10);
+    s.camera();
+    change(s, d, of);
+    ir::Diagnostics out;
+    const std::vector<std::uint8_t> wire = s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, out);
+    if (pb && ir::validate_stage(*pb, out) && ir::solve_stage(*pb, out) && ir::resolve_stage(*pb, out) && ir::bake_stage(*pb, out) && ir::entity_stage(*pb, out)) {
+      add_shaders(*pb, {{"Gas", {}}, {"Paper", {}}});
+      pb->finish(out);
+    }
+    return messages(out);
+  };
+  EXPECT_EQ(said([](Package&, S::DensityT&, std::uint32_t) {}), "");
+  EXPECT_EQ(said([](Package&, S::DensityT& d, std::uint32_t) { d.low.reset(), d.high.reset(); }), "");  // everywhere
+  struct Case {
+    std::function<void(Package&, S::DensityT&, std::uint32_t)> change;
+    const char* says;
+  };
+  const Case cases[] = {
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.shader = 0; }, "is no Shader"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.shader = 99; }, "does not have"},
+      {[](Package& s, S::DensityT& d, std::uint32_t) { d.shader = s.shader(At::DataTexel, "Paper", "paper"); }, "is no IAlongRay"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.covers = false; }, "covers nothing"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.detail = .3f; }, "is not 1, 0.5 or 0.25"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.high.reset(); }, "from low to high"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.high = std::make_unique<S::Vec3>(1, -1, 2); }, "from low to high"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.kind = S::DensityKind::Ball; }, "which it does not have"},
+      {[](Package& s, S::DensityT&, std::uint32_t of) { s.pkg->composition->effects = {of}; }, "which draws in space"},
+      {[](Package& s, S::DensityT&, std::uint32_t of) { s.pkg->composition->nodes[s.mesh(0)]->kind.AsSurface()->shader = of; }, "is no ISurfaceMaterial"},
+  };
+  for (const Case& c : cases) {
+    const std::string got = said(c.change);
+    EXPECT_NE(got.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << got;
   }
 }
 
@@ -188,6 +252,84 @@ TEST(PackageShader, EachFieldIsGivenOnceInAsManyNumbersAsItsTypeHas) {
   }
 }
 
+TEST(PackageShader, AFormulaStandsByItself) {
+  // `change` made to the tint with a formula of two numbers that goes by one value of the scene; the row it is compiled into has that.
+  const auto said = [](const std::function<void(Look&, S::ShaderFormulaT&)>& change, bool other_code = false) {
+    Look l = look();
+    const auto give = [&](std::uint32_t takes, E out) {
+      auto f = std::make_unique<S::ShaderFormulaT>();
+      f->field = "way", f->takes = std::uint8_t(takes);
+      f->formula = std::make_unique<S::ExprRefT>();
+      f->formula->outputs = {out.id};
+      l.s.shader_of(l.effect).formulas.push_back(std::move(f));
+    };
+    give(2, l.s.b.param(0) * l.s.b.param(2) + l.s.b.param(1));
+    l.s.shader_value(l.effect, "way.given", {0.5});
+    change(l, *l.s.shader_of(l.effect).formulas[0]);
+    ir::Diagnostics d;
+    const std::vector<std::uint8_t> wire = l.s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    if (pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
+      auto types = kTypes;
+      types["Tint"].push_back(shader_field("way.given", T::Float));
+      add_shaders(*pb, types);
+      std::optional<Graph> whole;
+      const std::vector<FieldFormula> of = formulas_of(*pb->view().composition(), l.effect, whole);
+      EXPECT_EQ(of.at(0).given, 1u);
+      ir::Hash key = formula_key(of);
+      if (other_code) key.bytes[0] ^= 1;
+      const auto h = [&] { return std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(key.bytes.data(), 32)); };
+      pb->object().composition->nodes[l.effect]->kind.AsShader()->formula_key = h();
+      for (auto& row : pb->object().baked->shaders)
+        if (row->type_name == "Tint") row->formula_key = h();
+      pb->finish(d);
+    }
+    return messages(d);
+  };
+  EXPECT_EQ(said([](Look&, S::ShaderFormulaT&) {}), "");
+  EXPECT_NE(said([](Look&, S::ShaderFormulaT&) {}, true).find("its code was not built with"), std::string::npos);
+  struct Case {
+    std::function<void(Look&, S::ShaderFormulaT&)> change;
+    const char* says;
+  };
+  const Case cases[] = {
+      {[](Look&, S::ShaderFormulaT& f) { f.takes = 0; }, "0 arguments; it has 1 to 4"},
+      {[](Look&, S::ShaderFormulaT& f) { f.takes = 5; }, "5 arguments"},
+      {[](Look&, S::ShaderFormulaT& f) { f.formula->outputs.resize(5, f.formula->outputs[0]); }, "5 outputs"},
+      {[](Look&, S::ShaderFormulaT& f) { f.field = "ink"; }, "or as a formula"},
+      {[](Look& l, S::ShaderFormulaT& f) { f.formula->outputs = {(l.s.b.param(0) * l.s.b.time()).id}; }, "a Time leaf"},
+      {[](Look& l, S::ShaderFormulaT& f) { f.formula->outputs = {l.s.b.param(1026).id}; }, "more than 1024"},
+  };
+  for (const Case& c : cases) {
+    const std::string got = said(c.change);
+    EXPECT_NE(got.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << got;
+  }
+}
+
+TEST(PackageShader, AShortArrayMayBeGivenAsAVectorIs) {
+  const auto said = [](std::vector<double> given, T type, std::uint8_t size, std::uint32_t elements, std::vector<double> second = {}) {
+    Look l = look();
+    l.s.shader_value(l.effect, "speeds", given);
+    if (!second.empty()) l.s.shader_value(l.effect, "speeds", second, 1);
+    auto types = kTypes;
+    types["Tint"].push_back(shader_field("speeds", type, size, elements));
+    ir::Diagnostics d;
+    const std::vector<std::uint8_t> wire = l.s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    if (pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
+      add_shaders(*pb, types);
+      pb->finish(d);
+    }
+    return messages(d);
+  };
+  EXPECT_EQ(said({3, 4, 5}, T::Float, 1, 3), "");
+  EXPECT_EQ(said({3, 4}, T::Int, 1, 2), "");
+  EXPECT_EQ(said({3, 4, 5}, T::Float, 3, 1), "");
+  EXPECT_NE(said({3, 4, 5}, T::Float, 1, 4).find("gives \"speeds\", a float[4], 3 numbers"), std::string::npos);
+  EXPECT_NE(said({3, 4}, T::Float, 2, 2).find("gives no value for speeds[1]"), std::string::npos);
+  EXPECT_NE(said({3, 4}, T::Float, 1, 2, {5}).find("in 2 numbers, not 1"), std::string::npos);
+}
+
 TEST(PackageShader, ANumberOfTheSceneAsAFieldHoldsIt) {
   EXPECT_EQ(field_bits(T::Float, 0.5), 0x3f000000u);
   EXPECT_EQ(field_bits(T::Float, -0.0), 0u);
@@ -197,6 +339,9 @@ TEST(PackageShader, ANumberOfTheSceneAsAFieldHoldsIt) {
   EXPECT_EQ(field_bits(T::Uint, -4), 0u);
   EXPECT_EQ(field_bits(T::Bool, 0.25), 1u);
   EXPECT_EQ(field_bits(T::Bool, 0), 0u);
+  EXPECT_EQ(bare_bits(-0.0), 0x80000000u);
+  EXPECT_EQ(bare_bits(1e300), 0x7f800000u);
+  EXPECT_EQ(bare_bits(-std::numeric_limits<double>::quiet_NaN()), bare_bits(std::numeric_limits<double>::quiet_NaN()));
 }
 
 TEST(PackageShader, OthersTexturesComeFirst) {

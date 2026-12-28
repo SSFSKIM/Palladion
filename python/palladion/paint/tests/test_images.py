@@ -16,6 +16,7 @@ from palladion.mobject.trace import _place
 from palladion.paint import node as on
 from palladion.paint.images import corner, slid
 from palladion.rig.drawn import _pictures
+from palladion.shader.tests.test_effects import Wire
 from palladion.three_d.tests.gltf_maker import png
 
 
@@ -59,6 +60,28 @@ def test_paper_has_a_size_and_lies_across_a_group_or_at_a_point() -> None:
     got = turned.get_fill_color()
     assert got.at == (0.0, 1.0) and got.angle == math.pi / 2 and got == turned.copy().get_fill_color()
     assert np.allclose(corners(P.Square(2, fill_color=P.ImagePaint(picture(), width=3, height=3))), [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5]])
+
+
+def test_a_part_of_a_picture_is_taken_as_if_it_were_the_whole(tmp_path, monkeypatch) -> None:
+    from palladion.three_d.tests.gltf_maker import png
+
+    sheet = np.dstack([picture(30, 40), np.full((30, 40), 255, np.uint8)])
+    monkeypatch.setattr("palladion.files.beside", lambda site: tmp_path / "scene.py")
+    (tmp_path / "sheet.png").write_bytes(png(sheet))
+    one = P.ImagePaint("sheet.png", crop=(10, 4, 20, 10), width=3)
+    assert (one.pixels == sheet[4:14, 10:30]).all() and one.ratio == 2 and one.scale == (3, 1.5)  # from the upper left
+    assert not one.pixels.flags.writeable and one.pixels.base is None  # nothing of the rest is kept
+    assert one == P.ImagePaint(sheet, crop=(10.2, 3.8, 20, 10), width=3) != P.ImagePaint(sheet, crop=(11, 4, 20, 10), width=3)
+    shape = P.Square(2, fill_color=P.ImagePaint(sheet, crop=(0, 0, 40, 20)), fill_opacity=1)
+    assert np.allclose(corners(shape), [[-2, -1], [2, -1], [-2, 1]])
+    assert P.ImagePaint(picture(4, 4, 255), crop=(0, 0, 2, 4), color=P.RED).pixels.shape == (4, 2, 4)
+    ball = P.Sphere(color=P.ImagePaint(sheet, crop=(10, 4, 20, 10)))
+    assert (ball.node.maps[0].paint.node.pixels == sheet[4:14, 10:30]).all()
+    for wrong in ((0, 0, 4), (0, 0, 0, 4), (-1, 0, 4, 4), 3, "a"):
+        with pytest.raises(ValueError, match="x, y, width and height in pixels"):
+            P.ImagePaint(sheet, crop=wrong)
+    with pytest.raises(ValueError, match="40 pixels wide and 30 high"):
+        P.ImagePaint("sheet.png", crop=(30, 0, 20, 10))
 
 
 def test_a_picture_in_one_colour() -> None:
@@ -148,9 +171,11 @@ def test_it_lies_on_a_shape_that_a_layout_or_a_value_places() -> None:
     for c in (row[0], lone):
         middle = c.node.points.reshape(-1, 2)[:-1].mean(0)
         assert np.allclose(corners(c) - middle, [[-1, -.5], [1, -.5], [-1, .5]], atol=1e-6)
+    P.Scene().add(P.Flex(card(at=P.ORIGIN))).to_wire()  # laid on the card before the row had it
     with pytest.raises(NotImplementedError, match="leave them out"):
-        scene = P.Scene()
-        scene.add(P.Flex(card(at=P.ORIGIN)))
+        scene, row = P.Scene(), P.Flex(card())
+        row[0].set_fill(P.ImagePaint(picture(), at=P.ORIGIN))
+        scene.add(row)
         scene.to_wire()
 
 
@@ -260,23 +285,49 @@ def _in_the_middle() -> np.ndarray:
     return out
 
 
+def packaged(photo) -> tuple[np.ndarray, list[float]]:
+    """The pixels the package has of a picture alone in a scene, and where they lie."""
+    s = P.Scene()
+    s.add(photo)
+    w = Wire(s)
+    i, = (i for i, n in enumerate(w.nodes) if n.KindType() == fb.NodeKind.ImagePaint)
+    image = fb.ImageData.GetRootAs(w.wire.resources[w.table(i, fb.ImagePaint).Data().Index()][1])
+    use = w.table(w.nodes[i].Parent(), fb.Path2D).FillPaint()
+    return image.PixelsAsNumpy().reshape(image.Height(), image.Width(), 4), list(use.Place().M())
+
+
 def test_what_is_empty_about_a_painting_is_not_in_the_package() -> None:
     whole = _in_the_middle()
     photo = P.ImageMobject(whole, height=3)
-    kept = photo.node.fill_paint.node.pixels
+    kept, (a, b, c, d, x, y) = packaged(photo)
     assert kept.size < .25 * whole.size and kept[..., 3].sum() == whole[..., 3].sum()
     assert not any(e.any() for e in (kept[:30, :, 3], kept[-30:, :, 3], kept[:, :30, 3], kept[:, -30:, 3]))  # and empty about it in its small sizes too
     assert np.array_equal(photo.get_pixel_array(), whole) and np.allclose((photo.width, photo.height), 3)
     # Each pixel is where it was: the corners of what is left are the whole picture's own there.
-    a, b, c, d, x, y = photo.node.fill_paint.place
     h, w = kept.shape[:2]
     top, left = 300 - np.argmax(kept[..., 3].any(1)), 350 - np.argmax(kept[..., 3].any(0))
     assert (b, c) == (0, 0) and np.allclose((x, y + d), photo.at_pixel(left, top)[:2]) and np.allclose((x + a, y), photo.at_pixel(left + w, top + h)[:2])
     # One that is painted to its edges and one that has little about it stay as they are; of nothing one pixel is enough.
     for some in (picture(30, 40), np.pad(picture(400, 400, 255), ((9, 9), (9, 9), (0, 0)))):
-        assert P.ImageMobject(some).node.fill_paint.node.pixels.shape[:2] == some.shape[:2]
+        assert packaged(P.ImageMobject(some))[0].shape[:2] == some.shape[:2]
     none = P.ImageMobject(np.zeros((300, 200, 4), np.uint8), height=3)
-    assert none.node.fill_paint.node.pixels.shape == (1, 1, 4) and np.allclose((none.width, none.height), (2, 3))
+    assert packaged(none)[0].shape == (1, 1, 4) and np.allclose((none.width, none.height), (2, 3))
+
+
+def test_a_shape_painted_with_a_picture_fades_to_a_colour_as_the_picture_does() -> None:
+    pixels = picture(6, 9)
+    near = P.VGroup(P.Square(2, fill_opacity=.8, fill_color=P.ImagePaint(pixels, width=1)), P.Square(1, fill_opacity=1, color=P.WHITE))
+    far = near.copy().fade_to("#3b2145", .4)
+    of = lambda m: m.node.fill_paint.node.pixels.astype(float)  # noqa: E731
+    assert np.array_equal(of(near[0])[..., 3], of(far[0])[..., 3]) and far[0].get_fill_opacity() == .8
+    assert np.allclose(of(far[0])[..., :3], of(near[0])[..., :3] * .6 + np.array([0x3b, 0x21, 0x45]) * .4, atol=.51)
+    ink = P.Square(fill_opacity=1, fill_color=P.ImagePaint(pixels, color=P.WHITE)).fade_to(P.BLACK, .5)
+    assert ink.get_fill_color().color.to_hex().lower() in ("#808080", "#7f7f7f")
+    arm = P.Rig(joints={"a": (0, 0), "b": (0, -1), "c": (0, -2)}, chains={"arm": "a b c"}).add(P.Rectangle(width=.4, height=2.2, fill_opacity=1, stroke_width=0).move_to((0, -1, 0)).set_fill(P.ImagePaint(pixels)), on="arm")
+    s = P.Scene()
+    s.add(arm.fade_to(P.BLACK, .3))
+    s.play(arm.animate.set_pose({"arm": 1}))
+    s.to_wire()
 
 
 def test_a_picture_goes_part_of_the_way_to_a_colour_on_its_own_pixels() -> None:
@@ -294,4 +345,4 @@ def test_a_picture_goes_part_of_the_way_to_a_colour_on_its_own_pixels() -> None:
     s = P.Scene()
     s.add(near, far)
     s.play(P.FadeOut(far))
-    assert len(s.to_wire()) < 1.4 * near.node.fill_paint.node.pixels.size
+    assert len(s.to_wire()) < 1.4 * packaged(near.copy())[0].size

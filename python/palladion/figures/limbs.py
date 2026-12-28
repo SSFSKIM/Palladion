@@ -1,0 +1,182 @@
+"""Limbs that a card names besides hands and feet: a creature's legs, a trunk, a tail, a wing, an arm of a machine. A limb is a chain of bones from where
+it hangs to its end, of any number; its end is put somewhere, and its joints bend so that it gets there."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy
+
+from . import turns as T
+from .tape import np
+
+SIDES = ("left", "right")
+
+
+@dataclass(frozen=True)
+class Limb:
+    name: str
+    #: The bones from where it hangs to its end. Without `to` its end is where the last of them begins, a hand's or a foot's bone; else that point, at rest: of a hand, its palm.
+    bones: tuple
+    to: tuple | None = None
+    #: It stands where it stands until a pose puts it elsewhere, flat as it was.
+    stands: bool = False
+    #: Which way its joint goes out, in the figure's space; None: as it is bent at rest.
+    bends: tuple | None = None
+    #: Its end stays upright however the limb goes, as a hook does, a tray, a wrist that holds a cup.
+    level: bool = False
+    #: What of it closes on a thing, beyond its last bone: a machine's hand with its `thumb`, `index` and so on, or the tip of a trunk, one finger that goes
+    #: round it to any side. `{a finger's name: its bones, from the last one of the limb out}`.
+    fingers: dict | None = field(default=None, compare=False)
+
+    @property
+    def ends(self) -> bool | str:
+        """What its end does: "hand", it turns by itself, as a hand that closes on things; True, it is a bone that turns; False, a mere point."""
+        return "hand" if len(self.bones) > 1 and self.fingers and len(self.fingers) > 1 and not self.level and not self.stands else self.to is None
+
+    @property
+    def side(self):
+        first = self.name.split(" ")[0]
+        return first if first in SIDES else None
+
+
+def read(table: dict, bones, side) -> dict:
+    """A card's `[limbs]` by their names; one with a `*` in its name is two."""
+    from .words import _way
+
+    out = {}
+    for name, of in table.items():
+        if odd := set(of) - {"bones", "to", "stands", "bends", "level", "fingers"}:
+            raise KeyError(f"the card's limb {name!r} says {', '.join(sorted(odd))}: a limb has bones, to, stands, bends, level and fingers")
+        for s in SIDES if "*" in name else (None,):
+            called = name.replace("*", s or "")
+            own = called.split(" ")[0]
+            own = own if own in SIDES else None
+            row = tuple(side(b, s) if s else b for b in of["bones"])
+            for b in row:
+                if b not in bones:
+                    raise KeyError(f"the card's limb {name!r}: the rig has no bone {b!r}")
+            for up, b in zip(row, row[1:]):
+                at = b
+                while at is not None and at != up:
+                    at = bones[at]["parent"]
+                if at is None:
+                    raise ValueError(f"the card's limb {name!r}: {b!r} does not hang from {up!r}; name its bones from where it hangs to its end")
+            to = of.get("to")
+            if len(row) + (to is not None) < 2:
+                raise ValueError(f"the card's limb {name!r} is one bone: say where it ends, `to = [x, y, z]`, or a second bone")
+            fingers = {f: tuple(side(b, s) if s else b for b in bs) for f, bs in of.get("fingers", {}).items()} or None
+            for f, bs in (fingers or {}).items():
+                if odd := [b for b in bs if b not in bones or row[-1] not in above(b, bones)]:
+                    raise KeyError(f"the card's limb {name!r}, its {f}: {', '.join(map(repr, odd))} is no bone beyond its last one, {row[-1]!r}")
+            x = -1.0 if s == "right" else 1.0
+            bends = of.get("bends")
+            out[called] = Limb(called, row, None if to is None else (x * to[0], *map(float, to[1:])), bool(of.get("stands", False)), None if bends is None else tuple(float(v) for v in _way(f"{name}: bends", bends, own) * (1, -1, 1)), bool(of.get("level", False)), fingers)
+    return out
+
+
+def above(bone, bones) -> set:
+    """What a bone hangs from."""
+    out = set()
+    while (bone := bones[bone]["parent"]) is not None:
+        out.add(bone)
+    return out
+
+
+def in_turn(limbs, bones) -> list:
+    """The limbs, one that hangs from another after that."""
+    return sorted(limbs.items(), key=lambda e: len(above(e[1].bones[0], bones)))
+
+
+def _else(way, usual):
+    """The usual way as far as none is told: `way` has the length of how much it is."""
+    much = np.sqrt((way * way).sum(-1) + 1e-18)[:, None]
+    return way + np.maximum(1.0 - much, 0.0) * usual
+
+
+class Chain:
+    """A limb as the rig has it at rest, and how it bends. All joints lie in one plane with where it hangs and where its end goes, but for what of them
+    lies beside that at rest. Each has at rest an angle from the line between the two ends; by one number for all, these grow as the ends come
+    together and shrink as they part, so a limb folds as it is built, whatever the number of its joints."""
+
+    def __init__(self, limb: Limb, bones):
+        self.limb, self.rest = limb, bones
+        at = [numpy.asarray(bones[b]["rest"], float)[:3, 3] for b in limb.bones]
+        points = numpy.array(at if limb.to is None or limb.ends == "hand" else [*at, limb.to], float)
+        self.end = points[-1] if limb.to is None else numpy.array(limb.to, float)
+        self.palm = self.end - points[-1]  # how far beyond its last joint that is: a hand turns there by itself
+        self.segments = len(points) - 1
+        d = T.unit(points[-1] - points[0])
+        off = points - points[0]
+        off = off - (off @ d)[:, None] * d
+        far = numpy.linalg.norm(off, axis=1)
+        long = float(numpy.linalg.norm(points[-1] - points[0]))
+        if limb.bends is not None:
+            up = numpy.array(limb.bends) - (numpy.array(limb.bends) @ d) * d
+            if numpy.linalg.norm(up) < .05:
+                raise ValueError(f"the card's limb {limb.name!r} bends along itself: say `bends` as the way that its joint goes out")
+        elif far.max() > .03 * long:
+            up = off[int(far.argmax())]
+        elif self.segments == 1:
+            up = numpy.cross(d, (1.0, 0, 0) if abs(d[0]) < .7 else (0, 1.0, 0))
+        else:
+            raise ValueError(f"the card's limb {limb.name!r} is straight at rest, so which way it bends is not to be seen: say it, `bends = \"forward\"`")
+        up = up / numpy.linalg.norm(up)
+        self.up, self.frame = up, numpy.stack([d, up, numpy.cross(d, up)], -1)
+        v = numpy.diff(points, axis=0)
+        a, b = v @ d, v @ up
+        self.along = d  # from the one end to the other, at rest
+        self.longs, self.first = numpy.hypot(a, b), numpy.arctan2(b, a)
+        # A limb that is nearly straight bends all along itself, out to that way and back.
+        m, angles = self.segments, self.first
+        if m > 1:
+            beside = off @ up
+            if limb.bends is not None and beside[int(numpy.abs(beside).argmax())] < -.02 * long:  # built bent the other way than the card says
+                angles = -angles
+            wide = float(numpy.ptp(angles))
+            angles = angles + max(.5 - wide, 0) / 2 * (1 - 2 * numpy.arange(m) / (m - 1))
+            wide = float(numpy.ptp(angles))
+            self.most = (.999 * numpy.pi / wide) ** 2
+            self.near = float(abs((self.longs * numpy.exp(1j * numpy.sqrt(self.most) * angles)).sum()))
+        self.angles, self.long = angles, float(self.longs.sum())
+
+    def folded(self, far):
+        """By how much the angles grow so that the ends are as far apart: Newton's way in the square of it, from the straight limb, which comes nearer
+        from one side alone."""
+        L, a = self.longs, self.angles
+        if self.segments == 2:
+            c = (far * far - L[0] ** 2 - L[1] ** 2) / (2 * L[0] * L[1])
+            return np.arccos(np.clip(c, -1.0, 1.0)) / abs(float(a[1] - a[0]))
+        pairs = [(2 * L[i] * L[j], float(a[i] - a[j]) ** 2) for i in range(len(a)) for j in range(i) if abs(a[i] - a[j]) > 1e-9]
+        q = (self.long ** 2 - far * far) / sum(k * w / 2 for k, w in pairs)
+        for _ in range(7):
+            q = np.clip(q, 1e-12, self.most)
+            s = np.sqrt(q)
+            x, y = sum(l * np.cos(b * s) for l, b in zip(L, a)), sum(l * np.sin(b * s) for l, b in zip(L, a))
+            dx, dy = sum(-l * b * np.sin(b * s) for l, b in zip(L, a)), sum(l * b * np.cos(b * s) for l, b in zip(L, a))
+            q = q - (x * x + y * y - far * far) / np.minimum((x * dx + y * dy) / s, -1e-9 * self.long ** 2)
+        return np.sqrt(np.clip(q, 1e-12, self.most))
+
+    def bent(self, first, to, body, way):
+        """The rotation of each segment from how it is at rest, as its end goes to a place. Its joints go out to where the shortest turn of the limb from
+        how it is at rest in the `body` takes them, so that they come round with it, wherever it goes; where a pose says a `way`, to that."""
+        d = to - first
+        far = np.sqrt((d * d).sum(-1) + 1e-18)
+        d = d / far[:, None]
+        rest, up0 = self.along, self.up
+        inside = np.einsum("nji,nj->ni", body, d)
+        # The shortest turn from `rest` to there: up' = up - (up . (rest + d)) / (1 + rest . d) (rest + d), and up is square to `rest`.
+        out = up0 - (inside @ up0 / np.maximum(1.0 + inside @ rest, 1e-6))[:, None] * (rest + inside)
+        h = T.unit(np.cross(d, _else(way, np.einsum("nij,nj->ni", body, out))))
+        up = np.cross(h, d)
+        back = self.frame.T
+        if self.segments == 1:
+            return [np.stack([d, up, h], -1) @ back]
+        s = self.folded(np.clip(far, self.near * 1.0001 + 1e-6, self.long * (1 - 1e-7)))
+        L, a = self.longs, self.angles
+        x, y = sum(l * np.cos(b * s) for l, b in zip(L, a)), sum(l * np.sin(b * s) for l, b in zip(L, a))
+        aside, out = np.arctan2(y, x), []
+        for i in range(self.segments):
+            turn = a[i] * s - aside - self.first[i]
+            c, e = np.cos(turn)[:, None], np.sin(turn)[:, None]
+            out.append(np.stack([d * c + up * e, up * c - d * e, h], -1) @ back)
+        return out

@@ -68,7 +68,8 @@ def traced_ops() -> dict[int, E.Expr]:
              np.minimum(x, y), np.maximum(x, y), c, x <= y, E.eq(x, y), ~c, c & (x > 0), c | (x > 0),
              np.where(c, x, y), loop, loop_result, E.read("a read's target"), x % y, E.sampled(TABLE, x),
              E.Expr(E.Op.Column, E.Type.F64, (), 0.0, 0, "what a value of a table reads"),
-             E.Expr(E.Op.Field, E.Type.F64, (x, y), 0.0, 0, "what a value of a grid reads")]
+             E.Expr(E.Op.Field, E.Type.F64, (x, y), 0.0, 0, "what a value of a grid reads"),
+             E.Expr(E.Op.ScaleColor, E.Type.F64, (x, y, y), 0.0, 0, "what a colour of a scale reads"), E.random(4, x)]
     nodes = {e.op: e for e in built}
     g = E.Graph()
     g.index(loop_result)
@@ -95,7 +96,7 @@ def test_the_tracer_emits_what_the_table_states() -> None:
         for arg, want in zip(e.args, row["operands"]):
             assert want == "any" and arg.type in (E.Type.F64, E.Type.Bool) or type_name[arg.type] == want, row["name"]
         assert row["result"] == "any" or type_name[e.type] == row["result"], row["name"]
-        assert ("resource" in row["flags"]) == (e.op == E.Op.Sampled), row["name"]  # reads a package resource
+        assert ("resource" in row["flags"]) == (e.op in (E.Op.Sampled, E.Op.ScaleColor)), row["name"]  # reads what a package holds
 
 
 # ---------------------------------------------------------------- evaluation through pld-ir

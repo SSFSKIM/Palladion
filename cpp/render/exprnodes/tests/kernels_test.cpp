@@ -108,6 +108,18 @@ TEST(ExprModules, TheSpirvTargetIsValid) {
   }
 }
 
+// A row's formula reads whole numbers' bits, which no surface of the corpus does.
+TEST(ExprModules, TheSpirvTargetOfARandomNumberIsValid) {
+  eval::Builder b;
+  const eval::E row = b.param(0), of[3] = {row, floor(row / 100.0), b.constant(-7)};
+  std::vector<std::uint32_t> outputs;
+  for (std::size_t k = 1; k <= 3; ++k) outputs.push_back(b.random(3000000000u + std::uint32_t(k), {of, k}).id);
+  std::string said;
+  const auto l = expr::lower_rows(b.graph, outputs, said);
+  ASSERT_TRUE(l) << said;
+  EXPECT_TRUE(spirv_valid(kernel_spirv(*l, production_emit_options()), said)) << said;
+}
+
 // The mark is what the code says (kernels.h): NoContraction on every result of the kernels' floating-point arithmetic, and
 // Metal's contraction off before anything else.
 TEST(ExprModules, EveryOperationOfAKernelIsRoundedByItself) {

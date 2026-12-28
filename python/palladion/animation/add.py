@@ -42,6 +42,19 @@ class Add(ManimAnimation):
         return ()
 
 
+class Joins(Add):
+    """Gives `into`, an object drawn as one, more parts, before its part `before` (None: after them all). They come on with
+    this where `into` is `shown`, and else when that does."""
+
+    def __init__(self, into, *mobjects, before=None, shown: bool = True):
+        super().__init__(*mobjects)
+        self.introducer, self.remover = shown, not shown  # what it does not show, it keeps hidden
+        self._grows = into, mobjects, before, ()
+
+    def removes(self):
+        return self.mobjects if self.remover else ()
+
+
 def lists(item) -> bool:
     """Whether `item` puts what it was given on the scene's lists: one that brings it on, or an `Add` of what is
     there (`timeline.regroup`)."""
@@ -70,8 +83,8 @@ def listed(method: str, *mobjects):
         return ReplacementTransform(*mobjects, run_time=0)
     if method in ("remove_foreground_mobjects", "remove_foreground_mobject"):
         return _Say(Add(*mobjects).mobject, ("foreground", False))
-    said = {"add": [("order", "last")], "bring_to_front": [("order", "front")],
-            "bring_to_back": [("foreground", None), ("order", "back")],
+    said = {"add": [("order", "last")], "bring_to_front": [("beside", None), ("order", "front")],
+            "bring_to_back": [("foreground", None), ("beside", None), ("order", "back")],
             "add_foreground_mobjects": [("order", "last"), ("foreground", True)],
             "add_foreground_mobject": [("order", "last"), ("foreground", True)]}[method]
     item = Add(*mobjects)

@@ -22,10 +22,7 @@ points, no dash) of one subpath of whole cubic curves each starting exactly wher
 last ends, flat in its own coordinates (z = 0), read live (not `.animate`'s or
 `at_start`'s captured reads) through a view made from the handle as it stands, with no
 edit recorded on its view or an owner's view in the same step. A served read is proved
-only against SDK code identified by identity, and against the bytes the wire writes: the
-timeline's replacements are its compile's one answer per item (`timeline.replacements`),
-which presence reads too, and a scene any of whose items' `replaces` is not the SDK's own
-serves no read of points.
+only against SDK code identified by identity, and against the bytes the wire writes.
 
 **What the wire's proof requires** of each node a served read took, in the tree written:
 
@@ -40,15 +37,13 @@ serves no read of points.
   offset and any property not named count as changes. Its trim is whole, it has no dash;
 - no morph touches it: no animation of the timeline, a group included, whose
   replacements are not empty or cannot be read names a node whose drawn subtree meets the
-  node's own, and no `Morph` node of the tree has a source or target that does;
-- every item's `replaces` is the SDK's own (`timeline.replacements.judge`), at indexing
-  and wherever presence meets an item later.
+  node's own, no node of the tree draws a captured outline from or to one that does, and it draws none itself.
 
 **What the wire's second stage requires** (`check_written`), from the bytes written, of
 each served read's node: its path resource is the lowering of the points the read took;
 its trim is whole and it has no dash; it lies on no in-world card above it; every track on it or on a node above it writes a
 property in `KEEPS_GEOMETRY`; and
-no `Morph` node written draws from or to a node of its subtree.
+no captured outline written is drawn from or to a node of its subtree, or by one.
 
 `point_from_proportion` walks Manim's length table of the path's points under the
 linear part of the world transform at each instant (`movement._lengths_under`), so a
@@ -163,7 +158,6 @@ _READS = _ByIdentity()
 # core scene -> what its timeline's compile hands the wire's proof (`check`)
 _COMPILED = _ByIdentity()
 _WRITING = [0]  # wires being written now: a read made meanwhile is refused (`serve`)
-_MISSING = object()
 
 
 class PointsReadRefused(DiagnosticError, NotImplementedError):
@@ -198,8 +192,9 @@ class _Reading:
 
         self.method, self.site, self.root = method, X.call_site(), root
         # the author called the read itself (not a method that reads it and folds in more of
-        # the handle's state, as a number line's `n2p` folds its range): only that is served
-        self.direct = _authored_method() == method
+        # the handle's state, as a number line's `n2p` folds its range): only that is served, and what a place along the line
+        # (`curve.live.at`) goes by, which is of the points alone
+        self.direct = _authored_method() in (method, "at")
         self.staged: list = []  # (node, Read)
 
 
@@ -422,18 +417,17 @@ def _lowered(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 # -- the proof ----------------------------------------------------------------------------------
 class _Compiled:
     """What a timeline's compile hands the wire's proof: each animation whose replacements
-    are not empty, with the nodes it touches (None: they cannot be read), who wrote which
-    clip, and the compile's replacements (`timeline.replacements`), whose `untrusted`
-    presence may still add to after the early proof."""
+    are not empty, with the nodes it touches (None: they cannot be read), and who wrote which
+    clip."""
 
-    def __init__(self, morphs: list, authors: dict, replacements):
-        self.morphs, self.authors, self.replacements = morphs, authors, replacements
+    def __init__(self, morphs: list, authors: dict):
+        self.morphs, self.authors = morphs, authors
 
 
 def check(compiler) -> None:
     """The timeline's compile, once every clip is written: hands the wire's proof its
     animations, and refuses now the reads it can already see."""
-    done = _Compiled(_morphs(compiler), compiler.authors, compiler.replacements)
+    done = _Compiled(_morphs(compiler), compiler.authors)
     _COMPILED[compiler.core] = done
     _prove_early(compiler.core.root, done)
 
@@ -448,13 +442,7 @@ def check_wire(scene):
     """The proof, where the wire of the core scene `scene` is written: refuses each served
     read of a node in the tree written that the scene may draw otherwise. Returns what
     ends the writing (until then, a live read of points refuses)."""
-    from palladion.timeline import replacements
-
-    done = _COMPILED.pop(scene, None)
-    table = replacements.active()
-    if done is None and table is not None and table.core is scene:
-        done = _MISSING  # this scene's compile handed nothing: every read in the tree is refused
-    _prove_tree(scene.root, done)
+    _prove_tree(scene.root, _COMPILED.pop(scene, None))
     _WRITING[0] += 1
 
     def written() -> None:
@@ -498,7 +486,7 @@ _KEEPS_IDS = frozenset(v for v, k in _PROP_NAMES.items() if k in KEEPS_GEOMETRY)
 
 class _Written:
     """The written composition's nodes, as the second stage reads them: parents, tracks by
-    node, and what each `Morph` node draws from and to."""
+    node, and what each captured outline is drawn by, from and to."""
 
     def __init__(self, comp):
         self.comp, self.graph = comp, comp.Expr()
@@ -512,20 +500,27 @@ class _Written:
         for k in range(comp.TracksLength()):
             t = comp.Tracks(k)
             self.tracks.setdefault(t.Node(), []).append(t.Property())
-        self.morphed: set[int] = set()  # every node a Morph written draws from or to, with its subtree
+        self.morphed: set[int] = set()  # every node that draws a captured outline, or that one is drawn from or to
         for i in range(n):
             node = comp.Nodes(i)
-            if node.KindType() != fb.NodeKind.Path2D:
-                continue
-            t = node.Kind()
-            path = fb.Path2D()
-            path.Init(t.Bytes, t.Pos)
-            if path.SourceType() == fb.PathSource.Morph:
-                src = path.Source()
-                m = fb.Morph()
-                m.Init(src.Bytes, src.Pos)
-                for x in (i, m.Source(), m.Target()):
-                    self.morphed |= self.subtree(x)
+            for alternate in self._alternates(node):
+                if alternate.SourceType() != fb.PathSource.LinearPath:
+                    continue
+                path = _as(fb.LinearPath, alternate.Source())
+                if (captured := path.Captured()) is not None:
+                    self.morphed |= {i, captured.Source().Node(), captured.Target().Node()}
+
+    @staticmethod
+    def _alternates(node) -> list:
+        if node.KindType() == fb.NodeKind.Glyph:
+            glyph = _as(fb.Glyph, node.Kind())
+            return [glyph.Outlines(i) for i in range(glyph.OutlinesLength())]
+        if node.KindType() == fb.NodeKind.Path2D:
+            path = _as(fb.Path2D, node.Kind())
+            if path.SourceType() == fb.PathSource.PathSwitch:
+                switch = _as(fb.PathSwitch, path.Source())
+                return [switch.Alternates(i) for i in range(switch.AlternatesLength())]
+        return []
 
     def subtree(self, i: int) -> set[int]:
         out, stack = set(), [i]
@@ -537,8 +532,8 @@ class _Written:
         return out
 
     def on_card(self, index: int) -> bool:
-        """Whether node `index` lies on an in-world card above it: the renderer's `card_of`
-        (morph_bake.cpp; scene.cpp's Preparer::node), the nearest node from `index` up that
+        """Whether node `index` lies on an in-world card above it: the renderer's
+        (scene.cpp's Preparer::node), the nearest node from `index` up that
         sets an embedding, is PlanarInWorld and is not `index` itself. The renderer draws
         what lies below a card by the product below it flattened to the card's plane, not
         by the world transform the read takes."""
@@ -574,6 +569,12 @@ class _Written:
         if self.subtree(index) & self.morphed:
             return "a morph written draws from it or to it"
         return None
+
+
+def _as(kind, table):
+    out = kind()
+    out.Init(table.Bytes, table.Pos)
+    return out
 
 
 def _constants(node, graph) -> dict:
@@ -634,19 +635,16 @@ def _subtree(node) -> list:
 
 
 def _prove_tree(root, done) -> None:
-    from palladion.core.nodes import Morph
-
     if not _READS.keys():
         return
     tree = _subtree(root)
     served = [(n, r) for n in tree for r in _READS.get(n, ())]
     if not served:
         return
-    morphed = set()  # every node a Morph of the tree draws from or to, with its subtree
+    morphed = set()  # every node that draws a captured outline, or that one is drawn from or to
     for n in tree:
-        if isinstance(n, Morph):
-            for x in (n, n.source, n.target):
-                morphed |= {id(y) for y in _subtree(x)}
+        for d in getattr(n, "drawings", ()):
+            morphed |= {id(n), id(d.source.node), id(d.target.node)}
     for node, r in served:
         _prove(node, r, done, morphed)
 
@@ -668,13 +666,6 @@ def _prove(node, r: Read, done, morphed: set) -> None:
             f"{head}, and it is drawn on an in-world card ({card.type_name!r} above it), whose plane flattens what "
             "lies below it: the drawn path is not its points under the transform the read takes. Read a handle "
             "drawn on the screen, outside the card")
-    untrusted = done.replacements.untrusted if isinstance(done, _Compiled) else ()
-    if untrusted:
-        raise PointsReadRefused(
-            r.site,
-            f"{head}, and the scene plays a replacement that is not the SDK's own ({'; '.join(untrusted)}): a read of "
-            "points is served only against the SDK's own `replaces`, so this scene serves none. Make the swap with "
-            "the SDK's transforms (`ReplacementTransform`, `Transform`), whose replacements the proof reads")
     verbs, points = _lowered(r.points)
     got_v, got_p = getattr(node, "verbs", None), getattr(node, "points", None)
     if not (isinstance(got_v, np.ndarray) and got_v.dtype == np.uint8 and np.array_equal(got_v, verbs)
@@ -699,11 +690,15 @@ def _at(x) -> str:
 
 def _change(node, done, morphed: set) -> str | None:
     """What may change `node`'s path in this scene, in words; None where nothing can."""
+    mine = {id(n) for n in _subtree(node)}
+    for item, touched in done.morphs if done is not None else ():
+        if touched is None or mine & touched:
+            return f"{type(item).__name__}{_at(item)} morphs it"
     for clip in node.clips():
         prop = getattr(clip.prop, "name", "?")
         if prop in KEEPS_GEOMETRY:
             continue
-        by = done.authors.get((id(node), prop), ()) if isinstance(done, _Compiled) else ()
+        by = done.authors.get((id(node), prop), ()) if done is not None else ()
         if by:
             return f"{type(by[0]).__name__}{_at(by[0])} writes its {prop}"
         return f"a {clip.kind} clip of its {prop} (written at {clip.site[0]}:{clip.site[1]})"
@@ -713,21 +708,16 @@ def _change(node, done, morphed: set) -> str | None:
             return f"its {prop} is not {whole:g} (a part of it is drawn)"
     if getattr(node, "dash", None) is not None:
         return "it is dashed (its dashes are placed by length)"
-    mine = {id(n) for n in _subtree(node)}
     if mine & morphed:
         return "a morph of the scene draws from it or to it"
-    if done is _MISSING:
-        return "the scene is being compiled and its animations were not handed to this proof (an internal error)"
-    for item, touched in done.morphs if done is not None else ():
-        if touched is None or mine & touched:
-            return f"{type(item).__name__}{_at(item)} morphs it"
     return None
 
 
 def _morphs(compiler) -> list:
     """`(item, ids of the nodes it touches)` for each item of the timeline, a group
-    included, whose replacements (the compile's one answer, `compiler.replacements`) are not
-    empty: every node it names, either side, with what each draws. None where that cannot
+    included, whose replacements are not
+    empty: every node it names, either side, with what each draws, and for each change of
+    shape what it draws in and what it takes outlines from. None where that cannot
     be read (it counts as touching every node)."""
     from palladion.core import Node
 
@@ -736,7 +726,7 @@ def _morphs(compiler) -> list:
     out = []
     for it in compiler.items:
         try:
-            pairs = list(compiler.replacements.of(it))
+            pairs = [tuple(p) for p in getattr(it, "replaces", tuple)()]
             if not pairs:
                 continue
             named = [m for m in getattr(it, "_handles", list)() if isinstance(m, Mobject)]
@@ -746,7 +736,8 @@ def _morphs(compiler) -> list:
             out.append((it, {id(y) for n in nodes for y in _subtree(n)}))
         except Exception:  # noqa: BLE001 - what cannot be read counts as a change
             out.append((it, None))
-    return out
+    shapes = compiler.__dict__.get("shapes")
+    return out + ([] if shapes is None else [(s.item, shapes.touched(s)) for s in shapes.all])
 
 
 def _register() -> None:

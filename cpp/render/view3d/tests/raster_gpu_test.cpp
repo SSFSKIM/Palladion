@@ -25,12 +25,14 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
     ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
     const bool whole = ask.output != std::string("PQ");  // (raster_test.cpp, PqIsNotComposedWithItsView)
     ASSERT_EQ(f.ran().contains(raster_output_id(ask.form, d.deviceClass())), on && whole);
-    loop::RowHashes rows;
+    loop::FoldedRows rows;
     auto& bytes = on ? out.fused : out.chain;
     ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, nullptr, &rows));
+    if (planar(ask.form)) EXPECT_EQ(rows.small, loop::test::small_of(bytes, ask.width, ask.height, bits_of(ask.form), true));
     if (!linear(ask.form)) continue;
     const auto cells = loop::test::cells_of(bytes, ask.width, ask.height, bits_of(ask.form));
-    EXPECT_EQ(rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), ask.width, ask.height)) << "fused " << on;
+    EXPECT_EQ(rows.rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), ask.width, ask.height).rows) << "fused " << on;
+    EXPECT_EQ(rows.small, loop::test::small_of(bytes, ask.width, ask.height, bits_of(ask.form))) << "fused " << on;
   }
   ASSERT_FALSE(out.chain.empty());
   if (linear(ask.form))
@@ -65,10 +67,10 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
     if (linear(form) && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     const auto reg = registry(linear(form));
     std::string why;
-    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+    const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
     ASSERT_TRUE(pl) << why;
     const auto tiled = registry(linear(form), true, true);
-    const auto tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
+    const auto tiled_pl = Pipelines::begin(*tiled, *dev, nullptr, &why, 0);
     ASSERT_TRUE(tiled_pl) << why;
     U shown = 0;  // frames in which the overlay's or the scene's many colours reach the bytes
     for (const char* output : outputs_of(form)) for (const Look& look : looks)
@@ -106,7 +108,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
     if (one_plane && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     const auto reg = registry(one_plane, true, false, {}, false, output != std::string("sRGB"));
     std::string why;
-    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+    const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
     ASSERT_TRUE(pl) << why;
     // The linear plane's rows without padding at either depth: nobody writes it, and here every byte is compared.
     const Ask size{.width = one_plane ? 256u : 130u, .height = 74, .output = output};
@@ -131,7 +133,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
         return reuse::Subject{std::string(loop::name(form)) + (camera ? " elsewhere" : ""), f.built.graph ? &*f.built.graph : nullptr,
                               f.data ? f.data->context() : nullptr, {}, &f.capacities};
       };
-      cases.push_back({raster_output_id(form, dev->deviceClass()), subject(0), subject(.2f), {lists + ".air", lists + ".opaque.air"}});
+      cases.push_back({raster_output_id(form, dev->deviceClass()), subject(0), subject(.2f), {lists + ".air", lists + ".opaque.air", lists + ".pictures"}});
       ASSERT_FALSE(HasFatalFailure());
     }
     const reuse::Compared c = reuse::compare_forms(bench, cases);
@@ -153,7 +155,7 @@ TEST(RasterOutputsGpu, AMovingCameraOverTrianglesSmallerThanAPixel) {
   TestStore store(*dev);
   const auto reg = registry(dev->deviceClass() == gpu::DeviceClass::VulkanCore);
   std::string why;
-  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
   ASSERT_TRUE(pl) << why;
   for (const auto& [width, height] : {std::pair{640u, 360u}, {1920u, 1080u}}) {
     if (!hardware && width > 640) continue;
@@ -196,7 +198,7 @@ TEST(WholeLampsGpu, APanelFarOffIsASunAndADarkOneIsNothing) {
                         {"at another step", {.hills = true, .steps = 4, .matte = true}, false}};
   const auto reg = registry(false, true, false, {}, true);
   std::string why;
-  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
   ASSERT_TRUE(pl) << why;
   constexpr U width = 256, height = 144;
   // By a picture of every form that shades: the output's own where nothing is transparent, for each output, and the view's.
@@ -265,7 +267,7 @@ TEST(TransparentListsGpu, EitherSortGivesOnePicture) {
   TestStore store(*dev);
   const auto reg = registry(false, false, false, {}, true);
   std::string why;
-  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
   ASSERT_TRUE(pl) << why;
   constexpr U width = 128, height = 72;
   for (const U pile : {30u, 128u}) {
@@ -309,7 +311,7 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
   TestStore store(*dev);
   const auto reg = registry(false, false);
   std::string why;
-  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
   ASSERT_TRUE(pl) << why;
   struct Case {
     const char* what;
@@ -361,6 +363,70 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
     EXPECT_TRUE(same(p));
     EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 32u);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Where nothing is mirrored, a Mac's raster leaves out the faces turned away and the fragments ask for no side. With a mirrored
+// surface out of sight they ask, and the picture is the same.
+TEST(RasterOutputsGpu, TheFacesTurnedAwayAreTheSameWhoeverLeavesThemOut) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const bool apple = dev->deviceClass() == gpu::DeviceClass::AppleTile;
+  const Meshes meshes;
+  TestStore store(*dev);
+  const auto reg = registry(false);
+  std::string why;
+  const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
+  ASSERT_TRUE(pl) << why;
+  struct Case {
+    const char* what;
+    Scene scene;
+    Ask ask;
+    bool panels = false;
+  };
+  const Case cases[] = {
+      {"solid ones", {.back = true, .hills = true, .formula = true}, {.width = 256, .height = 144}},
+      {"with images", {.formula = true, .images = true}, {}},
+      {"turned about", {.formula = true, .turned = true}, {}},
+      {"three steps", {.hills = true, .formula = true, .camera = .02f, .steps = 3}, {.steps = 3}},
+      {"seen through", {.back = true, .hills = true, .formula = true, .images = true, .glass = true, .pile = 9}, {.width = 256, .height = 144}},
+      {"under panels", {.hills = true, .formula = true, .glass = true, .pile = 6}, {.width = 256, .height = 144}, true},
+  };
+  const std::string lists = view_implementation(dev->deviceClass(), CountLinks::Granted);
+  const bool tile_kernels = apple && dev->facts().tile.pixelBytes16x16;
+  for (const Case& c : cases)
+    for (const char* way : {"fused", "own", "tile"}) {
+      const bool clear = c.scene.glass, tile = way == std::string("tile");
+      if (c.panels && !apple) continue;  // where a lamp's whole light is drawn by the light's own nodes
+      if (clear ? way == std::string("fused") || (tile && !tile_kernels) : tile) continue;
+      SCOPED_TRACE(std::string(c.what) + ", " + way);
+      Pair p;
+      for (const bool aside : {false, true}) {
+        Scene scene = c.scene;
+        scene.unmirrored = true, scene.mirrored_aside = aside;
+        auto desc = describe(meshes, scene, c.ask.width, c.ask.height);
+        if (c.panels) desc = panels_for(*desc);
+        Ask ask = c.ask;
+        ask.fused = way == std::string("fused");
+        if (clear) ask.view = lists + (tile ? ".tile" : ""), ask.pools = {{"nodes", 1 << 20}};
+        LocalCapacityTable learned;  // of every node of the frame: panels have pools of their own
+        std::vector<std::pair<std::string, A>> short_of;
+        U attempts = 0;
+        do {
+          ASSERT_LT(attempts++, 8u) << short_of.back().first << " " << short_of.back().second;
+          short_of.clear();
+          Frame f;
+          f.capacities = learned;
+          ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, desc, meshes, store, ask, f));
+          EXPECT_EQ(f.data->producers.view->mirrors, aside);
+          EXPECT_EQ(f.ran().contains(raster_output_id(ask.form, dev->deviceClass())), ask.fused && ask.steps == 1);
+          ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, aside ? p.fused : p.chain, nullptr, &short_of));
+          learned = f.capacities;
+        } while (!short_of.empty());
+      }
+      ASSERT_EQ(p.fused.size(), p.chain.size());
+      EXPECT_TRUE(same(p));
+      EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 32u);
+    }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

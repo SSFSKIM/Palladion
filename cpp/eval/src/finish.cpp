@@ -13,7 +13,7 @@ namespace {
 namespace S = schema;
 using P = S::PropertyId;
 
-bool of_finish(P p) { return p >= P::Bloom && p <= P::Exposure; }
+bool of_finish(P p) { return (p >= P::Bloom && p <= P::Exposure) || p == P::Glare || p == P::Vignette; }
 
 /// The FrameFinish node that the composition names, or none.
 const S::Node* named(const S::Composition& comp) {
@@ -68,7 +68,7 @@ bool check_finish(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     const S::Node& n = *nodes->Get(i);
     const std::int32_t up = parent(i);
     if (up >= 0 && nodes->Get(std::uint32_t(up))->kind_as_FrameFinish()) refuse(ir::code("FINISH_INVALID"), i, " lies under a finish, which holds nothing");
-    if (!n.kind_as_FrameFinish()) continue;
+    if (!n.kind_as_FrameFinish() || comp->laid_for()) continue;  // that of a view's scene is the frame's which shows it, and was checked there
     if (i != comp->finish())
       refuse(ir::code("FINISH_INVALID"), i, comp->finish() == kNone ? " is not named as the scene's finish, so it would do nothing"
                                                           : " is a second finish: the scene's is node " + std::to_string(comp->finish()) + ", and it has one");
@@ -124,25 +124,27 @@ bool check_finish(const S::ScenePackage& pkg, ir::Diagnostics& d) {
 
 static bool may_change(const S::Composition& comp) {
   using enum P;
-  for (const auto& [p, v] : {std::pair{Bloom, 0.0}, {Halation, 0.0}, {Contrast, 1.0}, {Saturation, 1.0}, {TintDarks, 0.0}, {TintLights, 0.0}, {Grain, 0.0}, {Exposure, 0.0}})
+  for (const auto& [p, v] : {std::pair{Bloom, 0.0}, {Halation, 0.0}, {Contrast, 1.0}, {Saturation, 1.0}, {TintDarks, 0.0}, {TintLights, 0.0}, {Grain, 0.0}, {Exposure, 0.0}, {Glare, 0.0}, {Vignette, 0.0}})
     if (!always(comp, p, v)) return true;
   return false;
 }
 
 bool may_pass_white(const S::Composition& comp) { return named(comp) && comp.effects() && comp.effects()->size() && may_change(comp); }
 
+bool shines(const S::Node& n) {
+  if (n.blend() == S::BlendMode::Plus) return true;
+  if (const auto* props = n.properties())
+    for (const S::Property* x : *props)
+      if (x->id() == P::Brightness) {
+        const S::Constant* c = x->value_as_Constant();
+        if (!c || !c->values() || std::ranges::any_of(*c->values(), [](double v) { return v > 1; })) return true;
+      }
+  return false;
+}
+
 bool may_shine(const S::Composition& comp) {
   if (!named(comp) || !may_change(comp)) return false;
-  if (const auto* nodes = comp.nodes())
-    for (const S::Node* n : *nodes) {
-      if (n->blend() == S::BlendMode::Plus) return true;
-      if (const auto* props = n->properties())
-        for (const S::Property* x : *props)
-          if (x->id() == P::Brightness) {
-            const S::Constant* c = x->value_as_Constant();
-            if (!c || !c->values() || std::ranges::any_of(*c->values(), [](double v) { return v > 1; })) return true;
-          }
-    }
+  if (const auto* nodes = comp.nodes(); nodes && std::ranges::any_of(*nodes, [](const S::Node* n) { return shines(*n); })) return true;
   const auto* tracks = comp.tracks();
   return tracks && std::ranges::any_of(*tracks, [](const S::Track* t) { return t->property() == P::Brightness; });
 }
@@ -159,7 +161,7 @@ std::optional<FinishNumbers> finish_at(const FinishValue& value, std::int64_t ti
     return float(std::clamp(v, low, high)) + 0.0f;  // one zero
   };
   FinishNumbers n;
-  n.bloom = number(P::Bloom, 0, 1), n.halation = number(P::Halation, 0);
+  n.bloom = number(P::Bloom, 0, 1), n.halation = number(P::Halation, 0), n.glare = number(P::Glare, 0), n.vignette = number(P::Vignette, 0);
   n.bloom_from = number(P::BloomFrom, 0);
   if (!(n.bloom > 0 || n.halation > 0)) n.bloom_from = FinishNumbers{}.bloom_from;
   n.contrast = number(P::Contrast, 0), n.contrast_around = number(P::ContrastAround, 1e-3);

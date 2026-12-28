@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -65,6 +66,7 @@ class CountingDevice : public gpu::Device {
   gpu::Budget& surfaceBudget() override { return d_->surfaceBudget(); }
   gpu::Admission admit(gpu::Budget& b, const gpu::Reservation& r) override { return d_->admit(b, r); }
   std::uint64_t frameCharge(const gpu::Reservation& r) const override { return d_->frameCharge(r); }
+  std::array<std::uint64_t, 2> queueCharge(const gpu::Reservation& r) const override { return d_->queueCharge(r); }
   std::uint64_t growCharge(std::uint64_t n) const override { return d_->growCharge(n); }
   std::uint64_t stagingCharge(std::uint64_t n) const override { return d_->stagingCharge(n); }
   gpu::Reservation need(const gpu::PassGraph& g) override {
@@ -121,6 +123,7 @@ class CountingDevice : public gpu::Device {
   gpu::Reclaimed reclaim() override { return d_->reclaim(); }
   gpu::Outstanding outstanding() const override { return d_->outstanding(); }
   std::uint64_t errorCount() const override { return d_->errorCount(); }
+  PipelineCounts pipelineCounts() const override { return d_->pipelineCounts(); }
   gpu::IncidentRead errors(std::uint64_t sinceId) const override { return d_->errors(sinceId); }
   std::uint64_t tableAddress() const override { return d_->tableAddress(); }
   gpu::ValidationState validationState() const override { return d_->validationState(); }
@@ -142,9 +145,10 @@ class HoldingDevice final : public CountingDevice {
     const std::lock_guard l(m_);
     return made_;
   }
-  std::multiset<std::string> await_held(std::size_t n) {  // those held, once there are `n`
+  std::multiset<std::string> await_held(std::size_t n) {  // those held, once there are `n`: a failure if they don't come
     std::unique_lock l(m_);
-    cv_.wait(l, [&] { return held_.size() >= n; });
+    if (!cv_.wait_for(l, std::chrono::seconds(60), [&] { return held_.size() >= n; }))
+      ADD_FAILURE() << "of " << n << " pipelines " << held_.size() << " are being made after a minute";
     return held_;
   }
   std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {
@@ -192,11 +196,14 @@ struct World {
   std::unique_ptr<gpu::trace::TraceDevice> td;
   std::uint32_t width = 64, height = 64;
 
-  explicit World(bool standins = false, gpu::DeviceClass c = gpu::DeviceClass::VulkanCore, const ExecOptions& o = {})
+  /// `shares`: the device's slots share memory (gpu.h). Off for what is measured of the graph's own storage.
+  explicit World(bool standins = false, gpu::DeviceClass c = gpu::DeviceClass::VulkanCore, const ExecOptions& o = {}, bool shares = true)
       : cls(c) {
     if (standins) register_standins(r, true, o.wrap);
     else register_exec(r, o);
-    td = gpu::trace::TraceDevice::create(c);
+    gpu::DeviceOptions d;
+    d.shareMemory = shares;
+    td = gpu::trace::TraceDevice::create(c, d);
   }
   ResolvedPreset preset(const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {}, std::uint32_t steps = 1) const {
     std::string e;
@@ -283,7 +290,7 @@ inline Graph views(const RegistrySnapshot& r, std::uint32_t steps, std::vector<b
   };
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
-  const NodeRef ov = b.add("engine.overlay2d", {Value::of(section("overlay step")), Value::f32s(size)});
+  const NodeRef ov = b.add("engine.overlay2d", {Value::of(section("overlay step")), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
   std::vector<Input> vs, os;
   std::vector<NodeRef> view;
   for (std::uint32_t k = 0; k < steps; ++k) {

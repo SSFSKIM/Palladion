@@ -20,7 +20,13 @@ namespace palladion::eval {
 std::string path_data_problem(std::span<const std::uint8_t> bytes);
 std::string sampled_function_problem(std::span<const std::uint8_t> bytes);
 std::string mesh_data_problem(std::span<const std::uint8_t> bytes);
-/// An image: at least a pixel, and four bytes for each.
+/// What holds of a mesh whose points are given over time (package.fbs SampledMesh): counts that agree, every triangle's vertices
+/// and every vertex's point among those there are, and an author's number for each point or none.
+std::string shape_mesh_problem(std::span<const std::uint8_t> bytes);
+/// A figure's rig and what bends a mesh (resources.fbs RigProgram, SkinData): that every step, operand and stage names what is there.
+std::string rig_program_problem(std::span<const std::uint8_t> bytes);
+std::string skin_data_problem(std::span<const std::uint8_t> bytes);
+/// An image: at least a pixel, and four bytes for each, or a file of them, which is not opened.
 std::string image_data_problem(std::span<const std::uint8_t> bytes);
 /// The same of an ImageData of numbers, and of one as the picture of a FieldSet.
 std::string number_data_problem(std::span<const std::uint8_t> bytes);

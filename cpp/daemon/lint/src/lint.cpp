@@ -20,6 +20,7 @@
 #include "palladion/eval/loose_curves.h"
 #include "speech.h"
 #include "sweep.h"
+#include "through.h"
 
 namespace palladion::daemon::lint {
 
@@ -233,9 +234,11 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
     if (!flat(n)) continue;
     const double fill = alpha_of(n, false), stroke = alpha_of(n, true);
     if (std::max(fill, stroke) < kReadable) continue;
-    if (e.into_text[i] && n[P::MorphProgress][0] < 1) continue;  // on its way: letters of nothing yet
-    if (e.text[i] >= 0) {
-      Text& t = texts[std::uint32_t(e.text[i])];
+    const Elements::Shape is = e.shape_of(i, s);
+    const std::int32_t text = e.text[is.node];
+    if (text >= 0 && is.changing) continue;  // on its way: letters of nothing yet
+    if (text >= 0) {
+      Text& t = texts[std::uint32_t(text)];
       const double half = half_stroke(n);
       for (Contour& c : ink.outline(s, i)) {
         t.box.add(c.box);
@@ -408,8 +411,8 @@ class Unresolved {
   std::map<std::uint32_t, std::map<std::int64_t, eval::IncompleteDraw>> refused_;
 };
 
-// In a narrated scene, where the picture stands still and nobody speaks. The hold the film closes
-// on is meant. Told of the action before it, whose line, or the wait after it, is where to change it.
+// In a narrated scene, where the picture stands still and nobody speaks. What a shader of the scene's own
+// draws may move meanwhile: the silence is told all the same, and that. The hold the film closes on is meant. Told of the action before it, whose line, or the wait after it, is where to change it.
 void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
   const S::ScenePackage& pkg = *package.package();
   const eval::FrameGrid& grid = evaluator.grid();
@@ -429,7 +432,7 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
   busy.emplace_back(end, end);
   std::sort(busy.begin(), busy.end());
 
-  auto report = [&](std::int64_t from, std::int64_t to) {
+  auto report = [&](std::int64_t from, std::int64_t to, bool shaders) {
     if (eval::FrameGrid::seconds(to - from) < kDeadAir || to >= end) return;
     const S::Clip* before = nullptr;
     const S::Track* on = nullptr;
@@ -441,8 +444,9 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
           for (const S::Clip* k : *t->clips())
             if (const std::int64_t e = solved.Get(k->interval())->end(); e < last && e > latest) latest = e, before = k, on = t;
     ir::Diagnostic& d = diagnostics.add(*ir::find_diagnostic_code("DEAD_AIR"),
-                                        "nothing on screen changes and no word is spoken for " + seconds(eval::FrameGrid::seconds(to - from)) +
-                                            " (frames " + std::to_string(first) + " to " + std::to_string(last) + ")");
+                                        std::string(shaders ? "no word is spoken and nothing changes but what a shader draws for "
+                                                            : "nothing on screen changes and no word is spoken for ") + seconds(eval::FrameGrid::seconds(to - from)) +
+                                            " (frames " + std::to_string(first) + " to " + std::to_string(last) + ")" + speech.around(from, to));
     d.time_start = from, d.time_end = to;
     d.measured = eval::FrameGrid::seconds(to - from), d.threshold = kDeadAir;
     if (!before) return;
@@ -458,7 +462,7 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
   for (const auto& [a, b] : busy) {
     if (const std::int64_t to = std::min(a, end); eval::FrameGrid::seconds(to - from) >= kDeadAir)
       for (const Stretch& s : stills(package, evaluator, {grid.frame_at(from), grid.frame_at(to - 1)}, kDeadAir))
-        report(std::max(from, grid.frame_start(s.first)), std::min(to, grid.frame_start(s.last + 1)));
+        report(std::max(from, grid.frame_start(s.first)), std::min(to, grid.frame_start(s.last + 1)), s.shaders);
     from = std::max(from, b);
   }
 }
@@ -468,8 +472,8 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
 void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
   const S::Composition* c = package.package()->composition();
   if (!c || !c->nodes() || !c->nodes()->size() || !c->frame_size() || evaluator.duration() <= 0) return;
-  const Elements e(*c);
   const eval::FrameGrid& grid = evaluator.grid();
+  const Elements e(*package.package(), grid);
   const std::int64_t frames = evaluator.duration();
   Box frame;
   frame.add(-c->frame_size()->x() / 2, -c->frame_size()->y() / 2);
@@ -596,12 +600,68 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
 
   dead_air(package, evaluator, diagnostics);
 
+  // -- solids that go through each other ---------------------------------------------------------
+  // One for two things: copies of one Copies and parts of one group are one, and so is what one line makes, if it calls them
+  // the same but for a number.
+  const auto thing = [&](std::uint32_t i) {
+    std::uint32_t up = i;
+    for (std::int32_t p = std::int32_t(i); p >= 0; p = e.nodes[std::uint32_t(p)]->parent())
+      if (e.nodes[std::uint32_t(p)]->kind_type() == S::NodeKind::Copies) up = std::uint32_t(p);
+    if (up == i && e.nodes[i]->parent() >= 0 && e.nodes[std::uint32_t(e.nodes[i]->parent())]->parent() >= 0) up = std::uint32_t(e.nodes[i]->parent());
+    const std::string line = e.where(up);
+    std::string called = e.name(up);
+    std::erase_if(called, [](char c) { return c >= '0' && c <= '9'; });
+    return std::pair(line + " " + called, line.empty() ? up : 0u);
+  };
+  std::map<std::pair<std::pair<std::string, std::uint32_t>, std::pair<std::string, std::uint32_t>>, std::vector<Through>> together;
+  std::vector<const std::vector<Through>*> worst_first;
+  for (const Through& t : through(package, evaluator)) {
+    const auto [at, fresh] = together.try_emplace(std::minmax(thing(t.a.node), thing(t.b.node)));
+    at->second.push_back(t);
+    if (fresh) worst_first.push_back(&at->second);
+  }
+  const auto solid = [&](const SolidKey& k) {
+    std::uint32_t copies = k.node;
+    for (std::int32_t p = std::int32_t(k.node); p >= 0; p = e.nodes[std::uint32_t(p)]->parent())
+      if (e.nodes[std::uint32_t(p)]->kind_type() == S::NodeKind::Copies) copies = std::uint32_t(p);
+    const auto at = [&](std::uint32_t i) { return e.name(i) + (e.where(i).empty() ? "" : " (" + e.where(i) + ")"); };
+    if (k.row != SolidKey::kNoRow) return "copy " + std::to_string(k.row) + " of " + at(copies);
+    const std::int32_t up = e.nodes[k.node]->parent();
+    const bool grouped = up >= 0 && e.nodes[std::uint32_t(up)]->parent() >= 0 && e.where(std::uint32_t(up)) != e.where(k.node);
+    return at(k.node) + (grouped ? " of " + at(std::uint32_t(up)) : "");
+  };
+  for (const std::vector<Through>* pairs : worst_first) {
+    const Through& t = pairs->front();
+    char b[256];
+    const double aspect = double(c->frame_size()->x()) / double(c->frame_size()->y());
+    std::snprintf(b, sizeof b, " from frame %lld to %lld, worst at frame %lld (%.2f s): they meet along %.0f %% of the picture's height, %.0f %% deep, "
+                               "%.0f %% of the way across the picture and %.0f %% down",
+                  static_cast<long long>(t.first), static_cast<long long>(t.last), static_cast<long long>(t.worst),
+                  eval::FrameGrid::seconds(grid.frame_start(t.worst)), 100 * t.line, 100 * t.deep, 100 * (t.x / aspect + .5), 100 * (.5 - t.y));
+    std::string more;
+    if (pairs->size() > 1) {
+      std::int64_t first = t.first, last = t.last;
+      for (const Through& o : *pairs) first = std::min(first, o.first), last = std::max(last, o.last);
+      more = (pairs->size() == 2 ? std::string("; so does 1 more pair") : "; so do " + std::to_string(pairs->size() - 1) + " more pairs") +
+             " of theirs, frames " + std::to_string(first) + " to " + std::to_string(last);
+    }
+    const std::string one = solid(t.a), other = solid(t.b);
+    ir::Diagnostic& d = report("GOES_THROUGH", t.a.node, one + " goes through " + (one == other ? "another " : "") + other + b + more, t.first, t.last);
+    d.measured = t.line, d.threshold = kThroughLine;
+  }
+
   // -- never seen -------------------------------------------------------------------------------
   struct Line {
     std::uint32_t first = 0;  // with ink
     std::size_t count = 0;
     bool painted = false, drawn = false, reached = false, helper = false;
     std::pair<std::int64_t, std::uint32_t> cover{std::numeric_limits<std::int64_t>::max(), 0};
+  };
+  // The drawing under a point of light is what stands for it in a scene without a camera, and is drawn in no other.
+  const bool deep = std::any_of(e.nodes.begin(), e.nodes.end(), [](const S::Node* n) { return n->kind_type() == S::NodeKind::Camera; });
+  auto stands_in = [&](const S::Node& n) {
+    const S::Density* of = deep && n.parent() >= 0 ? e.nodes[std::size_t(n.parent())]->kind_as_Density() : nullptr;
+    return of && of->kind() == S::DensityKind::Point;
   };
   auto by_line = [&] {
     std::map<std::uint32_t, Line> lines;  // by the first node of each
@@ -610,7 +670,7 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
       const bool has_ink = n.kind_type() == S::NodeKind::Path2D || n.kind_type() == S::NodeKind::Glyph ||
                            n.kind_type() == S::NodeKind::Text || n.kind_type() == S::NodeKind::Equation ||
                            n.kind_type() == S::NodeKind::Surface;
-      if (!has_ink || seen.shown[line[i]]) continue;
+      if (!has_ink || seen.shown[line[i]] || stands_in(n)) continue;
       Line& l = lines[line[i]];
       if (!l.count) l.first = e.whole[i] >= 0 ? line[i] : i;
       l.count = e.whole[i] >= 0 ? 1 : l.count + 1;

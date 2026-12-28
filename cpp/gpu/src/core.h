@@ -33,6 +33,15 @@ inline uint64_t satAdd(uint64_t a, uint64_t b) { return b > UINT64_MAX - a ? UIN
 // alignUp, saturating at UINT64_MAX.
 inline uint64_t alignUpSat(uint64_t x) { return x > UINT64_MAX - (kAlign - 1) ? UINT64_MAX : alignUp(x); }
 
+// Where a thing of `bytes` goes at or after the offset `at` of a texture chunk (DeviceLimits::textureBorder, `border`
+// here): at `at`, unless it would lie across a multiple of the border there, counted from the chunk's start; then at the
+// next multiple. One larger than the border goes at a multiple. A multiple is aligned for every texture, since the
+// border is a power of two no smaller than any alignment. 0: no border.
+inline uint64_t clearOfBorder(uint64_t at, uint64_t bytes, uint64_t border) {
+    const uint64_t past = border ? at % border : 0;
+    return past && bytes > border - past ? satAdd(at, border - past) : at;
+}
+
 // The frame pool (gpu.h, "Release"): the memory frames take is made in chunks, one per kind a reservation names and one
 // per growth that needs a new one, and a finished frame's chunks go back to the pool of its budget's root, not to the
 // device. Only the reclaim step frees them (core.cpp).
@@ -335,10 +344,11 @@ struct Plan {
 // combinations whose fit retiring idle could make (eligible: the bytes not idle or kept, plus fresh, at most L:
 // reservable room counts lent, claimed and reserved chunks by their bytes and leaves idle and started frees out), each
 // with shortfall (held - retiring) + fresh - L: Wait when frees started cover one (shortfall <= 0); else Batch with
-// the least shortfall (then the fewest loans); Wait when none is eligible. `View`: hasExact(kind, bytes);
+// the least shortfall (then the fewest loans); Wait when none is eligible. `more`: fresh bytes that every combination
+// makes, beside the parts (a chunk of the queue's memory: gpu.h). `View`: hasExact(kind, bytes);
 // loanBytes(kind, bytes), the bytes of the chunk a loan would take (0: none); idleBytes().
 template <class View>
-Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t retiring, uint64_t L, bool loan) {
+Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t retiring, uint64_t L, bool loan, uint64_t more = 0) {
     bool exact[4] = {};
     uint64_t loanB[4] = {}, kept = 0;
     int opt[4], nopt = 0;  // the parts with a choice (fresh or loan)
@@ -361,6 +371,7 @@ Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t reti
         }
         for (int i = 0; i < nopt; ++i)
             if (mask & (1u << i)) p.step[opt[i]] = Step::Loan, p.keep[opt[i]] = loanB[opt[i]];
+        p.fresh = more;
         for (int k = 0; k < 4; ++k) p.fresh += p.step[k] == Step::Fresh ? parts[k] : 0;
         return p;
     };
@@ -370,7 +381,7 @@ Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t reti
     uint64_t best = 0;
     bool covered = false;
     for (unsigned mask = 0; mask < (1u << nopt); ++mask) {
-        uint64_t fresh = 0, keep = kept;
+        uint64_t fresh = more, keep = kept;
         for (int k = 0; k < 4; ++k)
             if (parts[k] && !exact[k]) fresh += parts[k];
         for (int i = 0; i < nopt; ++i)
@@ -396,7 +407,8 @@ Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t reti
     p.shortfall = best;
     return p;
 }
-// A batch's victims: idle chunks, the least recently used first, until their bytes reach the plan's shortfall; never a
+// A batch's victims: idle chunks, the least recently used first, until their bytes reach the plan's shortfall; then, from
+// the most recent of those back, each that the others reach it without stays; never a
 // chunk the plan keeps (per kept part, the most recent idle chunk of the kept shape). Indices into `idle`.
 std::vector<size_t> victims(const Plan& p, const std::vector<Idle>& idle);
 // A View over a list of idle chunks (the model's).
@@ -880,7 +892,7 @@ struct AttachmentView {
     // Its sample 0 written to `resolve` as the pass ends (Attachment::resolve).
     bool resolves = false;
     SlotView resolve;
-    // Poison (DeviceOptions::poison): a Write that discards clears to the pattern instead.
+    // Poison (DeviceOptions::poison, and fillLives): a Write that discards clears to the pattern instead.
     bool poisonClear = false;
     uint32_t poisonPattern = 0;
 };
@@ -907,6 +919,18 @@ struct PassOpen {
     std::vector<SlotView> surfaces;  // HandOff: the surfaces' slots it names
     uint64_t srcOffset = 0, dstOffset = 0, size = 0;
     uint32_t level = 0, bytesPerRow = 0, value = 0;
+    // Slots filled with a pattern before the pass's work and after it, each time between two full barriers
+    // (DeviceOptions::fillLives).
+    struct Filled {
+        SlotView slot;
+        uint32_t pattern = 0;
+    };
+    std::vector<Filled> fillBefore, fillAfter;
+    // The texture objects whose contents are dead from the lowered dependency marked Barrier::queue on: the images its
+    // recording has in the queue's memory, whose transition out of UNDEFINED is that dependency's.
+    std::span<const uint64_t> dead;
+    // And those that begin at the one marked Barrier::begins: images in memory that other slots of the recording had before.
+    std::vector<uint64_t> begins;
 };
 
 // A Build pass's work as the backend records it (gpu.h, Rays), checked and resolved by the core. A structure is a
@@ -957,6 +981,7 @@ public:
     virtual void draw(Pipeline&, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) = 0;
     virtual void drawIndirect(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& args,
                               uint64_t offset) = 0;
+    virtual void cull(CullFaces) {}  // in a Render pass alone
     // `count` uint32 indices at `offset` bytes into `indices` (its buffer, offset and extent as the core resolved them:
     // a pinned Index range's, checked to hold them), a triangle list, base vertex, first index and first instance 0.
     virtual void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& indices, uint64_t offset,
@@ -998,6 +1023,9 @@ struct SegmentRec {
     std::vector<std::vector<Command>> lists;
     std::vector<Command> end;
     std::vector<std::shared_ptr<NativeList>> native;  // per list: its native recording (null on the trace device)
+    // Per slot, whether it is in the queue's memory (gpu.h); null: none is. For who reads what is recorded.
+    std::shared_ptr<const std::vector<uint8_t>> inQueue;
+    std::shared_ptr<const Derivation> derived;  // for the same: with the dependencies that shared memory adds
 };
 
 // A staged copy recorded into a command buffer of its own at Staged::commit, on the caller's thread (NX3): a submission
@@ -1037,6 +1065,16 @@ struct SubmissionRec {
     std::vector<SegmentRec> segments;
 };
 
+// A recording as record placed it, for a backend that judges it (BackendImpl::judgePlaced).
+struct Placed {
+    uint64_t recording = 0;
+    const PassGraph& graph;
+    const Derivation& derived;        // with the dependencies that shared memory adds
+    std::span<const Location> places;  // per slot; buffer 0: not yet bound, or not the frame's
+    SyncMode sync = SyncMode::Derived;
+    Mutation mutation = Mutation::None;
+};
+
 class Core;
 
 class BackendImpl {
@@ -1045,6 +1083,8 @@ public:
     virtual DeviceFacts facts() const = 0;
     // True only for the trace device's backend, which runs no kernel (detail::waiveIndirectHangRule).
     virtual bool runsNoKernel() const { return false; }
+    // Every recording whose frame-local slots have their memory, under the device's lock: told only where runsNoKernel.
+    virtual void judgePlaced(const Placed&) {}
     // Whether it was opened to report a shader's access past the end of its memory (DeviceOptions::guard).
     virtual bool guards() const { return false; }
     // What a structure takes (Device::structureSizes), checked by the core; asked only where RayFacts::enabled.
@@ -1053,7 +1093,8 @@ public:
     // continueRenderPass): Vulkan's dynamic rendering and Metal 4 can; the trace device models it.
     virtual bool suspendsRenderPasses() const { return false; }
     // False when the device refuses the memory (a refusal after admission: the caller reports it by name). An arena
-    // of MemKind::Textures is memory that textures are placed in (placeTexture).
+    // of MemKind::Textures is memory that textures are placed in (placeTexture): where the facts name a border, one
+    // allocation to the core however many memories the backend makes of it.
     virtual bool allocate(MemKind, uint64_t bytes, Allocation& out) = 0;
     // A texture of its own memory (a resident texture, a product's or a surface's texture component): out.texture is
     // its object. By default the trace device's: `allocate` of its byte size.
@@ -1129,6 +1170,13 @@ public:
     virtual uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) {
         return (arena.id << 32) + offset + 1;
     }
+    // The same in a chunk of the queue's memory, which work in flight may be using: the backend initialises nothing, and
+    // each recording that uses the texture tells its contents dead where it orders itself (PassOpen::dead).
+    virtual uint64_t placeInQueue(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
+        return placeTexture(arena, offset, d);
+    }
+    // An idle chunk becomes the queue's: what the backend still owes the textures in it at a submission's head goes.
+    virtual void becomesQueue(const Allocation&) {}
     virtual Serial unplaceTexture(uint64_t) { return 0; }  // answers as free does
     // A placed texture the core kept and binds again, in another frame or to another slot: its contents are dead, and
     // its first use is told so (Vulkan: a transition from UNDEFINED at the head of the next submission, as for a new
@@ -1202,7 +1250,7 @@ public:
     virtual uint64_t bufferAddress(uint64_t) { return 0; }  // the API's address of a buffer object
     virtual std::string manifest() const { return "{}"; }  // the capability manifest (JSON)
     struct CacheStats {
-        uint64_t hits = 0, misses = 0;
+        uint64_t hits = 0, misses = 0, offeredMisses = 0;  // the last: Device::PipelineCounts::missed
         uint64_t frontEnds = 0, frontEndNs = 0;
         uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
         uint64_t archiveLookups = 0, archiveLookupNs = 0;
@@ -1252,7 +1300,6 @@ public:
         error = "the backend has no tile kernels";
         return nullptr;
     }
-    virtual bool savePipelines() { return false; }  // Device's: under no lock of the core's
     // The value a shader's DescriptorHandle<T> takes for a texture object (sampled, or storage).
     virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;
     // A Timestamp pass's value, once its submission completed: 0 for none (refused), kTimestampNotYet while its check

@@ -12,8 +12,7 @@ families' members with points: the i-th of one morphs into the i-th of the other
 Aligning two families makes them the same shape, level by level:
 
 - a member with points facing one without (a group) is pushed into a group of itself
-  (`push_self_into_submobjects`: a copy of its own points becomes its last member, and
-  it keeps none);
+  (`push_self_into_submobjects`: a copy of its own points becomes a member, and it keeps none);
 - the side with fewer members repeats them by `add_n_more_submobjects`'s distribution
   (V6's `_distribute`, shared): each repeat is a faded copy of the member's whole
   family (`copy().fade(1)`), so it starts or ends at opacity 0;
@@ -21,10 +20,12 @@ Aligning two families makes them the same shape, level by level:
   `VectorizedPoint` at its centre in its style (`get_point_mobject`; an empty group's
   centre is the origin), which the engine morphs as a path of one null curve.
 
-One case is not Manim's. An equation of one part holds a group that holds its glyphs, so facing a run
-of glyphs (a part of another equation, a text, a number) Manim repeats that group for every glyph of the
-run, and each glyph turns into all of them. Here the run faces the group's glyphs (`_same_depth`), one by
-one: `TransformFromCopy(line[2], MathTex("10"))` is `TransformFromCopy(line[2], MathTex("10")[0])`.
+Two cases are not Manim's. What an object draws itself lies under its members, so once it is pushed it is
+the first of them (Manim's last, where a filled box that a group turns into ends over its own label). And
+an equation of one part holds a group that holds its glyphs, so facing a run of glyphs (a part of another
+equation, a text, a number) Manim repeats that group for every glyph of the run, and each glyph turns into
+all of them. Here the run faces the group's glyphs (`_same_depth`), one by one:
+`TransformFromCopy(line[2], MathTex("10"))` is `TransformFromCopy(line[2], MathTex("10")[0])`.
 
 Nor are two programs. A class that says how two of its kind pair (`_correspond`: a `Code`, by what the lines say) is asked,
 and gives each pair its share of the play (`End.when`).
@@ -42,7 +43,7 @@ counts them all, and keeps a point in its owner's style.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.tex.matching import _distribute
@@ -54,27 +55,36 @@ class End:
     a point, the handle whose centre and style it takes, None for a group an animation
     makes); `faded`: a faded copy, at opacity 0 (Manim's repeated member); `point`:
     Manim's `get_point_mobject` of it. `when`: the share of the play its pair moves in, from
-    and to, None for the whole of it."""
+    and to, None for the whole of it. `shows`: whose outline the handle wears since a `Transform`
+    of it, None for its own. `by`: of a faded copy or a point, the part that draws it, one that had become nothing with `handle`;
+    `again`: it is one more of those, which has a drawing of its own."""
 
     handle: object
     faded: bool = False
     point: bool = False
     when: tuple[float, float] | None = None
+    shows: object = None
+    by: object = None
+    again: bool = False
 
 
 @dataclass
 class _Mob:
     """A mobject of a family as `align_data` sees it: whose own points it draws, whether
-    it has any, its members, and whether it is a faded copy or a point. `by_role`: its members were
-    paired by what they are, so each keeps its place in the family whatever became of the others."""
+    it has any, its members, and whether it is a faded copy or a point; `when`, `shows`: as its `End` has them. `opens`, of a
+    text taken as one drawing: what gives its letters, which are asked for where the other side has members. `of`, of a part
+    that an earlier change left as nothing: what it is a faded copy or a point of. `again`: a copy that the alignment made."""
 
     handle: object
     points: bool
     kids: list = field(default_factory=list)
     faded: bool = False
     point: bool = False
-    by_role: bool = False
     when: tuple[float, float] | None = None
+    shows: object = None
+    opens: object = None
+    of: object = None
+    again: bool = False
 
 
 class DuplicateMember(DiagnosticError, ValueError):
@@ -82,33 +92,45 @@ class DuplicateMember(DiagnosticError, ValueError):
     animation's line; a ValueError too, as Manim's zip of the families raises one."""
 
 
-def tree(handle, what: str | None = None, site=None) -> _Mob:
-    """The family of `handle` as Manim holds it: each member's own points and members.
+def duplicate(handle, h, first: str, again: str, what: str | None, site=None) -> DuplicateMember:
+    """The refusal of `h`, in the family of `handle` as its member `first` and as `again`: Manim's family counts it
+    once, so its aligned families do not zip (the pinned release raises `ValueError: zip() argument ... is longer`),
+    and expanded twice it would be drawn twice. A group given one member twice holds it once, as Manim's `add` does."""
+    from palladion.expr import call_site
 
-    A drawable reached twice (`VGroup(x, VGroup(x, c))`) is refused, naming `what`: Manim's
-    family counts it once, so its aligned families do not zip (the pinned release raises
-    `ValueError: zip() argument ... is longer`), and expanded twice here it would morph
-    twice, drawn by two pairs. A group given one member twice holds it once, as Manim's
-    `add` does, so it never reaches this."""
+    file, line = site[:2] if site is not None and site[1] > 0 else call_site()
+    return DuplicateMember(
+        "MORPH_DUPLICATE_MEMBER",
+        f"{what or 'a morph'}: {h!r} is in the family of {handle!r} twice (as its member {first} "
+        f"and as {again}), which Manim's family counts once, so the aligned families do not pair (Manim's "
+        "zip of them raises): put a copy of it in the second place (`.copy()`), building the group with "
+        f"`x.copy()` where it holds x as {again} (x being {h!r}), or hold it once", file, line)
+
+
+def tree(handle, what: str | None = None, site=None) -> _Mob:
+    """The family of `handle` as Manim holds it: each member's own points and members (one reached twice is refused)."""
     seen: dict[int, object] = {}
 
     def walk(h, path: str) -> _Mob:
         points = bool(h._has_own_points())
         if points:
             if id(h) in seen:
-                from palladion.expr import call_site
-
-                file, line = site if site is not None and site[1] > 0 else call_site()
-                raise DuplicateMember(
-                    "MORPH_DUPLICATE_MEMBER",
-                    f"{what or 'a morph'}: {h!r} is in the family of {handle!r} twice (as its member {seen[id(h)]} "
-                    f"and as {path}), which Manim's family counts once, so the aligned families do not pair (Manim's "
-                    "zip of them raises): put a copy of it in the second place (`.copy()`), building the group with "
-                    f"`x.copy()` where it holds x as {path} (x being {h!r}), or hold it once", file, line)
+                raise duplicate(handle, h, seen[id(h)], path, what, site)
             seen[id(h)] = path
         return _Mob(h, points, [walk(k, f"{path}[{i}]") for i, k in enumerate(h.submobjects)])
 
     return walk(handle, "")
+
+
+def style_of(handle) -> dict:
+    """The paint of a point of a collection that draws nothing (Manim's `match_style` of a group: its own style; of one an
+    animation makes, `VGroup()`'s)."""
+    from palladion.mobject import VGroup, VMobject
+
+    scratch = VMobject()
+    scratch.match_style(VGroup() if handle is None else handle)
+    return {prop: scratch.node.base(prop) for prop in ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity",
+                                                       "stroke_width")}
 
 
 def group(*kids: _Mob) -> _Mob:
@@ -118,13 +140,13 @@ def group(*kids: _Mob) -> _Mob:
 
 def _faded(m: _Mob) -> _Mob:
     """`m.copy().fade(1)`: the whole family at opacity 0."""
-    return _Mob(m.handle, m.points, [_faded(k) for k in m.kids], True, m.point)
+    return replace(m, kids=[_faded(k) for k in m.kids], faded=True, again=True)
 
 
 def _push(m: _Mob) -> None:
-    """`push_self_into_submobjects`: a copy of its own points, with no members, is added
-    last; it keeps no points."""
-    m.kids.append(_Mob(m.handle, True, [], m.faded, m.point))
+    """`push_self_into_submobjects`: a copy of its own points, with no members, becomes its first
+    member; it keeps no points."""
+    m.kids.insert(0, replace(m, kids=[]))
     m.points = False
 
 
@@ -183,6 +205,9 @@ def _spoken(m: _Mob):
 
 
 def _align(m1: _Mob, m2: _Mob, what: str) -> None:
+    for a, b in ((m1, m2), (m2, m1)):
+        if a.opens is not None and b.kids:
+            a.points, a.kids, a.opens = False, a.opens(), None
     if (pairs := _spoken(m1)) is not None and _spoken(m2) is pairs and pairs(m1, m2, what):
         return
     p1, p2 = _plate(m1), _plate(m2)
@@ -209,16 +234,26 @@ def _align(m1: _Mob, m2: _Mob, what: str) -> None:
 def _with_points(m: _Mob, out: list) -> list:
     """`family_members_with_points`, in Manim's order (pre-order)."""
     if m.points:
-        out.append(End(m.handle, m.faded, m.point, m.when))
+        out.append(End(m.handle, m.faded, m.point, m.when, m.shows) if m.of is None else End(
+            m.of, m.faded, m.point, m.when, m.shows, by=None if m.again else m.handle, again=m.again))
     for k in m.kids:
         _with_points(k, out)
     return out
+
+
+def _leave_nothing(m1: _Mob, m2: _Mob) -> None:
+    """A part that an earlier change left as nothing, and that has no partner now either, has no part in this one."""
+    if m1.of is not None and (m2.faded or m2.point):
+        m1.points = m2.points = False
+    for a, b in zip(m1.kids, m2.kids, strict=True):
+        _leave_nothing(a, b)
 
 
 def align(mobject: _Mob, target: _Mob, what: str) -> list[tuple[End, End]]:
     """`mobject.align_data(target)` (both trees are changed), then the two families'
     members with points zipped: the aligned pairs, in Manim's order."""
     _align(mobject, target, what)
+    _leave_nothing(mobject, target)
     a, b = _with_points(mobject, []), _with_points(target, [])
     if len(a) != len(b):  # each level leaves both sides with points or both without
         raise AssertionError(f"internal: {what}'s aligned families have {len(a)} and {len(b)} members with points")
@@ -227,4 +262,53 @@ def align(mobject: _Mob, target: _Mob, what: str) -> list[tuple[End, End]]:
     return list(zip(a, b, strict=True))
 
 
-__all__ = ["DuplicateMember", "End", "align", "group", "tree"]
+def walked(m: _Mob):
+    """`m` and all that it holds, in Manim's order."""
+    yield m
+    for k in m.kids:
+        yield from walked(k)
+
+
+def copies(m: _Mob) -> set[int]:
+    """The ids of those in the aligned family `m` that no object of the script's is: what the alignment repeated or made, with all
+    that these hold. A handle stands for its first occurrence."""
+    out, first = set(), set()
+
+    def go(m, inside: bool) -> None:
+        inside = inside or m.handle is None or (m.faded or m.point) and m.of is None or id(m.handle) in first
+        (out.add(id(m)) if inside else first.add(id(m.handle)))
+        for k in m.kids:
+            go(k, inside)
+
+    go(m, False)
+    return out
+
+
+def regrouped(kids, now, more) -> list:
+    """What an object is made of once `now` are its members, of which a change of shape had made `kids`: the members of then and,
+    each with `more(it)`, what it drew beside them, which stays. That lies after the member that it lay after, or where that
+    was; and a member that comes in where another went takes its place."""
+    out, runs = [], []  # `[a member of then, what lay after it]`
+    for k in kids:
+        if more(k):
+            (runs[-1] if runs else out).append(k)
+        else:
+            runs.append([k])
+    stays = {id(m) for m in now}
+    for m in now:
+        run = next((r for r in runs if r[0] is m), None)
+        while runs and id(runs[0][0]) not in stays:
+            gone = runs.pop(0)
+            if run is None:  # it takes this one's place
+                run = [m, *gone[1:]]
+                break
+            out += gone[1:]
+        if run is None:
+            run = [m]
+        else:
+            runs = [r for r in runs if r is not run]
+        out += run
+    return out + [k for r in runs for k in r[1:]]
+
+
+__all__ = ["DuplicateMember", "End", "align", "copies", "duplicate", "group", "regrouped", "style_of", "tree", "walked"]

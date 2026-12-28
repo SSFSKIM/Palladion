@@ -15,3 +15,5 @@ public float4 roundHalves(float4 x) {
     const uint4 mag = (q + uint4(r > h || (r == h && (q & 1u) != 0u))) << s;
     return asfloat((bits & 0x80000000u) | select(mag == 0u, uint4(0u), (e << 23) + (mag - 0x800000u)));
 }
+// And three numbers that a shader gives which are kept as they are: here, since what is no number is found where it is rounded.
+public uint3 givenWords(float3 x) { return asuint(x); }

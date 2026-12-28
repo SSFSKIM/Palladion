@@ -2,7 +2,14 @@
 // engine.meter says of each pixel (render/view3d/meter.h): its light before the look, and how far away it is.
 //
 // What is measured: the things that are named; else what the lens has in focus; else the middle of the frame. In each, a
-// pixel counts by exp(-2 r^2), r being 1 at the ellipse in the box round it all, or in the frame.
+// pixel counts by exp(-2 r^2), r being 1 at the ellipse in the box round it all, or in the frame. What shines by itself, a
+// lamp, a flame, a screen, says nothing of the light that falls on things, and counts only where it is named, or where
+// nothing else is seen. Mist, clouds and beams count with what is seen in them, for all of that is what the picture shows there.
+//
+// Its limit: what is seen through a glow is left out where it has half of the glow's own light at its middle, whoever sent that.
+// A wide faint Halo before a lit scene takes most of it out. In our examples that was at most .4 of a stop (found at 1.5 s,
+// caught_star at 6 s; the others under .15). To leave out only what has more than half of its light from a glow, engine.meter
+// would have to give a second light for each pixel.
 //
 // The mean is that of the lightness, the cube root of light (CIE): between the plain mean, which a few highlights decide on
 // polished metal, and the logarithm's, which its black reflections do. On skin, cloth and paper the three agree. Of the steel
@@ -44,6 +51,13 @@ struct MeterAsk {
   /// the world by a lens, and of no named thing: `flat` has what lies on those in focus.
   bool named = false;
   std::vector<WorldBox> solid;
+  /// Where none is named: what shines by itself, and with how much light of its own.
+  struct Shining {
+    WorldBox box;
+    double light = 0;
+    bool through = false;  // it is not solid
+  };
+  std::vector<Shining> shining;
   std::vector<FlatBox> flat;
 };
 
