@@ -1196,8 +1196,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     // Before the kept layers' parts: those are drawn once, and these in every frame.
-    coverage2d::DrawnCards::keep_pictures(cards, *store_, *seen_,
-                                          room_beside({first.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside));
+    if (seen_)  // the preset draws its 2D by nodes that read lasting memory
+      coverage2d::DrawnCards::keep_pictures(cards, *store_, *seen_,
+                                            room_beside({first.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside));
     const std::shared_ptr<const loop::ResidentSet> painted_cards = cards.empty() ? nullptr : cards[0]->residents();
     if (!parts.empty()) {
       auto all = pictures.contents();
