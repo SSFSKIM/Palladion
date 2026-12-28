@@ -14,11 +14,15 @@ comes after is the same way again, from there, with less speed.
 
 **Its light** goes with its colour: at the share `x` of its life it is `color ** (.35 + 1.5 x)`, a pale tone of the colour as it
 is born and a deep one as it goes out, and as much darker as hot iron is that cools. It is light as light is: the engine smears a
-spark along its way while the shutter is open, and the longer the smear, the fainter each place of it."""
+spark along its way while the shutter is open, and the longer the smear, the fainter each place of it.
+
+**How much light there is at a time** (`Sparks.flicker`) follows from the same rows, without where they are: the build adds up what each
+burns in every part of a frame (`spark_light.py`), and the film reads one number."""
 
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -38,7 +42,7 @@ from .coloring import SpaceHandle
 
 GRAVITY = 9.81  # metres a second, each second
 COLOR = "#ffa040"
-MADE = [False]  # whether this process has made any: until then nothing is searched for them (`settle`)
+MADE = [False]  # whether this process has made any: until then nothing is searched for them (`settle`, `written`)
 
 _REST = .1  # seconds that a row is empty for between two sparks: more than a shutter is open, at 10 frames a second too
 _AT_ONCE = .02  # seconds that a blow takes, of which nobody says how long
@@ -47,15 +51,16 @@ _COOLS = 3.6  # by how many powers of e it is darker as it goes out
 _SLOWED = 5.0, .6  # the share of its speed that the air takes each second, of the smallest and of the largest
 _ALWAYS = 1e6  # seconds: longer than any film
 _NEVER = 1e3  # seconds: longer than any spark lives
+_JUST = .01  # seconds before and after a spark's birth between which its place says how fast that goes
 _LEVEL = 1e-5  # metres a second: what goes down no faster than this goes level
 _MOST = 1 << 18  # rows
 _BITS = 5  # into which one bursts
-_BIT_LASTS, _BIT_SPEED, _BIT_SLOWED = (.02, .06), (1.2, 5.0), 18.0
+_BIT_LASTS, _BIT_SPEED, _BIT_SLOWED, _BIT_WIDTH = (.02, .06), (1.2, 5.0), 18.0, .6
 _BURSTS_AT = .55  # how far one has cooled when it bursts, of its whole way
 
 
-def _refuse(message: str, fix: str | None = None):
-    raise DiagnosticError("SOLID_INVALID", message, *call_site(), fix=fix)
+def _refuse(message: str, fix: str | None = None, site=None):
+    raise DiagnosticError("SOLID_INVALID", message, *(site or call_site())[:2], fix=fix)
 
 
 def _number(value, name: str, says: str, least: float = 0.0, most: float = math.inf, above: bool = False) -> float:
@@ -85,7 +90,33 @@ class _Gate(Tracker):
 
     takes_over = False
     comes = blow = False
-    said = None  # the author's line, where `ends=` is said and only the compile knows whether that is after the first (`check`)
+    said = None  # the author's line, where `ends=` is said and only the compile knows whether that is after the first (`written`)
+
+
+@dataclass(frozen=True)
+class _Kind:
+    """What each spark of a table is drawn by lot from; `turn`: the seconds from one of a row to its next, None for a blow."""
+
+    seed: int
+    lasts: tuple
+    size: tuple
+    turn: float | None
+
+    def of(self, lot) -> tuple:
+        """How large one is, from 0 to 1, and how long it lives, by its lots, `lot(k)`: numbers, arrays or a row's."""
+        big = lot(0) ** 2.2  # many are small
+        return big, _between(*self.lasts, .7 * big + .3 * lot(1))
+
+    def width(self, big):
+        return _between(*self.size, big)
+
+
+class _Flicker(Tracker):
+    """How much light the sparks give, 1 for as much as a steady stream of them does, and beside it the share of the most that are born.
+    What it is, is known once the timeline is (`written`), and worked out where somebody `asked` for it."""
+
+    takes_over = asked = False
+    kind: _Kind
 
 
 class Sparks(SpaceHandle):
@@ -107,6 +138,10 @@ class Sparks(SpaceHandle):
     shadow and hide nothing: a `P.Lamp` stands beside them for the light on the floor. **The engine blurs what moves**, so never
     draw a streak: a spark is a point, and as long in the picture as it goes while the shutter is open.
 
+    `flicker` is how much of their light burns at a time, for that lamp: `P.Lamp(at, size=(.1, .1), strength=2*sparks.flicker)`
+    goes up and down as they do. 1 is what a stream of so many gives on average, and one whose `rate` follows a value gives less as that
+    does, 1 at `most`. Of a blow 1 is its brightest moment, from which it dies away. It is 0 while there are none.
+
     `bursts` is the share of them that end in a small star, as those of steel with much carbon in it do and most of a sparkler's: 0 for
     stainless steel, a welder, a fire.
 
@@ -115,8 +150,9 @@ class Sparks(SpaceHandle):
     are born: a moment of the script (`hit.end`, a word of the narration) or seconds. Those in the air fly on. What is on the scene
     from its start and has no `begins` has been going on before it; what comes on later begins then.
 
-    `at` and `direction` may follow a value or a thing: each spark keeps the place and the way that it was born with. The whole
-    moves, turns, grows and fades as one thing, and falls and bounces by its own axes. The same `seed` throws the same sparks."""
+    `at` and `direction` may follow a value or a thing: each spark keeps the place and the way that it was born with, and takes along
+    the speed that `at` had then, as from a grinder in a hand or a sparkler that is swung. The whole moves, turns, grows and fades as
+    one thing, and falls and bounces by its own axes. The same `seed` throws the same sparks."""
 
     def __init__(self, at=C.ORIGIN, direction=C.OUT, *, spread=16 * C.DEGREES, speed=(4, 14), rate=None, count=None, lasts=(.15, 1.3), color=COLOR,
                  strength=1, size=(.0008, .004), falls=1, air=1, floor=None, bursts=.15, begins=None, ends=None, most=None, seed: int = 1, opacity=None,
@@ -125,7 +161,7 @@ class Sparks(SpaceHandle):
 
         slow, fast = _range(speed, "speed", "how fast the slowest and the fastest are, metres a second")
         self._short, self._long = _range(lasts, "lasts", "how many seconds the shortest and the longest live")
-        self._small, self._large = _range(size, "size", "how wide the smallest and the largest are, in metres")
+        wide = _range(size, "size", "how wide the smallest and the largest are, in metres")
         self._slow, self._fast = slow, fast
         self._g = GRAVITY * _number(falls, "falls", "how heavy they are, from 0, not at all, to 1, as on earth, and more")
         self._air = _number(air, "air", "how much the air slows them, from 0, not at all, to 1, and more")
@@ -147,10 +183,13 @@ class Sparks(SpaceHandle):
             table.constant("bit", np.arange(len(of)) >= many)
             table.constant("bursts", burst[of])
         self._gate, self._clock = _Gate(type_name="SparksGate"), Tracker(type_name="SparksClock")
-        self._clock.takes_over = False
-        node = Lines(table, self._gate, self._clock, place="place", width="width", color="light", shown="shown", dots=True, width_in="space",
-                     covers=False, key=key, type_name=type(self).__name__)
+        self._clock.takes_over, self._burning = False, _Flicker(type_name="SparksFlicker")
+        self._kind = self._burning.kind = _Kind(self._seed, (self._short, self._long), wide, turn)
+        self._burning.value = 1.0, 1.0 if share is None else share
+        node = Lines(table, self._gate, self._clock, self._burning, place="place", width="width", color="light", shown="shown", dots=True,
+                     width_in="space", covers=False, key=key, type_name=type(self).__name__)
         Mobject.__init__(self, node)
+        MADE[0] = True
         self._node_when(begins, ends, turn)
         node.stroke_width = 1.0  # times the width of each
         give(node, "Sparks", emission=WHITE, emission_strength=_strength(strength, "Sparks"))
@@ -197,12 +236,12 @@ class Sparks(SpaceHandle):
             if _known(begins) and _known(ends):
                 _in_order(float(begins), float(ends), gate.blow)
             else:
-                gate.said, MADE[0] = call_site(), True
+                gate.said = call_site()
         if turn is not None:
             turns = X.floor(X.time() / turn)
             self._clock.value = X.time() - turn * turns, turns + 1
         if since is None:
-            gate.comes = MADE[0] = True
+            gate.comes = True
             since = X.time() if gate.blow else _ALWAYS
         if until is None:
             until = since - _AT_ONCE if gate.blow else -_ALWAYS
@@ -218,14 +257,16 @@ class Sparks(SpaceHandle):
             into = self._clock.read("value", 0) - cell("phase")
             late = into < 0  # it is in the turn before
             age, turns = X.where(late, into + turn, into), self._clock.read("value", 1) - X.where(late, 1.0, 0.0)
-        big = X.random(self._seed, cell("spark"), turns, 0) ** 2.2  # many are small
-        life = _between(self._short, self._long, .7 * big + .3 * X.random(self._seed, cell("spark"), turns, 1))
+        big, life = self._kind.of(lambda k: X.random(self._seed, cell("spark"), turns, k))
         t.formula("born", (age, turns, life, big))
 
         age, turns, life, big = (cell("born", k) for k in range(4))
         chance = lambda k: X.random(self._seed, cell("spark"), turns, k)  # noqa: E731
         fast = self._slow + (self._fast - self._slow) * (.35 * big + .65 * chance(2))
-        t.formula("thrown", (*(fast * c for c in self._ways(age, chance(3), chance(4))), self._air * _between(*_SLOWED, big)))
+        way = [fast * c for c in self._ways(age, chance(3), chance(4))]
+        if (along := self._goes_along(age)) is not None:
+            way = [a + b for a, b in zip(way, along, strict=True)]
+        t.formula("thrown", (*way, self._air * _between(*_SLOWED, big)))
         thrown, k = [cell("thrown", j) for j in range(3)], cell("thrown", 3)
 
         born = X.logical_and(age >= 0, age <= since)
@@ -233,8 +274,8 @@ class Sparks(SpaceHandle):
             born = X.logical_and(born, age > until)
             if share is not None:
                 born = X.logical_and(born, chance(5) < X.ago(share, age))
-        width, x = _between(self._small, self._large, big), X.clip(age / life, 0.0, 1.0)
-        light = _LIGHT * X.exp(-_COOLS * x ** 1.6) * (1.0 - x ** 6)
+        width, x = self._kind.width(big), X.clip(age / life, 0.0, 1.0)
+        light = _glows(x, 1.0 - x ** 6)
         if not self._bits:
             place, there = self._path(age, thrown, k, chance)[0], age < life
         else:
@@ -250,14 +291,23 @@ class Sparks(SpaceHandle):
             y = X.clip(since_burst / lasts, 0.0, 1.0)
             there = X.where(bit, X.logical_and(since_burst >= 0, since_burst < lasts), age < life)
             x = X.where(bit, _BURSTS_AT * y, X.where(cell("bursts") > .5, _BURSTS_AT * x, x))
-            light = _LIGHT * X.exp(-_COOLS * x ** 1.6) * X.where(bit, 1.0 - y * y, 1.0 - x ** 6)
-            width = width * X.where(bit, .6, 1.0)
+            light = _glows(x, X.where(bit, 1.0 - y * y, 1.0 - x ** 6))
+            width = width * X.where(bit, _BIT_WIDTH, 1.0)
         t.formula("shown", X.where(X.logical_and(born, there), 1.0, 0.0))
         t.formula("place", tuple(place), "place")
         color = srgb_to_linear(LiveColor(self.node.read("stroke_color", j) for j in range(3)))
-        top = X.maximum(X.maximum(X.maximum(color[0], color[1]), color[2]), 1e-6)
-        t.formula("light", tuple(light * X.exp((.35 + 1.5 * x) * X.log(X.maximum(c / top, 1e-3))) for c in color), "light")
-        t.formula("width", width * (1.0 - .3 * x))
+        t.formula("light", tuple(light * c for c in _tones(color, x)), "light")
+        t.formula("width", width * _shrunk(x))
+
+    def _goes_along(self, age) -> list | None:
+        """The speed that the place had as the spark left it, None where it stands still. What jumps there, from one place to another
+        between two moments, throws nothing: of the way just before and the way just after the shorter counts."""
+        if not any(map(is_expr, map(fold, self._place))):
+            return None
+        before, then, after = (_then(self._place, age + d) for d in (_JUST, 0.0, -_JUST))
+        came, goes = ([(b - a) / _JUST for a, b in zip(*way, strict=True)] for way in ((before, then), (then, after)))
+        slower = sum(a * a for a in came) <= sum(b * b for b in goes)
+        return [X.where(slower, a, b) for a, b in zip(came, goes, strict=True)]
 
     def _ways(self, age, far, round_) -> list:
         """Which way it is thrown, one long, by two lots: `far` from the direction, which it was then, and `round_` it. Denser near the
@@ -332,6 +382,15 @@ class Sparks(SpaceHandle):
     def _middle(self) -> tuple:
         """Where a label's leader ends: where they fly from."""
         return tuple(map(fold, self._place))
+
+    @property
+    def flicker(self):
+        """How much of their light burns at a time, a value for the lamp beside them: 1 for what a stream of so many gives on
+        average, or for a blow's brightest moment. Their own `strength` and a fade are not in it."""
+        n = self._burning
+        if not n.asked:
+            n.asked, n.value = True, (X.where(X.time() < 0, 0.0, 1.0), n.base("value")[1])  # one that changes, until it is known
+        return n.read("value", 0)
 
     @property
     def strength(self):
@@ -413,8 +472,7 @@ def _in_order(begins: float, ends: float, blow: bool, comes: bool = False, site=
     first, fix = f"at {begins:.4g} s", "Say a moment for ends= that is after the first, or leave it out"
     if comes:
         first, fix = f"when they come on the scene, {first}", f"{fix}, or say with begins= when they begin"
-    raise DiagnosticError("SOLID_INVALID", f"Sparks(ends=...): the last is born at {ends:.4g} s and the first {first}, so there are none",
-                          *(site or call_site()), fix=f"{fix}.")
+    _refuse(f"Sparks(ends=...): the last is born at {ends:.4g} s and the first {first}, so there are none", f"{fix}.", site)
 
 
 def _then(v, age) -> list:
@@ -438,7 +496,23 @@ def _frame(d) -> tuple:
 
 def _between(low: float, high: float, share):
     """From one number to another by equal factors."""
-    return low * X.exp(math.log(high / low) * share)
+    return low * np.exp(math.log(high / low) * share)
+
+
+# What one looks like that has cooled by the share `x`: of numbers for all of a table at once, and of a row's own.
+def _glows(x, left):
+    """How bright it is, `left` of what it would be as it goes out."""
+    return _LIGHT * np.exp(-_COOLS * x ** 1.6) * left
+
+
+def _tones(color, x) -> list:
+    """The three colours of its light: a pale tone of its colour at first, a deep one at last."""
+    top = np.maximum(np.maximum(np.maximum(color[0], color[1]), color[2]), 1e-6)
+    return [np.exp((.35 + 1.5 * x) * np.log(np.maximum(c / top, 1e-3))) for c in color]
+
+
+def _shrunk(x):
+    return 1.0 - .3 * x
 
 
 def _flight(t, k) -> tuple:
@@ -451,38 +525,59 @@ def _flight(t, k) -> tuple:
     return X.exp(-x), t * (1.0 - x * bent), t * t * bent
 
 
-def settle(compiler) -> None:
-    """Has those that begin as they come on the scene begin then, once presence is written."""
-    if not MADE[0] or compiler.core.timeline is None:
-        return
-    from palladion.core.reach import interval_frames
-    from palladion.flow.settle import _shown
-
-    stack, frames = [compiler.core.root], None
-    while stack:
-        n = stack.pop()
-        stack.extend(n.children)
-        if not isinstance(n, _Gate) or not n.comes:
-            continue
-        if frames is None:
-            frames, _ = interval_frames(compiler.core, compiler.table_frames, compiler.known_frames)
-        spans = _shown(n.parent, frames)
-        if spans and (first := spans[0][0]) > 0:
-            since = X.time() - first * compiler.core.frame / FLICKS_PER_SECOND
-            n.value = since, since - _AT_ONCE if n.blow and n.said is None else n.base("value")[1]
-
-
-def check(compiler) -> None:
-    """Refuses those that end before they begin, once every moment of the script is written out as seconds."""
-    if not MADE[0]:
-        return
+def _nodes(compiler):
     stack = [compiler.core.root]
     while stack:
         n = stack.pop()
         stack.extend(n.children)
+        yield n
+
+
+def shown(compiler, node) -> tuple[list, int]:
+    """From which frame to which `node` is on the scene, and how many frames there are."""
+    from palladion.core.reach import interval_frames
+    from palladion.flow.settle import _shown
+
+    if compiler.core.timeline is None:
+        return [(0, math.inf)], 1
+    frames, length = interval_frames(compiler.core, compiler.table_frames, compiler.known_frames)
+    return _shown(node, frames), length
+
+
+def settle(compiler) -> None:
+    """Has those that begin as they come on the scene begin then, once presence is written."""
+    if not MADE[0]:
+        return
+    there = compiler.__dict__["_sparks_there"] = set()  # what is on the scene, before what is only read is put there too
+    for n in _nodes(compiler):
+        if isinstance(n, _Flicker):
+            there.add(id(n))
+        if isinstance(n, _Gate) and n.comes and (spans := shown(compiler, n.parent)[0]) and (first := spans[0][0]) > 0:
+            since = X.time() - first * compiler.core.frame / FLICKS_PER_SECOND
+            n.value = since, since - _AT_ONCE if n.blow and n.said is None else n.base("value")[1]
+
+
+def written(compiler) -> None:
+    """Once every moment of the script is written out as seconds: refuses those that end before they begin, and works out how much
+    light there is at each time where that is asked for."""
+    if not MADE[0]:
+        return
+    for n in list(_nodes(compiler)):
         if isinstance(n, _Gate) and n.said is not None:
-            begins, ends = (-fold(e) for e in X.replace_leaves(n.base("value"), lambda x: 0.0 if x.op == X.Op.Time else None))
-            _in_order(begins, ends, n.blow, n.comes, n.said)
+            _in_order(*_from_to(n), n.blow, n.comes, n.said)
+        if isinstance(n, _Flicker):
+            if n.asked and id(n) not in compiler.__dict__["_sparks_there"]:
+                _refuse("Sparks.flicker is read, and those sparks are never on the scene", "Add them, `scene.add(sparks)`; there they may be "
+                        "out of the picture.", n.site)
+            from .spark_light import flicker
+
+            n.value = flicker(compiler, n) if n.asked else 1.0, 0.0
+
+
+def _from_to(gate) -> tuple:
+    """When the first and the last are born, in seconds: far from any film's where there is no first or no last."""
+    begins, ends = (-fold(e) for e in X.replace_leaves(gate.base("value"), lambda x: 0.0 if x.op == X.Op.Time else None))
+    return begins, ends
 
 
 __all__ = ["Sparks"]

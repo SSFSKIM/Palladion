@@ -17,6 +17,8 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout.ink import _Over
 from palladion.theme.colors import srgb_to_linear
+from palladion.three_d import spark_light
+from palladion.three_d.spark_light import lots
 from palladion.timeline import moments
 
 G = 9.81
@@ -33,8 +35,7 @@ class Now(_Over):
         if e.op == Op.Time:
             return self.t
         if e.op == Op.Random:
-            at = np.broadcast_arrays(*(np.asarray(self.value(a, frame), float) for a in e.args))
-            return np.array([X._random(e.index, of) for of in zip(*map(np.ravel, at))]).reshape(at[0].shape)
+            return lots(e.index, *(np.asarray(self.value(a, frame), float) for a in e.args))
         if e.op == X.AT:
             return Now(self.table, self.columns, np.maximum(self.value(e.args[1], frame), 0.0), self.params[0]).value(e.args[0], frame)
         if e.op == Op.Column:
@@ -303,10 +304,142 @@ def test_a_spark_keeps_the_place_and_the_way_it_was_born_with():
     got = look(s, 2.0)
     there, born = got["there"], 2.0 - got["age"]
     v, k = got["thrown"][there, :3], got["thrown"][there, 3]
-    way = v / np.linalg.norm(v, axis=1)[:, None]
+    own = v - (3, 0, 0)  # beside what it takes along
+    way = own / np.linalg.norm(own, axis=1)[:, None]
     assert np.allclose(way[:, 0], np.cos(born[there]), atol=1e-6) and np.allclose(way[:, 1], np.sin(born[there]), atol=1e-6)
     gone = (1 - np.exp(-k * got["age"][there])) / k
     assert np.allclose(got["place"][there], np.c_[3 * born[there], 0 * born[there], 1 + 0 * born[there]] + v * gone[:, None], atol=1e-6)
+
+
+def test_a_spark_takes_along_the_speed_that_its_place_had():
+    t, still = X.time(), P.Sparks((1, 0, 1), P.OUT, rate=400)
+    swung = P.Sparks((.5 * X.cos(4 * t), 0, 1 + .5 * X.sin(4 * t)), P.OUT, rate=400)
+    a, b = look(still, 3.0), look(swung, 3.0)
+    born = 3.0 - b["age"]
+    also = np.c_[-2 * np.sin(4 * born), 0 * born, 2 * np.cos(4 * born)]
+    assert np.allclose(b["thrown"][:, :3] - a["thrown"][:, :3], also, atol=.05) and np.array_equal(a["born"], b["born"])
+    assert not any(X.holds(e, *X.MOMENTS) for c in still.node.table.columns for e in c.formula or ())
+
+
+def test_a_place_that_jumps_throws_nothing_and_one_that_stops_no_longer():
+    t = X.time()
+    jumps = look(P.Sparks((X.where(t < 2, 0.0, 5.0), 0, 0), P.OUT, rate=3000), 2.05)
+    still = look(P.Sparks((0, 0, 0), P.OUT, rate=3000), 2.05)
+    assert np.allclose(jumps["thrown"], still["thrown"], atol=1e-9)
+    stops = look(P.Sparks((3 * X.minimum(t, 2), 0, 0), P.OUT, rate=3000), 2.4)
+    also, born = (stops["thrown"] - look(P.Sparks(rate=3000), 2.4)["thrown"])[:, 0], 2.4 - stops["age"]
+    assert np.allclose(also[born < 1.98], 3, atol=1e-6) and np.allclose(also[born > 2], 0, atol=1e-6)
+
+
+# -- how much light there is -------------------------------------------------------------------------------------------------------
+def test_lots_are_the_engines():
+    of = np.random.default_rng(3).integers(0, 1 << 20, (3, 200))
+    for seed in (0, 1, 12345, (1 << 32) - 1):
+        assert [X._random(seed, v) for v in of.T] == lots(seed, *of).tolist()
+
+
+def burns(sparks, times) -> np.ndarray:
+    """What all rows of the table give at each time, by what the engine draws them as."""
+    out = []
+    for t in times:
+        got = look(sparks, t)
+        out.append(((got["light"] @ (.2126, .7152, .0722)) * got["width"][:, 0] ** 2 * (got["shown"][:, 0] > 0)).sum())
+    return np.array(out)
+
+
+def flickers(pld_ir, tmp_path, scene, sparks, frames) -> np.ndarray:  # noqa: F811
+    film = golden.Evaluated(pld_ir, scene, tmp_path)
+    return np.array([float.fromhex(film.node(sparks._burning, k)["properties"]["value"][0]) for k in frames])
+
+
+@pytest.mark.parametrize("words", [dict(rate=300), dict(rate=200, begins=.5, ends=1.2), dict(rate=150, bursts=1, floor=0), dict(count=60, begins=.6)], ids=str)
+def test_flicker_is_the_light_of_all_that_burn(words, pld_ir, tmp_path):  # noqa: F811
+    s, sparks = P.Scene(fps=10), P.Sparks(lasts=(.1, .6), **words)
+    lamp = P.Lamp((0, 0, 2), size=(1, 1), aim=P.ORIGIN, strength=2 * sparks.flicker)
+    s.add(sparks, lamp)
+    s.wait(2)
+    frames = [3, 6, 7, 8, 9, 11, 14, 19]
+    got = flickers(pld_ir, tmp_path, s, sparks, frames)
+    # Between the middles of two parts of a frame, a fiftieth of a second long each, the value goes straight.
+    truth = np.array([(burns(sparks, k / 10 + np.linspace(-.02, .02, 40, endpoint=False) + .0005)).mean() for k in frames])
+    alight = truth > 0
+    assert alight.sum() >= 3 and (got[~alight] < 1e-3).all()
+    shares = got[alight] / truth[alight]
+    assert np.allclose(shares, shares.mean(), rtol=.04), "one number for all times"
+
+
+def tables(monkeypatch, scene) -> dict:
+    """The table that each flicker asked for is read from, by its node: the times and the values."""
+    kept, flicker = {}, spark_light.flicker
+
+    def keep(compiler, node):
+        kept[id(node)] = e = flicker(compiler, node)
+        return e
+
+    monkeypatch.setattr(spark_light, "flicker", keep)
+    scene.to_wire()
+    return {k: (np.linspace(e.owner.domain_min, e.owner.domain_max, len(e.owner.values)), e.owner.values[:, 0]) for k, e in kept.items()}
+
+
+def lamps(*sparks) -> list:
+    return [P.Lamp((0, 0, 2), size=(1, 1), aim=P.ORIGIN, strength=v.flicker) for v in sparks]
+
+
+def test_flicker_is_1_on_average_and_follows_the_rate(monkeypatch):
+    s, pressed = P.Scene(fps=24), P.ValueTracker(1)
+    steady, by_hand = P.Sparks(rate=1000), P.Sparks(rate=1000 * pressed.value, most=1000, seed=2)
+    s.add(pressed, steady, by_hand, P.Sparks(), *lamps(steady, by_hand))
+    s.wait(20)
+    s.play(pressed.animate.set_value(.25), run_time=1)
+    s.wait(20)
+    got = tables(monkeypatch, s)
+    assert len(got) == 2, "it is worked out where it is asked for"
+    (at, v), (_, w) = (got[id(sparks._burning)] for sparks in (steady, by_hand))
+    assert at[1] - at[0] == pytest.approx(1 / 48) and at[-1] > 41
+    assert v.mean() == pytest.approx(1, abs=.03) and .02 < v.std() < .4
+    assert w[(at > 1) & (at < 20)].mean() == pytest.approx(1, abs=.05) and w[(at > 23) & (at < 41)].mean() == pytest.approx(.25, abs=.03)
+
+
+def test_flicker_of_a_blow_dies_away_and_is_0_where_there_are_no_sparks(monkeypatch):
+    s, blow, stream = P.Scene(fps=24), P.Sparks(count=100, begins=1.5), P.Sparks()
+    s.add(blow, *lamps(blow, stream))
+    s.wait(2)
+    s.add(stream)
+    s.wait(2)
+    s.remove(stream)
+    s.wait(1)
+    got = tables(monkeypatch, s)
+    at, v = got[id(blow._burning)]
+    assert v.max() == 1 and 1.5 < at[v.argmax()] < 1.56 and (v[at < 1.48] == 0).all() and v[-1] == 0
+    late = v[at > at[v.argmax()] + .1]
+    assert late[0] > 3 * late[12] > 0, "it dies away"
+    at, v = got[id(stream._burning)]
+    assert (v[(at < 2) | (at > 4)] == 0).all() and v[(at > 3) & (at < 4)].mean() == pytest.approx(1, abs=.2)
+
+
+def test_flicker_that_cannot_be_known_is_refused():
+    s, ball = P.Scene(fps=10), P.Sphere()
+    sparks = P.Sparks(rate=100 * (1 + ball.live.get_center()[0]), most=1000)
+    s.add(ball, sparks, *lamps(sparks))
+    s.play(ball.animate.shift(P.RIGHT))
+    with pytest.raises(DiagnosticError, match="flicker.*rate= follows something.*ValueTracker"):
+        s.to_wire()
+    s, sparks = P.Scene(fps=10), P.Sparks()
+    s.add(*lamps(sparks))
+    s.wait(1)
+    with pytest.raises(DiagnosticError, match="flicker is read.*never on the scene.*add"):
+        s.to_wire()
+
+
+def test_a_copy_flickers_by_itself(monkeypatch):
+    s, a = P.Scene(fps=10), P.Sparks(rate=100)
+    first = a.flicker
+    b = a.copy()
+    assert b.flicker is not first and b._burning is not a._burning
+    s.add(a, b, *lamps(a, b))
+    s.wait(1)
+    (_, v), (_, w) = tables(monkeypatch, s).values()
+    assert np.array_equal(v, w)
 
 
 # -- in a scene --------------------------------------------------------------------------------------------------------------------

@@ -197,7 +197,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             maps.settle(core)
             joined.settle(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
-            sparks.check(compiler)  # by the seconds that its moments are
+            sparks.written(compiler)  # by the seconds that its moments are
             if at is None:
                 cuts.check(compiler)
             tokens.settle(scene, compiler)

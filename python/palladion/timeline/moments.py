@@ -115,6 +115,13 @@ def settle(compiler) -> None:
                 clip.start, clip.end, clip.rate, clip.expr, clip.spring = new
 
 
+def history(compiler, value, reader):
+    """`value`, as the node `reader` sees it, as an expression of the time alone, whatever it follows written out."""
+    moments = _Moments(compiler)
+    moments.reader = reader
+    return moments.at(X.lift(value), _When(X.time()))
+
+
 def _was_a_rows(e) -> bool:
     """Whether an `ago` in `e` is of a value that another column gives; how long ago it was may be one."""
     if not X.holds(e, X.AT):
