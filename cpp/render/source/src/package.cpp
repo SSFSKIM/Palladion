@@ -2,11 +2,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <deque>
+#include <functional>
+#include <future>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include "palladion/eval/watch.h"
@@ -508,6 +512,21 @@ std::uint32_t PackageSource::frames(std::uint32_t stream, std::uint32_t pos) con
   return stream == 0 && pos < runs_.size() ? std::uint32_t(runs_[pos].length) : 1;
 }
 
+// A thread that describes a frame beside a picture. However many pictures are asked for at one moment, there are no more of them than processors.
+namespace {
+struct ThreadBeside {
+  static inline std::atomic<std::uint32_t> out{0}, most{loop::usableCpus()};
+  struct Back {
+    void operator()(const ThreadBeside* one) const { --out, delete one; }
+  };
+  static std::unique_ptr<const ThreadBeside, Back> take() {
+    if (out++ >= most) return --out, nullptr;
+    return std::unique_ptr<const ThreadBeside, Back>(new ThreadBeside);
+  }
+};
+}  // namespace
+void PackageSource::set_threads_beside(std::uint32_t most) { ThreadBeside::most = most; }
+
 std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t stream, std::uint32_t pos) {
   auto refused = [](std::string why) {
     auto result = std::make_shared<loop::Described>();
@@ -518,7 +537,22 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return refused("no package frame at stream " + std::to_string(stream) + ", position " + std::to_string(pos));
   const std::int64_t frame = runs_[pos].first;
   if (!maker_.blur().beside) return own(frame);
-  const auto it = kept(frame);
+  // A source of one position: a picture that somebody waits for, most often, while the pool's other threads have nothing to do.
+  // Those beside it are made on threads of their own, from when its own description says that it reads them, and here what none
+  // has begun. With more positions they are described on several threads as it is, and find most of theirs.
+  std::vector<std::future<void>> others;
+  const auto it = kept(frame, runs_.size() > 1 ? std::function<void()>() : [&] {
+    for (const std::int64_t at : frames_beside(*workers_->scene, frame)) {
+      if (at == graph::kNoFrame) continue;
+      auto one = ThreadBeside::take();
+      if (!one) return;
+      try {
+        others.push_back(std::async(std::launch::async, [this, at, one = std::move(one)] { kept(at); }));
+      } catch (const std::system_error&) {  // the system has no thread for it
+        return;
+      }
+    }
+  });
   if (!it->refusal.empty() || !graph::has_record(*it->graph)) return it;
   std::vector<std::shared_ptr<const loop::Described>> frames;
   for (const std::int64_t at : frames_beside(*workers_->scene, frame)) {
@@ -531,7 +565,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   return maker_.beside(*it, frames, workers_->sets.around(frame));
 }
 
-std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame) {
+std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame, const std::function<void()>& reads) {
   // Those that the frames being described read, for as many threads as describe at once.
   constexpr std::size_t kKept = 32;
   std::promise<std::shared_ptr<const loop::Described>> making;
@@ -549,7 +583,7 @@ std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame) {
   }
   if (made.valid()) return made.get();
   try {
-    auto out = own(frame);
+    auto out = own(frame, reads);
     making.set_value(out);
     return out;
   } catch (...) {
@@ -558,7 +592,7 @@ std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame) {
   }
 }
 
-std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
+std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame, const std::function<void()>& reads) {
   auto refused = [](std::string why) {
     auto result = std::make_shared<loop::Described>();
     result->refusal = std::move(why);
@@ -573,7 +607,9 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
   auto result = maker_.make(
       name,
       [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
-        return workers_->describe(frame, maker_.blur(), diagnostics, drawn);
+        auto d = workers_->describe(frame, maker_.blur(), diagnostics, drawn);
+        if (reads && drawn.empty() && d && reads_beside(*d, maker_.blur())) reads();
+        return d;
       },
       resources_of(workers_->scene, workers_->footage), workers_->brought, runs_.size() == 1);
   result->sizedAs = workers_->name;
