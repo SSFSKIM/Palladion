@@ -1,4 +1,5 @@
 // engine.light_arrived (traced.h): shaders/view3d/traced_arrived.slang's node.
+#include <cstdlib>
 #include <algorithm>
 #include <stdexcept>
 
@@ -133,7 +134,8 @@ void register_arrived(Registry& r) {
   view3d::images_step::with_images(x, pairs);
   x.plan = plan, x.outputs = outputs, x.sizes = [](const SizeContext& c) { return frame::sizes(c); }, x.cpu = [](const CpuContext& c) { frame::put(c); }, x.record = record;
   for (const U ways : kArrivedPaths) i.id = i.group = paths_group(ways), require(r.add_implementation(i, &error));
-  require(r.leave_out(kLightArrived, gpu::DeviceClass::VulkanCore, &error));
+  if (const char* of = std::getenv("PLD_PATHS")) require(r.prefer(kLightArrived, gpu::DeviceClass::VulkanCore, {of}, &error));  // STUDY
+  else require(r.leave_out(kLightArrived, gpu::DeviceClass::VulkanCore, &error));
 }
 
 }  // namespace palladion::render::traced

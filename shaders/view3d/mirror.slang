@@ -33,6 +33,11 @@
 // What a ray meets is lit as the view has it where the node is given that and the view shows the place, and by rays of its own
 // elsewhere. A pixel's rays are the same wherever the camera stands still. Each has a moment of the shutter to itself.
 #define VIEW_AROUND
+#ifdef SENDS_ONLY
+#define STUDY(k) ((g.frame->pools >> k & 1u) != 0u)
+#else
+#define STUDY(k) false
+#endif
 #include "scene_types.slang"
 #include "common/palladion/even_numbers.slang"
 #include "half16.slang"
@@ -622,9 +627,10 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
     facing += c.fill.rgb;
     // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
     // by many, each time less and more of the things' own colour.
-    float past = met.fill * min(met.far / g.frame->reach, 1.0);
+    const bool whole = STUDY(1);  // every way to its end, nothing of what is measured
+    float past = whole ? 0.0 : met.fill * min(met.far / g.frame->reach, 1.0);
     float3 comes = skyAlong(c, to) * met.through + facing * past, sends = met.before, at = m.from, along = to;
-    for (uint k = step; k < 4u && met.far < g.frame->reach; ++k) {
+    for (uint k = step; k < (whole ? 24u : 4u) && met.far < (whole ? 1e6 : g.frame->reach); ++k) {
         const Met next = metAt(met, at, along, met.far * .3);
         const float3 of = min(next.s.diffuse + next.s.f0, 1.0);
         const float left = 1.0 - past, stays = left * max(of.r, max(of.g, of.b));
@@ -636,7 +642,7 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
         const float s = sqrt(b.x), angle = 6.28318531 * b.y;
         at = next.from, along = above(normalize(mul(float3(s * cos(angle), s * sin(angle), sqrt(max(1.0 - b.x, 1e-6))), openFrame(next.s.normal))), next.flat);
         met = hitOf(at, along, moment, .3);
-        past = met.fill * min(met.far / g.frame->reach, 1.0);
+        past = whole ? 0.0 : met.fill * min(met.far / g.frame->reach, 1.0);
         comes += sends * (skyAlong(c, along) * met.through + facing * past);
     }
     return comes;
@@ -674,7 +680,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                 light += part * m.s.emitted * thrown(h.draw, width);
                 Surface shown;
                 int2 p;
-                const bool inView = (table()->has & 4u) != 0u && shownAt(m, shown, p);
+                const bool inView = !STUDY(0) && (table()->has & 4u) != 0u && shownAt(m, shown, p);
                 // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, and as
                 // the thing's normal turns over what that lobe covers of it, so that a small bright one is not left to a few rays.
                 Scattering dull = m.s;

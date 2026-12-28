@@ -125,7 +125,7 @@ void gatherAt(uint2 cell) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csGather(uint3 id : SV_DispatchThreadID) {
-    const uint2 cell = id.xy + uint2(0u, g.pass * ((places().y + 7u) / 8u + kBands - 1u) / kBands * 8u);
+    const uint2 cell = id.xy + uint2(0u, g.pass * (((places().y + 7u) / 8u + kBands - 1u) / kBands * 8u));
     if (all(cell < places())) gatherAt(cell);
 }
 ArrivedAsked asked() {
