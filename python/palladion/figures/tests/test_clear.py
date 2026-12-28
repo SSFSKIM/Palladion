@@ -50,6 +50,14 @@ def _bent(way, wide=.05):
     return np.concatenate([np.stack([a, b, c], 2).reshape(-1, 3, 3), np.stack([a, c, d], 2).reshape(-1, 3, 3)])
 
 
+def test_boxes_that_hang_together():
+    I = np.eye(3)
+    box = lambda x, z, *half: (np.array((x, 0, z)), I, np.array(half))  # noqa: E731
+    post, more, rail, far = box(0, .5, .02, .02, .5), box(0, 1.5, .02, .02, .5), box(1, 1, .02, .02, .5), box(1, 1, .02, .02, .5)
+    runs = [{id(b) for b in run} for run in clear.joined([(1, post), (1, rail), (1, more), (2, far)], .01)]
+    assert {frozenset(r) for r in runs} == {frozenset({id(rail)}), frozenset({id(far)}), frozenset({id(post), id(more)})}
+
+
 def test_what_is_bent_is_several_boxes():
     turn = np.linspace(0, np.pi, 40)
     arch = _bent(np.stack([np.cos(turn), 0 * turn, 2 * np.sin(turn)], 1))
@@ -197,3 +205,18 @@ def test_an_arm_doesnt_go_out_for_the_bar_that_its_hand_is_on(file):  # noqa: F8
     at = lambda t: held[id(bar)][c._row(t)]  # noqa: E731
     assert at(1.1) and not at(0.0) and not at(2.4)
     assert len(c.about) > 1 and all(id(box) not in held for _, box in c.about if not thin(box))
+
+
+def test_another_post_of_what_it_holds_is_in_its_way(file):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl, fence := P.Group(*(P.Cylinder(radius=.02, height=.5, direction=(1, 0, 0)).move_to((-.2, -.35, z)) for z in (1.0, 1.4))))
+    clears = []
+    was = stage._Clears.elbows
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(stage._Clears, "elbows", lambda self: clears.append(self) or was(self))
+        s.play(P.Act(girl, {1.0: {R: {"at": (-.2, -.33, 1.0)}}}))
+    c = clears[-1]
+    _, _, wrist, tip, _ = c._looks(R)
+    held = c._held_bars([(fence, box) for _, box in c.about], wrist, tip)
+    by = {round(float(box[0][2]), 1): held[id(box)][c._row(1.1)] for _, box in c.about}
+    assert by == {1.0: True, 1.4: False}

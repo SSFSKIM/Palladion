@@ -332,7 +332,7 @@ def test_who_takes_a_thing_goes_round_the_hand_that_has_it(file, plays, monkeypa
     ring = P.Torus(.05, .015).move_to((-.2, -.35, 1.15))
     s.add(girl, boy, ring)
     seen, find = [], stage._gripped_so
-    monkeypatch.setattr(stage, "_gripped_so", lambda *a, **k: seen.append(a[11]) or find(*a, **k))
+    monkeypatch.setattr(stage, "_gripped_so", lambda *a, **k: (a[0] is boy.plain and seen.append(a[11])) or find(*a, **k))
     gives, takes = P.Act(girl, {.6: {R: {"at": ring, "holds": ring}}, 1.2: {R: {"at": (-.1, -.48, 1.2)}}}), {.8 + 1.2 * (plays == 1): {R: {"at": ring, "holds": ring}}}
     s.play(gives, *([P.Act(boy, takes)] if plays == 1 else []))
     if plays == 2:
