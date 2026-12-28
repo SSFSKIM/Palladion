@@ -1,0 +1,53 @@
+## mk_shake | mk_room | keepn
+Edit this picture: ONLY the man's head changes: he has turned his face away to the left, a little up, eyes shut, corners of the mouth down, the way one shakes the head at nonsense. Arms stay crossed.
+
+## mk_grab | mk_room | keepn
+Edit this picture: ONLY the man changes: he has uncrossed his arms and leans forward over the bench: his right hand (at our left) has taken hold of the top of the big black electromagnet at the left, his other hand rests on the bench edge behind the glass; his face, close over the horizontal glass tube, looks along the tube to the round glass bulb, concentrated, eyes narrowed. Magnet, glass, brass, lamp stay exactly where they are.
+
+## mk_slid | mk_grab | keepn
+Edit this picture: he has pushed the electromagnet along the glass tube to the RIGHT: the magnet with its two copper coils, its wooden slide and his hand on it are now about a hand's length further right along the same tube, the round closed glass end of the tube stands out free at the left of it, and the steel axle inside the tube has moved right by the same length, so that the small disc at its end is close to the metal cylinder in the bulb. He leans further with it, eyes on the bulb. Glass tube, bulb, stands, brass, lamp stay exactly where they are.
+
+## mk_cut1 | mk_near | keepn
+Edit this picture: the knife has come forward: shaft and steel disc have moved to the RIGHT until the disc's sharp edge touches the flat end of the big left cylinder, its thin pin has gone into the middle of the metal. At the upper edge of the cylinder's end a first short bright curl of shaved metal, thin as paper, lifts off, and there the fresh metal under the grey crust shines like a silver mirror. Everything else stays exactly where it is.
+
+## mk_cut2 | mk_cut1 | keepn
+Edit this picture: the knife is turning: the steel disc's cutting edge now stands half a turn further on, and a long, thin, mirror-bright spiral shaving of silver metal hangs in the air under it, curling downward, catching the turquoise light. More of the cylinder's end is bright silver now. Shaft, cylinder, wheel, glass stay exactly where they are.
+
+## mk_cut3 | mk_near mk_cut2 | keepn
+Edit the FIRST picture: the work is done: the knife has drawn back to exactly its place in the first picture; the flat round end of the big left cylinder is now perfectly smooth and shines like a silver mirror, bright, clean, with a turquoise gleam, while its side is still grey and crusted; the long bright spiral shaving is falling, it is in the air just above the round bottom of the glass bulb. Everything else stays exactly as in the first picture.
+
+## mk_win | mk_cut3 | keepn
+Edit this picture: the small wheel with its three cylinders has made HALF A TURN: the cylinder with the smooth bright mirror end now points to the RIGHT, its shining flat end faces right, into a broad soft beam of violet-turquoise light that comes in horizontally from the right edge of the picture and falls full on it, so that it is the brightest thing in the picture; the two crusted grey cylinders now point to the upper left and the lower left. The axle's end is behind the wheel, nothing stands between the bright metal and the light at the right. The knife at the left stays drawn back; the shaving lies at the bottom of the glass. Glass bulb and darkness as they are.
+
+## mk_desk | mk_room | style
+A NEW SHOT of the same film, same painter, the same man TEN YEARS LATER, the same laboratory at night: medium close shot, 16:9. Robert Millikan, now 47 with much greyer, nearly white hair parted at the side, lines round the eyes, clean-shaven, no beard, no moustache; in waistcoat and white shirt sleeves, bow tie loosened, sits at the bench, seen from the front, a little left of the middle, bent over a large sheet of squared graph paper that lies before him in the lower part of the picture under a small green-shaded desk lamp at the right. On the paper is drawn one straight thin black line rising from the lower left to the upper right (as WE see it) with six small ink rings on it, all exactly on the line. He rests his cheek on his fist, a pencil in the other hand, and looks down at the line: a man who has worked ten years to prove something wrong and finds it right: brows up, tired, astonished, against his will. Behind him in the dark, soft, the glass apparatus gleams turquoise in the mercury light. Warm small lamp on the paper, face and shirt; sea-green dark all round. No letters, no numbers, no text on the paper.
+
+## mk_sheet | pL mk_desk | style
+A NEW SHOT of the same film: the camera looks straight down on a large sheet of old squared GRAPH PAPER on a dark oak bench at night; the paper fills nearly the whole picture, its edges are parallel to the picture's edges and just inside it, the fine pale squares are square and level. The paper is EMPTY: no line, no writing, no marks. Warm light of a small lamp from the upper right, falling off to dark sea-green shadow toward the lower left corner. At the lower right corner a man's hand with a white shirt cuff rests on the paper and holds a pencil. No letters, no numbers.
+
+## w_h12a | w_hand1 w_hand2 | mid
+Draw the in-between 35 percent of the way from the first drawing to the second, on absolutely pure black: the hand begins to turn, the thumb comes up, the fingers begin to open. Still dark violet, only a first breath of dark red on the insides of the fingers.
+
+## w_h12b | w_hand1 w_hand2 | mid
+Draw the in-between 70 percent of the way from the first drawing to the second, on absolutely pure black: palm nearly turned to the left, fingers still bent, the dark red warmth on it is half as strong as in the second drawing.
+
+## w_hand3 | w_hand2 | keepn
+Edit this picture: only the fingers change: they bend a little inward toward the palm and closer together, the way a hand moves in the warmth of a stove; the red warmth on palm and fingertips is a little stronger. Background pure black.
+
+## n_tkblink | n_take | keepn
+Edit this picture: ONLY the girl's eyes change: both eyes are shut in a blink. Nothing else changes.
+
+## n_smblink | n_smile | keepn
+Edit this picture: ONLY the eyes change: the girl's eyes are shut in a blink, the man's eyes are shut in a contented blink. Nothing else changes.
+
+## n_nod2 | n_look_up n_nod | keepn
+Edit the first picture: ONLY the man's head changes: as in the second picture, still smiling in his beard, he has lowered his head to the bar and looks down at it, eyelids nearly closed. The girl still looks up at him with her small smile, exactly as in the first picture. Everything else as it is.
+
+## n_dipf | n_dip | keepn
+Edit this picture: ONLY the girl changes: at the hiss she has drawn up her shoulders and leaned back a hand's breadth, eyes wide, looking at the pail; hands clutching the cloth in her lap. Everything else exactly as it is.
+
+## n_eg | n_end n_e2 | keepn
+Edit the first picture: ONLY the girl's head changes: she has turned her head to the window at the right and looks up at the stars, as in the second picture, with a soft blue rim of starlight on brow, nose, cheek and hair. Her body, hands and cloth stay as in the first picture. The man still bends over the pail exactly as in the first picture, and everything else stays.
+
+## n_e1 | n_eg n_e2 | mid
+Draw the in-between half way from the first drawing to the second: the man is straightening up from the pail, his hand has let go of the tongs, his face is turning toward the girl; the girl looks out at the stars. The light stays the night light of the first picture.

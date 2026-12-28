@@ -1,0 +1,61 @@
+{
+  "approval": {"at": "2026-12-26T19:20:11Z", "blob": "sha256:199d04a1a50848d03c4ea51ab2df18c76795c61b656f4f19c83d8f056c240ac3", "by": "policy:speech-auto"},
+  "blob": "sha256:199d04a1a50848d03c4ea51ab2df18c76795c61b656f4f19c83d8f056c240ac3",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5963790000, "sample_rate": 24000, "samples": 202850},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-cbfe7437c8e58873578d9376b2df1702",
+    "cost": {"amount": "53", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:20:11Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:4ed38a216282dfe53b6fffcb6b34c57f32024326652230e37192bd79f9e4dd10",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "EAmrHlIV6ISYV9uGh1ve", "request-id": "w6EvtA9IKrdwPOxx8JY9"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "The last one is yours: about the line x equals four. What is the radius, and which way do you stack? Stop the film here, if you like.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:4ed38a216282dfe53b6fffcb6b34c57f32024326652230e37192bd79f9e4dd10",
+  "size": 405744,
+  "speech": {
+    "alignment_blob": "sha256:85b63fd4d32fbfbd92e68af0b991993e45a3535c82334fa4103f26bcfedb05a5",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 106545600, "w": "The"},
+      {"c0": 4, "c1": 8, "t0": 147470400, "t1": 294940800, "w": "last"},
+      {"c0": 9, "c1": 12, "t0": 335865600, "t1": 417715200, "w": "one"},
+      {"c0": 13, "c1": 15, "t0": 442411200, "t1": 491803200, "w": "is"},
+      {"c0": 16, "c1": 22, "t0": 532728000, "t1": 794505600, "w": "yours:"},
+      {"c0": 23, "c1": 28, "t0": 982900800, "t1": 1171296000, "w": "about"},
+      {"c0": 29, "c1": 32, "t0": 1195992000, "t1": 1245384000, "w": "the"},
+      {"c0": 33, "c1": 37, "t0": 1286308800, "t1": 1458475200, "w": "line"},
+      {"c0": 38, "c1": 39, "t0": 1565020800, "t1": 1670860800, "w": "x"},
+      {"c0": 40, "c1": 46, "t0": 1753416000, "t1": 2023660800, "w": "equals"},
+      {"c0": 47, "c1": 52, "t0": 2064585600, "t1": 2293905600, "w": "four."},
+      {"c0": 53, "c1": 57, "t0": 2572617600, "t1": 2720088000, "w": "What"},
+      {"c0": 58, "c1": 60, "t0": 2761012800, "t1": 2834395200, "w": "is"},
+      {"c0": 61, "c1": 64, "t0": 2875320000, "t1": 2924712000, "w": "the"},
+      {"c0": 65, "c1": 72, "t0": 2973398400, "t1": 3293035200, "w": "radius,"},
+      {"c0": 73, "c1": 76, "t0": 3358656000, "t1": 3456734400, "w": "and"},
+      {"c0": 77, "c1": 82, "t0": 3489897600, "t1": 3596443200, "w": "which"},
+      {"c0": 83, "c1": 86, "t0": 3628900800, "t1": 3710750400, "w": "way"},
+      {"c0": 87, "c1": 89, "t0": 3735446400, "t1": 3776371200, "w": "do"},
+      {"c0": 90, "c1": 93, "t0": 3809534400, "t1": 3866688000, "w": "you"},
+      {"c0": 94, "c1": 100, "t0": 3907612800, "t1": 4177857600, "w": "stack?"},
+      {"c0": 101, "c1": 105, "t0": 4579344000, "t1": 4759272000, "w": "Stop"},
+      {"c0": 106, "c1": 109, "t0": 4800196800, "t1": 4849588800, "w": "the"},
+      {"c0": 110, "c1": 114, "t0": 4890513600, "t1": 5062680000, "w": "film"},
+      {"c0": 115, "c1": 120, "t0": 5119833600, "t1": 5283532800, "w": "here,"},
+      {"c0": 121, "c1": 123, "t0": 5316696000, "t1": 5382316800, "w": "if"},
+      {"c0": 124, "c1": 127, "t0": 5414774400, "t1": 5464166400, "w": "you"},
+      {"c0": 128, "c1": 133, "t0": 5513558400, "t1": 5750640000, "w": "like."}
+    ]
+  },
+  "tier": "final"
+}

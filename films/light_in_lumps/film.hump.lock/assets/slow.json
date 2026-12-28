@@ -1,0 +1,62 @@
+{
+  "approval": {"at": "2026-12-26T05:34:00Z", "blob": "sha256:2e556bbe852fa3146e8c009c53a8ed33be05e49fe116a8e82246c0b7c2720c87", "by": "policy:speech-auto"},
+  "blob": "sha256:2e556bbe852fa3146e8c009c53a8ed33be05e49fe116a8e82246c0b7c2720c87",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6160387800, "sample_rate": 24000, "samples": 209537},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-e91c514cdb088115367adcc83368e6f9",
+    "cost": {"amount": "54", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:33:59Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:ddef8f22ae7f03a112d9922343cdd0fc8f4cc42b433d2e8e736f94daa6a9bc6a",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "LU1EFsQlQsLaRMrQz0XP", "request-id": "OPE27RgKZlm5OaVY38lP"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Nearly all of it is slower than red: warmth you can't see. One part in ten thousand is light for the eye, and nearly all of that is red.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:ddef8f22ae7f03a112d9922343cdd0fc8f4cc42b433d2e8e736f94daa6a9bc6a",
+  "size": 419118,
+  "speech": {
+    "alignment_blob": "sha256:38f100cfae393ec10be92f92d014b6440526f68d7962d40074c3e7425c872539",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 6, "t0": 0, "t1": 262483200, "w": "Nearly"},
+      {"c0": 7, "c1": 10, "t0": 303408000, "t1": 433944000, "w": "all"},
+      {"c0": 11, "c1": 13, "t0": 467107200, "t1": 499564800, "w": "of"},
+      {"c0": 14, "c1": 16, "t0": 540489600, "t1": 598348800, "w": "it"},
+      {"c0": 17, "c1": 19, "t0": 639273600, "t1": 696427200, "w": "is"},
+      {"c0": 20, "c1": 26, "t0": 721123200, "t1": 941976000, "w": "slower"},
+      {"c0": 27, "c1": 31, "t0": 966672000, "t1": 1056988800, "w": "than"},
+      {"c0": 32, "c1": 36, "t0": 1114142400, "t1": 1343462400, "w": "red:"},
+      {"c0": 37, "c1": 43, "t0": 1572782400, "t1": 1826798400, "w": "warmth"},
+      {"c0": 44, "c1": 47, "t0": 1867723200, "t1": 1917115200, "w": "you"},
+      {"c0": 48, "c1": 53, "t0": 1958040000, "t1": 2121739200, "w": "can't"},
+      {"c0": 54, "c1": 58, "t0": 2171131200, "t1": 2441376000, "w": "see."},
+      {"c0": 59, "c1": 62, "t0": 2834395200, "t1": 2998094400, "w": "One"},
+      {"c0": 63, "c1": 67, "t0": 3031257600, "t1": 3219652800, "w": "part"},
+      {"c0": 68, "c1": 70, "t0": 3252110400, "t1": 3309264000, "w": "in"},
+      {"c0": 71, "c1": 74, "t0": 3358656000, "t1": 3506126400, "w": "ten"},
+      {"c0": 75, "c1": 83, "t0": 3555518400, "t1": 3850459200, "w": "thousand"},
+      {"c0": 84, "c1": 86, "t0": 3899145600, "t1": 3957004800, "w": "is"},
+      {"c0": 87, "c1": 92, "t0": 4021920000, "t1": 4177857600, "w": "light"},
+      {"c0": 93, "c1": 96, "t0": 4202553600, "t1": 4268174400, "w": "for"},
+      {"c0": 97, "c1": 100, "t0": 4292870400, "t1": 4350024000, "w": "the"},
+      {"c0": 101, "c1": 105, "t0": 4407177600, "t1": 4669660800, "w": "eye,"},
+      {"c0": 106, "c1": 109, "t0": 4776206400, "t1": 4874284800, "w": "and"},
+      {"c0": 110, "c1": 116, "t0": 4915209600, "t1": 5095137600, "w": "nearly"},
+      {"c0": 117, "c1": 120, "t0": 5136062400, "t1": 5275771200, "w": "all"},
+      {"c0": 121, "c1": 123, "t0": 5308228800, "t1": 5341392000, "w": "of"},
+      {"c0": 124, "c1": 128, "t0": 5373849600, "t1": 5505091200, "w": "that"},
+      {"c0": 129, "c1": 131, "t0": 5546016000, "t1": 5611636800, "w": "is"},
+      {"c0": 132, "c1": 136, "t0": 5677257600, "t1": 5939035200, "w": "red."}
+    ]
+  },
+  "tier": "final"
+}

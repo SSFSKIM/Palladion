@@ -1,0 +1,62 @@
+{
+  "approval": {"at": "2026-12-27T03:13:04Z", "blob": "sha256:dcc3b24398e7dd31ebf06cb0ad9cc15190ac52d7e025613feed20132a49a05f8", "by": "policy:speech-auto"},
+  "blob": "sha256:dcc3b24398e7dd31ebf06cb0ad9cc15190ac52d7e025613feed20132a49a05f8",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 7307252400, "sample_rate": 24000, "samples": 248546},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-dbc12efb26ddbfc20552f1c14835b017",
+    "cost": {"amount": "59", "unit": "credits"},
+    "delivered_at": "2026-12-27T03:13:04Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:4fb3fb3ed9118d759cb06b6ff69f837eb27669a97b76f65633025165b94b388f",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "SPxtvQRJGZoSpxUMD9QR", "request-id": "4rfPViFdN810fBnPIfbs"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "The volume asks for the radius squared. The root is gone, and the third, squared, is a ninth. What stays is powers of x: integrate them one by one.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:4fb3fb3ed9118d759cb06b6ff69f837eb27669a97b76f65633025165b94b388f",
+  "size": 497136,
+  "speech": {
+    "alignment_blob": "sha256:b7fe55a05b1dfe0a85499c6f98b1e3d3e8642779f5257e5a33d0f8ee9bd18091",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 115012800, "w": "The"},
+      {"c0": 4, "c1": 10, "t0": 147470400, "t1": 426182400, "w": "volume"},
+      {"c0": 11, "c1": 15, "t0": 467107200, "t1": 704188800, "w": "asks"},
+      {"c0": 16, "c1": 19, "t0": 737352000, "t1": 802972800, "w": "for"},
+      {"c0": 20, "c1": 23, "t0": 827668800, "t1": 876355200, "w": "the"},
+      {"c0": 24, "c1": 30, "t0": 917280000, "t1": 1187524800, "w": "radius"},
+      {"c0": 31, "c1": 39, "t0": 1220688000, "t1": 1581249600, "w": "squared."},
+      {"c0": 40, "c1": 43, "t0": 1810569600, "t1": 1892419200, "w": "The"},
+      {"c0": 44, "c1": 48, "t0": 1933344000, "t1": 2064585600, "w": "root"},
+      {"c0": 49, "c1": 51, "t0": 2105510400, "t1": 2162664000, "w": "is"},
+      {"c0": 52, "c1": 57, "t0": 2203588800, "t1": 2473833600, "w": "gone,"},
+      {"c0": 58, "c1": 61, "t0": 2596608000, "t1": 2695392000, "w": "and"},
+      {"c0": 62, "c1": 65, "t0": 2727849600, "t1": 2777241600, "w": "the"},
+      {"c0": 66, "c1": 72, "t0": 2818166400, "t1": 3039019200, "w": "third,"},
+      {"c0": 73, "c1": 81, "t0": 3072182400, "t1": 3399580800, "w": "squared,"},
+      {"c0": 82, "c1": 84, "t0": 3456734400, "t1": 3563280000, "w": "is"},
+      {"c0": 85, "c1": 86, "t0": 3596443200, "t1": 3612672000, "w": "a"},
+      {"c0": 87, "c1": 93, "t0": 3669825600, "t1": 3916080000, "w": "ninth."},
+      {"c0": 94, "c1": 98, "t0": 4423406400, "t1": 4563115200, "w": "What"},
+      {"c0": 99, "c1": 104, "t0": 4611801600, "t1": 4906742400, "w": "stays"},
+      {"c0": 105, "c1": 107, "t0": 4947667200, "t1": 5013288000, "w": "is"},
+      {"c0": 108, "c1": 114, "t0": 5062680000, "t1": 5292000000, "w": "powers"},
+      {"c0": 115, "c1": 117, "t0": 5316696000, "t1": 5357620800, "w": "of"},
+      {"c0": 118, "c1": 120, "t0": 5464166400, "t1": 5660323200, "w": "x:"},
+      {"c0": 121, "c1": 130, "t0": 5996894400, "t1": 6356750400, "w": "integrate"},
+      {"c0": 131, "c1": 135, "t0": 6373684800, "t1": 6471763200, "w": "them"},
+      {"c0": 136, "c1": 139, "t0": 6528916800, "t1": 6660158400, "w": "one"},
+      {"c0": 140, "c1": 142, "t0": 6684854400, "t1": 6791400000, "w": "by"},
+      {"c0": 143, "c1": 147, "t0": 6857020800, "t1": 7110331200, "w": "one."}
+    ]
+  },
+  "tier": "final"
+}

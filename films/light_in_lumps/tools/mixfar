@@ -1,0 +1,11 @@
+#!/bin/bash
+# tools/mixfar : tools/mix.py on palladion-eng6 (the Mac is loaded); brings sound/mix back, and the whole film's sound for listening to $1 (a folder)
+cd "$(dirname "$0")/.."; H=palladion-eng6; D=c10-films-work/lil_mix/film; S="ssh -o BatchMode=yes -o ConnectTimeout=180"
+$S $H "mkdir -p $D/sound $D/out $D/blobs; [ -d $D/../v ] || { python3 -m venv $D/../v; $D/../v/bin/pip -q install numpy scipy; }"; rsync -a -e "$S" s?.py tools film.*.lock $H:$D/; rsync -a -e "$S" --delete sound/real $H:$D/sound/; rsync -a -e "$S" out/film.*.storyboard.md $H:$D/out/
+python3 - > .blobs <<'P'
+import glob,json
+for f in glob.glob("film.*.lock/assets/*.json"): h=json.load(open(f))["blob"][7:]; print(h[:2]+"/"+h)
+P
+rsync -a -e "$S" --files-from=.blobs ~/.local/share/palladion/blobs/sha256/ $H:$D/blobs/; rm .blobs
+$S $H "cd $D && BLOBS=\$PWD/blobs/ ../v/bin/python tools/mix.py film.wav && F=\$(ls ~/c10-films-work/venv/lib/python3*/site-packages/imageio_ffmpeg/binaries/ffmpeg-*) && for k in 0 1 2 3; do \$F -nostdin -v error -y -ss \$((k*110)) -t 115 -i film.wav -b:a 192k part\$((k+1)).mp3; done" || exit 1
+mkdir -p sound/mix; rsync -a --delete -e "$S" $H:$D/sound/mix/ sound/mix/; [ -n "$1" ] && mkdir -p $1 && rsync -a -e "$S" "$H:$D/part*.mp3" $1/; ls sound/mix | wc -l

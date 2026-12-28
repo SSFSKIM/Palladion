@@ -1,0 +1,80 @@
+## i_look_lay | s_look s_lay | mid
+Draw the in-between half way from the first drawing to the second. His fist opens and begins to leave the hammer, which lies flat now; the other hand loosens on the tongs.
+
+## i_lay_rag | s_lay s_rag | mid
+Draw the in-between half way from the first drawing to the second. He is straightening up, right hand reaching to his apron strings for the grey rag, left hand just off the anvil. Hammer and tongs lie on the anvil.
+
+## i_rag_w1 | s_rag s_w1 | mid
+Draw the in-between half way from the first drawing to the second.
+
+## i_w1_w2 | s_w1 s_w2 | mid
+Draw the in-between half way from the first drawing to the second.
+
+## i_w2_w3 | s_w2 s_w3 | mid
+Draw the in-between half way from the first drawing to the second.
+
+## i_w3_w4 | s_w3 s_w4 | mid
+Draw the in-between half way from the first drawing to the second. The rag hand is leaving the wrist and sinking to his side.
+
+## i_w4_w5 | s_w4 s_w5 | mid
+Draw the in-between half way from the first drawing to the second.
+
+## i_w5_see | s_w5 s_see | mid
+Draw the in-between half way from the first drawing to the second.
+
+## i_see_sd | s_see s_sd | mid
+Draw the in-between half way from the first drawing to the second.
+
+## i_sd_down | s_sd s_down | mid
+Draw the in-between half way from the first drawing to the second.
+
+## i_dl_laugh | s_dl s_laugh | mid
+Draw the in-between half way from the first drawing to the second. One hand is on its way from the anvil to his belly.
+
+## i_laugh_smile | s_laugh2 s_smile | mid
+Draw the in-between half way from the first drawing to the second. The laugh ebbs away, the hand leaves the belly.
+
+## j_w1_b | g_w1 g_w1b | mid
+Draw the in-between half way from the first drawing to the second.
+
+## j_b_c | g_w1b g_w1c | mid
+Draw the in-between half way from the first drawing to the second.
+
+## j_c_2 | g_w1c g_w2 | mid
+Draw the in-between half way from the first drawing to the second.
+
+## j_2_2b | g_w2 g_w2b | mid
+Draw the in-between half way from the first drawing to the second.
+
+## j_2b_k | g_w2b g_kneel | mid
+Draw the in-between half way from the first drawing to the second.
+
+## j_k_pl | g_kneel g_plunge | mid
+Draw the in-between half way from the first drawing to the second. Her hands have just touched the water: fingers and wrists are in, the first small splash rises.
+
+## j_pl_pl2 | g_plunge g_pl2 | mid
+Draw the in-between half way from the first drawing to the second. The crown of water is falling back.
+
+## j_pl2_r1 | g_pl2 g_rel1 | mid
+Draw the in-between about 40 percent of the way from the first drawing to the second: shoulders beginning to sink, teeth letting go, brow smoothing.
+
+## j_pl2_r1b | g_pl2 g_rel1 | mid
+Draw the in-between about 75 percent of the way from the first drawing to the second: shoulders nearly down, mouth opening for a breath.
+
+## j_r1_r2 | g_rel1 g_rel2 | mid
+Draw the in-between half way from the first drawing to the second.
+
+## c_1_12 | c1 c12 | mid
+Draw the in-between half way from the first drawing to the second.
+
+## c_12_2 | c12 c2 | mid
+Draw the in-between half way from the first drawing to the second.
+
+## c_2_23 | c2 c23 | mid
+Draw the in-between half way from the first drawing to the second.
+
+## c_23_3 | c23 c3 | mid
+Draw the in-between half way from the first drawing to the second.
+
+## c_blink | c3 | keepc
+Edit this picture: only her eyelids: both eyes are softly closed, in the middle of a blink. Nothing else changes.
