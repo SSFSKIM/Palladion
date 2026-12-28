@@ -438,7 +438,8 @@ struct Water : ISurfaceMaterial {
                 if (L <= 0.0 || max(abs(d.x), abs(d.y)) >= 0.5 * L || min(length(right), length(below)) > 0.1 * L) continue;
                 const float2 at = float2(float(s), float(b)) + 0.5 + d / L;
                 const FieldCell cell = p.wake_slopes.cell(at, right / L, below / L);
-                const float4 up = p.wake_slopes.mean(cell, p.smooth), m = p.wake_moved.mean(cell, p.smooth);
+                const float ends = smoothstep(0.5, 0.43, max(abs(d.x), abs(d.y)) / L);  // as `wakes.lift` has it
+                const float4 up = ends * p.wake_slopes.mean(cell, p.smooth), m = ends * p.wake_moved.mean(cell, p.smooth);
                 o.up += up.xy;
                 o.lift += m.xyz;
                 squeeze += float3(up.zw, m.w);
