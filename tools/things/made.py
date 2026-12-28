@@ -44,12 +44,12 @@ def pixels(path):
     return np.asarray(ImagePaint(str(path)).pixels)[..., :3]
 
 
-def eye(points, at, out, broad, colour, height=1.0, pupil=.45, iris=.9, slit=1.0):
-    """An eye set into a form: the form's own lump goes in behind it, and a ball of its own looks `out`, .28 of it before the lids. For a face of any kind.
-    `broad`: how wide it is seen between the lids; `iris`: its share of the ball, .67 a person's; `pupil`: its share of the iris; `slit`: how wide it is over its height, .25 a cat's or a gecko's. The form's points anew, and the ball."""
-    points, middle, r = seated(points, at, out, broad)
-    look = P.ShaderMaterial("made.slang", "Eye", iris=tuple(float(v) ** 2.2 for v in colour), ahead=tuple(float(v) for v in out), pupil=pupil, broad=iris, slit=slit)
-    return points, P.Sphere(radius=r * height, material=look).move_to(middle * height)
+def eyes(points, normals, those, height=1.0, colour=None, pupil=.45, slit=1.0):
+    """Eyes set into a form: balls of their own that look `out`, in the places of the form's own and behind its lids (`seated`). For a face of any kind. `those`: for each `at`, `out`, `broad`, how wide
+    it is seen between the lids, about, and `colour`; `pupil`: its share of the iris; `slit`: how wide it is over its height, .25 a cat's or a gecko's. The form's points anew, and the balls."""
+    points, balls = seated(points, normals, those)
+    look = lambda e, wide: P.ShaderMaterial("made.slang", "Eye", iris=tuple(float(v) ** 2.2 for v in colour or e["colour"]), ahead=tuple(float(v) for v in e["out"]), pupil=pupil, broad=wide, slit=slit)  # noqa: E731
+    return points, [P.Sphere(radius=r * height, material=look(e, wide)).move_to(middle * height) for e, (middle, r, wide) in zip(those, balls)]
 
 
 def steeper(n, much):
@@ -64,7 +64,8 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
     d = np.load(folder / "thing.npz")
     uv = np.stack([d["uv"][:, 0], 1 - d["uv"][:, 1]], 1)
     look, parts = dict(roughness=rough) | (dict(metalness=1.0) if words.get("metal") else {}), list(json.loads((folder / "parts.json").read_text())) if (folder / "parts.json").exists() else []
-    shines = {k: v for k, w in enumerate(parts) for said, v in (SHINES | (shine or {})).items() if said in w and (folder / f"part-{k}.png").exists()}
+    set_in = (folder / "eyes.json").exists() and not inside and json.loads((folder / "eyes.json").read_text())  # then the skin round them is no mirror
+    shines = {k: v for k, w in enumerate(parts) for said, v in (SHINES | (shine or {})).items() if said in w and not (said == "eyes" and set_in) and (folder / f"part-{k}.png").exists()}
     if shines or (folder / "gloss.png").exists():
         paper = pixels(f"{name}/gloss.png")[..., 0] / 255. if (folder / "gloss.png").exists() else float(rough)
         for k, v in shines.items():
@@ -83,11 +84,8 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
     if words.get("kind") != "animal" and c is None:  # it lies as it would come to rest
         turn = rests(form["points"][np.unique(d["faces"])])
         form["points"], form["normals"] = form["points"] @ turn.T, form["normals"] @ turn.T
-    places, balls = form["points"], []
-    iris = {"colour": [int(words["iris"][k : k + 2], 16) / 255 for k in (1, 3, 5)]} if "iris" in words else {}
-    for e in json.loads((folder / "eyes.json").read_text()) if (folder / "eyes.json").exists() and not inside else ():
-        places, ball = eye(places, height=height, slit=.25 if words.get("pupil") == "slit" else 1.0, **e | iris)
-        balls.append(ball)
+    iris = [int(words["iris"][k : k + 2], 16) / 255 for k in (1, 3, 5)] if "iris" in words else None
+    places, balls = eyes(form["points"], form["normals"], set_in or [], height, iris, slit=.25 if words.get("pupil") == "slit" else 1.0)
     skin = P.Mesh(places * height, d["faces"], normals=form["normals"], uvs=uv, **look | surface)
     down = height * float(form["points"][np.unique(d["faces"])][:, 2].min())  # it stands on its lowest point
     if c is None:

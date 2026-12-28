@@ -4,7 +4,7 @@
 
 Reads made/<name>/ (or made/<`from`>/), as `made.py` does, and writes <out>/<name>.glb and <out>/<name>.txt, the command that enters it into the library
 (`palladion.library add`). In glTF's axes, metres (`height`, of the whole), its front to +z, on the ground under its middle. Beside `is` and the rest of
-`things.py`'s words each thing here has `height` in metres, `says`, a few words of what it is, and `licence`, `source`, `made_by`, where they aren't ours.
+`things.py`'s words each thing here has `height` in metres, `says`, a few words of what it is, and `licence`, `limits`, `source`, `made_by`, where they aren't ours.
 `eye.l` and `eye.r` are nodes whose origin is the ball's middle. A coat: `_COAT_WHERE`, `_COAT_LENGTH` (metres), `_COAT_LEAN` (radians), `_COAT_COMB` (a way), `_COAT_COLOR` and `_COAT_TIP` (sRGB)
 at each corner, and its few numbers in the mesh's `extras.coat`: what `P.Fur` takes.
 """
@@ -26,6 +26,7 @@ OURS = np.array([[1.0, 0, 0], [0, 0, 1], [0, -1, 0]])  # of (x, y, z) here, z up
 GLOSS, SHINES = {"polished": .09, "wet": .2, "satin": .42, "waxy": .3, "dull": .62}, {"eyes": .06, "nose": .35, "claws": .35}  # as in made.py
 OPEN = dict(licence="CC0-1.0", source="generated for Palladion from words alone; no picture of a real person or thing went in",
             made_by="picture by FLUX.2-klein-4B (Apache-2.0); mesh by Pixal3D (MIT); painted anew by FLUX.2-klein-4B; light taken out by PRISM-Flux (Apache-2.0)")
+BOUGHT = dict(licence="free for any use, with two limits", limits="Not for training AI models that compete with Meshy, and not for any use that export or sanctions law forbids (Meshy's terms of 4 December 2026).")  # what the owner decided for a mesh of Meshy's, 28 December 2026
 
 
 class File:
@@ -122,6 +123,14 @@ def coat_of(c, points, normals, height):
     return its, said
 
 
+def added(name, its):
+    """The command that adds its file to the library."""
+    kind = its.get("sort", "creature" if its.get("kind") == "animal" else "thing")
+    say = OPEN | (BOUGHT if "Meshy" in its.get("made_by", "") else {}) | {k: its[k] for k in ("licence", "limits", "source", "made_by") if k in its}
+    limits = f' --limits "{say["limits"]}"' if "limits" in say else ""
+    return f"""python3 -m palladion.library add {name} {name}.glb --kind {kind} --words "{its['says']}" --licence "{say['licence']}"{limits} --credit nobody --source "{say['source']}" --made "{say['made_by']}"\n"""
+
+
 def entry(name, words, out):
     folder, height = HERE / "made" / words.get("from", name), float(words["height"])
     its = (json.loads((folder / "words.json").read_text()) if (folder / "words.json").exists() else {}) | words
@@ -134,10 +143,8 @@ def entry(name, words, out):
         turn, a = rests(points[used]), np.radians(its.get("turn", 0))
         turn = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]]) @ turn
         points, normals = points @ turn.T, normals @ turn.T
-    eyes = []
-    for e in sorted(json.loads((folder / "eyes.json").read_text()) if (folder / "eyes.json").exists() else [], key=lambda e: e["at"][0]):
-        points, middle, r = seated(points, e["at"], e["out"], e["broad"])
-        eyes.append((middle, r, np.array(e["out"]), e["colour"]))
+    eyes = sorted(json.loads((folder / "eyes.json").read_text()) if (folder / "eyes.json").exists() else [], key=lambda e: e["at"][0])
+    points, balls = seated(points, normals, eyes)
     low = np.array([*(points[used][:, :2].max(0) + points[used][:, :2].min(0)) / 2, points[used][:, 2].min()])
     points = (points - low) * height
     rough, metal = GLOSS[its.get("gloss", "dull")], bool(its.get("metal"))
@@ -145,7 +152,7 @@ def entry(name, words, out):
     texture = (pic("texture.png", "RGB") ** float(its.get("deep", 1.12)) * 255 + .5).astype(np.uint8)
     look["baseColorTexture"] = g.picture(Image.fromarray(texture))
     parts = json.loads((folder / "parts.json").read_text()) if (folder / "parts.json").exists() else {}
-    shines = {k: v for k, w in enumerate(parts) for said, v in SHINES.items() if said in w and (folder / f"part-{k}.png").exists()}
+    shines = {k: v for k, w in enumerate(parts) for said, v in SHINES.items() if said in w and not (said == "eyes" and balls) and (folder / f"part-{k}.png").exists()}
     if shines or (folder / "gloss.png").exists():
         paper = pic("gloss.png") if (folder / "gloss.png").exists() else np.full((1024, 1024), rough, np.float32)
         for k, v in shines.items():
@@ -162,11 +169,12 @@ def entry(name, words, out):
         more, few = coat_of(coat, d["points"], normals, height)
         extras = dict(coat=few)
     g.node(name, points @ OURS.T, faces, normals @ OURS.T, uv, look, more, extras)
-    for k, (middle, r, way, colour) in enumerate(eyes[:2]):
+    for k, (e, (middle, r, wide)) in enumerate(zip(eyes[:2], balls)):
+        way, colour = np.array(e["out"]), e["colour"]
         if "iris" in its:
             colour = [int(its["iris"][i : i + 2], 16) / 255 for i in (1, 3, 5)]
         p, F, n, at = ball(r * height, way)
-        shown = dict(name=f"eye.{'rl'[k]}", pbrMetallicRoughness=dict(metallicFactor=0.0, roughnessFactor=.05, baseColorTexture=g.picture(iris(colour, .25 if its.get("pupil") == "slit" else 1.0))))
+        shown = dict(name=f"eye.{'rl'[k]}", pbrMetallicRoughness=dict(metallicFactor=0.0, roughnessFactor=.05, baseColorTexture=g.picture(iris(colour, .25 if its.get("pupil") == "slit" else 1.0, broad=wide))))
         g.node(f"eye.{'rl'[k]}", p @ OURS.T, F, n @ OURS.T, at, shown, translation=((middle - low) * height @ OURS.T).round(6).tolist())  # its right is to -x
         g.doc["nodes"][0].setdefault("children", []).append(len(g.doc["nodes"]) - 1)
     out.mkdir(parents=True, exist_ok=True)
@@ -174,9 +182,7 @@ def entry(name, words, out):
     if "mesh" in its:  # what its maker signed as made by a model stays signed
         packet = packet_of(HERE / its["mesh"])
         print(f"{name}: its maker's sign in {carried(out / f'{name}.glb', packet) if packet else 0} pictures")
-    kind = its.get("sort", "creature" if its.get("kind") == "animal" else "thing")
-    say = OPEN | {k: its[k] for k in OPEN if k in its}
-    (out / f"{name}.txt").write_text(f"""python3 -m palladion.library add {name} {name}.glb --kind {kind} --words "{its['says']}" --licence "{say['licence']}" --credit nobody --source "{say['source']}" --made "{say['made_by']}"\n""")
+    (out / f"{name}.txt").write_text(added(name, its))
     print(f"{name}: {len(faces)} triangles, {np.ptp(points[used], axis=0).round(3).tolist()} m, {(out / f'{name}.glb').stat().st_size / 1e6:.1f} MB, {len(eyes)} eyes, {'a coat' if coat else 'no coat'}", flush=True)
 
 

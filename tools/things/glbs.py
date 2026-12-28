@@ -134,11 +134,54 @@ def swept(P, F, most=.02, wide=.25):
     return Q + (P - Q) * stays[:, None]
 
 
-def seated(points, at, out, broad):
-    """Room for an eye: the form's own lump goes in behind it. The form's points anew, and the ball's middle and radius, .28 of which stands before the lids."""
-    at, out, r = np.array(at), np.array(out), .56 * broad
-    near = np.clip(1.6 - np.linalg.norm(points - at, axis=1) / (.5 * broad), 0, 1)
-    return points - near[:, None] * out * .75 * r, at - .62 * r * out, r
+def opening(points, normals, at, out, broad):
+    """The ball that a maker modelled between lids: how far from `at` the skin falls before the lids rise again, a median over 48 ways, and how deep it lies there under the ball's front (nan where most
+    ways show no lid); then the front itself, and how far the skin lies behind it half of `broad` away. All along `out`."""
+    from scipy.spatial import cKDTree
+    side = np.cross((0, 0, 1.0), out)
+    side /= np.linalg.norm(side)
+    up, q = np.cross(out, side), points - at
+    near = (np.linalg.norm(q, axis=1) < 1.3 * broad) & (normals @ out > -.2)
+    flat, high = np.stack([q[near] @ side, q[near] @ up], 1), q[near] @ out
+    far, turn = np.arange(0, .85, .05) * broad, np.arange(48) * np.pi / 24
+    where = far[None, :, None] * np.stack([np.cos(turn), np.sin(turn)], 1)[:, None]
+    d, k = cKDTree(flat).query(where, k=6)
+    z = (high[k] / (d + .01 * broad)).sum(-1) / (1 / (d + .01 * broad)).sum(-1)
+    front, falls = float(np.median(z[:, :3])), []
+    for line in z:
+        low = next((i for i in range(3, len(far) - 1) if line[i] < front - .04 * broad and line[i + 1] > line[i] - .005 * broad), None)  # the first place behind the front from which it rises, or stays
+        falls.append((far[low], front - line[low]) if low else (np.nan, np.nan))
+    falls = np.array(falls)
+    lids = np.nanmedian(falls, 0) if np.isfinite(falls[:, 0]).mean() > .5 else (np.nan, np.nan)
+    return *map(float, lids), front, front - float(np.median(z[:, np.searchsorted(far, .5 * broad)]))
+
+
+def seated(points, normals, eyes):
+    """Room for a thing's eyes, balls that take the places of its maker's own: as wide and as far forward as those, so that the lids which he modelled stay in front of them. `eyes`: for each `at`,
+    `out` and `broad`. The form's points anew, and for each eye the ball's middle, its radius and how much of it the iris takes, as wide as the opening. One thing's eyes are alike. Where no lids can
+    be told, a lump stands for the eye's whole ball, .28 of which stays before the skin; and where the skin is flat, for the eye is only painted on it, the ball lies in a hole
+    a third of `broad` round its middle."""
+    balls, eyes = [], [(np.array(e["at"]), np.array(e["out"]), e["broad"]) for e in eyes]
+    if not eyes:
+        return points, balls
+    wide, deep, front, falls = np.array([opening(points, normals, *e) for e in eyes]).T
+    broad = np.array([e[2] for e in eyes])
+    lids, flat = bool((wide <= .5 * broad).all() and wide.max() < 1.5 * wide.min()), bool((falls < .2 * broad).all())
+    r = np.clip((wide ** 2 + deep ** 2) / (2 * deep), 1.1 * wide, 1.7 * wide).mean() if lids else .45 * broad.mean() if flat else None
+    wide = wide.mean() if lids else .33 * broad.mean()
+    for k, (at, out, b) in enumerate(eyes):
+        if r is None:
+            near = np.clip(1.6 - np.linalg.norm(points - at, axis=1) / (.5 * b), 0, 1)
+            points = points - near[:, None] * out * .75 * .56 * b
+            balls.append((at - .62 * .56 * b * out, .56 * b, .9))
+            continue
+        middle, far = at + (front[k] + (0 if lids else .08 * b) - r) * out, points - at
+        off, beside = points - middle, np.linalg.norm(far - (far @ out)[:, None] * out, axis=1) / wide
+        d = np.linalg.norm(off, axis=1)
+        under = (d > .5 * r) & (off @ out > 0) & ((beside < 1.1) & (d < (1.06 + .3 * np.clip(1.1 - beside, 0, 1)) * r) if lids else (beside < 1) & (d < 1.5 * r))  # a glint or a pupil modelled on it goes too
+        points = np.where(under[:, None], middle + off * (.9 * r / np.maximum(d, 1e-9))[:, None], points)
+        balls.append((middle, float(r), float(wide / r)))
+    return points, balls
 
 
 def openness(P, F, views=96, size=1024):

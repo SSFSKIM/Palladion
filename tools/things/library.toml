@@ -40,8 +40,8 @@ made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 
 
 [dog]
 height = 0.75
-says = "a short-haired tan dog with a white chest; its head holds in a close shot, the ruff at its neck shows as modelled tufts"
-is = "a short-haired tan dog with a white chest and hanging ears, standing on all four legs, its legs a little apart and each to be seen, its tail raised behind it, its head raised, mouth closed, without a collar"
+says = "a short-haired tan hound with a white chest, white paws and hanging brown ears"
+is = "a female short-haired hound, a bitch with a smooth furred belly, her close matt coat one even tan from shoulder to hip, with a white chest, white paws and hanging brown ears, standing still, seen in three-quarter view from her side, her two front legs side by side and apart, her two hind legs apart, all four paws on the ground and to be seen, her tail held out behind her, her head level, looking ahead, mouth closed, without a collar"  # seed 11; of 20 pictures of a dog 9 had a leg, a tail or a head too many or one in the wrong place: count before a mesh is ordered
 kind = "animal"
 deep = 1.0
 strands = [0.022, 0.01]
@@ -87,6 +87,9 @@ made_by = "built as a cube with rounded edges; painted by FLUX.2-klein-4B (Apach
 
 [gecko]
 from = "gecko-bought"
+kind = "animal"
+pupil = "slit"
+iris = "#c08a34"
 height = 0.07
 says = "a speckled orange and grey gecko with golden eyes, standing on four spread feet; it holds in a close shot"
 made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 on a paid plan, 2026-12-27, thinned; https://www.meshy.ai/terms-of-use, read 2026-12-28: 'such customers on a paid Meshy plan own their Customer Output'"
