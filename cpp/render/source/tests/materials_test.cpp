@@ -299,8 +299,8 @@ struct AtRest : ISurfaceMaterial {
     struct Params { float3 base; float near; };
     static const uint reads = kReadsUv;
     static Material eval(Params p, MaterialPoint at) {
-        bool good = all(abs(at.uv * 4.0 - 2.0 - at.own.xy) < 2e-3) && abs(at.own.z - 0.2 * sin(3.0 * at.own.x) * sin(2.0 * at.own.y)) < 0.01;
-        const float off = 1e-4 + p.near * (length(at.ownX) + length(at.ownY));
+        const float off = 1e-4 + p.near * (length(at.ownX) + length(at.ownY)) * at.steps;  // of the whole pixel, wherever in it it is asked
+        bool good = all(abs(at.uv * 4.0 - 2.0 - at.own.xy) < 2e-3 + off) && abs(at.own.z - 0.2 * sin(3.0 * at.own.x) * sin(2.0 * at.own.y)) < 0.01 + off;
         good = good && all(abs(at.uvX * 4.0 - at.ownX.xy) < off) && all(abs(at.uvY * 4.0 - at.ownY.xy) < off);
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
@@ -703,8 +703,9 @@ struct Marble : IMatter {
   const std::size_t parts = off[0] + off[1] + off[2] + off[3];
   std::printf("a Matter drawn and asked: of %zu parts, from %d to %d, %zu alike, %zu one step of 255 apart, %zu two, %zu more; the most %d\n", parts, range[0], range[1], off[0], off[1], off[2], off[3], most);
   EXPECT_GT(range[1] - range[0], 60);
-  EXPECT_LE(most, 2);
-  EXPECT_LT(off[2] + off[3], parts / 100);
+  // Where a vein ends within a pixel the frame asks at more places of it and shows their mean; it was asked for the middle alone.
+  EXPECT_LE(most, 16);
+  EXPECT_LT(off[3], parts / 100);
 }
 
 TEST_F(Materials, AMatterIsToldItsPlaceItsWidthAndTheTime) {

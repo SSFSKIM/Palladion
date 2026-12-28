@@ -305,10 +305,11 @@ struct Fill {
     Sent sent{};
   };
   std::vector<Place> places;
-  /// How much of it a surface gets: by the page as it was until 27 December 2026 (`measured-1`), or as it is since (`measured-2`), by which a
+  /// How much of it a surface gets: by the page as it was until 27 December 2026 (`measured-1`), or since (`measured-2`), by which a
   /// surface never gets more than would arrive with all of it open, and may get nothing.
-  /// The third (`measured-3`) is the second with what a near thing gives back of the fill growing evenly to all of it, without a step at the reach.
-  enum class Rule : std::uint8_t { First, Second, Third } rule = Rule::Second;
+  /// The third (`measured-3`), the page's since 28 December, is the second with what a near thing gives back of the fill growing evenly to all of
+  /// it, from 0.7 of the reach to 16/13 of it, without a step.
+  enum class Rule : std::uint8_t { First, Second, Third } rule = Rule::Third;
   /// What a thing met so far off gives back of the fill: half as much as its distance is of the reach, and past that all of it.
   double gives(double at) const {
     const double x = at / reach;

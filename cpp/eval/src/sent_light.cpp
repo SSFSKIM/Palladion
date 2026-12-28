@@ -916,6 +916,7 @@ class Gatherer {
       for (std::size_t k = 0; k < vertices; ++k) shape.values.push_back(float(values[point(k)]));
     if (const auto* uv = m.uvs(); uv && (!p.maps.empty() || p.shader >= 0) && uv->size() == 2 * vertices)
       for (std::uint32_t k = 0; k < vertices; ++k) shape.uvs[0].push_back({(*uv)[2 * k], (*uv)[2 * k + 1]});
+    if (p.bend && p.shader >= 0) shape.rests = shape.points;
     if (p.bend)  // its colours are by where it is at rest
       for (V3& at : shape.points) {
         const double rest[3] = {at[0], at[1], at[2]};
@@ -940,6 +941,7 @@ class Gatherer {
     made->points.resize(std::size_t(nu) * nv);
     if (p.color_by) made->colors.resize(made->points.size());
     if (!p.maps.empty()) made->uvs[0].resize(made->points.size());
+    if (p.bend && p.shader >= 0) made->rests.resize(made->points.size());
     each(nv, threads_, [&](std::size_t y) {
       for (std::uint32_t x = 0; x < nu; ++x) {
         const double s = double(x) / (nu - 1), t = double(y) / (nv - 1);
@@ -951,6 +953,7 @@ class Gatherer {
         std::array<double, 3> there{at[0], at[1], at[2]};
         if (p.bend) p.bend->evaluate(Point{point.time, at, now.reads}, there);
         made->points[j] = {float(there[0]), float(there[1]), float(there[2])};
+        if (!made->rests.empty()) made->rests[j] = {float(at[0]), float(at[1]), float(at[2])};
         if (p.color_by) {
           const std::size_t of = std::size_t(p.color_by->value);
           double number = of < 3 ? at[of] : 0;
@@ -1038,7 +1041,7 @@ class Gatherer {
 
   /// Of all that a shape holds, made once.
   const ir::Hash& hashed(const Shape& s) {
-    return held_[&s].of([&](Bytes& b) { b.all(s.points), b.all(s.triangles), b.all(s.colors), b.all(s.uvs[0]), b.all(s.uvs[1]), b.all(s.values); });
+    return held_[&s].of([&](Bytes& b) { b.all(s.points), b.all(s.triangles), b.all(s.colors), b.all(s.uvs[0]), b.all(s.uvs[1]), b.all(s.values), b.all(s.rests); });
   }
   /// Of a Shader node that a surface or its body names: what it is asked by, if it is a Matter that can be.
   std::shared_ptr<const ShaderSays> made(std::uint32_t shader, const NodePrep& p, const EvaluatedNode& n) {
@@ -1068,7 +1071,7 @@ class Gatherer {
       const RestPlace& rest = in.looks[b.look].at_rest;
       key.put(rest);
       if (deep) key.put(hashed(*b.shape));
-      const Extent& box = b.shape->box;
+      const Extent box = b.shape->own_box();
       for (int k = 0; k < 8 && box.any(); ++k) {
         const auto p = at(rest, {k & 1 ? box.hi.x : box.lo.x, k & 2 ? box.hi.y : box.lo.y, k & 4 ? box.hi.z : box.lo.z});
         for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], float(p[a])), high[a] = std::max(high[a], float(p[a]));
@@ -1085,7 +1088,7 @@ class Gatherer {
         const RestPlace& rest = in.looks[b.look].at_rest;
         const double det = rest[0] * (rest[5] * rest[10] - rest[6] * rest[9]) - rest[1] * (rest[4] * rest[10] - rest[6] * rest[8]) + rest[2] * (rest[4] * rest[9] - rest[5] * rest[8]);
         const bool turned = b.inwards != (det < 0);
-        for (const auto& [i, j, k] : b.shape->triangles) all.push_back({at(rest, b.shape->points[i]), at(rest, b.shape->points[turned ? k : j]), at(rest, b.shape->points[turned ? j : k])});
+        for (const auto& [i, j, k] : b.shape->triangles) all.push_back({at(rest, b.shape->own()[i]), at(rest, b.shape->own()[turned ? k : j]), at(rest, b.shape->own()[turned ? j : k])});
       }
       depth = std::make_shared<const BodyDepth>(std::move(all));
     }
@@ -1106,7 +1109,7 @@ class Gatherer {
       const auto& [i, j, k] = b.shape->triangles[t];
       // Along the triangle by how far in it that lies, and across it by turns: a wall of two triangles is looked at all over too.
       const double before = t ? areas[t - 1] : 0, s = std::sqrt(std::clamp((to - before) / std::max(areas[t] - before, 1e-300), 0., 1.)), u = std::fmod(n * std::numbers::phi, 1.);
-      const V3 at = b.shape->points[i] * float(1 - s) + b.shape->points[j] * float(s * (1 - u)) + b.shape->points[k] * float(s * u);
+      const V3 at = b.shape->own()[i] * float(1 - s) + b.shape->own()[j] * float(s * (1 - u)) + b.shape->own()[k] * float(s * u);
       const SentInside::Sent said = look.skin.sends->at(rested(look.at_rest, at));
       all += luminance(V3{said.light[0], said.light[1], said.light[2]}) / kPlaces;
     }
@@ -1448,7 +1451,12 @@ class Tracer {
     color = to_light(color), glow = to_light(glow);
     V3 told = h.cut ? to_light(l.inner_light) : V3{};
     if (const auto& sends = (h.cut ? l.inside : l.skin).sends) {
-      const SentInside::Sent s = sends->at(rested(l.at_rest, b.to_own.point(x)));
+      V3 own = b.to_own.point(x);
+      if (!h.cut && !b.shape->rests.empty()) {
+        const auto& [i, j, k] = b.shape->triangles[h.triangle];
+        own = b.shape->rests[i] * (1 - h.b - h.c) + b.shape->rests[j] * h.b + b.shape->rests[k] * h.c;
+      }
+      const SentInside::Sent s = sends->at(rested(l.at_rest, own));
       color = V3{s.color[0], s.color[1], s.color[2]} + color * (1 - s.colors);
       told = l.mute ? V3{} : V3{s.light[0], s.light[1], s.light[2]} + told * (1 - s.lights);
       glow = glow * (1 - s.lights);
@@ -1619,7 +1627,8 @@ SurfacePoint Gatherer::point(const Instant& in, const Spot& s, float wide) const
   const NodePrep& p = e_.nodes[b.node];
   const auto& at = shape.triangles[h.triangle];
   const std::array<float, 3> w{1 - h.b - h.c, h.b, h.c};
-  const V3 own = shape.points[at[0]] * w[0] + shape.points[at[1]] * w[1] + shape.points[at[2]] * w[2];
+  const std::vector<V3>& rests = shape.own();
+  const V3 own = rests[at[0]] * w[0] + rests[at[1]] * w[1] + rests[at[2]] * w[2];
   const V3 e = b.to_world.way(shape.points[at[1]] - shape.points[at[0]]), f = b.to_world.way(shape.points[at[2]] - shape.points[at[0]]);
   const auto [x, n, front] = Tracer(in).place(h, s.front);
   const V3 all = b.to_world.way(shape.box.hi - shape.box.lo);
@@ -1644,6 +1653,10 @@ SurfacePoint Gatherer::point(const Instant& in, const Spot& s, float wide) const
   const auto go = std::array{along(one), along(two)};
   // And so how much more each corner counts for there.
   const std::array<std::array<float, 3>, 2> by{{{-go[0][0] - go[0][1], go[0][0], go[0][1]}, {-go[1][0] - go[1][1], go[1][0], go[1][1]}}};
+  if (!shape.rests.empty()) {
+    const V3 a = rests[at[1]] - rests[at[0]], c = rests[at[2]] - rests[at[0]];
+    out.own_x = three(a * go[0][0] + c * go[0][1]), out.own_y = three(a * go[1][0] + c * go[1][1]);
+  }
   const auto pair = [&](auto&& corner, std::array<float, 2>& to, std::array<float, 2>& to_x, std::array<float, 2>& to_y) {
     for (std::size_t c = 0; c < 2; ++c) {
       const float p0 = corner(at[0], c), p1 = corner(at[1], c), p2 = corner(at[2], c);

@@ -46,6 +46,15 @@ struct Halves : ISurfaceMaterial {
     static const uint reads = 0u;
     static Material eval(Params p, MaterialPoint at) { return metalRough(at.position.y < 0.0 ? p.near : p.far, 0.0, 0.5); }
 };
+struct AtRest : ISurfaceMaterial {
+    struct Params { float3 near, far; };
+    static const uint reads = kReadsUv;
+    // Green where the point isn't where its u says at rest, or doesn't go from there as that does.
+    static Material eval(Params p, MaterialPoint at) {
+        const bool told = abs(at.uv.x * 8.0 - 4.0 - at.own.y) < 1e-3 && all(abs(float2(at.uvX.x, at.uvY.x) * 8.0 - float2(at.ownX.y, at.ownY.y)) < 1e-3);
+        return metalRough(!told ? float3(0.0, 1.0, 0.0) : at.own.y < 0.0 ? p.near : p.far, 0.0, 0.5);
+    }
+};
 struct Sided : ISurfaceMaterial {
     struct Params { float3 front, back; };
     static const uint reads = 0u;
@@ -380,6 +389,27 @@ TEST(ShaderLight, APatternCountsWhereItIs) {
   const V3 near = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] < -1.5; }), far = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] > 1.5; });
   EXPECT_GT(near[0], 1.5 * near[2]);
   EXPECT_GT(far[2], 1.5 * far[0]);
+}
+
+TEST(ShaderLight, APatternOnWhatBendsIsWhereItLiesAtRest) {
+  Room worn(kGrey);
+  const auto u = worn.s.b.param(0), v = worn.s.b.param(1);
+  const std::uint32_t old = worn.wall;
+  worn.s.base(old, P::Visible, et::constant({0}));
+  worn.wall = worn.s.surface(worn.lit, v * -1.0 - 3.0, u * 8.0 - 4.0, v * 4.0, 9);
+  auto& surface = *worn.s.pkg->composition->nodes[worn.wall]->kind.AsSurface();
+  surface.double_sided = true;
+  // From one end to the other: what lies near at rest lies far.
+  auto& to = surface.bend = std::make_unique<S::ExprRefT>();
+  to->outputs = {worn.s.b.param(0).id, (worn.s.b.param(1) * -1.0).id, worn.s.b.param(2).id};
+  const auto n = worn.wear(At::SurfaceMaterial, "AtRest");
+  worn.colour(n, "near", kRed), worn.colour(n, "far", kBlue);
+  const auto light = worn.light();
+  ASSERT_TRUE(light);
+  const V3 near = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] < -1.5; }), far = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] > 1.5; });
+  EXPECT_GT(near[2], 1.5 * near[0]);
+  EXPECT_GT(far[0], 1.5 * far[2]);
+  for (const V3& at : {near, far}) EXPECT_LT(at[1], .5 * std::max(at[0], at[2]));
 }
 
 TEST(ShaderLight, EachCopyHasItsOwnNumbers) {

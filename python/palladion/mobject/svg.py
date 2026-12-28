@@ -11,6 +11,7 @@ those `Layer.__getitem__` and `Layer.select` find it, and `parts()` lists it.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import warnings
 from dataclasses import replace
@@ -21,6 +22,7 @@ import numpy as np
 from palladion.core import Group, GradientStop, ImagePaint, LinearGradient, PaintUse, RadialGradient, SoftPicture, StopList, WholePicture
 from palladion.core import Path as PathNode
 from palladion.core.nodes import LinearPath, Prop
+from palladion.core.pictures import File, Unread
 from palladion.expr import call_site
 from palladion.ir import schema_fb as fb
 from palladion.paint import node as _gradients
@@ -165,11 +167,22 @@ def all_cubics(outlines: list) -> list[tuple[np.ndarray, tuple]]:
     return made
 
 
-class _Build:
-    """The objects of a picture (`client.vector.SvgPicture`), made from its nodes."""
+class _Inside:
+    """A picture's file within a drawing. Its pixels came with it, so nobody asks for them here (`core.pictures.Given`)."""
 
-    def __init__(self, picture):
-        self.p = picture
+    def __init__(self, file: File):
+        self.file = file
+
+    def part(self, left: int, top: int, right: int, bottom: int) -> _Inside:
+        return _Inside(self.file._replace(left=self.file.left + left, top=self.file.top + top))
+
+
+class _Build:
+    """The objects of a picture (`client.vector.SvgPicture`), made from its nodes. `name`: the file's."""
+
+    def __init__(self, picture, name: str):
+        self.p, self.name = picture, name
+        self.pictures: dict[int, Unread] = {}
         self.below: dict[int, list[int]] = {}
         for i, n in enumerate(picture.nodes):
             if n.parent >= 0:
@@ -253,9 +266,7 @@ class _Build:
         n = self.p.nodes[i]
         mix = "linear" if n.linear else "srgb"
         if n.kind == "ImagePaint":
-            image = self.p.images[n.image]
-            pixels = np.frombuffer(image.pixels, np.uint8).reshape(image.height, image.width, 4)
-            node = ImagePaint(pixels, pixelated=n.pixelated, tinted=n.tinted)
+            node = ImagePaint(self.picture(n.image), pixelated=n.pixelated, tinted=n.tinted)
         elif n.kind == "SoftPicture":
             node = SoftPicture(self.core.get(n.source) or Group(), tinted=n.tinted, inverse=n.inverse, mix=mix)
             self.soft.append((node, n.source))
@@ -264,6 +275,14 @@ class _Build:
             node = (RadialGradient if n.kind == "RadialGradient" else LinearGradient)(
                 StopList(*stops), spread=(n.spread or "Pad").lower(), mix=mix, premultiplied=False)
         return self.stated(node, n)
+
+    def picture(self, i: int) -> Unread:
+        if i not in self.pictures:
+            image = self.p.images[i]
+            shape = image.height, image.width, 4
+            file = File(hashlib.sha256(image.file).hexdigest(), image.file, 0, 0, f"a picture in {self.name}", None)
+            self.pictures[i] = Unread(shape, _Inside(file), np.frombuffer(image.pixels, np.uint8).reshape(shape))
+        return self.pictures[i]
 
 
 class SVGMobject(Layer):
@@ -306,7 +325,7 @@ class SVGMobject(Layer):
         self._said(name, picture, strict)
         self._picture_of = name
         Layer.__init__(self, key=key, **layer)
-        build = _Build(picture)
+        build = _Build(picture, name)
         build.core[0] = self.node
         build.stated(self.node, picture.nodes[0])
         self._scale_strokes()
@@ -381,10 +400,15 @@ def shapes(part) -> list:
 
 
 def _file(given) -> tuple[str, bytes]:
+    name, path = _file_of(given)
+    return name, path.read_bytes()
+
+
+def _file_of(given) -> tuple[str, Path]:
     from palladion import files
 
     try:
-        return str(given), files.found(given, call_site()[0]).read_bytes()
+        return str(given), files.found(given, call_site()[0])
     except files.FileUnread as e:
         raise FileNotFoundError(f"{str(given)!r}: {e}. Put it beside the script, or in a directory there") from None
 
