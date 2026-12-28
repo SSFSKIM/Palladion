@@ -30,7 +30,7 @@ static const float kUnit = 256.0, kMostCarried = 16.0;
 
 struct Numbers {
     uint state;
-    float next() {
+    [mutating] float next() {
         state = state * 747796405u + 2891336453u;
         const uint w = ((state >> ((state >> 28) + 4u)) ^ state) * 277803737u;
         return unitOf(w >> 22 ^ w);
