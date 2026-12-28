@@ -744,6 +744,12 @@ float2 ontoDisc(float2 on, out float2 by[2]) {
     by[0] = out2.yx, by[1] = out1.yx;
     return float2(s, c) * r;
 }
+// By how much a curved outline's sum is more on average over a cell than in its middle.
+float bow(float3 bent, float2 by[2], float each) {
+    float sum = 0.0;
+    [ForceUnroll] for (uint k = 0; k < 2; ++k) sum += bent.x * by[k].x * by[k].x + bent.y * by[k].x * by[k].y + bent.z * by[k].y * by[k].y;
+    return sum * each * each / 3.0;
+}
 // The part of a lamp's light that an outline lets by to a surface, a mean over the pixel.
 float partBy(Seen o, CastLamp l, Spot spot) {
     const bool round = pointsFor(l) == 0u;
@@ -768,7 +774,7 @@ float partBy(Seen o, CastLamp l, Spot spot) {
         straight = .5 + (t * sqrt(1.0 - t * t) + asin(t)) * .318309886;
     }
     // Cells of the lamp, a side: a cell whose edge is straight is exact, so few do where the outline is.
-    const uint cells = abs(o.bent.x) + abs(o.bent.y) + abs(o.bent.z) < .05 * length(o.on) ? 5u : 8u;
+    const uint cells = abs(o.bent.x) + abs(o.bent.y) + abs(o.bent.z) < .05 * length(o.on) ? 3u : 5u;
     const float each = 1.0 / float(cells);
     float sent = 0.0, lit = 0.0;
     // What `towards` says of a lamp that lies above the horizon whole, and no nearer than its size: its points are where they are asked
@@ -785,7 +791,7 @@ float partBy(Seen o, CastLamp l, Spot spot) {
             const float2 s = o.slope(on);
             const float far2 = dot(half * half, on * on) + (l.kind == kCastSun ? 1.0 : square2 + dot(aside, on));
             const float weight = (high + dot(rise, on)) * (l.kind == kCastSun ? rsqrt(far2) : 1.0 / (far2 * far2));
-            lit += weight * litPart(o.at(on), sqrt(square(float2(dot(s, by[0]), dot(s, by[1])) * each) + over)), sent += weight;
+            lit += weight * litPart(o.at(on) + bow(o.bent, by, each), sqrt(square(float2(dot(s, by[0]), dot(s, by[1])) * each) + over)), sent += weight;
             if (round) straight -= litPart(middle + dot(edge, on), float2(dot(edge, by[0]), dot(edge, by[1])) * each) * (each * each);
         }
         return lit / sent + (round ? straight : 0.0);
@@ -799,7 +805,7 @@ float partBy(Seen o, CastLamp l, Spot spot) {
         if (!(weight > 0.0)) continue;
         const float2 at = onLamp(l, spot.at, way, far), s = o.slope(at);
         whole = whole && length(at - on) < .05;  // the horizon cuts none of it
-        lit += weight * litPart(o.at(at), sqrt(square(float2(dot(s, by[0]), dot(s, by[1])) * each) + over)), sent += weight;
+        lit += weight * litPart(o.at(at) + bow(o.bent, by, each), sqrt(square(float2(dot(s, by[0]), dot(s, by[1])) * each) + over)), sent += weight;
         if (round) straight -= litPart(middle + dot(edge, on), float2(dot(edge, by[0]), dot(edge, by[1])) * each) * (each * each);
     }
     return sent > 0.0 ? lit / sent + (whole ? straight : 0.0) : 1.0;
