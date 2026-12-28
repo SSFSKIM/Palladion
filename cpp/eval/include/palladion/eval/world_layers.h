@@ -186,15 +186,21 @@ struct LaidPlane {
 };
 LaidPlane laid_plane(const LaidOut& l, double distance);
 /// The same of one on a plane, which stands at `plane`, the layout's coordinates coming to its own by `place`: about the
-/// layout's point `at`, which lies where the plane has it. In plan the axes are the plane's own, and `toward` is the way its
-/// front looks; one drawn as seen has those of the card that would face its layout's camera at its anchor.
+/// layout's point `at`, which lies where the plane has it. In plan the axes are the plane's own, and `toward` is to the side
+/// that its layout's eye sees of it: light falls on that side of a floor, of a ceiling and of a door, which shows its back as it
+/// opens. One drawn as seen has those of the card that would face its layout's camera at its anchor.
 LaidPlane laid_plane(const LaidOut& l, const WorldPlane& plane, const Homography& place, bool plan, const Vec2d& at);
+/// The picture of its layout's eye, right, up and towards us in the world: what a direction means that is said of the picture.
+LaidPlane picture_of(const LaidOut& l);
 /// Point `at` of the layout on `lamp`, `height` before it, in the space that `own` lays into the layout on `part`: across,
 /// and towards the viewer by the square root of its area's scale. NaN in all where that space has no area.
 Vec3d place_between(const LaidPlane& lamp, const Vec2d& at, double height, const LaidPlane& part, const std::array<double, 6>& own);
 /// A direction of the space that `of` lays into the layout on `lamp`, x and y across and z before it, there: turned, as
 /// long as it was.
 Vec3d direction_between(const LaidPlane& lamp, const std::array<double, 6>& of, const Vec3d& step, const LaidPlane& part, const std::array<double, 6>& own);
+/// The space of a `part`, across and towards the viewer, in that of a `sheet` which stands on a plane of its own, whichever way the two
+/// face: what a step along each of its three axes is there, and its origin.
+std::array<Vec3d, 4> space_between(const LaidPlane& part, const std::array<double, 6>& own, const LaidPlane& sheet, const std::array<double, 6>& its);
 /// What a length of that space is there: the square roots of the two areas' scales.
 double size_between(const LaidPlane& lamp, const std::array<double, 6>& of, const LaidPlane& part, const std::array<double, 6>& own);
 

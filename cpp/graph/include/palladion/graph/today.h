@@ -239,6 +239,7 @@ struct ShaderPaint {
   std::uint32_t width = 0, height = 0;
 };
 
+inline constexpr char kField2d[] = "engine.field2d";
 /// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, or the engine.parts2d that
 /// make all of them for this frame alone (coverage2d::StepLayers::makers), and the runs that it is cut
 /// into, each a step of draws with layers of its own (coverage2d::layered_steps).
@@ -251,8 +252,10 @@ struct LayeredStep {
     std::vector<Params> layers;
     std::vector<ShaderPaint> paints;
     bool views = false;  // shows_views
+    std::vector<ir::Hash> fields;
   };
   std::vector<Run> runs;
+  std::vector<ir::Hash> fields;  // after the package's paints on the same port
 };
 
 /// How many of a description's 3D steps the graph draws: one where nothing varies in the shutter, or only light, for

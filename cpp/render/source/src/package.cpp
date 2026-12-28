@@ -1212,6 +1212,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   world2d::WorldReads world;
   std::optional<graph::WorldInputs> in_world;
   std::vector<graph::LayeredStep> read;
+  std::shared_ptr<const coverage2d::FieldInputs> receivers;
   const bool on_planes = description->scene3 && std::ranges::any_of(description->scene3->cards, [](const scene::Card& c) { return c.layer.has_value(); });
   if ((layers_only || !description->world.empty()) && (!layers || preset.group(on_planes ? graph::kWorld2dPlanes : graph::kWorld2d).empty()))
     return refuse("LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop draws, with layers kept and without entity ids");
@@ -1233,7 +1234,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     const auto keep = keep_with(0);
     const std::uint64_t slot = preset.tuning("slot_bytes_limit").value_or(0);  // 0: no limit
     coverage = coverage2d::FrameData::open(description, outlines_, reuse_, paths_, soft_, &keep, kept.layers, world.world ? world.world->drawn : nullptr, device,
-                                             slot ? slot : UINT64_MAX);
+                                             slot ? slot : UINT64_MAX, receivers);
   };
   try {
     if (layers_only || !description->world.empty()) {
@@ -1258,6 +1259,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     }
     if (painted) read = coverage2d::shaded_steps(*description, kept.layers.get(), kept.parts.get(), int(settings.output_width), int(settings.output_height), resources);
     else if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
+    if (outlines_ && soft_ && !preset.group(graph::kField2d).empty())
+      receivers = coverage2d::field_inputs(*description, kept.layers.get(), read, int(settings.output_width), int(settings.output_height), resources, *soft_);
     const graph::Views views = wide ? graph::Views::Two : graph::views_of(*description, roots);  // its roots know that below
     // Cards that are read as pictures lie over the views' light, and know nothing yet of the air before them.
     if (roots.cards && !(airy && views == graph::Views::Two) && !on_planes && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && !roots.traced)

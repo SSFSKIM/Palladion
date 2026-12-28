@@ -126,8 +126,8 @@ def test_what_a_lamp_is_follows_from_its_words(film) -> None:
 
 
 @pytest.mark.parametrize("words, match", [
-    (dict(at=(0, 0, 3), direction=(1, 0, 0)), "say one of the two"),
-    (dict(), "say one of the two"),
+    (dict(at=(0, 0, 3), direction=(1, 0, 0)), "say one of the four"),
+    (dict(), "say one of the four"),
     (dict(size=(2, 1)), "place"),
     (dict(direction=(1, 0, 0), size=(2, 1)), "angular_size="),
     (dict(direction=(1, 0, 0), aim=(0, 0, 0)), "size="),
@@ -165,7 +165,7 @@ def test_words_that_contradict_each_other_are_refused_at_the_line(words, match) 
 
 
 def test_words_that_no_lamp_has_are_refused_by_name() -> None:
-    for word in ("picture", "spread"):
+    for word in ("spread", "wide"):
         with pytest.raises(TypeError, match=f"unexpected keyword argument '{word}'"):
             P.Lamp((0, 0, 3), size=(2, 1), **{word: .1})
 
