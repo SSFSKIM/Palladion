@@ -12,6 +12,7 @@
 //       MIRROR: one of mirror.h's qualities. BESIDE=0: what is mirrored is not shared with the frames beside each; else their records are kept
 //       from frame to frame, and each makes the one that is new to it.
 //       PLD_LEAST: goes through FRAMES so many times and counts the least of each frame's times, on a card that others use too.
+//       PALLADION_BLOB_ROOT: where the files lie that the package names, shapes by samples among them; else the usual store.
 //       EDGES: from how much on a sharp frame's edges are cleaned, one of view.h's kEdgeContrasts.
 #include <chrono>
 #include <iostream>
@@ -20,6 +21,7 @@
 
 #include "palladion/graph/neighbours.h"
 #include "palladion/ir/container.h"
+#include "palladion/media/pictures.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "choose.h"
@@ -95,7 +97,7 @@ TEST(Package, Times) {
   job.pipelines = Pipelines::begin(*job.registry, *dev, nullptr, &refused, 0, &*job.preset);  // what these frames ask for, not the whole registry's
   ASSERT_TRUE(job.pipelines) << refused;
   const auto store = std::make_shared<view3d::TestStore>(*dev);
-  source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
+  source::PackageSource source(std::make_shared<source::SceneWorkers>(scene, source::Brought{.blobs = media::usualBlobs()}), frames, job.registry, job.preset, store,
                                graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
   LocalResolver resolver(*dev, dev->derivedBudget());
   // With room to spare, as the frame loop has it: a need that grows by a little in every frame would have each drawn twice.
