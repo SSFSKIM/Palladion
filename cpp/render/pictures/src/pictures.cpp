@@ -9,6 +9,7 @@
 #include <string>
 #include <utility>
 
+#include "halve_lanes.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::render::pictures {
@@ -67,10 +68,40 @@ std::vector<Cover> covers(std::uint32_t of, std::uint32_t to) {
   return all;
 }
 
+/// The copies while both sides halve evenly, which is nearly all of the work: written to `to`, which goes past them. The
+/// last one's texels are left in `had`, and its size in `width` and `height`. Each row is made as soon as the two that it
+/// is of are there, so nothing goes out to memory and back.
+void halves(std::uint32_t& width, std::uint32_t& height, const std::uint8_t* pixels, bool light, std::vector<Texel>& had, std::uint8_t*& to) {
+  struct Copy {
+    std::size_t width;
+    std::uint8_t* bytes;
+    std::vector<Texel> rows;  // the last two, and of the last copy all
+  };
+  std::vector<Copy> all;
+  const std::size_t w = width, h = height;
+  while (((width | height) & 1) == 0) {
+    width /= 2, height /= 2;
+    all.push_back({width, to, std::vector<Texel>(std::size_t(width) * std::min(height, 2u))});
+    to += std::size_t(width) * height * 4;
+  }
+  if (all.empty()) return;
+  all.back().rows.resize(std::size_t(width) * height);
+  const lanes::Halve& of = lanes::halve();
+  const auto row = [&](std::size_t k, std::size_t y) { return all[k].rows[(k + 1 < all.size() ? y & 1 : y) * all[k].width].data(); };
+  for (std::size_t y = 0; y < h; y += 2) {
+    std::size_t at = y / 2;
+    of.first(pixels + y * w * 4, pixels + (y + 1) * w * 4, w / 2, light, row(0, at), all[0].bytes + at * w / 2 * 4);
+    for (std::size_t k = 1; k < all.size() && (at & 1); ++k, at /= 2)
+      of.next(row(k - 1, at - 1), row(k - 1, at), all[k].width, light, row(k, at / 2), all[k].bytes + at / 2 * all[k].width * 4);
+  }
+  had = std::move(all.back().rows);
+}
+
 template <Kind kind>
 void copies(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, std::uint8_t* to) {
   const Curve& c = curve();
   std::vector<Texel> had, made, line(width);
+  if constexpr (kind == Kind::Color || kind == Kind::Numbers) halves(width, height, pixels.data(), kind == Kind::Color, had, to);
   const auto row = [&](std::uint32_t y, std::uint32_t w) -> const Texel* {
     if (!had.empty()) return had.data() + std::size_t(y) * w;
     const std::uint8_t* p = pixels.data() + std::size_t(y) * w * 4;
