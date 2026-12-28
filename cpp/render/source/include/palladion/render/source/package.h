@@ -108,6 +108,7 @@ bool reads_layers(const graph::ResolvedPreset&);
 // How a job describes its frames; `two_views`: they may have two.
 Blur blur_of(const graph::ResolvedPreset&, const graph::RegistrySnapshot&, bool only_3d, Kept kept, bool two_views);
 
+class MeshSpreads;
 // A worker that describes frames so. Which of the two a frame takes follows from the frame alone. A view that the frame shows
 // is a frame of its own, and described as one.
 class Describer {
@@ -129,6 +130,7 @@ class Describer {
   scene::Worker worker_;
   struct Views;  // that it shows, each with a describer of its own; null for none
   std::shared_ptr<Views> views_;
+  std::shared_ptr<MeshSpreads> spreads_;
   std::span<const ir::Hash> drawn_;  // while it describes
   std::map<ir::Hash, std::optional<std::array<float, 4>>> extents_;  // of the paths that moved
   bool all_light_ = false;
@@ -217,7 +219,6 @@ class InSteps final {
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
 // CPU. The one way there, for a package's frames (PackageSource) and for a description that no package gave, such as a
 // closed-form fixture's (tests/closedform.cpp). Any thread.
-class MeshSpreads;
 class FrameMaker final {
  public:
   // As PackageSource takes them, `flat` too: what it draws a frame with nothing in the 3D pass by.

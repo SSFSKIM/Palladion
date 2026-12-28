@@ -42,9 +42,8 @@
 // light is over the shutter. Moving copies are in it too. What it can't show as two views do:
 //
 //   - What the view hides is taken from beside the thing that hides it, also a pane that something solid passes. Where a solid thing
-//     passes before the edge of a pane that stands still while something else goes behind the pane, that edge is smeared by up to 12 px
-//     yet: a fault (4.4 of 255 beside the edge, for 4.0 at eight steps and .4 from two views; the shutter's suite,
-//     WhatComesOutFromBehindAPaneLeavesItsColour).
+//     passes before the edge of a pane that stands still while something else goes behind the pane, that edge is smeared by a few px
+//     (3.8 of 255 beside the edge, as at eight steps; .4 from two views; the shutter's suite, WhatComesOutFromBehindAPaneLeavesItsColour).
 //   - What is 1 to 3 px thick and goes fast has the four samples of one moment and not eight of two: drops of rain or spray are rougher
 //     (in animals_and_people, frame 279, .22 of 255 over the whole frame).
 //   - Light that is another one from moment to moment on a surface, as a gleam while the camera turns or the glints of moving water,
@@ -53,6 +52,8 @@
 //   - Copies that are read softly are a little farther from the long exposure than at eight steps, most at the edges of what moves
 //     before or behind them (1.8 of 255 for 1.7, with overlays 2.3 for 1.9).
 //   - The shadows of copies that move are where the parabola through their places at the three steps has them, as the copies are.
+//   - What turns by more than a quarter turn while the shutter is open, about an axis that points aside of the camera, as a propeller seen
+//     aslant, has a place in the view that no depth near its own leads to: such a frame is drawn at every step (render/source, turns_aslant).
 //   - Cards read as pictures, lines in space and cards drawn from their paths have no such view: their frames are drawn as without it.
 //
 // A frame that has no such view is drawn from two, or at every step, and says why (scene::FrameDescription::not_one).

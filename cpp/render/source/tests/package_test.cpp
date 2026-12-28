@@ -6,6 +6,7 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <numbers>
 #include <numeric>
 #include <set>
 #include <gtest/gtest.h>
@@ -1331,6 +1332,32 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
     }
 }
 
+// One view finds a thing by a depth near the one that it has there. A propeller seen from ahead goes round in its own plane, and has one; seen
+// aslant it has none, once it turns far, and is drawn at every step.
+TEST_F(PackageTest, WhatTurnsFarAboutASlantedAxisIsDrawnAtEveryStep) {
+  using eval::test::constant;
+  for (const double aslant : {0., .95})
+    for (const double degrees : {60., 170.}) {
+      eval::test::Package p;
+      const auto span = p.frames(1);
+      p.t().root = span;
+      p.base(p.camera(), schema::PropertyId::Translation, constant({0, 0, 7}));
+      const double a = aslant / 2, b = degrees * std::numbers::pi / 360;
+      p.tween(p.mesh(0), schema::PropertyId::Rotation, span, constant({0, std::sin(a), 0, std::cos(a)}),
+              constant({std::sin(a) * std::sin(b), std::sin(a) * std::cos(b), std::cos(a) * std::sin(b), std::cos(a) * std::cos(b)}));
+      const auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      const auto d = Describer(scene).describe(0, {.shutter = {8, 360}, .size = {320, 180}, .lit = true, .middle = true}, diag);
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      const bool far = aslant != 0 && degrees > 90;
+      EXPECT_EQ(scene::scene3_steps(*d), far ? 8u : 3u) << aslant << ' ' << degrees;
+      EXPECT_EQ(d->not_one.contains("about an axis aslant to the camera"), far) << d->not_one;
+    }
+}
+
 // Light that shines between the two moments alone is in neither of their descriptions, nor what stands in its way: a frame that has
 // some is described at every step, as dense as it may be.
 TEST_F(PackageTest, ADenseSurfaceUnderAFlashIsDescribedAtEveryStep) {
@@ -1654,6 +1681,32 @@ TEST_F(PackageTest, AViewsEdgesAreJudgedByTheFramesExposure) {
       EXPECT_EQ(graph::look_exposure(node.params.back().u), .5f);
     }
     EXPECT_EQ(cleaned, 1u) << (one ? "one view" : "a sharp frame");
+  }
+}
+
+// Without a lamp a moving frame's one view is a part of the node that looks things up in it, which draws no copies and lays nothing transparent over
+// what a solid thing leaves free. A frame with either has the view by itself.
+TEST_F(PackageTest, AnUnlitFrameWithSomethingTransparentHasItsOneViewByItself) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  for (const bool clear : {false, true}) {
+    eval::test::Package p;
+    p.t().root = p.frames(8);
+    p.camera();
+    const auto n = p.mesh(0);
+    p.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::DisplayReferred;
+    p.tween(n, P::Translation, p.t().root, constant({0, 0, 0}), constant({1, 0, 0}));
+    if (clear) p.base(n, P::Opacity, constant({.5}));
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto frame = described(scene, {3}, {.steps = 8, .one_view = true});
+    ASSERT_TRUE(frame[0]->graph);
+    std::set<std::string> kinds;
+    for (const graph::Node& node : frame[0]->graph->nodes()) kinds.insert(node.kind->id);
+    EXPECT_TRUE(kinds.contains(clear ? "engine.shutter.lookup" : "engine.shutter"));
   }
 }
 

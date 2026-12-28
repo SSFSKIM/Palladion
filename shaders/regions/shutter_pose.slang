@@ -618,10 +618,12 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
 #ifndef NO_LIGHT
 // The light of the thing that the pixel's middle sees, where a read about its place would have that of a nearer one too, which hides a part of it in the
 // view and has gone another way by then: from the texels and samples about the place that this leaves free. What ends there itself is
-// read with what lies beside it, for by as much the pixel has it. False where nothing nearer has parted from it there.
-bool freeLight<let layered : bool>(Source source, PosedRef q, Middle m, float2 x, float t, out float4 c, out float3 d) {
+// read with what lies beside it, for by as much the pixel has it. False where nothing nearer has parted from it there. `across`, `down`: how the
+// light goes on over the four texels, the nearer one's too (Exposure): the pixel's places see the one or the other.
+bool freeLight<let layered : bool>(Source source, PosedRef q, Middle m, float2 x, float t, out float4 c, out float3 d, out float across, out float down) {
     c = float4(0);
     d = float3(0);
+    across = down = 0.0;
     const Bilinear about = bilinear(m.hit.at);
     // How far it has gone itself: what stands at its place in the view may be the nearer one.
     const Seen its = { { m.hit.z, m.hit.set, 15u }, x - m.hit.at };
@@ -642,8 +644,14 @@ bool freeLight<let layered : bool>(Source source, PosedRef q, Middle m, float2 x
     }
     if (!any || all == 0.0) return false;
     [loop] for (uint j = 0u; j < 4u; ++j) {
-        if (share[j] == 0.0) continue;
         const int3 on = int3((j & 1u) != 0u ? about.b.x : about.a.x, (j & 2u) != 0u ? about.b.y : about.a.y, 0);
+        float4 whole;
+        float3 lit;
+        source.read<layered, false>(on, 0u, whole, lit);
+        const float light = 0.5 * lightLuminance(layered || kTwoLights ? lit : whole.xyz);
+        across += (j & 1u) != 0u ? light : -light;
+        down += (j & 2u) != 0u ? light : -light;
+        if (share[j] == 0.0) continue;
         [loop] for (uint left = free[j]; left != 0u; left &= left - 1u) {
             float4 a;
             float3 b;
@@ -707,12 +715,12 @@ float2 wayOver(Found f) {
     return goes(poseAt(rows, f.set, 1.0), f.at, f.z).xy - goes(poseAt(rows, f.set, 0.0), f.at, f.z).xy;
 }
 // Of a pixel in which something is seen that a nearer thing leaves free: it shows as fast as that goes. `shown`: whether some of it is
-// display-referred, of which one read a moment leaves a comb where that goes far, as expose() has it.
+// display-referred, of which one read a moment leaves a comb where that goes far, as expose() has it; without any light all is.
 void leftFree(ViewRef r, float2 at, float interval, bool shown, inout Exposure sum) {
     const float goes = length(r.motion0.Load(clamped(at)));
     sum.parted = true;
     sum.way = max(sum.way, goes / (r.time.z - r.time.y));
-    if (kTwoLights && shown && g.p->slow > 0.0 && interval * goes > kFarWay * g.p->unit) sum.missed = true;
+    if ((kTwoLights ? shown : !kLit) && g.p->slow > 0.0 && interval * goes > kFarWay * g.p->unit) sum.missed = true;
 }
 // Adds a pixel's light at the moment t, or that of its place `of`, as shutter.slang's lightAt. Always true.
 bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {
@@ -759,7 +767,10 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
     if (m.seen == k && abs(t - r.time.x) * starts.apart >= together()) {
         float4 c;
         float3 d;
-        if (freeLight<kind == GLASS>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kAll), posedOf(k), m, at, t, c, d)) {
+        float across, down;
+        if (freeLight<kind == GLASS>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kAll), posedOf(k), m, at, t, c, d, across, down)) {
+            sum.across += share * through.x * across;
+            sum.down += share * through.x * down;
             gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
             leftFree(r, at, interval, any(c.xyz > 0.01), sum);
             return true;
