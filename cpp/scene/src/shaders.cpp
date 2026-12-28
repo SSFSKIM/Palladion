@@ -70,7 +70,7 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     ShaderCall& c = p.fixed;
     c.point = s.point();
     const std::uint32_t reads = e.pkg->baked()->shaders()->Get(std::uint32_t(row))->reads();
-    c.shader = std::uint32_t(row), c.uses_base = (reads & eval::kUsesBase) != 0;
+    c.shader = std::uint32_t(row), c.uses_base = (reads & eval::kUsesBase) != 0, c.lets_through = (reads & eval::kLetsThrough) != 0;
     c.reads_depth = c.point == S::ShaderPoint::Matter && (reads & eval::kReadsDepth) != 0;
     c.without_place = c.point == S::ShaderPoint::AlongRay && (reads & eval::kWithoutPlace) != 0;
     c.program = shader_program_hash(hash_of(s.source()), text(s.type_name()), hash_of(build->module_()), text(build->compiler()), eval::key_of(s.formula_key()));

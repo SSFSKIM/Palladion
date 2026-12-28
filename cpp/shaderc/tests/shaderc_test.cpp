@@ -993,6 +993,38 @@ TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   EXPECT_EQ(compiled_says(material("return metalRough(0.5, 0.0, p.x);")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
 }
 
+TEST(Shaderc, AWrongUseOfAnEnginesTypeIsToldAtItsLineAndWithWhatTheTypeHas) {
+  const auto why = [](const std::string& body) { return said(surface(material("        " + body, "float x; Tex2D t; Sampler s;", "kReadsUv"))->compiled->messages); };
+  const std::string end = " return metalRough(1.0, 0.0, 0.5);", normal = "at.tangentNormal(float3(0.0, 0.0, 1.0))";
+  const std::string spread = "; a SpreadNormal has float3 direction, float spread\n", look = "; a Material has emitting(), withNormal(), occluded(), withOpacity(), lightOnly()\n";
+  // What fits no function. The compiler has one code for that and for an import that failed, whose rows say nothing.
+  EXPECT_EQ(why("const float3 n = normalize(" + normal + ");" + end), "look.slang:6: no overload for 'normalize' applicable to arguments of type (SpreadNormal)" + spread);
+  EXPECT_EQ(why("const float3 n = 2.0 * " + normal + ";" + end), "look.slang:6: no overload for '*' applicable to arguments of type (float, SpreadNormal)" + spread);
+  EXPECT_EQ(why("return metalRough(at.base, 0.0, 0.5) + float3(1.0);"), "look.slang:6: no overload for '+' applicable to arguments of type (Material, float3)" + look);
+  EXPECT_EQ(why("return metalRough(at.base, 0.5);"), "look.slang:6: not enough arguments to call (got 2, expected 3); it is `Material metalRough(float3 base, float metal, float roughness)`\n");
+  EXPECT_EQ(why("return metalRough(at.base, 0.0, 0.5).withNormal(at.normal, at.uv, 3.0);"),
+            "look.slang:6: no overload for 'withNormal' applicable to arguments of type (float3, float2, float); it is `Material withNormal(SpreadNormal n)` or `Material withNormal(float3 direction, float spread = 0.0)`\n");
+  EXPECT_EQ(why("const float3 a = clamp(at.base);" + end), "look.slang:6: not enough arguments to call (got 1, expected 3); it is `clamp<float, 3>(float3, float3, float3) -> float3`\n");
+  EXPECT_EQ(why("const float3 a = lerp(at.base, float2(1.0), 0.5);" + end), "look.slang:6: no overload for 'lerp' applicable to arguments of type (float3, float2, float)\n");
+  EXPECT_EQ(why("const float3x3 m = 1.0; const float3 a = m * at.normal;" + end), "look.slang:6: no overload for '*' applicable to arguments of type (float3x3, float3); a product with a matrix is mul(a, b)\n");
+  // One type where another is wanted, and what a type has not or keeps.
+  EXPECT_EQ(why("const float3 n = " + normal + ";" + end), "look.slang:6: expected an expression of type 'float3', got 'SpreadNormal'" + spread);
+  EXPECT_EQ(why("return at.base;"), "look.slang:6: expected an expression of type 'Material', got 'float3'; a Material is made by metalRough(float3 base, float metal, float roughness)\n");
+  EXPECT_EQ(why("return metalRough(at.sample(p.s, p.t).xyz, 0.0, 0.5);"), "look.slang:6: expected an expression of type 'Tex2D', got 'Sampler'\nlook.slang:6: expected an expression of type 'Sampler', got 'Tex2D'\n");
+  EXPECT_EQ(why("return metalRough(at.base, 0.0, 0.5).withGlow(1.0);"), "look.slang:6: 'withGlow' is not a member of 'Material'" + look);
+  const std::string has = why("return metalRough(at.colour, 0.0, 0.5);");
+  EXPECT_TRUE(has.starts_with("look.slang:6: 'colour' is not a member of 'MaterialPoint'; a MaterialPoint has float3 position, positionX, positionY, ")) << has;
+  EXPECT_NE(has.find("float4 color, colorX, colorY"), has.npos);
+  EXPECT_EQ(has.find("tangent,"), has.npos) << "what is there for the engine";
+  EXPECT_EQ(why("Material m = metalRough(at.base, 0.0, 0.5); m.roughness = 0.2; return m;"), "look.slang:6: 'roughness' is not accessible from the current context" + look);
+  EXPECT_NE(why("return metalRough(p.t.Sample(p.s, at.uv).xyz, 0.0, 0.5);").find("look.slang:6: takes a derivative"), std::string::npos);
+  // Of what the compiler gives no place, the nearest that is known.
+  EXPECT_EQ(why("float a[3] = {1.0, 2.0, p.x}; return metalRough(a[5], 0.0, 0.5);"),
+            "look.slang:2: array index '5' is out of bounds for array of size '3'; the compiler names no line of the shader's own for it, so this is the line of its type\n");
+  // An imported file's own fault is told there.
+  EXPECT_NE(compiled_says("import palladion.shader;\nimport noise.cells;\nstatic const float kOne = cell(1.0, 2.0);\n" + effect("return c;")).find("look.slang:3: too many arguments to call (got 2, expected 1); it is `float cell(float2 p)`"), std::string::npos);
+}
+
 TEST(Shaderc, WhetherAMaterialDrawsByItsPlaceIsFoundInItsCode) {
   const auto draws = [](const std::string& text) {
     const auto r = surface(text);
@@ -1041,12 +1073,46 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   EXPECT_EQ(c.kernel, painted_kernel());
   EXPECT_EQ(c.codes.size(), 4u);
   EXPECT_EQ(surface(painted("return shown(1.0);", "0", "float x;", "kAskedOnce"))->compiled->codes.size(), 1u) << "asked once, it has the first alone";
-  EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
+  EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether | (1u << 29));
   EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
   EXPECT_EQ(why(painted("return shown(light.lamps[1].arrives.value);")), "look.slang:2: reads more of light.lamps than its `lamps`, which is 1: the others would be dark\n");
   EXPECT_EQ(why(painted("return shown(1.0);", "5")), "look.slang:2: has `lamps` of 5; a surface names 0 to 4, and the light of the others is in light.together and light.rest\n");
   EXPECT_EQ(why(painted("return shown(at.uv.xyx);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
+}
+
+TEST(Shaderc, OnlyAnAffineAnswerCanUseUnfittedShares) {
+  const auto raw = [](const std::string& body) {
+    const auto r = surface(painted(body, "3"));
+    EXPECT_EQ(said(r->compiled->messages), "") << body;
+    return (r->compiled->reads & (1u << 29)) != 0;
+  };
+  EXPECT_TRUE(raw(R"(
+        float3 sum = light.around + light.rest;
+        [ForceUnroll] for (int i = 0; i < 3; ++i) {
+            const ArrivingLamp l = light.lamps[i];
+            sum += l.light * l.arrives.value * saturate(dot(at.normal, l.toLamp)) * p.x;
+        }
+        return asLight(sum * p.x + light.open.value * at.base);)"));
+  EXPECT_FALSE(raw("return shown(step(0.4, light.lamps[0].arrives.value));"));
+  EXPECT_FALSE(raw("return shown(step(0.4, at.own.x) * light.lamps[0].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(floor(2.0 * frac(at.own.x)) * light.lamps[0].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(float(int(at.position.y) & 1) * light.lamps[0].arrives.value);"));
+  const auto filtered = surface(painted(R"(
+        MaterialPoint w = at;
+        w.uv = 1.0 - abs(1.0 - 2.0 * frac(at.position.xy));
+        w.uvX = at.positionX.xy;
+        w.uvY = at.positionY.xy;
+        return asLight(w.sample(p.t, p.s).rgb * light.lamps[0].arrives.value);)", "1", "Tex2D t; Sampler s;"));
+  ASSERT_EQ(said(filtered->compiled->messages), "");
+  EXPECT_NE(filtered->compiled->reads & (1u << 29), 0u);
+  EXPECT_FALSE(raw("return shown(at.own.x > 0.4 ? light.open.value : 0.0);"));
+  EXPECT_FALSE(raw("return shown(step(light.open, 0.4, 0.01));"));
+  EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.value * light.lamps[1].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(p.x / (1.0 + light.open.value));"));
+  EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.slope.x);"));
+  EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.value > 0.5 ? p.x : 0.0);"));
+  EXPECT_FALSE(raw("return shown(saturate(light.together.value));"));
 }
 
 TEST(Shaderc, APlanetsNormalIsNoFault) {  // a surface has a point at its middle as good as never
@@ -1099,6 +1165,44 @@ TEST(Shaderc, APaintedSurfaceMaySayWhereItsLightIsAsked) {
   EXPECT_TRUE(surface(strokes(middle, "0", "IPaintedSurface"))->compiled->places.empty());  // one that only has such a function
   EXPECT_EQ(said(surface(strokes("        return { at.uv.xyx, at.normal, 0.0 };"))->compiled->messages), "look.slang:2: reads the point's uv in `place`, and its `reads` is without kReadsUv: it would be 0\n");
   EXPECT_NE(said(surface(strokes("        return { at.position, at.normal, 0.0 };"))->compiled->messages).find("look.slang:6: "), std::string::npos);
+}
+
+// What a ray asks of it: a kernel of its own, with the opacity's code and no other's, and only of a type that can let something through.
+TEST(Shaderc, AnOpacityIsAskedAloneOfWhatCanLetSomethingThrough) {
+  const auto leaf = [](const std::string& more) {
+    return "import palladion.shader;\nstruct E : ISurfaceMaterial {\n    struct Params { Tex2D image; Tex2D colours; Sampler s; float x; };\n    static const uint reads = kReadsUv;\n"
+           "    static Material eval(Params p, MaterialPoint at) {\n        const float share = at.sample(p.image, p.s).x;\n"
+           "        return metalRough(at.sample(p.colours, p.s).xyz * saturate(at.noise(float3(4.0))), 0.0, saturate(p.x))" + more + ";\n    }\n};\n";
+  };
+  const auto r = surface(leaf(".withOpacity(share)"), true);
+  ASSERT_TRUE(r->compiled);
+  const wire::CompiledT& c = *r->compiled;
+  ASSERT_EQ(said(c.messages), "");
+  ASSERT_EQ(c.opacities.size(), 2u);
+  EXPECT_FALSE(c.opacities[0]->metal);
+  EXPECT_TRUE(c.opacities[1]->metal);
+  EXPECT_TRUE(valid(c.opacities[0]->code));
+  const auto reads = [](const wire::CodeT& code) {
+    std::vector<std::uint32_t> words(code.code.size() / 4);
+    std::memcpy(words.data(), code.code.data(), words.size() * 4);
+    Fault why;
+    const auto m = parse(words, why, true);
+    EXPECT_TRUE(m) << why.what;
+    return !m ? 0 : std::ranges::count_if(m->instructions, [](const Instruction& i) { return i.op == 88; });  // OpImageSampleExplicitLod
+  };
+  EXPECT_EQ(reads(*c.opacities[0]), 1);
+  EXPECT_EQ(reads(*c.codes[0]), 2);
+  EXPECT_LT(c.opacities[0]->code.size(), c.codes[0]->code.size() / 2);
+  EXPECT_TRUE(surface(leaf(""), true)->compiled->opacities.empty());
+
+  // A painted one is asked with no light, and one whose opacity goes by it is told.
+  const auto plain = surface(painted("return shown(light.lamps[0].lit.value).withOpacity(p.x);"), true), lit = surface(painted("return shown(p.x).withOpacity(light.open.value);"), true);
+  EXPECT_EQ(said(plain->compiled->messages), "");
+  EXPECT_EQ(plain->compiled->opacities.size(), 2u);
+  EXPECT_TRUE(valid(plain->compiled->opacities.at(0)->code));
+  EXPECT_NE(said(lit->compiled->messages).find("has an opacity that hangs on the light"), std::string::npos);
+  EXPECT_FALSE(lit->compiled->messages.at(0)->error);
+  EXPECT_EQ(lit->compiled->opacities.size(), 2u);
 }
 
 TEST(Shaderc, WhereLightIsAskedIsTriedToo) {

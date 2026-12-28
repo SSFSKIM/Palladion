@@ -10,7 +10,7 @@ from PIL import Image
 
 from palladion_materializer import recipes
 from palladion_materializer.formats.recipes import DEFAULT
-from palladion_materializer.recipes import likeness
+from palladion_materializer.recipes import light, likeness
 from palladion_materializer.recipes.bake import covered, opened
 from palladion_materializer.recipes.colour import lab, linear, table
 from palladion_materializer.recipes.glb import Glb
@@ -63,7 +63,7 @@ def picture(solid, colour, lamp=None):
     return out.reshape(500, 640, 3)
 
 
-def laid_on(folder, solid, worn, seen, rough=230, metal=0):
+def laid_on(folder, solid, worn, seen, rough=230, metal=0, unlit=None):
     """The recipe's result: what it says of the picture, the colour of each triangle's middle, and where that is."""
     p, f, uv = solid
     folder.mkdir(exist_ok=True)
@@ -71,9 +71,13 @@ def laid_on(folder, solid, worn, seen, rough=230, metal=0):
     source = file(folder / "in.glb", {"points": p, "faces": f, "uv": uv, "material": 0}, pictures=[worn, matter], materials=[
         {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 1}}}])
     (folder / "seen.png").write_bytes(png(seen))
+    inputs = [["mesh", str(source)], ["picture", str(folder / "seen.png")]]
+    if unlit is not None:
+        (folder / "unlit.png").write_bytes(png(unlit))
+        inputs.append(["unlit", str(folder / "unlit.png")])
     form = {**FORM, "limits": {"triangles": 60000, "picture": 1024}}
     (folder / "job.json").write_text(json.dumps({"recipe": {"name": "thing", "version": DEFAULT["thing"].version, "parameters": {}}, "form": form,
-                                                 "inputs": [["mesh", str(source)], ["picture", str(folder / "seen.png")]]}))
+                                                 "inputs": inputs}))
     done = recipes.run(folder)
     assert done["ok"], done
     assert "couldn't" not in done["tools"]["picture"], done
@@ -121,6 +125,37 @@ def test_a_lamp_that_is_mirrored_in_enamel_is_not_painted_on_it(tmp_path, solid,
     under = (np.hypot(at[:, 0] - lamp[0], at[:, 1] - lamp[1]) < .03) & (at[:, 2] > 0)
     assert under.sum() > 5 and (off(c[under], np.full((under.sum(), 3), 255.0)) < 5) == stays
     assert stays or off(c[under], coloured(TRUE, at[under])) < 12
+
+
+def test_the_light_of_a_picture_goes_and_what_is_coloured_stays(tmp_path, solid):
+    """A picture without light is right about where light lies, and wrong about how light a thing is and about an eye that shines."""
+    eye, middle = (.05, .1, .05), .75
+    at_eye = lambda p, wide: (np.hypot(p[:, 0] - eye[0], p[:, 1] - eye[1]) < wide) & (p[:, 2] > 0)  # noqa: E731
+    lit = picture(solid, lambda p: np.where(at_eye(p, eye[2])[:, None], (40, 70, 170), coloured(TRUE, p) * np.clip(middle + 1.6 * p[:, :1], .4, 1.3)))
+    dark = picture(solid, lambda p: coloured(TRUE, p, spot=eye) * .5)
+    worn = coat(solid, lambda p: coloured(SHIFTED, p))
+    (as_lit, was, at), (said, c, _), (other, kept, _) = (laid_on(tmp_path / str(i), solid, worn, lit, unlit=u) for i, u in enumerate((None, dark, dark[:, ::-1])))
+    front = (at[:, 2] > .15) & (np.abs(at[:, 1]) > .05) & ~at_eye(at, .09)
+    true = coloured(TRUE, at) * middle
+    slope = lambda x: abs(np.polyfit(at[front, 0], (lab(x / 255) - lab(true / 255))[front, 0], 1)[0])  # noqa: E731
+    assert slope(c) < .1 * slope(was) and off(c[front], true[front]) < 4 and "taken out of the picture" in said, said
+    iris = at_eye(at, .03)
+    assert iris.sum() > 5 and np.median(lab(c[iris] / 255)[:, 2]) < -25
+    assert "shows something else" in other and (kept == was).all() and "light" not in as_lit
+
+
+def test_a_ground_that_says_nothing_of_the_light_is_taken_for_white(monkeypatch):
+    y, x = np.mgrid[:60, :80] / 60
+    own = np.stack([.5 + .2 * np.sin(9 * x), .3 + .1 * y, .2 + 0 * x], -1)
+    seen, its, smooth = own * (.5 + .4 * x[..., None]), np.ones(x.shape, bool), np.zeros(x.shape)
+    iris = (x - .7) ** 2 + (y - .5) ** 2 < .02
+    own[iris], seen[iris] = .15, (.3, .4, .8)  # a colour that is to come back
+    seen = lab(seen)
+    of = lambda *ground: light.out_of(seen, lab(own), its, smooth, lab(np.array(ground, float)))  # noqa: E731
+    for dark in ((0, 0, 0), (0, .02, .1), (0, .2, .9)):
+        assert np.abs(of(*dark) - of(.8, .8, .8)).max() < 1e-6
+    assert np.abs(of(.85, .8, .7) - of(.8, .8, .8)).max() > .01  # a lamp's own hue counts
+    assert (light.out_of(seen, lab(own), its, smooth, np.full(3, np.nan)) == seen).all() and light.same(seen, seen, ~its) == 0
 
 
 def test_dark_hair_behind_takes_no_hue_from_the_blue_coat_that_a_generator_paints_as_dark(tmp_path, solid):

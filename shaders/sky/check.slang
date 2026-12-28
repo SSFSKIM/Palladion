@@ -21,10 +21,10 @@ float4 many(uint n, uint2 px, uint k) {  // evenly over four dimensions, set asi
 float seenAt(float3 from, float3 way, float end, inout float blocks) {
     float seen = 1.0;
     RayQuery<RAY_FLAG_CULL_OPAQUE> q;
-    q.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, end));
+    q.TraceRayInline(g.scene, RAY_FLAG_NONE, given()->mask, rayOf(from, way, end));
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE || q.CandidateTriangleRayT() >= end) continue;
-        const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), q.CandidateTriangleRayT());
+        const uint take = q.candidateTakes(uint64_t(given()), wordOf(q.candidateDraw()), kApart * q.CandidateTriangleRayT());
         if (take >= kTakesAll) blocks = min(blocks, q.CandidateTriangleRayT());
         else seen *= exp2(-float(take) / 1048576.0);
     }
@@ -33,14 +33,14 @@ float seenAt(float3 from, float3 way, float end, inout float blocks) {
 #endif
 float loses(float t, float reach) { return t < .7 * reach ? 1.0 - t / (2.0 * reach) : max(.65 * (16.0 / 13.0 * reach - t) / ((16.0 / 13.0 - .7) * reach), 0.0); }
 float2 gets(float3 from, float3 way) {
-    const float reach = g.frame->reach;
+    const float reach = given()->reach;
     float far = 1e9;
 #ifdef GLASS
     RayQuery<RAY_FLAG_CULL_NON_OPAQUE> solid;
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> solid;
 #endif
-    solid.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, 1e6));
+    solid.TraceRayInline(g.scene, RAY_FLAG_NONE, given()->mask, rayOf(from, way, 1e6));
     solid.Proceed();
     if (solid.CommittedStatus() == COMMITTED_TRIANGLE_HIT) far = solid.CommittedRayT();
     float seen = 1.0, lost = 0.0;
@@ -49,11 +49,11 @@ float2 gets(float3 from, float3 way) {
     float none = 1e9;
     seen = seenAt(from, way, min(far, 1e6), none);
     RayQuery<RAY_FLAG_CULL_OPAQUE> thin;
-    thin.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, min(far, 1.25 * reach)));
+    thin.TraceRayInline(g.scene, RAY_FLAG_NONE, given()->mask, rayOf(from, way, min(far, 1.25 * reach)));
     while (thin.Proceed()) {
         if (thin.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         const float t = thin.CandidateTriangleRayT();
-        const uint take = takes(thin.CandidateInstanceID() + thin.CandidateGeometryIndex(), thin.CandidatePrimitiveIndex(), thin.CandidateTriangleBarycentrics(), thin.CandidateObjectRayOrigin() + t * thin.CandidateObjectRayDirection(), thin.CandidateObjectToWorld3x4(), t);
+        const uint take = thin.candidateTakes(uint64_t(given()), wordOf(thin.candidateDraw()), kApart * t);
         if (t < min(far, 1.25 * reach) && take != 0u) lost += seenAt(from, way, t, none) * (1.0 - exp2(-float(take) / 1048576.0)) * loses(t, reach);
     }
 #endif

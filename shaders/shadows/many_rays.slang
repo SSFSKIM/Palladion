@@ -43,12 +43,31 @@ struct Push {
     DescriptorHandle<Texture2D<uint>> more;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
+#ifdef SHADED  // csSort, csRest and csOwn once more, where shaders say what some things let by (rays/asks.slang)
+ShadowFrame* frame() { return (ShadowFrame*)((RayAsks*)g.frame)->values; }
+bool writes() { return writesAsks(); }
+void begins() { sAsks = (RayAsks*)g.frame; }
+uint askerOf(int2 p, uint index) { return index == kFirstSurface ? uint(p.y) * frame()->camera.width + uint(p.x) : frame()->camera.width * frame()->camera.height + index; }
+bool waits() { return writesAsks() && sWaits; }
+void waits(bool v) { sWaits = v; }
+void sceneOf(uint set) { sScene = set; }
+#else
+ShadowFrame* frame() { return g.frame; }
+bool writes() { return false; }
+void begins() {}
+uint askerOf(int2, uint) { return 0u; }
+void asking(uint, uint, uint, uint, uint) {}
+bool waits() { return false; }
+void waits(bool) {}
+void sceneOf(uint) {}
+#endif
 #ifdef MOVES
 uint* copies() { return g.scenes->copied; }
 #endif
 
 // The head of `work`: how many surfaces ask for themselves and how many of those are taken; the most of `rest` that a pixel
 // names; how many asked for a ManyAlone; and what there was room for of the three. Then what was asked, for who measures.
+static const uint kTakenBefore = 0u;  // as kTaken, while what the rays go through is written (rays/asks.slang)
 static const uint kOwnMany = 7u, kTaken = 8u, kRestMost = 9u, kAlones = 10u, kGivenOwn = 11u, kGivenRest = 12u, kGivenAlone = 13u, kAskedSlots = 14u, kAskedRays = 15u, kWorkHead = 16u;
 // Of a surface that asks for itself, two words: its pixel; and its number there, 2 bits, along which way it goes on to share,
 // 2, whether it has none of the tile's slots and asks all lamps, 1, and for each slot by how many rays it asks, 3 bits (raysOf).
@@ -67,12 +86,12 @@ float needOf(float gives, float there) {
 uint stepsFor(float rays, uint most) { return rays < .7 ? 0u : min(uint(1.5 + log2(max(rays, 1.0))), most); }
 
 uint* part(uint bytes) { return (uint*)(uint64_t(g.work) + uint64_t(bytes)); }
-uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
+uint2 size() { return uint2(frame()->camera.width, frame()->camera.height); }
 uint2 tilesOf() { return (size() + 7u) / 8u; }
 uint2 blocksOf() { return tilesOf() * 2u; }
 uint tileIndex(uint2 t) { return t.y * tilesOf().x + t.x; }
 uint blockIndex(int2 b) { return uint(b.y) * blocksOf().x + uint(b.x); }
-uint* blockAt(int2 b) { return (uint*)(uint64_t(g.tables) + uint64_t(manyOf(g.frame)->blocks)) + kLampBlockWords * blockIndex(b); }
+uint* blockAt(int2 b) { return (uint*)(uint64_t(g.tables) + uint64_t(manyOf(frame())->blocks)) + kLampBlockWords * blockIndex(b); }
 uint4 read4(uint2 handle, int2 p) { return DescriptorHandle<Texture2D<uint4>>(handle).Load(int3(p, 0)); }
 void write4(uint2 handle, int2 p, uint4 v) { DescriptorHandle<RWTexture2D<uint4>>(handle).Store(p, v); }
 uint2 read2(uint2 handle, int2 p) { return DescriptorHandle<Texture2D<uint2>>(handle).Load(int3(p, 0)); }
@@ -101,8 +120,8 @@ Surface surfaceIn(Pixel x, int2 p, uint k) {
 }
 // What is kept for a surface: a texel for its pixel's first, for another a record; past the room, nothing. Of the others
 // `spare` has four words each: the light between the filter's passes, and the heft.
-bool roomFor(uint index) { return index < g.frame->room; }
-uint* spareOf(uint index) { return part(manyOf(g.frame)->spare) + 4u * index; }
+bool roomFor(uint index) { return index < frame()->room; }
+uint* spareOf(uint index) { return part(manyOf(frame())->spare) + 4u * index; }
 uint2 lightAt(int2 p, uint index) { return index == kFirstSurface ? read2(g.light, p) : roomFor(index) ? g.rest[index] : 0u; }
 uint2 ownLight(int2 p, uint index) { return index == kFirstSurface ? readBack2(g.light, p) : roomFor(index) ? g.rest[index] : 0u; }
 void keepLight(int2 p, uint index, uint2 v) {
@@ -153,7 +172,7 @@ uint turnOf(uint2 t) { return (t.x & 1u) | (t.y & 1u) << 1 | (t.x >> 1 & 1u) << 
 
 // Rays by the frame's kinds: which scenes a lamp's meet.
 void askOf<let near : bool>(uint lamp, Spot spot, Skin skin, CastPoint a, inout Asked o) {
-    ShadowFrame* f = g.frame;
+    ShadowFrame* f = frame();
     ManyLamps* m = manyOf(f);
     const ManyGives gives = givesOf(f, lamp);
     const uint set = gives.set;
@@ -162,6 +181,7 @@ void askOf<let near : bool>(uint lamp, Spot spot, Skin skin, CastPoint a, inout 
         o.arrived += 1.0, o.sent += 1.0, o.shone += .5, o.shines += .5;
         return;
     }
+    sceneOf(set);
     ask<Asks::Both, near>(g.scenes->solid[set], g.scenes->glass[set], f, lamp, spot, a, o);
 }
 
@@ -187,7 +207,8 @@ float pixelOf(Spot s) { return sqrt(min(dot(s.across, s.across), dot(s.down, s.d
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csSort(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
-    ShadowFrame* f = g.frame;
+    begins();
+    ShadowFrame* f = frame();
     ManyLamps* m = manyOf(f);
     if (at < 3u) gLow[at] = 0x7fffffff, gHigh[at] = int(0x80000000);
     if (at < 6u) gHas[at] = 0u;
@@ -298,6 +319,7 @@ void csSort(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
             if (!gives) continue;
             Asked o = {};
             const uint share = shareOf(id.xy) ^ turnOf(group.xy);
+            asking(askerOf(p, s.index), 0u, 1u, 0u, 1u);
             askOf<false>(pick, spot, skin, pointFor(f, pick, spot, pointOf(share, firstOf(share, 2u))), o);
             if (o.sent <= 0.0) continue;
             const float v = o.arrived / o.sent;
@@ -315,6 +337,7 @@ void csSort(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
     uint2 active = 0u;
     if (at == 0u) for (uint l = 0; l < f->lamps; ++l) if (gCan[l] > 0.0) active |= lampBit(l);
     GroupMemoryBarrierWithGroupSync();
+    if (writes()) return;
     if (at == 0u) {
         stake[64] = asuint(max(max(max(gSum[0], gSum[1]), max(gSum[2], gSum[3])), max(gHas[4] != 0u ? gSum[4] : 0.0, gHas[5] != 0u ? gSum[5] : 0.0)));
         ManyTile t = {};
@@ -346,7 +369,7 @@ groupshared float gPart[64], gStake[64], gDoubt[64], gThere;
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csNeed(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
-    ShadowFrame* f = g.frame;
+    ShadowFrame* f = frame();
     const uint2 tile = group.xy;
     if (any(tile >= tilesOf())) return;
     ManyTile* out_ = g.tables + tileIndex(tile);
@@ -461,7 +484,7 @@ void csBlocks(uint3 id : SV_DispatchThreadID) {
     for (uint c = 0; c < 9; ++c) lamps |= g.tables[tileIndex(uint2(clamp(b / 2 + int2(c % 3u, c / 3u) - 1, 0, int2(tilesOf()) - 1)))].part;
     const uint2 seen = uint2(block[0], block[1]);
     if (any(lamps != 0u) && seen.y >> 28 != 15u) {
-        const SurfaceCamera camera = g.frame->camera;
+        const SurfaceCamera camera = frame()->camera;
         const float3 at = blockPoint(camera, b, seen), normal = fromOctahedral(seen.y & 0xfffffffu, 14);
         const float3 flat = fromOctahedral(g.k.Load(int3(b * 4 + int2(seen.y >> 28 & 3u, seen.y >> 30), 0)).y, 14);
         const float pixel = 3.0 * (camera.perspective != 0.0 ? camera.pixel * asfloat(seen.x) : camera.pixel);
@@ -488,9 +511,9 @@ bool opensOwn(uint o) { return (o & (o < 32768u ? 63u : 255u)) == 0u; }
 void listOwn(uint2 p, uint what) {
     uint o;
     InterlockedAdd(g.work[kOwnMany], 1u, o);
-    if (o >= g.frame->list) return;
+    if (o >= frame()->list) return;
     if (opensOwn(o)) InterlockedAdd(g.owns[0], 1u);
-    uint* own = part(manyOf(g.frame)->lists) + 2u * o;
+    uint* own = part(manyOf(frame())->lists) + 2u * o;
     own[0] = p.x | p.y << 16, own[1] = what;
 }
 [shader("compute")]
@@ -501,7 +524,7 @@ void csPlain(uint3 id : SV_DispatchThreadID) {
     const Pixel x = pixelAt(p);
     const ManyTile t = g.tables[tileIndex(id.xy / 8u)];
     const bool lit = any((t.open | t.part | t.slots) != 0u);
-    ShadowFrame* f = g.frame;
+    ShadowFrame* f = frame();
     if (x.count == 0u) keepLight(p, kFirstSurface, 0u);
     for (uint k = 0; k < x.count; ++k) {
         const Surface s = surfaceIn(x, p, k);
@@ -535,13 +558,13 @@ uint drawn(uint2 rest, Skin skin, float to) {
     uint2 those = rest;
     while (any(those != 0u)) {
         const uint l = nextLamp(those);
-        all += mayGive(g.frame, l, castLamp(g.frame, kMoments / 2u, l), skin);
+        all += mayGive(frame(), l, castLamp(frame(), kMoments / 2u, l), skin);
     }
     if (all <= 0.0) return 64u;
     uint found = 64u;
     while (any(rest != 0u)) {
         const uint l = nextLamp(rest);
-        const float w = mayGive(g.frame, l, castLamp(g.frame, kMoments / 2u, l), skin);
+        const float w = mayGive(frame(), l, castLamp(frame(), kMoments / 2u, l), skin);
         if (w <= 0.0) continue;
         run += w, found = l;
         if (run > to * all) break;
@@ -556,11 +579,11 @@ float givesIn(Slots slots, uint k, Skin skin) {
         uint2 rest = slots.rest;
         while (any(rest != 0u)) {
             const uint l = nextLamp(rest);
-            v += mayGive(g.frame, l, castLamp(g.frame, kMoments / 2u, l), skin);
+            v += mayGive(frame(), l, castLamp(frame(), kMoments / 2u, l), skin);
         }
     } else if (slotLamp(slots.names, k) != 0u) {
         const uint l = slots.lamp(k), part = slots.part(k);
-        const float2 o = partsOf(g.frame, l, castLamp(g.frame, kMoments / 2u, l), skin);
+        const float2 o = partsOf(frame(), l, castLamp(frame(), kMoments / 2u, l), skin);
         v = part == 0u ? o.x + o.y : part == 1u ? o.x : o.y;
     }
     return v;
@@ -568,7 +591,7 @@ float givesIn(Slots slots, uint k, Skin skin) {
 // What part of a lamp's points counts for what a surface has of a slot: its lobe may see little of a wide lamp at once.
 float countsIn(Slots slots, uint k, Skin skin) {
     if (slots.shared(k) || slots.part(k) != 2u) return 1.0;
-    const CastLamp l = castLamp(g.frame, kMoments / 2u, slots.lamp(k));
+    const CastLamp l = castLamp(frame(), kMoments / 2u, slots.lamp(k));
     const float3 to = l.at - skin.at;
     const float size = max(l.halfU, l.halfV) * (l.kind == kCastSun ? 1.0 : rsqrt(max(dot(to, to), 1e-30))), sees = 2.0 * skin.width / max(size, 1e-9);
     return clamp(sees * sees, .1, 1.0);
@@ -576,6 +599,7 @@ float countsIn(Slots slots, uint k, Skin skin) {
 groupshared float gNear[64][6], gMet[64][6], gWide[64][6], gLowest[64][6], gHighest[64][6];
 groupshared float2 gFound[64][4][6];  // of a pixel's surfaces: what arrived, of what
 groupshared uint gNeeds[6], gAnswers;  // the last: some surface answers light by colours of its own, under whose steps unevenness shows
+groupshared uint gWaits;  // of each slot, whether a ray of the tile's has gone through something that isn't known yet
 static const float kWide = 8.0;
 // The filter's weights one to four pixels off; the middle's is 2. Whatever the width they are of windows that hold as much of
 // each fourth pixel as of any other, and rather sloped than even: a pixel that enters at one side as another with the same points
@@ -600,7 +624,7 @@ float partOf(CastLamp l, float3 at, float3 way) {
 // What a ray of a slot counts beside, which must turn slowly from pixel to pixel.
 float evenOf(Slots slots, uint j, Skin skin) {
     if (slots.shared(j)) return 1.0;
-    const CastLamp l = castLamp(g.frame, kMoments / 2u, slots.lamp(j));
+    const CastLamp l = castLamp(frame(), kMoments / 2u, slots.lamp(j));
     const uint part = slots.part(j);
     float2 lobe = sends(skin, skin.normal, 1.0);
     if (part == 2u) {
@@ -613,7 +637,8 @@ float evenOf(Slots slots, uint j, Skin skin) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
-    ShadowFrame* f = g.frame;
+    begins();
+    ShadowFrame* f = frame();
     const uint where = g.work[kWorkHead + group.x];
     const uint2 tile = uint2(where & 0xffffu, where >> 16), id = tile * 8u + lane.xy;
     const int2 p = int2(id);
@@ -624,7 +649,9 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
     GroupMemoryBarrierWithGroupSync();
     Pixel x = {};
     if (all(id < size())) x = pixelAt(p);
-    if (at == 0u) InterlockedAdd(g.work[kAskedSlots], slots.many);
+    if (at == 0u && !writes()) InterlockedAdd(g.work[kAskedSlots], slots.many);
+    if (at == 0u) gWaits = 0u;
+    const uint most = 8u * f->rays;
     const uint share = shareOf(id);
     // Two rays, or four where an edge's window holds few pixels: a third and fourth after the tile has said so.
     for (uint k = 0; k < min(x.count, 4u); ++k) for (uint j = 0; j < slots.many; ++j) gFound[at][k][j] = 0.0;
@@ -647,7 +674,9 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                 const uint from = turn == 0u ? 0u : few, rays = turn == 0u ? few : gNeeds[j];
                 if (from >= rays) continue;
                 Asked o = {};
+                waits(false);
                 for (uint t = from; t < rays; ++t) {
+                    asking(askerOf(p, s.index), j, kSlots, t, most);
                     const uint place = pointOf(share, t ^ firstOf(share, 2u));
                     if (shared) lamp = drawn(slots.rest, skin, frac(float(t) * .618034 + bayer(id)));
                     if (lamp >= 64u) break;
@@ -656,6 +685,7 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                     // Of lamps drawn by what they give, each ray counts alike.
                     if (shared && o.sent > sentBefore) o.arrived = arrivedBefore + (o.arrived - arrivedBefore) / (o.sent - sentBefore), o.sent = sentBefore + 1.0;
                 }
+                if (waits()) InterlockedOr(gWaits, 1u << j);
                 const bool two = j + 1u < kSlots && slots.part(j) == 1u;
                 const float2 all_ = float2(o.arrived, o.sent), shine = float2(o.shone, o.shines);
                 gFound[at][k][j] += two ? max(all_ - shine, 0.0) : all_;
@@ -677,11 +707,12 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
         GroupMemoryBarrierWithGroupSync();
         // Two for each, and as many more as the neediest of the tile's asks for, a power of two of them.
         if (turn == 0u && at < 6u) {
-            const uint most = 8u * f->rays, wanted = clamp((gNeeds[at] + 15u) / 16u, gAnswers != 0u ? kEach : few, most);
-            gNeeds[at] = min(1u << firstbithigh(2u * wanted - 1u), most);
+            const uint wanted = clamp((gNeeds[at] + 15u) / 16u, gAnswers != 0u ? kEach : few, most);
+            gNeeds[at] = (gWaits >> at & 1u) != 0u ? most : min(1u << firstbithigh(2u * wanted - 1u), most);  // of what isn't known yet, as many as it can come to
         }
         GroupMemoryBarrierWithGroupSync();
     }
+    if (writes()) return;
     [loop] for (uint k = 0; k < min(x.count, 4u); ++k) {
         const Surface s = surfaceIn(x, p, k);
         if (!s.lit || ownLight(p, s.index).y >= kAlone) continue;
@@ -774,7 +805,7 @@ Widths widthsNear(int2 p, Slots mine) {
     const int2 corner = (p - 2) >> 2, last = int2(blocksOf()) - 1;
     float sum[6], heard[6];
     [ForceUnroll] for (uint k = 0; k < kSlots; ++k) sum[k] = heard[k] = 0.0;
-    uint* edges = part(manyOf(g.frame)->edges);
+    uint* edges = part(manyOf(frame())->edges);
     for (uint c = 0; c < 4; ++c) {
         const int2 q = clamp(corner + int2(c & 1u, c >> 1), 0, last);
         const uint2 t = uint2(q) / 2u;
@@ -799,7 +830,7 @@ Widths widthsNear(int2 p, Slots mine) {
 }
 uint wideAbout(int2 p, Slots mine) {
     uint o = 0u;
-    uint* edges = part(manyOf(g.frame)->edges);
+    uint* edges = part(manyOf(frame())->edges);
     for (uint b = 0; b < 9; ++b) {
         const int2 q = clamp((p >> 2) + int2(b % 3u, b / 3u) - 1, 0, int2(blocksOf()) - 1);
         const uint2 t = uint2(q) / 2u;
@@ -819,10 +850,10 @@ struct Plane {
 };
 float along(Plane m, float2 px, float depth) {
     const float aside = m.x * px.x + m.y * px.y;
-    return g.frame->camera.perspective != 0.0 ? depth * (m.ahead + aside) : depth * m.ahead + aside;
+    return frame()->camera.perspective != 0.0 ? depth * (m.ahead + aside) : depth * m.ahead + aside;
 }
 Plane planeOf(uint2 p, uint2 key) {
-    const SurfaceCamera c = g.frame->camera;
+    const SurfaceCamera c = frame()->camera;
     const float2 px = float2(p) + .5;
     Plane m;
     m.flat = fromOctahedral(key.y, 14);
@@ -860,7 +891,7 @@ static const uint kCalm = 16u;
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
-    ShadowFrame* f = g.frame;
+    ShadowFrame* f = frame();
     const uint where = g.work[kWorkHead + group.x];
     const uint2 id = uint2(where & 0xffffu, where >> 16) * 8u + lane.xy;
     if (any(id >= size())) return;
@@ -977,7 +1008,7 @@ Slots chosen(uint2 lamps, Skin skin, out uint steps) {
     float all = 0.0;
     while (any(lamps != 0u)) {
         uint l = nextLamp(lamps);
-        float w = mayGive(g.frame, l, castLamp(g.frame, kMoments / 2u, l), skin);
+        float w = mayGive(frame(), l, castLamp(frame(), kMoments / 2u, l), skin);
         if (w <= 0.0) continue;
         all += w;
         [ForceUnroll] for (uint k = 0; k < kLastSlot; ++k) if (w > weigh[k]) {
@@ -991,11 +1022,12 @@ Slots chosen(uint2 lamps, Skin skin, out uint steps) {
     }
     [ForceUnroll] for (uint k = 0; k < kLastSlot; ++k) if (name[k] != 0u) o.names[k / 3u] |= name[k] << (10u * (k % 3u)), o.many = k + 1u;
     if (any(o.rest != 0u)) o.many = kSlots;
-    // It knows of no light but these, so it takes half of theirs for what is there; and where they are asked not at all it is all of it.
+    // It knows of no light but these, so it takes half of theirs for what is there. Each is asked by one ray at the least: what arrives of a weak one
+    // shows where the strong ones are hidden, and to take it for all is a point of light on every thin thing in the dark.
     float some = 0.0;
     steps = 0u;
-    [ForceUnroll] for (uint k = 0; k < kLastSlot; ++k) if (name[k] != 0u) steps |= stepsFor(needOf(weigh[k], .5 * all), 5u) << (3u * k), some += weigh[k];
-    if (any(o.rest != 0u)) steps |= stepsFor(needOf(all - some, .5 * all), 5u) << (3u * kLastSlot);
+    [ForceUnroll] for (uint k = 0; k < kLastSlot; ++k) if (name[k] != 0u) steps |= max(stepsFor(needOf(weigh[k], .5 * all), 5u), 1u) << (3u * k), some += weigh[k];
+    if (any(o.rest != 0u)) steps |= max(stepsFor(needOf(all - some, .5 * all), 5u), 1u) << (3u * kLastSlot);
     return o;
 }
 uint keptHeft(int2 p, uint index) { return index == kFirstSurface ? DescriptorHandle<RWTexture2D<uint>>(g.heft).Load(p) : roomFor(index) ? spareOf(index)[2] : 0u; }
@@ -1005,7 +1037,7 @@ uint keptHeft(int2 p, uint index) { return index == kFirstSurface ? DescriptorHa
 void put(Slots slots, uint j, Skin skin, float2 found, uint asked, bool all_, bool along, inout uint2 light, inout uint hefts) {
     float v = found.y > 0.0 ? found.x / found.y : 0.0;
     if (!all_) {
-        const float one = float(g.frame->rays) * evenOf(slots, j, skin), had = asked < 8u && !along ? heftIn(hefts, j) * one : 0.0, sum = had + found.y;
+        const float one = float(frame()->rays) * evenOf(slots, j, skin), had = asked < 8u && !along ? heftIn(hefts, j) * one : 0.0, sum = had + found.y;
         if (sum > 0.0) v = (shareIn(light, j) * had + found.x) / sum;
         hefts = hefts & ~(31u << (5u * j)) | kAsked << (5u * j);
     }
@@ -1014,12 +1046,13 @@ void put(Slots slots, uint j, Skin skin, float2 found, uint asked, bool all_, bo
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOwn() {
-    ShadowFrame* f = g.frame;
+    begins();
+    ShadowFrame* f = frame();
     ManyLamps* m = manyOf(f);
     const uint many = min(g.work[kOwnMany], f->list);
     uint* owns = part(m->lists);
     int2 p = 0;
-    uint index = 0u, what = 0u, set = 0u, left = 0u, j = 0u, asked = 0u, rays = 0u, pairs = 0u, hefts = 0u;
+    uint index = 0u, what = 0u, set = 0u, left = 0u, j = 0u, asked = 0u, rays = 0u, pairs = 0u, hefts = 0u, asker = 0u;
     Spot spot = {};
     Skin skin = {};
     Slots slots = {};
@@ -1028,7 +1061,8 @@ void csOwn() {
     for (;;) {
         if (left == 0u) {
             uint next;
-            InterlockedAdd(g.work[kTaken], 1u, next);
+            InterlockedAdd(g.work[writes() ? kTakenBefore : kTaken], 1u, next);
+            asker = next;
             if (next >= many) break;
             const uint at = owns[2u * next];
             what = owns[2u * next + 1u];
@@ -1063,11 +1097,13 @@ void csOwn() {
             if (lamp < 64u) {
                 const CastPoint a = pointAt(f, pointsFor(castLamp(f, 0u, lamp)), (16u * set + asked) & (kPoints - 1u), spot);
                 const float sentBefore = o.sent, arrivedBefore = o.arrived;
+                if (asked == 0u) waits(false);
+                asking(asker, j, kSlots, asked, asks);
                 askOf<false>(lamp, spot, skin, a, o);
                 if (shared && o.sent > sentBefore) o.arrived = arrivedBefore + (o.arrived - arrivedBefore) / (o.sent - sentBefore), o.sent = sentBefore + 1.0;
                 ++asked, ++rays;
             } else asked = asks;
-            const bool done = asked >= asks || (asks < 64u && !shared && settledBy(asked, o, all_ || (two && shareIn(light, j) != shareIn(light, j + 1u)) ? -1.0 : shareIn(light, j)));
+            const bool done = asked >= asks || (asks < 64u && !shared && !waits() && settledBy(asked, o, all_ || (two && shareIn(light, j) != shareIn(light, j + 1u)) ? -1.0 : shareIn(light, j)));
             if (!done) continue;
             const float2 whole = float2(o.arrived, o.sent), shine = float2(o.shone, o.shines), rest = two ? max(whole - shine, 0.0) : whole;
             put(slots, j, skin, rest, asked, all_, (what >> 2 & 3u) != 3u, light, hefts);
@@ -1075,6 +1111,7 @@ void csOwn() {
             left &= left - 1u, j = firstbitlow(left), asked = 0u, o = {};
             if (left != 0u) continue;
         }
+        if (writes()) continue;
         if ((what & kAsksAll) != 0u) {
             uint k;
             InterlockedAdd(g.work[kAlones], 1u, k);
@@ -1088,11 +1125,11 @@ void csOwn() {
         keepLight(p, index, light);
         keepHeft(p, index, hefts & 0x3fffffffu | (what >> 2 & 3u) << 30);
     }
-    InterlockedAdd(g.work[kAskedRays], rays);
+    if (!writes()) InterlockedAdd(g.work[kAskedRays], rays);
 }
 
 void gather<let down : bool>(uint group, uint2 lane) {
-    ShadowFrame* f = g.frame;
+    ShadowFrame* f = frame();
     const uint where = g.work[kWorkHead + group];
     const uint2 id = uint2(where & 0xffffu, where >> 16) * 8u + lane;
     if (any(id >= size())) return;

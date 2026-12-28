@@ -60,6 +60,8 @@ table Compiled {
   /// for any other.
   places:[Code];
   examined_place:[ubyte];
+  /// Of a surface that can let something through, the kernel that asks its opacity and nothing else, as `codes`. Empty for any other.
+  opacities:[Code];
 }
 
 /// What a shader is tried on.

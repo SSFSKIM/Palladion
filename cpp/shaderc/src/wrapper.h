@@ -68,6 +68,7 @@ constexpr std::uint32_t kUsesFrom = 16;
 /// And past room for more of those: set where the code can give an opacity.
 constexpr std::uint32_t kStatesPlace = 1u << 23;  // where it states where its light is asked (material_points.slang)
 constexpr std::uint32_t kLetsThrough = 1u << 24;
+constexpr std::uint32_t kAffineShares = 1u << 29;  // eval::kAffineShares
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
 enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRayFar, kRayWidth, kRaySpread, kRayOpening, kRaySharp, kRayFirst, kRaySeed, kRayAsks, kRayWords };  // kRayAsks: 1 where the kernel is to say whether it is asked once
 /// Of a shape's paint: the place, its share of the box, and what each changes by to the next pixel in x and y; then these.
@@ -131,6 +132,7 @@ struct Kernel {
   bool placed = false;                  // an ILitAtPlace
   std::uint32_t seed = 0, reads = 0;    // its random numbers' source; and of one that is shipped what it reads, kAskedOnce and a Matter's kReadsDepth among it
   std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
+  bool before_packing = false;
   std::string formulas, asked;          // the code of its formulas, and the statements that give its Params theirs; or nothing (formula_code)
 };
 /// A field of Params that is a formula (palladion.shader's Formula1 to Formula4): which of the request's it is, or below 0 where none is given:
@@ -159,6 +161,9 @@ std::string first_wrapper(const Kernel& kernel, const std::vector<std::unique_pt
 /// Of an ILitAtPlace, the kernel that asks its `place`. The one that is examined is pushed a surface's point as `eval`'s is, whose
 /// words for `own`, `normal`, `uv`, `uv2`, `color` and `value` are those of a PlacePoint, and stores PlaceSaid.
 std::string place_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
+/// Of a surface that can let something through, the kernel that asks its opacity and nothing else (opacity_kernel). The one that is examined is
+/// pushed what `wrapper`'s is, and stores the opacity.
+std::string opacity_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
 /// Of a Matter, the one that asks it at a place, which is examined. It stores MatterSaid.
 std::string matter_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 enum MatterSaid : std::uint32_t { kSaidWay = 0, kSaidLight = 3 };  // floats: the least of its way, and of its light

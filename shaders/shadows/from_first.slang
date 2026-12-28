@@ -54,7 +54,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
-        gFrom.own[1] = gFrom.own[2] = 1u, gFrom.turn[kTurn] = 0u, gFrom.turn[kTurn + 1u] = 0u;
+        gFrom.own[1] = gFrom.own[2] = 1u, gFrom.turn[kTurn] = gFrom.turn[kTurn + 1u] = gFrom.turn[kTurn + 2u] = gFrom.turn[kTurn + 3u] = 0u;
         gFrom.own[kOwnGiven] = f->list, gFrom.own[kOwnGiven + 1u] = f->room;
     }
     const int2 p = int2(id.xy);
@@ -69,6 +69,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             if (s.lit) {
                 const uint mine = lightsOf(f, s.triangle);
                 Spot spot = spotOf(f, id.xy, s);
+                const Spot spotNow = spot;
                 float3 flat = s.flat;
                 if (was->moves != 0u) {
                     const uint draw = surfaceDraw(chunks, s);
@@ -87,7 +88,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 const float4 v = float4(spot.at, 1.0);
                 const float3 there = float3(dot(was->place[0], v), dot(was->place[1], v), dot(was->place[2], v));
                 float3 light = 0.0;
-                float weight = 0.0;
+                float3 weight = 0.0;
                 if (there.z > 0.0) {
                     const float2 px = (was->camera.perspective != 0.0 ? there.xy / there.z : there.xy) - 0.5;
                     const int2 corner = int2(floor(px));
@@ -108,22 +109,27 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                             const float on = saturate(1.0 - abs(dot(other - spot.at, flat)) * near);
                             if (on <= 0.0 || dot(fromOctahedral(key.y & 0xfffffffu, 14), flat) <= .9) continue;
                             const uint word = j == 0u ? gFrom.wasLight.Load(int3(q, 0)) : more + j - 1u < gFrom.wasRoom ? gFrom.wasRest[more + j - 1u] : ~0u;
-                            light += float3(word & 1023u, word >> 10 & 1023u, word >> 20 & 1023u) * (w * on);
-                            weight += w * on;
+                            const float3 much = select(notAsked(word), float3(0.0), float3(w * on));
+                            light += float3(word & 1023u, word >> 10 & 1023u, word >> 20 & 1023u) * much;
+                            weight += much;
                             break;
                         }
                     }
                 }
-                if (weight > .2) {
-                    const uint3 u = uint3(min(light / weight, 1023.0) + 0.5);
-                    answer = u.x | u.y << 10 | u.z << 20;
-                } else if (mine != 0u) {
+                // What it finds of none of them it asks itself, of the lamps that it faces.
+                uint asks = 0u;
+                answer = 0u;
+                for (uint j = 0; j < 3u; ++j) {
+                    if (weight[j] <= .2 && j < f->lamps && (mine >> j & 1u) != 0u && everFaces(f, j, spotNow)) asks |= 1u << j;
+                    answer |= (weight[j] > .2 ? uint(min(light[j] / weight[j], 1023.0) + 0.5) : kNotAskedBits) << (10u * j);
+                }
+                if (asks != 0u) {
                     uint o;
                     InterlockedAdd(gFrom.own[kOwnCount], 1u, o);
                     if (o < f->list) {
                         if (opensGroup(o)) InterlockedAdd(gFrom.own[0], 1u);
                         gFrom.own[kOwnHead + 2u * o] = id.x | id.y << 16;
-                        gFrom.own[kOwnHead + 2u * o + 1u] = k | mine << 2 | 3u << 5;
+                        gFrom.own[kOwnHead + 2u * o + 1u] = k | asks << 2 | 3u << 5;
                     }
                 }
             }

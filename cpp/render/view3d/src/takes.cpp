@@ -28,8 +28,9 @@ U takes(float opacity) {
   return U(by > 0 ? std::min(std::round(-std::log2(by) * kHalf), double(kAll)) : kAll);
 }
 
-Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Draw3&)>& asks) {
+Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Draw3&)>& asks, U told, bool lamps) {
   Takes out;
+  const auto by = [&](const scene::Draw3& d) { return !d.clear ? d.material.base_color[3] : lamps && scene::bends(d) ? 1 - std::sqrt(std::max(1 - d.material.base_color[3], 0.f)) : scene::clear_takes(d); };
   const auto open = [&](const scene::Draw3& d) { return (d.translucent || scene::has_holes(d)) && asks(d); };
   const auto some = [&](const auto& placed) {
     const scene::Run3& run = *placed.run;
@@ -38,8 +39,9 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
   if (std::ranges::none_of(s.runs, some)) return out;
   out.words.reserve(s.draw_count);
   scene::Encoder images("palladion.rays.images.v1"), cutters("palladion.rays.cutters.v1");
-  s.each_draw([&](U, const scene::Draw3& d) {
+  s.each_draw([&](U i, const scene::Draw3& d) {
     U first = out.images;
+    if (open(d) && scene::shader_fades(d)) out.told.push_back(i);
     if (open(d))
       for (const scene::SurfaceMap& m : d.maps) {
         if (!lets(d, m)) continue;
@@ -47,7 +49,7 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
         images.hash(m.image).u32(U(m.kind)).raw(m.to_image.data(), sizeof m.to_image).u32(U(m.wrap_u)).u32(U(m.wrap_v));
         images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1).f32(d.shape ? d.shape->uv_area : 0);
       }
-    const U word = !open(d) ? 0 : out.images > first ? kImaged | first : d.translucent ? takes(d.material.base_color[3]) : kAll;
+    const U word = !open(d) ? 0 : scene::shader_fades(d) ? told : out.images > first ? kImaged | first : d.translucent ? takes(by(d)) : kAll;
     if (!open(d) || d.cut_by.empty()) return out.words.push_back(word);
     out.words.push_back(kImaged | kOpened | U(out.cuts.size()));
     out.cuts.push_back({U(out.words.size()) - 1, word});
@@ -67,8 +69,9 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
   return out;
 }
 
+bool Takes::some(U draw) const { return (draw < words.size() && words[draw] != 0) || std::ranges::binary_search(told, draw); }
 bool Takes::at_most(U most) const {
-  return std::ranges::all_of(words, [&](U w) { return w <= most; });
+  return told.empty() && std::ranges::all_of(words, [&](U w) { return w <= most; });
 }
 
 std::size_t Takes::bytes() const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + cuts.size() * sizeof(abi::RayCuts); }

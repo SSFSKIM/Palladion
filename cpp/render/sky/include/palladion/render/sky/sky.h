@@ -45,7 +45,8 @@ namespace palladion::render::package { class FrameData; }
 
 namespace palladion::render::sky {
 
-/// A key view's product. Inputs: the key view's surfaces (view3d::key_surfaces) and the structure of what stands still.
+/// A key view's product. Inputs: the key view's surfaces (view3d::key_surfaces) and the structure of what stands still; and
+/// where a shader fades some of it, opacity::kKept's of that, as the others have it too.
 ///   pixels  words  a pixel's first surface, as engine.surfaces' k, and what arrives there, as view3d::kAroundForm's `rest`
 ///                  (around.slang, KeyPixel)
 ///   rest    words  by pixel, where its other surfaces begin; then those, k and all of that, six words each
@@ -88,14 +89,18 @@ struct Casting {
   std::shared_ptr<const rays::Casters> all, moving, still;  // where nothing moves, `still` is `all`
   bool moves = false;
   std::vector<std::shared_ptr<const rays::Casters>> keys;  // by Around::keys: what stands in each
-  /// `bytes`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
-  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes);
+  /// `bytes`, `reach`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
+  /// `fades`: with what a package's shader fades (scene::shader_fades), which only a device can say that has asked it (opacity/kept.h).
+  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes,
+                    const std::function<double(const ir::Hash&)>& reach = {}, bool fades = false);
 };
 
 class Lit {
  public:
-  /// Of a frame with an Around. `bytes`: Casting's.
-  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes);
+  /// Of a frame with an Around. `bytes`, `reach`, `fades`: Casting's; the last where the registry has opacity::kKept. Without it such things take
+  /// nothing of this light.
+  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes,
+                const std::function<double(const ir::Hash&)>& reach = {}, bool fades = false);
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
   /// ones, which no key view shows: they take nothing from one.
@@ -107,7 +112,7 @@ class Lit {
   /// enough. `formulas`: the frame's surfaces given as a formula. `shares`: the view's products of its lamps' shares. `light`: the step whose light it is; `whole`: as `add` had it.
   /// `casters`: by view3d::share_nodes, the scenes of what throws these lamps' shadows, opaque and not, where there are. All of a frame's views read the record
   /// that the first one asked for makes, those of another step one of their own before it, and where the preset has a group for graph::kRecord those of the frames beside it.
-  std::optional<graph::NodeRef> mirror(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& materials,
+  std::optional<graph::NodeRef> mirror(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& sent, const std::vector<graph::Input>& materials, const std::vector<graph::Input>& hidden,
                                        std::uint32_t step, std::uint32_t light, bool whole, std::span<const std::array<std::optional<graph::NodeRef>, 2>> casters = {});
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `formulas`: the scene's, for the key views' own surfaces; `rows`: the values of the frame's tables, the key views' among them, or none. `kept`: the key views' data by what they are of, for frames near one another to share.
@@ -123,7 +128,7 @@ class Lit {
     std::shared_ptr<const scene::FrameDescription> seen;
     std::shared_ptr<const rays::Casters> casters;
     std::vector<graph::Input> formulas;
-    std::optional<graph::NodeRef> surfaces, scene, light;
+    std::optional<graph::NodeRef> surfaces, scene, kept, light;
   };
   struct Moving {
     graph::NodeRef light, surfaces;
@@ -133,10 +138,11 @@ class Lit {
   schema::PresetSettingsT settings_;
   std::uint32_t divide_ = 1, by_ = 2;  // a pixel of a key view and of what moves, in the frame's
   std::shared_ptr<const rays::Casters> all_, moving_, still_;  // Casting's
-  bool moved_ = false;
+  std::shared_ptr<const rays::Casters> mirrored_;  // what mirror's rays meet: all but what a shader fades, which they can't ask yet
+  bool moved_ = false, fades_ = false;
   std::vector<Key> keys_;
   std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
-  std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
+  std::optional<graph::NodeRef> all_at_, moving_at_, still_at_, kept_, mirrored_at_;
   std::optional<std::pair<graph::NodeRef, std::uint32_t>> record_;  // mirror's, and the step that it is of
   bool beside_ = false;
 };

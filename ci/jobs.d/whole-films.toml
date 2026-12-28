@@ -1,0 +1,11 @@
+[[job]]
+# Four finished videos of whole films, by the landing before and by this one, each twice, with the card and the processors to themselves:
+# none may take more than 1.2 times as long without a line in perf/c11/explained.toml that says why (perf/c11/landed.md). The 52nd made
+# films up to six times slower while each of their frames and passes, timed alone, looked right. The last of the L4's jobs, as it is by
+# its file's name: what it finds is for the landing's text, and nothing waits for it.
+name = "whole-films"
+hosts = ["l4"]
+needs = ["build"]
+run = 'python3 tests/landing/films.py --out "$PALLADION_ARTIFACTS/whole-films"'
+groups = ["premerge"]
+timeout = 100  # of which 40 may go by until other work on the machine has ended

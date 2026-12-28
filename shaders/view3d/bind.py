@@ -37,8 +37,12 @@ def section(text, start, end, body=""):
     return replace(text, text[a:b], body)
 
 
+written: set[Path] = set()
+
+
 def put(path: Path, text: str) -> None:
     """Only what changed, or a build would compile every module again for a change to one."""
+    written.add(path)
     if not path.exists() or path.read_text() != text:
         path.write_text(text)
 
@@ -208,7 +212,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "traced_sums", "traced_learn", "traced_show", "asked", "asked_groups", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
+    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "sent_light", "around_light", "along", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "opacity_alone", "find_materials", "mirror", "traced", "clear", "clear_exact", "clear_solids", "thrown", "hidden", "traced_sums", "traced_learn", "traced_show", "asked", "asked_groups", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
         emit(name, (here / f"{name}.slang").read_text())
     for name in ("tile_copies", "tile_draws", "crowd_tiles.h", "copy_values", "copy_finish", "row_stands.h"):
         emit(name, (here / f"{name}.slang").read_text())
@@ -502,6 +506,11 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n"),
                         ("traced_asks", "#define GLASS\n#define ASKS\n"), ("traced_asks_images", "#define GLASS\n#define ASKS\n#define VIEW_IMAGES\n")):
         emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
+    # What is seen in clear solids (clear.slang): where all have polished faces, and where some don't.
+    for name, first in (("clear_images", "#define VIEW_IMAGES\n"), ("clear_dull", "#define VIEW_DULL\n"), ("clear_dull_images", "#define VIEW_DULL\n#define VIEW_IMAGES\n")):
+        emit(name, "//! targets spirv\n" + first + '#include "clear.slang"\n')
+        emit(name.replace("clear", "clear_exact"), "//! targets spirv\n" + first + '#include "clear_exact.slang"\n')
+    emit("thrown_images", "//! targets spirv\n#define VIEW_IMAGES\n#include \"thrown.slang\"\n")
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         put(out / f"view_{name}_images.slang", "#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
@@ -510,4 +519,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
 
 
 if __name__ == "__main__":
-    generate(*map(Path, sys.argv[1:]))
+    old, out, named = map(Path, sys.argv[1:])
+    generate(old, out)
+    if more := written - set(map(Path, named.read_text().splitlines())):  # the build doesn't know that these change
+        sys.exit("shaders/view3d/CMakeLists.txt names no " + ", ".join(sorted(str(p.relative_to(out)) for p in more)))

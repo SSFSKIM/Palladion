@@ -30,6 +30,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/shadows                                # C5 shadows
   cpp/render/sky                                    # C5 light from all round
   cpp/render/traced                                 # C12 all the light, by paths
+  cpp/render/clear                                  # C12 what is seen in clear solids
   cpp/render/light                                  # C5 lamps
   cpp/render/cuts                                   # C5 solids cut open: the faces that are left
   cpp/render/overlay2d                              # N4 2D nodes (C12)
@@ -45,6 +46,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/pictures                               # a package's pictures as textures (C12 N6)
   cpp/render/package                                # a package's shaders as nodes (C12 N6)
   cpp/render/materials                              # the materials its shaders give surfaces
+  cpp/render/opacity                                # and how much covers what rays go through
   cpp/render/delegate                               # K9
   cpp/media                                         # K7
   cpp/daemon/core cpp/daemon/ipc                    # K3
@@ -73,6 +75,7 @@ set(PALLADION_DIRECTORIES
   shaders/exprnodes                                 # N4 expression nodes (C12)
   shaders/fields                                    # what the engine does to a field that a shader makes (C5)
   shaders/rows                                      # the values of tables of rows (C5)
+  shaders/opacity                                   # how much covers what rays go through (C12 N6)
   shaders/shapes                                    # meshes whose points are data over time (C5)
   shaders/sim                                       # solvers (P3)
   tests/reference                                   # K4

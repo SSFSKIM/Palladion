@@ -2,12 +2,14 @@
 // place that the ray meets, and nothing where a cutter took the surface away (view3d/takes.h has the words and the records).
 // For every kernel that asks rays of the scene.
 #pragma once
+import palladion.gpu.rays;
+#include "../common/palladion/taken.slang"
 #include "../view3d/cutter.slang"
 #include "../view3d/surface_image.slang"
 
-// In whole numbers, whose sum is the same in any order: half the light; and all of it, which blocks as a wall does.
-static const uint kTakes = 1u << 20, kTakesAll = 1u << 30;
-float lets(uint took) { return took == 0u ? 1.0 : exp2(-float(took) / float(kTakes)); }
+// What a copy takes where it has an opacity of its own: `less`, the word of its instance (rays/scene.slang, csCopies), is how
+// much that wants of 1, in parts of 1 << 24.
+uint thinned(uint take, uint less) { return less == 0u || take == 0u ? take : taken((1.0 - lets(take)) * (1.0 - float(less) / 16777216.0)); }
 
 // An image that lets light through its surface; view3d/abi.h's RayImage. By a Cut a place is a hole or it is none; an image
 // whose alpha counts thins it.
@@ -32,18 +34,24 @@ struct RayCuts {  // view3d/abi.h's
 // A draw's word: with the upper bit, where its images are, in sixteens of a byte from `base`; with the one below it too, its
 // cutters; else what it takes.
 bool imaged(uint word) { return (word >> 31) != 0u; }
+// Whether a cutter took the draw away at a place in the mesh.
+bool isCut(uint64_t base, uint word, float3 at) {
+    if ((word >> 30) != 3u) return false;
+    RayCuts* cuts = (RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu));
+    for (uint c = 0u; c < cuts->count; ++c) {
+        const CutterPlace p = cuts->places[c];
+        if (inCutter(cuts->shape[c], p.into(at), p.least(abs(at)))) return true;
+    }
+    return false;
+}
 // `corner`: how much the triangle's second and third corner count at the place, and `at`: where that is in the mesh;
 // `placed`: from the mesh to the scene.
 // `wide`: how far the rays that share an answer are apart there. As far as it is less than a texel each asks the image
 // itself; past that, what the image says of its smaller copies, or a mesh of leaves far off would be noise.
 uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
     if ((word >> 30) == 3u) {
-        RayCuts* cuts = (RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu));
-        for (uint c = 0u; c < cuts->count; ++c) {
-            const CutterPlace p = cuts->places[c];
-            if (inCutter(cuts->shape[c], p.into(at), p.least(abs(at)))) return 0u;
-        }
-        word = cuts->next;
+        if (isCut(base, word, at)) return 0u;
+        word = ((RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu)))->next;
         if (!imaged(word)) return word;
     }
     float share = 1.0;
@@ -84,5 +92,21 @@ uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, 
         share *= h->opacity * ((m.bits & 2u) != 0u ? over.a : lerp(over.r >= m.strength ? 1.0 : 0.0, over.g, saturate(level)));
         if (h->more == 0u) break;
     }
-    return share > 0.998 ? kTakesAll : uint(-log2(1.0 - max(share, 0.0)) * float(kTakes) + 0.5);
+    return taken(share);
+}
+
+// Whether the draw's shader says what it takes (view3d/takes.h, kTold). Who looks for what a way meets ends there, as at a wall; who
+// asks how much light comes along it, and can't ask the shader (rays/asks.slang), leaves it out.
+bool isTold(uint64_t base, uint word) {
+    if ((word >> 30) == 3u) word = ((RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu)))->next;
+    return word == (kTakesAll | 1u);
+}
+// What a hit that is offered lets by: the one place that says it, for lamps, the sky, what surfaces send on and mirrors alike.
+// `word`: its draw's; `base` and `wide`: takenAt's.
+extension<let F : RAY_FLAG> RayQuery<F> {
+    [ForceInline] uint candidateDraw() { return candidateIndex() + CandidateGeometryIndex(); }
+    [ForceInline] uint candidateTakes(uint64_t base, uint word, float wide) {
+        if (imaged(word)) word = takenAt(base, word, CandidatePrimitiveIndex(), CandidateTriangleBarycentrics(), CandidateObjectRayOrigin() + CandidateTriangleRayT() * CandidateObjectRayDirection(), CandidateObjectToWorld3x4(), wide);
+        return thinned(word, candidateWord());
+    }
 }

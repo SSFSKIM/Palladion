@@ -7,6 +7,7 @@
 
 #include "frame.h"
 #include "palladion/ir/light_colour.h"
+#include "palladion/render/opacity/rounds.h"
 #include "palladion/render/light/lamps.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
@@ -42,9 +43,9 @@ struct Gives {
   float parts[2] = {1, 1};
 };
 struct Thing {
-  U lights[2], looks, tint;
+  U lights[2], behind[2], looks, tint;
 };
-static_assert(sizeof(Many) == 48 && sizeof(Gives) == 24 && sizeof(Thing) == 16);
+static_assert(sizeof(Many) == 48 && sizeof(Gives) == 24 && sizeof(Thing) == 24);
 constexpr A kRow = 8 * (2 * kSets + 1);  // many.slang's ManyScenes
 constexpr A kHead = 64;  // bytes: many_rays.slang's kWorkHead
 
@@ -186,7 +187,7 @@ Room room_of(const Node& n, const void* frame) {
   r.chunks = r.things + sizeof(Thing) * (A(d.scene3->draw_count) + 1);
   r.insides = r.chunks + aligned(4 * chunks);
   r.starts = r.insides + aligned(8 * A(d.scene3->draw_count));
-  r.end = r.starts + aligned(4 * chunks);
+  r.end = r.starts + aligned(8 * chunks);
   return r;
 }
 
@@ -208,6 +209,10 @@ float counts(const std::array<float, 3>& c) { return .34f * c[0] + .46f * c[1] +
 Thing thing_of(const scene::Draw3& w, const scene::Scene3& s, U draw) {
   const std::uint64_t lights = s.lamps_of.empty() ? ~std::uint64_t(0) : s.lamps_at(draw).lights;
   const auto& m = w.material;
+  std::uint64_t behind = 0;
+  if (scene::answers_light(w))
+    for (U l = 0; l < std::min<std::size_t>(s.lamps.size(), 64); ++l)
+      if (std::ranges::contains(w.shader->lamps, s.lamps[l].named) && s.lamps[l].named) behind |= std::uint64_t(1) << l;
   // One whose colour comes from images, a list, numbers or a shader is taken for light grey, and as coloured.
   const bool told = w.maps.empty() && !w.shader && !w.color_by && !w.vertex_colors;
   std::array<double, 3> base = {m.base_color[0], m.base_color[1], m.base_color[2]};
@@ -216,7 +221,7 @@ Thing thing_of(const scene::Draw3& w, const scene::Scene3& s, U draw) {
   const auto [least, most] = std::ranges::minmax(base);
   const float grey = told ? float(ir::light_luminance(base)) : .5f, metal = m.metalness, tint = !told ? .7f : most > 0 ? float(1 - std::max(least, 0.) / most) : 0.f;
   const float straight = std::min(.04f * m.specular, 1.f), edge = std::min(m.specular, 1.f);  // light/lamps.slang's metalRough
-  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(straight + (grey - straight) * metal) << 8 | byte(m.roughness) << 16, byte(tint) | (scene::answers_light(w) ? 256 : 0) | byte(edge + (1 - edge) * metal) << 16};
+  return {{U(lights), U(lights >> 32)}, {U(behind), U(behind >> 32)}, byte(grey * (1 - metal)) | byte(straight + (grey - straight) * metal) << 8 | byte(m.roughness) << 16, byte(tint) | (scene::answers_light(w) ? 256 : 0) | byte(edge + (1 - edge) * metal) << 16};
 }
 
 void upload(const CpuContext& c, const Rays& rays) {
@@ -267,7 +272,8 @@ void upload(const CpuContext& c, const Rays& rays) {
     for (float& p : gives[l].parts) p = 0;
     for (const scene::LampValue& v : lamp.value.values) gives[l].parts[0] = std::max(gives[l].parts[0], v.diffuse), gives[l].parts[1] = std::max(gives[l].parts[1], v.specular);
     const CastLamp& o = cast[std::size_t(kMoments / 2) * lamps + l];
-    if (lamp.kind == schema::LightKind::Directional) gives[l].light = much;
+    if (lamp.window()) gives[l].light = float(much / light::window_of({-o.away[0], -o.away[1], -o.away[2]}, lamp.width, lamp.height).gives);
+    else if (lamp.kind == schema::LightKind::Directional) gives[l].light = much;
     else if (lamp.kind == schema::LightKind::Ball) {
       const auto lit = std::ranges::find_if_not(lamp.value.values, [](const auto& v) { return ir::same_light(v, scene::LampValue{}); });
       const scene::LampValue& v = lit == lamp.value.values.end() ? lamp.value.at(0) : *lit;
@@ -286,7 +292,7 @@ void upload(const CpuContext& c, const Rays& rays) {
   std::vector<Thing> things(std::size_t(scene.draw_count) + 1);
   scene.each_draw([&](U i, const scene::Draw3& w) { things[i] = thing_of(w, scene, i); });
   f.answers = std::ranges::any_of(things, [](const Thing& t) { return (t.tint & 256) != 0; });
-  things.back() = {{~0u, ~0u}, 128 | 10 << 8 | 128 << 16, 255 << 16};
+  things.back() = {{~0u, ~0u}, {}, 128 | 10 << 8 | 128 << 16, 255 << 16};
   std::memcpy(base + at.things, things.data(), sizeof(Thing) * things.size());
   std::memcpy(base + at.chunks, chunks.data(), 4 * chunks.size());
   std::vector<std::uint64_t> in(scene.draw_count);
@@ -389,8 +395,39 @@ NodeRef add_many(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surf
   const Movers m = whole ? movers(d, step) : Movers{};
   if (m.copies && !scenes[0].copies) throw std::invalid_argument("shadows: copies that move, and no node that says where");
   if (m.copies) copies.push_back(Input::of(*scenes[0].copies));
-  return b.add(kManyLampsKind, {Value::of(d.scene3->hash), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::u32(solids), Value::u32(glasses), Value::boolean(m.any)},
-               {{Input::of(surfaces)}, asked, copies});
+  std::vector<Value> params{Value::of(d.scene3->hash), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::u32(solids), Value::u32(glasses), Value::boolean(m.any)};
+  std::vector<std::vector<Input>> inputs{{Input::of(surfaces)}, asked, copies};
+  if (std::ranges::none_of(scenes, &CastScenes::told)) return b.add(kManyLampsKind, std::move(params), std::move(inputs));
+  opacity::Inputs says = opacity::add_inputs(b, d);
+  inputs.insert(inputs.end(), {std::move(says.surfaces), std::move(says.rows), std::move(says.textures)});
+  std::array<std::shared_ptr<const rays::Casters>, kSets> veils;
+  for (U k = 0; k < scenes.size(); ++k) veils[k] = scenes[k].veils;
+  for (Value& v : opacity::params_of(d, veils)) params.push_back(std::move(v));
+  return b.add(std::string(kManyLampsKind) + opacity::kShaded, std::move(params), std::move(inputs));
+}
+
+void shade_many(Registry& r, const std::shared_ptr<const package::Package>& package, gpu::DeviceClass cls) {
+  static_assert(kSets == opacity::kMostScenes);
+  opacity::register_shaded_kind(r, kManyLampsKind, kSets);
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("shade_many: " + error); };
+  for (const Rays& asked : kRays) {
+    Implementation i = *r.implementation(kManyLampsKind, group_of(asked));
+    opacity::RoundsOf rounds{{}, U(Of::Values), kStep, U(slots().size()), 3, 1, {}, kSets,
+                             [](const SizeContext& c, const Sizes&) { return std::max(A(c.width) * c.height + rest_room(c), own_room(c)); }};
+    U table = U(Of::Table);
+    for (U k = 0; k < steps().size(); ++k) {
+      const Step& s = steps()[k];
+      const U at = table;
+      table += s.rays;
+      if (const std::string_view e = s.entry; e != "csSort" && e != "csRest" && e != "csOwn") continue;
+      rounds.passes.push_back(std::string("many_lamps.") + s.name), rounds.tables.push_back(at);
+      for (const U moves : {0u, 1u})
+        i.exec.modules.push_back(std::get<gpu::ComputePipelineDesc>(i.exec.pipelines.at((1 + 2 * moves) * steps().size() + k)).module = moves ? shaders::many_rays_shaded_moves() : shaders::many_rays_shaded());
+    }
+    require(r.add_implementation(opacity::shaded(std::move(i), package, cls, std::move(rounds)), &error));
+  }
+  require(r.prefer(std::string(kManyLampsKind) + opacity::kShaded, cls, {group_of(kRays[0])}, &error));
 }
 
 void register_many(Registry& r) {

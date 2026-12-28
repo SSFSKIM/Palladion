@@ -1508,6 +1508,17 @@ table SurfaceMap {
   alpha:bool (id: 4);           // of Color: its alpha is the surface's, times Opacity; else it is not read
 }
 
+/// The inside of a clear solid, a closed thing that light goes through: bent at its faces, straight between them, coloured by how
+/// far it goes inside (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "Clear things that bend light"). BaseColor is what
+/// white light has become after `depth`, Roughness that of its faces, and Opacity fades the whole thing; Metalness and Emission
+/// are not read.
+table ClearBody {
+  ior:double = 1.5 (id: 0);  // of light, from 1, air's, to 4; one of 1 is a bubble in another
+  depth:double (id: 1);      // in the scene's units, over 0; 0: the body's own mean thickness, four times its volume over its area,
+                             // which a ParametricSurface has none of
+  thin:bool (id: 2);         // one sheet stands for a wall with two faces: a pane, a soap film. It bends nothing, and `depth` is not read
+}
+
 /// A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 table Surface {
   source:SurfaceSource (id: 1);
@@ -1523,7 +1534,7 @@ table Surface {
   /// is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
   /// colour that a Fill sees. Not on display-referred
   /// content, nor beside color_by or maps; a mesh has what the type `reads`. A shader below a Copies may have values of the row
-  /// (ShaderValue), and one that can answer an opacity below 1 (its Baked row says so) makes a surface that throws no shadow.
+  /// (ShaderValue), and one that can answer an opacity below 1 (its Baked row says so) is asked it for the surface's shadow too.
   shader:uint = 4294967295 (id: 8);
   /// What it throws over what it shows: its Emission, seen as it is stated, times this in the light that others get of it, matte
   /// and by rough mirrors (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "What a thing shows and what it throws").
@@ -1557,6 +1568,9 @@ table Surface {
   /// two are one. The place at rest of p is RestSize times (at_rest of p). What makes a thing is its shape, and is in here: a box's sides,
   /// a model's height; what is done to it later stretches it and isn't. One without a determinant is refused.
   at_rest:[double] (id: 17);
+  other_18:bool (id: 18, deprecated);  // `bend` (C5), whose head comes to the 54th by itself
+  /// It is a clear solid. Not on display-referred content, nor beside color_by, lines, maps, shader, strand or a mesh's colours.
+  clear:ClearBody (id: 19);
 }
 
 /// What a body is made of below its skin, by the place in the body at rest. A definition, as a Shader is: only what names it uses
@@ -1702,7 +1716,9 @@ table Light {
   kind:LightKind (id: 0);
   /// Directional: the whole width of its disc, in radians; the real sun's unless stated.
   angular_size:double = 0.0093 (id: 1);
-  width:double (id: 2);                 // Rectangle: metres
+  /// Rectangle: metres. Directional, both or neither: it is a window far away and not a disc, upright, and looks so many radians
+  /// wide and high; a renderer without lamps of a shape has the disc of angular_size.
+  width:double (id: 2);
   height:double (id: 3);
   two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
   /// Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
@@ -1941,7 +1957,7 @@ table ColumnRead {
 /// then turned, then put at its place, in this node's space. What moves a child moves it in every copy alike. A Surface
 /// below it may say its BaseColor, Metalness, Roughness, Emission and Opacity by expressions of the row (a Column leaf without a
 /// row), and a Shader that surfaces below it alone wear its values: those are each copy's own. One with an Opacity of its own
-/// throws no shadow. The columns are those of its table, 0xFFFFFFFF for none.
+/// throws a shadow as faint as it is. The columns are those of its table, 0xFFFFFFFF for none.
 table Copies {
   table:uint (id: 0);             // the node
   place:uint = 4294967295 (id: 1);  // a Place 3 wide; none: this node's origin

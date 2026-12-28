@@ -25,6 +25,7 @@
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shader_says.h"
 #include "palladion/scene/shaders.h"
+#include "palladion/shaderc/kernels.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -389,6 +390,12 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
     for (const auto& code : c.places) {
       auto& o = *rows[at->second]->codes.emplace_back(std::make_unique<S::ShaderCodeT>());
       o.kernel = eval::kPlaceKernel;
+      o.target = code->metal ? S::ShaderTarget::Metal : S::ShaderTarget::Spirv;
+      o.code = std::make_unique<S::ResourceRef>(binary(*code));
+    }
+    for (const auto& code : c.opacities) {
+      auto& o = *rows[at->second]->codes.emplace_back(std::make_unique<S::ShaderCodeT>());
+      o.kernel = shaderc::opacity_kernel();
       o.target = code->metal ? S::ShaderTarget::Metal : S::ShaderTarget::Spirv;
       o.code = std::make_unique<S::ResourceRef>(binary(*code));
     }
