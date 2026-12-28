@@ -61,8 +61,7 @@ MakingWay makeWay(std::span<const double> front, std::span<const double> behind,
     if (speaks < -1e8) return out;
     for (const auto& [first, end] : passagesOf(front, std::max(speaks - kNotThere, -70.0))) {
         // A block of the measure is four tenths: a shorter passage is measured with what is beside it.
-        const size_t short_by = end - first < 4 ? 4 - (end - first) : 0, a = first - std::min(first, short_by / 2);
-        const size_t count = std::min(n - a, std::max(end - a, size_t(4)));
+        const size_t count = std::max(end - first, size_t(4)), a = std::min(first - std::min(first, (count - (end - first)) / 2), n - count);
         MakingWay::Passage p{.first = first, .end = end, .front = integrated(front.subspan(a, count)), .behind = integrated(behind.subspan(a, count))};
         if (p.front < -1e8) p.front = speaks;
         if (p.behind < -1e8) continue;

@@ -497,7 +497,7 @@ TEST_F(Assembly, MusicMakesWayForSpeech) {
             s[k] = float(m.samples[k] / std::pow(10, m.gainDb / 20) - voiceAlone.samples[k] / std::pow(10, voiceAlone.gainDb / 20));
         return s;
     };
-    const auto over = [&](const std::vector<float>& s, size_t first, size_t end) { return measure(std::span(s).subspan(first * 48000, (end - first) * 48000), 1).integrated; };
+    const auto over = [&](std::span<const float> s, size_t first, size_t end) { return measure(s.subspan(first * 48000, (end - first) * 48000), 1).integrated; };
     ASSERT_TRUE(mix({voice}, 10 * kS, quiet, &voiceAlone, &error)) << error;
     ASSERT_TRUE(mix({voice, music}, 10 * kS, quiet, &with, &error)) << error;
     music.under = -1;
@@ -509,10 +509,10 @@ TEST_F(Assembly, MusicMakesWayForSpeech) {
     EXPECT_NEAR(l.to, 6, 0.11);
     EXPECT_NEAR(l.by, 12 - (l.front - l.behind), 0.6) << "noise has no loud moments";
     const std::vector<float> now = alone(with), was = alone(before);
-    const double speech = voiceAlone.loudnessIn;
     EXPECT_NEAR(over(was, 3, 6), l.behind, 0.1);
-    EXPECT_LE(over(now, 3, 6), speech - 12 + 0.1);
-    EXPECT_GE(over(now, 3, 6), speech - 12 - 0.7);
+    EXPECT_NEAR(over(voiceAlone.samples, 3, 6) - voiceAlone.gainDb, l.front, 0.1);
+    EXPECT_LE(over(now, 3, 6), l.front - 12 + 0.1);
+    EXPECT_GE(over(now, 3, 6), l.front - 12 - 0.7);
     EXPECT_NEAR(over(now, 0, 2), over(was, 0, 2), 0.01);
     EXPECT_NEAR(over(now, 8, 10), over(was, 8, 10), 0.01);
 
