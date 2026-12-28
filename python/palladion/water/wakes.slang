@@ -317,7 +317,7 @@ struct Band : IDataTexel {
                 const float u = clamp(dot(x - newer.xy, piece) / (far * far), first ? -reach / far : 0.0, 1.0);
                 const float fast = far / h, gone = (newer.w + u * h) * fast, off = length(x - newer.xy - u * piece);
                 // A hull that goes fast for its length throws up much; and a small slow one none.
-                const float froude = fast / sqrt(2.0 * kG * reach), wet = ends * smoothstep(0.0, 0.2 * body.z, newer.z) * exp(-max(newer.z - body.z, 0.0) / beam);  // and one that is under water altogether throws up less, the deeper it goes
+                const float froude = fast / sqrt(2.0 * kG * reach), wet = ends * smoothstep(0.0, 0.2 * body.z, newer.z) * exp(-2.0 * max(newer.z - body.z, 0.0) / beam);  // and one that is under water altogether throws up less, the deeper it goes
                 const float behind = gone - 0.8 * reach, since = gone + reach;
                 if (behind > 0.0) {
                     const float wide = beam * (0.8 + 0.4 * pow(behind / (2.0 * reach), 0.45));
