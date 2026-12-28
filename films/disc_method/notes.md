@@ -235,3 +235,52 @@ Left as they are: the whole body in the half pot (it is the volume that is meant
 - `P.Curve3D(..., glow=...)`: `TypeError: Curve3D.__init__() got an unexpected keyword argument 'glow'`. `Line3D` and `Sphere` have it.
 - A clip's first picture is a file of its own that the package needs: `LOCK_BLOB_MISSING ... (conditioning-frame)` when only the clip was copied to the machine. The message names it exactly.
 - `out/requests.json` holds the last scene that was built, not the whole film, and it lists takes that are bought already. I took the list of new takes out of the script instead.
+
+## The sound, heard for the first time (28 December)
+
+A model that hears listened to the finished film, and what I had made out of numbers in numpy didn't hold: a kiln like static, water like a spray can, a spoon like a cartoon, a drone under every pause, whooshes and pings over the words. All my measuring had been of loudness, and that was right; loudness says nothing about what a noise is.
+
+All of it is thrown away. `sounds/rec/` has recordings made with `make_sound`, `tools/sound.py` and `tools/uses.py` cut them, set their level and lay them; `tools/eng.sh 'bash tools/parts.sh'` does that on the build machine and brings back the whole mix in parts for a listener.
+
+What came of the takes, by a listener:
+- good at once: the pot on wood, the closing piano.
+- good at the second or third: the pour (the first splashed and glugged, the second changed its tone three times; "the familiar sound of a vessel filling up" got it), three piano pieces asked for in the closing one's words, a small spoon.
+- **never good: the potter's wheel.** Three takes: breathing and squelching, a waterfall, an electric shaver. There is no wheel in the film now, the piano opens it. Nobody has missed it so far.
+- the stacked clay discs: cardboard with four good blows in it; three of the blows close the three rings.
+
+A long, even noise with no shape of its own is what this tool does worst; one short event, or a thing everybody knows by name, is what it does best.
+
+Where a noise falls on a word, the picture was moved by a few tenths so that it falls beside it: the pot touches the bench before "Its axis", the rings close in the pauses of their sentences, the pot stands between "stand" and "On the page".
+
+Six new takes of speech (354 credits by the lock files): "the edge of a disc", "f of x, squared", "d x" as two letters, "Now integrate:" between dx and x squared, and the cone's question alone with a beat before "The same." The captions come out of the engine as spoken; `tools/captions.py` writes them as one reads them.
+
+### Three listenings to the whole mix
+
+| what the listener heard | weight | what I did |
+|---|---|---|
+| the teaspoon: too big in every take, at last "bloops" when it was only real drops | 3, three times | it is silent now. A spoonful slipped into a full pot is hardly heard in life either, and the piano comes in on "Full to the brim" |
+| the litre: too loud, too thick, cut off; the drops after it like a video game | 3 | only the recording's upper half, 5 to 10 dB lower than at first, one loudness from beginning to end, ending as the last water lands; no drops |
+| the kiln like wind, the rings like dominoes | 2 | left out |
+| the pot on the bench, a double knock | 2, then 1 | another recording, one blow, once; standing up it is silent |
+| the piano: eight seconds here, four there, over the algebra of the four sides | 2 | four stretches only: the opening, the closing of the gap, the four bodies with their sentence, the end; dry where one reads formulas |
+| its last chord cut by the film's end | 2 | first it began 1.6 s earlier; that was still hurried, see below |
+| a chord alone at 0:58 (my own idea after the second listening) | 1 | taken back |
+| "About:" is flat, "pi, times f of x, squared" in small steps | 2, then 1 | left. The formula stands on the screen as it is said, and a third take would be no surer |
+| six silent seconds after "eight thirds of pi" | 2, then "clean" | left: the antiderivative stands there to be read |
+
+**What the tool's own loudness numbers can't tell:** I had put real drops at -37 LUFS, 17 dB under the voice, and they were the most disturbing thing in the film. A clear pitch in a silent room is heard at any level.
+
+A last short listening, to the film's own sound (0:00-2:00 and from 6:25): pot and pour right, the piano leaves well both times, "I would release the film as it is", one thing of weight 2: the last chord still hurried. So the piece now begins a phrase earlier in itself, its last notes come behind the last word, and the film ends with four dark seconds in which they ring out (`dark()` in film.py). Another model that hears, asked about the ending alone: "Release it as it is. I wouldn't move the piano."
+
+### Blue in the wet clay (found when the film was done)
+
+Blue lines low on the wet pot (0:08, 7:46), a blue patch on the wheel where the pot had stood (0:20). Not there on the 51st's engine. Since the 52nd, what is polished mirrors the things beside it, and a thing that wears a shader of its own is mirrored in its plain `color`: I had never given one, and the default is blue. That was my guess at the cause, and only the cure is proven. In a small scene, a chrome ball over a floor with a one-colour shader and no `color=`, the ball mirrored the right brown, as the guide says ("or the mean of the material's colours"). So it is something about these materials, which carry photographs. Every solid with a material now has a `color=` near its own (`CLAY`, `WOOD`, `IRON`, `FAR` in look.py).
+
+I had looked through sheets of this film three times on the new engine and not seen it: on a picture 250 dots wide the lines look like a shadow. After a change of engine, compare one large picture of each scene with the same one from before.
+
+### The last list (tenth version, watched whole by a model that sees and hears)
+
+- **"The hands hold still." was spoken before a hand was in the picture.** I had set the words by the clip's start and never looked at where the hands are. In the bought clip they touch the pot at 3.3 s and go on settling until the seventh second; the words need six seconds more than that. Waiting for them made the film stop, and the opening's clip, which begins with this one's last picture, laid behind it by a dissolve, showed double fingers. Now `tools/come.py` makes one shot of both (`plates/hands_come.mov`): the return a little faster at first, then over into the opening's resting hands, the fingers of both drawn at the same place while the one fades into the other. The words begin 4.9 s after the wheel starts. The viewer: no mend of weight 3 or 2; a faint double edge on the right fingertips for a sixth of a second, seen only picture by picture.
+- **A clipped breath after "One teaspoon."** lies in the bought take itself, at its very end. `sounds/spoon_tail.wav` is that breath turned over and laid on it, which takes it out to nothing. `tools/tail.py` looks through all takes for such an end; this was the only one.
+- **GOES_THROUGH** (a lint of the 54th): looked at in `sides` and `stacks`; both are meant, and say so in a comment.
+- One run failed because other programs held the card's memory (`cannot fit with its permanent holdings`); the same command went through the next time. `film.mp4 is an earlier run's` stands in its log: look for that before judging a film.

@@ -1,0 +1,50 @@
+{
+  "approval": {"at": "2026-12-27T19:08:48Z", "blob": "sha256:6099bb6d62074cc58f1812cce7219e53f065438103fbd9f8f02f0f8531b33fa5", "by": "policy:speech-auto"},
+  "blob": "sha256:6099bb6d62074cc58f1812cce7219e53f065438103fbd9f8f02f0f8531b33fa5",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4194292200, "sample_rate": 24000, "samples": 142663},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-a7692aa8912e74885e91bde49779b14a",
+    "cost": {"amount": "34", "unit": "credits"},
+    "delivered_at": "2026-12-27T19:08:48Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:f42c8c3a1f2c7372264bdde1d33182859e8dc88f89f6291ddd5d45a04809be5c",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "dNsGD6RbNPcCvxTzKrn0", "request-id": "vejkXHrNtVJYgGqtAoJ4"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "The same. So that is where the third in the cone comes from: you integrated x squared.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:f42c8c3a1f2c7372264bdde1d33182859e8dc88f89f6291ddd5d45a04809be5c",
+  "size": 285370,
+  "speech": {
+    "alignment_blob": "sha256:38dd45f74fc8ccc24c50079e08d0929b5873a687b9aa9ffcfbfbb92b8b401724",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 122774400, "w": "The"},
+      {"c0": 4, "c1": 9, "t0": 163699200, "t1": 450878400, "w": "same."},
+      {"c0": 10, "c1": 12, "t0": 786744000, "t1": 884822400, "w": "So"},
+      {"c0": 13, "c1": 17, "t0": 925747200, "t1": 1032292800, "w": "that"},
+      {"c0": 18, "c1": 20, "t0": 1073217600, "t1": 1122609600, "w": "is"},
+      {"c0": 21, "c1": 26, "t0": 1155067200, "t1": 1270080000, "w": "where"},
+      {"c0": 27, "c1": 30, "t0": 1294070400, "t1": 1351929600, "w": "the"},
+      {"c0": 31, "c1": 36, "t0": 1400616000, "t1": 1613707200, "w": "third"},
+      {"c0": 37, "c1": 39, "t0": 1646870400, "t1": 1687795200, "w": "in"},
+      {"c0": 40, "c1": 43, "t0": 1711785600, "t1": 1761177600, "w": "the"},
+      {"c0": 44, "c1": 48, "t0": 1794340800, "t1": 1990497600, "w": "cone"},
+      {"c0": 49, "c1": 54, "t0": 2023660800, "t1": 2195121600, "w": "comes"},
+      {"c0": 55, "c1": 60, "t0": 2228284800, "t1": 2400451200, "w": "from:"},
+      {"c0": 61, "c1": 64, "t0": 2818166400, "t1": 2891548800, "w": "you"},
+      {"c0": 65, "c1": 75, "t0": 2949408000, "t1": 3358656000, "w": "integrated"},
+      {"c0": 76, "c1": 77, "t0": 3465201600, "t1": 3571747200, "w": "x"},
+      {"c0": 78, "c1": 86, "t0": 3587976000, "t1": 3957004800, "w": "squared."}
+    ]
+  },
+  "tier": "final"
+}

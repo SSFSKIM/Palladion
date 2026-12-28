@@ -80,12 +80,11 @@ def run_out(t):
     return X.where(t < -STOPS, LEAVES*(t + STOPS/2), -LEAVES*t*t/(2*STOPS))
 
 def noise(s, name, at=0):
-    s.add_sound(f"sounds/mix/{name}.wav", at=at)
+    s.add_sound(f"sounds/fx/{name}.wav", at=at)               # recordings, cut and set in level by tools/sound.py
 
 # ---------------------------------------------------------------- 1: a pot is one curve, turned
 def hands():
     s = P.Scene(fps=60, background=GROUND, look="vivid")
-    noise(s, "hands_air")
     view = s.camera
     view.set(bloom=.6, **SHOT)
     more, open_, day, wet, stands = P.ValueTracker(0), P.ValueTracker(P.TAU), P.ValueTracker(1), P.ValueTracker(1), P.ValueTracker(1)
@@ -94,7 +93,6 @@ def hands():
     way = run_down(X.time(since=clip) - 8) + more.value
     s.add(shell(open_.value, way, wet=wet.value), wheel(way, light=.25 + .7*day.value, stands=stands.value),
           table(day.value), room(day.value), *daylight())
-    noise(s, "hands_wheel")
     title = P.Text("What a Curve Can Hold", font_size=60, color=CREAM, shadow=P.Shadow(color="#000000", opacity=.8, blur=.25, offset=(0, -.04)))
     title.move_to((-6.5 + title.width/2, -3.2, 0))
     v = s.narrate("hands", "Look at the hands. They hardly move. It is the clay that moves: every turn of the wheel brings the whole wall past them.", **VOICE)
@@ -149,7 +147,6 @@ def hands():
 # ---------------------------------------------------------------- 2: a slice is a disc
 def slice_():
     s = P.Scene(fps=60, background=GROUND, look="vivid")
-    noise(s, "slice_air")
     view = s.camera
     view.set(bloom=.6, **SHOT)
     day = P.ValueTracker(DARK)
@@ -242,7 +239,7 @@ def slice_():
     big, little = made("below", r6, ROSE), made("above", r7, BLUE)
     big.move_to((-1.7, seen(CLOSE, (-fn(Z), 0, Z))[1] - 2.0, 0), aligned_edge=P.LEFT)
     little.move_to((-1., seen(CLOSE, (-r7, 0, Z + 1))[1] + 1.5, 0), aligned_edge=P.LEFT)
-    d = s.narrate("lean", "About: the wall leans, and a disc's edge is straight. Take the radius from below, and the disc is a little too large. From above, "
+    d = s.narrate("lean", "About: the wall leans, and the edge of a disc is straight. Take the radius from below, and the disc is a little too large. From above, "
                   "a little too small. We owe something here.", **VOICE)
     s.play(d, view.animate(run_time=2.2).set(**CLOSE).at(d.cue("about")),
            P.FadeIn(spots[Z], big, run_time=.5).at(d.cue("from below")),
@@ -273,13 +270,14 @@ def slice_():
                     *(P.Line(at(x, 6.7), at(x, 7.3), color=MINT, stroke_width=6) for x in (6, 7)))
     step_name = P.MathTex("dx", font_size=54, color=MINT).next_to(step, P.RIGHT, buff=.16)
     form = in_band(tex(r"\text{one slice}", "=", r"\pi\,", "f(x)^2", r"\,dx", size=76, c3=GOLD, c4=MINT), 0)
-    g = s.narrate("graph", "Its axis is an x-axis now. The wall is the graph of a function, and its height over the axis is the radius. A slice at x has the volume "
-                  "pi, times f of x squared, times dx: a small step along the axis.", **VOICE)
+    g = s.narrate("graph", "Its axis is an x-axis now. The wall is a graph, and its height over the axis is the radius. A slice at x has the volume "
+                  "pi, times f of x, squared, times d x: a small step along the axis.", **VOICE)
+    s.wait(.6)
     s.play(g, P.GrowArrow(x_axis, run_time=1).at(g.cue("axis", 1)), P.FadeIn(*ticks, six_, x_name, run_time=.6).at(g.cue("x-axis")),
            P.FadeOut(six_, run_time=.3).at(g.cue("a slice at") - .1), P.FadeIn(any_, run_time=.4).at(g.cue("a slice at") + .2),
            P.FadeIn(f_name, run_time=.6).at(g.cue("graph")), P.FadeIn(up, up_name, run_time=.6).at(g.cue("height")),
            P.FadeIn(form[:2], run_time=.5).at(g.cue("a slice at")), P.FadeIn(form[2], run_time=.4).at(g.cue("pi")),
-           P.FadeIn(form[3], run_time=.4).at(g.cue("f of x")), P.FadeIn(form[4], step, step_name, run_time=.5).at(g.cue("times dx")))
+           P.FadeIn(form[3], run_time=.4).at(g.cue("f of x")), P.FadeIn(form[4], step, step_name, run_time=.5).at(g.cue("times d x")))
     s.wait(1.4)
     s.play(P.FadeOut(x_axis, *ticks, any_, x_name, f_name, up, up_name, step, step_name, form), run_time=.6)
     s.play(view.animate(run_time=1.6).set(**BAND), there.animate(run_time=1).set_value(0))
@@ -301,7 +299,6 @@ def morphing(before, now, d, m):
 
 def stacks():
     s = P.Scene(fps=60, background=GROUND, look="vivid")
-    noise(s, "stacks_air")
     view = s.camera
     view.set(bloom=.6, **BAND)
     aside = P.ValueTracker(0)                              # the photographed wall goes with the camera when that walks round, or one would see its end
@@ -373,7 +370,6 @@ def stacks():
     fills = came.animate(run_time=3.6, rate_func=P.linear).set_value(12).at(a.cue("twelve"))
     s.play(a, fills, P.FadeIn(slices, count, run_time=.5).at(a.cue("twelve")), P.FadeIn(each, run_time=.5).at(a.cue("one centimetre")),
            view.animate(run_time=(4, 16)).set(azimuth=-62*D).until(a.end))
-    noise(s, "stacks_ticks", fills.start)
     s.play(P.FadeOut(count, slices, each), P.FadeIn(line, scale, lo, lo_n), run_time=.8)
     b = s.narrate("cover", "Then with the smallest discs that cover the wall. One thousand and seventy-four. It holds less than that. The answer "
                   "lies between the two, somewhere in this gap.", **VOICE)
@@ -388,11 +384,9 @@ def stacks():
     c = s.narrate("rings", "And what is the gap? Rings, one round each disc. Slide them along the axis. From the floor to the belly, each begins "
                   "where the last one ended: together they fill one flat ring. From the belly to the neck, the same, and that makes another. And a thin one at the lip. "
                   "Three rings, each one slice thick. That's all the gap there is.", **VOICE)
-    first = go[0].animate(run_time=(2, 7), rate_func=P.linear).set_value(1).at(c.cue("slide them") + .3).until(c.cue("together"))
-    second = go[1].animate(run_time=(2, 7), rate_func=P.linear).set_value(1).at(c.cue("from the belly")).until(c.cue("another"))
-    third = go[2].animate(run_time=1).set_value(1).at(c.cue("a thin one"))
-    for k, q in enumerate((first, second, third)):
-        noise(s, f"stacks_clack{k + 1}", q.end - .2)
+    first = go[0].animate(run_time=(2, 7), rate_func=P.linear).set_value(1).at(c.cue("slide them") + .3).until(c.cue("together") - .45)
+    second = go[1].animate(run_time=(2, 7), rate_func=P.linear).set_value(1).at(c.cue("from the belly")).until(c.cue("another") + .45)
+    third = go[2].animate(run_time=1.2).set_value(1).at(c.cue("a thin one"))
     s.play(c, back.animate(run_time=1.8).set_value(1).at(c.cue("rings", 1)), under.animate(run_time=.6).set_value(0).at(c.cue("rings", 1) + .8), first, second, third,
            marked.animate(run_time=.5).set_value(1).at(c.cue("each begins") - .2), marked.animate(run_time=.6).set_value(0).at(c.cue("three rings")),
            view.animate(run_time=3).set(azimuth=-58*D).at(c.cue("rings", 1)), aside.animate(run_time=3).set_value(1).at(c.cue("rings", 1)))
@@ -419,7 +413,7 @@ def stacks():
     V = P.MathTex("V", font_size=76, color=CREAM).move_to(line.n2p(VOLUME) + np.array((0, .78, 0)))
     integral = in_band(tex("V", "=", r"\int_0^{12}", r"\pi\,", "f(x)^2", r"\,dx", size=78, c4=GOLD, c5=MINT), 0).shift((0, -.42, 0))
     e = s.narrate("integral", "So the gap closes, and what we owed is paid: one number is left between the two. That number is the volume. It has a sign you know: "
-                  "the integral, from zero to twelve, of pi, f of x squared, dx.", **VOICE)
+                  "the integral, from zero to twelve, of pi, times f of x, squared, d x.", **VOICE)
     s.play(e, view.animate(run_time=(8, 40)).set(azimuth=-68*D).until(e.end), home.animate(run_time=2.4).set_value(1).at(e.cue("closes") - .2), met.animate(run_time=2).set_value(1).at(e.cue("closes")),
            P.FadeOut(lo_n, hi_n, between, many[-1], run_time=.8).at(e.cue("closes")),
            on[PLATES[-1]].animate(run_time=0).set_value(0).at(e.cue("one number")), body_on.animate(run_time=0).set_value(1).at(e.cue("one number")),
@@ -427,7 +421,7 @@ def stacks():
            back.animate(run_time=2).set_value(0).at(e.cue("that number") - .4),
            P.FadeOut(line, scale, lo, hi, V, run_time=.6).at(e.cue("it has a sign") - .3),
            P.FadeIn(integral[:2], run_time=.5).at(e.cue("sign")), P.FadeIn(integral[2], run_time=.5).at(e.cue("integral")),
-           P.FadeIn(integral[3:5], run_time=.5).at(e.cue("pi")), P.FadeIn(integral[5], run_time=.5).at(e.cue("dx")))
+           P.FadeIn(integral[3:5], run_time=.5).at(e.cue("pi")), P.FadeIn(integral[5], run_time=.5).at(e.cue("d x")))
     s.wait(1.4)
     s.play(P.FadeOut(integral), run_time=.5)
     return s
@@ -435,7 +429,6 @@ def stacks():
 # ---------------------------------------------------------------- 4: the cone, and the pot's number
 def cone():
     s = P.Scene(fps=60, background=GROUND, look="vivid")
-    noise(s, "cone_air")
     view = s.camera
     view.set(bloom=.6, **BAND)
     bend = P.ValueTracker(0)                               # 0: the pot's wall, 1: the straight line y = x/2
@@ -458,22 +451,24 @@ def cone():
     # the base is as wide as the curve is high at x = 12
     wide = lie(rod((0, 0, 12.06), (-6, 0, 12.06), GOLD, .11))
     wide_name = view.label(P.MathTex("6", font_size=66, color=GOLD), at=on_bench(15.2, 3.2), side=P.ORIGIN)
-    b = s.narrate("third", "Pi, times x over two squared, dx. x squared becomes a third of x cubed. Up to twelve, that is five hundred and seventy-six. A quarter "
-                  "of it, times pi: a hundred and forty-four pi. And one third of base times height? A hundred and forty-four pi. So that is where the third in the cone "
-                  "comes from: you integrated x squared.", **VOICE)
-    up = two.animate(run_time=.6).shift(RAISE).at(b.cue("and one third") - .2)
+    b = s.narrate("third", "Pi, times x over two, squared, d x. Now integrate: x squared becomes a third of x cubed. Up to twelve, that is five hundred and seventy-six. "
+                  "A quarter of it, times pi: a hundred and forty-four pi.", **VOICE)
+    old = s.narrate("old-rule", "And what is one third of base times height?", **VOICE)
+    same = s.narrate("same", "The same. So that is where the third in the cone comes from: you integrated x squared.", **VOICE)
     # base times height: the cylinder of which the cone is a third
     drum = [lie(P.Curve3D(lambda t, z=z: (6*X.cos(t), 6*X.sin(t), z), t_range=(0, P.TAU), color=CREAM, thickness=.05, casts_shadows=False)) for z in (0., 12.)]
     drum += [lie(rod((6*math.cos(q), 6*math.sin(q), 0), (6*math.cos(q), 6*math.sin(q), 12), CREAM, .05)) for q in (0, P.PI/2, P.PI, 3*P.PI/2)]
-    s.play(b, view.animate(run_time=(8, 40), rate_func=P.linear).set(azimuth=-70*D).until(b.end),
+    s.play(b, view.animate(run_time=(8, 40), rate_func=P.smooth).set(azimuth=-72*D).until(b.end),
            full.animate(run_time=1.6).set_value(0).at(b.cue("becomes")), full.animate(run_time=(1, 4)).set_value(12).at(b.cue("up to twelve")).until(b.cue("seventy-six") + .4),
-           P.FadeOut(line_name, run_time=.4).at(b.cue("and one third") - .2), P.FadeIn(*drum[:2], run_time=.6).at(b.cue("base")), P.FadeIn(*drum[2:], run_time=.6).at(b.cue("height")),
            P.FadeIn(one, run_time=.7).at(b.cue("pi", 1)), P.FadeIn(two[:6], run_time=.6).at(b.cue("becomes")),
-           P.FadeIn(two[6], two[7], run_time=.5).at(b.cue("five hundred")), P.FadeIn(two[8:], run_time=.5).at(b.cue("a hundred", 1)),
-           P.FadeOut(one[1:], run_time=.4).at(b.cue("and one third") - .5), up,
-           P.FadeIn(third[0], run_time=.4).at(b.cue("and one third") + .5), P.FadeIn(third[1:3], wide, wide_name, run_time=.4).at(b.cue("base")), P.FadeIn(third[3], run_time=.4).at(b.cue("height")),
-           P.FadeIn(third[4:], run_time=.5).at(b.cue("a hundred", 2)),
-           P.Indicate(two[3], color="#ffffff", scale_factor=1.2, run_time=1.3).at(b.cue("that is where")), P.Indicate(third[0], color="#ffffff", scale_factor=1.2, run_time=1.3).at(b.cue("that is where") + .5))
+           P.FadeIn(two[6], two[7], run_time=.5).at(b.cue("five hundred")), P.FadeIn(two[8:], run_time=.5).at(b.cue("a hundred")))
+    s.wait(.7)
+    s.play(old, P.FadeOut(line_name, run_time=.4).at(old.start), P.FadeOut(one[1:], run_time=.4).at(old.start), two.animate(run_time=.6).shift(RAISE).at(old.start + .3),
+           P.FadeIn(third[0], run_time=.4).at(old.cue("one third") + .3), P.FadeIn(*drum[:2], run_time=.6).at(old.cue("base")), P.FadeIn(*drum[2:], run_time=.6).at(old.cue("height")),
+           P.FadeIn(third[1:3], wide, wide_name, run_time=.4).at(old.cue("base")), P.FadeIn(third[3], run_time=.4).at(old.cue("height")))
+    s.wait(1.1)                                            # a beat to answer it in
+    s.play(same, P.FadeIn(third[4:], run_time=.5).at(same.cue("the same")), view.animate(run_time=(3, 12), rate_func=P.smooth).set(azimuth=-70*D).until(same.end),
+           P.Indicate(two[3], color="#ffffff", scale_factor=1.2, run_time=1.3).at(same.cue("that is where")), P.Indicate(third[0], color="#ffffff", scale_factor=1.2, run_time=1.3).at(same.cue("that is where") + .5))
     s.wait(1)
     s.play(P.FadeOut(one[0], two, third, wide, wide_name, *drum), run_time=.5)
 
@@ -545,8 +540,7 @@ def cone():
     e = s.narrate("stand", "That can be checked. But to be filled, the pot has to stand. On the page the axis is now the y-axis. So the slices are stacked upward, and "
                   "their thickness is d y. The radius lies sideways. The discs don't know which way you hold them.", **VOICE)
     form = tex("V", "=", r"\int_0^{12}", r"\pi\,", "r^2", r"\,dy", size=80, c4=GOLD, c5=MINT).move_to((3.75, -.2, 0))
-    up_ = lay.animate(run_time=2.6).set_value(0).at(e.cue("but to be") + .1)
-    noise(s, "cone_stand", up_.end - .35)
+    up_ = lay.animate(run_time=2.15).set_value(0).at(e.cue("but to be") + .1)
     s.play(e, P.FadeOut(big, lit, run_time=.5).at(e.cue("but to be")), view.animate(run_time=3).set(**UPRIGHT).at(e.cue("but to be")),
            up_, out.animate(run_time=.7).set_value(0).at(e.start + .1), spoonful.animate(run_time=0).set_value(0).at(e.cue("but to be")),
            full.animate(run_time=2.).set_value(0).at(e.cue("but to be") + 1.2),
@@ -606,11 +600,10 @@ def sheet(case, angle, grown, turn):
         q = X.maximum(u*grown, 1e-6)
         r = K*case["r"](q)*v*X.where(turn > .998, 0., 1.)*X.where(grown > .004, 1., 0.)
         return r*X.cos(w), r*X.sin(w), K*q
-    return P.ParametricSurface(at, u_range=(0, reach), v_range=(0, 1), color="#2377c0", roughness=.4, resolution=(48, 1), casts_shadows=False, lines=False)
+    return P.ParametricSurface(at, u_range=(0, reach), v_range=(0, 1), color="#2377c0", roughness=.4, resolution=(48, 1), casts_shadows=False, lines=False)  # lint: ok GOES_THROUGH[*] the region sweeps out the body and is its cut face: it lies in it
 
 def sides():
     s = P.Scene(fps=60, background=GROUND, look="vivid")
-    noise(s, "sides_air")
     view = s.camera
     view.set(bloom=.6, **UPRIGHT)
     FIRST = SIDE | dict(look_at=(0, 0, 8.2))
@@ -701,7 +694,6 @@ def sides():
             s.play(view.animate(run_time=4, rate_func=P.linear).set(azimuth=-93*D))
         v = s.narrate(name, c["says"], **VOICE)
         swing = turn.animate(run_time=c["time"]).set_value(1).at(v.cue(cue["stacked"]) + .7)
-        noise(s, f"sides_{name}", swing.start)
         s.play(v, *([P.FadeOut(asks[0], run_time=.3).at(v.cue(cue["rod"]) - .3), P.FadeOut(asks[1], run_time=.3).at(v.cue(cue["stacked"]) - .3)] if asks else [P.FadeIn(axis, about, run_time=.5).at(v.cue("about"))]),
                *([grown.animate(run_time=1.1).set_value(1).at(v.cue(cue["region"]))] if cue["region"] else []),
                P.FadeIn(radius, rad[:2], run_time=.5).at(v.cue(cue["rod"])), P.FadeIn(rad[2], long, run_time=.4).at(v.cue(cue["named"])),
@@ -738,7 +730,6 @@ def sides():
     said = [tex(r"\text{The }", r"\text{radius}", r"\text{ is measured from the line you turn about,}", size=54, c1=GOLD).move_to((0, 3.2, 0)),
             tex(r"\text{and the slices are }", r"\text{stacked along}", r"\text{ it.}", size=54, c1=MINT).move_to((0, 2.5, 0))]
     t = s.narrate("sentence", "Four lines, four bodies, and one sentence. The radius is measured from the line you turn about, and the slices are stacked along it.", **VOICE)
-    noise(s, "sides_all", t.cue("four bodies"))
     s.play(t, view.animate(run_time=1.8).set(**ROW).at(t.start), reach.animate(run_time=1.8).set_value(75), P.FadeOut(*axes, *lids, *ax_names, four, two, shown, curve, run_time=.5).at(t.start),
            grown.animate(run_time=1.1).set_value(1).at(t.start + .2), turn.animate(run_time=2.2).set_value(1).at(t.cue("four bodies")),
            P.FadeIn(said[0], *(n[0] for n in tags), run_time=.5).at(t.cue("the radius")), P.FadeIn(said[1], *(n[1] for n in tags), run_time=.5).at(t.cue("the slices")))
@@ -756,7 +747,6 @@ def level_table():
 
 def pour():
     s = P.Scene(fps=60, background=GROUND, look="vivid")
-    noise(s, "pour_air")
     view = s.camera
     WIDE = dict(look_at=(10.2, 0, 11.1), distance=64, azimuth=-90*D, elevation=11*D, fov=26*D)
     view.set(bloom=.6, **WIDE)
@@ -770,7 +760,7 @@ def pour():
     stir = P.ValueTracker(0)
     hit = P.ValueTracker(0)                                # where it falls: the jet's place, later the spoon's
     s.add(pool(level, open_.value, stir.value, hit=(0., .55 + .2*hit.value)))
-    metal = dict(material=steel(1.1))
+    metal = dict(material=steel(1.1), color="#8f8b86")
     away = P.ValueTracker(1)
     litre = ring(0, GLASS, BASE - .2, BASE + left - X.where(left > .004, 0, .15), tone="blue", stripe=0., lamp=SUN)
     glass = P.Cylinder(GLASS + .15, 7.6, color="#dff1ff", opacity=.13, roughness=.05, casts_shadows=False).shift((0, 0, BASE + 3.8))
@@ -794,7 +784,6 @@ def pour():
     should = tex(r"V\approx", rf"{VOLUME:.1f}\text{{ cm}}^3", size=62).move_to((1.95, 1.75, 0), aligned_edge=P.LEFT)
     s.wait(.4)
     # the kiln: the light goes, the clay glows, and it comes out glazed
-    noise(s, "pour_kiln", .5)
     s.play(lit.animate(run_time=1.4).set_value(0), heat.animate(run_time=1.8).set_value(1), run_time=2)
     a = s.narrate("glazed", "Back to the pot: fired, glazed, and open to our eyes. It should hold a thousand and five.", **VOICE)
     s.play(a, glazed.animate(run_time=.8).set_value(1).at(a.start), heat.animate(run_time=1.5).set_value(0).at(a.cue("fired")),
@@ -829,12 +818,12 @@ def pour():
     tool = spoon(1 - tip.value).rotate(74*D*tip.value, axis=P.RIGHT, about_point=(0, -BROAD, 0)).shift((13*(1 - brought.value), SY, SZ))
     s.add(tool)
     d = s.narrate("spoon", "One teaspoon.", **VOICE)
+    s.add_sound("sounds/spoon_tail.wav", at=d.start)       # the take ends in a cut-off breath; this is that breath turned over (tools/tail.py)
     s.play(d, P.FadeOut(dry, mm, run_time=.4), brought.animate(run_time=1.6).set_value(1))
     # the water gathers at the lip, goes over it, falls, and its last piece falls after it
     head, tail = P.ValueTracker(0), P.ValueTracker(0)
     s.add(spill(SY - BROAD, SZ, SZ - 11.9, head.value, tail.value))
     pouring = tip.animate(run_time=1.8).set_value(1)
-    noise(s, "pour_spoon", pouring.start + .6)
     s.play(pouring, hit.animate(run_time=0).set_value(1), head.animate(run_time=.3, rate_func=P.rate_functions.ease_in_quad).set_value(1).at(pouring.start + .65),
            tail.animate(run_time=.35, rate_func=P.rate_functions.ease_in_quad).set_value(1).at(pouring.start + 1.9),
            stir.animate(run_time=.3).set_value(.5).at(pouring.start + .9), poured.animate(run_time=1.3).set_value(1005).at(pouring.start + .9))
@@ -847,7 +836,6 @@ def pour():
 # ---------------------------------------------------------------- 7: the next curve
 def another():
     s = P.Scene(fps=60, background=GROUND, look="vivid")
-    noise(s, "another_air")
     view = s.camera
     view.set(bloom=.6, **SHOT)
     shapes = [f, lambda z: 2.4 + 4.6*X.sqrt((z + .02)/12), lambda z: 1.7 + 3.9/(1 + X.exp((z - 6.4)/.75)), lambda z: 4.1 + .7*X.sin(z*math.pi/12)]
@@ -869,15 +857,23 @@ def another():
     s.play(a, view.animate(run_time=3).set(look_at=(5.6, 0, 5.2)).at(a.start), *(q.at(a.cue("another curve")) for q in to(1)), *(q.at(a.cue("you'd know")) for q in to(2)), *(q.at(a.cue("measure")) for q in to(3)),
            P.FadeIn(form, run_time=.6).at(a.cue("find the line")),
            P.Indicate(form[4], color=GOLD, run_time=1).at(a.cue("radius")), P.Indicate(form[5], color=MINT, run_time=1).at(a.cue("add up") + .4))
-    s.wait(.6)
+    s.wait(.2)
     s.play(*to(0), view.animate(run_time=1.6).set(look_at=SHOT["look_at"]), P.FadeOut(form, edge, run_time=.8), day.animate(run_time=1.6).set_value(1), wet.animate(run_time=1.6).set_value(1))
-    s.wait(.3)
-    noise(s, "another_wheel")
+    s.wait(.1)
     b = s.narrate("last", "The hands hold still. The clay goes round. And one curve says how much there is room for.", **VOICE)
-    s.play(clip, b.at(clip.start + .8))
+    # The words begin when the hands rest, and need longer than the clip has: what is seen from its start on is made of it and of the
+    # opening's clip, which begins with this one's last picture (tools/come.py).
+    come = P.VideoMobject("plates/hands_come.mov", width=128/9, sound=False)
+    s.play(clip, P.FadeIn(come, run_time=1/60).at(clip.start), b.at(clip.start + 4.9))
+    s.wait(.8)
     return s
 
-film = P.Film(P.FadeThrough("#000", 1.), hands, P.Shot(slice_, name="slice"), stacks, cone,
-              sides, P.Dissolve(.8), pour, P.Dissolve(.8), another, P.FadeThrough("#000", 1.4))
+def dark():                                                 # the last chord rings out
+    s = P.Scene(fps=60, background="#000")
+    s.wait(4)
+    return s
+
+film = P.Film(P.FadeThrough("#000", 1.), hands, P.Shot(slice_, name="slice"), stacks, cone, sides, P.Dissolve(.8), pour, P.Dissolve(.8), another, P.FadeThrough("#000", 2.4), dark,
+              music="sounds/fx/bed.wav")                        # the room and the piano, for the whole film (tools/sound.py)
 if __name__ == "__main__":
     P.run(film)

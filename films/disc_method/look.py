@@ -7,6 +7,8 @@ from palladion import expr as X
 from palladion.core import Light
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# A polished thing mirrors one with a shader in one plain colour: without these `color`s the wet clay had blue in it.
+CLAY, GLAZE, WOOD, IRON, FAR = "#74381f", "#3d6e6c", "#3a2616", "#4d3a2e", "#33291f"
 CREAM, DIM, GROUND = "#f4ead9", "#b9ab98", "#120e0c"
 GOLD, MINT, WATER = "#ffc45a", "#8fe6b4", "#3f9ee2"      # the radius and the curve it comes from; the thickness; what the pot holds
 TOP, THICK, FLOOR = 12, .55, .8                             # cm
@@ -37,7 +39,7 @@ def profile():
 
 def pot(material, angle=P.TAU, **kw):
     p = profile()
-    return P.SolidOfRevolution(P.Polygon(*np.c_[p, np.zeros(len(p))]), angle=angle, material=material, **kw)
+    return P.SolidOfRevolution(P.Polygon(*np.c_[p, np.zeros(len(p))]), angle=angle, material=material, **dict(color=CLAY) | kw)
 
 def least(a, b):
     """The smallest radius of the pot between two heights: the largest disc that fits there."""
@@ -95,7 +97,7 @@ def ring(r0, r1, a, b, number=0, *, tone="rose", stripe=.85, sides=288, start=0.
     def at(u, v):
         r, t = r0 + (r1 - r0)*X.sampled(q, v), start + u*turn
         return r*X.cos(t), r*X.sin(t), a + (b - a)*X.sampled(w, v)
-    return P.ParametricSurface(at, u_range=(0, P.TAU), v_range=(0, 4), resolution=(sides, 4), material=m)
+    return P.ParametricSurface(at, u_range=(0, P.TAU), v_range=(0, 4), resolution=(sides, 4), material=m)  # lint: ok GOES_THROUGH[*] rings that fit round the discs and into each other slide along one axis, touching; at the end they shrink into the discs
 
 def whole(radius, a, b, *, pieces=120, sides=144, on=1., tone="blue", **kw):
     """The body itself: `radius` is a formula of the height, a and b may be values."""
@@ -150,11 +152,11 @@ def wheel(turned=0., light=.95, stands=1.):
     # a plate a little under a centimetre thick, its upper edge worn round
     edge = [(WHEEL - .3*(1 - math.cos(a)), -.3*(1 - math.sin(a))) for a in np.linspace(0, math.pi/2, 9)]
     line = [(0, -.95, 0), (WHEEL - .12, -.95, 0), (WHEEL, -.83, 0), *((x, y, 0) for x, y in edge), (0, 0, 0)]
-    return P.SolidOfRevolution(P.Polygon(*line), material=head, resolution=288).shift((0, 0, -FLOOR)).rotate(turned, about_point=P.ORIGIN)
+    return P.SolidOfRevolution(P.Polygon(*line), material=head, color=IRON, resolution=288).shift((0, 0, -FLOOR)).rotate(turned, about_point=P.ORIGIN)
 
 def table(light=1.):
     m = photo("Table", picture="plates/real1.png", light=light, dark=GROUND, eye=tuple(map(float, EYE)), look=SHOT["look_at"], half=HALF)
-    return P.Cylinder(28, 1, material=m, resolution=192).shift((0, 0, -FLOOR - 6.))
+    return P.Cylinder(28, 1, material=m, color=WOOD, resolution=192).shift((0, 0, -FLOOR - 6.))
 
 def room(light=1., away=100., ceiling=0.):
     """`ceiling`: 1 where the camera sees more than was photographed; it is dark up there then."""
@@ -165,7 +167,7 @@ def room(light=1., away=100., ceiling=0.):
     def at(u, v):
         x, y = 2*high*16/9*(u - .5), 2*high*(v - .5)
         return tuple(middle[k] + right[k]*x + up[k]*y for k in range(3))
-    return P.ParametricSurface(at, material=m, resolution=1, casts_shadows=False)
+    return P.ParametricSurface(at, material=m, color=FAR, resolution=1, casts_shadows=False)
 
 def daylight(key=9., rim=1.4, low=.42, on=1.):
     """The window as its panes, a warm wall on the right, and what the room sends back."""
@@ -185,7 +187,7 @@ def rod(a, b, color=CREAM, thickness=.035):
 def shell(open_, way=STILL, **kw):
     """The pot's wall round the angle `open_`, which ends always at the profile on the left: TAU is all of it, PI the back half.
     `way`: the angle by which the clay has gone round; the rest is what its `skin` takes."""
-    wall = pot(skin(turned=(P.PI - open_ - way)/P.TAU, **kw), angle=open_).rotate(P.PI - open_, about_point=P.ORIGIN)
+    wall = pot(skin(turned=(P.PI - open_ - way)/P.TAU, **kw), angle=open_, color=P.interpolate_color(CLAY, GLAZE, kw.get("glazed", 0.))).rotate(P.PI - open_, about_point=P.ORIGIN)
     # its two cut faces meet on the axis, where a hair of dark is left between them
     return P.Group(wall, P.Line3D((0, .035, -FLOOR + .01), (0, .035, -.01), thickness=X.where(open_ > .05, .03, .0001), color=P.interpolate_color("#cfa88e", "#7d6154", kw.get("dusk", 0.)), roughness=.85, casts_shadows=False))
 
@@ -233,7 +235,7 @@ def vessel(radius, material, angle=P.TAU):
         r = X.where(v < 4, r_out, X.where(v < 5, radius(t), radius(0.)*(1 - X.clip(v - 5, 0, 1))))
         w = P.PI - angle*(1 - u)
         return r*X.cos(w), r*X.sin(w), X.where(v < 4, z_out, X.where(v < 5, t, 0.))
-    wall = P.ParametricSurface(at, u_range=(0, 1), v_range=(0, 6), resolution=(160, 420), material=material)
+    wall = P.ParametricSurface(at, u_range=(0, 1), v_range=(0, 6), resolution=(160, 420), material=material, color=CLAY)
     if angle == P.TAU:
         return wall
     def cut(w):
@@ -242,7 +244,7 @@ def vessel(radius, material, angle=P.TAU):
             t = X.where(v < 2, T_LOW*X.clip(v - 1, 0, 1), X.where(v < 3, P.interpolate(T_LOW, T_HIGH, X.clip(v - 2, 0, 1)), P.interpolate(T_HIGH, 12, X.clip(v - 3, 0, 1))))
             r = P.interpolate(X.where(v < 1, radius(0.)*v, radius(t)), r_out, u)
             return r*math.cos(w), r*math.sin(w), P.interpolate(X.where(v < 1, 0., t), z_out, u)
-        return P.ParametricSurface(face, u_range=(0, 1), v_range=(0, 4), resolution=(1, 280), material=material)
+        return P.ParametricSurface(face, u_range=(0, 1), v_range=(0, 4), resolution=(1, 280), material=material, color=CLAY)
     return P.Group(wall, cut(P.PI - angle), cut(P.PI))
 
 # ---- the place where the mathematics is done: a bench beside the wheel, and a last warm light on it
@@ -258,7 +260,7 @@ def on_bench(x, r, y=0.):
 
 def bench(light=1., along=0., middle=(0, -2, -.8), reach=26., left=-40, right=150):
     m = photo("Bench", picture="plates/wood1.png", wide=52, light=light, origin=(along, 0., 0.), middle=middle, reach=reach, dark="#0a0705")
-    return P.Box(right - left, 44, 5, bevel=.25, material=m).shift(((left + right)/2 + along, 8, -.8 - 2.5))
+    return P.Box(right - left, 44, 5, bevel=.25, material=m, color=WOOD).shift(((left + right)/2 + along, 8, -.8 - 2.5))
 
 SUN = (38., -34., 30.)
 def evening(key=8., window=1.6, low=.3, on=1.):
@@ -290,7 +292,7 @@ def spoon(full=1.):
     m = steel(under="#2f6f9f")
     def cup(t):
         return P.ParametricSurface(lambda u, a: ((LONG + t)*X.sin(a)*X.cos(u), (BROAD + t)*X.sin(a)*X.sin(u), -(DEEP + t)*X.cos(a)), u_range=(0, P.TAU),
-                                   v_range=(1e-3, P.PI/2), resolution=(96, 28), material=m)
+                                   v_range=(1e-3, P.PI/2), resolution=(96, 28), material=m, color="#8f8b86")
     lip = P.Curve3D(lambda u: ((LONG + .04)*X.cos(u), (BROAD + .04)*X.sin(u), 0), t_range=(0, P.TAU), thickness=.045, color="#cfccc6", metalness=.6, roughness=.3)
     def stem(u, s):
         w = (.17 + .42*s*s + .26*X.exp(-s/.03))*X.sqrt(X.clip((1 - s)/.06, 0, 1))
@@ -298,7 +300,7 @@ def spoon(full=1.):
     held = P.ParametricSurface(lambda u, v: (LONG*v*X.cos(u)*X.sqrt(full), -BROAD*.98 + BROAD*(1 + v*X.sin(u))*full, -.03 - .10*(1 - full)), u_range=(0, P.TAU), v_range=(0, 1), resolution=(64, 2),
                                color="#2f86d2", roughness=.08, lines=False, casts_shadows=False)
     return P.Group(cup(0.), cup(.08), lip,
-                   P.ParametricSurface(stem, u_range=(0, P.TAU), v_range=(0, 1), resolution=(32, 80), material=m), held)
+                   P.ParametricSurface(stem, u_range=(0, P.TAU), v_range=(0, 1), resolution=(32, 80), material=m, color="#8f8b86"), held)
 
 def pool(level, open_, stir=0., hit=(0., .55)):
     """What the opened pot holds up to `level`, cut by the same planes as its wall. `stir`: how much the surface moves where something falls into it."""

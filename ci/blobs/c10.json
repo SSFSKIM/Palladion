@@ -692,121 +692,6 @@
       "size": 2335657
     },
     {
-      "name": "disc_method%sounds%mix%another_air.wav",
-      "blob": "sha256:b4150e3285a0afd633284113c70ccbb38dc542949801ac1b378d12beb5451cf6",
-      "size": 3792044
-    },
-    {
-      "name": "disc_method%sounds%mix%another_wheel.wav",
-      "blob": "sha256:6284994bcc45efe74093206c04931e3e9119708b74b0f5771c83bc6fafa64472",
-      "size": 3792044
-    },
-    {
-      "name": "disc_method%sounds%mix%cone_air.wav",
-      "blob": "sha256:875ce43acc29549f26aa70ce3d3a8fafed17385fe1ad080326220309c3e7158c",
-      "size": 17241644
-    },
-    {
-      "name": "disc_method%sounds%mix%cone_stand.wav",
-      "blob": "sha256:208d8a9c2f4a9451d0f06bb662cdb9508d9052123e549bfa3fd222387f0bad7b",
-      "size": 322604
-    },
-    {
-      "name": "disc_method%sounds%mix%hands_air.wav",
-      "blob": "sha256:76eb1142e3ef2108ffd062f4e13a832141f2fb896b4607bb78c279fac570030c",
-      "size": 7260844
-    },
-    {
-      "name": "disc_method%sounds%mix%hands_wheel.wav",
-      "blob": "sha256:189b073ac8a7c0e4f3dd8662e75a10fd96224123a4620745032c42778558344e",
-      "size": 7260844
-    },
-    {
-      "name": "disc_method%sounds%mix%pour_air.wav",
-      "blob": "sha256:eb366f03743836b6976b6f02aa37d1c5fd2cee17bb602e4e93c24c046a856d92",
-      "size": 8502444
-    },
-    {
-      "name": "disc_method%sounds%mix%pour_kiln.wav",
-      "blob": "sha256:c9d7864c73d6ddb2f782e0c8215fafff216b0b2654d4e5a2d5b5ca3e1ab361b7",
-      "size": 1190444
-    },
-    {
-      "name": "disc_method%sounds%mix%pour_pour.wav",
-      "blob": "sha256:43841f89f7493c9ef0d992db337035f48d8d2c8e118ca72c918f957c94e666e5",
-      "size": 2956844
-    },
-    {
-      "name": "disc_method%sounds%mix%pour_spoon.wav",
-      "blob": "sha256:c1aea21fe0533a8ea30e4cf648360fa35bab04bb2afe45ed9f34c00e313a5d09",
-      "size": 422444
-    },
-    {
-      "name": "disc_method%sounds%mix%sides_air.wav",
-      "blob": "sha256:2f2003d69333a55f36967eff90c7d1ce9014d63271d009c25facae1ae1daf09e",
-      "size": 24025644
-    },
-    {
-      "name": "disc_method%sounds%mix%sides_all.wav",
-      "blob": "sha256:5de5f79759b064706d1f515a7beb94b435b51edbacf629205ca5a154b798239f",
-      "size": 566444
-    },
-    {
-      "name": "disc_method%sounds%mix%sides_bottom.wav",
-      "blob": "sha256:8004a35a73a631f789924e53d7799882849d0eab52bf5de2fc7797c19c08bb57",
-      "size": 528044
-    },
-    {
-      "name": "disc_method%sounds%mix%sides_left.wav",
-      "blob": "sha256:fd7c3e7e75c14a104fad47bf87fd06642a557cb8908e24e7762e2c449b53a642",
-      "size": 393644
-    },
-    {
-      "name": "disc_method%sounds%mix%sides_right.wav",
-      "blob": "sha256:0e50d9d9e1ee4a5697ddb624c85c5f42962f6bec66104571975ec49eb7b5ade7",
-      "size": 374444
-    },
-    {
-      "name": "disc_method%sounds%mix%sides_top.wav",
-      "blob": "sha256:63c169662fdf445fca70762597dd71be55d014e3b72730d14d3cec2b76cfa52c",
-      "size": 432044
-    },
-    {
-      "name": "disc_method%sounds%mix%slice_air.wav",
-      "blob": "sha256:dfc4dd5c2b6151ef45e9dacc58ab1324a87b4d7d7cbbb041246b496b01899594",
-      "size": 14547244
-    },
-    {
-      "name": "disc_method%sounds%mix%slice_lay.wav",
-      "blob": "sha256:7ba7f44aced01ee95502721b44a85908a1f2177ffe5cff5a302e069a9efd03df",
-      "size": 311084
-    },
-    {
-      "name": "disc_method%sounds%mix%stacks_air.wav",
-      "blob": "sha256:6990ba7d806e9b3bf313816f5c2ef085ae728c299abe2963dd1e0c5b99fc066e",
-      "size": 15644844
-    },
-    {
-      "name": "disc_method%sounds%mix%stacks_clack1.wav",
-      "blob": "sha256:ed740c98faef16a4fac6b933585a8e7d8c16d6518b92007296aab608fafc56c7",
-      "size": 57644
-    },
-    {
-      "name": "disc_method%sounds%mix%stacks_clack2.wav",
-      "blob": "sha256:ed740c98faef16a4fac6b933585a8e7d8c16d6518b92007296aab608fafc56c7",
-      "size": 57644
-    },
-    {
-      "name": "disc_method%sounds%mix%stacks_clack3.wav",
-      "blob": "sha256:ed740c98faef16a4fac6b933585a8e7d8c16d6518b92007296aab608fafc56c7",
-      "size": 57644
-    },
-    {
-      "name": "disc_method%sounds%mix%stacks_ticks.wav",
-      "blob": "sha256:9097458586e46731934d1ae8aa08546f1a33f42ffe1fb058afaff2ee73e1b530",
-      "size": 735404
-    },
-    {
       "name": "disc_method-another-another.wav",
       "blob": "sha256:eb89e3467d4f185434421c3eaf1cedb4edec545fe93e8c6b5e0fe0aaa926f57c",
       "size": 414660
@@ -865,11 +750,6 @@
       "name": "disc_method-cone-straight.wav",
       "blob": "sha256:a5826b9a96d1e01c23fc5743f6acad1c6263612f752a3bcc46ffeb2683763b45",
       "size": 465930
-    },
-    {
-      "name": "disc_method-cone-third.wav",
-      "blob": "sha256:324c6e7b7d1e558852187a4ac2d7819382b951af8bbd626ba1e1d3ca73a19438",
-      "size": 1110144
     },
     {
       "name": "disc_method-cone-twelve.wav",
@@ -997,19 +877,9 @@
       "size": 693298
     },
     {
-      "name": "disc_method-slice-graph.wav",
-      "blob": "sha256:1b20b85e77b5198ddc88b7f322728df2c196847ae6d6cecb9e74a89d53e95bd7",
-      "size": 746798
-    },
-    {
       "name": "disc_method-slice-lay.wav",
       "blob": "sha256:587391a9345601332eda267e8a97b4aa6f0b999325ba797d70e1b6201dc1a35e",
       "size": 111500
-    },
-    {
-      "name": "disc_method-slice-lean.wav",
-      "blob": "sha256:508e0812a9c210de5566d0b62d6cc867d30ce67453a507d8ca745589dd471e03",
-      "size": 548406
     },
     {
       "name": "disc_method-slice-thin-slice.wav",
@@ -1025,11 +895,6 @@
       "name": "disc_method-stacks-fit.wav",
       "blob": "sha256:c7f762ff4dd34c9ec94a505b1225a2fd984174198239cadd484f809b8fe64192",
       "size": 508282
-    },
-    {
-      "name": "disc_method-stacks-integral.wav",
-      "blob": "sha256:a57bbd1568ab1fa5e81be4fdd66aeea6fe49c586f1b04132be74575d201013cf",
-      "size": 659862
     },
     {
       "name": "disc_method-stacks-lip.wav",
@@ -1325,6 +1190,61 @@
       "name": "light_in_lumps%pictures.png",
       "blob": "sha256:bf842ed82ce999abbb48d28bfd5b93a0f5e9f8d542555bc010a0400b9fad8ab1",
       "size": 9754534
+    },
+    {
+      "name": "disc_method%plates%hands_come.mov",
+      "blob": "sha256:59f6c7659e5d27b6d0920d4ebc1178ec78385c9abd348cae3463505fdd41a669",
+      "size": 31507570
+    },
+    {
+      "name": "disc_method%sounds%spoon_tail.wav",
+      "blob": "sha256:267ffcc3e2e9c8f766828e00cb6779f0286c5f9d79eb5f30f7c490fd91b9b2c2",
+      "size": 51314
+    },
+    {
+      "name": "disc_method%sounds%fx%bed.wav",
+      "blob": "sha256:390e3dd255aa4a2d0cabc79f558ae2ffccbe8e55cc04e272250e3e0cb1ea49f7",
+      "size": 92620844
+    },
+    {
+      "name": "disc_method%sounds%fx%pour_pour.wav",
+      "blob": "sha256:114c489e62cea8033f15f0741193b8b386035330debce319d316f6ab5d62d687",
+      "size": 2947240
+    },
+    {
+      "name": "disc_method%sounds%fx%slice_lay.wav",
+      "blob": "sha256:4b15c64625b41523f112a3977f495655a0f0a5d0da8365716a5d592fae0cfb24",
+      "size": 201644
+    },
+    {
+      "name": "disc_method-cone-old-rule.wav",
+      "blob": "sha256:377cadf95fd2ae22c9375aa8b96b2b8960bdc41bc5847a72911ff03ed1b4c208",
+      "size": 118188
+    },
+    {
+      "name": "disc_method-cone-same.wav",
+      "blob": "sha256:6099bb6d62074cc58f1812cce7219e53f065438103fbd9f8f02f0f8531b33fa5",
+      "size": 285370
+    },
+    {
+      "name": "disc_method-cone-third.wav",
+      "blob": "sha256:39223c3a5de55acae48ba176abc639f47e73929056f7ddd6adcaad0b5f3b3141",
+      "size": 726736
+    },
+    {
+      "name": "disc_method-slice-graph.wav",
+      "blob": "sha256:e655e07d8daf96d8739ae30a296b403b43b3b2cb4a4278609302ae53eea8c1d6",
+      "size": 691070
+    },
+    {
+      "name": "disc_method-slice-lean.wav",
+      "blob": "sha256:2aed66e2ca68d018c156d655ca54b6fda593db330b6f60cd78df0691c0da6cfa",
+      "size": 564010
+    },
+    {
+      "name": "disc_method-stacks-integral.wav",
+      "blob": "sha256:b48f4729d671de046676d273ffceadbe2e51bad6499de771d64506ed109a4280",
+      "size": 715590
     }
   ]
 }
