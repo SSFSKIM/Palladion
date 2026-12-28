@@ -15,6 +15,7 @@ struct Chunk {
     uint mesh;     // which of Shaded's
     uint indices;  // the first of the chunk's, among the mesh's
     uint triangles;
+    uint points;   // words from the mesh's vertices to those that it has, where copies have forms of their own (copies.slang)
 };
 // Which of its run's looks it has.
 PER_PIXEL uint lookIn(Chunk c) { return ((c.looks ^ c.places) >> kRunFrom) == 0u ? c.place : c.draw; }
@@ -55,5 +56,5 @@ bool isCopy(Shaded* v, uint id) { return (id - 1u) >> v->bits >= v->count + v->p
 Corners cornersOf(Shaded* v, uint id, Chunk chunk, Placed place) {
     const Mesh mesh = ((Mesh*)(v + 1))[chunk.mesh];
     uint* at = mesh.indices + chunk.indices + 3u * ((id - 1u) & ((1u << v->bits) - 1u));
-    return cornersAt(mesh.vertices, uint3(at[0], at[1], at[2]), place, v->step);
+    return cornersAt(mesh.vertices + chunk.points, uint3(at[0], at[1], at[2]), place, v->step);
 }

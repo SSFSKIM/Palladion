@@ -85,12 +85,6 @@ bool check_lines(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics
       check.refuse(kInvalid, i, "takes its light from the column \"" + (x && x->name() ? x->name()->str() : "") +
                                     "\" and is DisplayReferred, a drawing that sends no light: its colours by the row are a color's");
     }
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> columns;
-    for (const std::uint32_t c : line_columns(*l))
-      if (c != kNone) columns.push_back({l->table(), c});
-    if (check.sampled(std::move(columns), {}))
-      check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of lines that a formula with a sampled function places or colours; work its values out in the "
-                                                 "script, as a column of constants or samples");
   }
   return check.ok();
 }

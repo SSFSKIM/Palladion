@@ -24,7 +24,7 @@ TRUNK = "origin/main"
 # The documents: a name that ends in a slash with all under it, or a file of the root. main may move by these alone while a
 # landing is tested (tools/land), and a push of nothing else starts no hosted run (gate.py, WORKFLOW_ON). A few tests read
 # some of them, which [reads] names.
-DOCUMENTS = ("docs/", "CLAUDE.md")
+DOCUMENTS = ("docs/", ".doperpowers/", "CLAUDE.md")
 
 
 def under(path: str, name: str) -> bool:

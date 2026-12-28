@@ -43,7 +43,7 @@ shutter_step::Push at_once(const shutter_step::Named&, U first, shutter_step::Pu
 constexpr U pipelines(U forms) { return 3 * forms + 1; }
 constexpr U pipeline(U kind, U lights) { return kind + 3 * lights; }
 static_assert(tile_sort::kStill == 0 && tile_sort::kAlong == 1 && tile_sort::kAlongGlass == 2);
-void add_pipelines(graph::Executable&, U bits, bool given);
+void add_pipelines(graph::Executable&, U bits, bool given, bool aired = false);
 
 /// The form of `kind`'s member `member` with that ending.
 graph::FusedForm form(const char* kind, const char* group, const char* member, U bits, graph::Executable);

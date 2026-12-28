@@ -4,8 +4,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -181,6 +184,73 @@ TEST(View3dMesh, ARingLeadsAcrossEachSide) {
   EXPECT_TRUE(rings_of({}, {}).empty());
 }
 
+// The coarser lists of a mesh lie behind its own, and each has its rings behind the mesh's: from a triangle across a side
+// lies one of the same list that has two of its corners. With corners of its own a face (no normals) it is the same surface.
+TEST(View3dMesh, EachCoarserListHasRingsOfItsOwn) {
+  constexpr std::uint32_t across = 24, up = 12;
+  std::vector<double> at{0, 0, 1};
+  for (std::uint32_t j = 1; j < up; ++j)
+    for (std::uint32_t i = 0; i < across; ++i) {
+      const double a = 2 * 3.14159265358979 * i / across, b = 3.14159265358979 * j / up;
+      at.insert(at.end(), {std::cos(a) * std::sin(b), std::sin(a) * std::sin(b), std::cos(b)});
+    }
+  at.insert(at.end(), {0, 0, -1});
+  const std::uint32_t last = std::uint32_t(at.size() / 3) - 1;
+  const auto v = [&](std::uint32_t j, std::uint32_t i) { return 1 + (j - 1) * across + i % across; };
+  std::vector<std::uint32_t> of;
+  for (std::uint32_t i = 0; i < across; ++i) {
+    of.insert(of.end(), {0, v(1, i), v(1, i + 1), last, v(up - 1, i + 1), v(up - 1, i)});
+    for (std::uint32_t j = 1; j + 1 < up; ++j) of.insert(of.end(), {v(j, i), v(j + 1, i), v(j + 1, i + 1), v(j, i), v(j + 1, i + 1), v(j, i + 1)});
+  }
+  for (const bool smooth : {true, false}) {
+    SCOPED_TRACE(smooth);
+    const Bytes bytes = smooth ? mesh(at, of, at) : mesh(at, of);
+    const ir::Hash id = ir::blake3(bytes);
+    const auto loaded = [&](const loop::ResidentRequest& r, loop::ResidentLayout& layout) {
+      layout = r.loader->measure(id);
+      std::vector<std::uint32_t> words(layout.bytes / 4);
+      r.loader->write(id, layout, std::as_writable_bytes(std::span(words)));
+      return words;
+    };
+    loop::ResidentLayout packed, ring;
+    const auto words = loaded(rung_request({id}, resource(bytes)), packed), rings = loaded(mesh_rings({id}, resource(bytes), true), ring);
+    const PackedMesh m = packed_mesh(packed);
+    ASSERT_EQ(m.index_count, of.size());
+    EXPECT_TRUE(std::ranges::equal(std::span(words).subspan(m.index_offset / 4, of.size()), smooth ? of : [&] {
+      std::vector<std::uint32_t> each(of.size());
+      for (std::uint32_t k = 0; k < each.size(); ++k) each[k] = k;
+      return each;
+    }())) << "its own first";
+    const auto corners = [&](std::uint32_t t) {
+      std::set<std::array<std::uint32_t, 3>> out;
+      for (std::uint32_t k = 0; k < 3; ++k) {
+        const std::uint32_t* const from = &words[6 * std::size_t(words[m.index_offset / 4 + 3 * std::size_t(t) + k])];
+        out.insert({from[0], from[1], from[2]});
+      }
+      return out;
+    };
+    std::uint32_t before = m.index_count, lists = 0;
+    for (const shapes::Rung& r : m.rungs) {
+      if (!r.count) break;
+      ++lists;
+      EXPECT_EQ(r.first, before);
+      EXPECT_LT(r.count, before) << "fewer";
+      before = r.first + r.count;
+      ASSERT_LE(before, rings.size());
+      for (std::uint32_t side = r.first; side < before; ++side) {
+        const std::uint32_t beside = rings[side];
+        ASSERT_GE(beside, r.first / 3);
+        ASSERT_LT(beside, before / 3);
+        ASSERT_NE(beside, side / 3) << "a closed surface has no end";
+        const auto a = corners(side / 3), b = corners(beside);
+        ASSERT_EQ(std::ranges::count_if(a, [&](const auto& c) { return b.contains(c); }), 2);
+      }
+    }
+    EXPECT_GE(lists, 2u);
+    EXPECT_EQ(rings.size(), before);
+  }
+}
+
 // A mesh whose points a kernel works out has no places to go by: two of its corners are at one where they are of one point.
 TEST(View3dMesh, ARingOfAPosedMeshGoesByItsPoints) {
   const auto rings = [](std::uint32_t points, const std::vector<std::uint32_t>& faces, const std::vector<std::uint32_t>& of) {
@@ -194,6 +264,17 @@ TEST(View3dMesh, ARingOfAPosedMeshGoesByItsPoints) {
     std::vector<std::uint32_t> out(faces.size());
     EXPECT_EQ(TestStore::range(*set)->bytes(), out.size() * 4);
     std::memcpy(out.data(), TestStore::range(*set)->cpu(), out.size() * 4);
+    // The same of the blobs, where a sample has faces of its own.
+    struct Kept final : ir::Blobs {
+      explicit Kept(const Bytes& b) : bytes(b) {}
+      Held open(const ir::Hash&, bool) const override { return {bytes, nullptr}; }
+      const Bytes bytes;
+    };
+    TestStore other(trace->device());
+    const std::vector<loop::ResidentRequest> kept{shape_rings({ir::blake3(bytes)}, [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, std::make_shared<const Kept>(bytes))};
+    const auto theirs = other.request(kept);
+    EXPECT_EQ(TestStore::range(*theirs)->bytes(), out.size() * 4);
+    EXPECT_EQ(std::memcmp(out.data(), TestStore::range(*theirs)->cpu(), out.size() * 4), 0);
     return out;
   };
   EXPECT_EQ(rings(4, {0,1,2, 0,2,3}, {}), (std::vector<std::uint32_t>{0,0,1, 0,1,1}));

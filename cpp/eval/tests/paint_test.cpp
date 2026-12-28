@@ -327,6 +327,47 @@ std::uint32_t plane(Package& s, bool sheet, std::uint32_t parent = 0) {
   return s.form(std::move(marks), {piece}, parent);
 }
 
+TEST(WideLight, ADefinitionMayIncludeItsUserButMustNameRealSheetsAndValues) {
+  const auto says = [](std::string what, auto change) {
+    const std::string said = said_of([&](Package& s, std::uint32_t n) {
+      const auto form = plane(s, false), paint = s.form_paint(form, kRed), sheet = plane(s, true);
+      s.paint_with(n, true, paint);
+      S::WideLightT w;
+      w.values = std::make_unique<S::ExprRefT>();
+      w.values->outputs = {s.b.constant(1).id, s.b.constant(4).id};
+      S::WideSurfaceT floor;
+      floor.nodes = {n}, floor.gives = {0};
+      auto& giver = *w.gives.emplace_back(std::make_unique<S::WideGiverT>());
+      giver.kind.Set(std::move(floor)), giver.stands = sheet;
+      w.factor = 1;
+      change(w, giver, form);
+      S::NodeKindUnion k;
+      k.Set(std::move(w));
+      const auto room = s.add(std::move(k), 0, "WideLight");
+      s.pkg->composition->nodes[paint]->kind.AsFormPaint()->wide = room;
+    });
+    if (what.empty()) EXPECT_EQ(said, "");
+    else EXPECT_NE(said.find(what), std::string::npos) << said;
+  };
+  says("", [](auto&, auto&, auto) {});
+  says("on_layer", [](auto&, auto& g, auto) { g.on_layer = 0; });
+  says("WideSky.light", [](auto&, auto& g, auto) {
+    S::WideSkyT sky;
+    sky.light = 1;
+    g.kind.Set(std::move(sky)), g.stands = 0xFFFFFFFFu;
+  });
+  says("four marks", [](auto&, auto& g, auto form) { g.stands = form; });
+  says("factor", [](auto& w, auto&, auto) { w.factor = 2; });
+  says("gives", [](auto&, auto& g, auto) { g.kind.AsWideSurface()->gives[0] = 2; });
+  says("closed", [](auto& w, auto&, auto) { w.closed = 1.5; });
+  says("nodes", [](auto&, auto& g, auto) { g.kind.AsWideSurface()->nodes.clear(); });
+  says("way", [](auto&, auto& g, auto) {
+    S::WideSkyT sky;
+    sky.ways = {0};
+    g.kind.Set(std::move(sky)), g.stands = 0xFFFFFFFFu;
+  });
+}
+
 TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   struct Made {
     std::uint32_t user, form, lamp, paint, light;
@@ -449,6 +490,8 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("which is no SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, m.user, true, true); });
   says("which is no SoftPicture of it", [&](Pkg& s, const Made& m) { by(s, m, m.user).picture = m.form; });
   says("with a form and with a picture", [&](Pkg& s, const Made& m) { flat(s, m, m.user).form = m.form; });
+  says("whose blur grows", [&](Pkg& s, const Made& m) { s.base(flat(s, m, m.user).picture, P::BlurGrowth, constant({0, 1, 0})); });
+  says("whose blur grows", [&](Pkg& s, const Made& m) { s.tween(flat(s, m, m.user).picture, P::BlurHorizon, s.frames(1), constant({0, 0}), constant({0, 0.1})); });
   says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { flat(s, m, m.user).height = std::nan(""); });
   says("no farther than a length below 0", [&](Pkg& s, const Made& m) { flat(s, m, m.user).far = -1; });
   says("for its ground, which is no Form", [&](Pkg& s, const Made& m) { paint(s, m).ground = m.lamp; });
@@ -899,7 +942,7 @@ TEST(AtRest, WhatDoesNotFitTogetherIsRefusedByName) {
     s.t().root = during;
   });
   says("lies under a RestMesh, which holds nothing", [](Pkg& s, std::uint32_t, std::uint32_t net) { s.path(net, unit_square()); });
-  says("its unit is User", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.soft_picture(s.path(0, unit_square()), {1, 1}), S::PaintUnit::Rest); });
+  says("", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.soft_picture(s.path(0, unit_square()), {1, 1}), S::PaintUnit::Rest); });
   says("its mesh is missing", [&](Pkg& s, std::uint32_t, std::uint32_t net) { mesh(s, net).mesh = nullptr; });
   says("it has no term to give its corners", [&](Pkg& s, std::uint32_t, std::uint32_t net) { mesh(s, net).terms.clear(); });
   says("its term 1 has 3 rows, and its mesh has 4 corners", [&](Pkg& s, std::uint32_t, std::uint32_t net) {
@@ -1034,7 +1077,9 @@ TEST(Pictures, APictureIsCarriedFromItsSourceToItsUser) {
   s.base(left, P::LayerOpacity, constant({0.5}));
   s.base(stage, P::Opacity, constant({0.25}));
   s.base(right, P::Angle, constant({std::acos(-1.0) / 2}));
-  s.paint_with(user, true, s.soft_picture(of, {0.5, 0}), S::PaintUnit::User, Six{1, 0, 0, 1, 10, 0});
+  const auto blur = s.soft_picture(of, {0.5, 0});
+  s.base(blur, P::BlurGrowth, constant({0.5, 2, -1})), s.base(blur, P::BlurHorizon, constant({0, 0.25}));
+  s.paint_with(user, true, blur, S::PaintUnit::User, Six{1, 0, 0, 1, 10, 0});
   s.t().root = s.frames(1);
   const auto b = build(s);
   ASSERT_TRUE(b);
@@ -1045,6 +1090,7 @@ TEST(Pictures, APictureIsCarriedFromItsSourceToItsUser) {
   EXPECT_EQ(p.source, of);
   EXPECT_EQ(p.alpha, 0.25);
   EXPECT_EQ(p.sigma, (std::array<double, 2>{0.5, 0}));
+  EXPECT_EQ(p.growth, (ir::Growth{{0.5, 2, -1}, {0, 0.25}}));
   // (1, 1) of the source is (5, 5) on the stage, which the user, turned a quarter, has at (5, -5); then ten to the right.
   const auto x = at(p.place, 1, 1);
   EXPECT_NEAR(x[0], 15, 1e-12);

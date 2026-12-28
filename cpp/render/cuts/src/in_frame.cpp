@@ -437,9 +437,11 @@ struct Faced::Impl {
       }
     return false;
   }
+  using Refusal = scene::Scene3::CutSteps;
   struct Added {
     std::shared_ptr<const scene::Run3> run;
     std::vector<U> of;  // for each face the draw that it belongs to
+    Refusal refusal = Refusal::None;
     std::vector<Mesh> brings;
     std::map<ir::Hash, std::shared_ptr<const Bytes>> skins;  // Draw3::skin
   };
@@ -510,6 +512,35 @@ struct Faced::Impl {
       ir::Hash skin{};
     };
     Added out;
+    // A cut can take an entire open sheet away without ever leaving a cap (a plane going through
+    // a parallel sheet). Even a stationary skin then has no rim to follow in either view. All cutters
+    // are convex, so finding one surviving vertex is enough to stop checking the rest of a mesh.
+    if (steps > 1) each_cut([&](U, const Draw3& w) {
+      if (out.refusal != Refusal::None) return;
+      if (scene::shape_changes(w)) return void(out.refusal = Refusal::Deforming);
+      for (const U c : w.cut_by) {
+        const auto& cutter = s.cutters[c];
+        if (!scene::slides(cutter, w, steps)) continue;
+        if (w.translucent) return void(out.refusal = Refusal::Layered);
+        if (w.body || w.joint) continue;  // checked below by the section itself
+        if (w.kind != Draw3::Kind::Mesh) return void(out.refusal = Refusal::Unbounded);
+        const auto& mesh = mesh_of(resources, w.mesh);
+        const auto gone = [&](std::size_t k) {
+          const auto into = scene::into_cutter(cutter, w, k);
+          if (!into || !mesh.positions() || !mesh.indices()) return false;
+          const auto& p = *mesh.positions();
+          for (const U i : *mesh.indices()) {
+            if (3 * std::size_t(i) + 2 >= p.size()) return false;
+            if (!inside(cutter.shape, mapped(*into, {p[3 * i], p[3 * i + 1], p[3 * i + 2]}))) return false;
+          }
+          return true;
+        };
+        const bool first = gone(0);
+        for (std::size_t k = 1; k < steps; ++k)
+          if (gone(k) != first) return void(out.refusal = Refusal::Transient);
+      }
+    });
+
     const auto worn = [](const Draw3& w) { return w.cut_shader ? w.cut_shader : w.shader && (!w.cut_color || w.shader->uses_base) ? w.shader : nullptr; };
     // The skin at a step of the body that `w` is the first of.
     const auto skin_at = [&](const Whole& whole, std::size_t step) {
@@ -607,10 +638,18 @@ struct Faced::Impl {
       if (made_at == 1)
         for (Face& f : found)
           for (std::size_t k = 1; k < all; ++k) f.at.push_back(k);
+      // A new triangulation is still the same face. Only a section missing altogether at some instant
+      // comes or goes. Neither the time nor the light of a transient section follows from a pair of views.
+      if (made_at > 1) {
+        std::map<U, std::size_t> seen;
+        for (const Face& f : found) seen[f.draw] += f.at.size();
+        for (const auto& entry : seen) if (entry.second != all) out.refusal = Refusal::Transient;
+      }
       for (const Face& f : found) {
         const Draw3& w = s.draw(f.draw);
         Draw3& face = draws.emplace_back();
         face.mesh = f.mesh.hash;
+        if (made_at > 1) face.cap_on = Draw3::Cap{c, f.draw};
         const auto stands = [&](std::size_t k) {
           scene::Pose p = scene::step_of(cutter.place, k);
           p.at = mapped(cutter.exact.empty() ? scene::cutter_place(p) : scene::step_of(cutter.exact, k), f.mesh.about);
@@ -657,6 +696,8 @@ struct Faced::Impl {
   static std::shared_ptr<const scene::Scene3> with(const scene::Scene3& s, const Added& added) {
     auto out = std::make_shared<scene::Scene3>(s);
     const U first = U(s.draw_count);
+    out->cut_steps = added.refusal;
+    if (!added.run) return out;
     out->add(added.run);
     // The lamps have to do with a face as they have with its body.
     if (!s.lamps_of.empty()) {
@@ -705,7 +746,7 @@ Faced::Frame Faced::of(std::shared_ptr<const scene::FrameDescription> d, Resourc
     return {std::move(d), std::move(resources)};
   Impl::Added added = impl_->add(*d, resources, height, points);
   auto out = std::make_shared<scene::FrameDescription>(*d);
-  if (added.run) out->scene3 = Impl::with(*d->scene3, added);
+  if (added.run || added.refusal != Impl::Refusal::None) out->scene3 = Impl::with(*d->scene3, added);
   if (d->around) {
     auto around = std::make_shared<scene::Around>(*d->around);
     for (scene::KeyView& k : around->keys) k = impl_->faced(k, resources, height, points, added.brings);

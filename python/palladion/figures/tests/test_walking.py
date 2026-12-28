@@ -169,7 +169,7 @@ def test_it_may_not_sit_while_it_walks_but_as_it_has_come(file):  # noqa: F811
         s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
         s.add(girl)
         walk = P.Walk(girl, to=(0, -2))
-        at = min(at, walk.seconds + .4)
+        at = min(at, walk.seconds + .6)
         s.play(walk, P.Act(girl, {at: {"hips": {"at": (0, -1.7, .45)}}}, within={"hips": .5}))
         if fine:
             s.to_wire()
@@ -216,8 +216,7 @@ def test_a_walk_later_in_the_film_changes_no_pose_before_it(file, pld_ir, tmp_pa
         s.play(P.Act(girl, {.5: {"right hand": {"at": "right side", "by": (-.15, -.1, .1)}}}))
         if walks:
             s.play(P.Walk(girl, by=1))
-        else:
-            s.wait(1)
+        s.wait(1)  # in which it comes to rest
         (to := tmp_path / str(walks)).mkdir()
         rows = [[float.fromhex(v) for v in r["at right hand"]["properties"]["translation"]] for r in values(s, to, pld_ir)]
         got += [rows[FPS // 2], rows[-1]]
@@ -297,7 +296,7 @@ def test_who_has_its_back_to_a_seat_steps_back_to_it(file):  # noqa: F811
 
 
 def test_feet_that_went_round_with_a_look_stay_there_until_a_walk_lifts_them(file, pld_ir, tmp_path):  # noqa: F811
-    s, girl, thing = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.1).move_to((3, 1.2, 1.5))
+    s, girl, thing = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.1).move_to((1.2, 3, 1.5))
     s.add(girl, thing)
     act = P.Act(girl, {.5: {"gaze": {"at": thing, "head": 1}}, 2.5: {"brows": {"up": .1}}})
     s.play(act)
@@ -315,8 +314,9 @@ def test_feet_that_went_round_with_a_look_stay_there_until_a_walk_lifts_them(fil
 def test_a_walk_with_a_clock_of_its_own_says_when_it_is_there_by_that(file):  # noqa: F811
     girl = P.Figure(file, alive=0)
     even, slow = P.Walk(girl, by=1.0), P.Walk(girl, by=1.0, rate_func=lambda p: p * p)
-    share = even.there / even.seconds
-    assert slow.there / even.seconds == pytest.approx(share ** .5, abs=2e-3) and slow.there > even.there
+    whole = even._way.seconds  # with what of it goes on after its end, which one with a clock of its own has in it
+    assert even.there == pytest.approx(even.seconds, abs=.1) and slow.seconds == whole
+    assert slow.there / whole == pytest.approx((even.there / whole) ** .5, abs=2e-3) and slow.there > even.there
 
 
 @pytest.mark.parametrize("far", [.7, 1.1, 1.5, 1.9, 2.4])

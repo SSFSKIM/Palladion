@@ -134,10 +134,8 @@ struct Drawn {
         return is;
     }
     float look(uint of, uint row, float none) { return d->at[of] != LINE_NONE ? d->looks[d->at[of] + row] : none; }
-    // Its width at a distance, px.
-    float width(uint copy, uint row, uint step, float z) {
-        const float w = d->width * look(LINE_WIDTH, row, 1.0);
-        if ((d->flags & LINE_SPACE) == 0u) return finite(w) ? max(w, 0.0) : 0.0;
+    // How long a unit of its space is at a distance, px.
+    float unit(uint copy, uint row, uint step, float z) {
         if (parts() && d->matrices != nullptr) {  // a copy that is not there has no size
             const uint2 two = about(copy, row, float(step));
             if (two.x != LINE_NONE) step = two.y <= step ? two.y : two.x >= step || step - two.x < two.y - step ? two.x : two.y;
@@ -148,7 +146,13 @@ struct Drawn {
             float* m = d->matrices + step * d->matrixStride + 12u * copy;
             scale *= pow(abs(dot(float3(m[0], m[1], m[2]), cross(float3(m[4], m[5], m[6]), float3(m[8], m[9], m[10])))), 1.0 / 3.0);
         }
-        return finite(w * scale) ? max(w * scale, 0.0) : 0.0;
+        return finite(scale) ? max(scale, 0.0) : 0.0;
+    }
+    // Its width there, px, and that unit, 0 where the width is of the frame.
+    float width(uint copy, uint row, uint step, float z, out float each) {
+        each = (d->flags & LINE_SPACE) != 0u ? unit(copy, row, step, z) : 0.0;
+        const float w = d->width * look(LINE_WIDTH, row, 1.0) * ((d->flags & LINE_SPACE) != 0u ? each : 1.0);
+        return finite(w) ? max(w, 0.0) : 0.0;
     }
     bool follows(uint row) { return row != 0u && row < d->rows && look(LINE_LINE, row, 0.0) == look(LINE_LINE, row - 1u, 0.0); }  // the row before it on its line
     bool joined(uint row) { return (d->flags & LINE_DOTS) == 0u && follows(row); }  // to the row before it, where both are there
@@ -183,7 +187,8 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             float2 u = float2(0);
             if ((d->flags & LINE_DOTS) == 0u) u = (on && after.z > near ? pixelOf(h, after) : pixelOf(h, p)) - (back && before.z > near ? pixelOf(h, before) : pixelOf(h, p));
             const float n = length(u), across = n > 1e-3 ? abs(dot(way, float2(-u.y, u.x))) / n : length(way);
-            const float reach = d->most * max(l.width(copy, row, givenAt(h, middle), p.z), 1.0);
+            float each;
+            const float reach = d->most * max(l.width(copy, row, givenAt(h, middle), p.z, each), 1.0);
             if (across > reach) {
                 blur *= reach / across;
                 there = l.at(copy, row, 0.5 + blur * (middle - 0.5), p);
@@ -206,7 +211,8 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     o.light = l.look(LINE_LIGHT, row, 1.0);
     if (!(finite(c.r) && finite(c.g) && finite(c.b) && finite(c.a) && finite(o.light))) c = float4(0.0), o.light = 0.0;  // no light and no cover
-    o.width = there ? l.width(copy, row, givenAt(h, middle), p.z) : -1.0;
+    o.width = -1.0, o.unit = 0.0;
+    if (there) o.width = l.width(copy, row, givenAt(h, middle), p.z, o.unit);
     c = clamp(c, 0.0, 65504.0), o.light = max(o.light, 0.0);
     o.color = {packHalf2(c.r, c.g), packHalf2(c.b, min(c.a, 1.0))};
     o.blur = blur;

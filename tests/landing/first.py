@@ -11,7 +11,8 @@ test shows these, and any one drawn frame does. So it judges nothing but that ea
 has every still and every film. One daemon draws them all: two hold 14 GB, and a Mac of 16 GB then swaps until a picture is given up.
 
 Exit status 1, and a line `FAILED ...` as each is met, for a scene that has no package, is refused, doesn't end, or is empty.
-One failure stops nothing: the other scenes are drawn, by a new daemon where the last one is gone or hangs.
+One failure stops nothing: the other scenes are drawn, by a new daemon where the last one is gone or hangs. A line `LATE ...` on a Mac
+is for a picture that was drawn at the second try alone, because the GPU's watchdog ended the first; more than two are failures.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -55,6 +57,7 @@ SCENES = {
     "water": (OWN, ["water"], 24, 12),  # a sea, and a film's blur
     "cut": (OWN, ["cut"], 24, 12),  # cut bodies, and lamps with shadows
     "desk": (OWN, ["desk"], 24, 12),  # solids that stand on something, their shadows and the light from all round at their feet
+    "worked": (OWN, ["worked"], 24, 12),  # solids made of solids and worn, on land with trees
     # One kind of thing in the space and nothing else, before a plain background.
     **{name: (OWN, [name], 24, 12) for name in ("lone_lines", "lone_words", "lone_cloud", "lone_surface", "lone_water", "lone_points")},
 }
@@ -62,6 +65,10 @@ SIZE, PRESET, FILM = "1920x1080", frames.PRESET, 12  # frames of a film
 # Seconds: a package's; the first picture's, for which a driver that has kept nothing may compile for minutes; and each other one's.
 PACKAGE_S, FIRST_S, LIMIT_S = 240, 600, 120
 TOO_LONG = 124
+# How many pictures may be late here. The watchdog counts 20 s from when work is handed to the GPU, and a Mac that swaps may not have
+# begun it by then. This goes when it counts from when the work begins on the card (item 8 of the GPU layer's plan, C12 N2).
+LATE = 2 if sys.platform == "darwin" else 0
+STALLED = re.compile(r"\[gpu\]\[\w+\] watchdog: (submission \d+ is outstanding on the device, .*)")
 SMALL = (320, 180)  # what a film is read back as
 LEAST = .005  # of a picture is to differ from its background: less is that alone, or with a label left on it
 
@@ -113,9 +120,14 @@ class Daemon:
 
     def __init__(self, tree: Bounded):
         self.tree, self.next_limit, self.palladion = tree, FIRST_S, tree.bin / "palladion"
+        self.late: list[str] = []  # the watchdog's words, for each command that it made late
+
+    def stalls(self) -> list[str]:
+        return [m[1] for f in self.tree.runtime.glob("*.log") for m in STALLED.finditer(f.read_text(errors="replace"))]
 
     def ask(self, *cmd) -> subprocess.CompletedProcess:
         self.tree.limit, self.next_limit = self.next_limit, LIMIT_S  # drawn or not, the driver has compiled then
+        before = len(self.stalls())
         done = self.tree.run(self.palladion, *cmd)
         if done.returncode == TOO_LONG:
             self.tree.run(self.palladion, "daemon", "stop", "--wait", 5)
@@ -123,8 +135,11 @@ class Daemon:
         if done.returncode:
             raise Fault(" ".join(tail(done.stderr or done.stdout, 3).split()) or f"exit {done.returncode}")
         # The command asks a new daemon where the first one dies.
-        if gone := next((x for x in done.stderr.splitlines() if "went away while" in x), None):
-            raise Fault(f"drawn at the second try alone: {gone}")
+        if gone := [x for x in done.stderr.splitlines() if "went away while" in x]:
+            stalls = self.stalls()[before:]
+            if not len(gone) == len(stalls) == 1 or len(self.late) == LATE:
+                raise Fault(f"drawn at the second try alone: {'; '.join(gone + stalls)}")
+            self.late += stalls
         return done
 
 
@@ -186,7 +201,7 @@ def main() -> int:
     # The daemon that makes the packages is told of no GPU (frames.NO_GPU), so the one that draws is another.
     maker, tree = (Bounded("first", ROOT, "", work, runtime / d) for d in ("p", "d"))
     tree.env |= {k: v for k, v in os.environ.items() if k.startswith("__GL_")}  # where the driver keeps what it compiles
-    failed = []
+    failed, late = [], []
     try:
         maker.scripts()
         daemon, start = Daemon(tree), time.monotonic()
@@ -194,20 +209,24 @@ def main() -> int:
         for name, (_, _, fps, at) in scenes.items():
             package, why = made[name].result()
             for what, draw in (("still", still), ("film", film)):
-                t = time.monotonic()
+                t, before = time.monotonic(), len(daemon.late)
                 try:
                     if package is None:
                         raise Fault(f"no package: {' '.join(why.split())}")
                     share = draw(daemon, package, name, fps, at, out)
                     print(f"drawn {name} {what} {time.monotonic() - t:.1f} s, {share:.0%} of it beside its background", flush=True)
+                    if daemon.late[before:]:
+                        late.append(f"{name} {what}")
+                        print(f"LATE {name} {what}: drawn at the second try alone: {daemon.late[-1]}", flush=True)
                 except (Fault, subprocess.TimeoutExpired, OSError, ValueError, KeyError) as e:
                     failed.append(f"{name} {what}")
                     print(f"FAILED {name} {what}: {e if isinstance(e, Fault) else repr(e)}", flush=True)
                     if package is None:
                         break
         print(f"{2 * len(scenes)} asked for in {time.monotonic() - start:.0f} s, "
-              + (f"{len(failed)} not drawn: {', '.join(failed)}" if failed else f"all drawn, in {out}"), flush=True)
-        if failed:
+              + (f"{len(failed)} not drawn: {', '.join(failed)}" if failed else f"all drawn, in {out}")
+              + (f"; {len(late)} late: {', '.join(late)}" if late else ""), flush=True)
+        if failed or late:
             for k, log in enumerate(sorted(runtime.rglob("*.log"))):
                 shutil.copyfile(log, out / f"daemon-{k}.log")
         return 1 if failed else 0

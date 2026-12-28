@@ -381,7 +381,7 @@ class ShaderField(ShaderTexture):
 
     `ripples(x, y)` is the value in a formula, mixed between the places and smooth to the light; one of several components is
     `swing(x, y)[1]`. `ripples(x, y, width=.3)` is the mean over a width about the place, for a surface whose points stand further
-    apart than the cells do. Only the frame's own shaders and surfaces know the values: no script can ask one."""
+    apart than the cells do. Only the frame's own shaders, surfaces and rows know the values: no script can ask one."""
 
     def __init__(self, file, type_name: str, *, x, y=None, cells, range, values=None, key: str | None = None, **fields):
         many = tuple(np.atleast_1d(np.asarray(cells, dtype=object)))

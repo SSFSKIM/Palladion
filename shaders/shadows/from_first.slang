@@ -7,16 +7,8 @@
 import palladion.gpu.push;
 #include "trace.slang"
 #include "arrives.slang"
+#include "was.slang"
 
-// After the frame's values; frame.h's.
-struct Was {
-    float4 place[3];       // rows: from a point to its pixel and its depth in the first view, the pixel times the depth where
-    SurfaceCamera camera;  // it is in perspective
-    uint moves;            // whether some draw does: then three rows a draw follow, which take a point of its to where it
-    uint draws;            // was, and view3d::chunk_draws
-    uint pad0, pad1;
-    CopiedPlaces copies;   // `then`: the first view's
-};
 struct FromFirst {
     ShadowFrame* frame;
     uint* own;           // shared_rays.slang's
@@ -40,17 +32,12 @@ struct FromFirst {
 
 groupshared uint groupRest;
 
-float3 pointOf(SurfaceCamera c, float2 px, float depth) {
-    return c.origin + sight(c, px) * depth + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : 0.0);
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     ShadowFrame* f = gFrom.frame;
     Was* was = (Was*)(uint64_t(f) + uint64_t(gFrom.after));
-    float4* carry = (float4*)(was + 1);
-    uint* chunks = (uint*)(carry + 3u * was->draws);
+    uint* chunks = (uint*)((float4*)(was + 1) + 3u * was->draws);
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
@@ -69,25 +56,13 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             if (s.lit) {
                 const uint mine = lightsOf(f, s.triangle);
                 Spot spot = spotOf(f, id.xy, s);
+                const Spot spotNow = spot;
                 float3 flat = s.flat;
-                if (was->moves != 0u) {
-                    const uint draw = surfaceDraw(chunks, s);
-                    float4 rows[3] = { float4(1, 0, 0, 0), float4(0, 1, 0, 0), float4(0, 0, 1, 0) };
-                    if (draw < was->draws) rows[0] = carry[3u * draw], rows[1] = carry[3u * draw + 1u], rows[2] = carry[3u * draw + 2u];
-                    else if (gFrom.copies != nullptr) {
-                        float4 back[3];
-                        if (copyCarried(gFrom.copies, &was->copies, copyOf(gFrom.copies, &was->copies, s.triangle), was->copies.then[0], back)) rows = back;
-                    }
-                    spot.at = turned(rows, spot.at) + float3(rows[0].w, rows[1].w, rows[2].w);
-                    // Its plane by two ways along it, which any matrix takes with it.
-                    const float3 a = normalize(abs(flat.z) < .7 ? cross(flat, float3(0, 0, 1)) : cross(flat, float3(1, 0, 0))), b = cross(flat, a);
-                    const float3 n = cross(turned(rows, a), turned(rows, b));
-                    flat = dot(n, n) > 0.0 ? normalize(n) : flat;
-                }
+                if (was->moves != 0u) carriedBack(was, gFrom.copies, chunks, s, spot.at, flat);
                 const float4 v = float4(spot.at, 1.0);
                 const float3 there = float3(dot(was->place[0], v), dot(was->place[1], v), dot(was->place[2], v));
                 float3 light = 0.0;
-                float weight = 0.0;
+                float3 weight = 0.0;
                 if (there.z > 0.0) {
                     const float2 px = (was->camera.perspective != 0.0 ? there.xy / there.z : there.xy) - 0.5;
                     const int2 corner = int2(floor(px));
@@ -108,22 +83,27 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                             const float on = saturate(1.0 - abs(dot(other - spot.at, flat)) * near);
                             if (on <= 0.0 || dot(fromOctahedral(key.y & 0xfffffffu, 14), flat) <= .9) continue;
                             const uint word = j == 0u ? gFrom.wasLight.Load(int3(q, 0)) : more + j - 1u < gFrom.wasRoom ? gFrom.wasRest[more + j - 1u] : ~0u;
-                            light += float3(word & 1023u, word >> 10 & 1023u, word >> 20 & 1023u) * (w * on);
-                            weight += w * on;
+                            const float3 much = select(notAsked(word), float3(0.0), float3(w * on));
+                            light += float3(word & 1023u, word >> 10 & 1023u, word >> 20 & 1023u) * much;
+                            weight += much;
                             break;
                         }
                     }
                 }
-                if (weight > .2) {
-                    const uint3 u = uint3(min(light / weight, 1023.0) + 0.5);
-                    answer = u.x | u.y << 10 | u.z << 20;
-                } else if (mine != 0u) {
+                // What it finds of none of them it asks itself, of the lamps that it faces.
+                uint asks = 0u;
+                answer = 0u;
+                for (uint j = 0; j < 3u; ++j) {
+                    if (weight[j] <= .2 && j < f->lamps && (mine >> j & 1u) != 0u && everFaces(f, j, spotNow)) asks |= 1u << j;
+                    answer |= (weight[j] > .2 ? uint(min(light[j] / weight[j], 1023.0) + 0.5) : kNotAskedBits) << (10u * j);
+                }
+                if (asks != 0u) {
                     uint o;
                     InterlockedAdd(gFrom.own[kOwnCount], 1u, o);
                     if (o < f->list) {
                         if (opensGroup(o)) InterlockedAdd(gFrom.own[0], 1u);
                         gFrom.own[kOwnHead + 2u * o] = id.x | id.y << 16;
-                        gFrom.own[kOwnHead + 2u * o + 1u] = k | mine << 2 | 3u << 5;
+                        gFrom.own[kOwnHead + 2u * o + 1u] = k | asks << 2 | 3u << 5;
                     }
                 }
             }

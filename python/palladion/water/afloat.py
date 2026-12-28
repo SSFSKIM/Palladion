@@ -13,11 +13,11 @@ from palladion import expr as X
 
 from . import spectrum as W
 
-MOST = 1600  # of the waves, how many are summed at the most
-LEFT = .012  # what share of the height's variance may be left out: a tenth of the height that a small thing sees
-FOLLOWED = 260  # of them, how many carry the water to and fro: the long ones
+MOST = 24000  # of the waves, how many are summed at the most, some 6 ns each (the processor adds up many terms of a loop at once)
+LEFT = .006  # what share of the height's variance may be left out: a thirteenth of the height that a small thing sees
+FOLLOWED = 260, 1500  # of them, how many carry the water to and fro, the long ones: while the place at rest is sought, and at last
 DAMPED = .5  # how much the water about a body holds back what it does against it, 1 being where it no longer overshoots
-ROUNDS = 5  # by which the water that has come to a place is found
+ROUNDS = 3, 2  # by which the water that has come to a place is found: roughly, and at last
 
 
 @dataclass(frozen=True)
@@ -95,17 +95,18 @@ class Waves:
         return X.loop(some, (0.0,) * (5 if lean else 3), wave)
 
 
-def moved(groups: list, x, y, *, lean: bool = False) -> tuple:
+def moved(groups: list, x, y, *, lean: bool = False, roughly: bool = False) -> tuple:
     """How the water whose place at rest is (x, y) is moved, along x, y and up; with `lean` its slopes along both too.
     `groups`: Waves, each with its sets."""
-    each = [w.summed(x, y, sets, lean=lean, most=None if lean or w.in_step else FOLLOWED) for w, sets in groups]
+    each = [w.summed(x, y, sets, lean=lean, most=None if lean or w.in_step else FOLLOWED[not roughly]) for w, sets in groups]
     return tuple(sum(v[1:], v[0]) for v in zip(*each))
 
 
-def rest(move: Callable, x, y) -> tuple:
-    """The place at rest of the water that has come to (x, y), `move(x, y)` being how what was at rest there is moved."""
+def rest(move: Callable, x, y, roughly: Callable | None = None) -> tuple:
+    """The place at rest of the water that has come to (x, y), `move(x, y)` being how what was at rest there is moved, and `roughly`
+    the same for less work."""
     rx, ry = x, y
-    for _ in range(ROUNDS):
-        dx, dy, *_ = move(rx, ry)
+    for by in (roughly or move,) * ROUNDS[0] + (move,) * ROUNDS[1]:
+        dx, dy, *_ = by(rx, ry)
         rx, ry = x - dx, y - dy
     return rx, ry

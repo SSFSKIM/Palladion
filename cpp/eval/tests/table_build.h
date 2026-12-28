@@ -24,6 +24,15 @@ inline std::vector<std::uint8_t> list(const std::vector<std::uint32_t>& rows) {
 struct Rows : Package {
   Rows() { t().root = frames(60); }
 
+  /// A field made on the card, through the hand-built "Maker" of add_shaders.
+  std::uint32_t made_grid() {
+    const auto f = grid({axis(4)}), maker = shader(S::ShaderPoint::DataTexel, "Maker", "m");
+    shader_of(maker).width = 4, shader_of(maker).height = 1;
+    auto& c = grid_column(f, "made", 1);
+    c.source = S::ColumnSource::Made, c.maker = maker, c.least = {.25}, c.greatest = {.75};
+    return f;
+  }
+
   std::uint32_t table(std::uint32_t rows) {
     S::TableT t;
     t.rows = rows;

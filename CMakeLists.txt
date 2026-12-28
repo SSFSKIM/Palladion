@@ -30,6 +30,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/shadows                                # C5 shadows
   cpp/render/sky                                    # C5 light from all round
   cpp/render/traced                                 # C12 all the light, by paths
+  cpp/render/clear                                  # C12 what is seen in clear solids
   cpp/render/light                                  # C5 lamps
   cpp/render/cuts                                   # C5 solids cut open: the faces that are left
   cpp/render/overlay2d                              # N4 2D nodes (C12)
@@ -38,6 +39,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/loop                                   # N4 frame loop (C12)
   cpp/render/source                                 # N4 job source (C12)
   cpp/render/expr                                   # K8
+  cpp/render/patches                                # triangles by the picture (C12)
   cpp/render/exprnodes                              # N4 expression nodes (C12)
   cpp/render/rows                                   # the values of tables of rows (C5)
   cpp/render/shapes                                 # meshes whose points are data over time (C5)

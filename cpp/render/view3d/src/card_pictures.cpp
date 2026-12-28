@@ -11,10 +11,12 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/plane_draw.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/plane_place.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/scene/moments.h"
 #include "palladion/scene/pictures.h"
 
 namespace palladion::render::view3d {
@@ -381,10 +383,384 @@ void put_planes(CardPictures& p, double away) {
   }
 }
 
+// Those of the pictures that stand in light, as a sharp frame shows them.
+void put_sheets(CardPictures& p, const scene::FrameDescription& d, U width, U height) {
+  const scene::Scene3& s = *d.scene3;
+  const auto in_light = [&](const CardPictures::Card& c) { return s.cards[c.card].domain == schema::RadiometricDomain::SceneReferred; };
+  if (std::ranges::none_of(p.cards, in_light)) return;
+  const SurfaceCamera camera = surface_camera(d.view->steps[0], width, height);
+  for (const CardPictures::Card& c : p.cards) {
+    CardPictures::Sheet& to = p.sheets.emplace_back();
+    if (!in_light(c)) continue;
+    const auto& plane = s.cards[c.card].plane[0];
+    // What is square to its two ways and to its middle, each a place over its fourth number.
+    const auto minor = [&](std::size_t a, std::size_t b, std::size_t c3) {
+      const auto at = [&](std::size_t column, std::size_t row) { return double(plane[column + row]); };
+      return at(0, a) * (at(4, b) * at(12, c3) - at(4, c3) * at(12, b)) - at(0, b) * (at(4, a) * at(12, c3) - at(4, c3) * at(12, a)) + at(0, c3) * (at(4, a) * at(12, b) - at(4, b) * at(12, a));
+    };
+    const std::array<double, 4> n{minor(1, 2, 3), -minor(0, 2, 3), minor(0, 1, 3), -minor(0, 1, 2)};
+    const double size = std::hypot(n[0], n[1], n[2]);
+    if (!(size > 0) || !std::isfinite(size)) continue;
+    double off = -n[3] / size;
+    for (std::size_t a = 0; a < 3; ++a) to.normal[a] = float(n[a] / size), off -= n[a] / size * double(camera.origin[a]);
+    to.off = float(off);
+    // The pixels over which its picture's tiles lie.
+    double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+    for (const auto& t : c.shown)
+      for (int corner = 0; corner < 4; ++corner) {
+        const double at[2] = {double(kTile) * (t.x + (corner & 1 ? t.x1 : t.x0)), double(kTile) * (t.y + (corner & 2 ? t.y1 : t.y0))};
+        for (std::size_t a = 0; a < 2; ++a) {
+          const double v = c.pixels[a] * at[0] + c.pixels[2 + a] * at[1] + c.pixels[4 + a];
+          lo[a] = std::min(lo[a], v - 1), hi[a] = std::max(hi[a], v + 1);
+        }
+      }
+    const std::array<double, 2> frame{double(width), double(height)};
+    std::array<U, 2> from{}, up_to{};
+    for (std::size_t a = 0; a < 2; ++a) {
+      from[a] = U(std::clamp(lo[a], 0., frame[a])) / CardPictures::kSheetTile;
+      up_to[a] = (U(std::ceil(std::clamp(hi[a], 0., frame[a]))) + CardPictures::kSheetTile - 1) / CardPictures::kSheetTile;
+    }
+    if (!(lo[0] <= hi[0]) || from[0] >= up_to[0] || from[1] >= up_to[1]) continue;
+    const U across = up_to[0] - from[0], down = up_to[1] - from[1];
+    to.places = p.sheet_places, to.tiles = p.sheet_tiles, to.corner = from[0] | from[1] << 16, to.size = across | down << 16;
+    p.sheet_places += (across + 1) * (down + 1), p.sheet_tiles += across * down;
+  }
+  if (!p.sheet_places) p.sheets.clear();  // none of them shows
+}
+
+struct Ball {
+  std::array<double, 3> at{};
+  double radius = 0;
+};
+// About a box in a draw's own space, at some steps.
+void grow(std::optional<Ball>& all, const regions::Box& box, const scene::Mat4& m) {
+  Ball b;
+  const auto place = [&](double x, double y, double z) { return std::array{m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]}; };
+  b.at = place(.5 * (box.lo[0] + double(box.hi[0])), .5 * (box.lo[1] + double(box.hi[1])), .5 * (box.lo[2] + double(box.hi[2])));
+  const auto away = [](const auto& a, const auto& c) { return std::hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]); };
+  for (int k = 0; k < 8; ++k) b.radius = std::max(b.radius, away(place((k & 1 ? box.hi : box.lo)[0], (k & 2 ? box.hi : box.lo)[1], (k & 4 ? box.hi : box.lo)[2]), b.at));
+  if (!all) return void(all = b);
+  const double far = away(all->at, b.at);
+  if (far + b.radius <= all->radius) return;
+  if (far + all->radius <= b.radius) return void(all = b);
+  const double radius = .5 * (far + all->radius + b.radius);
+  for (std::size_t a = 0; a < 3; ++a) all->at[a] += (b.at[a] - all->at[a]) * (radius - all->radius) / far;
+  all->radius = radius;
+}
+bool caster_rests(const scene::Draw3& t) {
+  const auto alike = [&](const scene::Pose& m) { return m == t.model[0]; };
+  return std::ranges::all_of(t.model, alike) && !t.copied && t.cut_by.empty() && !(t.shader && t.cut > 0) && (t.kind != scene::Draw3::Kind::Kernel || t.kernel.steps() < 2) && (!t.shape || t.shape->at.size() < 2);
+}
+// Where what casts shadows and is another at another moment of the shutter ever is in it; or nothing, where one may be anywhere.
+std::optional<std::vector<Ball>> moving_casters(const scene::FrameDescription& d, loop::ResidentStore* store, const coverage2d::CpuResources& resources, const FormulaBox& about) {
+  const scene::Scene3& s = *d.scene3;
+  std::vector<Ball> out;
+  std::vector<ir::Hash> meshes;
+  std::vector<const scene::Draw3*> of_meshes;
+  bool anywhere = false;
+  // With all of the places at which rays meet it: of two that are known, a frame's rays go on beyond both (rays::Places).
+  const auto grow_all = [&](std::optional<Ball>& all, const regions::Box& box, const scene::Draw3& t) {
+    if (t.model.size() != 2 && !(s.middle && t.model.size() == 3)) return void(std::ranges::for_each(t.model, [&](const scene::Pose& m) { grow(all, box, scene::seen_from(m, s.origin)); }));
+    const auto wide = [&](const scene::Pose& m) { std::array<double, 16> o; std::ranges::copy(scene::seen_from(m, s.origin), o.begin()); return o; };
+    const scene::Between between(wide(t.model.front()), wide(t.model.back()));
+    for (U k = 0; k < CardPictures::kMoments; ++k) {
+      scene::Mat4 m;
+      std::ranges::transform(between.at(16 * (k + .5) / CardPictures::kMoments), m.begin(), [](double v) { return float(v); });
+      grow(all, box, m);
+    }
+  };
+  s.each_draw([&](U, const scene::Draw3& t) {
+    if (anywhere || !t.casts_shadows || t.domain != schema::RadiometricDomain::SceneReferred || caster_rests(t)) return;
+    if (t.kind == scene::Draw3::Kind::Mesh && store && !t.copied) return void((meshes.push_back(t.mesh), of_meshes.push_back(&t)));
+    std::optional<Ball> all;
+    for (U k = 0; k < t.kernel.steps() && !anywhere; ++k) {
+      const auto box = about && t.kind == scene::Draw3::Kind::Kernel && !t.copied ? about(t.kernel, k) : std::nullopt;
+      if (!box) return void(anywhere = true);
+      const auto& b = *box;
+      grow_all(all, {{b[0], b[1], b[2]}, {b[3], b[4], b[5]}}, t);
+    }
+    if (all) out.push_back(*all);
+  });
+  if (anywhere) return std::nullopt;
+  if (meshes.empty()) return out;
+  const auto set = resident_meshes(*store, std::move(meshes), resources);
+  for (std::size_t i = 0; i < of_meshes.size(); ++i) {
+    std::optional<Ball> all;
+    grow_all(all, packed_mesh(set->layout(set->place(i))).bounds, *of_meshes[i]);
+    if (all) out.push_back(*all);
+  }
+  return out;
+}
+// The cards on which the light is the same all along the shutter, wherever the camera goes: they, the lamps and all that may stand between the two rest.
+// A lamp that grows a little brighter meanwhile has the strength of the shutter's middle.
+std::vector<bool> alike_lit(const scene::FrameDescription& d, const std::function<std::optional<std::vector<Ball>>()>& moving, const std::function<std::optional<std::array<double, 4>>(U card)>& box) {
+  const scene::Scene3& s = *d.scene3;
+  std::vector<bool> out(s.cards.size());
+  for (const scene::Lamp& l : s.lamps)
+    for (const auto& v : l.value.values) {
+      const auto& o = l.value.values[0];
+      if (v.direction != o.direction || v.place != o.place || v.at != o.at || v.radius != o.radius || v.angle != o.angle || v.softness != o.softness || v.specular != o.specular || v.diffuse != o.diffuse) return out;
+      for (std::size_t a = 0; a < 3; ++a)
+        if (const double x = double(v.color[a]) * v.strength, y = double(o.color[a]) * o.strength; std::fabs(x - y) > .1 * std::max(x, y)) return out;
+    }
+  std::optional<std::vector<Ball>> casters;
+  bool known = false;
+  for (U c = 0; c < s.cards.size(); ++c) {
+    const scene::Card& card = s.cards[c];
+    if (card.domain != schema::RadiometricDomain::SceneReferred || std::ranges::any_of(card.plane, [&](const auto& m) { return m != card.plane[0]; })) continue;
+    if (!known) casters = moving(), known = true;
+    if (!casters) return out;
+    const auto b = casters->empty() ? std::nullopt : box(c);
+    std::optional<Ball> sheet;
+    if (b) grow(sheet, {{float((*b)[0]), float((*b)[1]), 0}, {float((*b)[2]), float((*b)[3]), 0}}, card.plane[0]);
+    const auto in_way = [&](const Ball& o) {
+      if (!sheet) return true;
+      return std::ranges::any_of(s.lamps, [&](const scene::Lamp& l) {
+        if (!l.casts_shadows) return false;
+        const auto& v = l.value.values[0];
+        const std::array<double, 3> off{o.at[0] - sheet->at[0], o.at[1] - sheet->at[1], o.at[2] - sheet->at[2]};
+        // Along the axis from the sheet, and off it.
+        const auto place = [&](const std::array<double, 3>& way) {
+          const double t = off[0] * way[0] + off[1] * way[1] + off[2] * way[2];
+          return std::array{std::hypot(off[0] - t * way[0], off[1] - t * way[1], off[2] - t * way[2]), t};
+        };
+        if (l.kind == schema::LightKind::Directional) {
+          const double half = .5 * l.angular_size;
+          if (half > 1.4) return true;
+          const auto [aside, t] = place({v.direction[0], v.direction[1], v.direction[2]});
+          return (aside - std::max(t, 0.) * std::tan(half)) * std::cos(half) <= sheet->radius + o.radius;
+        }
+        const bool ball = l.kind == schema::LightKind::Ball;
+        const auto side = [&](std::size_t k) { return std::hypot(v.place[k], v.place[k + 1], v.place[k + 2]); };
+        const double radius = ball ? v.radius : .5 * std::hypot(l.width * side(0), l.height * side(4));
+        std::array<double, 3> way{};
+        for (std::size_t a = 0; a < 3; ++a) way[a] = (ball ? v.at[a] : v.place[12 + a]) - sheet->at[a];
+        const double far = std::hypot(way[0], way[1], way[2]), steep = (sheet->radius - radius) / far;
+        if (!(std::fabs(steep) < .999)) return true;  // the one is in the other
+        for (double& w : way) w /= far;
+        // How far it is from all that lies between two balls.
+        const auto [aside, t] = place(way);
+        const double slope = std::sqrt(1 - steep * steep), along = slope * t - steep * aside;
+        const double apart = along < 0 ? std::hypot(aside, t) - sheet->radius : along > slope * far ? std::hypot(aside, t - far) - radius : slope * aside + steep * t - sheet->radius;
+        return apart <= o.radius;
+      });
+    };
+    out[c] = std::ranges::none_of(*casters, in_way);
+  }
+  return out;
+}
+
+// Whether a sheet shows the same side to all of a shutter's eyes, and to none of them its edge.
+bool one_side(const scene::Mat4& m, const std::vector<std::array<double, 4>>& eyes) {
+  const std::array<double, 3> n{double(m[1]) * m[6] - double(m[2]) * m[5], double(m[2]) * m[4] - double(m[0]) * m[6], double(m[0]) * m[5] - double(m[1]) * m[4]};
+  const double size = std::hypot(n[0], n[1], n[2]);
+  double least = INFINITY, most = -INFINITY;
+  for (const auto& e : eyes) {
+    std::array<double, 3> way{e[0], e[1], e[2]};
+    for (std::size_t a = 0; a < 3 && e[3] != 0; ++a) way[a] -= m[12 + a];
+    const double up = (n[0] * way[0] + n[1] * way[1] + n[2] * way[2]) / (size * std::hypot(way[0], way[1], way[2]));
+    least = std::min(least, up), most = std::max(most, up);
+  }
+  constexpr double kEdge = 1e-3;
+  return least > kEdge || most < -kEdge;
+}
+
+// The same over a shutter: at each moment where the frame's pixels lie on each card's plane. `alike`, by card: alike_lit's.
+// `held`: cards of a frame with more sheets than there is room for at each moment, asked at the middle of the shutter alone.
+void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U height, const std::function<std::vector<bool>()>& alike, const std::vector<bool>& held = {}) {
+  const scene::Scene3& s = *d.scene3;
+  const auto in_light = [&](const CardPictures::Card& c) { return s.cards[c.card].domain == schema::RadiometricDomain::SceneReferred; };
+  if (std::ranges::none_of(p.cards, in_light)) return;
+  const U steps = U(scene::scene3_steps(d));
+  using D4 = std::array<double, 4>;
+  const auto between = [&](const auto& all, double moment, const auto& of) {  // as clip_at has it
+    const auto at = [&](std::size_t k) { return of(all[std::min(k, all.size() - 1)]); };
+    auto a = at(0);
+    if (steps < 2 || all.size() < 2) return a;
+    const double x = moment * steps - .5;
+    const std::size_t from = std::min(std::size_t(std::max(x, 0.)), std::size_t(steps - 2));
+    a = at(from);
+    const auto b = at(from + 1);
+    for (std::size_t k = 0; k < a.size(); ++k) a[k] = std::lerp(a[k], b[k], x - double(from));
+    return a;
+  };
+  std::vector<D4> eyes;
+  const auto place_of = [](const auto& m) { std::array<double, 16> o; std::ranges::copy(m, o.begin()); return o; };
+  const std::optional<scene::EyeBetween> two = steps == 2 ? std::optional<scene::EyeBetween>(d.view->steps) : std::nullopt;
+  for (U k = 0; k < CardPictures::kMoments; ++k) {
+    const double moment = (k + .5) / CardPictures::kMoments;
+    if (two) {
+      const auto m = two->world_from_view(16 * moment);
+      const bool perspective = d.view->steps[0].projection == schema::Projection::Perspective;
+      eyes.push_back(perspective ? D4{m[12], m[13], m[14], 1} : D4{-m[8], -m[9], -m[10], 0});
+      continue;
+    }
+    eyes.push_back(between(d.view->steps, moment, [&](const scene::CameraStep& c) {
+      const SurfaceCamera eye = surface_camera(c, width, height);
+      const auto& v = eye.perspective != 0 ? eye.origin : eye.ahead;
+      return D4{v[0], v[1], v[2], eye.perspective};
+    }));
+  }
+  for (U k = 0; k < CardPictures::kMoments; ++k)
+    for (std::size_t a = 0; a < 4; ++a) p.eyes[k][a] = float(eyes[k][a]);
+  const std::vector<bool> once = alike();
+  std::map<U, CardPictures::Swept> known;
+  for (const CardPictures::Card& c : p.cards) {
+    CardPictures::Swept& to = p.swept.emplace_back();
+    if (!in_light(c) || c.shown.empty()) continue;
+    if (const auto it = known.find(c.card); it != known.end()) {
+      to = it->second;
+      continue;
+    }
+    std::array<CardPictures::Then, CardPictures::kMoments> thens;
+    double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+    // Takes in the pixels over which its picture's tiles lie with this map to its cells. Of one that leans the cells are pixels of another
+    // moment: wherever it goes.
+    const auto lies = [&](const CellsAt& to_cells) {
+      const auto& t = to_cells.turn;
+      const double det = double(t[0]) * t[3] - double(t[1]) * t[2];
+      if (c.leans || !(std::fabs(det) > 0)) return void((lo[0] = c.sweep[0] - 2, lo[1] = c.sweep[1] - 2, hi[0] = c.sweep[2] + 2, hi[1] = c.sweep[3] + 2));
+      for (const auto& s : c.shown)
+        for (int corner = 0; corner < 4; ++corner) {
+          const double x = kTile * (s.x + (corner & 1 ? s.x1 : s.x0)) - to_cells.from[0], y = kTile * (s.y + (corner & 2 ? s.y1 : s.y0)) - to_cells.from[1];
+          const double at[2] = {(t[3] * x - t[2] * y) / det + .5, (t[0] * y - t[1] * x) / det + .5};
+          for (std::size_t a = 0; a < 2; ++a) lo[a] = std::min(lo[a], at[a] - 1), hi[a] = std::max(hi[a], at[a] + 1);
+        }
+    };
+    // Before the first moment and after the last a reader goes on by half of what lies between two (moment_cards.slang's MomentPlace).
+    const auto beyond = [&](U end, U next) {
+      CellsAt to_cells = cells_at(c, end);
+      const CellsAt by = cells_at(c, next);
+      for (std::size_t a = 0; a < 4; ++a) to_cells.turn[a] += .5f * (to_cells.turn[a] - by.turn[a]);
+      for (std::size_t a = 0; a < 2; ++a) to_cells.from[a] += .5f * (to_cells.from[a] - by.from[a]);
+      lies(to_cells);
+    };
+    beyond(0, 1), beyond(CardPictures::kMoments - 1, CardPictures::kMoments - 2);
+    for (U k = 0; k < CardPictures::kMoments; ++k) {
+      const double moment = (k + .5) / CardPictures::kMoments;
+      CardPictures::Then& then = thens[k];
+      const CellsAt cells = cells_at(c, k);
+      std::ranges::copy(cells.turn, then.turn), std::ranges::copy(cells.from, then.cells), std::ranges::copy(cells.bend, then.bend);
+      if (!c.leans) then.bend[2] = 1;
+      for (std::size_t a = 0; a < 4; ++a) then.eye[a] = float(eyes[k][a]);
+      const Clip m = clip_at(d, c.card, steps, moment, width, height);
+      const auto& plane = s.cards[c.card].plane;
+      const std::array<double, 16> world = two && plane.size() > 1 ? place_of(scene::Between(place_of(plane.front()), place_of(plane.back())).at(16 * moment)) : between(plane, moment, place_of);
+      // Of a pixel (x, y, 1) the card's own (x, y, 1), over how far ahead that is.
+      std::array<std::array<double, 3>, 3> row;
+      for (std::size_t a = 0; a < 3; ++a) {
+        const std::size_t c3 = a == 2 ? 12 : 4 * a;
+        row[0][a] = (m[c3] + m[c3 + 3]) * .5 * width, row[1][a] = (m[c3 + 3] - m[c3 + 1]) * .5 * height, row[2][a] = m[c3 + 3];
+      }
+      const auto cross = [](const auto& a, const auto& b) { return std::array{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+      const std::array back{cross(row[1], row[2]), cross(row[2], row[0]), cross(row[0], row[1])};
+      const double det = row[0][0] * back[0][0] + row[0][1] * back[0][1] + row[0][2] * back[0][2];
+      std::array<D4, 3> of{};
+      double most = 0;
+      for (std::size_t x = 0; x < 3; ++x) {
+        for (std::size_t r = 0; r < 3; ++r) of[x][r] = (world[r] * back[x][0] + world[4 + r] * back[x][1] + world[12 + r] * back[x][2]) / det;
+        of[x][3] = back[x][2] / det;
+      }
+      for (int corner = 0; corner < 4; ++corner) most = std::max(most, of[0][3] * (corner & 1 ? width : 0) + of[1][3] * (corner & 2 ? height : 0) + of[2][3]);
+      const bool there = most > 0 && std::isfinite(most);  // else edge on, or behind the camera: nobody asks
+      for (std::size_t r = 0; r < 4 && there; ++r) then.across[r] = float(of[0][r] / most), then.down[r] = float(of[1][r] / most), then.from[r] = float(of[2][r] / most);
+      lies(cells);
+    }
+    if (!(lo[0] <= hi[0])) continue;
+    const std::array<double, 2> frame{double(width), double(height)};
+    std::array<U, 2> from{}, up_to{};
+    to.moments = CardPictures::kMoments;
+    double beside = 0;  // where the first pixel lies among the tiles
+    const bool still = once[c.card], holds = !still && !held.empty() && held[c.card];
+    if ((still || holds) && one_side(s.cards[c.card].plane[0], eyes)) {
+      CardPictures::Then then = thens[CardPictures::kMoments / 2];
+      // How far a place of the sheet that the frame shows goes.
+      using D3 = std::array<double, 3>;
+      const auto rows = [](const CardPictures::Then& t) { return std::array<D3, 3>{{{t.turn[0], t.turn[1], t.bend[0]}, {t.turn[2], t.turn[3], t.bend[1]}, {t.cells[0], t.cells[1], t.bend[2]}}}; };
+      const auto back_of = [&](const CardPictures::Then& t) {
+        const auto m = rows(t);
+        const auto cross = [](const D3& a, const D3& b) { return D3{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+        const std::array<D3, 3> r{cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])};
+        const double det = m[0][0] * r[0][0] + m[0][1] * r[0][1] + m[0][2] * r[0][2];
+        std::array<D3, 3> o{};  // by columns: of a cell's x, its y and 1
+        for (std::size_t a = 0; a < 3; ++a)
+          for (std::size_t b = 0; b < 3; ++b) o[a][b] = r[b][a] / det;
+        return o;
+      };
+      const auto through = [](const std::array<D3, 3>& m, double x, double y) { D3 o; for (std::size_t a = 0; a < 3; ++a) o[a] = m[0][a] * x + m[1][a] * y + m[2][a]; return o; };
+      auto back = back_of(then);
+      double goes = 0;
+      const auto gone = [&](const CardPictures::Then& at_) {
+        for (int corner = 0; corner < 4; ++corner) {
+          const double x = std::clamp((corner & 1 ? hi : lo)[0], 0., frame[0]), y = std::clamp((corner & 2 ? hi : lo)[1], 0., frame[1]);
+          const D3 cell = through(rows(at_), x, y), at = through(back, cell[0] / cell[2], cell[1] / cell[2]);
+          const double by = std::max(std::fabs(at[0] / at[2] - x), std::fabs(at[1] / at[2] - y));
+          goes = std::max(goes, cell[2] > 0 && at[2] > 0 && std::isfinite(by) ? by : INFINITY);
+        }
+      };
+      std::ranges::for_each(thens, gone);
+      for (const auto [end, next] : {std::array<std::size_t, 2>{0, 1}, {CardPictures::kMoments - 1, CardPictures::kMoments - 2}}) {  // as SheetThen::before
+        CardPictures::Then t = thens[end];
+        for (std::size_t a = 0; a < 4; ++a) t.turn[a] += .5f * (t.turn[a] - thens[next].turn[a]), t.cells[a] += .5f * (t.cells[a] - thens[next].cells[a]), t.bend[a] += .5f * (t.bend[a] - thens[next].bend[a]);
+        gone(t);
+      }
+      // One that goes by faster is asked at each moment: the tiles would have to reach far past the frame.
+      constexpr double kFarthest = 512;
+      if (goes + 8 <= kFarthest && std::isfinite(back[0][0] + back[1][1] + back[2][2])) {
+        beside = std::ceil((goes + 8) / CardPictures::kSheetTile) * CardPictures::kSheetTile;
+        for (std::size_t a = 0; a < 4; ++a) then.from[a] -= float(beside * (double(then.across[a]) + then.down[a]));
+        for (std::size_t a = 0; a < 2; ++a) then.cells[a] -= float(beside * (double(then.turn[a]) + then.turn[2 + a]));
+        then.bend[2] -= float(beside * (double(then.bend[0]) + then.bend[1]));
+        thens[0] = then, to.moments = 1, to.held = holds;
+        for (std::size_t a = 0; a < 3; ++a) {
+          const D3 o{back[a][0] + beside * back[a][2], back[a][1] + beside * back[a][2], back[a][2]};
+          for (std::size_t b = 0; b < 3; ++b) to.back[a][b] = float(o[b]);
+        }
+      }
+    }
+    for (std::size_t a = 0; a < 2; ++a) {
+      const double most = frame[a] + 2 * beside;
+      from[a] = U(std::clamp(lo[a], 0., most)) / CardPictures::kSheetTile;
+      up_to[a] = (U(std::ceil(std::clamp(hi[a] + 2 * beside, 0., most))) + CardPictures::kSheetTile - 1) / CardPictures::kSheetTile;
+    }
+    if (from[0] >= up_to[0] || from[1] >= up_to[1]) continue;
+    const U across = up_to[0] - from[0], down = up_to[1] - from[1];
+    to.places = p.sheet_places, to.tiles = p.sheet_tiles, to.corner = from[0] | from[1] << 16, to.size = across | down << 16;
+    to.first = U(p.thens.size()), to.table = c.table;
+    p.sheet_places += to.moments * (across + 1) * (down + 1), p.sheet_tiles += to.moments * across * down;
+    p.thens.insert(p.thens.end(), thens.begin(), thens.begin() + to.moments);
+    known[c.card] = to;
+  }
+  if (p.thens.empty()) p.swept.clear();  // none of them shows
+}
+// Where they are more than one list has: of those that show least the light of the shutter's middle, until the rest fit.
+void put_swept_in_room(CardPictures& p, const scene::FrameDescription& d, U width, U height, const std::function<std::vector<bool>()>& alike) {
+  put_swept(p, d, width, height, alike);
+  if (p.sheet_places <= kMostAsked) return;
+  std::map<U, std::uint64_t> asks;
+  for (std::size_t k = 0; k < p.swept.size(); ++k)
+    if (const auto& w = p.swept[k]; w.moments > 1) asks[p.cards[k].card] = std::uint64_t(w.across() + 1) * (w.down() + 1);
+  std::vector<std::pair<std::uint64_t, U>> least;
+  for (const auto& [card, places] : asks) least.push_back({places, card});
+  std::ranges::sort(least);
+  std::vector<bool> held(d.scene3->cards.size());
+  std::uint64_t left = p.sheet_places;
+  for (const auto& [places, card] : least) {
+    if (left <= kMostAsked) break;
+    held[card] = true, left -= places * (CardPictures::kMoments - 1);
+  }
+  p.swept.clear(), p.thens.clear(), p.sheet_places = p.sheet_tiles = 0;
+  put_swept(p, d, width, height, alike, held);
+}
+
+// It has no other form: no paths have its paints, or the shadows that fall on it.
+bool picture_alone(const scene::Card& c, bool lit) {
+  return (lit && c.domain == schema::RadiometricDomain::SceneReferred) || only_as_picture(c.content->draws, c.content->groups);
+}
 using Barred = std::vector<bool>;  // those drawn from their paths whatever they are
 std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                          const std::shared_ptr<coverage2d::LayerCells>& cells, coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft,
-                                         bool ordered, bool shutter, const Barred& barred, U step) {
+                                         bool ordered, bool shutter, bool lit, const Barred& barred, U step, const std::function<std::vector<bool>()>& alike) {
   const auto& scene_cards = d.scene3->cards;
   const std::size_t n = scene_cards.size();
   const U steps = U(scene::scene3_steps(d));
@@ -415,8 +791,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
   };
   const auto shown = [&](U c, const std::vector<Affine>& moments) { return reach_of(at[c][seen_at[0]].to, moments, width, height); };
   for (U c = 0; c < n; ++c) {
-    const auto& content = *scene_cards[c].content;
-    alone[c] = scene_cards[c].domain == schema::RadiometricDomain::DisplayReferred && only_as_picture(content.draws, content.groups);
+    alone[c] = (lit || scene_cards[c].domain == schema::RadiometricDomain::DisplayReferred) && picture_alone(scene_cards[c], lit);
     for (U s = 0; s < (shutter ? steps : 1); ++s) at[c].push_back(placed(d, c, shutter ? s : step, width, height));
     leans[c] = !std::ranges::all_of(at[c], &Placed::parallel);
     if (!leans[c] && shutter && alone[c]) {  // it has no other form
@@ -440,7 +815,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
   }
   const auto takes = [&](U c) {
     const auto& card = scene_cards[c];
-    return card.domain == schema::RadiometricDomain::DisplayReferred && !card.content->draws.empty() && (barred.empty() || !barred[c]);
+    return (lit || card.domain == schema::RadiometricDomain::DisplayReferred) && !card.content->draws.empty() && (barred.empty() || !barred[c]);
   };
   // The chain of ranks must hold throughout, even for a card that comes forward and goes back
   // between the two views. One that breaks it has a plane bit and may be cut. A card that flies by the camera has no
@@ -721,20 +1096,56 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     if (!o.leans) ++out->upright;
   }
   if (shutter) allow_lookup(*out, 0);
+  if (lit) shutter ? put_swept_in_room(*out, d, width, height, alike) : put_sheets(*out, d, width, height);
   if (!drawn.empty()) out->drawn = std::make_shared<coverage2d::DrawnCards>(std::move(drawn), std::move(inputs));
   return out;
 }
 }  // namespace
 
+std::vector<std::uint64_t> CardPictures::addresses(const std::function<std::uint64_t(std::size_t maker)>& at) const {
+  std::vector<std::uint64_t> to;
+  const std::size_t kept = layers.names.size();
+  for (std::size_t i = 0; i < kept; ++i) to.push_back(at(i));
+  if (drawn)
+    for (const auto& card : drawn->laid()) to.push_back(at(kept + card.maker) + card.first);
+  return to;
+}
+CellsAt cells_at(const CardPictures::Card& c, U k) {
+  CellsAt to;
+  if (c.leans) {
+    auto cells = c.bent[k];
+    for (std::size_t r = 0; r < 3; ++r) {
+      cells[6 + r] += .5 * (cells[r] + cells[3 + r]);
+      to.bend[r] = float(cells[3 * r + 2]);
+    }
+    for (std::size_t a = 0; a < 2; ++a) to.turn[a] = float(cells[a]), to.turn[2 + a] = float(cells[3 + a]), to.from[a] = float(cells[6 + a]);
+  } else if (!c.shown.empty()) {
+    if (const auto cells = coverage2d::maps::inverse(c.moments[k])) {
+      for (std::size_t a = 0; a < 4; ++a) to.turn[a] = float((*cells)[a]);
+      for (std::size_t a = 0; a < 2; ++a) to.from[a] = float(.5 * ((*cells)[a] + (*cells)[2 + a]) + (*cells)[4 + a]);
+    }
+  }
+  return to;
+}
 void allow_lookup(CardPictures& p, double pixels) { put_planes(p, pixels + 4); }  // cubic read and the card's own border
 
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                                   const std::shared_ptr<coverage2d::LayerCells>& cells, std::shared_ptr<coverage2d::bin::PathStore> paths,
                                                   std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, bool shutter, loop::ResidentStore* store,
-                                                  const FormulaBox& about, U step) {
+                                                  const FormulaBox& about, U step, bool lit) {
+  if (lit && (!d.view || d.view->steps.empty())) throw std::invalid_argument("cards that stand in light are read as pictures of a view alone");
   if (!d.scene3 || d.scene3->cards.empty()) return nullptr;
   Barred barred;
-  auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred, step);
+  std::optional<std::vector<bool>> known_alike;
+  const auto alike = [&] {
+    if (!known_alike) known_alike = alike_lit(d, [&] { return moving_casters(d, store, resources, about); }, [&](U c) -> std::optional<std::array<double, 4>> {
+      const auto box = cells->box(content_of(d.scene3->cards[c]), resources);
+      if (!box) return std::nullopt;
+      return std::array<double, 4>{(*box)[0], (*box)[1], (*box)[2], (*box)[3]};
+    });
+    return *known_alike;
+  };
+  auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, lit, barred, step, alike);
   if (!shutter) {
     // Of cards that lean in one plane all are pictures or none is: a picture's depth and that of paths don't tie to the bit.
     std::vector<std::pair<U, std::array<double, 3>>> lean;
@@ -744,14 +1155,19 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     for (const auto& [paths, plane] : lean) {
       if (out->has(paths)) continue;
       for (const auto& [c, own] : lean)
-        if (out->has(c) && !only_as_picture(d.scene3->cards[c].content->draws, d.scene3->cards[c].content->groups) && one_plane(plane, own)) barred.resize(d.scene3->cards.size()), barred[c] = true;
+        if (out->has(c) && !picture_alone(d.scene3->cards[c], lit) && one_plane(plane, own)) barred.resize(d.scene3->cards.size()), barred[c] = true;
     }
     if (!barred.empty()) {
       for (const auto& [c, own] : lean)
         if (!out->has(c)) barred[c] = true;  // one that had no room before may have it now
-      out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred, step);
+      out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, lit, barred, step, alike);
     }
   }
+  // The pixels that ask for themselves always have room (sheet_table.slang's takePlaces); the corners of more than a hundred cards that each
+  // fill a picture of 3840 x 2160 don't. Drawn from their paths they would all lose their shadows, from one frame to the next.
+  if (lit && out && out->sheet_places > kMostAsked)
+    throw std::invalid_argument("the cards that stand in the scene's light cover more than " + std::to_string(std::uint64_t(kMostAsked) * CardPictures::kSheetTile * CardPictures::kSheetTile / (std::uint64_t(width) * height)) +
+                                " whole pictures of this size in one frame, which is more than their light is asked for: show fewer of them at once, or make a picture of those that lie behind the others");
   if (shutter) {
     // The views keep one sheet of what is see-through at a pixel. A card that would lie between two parts of it goes in too.
     const auto& cards = d.scene3->cards;
@@ -812,7 +1228,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
       std::vector<bool> known(cards.size());  // one may have several pieces
       if (!sheet.empty())
         for (const auto& o : out->cards) {
-          if (known[o.card] || only_as_picture(cards[o.card].content->draws, cards[o.card].content->groups)) continue;
+          if (known[o.card] || picture_alone(cards[o.card], lit)) continue;
           known[o.card] = true;
           if (const auto own = extent(o.card)) pictures.push_back({o.card, o.leans ? &o : nullptr, *own});
         }
@@ -844,7 +1260,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
         // Those that had no room are parts of the sheet by now.
         for (U c = 0; c < cards.size(); ++c)
           if (!out->has(c)) barred[c] = true;
-        out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred, step);
+        out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, lit, barred, step, alike);
       }
     }
   }
@@ -854,14 +1270,14 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
 CardFrames card_frames(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                        const std::shared_ptr<coverage2d::LayerCells>& cells, std::shared_ptr<coverage2d::bin::PathStore> paths,
                        std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, graph::Views views, loop::ResidentStore* store,
-                       const FormulaBox& about) {
+                       const FormulaBox& about, bool lit) {
   CardFrames out;
   if (!d.scene3 || d.scene3->cards.empty()) return out;
   // The drawing is the frame's. When only other things move there is just one set to prepare.
   const bool moves = d.view->steps.size() > 1 || std::ranges::any_of(d.scene3->cards, [](const auto& c) { return c.plane.size() > 1; });
   const U count = views == graph::Views::Each && moves ? U(scene::scene3_steps(d)) : 1;
   for (U k = 0; k < count; ++k)
-    out.steps.push_back(card_pictures(d, width, height, resources, cells, paths, soft, ordered, views == graph::Views::Two, store, about, k));
+    out.steps.push_back(card_pictures(d, width, height, resources, cells, paths, soft, ordered, views == graph::Views::Two, store, about, k, lit && views != graph::Views::Each));
   if (std::ranges::all_of(out.steps, [](const auto& p) { return !p; })) out.steps.clear();
   return out;
 }

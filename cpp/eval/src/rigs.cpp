@@ -277,6 +277,35 @@ std::shared_ptr<const std::vector<float>> bent_by(const SkinPrep& skin, std::spa
   return out;
 }
 
+std::shared_ptr<const std::vector<float>> bent_near(const SkinPrep& skin, std::int64_t time) {
+  static constexpr std::size_t kKept = 4;  // frames worked on at once ask for two that follow one another
+  {
+    const std::lock_guard lock(skin.keys->mutex);
+    for (const auto& [at, pose] : skin.keys->kept)
+      if (at == time) return pose;
+  }
+  const RigPrep& rig = *skin.rig;
+  std::vector<double> row(rig.program.size), now;
+  std::ranges::copy(rig.program.numbers, row.begin());
+  const std::uint32_t known = rig.program.known();
+  const std::vector<double> reads(rig.reads, std::numeric_limits<double>::quiet_NaN());  // and so is what goes by them
+  for (const RigPrep::Told& t : rig.values) {
+    now.resize(t.of.size());
+    if (t.rows) t.rows->evaluate(*t.values, {time, reads}, now);
+    else t.values->evaluate(Point{FrameGrid::seconds(time), {}, reads}, now);
+    for (std::size_t i = 0; i < now.size(); ++i)
+      if (std::isfinite(now[i])) row[known + rig.told[t.of[i]]] = now[i];
+  }
+  run_rig(rig.program, row, skin.part.steps);
+  auto pose = bent_by(skin, row);
+  if (!std::ranges::all_of(*pose, [](float x) { return std::isfinite(x); })) pose = nullptr;
+  const std::lock_guard lock(skin.keys->mutex);
+  auto& kept = skin.keys->kept;
+  if (kept.size() == kKept) kept.erase(kept.begin());
+  kept.emplace_back(time, pose);
+  return pose;
+}
+
 Bounds bent_box(const SkinPrep& skin, std::span<const float> bent) {
   Bounds out;
   const auto* boxes = skin.data->boxes();

@@ -15,6 +15,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/light_colour.h"
 #include "palladion/ir/shader_source.h"
+#include "palladion/render/package/package.h"
 #include "palladion/shaderc/client.h"
 #include "palladion/shaderc/kernels.h"
 #include "saved_shaders.h"
@@ -138,6 +139,33 @@ TEST(ShaderStage, AScenesShadersAreCompiledIntoItsPackage) {
   EXPECT_EQ(std::memcmp(made.generator()->bytes()->data(), palladion::shaderc::generator().data(), 32), 0);
   const auto module = c->resource(made.module_()->index());
   EXPECT_EQ(flatbuffers::GetRoot<S::ShaderSource>(module.data())->files()->Get(0)->text()->string_view(), palladion::shaderc::published_module());
+}
+
+TEST(ShaderStage, APackageThatIsDrawnHereAloneWaitsForNoMetal) {
+  Film f = film();
+  ir::Diagnostics d;
+  jobs::BuildOptions options;
+  options.drawn_here = true;
+  const auto built = jobs::build_package(f.s.wire(), d, options);
+  ASSERT_TRUE(built) << said(d);
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << said(d);
+  std::size_t spirv = 0, metal = 0;
+  for (const auto* b : *c->package()->baked()->shaders())
+    for (const auto* code : *b->codes()) ++(code->target() == S::ShaderTarget::Metal ? metal : spirv);
+  EXPECT_EQ(spirv, 3u);
+#ifdef __APPLE__
+  EXPECT_EQ(metal, 3u);  // a Mac draws by it
+#else
+  EXPECT_EQ(metal, 0u);
+#endif
+  // It opens for a renderer here, with the pipelines that the package which stays has too.
+  const auto whole = jobs::build_package(f.s.wire(), d);
+  ASSERT_TRUE(whole) << said(d);
+  const auto w = ir::parse_container(whole->file, ir::Verify::Full, d);
+  const auto quick = palladion::render::package::Package::open(*c), stays = palladion::render::package::Package::open(*w);
+  ASSERT_EQ(quick->shaders().size(), stays->shaders().size());
+  for (std::size_t k = 0; k < quick->shaders().size(); ++k) EXPECT_EQ(quick->shaders()[k].module->id, stays->shaders()[k].module->id);
 }
 
 TEST(ShaderStage, ABuildAsksNothingItHasAnswersFor) {
@@ -900,7 +928,7 @@ struct Large : IDataPasses {
     ir::Diagnostics d;
     const auto b = [&] {
       jobs::BuildOptions o;
-      o.threads = 4;
+      o.threads = 4, o.light_places = 1;  // the same number of them for all
       return jobs::build_package(s.wire(), d, o);
     }();
     EXPECT_TRUE(b) << said(d);
@@ -914,6 +942,14 @@ struct Large : IDataPasses {
     double off = a.size() == b.size() && !a.empty() ? 0 : 1e9, all = 0;
     for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) off += std::abs(double(a[i]) - double(b[i])), all += std::abs(double(b[i]));
     return off / all;
+  };
+  // Two that send as much are alike in all, by colour: one that is told in ten bits has a ray go on another way here or there.
+  const auto alike = [](const std::vector<float>& a, const std::vector<float>& b) {
+    std::array<std::array<double, 3>, 2> all{};
+    for (std::size_t i = 0; i < a.size() && a.size() == b.size(); ++i) all[0][i / 5 % 3] += std::abs(double(a[i])), all[1][i / 5 % 3] += std::abs(double(b[i]));
+    double off = 0;
+    for (std::size_t c = 0; c < 3; ++c) off = std::max(off, all[1][c] > 0 ? std::abs(all[0][c] / all[1][c] - 1) : 1e9);
+    return off;
   };
   const std::string blue = "return Matter(float3(0.0, 0.0, 1.0));", unsaid = "Matter m;\n        return m;", shines = "Matter m;\n        m.light = float3(2.0, 0.0, 0.0);\n        return m;";
   for (const bool carved : {false, true}) {
@@ -934,8 +970,8 @@ struct Large : IDataPasses {
     EXPECT_FALSE(numbers({.says = "Matter m;\n        if (at.place.z > 1.0) m.light = float3(2.0, 0.0, 0.0);\n        return m;", .carved = carved, .dark = true}).empty()) << carved;
     // One that can't be asked sends as much as its own colour, and none of it.
     const double grey = .2126 * .9 + .7152 * .4 + .0722 * .05;
-    EXPECT_LT(apart(numbers({.says = "return Matter(p.large.Load(int3(0, 0, 0)).x * float3(0.0, 0.0, 1.0));", .carved = carved, .heavy = true}),
-                    carved ? numbers({.color = {grey, grey, grey}, .carved = true}) : numbers({.says = "return Matter(float3(" + std::to_string(grey) + "));"})), 5e-3) << carved;
+    EXPECT_LT(alike(numbers({.says = "return Matter(p.large.Load(int3(0, 0, 0)).x * float3(0.0, 0.0, 1.0));", .carved = carved, .heavy = true}),
+                    carved ? numbers({.color = {grey, grey, grey}, .carved = true}) : numbers({.says = "return Matter(float3(" + std::to_string(grey) + "));"})), .01) << carved;
     // Where it says one colour and where another: the place counts, which every wall round it has its own of.
     const auto low = numbers({.says = "return at.place.z < 1.0 ? Matter(float3(0.0, 0.0, 1.0)) : Matter(float3(1.0, 0.0, 0.0));", .carved = carved});
     EXPECT_GT(apart(low, numbers({.says = blue, .carved = carved})), .01) << carved;

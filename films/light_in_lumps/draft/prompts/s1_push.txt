@@ -1,0 +1,8 @@
+## m1 | m0 |
+Edit this picture. Remove two things completely: the girl kneeling at the right, and the zinc pail in front of her, with their shadows. Paint in what was hidden behind them in the same brushwork: the dark earth floor lit orange by the glowing bar at the left and with the cool daylight from the door at the right, the lower part of the workbench with its legs, the door post, the threshold. EVERYTHING ELSE STAYS EXACTLY AS IT IS, pixel for pixel: same framing, same man, anvil, stump, tongs, hammer, bar, tools, mug, door, field, light.
+
+## L1a | L1_in | up
+What it shows: glowing orange-red iron bar on an anvil held in tongs, behind it a leather apron; at the right the rim and side of a galvanised zinc pail with frost-like zinc crystals lit red, a girl's wet arms in its water.
+
+## L2a | L2_in | up
+What it shows: a short thick bar of glowing iron lying on the worn face of an anvil, gripped at its right end by dark iron tongs. The bar is orange-red (hex FF4D00) at about nine hundred degrees, brighter orange in its middle, darker red toward edges and ends, with thin dark flakes of scale and fine cracks on its surface. Behind it a dark leather apron out of focus.

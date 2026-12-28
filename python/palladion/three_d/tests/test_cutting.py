@@ -442,7 +442,7 @@ def test_the_colour_of_the_faces(built, scene) -> None:
 
 
 def test_the_ready_made_solids_say_whether_they_bound_a_body() -> None:
-    bodies = [P.Sphere(), P.Dot3D(), P.Box(), P.Box(2, 2, 2, bevel=.2), P.Cylinder(), P.Cone(), P.Torus(), P.Line3D(), *P.Arrow3D(),
+    bodies = [P.Sphere(), P.Dot3D(), P.Box(), P.Box(2, 2, 2, bevel=.2), P.Cylinder(), P.Cylinder(bevel=.2), P.Cone(), P.Cone(bevel=.1), P.Torus(), P.Line3D(), *P.Arrow3D(),
               P.Extrusion(P.Annulus(), 1), P.Extrusion(P.Square(), 1, bevel=.1), P.SolidOfRevolution([(0, -1), (1, 0), (0, 1)])[0],
               P.SolidOfRevolution(P.Circle(.5).shift(2 * P.RIGHT), axis=P.UP, angle=2)[0], P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 1)]),
               P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 1)], closed=True)]
@@ -526,6 +526,7 @@ def test_refusals_say_what_to_write_instead(scene) -> None:
     ball = P.Sphere()
     cases = [
         (lambda: ball.cut_by(P.Box(2, 2, 2, bevel=.1)), ValueError, "leave its bevel= out"),
+        (lambda: ball.cut_by(P.Cylinder(bevel=.1)), ValueError, "leave its bevel= out"),
         (lambda: ball.cut_by(P.Cone()), TypeError, "Cone.*what cuts is a P.HalfSpace, a P.Box"),
         (lambda: ball.cut_by(P.Square()), TypeError, "what cuts is a P.HalfSpace"),
         (lambda: ball.cut_by(P.RIGHT), TypeError, "ndarray.*what cuts is a P.HalfSpace"),

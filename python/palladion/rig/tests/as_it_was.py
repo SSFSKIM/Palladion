@@ -8,6 +8,8 @@ from typing import Iterable, Iterator
 
 import numpy as np
 
+from .evaluation import build, frames_by_id
+
 #: How near to what they were such sums are, on any machine.
 NEAR = 2e-5
 
@@ -21,18 +23,22 @@ def sums(numbers: Iterable) -> tuple[int, tuple[float, ...]]:
     return len(v), tuple(round(float(np.sum(np.where(coins.randint(0, 2, len(v)), v, -v))), 6) for _ in range(6))
 
 
-def evaluated(wire: bytes, pld_ir: str, tmp) -> Iterator[float]:
+def evaluated(wire: bytes, pld_ir: str, tmp) -> Iterator[np.ndarray]:
     """All numbers of what the engine evaluates at every frame. What it names by a digest of its bytes has none, nor has a property that is as
     where nobody says it: so one that the engine learns to know later changes no film that doesn't use it."""
-    (tmp / "w.wire").write_bytes(wire)
-    run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
-    run("build", str(tmp / "w.wire"), "-o", str(tmp / "w.pldn"))
-    unset = {p["name"]: [float(v) for v in p["unset"]] for p in map(json.loads, run("properties").splitlines())}
-    todo = [json.loads(line)["nodes"] for line in run("evaluate", str(tmp / "w.pldn")).splitlines()][::-1]
+    package = build(wire, tmp, pld_ir)
+    properties = subprocess.check_output([pld_ir, "properties"]).splitlines()
+    unset = {p["name"]: [float(v) for v in p["unset"]] for p in map(json.loads, properties)}
+    for nodes in frames_by_id(package, pld_ir):
+        yield np.fromiter(_numbers(nodes, unset), float)
+
+
+def _numbers(nodes: dict, unset: dict) -> Iterator[float]:
+    todo = [nodes]
     while todo:
         it = todo.pop()
         if isinstance(it, dict):
-            todo += [v for k, v in reversed(it.items()) if k not in ("kind", "resource", "verbs") and not (k in unset and _read(v) == unset[k])]
+            todo += [v for k, v in reversed(it.items()) if k not in ("kind", "resource", "verbs") and not (k in unset and _alike(_read(v), unset[k]))]
         elif isinstance(it, list):
             todo += reversed(it)
         else:
@@ -41,6 +47,11 @@ def evaluated(wire: bytes, pld_ir: str, tmp) -> Iterator[float]:
 
 def _number(v) -> float:
     return float.fromhex(v) if isinstance(v, str) else float(v)
+
+
+def _alike(a: list | None, b: list) -> bool:
+    """But for the last digits: a turn that comes out as 0 on one processor is 1e-17 on another, and would count there."""
+    return a is not None and len(a) == len(b) and all(x == y or abs(x - y) < 1e-9 for x, y in zip(a, b))
 
 
 def _read(v) -> list | None:

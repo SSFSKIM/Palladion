@@ -23,10 +23,11 @@
 // changes with the grouping: a mesh is met through the same corners and the same transform. Small formula surfaces that one
 // node evaluates (exprnodes/groups.h) are together too, and built together as they are evaluated: the opaque ones, and of
 // those that are translucent such as follow one another in the draws, for whose hits the sum above holds. What a lamp stands in
-// (scene::Lamp::stands_in) is with no other.
+// (scene::Lamp::stands_in) is with no other, and neither is land to the horizon (Choice::reach).
 //
 // Copies (scene::Copied) are instances too, one for each row of their table at each step of theirs, made on the GPU from what
-// engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index.
+// engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index. A mesh
+// that has several forms (scene::Shape::forms) is a structure for each, and each copy's instance is of its form's.
 //
 // Both sides of every triangle are hit. In-world cards are not here: a card's shape is a curve's coverage, which only a
 // kernel that draws it knows.
@@ -46,7 +47,9 @@
 //                 places in the product of the node that evaluates them. Small ones that have to be structures of their own
 //                 are still one node: the device builds many at once in the time of one.
 //   kSheetRays    a flat grid's structure of so many points, from which a large formula surface's are refitted in every
-//                 frame: about a tenth of what a build takes, and the same whatever frame was drawn before.
+//                 frame: about a tenth of what a build takes, and the same whatever frame was drawn before. Or, for those
+//                 that are cut by the picture, that of so many patches (Sheet::room) laid out along the curve that their list
+//                 follows. Never refitted from a frame's own, so it is as good at the end of a flight as at its beginning.
 //   kPosedRays    what kSurfaceRays is, of meshes whose points are data over time (engine.shapes): built from the posed points
 //                 and the mesh's own indices as they lie. Those that rest (shapes::rests) are refitted, in about a tenth of what
 //                 a build takes, from
@@ -55,7 +58,9 @@
 //   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
 // Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
 #pragma once
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -124,14 +129,32 @@ struct CopiesOf {
   std::uint32_t first;            // its first instance, which others may have with it: of a row, at most one of them shows
   std::uint32_t index, what;      // Placed's
   std::uint32_t work;             // of Casters::works
+  std::uint32_t forms;            // of a mesh with several forms, where in the frame's table (shapes/form.h) its rows' begin
+  std::uint32_t apart;            // the structures from one form's to the next one's; 0: it has one
+  std::uint32_t coarser;          // where its words may say that a copy is coarser than its mesh, the structure of the first such one; else 0
+  // Of a frame of two moments (Choice::between), those are of the nearer step, and these of the other one; with how much of the way
+  // from the first to the last has gone by, under 0 before that and over 1 after it. A row that both show is there as scene::Between
+  // has it, and one that the nearer one alone shows stays (view3d/between.slang).
+  std::uint32_t alone;            // 1: nothing of it is in between
+  std::uint32_t other, other_which;
+  float gone;
+  std::uint32_t pad;
+  float other_space[12], other_below[12];
 };
-static_assert(sizeof(CopiesOf) == 128);
+static_assert(sizeof(CopiesOf) == 256);
 
 /// A formula surface's points in the product that has them.
 struct Sheet {
   std::uint32_t u = 0, v = 0;
+  std::uint32_t patches = 0, edges = 0;  // of one that is cut by the picture (scene::Patches)
   std::uint64_t offset = 0;  // the bytes before its streams, which other surfaces share the product with
   std::uint32_t folds = 0;   // exprnodes::StreamsLayout's
+  /// For how many patches its structure is made: past how many there are by a quarter at most, as few sizes as serve a flight.
+  /// The patches that a frame has not lie in one point.
+  std::uint32_t room() const {
+    const std::uint32_t step = std::max(4u, std::bit_floor(patches) / 4);
+    return (patches + step - 1) / step * step;
+  }
 };
 
 /// A mesh whose points are data over time, likewise.
@@ -140,6 +163,7 @@ struct Posed {
   std::uint64_t offset = 0;
   ir::Hash faces{};  // of its triangles (shapes/faces.h)
   std::uint32_t corners = 0;  // three times how many there are
+  std::uint32_t forms = 1;    // each of `layout`, one after another
 };
 
 /// What casts in a frame, from its description alone.
@@ -154,7 +178,8 @@ struct Casters {
     std::uint32_t evaluated = 0;  // which of graph::formula_surfaces has either
     bool mesh = true;             // else one of those two, by which list is not empty
     bool opaque = true;
-    std::uint32_t structures = 1;
+    std::uint8_t rung = 0;        // of a mesh: all of it, or which of its coarser lists (shapes/coarser.h), from 1 on
+    std::uint32_t structures = 1;  // of a mesh with several forms, form after form
     std::uint32_t node = 0, before = 0;  // which of `nodes` builds them, and how many of others lie in its product first
     std::uint32_t draw_of(std::uint32_t geometry) const { return geometry ? more.at(geometry - 1) : draw; }
   };
@@ -180,6 +205,7 @@ struct Casters {
   std::vector<Structure> structures;
   std::vector<Placed> placed;
   std::vector<CopiesOf> copies;  // their instances come after `placed`
+  bool formed = false;           // whether some have several forms: the scene's node reads the frame's table of them
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // of the copies: each a node's product (engine.rows)
   std::uint32_t instances = 0;   // of all
   /// By draw, the one after it in the structure that a hit's instance names by its first: none is ~0. So a hit of geometry g
@@ -190,17 +216,31 @@ struct Casters {
   /// Which of the draws that cast: one that casts no shadow keeps no light out, a lamp's, the sky's or what a room throws
   /// back. Where `only` is not empty, those with a byte that is not 0 there. The structures of single meshes are the same nodes for all.
   enum class Kind : std::uint8_t { Both, Opaque, Translucent };
+  /// A thing drawn in about a place of its own space, each axis by so much of itself.
+  struct Drawn {
+    float middle[3] = {0, 0, 0}, by[3] = {1, 1, 1};
+    bool plain() const { return by[0] == 1 && by[1] == 1 && by[2] == 1; }  // else it is in no structure with others
+  };
   struct Choice {
     bool between = false;
+    bool copies = true;  // so are copies; else they stand as a view of the nearer step shows them, for a light that asks about them there
     bool seen = false;  // in place of both: all that a view shows of surfaces, whatever it is in light's way of, and what isn't lit too
+    /// What a clear solid (scene::bends) is: opaque, as light that goes through it doesn't come out the way it went in, unless it fades; or, for a light
+    /// that comes from all sides, translucent, a veil that takes what its faces send back.
+    bool veils = false;
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
+    std::span<const Drawn> drawn{};  // by draw where it is not empty: rays meet it so
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
+    /// How far a mesh's corners are from its own origin along any axis: a thing that reaches to the horizon is with no other
+    /// (view3d::kFarReaching). Without it none does.
+    std::function<double(const ir::Hash&)> reach{};
   };
   /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
   /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.
   static constexpr float kFaint = 1 / 64.f;
   static bool blocks(const scene::Draw3&);
+  static bool veils(const scene::Draw3&);  // the same for light from all sides (Choice::veils)
   /// Null where there are none. `steps`: those that the frame is described at.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
                                            std::uint32_t moments, const Choice&);
@@ -232,6 +272,7 @@ struct Scenes {
 struct FrameData final {
   struct Mesh : view3d::PackedMesh {
     std::uint32_t place = 0;  // in `residents`
+    std::uint32_t first = 0;  // of its indices, where a coarser list of them begins
   };
   /// `mesh` gives a mesh draw's by the draw's index (view3d::FrameData::mesh).
   FrameData(std::vector<std::shared_ptr<const Casters>>, std::shared_ptr<const loop::ResidentSet> residents,

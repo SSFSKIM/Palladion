@@ -131,7 +131,7 @@ def test_a_walk_adds_to_the_authored_drive(pld_ir, tmp_path):  # noqa: F811
     s.add(f, marker("drive", (f.control("folds"), 0, 0)))
     f["top"], f["foot"]  # compare the drive to the solved distance between the bones
     s.play(P.Walk(f, to=(0, -1.2), before=0))
-    s.wait(.1)
+    s.wait(.6)  # in which its foot unfolds again
     rows = values(s, tmp_path, pld_ir)
     folds = positions(rows, "drive")[:, 0]
     height = (positions(rows, "at top") - positions(rows, "at foot"))[:, 2]

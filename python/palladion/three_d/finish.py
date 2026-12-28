@@ -20,6 +20,7 @@ class Said:
         self._of: dict[str, list[ValueTracker]] = {}  # by word, once it is asked for: three for a tint
         self._said: set[str] = set()
         self._own: set[str] = set()  # of these, what a line outside a play said
+        self._named_words: set[str] = set()  # of these, what a finish said by its name and no line since
         self.name: str | None = None
         self._named = False
 
@@ -31,13 +32,24 @@ class Said:
         return got
 
     def opened(self, values: dict, played: bool = False) -> dict:
-        """What `camera.set(**values)` says, or a play of it, a `finish` in it as the words that it is."""
+        """What `camera.set(**values)` says, or a play of it, a `finish` in it as the words that it is.
+
+        A word of the author's own goes before a finish that is named, whichever of the two lines stands first, for both
+        say how the picture is. A play goes from what was to what it says: there a finish that is named takes each word that
+        it names, and None all but the exposure. What neither names stays, but for what an earlier name had said."""
+        words = {}
         if "finish" in values:
             values = dict(values)
             words = finish.of_name(name := values.pop("finish"), "camera.")
             self.name, self._named = name, True
-            before = {w: v for w, v in finish.of_name(None, "").items() if w in self._said}
-            values = {**before, **words, **values}
+            if name is None:
+                words = {w: v for w, v in words.items() if w in self._said and w != "exposure"}
+            if not played:
+                words = {w: v for w, v in words.items() if w not in self._said or w in self._named_words}
+            rest = finish.of_name(None, "")
+            words = {**{w: rest[w] for w in self._named_words}, **words}
+        self._named_words = (self._named_words | words.keys()) - values.keys()
+        values = {**words, **values}
         if not played:
             self._own.update(w for w in values if w in WORDS)
         return values
