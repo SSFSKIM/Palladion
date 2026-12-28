@@ -645,7 +645,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   PassTemplate few{"places' light", gpu::PassKind::Compute, 0, Axis::None, {}, {}, {}}, many{"places' light, by many rays", gpu::PassKind::Compute, 0, Axis::None, {}, {}, {}};
   const auto placed = [&](PlaceSlot s) { return placed_slot(n, s); };
   if (stated) {
-    for (std::size_t e = 0; e < textures(n).size(); ++e) place.uses.push_back({SlotRef::input(textures_port(n), std::int32_t(e)), Read, cs});
     merge.uses.push_back({placed(Places), ReadWrite, cs});
   }
   if (stated & view3d::PlacesInShadow)
@@ -683,6 +682,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       for (U component : {marks_at(n), marks_at(n) + 1})
         p->uses.push_back({SlotRef::input(textures_port(n) - 2, std::int32_t(k), component), Read, cs});
   }
+  hold(f, own(Work), handles);  // the textures, which the authors' kernels read by the handles in it
   find.uses.push_back({own(Reported), ReadWrite, cs});
   if (stated) {
     place.uses.push_back({own(Reported), Read, cs});
@@ -706,7 +706,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   // The kernels find their points from what the view shows.
   for (const UseTemplate& use : find.uses)
     if (use.access == Read && use.slot != SlotRef::output(graph::Port::Main, view3d::ThroughEntries)) shade.uses.push_back(use);
-  for (std::size_t e = 0; e < textures(n).size(); ++e) shade.uses.push_back({SlotRef::input(textures_port(n), std::int32_t(e)), Read, cs});
   shade.uses.push_back({own(Reported), Read, cs});
   shade.cut = CutAxis{"slabs", 1, std::nullopt};
   shade.cost = Cost{Cost::Fs::fs(500'000), {}, {{"operations", package::operation_price(pc.device_class)}, {"reads", package::read_price()}}, kMostSlabs};
