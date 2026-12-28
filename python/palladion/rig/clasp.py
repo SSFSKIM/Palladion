@@ -115,6 +115,7 @@ def _limb(figure, hand: str) -> tuple:
 
 def _seen(figure, joint: str) -> tuple:
     """Where a joint is in the scene, at every moment, by its place alone: how it is turned goes by where its hand is, and `.live` reads both."""
+    figure._itself._settle()  # a play before this line may have said something of it for the first time
     node = figure._places[joint].node
     (x, y), (a, b, m, n, dx, dy) = (node.read("translation", i) for i in (0, 1)), (figure.node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
     return a * x + m * y + dx, b * x + n * y + dy
@@ -152,7 +153,10 @@ def joined(figure, hand: str, says) -> tuple[dict, dict]:
     if other is one and part.name == hand:
         raise ValueError(f"{hand}: a hand joins another one, not itself")
     its, limbs = other.skeleton, other.skeleton.limbs()
-    if part.name not in (hands := [n for n in its.ends if n in limbs and its.parent[its.parent[n]] in limbs]):
+    hands = [n for n in its.ends if n in limbs and its.parent[its.parent[n]] in limbs]
+    if not hands:
+        raise ValueError(f"{hand}: what it joins is the hand of an arm of one side, and the figure of {part!r} has none: call the chain of its arm \"left arm\" or \"right arm\"")
+    if part.name not in hands:
         raise ValueError(f"{hand}: what it joins is a hand of a figure, one of {', '.join(map(repr, hands))}, not {part.name!r}; to lay a hand on a part of somebody say `at`")
     alone(hand, says)
     its = next((j for f in (one, other) for j in f._clasps if j.of(one, hand, other, part.name)), None)

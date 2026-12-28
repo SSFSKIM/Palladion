@@ -942,6 +942,9 @@ class Rig(Elbows, DrawnHands, Drapes, Breathes, InPicture, Stages, Feels, Sees, 
         self._itself._as_edited()
         super()._settle()
         self._settles_others()
+        for f in {c[1][1].of.rig._itself for c in self._itself._said if c[1][0] == "round" and isinstance(getattr(c[1][1], "of", None), Joint)}:
+            if f._unsettled:  # whose hand or wrist it has hold of; of two who are joined neither comes here twice
+                f._settle()
 
     def _write_out(self) -> None:
         """The joints follow what has been said of the figure so far."""

@@ -180,3 +180,35 @@ def test_the_place_between_two_is_as_low_as_both_reach() -> None:
     (x, y, z), flat = P.rig.clasp.meeting(tall, small, .7, .4, math.sqrt)
     assert (x, y, flat) == pytest.approx((.25, 0, .5), abs=1e-6)
     assert all(math.dist((x, y, z), p) < long for p, long in ((tall, .7), (small, .4))) and z < .8
+
+
+def test_whose_chain_is_of_no_side_has_no_hand_to_join() -> None:
+    _, a, _ = two()
+    one = P.Rig(joints={"shoulder": (0, 2), "elbow": (.4, 1.5), "hand": (.8, 1.2)}, chains={"arm": "shoulder elbow hand"})
+    with pytest.raises(ValueError, match="call the chain of its arm"):
+        a.pose({L: {"joins": one["hand"]}})
+
+
+@pytest.mark.parametrize("how", ("joins", "hold"))
+def test_two_know_what_a_play_said_of_the_other_for_the_first_time(how, pld_ir, tmp_path) -> None:  # noqa: F811
+    """Neither figure is read in between: where a hand goes, and where the script says that it is, go by the other as the last play left that one."""
+    from .test_told_places import porter  # which has this file's helpers
+
+    s, a, b = P.Scene(fps=FPS), porter(), porter()
+    b.shift((1.4, 0, 0))
+    s.add(a, b)
+    s.play(P.Walk(a, to=(3, 0)) if how == "joins" else P.Act(b, {.5: {R: {"at": (.9, 1.7)}}}))
+    if how == "joins":
+        join(s, a, b)
+    else:
+        s.play(P.Act(a, {.8: {L: {"at": b["right wrist"], "hold": 1}}}))
+    one, other = a["left palm"], b["right palm" if how == "joins" else "right wrist"]
+    met = where(one), where(other)
+    near = .005 if how == "joins" else .05  # an arm that is nearly straight stops a little short
+    assert np.allclose(*met, atol=near)
+    s.play(P.Act(b, {.5: {"body": .3}}))
+    says = where(one)
+    watch(s, one=one, other=other)
+    s.wait(.3)
+    x = seen(s, tmp_path, pld_ir, "one", "other")
+    assert np.allclose(x[-1, 0, :2], says, atol=.002) and np.allclose(x[-1, 1, :2], says, atol=near) and np.linalg.norm(says - met[0]) > .002

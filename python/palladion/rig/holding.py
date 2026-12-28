@@ -1146,6 +1146,12 @@ class Hands:
             """While it is asked how things are, as if this one, and what it stands on or is attached to, were where they are at that second, in others' hands or by the
             edits beside this act. Gives what `ScriptState.meanwhile` does."""
             state, own = _script(), [c for c in of.carriers if (part := c.part()) is not None and part[0] is it]
+            act = when.act() if when is not None and when.act is not None else None
+            others = {c: c.part() for o in (of, *rides_on(of)) for c in o.carriers if (part := c.part()) is not None and part[0] is not it}
+            beside = act._beside(comes) if others and act is not None else {}  # what other acts of the play have made of those by then
+            for c, (figure, name) in others.items() if beside else ():
+                p, q = limb_at(figure, name)
+                c.foreseen = pose(now([*p, *q], "where a thing is attached", instead=beside).tolist())
             try:
                 for _ in range(8 if own else 0):  # the body leans for a hand that comes to the head's hat, and the head with it, and so the hand goes elsewhere
                     was = [c.foreseen for c in own]
@@ -1156,7 +1162,7 @@ class Hands:
                     stands = ahead.then(comes, lies)
                 yield from _as_then(of, comes, stands, state)
             finally:
-                for c in own:
+                for c in (*own, *others):
                     c.foreseen = None
 
         def _as_then(of, comes, stands, state):

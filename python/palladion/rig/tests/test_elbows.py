@@ -107,6 +107,16 @@ def test_a_word_says_where_the_elbow_is(word, how, pld_ir, tmp_path) -> None:  #
     assert np.allclose(where(h["right elbow"]), x[-1, 1, :2], atol=.01)
 
 
+@pytest.mark.parametrize("word", ("up", "in"))
+def test_a_word_beside_the_first_place_of_a_hand_takes_the_elbow_there_evenly(word, pld_ir, tmp_path) -> None:  # noqa: F811
+    s, g = P.Scene(fps=FPS), with_thumbs("g")
+    s.add(g)
+    watch(s, **arm(g))
+    s.play(P.Act(g, {.8: {R: {"at": (-1.1, 2.9) if word == "up" else (-1.4, 3.3)}, "right elbow": word}}))
+    x = seen(s, tmp_path, pld_ir, "shoulder", "elbow", "hand")
+    assert np.linalg.norm(np.diff(x[:, 1, :2], axis=0), axis=1).max() * FPS < 2.4 * LONG
+
+
 def test_a_word_holds_until_the_hand_goes_elsewhere(pld_ir, tmp_path) -> None:  # noqa: F811
     s, g = P.Scene(fps=FPS), with_thumbs("g")
     s.add(g)
