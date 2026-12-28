@@ -24,8 +24,8 @@ from palladion_materializer import standin_figures
 from palladion_materializer.blobstore.local import BlobStore
 from palladion_materializer.standins import Box, boxes_glb
 
-FERN = dict(kind="plant", words="a fern in a pot", licence="CC-BY-4.0", source="https://example.org/fern", credit="Ada Lovelace", made="boxes")
-NURSE = dict(kind="person", words="a night nurse in blue scrubs", licence="CC0-1.0", source="made for a test", made="a stand-in")
+FERN = dict(kind="plant", words="a fern in a pot", licence="CC-BY-4.0", source="https://example.org/fern", credit="Fern by Ada Lovelace, CC BY 4.0, example.org/fern", made="boxes")
+NURSE = dict(kind="person", words="a night nurse in blue scrubs", licence="CC0-1.0", credit="nobody", source="made for a test", made="a stand-in")
 
 
 def page_of(tmp_path, color=(90, 140, 80)):
@@ -145,6 +145,7 @@ class Quiet(SimpleHTTPRequestHandler):
 
 @pytest.fixture
 def server(both, monkeypatch):
+    monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 64)
     s = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(both)))
     threading.Thread(target=s.serve_forever, daemon=True).start()
     monkeypatch.setattr(Quiet, "cut", None)
@@ -214,7 +215,7 @@ def test_a_file_with_objects_in_it_is_not_opened(shelf, tmp_path):
 def test_the_list_says_what_there_is_and_draws_it(both, tmp_path, capsys):
     assert main([]) == 0
     out = capsys.readouterr().out
-    assert 'P.Figure("nurse")  1.7 m high, a night nurse in blue scrubs (face, speech, hands)' in out and 'P.Model("fern")' in out
+    assert 'P.Figure("nurse")  1.68 m high, a night nurse in blue scrubs (face, speech, hands)' in out and 'P.Model("fern")' in out
     page = Path(out.split("Their pictures: ")[1].split("\n")[0])
     seen = draft.read_png(page.read_bytes())
     assert seen.shape[1] == 2 * adding.SMALL and np.abs(seen[100, 100].astype(int) - (90, 140, 80)).max() < 6
@@ -223,7 +224,7 @@ def test_the_list_says_what_there_is_and_draws_it(both, tmp_path, capsys):
     assert main(["a", "zeppelin"]) == 0 and "None of the 2 ready ones" in capsys.readouterr().out
     assert main(["fern"]) == 0
     out = capsys.readouterr().out
-    assert "The end titles name it: fern: Ada Lovelace, CC-BY-4.0, https://example.org/fern" in out
+    assert "The end titles say: Fern by Ada Lovelace, CC BY 4.0, example.org/fern" in out
     assert Path(out.split("Its page: ")[1].split("\n")[0]).read_bytes()[:2] == b"\xff\xd8"
 
 
@@ -243,7 +244,7 @@ def test_a_better_one_is_shown_and_the_older_one_goes_on(both, tmp_path):
 
 
 def test_the_end_titles_name_whom_a_licence_asks_for(both, tmp_path):
-    line = "fern: Ada Lovelace, CC-BY-4.0, https://example.org/fern"
+    line = FERN["credit"]
     film = tmp_path / "film.py"
     film.write_text('CAST = {"plant": "fern"}\nP.Figure("nurse")\n')
     assert library.credits(film) == library.credits("nurse", "fern") == P.library.credits(str(film), "fern") == line
@@ -262,7 +263,7 @@ def test_an_entry_is_measured_and_what_to_upload_lies_by_digest(both, tmp_path):
     assert {p.name for p in both.iterdir()} == named and all(adding._row(p)["sha256"] == p.name for p in both.iterdir())
 
 
-@pytest.mark.parametrize("more, why", [(dict(licence=""), "licence"), (dict(source=" "), "source"), (dict(credit=None), "credit"), (dict(made=None), "--made"),
+@pytest.mark.parametrize("more, why", [(dict(licence=""), "licence"), (dict(source=" "), "source"), (dict(credit=""), "credit"), (dict(credit="nobody"), "asks that somebody"), (dict(made=None), "--made"),
                                        (dict(better_than="moss"), "no such entry"), (dict(kind="person"), "acts")])
 def test_an_entry_that_lacks_something_is_refused(shelf, tmp_path, more, why):
     with pytest.raises(SystemExit, match=why):
@@ -292,13 +293,13 @@ def test_a_made_asset_goes_in_by_its_lock(shelf, tmp_path, monkeypatch):
     scene.lock_dir = tmp_path / "ward.lock"
     asked(scene, "bird with wings", "heron")
     settled(tmp_path, scene, "bird with wings")
-    e, _ = adding.add("heron", f"{tmp_path / 'ward.lock'}:heron", kind="creature", words="a grey heron", licence="CC0-1.0", source="ours", out=shelf, page=page_of(tmp_path))
+    e, _ = adding.add("heron", f"{tmp_path / 'ward.lock'}:heron", kind="creature", words="a grey heron", licence="CC0-1.0", credit="nobody", source="ours", out=shelf, page=page_of(tmp_path))
     assert e["made"].startswith("the whole: our recipe figure") and set(e["files"]) == {"model.glb", "card.toml"} and e["can"] == ["wings"]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         assert "wings open" in P.Figure("heron").words()
     with pytest.raises(SystemExit, match="has no 'crow', but heron"):
-        adding.add("crow", f"{tmp_path / 'ward.lock'}:crow", kind="creature", words="a crow", licence="CC0-1.0", source="ours", out=shelf)
+        adding.add("crow", f"{tmp_path / 'ward.lock'}:crow", kind="creature", words="a crow", licence="CC0-1.0", credit="nobody", source="ours", out=shelf)
 
 
 def test_every_entry_that_ships_is_whole():
@@ -306,5 +307,5 @@ def test_every_entry_that_ships_is_whole():
     assert not there or library.SOURCES, "entries ship, and SOURCES names no place that has their files"
     for n, e in there.items():
         assert library.NAME.fullmatch(n) and n not in adding.RESERVED and e["kind"] in library.KINDS and all(e[k] for k in ("words", "licence", "source", "made")), n
-        assert e.get("better_than", n) in there and ("BY" not in e["licence"].upper().split("-") or e.get("credit")), n
+        assert e.get("better_than", n) in there and ("BY" not in e["licence"].upper().split("-") or e["credit"]), n
         assert all(len(r["sha256"]) == 64 and r["bytes"] > 0 for r in (*e["files"].values(), e["page"], e["small"])), n

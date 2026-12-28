@@ -64,7 +64,7 @@ def _written(e: dict) -> str:
 
 def _how_large(e: dict) -> str:
     w, d, h = e["size"]
-    return f"{h:.2g} m high" if h >= max(w, d) / 2 else f"{max(w, d):.2g} m {'wide' if w >= d else 'long'}"
+    return f"{h:.3g} m high" if h >= max(w, d) / 2 else f"{max(w, d):.3g} m {'wide' if w >= d else 'long'}"
 
 
 def _one(e: dict, shown: list[dict]) -> str:
@@ -75,7 +75,7 @@ def _one(e: dict, shown: list[dict]) -> str:
             *([f"There is a better one now: {better}"] if better else []),
             f"{w:.3g} wide, {d:.3g} deep, {h:.3g} high, in metres; {e['triangles']:,} triangles; {library._large(sum(r['bytes'] for r in e['files'].values()))}",
             *([f"It has {', '.join(e['can'])}. print({_written(e)}.words()) says all that its poses may say"] if e["acts"] and e["can"] else []),
-            f"Licence: {e['licence']}, from {e['source']}. " + (f"The end titles name it: {library.credit(e)}" if e.get("credit") else "Nobody has to be named"),
+            f"Licence: {e['licence']}, from {e['source']}. " + (f"The end titles say: {e['credit']}" if e["credit"] else "Nobody has to be named"),
             f"Made: {e['made']}"]
     try:
         rows.append(f"Its page: {_laid(e['page'], e['name'] + '.jpg', library.kept(e, e['page'], 'the page'))}")

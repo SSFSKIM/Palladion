@@ -1,7 +1,7 @@
 """Makes an entry of the library: measures the files, draws its page, writes `entries/<name>.json`, and lays out what to upload.
 
     python3 -m palladion.library add nurse FROM --kind person --words "a night nurse of fifty with tired, kind eyes, in blue scrubs"
-        --licence CC0-1.0 --source "made for Palladion" --made "FLUX.2 klein picture, Pixal3D, our person recipe 4"
+        --licence CC0-1.0 --credit nobody --source "made for Palladion" --made "FLUX.2 klein picture, Pixal3D, our person recipe 4"
 
 FROM is a figure's folder (`<name>.rig.json` and what goes with it), a GLB, a folder with one GLB and what it needs (`card.toml`), or
 a made asset by its lock and its name there, `cast.lock:people/nurse`, which says by itself how it was made. The page is drawn by the
@@ -24,9 +24,9 @@ from pathlib import Path
 import numpy as np
 
 from palladion import library
+from palladion.figures.files import PARTS
 
 MOST = 30e6  # bytes that the first use of a name may fetch
-FIGURE = ("rig.json", "skin.npz", "look.npz", "card.toml")
 SMALL = 240
 RESERVED = {"add", "credits", *library.KINDS}
 
@@ -43,7 +43,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--words", required=True, help="what it is, in words that somebody would look for")
     p.add_argument("--licence", default="", help="its short name, as CC0-1.0 or CC-BY-4.0")
     p.add_argument("--source", default="", help="where it comes from: an address, or who made it")
-    p.add_argument("--credit", help="whom the end titles name, where the licence asks for it")
+    p.add_argument("--credit", default="", help='the line of the end titles that the licence asks for, as "Rain by Blender Studio, CC BY 4.0", or nobody')
     p.add_argument("--made", help="how it was made")
     p.add_argument("--better-than", metavar="NAME", help="the one that the list shows no longer, since this is better")
     p.add_argument("--large", action="store_true", help=f"take it though it is above {MOST / 1e6:.0f} MB")
@@ -53,12 +53,12 @@ def main(argv: list[str]) -> int:
     e, at = add(**vars(told))
     print(f"{at}: {e['words']}, {' x '.join(f'{v:.3g}' for v in e['size'])} m, {e['triangles']:,} triangles, {library._large(_bytes(e))}"
           + (f", with {', '.join(e['can'])}" if e["can"] else ""))
-    print(f"Look at its page: {told.out / e['page']['sha256']}, and try it: PALLADION_LIBRARY={told.out} python3 scene.py, with {'P.Figure' if e['acts'] else 'P.Model'}({e['name']!r})")
-    print(f"Then upload all that lies in {told.out}, each file under the name it has, to a place that `SOURCES` in {Path(library.__file__).name} of palladion.library names, and commit the entry after that")
+    print(f"Look at it as an author does: PALLADION_LIBRARY={told.out.resolve()} {library.LISTS} {e['name']}")
+    print(f"Then upload what lies in {told.out}, each file under the name it has (gh release upload <tag> {told.out}/*), where `SOURCES` in {library.__file__} says, and commit the entry after that, never before")
     return 0
 
 
-def add(name: str, given: str, *, kind: str, words: str, licence: str, source: str, credit: str | None = None, made: str | None = None,
+def add(name: str, given: str, *, kind: str, words: str, licence: str, source: str, credit: str = "", made: str | None = None,
         better_than: str | None = None, large: bool = False, page: Path | None = None, out: Path) -> tuple[dict, Path]:
     there = library.entries()
     if not library.NAME.fullmatch(name) or name in RESERVED:
@@ -70,8 +70,8 @@ def add(name: str, given: str, *, kind: str, words: str, licence: str, source: s
         raise Refused(f"--better-than {better_than}: there is no such entry")
     if not licence.strip() or not source.strip():
         raise Refused("say its --licence and its --source: nothing is given to others without them")
-    if re.search(r"\bBY\b", licence.upper()) and not credit:
-        raise Refused(f"{licence} asks for a name: say --credit")
+    if not credit.strip() or credit == "nobody" and re.search(r"\bBY\b", licence.upper()):
+        raise Refused(f"say --credit: the line that {licence} asks for in the end titles" + (", since it asks that somebody is named" if credit else ", or nobody"))
     with tempfile.TemporaryDirectory(prefix="palladion-library-") as tmp:
         files, drawn, how = _given(given, Path(tmp) / "it")
         if not (made := made or how):
@@ -86,7 +86,7 @@ def add(name: str, given: str, *, kind: str, words: str, licence: str, source: s
         page = _page(page or drawn, folder, Path(tmp), kind if acts else None)
         pictures = {"page": page, "small": _small(page, Path(tmp) / "small.png")}
         e = {"kind": kind, "words": words, "size": size, "triangles": triangles, "acts": acts, "can": can, "licence": licence, "source": source,
-             **({"credit": credit} if credit else {}), "made": made, **({"better_than": better_than} if better_than else {}), "files": rows,
+             "credit": None if credit == "nobody" else credit, "made": made, **({"better_than": better_than} if better_than else {}), "files": rows,
              **{n: _row(p) for n, p in pictures.items()}}
         out.mkdir(parents=True, exist_ok=True)
         for p in (*files.values(), *pictures.values()):
@@ -125,11 +125,13 @@ def _given(given: str, to: Path) -> tuple[dict[str, Path], Path | None, str | No
         if len(rigs) > 1:
             raise Refused(f"{at}: more than one figure lies there")
         stem = rigs[0].name.removesuffix(".rig.json")
-        files = {n: at / f"{stem}.{n}" for n in FIGURE}
+        files = {n: at / f"{stem}.{n}" for n in PARTS}
         if not files["card.toml"].exists():  # one of ours, whose card came with the engine: the entry keeps it as it is now
             files["card.toml"] = Path(library.__file__).parents[1] / "figures/cards" / f"{stem}.card.toml"
         if lacks := [n for n in ("skin.npz", "card.toml") if not files[n].exists()]:
             raise Refused(f"{at}: a figure's folder has {stem}.{lacks[0]} as well")
+        if rest := sorted(p.name for p in at.iterdir() if p not in files.values() and not p.name.startswith(".")):
+            print(f"left out, since no figure reads it: {', '.join(rest)}", file=sys.stderr)
         return {n: p for n, p in files.items() if p.exists()}, None, None
     if at.is_dir():
         main = sorted(at.glob("*.glb"))
@@ -240,7 +242,7 @@ def _small(page: Path, to: Path) -> Path:
     """The first picture of its page, for the page of all."""
     from palladion.figures import draft
 
-    raw = _ffmpeg("-i", str(page), "-vf", f"crop=iw/4:iw/4:0:0,scale={SMALL}:{SMALL}:flags=area", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-")
+    raw = _ffmpeg("-i", str(page), "-vf", f"crop='min(iw/4,ih)':'min(iw/4,ih)':0:0,scale={SMALL}:{SMALL}:flags=area", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-")
     draft.write_png(to, np.frombuffer(raw, np.uint8).reshape(SMALL, SMALL, 3))
     return to
 

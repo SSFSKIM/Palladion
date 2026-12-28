@@ -122,16 +122,26 @@ def kept(e: dict, row: dict, what: str) -> Path:
 def _from(source: str, row: dict) -> bytes:
     """What a source has under a digest, up to a byte more than it should be."""
     import http.client
+    import time
+    import urllib.error
     import urllib.request
 
     if "://" not in source:
         with open(Path(source).expanduser() / row["sha256"], "rb") as f:
             return f.read(row["bytes"] + 1)
-    try:
-        with urllib.request.urlopen(f"{source.rstrip('/')}/{row['sha256']}", timeout=PATIENCE) as f:
-            return f.read(row["bytes"] + 1)
-    except http.client.HTTPException as x:
-        raise OSError(f"{type(x).__name__}: {x}") from None
+    for last in (False, True):  # a line that drops once is asked again
+        data = b""
+        try:
+            with urllib.request.urlopen(f"{source.rstrip('/')}/{row['sha256']}", timeout=PATIENCE) as f:
+                data = f.read(row["bytes"] + 1)
+        except urllib.error.HTTPError:  # it answered
+            raise
+        except (OSError, http.client.HTTPException) as x:
+            if last:
+                raise OSError(str(getattr(x, "reason", x)) or type(x).__name__) from None
+        if last or len(data) >= row["bytes"]:
+            return data
+        time.sleep(1)
 
 
 def files_of(e: dict) -> dict[str, Path]:
@@ -216,11 +226,7 @@ def credits(*of: str | os.PathLike) -> str:  # noqa: A001
             used |= _named_in(Path(x).read_text()) & there.keys()
         else:
             raise NotThere(f"credits({x!r}): neither a script nor the name of a ready one", f"`{LISTS}` lists them.")
-    return "\n".join(dict.fromkeys(credit(there[n]) for n in sorted(used) if there[n].get("credit")))
-
-
-def credit(e: dict) -> str:
-    return f"{e['name'].replace('-', ' ')}: {e['credit']}, {e['licence']}, {e['source']}"
+    return "\n".join(dict.fromkeys(there[n]["credit"] for n in sorted(used) if there[n]["credit"]))
 
 
 def _named_in(text: str) -> set[str]:

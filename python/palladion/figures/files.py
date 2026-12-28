@@ -137,6 +137,10 @@ class Record:
         return way, draft.Part(corners[fan], **kw)
 
 
+#: The files of a figure's folder, each after the figure's name and a dot. One that is read from now on belongs here too, or the library leaves it out.
+PARTS = ("rig.json", "skin.npz", "look.npz", "card.toml")
+
+
 class FigureFile(Record):
     def __init__(self, folder, held: dict[str, Path] | None = None):
         """`held`: its files by what follows its name, `rig.json`, where they lie in no folder of its own: in the store, each called by its digest."""
