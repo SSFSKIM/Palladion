@@ -1,0 +1,84 @@
+"""The second round's page says what its record holds: wide-2.md."""
+import json
+import statistics
+
+from perf.c11 import wide
+from perf.c11.test_wide_1 import TIMES as BEFORE
+
+AT, PAGE = wide.HERE/"2", wide.HERE.parent/"wide-2.md"
+FILMS = json.loads((AT/"round.json").read_text())["films"]
+FIRST = json.loads((wide.HERE/"1/round.json").read_text())["films"]
+TIMES = json.loads((AT/"reading.json").read_text())["sizes"]["1920x1080"]
+MADE = dict(animals_and_people="by hand: lids, 126,000 hairs, iris", astronomy="none in it", buildings_and_cities="by hand: the statue", chemistry="by hand: tree and crystals", drawn_and_strange="by hand: beast, bird, meadow",
+            food="by hand: all the fruit", history="by hand: every man, boat and tree", language_and_letters="none in it", life_and_the_body="by hand: every virus", mathematics_in_space="none in it", medicine="by hand: flesh, vessels, slime",
+            music="by hand: both people, as flat cut-outs with a shadow")
+name = lambda field: field.replace("_", " ")
+
+
+def said(record, mine):
+    """{field: for each judge whether `mine` is the one they would rather have made, and whether it moves better}, over the pairs that have it."""
+    out = {}
+    for pair in record["pairs"]:
+        if mine in pair.values():
+            our = "A" if pair["A"] == mine else "B"
+            words = [r for judge in record["judges"].values() for r in judge if int(r["pair"]) == pair["pair"]]
+            out[pair["field"]] = dict(other=pair["B" if our == "A" else "A"], rather=[w["rather"] == our for w in words], moves=[w["moves"] == our for w in words])
+    return out
+
+
+def beside(at):
+    return said(json.loads((wide.HERE/at/"best.json").read_text()), "ours")
+
+
+BEST, OLD, NOW = beside("2"), beside("1"), said(json.loads((AT/"then-now.json").read_text()), "second")
+
+
+def best_table():
+    picks, rows = json.loads((wide.HERE/"picks.json").read_text()), []
+    for field, r in BEST.items():
+        other = picks[field][int(r["other"][-1])-1]
+        rows.append((-other["strength"], sum(r["rather"]), field, other["title"], sum(r["moves"]), sum(OLD[field]["rather"]) if field in OLD else "–"))
+    return ["| Field | The free film | How strong it is | Rather ours, of 3 | In the first round | Ours moves better, of 3 |", "|---|---|---:|---:|---:|---:|",
+            *(f"| {name(field)} | {title} | {-strong} | **{yes}** | {old} | {moves} |" for strong, yes, field, title, moves, old in sorted(rows))]
+
+
+def time_table():
+    """Each film's first video beside the first round's of the field, the slowest first; one that couldn't be made has none."""
+    first = lambda rows, field: (rows.get(field, {}).get("first") or {}).get("seconds")
+    out = ["| The film that it is drawn from | **First video, s** | In the first round, of this field | How people, animals and natural things were made |", "|---|---:|---:|---|"]
+    for field in sorted(FILMS, key=lambda f: -(first(TIMES, f) or 1e9)):
+        now, old = first(TIMES, field), first(BEFORE, field)
+        out.append(f"| {wide.plain(FILMS[field]['title'])} ([{name(field)}](wide/2/{field}/report.md)) | **{f'{now:.0f}' if now else 'refused'}** | {f'{old:.0f}' if old else '–'} | {MADE[field]} |")
+    return out
+
+
+def flat():
+    return " ".join(PAGE.read_text().replace("**", "").split())
+
+
+def test_the_page_has_the_judges_and_the_times_as_recorded():
+    page = PAGE.read_text()
+    assert "\n".join(best_table()) in page and "\n".join(time_table()) in page
+
+
+def test_what_the_page_says_of_the_two_rounds_is_so():
+    won = lambda rows: {f for f, r in rows.items() if sum(r["rather"]) >= 2}
+    both = set(BEST) & set(OLD)
+    assert f"in {len(won(BEST))} of {len(BEST)} fields" in flat() and (len(won(BEST)), len(BEST)) == (6, 11)
+    assert (len(both), len(won(BEST) & both), len(won(OLD) & both)) == (10, 5, 6) and "five where it was six" in flat()
+    assert (len(won(NOW)), len(NOW)) == (6, 10) and "in six of ten fields" in flat()
+    assert sum(sum(r["moves"]) >= 2 for r in BEST.values()) == 8 and "in eight of eleven" in flat()
+    seconds = sorted((TIMES[f].get("first") or {}).get("seconds", float("inf")) for f in FILMS)
+    old = sorted(r["first"]["seconds"] for r in BEFORE.values())
+    assert f"{statistics.median(seconds):.0f} s" in flat() and f"{statistics.median(old):.0f} s" in flat()
+
+
+def test_how_many_would_go_out_as_they_move():
+    seen = json.loads((AT/"movement.json").read_text())
+    assert {r["shot"] for r in seen} == set(BEST) and sum(r["ship"] for r in seen) == 9 and "nine of eleven" in flat()
+    assert {r["shot"] for r in seen if not r["ship"]} == {"history", "language_and_letters"}
+    assert sum(r["ship"] for r in json.loads((wide.HERE/"1/movement.json").read_text())) == 6 and "six of twelve" in flat()
+
+
+if __name__ == "__main__":
+    print(*best_table(), "", *time_table(), sep="\n")

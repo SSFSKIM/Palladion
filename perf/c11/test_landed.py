@@ -1,0 +1,22 @@
+"""Whole films of two landings: which films, and what counts as slower."""
+from perf.c11 import landed
+
+SECONDS = lambda *s, card=90: dict(first=dict(seconds=9., card=card), later=[dict(seconds=v, card=card) for v in s], meter=dict(driver_allocations=60, driver_frees=30))
+
+
+def test_a_landings_films_are_there_and_go_by_the_commit_before():
+    lots = [landed.lot(f"{k:040x}") for k in range(200)]
+    assert all(films[0] == landed.ALWAYS and len(set(films)) == 4 and films[1] in landed.LIT and films[3] in landed.FLAT for films in lots)
+    assert {f for films in lots for f in films} == {landed.ALWAYS, *landed.LIT, *landed.FLAT}
+    assert landed.lot("a"*40) == landed.lot("a"*40)
+    for film in (landed.ALWAYS, landed.WARM, *landed.LIT, *landed.FLAT):
+        assert (landed.HERE/film/"scene.py").exists(), film
+
+
+def test_a_film_that_takes_longer_or_is_not_made_is_named_and_an_explained_one_passes():
+    before = dict(a=SECONDS(6.7, 6.7), b=SECONDS(10., 10.), c=SECONDS(4., 4.), d=dict(failed="no"), e=SECONDS(3., 3.))
+    now = dict(a=SECONDS(39.2, 39.2, card=24), b=SECONDS(11.9, 11.9), c=dict(failed="refused: 12 GB"), d=SECONDS(5., 5.), e=SECONDS(9., 9.))
+    wrong = landed.slower(before, now, dict(e="hair has two more lobes"))
+    assert set(wrong) == {"a", "c"} and "5.9 times" in wrong["a"] and "refused: 12 GB" in wrong["c"]
+    text = landed.table(dict(before=before, now=now, explained=dict(e="hair has two more lobes"), slower=wrong))
+    assert "| a | 6.7 | 39.2 | 90%, 24% | 1.5, 1.5 | 5.9 times as long" in text and "| c | 4.0 | not made |" in text and "| e | 3.0 | 9.0 | 90%, 90% | 1.5, 1.5 | hair has two more lobes |" in text
