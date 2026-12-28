@@ -789,14 +789,16 @@ def test_a_picture_bends_what_has_no_bendable_paint(kind, tmp_path):
     assert np.array_equal(bent, film.picture(8, 1920)[..., :3])
 
 
-def a_lit_room(lamp, *on):
+def a_lit_room(lamp, *on, stand=()):
     """A floor and a wall in the light of a lamp, which give it on, and what is in there."""
     ground = P.Ground(-1.7, horizon=1.2)
     floor, wall = (P.Rectangle(width=14.4, height=h, fill_color=c, fill_opacity=1, stroke_width=0).move_to((0, y, 0)) for h, c, y in ((2.6, "#8d6a4a", -2.7), (5.6, "#c9c2b4", 1.4)))
     P.VGroup(floor, wall).set_light(lamp, form={"#8d6a4a": ground, "#c9c2b4": ground.wall(-1.4)})
+    for h in stand:
+        h.stand_on(ground)
     s = scene_of(wall, floor, *on)
     s.wait(.2)
-    return s, ground
+    return s
 
 
 @pytest.mark.parametrize("where", ["room", "ground"])
@@ -812,16 +814,13 @@ def test_a_lit_figure_goes_by_its_parts_and_keeps_its_light(where, art, tmp_path
         a, b = art(boy((262, 195))), art(boy((300, 60), -6)).shift((.6, 0, 0))
         for h in (a, b) if lit else ():
             h.set_light(lamp)
-        s, ground = a_lit_room(lamp, a)
-        if where == "ground":
-            a.stand_on(ground)
-            b.stand_on(ground)
+        s = a_lit_room(lamp, a, stand=(a, b) if where == "ground" else ())
         s.play(P.Transform(a, b, as_one=True), run_time=1, rate_func=P.linear)
         s.wait(.2)
         return Film(s, tmp_path, pictures_only=True)
 
     lit = film(True)
-    assert isinstance(figures[0], stage.Figure) and len(figures[0].paints) >= 2 * len(figures[0].got.pairs) >= 10
+    assert isinstance(figures[0], stage.Figure) and len(figures[0].paints) >= 2 * (len(figures[0].got.pairs) - 1) >= 10  # all but the arm, a line, on which no light is
     looks = [lit.picture(k, 960)[..., :3] for k in (3, 4, 14, 23, 24)]
     flat = film(False).picture(14, 960)[..., :3]
     own = np.abs(looks[2] - looks[0]).sum()
