@@ -1,0 +1,57 @@
+{
+  "approval": {"at": "2026-12-27T03:13:07Z", "blob": "sha256:1891480165cb2f6368cdd4ea56c5bc3f092c7cfb4ce5eca4134bceffa8ebf77d", "by": "policy:speech-auto"},
+  "blob": "sha256:1891480165cb2f6368cdd4ea56c5bc3f092c7cfb4ce5eca4134bceffa8ebf77d",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5472251400, "sample_rate": 24000, "samples": 186131},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-21355431bc1413fbdc3d3c20c987f7dc",
+    "cost": {"amount": "52", "unit": "credits"},
+    "delivered_at": "2026-12-27T03:13:06Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:28309d6197721f03b04be6afe7c57613b7dc402d86de1b9b923924e629f79fe1",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "0srZ0baZLNeGJYP7zFQv", "request-id": "aPS08vYcHTRywTc3QvDo"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Put in twelve. The four terms make two thousand eight hundred and eighty. A ninth of that, times pi: three hundred and twenty pi.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:28309d6197721f03b04be6afe7c57613b7dc402d86de1b9b923924e629f79fe1",
+  "size": 372306,
+  "speech": {
+    "alignment_blob": "sha256:f2fdb277bcf96ef9d0e8bc710c44af37c310469bcbc2a22f34fed9b9401f70c3",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 155937600, "w": "Put"},
+      {"c0": 4, "c1": 6, "t0": 188395200, "t1": 237787200, "w": "in"},
+      {"c0": 7, "c1": 14, "t0": 270244800, "t1": 581414400, "w": "twelve."},
+      {"c0": 15, "c1": 18, "t0": 802972800, "t1": 876355200, "w": "The"},
+      {"c0": 19, "c1": 23, "t0": 917280000, "t1": 1048521600, "w": "four"},
+      {"c0": 24, "c1": 29, "t0": 1089446400, "t1": 1286308800, "w": "terms"},
+      {"c0": 30, "c1": 34, "t0": 1327233600, "t1": 1441540800, "w": "make"},
+      {"c0": 35, "c1": 38, "t0": 1458475200, "t1": 1548086400, "w": "two"},
+      {"c0": 39, "c1": 47, "t0": 1589011200, "t1": 1810569600, "w": "thousand"},
+      {"c0": 48, "c1": 53, "t0": 1867723200, "t1": 1990497600, "w": "eight"},
+      {"c0": 54, "c1": 61, "t0": 2015193600, "t1": 2187360000, "w": "hundred"},
+      {"c0": 62, "c1": 65, "t0": 2212056000, "t1": 2260742400, "w": "and"},
+      {"c0": 66, "c1": 73, "t0": 2293905600, "t1": 2547921600, "w": "eighty."},
+      {"c0": 74, "c1": 75, "t0": 2900016000, "t1": 2957169600, "w": "A"},
+      {"c0": 76, "c1": 81, "t0": 3022790400, "t1": 3203424000, "w": "ninth"},
+      {"c0": 82, "c1": 84, "t0": 3235881600, "t1": 3268339200, "w": "of"},
+      {"c0": 85, "c1": 90, "t0": 3301502400, "t1": 3456734400, "w": "that,"},
+      {"c0": 91, "c1": 96, "t0": 3547051200, "t1": 3784838400, "w": "times"},
+      {"c0": 97, "c1": 100, "t0": 3825763200, "t1": 4104475200, "w": "pi:"},
+      {"c0": 101, "c1": 106, "t0": 4309099200, "t1": 4456569600, "w": "three"},
+      {"c0": 107, "c1": 114, "t0": 4481265600, "t1": 4636497600, "w": "hundred"},
+      {"c0": 115, "c1": 118, "t0": 4652726400, "t1": 4702118400, "w": "and"},
+      {"c0": 119, "c1": 125, "t0": 4726814400, "t1": 4931438400, "w": "twenty"},
+      {"c0": 126, "c1": 129, "t0": 4972363200, "t1": 5242608000, "w": "pi."}
+    ]
+  },
+  "tier": "final"
+}

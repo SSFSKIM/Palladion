@@ -1,0 +1,53 @@
+0, B, 2, A's snout is a furry beak; B's face is well formed
+1, B, 1, Veined, stained stone reads as real marble; A looks like plaster
+2, B, 2, Real fur; A has thick tube whiskers and carved coat
+3, A, 1, More natural rind and flesh; B's seeds have blocky, smeared spots
+4, B, 2, Clear nose and cleaner head; A's muzzle and legs are ragged
+5, B, 1, Cleaner, crisper shell; A's colours are blotchy and smeared
+6, A, 3, Convincing real fur and face; B is carved plastic flakes
+7, A, 2, Believable human face in shadow; B's face is clay-like
+8, A, 3, B's face is caved in, with the eyes lost
+9, B, 1, Cleaner rind; A has smeared patches and a black square mark
+10, B, 2, A's face has white broken patches; B's face and metal convince
+11, A, 3, Natural rind, cut flesh and pulp; B looks like plastic
+12, A, 2, Sculpted fur, but sound face; B's face is collapsed
+13, B, 3, A is grossly deformed, with a ring stuck in its ear
+14, B, 3, Real soft fur and fine whiskers; A is a carved figurine
+15, B, 2, Real metal shine; A is dull clay with a streaked face
+16, B, 2, Real fur despite small eyes; A is carved plastic
+17, A, 3, Proper nose and mouth; B's snout is a malformed beak
+18, A, 1, Real fur beats B's toy look, despite A's bad snout
+19, B, 2, A has cracked, flaking chest and carved coat; B has fur
+20, B, 2, Finely made helmet; A is faceted, with a crude moustache
+21, B, 3, Lifelike shell with legs; A is a pale, leathery, wrong shape
+22, A, 2, Real fur; B is covered in plastic scales
+23, A, 2, Clear eyes, nose and tidy coat; B's muzzle is muddled
+24, A, 3, B is deformed, with an ear ring and torn body
+25, A, 3, B's face is eyeless and melted, with cap-like hair
+26, A, 2, Lifelike face; B's face is clay, though its helmet is richer
+27, B, 2, Both eyes and face intact; A's face is caved in
+28, A, 2, Real fur coat; B is a carved toy with oversized eye
+29, B, 3, Fine whiskers and clean face; A has thick, twig-like whiskers
+30, B, 3, Believable bear; A is a deformed, lumpy body with ear ring
+31, B, 1, More natural worn shell; A is glossy with airbrushed blotches
+32, B, 3, Sound, lifelike face; A's eyes and muzzle are collapsed
+33, A, 1, Aged, chipped marble convinces; B is plaster-smooth with pasted specks
+34, B, 1, Real fur outweighs its bad snout; A is a carved figurine
+35, A, 2, Correct shape with legs and sheen; B is leathery and misshapen
+36, A, 1, Real fur despite damaged face; B is layered clay lumps
+37, A, 2, Cleaner pulp and natural rind; B's seeds look like eyeballs
+38, A, 1, Matte, worn shell looks more natural; B is more plastic
+39, A, 1, Crisper, more natural face; B's face is slightly waxy
+40, B, 1, Beak-like snout, but less disturbing than A's twig whiskers
+41, A, 2, Clean face and eye; B has thick, clumped whiskers
+42, B, 1, Finer whiskers and natural face; A's whiskers are clumped, eye flat
+43, A, 2, Smooth believable pulp; B's seeds are faceted and murky
+44, A, 2, Clearer eyes and better head; B's eyes nearly vanish
+45, B, 2, Sound face, though sculpted; A's face is collapsed
+46, B, 3, A is grossly deformed, with ear ring and patched body
+
+Bear and rabbit: most often fur carved as thick flakes or scales, so the animal looks like a plastic figurine.
+Bear and rabbit with real fur: damaged faces (caved-in or tiny eyes, beak-like snouts, twig-thick whiskers); one bear is wholly deformed.
+Diver and astronaut: faces that look like clay, are streaked with white patches or have lost their eyes; some helmets are dull or faceted.
+Cacao pod: seeds like eyeballs or plastic, with smeared, blocky or faceted colour patches; the rind is sometimes too glossy.
+Horseshoe crab and bust: blotchy or plastic shell colour, one leathery misshapen crab; busts plaster-smooth with pasted-on specks.

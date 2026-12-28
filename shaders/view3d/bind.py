@@ -38,6 +38,15 @@ def section(text, start, end, body=""):
 
 
 written: set[Path] = set()
+taken: set[Path] = set()
+
+
+class Source(type(Path())):
+    """A file of the repository. What is read of them, the build learns from a depfile: a list of them beside it falls behind."""
+
+    def read_text(self, *args, **more):
+        taken.add(self.resolve())
+        return super().read_text(*args, **more)
 
 
 def put(path: Path, text: str) -> None:
@@ -49,7 +58,7 @@ def put(path: Path, text: str) -> None:
 
 def generate(old, out):
     out.mkdir(parents=True, exist_ok=True)
-    here = Path(__file__).parent
+    here = Source(__file__).parent
 
     def read(name):
         return (old / f"tier1_{name}.slang").read_text()
@@ -212,7 +221,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "sent_light", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "clear", "clear_exact", "clear_solids", "thrown", "hidden", "traced_sums", "traced_learn", "traced_show", "asked", "asked_groups", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
+    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "sent_light", "around_light", "along", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "clear", "clear_exact", "clear_solids", "thrown", "hidden", "traced_sums", "traced_learn", "traced_show", "asked", "asked_groups", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
         emit(name, (here / f"{name}.slang").read_text())
     for name in ("tile_copies", "tile_draws", "crowd_tiles.h", "copy_values", "copy_finish", "row_stands.h"):
         emit(name, (here / f"{name}.slang").read_text())
@@ -357,7 +366,7 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
 #include "place_build.slang"
 #ifdef VIEW_AIR
 #include "air.slang"
-BodyAt* viewBodies() { return (BodyAt*)((uint64_t*)gScene.meshes + ((AirHead*)(gScene.step + 1))->bodies); }
+BodyAt* viewBodies(AirHead* air) { return (BodyAt*)((uint64_t*)gScene.meshes + air->bodies); }
 #endif
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     uint alpha = f2h(c.a);
@@ -418,8 +427,10 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shade_cards_metal", ids + whole + "#define VIEW_CARDS\n#define VIEW_CARD_ROWS\n#define VIEW_RESOLVE\n" + shallow)
     # The same of frames whose air holds light or mist (air.slang).
     emit("air", (here / "air.slang").read_text())
+    emit("air_knots", replace((here / "air_knots.slang").read_text(), '#include "../tier1/half16.slang"\n#include "../common/', '#include "half16.slang"\n#include "'))
     emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
-    emit("developed", (here / "developed.slang").read_text())
+    for name in ("developed", "air_meets"):
+        emit(name, replace((here / f"{name}.slang").read_text(), '#include "../common/', '#include "'))
     for name in ("its_own", "lines_laid", "lines_over"):
         emit(name, (here / f"{name}.slang").read_text())
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
@@ -492,6 +503,8 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         emit(f"view_{name}_tail_32", glass + fours)
         emit(f"view_{name}_tail_128", glass + middle)
         emit(f"view_{name}_lists", glass + "#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    for name in ("lists", "tail_32", "tail_128", "tail_512", "tail_4096"):  # and that lays the air over the view's solid things (glass_pixel.slang)
+        emit(f"view_given_{name}_air", "#define GLASS_AIR\n" + (out / f"view_given_{name}.slang").read_text())
     # The rays along what surfaces mirror (mirror.slang): where some wear a package's shader, with glass in the way, and with
     # images on what mirrors.
     for materials in ("", "_materials"):
@@ -519,7 +532,10 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
 
 
 if __name__ == "__main__":
-    old, out, named = map(Path, sys.argv[1:])
-    generate(old, out)
+    old, out, named, depfile = map(Path, sys.argv[1:])
+    generate(Source(old), out)
     if more := written - set(map(Path, named.read_text().splitlines())):  # the build doesn't know that these change
         sys.exit("shaders/view3d/CMakeLists.txt names no " + ", ".join(sorted(str(p.relative_to(out)) for p in more)))
+    first = named.read_text().splitlines()[0]  # the command's first output, for which Ninja looks there
+    word = lambda path: str(path).replace(" ", "\\ ").replace("#", "\\#").replace("$", "$$")
+    depfile.write_text(f"{word(first)}: " + " ".join(map(word, sorted(taken))) + "\n")

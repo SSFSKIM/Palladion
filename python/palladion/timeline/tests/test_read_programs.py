@@ -10,7 +10,7 @@ from palladion import expr as X
 from palladion.animation.tests.golden import Evaluated
 from palladion.client import Client, Roots
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import plain_reads, using_measure_provider
+from palladion.mobject import membership, plain_reads, using_measure_provider
 from palladion.runner.measure import DaemonMeasure
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401 (fixture)
 from palladion.timeline.order import Order
@@ -337,8 +337,16 @@ def test_a_program_is_its_seed():
     assert program(7) == program(7)
 
 
+@pytest.fixture(params=[False, True], ids=["", "where hands hold things"])
+def held(request):
+    """Whether a hand of this process has ever had something, which it stays for all the scenes after it."""
+    was, membership.HELD[0] = membership.HELD[0], request.param
+    yield
+    membership.HELD[0] = was
+
+
 @pytest.mark.parametrize("how", ["listed", "at the end of the one before", "beside a long one"])
-def test_a_long_play_is_ordered_without_comparing_every_pair(monkeypatch, how):
+def test_a_long_play_is_ordered_without_comparing_every_pair(monkeypatch, how, held):
     calls = 0
     before = Order.before
 

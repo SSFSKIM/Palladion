@@ -24,12 +24,20 @@ LARGE = 70e6       # bytes of its files together, as the library takes them
 TORN, SHUT = 2.6, .3  # how many times as long an edge becomes that is drawn out like gum, or as short as one that folds in
 
 
+def food_of(figure) -> tuple:
+    """Where on the ground what has no hands takes something with its mouth: the place that its card has for it, else a little ahead of where its mouth is."""
+    if "food" in figure.own_places:
+        return tuple(round(float(v), 4) for v in figure.own_places["food"](figure._at_rest)[0])
+    return (0.0, float(figure.size[0][1]) - .12 * float(figure.size[1][2] - figure.size[0][2]) / 1.65, 0.0)
+
+
 def bends(figure, s) -> dict:
     """Poses that go as far as films do; `s`: its height over that of a grown person."""
     if not figure._controls.hands:
         at_ground = {"looks down": {"gaze": (0, -1.2 * s, 0)}, "looks up and round": {"gaze": (2 * s, -.6 * s, 2 * s)}}
-        eats = {"eats": {"head": {"at": (0, float(figure.size[0][1]) - .12 * s, 0), "with": mouth}}} if (mouth := next((n for n in MOUTHS if n in figure.own_places), None)) and figure.chains else {}
-        return {"stands": {}, **at_ground, **eats, "low": {"hips": {"shift": (0, 0, -.12 * float(figure.size[1][2]))}}, "rises": {"chest": {"nod": .3}}, "turns": {"chest": {"turn": .35}, "head": {"turn": .5}},
+        eats = {"eats": {"head": {"at": food_of(figure), "with": mouth}}} if (mouth := next((n for n in MOUTHS if n in figure.own_places), None)) and figure.chains else {}
+        room = .8 * max(float(figure.own_places["belly"](figure._at_rest)[0][2]) - figure.card.ground, 0.0) if "belly" in figure.own_places else float("inf")  # one whose belly is on the ground goes no lower
+        return {"stands": {}, **at_ground, **eats, "low": {"hips": {"shift": (0, 0, -min(.12 * float(figure.size[1][2]), room))}}, "rises": {"chest": {"nod": .3}}, "turns": {"chest": {"turn": .35}, "head": {"turn": .5}},
                 **{w: {w: 1} for w in figure._controls.words}}
     p = lambda x, y, z: (x * s, y * s, z * s)  # noqa: E731
     return {

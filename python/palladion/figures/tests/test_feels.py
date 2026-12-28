@@ -191,3 +191,22 @@ def test_what_is_said_of_its_breath_goes_over_a_feeling_and_stays(figure, file):
             girl.set_pose({"breath": "quick"})
         girl.set_pose({"face": "calm"}) if later is None else s.play(P.Act(girl, {1: later}, run_time=2))
         assert girl._starts([])["breath", "rate"] == pytest.approx(quick)
+
+
+def test_a_sigh_that_is_said_as_an_act_begins_has_its_time_to_breathe_in(figure):  # noqa: F811
+    t = np.arange(0, 4, 1 / 24)
+    for at in (0, .1, 2):
+        full = figure.act({at: {"breath": "sigh"}, 5: {"head": {"nod": .1}}}, alive=0, seconds=6).ways["felt", ("face", "breath")](t)
+        assert full.max() > 1.2 and np.abs(np.diff(full)).max() < .2, at
+
+
+def test_a_later_act_ends_what_the_one_before_it_left_on_its_way(file):  # noqa: F811
+    """The swallow of a loss doesn't come under a joy, nor over a word for the mouth."""
+    swallow = "felt", ("face", "mouthPressLeft")
+    for then, over in (({"feels": "happy"}, True), ({"face": "happy"}, True), ({"mouth": "oh"}, True), ({"head": {"nod": .1}}, False)):
+        s, girl = P.Scene(fps=FPS), P.Figure(file)
+        s.add(girl)
+        s.play(P.Act(girl, {.5: {"feels": "sad"}}))
+        s.play(act := P.Act(girl, {.3: then}))
+        assert (swallow in act._ways) == over, then
+        s.to_wire()

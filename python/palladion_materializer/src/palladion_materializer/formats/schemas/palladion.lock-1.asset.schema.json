@@ -154,6 +154,7 @@
           "type": "array"
         },
         "front": {"const": "-y"},
+        "hooves": {"description": "Whether a four-legged creature goes on hooves, as no mesh says: it lies down otherwise than one on paws.", "type": "boolean"},
         "lands": {"const": false, "description": "Only flies, with two wings; no legs to animate."},
         "limits": {
           "additionalProperties": false,

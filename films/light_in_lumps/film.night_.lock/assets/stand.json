@@ -1,0 +1,51 @@
+{
+  "approval": {"at": "2026-12-26T05:36:39Z", "blob": "sha256:39df8ad5f51ff47190a981e1f4d65a1c4307332622c17ed6cb93d54362d257ac", "by": "policy:speech-auto"},
+  "blob": "sha256:39df8ad5f51ff47190a981e1f4d65a1c4307332622c17ed6cb93d54362d257ac",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 3637250400, "sample_rate": 24000, "samples": 123716},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-4d1d5f4ed818fee4dea1d8b7d3cb47ed",
+    "cost": {"amount": "38", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:36:38Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:9c37adf5f8fea1b9a2292d5a7b51dd13bed9b6d34dbf00565fd4d27091cc363a",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "G9BLAcrWt57ImnvVwD1X", "request-id": "FdCsDCVUYiKJxivMnGNs"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "He could stand there for a thousand years. There is light enough. There is no lump big enough.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:9c37adf5f8fea1b9a2292d5a7b51dd13bed9b6d34dbf00565fd4d27091cc363a",
+  "size": 247476,
+  "speech": {
+    "alignment_blob": "sha256:423dcaf4e1646d3f49199a906b212cae9d59f7e605e7e7e03d5ecf0ae86d0b72",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 98078400, "w": "He"},
+      {"c0": 3, "c1": 8, "t0": 131241600, "t1": 245548800, "w": "could"},
+      {"c0": 9, "c1": 14, "t0": 278712000, "t1": 467107200, "w": "stand"},
+      {"c0": 15, "c1": 20, "t0": 499564800, "t1": 614577600, "w": "there"},
+      {"c0": 21, "c1": 24, "t0": 639273600, "t1": 712656000, "w": "for"},
+      {"c0": 25, "c1": 26, "t0": 745819200, "t1": 769809600, "w": "a"},
+      {"c0": 27, "c1": 35, "t0": 819201600, "t1": 1105675200, "w": "thousand"},
+      {"c0": 36, "c1": 42, "t0": 1163534400, "t1": 1441540800, "w": "years."},
+      {"c0": 43, "c1": 48, "t0": 1663099200, "t1": 1802102400, "w": "There"},
+      {"c0": 49, "c1": 51, "t0": 1826798400, "t1": 1876190400, "w": "is"},
+      {"c0": 52, "c1": 57, "t0": 1924876800, "t1": 2080814400, "w": "light"},
+      {"c0": 58, "c1": 65, "t0": 2113272000, "t1": 2301667200, "w": "enough."},
+      {"c0": 66, "c1": 71, "t0": 2466072000, "t1": 2596608000, "w": "There"},
+      {"c0": 72, "c1": 74, "t0": 2621304000, "t1": 2670696000, "w": "is"},
+      {"c0": 75, "c1": 77, "t0": 2711620800, "t1": 2785003200, "w": "no"},
+      {"c0": 78, "c1": 82, "t0": 2842862400, "t1": 2998094400, "w": "lump"},
+      {"c0": 83, "c1": 86, "t0": 3055953600, "t1": 3161793600, "w": "big"},
+      {"c0": 87, "c1": 94, "t0": 3194956800, "t1": 3383352000, "w": "enough."}
+    ]
+  },
+  "tier": "final"
+}

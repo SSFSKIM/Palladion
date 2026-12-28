@@ -319,6 +319,14 @@ loop::ResidentRequest shape_rings(std::vector<ir::Hash> meshes, const ResourceFn
   return {kShapeRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<ShapeRingLoader>(resources)};
 }
 
+double reaches(const scene::Draw3& d, double reach) {
+  if (d.kind != scene::Draw3::Kind::Mesh || d.copied || d.translucent || scene::has_holes(d) || d.model.empty()) return 0;
+  const scene::Mat4 m = seen_from(d.model.at(0), {});
+  double scale = 0;
+  for (int k = 0; k < 3; ++k) scale = std::max(scale, std::hypot(double(m[4 * k]), double(m[4 * k + 1]), double(m[4 * k + 2])));
+  return scale * reach;
+}
+
 PackedMesh packed_mesh(const loop::ResidentLayout& layout) {
   const Metadata m = metadata(layout);
   return {m.index_offset, m.index_count, m.bounds, m.skin};

@@ -6,7 +6,8 @@
 // Inputs: the view as the composite has it, in the middle of the shutter. Or, of a frame drawn from two views (shutter.h), the
 // first one, engine.lit3d.wide's; engine.shutter.glass's over it where there is one; and engine.shutter.need's product, by
 // whose motion each cell's light is spread over the way that it goes in the shutter. The overlay's light stands still, and that of the
-// transparent layer goes the layer's own way. And the overlay, or none. Parameters: the
+// transparent layer goes the layer's own way. What the air makes of the light (air_over.h) dims that on its way, and what it sends itself stands still, being the whole shutter's; before
+// a transparent layer it goes the layer's way. And the overlay, or none. Parameters: the
 // level above which light glows, the exposure, whether there is a veil, whose light is as it was before the look, and the look as
 // graph::look_param has it.
 //

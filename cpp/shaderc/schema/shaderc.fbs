@@ -1,5 +1,5 @@
-// What the engine and its shader compiler say to each other (cpp/shaderc). Both are of one build, so nothing here is kept
-// or versioned: the first message names the build. The enums' values are those of the IR's (cpp/ir/schema/package.fbs).
+// What the engine and its shader compiler say to each other (cpp/shaderc). Both are of one build, so nothing here is versioned: the
+// first message names the build. Answers are kept from one process to the next by the bytes of the question and of the program (client.h). The enums' values are those of the IR's (cpp/ir/schema/package.fbs).
 namespace palladion.shaderc.wire;
 
 table File { path:string; text:string; }
@@ -15,7 +15,7 @@ table Compile {
   texel:bool;
   full:bool;           // a DataTexel's texture has 32 bits to a number, and not 16
   frame_height:double; // in the frame's units
-  metal:bool;          // beside the SPIR-V
+  metal:bool;          // Metal's text too
   material:bool;       // a surface's
   space:bool;          // something in space
   paint:bool;          // a shape's
@@ -23,6 +23,9 @@ table Compile {
   asks:uint = 1;       // then: which of the kernels that ask it are to be made, a bit for each of wrapper.h's kAskers
   seed:uint;           // and its random numbers' source, which is in the code (scene/hashes.h, shader_seed)
   formulas:[Formula];  // for each field of Params that is a formula and is given
+  /// Without it Metal's text alone is asked for: `codes`, `places` and what is wrong with it. A picture that this machine draws by Vulkan waits
+  /// for the SPIR-V and for nothing else, and the two together take no longer than one after the other in one answer.
+  spirv:bool = true;
 }
 
 table Field {
@@ -60,7 +63,12 @@ table Compiled {
   /// for any other.
   places:[Code];
   examined_place:[ubyte];
+  stages:[Stage];   // where the time went (tests/edit_times.cpp shows them)
+  processor:double; // seconds of it, those of the processes it started with them
 }
+/// One step of a compile, in seconds: when it began after the request came, how long it took, how much of that the processor, and
+/// how much of it was SPIRV-Tools'. Steps lie beside one another where each is a process of its own. `words`: of SPIR-V that came of it.
+table Stage { name:string; from:double; wall:double; processor:double; optimiser:double; words:uint; }
 
 /// What a shader is tried on.
 table CheckValues {

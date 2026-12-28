@@ -184,7 +184,7 @@ bool behind(const Node& n, const void* frame) {
 // two rays, of a half of the shutter each, say too little of where a pane has been.
 bool sheer_moves(const Movers& m, const view3d::Takes& taken) {
   const auto of = [&](U draw) { return draw < taken.words.size() && taken.words[draw] != 0; };
-  return m.copies || std::ranges::any_of(m.draws, of) || std::ranges::any_of(m.shapes, of);
+  return m.copies || m.cuts || std::ranges::any_of(m.draws, of) || std::ranges::any_of(m.shapes, of);
 }
 U variant(const Node& n) { return U(some_glass(n)) + 2 * U(some_moves(n)); }  // of variants()
 std::vector<std::shared_ptr<const gpu::ShaderModule>> variants() { return {shaders::shared_rays(), shaders::shared_rays_glass(), shaders::shared_rays_moves(), shaders::shared_rays_glass_moves()}; }
@@ -205,7 +205,7 @@ A values_room(const Node& n, const void* frame) {
   const std::vector<U> lamps = asked_of(*d.scene3, n).lamps;
   const bool some = lights_some(*d.scene3, lamps), answer = some_answer(n);
   const std::size_t chunks = view3d::chunk_draws(view_of(frame)).size();
-  return sizeof(Frame) + (4 * chunks + 15) / 16 * 16 + (insides(*d.scene3, lamps).empty() ? 0 : insides_bytes(d.scene3->draw_count)) + (some ? (4 * chunks + 15) / 16 * 16 : 0) +
+  return sizeof(Frame) + (8 * chunks + 15) / 16 * 16 + (insides(*d.scene3, lamps).empty() ? 0 : insides_bytes(d.scene3->draw_count)) + (some ? (4 * chunks + 15) / 16 * 16 : 0) +
          after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers_of(n, d) : Movers{}, some_moves(n) ? chunks : 0) +
          (answer ? answers_bytes(chunks) : 0);
 }
@@ -570,7 +570,8 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
   if (view3d::many_lamps(*d.scene3)) {
     if (!changes_of.empty()) throw std::invalid_argument("shadows: what many lamps' shares go through within a shutter is not told");
     if (!whole && scene::scene3_steps(d) > kMoments) throw std::invalid_argument("shadows: a shutter of more plain steps than moments that rays tell apart");
-    return {add_many(b, d, surfaces, scenes, step, whole, opacity)};
+    const std::optional<TakenFrom> from = taken ? std::optional(TakenFrom{taken->surfaces, taken->shares[0], taken->step}) : std::nullopt;
+    return {add_many(b, d, surfaces, scenes, step, whole, opacity, from ? &*from : nullptr)};
   }
   const auto nodes = view3d::share_nodes(*d.scene3);
   if (!nodes.empty() && !view3d::kManyDrawn && d.scene3->lamps.size() > view3d::kMaxLights)

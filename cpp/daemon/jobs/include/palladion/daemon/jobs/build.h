@@ -151,6 +151,8 @@ struct BuildOptions {
   /// What builds before this one measured of the light that surfaces send on, by what that read: same bytes, less waiting.
   eval::KeptSentLight* kept_light = nullptr;
   std::uint32_t light_places = 1024;  // the most that it is told at
+  /// Its shaders' code for the other backend is asked for and not waited for (jobs.fbs BuildRequest.drawn_here).
+  bool drawn_here = false;
   std::vector<BakeState>* bakes = nullptr;  // when set, the scene's simulations
 };
 /// The one that the daemon's build jobs share.

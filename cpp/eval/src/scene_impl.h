@@ -1573,7 +1573,7 @@ struct SceneEvaluator::Impl {
   bool holds_density(std::size_t i) const { return nodes[i].kind == schema::NodeKind::Density && (nodes[i].density.kind != schema::DensityKind::Point || (camera >= 0 && !in_world)); }
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;  // or a surface's formula reads a field of its own
-  /// A mesh whose points are given over time, which none holds either.
+  /// A mesh whose points are given over time, or worked out by a rig, which none holds either.
   bool shapes = false;
   /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
   /// colour that is no number is one that nothing is painted in.
@@ -1894,6 +1894,11 @@ struct SceneEvaluator::Impl {
   /// frame (ascending): those whose own inputs change, and those that wait on one. With `first`, the scene at t0, a node
   /// that chooses is asked of what it draws there; else of every drawing it has.
   std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1, const EvaluatedScene* first = nullptr, bool frames = false) const;
+  /// Whether what surfaces send on is another at instant `to` than as the frame that `from` lies in opens; and whether that frame, whose
+  /// instants lie between the two, shows it change. Where nothing of the scene varies among them, shown or hidden, it doesn't: it goes on
+  /// to what is there from the next frame on.
+  bool sent_changes(std::int64_t from, std::int64_t to) const;
+  bool sent_goes_on(std::int64_t from, std::int64_t to) const { return sent_changes(from, to) && !varying_steps(from, to).empty(); }
   /// The scene at each of a frame's shutter step `times` (FrameSteps): the first in full, each
   /// later one owning only the nodes of the varying steps, which it runs again over the
   /// first's; the first alone when no step varies (the others would equal it).

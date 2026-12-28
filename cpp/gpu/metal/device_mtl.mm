@@ -602,6 +602,7 @@ private:
         };
         std::map<Serial, Commits> pending;
         uint64_t commitsIn = 0;
+        std::atomic<uint64_t> ended{0};  // commits: how a long submission gets on (watch)
     };
     std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
 
@@ -833,6 +834,7 @@ private:
         bool allocatorFirst = false;   // testing: its gives in the order before the allocator's rule (armNext)
     };
     void commit(Serial, const std::vector<Commit>&, bool lose);
+    std::atomic<SystemMemory> systemLevel{SystemMemory::Normal};  // as last heard (watchSystemMemory)
     bool keepsBack(const std::vector<Commit>&) const;  // under m
     void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
@@ -847,6 +849,7 @@ private:
     };
     std::map<Serial, Tracked> tracked;
     std::map<Serial, std::vector<std::pair<double, double>>> recentTimes;  // the last 64 completed (testkit's hook)
+    double longestPart = 0, longestSubmission = 0;  // under m: a commit's time on the GPU, and a submission's (the periodic lines)
     void settleBrackets();  // under m
     brackets::Turns turns;  // the completion thread's: whether builds ran in their place, by the commits' GPU times
     bool armFail = false, armLose = false, armDrop = false, armLoseDevice = false;
@@ -1190,9 +1193,10 @@ void MtlBackend::watchSystemMemory() {
         DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, q);
     if (!s) return;
     const auto report = [this](unsigned long level) {
-        core->systemMemory(level & DISPATCH_MEMORYPRESSURE_CRITICAL ? SystemMemory::Critical
-                           : level & DISPATCH_MEMORYPRESSURE_WARN   ? SystemMemory::Warning
-                                                                    : SystemMemory::Normal);
+        const SystemMemory now = level & DISPATCH_MEMORYPRESSURE_CRITICAL ? SystemMemory::Critical
+                                 : level & DISPATCH_MEMORYPRESSURE_WARN   ? SystemMemory::Warning
+                                                                          : SystemMemory::Normal;
+        systemLevel.store(now), core->systemMemory(now);
     };
     memorySourceEnded = dispatch_semaphore_create(0);
     dispatch_semaphore_t ended = memorySourceEnded;
@@ -1624,6 +1628,27 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
     ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
     if (!s) {
         error = "compute pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
+        return nullptr;
+    }
+    // Shader validation takes about twice a kernel's own group memory. One that has no room with it, and has room of itself, is made
+    // without: it would stop the process at its first dispatch.
+    const uint64_t room = device.maxThreadgroupMemoryLength;
+    if (validationRead.shader && s.staticThreadgroupMemoryLength > room) {
+        MTL4PipelineOptions* plain = [MTL4PipelineOptions new];
+        plain.shaderValidation = MTLShaderValidationDisabled;
+        pd.options = plain;
+        id<MTLComputePipelineState> own = [compiler newComputePipelineStateWithDescriptor:pd compilerTaskOptions:taskOptions error:&err];
+        if (own && own.staticThreadgroupMemoryLength <= room) {
+            static std::mutex telling;
+            static std::set<std::string> told;
+            if (const std::scoped_lock lock(telling); told.insert(d.label).second)
+                std::fprintf(stderr, "palladion gpu: '%s' runs without shader validation, with which its groups take %llu bytes of the GPU's %llu (%llu without)\n",
+                             d.label.c_str(), (unsigned long long)s.staticThreadgroupMemoryLength, (unsigned long long)room, (unsigned long long)own.staticThreadgroupMemoryLength);
+            s = own;
+        }
+    }
+    if (s.staticThreadgroupMemoryLength > room) {
+        error = "compute pipeline '" + d.label + "': its groups take " + std::to_string(s.staticThreadgroupMemoryLength) + " bytes of memory, and this GPU has " + std::to_string(room);
         return nullptr;
     }
     // A kernel of many registers may be given fewer lanes a group than the GPU's most.
@@ -2758,7 +2783,7 @@ void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool 
             it->second.end = std::max(it->second.end, end);
         }
         if (it->second.left) --it->second.left;
-        ++fb->commitsIn;
+        ++fb->commitsIn, fb->ended.fetch_add(1, std::memory_order_relaxed);
         fb->cv.notify_all();
     };
     // Whether work of the Metal 4 queue may still run: what was committed before this submission, where the caller is
@@ -2984,6 +3009,10 @@ void MtlBackend::complete() {
             t.sub.times = c.times, t.sub.built = c.built;
             t.sub.complete = true;
             recentTimes[serial] = c.times;
+            double from = 0, to = 0;
+            for (const auto& [start, end] : c.times)
+                if (start > 0) from = from > 0 ? std::min(from, start) : start, to = std::max(to, end), longestPart = std::max(longestPart, end - start);
+            longestSubmission = std::max(longestSubmission, to - from);
             while (recentTimes.size() > 64) recentTimes.erase(recentTimes.begin());
             if (failed) t.stamps.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
             settleBrackets();
@@ -3064,8 +3093,23 @@ void MtlBackend::watch() {
         }
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();
-        if (watch.observe(delivery, ended, now, line, sizeof line, "metal")) stallAbort("%s", line);
-        if (lines && watch.periodic(delivery, now, line, sizeof line, "metal")) watchdogWrite(line, std::strlen(line));
+        if (watch.observe(delivery, ended, now, line, sizeof line, "metal", kStallBound, processCpuNs(),
+                          feedback->ended.load(std::memory_order_relaxed)))
+            stallAbort("%s%s", systemLevel.load() == SystemMemory::Normal
+                                   ? ""
+                                   : "[gpu][metal] the machine is short of memory: what a frame reads is on its disk part of the time. A smaller "
+                                     "picture or fewer steps of a shutter need less, and so does a machine with less else open\n",
+                       line);
+        if (lines && watch.periodic(delivery, now, line, sizeof line, "metal")) {
+            watchdogWrite(line, std::strlen(line));
+            double part, whole;
+            {
+                std::lock_guard<std::mutex> lm(m);
+                part = longestPart, whole = longestSubmission;
+            }
+            const int n = std::snprintf(line, sizeof line, "[gpu][metal] so far the longest submission took %.2f s, the longest commit %.2f s\n", whole, part);
+            watchdogWrite(line, size_t(n));
+        }
     }
 }
 

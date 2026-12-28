@@ -55,7 +55,8 @@ add_test(NAME pld_reference_scene_shards_cover
           -DPREFIX=pld_reference_scene_test_shard_ -P ${CMAKE_SOURCE_DIR}/cpp/scene/tests/shards_cover.cmake)
 set_tests_properties(pld_reference_scene_shards_cover PROPERTIES LABELS "reference;exact" TIMEOUT 120)
 # The one file of shaders/ that is read here: what authors write against, which every package holds (C9, 2026-12-25).
-target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_PACKAGE_MODULE="${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang")
+target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_PACKAGE_MODULE="${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang"
+  PALLADION_FIELD_COLOURS="${CMAKE_SOURCE_DIR}/python/palladion/shader/numbers.slang")  # and what the SDK gives a package that shows a field in colours
 # What the package can hold against what this renderer knows of: a second's work, wherever the schema or the SDK changes.
 add_test(NAME pld_reference_scene_schema COMMAND pld_reference_scene_test --gtest_filter=ExactSceneSchema.*)
 set_tests_properties(pld_reference_scene_schema PROPERTIES LABELS "reference;exact-reads")

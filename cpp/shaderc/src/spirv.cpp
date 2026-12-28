@@ -959,6 +959,7 @@ std::vector<std::uint32_t> shipped(const Module& m, bool differ) {
   static const std::set<std::uint32_t> talk = {OpLine, OpNoLine, OpString, OpSource, OpSourceContinued, OpSourceExtension, OpName, OpMemberName, OpModuleProcessed};
   static const std::set<std::uint32_t> notes = {OpDecorate, OpMemberDecorate, OpDecorationGroup, OpGroupDecorate, OpGroupMemberDecorate, OpDecorateId, OpDecorateString, OpMemberDecorateString};
   static const std::set<std::uint32_t> head = {OpCapability, OpExtension, OpExtInstImport, OpMemoryModel, OpEntryPoint, OpExecutionMode, OpExecutionModeId};
+  static const std::set<std::string, std::less<>> apart = {"walkMet", "pldAsk", "pldOwnWords"};
   // tools/shaders/pld_shaderc.py's NO_CONTRACT_OPS.
   static const std::set<std::uint32_t> rounded = {OpFNegate, OpFAdd, OpFSub, OpFMul, OpFDiv, OpFRem, OpFMod, OpVectorTimesScalar, OpMatrixTimesScalar,
                                                   OpVectorTimesMatrix, OpMatrixTimesVector, OpMatrixTimesMatrix, OpOuterProduct, OpDot};
@@ -995,8 +996,8 @@ std::vector<std::uint32_t> shipped(const Module& m, bool differ) {
     }
     const std::uint32_t from = i.at - (i.result ? 1 : 0) - (i.type ? 1 : 0) - 1;
     out.insert(out.end(), m.words.begin() + from, m.words.begin() + i.at + i.count);
-    // The engine's own that stands apart for the compiler's sake; a card that called it so took 7 % longer over a march.
-    if (i.op == OpFunction && m.names[i.result] == "walkMet") out[out.size() - 2] = (out[out.size() - 2] & ~std::uint32_t(FunctionControlDontInlineMask)) | FunctionControlInlineMask;
+    // The engine's own that stand apart for the compiler's sake; a card that called them so took 7 % longer over a march.
+    if (i.op == OpFunction && apart.count(m.names[i.result])) out[out.size() - 2] = (out[out.size() - 2] & ~std::uint32_t(FunctionControlDontInlineMask)) | FunctionControlInlineMask;
   }
   return out;
 }
