@@ -55,7 +55,7 @@ void tell(const traced::State& state, std::span<const std::byte> words) {
   for (std::size_t k = 0; k < 24; ++k) halves(k, quarter, false);         // light rgb and cover of each quarter; the glints' luminance and share
   for (std::size_t k = 0; k < 24; ++k) halves(24 + k, quarter, false);    // each quarter's first surface: with nothing in the lamps' way, and as they come
   for (std::size_t k = 24; k < 48; ++k) halves(24 + k, each, false);      // to the normal
-  for (std::size_t k = 53; k < 57; ++k) halves(24 + k, each, false);      // width, near, near mirrored, share mirrored
+  for (std::size_t k = 53; k < 57; ++k) halves(24 + k, each, true);
   for (std::size_t k = 57; k < 61; ++k) halves(24 + k, each, true);
   for (std::size_t k = 61; k < 65; ++k) halves(24 + k, each, false);      // how many met a surface; what is shown
   std::vector<float> full(pixels);

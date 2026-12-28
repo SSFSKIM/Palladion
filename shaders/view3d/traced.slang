@@ -343,7 +343,8 @@ struct Walk {
     float gone;                 // how long the path is so far
     Found found;
     float3 first, share;        // DIAGNOSTIC: the first surface's own light, and how much of the rest it mirrored
-    uint quarter;
+    uint quarter, n, seed;
+    [mutating] void draws(uint stream) { path.numbers.index = n >> 4, path.numbers.seed = stream == 0u ? seed : seedOf(seed, stream); }
 };
 // What came along the way that a cell gave or could have given.
 void tell(inout Walk w, float light) {
@@ -376,7 +377,8 @@ void aim(inout Walk w, uint2 p, uint quarter, uint after) {
 Walk begun(uint2 p, uint n) {
     TracedFrame* f = g.frame;
     Walk w;
-    w.path.numbers = { n >> 2, seedOf(f->seed, seedOf(p.x | p.y << 16, n & 3u)) };
+    w.path.numbers = { n >> 4, seedOf(f->seed, seedOf(p.x | p.y << 16, n & 3u)) };
+    w.n = n, w.seed = w.path.numbers.seed;
     aim(w, p, n & 3u, 0u);
     w.part = 1.0, w.glint = 0.0, w.told = 0u, w.ahead = 0.0, w.hope = 0.0, w.spread = 0.0, w.back = 0u, w.backOf = 0.0, w.backBefore = 0.0, w.gone = 0.0;
     w.found = { 0.0, f->background.rgb, 0u };
@@ -390,6 +392,7 @@ bool looksAgain(inout Walk w, uint2 p, uint n) {
     const uint steps = g.frame->steps;
     if (steps == 1u || (w.found.marks & (kGlints | kLooksAgain)) != kGlints) return false;
     w.found.marks ^= kGlints | kLooksAgain;
+    w.draws(0u);
     aim(w, p, n & 3u, 1u + uint(unitOf(scatterBits(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u)) * float(steps - 1u)) % (steps - 1u));
     return true;
 }
@@ -421,6 +424,17 @@ void toldAtEnd(Walk w, float3 got) {
     const float3 rest = got - w.first, mirrored = rest * w.share, matte = rest - mirrored;
     told3(33u, matte), told3(36u, mirrored), told3(62u, w.found.shown);
     told1(59u, lightLuminance(matte) * lightLuminance(matte)), told1(60u, lightLuminance(mirrored) * lightLuminance(mirrored));
+    const float r = lightLuminance(rest), l = lightLuminance(w.first), all = lightLuminance(got);
+    told1(53u, all * all);
+    const uint q = w.quarter, m = w.n >> 2 & 3u;
+    // Kept from sample to sample of a group: the light of the first three.
+    float* rests = &gTold->v[65u + 3u * q];
+    float* lits = q < 3u ? &gTold->v[77u + q] : &gTold->v[48u];
+    if (m == 1u) told1(54u, .5 * (r - rests[0]) * (r - rests[0])), told1(56u, .5 * (l - lits[0]) * (l - lits[0]));
+    if (m == 3u) told1(54u, .5 * (r - rests[2]) * (r - rests[2])), told1(56u, .5 * (l - lits[0]) * (l - lits[0])), told1(55u, .5 * (r - rests[1]) * (r - rests[1]));
+    if (m == 2u) told1(55u, .5 * (r - rests[0]) * (r - rests[0]));
+    if (m < 3u) rests[m] = r;
+    lits[0] = l;
 }
 static const uint kEnds = 0u, kGoesOn = 1u, kAsks = 2u;
 // As far as the next surface, and what that sends. kAsks: that is the shader's to say that the surface wears.
@@ -481,6 +495,8 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     const uint2 mine = f->reach != 0u ? lampsThatLight(MET_WORDS + f->reach, h.draw) : uint2(~0u);
     const Ways ways = waysOf(m.s, lobe);
     const uint at = kSteps + kEachStep * w.step;
+    const uint member = w.n >> 2 & 3u;
+    w.draws(w.step == 0u ? 1u + (member >> 1) : 8u + member);
     const uint scattered = seedOf(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u, 0x200u + w.step);
     const SurfaceCamera eye = g.frame->moment[0].camera;
     const float edge = max((eye.perspective != 0.0 ? length(m.from - eye.origin) : 1.0) * eye.pixel * f->cell, 1e-6);
@@ -490,7 +506,9 @@ bool sendOn(inout Walk w, Hit h, Met m) {
 
     Offered o = {};
     if (f->lamps != 0u) {
+        if (w.step == 0u) w.draws(4u + member);
         const float2 place = w.path.numbers.pair(at + 2u), picks = w.path.numbers.pair(at + 3u);
+        if (w.step == 0u) w.draws(1u + (member >> 1));
         const bool few = f->lamps <= kWeighed;
         uint which = 0u;
         float by = 1.0;
@@ -528,21 +546,16 @@ bool sendOn(inout Walk w, Hit h, Met m) {
         w.found.light += w.part * light, sentOn += lightLuminance(light);
         lit = light;
     }
-    if (w.step == 1u && h.far > 0.0) told1(54u, (1.0 - lightLuminance(w.share)) / h.far), told1(55u, lightLuminance(w.share) / h.far);
     if (w.step == 0u) {
         const float3 quiet = select(isfinite(o.matte + o.mirrored), o.matte + o.mirrored, 0.0);
         w.first = w.found.light;
         told3(3u * w.quarter, m.s.emitted + quiet), told3(12u + 3u * w.quarter, w.found.light);
-        told3(24u, m.s.emitted), told3(27u, o.matte), told3(30u, o.mirrored), told3(39u, lobe.matte), told3(42u, lobe.reflected * lobe.bounces), told3(45u, m.s.normal), told3(48u, m.from);
-        told1(51u, h.far), told1(52u, h.far * h.far), told1(53u, m.s.width), told1(61u, 1.0);
+        told3(24u, m.s.emitted), told3(27u, o.matte), told3(30u, o.mirrored), told3(39u, lobe.matte), told3(42u, lobe.reflected * lobe.bounces), told3(45u, m.s.normal);
+        told1(51u, h.far), told1(52u, h.far * h.far), told1(61u, 1.0);
         told1(57u, lightLuminance(quiet) * lightLuminance(quiet)), told1(58u, lightLuminance(lit) * lightLuminance(lit));
         gTold->id[0] = max(gTold->id[0], ~h.draw), gTold->id[1] = max(gTold->id[1], h.draw + 1u);
         if (w.path.numbers.index == 0u && w.quarter == 0u) {
             gTold->id[2] = (h.draw + 1u) | (uint(w.path.numbers.pair(kMoment).x * float(f->steps)) << 28), gTold->id[3] = h.instance;
-            [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
-                gTold->v[65u + k] = m.from[k];
-                [ForceUnroll] for (uint j = 0u; j < 4u; ++j) gTold->v[68u + 4u * k + j] = h.placed[k][j];
-            }
         }
     }
 
@@ -576,7 +589,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
         else w.part = (w.part - w.glint) / (1.0 - share), w.glint = 0.0, w.found.marks |= kSpread;
     }
     if (!(max(w.part.r, max(w.part.g, w.part.b)) > 0.0)) return false;
-    if (w.step == 0u) w.share = saturate(w.glint / max(w.part, 1e-30)), told1(56u, lightLuminance(w.share));
+    if (w.step == 0u) w.share = saturate(w.glint / max(w.part, 1e-30));
     w.spread = max(w.spread, chance.x < ways.mirrored ? m.s.width : 1.0);
     w.from = m.from, w.way = above(w.towards, m.flat);
     ++w.step;
