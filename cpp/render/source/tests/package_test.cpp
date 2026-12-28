@@ -2417,6 +2417,7 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
     loop::Engine engine(*device, {});
     Parts parts;
     parts.overlay = "coverage2d", parts.rays = true;
+    parts.rows = rows::Package::open(scene->row_asks());  // of the lines
     auto registry = make_registry(gpu::DeviceClass::VulkanCore, parts);
     if (with.two_views) registry = add_two_views(*registry);
     auto input = graph::builtin_preset("preview", *registry).value();
