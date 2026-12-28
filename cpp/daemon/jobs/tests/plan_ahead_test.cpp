@@ -45,7 +45,8 @@ std::vector<std::uint8_t> moves_and_rests(int beats, std::int64_t length, double
 }
 
 // A triangle in 3D at `x` of each frame.
-// `items`: the lengths of what its timeline plays beside that, one after another; the rest of it is one more.
+// `items`: the lengths of what its timeline plays beside that, one after another; the rest of it is one more. `camera`: the camera
+// goes there, and not the triangle.
 std::vector<std::uint8_t> placed_3d(const std::vector<double>& x, const std::vector<std::int64_t>& items = {}, bool camera = false) {
   et::Package p;
   std::vector<std::uint32_t> each;
