@@ -166,7 +166,7 @@ void csFrom(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
     int2 who = at;
     for (uint k = 0; k < 4u; ++k) { const int2 q = at + int2(k & 1u, k >> 1u); const float its = discIn(q); if (its > c) c = its, who = q; }
     const float2 moves = motionIn(who), middle = float2(at) + 1.0;
-    float away = 1e6, moved = 0.0, least = 1e6;  // the last: how much farther the nearest is of what shows there
+    float away = 1e6, moved = 0.0;
     bool wanted = false;
     [loop] for (uint l = 1u; l <= 7u && away > 1e5; ++l) {
         const int2 own = at >> l, from = levelAt(l), size = levelSize(l), below = levelAt(l - 1u), parts = levelSize(l - 1u);
@@ -176,9 +176,7 @@ void csFrom(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
             const float4 f = g.far.Load(from + cell);
             float d = cellAway(middle, cell, l);
             wanted = wanted || wantedBy(f, c, moves, d);
-            if (!seesPast(f, c, moves, d)) continue;
-            least = min(least, c - f.x);
-            if (d >= away) continue;
+            if (d >= away || !seesPast(f, c, moves, d)) continue;
             float nearer = 1e6;
             if (l > 1u) for (uint k = 0; k < 4u; ++k) {
                 const int2 part = 2 * cell + int2(k & 1u, k >> 1u);
@@ -190,8 +188,7 @@ void csFrom(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
             if (d < away) away = d, moved = 0.5 * length(f.yz - moves);
         }
     }
-    // And not what stands close behind it before all that shows about it: a hair behind a hair, which is no wider, and has the face behind both.
-    const float apart = away < 1e5 ? max(0.8 * away - moved - 2.0, 0.1 * least) : 0.0;
+    const float apart = away < 1e5 ? max(0.8 * away - moved - 2.0, 0.0) : 0.0;
     for (uint k = 0; k < 4u; ++k) {
         const int2 q = at + int2(k & 1u, k >> 1u);
         if (any(q >= int2(g.size))) continue;
