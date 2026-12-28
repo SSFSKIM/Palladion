@@ -28,7 +28,8 @@ A drawing's pieces are given for 8, 4, 2 or 1 equal parts of the shutter. Within
 - **How many parts:** the fewest whose curves pass within 1/16 px of all 8 moments. A zoom needs 2, a slow slide 1, a figure that turns fast 8. Over 3D that moves it is always 8, since the picture behind is one of 8.
 - **A drawing must be made of the same pieces throughout a part.** Drawings are matched before anything hidden is left out, by the draw they come from; then their contours, in order and by where they lie, since equal verbs alone prove nothing (a line that leaves the frame, a dash that enters shifts the others by one). A curve is cut into as many chords as any of its moments asks for.
 - **An outline that is cut anew at every moment** is the common case and not a rarity: a plot under a moving camera is worked out for what the camera sees, so `tangent_zoom`'s curve has 579 to 591 points over one shutter, none of them the same point of the curve. Two such contours are matched by the share of their length, corners to corners. What slides along a curve by that is seen only as far as the curve bends on the way. In `tangent_zoom` it leaves .09 codes. What lies far outside the frame is cut off first, or a pole that goes 138,000 px up takes all of the length for itself.
-- **What can't be matched** (another glyph, a trim that passes a corner, a dash that begins) stands still at its step's moment, as today, and the frame has 8 parts.
+- **What tells that a match is wrong:** the moment in between. An outline matched at moments k − 1 and k + 1 says where it is at k, and there the film has said it already. Where that lies further than ¼ px (or a twentieth of its way) from the outline of k, the two are not one thing that moves: a plot that jumps, a branch that is new, a letter that became another, a morph that joins two outlines. Nothing is drawn between them. This is asked of every pair that wasn't the same path under another map.
+- **What isn't matched** stands still at its step's moment, as today, and the frame has 8 parts. So one form is never smeared into another; at worst it shows today's 8 outlines.
 
 ## A pixel's list of times
 
@@ -88,29 +89,37 @@ Every look is a whole picture, but what the looks don't bracket stands still bet
 - The composed picture takes the tile's mean, and the finish sees an empty record there. The meter, the ids and the alpha read the middle step's own record, which is drawn as today.
 - To be tested: a white title that moves over a dark 3D scene, since the finish then takes the title's light for the picture's (glare).
 
-**Kept layers.** A cut overlay may only be averaged whole. At first an overlay with a drawing that moves is drawn uncut for those tiles.
-
 **Not yet:** what `fix_in_frame` lays over the finished picture is drawn at one moment of the shutter today, and stays so.
 
 ## In the engine
 
-- **The composite's own loop, with the cover worked out instead of read.** The tiles' ordered lists, groups, masks, ends, paints and blends stay as they are (`coverage2d_fold`, `coverage2d_levels`). Where `Walk::next` returns a draw's cover from a record, a variant returns it for an instant, from the pieces of the tile. Paints get the instant's place. There are two such kernels, as today: pixels that one edge crosses take its exact area; where two or more meet, the 64 places and their fragments.
-- **All looks of a tile are shared out over its 256 lanes,** so one busy pixel doesn't hold up the others. This halved the time of the zoom.
-- **A part is to the front passes what a step is today.** `P0` to `P5` and `foldTiles` run once a part, over the drawings that move and all that lies in their tiles. A draw names three poses, each a path and a map; a camera's move has one path and three maps, so nothing more is outlined on the host. A curve takes the most chords that any of its poses asks for, and a segment has twelve words for four: its middle, way and bend.
-- **Bins** take a piece by all that it sweeps in its part, and so do the host's bounds (`bin.cpp`, `seen.h`). What is culled or hides something else is told by the sweep too: a thin fast bar must reach tiles that none of the 8 moments shows it in, and a drawing hides what is below only where it covers all the while. The winding at a tile's corner is that of the part's middle, and a pixel adds what passes it since.
-- **A tile with more pieces or drawings than the group's memory holds** (64 and 16 in the trial) reads them from the buffer. It is slower and never refused.
-- **The node** `engine.overlay2d.moving` is named by all steps' hashes in their order, and by the view's where it lies over 3D. Today equal steps share one node by their hash; a mean over time can't.
-- **What I ask `render-research` to judge:** whether the variant belongs in the levels' kernel as a third way for `Walk` to get a cover, or in a kernel beside it that shares the blends; how the twelve words and the sweeps sit with the tiles by pairs of layers; and whether a tile's looks should be drawn in the group that finds them, as in the trial, or be written out as tiles of 256 looks that the kernels of today take as pixels.
-- **No new shared record.** The result is a finished tile, so `motion.overlay.v2`, its readers and the pairs of layers (`c12/n5-layer-pairs`) stay as they are.
+After `render-research`'s read (2026-12-28), whose points are taken in here.
+
+- **Three passes after the fold.** One finds each pixel's times and writes the looks down, a word each (pixel, time, share), in two lists: those that at most one drawing's edge crosses, and those where edges of several meet. Then groups of 256 looks run the composite, or the 32-lane one with fragments, and work each cover out from the pieces of the tile. Then a pass averages them by pixel. The trial did all of it in one group; with groups and paints that would hold the finder's arrays and the levels' at the same time, near the 32 KB a Metal group may have. **To be timed against the one group** with drawn paints and one level; within a tenth the one group stays, as it has fewer parts.
+- **The composite is today's source with entry points of its own.** What `levelsTile` and `levelsComplexTile` ask of `Walk`, of `pixelOf` and of `store` becomes something their caller gives: today's give a record's cover and compile to the same code, the new ones an instant's. So blends, ends, masks and paints stay one. **That interface is a commit of its own, with the same bytes out, and lands first.**
+- **Room for the looks** follows the covers' scheme (`Upload::rough`): as much as frames took so far, the count reported, a frame that passes it drawn again with more.
+- **The tile's record:** where an edged entry has its cover, `foldTiles` writes for these tiles which path tile has its pieces, so there is one fold.
+- **A part is to the front passes what a step is today.** `P0` to `P5` run once a part in a form of their own (as `RUNS` is one). A draw names three poses, each a path, a map and a paint row; a camera's move has one path and three maps, so nothing more is outlined on the host. The way a curve is turned is the middle pose's, the number of its chords the most of the three; a segment has twelve words for four.
+- **Bounds** are the sweep's: a chord covers an area of tiles and no line of them. Clipping goes by the hull of the three poses and halves all three at the same place, so that a contour stays closed at every instant; that is also what makes the winding at a tile's corner, which is the middle's, right at the others.
+- **Hiding:** the fold has it by itself, since a tile that a piece sweeps isn't whole. `seen.h`'s "inside" and "opaque" have to mean all the while.
+- **What changes without an edge** (a gradient that slides, a picture, an opacity, a group's fade, a kept layer that pans) moves a tile too, and asks for looks of its own there. A tile's shortcuts (opaque, one value) must hold in all three poses. Where the order of the drawings, a blend or a clip changes between steps, there are 8 parts.
+- **Kept layers stay kept.** Only the drawings between them get looks where nothing below them moves in the tile; where a layer pans, it is read in each look, 8 to 16, until it can be read along its way.
+- **Past what a tile may hold** (512 entries, 255 segments an entry) the tile falls back to the 8 steps. A frame is never refused.
+- **Way in whole numbers:** a part whose way passes 1,024 px is split, or 32 bits don't hold the product.
+- **Without a ground** (a film with alpha, a group's own picture) light and alpha are averaged apart, both premultiplied. That is off where the ground is dark; how far goes into this page.
+- **The node** `engine.overlay2d.moving` is named by all steps' hashes in their order, and by the view's where it lies over 3D. For a flat frame it gives one step's overlay on the frame's ground, with the mean already in it, so everything after it takes the frame as a still one.
+- **The faster setting** keeps today's 8 even steps, by a name of its own in the render's settings. By pixel is the default everywhere, the page of text included.
 
 ## The second step: along the way
+
+**Aim: a page of 2,300 letters that zooms or pans within 6 ms at 1080p on an L4 at 1200 MHz** (today 4.6 with 27 codes of error, by pixel 17 with .2), and within four times that at 2160p.
 
 A page of text that moves as a whole costs 10 ms more than today, since every letter is an edge. But such a page is one picture that slides, turns or grows, and the kept layers have it on a grid of its own already. Read along its way as a photograph is above, 8 looks would do, at a cost near today's reading of a layer (.5 ms) times how long the way is in cells. Where the page is opaque or lies on what moves with it, the mean is exact. Over something that moves otherwise, a layer's colour and alpha averaged apart are wrong, and three sums a channel (the mean light over a ground of 0, .2 and 1) say it to within half a code; that was worked out for the second form of this page. This is the next page, not a condition for this one.
 
 ## Order
 
-1. The scalar definition in `cpp/render/coverage2d`, held against the exact pictures. Cases beside C9's: an outline that folds over itself, a shape clipped by its own moving outline, two shapes whose shares add to 1, a grid that brightens as it moves, a zoom whose speed grows from frame to frame.
-2. Bins, the two kernels and the node for flat frames. C9 judges `rig_drawn`, `shear`, `tangent_zoom` and `map_colours`.
+1. The interface of the composite, by itself. Then the poses: matching and the curves through the steps, on the host, held against films drawn at 1,024 instants. Cases beside C9's: a gradient, a group with a fade, a soft mask, a multiply, a morph whose number of outlines changes, a plot that jumps, an outline that folds over itself, a shape clipped by its own moving outline, two shapes whose shares add to 1, a grid that brightens as it moves, a zoom whose speed grows from frame to frame.
+2. Bins, the passes for looks and the node for flat frames. C9 judges `rig_drawn`, `shear`, `tangent_zoom` and `map_colours`.
 3. Over 3D, with a title that flies over `hub_gear` and `classroom`, timed.
 4. Pictures and gradients read along their way.
 
