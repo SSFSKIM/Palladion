@@ -21,6 +21,19 @@ pld_gpu_shader_library(pld_loop_fused_shaders NAMESPACE palladion::render::loop:
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_pld_regions_gen}")
 add_dependencies(pld_loop_fused_shaders pld_motion_shaders)
 
+# A trial's, by PLD_TRIAL_OUT (cpp/render/loop/src/trial_out.h): the same pass without the overlay's stored pixels, and with the
+# overlay's tiles counted in the cells' place.
+set(_trial "")
+foreach(how no_read count)
+  string(TOUPPER "TRIAL_${how}" _define)
+  set(_src "${CMAKE_CURRENT_BINARY_DIR}/trial/fused_bytes_${how}.slang")
+  file(CONFIGURE OUTPUT "${_src}" CONTENT "#define ${_define} 1\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/fused_bytes.slang\"\n")
+  list(APPEND _trial "${_src}")
+endforeach()
+pld_gpu_shader_library(pld_loop_trial_shaders NAMESPACE palladion::render::loop::trial NO_CONTRACT
+  SOURCES ${_trial} INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_pld_regions_gen}")
+add_dependencies(pld_loop_trial_shaders pld_motion_shaders)
+
 # The output kinds' GPU tests' fixture kernels: a picture written from stream data, and the frame-local planes read back.
 pld_gpu_shader_library(pld_loop_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES check.slang finish_check.slang)
 

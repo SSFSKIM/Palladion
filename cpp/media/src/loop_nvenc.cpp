@@ -21,13 +21,16 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <functional>
 #include <mutex>
 #include <numeric>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
 #include <utility>
 
@@ -526,8 +529,40 @@ private:
         r.resetEncoder = r.forceIDR = reset;
         return nv(e, "nvEncReconfigureEncoder", fl_.nvEncReconfigureEncoder(e.enc, &r));
     }
-    std::string submit(Session& e, Slot& s, Slot::Place& at, uint64_t frame, bool key) {
-        if (std::string why = import(s); !why.empty()) return why;
+    // For a trial whose arms draw wrong pictures: PLD_ENCODE_DUMP=FILE writes the surfaces of the pictures from PLD_ENCODE_FROM on,
+    // as many as PLD_ENCODE_PICTURES says, one after another; PLD_ENCODE_SAME=FILE has every picture coded from those, in turns, in
+    // the place of its own surface. All arms then give the encoder the same work and the card's memory the same reading.
+    static uint32_t asked(const char* name) {
+        const char* v = std::getenv(name);
+        return v ? uint32_t(std::strtoul(v, nullptr, 10)) : 0;
+    }
+    std::string trial(const Slot& s) {
+        const uint32_t n = asked("PLD_ENCODE_PICTURES");
+        if (const char* path = std::getenv("PLD_ENCODE_DUMP")) {
+            const uint32_t k = dumped_++, from = asked("PLD_ENCODE_FROM");
+            if (k < from || k >= from + n) return {};
+            std::vector<uint8_t> bytes(surfaceBytes());
+            if (std::string why = cuda_.check("cuMemcpyDtoH", cuda_.f->cuMemcpyDtoH(bytes.data(), s.at, bytes.size())); !why.empty()) return why;
+            std::ofstream out(path, std::ios::binary | std::ios::app);
+            out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+            return out ? std::string() : std::string(path) + ": not written";
+        }
+        const char* path = std::getenv("PLD_ENCODE_SAME");
+        if (!path || !same_.empty()) return {};
+        std::ifstream in(path, std::ios::binary);
+        std::vector<uint8_t> bytes(surfaceBytes());
+        for (uint32_t i = 0; i < n; ++i) {
+            if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) return std::string(path) + ": fewer pictures than asked for";
+            Slot& to = same_.emplace_back();
+            if (std::string why = cuda_.check("cuMemAlloc", cuda_.f->cuMemAlloc(&to.at, bytes.size())); !why.empty()) return why;
+            if (std::string why = cuda_.check("cuMemcpyHtoD", cuda_.f->cuMemcpyHtoD(to.at, bytes.data(), bytes.size())); !why.empty()) return why;
+        }
+        return {};
+    }
+    std::string submit(Session& e, Slot& own_, Slot::Place& at, uint64_t frame, bool key) {
+        if (std::string why = import(own_); !why.empty()) return why;
+        if (std::string why = trial(own_); !why.empty()) return why;
+        Slot& s = same_.empty() ? own_ : same_[size_t(shown_++ % same_.size())];
         const bool own = e.cell || e.blocks;
         if (!own && !s.registered) {  // its first picture there
             const auto t = Clock::now();
@@ -560,10 +595,12 @@ private:
         e.used = true;
         std::string why = nv(e, "nvEncEncodePicture", fl_.nvEncEncodePicture(e.enc, &p));
         if (!why.empty()) {
-            if (unmap(e, s, at).empty()) giveBack(e, at);
+            if (unmap(e, own_, at).empty()) giveBack(e, at);
         }
         return why;
     }
+    std::vector<Slot> same_;                // PLD_ENCODE_SAME's, which end with the process
+    uint32_t dumped_ = 0, shown_ = 0;
     std::string collect(Session& e, Slot& s, Slot::Place& at, std::vector<uint8_t>& out) {
         NV_ENC_LOCK_BITSTREAM b{NV_ENC_LOCK_BITSTREAM_VER};
         b.outputBitstream = at.bitstream;

@@ -5,9 +5,11 @@
 #include <cstring>
 
 #include "node_parts.h"
+#include "trial_store.h"
 #include "palladion/graph/forms.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_coverage2d_shaders.h"
+#include "palladion/shaders/pld_coverage2d_trial_shaders.h"
 
 namespace palladion::render::coverage2d::parts {
 namespace {
@@ -118,7 +120,9 @@ void record(RecordContext& c) {
 Implementation stack_member() {
   Implementation i = member(kStack);
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  const auto module = shaders::coverage2d_stack();
+  const auto module = trial_store() == TrialStore::Small  ? trial::coverage2d_stack_small()
+                      : trial_store() == TrialStore::None ? trial::coverage2d_stack_none()
+                                                          : shaders::coverage2d_stack();
   i.exec.modules = {module};
   for (const char* e : {"stack", "stackTurned", "stackRuns", "stackRunsTurned", "stackGroups", "stackGroupsTurned"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
   i.exec.plan = plan;

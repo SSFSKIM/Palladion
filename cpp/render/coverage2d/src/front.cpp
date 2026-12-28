@@ -24,6 +24,7 @@
 
 #include "front_cost.h"
 #include "node_parts.h"
+#include "trial_store.h"
 #include "palladion/graph/forms.h"
 #include "palladion/ir/soft_reach.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
@@ -35,6 +36,8 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_coverage2d_bin_shaders.h"
 #include "palladion/shaders/pld_coverage2d_shaders.h"
+#include "palladion/shaders/pld_coverage2d_trial_front_shaders.h"
+#include "palladion/shaders/pld_coverage2d_trial_shaders.h"
 
 namespace palladion::render::coverage2d::parts {
 namespace {
@@ -1028,9 +1031,12 @@ constexpr const char* kLevels[] = {"coverage_edged_ids.paint", "coverage_complex
                                     "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_values"};
 static_assert(std::size(kLevels) == Values - Edged + 1);
 // The kernels that steps that fold have more.
-void add_folds(Implementation& i, const Options& o) {
+void add_folds(Implementation& i, const Options& o, TrialStore store) {
   using namespace bin::shaders;
-  const auto levels = o.found ? shaders::coverage2d_compose_paint() : paint_kernels(o);  // the check build counts in the records member alone
+  const auto levels = store == TrialStore::Small  ? trial::coverage2d_compose_paint_small()
+                      : store == TrialStore::None ? trial::coverage2d_compose_paint_none()
+                      : o.found                   ? shaders::coverage2d_compose_paint()
+                                                  : paint_kernels(o);  // the check build counts in the records member alone
   const std::tuple<std::shared_ptr<const gpu::ShaderModule>, const char*, const char*> kernels[] = {
       {coverage2d_fold(), "foldTiles", "fold"}, {coverage2d_fold_deep(), "foldDeep", "fold_deep"}, {coverage2d_cover(), "coverDraws", "cover"},
       {coverage2d_pixels(), "coverPixels", "pixels"}, {coverage2d_cover_deep(), "coverDraws", "cover_deep"}, {coverage2d_lay(), "layTiles", "lay"}};
@@ -1041,7 +1047,7 @@ void add_folds(Implementation& i, const Options& o) {
   i.exec.modules.push_back(levels);
   // As the records member names them, which has them made already.
   for (const std::string e : kLevels)
-    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e});
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e + (store == TrialStore::No ? "" : ".trial")});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
   const auto runs = coverage2d_bin_runs(), any = coverage2d_fold_any();
   i.exec.modules.push_back(runs);
@@ -1060,10 +1066,21 @@ Implementation front(Implementation i, const Options& o, bool folds, What what) 
   // one another these passes draw faster (a landscape of 970 draws at 1080p in 29 ms, by the records in 300; 2026-12-26).
   // Blurred pictures are the processor's there, until their passes are timed on one.
   if ((what != What::Step && what != What::Soft) || o.steps_everywhere) i.classes.insert(i.classes.begin(), gpu::DeviceClass::AppleTile);
-  const auto front = bin::shaders::coverage2d_bin(), record_of = folds ? bin::shaders::coverage2d_record_folds() : bin::shaders::coverage2d_record(),
-             one = folds ? bin::shaders::coverage2d_tile_folds() : bin::shaders::coverage2d_tile(),
-             batch = folds ? bin::shaders::coverage2d_batch_folds() : bin::shaders::coverage2d_batch(),
-             any = folds ? bin::shaders::coverage2d_fine_folds() : bin::shaders::coverage2d_fine();
+  const auto front = bin::shaders::coverage2d_bin(), record_of = folds ? bin::shaders::coverage2d_record_folds() : bin::shaders::coverage2d_record();
+  auto one = folds ? bin::shaders::coverage2d_tile_folds() : bin::shaders::coverage2d_tile(),
+       batch = folds ? bin::shaders::coverage2d_batch_folds() : bin::shaders::coverage2d_batch(),
+       any = folds ? bin::shaders::coverage2d_fine_folds() : bin::shaders::coverage2d_fine();
+  // Of a step alone: a layer's parts and pictures are read again by what draws with them, whose work would be another.
+  const TrialStore store = what == What::Step ? trial_store() : TrialStore::No;
+  if (store == TrialStore::Small) {
+    one = folds ? trial::coverage2d_tile_folds_small() : trial::coverage2d_tile_small();
+    batch = folds ? trial::coverage2d_batch_folds_small() : trial::coverage2d_batch_small();
+    any = folds ? trial::coverage2d_fine_folds_small() : trial::coverage2d_fine_small();
+  } else if (store == TrialStore::None) {
+    one = folds ? trial::coverage2d_tile_folds_none() : trial::coverage2d_tile_none();
+    batch = folds ? trial::coverage2d_batch_folds_none() : trial::coverage2d_batch_none();
+    any = folds ? trial::coverage2d_fine_folds_none() : trial::coverage2d_fine_none();
+  }
   i.exec.modules = {front, record_of, one, batch, any};
   const std::pair<std::shared_ptr<const gpu::ShaderModule>, const char*> kernels[] = {
       {front, "binDraws"}, {front, "binPrep"}, {front, "binCurves"}, {front, "binCount"}, {front, "binRows"}, {front, "binScan"},
@@ -1073,8 +1090,9 @@ Implementation front(Implementation i, const Options& o, bool folds, What what) 
   static_assert(std::size(names) == kKernels);
   for (U k = 0; k < kKernels; ++k)
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{kernels[k].first, kernels[k].second,
-                                                        "coverage2d." + std::string(names[k]) + (folds && k >= Records ? ".folds" : "")});
-  if (folds) add_folds(i, o);
+                                                        "coverage2d." + std::string(names[k]) + (folds && k >= Records ? ".folds" : "") +
+                                                            (store != TrialStore::No && k >= FineOne && k <= FineAny ? ".trial" : "")});
+  if (folds) add_folds(i, o, store);
   if (layer) {
     i.exec.modules.push_back(bin::shaders::coverage2d_pack());
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_pack(), "packLayer", "coverage2d.packLayer"});

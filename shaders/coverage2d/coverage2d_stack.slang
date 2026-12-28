@@ -6,6 +6,7 @@
 #define PAINTS 1
 #include "coverage2d_paint.slang"
 #include "overlay_record.slang"
+#include "trial_store.slang"
 #include "../tier1/half16.slang"
 
 struct Stack {
@@ -223,8 +224,9 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool, let GROUPS : 
     const uint4 y5 = packUnits(float4(clamp(l.color, float3(0.0f), float3(1.0f)), 1.0f - l.left), l.points * l.open);
     if (lane == 0u) g.records[tile] = stored ? uint4(opaque ? OVERLAY_OPAQUE : OVERLAY_STORED, first, 0u, 0u) : y5;
     if (!stored || any(own_ != pixel)) return;
-    if (opaque) ((uint2*)(g.pixels + first))[lane] = y5.xy;
-    else g.pixels[first + lane] = y5;
+    if (!trialStores(y5)) return;
+    if (opaque) ((uint2*)(g.pixels + trialPlace(first)))[lane] = y5.xy;
+    else g.pixels[trialPlace(first) + lane] = y5;
 }
 
 #define STACK(NAME, SIDE, TURNS, RUNS, GROUPS)      \

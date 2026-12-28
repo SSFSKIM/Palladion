@@ -101,6 +101,11 @@ U shutter_steps() {
 }
 
 // As a film draws its 3D: where that moves, looked up in two views of it. Else each step is drawn.
+// PLD_SURFACE=8 or 10: a rate, a profile or its passes over surfaces as the encoder takes them, of so many bits, without the encoder.
+U surface_bits() {
+  const char* bits = std::getenv("PLD_SURFACE");
+  return bits ? number(bits) : 0;
+}
 bool views() {
   const char* two = std::getenv("PLD_TWO_VIEWS");
   return two && number(two);
@@ -168,8 +173,8 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     // The warm-up draws every frame: its runs could be fewer than a job holds at once.
     const auto packaged = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, views()}, source::ViewBounds::Whole,
-        measured ? positions : source::Positions::Frames, keys.first(keys.empty() ? 0 : n));
+        graph::TodayRoots{{surface_bits() == 10 ? graph::OutputKind::Surface10 : surface_bits() ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, views()},
+        source::ViewBounds::Whole, measured ? positions : source::Positions::Frames, keys.first(keys.empty() ? 0 : n));
     job.spec.streams.push_back({packaged->positions(), 0});
     if (measured) drawn = packaged->positions();
     job.source = packaged;
@@ -195,7 +200,9 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
         return capture.deliver(pos, bytes);
       };
     std::string why;
-    auto sink = media::createLoopRawSink(raw, &why);
+    std::shared_ptr<loop::Sink> sink;
+    if (surface_bits()) sink = std::make_shared<rate::DeviceSink>(device, format, window + 16, capture, surface_bits());
+    else sink = media::createLoopRawSink(raw, &why);
     require(sink != nullptr, why);
     job.sinks.push_back(sink);
     if (measured) rate::require_counting(), used.start();
@@ -464,6 +471,8 @@ int main(int argc, char** argv) try {
   options.submissionTiming = mode == "profile" || mode == "passes";
   if (executor == "cpu") options.adapter = "llvmpipe";
   // Room for the rings by name: the default is a share of what other processes leave of the device's memory.
+  if (surface_bits())  // of the warm-up's ring and the measured one's
+    options.budgets.surface = 2ull * (window + kEncoderDepth) * (loop::linear_surface_bytes(format.width, format.height, surface_bits()) + (1u << 20));
   if (encoding)
     options.budgets.surface = (how.ends_with("two") ? 2ull : 1ull) * (window + kEncoderDepth) *
                               (loop::linear_surface_bytes(format.width, format.height, format.bits) + (1u << 20));

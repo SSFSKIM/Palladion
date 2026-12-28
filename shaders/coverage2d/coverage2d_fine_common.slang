@@ -8,6 +8,7 @@
 #include "coverage2d_paint.slang"
 #include "coverage2d_bin_float.slang"
 #include "overlay_record.slang"
+#include "trial_store.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
 
 struct FinePush {
@@ -79,8 +80,10 @@ void writeId(uint2 p, uint entity) {
   if (g.writeIds != 0u && p.x < g.width && p.y < g.height) g.ids.Store(p,entity);
 }
 void writePixel(uint tile, uint lid, uint2 p, uint4 y5, uint entity, bool opaque) {
-  if (opaque) ((uint2*)(g.pixels+placeOf(tile)))[lid] = y5.xy;
-  else g.pixels[placeOf(tile)+lid] = y5;
+  if (trialStores(y5)) {
+    if (opaque) ((uint2*)(g.pixels+trialPlace(placeOf(tile))))[lid] = y5.xy;
+    else g.pixels[trialPlace(placeOf(tile))+lid] = y5;
+  }
   writeId(p,entity);
 }
 // The colour that the draws lie on; its alpha is none where they lie on nothing.

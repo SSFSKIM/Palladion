@@ -9,6 +9,8 @@
 #include "palladion/render/loop/fused_pass.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_loop_fused_shaders.h"
+#include "palladion/shaders/pld_loop_trial_shaders.h"
+#include "trial_out.h"
 
 namespace palladion::render::loop {
 namespace {
@@ -342,7 +344,10 @@ FusedForm fused_output(FusedOutput o) {
               0, 0}};
   f.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   if (linear(o)) f.classes = {gpu::DeviceClass::VulkanCore};
-  const auto module = planar(o) ? shaders::fused_planes() : shaders::fused_bytes();
+  const auto module = planar(o)                          ? shaders::fused_planes()
+                      : trial_out() == TrialOut::NoRead ? trial::fused_bytes_no_read()
+                      : trial_out() == TrialOut::Count  ? trial::fused_bytes_count()
+                                                        : shaders::fused_bytes();
   f.exec.modules = {module};
   if (squares(o)) f.exec.modules.push_back(shaders::fused_squares());
   for (auto& p : fused_pass::pipelines(o, module, f.id)) f.exec.pipelines.push_back(std::move(p));

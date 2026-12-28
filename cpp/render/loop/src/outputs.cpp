@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 
+#include "palladion/ir/hash.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_loop_shaders.h"
@@ -291,7 +295,23 @@ SlotTemplate row_cells_slot(const RowCells& of) {
   return s;
 }
 
-Judgement judge_row_cells(std::uint32_t, std::span<const std::span<const std::byte>>) { return {}; }
+Judgement judge_row_cells(std::uint32_t, std::span<const std::span<const std::byte>> words) {
+  static const char* const path = std::getenv("PLD_TRIAL_CELLS");  // trial_out.h
+  if (path && !words.empty()) {
+    static std::mutex m;
+    static std::ofstream out(path);
+    std::uint64_t kinds[4]{};
+    for (std::size_t at = 0; at + 16 <= words[0].size(); at += 16) {
+      U two[2];
+      std::memcpy(two, words[0].data() + at, sizeof two);
+      kinds[0] += two[0] & 0xffffu, kinds[1] += two[0] >> 16, kinds[2] += two[1] & 0xffffu, kinds[3] += two[1] >> 16;
+    }
+    const std::string digest = ir::blake3(std::span(reinterpret_cast<const std::uint8_t*>(words[0].data()), words[0].size())).hex();
+    const std::lock_guard l(m);
+    out << digest << ' ' << kinds[0] << ' ' << kinds[1] << ' ' << kinds[2] << ' ' << kinds[3] << std::endl;
+  }
+  return {};
+}
 
 FoldedRows fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height) {
   static_assert(std::ranges::all_of(kRowCells, [](const RowCells& c) { return kRowBand % c.height == 0 && kPlaceWidth % c.width == 0; }));

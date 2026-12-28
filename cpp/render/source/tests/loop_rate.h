@@ -249,6 +249,26 @@ class PassTimes {
     const char* comma = ",\"pass_us\":{";
     for (const auto& [name, v] : by)
       out << std::exchange(comma, ",") << std::quoted(name) << ":[" << v.first / count / 1000 << ',' << double(v.second) / count << ']';
+    out << '}';
+    if (!std::getenv("PLD_EACH_FRAME")) return out.str();
+    // And each frame's nanoseconds by that name, for medians.
+    std::map<std::string, std::vector<std::uint64_t>> frames;
+    for (const auto& [name, spent] : spent_) {
+      std::string kind;
+      for (std::size_t i = 0; i < name.size(); ++i)
+        if (name[i] != '#') kind += name[i];
+        else while (i + 1 < name.size() && name[i + 1] >= '0' && name[i + 1] <= '9') ++i;
+      auto& own = frames[kind];
+      own.resize(count);
+      for (const auto& [pos, x] : spent)
+        if (pos < count) own[pos] += x.ns;
+    }
+    comma = ",\"pass_ns\":{";
+    for (const auto& [name, own] : frames) {
+      out << std::exchange(comma, ",") << std::quoted(name) << ":[";
+      for (std::size_t i = 0; i < own.size(); ++i) out << (i ? "," : "") << own[i];
+      out << ']';
+    }
     return out.str() + "}";
   }
 

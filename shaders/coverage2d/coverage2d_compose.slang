@@ -12,6 +12,7 @@
 import palladion.gpu.push;
 #include "coverage2d_paint.slang"
 #include "overlay_record.slang"
+#include "trial_store.slang"
 #include "coverage2d_parts.slang"
 
 struct Compose {
@@ -102,8 +103,10 @@ bool opaqueTile(uint* record) {
     return PAINTS != 0 && (based() || (record[(record[1] & 1u) != 0u ? 10u : 2u] >> 30) == 1u);
 }
 void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity, bool opaque) {
-    if (opaque) ((uint2*)(g.pixels + placeOf(tile)))[q] = y5.xy;
-    else g.pixels[placeOf(tile) + q] = y5;
+    if (trialStores(y5)) {
+        if (opaque) ((uint2*)(g.pixels + trialPlace(placeOf(tile))))[q] = y5.xy;
+        else g.pixels[trialPlace(placeOf(tile)) + q] = y5;
+    }
     if (IDS && (PAINTS == 0 || (g.base >> 31) != 0u)) storeId(p, entity);
 }
 

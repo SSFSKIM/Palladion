@@ -109,7 +109,17 @@ void fusedBlocks10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 
         const int2 first = int2(uint2(t.x * 2u, pair) - place * uint2(2u, 1u)), whole = int2(even() / 2u);
         uint2 words[3];
         write42<64>(kept, video.topLeft(), place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
+#ifdef TRIAL_COUNT  // a trial's count of the overlay's tiles, by their first blocks: empty, of one value, opaque pixels, other pixels
+        part = uint4(0u);
+        if (t.x % 4u == 0u && pair % 8u == 0u && (g.flags & HAS_OVERLAY) != 0u) {
+            const uint4 tile = overlayTile(g.overlayTiles, uint2(t.x * 4u, pair * 2u), low(g.extent));
+            if (tile.x == OVERLAY_OPAQUE) part.y = 1u;
+            else if (tile.x == OVERLAY_STORED) part.y = 1u << 16;
+            else part.x = all(tile == 0u) ? 1u : 1u << 16;
+        }
+#else
         part = cellPart10(uint2(t.x, pair), even().x, words);
+#endif
     }
     const uint across = (even().x + 127u) / 128u, row = low(g.chunk) / 2u + 4u * group.y;
     closeCells<64, 4>(g.cells, part, thread, row * across + group.x, across, (even().y + 3u) / 4u - row);
