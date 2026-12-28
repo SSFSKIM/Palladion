@@ -63,8 +63,8 @@ bool alike(const PipelineDesc& a, const PipelineDesc& b) {
 struct Pipelines::Slot final : gpu::Pipeline, std::enable_shared_from_this<Slot> {
   enum class State : std::uint8_t { Waiting, Making, Made, Refused };
 
-  const std::shared_ptr<const void> item;  // holds `desc`
-  const PipelineDesc& desc;
+  // Its own, not the item's: the item of a package's shader holds the package, all its modules with it, for as long as it is kept.
+  const PipelineDesc desc;
   const std::string owner;  // what a refusal says of it
   std::atomic<State> state{State::Waiting};  // changed under the maker's lock
   std::shared_ptr<gpu::Pipeline> made;       // written before `state`
@@ -72,7 +72,7 @@ struct Pipelines::Slot final : gpu::Pipeline, std::enable_shared_from_this<Slot>
   bool further = false;                      // begun by a set with a base: not every request's (Maker::State::lately)
   std::vector<std::pair<std::shared_ptr<Asker>, std::size_t>> askers;  // and the place each gave it. Under the maker's lock
 
-  Slot(std::shared_ptr<const void> i, const PipelineDesc& d, std::string o) : item(std::move(i)), desc(d), owner(std::move(o)) {}
+  Slot(const PipelineDesc& d, std::string o) : desc(d), owner(std::move(o)) {}
   const std::string& label() const override {
     return std::visit([](const auto& d) -> const std::string& { return d.label; }, desc);
   }
@@ -104,7 +104,7 @@ struct Pipelines::Maker {
     std::array<std::uint32_t, 3> threads{};  // on each of the three
     std::weak_ptr<const void> edits;  // there while an edit's frame waits: who asks holds it, and may go before it is told
     std::uint32_t& on(For f) { return threads[std::size_t(f)]; }
-    // What the sets have begun, by the registered item: the newest set's that has it. For as long as somebody holds either.
+    // What the sets have begun, by the registered item: the newest set's that has it. For as long as a set holds it.
     struct Begun {
       std::weak_ptr<const void> item;
       std::vector<std::weak_ptr<Slot>> slots;
@@ -344,7 +344,7 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
         if (it != all.end()) {
           slot = *it;
         } else {
-          slot = std::make_shared<Slot>(item, e.pipelines[k], owner + ": its pipeline " + std::to_string(k));
+          slot = std::make_shared<Slot>(e.pipelines[k], owner + ": its pipeline " + std::to_string(k));
           slot->further = base != nullptr;
           todo.push_back(slot);
         }
