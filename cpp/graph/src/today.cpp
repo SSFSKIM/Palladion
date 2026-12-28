@@ -528,7 +528,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror)};
       if (!worn.empty()) of.resize(8), of.push_back(std::move(made)), of.push_back({});
       Params by{Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)};
-      if (cleaned) by.push_back(Value::u32(std::uint32_t(view.look)));
+      if (cleaned) by.push_back(look);
       return Input::of(b.add(light_kind + (cleaned ? ".clean" : ""), std::move(by), std::move(of)));
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.
