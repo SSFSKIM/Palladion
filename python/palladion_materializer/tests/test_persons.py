@@ -151,7 +151,7 @@ def test_a_person_has_a_face_that_acts_on_the_body_of_a_rigger(tmp_path, monkeyp
     human = g.doc["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"]
     assert {"leftEye", "rightEye", *bodies.NEEDED} <= set(human)
     named = {x["name"]: x for x in g.doc["meshes"]}
-    assert {"body", "head", "face", "left eye", "right cornea", "lashes", "teeth", "tongue"} <= set(named)
+    assert {"body", "neck", "head", "face", "left eye", "right cornea", "lashes", "teeth", "tongue"} <= set(named)
     assert {"eyeBlinkLeft", "eyeBlinkLeft.mid", "jawOpen", "mouthFunnel", "mouthRollOut"} <= set(named["face"]["extras"]["targetNames"])
     assert named["face"]["extras"]["halfway"]["eyeBlinkLeft.mid"] == "eyeBlinkLeft"
     assert "jawOpen" in named["teeth"]["extras"]["targetNames"]
@@ -262,39 +262,6 @@ def test_a_relief_is_flat_where_its_bake_met_another_skin():
     relief[:, 200:204], relief[300:310, 300:310] = (153, 128, 252), (240, 128, 180)  # a crease, and a fold of cloth that was met over it
     made = S.trued(relief) / 127.5 - 1
     assert made[100, 202, 0] > .15 and np.abs(made[295:315, 295:315, :2]).max() < .25 and np.abs(made[300:310, 300:310, :2]).max() < .02
-
-
-def test_a_pigtail_that_only_the_body_has_is_drawn_flat():
-    s, its = other()
-    size, middle = its.wide, its.at[1] + (0, .7 * its.wide, -.3 * its.wide)
-    ball = lambda r, up: (lambda t, h: np.stack([r * np.cos(h) * np.cos(t), r * np.cos(h) * np.sin(t), r * np.sin(h) + up], -1).reshape(-1, 3))(*np.meshgrid(np.linspace(0, 2 * np.pi, 81)[:-1], np.linspace(-1.5, 1.5, 60)))  # noqa: E731
-    i, j = np.meshgrid(np.arange(59), np.arange(80), indexing="ij")
-    f = plain.three(np.stack([i * 80 + j, i * 80 + (j + 1) % 80, (i + 1) * 80 + (j + 1) % 80, (i + 1) * 80 + j], -1).reshape(-1, 4))
-    p = ball(.5 * size, 0)
-    tail = (p[:, 1] > .3 * size) & (np.abs(p[:, 0]) < .2 * size) & (np.abs(p[:, 2]) < .3 * size)
-    out = p + np.outer(tail * .3 * size, (0, 1, 0))
-    colours = np.where(tail[:, None], (90, 60, 40), (230, 230, 230))
-    made = lambda q, c: S.painted(S.Surface(q + middle, f, uv, {"colour": np.zeros((256, 256, 3), "u1")}), np.ones(len(f), bool), c / 255)  # noqa: E731
-    k, m = (i.ravel(), j.ravel())
-    uv = np.stack([np.stack([m, m + 1, m + 1, m], 1) / 80, np.stack([k, k, k + 1, k + 1], 1) / 59], -1)
-    uv = np.concatenate([uv[:, [0, 1, 2]], uv[:, [0, 2, 3]]])
-    cut = whole.Cut(middle, np.eye(3), np.full(whole.AROUND, -.2), np.full(whole.AROUND, .5 * size))
-    bare = whole.bared(made(out, colours), made(p, np.full((len(p), 3), 230)), its, cut, lambda c: np.ones(c.shape[:-1]))
-    assert (np.linalg.norm(bare.points - middle, axis=1) < .53 * size).all() and lab(bare.colours)[:, 0].min() > 75
-    hair = made(out, colours)
-    assert whole.bared(hair, made(p, np.full((len(p), 3), 230)), its, cut, lambda c: np.zeros(c.shape[:-1])) is hair  # long hair that both have
-
-
-def test_a_neck_that_is_open_behind_is_no_wider_than_its_middle():
-    _, its = other()
-    size, at = its.wide, its.at[152] + (0, .45 * its.wide, -.35 * its.wide)
-    i, j = (v.ravel() for v in np.meshgrid(np.arange(30), np.arange(72), indexing="ij"))
-    t, up = np.meshgrid(np.arange(72) * np.pi / 36, np.linspace(-1.2, 1.2, 31))
-    p = np.stack([.35 * size * np.cos(t), .35 * size * np.sin(t), up * size], -1).reshape(-1, 3) + at
-    quads = np.stack([i * 72 + j, i * 72 + (j + 1) % 72, (i + 1) * 72 + (j + 1) % 72, (i + 1) * 72 + j], 1)
-    tube = lambda q: S.Surface(p, f := plain.three(q), np.full((len(f), 3, 2), .5), {"colour": np.broadcast_to(SKIN, (8, 8, 3)).copy()})  # noqa: E731
-    _, whole_, open_ = whole.neck(tube(quads), tube(quads[(j < 9) | (j > 27)]), its, at, at + (0, 0, .5 * size), lambda c: np.ones(c.shape[:-1]))
-    assert np.allclose(whole_, .35 * size, atol=.1 * size) and np.allclose(open_, whole_, atol=.05 * size)
 
 
 def test_glasses_are_found_taken_off_and_drawn_anew(face):

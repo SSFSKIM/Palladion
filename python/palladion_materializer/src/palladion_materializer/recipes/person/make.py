@@ -18,6 +18,7 @@ from .. import Job, NotMade, bones, figure, thing, thin
 from ..clean import places
 from ..colour import lab
 from ..glb import Glb, Unread
+from ..rays import unit
 from . import detect, head, marks, neck, paint, plain, wears, whole, within
 from .stuffs import Shot
 from .surface import OURS, Near, Surface, calmed, combed, normals, outside, pictures, read, trued
@@ -130,7 +131,7 @@ def make(job: Job) -> dict:
     inside.balls = [replace(b, middle=by(b.middle), size=b.size * k) for b in inside.balls]
     g = _file(parts, {n: (faces, far * k) for n, (faces, far) in few.items()}, tree, job.form, origin, log)
     (job.out / "figure.glb").write_bytes(g.bytes())
-    card = _card(inside, its, tree, rest)
+    card = _card(inside, its, tree, parts["head"])
     (job.out / "card.toml").write_text(bodies.toml(card, "Measured on this person: a line in metres is where it is at rest, x to its left, y behind it, z up."))
     return {"main": "figure.glb",
             "files": [{"path": "figure.glb", "role": "model", "media_type": "model/gltf-binary"}, {"path": "card.toml", "role": "card", "media_type": "application/toml"}],
@@ -327,9 +328,9 @@ def _file(parts: dict[str, Surface], few: dict[str, tuple[np.ndarray, float]], i
     back[:, :3, 3] = -its.places @ OURS
     g.doc["accessors"].append({"bufferView": g.hold(back.transpose(0, 2, 1).astype("<f4").tobytes()), "componentType": 5126, "count": len(nodes), "type": "MAT4"})
     g.doc["skins"] = [{"joints": list(range(len(nodes))), "inverseBindMatrices": 0}]
-    roots, before = [i for i, p in enumerate(its.parents) if p < 0], sum(len(s.faces) for s in parts.values())
+    roots, before, facing = [i for i, p in enumerate(its.parents) if p < 0], sum(len(s.faces) for s in parts.values()), _facing(parts)
     for n, s in parts.items():
-        first = _placed(g, n, s)
+        first = _placed(g, n, s, facing[n])
         p = next(q for q in thin.pieces(g) if q.drawn.primitive is g.doc["meshes"][-1]["primitives"][0])
         got, strayed = few.get(n, (s.faces, 0.0))
         whole_ = n in SKINS
@@ -371,10 +372,23 @@ def thinned(s: Surface, many: int, still: bool, stays: np.ndarray | None = None)
     return got, strayed
 
 
-def _placed(g: Glb, name: str, s: Surface) -> np.ndarray:
-    """A surface as a mesh of the file, each corner a point of its own; one corner's number for each of its points."""
+def _facing(parts: dict[str, Surface]) -> dict[str, np.ndarray]:
+    """Which way each point looks; where what stays of the head ends on another skin as that does there, or a lamp from aside draws the line between them."""
+    out = {n: normals(s.points, s.faces) for n, s in parts.items()}
+    if (s := parts.get("head")) is not None:
+        rim = _rim(s)
+        for n in ("neck", "face"):
+            if n in parts and len(rim):
+                near = Near(parts[n].points, parts[n].faces)
+                at = near(s.points[rim], among=6)
+                on = np.linalg.norm(near.at(parts[n].points, at) - s.points[rim], axis=1) < 1e-3 * float(np.ptp(s.points[:, 0]))
+                out["head"][rim[on]] = unit(near.at(out[n], at))[on]
+    return out
+
+
+def _placed(g: Glb, name: str, s: Surface, n: np.ndarray) -> np.ndarray:
+    """A surface as a mesh of the file, each corner a point of its own; one corner's number for each of its points. ``n``: which way these look."""
     of = s.faces.ravel()
-    n = normals(s.points, s.faces)
     order = np.argsort(-s.bones, 1, kind="stable")[:, :4]
     share = np.take_along_axis(s.bones, order, 1)
     share = np.where(share < .004, 0, share)

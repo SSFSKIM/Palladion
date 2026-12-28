@@ -1,0 +1,193 @@
+"""How a head and a body that were made by themselves meet. The net that tells clothes from skin is a model that is fetched, so here colours tell it: the
+clothes are blue."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from test_persons import SKIN, other
+
+from palladion_materializer.recipes.colour import lab
+from palladion_materializer.recipes.person import detect, head, make, neck, plain, stuffs, whole
+from palladion_materializer.recipes.person import surface as S
+from palladion_materializer.recipes.rays import across
+
+BLUE, BROWN = np.array([50, 60, 130], "u1"), np.array([95, 60, 30], "u1")
+
+
+@pytest.fixture(autouse=True)
+def told_by_colour(monkeypatch):
+    def by_colour(picture, middle, side):
+        small, back = detect._cut(picture, middle, side, 0.0, 256, "nearest")
+        r, g, b = np.moveaxis(small, -1, 0)
+        cloth, hair = b > 1.15 * r, r > 2.2 * b
+        nothing = np.ptp(small, axis=-1) < .02
+        what = np.select([nothing, cloth, hair], [0, 4, 1], 3)
+        return np.eye(6)[what], back
+
+    monkeypatch.setattr(detect, "stuffs", by_colour)
+
+
+def round_(profile, colours, at, wide, n=160):
+    """What goes round an axis through ``at``, by its radii, heights and colours."""
+    r, z = np.array(profile, float).T * wide
+    t = np.linspace(0, 2 * np.pi, n + 1)[:-1]
+    p = np.stack([r[:, None] * np.cos(t), r[:, None] * np.sin(t), np.broadcast_to(z[:, None], (len(r), n))], -1).reshape(-1, 3) + at
+    i, j = (v.ravel() for v in np.meshgrid(np.arange(len(r) - 1), np.arange(n), indexing="ij"))
+    f = plain.three(np.stack([i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j], 1))
+    uv = np.stack([np.stack([j, j + 1, j + 1, j], 1) / n, 1 - np.stack([i, i, i + 1, i + 1], 1) / (len(r) - 1)], -1)
+    uv = np.concatenate([uv[:, [0, 1, 2]], uv[:, [0, 2, 3]]])
+    s = S.Surface(p, f, uv, {"colour": np.zeros((1024, 1024, 3), "u1")})
+    return S.painted(s, np.ones(len(f), bool), np.repeat(np.array(colours) / 255, n, 0))
+
+
+def line(*ends, n=14):
+    """Points along a line through ``ends``."""
+    return np.concatenate([np.linspace(a, b, n, endpoint=False) for a, b in zip(ends, ends[1:])] + [np.array([ends[-1]], float)])
+
+
+def dressed(its):
+    """A body whose collar stands off its neck, and which has a head of its own over that."""
+    at = its.at[152] + (0, .42 * its.wide, 0)
+    cloth, skin = line((.95, -1.9), (.9, -.95), (.44, -.52), (.41, -.36), (.36, -.38)), line((.27, -.5), (.26, .1), (.5, .5), (.45, 1.1), (.02, 1.3))
+    parts = [round_(cloth, np.tile(BLUE, (len(cloth), 1)), at, its.wide), round_(skin, np.tile(SKIN, (len(skin), 1)), at, its.wide)]
+    pictures = {"colour": np.concatenate([p.pictures["colour"] for p in parts], 1)}
+    return S.Surface(np.concatenate([p.points for p in parts]), np.concatenate([parts[0].faces, parts[1].faces + len(parts[0].points)]),
+                     np.concatenate([p.uv * (.5, 1) + (.5 * i, 0) for i, p in enumerate(parts)]), pictures), at
+
+
+@pytest.fixture(scope="module")
+def person():
+    """A head and a body that isn't its own, with three bones; and the marks."""
+    theirs, its = other(turn=0)
+    h = head.headed(plain.Face(), theirs, its)
+    body, at = dressed(its)
+    places = np.array([at + (0, 0, -1.2 * its.wide), at + (0, 0, -.45 * its.wide), at + (0, 0, .15 * its.wide)])
+    up = (body.points[:, 2] - at[2]) / its.wide
+    of_head, of_neck = np.clip((up + .4) / .5, 0, 1), np.clip((up + 1) / .5, 0, 1)
+    body.bones = np.stack([1 - of_neck, of_neck - of_head * of_neck, of_head * of_neck], 1)
+    tree = SimpleNamespace(names=["chest", "neck", "head"], places=places, parents=[-1, 0, 1])
+    return h, body, tree, its
+
+
+def turned(parts, tree, way, up=(0, 0, 1)):
+    """Surfaces whose neck and head are each turned by half of ``way`` degrees."""
+    a = np.radians(way) / 2
+    k = np.cross(np.eye(3), up)
+    m = np.eye(3) + np.sin(a) * k.T + (1 - np.cos(a)) * k.T @ k.T
+    throat, top = tree.places[1:]
+    first = lambda x: (x - throat) @ m.T + throat  # noqa: E731
+    go = lambda x: np.stack([x, first(x), first((x - top) @ m.T + top)], 1)  # noqa: E731
+    return [replace(p, points=(go(p.points) * p.bones[..., None]).sum(1)) for p in parts]
+
+
+def backs(parts, middle, wide, way=0.0):
+    """How many points of a picture show the back of a skin."""
+    v = whole.View(parts, middle, wide, 260, way)
+    n = np.concatenate([across(p.points, p.faces) for p in parts])
+    f = v.face[v.face >= 0]
+    return int((n[f] @ v.axes[1] > 0).sum()), len(f)
+
+
+def test_no_pose_of_a_neck_shows_a_gap_and_the_clothes_stay_whole_and_where_they_are(person):
+    h, body, tree, its = person
+    face, rest, ours, worn, line_ = neck.joined(h, body, tree, (None, None))
+    parts = [face, rest, ours, worn]
+    middle = its.at[152] + (0, .3 * its.wide, -.15 * its.wide)
+    for way, up in ((0, (0, 0, 1)), (55, (0, 0, 1)), (-55, (0, 0, 1)), (25, (1, 0, 0)), (-25, (1, 0, 0))):
+        moved = turned(parts, tree, way, up)
+        for side in (0, 60, -60, 180):
+            back, all_ = backs(moved, middle, 1.1 * its.wide, side)
+            assert back < 3e-4 * all_, (way, up, side)
+    # All of the collar is there, up to its edge, and it doesn't turn along.
+    top = body.points[:, 2][body.colours[:, 2] > body.colours[:, 0]].max()
+    cloth = worn.points[worn.colours[:, 2] > 1.2 * worn.colours[:, 0]]
+    assert abs(cloth[:, 2].max() - top) < .03 * its.wide
+    way = np.arctan2(*(cloth - tree.places[1])[:, :2].T)
+    held = [np.interp(a, np.sort(way), cloth[np.argsort(way), 2]) for a in (-2, 0, 2)]
+    assert np.ptp(held) < .4 * its.wide and worn.bones[:, 2].max() < .02 and worn.bones[:, 1].max() <= neck.FOLLOWS + 1e-6
+
+
+def test_what_a_head_ends_on_goes_with_it_in_every_pose_and_word():
+    theirs, its = other(turn=0)
+    h = head.headed(plain.Face(), theirs, its)
+    s = h.rest
+    edge = neck._open(s)
+    on = S.Near(h.face.points, h.face.faces)
+    far = np.linalg.norm(on.at(h.face.points, on(s.points[edge])) - s.points[edge], axis=1)
+    rim = edge[far < 1e-6 * its.wide]
+    assert len(rim) > .7 * len(edge) > 50  # its edge lies on our skin,
+    for n in ("jawOpen", "mouthSmileLeft", "browInnerUp"):
+        own = replace(h.face, points=h.face.points + h.face.shapes[n])
+        there = S.Near(own.points, own.faces)
+        moved = s.points[rim] + s.shapes[n][rim]
+        assert np.linalg.norm(there.at(own.points, there(moved)) - moved, axis=1).max() < 2e-3 * its.wide, n  # and stays there
+
+
+def test_hair_that_only_the_body_has_is_drawn_flat_in_the_colours_of_its_clothes(person):
+    h, body, tree, its = person
+    at = its.at[152] + (0, .42 * its.wide, 0)
+    out = (body.points - at) / its.wide
+    tail = (out[:, 1] > .3) & (np.abs(out[:, 0]) < .16) & (out[:, 2] > -.75) & (out[:, 2] < 1)
+    c = body.colours.copy()
+    c[tail] = BROWN / 255
+    hairy = S.painted(replace(body, points=body.points + np.outer(tail * .12 * its.wide, (0, 1, 0))), tail[body.faces].any(1), c)
+    said = []
+    worn = neck.joined(h, hairy, tree, (None, None), said.append)[3]
+    behind = worn.points[:, 1] > at[1]
+    assert any("drawn flat" in x for x in said)
+    assert (lab(worn.colours[behind])[:, 2] < 0).mean() > .97  # blue, and no brown
+    back = lambda s: s.points[(np.abs(s.points[:, 0] - at[0]) < .1 * its.wide) & (s.points[:, 2] > at[2] - .7 * its.wide) & (s.points[:, 2] < at[2] - .5 * its.wide), 1].max()  # noqa: E731
+    assert back(worn) < back(body) + .04 * its.wide
+
+
+def test_what_a_picture_from_behind_says_is_checked_by_the_colours_of_the_one_from_before():
+    said, c = np.zeros((900, 3)), np.repeat([(30.0, 5, -25), (70, 14, 18), (28, 10, 14)], 300, 0)
+    said[:, stuffs.CLOTH] = 1.0  # all of it a coat, as to the net long hair is from behind
+    own = [np.repeat([v], 300, 0) for v in c[[0, 300, 600]]]
+    out = stuffs._checked(said, c, own)
+    assert (out[600:].argmax(1) == stuffs.HAIR).all() and (out[:300] == said[:300]).all() and out[600:].sum(1).max() < .5
+
+
+def test_a_smile_at_rest_is_taken_from_the_rest_and_given_to_the_smile():
+    f, (_, its) = plain.Face(), other(1, 0, (0, 0, 0))
+    shapes = {n: f.shape(n) for n in (*head.SMILES, "jawOpen")}
+    smiles = f.points + .5 * (shapes["mouthSmileLeft"] + shapes["mouthSmileRight"])
+    much = head._smiles(f, smiles, shapes, its.wide)
+    assert .3 < much - head._smiles(f, f.points, shapes, its.wide) < .7
+    shapes[head.REST] = head._straight(f, smiles, shapes, much, its) - smiles
+    rest, goes = head._rested(smiles, shapes, much)
+    assert head._smiles(f, rest, goes, its.wide) < .06 and head.REST not in goes and (goes["jawOpen"] == shapes["jawOpen"]).all()
+    full = rest + goes["mouthSmileLeft"] + goes["mouthSmileRight"] - smiles - shapes["mouthSmileLeft"] - shapes["mouthSmileRight"]
+    shows = ~f.inner & ~f.behind
+    assert np.abs(full[shows]).max() < .02 * its.wide  # at 1 it is as wide as it was; the lips alone were shut anew
+
+
+def test_a_nose_is_laid_on_one_like_a_ball_without_a_fold():
+    face, (theirs, its) = plain.Face(), other(turn=0)
+    tip, wide = its.at[1], its.wide
+    p = theirs.points.copy()
+    out = p - (tip + (0, .10 * wide, 0))
+    far = np.linalg.norm(out, axis=1, keepdims=True)
+    ball = np.where((far < .16 * wide) & (p[:, 1:2] < tip[1] + .12 * wide), tip + (0, .10 * wide, 0) + out / far * .16 * wide, p)
+    h = head.headed(face, replace(theirs, points=ball), its)
+    may = ~face.inner & ~face.behind & (face.edge > .02) & (face.lining < .01)
+    nose = may & (np.linalg.norm(h.at_rest - tip, axis=1) < .22 * wide)
+    assert nose.sum() > 500 and head._folded(face, h.at_rest, nose).sum() < 6
+
+
+def test_a_figure_that_leans_with_its_soles_is_turned_upright():
+    rng = np.random.default_rng(0)
+    y, x = np.meshgrid(np.linspace(-.18, .10, 40), np.linspace(-.05, .05, 16))
+    sole = np.concatenate([np.stack([x.ravel() + side, y.ravel(), np.zeros(x.size)], 1) for side in (-.12, .12)])
+    trunk = rng.normal(0, .08, (3000, 3)) * (1, .6, 0) + np.c_[np.zeros((3000, 2)), rng.uniform(.1, 1.7, 3000)]
+    feet = np.concatenate([sole, sole + (0, 0, .06)])
+    left = np.r_[feet[:, 0] > 0, np.zeros(len(trunk), bool)]
+    bones = np.stack([left, np.r_[feet[:, 0] < 0, np.zeros(len(trunk), bool)], np.r_[np.zeros(len(feet), bool), np.ones(len(trunk), bool)]], 1) * 1.0
+    a, p = np.radians(11), np.concatenate([feet, trunk])
+    lean = np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])
+    of = lambda x: np.degrees(make._lean(S.Surface(x, np.zeros((0, 3), int), np.zeros((0, 3, 2)), bones=bones), SimpleNamespace(names=["leftFoot", "rightFoot", "hips"])))  # noqa: E731
+    assert abs(of(p)) < .1 and abs(of(p @ lean.T) - 11) < .1

@@ -96,7 +96,7 @@ def filled(values: np.ndarray, unknown: np.ndarray, mean) -> np.ndarray:
     return out
 
 
-def laid(aim: np.ndarray, sure: np.ndarray, still: np.ndarray, mean, stiff: float, far: float) -> np.ndarray:
+def laid(aim: np.ndarray, sure: np.ndarray, still: np.ndarray, mean, stiff: float, far: float | np.ndarray) -> np.ndarray:
     """Values near what they aim at, as far as each is ``sure``, that bend little from one place to the next: 0 where they are ``still``. What aims
     further than ``far`` from what those around it do counts for little."""
     from scipy.sparse import diags, identity

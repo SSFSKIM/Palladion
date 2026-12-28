@@ -557,7 +557,10 @@ def of_body(body: Surface, what: np.ndarray, neck: Neck, wide: float, near: np.n
     of = groups(len(s.points), s.faces[:, [0, 1]].ravel(), s.faces[:, [1, 2]].ravel())
     size = np.bincount(of[s.faces[:, 0]], weights=np.linalg.norm(across(s.points, s.faces), axis=1) / 2, minlength=of.max() + 1)
     s, level, edge = s.only(size[of[s.faces[:, 0]]] > .1 * wide**2, level, edge)
-    return s, (np.abs(level) < 1e-12) | edge
+    way, high, far = neck.fan.of(s.points)
+    ends = np.zeros(len(s.points), bool)
+    ends[_open(s)] = True  # where the mesh itself was open
+    return s, (np.abs(level) < 1e-12) | edge | ends & (np.abs(high - neck.at(neck.top, way, high)) < .15 * wide) & (far < 1.2 * wide)
 
 
 def _open(s: Surface) -> np.ndarray:
