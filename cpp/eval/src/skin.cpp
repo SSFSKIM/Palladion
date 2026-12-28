@@ -49,28 +49,11 @@ void keys(const S::SkinKeys& s, std::span<const float> numbers, Points& p) {
   }
 }
 
-// A joint as what its dual quaternion is made of: what it stretches first, then its turn and its place.
-struct Dual {
-  std::array<float, 9> stretch;
-  std::array<float, 4> q, d;
-};
-Dual dual(const float* m) {
-  double own[9], q[4], stretch[9];
-  std::copy_n(m, 9, own);
-  turn_and_stretch(own, q, stretch);
-  Dual out;
-  for (std::size_t i = 0; i < 9; ++i) out.stretch[i] = float(stretch[i]);
-  const double a = double(m[9]), b = double(m[10]), c = double(m[11]), w = q[0], x = q[1], y = q[2], z = q[3];
-  const double d[4] = {-a * x - b * y - c * z, a * w + b * z - c * y, -a * z + b * w + c * x, a * y - b * x + c * w};
-  for (std::size_t i = 0; i < 4; ++i) out.q[i] = float(q[i]), out.d[i] = float(d[i] / 2);
-  return out;
-}
-
 void joints(const S::SkinJoints& s, std::span<const float> matrices, Points& p) {
   const auto begins = all(s.begins());
-  std::vector<Dual> duals;
+  std::vector<JointTurn> duals;
   if (s.turns())
-    for (std::size_t j = 0; j < matrices.size() / 12; ++j) duals.push_back(dual(matrices.data() + 12 * j));
+    for (std::size_t j = 0; j < matrices.size() / 12; ++j) duals.push_back(joint_turn(matrices.data() + 12 * j));
   struct Pull {
     U joint;
     float share;
@@ -101,7 +84,7 @@ void joints(const S::SkinJoints& s, std::span<const float> matrices, Points& p) 
     std::array<float, 4> q{}, d{};
     const auto& first = duals[pulls[0].joint].q;
     for (const Pull& x : pulls) {
-      const Dual& of = duals[x.joint];
+      const JointTurn& of = duals[x.joint];
       const float by = of.q[0] * first[0] + of.q[1] * first[1] + of.q[2] * first[2] + of.q[3] * first[3] < 0 ? -x.share : x.share;
       for (std::size_t k = 0; k < 4; ++k) q[k] += of.q[k] * by, d[k] += of.d[k] * by;
       to = to + turned(of.stretch.data(), p[i]) * x.share;
@@ -198,6 +181,18 @@ void shares(const S::SkinShares& s, Points& p) {
 }
 
 }  // namespace
+
+JointTurn joint_turn(const float* m) {
+  double own[9], q[4], stretch[9];
+  std::copy_n(m, 9, own);
+  turn_and_stretch(own, q, stretch);
+  JointTurn out;
+  for (std::size_t i = 0; i < 9; ++i) out.stretch[i] = float(stretch[i]);
+  const double a = double(m[9]), b = double(m[10]), c = double(m[11]), w = q[0], x = q[1], y = q[2], z = q[3];
+  const double d[4] = {-a * x - b * y - c * z, a * w + b * z - c * y, -a * z + b * w + c * x, a * y - b * x + c * w};
+  for (std::size_t i = 0; i < 4; ++i) out.q[i] = float(q[i]), out.d[i] = float(d[i] / 2);
+  return out;
+}
 
 std::size_t skin_points(const S::SkinData& skin, std::size_t stages) {
   std::size_t n = skin.rest()->size() / 3;

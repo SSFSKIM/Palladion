@@ -3,8 +3,10 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
+#include "../src/solids.h"
 #include "palladion/daemon/lint/lint.h"
 #include "scene_build.h"
 #include "table_build.h"
@@ -73,6 +75,26 @@ void go(et::Package& p, std::uint32_t node, double from, double to, double y = 0
   const std::uint32_t first = p.frames(kSecond), rest = p.frames(2 * kSecond);
   p.t().root = p.seq({first, rest});
   p.tween(node, P::Translation, first, constant({from, y, z}), constant({to, y, z}));
+}
+
+/// Plates that a formula holds back have all their triangles in one point: thousands in a leaf of the tree, each held against as
+/// many of another such surface, took minutes a film.
+TEST(Through, WhatHasNoAreaIsNotInTheTree) {
+  const lint::Shape plates(145, 400, [](std::span<const lint::Shape::Place> places, std::span<double> out) {
+    for (std::size_t i = 0; i < places.size(); ++i) {
+      const auto [a, b] = places[i];
+      const double r = b == 1 || b == 2 ? 1 : 0, w = 2 * M_PI * a / 144;
+      out[3 * i] = r * std::cos(w), out[3 * i + 1] = r * std::sin(w), out[3 * i + 2] = double(b / 2);
+    }
+  });
+  const auto& tree = plates.tree();
+  EXPECT_EQ(plates.triangles(), 144u * 399 * 2);
+  EXPECT_EQ(tree.order.size(), 144u * 4);  // two faces, and a rim of two to a side
+  for (const auto& n : tree.nodes) EXPECT_LE(n.count, 4u);
+  // However small beside the whole: a point far off is nothing to the others.
+  const std::vector<double> points{0, 0, 0, 1, 0, 0, 0, 1, 0, 1e9, 0, 0};
+  const std::vector<std::uint32_t> corners{0, 1, 2};
+  EXPECT_EQ(lint::Shape(points, corners, false).tree().order.size(), 1u);
 }
 
 TEST(Through, APlateThatGoesThroughAWall) {

@@ -27,6 +27,7 @@ struct ManyGives {
 };
 struct ManyThing {
     uint2 lights;    // the lamps that light it
+    uint2 behind;    // and those that it is asked about from behind, too: of one that answers light by colours of its own the ones its shader names
     uint looks;      // its matte part's brightness, how much it mirrors straight on, and its roughness: eight bits each
     uint tint;       // how coloured the light is that it scatters, beside what it mirrors: 0 to 255; and 256 for one that
                      // answers light by colours of its own, which is asked from a lamp's side (ShadowFrame::answers); and from bit 16
@@ -45,8 +46,7 @@ struct Skin {
     float3 at, normal, toEye;
     float nv, matte, mirrors, edge, width;  // `width`: the lobe's, the square of the roughness
     float tint;
-    uint2 lights;
-    bool both;
+    uint2 lights, behind;
     float2 gets;  // of the lamp looked at now, ManyGives::parts
 };
 Skin skinOf(ShadowFrame* f, Surface s, float3 at) {
@@ -57,8 +57,8 @@ Skin skinOf(ShadowFrame* f, Surface s, float3 at) {
     o.nv = max(dot(o.normal, o.toEye), 1e-3);
     o.matte = float(t.looks & 255u) * (1.0 / 255.0), o.mirrors = float(t.looks >> 8 & 255u) * (1.0 / 255.0);
     const float rough = float(t.looks >> 16 & 255u) * (1.0 / 255.0);
-    o.width = max(rough * rough, .002), o.tint = float(t.tint & 255u) * (1.0 / 255.0), o.both = (t.tint >> 8 & 1u) != 0u, o.edge = float(t.tint >> 16) * (1.0 / 255.0);
-    o.lights = s.lit ? t.lights : 0u, o.gets = 1.0;
+    o.width = max(rough * rough, .002), o.tint = float(t.tint & 255u) * (1.0 / 255.0), o.edge = float(t.tint >> 16) * (1.0 / 255.0);
+    o.lights = s.lit ? t.lights : 0u, o.behind = t.behind, o.gets = 1.0;
     return o;
 }
 // What it sends to the eye of light from `way`, for each unit of it: scattered (x) and mirrored (y). `wide`: how much of the
@@ -82,7 +82,7 @@ float2 partsOf(ShadowFrame* f, uint lamp, CastLamp l, Skin s) {
     if (!hasLamp(s.lights, lamp)) return 0.0;
     const ManyGives g = givesOf(f, lamp);
     s.gets = g.parts;
-    if (s.both && dot(l.kind == kCastSun ? -l.away : l.at - s.at, s.normal) < 0.0) s.normal = -s.normal;
+    if (hasLamp(s.behind, lamp) && dot(l.kind == kCastSun ? -l.away : l.at - s.at, s.normal) < 0.0) s.normal = -s.normal;
     if (l.kind == kCastSun) {
         const float up = dot(s.normal, -l.away) + max(l.halfU, l.halfV);
         return up <= 0.0 ? 0.0 : g.light * min(up, 1.0) * sends(s, -l.away, max(l.halfU, l.halfV));

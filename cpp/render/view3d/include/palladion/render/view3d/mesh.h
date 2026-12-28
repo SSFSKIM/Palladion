@@ -6,6 +6,7 @@
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/regions.h"
 #include "palladion/render/view3d/resources.h"
+#include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
 
@@ -25,6 +26,12 @@ struct PackedMesh {
   Skin skin;
 };
 PackedMesh packed_mesh(const loop::ResidentLayout&);
+/// How far an opaque mesh reaches where it stands, over the frame's space: `reach` is how far its corners are from its own origin
+/// along any axis. 0 for any other draw. From kFarReaching on the floats of its corners' places are worth a length that is seen, as
+/// of land to the horizon: a ray that leaves it passes over its own triangles (rays/past.slang), known by whose a hit is, so that
+/// it is in a structure by itself (rays::Casters, which asks for a little less).
+inline constexpr double kFarReaching = 256;
+double reaches(const scene::Draw3&, double reach);
 
 // The packed meshes of these resources, each named once. `resources` is kept while anything may load them again, so it
 // owns what it reads. A resource that is no mesh is refused by its name: here when it is first named, by

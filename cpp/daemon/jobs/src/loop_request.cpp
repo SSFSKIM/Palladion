@@ -125,6 +125,7 @@ LoopGpu& loop_gpu() {
   if (device->errorCount())
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
   g.device = std::move(device);
+  g.frames_limit = g.device->frameBudget().limit();
   std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
@@ -150,6 +151,15 @@ bool loop_draws_materials() {
 bool loop_on_metal() {
   try {
     return loop_gpu().device->deviceClass() == gpu::DeviceClass::AppleTile;
+  } catch (const JobError&) {
+    return false;
+  }
+}
+
+bool loop_bends_light() {
+  try {
+    const auto& device = *loop_gpu().device;
+    return device.deviceClass() == gpu::DeviceClass::VulkanCore && device.facts().rays.enabled;  // as source::make_registry has the kind
   } catch (const JobError&) {
     return false;
   }
@@ -190,7 +200,7 @@ bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
 // `world`: which layers in the world its nodes draw. `all_light`: with those of all the light, and none of the other two.
 // `layers`: with those of the kept pictures of what stands still (keeps_layers).
-// `quick`: without those of what polished surfaces mirror (quick_light). Every drawing of a request has the same one.
+// `quick`: without those of what polished surfaces mirror, and with fewer looks a pixel at planes that meet (quick_light). Every drawing of a request has the same one.
 Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool layers, bool two_views, World world, bool all_light, bool quick) {
   if (all_light && g.device->deviceClass() != gpu::DeviceClass::VulkanCore)
     throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan alone, by a device that traces rays; this Mac draws the picture without --light all");
@@ -209,7 +219,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool layers, bool tw
     d.two_views = two_views;
     d.registry = all_light ? source::add_all_light(*base->registry)
                  : steps ? source::add_two_views(*steps->registry)
-                 : world == World::Planes ? source::add_planes(*base->registry)
+                 : world == World::Planes ? source::add_planes(*base->registry, quick)
                  : world == World::Upright ? source::add_world(*base->registry)
                  : two_views ? source::add_two_views(*base->registry)
                  : source::add_kept_layers(*base->registry);
@@ -597,10 +607,40 @@ SavedShaders& saved_shaders() {
   return all;
 }
 
+namespace {
+// Lowers what the frames may take while a request draws layers in a world. The copies its lens makes lie in blocks of memory
+// (cpp/gpu/vulkan/device_vk.cpp, TexBlock) that no budget counts whole: idle beside them were up to .9 GB in the films looked
+// at, more above 1080p than up to it. These are the most seen and a margin, not a bound, for there is none; where the limit is
+// small few frames are under way, and a quarter of it is the most that goes. A pool for
+// products' memory in the GPU layer's core, charged by what it holds, takes this and the blocks out. From before the request's
+// first frame to its end, so that no frame of a film has less than the one before it, but for a request beside it that
+// lowers it by more.
+std::shared_ptr<void> lower_frames(LoopGpu& g, std::uint32_t width, std::uint32_t height) {
+  if (g.device->facts().backend != gpu::Backend::Vulkan) return {};
+  const std::uint64_t by = std::uint64_t(width) * height <= 1920 * 1080 ? 1000ull << 20 : 1500ull << 20;
+  const auto set = [&g] {
+    const std::uint64_t less = g.lowered.empty() ? 0 : *g.lowered.rbegin();
+    g.device->frameBudget().setLimit(g.frames_limit - std::min(less, g.frames_limit / 4));
+  };
+  {  // not held below: where that fails, it runs what undoes this
+    const std::lock_guard l(g.m);
+    g.lowered.insert(by);
+    set();
+  }
+  return std::shared_ptr<void>(&g, [by, set](void* p) {
+    LoopGpu& of = *static_cast<LoopGpu*>(p);
+    const std::lock_guard l2(of.m);
+    of.lowered.erase(of.lowered.find(by));
+    set();
+  });
+}
+}  // namespace
+
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
   const World world = !brought.world || blur.kept == source::Kept::None || light ? World::None : brought.planes ? World::Planes : World::Upright;
   const bool own = world != World::None;
+  if (own && !lowered_) lowered_ = lower_frames(g, preset->table.settings->output_width, preset->table.settings->output_height);
   out.pipelines = pipelines(world);
   lap("pipelines");
   const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick) : drawing;
@@ -781,6 +821,11 @@ std::shared_ptr<source::SumsSource> LoopRequest::by_sums(const Making& by, std::
 }
 
 ir::Hash LoopRequest::as_good(const ir::Hash& name) const {
+  // The registry that names a request's epoch holds no world, and without rays nothing that quick light leaves out of it.
+  if (quick) {
+    const std::string text = name.hex() + " quick light";
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+  }
   if (!light) return name;
   const std::string text = name.hex() + " light within " + std::to_string(std::bit_cast<std::uint32_t>(light.codes)) + " or by samples " + std::to_string(light.samples);
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});

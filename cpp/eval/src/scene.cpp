@@ -4640,6 +4640,7 @@ bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t read
   out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
   p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
   p.geometry = {NodeGeometry::Kind::Shape, hash};
+  e_.shapes = true;
   // At rest, for who asks before an instant is worked out.
   std::vector<double> row(out.rig->program.size);
   std::ranges::copy(out.rig->program.numbers, row.begin());

@@ -41,6 +41,7 @@
 #include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/moments.h"
 #include "scene_build.h"
 #include "table_build.h"
 
@@ -1094,9 +1095,9 @@ static void only_a_worlds_own_scene_reads_kept_pictures(gpu::DeviceClass c) {
     return std::array{all->size(), of(graph::kWorld2d), of(graph::kWorld2dPlanes) + of(graph::kPlanes2d) + of(graph::kLens2dPlane)};
   };
   const auto upright = held(more), both = held(add_planes(*more));
-  EXPECT_EQ(upright[1], 9u);
+  EXPECT_EQ(upright[1], 13u);
   EXPECT_EQ(upright[2], 0u);
-  EXPECT_EQ(both[1], 9u);
+  EXPECT_EQ(both[1], 13u);
   EXPECT_EQ(both[0], upright[0] + both[2]);
 
   // Where they are not, such a frame is refused by name, and the others of its scene are drawn.
@@ -1155,6 +1156,16 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
       for (const auto& n : described->graph->nodes()) kinds.insert(n.kind->id);
     return {described->refusal, kinds};
   };
+  // Quick light lays them otherwise, under a group of its own, so that its frames are never the finished ones.
+  for (const auto on : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    Parts parts;
+    parts.overlay = "coverage2d";
+    const auto upright = add_world(*make_registry(on, parts)), full = add_planes(*upright), quick = add_planes(*upright, true);
+    EXPECT_NE(full->content_hash(), quick->content_hash());
+    auto device = gpu::trace::TraceDevice::running(on);
+    EXPECT_EQ(make_preset("preview", *full, *device)->group(graph::kWorld2dPlanes), "world2d");
+    EXPECT_EQ(make_preset("preview", *quick, *device)->group(graph::kWorld2dPlanes), "world2d.quick");
+  }
   const auto sharp = scene(0), soft = scene(.5), glowing = scene(0, true);
   ASSERT_TRUE(sharp && soft && glowing);
   ASSERT_TRUE(sharp->shows_world(4));
@@ -1433,6 +1444,73 @@ TEST(PackageShutter, AChildOfACopyThatDisappearsNeedsAllTheSteps) {
   ASSERT_TRUE(d) << eval::test::messages(diag);
   ASSERT_TRUE(d->scene3->draw(0).copied);
   EXPECT_EQ(d->scene3->draw(0).copied->below.size(), 8u);
+}
+
+// The lights at every step, worked out without the things that they shine on: a lamp that something carries and that changes, one that
+// flashes between the two moments, a sky that dims and a fill, a picture all round that turns, a lantern whose changing glow the things
+// about it send on. What a frame keeps of them is what the whole description at every step gives.
+TEST_F(PackageTest, TheLightsAloneAreThoseOfTheWholeFrame) {
+  using schema::LightKind;
+  using schema::PropertyId;
+  using eval::test::constant;
+  enum class Case { None, Steady, Flash, Broken, Picture, Lantern };
+  for (const Case of : {Case::None, Case::Steady, Case::Flash, Case::Broken, Case::Picture, Case::Lantern}) {
+    SCOPED_TRACE(int(of));
+    const bool flash = of == Case::Flash;
+    eval::test::Package p;
+    p.t().root = p.frames(10);
+    p.base(p.camera(), PropertyId::Translation, constant({0, 0, 5}));
+    const auto u = p.b.param(0), v = p.b.param(1), late = p.b.time() * 60;
+    p.surface(0, u, v, u * v * p.b.time(), 24);
+    if (of != Case::None) {
+      const auto held = p.group(0);
+      p.tween(held, PropertyId::Translation, p.t().root, constant({0, 0, 0}), constant({3, 1, 2}));
+      const auto carried = p.light(held, LightKind::Ball);
+      p.tween(carried, PropertyId::Power, p.t().root, constant({0}), constant({1000}));
+      p.tween(carried, PropertyId::LightColor, p.t().root, constant({1, .5, .2}), constant({.1, .9, 1}));
+      const auto sun = p.light(0, LightKind::Directional);
+      p.base(sun, PropertyId::Illuminance, flash ? eval::test::expr({(1000 * eval::max(p.b.constant(0), 1 - eval::abs(late - 3.25) * 10)).id}) : constant({100}));
+      if (of == Case::Picture) {
+        const auto sky = p.light(0, LightKind::Environment);
+        p.pkg->composition->nodes[sky]->kind.AsLight()->picture = std::make_unique<schema::ResourceRef>(p.ref(eval::test::half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00))));
+        p.tween(sky, PropertyId::Rotation, p.t().root, constant({0, 0, 0, 1}), constant({0, 0, std::sqrt(.5), std::sqrt(.5)}));
+        p.tween(sky, PropertyId::Illuminance, p.t().root, constant({2}), constant({.5}));
+      } else {
+        p.tween(p.light(0, LightKind::Sky), PropertyId::Illuminance, p.t().root, constant({500}), constant({0}));
+      }
+      if (of == Case::Lantern) {  // a glow is sent on where some light throws shadows
+        const auto lantern = p.mesh(held);
+        p.pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = true;
+        p.tween(lantern, PropertyId::Emission, p.t().root, constant({5, 4, 3}), constant({50, 10, 3}));
+      }
+      p.base(p.light(0, LightKind::Fill), PropertyId::Illuminance, constant({3}));
+      if (of == Case::Broken)  // no number at one step alone, which neither of the two moments is
+        p.base(p.light(0, LightKind::Ball), PropertyId::Power, eval::test::expr({(100 * sqrt(eval::abs(late - 3.21875) - .01)).id}));
+    }
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    scene::Worker worker(scene);
+    for (const std::int64_t frame : {3, 7, 3}) {
+      const auto two = worker.describe(frame, {2, 180}, diag);
+      ASSERT_TRUE(two) << eval::test::messages(diag);
+      const auto alone = worker.lights(*two, frame, {8, 180});
+      if (of == Case::Broken && frame == 3) {
+        EXPECT_FALSE(alone);
+        continue;
+      }
+      const auto every = scene::Worker(scene).describe(frame, {8, 180}, diag);
+      ASSERT_TRUE(alone && every) << eval::test::messages(diag);
+      if (of != Case::None) EXPECT_GE(scene::light_steps(*alone->scene3).value_or(0), 8u);
+      EXPECT_EQ(!!alone->scene3->picture, of == Case::Picture);
+      if (of == Case::Lantern) EXPECT_EQ(alone->scene3->sent.light.values.size(), 8u);
+      ASSERT_EQ(scene::same_lights(*two, *alone), scene::same_lights(*two, *every)) << frame;
+      EXPECT_EQ(scene::same_lights(*two, *alone), !(flash && frame == 3)) << frame;
+      if (scene::same_lights(*two, *alone)) EXPECT_EQ(scene::with_still_light(*two, *alone)->digest, scene::with_still_light(*two, *every)->digest) << frame;
+    }
+  }
 }
 
 // Light that shines between the two moments alone is in neither of their descriptions, nor what stands in its way: a frame that has

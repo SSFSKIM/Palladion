@@ -182,6 +182,12 @@ bool DeliveryWatch::periodic(const DeliveryProgress& p, Clock::time_point now, c
     return true;
 }
 
+std::chrono::seconds processorStallBound() {
+    const char* v = std::getenv("PALLADION_GPU_PROCESSOR_STALL_S");
+    const long s = v ? std::strtol(v, nullptr, 10) : 0;
+    return s > 0 ? std::chrono::seconds(s) : kProcessorStallBound;
+}
+
 bool deliveryLinesAsked() {
     const char* v = std::getenv("PALLADION_GPU_DELIVERY_LINES");
     return v && v[0] == '1' && v[1] == 0;
