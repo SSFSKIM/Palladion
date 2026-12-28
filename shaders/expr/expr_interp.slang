@@ -24,7 +24,7 @@ static const uint kCounters = 8;  // kTapeCounters
 static const uint kJobCount = 0, kJobMode = 1, kJobGridU = 2, kJobGridV = 3, kJobU0 = 4, kJobU1 = 5, kJobV0 = 6,
                   kJobV1 = 7, kJobSurface = 8, kJobLeafStride = 9, kJobOutA = 10, kJobOutB = 11, kJobOutF = 12,
                   kJobOutI = 13;
-static const uint kNoRegion = 0xFFFFFFFFu;
+static const uint kNoRegion = 0xFFFFFFFFu, kModeSteps = 8;
 static const uint kFlagNormalFallback = 1, kFlagDerivative = 2, kFlagPosition = 4, kFlagNormalUndetermined = 8;
 
 // lowering.h TapeOp and ExprOp ids
@@ -396,14 +396,20 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
         gExpr.outw[o + 5u] = asuint(n.z);
     }
 
-    // The index stream: thread (x, y) writes cell (x, y), counter-clockwise seen from N's side.
-    if (grid && surface && gv > 1u && x + 1u < gu && y + 1u < gv) {
+    // The index stream: thread (x, y) writes cell (x, y), counter-clockwise seen from N's side. One for all steps is the first's.
+    const uint shared = gExpr.job[kJobMode] >> kModeSteps;
+    if (grid && surface && gv > 1u && x + 1u < gu && y + 1u < gv && (shared == 0u || step == 0u)) {
         uint cells = (gu - 1u) * (gv - 1u);
         uint c = y * (gu - 1u) + x;
         uint ob = gExpr.job[kJobOutI] + step * cells * 6u + 6u * c;
         uint i00 = i, i10 = i + 1u, i01 = i + gu, i11 = i + gu + 1u;
-        bool p00 = (gExpr.outw[f + i00] & kFlagPosition) != 0u, p10 = (gExpr.outw[f + i10] & kFlagPosition) != 0u;
-        bool p01 = (gExpr.outw[f + i01] & kFlagPosition) != 0u, p11 = (gExpr.outw[f + i11] & kFlagPosition) != 0u;
+        uint f00 = 0u, f10 = 0u, f01 = 0u, f11 = 0u;
+        for (uint s = 0u, at = f; s < max(shared, 1u); ++s, at += count) {
+            f00 |= gExpr.outw[at + i00], f10 |= gExpr.outw[at + i10];
+            f01 |= gExpr.outw[at + i01], f11 |= gExpr.outw[at + i11];
+        }
+        bool p00 = (f00 & kFlagPosition) != 0u, p10 = (f10 & kFlagPosition) != 0u;
+        bool p01 = (f01 & kFlagPosition) != 0u, p11 = (f11 & kFlagPosition) != 0u;
         bool drop0 = p00 || p10 || p11, drop1 = p00 || p11 || p01;
         bool flip = orientation(true) < 0.0;  // the grid's counter-clockwise is clockwise in (u, v)
         gExpr.outw[ob + 0u] = i00;
