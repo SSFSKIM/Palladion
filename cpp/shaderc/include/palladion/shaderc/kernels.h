@@ -8,6 +8,8 @@ namespace palladion::shaderc {
 const char* surface_kernel();
 /// The written point and the wrapper of a painted surface, including its light-place kernel.
 const char* painted_kernel();
+/// After either's name, the kernel that gives first answers and nothing else, which a shader has that may be asked at more than one place.
+inline constexpr char kFirst[] = ".first";
 /// That in which a Matter is a surface: a cut face, or that of a thing carved out of it. As surface_kernel.
 const char* matter_kernel();
 
