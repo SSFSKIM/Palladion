@@ -1842,7 +1842,7 @@ TEST_F(Materials, ANormalMapLiesAlikeWithTheMeshsTangentsAndWithout) {
 TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   namespace st = shapes::testing;
   const auto blobs = std::make_shared<st::Blobs>();
-  const auto dress = [&](const std::string& type) {
+  const auto dress = [&](const std::string& type, double at = .5) {
     return [=](eval::test::Package& s, U, U card) {
       constexpr U kCells = 8;
       st::Mesh mesh = st::grid(kCells, kCells);
@@ -1878,7 +1878,7 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
       of.sample_step = eval::kFlicksPerSecond, of.between = schema::ShapeBetween::Mixed;
       auto& surface = *s.pkg->composition->nodes[card]->kind.AsSurface();
       surface.source.Set(std::move(of));
-      s.base(card, P::SampleTime, constant({.5}));
+      s.base(card, P::SampleTime, constant({at}));
       const U shader = s.shader(At::SurfaceMaterial, type, kLook);
       s.shader_value(shader, "base", {0.2, 0.5, 0.3});
       if (type == "Same") s.shader_value(shader, "metal", {0}), s.shader_value(shader, "rough", {0.6});
@@ -1889,6 +1889,11 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .blobs = blobs}, told));
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .blobs = blobs}, same));
   expect_alike(told, same);
+  // With all the light, too, where the first sample is no longer what is seen: rays' structure of it is refitted from that one.
+  if (!device->facts().rays.enabled) return;
+  Pictures followed;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", 1), .blobs = blobs, .sums = 1}, followed));
+  EXPECT_GT(*std::ranges::max_element(followed.at(0)) - *std::ranges::min_element(followed.at(0)), 60);
 }
 
 // ---- What lets light through -------------------------------------------------------------------------------------------
