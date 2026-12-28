@@ -37,7 +37,7 @@ struct Solid {
   float ior, depth;
   U rank;
   float middle[3], by[3];
-  U pad;
+  U round;  // the solid with whose rays from a lamp its own light goes, by which it is: itself, or the one that it stands in
 };
 static_assert(sizeof(Solid) == 48);
 struct Pair {
@@ -57,7 +57,8 @@ struct Places {
 };
 Places places(const view3d::FrameData&, const Solids&);
 /// The pairs of a lamp and a solid in its light at a step, whose number `most_pairs` bounds.
-std::vector<Pair> pairs_of(const void* frame, U step);
+/// `round`: Solid::round of each.
+std::vector<Pair> pairs_of(const void* frame, U step, std::vector<U>* round = nullptr);
 std::size_t most_pairs(const view3d::FrameData&, const Solids&);
 /// Fills in what `f` has of the frame, puts that after it, and it at `to`.
 void put_frame(const void* frame, ClearFrame f, U step, U light, U width, std::byte* to);
