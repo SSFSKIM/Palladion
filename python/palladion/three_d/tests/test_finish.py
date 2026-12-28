@@ -309,8 +309,13 @@ def test_only_a_lit_picture_takes_the_share_that_a_films_contrast_gives_to_colou
         s.wait(1)
         return s
 
-    ax = P.ThreeDAxes()
-    others = lambda: [s.to_wire() for s in (flat(), flat(contrast=1.3), lit(finish=None), lit(finish=None, contrast=1.3), scene(ax, ax.plot_surface(lambda x, y: P.expr.sin(x) * y)))]  # noqa: E731
+    def page():
+        ax = P.ThreeDAxes()
+        s = scene(ax, ax.plot_surface(lambda x, y: P.expr.sin(x) * y))
+        s.wait(1)
+        return s
+
+    others = lambda: [s.to_wire() for s in (flat(), flat(contrast=1.3), lit(finish=None), lit(finish=None, contrast=1.3), page())]  # noqa: E731
     got, now, one, own = others(), *(finishes(lit(**w), 5)[0][0] for w in ({}, {"contrast_color": 1}, {"contrast_color": .8}))
     monkeypatch.setitem(SETS, "film", {k: v for k, v in SETS["film"].items() if k != "contrast_color"})  # the set before the word
     assert others() == got
