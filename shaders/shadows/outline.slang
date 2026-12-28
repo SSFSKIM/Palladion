@@ -200,7 +200,11 @@ void keepRay(uint lane, uint slot, Ray v) {
     const uint bits = v.given ? kGiven | (v.lit ? kIsLit : 0u) | uint((v.moment + .5) * float(kMoments)) << 2 : 0u, by = 8u * (slot & 3u);
     sampleBits[lane][slot / 4u] = sampleBits[lane][slot / 4u] & ~(255u << by) | bits << by;
 }
-groupshared float sums[64][kSums];
+// Of each subgroup, by its least lane: 8 lanes are the fewest that a machine here has. All of the group's lanes one by one took 16 KB, and
+// what threads share is what a core runs out of first.
+static const uint kWaves = 8u;
+groupshared float sums[kWaves][kSums];
+groupshared uint waves[kWaves];
 groupshared float fitted[kTerms], fittedSum[kSums];
 groupshared uint groupCount, groupLit, groupWrong, groupVeiled;
 
@@ -325,6 +329,10 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     widths = select(met > 0.0, widths / max(met, 1.0), off / max(offMet, 1.0));
     Spot middle = {};
     if (some) middle = spotOf(f, uint2(p), unpackSurface(key, g.s.Load(int3(p, 0)), kFirstSurface));
+    const uint wave = WaveActiveMin(at);
+    if (at < kWaves) waves[at] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (at == wave) waves[wave / 8u] = 1u;
     for (uint j = 0; j < f->lamps; ++j) {
         const CastLamp l = castLamp(f, kMoments / 2u, j);
         Outline o = {};
@@ -435,11 +443,14 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
                 a[kNearSums] += near, a[kNearSums + 1u] += near * q.x, a[kNearSums + 2u] += near * q.y;
                 a[kNearSums + 3u] += near * q.x * q.x, a[kNearSums + 4u] += near * q.x * q.y, a[kNearSums + 5u] += near * q.y * q.y;
             }
-            [ForceUnroll] for (uint c = 0; c < kSums; ++c) sums[at][c] = a[c];
+            [ForceUnroll] for (uint c = 0; c < kSums; c += 4u) {
+                const float4 sum = WaveActiveSum(float4(a[c], c + 1u < kSums ? a[c + 1u] : 0.0, c + 2u < kSums ? a[c + 2u] : 0.0, c + 3u < kSums ? a[c + 3u] : 0.0));
+                if (at == wave) [ForceUnroll] for (uint k = 0; k < 4u; ++k) if (c + k < kSums) sums[wave / 8u][c + k] = sum[k];
+            }
             GroupMemoryBarrierWithGroupSync();
             if (at < kSums) {
                 float sum = 0.0;
-                for (uint k = 0; k < 64u; ++k) sum += sums[k][at];
+                [ForceUnroll] for (uint k = 0; k < kWaves; ++k) if (waves[k] != 0u) sum += sums[k][at];
                 fittedSum[at] = sum;
             }
             GroupMemoryBarrierWithGroupSync();
