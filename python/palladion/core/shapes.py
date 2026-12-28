@@ -320,10 +320,6 @@ def moment(sample: Written) -> dict[str, np.ndarray]:
     return out
 
 
-def spoken_size(n: float) -> str:
-    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB" if n >= 1e6 else f"{n / 1e3:.0f} kB"
-
-
 @dataclass
 class Shape:
     """The record of a surface whose points are data over time: `core.Surface.shape`."""
