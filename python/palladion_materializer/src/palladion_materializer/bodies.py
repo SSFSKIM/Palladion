@@ -82,7 +82,7 @@ def _wave(names: Sequence[str], much: Sequence[float], behind: Sequence[float]) 
 WING = 5
 
 
-def _wings(bones: Bones, how: Mapping[str, float], neck: Sequence[str]) -> tuple[list[str], dict[str, list[str]]]:
+def _wings(how: Mapping[str, float], neck: Sequence[str]) -> tuple[list[str], dict[str, list[str]]]:
     """How it holds its wings when nothing is said, shut, and its words for them. ``how``, in radians and shares: how far its back falls to its tail
     (``slope``), how a shut wing is rolled down onto the flank and turned in to the tail (``roll``, ``yaw``), what is left of its length along the arm and
     across it (``squeeze``, ``short``), and by how much its fan is laid back (``sweep``)."""
@@ -137,12 +137,18 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: M
         places[name.rsplit(" ", 1)[0] + " foothold"] = put("", at(limb["bones"][-1]))
     own = out["own"] = {}
     if wings:
-        out["always"], more = _wings(bones, wings, neck)
+        out["always"], more = _wings(wings, neck)
         own |= more
         span = 2 * max(abs(spots.get(f"{s} wing's tip", at(f"{s} wing 5"))[0] - at("hips")[0]) for s in _SIDES)
         beat = max(_short(0.30 * span ** 0.8, 3), 0.11)  # a large one is slow about it
-        out["goes"] = {"flies": {"opens": "wings open", "with": "in flight", "pace": _short(3.4 * math.sqrt(span), 3),
-                                 "beats": {"flaps": {"seconds": beat}, "wings bent": {"seconds": beat, "after": 0.25, "much": 0.6}}}}
+        flight = {"with": "in flight", "pace": _short(3.4 * math.sqrt(span), 3),
+                  "beats": {"flaps": {"seconds": beat}, "wings bent": {"seconds": beat, "after": 0.25, "much": 0.6}}}
+        if limbs:
+            out["goes"] = {"flies": {"opens": "wings open", **flight}}
+        else:
+            # The word cancels the fold in always. Start at 1 so that 0 still shuts them, and 1 never opens them twice.
+            out["stands"] = {"wings open": 1}
+            out["goes"] = {"flies": True, **flight}
         for s in _SIDES:
             if f"{s} wing's tip" in spots:
                 places[f"{s} wing's tip"] = put(f"{s} wing 5", spots[f"{s} wing's tip"])
@@ -158,6 +164,7 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: M
     if body == "bird" and "left foot" in limbs:
         leg = [at(b) for b in row(bones, "left leg")]
         own["sits"] = [f"hips move.z {_short(-.72 * (leg[0][2] - leg[-1][2]))}"]
+    if body == "bird":
         own["neck out"] = []
         if (k := len(neck)) > 1:
             own["neck out"] = [f"{b} turn.x {_short(v, 3)}" for b, v in zip([*neck, "head"], [.9 / ((k + 1) // 2)] * ((k + 1) // 2) + [-.45 / (k // 2)] * (k // 2) + [-.45])]
@@ -286,6 +293,8 @@ def scaled(card: Mapping[str, Any], by: float) -> dict[str, Any]:
         if lines in out:
             out[lines] = [line(x) for x in out[lines]]
     if flies := out.get("goes", {}).get("flies"):  # as fast as one of that size
+        flight = out["goes"] if flies is True else flies
         slower = math.sqrt(by)
-        out["goes"] = {"flies": {**flies, "pace": _short(flies["pace"] * slower, 3), "beats": {w: {**b, "seconds": _short(b["seconds"] * slower, 3)} for w, b in flies["beats"].items()}}}
+        flight = {**flight, "pace": _short(flight["pace"] * slower, 3), "beats": {w: {**b, "seconds": _short(b["seconds"] * slower, 3)} for w, b in flight["beats"].items()}}
+        out["goes"] = flight if flies is True else {"flies": flight}
     return out

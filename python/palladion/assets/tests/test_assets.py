@@ -94,6 +94,26 @@ def test_the_picture_shows_what_the_skeleton_has_to_find(scene, body, wings, vis
     assert ("gap" in prompt) == ("legs" in visible)
 
 
+def test_a_creature_that_never_lands_is_drawn_in_flight(scene):
+    animal = scene.creature("bat", "a fruit bat", body="songbird", wings=2, lands=False, width=.8)
+    prompt = animal.steps[0].request["spec"]["prompt"]
+    assert "in flight" in prompt and "tucked" in prompt and "gap" not in prompt and "standing" not in prompt
+    assert animal.form["lands"] is False and "cannot land" in str(animal)
+    assert scene.creature("young", "a small one", based_on=animal).form["lands"] is False
+    with pytest.raises(RequestRefused, match="wings=2"):
+        scene.creature("odd", "a bird", body="bird", lands=False, height=.12)
+
+
+def test_asking_only_to_fly_does_not_buy_another_skeleton(scene, home):
+    mesh = home / "animal.glb"
+    mesh.write_bytes(boxes_glb([Box("body", (0, 0, 0), (1, 1, 1))]))
+    how = dict(body="bird", wings=2, width=.5, mesh=mesh)
+    standing = scene.creature("standing", **how)
+    flying = scene.creature("flying", **how, lands=False)
+    assert flying.steps[0].request["asked"] == standing.steps[0].request["asked"]
+    assert flying.request["asked"] != standing.request["asked"]
+
+
 def test_wings_are_asked_for_by_their_number_and_drawn_open(scene):
     dragon = scene.creature("dragon", "a green dragon", body="four-legged", wings=2, height=2)
     picture, *_, thing = [s.request for s in (*dragon.steps, dragon)]

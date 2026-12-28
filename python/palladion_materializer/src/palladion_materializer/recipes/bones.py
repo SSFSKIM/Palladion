@@ -188,7 +188,7 @@ class Tree:
 
 
 # -- which way it looks ----------------------------------------------------------------------------------------
-def facing(tree: Tree, body: str, called: Mapping[str, int], told: float, wings: int = 0) -> float | None:
+def facing(tree: Tree, body: str, called: Mapping[str, int], told: float, wings: int = 0, *, lands: bool = True) -> float | None:
     """By how many degrees to its left a body stands turned from its front, by its bones: its legs hang two and two, and its trunk goes from its hips
     to where the front ones do, whatever its neck, a wing or its tail does. It is named as it would stand turned by every 30 degrees, and
     where that can be done its own bones say what is left. Which of its two ends is the front say its feet, which reach further ahead, its head,
@@ -200,7 +200,7 @@ def facing(tree: Tree, body: str, called: Mapping[str, int], told: float, wings:
             back = _about_up(-by)
             here = Tree(tree.parents, tree.places @ back.T, tree.weights, tree.points @ back.T)
             try:
-                its = person(here, called) if body in bodies.HUMAN_BODIES else creature(here, body, wings)
+                its = person(here, called) if body in bodies.HUMAN_BODIES else creature(here, body, wings, lands=lands)
             except (NotFound, StopIteration, ValueError, IndexError):
                 break
             ahead, agree = _ahead(its)
@@ -409,10 +409,13 @@ def _fingers(tree: Tree, hand: int, side: str, said: dict[int, str]) -> float:
 
 
 # -- creatures ------------------------------------------------------------------------------------------------
-def creature(tree: Tree, body: str, wings: int = 0) -> Named:
+def creature(tree: Tree, body: str, wings: int = 0, *, lands: bool = True) -> Named:
     """The names of ``bodies``, by place. Of wings, as many bones as the rigger gave each (``wings.py`` lays them down anew)."""
     tree = tree.joined().plain()
-    tree, said = _long(tree, body) if body in ("fish", "snake") else _on_legs(tree, body, wings)
+    if wings and not lands:
+        tree, said = _aloft(tree, body)
+    else:
+        tree, said = _long(tree, body) if body in ("fish", "snake") else _on_legs(tree, body, wings)
     order = sorted(said.items(), key=lambda e: (e[1] != "hips", _kind(e[1])))
     return tree.named(said, [n for _, n in order])
 
@@ -430,6 +433,45 @@ def _kind(name: str) -> tuple:
 
 def _foremost(tree: Tree, among: list[int]) -> int:
     return min(among, key=lambda e: tree.places[e, 1])
+
+
+def _aloft(tree: Tree, body: str) -> tuple[Tree, dict[int, str]]:
+    """The cross of the wings and the trunk, without relying on a foot or even a tail. A folded leg, however
+    much of it got bones, has no name: its whole branch goes into what carries it, with its skin."""
+    P, ends = tree.places, tree.ends()
+    # Where the path between the widest ends crosses the middle, even on a tree rooted out in a wing.
+    across = tree.way(min(ends, key=lambda e: P[e, 0]), max(ends, key=lambda e: P[e, 0]))
+    middle = (tree.low[0] + tree.high[0]) / 2
+    centre = min(across, key=lambda b: abs(P[b, 0] - middle))
+    tips = _tips(tree, ends, centre)
+    other = [e for e in ends if e not in tips and not any(_beside(tree, e, t, centre) for t in tips)]
+    if not other:
+        raise NotFound("nothing goes on from its wings to a head")
+    nose = _foremost(tree, other)
+    shoulder = tree.between(*tips, nose)
+    # The breast may carry a separate girdle. Follow the back from the neck to the rump: where the hind
+    # legs branch off if present, else the first bone behind the shoulders. What runs on from there is tail.
+    back = max(other, key=lambda e: P[e, 1])
+    chest = tree.between(nose, shoulder, back) if back != nose else shoulder
+    if chest == nose or P[nose, 1] >= P[chest, 1]:
+        raise NotFound("no head clear ahead of its wings")
+    behind = tree.way(chest, back)[1:]
+    hips = next((b for b in behind if len(tree.kids(b)) + (tree.parents[b] >= 0) >= 3), behind[0] if behind else chest)
+    tree, inner = _from_hips(tree, hips, nose, tips, [])
+    trunk, neck = tree.path(hips, chest), tree.path(chest, nose)
+    return _named_trunk(tree, body, {hips: "hips"}, trunk, neck, set(), inner, tips)
+
+
+def _from_hips(tree: Tree, hips: int, nose: int, tips: Sequence[int], feet: list[list[int]]) -> tuple[Tree, set[int]]:
+    root, P = tree.parents.index(-1), tree.places
+    tree = tree.hung_by(hips)
+    if not tips:
+        return tree, set()
+    neck = tree.path(hips, nose)
+    if tree.parents[root] in (hips, *neck) and any(root in tree.up(e) for e in tips):
+        tree.places[root] = P[root]  # a wing's own first bone begins at the shoulder still
+    inner = _inner(tree, neck, tips, root)
+    return _hung_on(tree, neck, inner, tips, feet), inner
 
 
 def _on_legs(tree: Tree, body: str, wings: int = 0) -> tuple[Tree, dict[int, str]]:
@@ -470,14 +512,7 @@ def _on_legs(tree: Tree, body: str, wings: int = 0) -> tuple[Tree, dict[int, str
         raise NotFound("its hind legs meet nowhere")
     if pairs == 2 and all(tree.between(two[1][k][0], hips, nose) == hips for k in range(2)):
         raise NotFound("all four legs hang from one bone: no back between them")
-    root, inner = tree.parents.index(-1), set()
-    tree = tree.hung_by(hips)
-    if wings:
-        neck = tree.path(hips, nose)
-        if tree.parents[root] in (hips, *neck) and any(root in tree.up(e) for e in tips):
-            tree.places[root] = P[root]  # a wing's own first bone begins at the shoulder still
-        inner = _inner(tree, neck, tips, root)
-        tree = _hung_on(tree, neck, inner, tips, [f for pair in two for f in pair])
+    tree, inner = _from_hips(tree, hips, nose, tips, [f for pair in two for f in pair])
     P = tree.places
     said = {hips: "hips"}
     legs = set()
@@ -511,6 +546,11 @@ def _on_legs(tree: Tree, body: str, wings: int = 0) -> tuple[Tree, dict[int, str
     else:
         rises = next((k for k, b in enumerate(way) if k + 1 < len(way) and _steep(P[way[k + 1]] - P[b])), min(1, len(way) - 1))
         trunk, neck = way[: max(rises, 1) if len(way) > 2 else 0], way[max(rises, 1) if len(way) > 2 else 0:]
+    return _named_trunk(tree, body, said, trunk, neck, legs, inner, tips)
+
+
+def _named_trunk(tree: Tree, body: str, said: dict[int, str], trunk: list[int], neck: list[int], legs: set[int], inner: set[int], tips: Sequence[int]) -> tuple[Tree, dict[int, str]]:
+    P, tall, hips = tree.places, tree.tall, tree.parents.index(-1)
     if not neck:
         raise NotFound("nothing goes on from its back to a head")
     # The head is where ears hang; without ears, where the neck has come to its top and turns forward.
@@ -578,7 +618,7 @@ def _beside(tree: Tree, e: int, tip: int, foot: int) -> bool:
     return bool(abs(tree.places[parts, 0] - (tree.low[0] + tree.high[0]) / 2) > 0.3 * out[-1])
 
 
-def _inner(tree: Tree, neck: list[int], tips: list[int], root: int) -> set[int]:
+def _inner(tree: Tree, neck: list[int], tips: Sequence[int], root: int) -> set[int]:
     """The bones between its trunk and its wings that are neither wing's: a girdle, which both hang from; and where the file has its ``root`` further out in a wing,
     the first one off the trunk, which begins at the spine then and has the skin of the breast. ``neck``: from its hips, where the tree hangs, to its nose."""
     out = set.intersection(*(set(tree.up(e)) for e in tips))
@@ -586,7 +626,7 @@ def _inner(tree: Tree, neck: list[int], tips: list[int], root: int) -> set[int]:
     return out | {b for b in off[-1:] if b != root and any(b in tree.up(e) for e in tips)}
 
 
-def _hung_on(tree: Tree, neck: list[int], inner: set[int], tips: list[int], feet: list[list[int]]) -> Tree:
+def _hung_on(tree: Tree, neck: list[int], inner: set[int], tips: Sequence[int], feet: list[list[int]]) -> Tree:
     """The same with what hangs from its trunk beside a wing (the feathers next to the body, which a rigger gives a bone by itself) on the wing's first bone. It hangs from
     its hips already: in a file that has its root in a wing or behind the trunk these ways go otherwise."""
     P, parents, middle = tree.places, list(tree.parents), (tree.low[0] + tree.high[0]) / 2

@@ -154,6 +154,7 @@
           "type": "array"
         },
         "front": {"const": "-y"},
+        "lands": {"const": false, "description": "Only flies, with two wings; no legs to animate."},
         "limits": {
           "additionalProperties": false,
           "properties": {

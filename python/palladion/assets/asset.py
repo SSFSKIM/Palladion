@@ -46,7 +46,7 @@ class Asset(Step):
     `bound`: whether it is there. `size`: the width, depth and height that it takes, in metres."""
 
     def __init__(self, owner, kind: str, asset_id: str, words: str | None, *, height=None, width=None, depth=None, size=None,
-                 body=None, wings=None, origin=None, front=None, parts=None, places=None, made_of=None, references=(), based_on=None, picture=None,
+                 body=None, wings=None, lands=None, origin=None, front=None, parts=None, places=None, made_of=None, references=(), based_on=None, picture=None,
                  mesh=None, library=None, turned=None, style=None, near=None, limits=None, takes=None, seed=None, tier="draft", attempt_cap=None, made_by=None, unlit=False):
         site = call_site()
         self._called, self._site = asset_id, site
@@ -58,6 +58,8 @@ class Asset(Step):
             if not (isinstance(based_on, Asset) and based_on.kind == kind):
                 self._refuse(f"based_on= is another {kind} that was asked for, not {based_on!r}")
             was = based_on._told
+            if lands is None and wings != 0:
+                lands = was["lands"]
             if height is width is depth is size is None:
                 height, width, depth, size = (was[k] for k in ("height", "width", "depth", "size"))
             if near is limits is None:
@@ -69,7 +71,7 @@ class Asset(Step):
             if isinstance(made_of, Mapping):  # the whole goes by the thing's own name
                 theirs, mine = (n.rsplit("/", 1)[-1] for n in (based_on.asset_id, asset_id))
                 made_of = {mine if k == theirs else k: v for k, v in made_of.items()}
-        self._told = dict(height=height, width=width, depth=depth, size=size, near=near, limits=limits, body=body, wings=wings, origin=origin, front=front,
+        self._told = dict(height=height, width=width, depth=depth, size=size, near=near, limits=limits, body=body, wings=wings, lands=lands, origin=origin, front=front,
                           parts=parts, places=places, made_of=made_of, style=style, made_by=made_by, unlit=unlit)
         self.kind = kind
         brought = None if mesh is library is None else "mesh=" if mesh is not None else "library="
@@ -88,6 +90,8 @@ class Asset(Step):
         elif body is not None:
             self._refuse(f"body= is a creature's; this is a {kind}")
         wings = 2 if wings else 0
+        if lands is not None and (not wings or not isinstance(lands, bool)):
+            self._refuse(f"lands={lands!r}: True or False for a creature with wings=2; False if it only flies")
         if parts and mesh is None and library is None:
             name = parts if isinstance(parts, str) else next(iter(parts))
             self._refuse(f"parts= names {name!r}, and what is made from words or a picture comes as one piece: ask for {name!r} as a thing of "
@@ -109,6 +113,8 @@ class Asset(Step):
             form["card"] = body or "person"
         if wings:
             form["wings"] = wings
+            if lands is False:
+                form["lands"] = False
         references = [self._given(owner, s, "references") for s in
                       ([references] if isinstance(references, (str, os.PathLike, _Generated)) else references)]
         given = {"picture": self._given(owner, picture, "picture"), "mesh": self._given(owner, mesh, "mesh"),
@@ -117,7 +123,11 @@ class Asset(Step):
         if turned is not None:
             stands = {k: v for k, v in stands.items() if k != "faced"} | {"turned": chains.number(turned)}  # told, so not sought
         said = {"kind": kind, "body": body, "words": words, "style": style, "front": front, "references": references, "seed": seed, "library": library, **given, **({"wings": wings} if wings else {})}
-        whole = {**said, "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
+        # Flight alone changes the picture we ask for, but not an author's mesh or picture, or its skeleton.
+        flight = {"lands": False} if lands is False else {}
+        if mesh is picture is None:
+            said.update(flight)
+        whole = {**said, **flight, "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
                  "size": None if size is None else [chains.number(v) for v in size],
                  "origin": origin, "parts": rows, "of": of, "limits": self.limits, "stands": stands, **by}
 
@@ -246,6 +256,8 @@ class Asset(Step):
                 + (f", {_dollars(costs)} at {s.request['spec']['provider']}" if not s.bound and (costs := _price(s)) else "") for s in [*self.steps, self]]
         if costs := sum(_price(s) for s in self.steps if not s.bound):
             rows.append(f"still to be bought: {_dollars(costs)}")
+        if not self.form.get("lands", True):
+            rows.append("flies only; cannot land or walk. To land, leave out lands=False and show the legs apart down to the feet.")
         if self.bound:
             w, d, h = (float(v) * self.scaled for v in self.entry["media"]["extent"])
             room = f"{w:.3g} wide, {d:.3g} deep, {h:.3g} high"

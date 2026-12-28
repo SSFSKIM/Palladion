@@ -187,6 +187,24 @@ def test_nothing_of_one_that_flies_goes_through_the_ground(scene, body):  # noqa
     assert tops["over something"] == pytest.approx(1.6, abs=.01) and tops["over a hill"] > 1.3
 
 
+@pytest.mark.parametrize("body", ["bird", "songbird", "four-legged"])
+def test_a_creature_that_never_lands_banks_and_glides(scene, body):  # noqa: F811
+    it = P.Figure(scene.creature("it", "an animal", body=body, wings=2, lands=False, width=1))
+    assert not it.plain.legs and "sits" not in it.plain.card.own
+    assert np.ptp(it.plain.points[:, 0]) == pytest.approx(1, abs=.02)
+    assert "wings open" in it.plain._controls.has
+    way = P.Walk(it.copy(), to=(2, -3, .8), through=[(0, -1, .4)])._way
+    assert way.far[0][2] == pytest.approx(.8) and way.rows["hips", "tilt"].min() < -.1
+    assert np.ptp(way.rows["word", "flaps"]) > 1 and np.ptp(way.rows["word", "wings bent"]) > .3
+    glide = P.Walk(it.copy(), by=2, much=0, lands=False)._way
+    assert ("word", "flaps") not in glide.rows
+    for how in (dict(lands=True), dict(flies=False)):
+        with pytest.raises(ValueError, match="cannot land"):
+            P.Walk(it.copy(), by=2, **how)
+    scene.add(it)
+    scene.play(P.Walk(it, by=2), P.Act(it, {.5: {"gaze": (1, -2, 1), "wings open": 1}}))
+
+
 def test_it_walks_through_a_scene(scene):  # noqa: F811
     heron = P.Figure(asked(scene, "bird"))
     scene.add(heron)
