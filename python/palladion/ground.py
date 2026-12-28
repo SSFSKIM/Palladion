@@ -160,7 +160,8 @@ class Ground(Surface):
 
     `P.Ground(below=1.6)`: in the world, so far under the scene's camera where it first stands; `above=3` is a ceiling. It is for
     drawings that have a distance: `boy.stand_on(ground, at=(3, 12))` stands 3 to the right of the camera and 12 ahead, `x.lay_on(ground)`
-    lies there in the same numbers. It needs no `scene.add`.
+    lies there in the same numbers. It needs no `scene.add`. What lies there is lit as it lies, `floor.set_light(lamp, casts=boy)`, and his
+    shadow goes over it, up the wall that stands there and over whoever else does.
 
     `ground.wall(y)` is a wall whose foot is drawn at that height, `ground.level(h)` a table so high. Each is where a drawing may stand
     (`girl.stand_on(ground)`), and the form for the light on what is drawn there (`floor.set_light(sun, form=ground, casts=girl)`).
@@ -215,8 +216,8 @@ class Ground(Surface):
 
             return space_of(self, scene)
         if self.below is not None:
-            raise NotImplementedError("P.Ground(below=...) lies in the world, before the scene's camera: light doesn't fall on it yet, and it has no place in a flat "
-                                      "picture. `P.Ground(-2.6, horizon=.9)` is a ground as it is painted")
+            raise NotImplementedError("P.Ground(below=...) lies in the world, before the scene's camera, and has no place in a flat picture: what lies there is "
+                                      "laid there, `floor.lay_flat(below=1.6)`, and then lit. `P.Ground(-2.6, horizon=.9)` is a ground as it is painted")
         return self._space
 
     @property

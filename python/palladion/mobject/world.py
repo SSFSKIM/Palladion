@@ -619,6 +619,7 @@ def place(compiler) -> None:
     for x in layers:
         _write(compiler, x, moves, laid)
     _on_grounds(compiler, layers)
+    compiler.__dict__["_world_layers"] = {id(x.node): x for x in layers if x.node is not None and x.node.world}  # for the light between them
     _refuse_across(root, layers)
     for c in () if world else cameras:
         c._without_layers(root)
@@ -626,7 +627,7 @@ def place(compiler) -> None:
 
 
 def _handles(compiler) -> list:
-    return compiler.__dict__.get("_reached") or compiler._declaring_handles()
+    return [*(compiler.__dict__.get("_reached") or compiler._declaring_handles()), *compiler.__dict__.get("_lamps_there", ())]
 
 
 def _layers(compiler) -> list:
@@ -1238,7 +1239,7 @@ def _one_node(compiler, x: _Layer, entries: list) -> Node:
     for n in nodes:
         for a in _above(n):
             if a.isolate or a.blend != fb.BlendMode.Normal or a.group_part != fb.Part.Content or any(
-                    c.group_part != fb.Part.Content for c in a.children):
+                    c.group_part not in (fb.Part.Content, fb.Part.Source) for c in a.children):  # a source isn't drawn there: the window of a lamp
                 _refuse(f"{_said(x.handle)} is given a distance inside {_name(a)}, which is drawn as one picture and stands at one "
                         "distance: give the whole of it the distance, or take this part out", x.site)
     alone = not any(e.stands == FIXED for e in entries)

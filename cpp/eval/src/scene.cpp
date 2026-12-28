@@ -3827,11 +3827,33 @@ struct SheetSpace {
   std::array<double, 6> m;
   double height, scale;
   const double *plane, *rows;
+  // Of one on a plane of its own, which `m` can't say: the form's space in the sheet's own (Impl::room_in).
+  std::optional<std::array<Vec3d, 4>> room = {};
 };
+/// Whether `sheet` stands on a plane of its own for `user`, both in layers of the world and not in one: then the way the two face counts.
+bool on_its_own(const SceneEvaluator::Impl& e, std::uint32_t user, const PaintPrep::Sheet& sheet) {
+  const S::Composition& comp = *e.pkg->composition();
+  return sheet.apart && e.nodes[user].card == e.nodes[sheet.node].card && layer_holding(comp, user) >= 0 && layer_holding(comp, sheet.node) >= 0;
+}
+
 std::optional<SheetSpace> sheet_space(const SceneEvaluator::Impl& e, const PaintPrep& use, const PaintPrep::Sheet& on,
                                       std::uint32_t user, const StepScene& scene) {
   const auto& marks = scene.node(on.node).geometry.path;
   if (!marks) return std::nullopt;
+  const double* const p = marks->points.data();
+  if (on_its_own(e, user, on)) {
+    const auto room = e.room_in(user, on.node, scene);
+    if (!room) return std::nullopt;
+    const auto& a = use.place;
+    const double high = std::sqrt(std::fabs(a[0] * a[3] - a[1] * a[2]));
+    const auto& [x, y, z, zero] = *room;
+    std::array<Vec3d, 4> form;
+    for (std::size_t k = 0; k < 3; ++k) form[0][k] = a[0] * x[k] + a[1] * y[k], form[1][k] = a[2] * x[k] + a[3] * y[k], form[2][k] = high * z[k], form[3][k] = a[4] * x[k] + a[5] * y[k] + zero[k];
+    const Vec3d n{form[0][1] * form[1][2] - form[0][2] * form[1][1], form[0][2] * form[1][0] - form[0][0] * form[1][2], form[0][0] * form[1][1] - form[0][1] * form[1][0]};
+    const double scale = 1 / std::sqrt(std::hypot(n[0], n[1], n[2]));
+    if (!(scale > 0) || !std::isfinite(scale)) return std::nullopt;
+    return SheetSpace{{}, 0, scale, p + 4 * std::size_t(on.from), p + 4 * std::size_t(on.to), form};
+  }
   const auto in = e.caster_in(on.node, user, under_of(e, user, on.node, on.common, on.apart), scene);
   const auto& a = use.place;
   const double det = a[0] * a[3] - a[1] * a[2];
@@ -3842,7 +3864,6 @@ std::optional<SheetSpace> sheet_space(const SceneEvaluator::Impl& e, const Paint
   }
   const double scale = std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]));
   if (!(scale > 0) || !std::isfinite(scale)) return std::nullopt;
-  const double* p = marks->points.data();
   return SheetSpace{m, in.height / std::sqrt(std::fabs(det)), scale, p + 4 * std::size_t(on.from), p + 4 * std::size_t(on.to)};
 }
 
@@ -3861,7 +3882,17 @@ std::optional<SheetMarks> in_room(const SheetSpace& s, const Standing& body) {
   const auto& m = s.m;
   const double det = m[0] * m[3] - m[1] * m[2];
   SheetMarks a;
-  for (std::size_t j = 0; j < 16; j += 4) {
+  if (s.room)
+    for (std::size_t j = 0; j < 16; j += 4) {
+      // What it is drawn at stays in the sheet's own lengths, of which one is `scale` here.
+      const double* row = j ? s.rows + j - 4 : s.plane;
+      const double by = j ? s.scale : 1;
+      std::array<double, 4> now;
+      for (std::size_t i = 0; i < 4; ++i) now[i] = by * (row[0] * (*s.room)[i][0] + row[1] * (*s.room)[i][1] + row[2] * (*s.room)[i][2] + (i == 3 ? row[3] : 0));
+      for (std::size_t i = 0; i < 3; ++i) a[j + i] = now[i], now[3] += now[i] * body.offset[i];
+      a[j + 3] = now[3] / body.scale;
+    }
+  else for (std::size_t j = 0; j < 16; j += 4) {
     const double* row = j ? s.rows + j - 4 : s.plane;
     const double x = (m[3] * row[0] - m[1] * row[1]) / det, y = (m[0] * row[1] - m[2] * row[0]) / det, z = row[2] / s.scale;
     a[j] = x, a[j + 1] = y, a[j + 2] = z;
@@ -3872,6 +3903,7 @@ std::optional<SheetMarks> in_room(const SheetSpace& s, const Standing& body) {
   if (!(length > 0)) return std::nullopt;
   for (std::size_t j = 0; j < 4; ++j) {
     a[j] /= length;
+    if (s.room) continue;
     const double x = a[j + 4], y = a[j + 8];
     for (std::size_t i = 0; i < 2; ++i) a[j + 4 + 4 * i] = m[i] * x + m[2 + i] * y + m[4 + i] * a[j + 12];
   }
@@ -3956,11 +3988,26 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
     out.marks = scene.node(form).geometry.path;
     if (!out.marks) return std::nullopt;
   }
-  const auto in = e.caster_in(c.node, user, under_of(e, user, c.node, c.common, c.apart), scene);
+  const bool apart = c.stands && on_its_own(e, user, *c.stands);
+  if (apart && lie_apart(*e.pkg->composition(), c.node, c.stands->node)) return std::nullopt;
+  const auto in = apart ? SceneEvaluator::Impl::CasterIn{} : e.caster_in(c.node, user, under_of(e, user, c.node, c.common, c.apart), scene);
+  if (apart) {  // drawn in the coordinates that the sheet's own numbers are in
+    const std::uint32_t space = layout_space(*e.pkg->composition(), c.node);
+    const auto its = affine2(e.relative(scene, c.node, space, {})), on = affine2(e.relative(scene, c.stands->node, space, {}));
+    const double area = on[0] * on[3] - on[1] * on[2];
+    if (!(area != 0)) return std::nullopt;
+    std::array<double, 6> on_its;
+    for (std::size_t k = 0; k < 6; k += 2) {
+      const double x = its[k] - (k == 4 ? on[4] : 0), y = its[k + 1] - (k == 4 ? on[5] : 0);
+      on_its[k] = (on[3] * x - on[2] * y) / area, on_its[k + 1] = (on[0] * y - on[1] * x) / area;
+    }
+    for (std::size_t k = 0; k < 6; k += 2)
+      for (std::size_t r = 0; r < 2; ++r) out.place[k + r] = on_its[r] * own[k] + on_its[2 + r] * own[k + 1] + (k == 4 ? on_its[4 + r] : 0);
+  }
   // Its form's space to its own, to the user's, and back through the paint's place to that of the form it shades.
   const auto &to = use.place, &m = in.place;
   const double det = to[0] * to[3] - to[1] * to[2], shrink = 1 / std::sqrt(std::fabs(det));
-  for (std::size_t k = 0; k < 6; k += 2) {
+  for (std::size_t k = 0; k < 6 && !apart; k += 2) {
     double x = m[0] * own[k] + m[2] * own[k + 1], y = m[1] * own[k] + m[3] * own[k + 1];
     if (k == 4) x += m[4] - to[4], y += m[5] - to[5];
     out.place[k] = (to[3] * x - to[2] * y) / det, out.place[k + 1] = (to[0] * y - to[1] * x) / det;

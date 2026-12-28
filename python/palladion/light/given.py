@@ -2,7 +2,8 @@
 levels gives light to the others there and to who stands there; a picture shines, `P.Lamp(picture=)`; so does the sky, `P.Lamp(sky=)`.
 
 A room is what is lit on one `P.Ground`, and a copy of it is another. It has one WideLight (package.fbs) for all that it lights, and one more for each
-other choice of pictures and skies that some of it is lit by. Its space is that of the drawing as it was lit, moved so that it begins where the eye
+other choice of pictures and skies that some of it is lit by. In a film with depth it is what is painted in one layer: between layers no such light goes, and
+where an author asks for that it is refused by name (`_in_one_layer`). Its space is that of the drawing as it was lit, moved so that it begins where the eye
 looks straight ahead, and lies in one of the room's surfaces: so it goes wherever the room does, and its planes are numbers.
 
 All of it is made once every clip is written and before the rest is left out of a frame that is written alone (`stand`): what is seen at some time is
@@ -28,7 +29,7 @@ from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
 from palladion.rig.reads import as_it_begins
 
-from . import _box, _empty, _goes_with, _paint_of, _seen, _size_of
+from . import _box, _empty, _goes_with, _paint_of, _seen, _size_of, depth
 from . import form as F
 from .ground import STILL, Floor, OnSurface, Sheet, _now, _sheet, _shows, applied, maps_of
 from .lamp import DRAWN_ALONE, ONE_PLACE, Lamp, _linear
@@ -229,10 +230,11 @@ def _rooms(root, floors: list[Floor], there: set) -> dict:
     """The rooms, by the ids of the nodes that are surfaces of them."""
     by: dict = {}
     walls: set = set()
+    of = lambda f: (id(f.surface.ground), id(depth._layer(f.node)))  # noqa: E731  (what stands in another layer of the world is in another picture)
     for f in floors:
-        by.setdefault((id(f.surface.ground), f.node.lit.home), []).append(f)
+        by.setdefault((of(f), f.node.lit.home), []).append(f)
         if not f.surface.is_level and id(f.node) in there:
-            walls.add(id(f.surface.ground))
+            walls.add(of(f))
     at_once: dict = {}
     for (ground, home), some in sorted(((k, v) for k, v in by.items() if k[1] is not None), key=lambda b: (b[0][1].made, _depth(b[0][1]))):
         at_once.setdefault((home.made, ground), []).append((home, some))
@@ -254,7 +256,7 @@ def _rooms(root, floors: list[Floor], there: set) -> dict:
     out: dict = {}
     for some in {id(v): v for v in by.values()}.values():
         ground = some[0].surface.ground
-        closed = ground.closed if ground.closed is not None else CLOSED if id(ground) in walls else 0.0
+        closed = ground.closed if ground.closed is not None else CLOSED if of(some[0]) in walls else 0.0
         room = Room(root, some, ground.space(), closed)
         out |= {id(f.node): room for f in some}
     return out
@@ -493,7 +495,9 @@ def stand(compiler, nodes: list, floors: list[Floor], at: dict, shown: dict, aft
                     warnings.warn(f"P.Lamp(picture=...): nothing is drawn of {lamp.picture!r}, so {_paint._named(node)} has no light of it. "
                                   "Put in it what shines", stacklevel=2)
         lamps = tuple(lamp for lamp in lamps if lamp._kind == "sky" or pictures[id(lamp)])
-        room = room_of.get(id(node)) or _room_of(node, at.get(id(node)), rooms)
+        layer = depth._layer(node)
+        room = room_of.get(id(node)) or _room_of(node, at.get(id(node)), [r for r in rooms if depth._layer(r.floors[0].node) is layer])
+        _in_one_layer(node, layer, lamps, pictures, room)
         if room is None:
             if not lamps:
                 continue
@@ -505,7 +509,24 @@ def stand(compiler, nodes: list, floors: list[Floor], at: dict, shown: dict, aft
     for figure in {id(n.lit.figure): n.lit.figure for n in nodes if "light_gives" in n.__dict__}:
         some = [n for n in nodes if id(n.lit.figure) == figure]
         if not any(isinstance(n.lit.form, OnSurface) for n in some):
-            warnings.warn(f"set_light(gives=...): {_paint._named(some[0])} is lit on no ground, and only what is gives light to a room: `form=P.Ground(...)`", stacklevel=2)
+            why = "lies in the world, and gives no light to what stands there yet" if any(isinstance(n.lit.form, depth.OnPlane) for n in some) else "is lit on no ground"
+            warnings.warn(f"set_light(gives=...): {_paint._named(some[0])} {why}: only what is lit on a painted ground gives light to a room, `form=P.Ground(-2.6, horizon=.9)`", stacklevel=2)
+
+
+def _in_one_layer(node, layer, lamps: tuple, pictures: dict, room: Room | None) -> None:
+    """Refuses the light of a picture or a sky where it would have to go through the world: it is worked out in one picture, whose layer is `layer`."""
+    for lamp in lamps:
+        what = "a sky" if lamp._kind == "sky" else "what a picture shines"
+        if isinstance(node.lit.form, depth.OnPlane) or room is None and layer is not None and any(e.plane != "upright" for e in layer.world):
+            raise SceneInvalid(f"{_paint._named(node)} lies on a plane of the world, and {what} lights only what is painted in one picture yet. Light it by lamps at a place or far "
+                               "away, `P.Lamp(bulb)`, or paint the room as it is seen, `form=P.Ground(-2.6, horizon=.9)`, and give the whole of it one distance", node.site)
+        if lamp._kind == "sky":
+            continue
+        its = {id(v): v for v in map(depth._layer, pictures[id(lamp)])}
+        own = depth._layer(lamp.node)
+        if any(v is not layer for v in its.values()) or own not in (None, layer):
+            raise SceneInvalid(f"{_paint._named(node)} is lit by a picture that is at another distance in the world, `P.Lamp(picture=...)`, and such light goes only through one picture "
+                               "yet: draw both in one group and give that the distance, or light it by a lamp that burns there, `P.Lamp(screen)`", node.site)
 
 
 def _gives_none(room: Room) -> bool:
