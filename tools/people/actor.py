@@ -33,6 +33,7 @@ import paint
 import play
 import relief
 import seen as S
+import sewn
 import wrap as W
 from body import OURS
 from headed import Headed, filled, our_part
@@ -649,6 +650,7 @@ def headed(face, numbers, iris=None, lashes=None, picture=None, log=print, **loo
     keys = play.tuned(P, keys | play.brow_shapes(P) | play.cheek_shapes(P, balls), log)
     p.__dict__["shapes"] = keys
     p.eyes(**dict(dict(iris=np.clip(np.asarray(tone) * .85, 0, 1) if iris is None else iris, size=float(np.arcsin(min(np.sin(angle) * 1.06, .9))) - .60, pupil=pupil), **look))
+    p.look = angle
     man = numbers.get("gender", .5) >= .5
     eye = np.mean([np.ptp((P[c] * w[..., None]).sum(1)[:, 0]) for c, w in (W.our_rims()[s][0] for s in "LR")]) / face.wide
     p.wear("teeth_base").wear("tongue01")
@@ -737,6 +739,8 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
         log(f"the figure's stuffs take the near one's colours, {np.average(np.linalg.norm(off_, axis=1), weights=n_):.0f} away in the mean")
         lab = W._lab(face_colours(M))
         sk.bare = {s: c for s in sk.bare if (c := hands.bare(sk.hands[s], lab, flesh)) is not None}
+    # What is worn is the figure's throughout, collar and all: two pictures of one coat never lie so well on each other that no gap opens between them.
+    worn_ = sewn.Seen({"figure": M}, height).cloth
     from_head, fM = cKDTree(HM.P).query(M.P)[0], of_head(M.P)
     away = np.linalg.norm(M.P - base, axis=1)
     for R in np.arange(.95, .44, -.05) * half:
@@ -804,7 +808,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
             told = np.r_[told, np.zeros(len(M.P) - len(told), int)] + arm.told(M.P, M.W["#on"] == 9, height)
             log(f"the {'left' if s_ == 'L' else 'right'} arm taken off the flank along {a} faces, {b} holes closed")
     for m in (M, HM):
-        m.W = {"#bones": bound.by_surface(m, Q, W.skin_triangles(), D, names, inside, np.clip(told, -1, 1) if m is M else None), "#hair": worn.grown(m, like(m)) if not long_ else like(m), "#skin": fleshy(m), "#on": np.full(len(m.P), -1)}
+        m.W = {"#bones": bound.by_surface(m, Q, W.skin_triangles(), D, names, inside, np.clip(told, -1, 1) if m is M else None), "#hair": worn.grown(m, like(m)) if not long_ else like(m), "#skin": fleshy(m), "#on": np.full(len(m.P), -1), "#cloth": worn_(m) if m is M else 0 * m.P[:, 0]}
         # Clothes at the neck stand on the shoulders: a collar, a tie, a helmet's ring don't stretch when the head goes up.
         necks = [at[n] for n in ("neck01", "neck02", "neck03", "head")]
         go = m.W["#bones"][:, necks] * (.9 * worn.of(m, "M" if m is M else "HM", m.W["#hair"]))[:, None]
@@ -845,8 +849,9 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     to = ((HM.P - NH * (.3 * mm + .4 * np.clip(line, 0, 6 * mm))[:, None])[c] * s[..., None]).sum(1) - M.P
     far = np.linalg.norm(to, axis=1)
     alike = np.einsum("ni,ni->n", (NH[c] * s[..., None]).sum(1), NM) > .3
-    under = (of_line > 0) & (fM < .7) & (M.W["#on"] < 0) & ((fM > -.02) & (far < .02 * height) | (M.W["#skin"] > .5) & (far < .004 * height)) & alike
-    MP = M.P + drawn_over(M, np.where(under[:, None], to, 0), under, under, (of_line <= 0) & (of_line > -.15 * unit) & (fM > -.35) & (M.W["#on"] < 0) & (far < .02 * height))
+    own = M.W["#cloth"] < .5
+    under = own & (of_line > 0) & (fM < .7) & (M.W["#on"] < 0) & ((fM > -.02) & (far < .02 * height) | (M.W["#skin"] > .5) & (far < .004 * height)) & alike
+    MP = M.P + drawn_over(M, np.where(under[:, None], to, 0), under, under, own & (of_line <= 0) & (of_line > -.15 * unit) & (fM > -.35) & (M.W["#on"] < 0) & (far < .02 * height))
     c, s = W.nearest(M.P, TM, HM.P)
     q, n = ((x[c] * s[..., None]).sum(1) for x in (M.P, NM))
     out = ((HM.P - q) * n).sum(1)  # how far it stands out of the body
@@ -861,6 +866,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     # What is worn ends where it was cut, the skin a little further in, under the head's.
     ends = smooth(M, fM - .06 - .18 * np.clip(M.W["#skin"] * 1.5 - .25, 0, 1), 8)
     ends = np.where((of_line < .24 * unit) & (M.W["#skin"] > .5), np.minimum(ends, -.01), ends)
+    ends = np.minimum(ends, .5 - smooth(M, M.W["#cloth"], 2))
     M, ends, off, NM = sliced(M, ends, off, NM)
     body = pieces(M, (ends[M.F[:, :3]].max(1) > 1e-9) & (ends[M.F[:, :3]].min(1) >= 0) | off[M.F].any(1), 60, NM / np.maximum(np.linalg.norm(NM, axis=1, keepdims=True), 1e-9))
     body.P = body.P + lined(body, [HM, h.face], .005 * height, .0024 * height, log)
@@ -948,10 +954,12 @@ def main():
     meshes = one.one(meshes, p.state, sliced, pieces, a.wear, log=say)
     p.lit = [k for k in p.lit if k in meshes]
     was |= {k: (meshes[k].parts, meshes[k].P, S.triangles(meshes[k])[0]) for k in ("face", "figure")}
+    kinds = meshes["figure"].kinds
     if a.much:
         meshes = relief.light(meshes, a.much, log=say)
     for k, (of, *old) in was.items():
         meshes[k].parts = of[0], cloth.told_again(old, of[1], meshes[k])
+    meshes["figure"] = sewn.lined(meshes["figure"], kinds, p.state, say)
     write_figure(a.out, meshes, names, ups, OURS(heads))
     np.savez_compressed(a.out / f"{a.out.name}.under.npz", **p.under)
     p.name = a.out.name

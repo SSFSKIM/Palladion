@@ -23,11 +23,11 @@ from headed import filled, neighbours
 from people import Mesh
 
 NAMES = "background hat hair glasses upper skirt trousers dress belt shoe shoe face leg leg arm arm bag scarf".split()
-KINDS = ("upper", "dress", "skirt", "trousers")
+KINDS = ("upper", "dress", "skirt", "trousers", "shoes")
 #: The author's words for a garment of each kind; the first is what it is called without one.
-WORDS = {"upper": "top shirt blouse coat overcoat raincoat jacket cardigan sweater jumper pullover hoodie tunic waistcoat vest chemise blazer oilskin cape cloak mantle shawl poncho t-shirt mail scrubs",
+WORDS = {"upper": "top shirt blouse coat overcoat raincoat jacket cardigan sweater jumper pullover hoodie tunic waistcoat vest chemise blazer cape cloak mantle shawl poncho t-shirt mail scrubs",
          "dress": "dress gown robe tunic toga nightgown nightshirt kimono smock habit shift", "skirt": "skirt kilt",
-         "trousers": "trousers pants jeans shorts breeches leggings overalls dungarees corduroys knickerbockers"}
+         "trousers": "trousers pants jeans shorts breeches leggings overalls dungarees corduroys knickerbockers", "shoes": "shoes"}
 WHOLE = r"\b(space ?suit|jumpsuit|romper|onesie|boiler ?suit|diving suit|suit of armou?r)\b"  # one garment, whatever the net says
 THICK = .0016  # of a garment, in heights of the figure
 ease = lambda x: (x := np.clip(x, 0, 1)) * x * (3 - 2 * x)  # noqa: E731
@@ -39,16 +39,16 @@ def _net():
 
     o = onnxruntime.SessionOptions()
     o.intra_op_num_threads = 4
-    return onnxruntime.InferenceSession(str(Path(S.MODELS) / "clothes" / "model.onnx"), o)
+    return onnxruntime.InferenceSession(str(Path(S.MODELS) / "schp" / "parsing_atr.onnx"), o)
 
 
 def told(im):
-    """How likely each kind of `NAMES` is, on a grid of 128, in a picture of a person."""
+    """How likely each kind of `NAMES` is, on a grid of 128, in a picture of a person (Self-Correction Human Parsing, MIT)."""
     from PIL import Image
 
-    x = np.asarray(Image.fromarray(im).resize((512, 512), Image.BILINEAR), np.float32) / 255
-    x = ((x - (.485, .456, .406)) / (.229, .224, .225)).astype(np.float32)
-    y = _net().run(None, {_net().get_inputs()[0].name: x.transpose(2, 0, 1)[None]})[0][0]
+    x = np.asarray(Image.fromarray(im).resize((512, 512), Image.BILINEAR), np.float32)[..., ::-1] / 255
+    x = ((x - (.406, .456, .485)) / (.225, .224, .229)).astype(np.float32)
+    y = _net().run(None, {_net().get_inputs()[0].name: x.transpose(2, 0, 1)[None]})[1][0]
     y = np.exp(y - y.max(0))
     return (y / y.sum(0)).transpose(1, 2, 0)
 
@@ -56,23 +56,46 @@ def told(im):
 class Seen:
     """What a figure wears, told from eight sides with all that belongs to it: how much a place is of each of `KINDS`."""
 
-    def __init__(self, meshes, tall):
-        self.views, self.tall = [], tall
+    def __init__(self, meshes, tall, near=None):
+        """`near`: `(middle, wide)` of the head, looked at once more from near."""
+        self.views, self.tall, self.close = [], tall, []
         shown = [meshes[k] for k in ("figure", "head", "face", "eye.L", "eye.R") if k in meshes]
         for turn in range(0, 360, 45):
             v = S.View(shown, (0, 0, .5 * tall), 1.15 * tall, size=1024, turn=turn, light=.35)
             self.views.append((v, told(v.picture)))
+            self.close.append((v, S.parts(v.picture).astype(np.float32)))
+            if near:
+                v = S.View(shown, near[0], 3.2 * near[1], size=1024, turn=turn, light=.35)
+                self.views.append((v, told(v.picture)))
+                self.close.append((v, S.parts(v.picture).astype(np.float32)))
+
+    def cloth(self, m):
+        """How surely each point is worn and not skin or hair, 0 to 1."""
+        a, b = self._votes(m, self.views), self._votes(m, self.close)  # a white beard is a scarf to the one net and hair to the other
+        worn = [i for i, n in enumerate(NAMES) if n in ("upper", "skirt", "trousers", "dress", "belt", "shoe", "scarf", "bag")]
+        share = lambda x, on: x[:, on].sum(1) / np.maximum(x[:, 1:].sum(1), 1e-6)  # noqa: E731
+        out, sure = np.minimum(share(a, worn), 1.5 * share(b, [3, 4])), a[:, 1:].sum(1)
+        dark = sure < .05
+        if dark.any() and not dark.all():  # what no picture shows is what is next to it
+            out[dark] = out[~dark][cKDTree(m.P[~dark]).query(m.P[dark], workers=8)[1]]
+        return np.clip(out, 0, 1)
+
+    @staticmethod
+    def _votes(m, views):
+        N, out = S.normals(m.P, S.triangles(m)[0]), 0
+        for v, p in views:
+            px, cell = v.pixels(m.P), v.size / p.shape[0]
+            i, j = (np.clip((px[:, k] / cell).astype(int), 0, p.shape[0] - 1) for k in (0, 1))
+            a, b = (np.clip(px[:, k].astype(int), 0, v.size - 1) for k in (0, 1))
+            inside = ((px[:, :2] > 0) & (px[:, :2] < v.size)).all(1)
+            w = np.where(inside & (px[:, 2] < v.depth[b * v.size + a] + 4 / v.k), np.clip(-(N @ v.R.T)[:, 1], 0, 1) ** 2, 0)
+            out = out + w[:, None] * p[j, i]
+        return out
 
     def __call__(self, m):
-        N, whole, out = S.normals(m.P, S.triangles(m)[0]), np.zeros((len(m.P), len(NAMES))), np.zeros((len(m.P), len(KINDS)))
-        for v, p in self.views:
-            px = v.pixels(m.P)
-            i, j = (np.clip((px[:, k] / 8).astype(int), 0, 127) for k in (0, 1))
-            a, b = (np.clip(px[:, k].astype(int), 0, 1023) for k in (0, 1))
-            w = np.where(px[:, 2] < v.depth[b * 1024 + a] + 4 / v.k, np.clip(-(N @ v.R.T)[:, 1], 0, 1) ** 2, 0)
-            whole += w[:, None] * p[j, i]
+        whole, out = self._votes(m, self.views), np.zeros((len(m.P), len(KINDS)))
         for k, n in enumerate(NAMES):
-            n = {"scarf": "upper", "bag": "upper", "shoe": "trousers"}.get(n, n)
+            n = {"scarf": "upper", "bag": "upper", "shoe": "shoes"}.get(n, n)
             if n in KINDS:
                 out[:, KINDS.index(n)] += whole[:, k]
         return out
@@ -85,13 +108,13 @@ def settled(p, m, joints, wear, tall, log=print):
     sure, area = p.sum(1), area / area.sum()
     p = p / np.maximum(sure, 1e-6)[:, None]
     seen_ = area * (sure > .05)
-    upper, dress, skirt, _ = share = seen_ @ p / seen_.sum()
+    upper, dress, skirt, legs, _ = share = seen_ @ p / seen_.sum()
     log("the net sees " + ", ".join(f"{x * 100:.0f} % {k}" for x, k in zip(share, KINDS)))
     hip = np.mean([joints[f"upperleg01.{s}"][2] for s in "LR"])
-    trousers = seen_[z > .12 * tall] @ p[z > .12 * tall, 3] > .05  # more than shoes
+    trousers = legs > .05
     if re.search(WHOLE, wear.lower()):
-        p = p.sum(1, keepdims=True) * np.eye(4)[0]
-    elif skirt > .06 and upper > .06 and dress < upper + skirt:
+        p = p.sum(1, keepdims=True) * np.eye(5)[0]
+    elif skirt > .06 and upper > .06 and dress < .5 * (upper + skirt):
         p[:, 2] += p[:, 1] * (z < hip + .05 * tall)
         p[:, 0] += p[:, 1] * (z >= hip + .05 * tall)
         p[:, 1] = 0
@@ -104,7 +127,7 @@ def settled(p, m, joints, wear, tall, log=print):
         if upper < .3 * dress and not words & {"cape", "cloak", "mantle", "shawl", "jacket", "coat", "cardigan", "waistcoat"}:
             p[:, 1] += p[:, 0]
             p[:, 0] = 0
-    return p, sure, [k for k in range(4) if (area * (sure > .05) * (p.argmax(1) == k)).sum() > .02], trousers
+    return p, sure, [k for k in range(5) if (area * (sure > .05) * (p.argmax(1) == k)).sum() > (.02 if k < 4 else .004)], trousers
 
 
 def walked(p, sure, m, lab, pull=.03):
@@ -115,6 +138,20 @@ def walked(p, sure, m, lab, pull=.03):
     A = coo_matrix((np.r_[w, w], (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (n, n)).tocsr()
     L = diags(np.asarray(A.sum(1)).ravel() + pull * sure + 1e-6) - A
     return splu(L.tocsc()).solve(pull * sure[:, None] * p)
+
+
+def by_colour(p, sure, lab, there, many=12):
+    """What the net says of each point, and what it says most of all points of that colour: a cape's front is taken for the tunic it hangs over."""
+    from scipy.cluster.vq import kmeans2
+
+    ok = sure > .05
+    centres, of = kmeans2(lab[ok][::3], many, seed=1, minit="++")
+    of = cKDTree(centres).query(lab)[1]
+    q = np.zeros((many, p.shape[1]))
+    np.add.at(q, of[ok], p[ok] * np.minimum(sure[ok], 1)[:, None])
+    q = (q / np.maximum(q.sum(1, keepdims=True), 1e-6))[of]
+    out = np.where(np.isin(np.arange(p.shape[1]), there), p, 0) * (q + .02) ** 1.5
+    return out / np.maximum(out.sum(1, keepdims=True), 1e-9)
 
 
 def rims(T):
@@ -198,11 +235,11 @@ class Extra:
         return P, T, uv, relief.filled(im.reshape(size, size, 3), on.reshape(size, size)), np.concatenate(self.W), np.concatenate(self.name)
 
 
-def said(wear, kind):
-    """What the author calls the garment of a kind."""
-    words = re.findall(r"[a-z][a-z-]*", wear.lower())
+def said(wear, kind, there=()):
+    """What the author calls the garment of a kind; `there`: the kinds there are, for a tunic over nothing is a dress and one under a cape as well."""
+    words, others = re.findall(r"[a-z][a-z-]*", wear.lower()), " ".join(WORDS[k] for k in there if k != kind).split()
     got = [w for w in words if w in WORDS[kind].split()]
-    return got[0] if got else WORDS[kind].split()[0]
+    return ([w for w in got if w not in others] + got + WORDS[kind].split())[0]
 
 
 class Sewn:
@@ -216,7 +253,7 @@ class Sewn:
 
         lab, tall = W._lab(one.colours(m) / 255), o.tall
         p, sure, there, trousers = settled(net(m), m, o.st["joints"], wear, tall, log)
-        x = walked(p, np.minimum(sure, 1.5), m, lab)
+        x = walked(by_colour(p, sure, lab, there), np.minimum(sure, 1.5), m, lab)
         x /= np.maximum(x.sum(1, keepdims=True), 1e-9)
         A = neighbours(m.F, len(m.P))
         for _ in range(3):
@@ -232,17 +269,17 @@ class Sewn:
         for i, k in enumerate(there):
             if not (of == i).any():
                 continue
-            name = said(wear, KINDS[k]) if trousers or KINDS[k] != "trousers" else "shoes"
+            name = said(wear, KINDS[k], [KINDS[q] for q in there])
             self.pieces.append(Piece(m, of == i, KINDS[k], name if name not in names else KINDS[k]))
             names.add(name)
         self.extra = Extra()
         log("cut into " + ", ".join(f"{p.name} ({len(p.T)} faces)" for p in self.pieces))
         self.X, self.NX = o.X, S.normals(o.X, o.T)
         for p in self.pieces:
+            self._even(p)
             self._mended(p)
         self._layered()
-        walls = [self._walled(p) for p in self.pieces]
-        self.figure = self._joined(walls)
+        self.figure = self._joined()
 
     def up(self, P):
         """How far places stand out from the body's skin, and the skin's normal there."""
@@ -311,8 +348,10 @@ class Sewn:
         hip = np.mean([o.st["joints"][f"upperleg01.{s}"][2] for s in "LR"])
         if under.kind == "trousers":
             part, reach = (o.of("upperleg", "lowerleg", "pelvis", "root", "spine05", "spine04") > .5) & (z < hip + .08 * tall), np.inf
-        elif under.kind == "skirt":
+        elif under.kind == "skirt" or over.kind == "shoes":
             return
+        elif under.kind == "shoes":
+            part, reach = o.of("lowerleg", "foot") > .5, .035 * tall
         else:
             part, reach = (o.of("spine", "clavicle", "breast", "pelvis", "root", "upperarm") > .5) & (z > hip - .02 * tall), .05 * tall if over.kind in ("trousers", "skirt") else np.inf
         q = np.nonzero(part)[0]
@@ -324,10 +363,15 @@ class Sewn:
             h = (v * N[q]).sum(1)
             ok = (np.linalg.norm(v - h[:, None] * N[q], axis=1) < .006 * tall + .35 * np.abs(h)) & (h > -.004 * tall) & (h < most)
             return np.where(ok, h, np.nan)
-        ha, hb, far = height(over, .16 * tall), height(under, .06 * tall), cKDTree(border).query(X[q])[0]
+        ha, hb = height(over, .16 * tall), height(under, .06 * tall)
+        far = cKDTree(border).query(X[q] + N[q] * np.where(np.isfinite(hb), hb, np.where(np.isfinite(ha), ha, 0))[:, None])[0]
         strip = np.isfinite(hb) & (far < .03 * tall)
-        above = z[q] > border[cKDTree(border).query(X[q])[1], 2] - .01 * tall if under.kind == "trousers" else np.isfinite(ha)
-        hidden = ~np.isfinite(hb) & above & (far < reach)
+        if under.kind in ("trousers", "shoes"):  # above its border all of the leg, though a net of places may miss the coat there
+            rise = z[q] - border[cKDTree(border).query(X[q])[1], 2]
+            hidden = (rise > .03 * tall) | (rise > -.01 * tall) & ~np.isfinite(hb)
+        else:
+            hidden = ~np.isfinite(hb) & np.isfinite(ha)
+        hidden &= (far < reach) & ~strip
         if hidden.sum() < 200:
             return
         # Next to the border as wide as what is seen, then nearer to the leg.
@@ -362,70 +406,41 @@ class Sewn:
         d = P[:, 2] - near[:, 2]
         back = np.abs((np.abs(d) + long) % (2 * long) - long)
         there = P.copy()
-        if under.kind == "trousers":
+        if under.kind in ("trousers", "shoes"):
             there[:, 2] = near[:, 2] - np.maximum(back, .008 * tall)
         k = cKDTree(under.P).query(there, 4)[1]
         self.extra.add(P, np.concatenate([F[:, :3], F[:, [0, 2, 3]]]), C[k].mean(1), -1 - used, under.name)
         self.log(f"{under.name} goes on under the {over.name}: {len(F)} faces of ours")
 
-    def _walled(self, p):
-        """A garment's inner wall and the hem that joins it to the outer one: whole where it hangs, a hand's breadth in from its other borders."""
-        tall, T, n = self.tall, p.T, len(p.P)
-        N = relief.unit(self.N[p.used])
-        A = neighbours(np.c_[T, T[:, 2]], n)
-        for _ in range(3):
-            N = relief.unit(.5 * N + .5 * (A @ N))
-        E = rims(T)
-        if not len(E):
-            return np.zeros((0, 3)), np.zeros(0, int), np.zeros((0, 3), int), np.zeros((0, 3), int), np.zeros((0, 3), int)
-        at_rim = cKDTree(p.P[np.unique(E)]).query(p.P)[0] < .055 * tall
-        hangs = np.zeros(n, bool)
-        if p.kind != "trousers":
-            waist = np.mean([self.o.st["joints"][f"upperleg01.{s}"][2] for s in "LR"]) + .06 * tall
-            hangs = (p.P[:, 2] < waist) & (self.o.of("wrist", "finger", "lowerarm")[cKDTree(self.X).query(p.P)[1]] < .3)
-        want = at_rim | hangs
-        # A generator makes some hanging cloth with both its sides: there it has its inner wall.
-        tree = cKDTree(p.P)
-        i = np.nonzero(want)[0]
-        d, k = tree.query(p.P[i], 40, distance_upper_bound=.012 * tall)
-        ok, k = np.isfinite(d), np.minimum(k, n - 1)
-        v = p.P[k] - p.P[i][:, None]
-        behind = ok & (np.einsum("nkj,nkj->nk", N[k], N[i][:, None].repeat(k.shape[1], 1)) < -.5) & (np.einsum("nkj,nj->nk", v, N[i]) < -.5 * d)
-        want[i[behind.any(1)]] = False
-        w = want.astype(float)
-        for _ in range(3):
-            w = .5 * w + .5 * (A @ w)
-        want = w > .5
-        on = want[T].all(1)
-        used, F = np.unique(T[on], return_inverse=True)
-        slot = np.full(n, -1)
-        slot[used] = np.arange(len(used))
-        E = E[(slot[E] >= 0).all(1)]
-        ring = np.concatenate([np.stack([E[:, 1], E[:, 0], n + slot[E[:, 0]]], 1), np.stack([E[:, 1], n + slot[E[:, 0]], n + slot[E[:, 1]]], 1)])
-        self.log(f"{p.name}: an inner wall of {on.sum()} faces, a hem of {len(E)}")
-        return p.P[used] - N[used] * self.thick, used, F.reshape(-1, 3)[:, ::-1], ring, np.nonzero(on)[0]
+    def _even(self, p):
+        """The hems of a garment as smooth lines: teeth and notches of a cut drawn out, the cloth next to them taken along."""
+        A = neighbours(np.c_[p.T, p.T[:, 2]], len(p.P))
+        go, on = np.zeros_like(p.P), np.zeros(len(p.P), bool)
+        for row in loops(p.T):
+            X = p.P[row]
+            step = np.linalg.norm(X - np.roll(X, 1, 0), axis=1)
+            if len(row) < 24 or step.sum() < .1 * self.tall:
+                continue
+            w = np.exp(-(np.arange(-12, 13) * np.median(step) / (.006 * self.tall)) ** 2 / 2)
+            Y = np.stack([np.convolve(np.r_[X[-12:, j], X[:, j], X[:12, j]], w / w.sum(), "valid") for j in range(3)], 1)
+            go[row], on[row] = Y - X, True
+        if on.any():
+            band = ~on & (cKDTree(p.P[on]).query(p.P)[0] < .02 * self.tall)
+            for j in range(3):
+                go[:, j] = filled(np.where(on, go[:, j], 0), band, A)
+            p.P = p.P + go
 
-    def _joined(self, walls):
+    def _joined(self):
         """All of it as one mesh with a part for each garment, its picture beside that of what was made here."""
         m, st = self.m, self.o.st
         names = ["skin", "shoes", "clothes", "inside"]
         P, F, uv, src, part, N, n = [], [], [], [], [], [], 0
-        ankle = max(st["joints"][f"foot.{s}"][2] for s in "LR") + .02 * self.tall
-        for p, (inner, used, G, ring, faces) in zip(self.pieces, walls):
+        for p in self.pieces:
             if p.name not in names:
                 names.append(p.name)
-            own = names.index(p.name)
-            P += [p.P, inner]
-            src += [p.used, p.used[used]]
-            N += [self.N[p.used], -self.N[p.used[used]]]
-            shoe = p.P[p.T].mean(1)[:, 2] < ankle
-            F += [p.T + n, G + n + len(p.P), ring + n]
-            of_edge = np.zeros((len(p.P) + len(inner), 2))
-            of_edge[p.T.ravel()] = p.uv.reshape(-1, 2)
-            of_edge[len(p.P):] = of_edge[used]
-            uv += [p.uv, p.uv[faces][:, ::-1], of_edge[ring]]
-            part += [np.where(shoe & (p.kind == "trousers"), 1, own), np.full(len(G), 3), np.full(len(ring), own)]
-            n += len(p.P) + len(inner)
+            P.append(p.P), src.append(p.used), N.append(self.N[p.used]), F.append(p.T + n), uv.append(p.uv)
+            part.append(np.full(len(p.T), names.index(p.name)))
+            n += len(p.P)
         P, F, uv, src, part, N = map(np.concatenate, (P, F, uv, src, part, N))
         W_ = {k: w[src] for k, w in m.W.items()}
         pictures = dict(m.pictures)
@@ -465,7 +480,7 @@ class Sewn:
                     beside = np.full_like(was, int(np.median(was)))
                 pictures[q] = np.concatenate([was, beside], 1)
         out = Mesh(P, np.c_[F, F[:, 2]], np.concatenate([uv, uv[:, 2:]], 1), W_, {}, m.look, pictures, m.divide)
-        out.normals, out.parts = relief.unit(N), (names, part.astype(np.int32))
+        out.normals, out.parts, out.kinds = relief.unit(N), (names, part.astype(np.int32)), {p.name: p.kind for p in self.pieces}
         return out
 
     def _crumbs(self, T, of, n, least=250):
@@ -514,3 +529,77 @@ def eared(X):
         out.append((row[at - 1], row[at], row[(at + 1) % len(row)]))
         row.pop(at)
     return np.array([*out, tuple(row)])
+
+
+def spread_over(P, T, step):
+    """Places spread evenly over triangles, `step` apart or nearer, and the triangle of each."""
+    a, b, c = (P[T[:, k]] for k in range(3))
+    n = np.maximum(np.ceil(np.max([np.linalg.norm(u - v, axis=1) for u, v in ((a, b), (b, c), (c, a))], 0) / step).astype(int), 1)
+    at, of = [], []
+    for k in np.unique(n):
+        on = np.nonzero(n == k)[0]
+        i, j = np.meshgrid(np.arange(k), np.arange(k), indexing="ij")
+        i, j = i[i + j < k], j[i + j < k]
+        w = np.stack([i + 1 / 3, j + 1 / 3], 1) / k
+        at.append((a[on][:, None] * (1 - w.sum(1))[:, None] + b[on][:, None] * w[:, :1] + c[on][:, None] * w[:, 1:]).reshape(-1, 3)), of.append(np.repeat(on, len(w)))
+    return np.concatenate(at), np.concatenate(of)
+
+
+def lined(m, kinds, st, log=print):
+    """A thinned garment mesh (`m.parts`, by name; `kinds`: of each name) with an inner wall and hems: whole where a garment hangs, a hand's breadth in from
+    its other borders. Made after the thinning: two walls thinned apart come out through each other."""
+    tall, joints, (names, part) = st["height"], st["joints"], m.parts
+    T, uv, thick = m.F[:, :3], m.uv[:, :3], THICK * st["height"]
+    waist = np.mean([joints[f"upperleg01.{s}"][2] for s in "LR"]) + .06 * tall
+    hands = np.array([joints[f"{b}.{s}"] for b in ("wrist", "lowerarm01") for s in "LR"])
+    P, F, U, parts, src, n = [m.P], [T], [uv], [part], [np.arange(len(m.P))], len(m.P)
+    for name, kind in kinds.items():
+        on = part == names.index(name)
+        if not on.any():
+            continue
+        used, G = np.unique(T[on], return_inverse=True)
+        G, X, u = G.reshape(-1, 3), m.P[used], uv[on]
+        A, N = neighbours(np.c_[G, G[:, 2]], len(used)), relief.unit(S.normals(X, G))
+        N = relief.unit(.6 * N + .4 * (A @ N))
+        E = rims(G)
+        want = cKDTree(X[np.unique(E)]).query(X)[0] < .055 * tall if len(E) else np.zeros(len(X), bool)
+        if kind not in ("trousers", "shoes"):
+            want |= (X[:, 2] < waist) & (cKDTree(hands).query(X)[0] > .10 * tall)
+        i = np.nonzero(want)[0]
+        if not len(i):
+            continue
+        at, face = spread_over(X, G, .004 * tall)
+        nf = relief.unit(np.cross(X[G[:, 1]] - X[G[:, 0]], X[G[:, 2]] - X[G[:, 0]]))[face]
+        tree = cKDTree(at)
+        d, k = tree.query(X[i], 60, distance_upper_bound=.016 * tall, workers=8)
+        ok, k = np.isfinite(d), np.minimum(k, len(at) - 1)
+        v = at[k] - X[i][:, None]
+        # A generator makes some hanging cloth with both its sides: there it has its inner wall, and that needs none.
+        behind = ok & (np.einsum("nkj,nj->nk", nf[k], N[i]) < -.5) & (np.einsum("nkj,nj->nk", v, N[i]) < -.5 * d)
+        inner_ = behind.copy()
+        Y = X[i] - N[i] * thick
+        d, k = tree.query(Y, 12, workers=8)
+        up = np.einsum("nkj,nkj->nk", Y[:, None] - at[k], nf[k])
+        out = (up > -.2 * thick) & (d < 2.5 * thick)  # in a fold as narrow as it is thick it would come out
+        want[i[inner_.any(1) | out.any(1)]] = False
+        keep = want[G].all(1)
+        if not keep.any():
+            continue
+        mine, H = np.unique(G[keep], return_inverse=True)
+        slot = np.full(len(X), -1)
+        slot[mine] = np.arange(len(mine))
+        E = E[(slot[E] >= 0).all(1)]
+        at = np.zeros((len(X), 2))
+        at[G.ravel()] = u.reshape(-1, 2)
+        ring = np.concatenate([np.stack([E[:, 1], E[:, 0], E[:, 0]], 1), np.stack([E[:, 1], E[:, 0], E[:, 1]], 1)])
+        inner = np.concatenate([[[0, 0, 1]] * len(E), [[0, 1, 1]] * len(E)]).astype(bool).reshape(-1, 3)
+        P.append(X[mine] - N[mine] * thick), src.append(used[mine])
+        F += [H.reshape(-1, 3)[:, ::-1] + n, np.where(inner, slot[ring] + n, used[ring])]
+        U += [u[keep][:, ::-1], at[ring]]
+        parts += [np.full(keep.sum(), names.index("inside")), np.full(len(ring), names.index(name))]
+        n += len(mine)
+        log(f"{name}: an inner wall of {int(keep.sum())} faces, a hem of {len(E)}")
+    P, F, U, parts, src = map(np.concatenate, (P, F, U, parts, src))
+    out = Mesh(P, np.c_[F, F[:, 2]], np.concatenate([U, U[:, 2:]], 1), {k: w[src] for k, w in m.W.items()}, {k: d[src] for k, d in m.keys.items()}, m.look, m.pictures, m.divide)
+    out.parts = names, parts.astype(np.int32)
+    return out

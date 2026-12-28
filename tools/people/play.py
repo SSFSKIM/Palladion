@@ -63,7 +63,8 @@ def brow_shapes(P):
             X[skin] = np.where((f > .003)[:, None], on - P[skin] + (N[c] * q[..., None]).sum(1) * (out_ * h * f * wa)[:, None], 0)
             return W.THEIRS(X)
         out["browDown" + side] = moved((-.12, -.40), (-.04, -.32), (0, -.14), .03)
-        out["browInnerLift" + side] = moved((0, 1.10), (0, .40), (0, -.06))
+        k = max(1.0, .0155 / (1.10 * h))  # worry has to be read from a chair away: a grown face's brow goes 14 mm at least
+        out["browInnerLift" + side] = moved((0, 1.10 * k), (0, .40 * k), (0, -.06))
         out["browOuterUp" + side] = moved((0, .10), (0, .52), (.03, .44))
         out["browIn" + side] = moved((-.15, -.10), (-.06, 0), (0, 0), .05)
         out["browLevel" + side] = moved((0, -.50), (0, 0), (0, .10))  # for the rest alone: a brow drawn worried made level
@@ -136,6 +137,9 @@ def tuned(P, keys, log=print):
     for s in ("Left", "Right"):
         keys["mouthNarrow" + s] = keys["mouthNarrow" + s] * float(said[1].split()[1])
     log("this face's shapes beside a plain man's: " + ", ".join(said))
+    # Lips rolled outward, as in a pout: there is no such shape, only the one inward; back from that, a fifth of the lips' height.
+    out = -(.5 * (OURS(keys["mouthRollUpper"])) + .6 * OURS(keys["mouthRollLower"]))
+    keys["mouthRollOut"] = W.THEIRS(out * .20 * lips / max(np.linalg.norm(out, axis=1).max(), 1e-5))
     # Shut lips hide both rows of teeth. An open mouth: the lower teeth behind the lip with their tips above it, the tongue behind and under them.
     g = B.base()[2]
     part = lambda n: np.unique(g[f"helper-{n}"][..., 0])  # noqa: E731
@@ -201,10 +205,11 @@ def at_rest(P, balls, look):
         iris, (up, low) = r * np.sin(look), R[s]
         drop = up[10:15, 2].mean() - (c[2] + .62 * iris)  # a fifth of the iris lies under the lid
         out["eyeBlink" + side] = float(np.clip(drop / (up[10:15, 2].mean() - low[10:15, 2].mean()), 0, .34))
-        a, m, _ = (L[list(i)].mean(0) for i in BROWS[side])
+        a, m, b = (L[list(i)].mean(0) for i in BROWS[side])
         wide = np.ptp(np.concatenate(R[s])[:, 0])
         h = np.clip(np.ptp(np.concatenate(R[s])[:, 2]), .42 * wide, .66 * wide)
-        out["browLevel" + side] = float(np.clip((a[2] - m[2] + .10 * wide) / (.5 * h), 0, 1))
+        # Calm is a brow whose inner end stands a little under its middle and no lower than its outer end, or it looks stern.
+        out["browLevel" + side] = float(np.clip((a[2] - max(m[2] - .10 * wide, b[2] + .03 * wide)) / (.5 * h), -1.2, 1))
     for k in ("eyeBlink", "browLevel"):  # alike on both sides, or it winks
         out[k + "Left"] = out[k + "Right"] = (out[k + "Left"] + out[k + "Right"]) / 2
     return out
@@ -215,7 +220,7 @@ def rested(meshes, rest):
     for m in meshes:
         by = {}
         for k, a in rest.items():
-            if a > .01 and k in m.keys:
+            if abs(a) > .01 and k in m.keys:
                 by[k] = a * m.keys[k] + (4 * a * (1 - a) * m.keys[k + ".mid"] if k + ".mid" in m.keys else 0)
         if not by:
             continue

@@ -20,7 +20,10 @@ from headed import finer, neighbours, our_part
 
 LOW, UP = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308], [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308]
 #: The shapes in which the lips stay on each other.
-SHUT = ("mouthSmile", "mouthFrown", "mouthDimple", "mouthStretch", "mouthPress", "mouthLeft", "mouthRight", "mouthPucker", "mouthNarrow", "cheek", "nose", "eye", "brow")
+SHUT = ("mouthSmile", "mouthFrown", "mouthDimple", "mouthStretch", "mouthPress", "mouthLeft", "mouthRight", "mouthPucker", "mouthNarrow", "mouthRollOut", "cheek", "nose", "eye", "brow")
+
+
+ALIKE, SLIDE = -.6, .5  # how squarely two places face each other that shall touch; how firmly they are kept from sliding
 
 
 def _from(X, line):
@@ -53,7 +56,7 @@ def met(plain, T, inner):
         there = (plain[c] * s[..., None]).sum(1)
         v = there - plain[i]
         d = np.linalg.norm(v, axis=1)
-        ok = (d < .034 * wide) & (((N[c] * s[..., None]).sum(1) * N[i]).sum(1) < -.35) & (np.einsum("ni,ni->n", v, N[i]) > .6 * d)
+        ok = (d < .034 * wide) & (((N[c] * s[..., None]).sum(1) * N[i]).sum(1) < ALIKE) & (np.einsum("ni,ni->n", v, N[i]) > .6 * d)
         pairs.append((i[ok], c[ok], s[ok]))
     return far, tuple(np.concatenate(x) for x in zip(*pairs))
 
@@ -62,7 +65,9 @@ def anew(Q, keys, plain, T, A, inner, log=print):
     """The points `Q` of a face and its shapes with lips that meet. `plain`: the same points in our own face; `inner`: which lie behind the lips."""
     far, (i, c, s) = met(plain, T, inner)
     n, wide = len(Q), np.linalg.norm(_marks()[61] - _marks()[291])
-    free = (far < .10) | inner & (far < .45)
+    L = _marks()
+    corner = np.minimum(*(np.linalg.norm(plain - L[i], axis=1) for i in (61, 291))) / wide
+    free = (far < .10 + .06 * np.clip(1 - corner / .25, 0, 1)) | inner & (far < .45)
     free &= np.asarray(A @ free.astype(float)) > .5
     # How our own lips go over into this face's, from the skin round them.
     ring = ~inner & (far > .08) & (far < .30)
@@ -79,19 +84,21 @@ def anew(Q, keys, plain, T, A, inner, log=print):
     K = K[row]
     on = free[i] | free[c].any(1)
     i, c, s = i[on], c[on], s[on]
-    # What lies on the other lip is held to it across, and may slide along it.
-    k, N = np.arange(len(i)), S.normals(laid, T)[i]
+    # What lies on the other lip is held to it across, and may slide along it, but not far: a lip that slides past its corner turns over there.
+    k, N = np.arange(len(i)), S.normals(laid, T)
+    N = N[i] - (N[c] * s[..., None]).sum(1)
+    N /= np.linalg.norm(N, axis=1, keepdims=True)
     C = coo_matrix((np.r_[np.ones(len(i)), -s.ravel()], (np.r_[k, np.repeat(k, 3)], np.r_[i, c.ravel()])), (len(i), n)).tocsr()
     over = -.0025 * wide * size  # so far each goes into the other: two that only touch let a thin line of light through
     weight = 4.0
-    H = vstack([kron(K, identity(3)), weight * hstack([diags(N[:, j]) @ C for j in range(3)]).tocsr()[:, np.arange(3 * n).reshape(3, n).T.ravel()]]).tocsr()
+    H = vstack([kron(K, identity(3)), weight * hstack([diags(N[:, j]) @ C for j in range(3)]).tocsr()[:, np.arange(3 * n).reshape(3, n).T.ravel()], SLIDE * kron(C, identity(3))]).tocsr()
     q3 = (3 * q[:, None] + np.arange(3)).ravel()
     lu = splu((H[:, q3].T @ H[:, q3]).tocsc())
 
     def solved(D, want):
         D = D.copy()
         D[q] = 0
-        r = np.r_[np.zeros(3 * K.shape[0]), weight * want] - H @ D.ravel()
+        r = np.r_[np.zeros(3 * K.shape[0]), weight * want, np.zeros(3 * len(i))] - H @ D.ravel()
         D[q] = lu.solve(np.asarray(H[:, q3].T @ r)).reshape(-1, 3)
         return D
     gap = lambda X: -np.einsum("ni,ni->n", C @ X, N)  # noqa: E731

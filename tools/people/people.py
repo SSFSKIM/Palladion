@@ -296,12 +296,18 @@ class Person:
                 'clear = ["cornea.L", "cornea.R"]', *(["inside = " + json.dumps(list(inside))] if inside else []), 'breath = ["spine02 turn.x -.025", "clavicle.* ~turn.y -.03"]', "", "[body]", 'hips = "root"',
                 'chest = [["spine05", 0.15], ["spine03", 0.25], ["spine02", 0.3], ["spine01", 0.3]]', 'neck = [["neck01", 0.5], ["neck02", 0.5]]', 'head = [["neck01", 0.12], ["neck02", 0.13], ["neck03", 0.15], ["head", 0.6]]',
                 'shoulder = "clavicle.*"', 'arm = "upperarm01.*"', 'forearm = "lowerarm01.*"', 'hand = "wrist.*"', 'leg = "upperleg01.*"', 'shin = "lowerleg01.*"', 'foot = "foot.*"', 'twist = { "lowerarm02.*" = 0.6 }', "",
-                "[eyes]", f'left = {num(["eye.L", *eye])}', f'right = {num(["eye.R", *r_eye])}', "reach = [28, 20, 24]", f"glint = [\"eye.*\", {r * 1.04:.4g}, {r * .10:.4g}]", "", "[fingers]"]
+                "[eyes]", f'left = {num(["eye.L", *eye])}', f'right = {num(["eye.R", *r_eye])}', "reach = [28, 20, 24]", f"glint = [\"eye.*\", {r * 1.04:.4g}, {r * .10:.4g}]", *([f"glint_out = {min(.6 * np.sin(self.look), .45):.3g}"] if hasattr(self, "look") else []), "", "[fingers]"]
         rows += [f'{n} = ["finger{i}-1.*", "finger{i}-2.*", "finger{i}-3.*"]' for i, n in ((2, "index"), (3, "middle"), (4, "ring"), (5, "pinky"), (1, "thumb"))]
         rows += ["", "[places]", f'mouth = {num(["head", 0, front(mouth) - .004, mouth])}', f'chin = {num(["head", 0, front(chin + .012) - .002, chin])}',
                  f'forehead = {num(["head", 0, front(eye[2] + (top - eye[2]) * .5) - .004, eye[2] + (top - eye[2]) * .5])}']
         for s, x in (("left", 1), ("right", -1)):
             rows.append(f'"{s} cheek" = {num(["head", x * eye[0] * 1.35, front(mouth) + .028, (eye[2] + mouth) / 2 - .005])}')
+        head = S[(S[:, 2] < eye[2]) & (S[:, 2] > eye[2] - .04) & (np.abs(S[:, 0]) < .11 * top)]
+        for s, x in (("left", 1), ("right", -1)):  # the rim of the ear, or the hair over it
+            q = head[(head[:, 0] * x).argmax()]
+            rows.append(f'"{s} ear" = {num(["head", q[0] * .94, q[1], q[2]])}')
+        z = (H["neck01"][2] + H["head"][2]) / 2
+        rows.append(f'nape = {num(["neck02", 0, S[(np.abs(S[:, 0]) < .02) & (np.abs(S[:, 2] - z) < .012)][:, 1].max() + .002, z])}')
         rows += [f'chest = {num(["spine01", 0, front(chest) - .006, chest])}', f'belly = {num(["root", 0, front(belly) - .006, belly])}']
         for s, x in (("left", 1), ("right", -1)):
             rows.append(f'"{s} hip" = {num(["root", x * (side(hipz + .06) - .01), H["root"][1] - .02, hipz + .06])}')
@@ -324,7 +330,7 @@ class Person:
             elif stem not in done:
                 done.add(stem)
                 rows.append(f'{stem} = ["key:{stem}* 1"]')
-        rows += ['browInnerLift = ["key:browInnerLift* 1"]', 'mouthNarrow = ["key:mouthNarrow* .6"]', 'browIn = ["key:browIn* 1"]' if "browInLeft" in self.shapes else 'browIn = ["key:browDown* .4"]', 'mouthRollOut = ["key:mouthRollUpper -.5", "key:mouthRollLower -.6"]', ""]
+        rows += ['browInnerLift = ["key:browInnerLift* 1"]', 'mouthNarrow = ["key:mouthNarrow* .6"]', 'browIn = ["key:browIn* 1"]' if "browInLeft" in self.shapes else 'browIn = ["key:browDown* .4"]', 'mouthRollOut = ["key:mouthRollOut 1"]' if "mouthRollOut" in self.shapes else 'mouthRollOut = ["key:mouthRollUpper -.5", "key:mouthRollLower -.6"]', ""]
         return "\n".join(rows)
 
 

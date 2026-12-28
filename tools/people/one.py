@@ -105,28 +105,61 @@ def colours(m):
     return np.stack([np.bincount(T.ravel(), X[:, i], len(m.P)) for i in range(3)], 1) / np.maximum(np.bincount(T.ravel(), minlength=len(m.P)), 1)[:, None]
 
 
+def shown(P, T, hides, size=900):
+    """How many pixels of each triangle one sees from its front and from behind, in pictures from all round. `hides`: `(P, T)` of what stands before them."""
+    Q, F, n = [P], [T], len(P)
+    for p, t in hides:
+        Q.append(p), F.append(t + n)
+        n += len(p)
+    Q, F = np.concatenate(Q), np.concatenate(F)
+    N = np.cross(Q[F[:, 1]] - Q[F[:, 0]], Q[F[:, 2]] - Q[F[:, 0]])
+    front, back = np.zeros(len(F)), np.zeros(len(F))
+    lo, hi = Q.min(0), Q.max(0)
+    for turn in range(0, 360, 30):
+        for up in (0, 40, -40) if turn % 90 == 0 else (0,):
+            a, b = np.radians(turn), np.radians(up)
+            d = np.array([np.sin(a) * np.cos(b), -np.cos(a) * np.cos(b), np.sin(b)])  # to the eye
+            x = np.array([np.cos(a), np.sin(a), 0])
+            y = np.cross(d, x)
+            wide = 1.02 * max(np.ptp(Q @ x), np.ptp(Q @ y))
+            mid = (lo + hi) / 2
+            V = np.stack([(Q - mid) @ x * size / wide + size / 2, (Q - mid) @ y * size / wide + size / 2, -(Q - mid) @ d + 1000.0], 1)
+            t, at, share = _pieces(V, F, size, size)
+            z = (V[F[t], 2] * share).sum(1)
+            o = np.lexsort((z, at))
+            first = t[o[np.r_[True, at[o][1:] != at[o][:-1]]]]
+            many = np.bincount(first, minlength=len(F))
+            to = N @ d > 0
+            front += many * to
+            back += many * ~to
+    return front[:len(T)], back[:len(T)]
+
+
 class Bare:
     """What of the generated meshes is skin, told by their parts as seen from all sides and by their colour."""
 
-    def __init__(self, meshes, flesh, middle, wide, tall):
+    def __init__(self, meshes, flesh, middle, wide, tall, net):
         shown = [m for k, m in meshes.items() if not k.startswith(("cornea", "lashes"))]
         near = [((0, middle[1], middle[2] + .04 * wide), 2.5 * wide, t, 3) for t in (0, 45, -45, 90, -90, 135, -135, 180)]
         self.of = S.Parted(shown, near + [((0, 0, .5 * tall), 1.12 * tall, t, 1) for t in (0, 50, -50, 90, -90, 130, -130, 180)])
-        self.flesh, self.hairs = flesh, None
+        self.flesh, self.hairs, self.net, self.tall = flesh, None, net, tall
 
     def __call__(self, m):
         lab, is_ = W._lab(colours(m) / 255), self.of(m.P, S.normals(m.P, S.triangles(m)[0]))
         if self.hairs is None and (is_[:, 1] > .7).mean() > .03:
             self.hairs = np.median(lab[is_[:, 1] > .7], 0)
-        lit = lab * np.c_[np.ones(len(lab)), np.tile((self.flesh[0] + 16) / (lab[:, :1] + 16), 2)]
+        lit = lab * np.c_[np.ones(len(lab)), np.tile(np.minimum((self.flesh[0] + 16) / (lab[:, :1] + 16), 2.2), 2)]  # black cloth has a colour too, if one lights it enough
         far = np.minimum(np.linalg.norm((lab - self.flesh) / (45, 14, 18), axis=1), np.linalg.norm((lit - self.flesh) / (60, 18, 22), axis=1))
         out = ease((is_[:, 2] - .3) / .3) * ease((1.5 - far) / .4)
         if self.hairs is not None:
             by = lambda c: np.linalg.norm((lab - c) / (38, 13, 16), axis=1)  # noqa: E731
             out *= ease(.5 + (by(self.hairs) - by(self.flesh)) / .4)
-        A = neighbours(m.F, len(m.P))
-        for _ in range(4):
-            out = .5 * out + .5 * (A @ out)
+        self.cloth = self.net.cloth(m)
+        out *= ease((.8 - self.cloth) / .3)  # a net that knows clothes knows better what is none
+        A, T = neighbours(m.F, len(m.P)), S.triangles(m)[0]
+        edge = np.median(np.linalg.norm(m.P[T[:, 0]] - m.P[T[:, 1]], axis=1))
+        for _ in range(int(np.clip(2 * (.0025 * self.tall / edge) ** 2, 4, 30))):  # as far in millimetres on a fine mesh as on a coarse one
+            out, self.cloth = .5 * out + .5 * (A @ out), .5 * self.cloth + .5 * (A @ self.cloth)
         return out, is_
 
 
@@ -167,7 +200,7 @@ def islands(G, uv, P, on, boost, pad=4 / 2048):
 class One:
     """`meshes` and `st`, what `actor.whole` made and knows. `.skin` is the one skin; `.stripped(name)` a generated mesh without what it had of it."""
 
-    def __init__(self, meshes, st, log=print, size=2048, legs=False):
+    def __init__(self, meshes, st, net, log=print, size=2048, legs=False):
         st = dict(st, names=st["names"][:st["D"].shape[1]])  # without a braid's own bones
         self.meshes, self.st, self.log, self.size, self.legs = meshes, st, log, size, legs
         self.tall, face = st["height"], meshes["face"]
@@ -180,8 +213,11 @@ class One:
         self.held = ~self._under_hair(face)
         self.ours[self.at[self.held]] = True
         self.hands = [meshes[k] for k in ("hand.L", "hand.R") if k in meshes]
-        self.bare = Bare({k: m for k, m in meshes.items() if k not in ("neck", "scalp")}, st["flesh"], st["at"][[10, 152]].mean(0), st["wide"], self.tall)
-        self.told = {k: self.bare(meshes[k]) for k in ("head", "figure")}
+        self.bare = Bare({k: m for k, m in meshes.items() if k not in ("neck", "scalp")}, st["flesh"], st["at"][[10, 152]].mean(0), st["wide"], self.tall, net)
+        self.told, self.cloth = {}, {}
+        for k in ("head", "figure"):
+            self.told[k], self.cloth[k] = self.bare(meshes[k]), self.bare.cloth
+        self.cloth["figure"] = 0 * self.cloth["figure"]  # the figure's clothes stay, the near head's go
         ankle = max(st["joints"][f"foot.{s}"][2] for s in "LR") + .008 * self.tall
         self.told["figure"][0][meshes["figure"].P[:, 2] < ankle] = 0  # toes and sandals stay as they are
         self._begun(face)
@@ -189,6 +225,7 @@ class One:
         self._fitted()
         self._kept_in()
         self._seen()
+        self._cleared()
         self._made(face)
 
     def _under_hair(self, face):
@@ -288,9 +325,11 @@ class One:
         T = {k: S.triangles(self.meshes[k])[0] for k in ("head", "figure")}
         self.at_ear = {k: self.by_ear(self.meshes[k].P) for k in T}
         self.skins = [some(self.meshes[k], (self.told[k][0] > .5)[T[k]].all(1)) for k in T] + self.hands
-        self.others = [some(self.meshes[k], (self.told[k][0][T[k]] < .5).any(1)) for k in T]
+        self.others = [some(self.meshes[k], (np.maximum(self.told[k][0], self.cloth[k])[T[k]] < .5).any(1)) for k in T]
         self.skins = [m for m in self.skins if len(m.F) > 60]  # not a crumb
         to, (V, NV), tall, n0 = all_of(self.skins), self._worn(), self.tall, len(self.used)
+        ends = np.concatenate([m.P[np.unique(sewn.rims(S.triangles(m)[0]))] for m in self.hands] or [np.full((1, 3), 1e3)])
+        self.seam = lambda X: ease(1.6 - cKDTree(ends).query(X)[0] / (.007 * tall))  # where a hand of ours was set on an arm neither is right
         tree, free = cKDTree(V), np.nonzero(~self.fixed & ~self.hidden)[0]
         K = identity(n0) - self.AF
         K = kron((K.T @ K).tocsr(), identity(3)).tocsr()
@@ -308,7 +347,7 @@ class One:
             out = np.where(same, np.einsum("nkj,nkj->nk", P[free][:, None] - V[i], NV[i]), -9.0).max(1) + .005 * tall
             inside = ~ok & (d[:, 0] < .05 * tall) & (out > 0) & ~self.ear[free]
             w, go = np.zeros(n0), np.zeros(n0)
-            w[free], go[free] = np.where(ok, 1, np.where(inside, .8, 0)), np.where(ok, up, np.where(inside, -np.minimum(out, .03 * tall), 0))
+            w[free], go[free] = np.where(ok, 1 - self.seam(P[free]), np.where(inside, .8, 0)), np.where(ok, up, np.where(inside, -np.minimum(out, .03 * tall), 0))
             C = w[:, None, None] * (.92 * n[:, :, None] * n[:, None] + .08 * np.eye(3)) + 1e-4 * np.eye(3)
             C = bsr_matrix((C, np.arange(n0), np.arange(n0 + 1))).tocsr()
             b = C @ (self.D + n * go[:, None]).ravel()
@@ -328,6 +367,7 @@ class One:
             up = (v * n[free]).sum(1)
             ok &= np.linalg.norm(v - up[:, None] * n[free], axis=1) < .5 * reach * tall
             val, much = np.zeros(self.n), np.zeros(self.n)
+            ok = ok * (1 - self.seam(self.X[free]))
             val[free], much[free] = np.clip(up, -.003 * tall, .003 * tall) * ok, ok
             for _ in range(k):
                 val, much = .5 * val + .5 * (self.A @ val), .5 * much + .5 * (self.A @ much)
@@ -354,7 +394,7 @@ class One:
             same = np.einsum("nkj,nj->nk", N[i], n[free]) > .3
             out = np.where(same, np.einsum("nkj,nkj->nk", self.X[free][:, None] - P[i], N[i]), -9.0).max(1)
             push = np.zeros(self.n)
-            push[free] = np.where(d[:, 0] < .03 * self.tall, np.clip(out + .0048 * self.tall, 0, .006 * self.tall), 0)
+            push[free] = np.where(d[:, 0] < .03 * self.tall, np.clip(out + .0040 * self.tall, 0, .005 * self.tall), 0)
             for _ in range(3):
                 push = np.maximum(push, .8 * (self.A @ push)) * ~self.ours
             self.X = self.X - n * push[:, None]
@@ -392,6 +432,27 @@ class One:
         inner = np.asarray(self.M @ self.hidden.astype(float)).ravel() > .5
         self.stay = (near[self.G].any(1) | (self.of("head") > .3)[self.G].all(1)) & ~inner[self.G].any(1) & self.use | self.in_face
         self.log(f"{self.stay.mean() * 100:.0f} % of the skin can come to be seen")
+
+    def _cleared(self):
+        """Skin that shows though cloth or hair should lie over it, pressed into a fold there or still outside, is taken away: it was never to be seen."""
+        ok = self.ours | self.on
+        near = cKDTree(self.X[ok]).query(self.X, workers=8)[0] < .006 * self.tall
+        may = (ok | near)[self.G]
+        faces = np.nonzero(self.stay)[0]
+        T = np.concatenate([self.G[faces][:, :3], self.G[faces][:, [0, 2, 3]]])
+        hides = [(m.P, S.triangles(m)[0]) for m in self.others]
+        front, back = shown(self.X, T, hides)
+        n = len(faces)
+        front, back = front[:n] + front[n:], back[:n] + back[n:]
+        inner = np.asarray(self.M @ W._inside()[self.used].astype(float)).ravel()[self.G[faces]].max(1) > .1
+        bad = np.zeros(len(self.G), bool)
+        bad[faces] = ((front > 2) & ~may[faces].any(1) | (back > 2) & ~self.ours[self.G[faces]].all(1)) & ~inner
+        for _ in range(2):
+            p = np.zeros(self.n, bool)
+            p[self.G[bad]] = True
+            bad |= p[self.G].any(1) & ~may.any(1)
+        self.stay &= ~bad
+        self.log(f"{int(bad.sum())} faces of skin that came out taken away")
 
     def _made(self, face):
         G, in_face = self.G, self.in_face
@@ -453,7 +514,7 @@ class One:
             if "relief" in s.pictures:
                 q = S.looked_up(s.pictures["relief"], place) / 127.5 - 1
                 ns = unit(al * q[:, :1] + ov * q[:, 1:2] + ns * np.maximum(q[:, 2:], .15))
-            good = ok & ((ns * n).sum(1) > .5)
+            good = ok & ((ns * n).sum(1) > .5) & (self.seam(X) < .5)
             up[good] = ns[good]
         known = np.isfinite(sure)
         self.log(f"{known.mean() * 100:.0f} % of what isn't the face has the generated skin's colours")
@@ -484,6 +545,18 @@ class One:
             place = np.stack(np.meshgrid((np.arange(half) + .5) / half, (np.arange(len(r)) + .5) / len(r)), -1)
             r[:, :half] = S.looked_up(np.repeat(face.pictures["rough"][..., None], 3, 2), place)[..., 0]
 
+    def _whole(self, m, g, T, least=.0004):
+        """A cut without crumbs: no hole in hair or cloth, and no piece of either left over, that is smaller than so many square metres of a tall man's."""
+        area = np.bincount(T.ravel(), np.repeat(np.linalg.norm(np.cross(m.P[T[:, 1]] - m.P[T[:, 0]], m.P[T[:, 2]] - m.P[T[:, 0]]), axis=1) / 6, 3), len(m.P))
+        E = S.joined(m).tocoo()
+        for sign in (1, -1):
+            on = (g - .5) * sign > 0
+            k = on[E.row] & on[E.col]
+            _, of = connected_components(coo_matrix((np.ones(k.sum()), (E.row[k], E.col[k])), E.shape), directed=False)
+            small = on & (np.bincount(of, area)[of] < least * (self.tall / 1.75) ** 2)
+            g = np.where(small, .5 - .05 * sign, g)
+        return g
+
     def stripped(self, name, sliced, pieces):
         """A generated mesh without its skin: what is grown on it goes down into ours at its border, what is worn ends on it."""
         m, (bare, is_), tall, skin = self.meshes[name], self.told[name], self.tall, self.skin
@@ -493,8 +566,10 @@ class One:
         up = ((m.P - at) * n).sum(1)
         near = np.where(self.at_ear[name], .0035, .008) * tall  # an ear begins where it leaves the head
         g, A = bare * ease((near - np.linalg.norm(m.P - at, axis=1)) / (.4 * near)), neighbours(m.F, len(m.P))
+        g = np.maximum(g, self.cloth[name])
         for _ in range(6):
             g = .5 * g + .5 * (A @ g)
+        g = self._whole(m, g, T)
         normals = getattr(m, "normals", None)
         normals = S.normals(m.P, S.triangles(m)[0]) if normals is None else normals
         m, g, up, n, normals, grown = sliced(m, g - .5, up, n, normals, is_[:, 1])
@@ -502,7 +577,8 @@ class One:
         gone = (g[k].max(1) > 1e-9) & (g[k].min(1) >= 0)
         if rim.any():
             near = ease(1 - cKDTree(m.P[rim]).query(m.P, workers=8)[0] / (.006 * tall)) * (np.abs(up) < .009 * tall)
-            to = -.0012 if name == "head" else sewn.THICK  # hair goes in, a hem lies on the skin with its inner side
+            ankle = max(self.st["joints"][f"foot.{s}"][2] for s in "LR") + .02 * tall
+            to = -.0012 if name == "head" else np.where(m.P[:, 2] < ankle, -.0006, sewn.THICK)  # hair and a foot go in, a hem lies on the skin with its inner side
             m.P = m.P + n * ((np.where(grown > .5, -.0012, to) * tall - up) * near)[:, None]
         left = pieces(m, gone, 40, unit(normals), np.zeros(len(m.P), bool))
         self.log(f"{name}: {int(gone.sum())} faces of skin taken away, {len(left.F)} stay")
@@ -512,9 +588,9 @@ class One:
 def one(meshes, st, sliced, pieces, wear="", log=print):
     """The meshes of a figure with one closed skin, `face`, in the place of face, neck, scalp, hands and all generated skin, and its clothes sewn."""
     meshes["face"] = mouth.shut(meshes["face"], log)
-    net = sewn.Seen(meshes, st["height"])
+    net = sewn.Seen(meshes, st["height"], (st["at"][[10, 152]].mean(0), st["wide"]))
     _, _, there, trousers = sewn.settled(net(meshes["figure"]), meshes["figure"], st["joints"], wear, st["height"])
-    o = One(meshes, st, log, legs=not trousers)
+    o = One(meshes, st, net, log, legs=not trousers)
     out = {k: m for k, m in meshes.items() if k not in ("hand.L", "hand.R", "neck", "scalp")}
     out["face"] = o.skin
     for k in ("head", "figure"):

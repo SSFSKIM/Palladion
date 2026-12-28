@@ -99,14 +99,14 @@ def before(m, P, T, balls, wide):
             m.P[r] += need[:, None] * out
 
 
-def teeth(m, size, drawn=False, tone="#ece5da"):
+def teeth(m, size, drawn=False, tone="#ece1cf"):
     """One even row above and below out of modelled teeth: their picture calmer, and a band along them that closes the dark gaps: behind their fronts,
     or for a drawn face before them, so that it shows as one row with a soft shade where a tooth ends. Returns the band; the upper ones hang a little
     higher, for a mouth that speaks shows less of them than one that grins."""
     im = m.pictures[m.look["picture"]].astype(float)[..., :3] / 255
     most, least = im.max(2), im.min(2)
     white = STEP(((most - least) / np.maximum(most, .02) - .42) / -.16)[..., None] * STEP((most - .16) / .12)[..., None]
-    ivory, gum = hexed(tone), np.array([.66, .33, .33])
+    ivory, gum = hexed(tone), np.array([.54, .25, .22])
     teeth_ = ivory * np.clip(.80 + .26 * most[..., None], 0, 1.05)
     gums = gum * np.clip(im / np.maximum(np.median(im[white[..., 0] < .1], 0), .05), .5, 1.25)
     m.pictures = {**m.pictures, m.look["picture"]: (np.clip(white * teeth_ + (1 - white) * gums, 0, 1) * 255 + .5).astype(np.uint8)}
