@@ -330,3 +330,16 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
 - [x] **Three scenes with moving air, new to `C12-densities`** (2026-12-28; `night_train`, `hangar`, `ridge` in `~/.local/share/c9-standard/air`, each also without its air). Two faults of the air, both taken: a halo that is shown as it is stands as a disc with a hard rim (+34 codes) in air that sends light; with the open shutter of aa544d5ad9 a headlamp's beam beside a pane is burnt out (8.2 RMS against 64 steps, 1.1 before). The next sha is judged on the same scenes.
 - [x] **A film's frame has other colours than its still where a sky that casts nothing is the only light** (2026-12-28, found by `night_train` without its air: lit surfaces up to 8 codes redder through the two views, nine other scenes within .2). With `3d-light` and `C4`. Found by `C4` (2026-12-28): the still is wrong, on main too; without shadows it takes a mirrored sky by the surface's normal, the film by the mirrored direction, as the light page says. The exact frame 41 confirms it (far houses 4 17 39 and 4 16 38; film 4 16 37, still 1 14 37). Mended on `c4/sky-by-side` 8a92240c08 for the 55th: the still is 1.32 RMS from the exact picture, no area more than 2 codes off.
 - [ ] **What the exact renderer draws from the 53rd on:** one head for 2D and 3D, `c9/exact-3d-53`. The 54th has c606aedf88 (cut faces and insides, clear bodies, colour scales, meshes that change over time or bend with a rig, code, views, footage, copies' own numbers, the fill that ends without a step); the 55th gets `c9/exact-3d-55` 88738d8e6d (renderer 43: an author's words under all the light, samples read by curve or straight, meshes with samples on faces of their own). Still refused by name: surfaces that read what a shader makes (the sea), and a posed mesh under copies, a cutter or a body's shader.
+
+## Where it rests, and what comes on restart
+
+The owner paused new work on 2026-12-28. What is in hand is finished; nothing below is begun until the owner says so.
+
+*Still judged, since it is on its way into the 55th:* `3d-light`'s mirrors and sent light (bar: `turning_metal` 17 and `sign_street` 24 with every named area within 8 codes, the wire unbroken, `hub_gear` 1595's ring within 8), the air of `C12-densities` on `night_train`, `hangar` and `ridge`, edges by area on `ripple` 60. *For the 56th:* the curve between samples, on `field_paints` 20, `mends` and `relief`.
+
+*Next, in this order:*
+1. The engine against the exact pictures of three scenes that no head was tuned on: a reading room, a container port, a church window (`exact-3d` draws them).
+2. Fog, cloth and skin of `--light all` against exact pictures; a cut-out and a see-through surface with a shader.
+3. A table of exact against engine for the thirteen shots of `C11`.
+4. A formula surface's outline: the engine draws the author's grid. The piano's strings, nine places round, are a little thin by it; the number of places is to follow from the function and the size on screen (`C12-package-shaders`).
+5. The rest of `C9` (its composite): chunks, imports held against other readers, random pass graphs, the closing scenes on the frozen engine.
