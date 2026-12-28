@@ -497,6 +497,10 @@ class Held:
         for i, (f, h) in enumerate(self.hands, 1):
             if f() is figure and h == hand:
                 return i
+        with membership.one_edit():
+            return self._another(figure, hand)
+
+    def _another(self, figure, hand: str) -> int:
         self.hands.append((weakref.ref(figure), hand))
         n = len(self.hands)
         self.values |= {(n, k, i): ValueTracker(v) for k, vs in self.rest.items() for i, v in enumerate(vs)}

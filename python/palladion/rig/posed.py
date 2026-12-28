@@ -18,7 +18,7 @@ from palladion.mobject import stepping as _stepping
 from palladion.mobject.copying import SHADOW, _copy_value
 from palladion.mobject.handle import Mobject, _guard_edit, is_view, settling
 from palladion.mobject.layer import Layer
-from palladion.mobject.membership import about_to
+from palladion.mobject.membership import about_to, one_edit
 from palladion.mobject.stepping import CALL, TRACING
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
@@ -87,7 +87,7 @@ class Posable(Mobject):
         if TRACING.traces or _IN_CALL and CALL.get() is not None:
             raise NotImplementedError(self._by_values(via))
         if is_view(via):
-            about_to()  # before any of it is said: the values that it makes on the way are edits too, and there it stands as half of the line has it
+            about_to()  # before any of it is said, not at the first value that it makes for it
         else:
             _guard_edit(self._itself)
 
@@ -180,9 +180,10 @@ class Posable(Mobject):
         self._before_edit(self)
         said = self._all_said()
         says = self._placed_whole(says)
-        for c, v in says.items():
-            if self._has(c) and (c in said or isinstance(v, X.Expr) or v != self._at_rest(c)):
-                self._edit(self, c, lambda _, v=v: v)
+        with one_edit():
+            for c, v in says.items():
+                if self._has(c) and (c in said or isinstance(v, X.Expr) or v != self._at_rest(c)):
+                    self._edit(self, c, lambda _, v=v: v)
         return self
 
     def _placed_whole(self, pose: Pose) -> Mapping:
