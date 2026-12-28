@@ -80,7 +80,7 @@ class Liquid(SurfaceHandle):
         k = KINDS[kind]
         for name, v, low, high, says in (("level", level, 0, 1, "from 0, the hollow's bottom, to 1, its brim"), ("litres", litres, 0, math.inf, "a number above 0"),
                                          ("finest", finest, 0, math.inf, "metres, a number above 0"), ("thick", thick, 0, math.inf, "pascal seconds, a number above 0")):
-            if v is not None and (is_expr(v) or isinstance(v, bool) or not (math.isfinite(v) and low < v <= high)):
+            if v is not None and (is_expr(v) or isinstance(v, bool) or not (math.isfinite(v) and (low < v <= high or v == 0 == low and name == "level"))):
                 _refuse(f"P.{what}({name}={v!r}): {says}")
         if is_expr(settle) or not (math.isfinite(settle) and settle >= 0):
             _refuse(f"P.{what}(settle={settle!r}): seconds, a number not below 0")
@@ -91,12 +91,23 @@ class Liquid(SurfaceHandle):
             _refuse(f"P.{what}({fills!r}): what it fills, a solid, a mesh, a model or a group of them, one or a list")
         if not all(isinstance(t, Node) for t in touched):
             _refuse(f"P.{what}(touches={touches!r}): solids and meshes of the scene, one or a list")
-        size = _size(what, things) if finest is None or clear is None else 0.
-        taps, fine = [t for t in things if isinstance(t, Tap)], _FINE
+        if clear is not None:
+            clear = clear_of(clear)
+        elif color is None and material is None and k.clear is not None:
+            clear = Clear(ior=k.clear[0], tint=k.clear[1])
+        deep = clear is not None and clear.after is None and not clear.thin
+        size = _size(what, things) if finest is None or deep else 0.
+        if deep:
+            clear = Clear(clear, after=.6 * size)
+        first, taps, fine = things[0], [t for t in things if isinstance(t, Tap)], _FINE
         if len(taps) == len(things):
             if whole or level is not None or litres is not None:
                 _refuse(f"P.{what}: level=, litres= and whole= say how much of it there is as the scene begins, and all of this comes out of a tap. Name what holds the rest too: [basin, tap]")
             fine = 4  # across the stream
+        if level == 0:  # the vessel alone, for what comes to it
+            if not taps:
+                _refuse(f"P.{what}(level=0): there is nothing of it, and no P.Tap that it comes out of")
+            touched, things = (*touched, *(n for t in things if not isinstance(t, Tap) for n in _nodes(t))), taps
         each = tuple(bakes.Fill(tuple(_nodes(t)), bool(whole), float(litres or 0), 0. if whole or litres else float(.8 if level is None else level)) for t in things if not isinstance(t, Tap))
 
         node = Surface(mesh=(np.zeros(9), np.arange(3, dtype=np.uint32), np.zeros(0)), double_sided=True, casts_shadows=casts_shadows, key=key, type_name=what)
@@ -104,10 +115,6 @@ class Liquid(SurfaceHandle):
         node.sample_time = X.time()
         cell = max(size / (fine * _DRAFT / _FINE if invocation.draft() else fine), _LEAST) if finest is None else float(finest)
         node.liquid = bakes.Liquid(cell=cell, fills=each, weight=k.weight, tension=k.tension, wets=k.wets, thick=k.thick if thick is None else float(thick), settle=float(settle), touches=tuple(touched), taps=tuple(t._vent for t in taps), draft=invocation.draft() and finest is None)
-        if clear is None and color is None and material is None and k.clear is not None:
-            clear = Clear(ior=k.clear[0], tint=k.clear[1], after=.6 * size)
-        elif clear is not None and (clear := clear_of(clear)).after is None and not clear.thin:
-            clear = Clear(clear, after=.6 * size)
         if clear is None and material is None and roughness is ROUGHNESS:
             roughness = k.roughness
         surface_look(node, what, material=material, clear=clear, color=color, default=k.color if k.clear is None else WHITE, metalness=metalness, roughness=roughness, **over)
@@ -115,7 +122,7 @@ class Liquid(SurfaceHandle):
         if opacity is not None:
             node.opacity = opacity
         super().__init__(node)
-        self._filled = things[0]
+        self._filled = first
 
     def get_critical_point(self, direction):
         """Of what it fills, the first of several, wherever that goes: nobody knows where the liquid itself will be."""

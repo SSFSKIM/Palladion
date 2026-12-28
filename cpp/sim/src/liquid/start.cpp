@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
+#include <utility>
 
 namespace palladion::sim::liquid {
 namespace {
@@ -207,23 +208,21 @@ Start start_of(const Liquid& l, const gas::Shapes& shapes, std::span<const gas::
     }
     if (next.empty() && double(taken.size()) < want && f.litres > 0) throw std::runtime_error("a hollow holds " + holds() + " litres and is closed: less has to be asked for");
     for (const Place& p : taken) lower(p, middle(p)[2] - level);
-    // And the air above it, as far as it is asked how far the surface is.
-    std::vector<Place> air;
+    // And the air above it, as far as it is asked how far the surface is, and no further aside: a cup that is nearly full has the whole room above its brim.
+    std::vector<Place> air, next_air;
     for (const Place& p : taken)
       if (middle(p)[2] > level - 2 * e) air.push_back(p);
-    while (!air.empty()) {
-      const Place p = air.back();
-      air.pop_back();
-      for (std::size_t a = 0; a < 3; ++a)
-        for (const std::int32_t by : {-1, 1}) {
-          Place q = p;
-          q[a] += by;
-          const double d = middle(q)[2] - level;
-          if (d < 0 || d > none || out.far.contains(q) || walls.far(middle(q)) <= 0 || walls.parted(middle(p), middle(q))) continue;
-          if (out.far.size() > most) break;
-          lower(q, d), air.push_back(q);
-        }
-    }
+    for (int far = 0; far < 2 * int(std::ceil(none / e)) && !air.empty(); ++far, air = std::exchange(next_air, {}))
+      for (const Place& p : air)
+        for (std::size_t a = 0; a < 3; ++a)
+          for (const std::int32_t by : {-1, 1}) {
+            Place q = p;
+            q[a] += by;
+            const double d = middle(q)[2] - level;
+            if (d < 0 || d > none || out.far.contains(q) || walls.far(middle(q)) <= 0 || walls.parted(middle(p), middle(q))) continue;
+            if (out.far.size() > most) break;
+            lower(q, d), next_air.push_back(q);
+          }
   }
   std::vector<Place> all;
   for (const auto& [p, d] : out.far)

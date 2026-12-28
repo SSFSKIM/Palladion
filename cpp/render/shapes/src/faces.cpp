@@ -50,7 +50,7 @@ class Loader final : public loop::ResidentLoader {
   Loader(regions::ResourceFn resources, std::shared_ptr<const ir::Blobs> blobs) : resources_(std::move(resources)), blobs_(std::move(blobs)) {}
   loop::ResidentLayout measure(const ir::Hash& id) const override {
     U normals;
-    const Bytes from = bytes(id);
+    const Bytes from = bytes(id, false);
     const Faces f = measured(mesh_in(from.view, id), normals);
     loop::ResidentLayout out;
     out.bytes = 4ull * f.words;
@@ -60,7 +60,7 @@ class Loader final : public loop::ResidentLoader {
     return out;
   }
   void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
-    const Bytes from = bytes(id);
+    const Bytes from = bytes(id, true);  // what is kept from here on is what its name says
     const schema::ShapeMesh& m = *flatbuffers::GetRoot<schema::ShapeMesh>(from.view.data());  // measure() has looked at it
     U normals;
     const Faces f = measured(m, normals);
@@ -97,10 +97,10 @@ class Loader final : public loop::ResidentLoader {
     std::span<const std::uint8_t> view;
     std::optional<ir::Blobs::Held> held;
   };
-  Bytes bytes(const ir::Hash& id) const {
+  Bytes bytes(const ir::Hash& id, bool whole) const {
     Bytes out;
     if (resources_) out.view = resources_(id);
-    if (out.view.empty() && blobs_) out.held = blobs_->open(id, false), out.view = out.held->bytes;
+    if (out.view.empty() && blobs_) out.held = blobs_->open(id, whole), out.view = out.held->bytes;
     return out;
   }
   const regions::ResourceFn resources_;

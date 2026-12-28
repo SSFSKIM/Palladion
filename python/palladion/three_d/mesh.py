@@ -252,11 +252,11 @@ def _with_faces(what: str, moments):
         if not isinstance(pair, (tuple, list)) or len(pair) != 2:
             shapes.refuse(f"{what}: moment {k} is no pair (points, faces)")
         points, faces = pair
-        if len(faces) == 0:  # nothing is there: a triangle without a size
+        if nothing := len(faces) == 0:  # a triangle without a size, which no rule finds normals for
             faces = [(0, 1, 2)]
-            points = {n: np.tile((0., 0., float(n == "normal")), (3, 1)) if n in _OWN else np.zeros(3) for n in (points if isinstance(points, dict) else ("place",))}
+            points = {n: np.tile((0., 0., float(n == "normal")), (3, 1)) if n in _OWN else np.zeros(3) for n in dict.fromkeys((*(points if isinstance(points, dict) else ("place",)), "normal"))}
         m = _moment(what, k, points)
-        yield {**m, "faces": triangles(faces, len(m["place"]))}
+        yield {**m, "faces": triangles(faces, len(m["place"])), "nothing": nothing}
 
 
 def _moments(what: str, samples):

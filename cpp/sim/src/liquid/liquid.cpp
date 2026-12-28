@@ -322,7 +322,7 @@ struct Room {
   std::uint32_t points = 1000, sides = 1000;                    // of what is drawn; sides by twos
   bool thick = false;                                           // its parts drag on each other
   std::uint32_t floats = 0;                                     // things that it moves
-  std::uint32_t ties() const { return flows * std::min(floats, 8u); }
+  std::uint32_t ties() const { return flows * floats; }  // each brick with each of them: none is left out
 };
 std::uint64_t words_of(std::uint32_t a, const Room& r) {
   const std::uint64_t f = r.flows, p = r.pool, n = r.particles, t = r.table;
@@ -400,8 +400,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     // Where something doesn't go on as it went, what hangs on the walls is made anew, as after a state that was kept.
     if (now.poses.size() != given_.poses.size() || !std::ranges::equal(now.poses, given_.poses, [](const GasPose& a, const GasPose& b) { return a.at0 == b.at1 && a.rate0 == b.rate1; })) ready_ = false;
     given_ = std::move(now);
-    if (given_.poses.size() != f_.from) throw std::runtime_error("a liquid's step was given not a pose for each shape");
-    if (given_.flows.size() != f_.l.taps.size()) throw std::runtime_error("a liquid's step was given not a flow for each tap");
+    whole(given_);
     if (now_.size() != f_.l.floats.size()) throw std::runtime_error("a liquid was told not where each thing is that it moves");
     if (goes_.empty()) lie(now_);
     const auto near = [](const auto& a, const auto& b) { return std::ranges::equal(a, b, [](double x, double y) { return std::abs(x - y) < 1e-5; }); };
@@ -417,9 +416,9 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     const double left = T - t_, wall = fastest_wall(t_), fast = std::max(fastest_, fastest_flow());
     double want = kLongest;
     if (f_.l.tension > 0) want = std::min(want, kRipple * std::max(std::sqrt(f_.l.weight * h() * h() * h() / f_.l.tension), f_.l.thick * h() / f_.l.tension));
-    for (int i = 0; i < 3; ++i) want = std::min(want, cfl() * h() / std::max(fast + given_.gravity * want + wall, .05));
+    for (int i = 0; i < 3; ++i) want = std::min(want, cfl() * h() / std::max(fast + pull() * want + wall, .05));
     dt_ = left / std::ceil(left / want - 1e-9);
-    parts_ = std::clamp(std::uint32_t(std::ceil((fast + given_.gravity * dt_ + wall) * dt_ / (kPart * h()))), 1u, kMostParts);
+    parts_ = std::clamp(std::uint32_t(std::ceil((fast + pull() * dt_ + wall) * dt_ / (kPart * h()))), 1u, kMostParts);
     return dt_;
   }
   std::vector<LiquidPushed> press(const std::vector<LiquidAfloat>& now) override {
@@ -441,7 +440,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     goes_ = then;
     if (n_ == 0) {
       stood_ = then;
-      if (const std::vector<Particle> come = pour(t_); !come.empty()) put(come, {}), fastest_ = fastest_flow(), again();
+      if (const std::vector<Particle> come = pour(t_); !come.empty()) put(come, {}), fastest_ = fastest_flow(), again(t_ + dt_);
       t_ += dt_;
       return;
     }
@@ -534,11 +533,10 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
       if (i >= marks.size()) throw std::runtime_error("no state of this liquid");
       marks[i] = 1;
     }
-    make_room({n_, std::max(head.flows * 5 / 4, 2048u), std::max(head.flows * 3 / 2, 3072u), lay_.table() * 5 / 4, room_.points, room_.sides});
+    make_room({n_, std::max(head.flows * 5 / 4, 2048u), std::max(head.flows * 3 / 2, 3072u), lay_.table() * 5 / 4, room_.points, room_.sides}, false);
     send(P0, 0, {at, std::uint64_t(n_) * 64});
-    send(Table0, 0, raw(marks));
-    use();
-    slots();
+    slots([&] { send(Table0, 0, raw(marks)); });  // again where there was too little room
+    if (lay_.flows != head.flows) throw std::runtime_error("no state of this liquid");
     send(Phi0, 0, {at + std::uint64_t(n_) * 64 + bricks.size() * sizeof(Brick), std::uint64_t(head.flows) * 2048});
   }
   Measures measures() const override { return measures_; }
@@ -562,9 +560,14 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
   }
 
  private:
+  void whole(const LiquidGiven& g) const {
+    if (g.poses.size() != f_.from) throw std::runtime_error("a liquid's step was given not a pose for each shape");
+    if (g.flows.size() != f_.l.taps.size()) throw std::runtime_error("a liquid's step was given not a flow for each tap");
+  }
   // So that there is a state on the card: as it begins, or as it was kept.
   void stand() {
     if (given_.poses.empty() && given_.flows.empty()) given_ = first_;
+    whole(given_);
     if (!begun_) start();
     if (!ready_ && n_ > 0) again();
   }
@@ -577,6 +580,8 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
   bool ropes() const { return f_.l.thick > f_.l.weight * h(); }  // liquid_scene.slang's
   double cfl() const { return ropes() ? kCflThick : kCfl; }
   double sheet() const { return .3 * h(); }
+  double pull() const { return std::abs(given_.gravity); }  // whichever way
+  double reach() const { return (fastest_ * 1.5 + pull() * dt_ + .1) * dt_ / h() + 2 * cfl(); }  // cells that what is there may be beyond its bounds after a step
 
   // ---- What the card is told -----------------------------------------------------------------------------------------
   void run(const Pipe& k, Push p, std::uint64_t n, bool turns = false) {
@@ -615,7 +620,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     s.half = half_, s.levels = lay_.levels, s.particles = n_, s.most = room_.particles, s.pool = room_.pool, s.flows = lay_.flows, s.was = was_.flows;
     s.shape_n = std::uint32_t(f_.shapes.size()), s.solids = f_.solids, s.steps = parts_;
     s.h = float(h()), s.dt = float(dt_), s.sheet = float(sheet()), s.ppc = 8;
-    const double fast = 1.5 * fastest_ + given_.gravity * dt_ + .1;
+    const double fast = 1.5 * fastest_ + pull() * dt_ + .1;
     s.to_int = float(kOne / fast), s.to_speed = float(fast);
     s.gravity = float(given_.gravity), s.middle = float(.5 * (low_[2] + high_[2]) * h()), s.sigma = float(f_.l.tension / f_.l.weight), s.wets = float(f_.l.wets), s.drag = float(f_.l.thick / f_.l.weight), s.dense = float(ropes() ? kDenseThick : kDense), s.cfl = float(cfl()), s.turn = turn_, s.low = least_, s.high = most_;
     s.float_n = std::uint32_t(f_.l.floats.size()), s.floating = f_.floating, s.skin_n = f_.skin;
@@ -639,11 +644,11 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
   }
 
   // Room for so much. What was there goes over through this machine's memory: it happens seldom.
-  void make_room(Room r) {
+  void make_room(Room r, bool keeps = true) {
     r.thick = f_.l.thick > 0, r.floats = std::uint32_t(f_.l.floats.size());
     if (r.pool > f_.l.bricks * 2) throw std::runtime_error("the liquid is spread over more than " + std::to_string(f_.l.bricks) + " bricks of 64 cells: make its cells longer, or take less of it");
     std::vector<Bytes> old(kArrays);
-    if (card_)
+    if (card_ && keeps)
       for (std::uint32_t a = 0; a < kArrays; ++a) {
         old[a].resize(words_of(a, room_) * 4);
         back(a, 0, old[a].size(), old[a].data());
@@ -763,6 +768,13 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     for (std::size_t a = 0; a < 3; ++a) org[a] = (low[a] - by) >> 2, dims[a] = std::uint32_t(((high[a] + by) >> 2) - org[a] + 1);
     return laid(org, dims);
   }
+  // Whether the region goes a brick beyond all particles that there are.
+  bool holds() const {
+    if (n_ == 0 || gone_ == n_) return true;
+    for (std::size_t a = 0; a < 3; ++a)
+      if ((low_[a] >> 2) <= lay_.org[a] || (high_[a] >> 2) >= lay_.org[a] + std::int32_t(lay_.dims[0][a]) - 1) return false;
+    return true;
+  }
   void sum(std::uint32_t what, std::uint32_t n) {
     run(k_.sum_blocks, {.a = what, .b = n}, (n + 1023) / 1024);
     run(k_.sum_tops, {.a = what, .b = n}, 1);
@@ -787,6 +799,10 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
       std::array<std::uint32_t, 32> count;
       std::memcpy(count.data(), b.data(), 128);
       told(count);
+      if (!holds()) {  // something went further than was reckoned with: the region is laid about all of it
+        lay_ = about(low_, high_, 2 * cfl());
+        continue;
+      }
       for (std::uint32_t l = 0; l < 12; ++l) lay_.start[l] = count[8 + std::min(l, lay_.levels)];
       lay_.flows = lay_.start[1];
       const std::uint32_t all = lay_.start[lay_.levels];
@@ -893,8 +909,9 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
       for (std::uint32_t l = 0; l < top; ++l) run(k_.relax, {.a = l, .b = 0, .c = l == 0 && i > 0}, bricks_on(l)), run(k_.down, {.a = l}, bricks_on(l));
       run(k_.bottom, {.a = top, .c = top == 0 && i > 0}, 1);
       for (std::uint32_t l = top; l-- > 0;) run(k_.relax, {.a = l, .b = 1}, bricks_on(l));
-      if (!stood_.empty() && turn < kTurns) tell(0);
-      run(k_.apply, {.a = turn}, f), all(i > 0 ? 1 : (goes_on ? 5 : 0) + (last ? 0 : 8));
+      const bool moves = !stood_.empty() && turn < kTurns;  // what crowds goes apart about things that stand
+      if (moves) tell(0);
+      run(k_.apply, {.a = turn, .b = moves}, f), all(i > 0 ? 1 : (goes_on ? 5 : 0) + (last ? 0 : 8));
     });
     likely_[turn] = std::clamp(rounds_ + 1, 3u, 30u);
     measures_.touching = std::max(measures_.touching, rounds_);
@@ -978,7 +995,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     add(pour(t));
     // Into the other half: bricks about where they are now.
     was_ = lay_, half_ ^= 1;
-    lay_ = about(low_, high_, (fastest_ * 1.5 + given_.gravity * dt_ + .1) * dt_ / h() + 2 * cfl());
+    lay_ = about(low_, high_, reach());
     slots([&] { mark(); });
   }
   // The surface follows; then what crowds goes apart, and each of the two is put right by the other.
@@ -1053,7 +1070,13 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
   double fastest_flow() const {
     double most = 0;
     for (const LiquidFlow& f : given_.flows)
-      if (f.open0 > 0 || f.open1 > 0) most = std::max<double>(most, std::max(std::hypot(f.v0[0], f.v0[1], f.v0[2]) + std::abs(f.out0), std::hypot(f.v1[0], f.v1[1], f.v1[2]) + std::abs(f.out1)));
+      if (f.open0 > 0 || f.open1 > 0)
+        for (const bool end : {false, true}) {  // what comes out goes along with the mouth
+          const Where w = gas::where(f.pose, end ? 1 : 0, f_.l.step);
+          const D3 goes = w.scale == 0 ? D3{} : gas::rows(w.rate, {w.to[3], w.to[7], w.to[11]});
+          const auto& v = end ? f.v1 : f.v0;
+          most = std::max<double>(most, std::hypot(v[0], v[1], v[2]) + std::abs(end ? f.out1 : f.out0) + std::hypot(goes[0], goes[1], goes[2]));
+        }
     return most;
   }
   // What came out in the time from t on, as long as a part of the step: layers of the stuff, half a cell apart, each as far as it has gone since it
@@ -1127,7 +1150,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
   void start() {
     if (f_.l.fills.empty()) {  // it is still to come
       lay_ = laid({}, {1, 1, 1}), was_ = {};
-      make_room({1000, 2048, 3072, 4096, room_.points, room_.sides});
+      make_room({1000, 2048, 3072, 4096, room_.points, room_.sides}, false);
       lay_.flows = 0, lay_.start = {}, begun_ = true;
       bias_ = 1;  // a first few drops say nothing of how full a pool is
       return;
@@ -1146,7 +1169,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     bounds(p, low_, high_);
     lay_ = about(low_, high_, 2 * cfl()), was_ = {};
     const std::uint32_t flows = std::max(n_ / 512 * 4, 2048u);
-    make_room({std::max(n_, room_.particles), std::max(flows, room_.flows), std::max(flows * 3 / 2, room_.pool), std::max(lay_.table() * 3 / 2, room_.table), room_.points, room_.sides});
+    make_room({std::max(n_, room_.particles), std::max(flows, room_.flows), std::max(flows * 3 / 2, room_.pool), std::max(lay_.table() * 3 / 2, room_.table), room_.points, room_.sides}, false);
     send(P0, 0, raw(p));
     parts_ = 0;
     slots([&] { mark(); });
@@ -1159,9 +1182,9 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     send(Phi0, 0, raw(far));
     begun_ = fresh_ = true;
   }
-  // What hangs on where things stand is made anew, as it was when the last step ended.
-  void again() {
-    pose(0, dt_ > 0 ? dt_ : kLongest, 0);
+  // What hangs on where things stand is made anew, as it was when the last step ended; or, for the first drops, as it is when they are there.
+  void again(double t = 0) {
+    pose(t, dt_ > 0 ? dt_ : kLongest, 0);
     for (std::uint32_t l = 0; l < lay_.levels; ++l) run(k_.beside, {.a = l, .b = 0}, by64(bricks_on(l)));
     order();
     walls(0);
@@ -1213,7 +1236,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
 class LiquidPlan final : public Plan {
  public:
   LiquidPlan(Liquid l, std::function<LiquidGiven(std::uint32_t)> given) : f_(fixed_of(std::move(l))), given_(std::move(given)) {
-    settle = f_.l.settle, steps = f_.l.steps, a_second = keeps = std::uint32_t(std::lround(1 / f_.l.step));
+    settle = f_.l.settle, steps = f_.l.steps, a_second = keeps = std::uint32_t(std::lround(1 / f_.l.step)), rests = false;
   }
   ir::Hash start() const override {
     Bytes all;

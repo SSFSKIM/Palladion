@@ -19,7 +19,8 @@ float3 by9(float m[9], float3 v) { return float3(m[0] * v.x + m[1] * v.y + m[2] 
 [numthreads(64, 1, 1)]
 void lqTie(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     if (P.a != 0) {
-        if (gid.x == 0 && li == 0) G.turns[0] = min(G.count[24], min(P.b, 65535)), G.turns[1] = 1, G.turns[2] = 1, G.turns[3] = 0;
+        const uint n = min(G.count[24], P.b);
+        if (gid.x == 0 && li == 0) G.turns[0] = min(n, kAcross), G.turns[1] = (n + kAcross - 1) / kAcross, G.turns[2] = 1, G.turns[3] = 0;
         return;
     }
     const uint slot = inRows(gid.xy) * 64 + li;
@@ -42,7 +43,9 @@ groupshared float3 gF[64], gT[64];
 [numthreads(64, 1, 1)]
 void lqTell(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     if (P.a == 0 && G.num[6] != 0) return;
-    const uint id = G.tied[gid.x], slot = min(id & 0xffffff, G.flows - 1), b = min(id >> 24, G.floatN - 1), me = slot * 64 + li;
+    const uint tie = inRows(gid.xy);
+    if (tie >= G.count[24]) return;
+    const uint id = G.tied[tie], slot = min(id & 0xffffff, G.flows - 1), b = min(id >> 24, G.floatN - 1), me = slot * 64 + li;
     float3 f = 0, t = 0;
     if (P.a == 1 ? G.own[me] < 0 : G.d[me] > 0) {
         const float x = P.a == 0 ? G.y[me] : P.a == 1 ? 1 : G.x[me];

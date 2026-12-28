@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <map>
 
 #include "palladion/gpu/testkit.h"
@@ -265,6 +266,50 @@ TEST(Liquid, ATapGivesAsMuchAsComesThroughItsMouth) {
   const double litres = M_PI * .02 * .02 * .8 * .5 * 1e3;
   std::printf("[liquid] a tap: %.3f litres came out, %.3f are drawn at the end and %.3f as it is shut\n", litres, held(meshes.back()), held(meshes[14]));
   EXPECT_NEAR(held(meshes.back()), litres, .12 * litres);
+}
+
+/// A tap alone, over nothing: in one go and stopped again and again the same. What is drawn at each moment.
+std::vector<LiquidMesh> alone(gpu::Device& d, std::uint32_t steps, const std::function<LiquidFlow(std::uint32_t)>& flow) {
+  Liquid l;
+  l.cell = kCell, l.steps = steps, l.taps = {{.radius = .02}};
+  const auto plan = liquid_plan(l, [flow](std::uint32_t n) {
+    LiquidGiven g;
+    g.flows = {flow(n)};
+    return g;
+  });
+  const Folder whole, parts;
+  EXPECT_TRUE(go(whole.at, *plan, d).whole);
+  for (int turns = 0; turns < 60; ++turns) {
+    int asked = 0;
+    if (go(parts.at, *plan, d, [&] { return ++asked > 3; }).whole) break;
+  }
+  std::vector<Digest> a, b;
+  const auto meshes = drawn(whole.at, *plan, a);
+  drawn(parts.at, *plan, b);
+  EXPECT_EQ(a, b);
+  EXPECT_EQ(meshes.size(), steps + 1);
+  return meshes;
+}
+TEST(Liquid, ATapThatDripsForgetsNoneOfItWhereItStops) {  // for more than a second nothing comes, and all it is given is the same
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const auto meshes = alone(*d, 48, [](std::uint32_t) {
+    LiquidFlow f;
+    f.pose.at0 = f.pose.at1 = tipped(0, 0, 0, .4), f.v0 = f.v1 = {0, 0, -.0035f}, f.open0 = f.open1 = 1;
+    return f;
+  });
+  EXPECT_EQ(meshes[30].faces.size(), 1u);
+  EXPECT_GT(meshes.back().faces.size(), 1u);
+}
+TEST(Liquid, ATapThatIsFlungLosesNothing) {  // open for one step alone, and going aside at 8 m/s
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const auto meshes = alone(*d, 6, [](std::uint32_t n) {
+    LiquidFlow f;
+    f.pose.at0 = tipped(0, 8. * (n - 1) / 24, 0, .4), f.pose.at1 = tipped(0, 8. * n / 24, 0, .4), f.pose.rate0[3] = f.pose.rate1[3] = 8;
+    f.v0 = f.v1 = {0, 0, -.8f}, f.open0 = f.open1 = n == 2;
+    return f;
+  });
+  EXPECT_EQ(meshes[1].faces.size(), 1u);
+  EXPECT_NEAR(held(meshes.back()), M_PI * .02 * .02 * .8 / 24 * 1e3, .4 * M_PI * .02 * .02 * .8 / 24 * 1e3);
 }
 
 TEST(Liquid, NothingHangsOnWhatTheMemoryHeld) {

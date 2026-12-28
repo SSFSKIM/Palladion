@@ -575,7 +575,7 @@ def _sampled_range(node, value: str) -> tuple[float, float]:
         low, high = node.shape.value_range(node.shape_value)
     else:
         axis = "xyz".index(value)
-        low, high = min(s.low[axis] for s in node.shape.samples), max(s.high[axis] for s in node.shape.samples)
+        low, high = min(s.low[axis] for s in node.shape.there), max(s.high[axis] for s in node.shape.there)
     return (low, high) if low < high else (low - .5, high + .5)
 
 

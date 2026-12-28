@@ -215,7 +215,8 @@ class AfloatSolver final : public Solver, public LiquidState {
     std::vector<StiffNow> now = stiff_->now();
     led_by.assign(now.size(), nullptr);
     for (const StiffLed& l : given.led)
-      if (l.body < now.size()) led_by[l.body] = &l;
+      if (l.body >= now.size()) throw std::runtime_error("a stiff body is led that there is not");
+      else led_by[l.body] = &l;
     for (const std::uint32_t b : floats_)
       if (const StiffLed* l = led_by[b]; l && (l->how == StiffLed::How::Thrown || l->how == StiffLed::How::Led)) put(now[b], *l, 0);
     return now;
@@ -269,7 +270,7 @@ class AfloatPlan final : public Plan {
     }
     stiff_ = stiff_plan(std::move(a.stiff), std::move(stiff), overlaps);
     liquid_ = liquid_plan(std::move(a.liquid), std::move(liquid));
-    settle = stiff_->settle, steps = liquid_->steps, a_second = liquid_->a_second, keeps = liquid_->keeps;
+    settle = stiff_->settle, steps = liquid_->steps, a_second = liquid_->a_second, keeps = liquid_->keeps, rests = false;
   }
   ir::Hash start() const override {
     Bytes all;
@@ -278,6 +279,8 @@ class AfloatPlan final : public Plan {
     for (const ir::Hash h : {liquid_->start(), stiff_->start()}) all.insert(all.end(), h.bytes.begin(), h.bytes.end());
     for (const std::uint32_t b : floats_)
       for (int k = 0; k < 4; ++k) all.push_back(std::uint8_t(b >> 8 * k));
+    const Bytes first = stiff_->given(settle + 1);  // where the scene has them as the story begins is where there is no liquid
+    all.insert(all.end(), first.begin(), first.end());
     return ir::blake3(all);
   }
   Bytes given(std::uint32_t n) const override { return both(n > settle ? liquid_->given(n - settle) : Bytes{}, stiff_->given(n)); }

@@ -264,6 +264,16 @@ def test_the_package_names_the_faces_of_each_moment(own_store):
         assert m.Count() == points and package.Blobs(m.Mesh()).Role() == b"faces" and package.Blobs(m.Points()).Role() == b"shape"
 
 
+def test_a_moment_at_which_there_is_nothing_says_nothing(own_store):
+    p, f = ball(12)
+    heat = np.linspace(300, 305, len(p))
+    book = P.Mesh.flip_book(24, [(dict(place=p, heat=heat), []), (dict(place=p + 9, heat=heat), f)], color_by="heat", crease=.5)
+    assert [s.nothing for s in book.node.shape.samples] == [True, False] and book.node.color_by.range == pytest.approx((300, 305))
+    high = P.Mesh.flip_book(24, [(p, []), (p + 9, f)], color_by="height")
+    assert high.node.color_by.range[0] > 7
+    P.Mesh.flip_book(24, [(p, [])], color_by="height")
+
+
 def test_a_flip_book_says_what_is_wrong(own_store):
     points, faces = waves()
     with pytest.raises(DiagnosticError, match="flip_book"):

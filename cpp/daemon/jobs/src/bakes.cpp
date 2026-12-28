@@ -8,6 +8,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -569,6 +570,7 @@ Skin skin_of(const Setup& u, std::uint32_t node) {
     for (std::uint32_t v = 0; v < at.size(); ++v)
       for (std::uint32_t k = 0; k < 3; ++k) at[v][k] = mesh.positions()->Get(3 * v + k);
   } else if (const S::SampledMesh* m = s.source_as_SampledMesh()) {
+    if (!m->mesh()) not_yet("meets " + called(u.comp, node) + ", which has other faces at each moment, and that is not done yet; a mesh of one shape that is moved is met, P.Mesh(points, faces)");
     const S::ShapeMesh& mesh = *resource<S::ShapeMesh>(u.container, m->mesh());
     faces(mesh.indices(), mesh.vertices());
     out.fine = 3e-5;  // as finely as the samples say it
@@ -1296,9 +1298,13 @@ double thickness(const sim::GasShape& s) {
   return s.open || !(std::abs(volume) > 0) ? 1e9 : 2 * std::abs(volume) / area;
 }
 
-/// Of a thing that is flat above and lies still, as a floor or a slab, the box that stands for it: its middle and half its edges. A box costs
-/// nothing however large it is.
-std::optional<std::pair<V3, V3>> slab(const sim::ClothBody& b, double cell) {
+/// Of a thing that is flat above and lies still, as a floor, a slab or a round table, the box or the disc that stands for it, and its middle. They cost
+/// nothing however large they are. One with a hole in it or another outline is no such thing.
+struct Slab {
+  sim::GasShape shape;
+  V3 middle{};
+};
+std::optional<Slab> slab(const sim::ClothBody& b, double cell) {
   std::array<float, 3> low = b.points[0], high = low;
   for (const auto& p : b.points)
     for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], p[a]), high[a] = std::max(high[a], p[a]);
@@ -1309,9 +1315,22 @@ std::optional<std::pair<V3, V3>> slab(const sim::ClothBody& b, double cell) {
     const auto &p = b.points[f[0]], &q = b.points[f[1]], &r = b.points[f[2]];
     if (std::min({p[2], q[2], r[2]}) >= high[2] - .05 * cell) top += std::abs(double(q[0] - p[0]) * (r[1] - p[1]) - double(q[1] - p[1]) * (r[0] - p[0])) / 2;
   }
-  if (!(top > .75 * (double(high[0]) - low[0]) * (double(high[1]) - low[1]))) return std::nullopt;  // a round one is .785 of its box
-  const double deep = std::max(tall, 8 * cell);
-  return std::pair{V3{(double(low[0]) + high[0]) / 2, (double(low[1]) + high[1]) / 2, high[2] - deep / 2}, V3{(double(high[0]) - low[0]) / 2, (double(high[1]) - low[1]) / 2, deep / 2}};
+  const double deep = std::max(tall, 8 * cell), a = (double(high[0]) - low[0]) / 2, c = (double(high[1]) - low[1]) / 2;
+  Slab out;
+  out.middle = {(double(low[0]) + high[0]) / 2, (double(low[1]) + high[1]) / 2, high[2] - deep / 2};
+  if (std::abs(top - 4 * a * c) < 1e-3 * 4 * a * c) {
+    out.shape.kind = sim::GasShape::Kind::Box, out.shape.size = {float(a), float(c), float(deep / 2)};
+    return out;
+  }
+  if (std::abs(a - c) > .01 * a) return std::nullopt;
+  std::set<std::pair<float, float>> rim;  // of a round one: a polygon of so many sides, and all of it
+  const double r = std::max(a, c);
+  for (const auto& p : b.points)
+    if (p[2] >= high[2] - .05 * cell && std::hypot(p[0] - out.middle[0], p[1] - out.middle[1]) > .999 * r) rim.insert({p[0], p[1]});
+  const double n = double(rim.size());
+  if (n < 24 || std::abs(top / (n / 2 * r * r * std::sin(2 * std::numbers::pi / n)) - 1) > 1e-3) return std::nullopt;
+  out.shape.kind = sim::GasShape::Kind::Disc, out.shape.size = {float(r), float(deep / 2), 0};
+  return out;
 }
 
 /// A liquid: by itself, or `beside` loose things, of which it moves those that it fills or meets.
@@ -1409,14 +1428,14 @@ LiquidRun liquid_run(const Setup& u, const S::LiquidSolver& solver, const StiffR
 
   std::vector<Mat4> from_start(nodes.size(), Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
   std::vector<char> goes(nodes.size(), 0);
-  std::vector<std::optional<V3>> lies(nodes.size());  // where the box of a slab does
+  std::vector<std::optional<V3>> lies(nodes.size());  // where what stands for a slab does
   for (std::size_t k = 0; k < nodes.size(); ++k) {
     goes[k] = see.goes(k, before, after_all);
     const Mat4& first = see[before].world[k];
     sim::GasShape s;
     sim::ClothBody its = stands_as(u, see, nodes[k], first, asked[k], "fills or goes round ");
     if (const auto flat = goes[k] || whole[k] ? std::nullopt : slab(its, liquid.cell)) {
-      s.kind = sim::GasShape::Kind::Box, s.size = {float(flat->second[0]), float(flat->second[1]), float(flat->second[2])}, lies[k] = flat->first;
+      s = flat->shape, lies[k] = flat->middle;
     } else {
       const auto turned = back(first);
       if (!turned) refuse("fills or goes round " + called(u.comp, nodes[k]) + ", which has no size when it begins");
@@ -2602,7 +2621,10 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
             sample->mesh = named(faces, "faces");
             try {
               const ir::Blobs::Held held = blobs->open(ir::Hash{faces.digest}, false);
+              flatbuffers::Verifier sound(held.bytes.data(), held.bytes.size());
+              if (held.bytes.size() != faces.size || !sound.VerifyBuffer<S::ShapeMesh>(nullptr)) throw std::runtime_error("its faces are not what was worked out");
               const auto* m = flatbuffers::GetRoot<S::ShapeMesh>(held.bytes.data());
+              if (!m->indices() || m->indices()->size() < 3) throw std::runtime_error("its faces are none");
               sample->count = m->points(), sample->triangles = m->indices()->size() / 3;
             } catch (const std::runtime_error& e) {
               d.add(ir::code("LOCK_BLOB_MISSING"), "a moment of " + run.state.called + " can't be read: " + e.what()).node_id = to.id;

@@ -222,6 +222,7 @@ class Written:
     values: tuple[tuple[float, float], ...]  # the least and the greatest of each
     fastest: tuple[float, float, float]  # along each axis, a second
     faces: tuple[str, int, int, int] | None = None  # of a moment with triangles of its own: their digest and size, how many points and how many of them
+    nothing: bool = False  # a moment at which there is nothing: its one triangle has no size, and its numbers say nothing
 
 
 def block(c: Constant, place: np.ndarray, speed: np.ndarray | None, normal: np.ndarray | None, values: list[np.ndarray], *,
@@ -310,7 +311,12 @@ class Shape:
 
     def value_range(self, name: str) -> tuple[float, float]:
         k = self.names.index(name)
-        return min(s.values[k][0] for s in self.samples), max(s.values[k][1] for s in self.samples)
+        return min(s.values[k][0] for s in self.there), max(s.values[k][1] for s in self.there)
+
+    @property
+    def there(self) -> list[Written]:
+        """The moments at which there is something of it, or all where there never is."""
+        return [s for s in self.samples if not s.nothing] or self.samples
 
 
 def _in_turn(work, moments) -> list:
@@ -365,7 +371,7 @@ def _put(where, data: bytes) -> str:
 def _written(where, c: Constant, m: dict, speed, exact: bool, faces: tuple | None = None) -> Written:
     data, low, high, error, ranges = block(c, m["place"], speed, m.get("normal"), m["values"], exact=exact)
     fastest = np.zeros(3) if speed is None else np.abs(speed).max(0) * 1.002  # as it is kept
-    return Written(_put(where, data), len(data), tuple(map(float, low)), tuple(map(float, high)), error, ranges, tuple(map(float, fastest)), faces)
+    return Written(_put(where, data), len(data), tuple(map(float, low)), tuple(map(float, high)), error, ranges, tuple(map(float, fastest)), faces, m.get("nothing", False))
 
 
 def write_own(moments, *, normals: str, crease: float | None, exact: bool) -> list[Written]:

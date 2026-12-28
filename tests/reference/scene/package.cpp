@@ -864,6 +864,8 @@ std::shared_ptr<const Shape> Reader::Kept::own(const ir::Container& package, con
     kept.samples[k] = std::make_shared<const ShapeAt>(read_shape(blob_bytes(package, sample.points(), choices), sample.count(), of.values() ? of.values()->size() : 0,
                                                                  by && by->value() == schema::SurfaceValue::Vertex ? by->of() : 0));
     kept.faces = blob_bytes(package, sample.mesh(), choices);
+    if (const std::string why = eval::shape_mesh_problem(kept.faces); !why.empty()) throw std::runtime_error("the faces of a moment of a mesh: it " + why);
+    if (flatbuffers::GetRoot<schema::ShapeMesh>(kept.faces.data())->points() != sample.count()) throw std::runtime_error("a moment of a mesh whose faces are of other points");
   }
   Posed posed = gone_on(*kept.samples.at(k), (now.along - k) * eval::FrameGrid::seconds(of.sample_step()));
   if (by && by->value() != schema::SurfaceValue::Vertex) {

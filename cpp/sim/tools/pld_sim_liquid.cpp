@@ -33,6 +33,10 @@ struct Grid {
   double e = 0;
   std::vector<float> v;
   Grid(const sim::LiquidSeen& s, double cell) : e(cell / 2) {
+    if (s.bricks.empty()) {
+      n = {2, 2, 2}, v.assign(8, float(3 * cell));
+      return;
+    }
     std::array<int, 3> lo{1 << 30, 1 << 30, 1 << 30}, hi{-(1 << 30), -(1 << 30), -(1 << 30)};
     for (const auto& b : s.bricks)
       for (int a = 0; a < 3; ++a) lo[a] = std::min(lo[a], b[a]), hi[a] = std::max(hi[a], b[a]);

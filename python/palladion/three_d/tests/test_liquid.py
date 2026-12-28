@@ -46,7 +46,7 @@ def test_how_much_and_of_what():
     assert first.Whole() and second.Level() == .8 and second.OfLength() == 2  # a group is one thing
     look = P.Liquid(cup()).clear
     assert look.ior == 1.333 and look.after == pytest.approx(.06)
-    assert P.Liquid(cup(), clear="whisky").clear.after == pytest.approx(.06)
+    assert P.Liquid(cup(), clear="whisky").clear.after == P.Liquid(cup(), clear="whisky", finest=.002).clear.after == pytest.approx(.06)
     assert P.Liquid(cup(), "juice").clear is None and P.Liquid(cup(), color=P.RED).clear is None
 
 
@@ -62,11 +62,13 @@ def test_it_comes_out_of_a_tap_that_is_opened_moved_and_turned():
     assert solver.Cell() == pytest.approx(.002) and solver.FillsLength() == 0
     k = next(p.nodes[r.Node()] for r in p.reads(bake) if p.nodes[r.Node()].KindType() == fb.NodeKind.Vent)
     v = p.table(fb.Vent, k.Kind())
-    assert v.Form() == fb.VentForm.Disc and v.Size().X() == pytest.approx(.004) and p.nodes[k.Parent()].TypeName() == b"Tap"
+    assert v.Form() == fb.VentForm.Disc and v.Size().X() == pytest.approx(.004) and v.Size().Y() > 0 and p.nodes[k.Parent()].TypeName() == b"Tap"
     assert water.get_center()[2] == pytest.approx(.3)
     both = P.Liquid([basin, tap], level=.3)
     assert len(both.node.liquid.fills) == len(both.node.liquid.taps) == 1 and both.node.liquid.cell == pytest.approx(.1 / 40)
-    for bad in (lambda: P.Tap(radius=0), lambda: P.Tap(open=2), lambda: P.Tap(speed=-1), lambda: P.Liquid(tap, level=.5)):
+    none = P.Liquid([basin, tap], level=0, touches=(floor := P.Box(1, 1, .1)))  # a vessel that is empty at first is one that it meets
+    assert not none.node.liquid.fills and len(none.node.liquid.touches) == 2 and none.node.liquid.cell == both.node.liquid.cell and floor.node in none.node.liquid.touches
+    for bad in (lambda: P.Liquid(basin, level=0), lambda: P.Tap(radius=0), lambda: P.Tap(open=2), lambda: P.Tap(speed=-1), lambda: P.Liquid(tap, level=.5)):
         with pytest.raises(DiagnosticError):
             bad()
 
