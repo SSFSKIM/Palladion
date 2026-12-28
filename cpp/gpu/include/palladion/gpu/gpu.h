@@ -656,7 +656,8 @@ private:
 // against the resident budget until its copy has completed.
 // A budget counts the bytes its owners asked for, 256-byte aligned, so what an owner adds up is what used() says and
 // what the limit is compared with. The device can hold more: byte ranges and products' components but textures take size
-// classes (Device::allocate), so what they and their kept memory (Release) hold is at most an eighth over the limit.
+// classes (Device::allocate), so what they and their kept memory (Release) hold is at most an eighth over the limit, and for
+// the derived budget over a limit and a quarter, since that much more is kept for the products to come.
 class Budget {
 public:
     virtual ~Budget() = default;

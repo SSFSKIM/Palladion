@@ -13903,7 +13903,8 @@ TEST(Device, AProductsMemoryServesNoOtherWhileWorkNamesIt) {
 }
 
 // A full budget from which products are dropped by their bytes has room for a new one of as many: at the limit exactly,
-// whatever the sizes, and the device never holds more than the size classes' eighth beyond the limit after a step.
+// whatever the sizes, and the device never holds more than the limit and what is kept for later products, a
+// quarter of it, with the size classes' eighth beyond both after a step.
 TEST(Device, ProductsDroppedByTheirBytesLeaveRoomForAsMany) {
     DeviceOptions o;
     o.budgets.derived = 16 * MiB;
