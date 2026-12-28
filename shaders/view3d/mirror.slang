@@ -814,7 +814,7 @@ void csSettle(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at 
     uint first = id.x, many = 1u;
     if (g.pass == 0u) {
         const uint2 p = tileAt(group, uint3(at & 7u, at >> 3, 0u));
-        if (any(p >= places()) || g.rays[rayAt(p)].density < 0.0) return;
+        if (any(p >= places())) return;
         first = rayAt(p), many = g.frame->first;
     } else if (g.pass == 1u ? first >= min(g.own[kCount], g.frame->list) * g.frame->own : first >= min(g.tiles[kThings], g.frame->pieces))
         return;
