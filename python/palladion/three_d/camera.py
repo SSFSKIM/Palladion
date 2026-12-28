@@ -384,9 +384,10 @@ class Camera(FrameCamera, Mobject):
         below it deepens.""")
     saturation = finish.word("saturation", """How strong all colours are: 1 leaves them, 0 is grey.""")
     contrast_color = finish.word("contrast_color", """
-        How much stronger colours get by a `contrast` above 1, from 0 to 1. 0: the picture gets its contrast, and each colour stays
-        what it was, skin in lamp light too. 1: each channel gets it by itself, as in a print, and strong colours go to paint. By
-        as much a `saturation` above 1 acts on what is strong already, and not on the pale alone.""")
+        How much a `contrast` above 1 also strengthens colours, from 0 to 1. 0: only light and dark move apart, and every colour
+        keeps its strength, so skin in lamp light stays skin. 1: red, green and blue each get the contrast by themselves, as in a
+        print, and strong colours get stronger still, up to flat orange or red. It holds for a `saturation` above 1 as well: 0
+        strengthens the pale colours and spares those that are strong already, 1 strengthens all alike.""")
     tint_darks = finish.word("tint_darks", """
         A colour towards which the dark parts lean, `P.TEAL`; None for none. Only its hue and how strong it is count: it
         makes nothing lighter or darker. Read, it is what is added at a `tint` of 1.""")
