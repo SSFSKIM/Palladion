@@ -57,11 +57,11 @@ def pictured(g: Glb, job: Job, living: bool = False) -> dict[str, str]:
     return matter.mended(g, living) | likeness.over(g, job.input("picture").read_bytes(), *unlit)
 
 
-def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any], living: bool = False) -> dict[str, str]:
+def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any], living: bool = False, *, apart: frozenset[str] = frozenset()) -> dict[str, str]:
     """Mends the mesh and brings it within ``limits`` (``triangles``, ``picture``); one that is somebody's work (``thin.meant``) isn't
     mended, and keeps its layout. ``living``: see ``matter.mended``."""
     its = thin.pieces(g)
-    if why := thin.meant(g, its):
+    if why := ("it has parts that move on their own" if apart else thin.meant(g, its)):
         ask = {**ask, "layout": "own", "faces": False, "holes": "0", "shells": False, "specks": "0"}
     said = {} if why else matter.mended(g, living)
     names = list(dict.fromkeys(p.drawn.part for p in its))
@@ -92,7 +92,7 @@ def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any], living: bo
     for i, p in enumerate(its):
         if own[i] and len(new[i]) and (len(new[i]) != len(p.drawn.faces) or turned[i].any() or patch[i].any()):
             its[i], new[i] = thin.mended(g, p, new[i], turned[i])
-    got, strayed = thin.fewer(g, its, new, own, most) if many else (new, 0.0)
+    got, strayed = thin.fewer(g, its, new, own, most, apart) if many else (new, 0.0)
     anew: dict[int | None, list[int]] = {}
     for i, p in enumerate(its):
         if not len(got[i]):  # left out below
