@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 
@@ -22,6 +23,7 @@
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shapes/groups.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/sheets/sheets.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -66,7 +68,7 @@ static_assert(sizeof(Moment) == 176);
 struct Frame {
   U seed, lamps, lobes, takes, things, has, reach, casting, steps;
   float cell;
-  U none[2];
+  U sheets, none;
   float background[4];
   Moment moment[rays::kMoments];
 };
@@ -175,9 +177,26 @@ std::vector<U> casting_of(const rays::Casters& c, U draws) {
   return out;
 }
 
+// Of light that keeps its way through sheets, as traced.slang has it: between which widths the lobes lie that turn it aside, the narrowest drawn together as by a
+// sheet near its lamp; whether there are sheets that don't; and what each draw lets by. None where light keeps its way through nothing.
+std::vector<U> straight_of(const scene::Scene3& s) {
+  float narrow = 1, wide = 0;
+  bool clear = false;
+  s.each_draw([&](U, const scene::Draw3& w) {
+    if (!scene::lets_straight(w)) return;
+    const float width = sheets::lobe_width(w);
+    if (width <= sheets::kTurnsNone) clear = true;
+    else narrow = std::min(narrow, width), wide = std::max(wide, width);
+  });
+  if (!clear && wide == 0) return {};
+  std::vector<U> out{wide > 0 ? std::bit_cast<U>(.15f * narrow) : 0, std::bit_cast<U>(wide), clear};
+  std::ranges::copy(sheets::let_by(s), std::back_inserter(out));
+  return out;
+}
+
 // Where what follows a Frame begins, in bytes.
 struct Places {
-  std::size_t lamps = 0, lobes = 0, takes = 0, reach = 0, casting = 0, things = 0, bytes = 0;  // `takes`, `reach`, `casting`: 0 for none
+  std::size_t lamps = 0, lobes = 0, takes = 0, reach = 0, casting = 0, sheets = 0, things = 0, bytes = 0;  // `takes`, `reach`, `casting`, `sheets`: 0 for none
 };
 Places places(const Node& n, const view3d::FrameData& view) {
   const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
@@ -187,6 +206,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   p.bytes = even(p.lobes + light::lobe_table().size_bytes());
   if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
   if (const std::size_t words = reach_of(s).size()) p.reach = p.bytes, p.bytes = even(p.bytes + words * sizeof(U)), p.casting = p.bytes, p.bytes = even(p.bytes + 2 * sizeof(U) * s.draw_count);
+  if (const std::size_t words = straight_of(s).size()) p.sheets = p.bytes, p.bytes = even(p.bytes + words * sizeof(U));
   p.things = p.bytes, p.bytes += rays::met::bytes(view);
   return p;
 }
@@ -342,6 +362,7 @@ void put(const CpuContext& c, const materials::Asked* asked) {
     const std::vector<U> casting = casting_of(*opaque.at(1), s.draw_count);
     std::memcpy(to + at.casting, casting.data(), casting.size() * sizeof(U)), f.casting = U(at.casting / 4);
   }
+  if (const auto straight = straight_of(s); !straight.empty()) std::memcpy(to + at.sheets, straight.data(), straight.size() * sizeof(U)), f.sheets = U(at.sheets / 4);
   f.things = U(at.things / 4);
   const std::vector<U> things = rays::met::things(c.frame, view, *regions::FrameContext::from(c.frame).producers.rays->scenes.at(0));
   std::memcpy(to + at.things, things.data(), things.size() * 4);

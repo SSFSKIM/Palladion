@@ -30,6 +30,12 @@ struct PassedQuality {
 inline constexpr PassedQuality kPassedQualities[] = {{4, 4}, {2, 4}, {1024, 0}};
 std::string passed_group(const PassedQuality&);  // "4.4"
 
+/// For shaders that follow such light, three words a draw: the lamps that it isn't in the way of, a bit each, and whether light keeps its way through it.
+std::vector<std::uint32_t> let_by(const scene::Scene3&);
+/// GGX's alpha of a sheet's lobe for that light; no more than kTurnsNone turns none of it aside.
+float lobe_width(const scene::Draw3&);
+inline constexpr float kTurnsNone = .002f;
+
 /// A frame's sheets through which light keeps its way.
 struct Sheets final {
   std::vector<std::uint32_t> all;  // their draws, ascending

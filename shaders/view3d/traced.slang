@@ -8,6 +8,9 @@
 // thing is met or passed by chance, but takes its share of a lamp's light. So the mean is right, with only noise about it.
 // There is no fill, and a sky gives all of its light.
 //
+// Light that keeps its way through a thin sheet comes from one way alone, which paths on from the floor behind it would hardly ever take. So a
+// matte surface asks for a lamp's light once more, by a ray that ends at the sheet and turns there (pastSheets), and paths leave out what was found so.
+//
 // A thread has one pixel and follows its samples one after another: as one path ends, the next begins, and the threads beside it
 // need not wait for the longest path of each sample.
 //
@@ -61,7 +64,9 @@ struct TracedFrame {
     uint casting;          // for `casters`, by the first draw of a structure where the others of it are, both counted from here
     uint steps;            // how many of `moment` there are, each for as many samples
     float cell;            // how wide the cells are that paths learn by, in pixels at their distance
-    uint pad[2];
+    uint sheets;           // of light that keeps its way through sheets, 0: there is none. Between which widths their lobes lie that turn it aside, 0 for
+                           // none; whether there are others; and sheets.h's three words a draw
+    uint pad;
     float4 background;     // display-linear, as what is shown as written is: linear sRGB; all light is linear Rec. 2020 (light_colour.slang)
     TracedMoment moment[8];
 };
@@ -92,7 +97,7 @@ static const uint kLampCasts = 1u << 7;  // of a lamp's flags: things are in its
 static const uint kMostSteps = 4096u;  // paths end by chance long before: from kLong steps on, one in fifty at each
 static const uint kLong = 64u;
 // Which numbers of a sample say what.
-static const uint kSpot = 0u, kMoment = 1u, kLens = 2u, kSteps = 4u, kEachStep = 4u;
+static const uint kSpot = 0u, kMoment = 1u, kLens = 2u, kSteps = 4u, kEachStep = 4u, kTurns = 1u << 16;
 
 struct Path {
     EvenNumbers numbers;
@@ -283,6 +288,85 @@ bool taken(Ways ways, Guide u, float3 of, out float3 way) {
     return dot(way, ways.axes[2]) > 0.0;
 }
 
+// ---- a lamp's light that comes straight on through thin sheets -------------------------------------------------------
+
+static const float kTurnsNone = .00201;  // a lobe no wider turns nothing aside
+static const float kWideGloss = .15;     // a gloss as wide sends light on as a matte surface does; what a narrower one mirrors finds the sheet by its own ways
+bool turnsNone(Scattering s) { return s.straightWidth <= kTurnsNone; }
+bool letsBy(uint draw, uint lamp) { uint* of = MET_WORDS + g.frame->sheets + 3u + 3u * draw; return hasLamp(uint2(of[0], of[1]), lamp); }
+bool letsStraight(uint draw) { return MET_WORDS[g.frame->sheets + 5u + 3u * draw] != 0u; }
+// Along a way: as far as the first sheet that turns light aside, or something that is in the lamp's way, or `far`. `part`: what the others before it let through.
+struct Ahead {
+    Met m;
+    float3 part;
+    bool turns, some;  // whether such a sheet was met; and whether another was
+};
+Ahead aheadOf(float3 from, float3 way, float far, uint lamp, Path path, uint step, LobeTableAt table) {
+    Ahead o;
+    o.part = 1.0, o.turns = o.some = false;
+    float begin = 0.0;
+    [loop] for (uint k = 0u; k < 16u; ++k) {
+        const Hit h = firstOn(from, way, begin, far, path, step + (k << 12));
+        if (h.far >= 1e9) return o;
+        begin = asfloat(asuint(h.far) + 8u);
+        if (letsBy(h.draw, lamp)) continue;
+        if (!letsStraight(h.draw)) break;
+        o.m = metAt(h, from, way, 0.0, true);
+        if (!any(o.m.s.straight > 0.0)) break;
+        if (!turnsNone(o.m.s)) { o.turns = true; return o; }
+        const OtherSide past = otherSideOf(o.m.s, lobeOf(o.m.s, table).reflected);
+        o.part *= past.straight * past.lobe.reflected * past.lobe.bounces, o.some = true;
+        begin = max(begin, h.far + 2.0 * length(o.m.from - o.m.s.position));
+    }
+    o.part = 0.0;
+    return o;
+}
+// What a surface sends on of a lamp's light so: of all but a narrow gloss. `place`: which of the lamp's.
+float3 pastSheets(Walk w, Met m, Ways ways, Lamp l, uint lamp, float2 place, LobeTableAt table) {
+    uint* of = MET_WORDS + g.frame->sheets;
+    const float narrow = asfloat(of[0]), wide = asfloat(of[1]);
+    const float2 a = w.path.numbers.pair(kTurns + 2u * w.step), b = w.path.numbers.pair(kTurns + 2u * w.step + 1u);
+    const bool turns = wide > 0.0 && (of[2] == 0u || b.y < .5);
+    const float by = wide > 0.0 && of[2] != 0u ? 2.0 : 1.0;
+    const LampWay to = lampWay(l, m.from, place);
+    float3 way = to.way;
+    float density = to.density > 0.0 ? to.density : 1.0;
+    if (turns) {  // by any of the lobes that lie between: each width as likely as its logarithm says
+        const float width = narrow * pow(wide / narrow, b.x), h = width * width * a.x / max(1.0 - a.x, 1e-6);
+        const float along = (1.0 - h) / (1.0 + h), across = 2.0 * sqrt(h) / (1.0 + h), turn = 2.0 * kLampPi * a.y;
+        way = normalize(mul(float3(across * cos(turn), across * sin(turn), along), axesAbout(to.way)));
+        density = (1.0 + h) * (1.0 + h) / (4.0 * kLampPi) * (1.0 / (narrow * narrow + h) - 1.0 / (wide * wide + h)) / (2.0 * log(wide / narrow));
+    }
+    const Sends sends = sendsAlong(ways, way);
+    float3 light = sends.matte + (dot(way, m.s.normal) > 0.0 && m.s.width >= kWideGloss ? sends.mirrored : float3(0.0));
+    if (!any(light > 0.0) || !(density > 0.0)) return 0.0;
+    m = leftBy(m, way);
+    const uint step = 0x400u + w.step;
+    const Ahead first = aheadOf(m.from, above(way, m.flat), turns ? 1e6 : to.far * .99999, lamp, w.path, step, table);
+    light *= first.part * (by / density);
+    if (!turns) return first.some && !first.turns ? light * to.radiance : 0.0;
+    if (!first.turns || !any(light > 0.0)) return 0.0;
+    const Met there = leftBy(first.m, -first.m.s.normal);
+    const LampWay on = lampWay(l, there.from, place);
+    if (dot(on.way, first.m.s.normal) >= 0.0) return 0.0;  // the lamp stands on this side of the sheet
+    light *= sendsAlong(waysOf(first.m.s, lobeOf(first.m.s, table)), on.way).mirrored * ((l.flags & kLampLessMirrored) != 0u ? l.less : 1.0) * on.radiance / (on.density > 0.0 ? on.density : 1.0);
+    if (!any(light > 0.0)) return 0.0;
+    const Ahead rest = aheadOf(there.from, above(on.way, there.flat), on.far * .99999, lamp, w.path, step + 0x200u, table);
+    return rest.turns ? float3(0.0) : light * rest.part;
+}
+// Of what a sheet sends straight on of a lamp's light, what the path has to find itself.
+Sends unasked(Sends s, Met m, float3 way, uint alone) {
+    if (g.frame->sheets != 0u && dot(way, m.s.normal) < 0.0) s.mirrored *= turnsNone(m.s) ? unpackHalf2(alone).x : unpackHalf2(alone).y;
+    return s;
+}
+// And how much of what the path carries on is of that kind: nothing of what a surface sent on that asked. One sheet that turns light aside is asked past, but no second.
+uint aloneAfter(Sends s, Met m, float3 way, uint alone) {
+    const float all = lightLuminance(s.light()), mirrored = all > 0.0 ? saturate(lightLuminance(s.mirrored) / all) : 0.0;
+    float2 on = m.s.width < kWideGloss ? 1.0 : 0.0;
+    if (dot(way, m.s.normal) < 0.0) on = turnsNone(m.s) ? unpackHalf2(alone) : float2(unpackHalf2(alone).y, 1.0);
+    return packHalf2(on.x * mirrored, on.y * mirrored);
+}
+
 struct Found {
     float3 light, shown;
     bool lit;
@@ -301,6 +385,7 @@ struct Walk {
     float backOf, backBefore;   // what of that gets to the eye, and what the eye had before it
     float spread;               // how far apart the surfaces so far sent what comes along: 0 as a mirror does, 1 as a matte one
     float gone;                 // how long the path is so far
+    uint alone;                 // two halves: how much of what a lamp sends straight on through the next sheet is found by the path alone, if that turns no light aside and if it does
     Found found;
 };
 // What came along the way that a cell gave or could have given.
@@ -332,7 +417,7 @@ Walk begun(uint2 p, uint n) {
     const float along = length(w.way);
     w.way /= along, w.towards = w.way;
     w.begin = w.path.moment->near * along, w.end = w.path.moment->far * along;
-    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.hope = 0.0, w.spread = 0.0, w.back = 0u, w.backOf = 0.0, w.backBefore = 0.0, w.gone = 0.0;
+    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.hope = 0.0, w.spread = 0.0, w.back = 0u, w.backOf = 0.0, w.backBefore = 0.0, w.gone = 0.0, w.alone = packHalf2(1.0, 1.0);
     w.found = { 0.0, f->background.rgb, false };
     return w;
 }
@@ -411,11 +496,15 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     if (all > 0.0) {
         const float2 place = w.path.numbers.pair(at + 2u);
         const LampWay to = lampWay(lamps[which], m.from, place);
-        const float3 sent = sendsFrom(ways, m.s, lobe, lamps[which], least, table, to.way).of(lamps[which]) * to.radiance;
+        const float3 sent = unasked(sendsFrom(ways, m.s, lobe, lamps[which], least, table, to.way), m, to.way, w.alone).of(lamps[which]) * to.radiance;
         if (any(sent != 0.0)) {
             const float share = brought / all;
             const float by = to.density == 0.0 ? 1.0 / share : counts(share * to.density, sendsAlong(ways, guide, to.way).density) / (share * to.density);
             const float3 light = sent * (by * arriving(lamps[which], which, leftBy(m, to.way), to, w.path));
+            w.found.light += w.part * light, sentOn += lightLuminance(light);
+        }
+        if (f->sheets != 0u && (lamps[which].flags & kLampCasts) != 0u) {
+            const float3 light = pastSheets(w, m, ways, lamps[which], which, place, table) * (all / brought);
             w.found.light += w.part * light, sentOn += lightLuminance(light);
         }
     }
@@ -451,8 +540,9 @@ bool sendOn(inout Walk w, Hit h, Met m) {
         const float by = all > 0.0 ? counts(sends.density, brings(shapeFor(m.s, lobe, lamps[k], least, table), past, lamps[k]) / all * to.density) : 1.0;
         if (!(by > 0.0)) continue;
         const float3 light = to.radiance * (by * arriving(lamps[k], k, m, to, w.path));
-        w.found.light += w.part * sendsFrom(ways, m.s, lobe, lamps[k], least, table, w.towards).of(lamps[k]) * light, w.ahead += lightLuminance(light);
+        w.found.light += w.part * unasked(sendsFrom(ways, m.s, lobe, lamps[k], least, table, w.towards), m, w.towards, w.alone).of(lamps[k]) * light, w.ahead += lightLuminance(light);
     }
+    if (f->sheets != 0u) w.alone = aloneAfter(sends, m, w.towards, w.alone);
     w.part *= 1.0 - m.shut, w.glint = w.part * sends.mirrored, w.part *= sends.light();
     if (!(max(w.part.r, max(w.part.g, w.part.b)) > 0.0)) return false;
     w.spread = max(w.spread, behind ? chance.x < ways.beyond * ways.keeps ? m.s.straightWidth : 1.0 : (chance.x - ways.beyond) < ways.mirrored * (1.0 - ways.beyond) ? m.s.width : 1.0);
@@ -518,7 +608,6 @@ struct Waits {
     Walk walk;
     Hit hit;
     uint at, index, n;     // whose samples it follows: the list's entry, the pixel's place in it and the sample
-    uint pad;
 };
 struct Kept { uint4 words[16]; };  // as many as traced.cpp's kWaits: a float3 that begins inside of 16 bytes can't lie in memory as it is
 static const uint kWaits = 64u;

@@ -156,8 +156,7 @@ std::vector<Sheet> boxes_of(const view3d::FrameData& view, const Sheets& sheets,
   for (const U draw : sheets.all) {
     const scene::Draw3& w = s.draw(draw);
     Sheet o{{kFar, kFar, kFar}, draw, {-kFar, -kFar, -kFar}, 0, 0, {}};
-    const float r = std::clamp(w.material.straight_roughness, 0.f, 1.f);
-    o.wide = std::max(r * r, .002f);
+    o.wide = lobe_width(w);
     if (w.copied || w.model.size() == 0) std::ranges::fill(o.low, -kFar), std::ranges::fill(o.high, kFar);
     else if (w.kind != scene::Draw3::Kind::Mesh) {
       if (draw >= ids.first.size() || !ids.first[draw]) continue;  // no triangle
@@ -236,14 +235,7 @@ void put(const CpuContext& c, const PassedQuality& q) {
   if (takes.words.empty()) std::memcpy(to + at.takes, none.data(), none.size() * 4);
   else takes.put(&view, step, to, at.takes);
   f.takes = U(at.takes / 4);
-  std::vector<U> open(3 * std::size_t(s.draw_count));
-  s.each_draw([&](U i, const scene::Draw3& w) {
-    A lets = w.casts_shadows ? 0 : ~A(0);
-    if (w.casts_shadows && !s.lamps_of.empty()) lets = ~A(s.lamps_at(i).casts);
-    for (std::size_t k = 0; k < std::min<std::size_t>(s.lamps.size(), 64); ++k)
-      if (std::ranges::binary_search(s.lamps[k].stands_in, i)) lets |= A(1) << k;
-    open[3 * i] = U(lets), open[3 * i + 1] = U(lets >> 32), open[3 * i + 2] = keeps_way(w);
-  });
+  const std::vector<U> open = let_by(s);
   std::memcpy(to + at.open, open.data(), open.size() * 4), f.open = U(at.open / 4);
   const auto camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)], c.width, c.height);
   if (const std::vector<float> starts = view3d::draw_starts(view, camera, step); !starts.empty()) {
@@ -316,6 +308,22 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 }
 
 }  // namespace
+
+std::vector<U> let_by(const scene::Scene3& s) {
+  std::vector<U> open(3 * std::size_t(s.draw_count));
+  s.each_draw([&](U i, const scene::Draw3& w) {
+    A lets = w.casts_shadows ? 0 : ~A(0);
+    if (w.casts_shadows && !s.lamps_of.empty()) lets = ~A(s.lamps_at(i).casts);
+    for (std::size_t k = 0; k < std::min<std::size_t>(s.lamps.size(), 64); ++k)
+      if (std::ranges::binary_search(s.lamps[k].stands_in, i)) lets |= A(1) << k;
+    open[3 * i] = U(lets), open[3 * i + 1] = U(lets >> 32), open[3 * i + 2] = keeps_way(w);
+  });
+  return open;
+}
+float lobe_width(const scene::Draw3& w) {
+  const float r = std::clamp(w.material.straight_roughness, 0.f, 1.f);
+  return std::max(r * r, kTurnsNone);
+}
 
 std::string passed_group(const PassedQuality& q) { return std::to_string(q.rays) + "." + std::to_string(q.shares); }
 
