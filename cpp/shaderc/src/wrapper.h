@@ -137,6 +137,7 @@ struct Kernel {
   std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
   std::string formulas, asked;          // the code of its formulas, and the statements that give its Params theirs; or nothing (formula_code)
   Role role = Role::Whole;
+  bool first = false;                   // of a surface's that is shipped: the kernel for the first answers alone, kFirst after the name of the other's
 };
 /// A field of Params that is a formula (palladion.shader's Formula1 to Formula4): which of the request's it is, or below 0 where none is given:
 /// -1 for the first of those, and so on.

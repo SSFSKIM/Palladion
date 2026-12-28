@@ -75,14 +75,20 @@ std::string Shells::folder() {
   return (dir / "palladion/shells").string();
 }
 
+std::string Shells::path_of(std::string_view known) const {
+  char name[32];
+  std::snprintf(name, sizeof name, "/%016llx", static_cast<unsigned long long>(hash(known)));
+  return folder_ + name;
+}
+
+bool Shells::has(std::string_view text) const { return folder_.empty() || ::access(path_of(made_by_ + '\n' + std::string(text)).c_str(), F_OK) == 0; }
+
 std::vector<std::uint32_t> Shells::get(std::string_view text, const std::function<std::vector<std::uint32_t>()>& make) const {
   std::error_code ec;
   if (!folder_.empty()) fs::create_directories(folder_, ec);
   if (folder_.empty() || ec) return make();
   const std::string known = made_by_ + '\n' + std::string(text);
-  char name[32];
-  std::snprintf(name, sizeof name, "/%016llx", static_cast<unsigned long long>(hash(known)));
-  const int fd = ::open((folder_ + name).c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  const int fd = ::open(path_of(known).c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
   if (fd < 0) return make();
   std::vector<std::uint32_t> words;
   if (locked(fd, LOCK_SH)) words = held(fd, known);

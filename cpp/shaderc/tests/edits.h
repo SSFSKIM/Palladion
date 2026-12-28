@@ -61,7 +61,7 @@ struct E : ISurfaceMaterial {
         return metalRough(c, 0.0, 0.35 + 0.3 * veins);
     }
 };
-)", &wire::CompileT::material, 16600, 51800},
+)", &wire::CompileT::material, 16600, 70400},
       {"painted marks", R"(import palladion.shader;
 struct E : ILitAtPlace {
     struct Params { float x; [Color] float3 ink, shade; };
@@ -75,7 +75,7 @@ struct E : ILitAtPlace {
         return shown(tones(s, 0.1, p.shade, p.ink, 0.8, 1.2, float4(0.1, 0.4, 0.6, 0.9), 0.5) * in_mark + light.rest * 0.1);
     }
 };
-)", &wire::CompileT::material, 18300, 42500},
+)", &wire::CompileT::material, 18300, 49600},
       {"a matter", R"(import palladion.shader;
 struct E : IMatter {
     struct Params { float x; [Color] float3 iron, rust; };

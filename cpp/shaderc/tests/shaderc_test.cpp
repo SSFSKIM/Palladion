@@ -955,7 +955,10 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   EXPECT_EQ(c.point, 3);
   EXPECT_EQ(c.reads, 3u | 1u << 28);  // and it draws by its place
   EXPECT_EQ(c.kernel, surface_kernel());
-  ASSERT_EQ(c.codes.size(), 2u);
+  ASSERT_EQ(c.codes.size(), 4u);  // for both targets the kernel of all places, and after it the one for first answers
+  EXPECT_EQ(c.codes[0]->kernel, "");
+  EXPECT_EQ(c.codes[2]->kernel, std::string(surface_kernel()) + kFirst);
+  EXPECT_LT(c.codes[2]->code.size(), c.codes[0]->code.size());
   EXPECT_GT(c.operations, 100u);
   EXPECT_GE(c.texture_reads, 21u);
   const std::string path = ::testing::TempDir() + "pld_material_" + std::to_string(::getpid()) + ".spv";
@@ -1039,7 +1042,8 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   EXPECT_EQ(c.lamps, 1);
   EXPECT_EQ(c.reads, kUv | kOpen | kRest | kBase | 1u << 28);  // and what of the light it looks at, by itself, and whether at its surface's colour
   EXPECT_EQ(c.kernel, painted_kernel());
-  EXPECT_EQ(c.codes.size(), 2u);
+  EXPECT_EQ(c.codes.size(), 4u);
+  EXPECT_EQ(surface(painted("return shown(1.0);", "0", "float x;", "kAskedOnce"))->compiled->codes.size(), 1u) << "asked once, it has the first alone";
   EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
   EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };

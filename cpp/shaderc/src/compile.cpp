@@ -452,12 +452,14 @@ class Job {
     return std::regex_search(code, found, std::regex("\\b" + name + "\\s*(\\[[^\\]]*\\]\\s*)*[;,=]")) ? line_at(code, std::size_t(found.position(0))) : declared_;
   }
 
-  /// The texts round the type that are compiled. Shell and Part together are Far (splice.h), and those of a place PlaceFar; of an asker, Shell and Part.
-  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, Shell, Part, PlaceShell, PlacePart };
-  static bool is_far(Of of) { return of == Of::Far || of == Of::PlaceFar || of == Of::Asker || of == Of::Part || of == Of::PlacePart; }
+  /// The texts round the type that are compiled. Shell and Part together are Far (splice.h), and those of a place PlaceFar; of an asker, Shell and Part;
+  /// FirstShell and Part are First, a surface's kernel for its first answers alone.
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, Shell, Part, PlaceShell, PlacePart, First, FirstShell };
+  static bool is_far(Of of) { return of == Of::Far || of == Of::PlaceFar || of == Of::Asker || of == Of::Part || of == Of::PlacePart || of == Of::First; }
   std::string text_of(Of of, std::size_t asker = 0, bool marked = false) const {
-    const bool place = of == Of::Place || of == Of::PlaceFar || of == Of::PlaceShell || of == Of::PlacePart, shell = of == Of::Shell || of == Of::PlaceShell, far = is_far(of) || shell;
+    const bool place = of == Of::Place || of == Of::PlaceFar || of == Of::PlaceShell || of == Of::PlacePart, shell = of == Of::Shell || of == Of::PlaceShell || of == Of::FirstShell, far = is_far(of) || shell;
     Kernel kernel{point_, format_, is_far(of) && !in_place_.empty() ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, (out_->reads & ~(kLetsThrough | kUsesBase | kDrawsByPlace)) | std::uint32_t(out_->lamps) << 8, {}, {}};  // no more than is told: a shell is one for all that say the same
+    kernel.first = of == Of::First || of == Of::FirstShell;
     if (!shell) formula_code(kernel, formulas_, q_.formulas, marked);
     kernel.role = shell ? Role::Shell : of == Of::Part || of == Of::PlacePart ? Role::Part : Role::Whole;
     if (kernel.role == Role::Part) return part_wrapper(kernel, out_->fields, tables_, place);
@@ -467,7 +469,7 @@ class Job {
   }
   /// One of them, linked. Null after its message.
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "shell", "part", "place_shell", "place_part"};
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "shell", "part", "place_shell", "place_part", "first", "first_shell"};
     const std::string text = text_of(of, asker, marked);
     const std::string name = names[int(of)] + (point_ == kMatter && of != Of::Near ? std::to_string(asker) : "") + (is_far(of) && !in_place_.empty() ? "_in_place" : "") + (marked ? "_marked" : "");
     const Step step(*this, "link " + name);
@@ -749,20 +751,24 @@ class Job {
     };
   }
 
+  std::vector<std::uint32_t> shell_of(Of of, std::size_t asker) {
+    return shells_.get(text_of(of, asker), [&] {
+      const auto program = linked(of, asker);
+      return words_of(program ? emit(program, kShipped) : std::string());
+    });
+  }
+
   /// The SPIR-V of a kernel that is shipped: `part`, the author's code alone, put into the engine's, which is kept from one edit to the next; or where
   /// the two do not fit, or none is there, all of it compiled at once, which is there where `compiled` is. Empty after its message.
   std::string ship(Of whole, std::optional<Beside>& part, bool differ, std::size_t asker = 0, Beside* compiled = nullptr) {
     Fault why;
     const auto own = part ? parse(words_of(part->get()), why, true) : std::nullopt;
     if (own) {
-      const Of of = whole == Of::PlaceFar ? Of::PlaceShell : Of::Shell;
+      const Of of = whole == Of::PlaceFar ? Of::PlaceShell : whole == Of::First ? Of::FirstShell : Of::Shell;
       const auto shell = [&] {
         const Step step(*this, "shell");
         auto before = std::exchange(out_->messages, {});
-        auto words = shells_.get(text_of(of, asker), [&] {
-          const auto program = linked(of, asker);
-          return words_of(program ? emit(program, kShipped) : std::string());
-        });
+        auto words = shell_of(of, asker);
         for (const auto& m : out_->messages) std::fprintf(stderr, "pld-shaderc: the engine's part of a kernel: %s\n", m->text.c_str());
         out_->messages = std::move(before);
         return parse(words, why, true);
@@ -818,6 +824,7 @@ class Job {
     for (std::size_t a = 0; point_ == kMatter && a < std::size(kAskers); ++a)
       if (q_.asks >> a & 1u) all.push_back({out_->codes, kAskers[a].kernel(), from(Of::Asker, a)});
     if (point_ != kMatter) all.push_back({out_->codes, "", from(block.far ? Of::Far : Of::Near)});
+    if (asked_again(block)) all.push_back({out_->codes, kernel_name(point_, format_, repeats_) + std::string(kFirst), from(Of::First)});
     if (placed_) all.push_back({out_->places, "", from(Of::PlaceFar)});
     out_->kernel = point_ == kMatter ? kAskers[0].kernel() : kernel_name(point_, format_, repeats_);
     for (One& x : all) {
@@ -840,7 +847,7 @@ class Job {
     }
     const bool later = block.painted;  // once it is known what of its light it looks at, as that alone lies there
     // What of the kernels that are shipped is the author's alone waits for nothing.
-    std::optional<Beside> part, all, metal, place_part, place_near, place_plain, counts, counts_plain;
+    std::optional<Beside> part, all, metal, metal_first, place_part, place_near, place_plain, counts, counts_plain;
     if (!whole_ && (block.surface || block.paint || block.space)) part.emplace(*this, makes(Of::Part, kShipped));
     if (block.far && !part && !later) all.emplace(*this, makes(Of::Far, kShipped));
     if (repeats_) counts.emplace(*this, makes(Of::Passes, kShipped)), counts_plain.emplace(*this, makes(Of::Passes, kPlain));
@@ -892,11 +899,22 @@ class Job {
       c->code.assign(code.begin(), code.end());
       out_->codes.push_back(std::move(c));
     };
+    std::string first;
     if (m) {
       out_->examined.assign(spirv.begin(), spirv.end());
       if (block.far) {
         if (faulty()) return;
+        // The two kernels of a surface take one part, and the engine's part of each is there from the second edit on.
+        const bool two = asked_again(block);
+        std::optional<Beside> other;
+        if (two && !part) other.emplace(*this, makes(Of::First, kShipped));
+        else if (two && !shells_.has(text_of(Of::FirstShell))) other.emplace(*this, [this] { return as_bytes(shell_of(Of::FirstShell, 0)); });
+        if (two && q_.metal) metal_first.emplace(*this, makes(Of::First, kMetal));
         if (const std::string code = ship(Of::Far, part, block.surface, 0, all ? &*all : nullptr); !code.empty()) push(false, code);
+        if (two) {
+          if (other && part) (void)other->get();
+          first = ship(Of::First, part, true, 0, part ? nullptr : &*other);
+        }
       } else {
         push(false, as_bytes(shipped(*m)));
       }
@@ -907,7 +925,15 @@ class Job {
       if (const std::string& text = metal->get(); text.empty()) no_metal();
       else push(true, kMetalHead + text);
     }
+    if (!first.empty()) push(false, first), out_->codes.back()->kernel = out_->kernel + kFirst;
+    if (metal_first) {
+      if (const std::string& text = metal_first->get(); text.empty()) no_metal();
+      else push(true, kMetalHead + text), out_->codes.back()->kernel = out_->kernel + kFirst;
+    }
   }
+
+  /// A surface's shader whose points may be asked at more than one place has a second kernel, for the first answers alone (wrapper.cpp, first_surface).
+  bool asked_again(const Block& block) const { return block.surface && !(out_->reads & kAskedOnce); }
 
   bool faulty() const {
     return std::any_of(out_->messages.begin(), out_->messages.end(), [](const auto& m) { return m->error; });

@@ -19,8 +19,11 @@ class Shells {
 
   /// The shell of `text`, by `make` where it is not kept. Who asks for one that another is making waits for that one. Empty where `make` gives none.
   std::vector<std::uint32_t> get(std::string_view text, const std::function<std::vector<std::uint32_t>()>& make) const;
+  /// Whether one of its name is there, or none would be kept: so that it isn't worth a process of its own to make it.
+  bool has(std::string_view text) const;
 
  private:
+  std::string path_of(std::string_view known) const;
   void let_go_of_old() const;
   const std::string folder_, made_by_;
 };
