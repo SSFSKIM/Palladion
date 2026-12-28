@@ -1,0 +1,80 @@
+000, A, 3, B's lips are twisted and its base floats; A is clean
+001, B, 2, B has clear, well-formed seeds; A's pits are dark and messy
+002, A, 2, A's helmet reads as real copper; B looks like painted clay
+003, A, 1, A has richer wet gloss and depth; B is flatter and waxy
+004, B, 2, A's skin is smeared with stretched seeds; B is clean though plastic
+005, B, 2, A is flat fluorescent rubber; B has real gloss and depth
+006, A, 1, A's beans look natural; B's have blocky purple patches
+007, A, 2, B's snout is malformed, without proper nose or mouth
+008, A, 1, A's flesh has more depth and natural colour than plasticky B
+009, A, 2, B's mouth is twisted and base floats; A's lip flaw is smaller
+010, A, 1, A has distinct seeds and a sound tip; B's tip is damaged
+011, A, 3, A has a graceful clean face; B's mouth is deformed
+012, B, 2, A has flat red patches with hard edges; B shades naturally
+013, B, 2, A has a false crack and metallic shell; B's legs are better
+014, B, 2, B is convincing copper with a clean face; A is clay-like, blotched
+015, B, 2, A's eye and mouth are misprinted; B's face is coherent
+016, B, 2, B is moist with crisp seeds; A is matte with holes
+017, B, 1, B's husk is more natural; A is lacquered with harder bean facets
+018, A, 2, A is evenly formed; B is over-pitted with confused seeds
+019, A, 2, A's beans are smooth and round; B's are visibly faceted
+020, A, 2, A's fur markings are convincing; B's chest is orange clay
+021, B, 1, A has smeared skin and stray seeds; B is more uniform
+022, B, 1, A's face has white torn patches; B's blotches are subtler
+023, A, 3, B has hard-edged grey stains across face and neck
+024, A, 3, A's face is natural; B's nose and mouth are malformed
+025, B, 1, B's seeds are clear; A's tip is torn and discoloured
+026, B, 3, A is flat fluorescent rubber; B looks like moist fruit
+027, B, 3, B's face is clean and lifelike; A's eye and mouth are misprinted
+028, A, 2, A has clean seeds; B's surface is smeared and purplish
+029, B, 3, A has a scarred lip and lumps; B is finely carved
+030, A, 1, A's face is lifelike despite white patches; B's is badly blotched
+031, B, 2, B's shell is organic; A has a false crack and metal sheen
+032, B, 2, A's snout is malformed; B's nose and mouth are right
+033, B, 1, B's form is cleaner; A's shell is pinched and crumpled behind
+034, B, 3, A's lip is torn and skin lumpy; B is clean
+035, B, 2, B has a proper face; A's muzzle is deformed
+036, A, 1, A has legible seeds and fresh leaves; B is chaotically pitted
+037, A, 2, B has a pale seam down the face and broken collar
+038, B, 2, A's face is blotched with a clay moustache; B's is calmer
+039, A, 2, B has flat red areas with hard shadow edges
+040, B, 1, B's face is well-formed though clay-chested; A's snout is broken
+041, B, 1, B's beans and husk are crisper with fewer smears
+042, A, 1, A has fewer distracting specks and a cleaner stone surface
+043, A, 2, B adds hard-edged stains to the same deformed mouth
+044, A, 2, B has white torn patches on the face; A's are milder
+045, A, 1, A has cleaner stone and crisper eyes; B has faint blotches
+046, A, 1, A's beans and husk are clean; B's rind edge is smeared
+047, A, 1, A's face is finer and less spotted
+048, A, 1, A's skin and seeds are regular; B is smeared and purplish
+049, B, 1, B's fittings are cleaner and its face more believable
+050, B, 1, B's beans read better despite facets; A's have square blotches
+051, B, 1, B's coat is even; A has black clay-like patches behind
+052, A, 3, A looks like real dull shell; B is metal with crack
+053, B, 3, A is flat fluorescent rubber; B has natural shading and tip
+054, B, 2, B has clear seeds and fresh colour; A is messily pitted
+055, B, 2, B's mouth is well carved; A's is twisted
+056, A, 2, A's face and chest have fur detail; B's chest is orange clay
+057, A, 2, A's face and moustache are natural; B's are blotched and clay-like
+058, B, 2, B is glossy with crisp seeds; A is matte with holes
+059, A, 1, B has a face seam and muddled collar; A's nose is odd
+060, A, 3, B is flat fluorescent rubber; A has gloss and depth
+061, B, 1, B's beans are smooth; A's are visibly faceted
+062, A, 2, B's nose is malformed; A's face flaws are smaller
+063, B, 1, B has even skin and pits; A is chaotic, though B's tip is damaged
+064, B, 1, B has finer shell texture and mottling; A is smoother and metallic
+065, A, 2, A's shell is natural and clean; B's is pinched and crumpled
+066, A, 1, A's fur markings are richer; B looks like tan clay
+067, B, 1, A's lip has a torn scar; B's mouth is whole
+068, B, 2, B's fur is consistent; A's orange chest looks like clay
+069, B, 3, B's face is lifelike; A has a pale seam and mismatched patches
+070, B, 2, B's beans are smooth and natural; A's have square blotches
+071, A, 2, B has a false crack and brassy sheen; A is clean
+072, B, 1, B's fur is more detailed and its back less clay-like
+073, A, 1, B's face has a pale seam; A's is red but whole
+
+Astronaut and diver: misprinted faces, with pale seams, doubled noses or mouths, white or blotchy patches; many helmets look like painted clay.
+Rabbit: fur looks like carved clay, especially on chest and back; one recurring version has a malformed snout.
+Bust: twisted or scarred lips, hard-edged grey stains, and bases that float above the table.
+Strawberry: flat fluorescent red, smeared skin with stretched or missing seeds, messy pits, damaged tips.
+Cacao: faceted beans or square purple blotches, smeared rind. Horseshoe crab: brassy metal sheen, a false crack, crumpled rear shell.

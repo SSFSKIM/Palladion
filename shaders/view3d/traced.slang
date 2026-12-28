@@ -55,6 +55,7 @@ struct TracedMoment {
     uint later;                        // MET_STILL's
     float sends;                       // how much of what surfaces send on counts, as the scene says (Scene3::sends)
     uint pad[2];
+    SkyPicture picture;                // the sky where it is one, in place of the six
 };
 struct TracedFrame {
     uint seed;
@@ -388,7 +389,7 @@ bool looksAgain(inout Walk w, uint2 p, uint n) {
     aim(w, p, n & 3u, 1u + uint(unitOf(scatterBits(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u)) * float(steps - 1u)) % (steps - 1u));
     return true;
 }
-float3 skyOf(TracedMoment* now, float up) { return skyRadiance(up, now->overhead.rgb, now->horizon.rgb, now->ground.rgb); }
+float3 skyOf(TracedMoment* now, float3 way) { return skyBy(now->picture, now->overhead.rgb, now->horizon.rgb, now->ground.rgb, way, 1e-3); }
 uint saysOf(uint draw) { return g.frame->says == 0u ? asuint(1.0) : (MET_WORDS + g.frame->says)[draw]; }
 // What of a thing's glow gets to the eye: all of it where a sample sees it straight or in a mirror, and to what it lights as much as its
 // author says; a mirror as rough as .4 is as a matte surface in this (mirror.slang, thrown).
@@ -402,7 +403,7 @@ float3 glowOf(Walk w, uint draw, float3 light) {
 // the thing itself does. A mirror shows the thing.
 void past(inout Walk w, Hit h) {
     if (w.step == 0u || (saysOf(h.draw) >> 31) == 0u) return;
-    const float3 part = w.part - w.glint, light = skyOf(w.path.moment, w.towards.z);
+    const float3 part = w.part - w.glint, light = skyOf(w.path.moment, w.towards);
     if (!(max(part.r, max(part.g, part.b)) > 0.0) || !(lightLuminance(light) > 0.0)) return;
     RayDesc way = rayOf(w.from, w.way, 1e6);
     way.TMin = asfloat(asuint(h.far) + 8u);
@@ -416,9 +417,13 @@ uint follow(inout Walk w, inout Hit h) {
     if (w.step == kMostSteps) return kEnds;
     h = firstOn(w.from, w.way, w.begin, w.end, w.path, w.step);
     if (h.far >= 1e9) {
-        tell(w, lightLuminance(skyOf(now, w.towards.z)));
-        if (w.step != 0u)
-            w.found.light += (w.part - w.glint) * skyOf(now, w.towards.z) + w.glint * skyRadiance(w.towards.z, now->mirrored[0].rgb, now->mirrored[1].rgb, now->mirrored[2].rgb);
+        const float3 sky = skyOf(now, w.towards);
+        tell(w, lightLuminance(sky));
+        if (w.step != 0u) {
+            const Along there = { w.towards, 1e7 };
+            const float3 seen = now->picture.color.w > 0.0 ? pictureAlong(now->picture, there) : skyRadiance(w.towards.z, now->mirrored[0].rgb, now->mirrored[1].rgb, now->mirrored[2].rgb);
+            w.found.light += (w.part - w.glint) * sky + w.glint * seen;
+        }
         return kEnds;
     }
     Met m = metAt(h, w.from, w.way, 0.0, w.step != 0u);

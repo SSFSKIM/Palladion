@@ -1,22 +1,24 @@
 // A mesh whose points are data over time, at a moment (cpp/render/shapes): where each vertex is between two samples, which
-// are read as they lie in their files (cpp/ir shape_block.h), or among a skin's points by its shares of them, and the normals
-// of its triangles there. Both passes are a line
+// are read as they lie in their files (cpp/ir shape_block.h), or among a skin's points by its shares of them, or where a skin's
+// keys and joints carry its point, and the normals of its triangles there. Both passes are a line
 // of units of 64 vertices that goes through the records one after another.
 static const uint kFold = 32768;  // workgroups along x
 static const uint kNone = 0xFFFFFFFFu;
-static const uint kCarried = 1, kPoints = 2;  // Posed.way
+static const uint kCarried = 1, kPoints = 2, kBent = 3;  // Posed.way
+static const uint kOne = 1u << 31;  // SkinPull.of: one of the bends
 
 // A mesh at one step.
 struct Posed {
     uint* from;    // the samples round the moment: the same at one of them. Of kPoints: x, y and z of each point,
-    uint* to;      // and what shares each of the mesh's points has of those; null where they are its own
+    uint* to;      // and what shares each of the mesh's points has of those; null where they are its own. Of kBent: what the
+                   // rig says at the moment, each joint and then each number of a key, and the skin (bentAt)
     uint* faces;   // what holds at every moment (faces.h)
     uint* out;     // six words a vertex: its place and its normal; then a number a vertex
     float share, seconds;  // of the way between them, and how long that is
     uint vertices, first;  // how many; and its first unit
     uint ofPoint, ofShare, starts, corners;  // words in `faces`, 0 for none
     uint value;    // which of the samples' numbers follows, kNone for none; of kPoints, how many points have shares
-    uint way;      // between samples: straight, or along the curve of both samples' speeds
+    uint way;      // between samples: straight, or along the curve of both samples' speeds; or kPoints, kBent
 };
 struct Pass {
     Posed* records;
@@ -92,6 +94,61 @@ float3 sharedAt(Posed m, uint count, uint point) {
     return sum;
 }
 
+// Where a point is that a skin's keys carry and its joints bend, as eval::pose_skin has it on the processor. `skin` begins with
+// eight words (SkinLoader, node.cpp): of a joint in `told`, how many words; then where in `skin` the points at rest lie, where each
+// point's keys begin (0: it has none) and they, where its pulls begin (0) and they, the bones that bend; and how many words of `told`
+// the joints take.
+float3 turned(uint* m, float3 v) { return floats(m) * v.x + floats(m + 3) * v.y + floats(m + 6) * v.z; }
+struct Pulled {
+    float3 to;    // what the matrices make of it; of turns, what they stretch it to
+    float4 q, d;  // and the turns' sum
+    float4 first;
+};
+void pull(inout Pulled o, uint* skin, uint* told, uint joint, float share, float3 p) {
+    uint* m = told + joint * skin[0];
+    if (skin[0] == 12) {
+        o.to += (turned(m, p) + floats(m + 9)) * share;
+        return;
+    }
+    const float4 q = float4(floats(m + 9), asfloat(m[12])), d = float4(floats(m + 13), asfloat(m[16]));
+    if (all(o.first == 0)) o.first = q;
+    const float by = dot(q, o.first) < 0 ? -share : share;
+    o.q += q * by, o.d += d * by, o.to += turned(m, p) * share;
+}
+float3 bentAt(uint* skin, uint* told, uint point) {
+    float3 p = floats(skin + skin[1] + 3 * point);
+    if (skin[2] != 0) {
+        uint* begins = skin + skin[2] + point;
+        for (uint k = begins[0], end = begins[1]; k < end; ++k) {
+            uint* key = skin + skin[3] + 4 * k;
+            const float by = asfloat(told[skin[7] + key[0]]);
+            if (by != 0) p += floats(key + 1) * by;
+        }
+    }
+    if (skin[4] == 0) return p;
+    uint* begins = skin + skin[4] + point;
+    if (begins[0] == begins[1]) return p;
+    Pulled o = {};
+    for (uint k = begins[0], end = begins[1]; k < end; ++k) {
+        const uint of = skin[skin[5] + 2 * k];
+        const float share = asfloat(skin[skin[5] + 2 * k + 1]);
+        if ((of & kOne) == 0) {
+            pull(o, skin, told, of, share, p);
+            continue;
+        }
+        uint* bone = skin + skin[6] + 6 * (of & ~kOne);  // SkinBend: its first joint, how many pieces, and how far along it a point is
+        const float at = saturate(dot(floats(bone + 2), p) + asfloat(bone[5])) * float(bone[1]);
+        const uint piece = min(uint(at), bone[1] - 1);
+        const float next = at - float(piece);
+        pull(o, skin, told, bone[0] + piece, share * (1 - next), p);
+        if (next > 0) pull(o, skin, told, bone[0] + piece + 1, share * next, p);
+    }
+    if (skin[0] == 12) return o.to;
+    const float size = length(o.q), back = size > 0 ? 1 / size : 1;
+    const float4 q = o.q * back, d = o.d * back;  // w first
+    return o.to + cross(q.yzw, cross(q.yzw, o.to) + o.to * q.x) * 2 + (d.yzw * q.x - q.yzw * d.x + cross(q.yzw, d.yzw)) * 2;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void shapesPlaces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
@@ -99,8 +156,8 @@ void shapesPlaces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     if (!findVertex(group, thread, record, vertex)) return;
     const Posed m = gPass.records[record];
     const uint point = m.ofPoint != 0 ? m.faces[m.ofPoint + vertex] : vertex;
-    if (m.way == kPoints) {
-        const float3 at = m.to == nullptr ? floats(m.from + 3 * point) : sharedAt(m, m.value, point);
+    if (m.way == kPoints || m.way == kBent) {
+        const float3 at = m.way == kBent ? bentAt(m.to, m.from, point) : m.to == nullptr ? floats(m.from + 3 * point) : sharedAt(m, m.value, point);
         uint* to = m.out + 6 * vertex;
         to[0] = asuint(at.x), to[1] = asuint(at.y), to[2] = asuint(at.z);
         return;
@@ -140,7 +197,7 @@ void shapesNormals(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     uint record, vertex;
     if (!findVertex(group, thread, record, vertex)) return;
     const Posed m = gPass.records[record];
-    if (m.way != kPoints && m.from[kNormals] != 0) return;  // the samples brought them
+    if (m.way != kPoints && m.way != kBent && m.from[kNormals] != 0) return;  // the samples brought them
     const uint share = m.ofShare != 0 ? m.faces[m.ofShare + vertex] : vertex;
     float3 sum = 0, one = float3(0, 0, 1);
     float largest = 0, all = 0;
