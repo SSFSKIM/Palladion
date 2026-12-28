@@ -158,17 +158,17 @@ def room(lit, seen=None):
     hx, hy = LAMP[0], LAMP[1]
     if "swing" in said:  # hung from a beam (swing.py)
         t = X.time() - 1.5
-        a = .5 * X.exp(-t / 9) * X.cos(2 * math.pi * t / 2.6)
-        hx, hy = LAMP[0] + 1.2 * X.sin(a), 2.7 - 1.2 * X.cos(a)
-        here["above"] = 2.7 - 1.63
+        a = .5 * X.exp(-t / 9) * X.cos(2 * math.pi * t / 2.4)
+        hx, hy = -.55 + 1.1 * X.sin(a), 2.7 - 1.1 * X.cos(a)
+        here.update(at=(-.55, LAMP[2]), above=2.7 - 1.53)
         s = said["strength"]
         flame.set_brightness(max(9 * min(s, 1.6) ** .5, 1.5)).stretch(min(.55 + .45 * s, 1.25), 1, about_point=(0, .36, 0))
         halo.set_brightness(min(s, 2.4) ** .8)
         brass = P.LinearGradient("#8a5a1e", "#ffe2a0", "#8a5a1e", direction=P.RIGHT)
-        bail = P.VGroup(P.ArcBetweenPoints((-.115, .24, 0), (0, .86, 0), angle=-.7), P.ArcBetweenPoints((0, .86, 0), (.115, .24, 0), angle=-.7)).set_stroke("#c08a3a", 2.4).set_fill(opacity=0)
-        cord = P.Line((0, .86, 0), (0, 1.63, 0), stroke_width=1.6, stroke_color="#3a2a20")
+        bail = P.VGroup(P.ArcBetweenPoints((-.115, .24, 0), (0, .86, 0), angle=-.7), P.ArcBetweenPoints((0, .86, 0), (.115, .24, 0), angle=-.7)).set_stroke("#a87832", 1.5).set_fill(opacity=0)
+        cord = P.Line((0, .86, 0), (0, 1.53, 0), stroke_width=1.6, stroke_color="#3a2a20")
         parts_ = [P.Layer(cord, bail, foot), flame, chimney]
-        foot, flame, chimney = (P.Layer(x).rotate(a, about_point=(0, 1.63, 0)) for x in parts_)
+        foot, flame, chimney = (P.Layer(x).rotate(a, about_point=(0, 1.53, 0)) for x in parts_)
     if "halo" in said:
         scene.add(halo.stand_on(ground, at=(hx, LAMP[2] + .02), foot=P.ORIGIN, above=hy))
     scene.add(foot.stand_on(ground, **here), flame.stand_on(ground, **here), chimney.stand_on(ground, **here), placed("cup"))
@@ -176,8 +176,12 @@ def room(lit, seen=None):
     scene.add(moth().set_brightness(1.6 * (min(said["strength"], 1) ** .5 if "swing" in said else 1)).stand_on(ground, at=(hx + .3 * X.cos(turn), LAMP[2] + .2 * X.sin(turn)), foot=P.ORIGIN, above=hy + .16 + .1 * X.sin(1.3 * turn)))
     scene.add(placed("post"))
     camera.set(focus=LAMP[2] if "swing" in said else flame, aperture=.085, bloom=1, bloom_from=1, halation=.6, grain=1, contrast=1.08, saturation=1.05, tint_darks="#28407a", tint=.06)
+    if "swing" in said:
+        scene.play(camera.animate(run_time=1).travel(.4, aside=.18, up=-.04))
+        scene.play(camera.animate(run_time=7).travel(.45, aside=.2, up=-.04))
+        return scene
     go = camera.animate(run_time=8).travel(1.35, aside=.62, up=-.12)
-    scene.play(go, camera.animate(run_time=2.6).set(focus=7.2).at(go.start + 3.4)) if "swing" not in said else scene.play(go)
+    scene.play(go, camera.animate(run_time=2.6).set(focus=7.2).at(go.start + 3.4))
     return scene
 
 

@@ -84,7 +84,7 @@ def main():
     if o.directed:
         n = 256
         y, x = np.mgrid[0:n, 0:n] / (n - 1) * 2 - 1
-        disc = np.ascontiguousarray(.45 * np.clip(1.6 * (1 - np.hypot(x, y)), 0, 1).astype(np.float32))
+        disc = np.ascontiguousarray(.7 * np.clip(2.5 * (1 - np.hypot(x, y)), 0, 1).astype(np.float32))
         alphas.append(disc)
         pics.append(Pic(0, n, n, 0, 1.02, 0, 0, lamp_at[0] - .1, lamp_at[0] + .1, lamp_at[2] - .1, lamp_at[2] + .1, disc.ctypes.data_as(C.POINTER(C.c_float))))
     array = (Pic * len(pics))(*pics)
@@ -100,7 +100,7 @@ def main():
                  dict(name="bounce", at=Lamp(1, 1, .3, .2, -1, 0), colour=warm, strength=.025 * o.lamp ** .5, only=["bench front"], shadows=False),
                  dict(name="glow", at=Lamp(0, 1, -1.5, 1.35, 5.9, 0), colour=warm, strength=.3 * o.lamp, only=["back", "left", "window"], shadows=False),
                  dict(name="moon", at=to_moon, colour=blue, strength=o.moon, sheen=.09),
-                 dict(name="rim", at=Lamp(1, 1, -.35, 1.0, 1.5, 0), colour=np.array((.25, .5, 1.0)), strength=o.moon * 1.2, only=["cat"], shadows=False, sheen=.12)]
+                 dict(name="rim", at=Lamp(1, 1, -.35, 1.0, 1.5, 0), colour=np.array((.25, .5, 1.0)), strength=o.moon * 3.5, only=["cat"], shadows=False, sheen=.12)]
     rest = np.array((.020, .032, .085)) * o.rest
     out = {}
     for i, n in enumerate(names):
@@ -122,11 +122,11 @@ def main():
             d = np.empty((h + 2, w + 2), np.float32)
             lib.inside(wide.ctypes.data_as(C.c_void_p), w + 2, h + 2, d.ctypes.data_as(C.c_void_p))
             d = d[1:-1, 1:-1]
-            R = max(np.percentile(d[a > .5], 99), 2) if body else .02 * w / (r - l)  # a body is swelled whole, a board has its edges rounded
-            slope = np.clip((R - np.clip(d, 0, R)) / R, 0, 1)
+            R = max(np.percentile(d[a > .5], 99), 2) if body else .06 * w / (r - l)  # a body is swelled whole, a board has its edges rounded
+            slope = (.92 if body else .99) * np.clip(1 - d / R, 0, 1)
             gy, gx = np.gradient(d)
             long = np.maximum(np.hypot(gx, gy), 1e-6)
-            normal = np.stack((-gx / long * slope * .92, gy / long * slope * .92, -np.sqrt(1 - (.92 * slope) ** 2)), 2).astype(np.float32)
+            normal = np.stack((-gx / long * slope, gy / long * slope, -np.sqrt(1 - slope ** 2)), 2).astype(np.float32)
         light, coat = np.broadcast_to(rest, place.shape).astype(np.float32), np.zeros(place.shape, np.float32)
         for lamp in lamps:
             if n in lamp.get("exclude", ()) or n not in lamp.get("only", (n,)):

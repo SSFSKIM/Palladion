@@ -16,7 +16,23 @@ What it opens: day, dusk and night on one drawn set, by its lamps alone; a lante
 
 The clockmaker's room at 4 s, drawn by the engine with the film's camera, lens, shutter and finish. For the lit ones every painted light, shadow and rim was taken out of the script and each thing given the plain colour it has by day. The light was worked out exactly on each plane, by rays through the other drawings' cover (`examples/clockmaker/light.py`, `share.cpp`, branch `c4/world-light`), and laid on the drawings before the engine took them.
 
-STILLS
+![The room as its script paints it](../ledgers/c4-light-in-drawn-worlds/painted.jpg)
+
+*Painted by hand, as the film has it.*
+
+![One lamp and a moon, nothing else](../ledgers/c4-light-in-drawn-worlds/plain.jpg)
+
+*Plain: one lamp, one moon. The bench's shadow goes over the floor and across the cat, whose lower half is dark: the bench's far corner lets the lamp by only a hand's breadth above the floor there. The window's bars lie on the boards and the rug; the crossbar is faint, since it is seen at a slant, 4 pixels high before the lens softens it by 14. The wall behind the lamp is dark, as it is 4 m away.*
+
+![The same room, directed](../ledgers/c4-light-in-drawn-worlds/directed.jpg)
+
+*Directed: the lamp and the moon, and three helpers that only name what they light.*
+
+![The directed room with a faint and with a strong flame](../ledgers/c4-light-in-drawn-worlds/faint-strong.jpg)
+
+*One number apart: the flame's `strength`.*
+
+In motion (`examples/clockmaker/swing.py`, 6 s): the lamp hangs from a beam and swings, its flame burns up from an ember and goes three times as strong at the end. The bench's shadow slides over the boards, the walls take turns, the lamp's own shadow runs over the plan on the bench, and nobody drew any of it.
 
 The words that the directed one uses, all of them the 3D scene's:
 
@@ -73,10 +89,10 @@ At a place `P` of a drawing whose plane has the normal `n` on the side that is s
 **The second way to answer: flat casters, without rays.** From `P`, a lamp's disc covers on a caster's plane a disc of the lamp's radius times the share of the way at which that plane lies. The caster takes the mean of its cover over that disc. It is read from the caster's map: a few filtered reads from the copy whose texels fit, laid along the disc's longer side where the plane is met at a slant. The place's own two sides widen the disc, so a corner asks for its whole tile.
 
 - It has no grain, needs no structure to be built, and runs on a Mac without rays.
-- The narrowest edge's width is known and not found: it is the disc's width, carried back to the place.
-- **Several casters:** the shares are multiplied. That is right where their edges have nothing to do with each other, and too dark where one's edge lies along another's: a figure of two layers with one outline doubles its half shadow. So the parts of one thing (a group that stands as one, a table's top and its front) are one map where they share a plane, and casters whose planes lie closer together than the disc is wide there are laid over one another first and asked once. What is left is measured against rays, below.
+- The narrowest edge's width is known and not found: it is the disc's width, carried back to the place. It is said only where a caster takes a part of the lamp, and is 0 where it takes all or none, or tiles far from any edge would send their pixels to ask.
+- **Several casters:** the shares are multiplied. That is right where their edges have nothing to do with each other, and too dark where one's edge lies along another's: a figure of two layers with one outline doubles its half shadow. So the parts of one thing (a group that stands as one, a table's top and its front) are one map where they share a plane, and casters whose planes lie closer together than the disc is wide there are laid over one another first, each at its own place in the disc (`1 − (1 − a)(1 − b)` read by read, not map on map: under a near lamp two planes 20 cm apart are met at different places). Without that, the room's floor is off by .004 of the lamp on average, and by up to a quarter over 2 % of it: where the shadow's edge of the bench's top and that of its front fall together.
 - **It doesn't shade itself**, nor what lies in its own plane. What stands on a plane begins its shadow at its foot. What the lamp stands in lets it by (`C2`'s `free`): the glass, the hand that holds it.
-- **A card is thin from the side.** A lamp straight above a figure, or beside it in its own plane, sees an edge and gives no shadow. A figure that is drawn round throws one all the same, by a stand-in that no camera sees: `C2`'s few round limbs, or one disc for a jar. The dark under the lamp's own belly in the directed still is such a disc, at half cover. Until there is a word for it, an author paints a contact shadow as today, a soft shape by `lay_on(bench)`, and it stays under whatever lamp.
+- **A card is thin from the side.** A lamp straight above a figure, or beside it in its own plane, sees an edge and gives no shadow. A figure that is drawn round throws one all the same, by a stand-in that no camera sees (`C12-cards`' step 4 has built that kind of thing for rays: it casts and isn't drawn): `C2`'s few round limbs, or one disc for a jar. The dark under the lamp's own belly in the directed still is such a disc, at half cover. Until there is a word for it, an author paints a contact shadow as today, a soft shape by `lay_on(bench)`, and it stays under whatever lamp.
 
 Solids in the same scene (step 2 of the camera's order) answer by rays, and the two shares are multiplied.
 
@@ -118,7 +134,7 @@ None of these times is measured. Per lamp, the first column of time again; a lay
 - *Flat things have flat light.* A figure has no lit and dark side unless its author asks for a form. That is the same slot as `C12-cards`' step 5 (a normal in the picture) and `C2`'s form: `cat.set_light(...)` is there today, and gives the rims in the painted room. **A form for what is lit plainly, swelled from its outline, is wanted next,** by a word of the author's: in the directed still the cat, the jar, the cup and the clock have one and the bench's front has rounded edges, and that is a good part of why it looks better than the plain one.
 - *Light goes one way.* A bright floor gives nothing back to who stands on it, and a wall nothing to the next: `C2`'s given light is that, for lit drawings. The second lamps of a film's lighting artist stand in for it, as in the script above.
 - *No light in the air.* The glow round the flame is a drawing (`glow=True`). A shaft of light through a window needs the lamp's share along the camera's ray, which this question answers for a place in the air as well; not planned here.
-- *A shadow is as sharp as the caster's map,* 1024 cells along its longer side to begin with.
+- *A shadow is as sharp as the caster's map,* 1024 cells along its longer side to begin with. So the edge of a wall 16 wide is soft by 5 cm, and light would come through as a line along its foot: what stands on a ground has its cover held on below its lowest row (`C2`'s `_sunk`).
 - *Cards have no thickness.* Light from straight beside or above, and contact, come from a form or a stand-in that somebody gives, or from nothing.
 - *A drawing that is painted in light* (the market's paintings, with their sun) takes a lamp badly: a lantern may add to it, but its painted shadows stay.
 

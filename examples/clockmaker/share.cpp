@@ -31,7 +31,7 @@ static bool meets(const Pic& p, V o, V d, double& t, double& u, double& v) {
     const double n = p.kind == 0 ? d.y : p.kind == 1 ? d.x : d.z, at = p.kind == 0 ? p.a - o.y : p.kind == 1 ? p.a - o.x : p.c - o.z;
     if (std::abs(n) < 1e-9) return false;
     t = at / n;
-    if (t * t * dot(d, d) < 1e-10 || t > .99999) return false;  // on its own plane, or past the lamp
+    if (t <= 0 || t * t * dot(d, d) < 1e-10 || t > .99999) return false;  // on its own plane, or past the lamp
     const V q = o + d * t;
     u = p.kind == 0 ? q.x : p.kind == 1 ? q.z : q.x - p.a, v = p.kind == 0 ? q.z : p.kind == 1 ? q.y : q.y - p.b;
     return u > p.l && u < p.r && v > p.bot && v < p.top;

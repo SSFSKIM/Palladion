@@ -19,11 +19,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from light import KIND, Lamp, Pic, decoded, encoded, picture, save  # noqa: E402
 
-START, HOOK, LONG = 1.5, np.array((-.95, 2.7, 3.3)), 1.2  # the film's second at the clip's first
+START, HOOK, LONG = 1.5, np.array((-.55, 2.7, 3.3)), 1.1  # the film's second at the clip's first
 
 
 def angle(t):
-    return .5 * math.exp(-t / 9) * math.cos(2 * math.pi * t / 2.6)
+    return .5 * math.exp(-t / 9) * math.cos(2 * math.pi * t / 2.4)
 
 
 def flame(t):
@@ -88,8 +88,8 @@ def main():
             d = np.empty(ring.shape, np.float32)
             lib.inside(ptr(ring), wide + 2, h + 2, ptr(d))
             d = d[1:-1, 1:-1]
-            R = max(np.percentile(d[a > .5], 99), 2) if body else .02 * wide / (r - l)
-            slope = .92 * np.clip(1 - d / R, 0, 1)
+            R = max(np.percentile(d[a > .5], 99), 2) if body else .06 * wide / (r - l)
+            slope = (.92 if body else .99) * np.clip(1 - d / R, 0, 1)
             gy, gx = np.gradient(d)
             long = np.maximum(np.hypot(gx, gy), 1e-6)
             normal = np.stack((-gx / long * slope, gy / long * slope, -np.sqrt(1 - slope ** 2)), 2).astype(np.float32)
@@ -127,7 +127,7 @@ def main():
         got = (np.maximum(face(L, to_moon)[0], 0) * 1.6 * share(i, to_moon))[..., None] * blue
         L["still"], L["coat"] = rest + got, .09 * got
         if n == "cat":
-            rim = (np.maximum(face(L, Lamp(1, 1, -.35, 1.0, 1.5, 0, 0, 0, 0))[0], 0) * 1.9)[..., None] * np.array((.25, .5, 1.0), np.float32)
+            rim = (np.maximum(face(L, Lamp(1, 1, -.35, 1.0, 1.5, 0, 0, 0, 0))[0], 0) * 5.6)[..., None] * np.array((.25, .5, 1.0), np.float32)
             L["still"], L["coat"] = L["still"] + rim, L["coat"] + .12 * rim
         if n == "bench front":
             L["still"] = L["still"] + .04 * warm
@@ -169,7 +169,7 @@ def main():
         worked = time.time() - begun
 
         def draw(k=k, d=d):
-            subprocess.run([sys.executable, str(HERE / "day.py"), "--lit", str(d), "--at", str(START + k / 24), "--shutter-angle", "180", "--size", "1920x1080", "--out", str(d / "o")],
+            subprocess.run([sys.executable, str(HERE / "day.py"), "--lit", str(d), "--at", str(round(START + (k + .1) / 24, 4)), "--shutter-angle", "180", "--size", "1920x1080", "--out", str(d / "o")],
                            stdout=(d / "log").open("w"), stderr=subprocess.STDOUT)
             if not list((d / "o").glob("*.frame.png")):
                 return print((d / "log").read_text()[-1500:], flush=True)
