@@ -217,8 +217,8 @@ class Figures {
       for (const bool film : {false, true}) {
         if (film && !before) continue;
         Stores s;
-        if (film) s.make(), timed(before, before->overlay.empty() || !before->overlay[0] ? step : before->overlay[0]->hash, s);
-        const Took t = timed(frame, step, s);
+        if (film) s.make(), take(before, before->overlay.empty() || !before->overlay[0] ? step : before->overlay[0]->hash, s);
+        const Took t = take(frame, step, s);
         least[film] = std::min(least[film], t.records), least[2 + film] = std::min(least[2 + film], t.front);
         data = t.data;
       }
@@ -253,7 +253,7 @@ class Figures {
   };
   static std::string ns(Ns v) { return v == ~Ns(0) ? "null" : std::to_string(v); }
 
-  Took timed(const std::shared_ptr<const scene::FrameDescription>& frame, const ir::Hash& step, const Stores& s) {
+  Took take(const std::shared_ptr<const scene::FrameDescription>& frame, const ir::Hash& step, const Stores& s) {
     Took out;
     const regions::FrameContext context(frame, settings_, resources_);
     out.data = coverage2d::FrameData::make(frame, s.outlines, s.reuse, s.paths, coverage2d::LightSteps::Cpu, s.soft);
@@ -296,7 +296,7 @@ class Figures {
     out << ",\"front_priced\":{";
     for (U k = 0, n = 0; k < kAllKernels; ++k) {
       if ((!u.folds && k >= kKernels) || k == FlatIds) continue;  // the ids are drawn for nobody here
-      const Timed t = timed(Kernel(k), u);
+      const Timed t = coverage2d::parts::timed(Kernel(k), u);
       if (k > Edged && k != FoldAny) continue;  // Edged is priced for all of its kind, and the kernels by runs as those they stand for
       out << (n++ ? "," : "") << '"' << kNames[k] << "\":[" << t.parts << ',' << t.ns << ']';
       all += t.parts * t.ns, dispatches += t.parts;

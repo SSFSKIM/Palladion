@@ -5,6 +5,8 @@
 // samples a few KiB of each, and digests what is left once the clock stops.
 // With PLD_CONSUME=in-place in the environment, a timed run copies only the
 // frames it will keep and reads the samples of the others where they lie.
+// With PLD_HASHES every frame of a run that is timed for something else than its rate, such as its nodes, is digested as
+// it arrives, and the result lists them.
 // The copy is both renderers' and neither one's work: a timed run reports its
 // thread's CPU time on its own.
 #pragma once
@@ -57,7 +59,8 @@ class Capture {
       throw std::invalid_argument("bad capture size");
     stride_ = std::size_t(width) * height * 4;
     bytes_.resize(stride_ * kept_);
-    if (ring_ && !measure_) frames_.reserve(count * sizeof(ir::Hash::bytes));
+    each_ = !measure_ || std::getenv("PLD_HASHES");
+    if (ring_ && each_) frames_.reserve(count * sizeof(ir::Hash::bytes));
   }
 
   void start() {
@@ -77,7 +80,7 @@ class Capture {
     }
     if (ring_) {
       sample(frame, pos);
-      if (!measure_) {
+      if (each_) {
         const auto hash = ir::blake3({frame, stride_});
         frames_.insert(frames_.end(), hash.bytes.begin(), hash.bytes.end());
       }
@@ -130,6 +133,15 @@ class Capture {
       << ",\"gpu_ns\":" << gpuNs
       << ",\"retries\":" << retries;
     if (ring_) f << ",\"kept\":" << kept_ << ",\"tail\":\"" << tail() << "\",\"sampled\":\"" << sampled_ << '"';
+    if (measure_ && each_ && ring_) {
+      f << ",\"hashes\":[";
+      for (std::size_t i = 0; i < next_; ++i) {
+        ir::Hash hash;
+        std::copy_n(frames_.begin() + std::ptrdiff_t(i * hash.bytes.size()), hash.bytes.size(), hash.bytes.begin());
+        f << (i ? ",\"" : "\"") << hash.hex() << '"';
+      }
+      f << ']';
+    }
     f << extra << ",\"delivered_ns\":[";
     for (std::size_t i = 0; i < next_; ++i) f << (i ? "," : "") << times_[i];
     f << "]}\n";
@@ -169,7 +181,7 @@ class Capture {
   }
 
   std::uint32_t width_, height_;
-  bool measure_, ring_, in_place_ = false;
+  bool measure_, ring_, in_place_ = false, each_ = false;
   std::uint32_t kept_;
   std::uint64_t sampled_ = 0xcbf29ce484222325ull;
   std::vector<std::uint8_t> frames_;  // each frame's digest, in order (ring, verify)
