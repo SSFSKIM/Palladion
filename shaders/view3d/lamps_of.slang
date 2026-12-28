@@ -365,20 +365,20 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     const PixelOn pixel = pixelOn(lit, s.position, flat);
     uint2 mine = arriving.lamps() & lampsFor(lit, thing);
     mine &= uint2(lit->lamps >= 32u ? ~0u : (1u << lit->lamps) - 1u, lit->lamps >= 64u ? ~0u : lit->lamps > 32u ? (1u << (lit->lamps - 32u)) - 1u : 0u);
-    float3 own;
-    const bool leans = arriving.own(own);
+    float3 askedBy;  // the normal that the rays went by
+    const bool leans = arriving.own(askedBy);
     while (any(mine != 0u)) {
         const uint k = nextLamp(mine);
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
         float2 share = arriving.share(k);
 #ifdef VIEW_LAYERS
         float sheer = share.y;  // what lies over it has a normal of its own
-        if (leans && lies) sheer *= overOwn(lamps[k], s.position, own, over.coated > 0.0 ? over.coat.normal : s.normal);
-        if (leans) share *= overOwn(lamps[k], s.position, own, s.normal);
+        if (leans && lies) sheer *= overOwn(lamps[k], s.position, askedBy, over.coated > 0.0 ? over.coat.normal : s.normal);
+        if (leans) share *= overOwn(lamps[k], s.position, askedBy, s.normal);
         const float3 above = lies ? layersLight<kLitLamps>(over, s, lamps[k], pixel) : 0.0;
         if (one.cosine > 0.0 || any(above > 0.0)) light += (one.diffusePart() * share.x + one.mirroredPart() * share.y) * over.under + above * sheer;
 #else
-        if (leans) share *= overOwn(lamps[k], s.position, own, s.normal);
+        if (leans) share *= overOwn(lamps[k], s.position, askedBy, s.normal);
         if (one.cosine > 0.0) light += share.x == share.y ? one.total() * share.x : one.diffusePart() * share.x + one.mirroredPart() * share.y;
 #endif
     }
