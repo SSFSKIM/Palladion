@@ -294,8 +294,7 @@ void each_field_problem(const S::SampledField& f, const Wrong& wrong) {
     if (x.source() == S::ColumnSource::Formula) bad("a formula, which a grid's columns are not: a surface or a shader works it out from the field");
     if (x.kind() == S::ColumnKind::Place || x.kind() == S::ColumnKind::Turn)
       bad("a " + std::string(S::EnumNameColumnKind(x.kind())) + "; a grid holds Numbers, Colors, Lights and Wholes");
-    if (x.between() > S::SamplesBetween::MAX) bad("which goes from place to place in an unknown way");
-    else if (x.between() == S::SamplesBetween::Nearest) bad("which says that it is the nearest place's; that is a Whole, which says it by its kind");
+    if (x.between() == S::SamplesBetween::Nearest) bad("which says that it is the nearest place's; that is a Whole, which says it by its kind");
     else if (x.between() == S::SamplesBetween::Curve && x.kind() != S::ColumnKind::Number)
       bad("a " + std::string(S::EnumNameColumnKind(x.kind())) + " that is a curve from place to place; only a Number is");
     else if (x.between() == S::SamplesBetween::Curve && x.source() == S::ColumnSource::Made)
