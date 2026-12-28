@@ -219,6 +219,12 @@ def square(color=(1.0, 0.0, 0.0), opacity=1.0, key="square"):
     return s
 
 
+def test_a_drawing_alone_by_all_the_light(tmp_path):
+    # Without 3D no light is there, and the word changes nothing.
+    pictures = [draw(tmp_path, square(), size=WIDE, options=o)[1] for o in ((), ("--light", "all"))]
+    assert np.array_equal(*pictures)
+
+
 def test_an_overlay(tmp_path):
     # In encoded values over the lit sheet, one square of 2 of the frame's 8 units: 4.5 of 18 pixels.
     behind = encoded(0.5 * 2 / math.pi)
