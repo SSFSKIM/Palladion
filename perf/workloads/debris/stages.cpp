@@ -1006,7 +1006,9 @@ int main(int argc, char** argv) try {
     gpu::DeviceOptions o;
     o.rays = true;
     const auto device = gpu::trace::TraceDevice::running(on == "apple_tile" ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore, o);
-    (std::string(argv[1]) == "alone" ? alone : described)(g, *device, argv[6], U(std::stoul(argv[7])), U(std::stoul(argv[8])));
+    const U first = U(std::stoul(argv[7])), count = U(std::stoul(argv[8]));
+    if (std::string(argv[1]) == "alone") alone(g, *device, argv[6], first, count);
+    else described(g, *device, argv[6], first, count);
     return 0;
   }
   // One device for all that a program asks for, made at the first line that draws.
