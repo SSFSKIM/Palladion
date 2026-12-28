@@ -27,6 +27,15 @@ P.Act(porter, {1.0: {"hands": {"at": crate, "pushes": .3}},                     
 
 **3. In the order of its cause.** Between two poses each part has its own time. What works goes from the ground up: foot, hips, chest, shoulder, hand, the more so the harder it is; a light reach, a point and a look go from the eyes and the hand down; a turn goes head, chest, hips, feet. An act's anticipation and its settling hold for these ways too.
 
+**The way between two poses under load** is where it comes apart first (the first three films, watched frame by frame: single poses good, the way between them not), so it has rules of its own:
+
+- *A force has a course.* It comes on after the foot has landed and the hands are there, holds, and ends when the thing gives or he lets go. The hips lead it; the hands are the last to leave, when he stands without it. Who works neither goes back before he goes nor past where he stops: that is for what is free.
+- *A thing that gives way takes him along.* The body still leans into what is gone: pushing he falls after it, pulling he goes backwards, and a foot catches him, all from the balance without the force while the hips have their speed. It gives when it goes off faster than one follows by pushing, or where a pose says so (`"gives": 1`).
+- *A hand on a thing that moves stays on it*: its place is the thing's on each frame, and only the approach has a time of its own. So what else plays is known where the body is worked out.
+- *Weight takes time*, by how deep it goes: half a leg is .4 to .6 s. The body has its shortest time, and the hands wait for it.
+- *A load is taken* in this order: hands close, arms go straight, hips and back take it, the thing leaves the ground, the later the heavier. A hoist: the knees dip, the body drives, the arms finish.
+- *A heel* is up on the frame as far as the leg needs it, so that a leg that drives stays straight.
+
 **4. Feet** that stand elsewhere at the next pose go there one after the other, each lifted when the hips are over the other one. A turn has them step round as far as the hips are ahead of them.
 
 **5. Standing.** Who has nothing to do has its weight on one leg, hip up there, shoulders against it, now and then goes over to the other, and is never quite still, by people's own numbers for that.
@@ -56,4 +65,4 @@ P.Act(porter, {1.0: {"hands": {"at": crate, "pushes": .3}},                     
 
 ## Order
 
-1. Balance at the poses, the words of force, timing: *the porter pushes, pulls, lifts*. 2. Feet: *a foot set back, two steps, back again*. 3. The turn: *he turns round, talking*. 4. Standing and its ways: *five who wait*. 5. Two acts at once, hand over hand, a throw: *Hedda and the boy*. 6. The porter's moments again; the older scenes before and after.
+1. Balance at the poses, the words of force, timing, the way between under load, what gives way: *the porter pushes, pulls, lifts*. 2. Feet: *a foot set back, two steps, back again*. 3. The turn: *he turns round, talking*. 4. Standing and its ways: *five who wait*. 5. Two acts at once, hand over hand, a throw: *Hedda and the boy*. 6. The porter's moments again; the older scenes before and after.
