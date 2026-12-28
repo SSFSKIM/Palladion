@@ -1,4 +1,5 @@
 #include "field_kernel.h"
+#include "field_rule.h"
 
 #include <algorithm>
 #include <array>
@@ -75,6 +76,7 @@ struct Reader {
   /// of the places, each from the two beside it, mixed likewise, so that what is drawn from it is lit as one smooth thing.
   E value(std::uint32_t t, std::uint32_t of, std::uint32_t j, const Place& p, bool smooth) const {
     const std::uint32_t axes = f.axes();
+    const bool curve = f.curved(of);
     const bool whole = f.kind(of) == Kind::Whole, light = f.kind(of) == Kind::Light && f.width(of) == 4 && j < 3;
     std::array<std::array<E, 4>, 3> at;  // the samples before, at, after and past the cell's low end
     std::array<E, 3> w, end;
@@ -83,7 +85,7 @@ struct Reader {
       const E low = floor(whole ? p.q[a] + 0.5 : p.q[a]);
       w[a] = p.q[a] - low;
       for (int k = 0; k < 4; ++k)
-        if (smooth || k == 1 || k == 2) at[a][std::size_t(k)] = within(low + double(k - 1), end[a], a);
+        if (curve || smooth || k == 1 || k == 2) at[a][std::size_t(k)] = within(low + double(k - 1), end[a], a);
     }
     const auto number = [&](const std::array<int, 3>& k) {
       std::array<E, 3> i;
@@ -92,6 +94,24 @@ struct Reader {
       return light ? v * texel(t, 3, p, i) : v;
     };
     if (whole) return number({1, 1, 1});
+    if (curve) {
+      // The tensor product needs all sixteen samples in 2D (including the mixed derivative). Each is fetched
+      // once. The graph differentiates the five cubics, with the same intermediates for the value and both slopes.
+      const auto mix = [&](std::uint32_t a, const std::array<E, 4>& v) {
+        const E d = v[2] - v[1];
+        E m = (v[2] - v[0]) * .5, next = (v[3] - v[1]) * .5;
+        const bool pad = f.axis(a).past == schema::Spread::Pad;
+        if (pad) {
+          m = select(eq(at[a][0], at[a][1]), d, m);
+          next = select(eq(at[a][2], at[a][3]), d, next);
+        }
+        const E r = SampleCurve<E>(v[1], v[2], m, next).value(w[a]);
+        if (!pad) return r;
+        const E edge = select(eq(p.q[a], end[a]), v[1] + w[a] * (v[1] - v[0]), v[1]);
+        return select(eq(at[a][1], at[a][2]), edge, r);
+      };
+      return across_axes<E>(axes, [&](const auto& k) { return number({int(k[0]), int(k[1]), int(k[2])}); }, mix);
+    }
     const auto cell = [&](const std::function<E(std::array<int, 3>)>& corner, bool still) {
       std::array<E, 8> r;
       for (std::uint32_t c = 0; c < 1u << axes; ++c) r[c] = corner({1 + int(c & 1), 1 + int(c >> 1 & 1), 1 + int(c >> 2 & 1)});

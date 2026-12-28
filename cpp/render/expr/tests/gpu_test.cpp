@@ -242,6 +242,18 @@ std::vector<OpCase> op_cases() {
            return std::vector<E>{s[0] + s[1] * (k + 1.0), s[1] * x};
          })[0];
        }},
+      {"Curve", 0.125, 2.875,
+       [](pe::Builder& b, E x) {
+         auto t = std::make_shared<pe::SampledTable>();
+         t->domain_max = 3, t->values = {0, 1, 0, -1}, t->between = palladion::schema::SamplesBetween::Curve;
+         return b.sampled(t, 0, x);
+       }},
+      {"Nearest", 0.125, 2.875,
+       [](pe::Builder& b, E x) {
+         auto t = std::make_shared<pe::SampledTable>();
+         t->domain_max = 3, t->values = {0, 1, 0, -1}, t->between = palladion::schema::SamplesBetween::Nearest;
+         return b.sampled(t, 0, x);
+       }},
       // Finely sampled, so that the smooth slope that the GPU gives is its segment's within the tolerance.
       {"Sampled", -2.5, 2.5,
        [](pe::Builder& b, E x) {
@@ -291,6 +303,11 @@ TEST_P(Evaluators, EveryOperationWithinTolerance) {
     for (const auto& n : e.graph.nodes) covered[n.op] = true;
     const auto r = run_check(dev(), *pp, e, pe::testing::grid_points(e));
     EXPECT_TRUE(r.ok()) << name(GetParam()) << " " << c.id << ": " << r.json();
+    if (c.id == "Curve" || c.id == "Nearest") {
+      EXPECT_EQ(r.pos_checked, r.samples) << r.json();
+      EXPECT_EQ(r.dir_checked, r.samples) << r.json();
+      EXPECT_EQ(r.unbounded, 0) << r.json();
+    }
     log_line("operations.jsonl",
              std::string("{\"evaluator\":\"") + name(GetParam()) + "\",\"op\":\"" + c.id + "\",\"result\":" + r.json() + "}");
   }

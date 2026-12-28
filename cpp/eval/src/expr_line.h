@@ -117,6 +117,7 @@ class LineProgram {
   std::vector<Op> ops_;
   std::vector<Constant> constants_;
   std::vector<LineTable> tables_;
+  std::vector<std::shared_ptr<const SampledTable>> readings_;  // non-straight tables, read in place by their op
   std::vector<Ref> outputs_;
   bool around_ = false;           // the constants' boxes are of many reads
   std::size_t registers_ = 1;     // register 0 is Param 0

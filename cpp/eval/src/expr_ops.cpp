@@ -1109,7 +1109,7 @@ std::optional<std::uint32_t> knot_near(const SampledTable& t, double x, bool up)
   if (std::fabs(s - k) > 8 * std::numeric_limits<double>::epsilon() * std::max(1.0, s)) return std::nullopt;
   return static_cast<std::uint32_t>(k);
 }
-/// The derivative rule's slope at x: its segment's inside [min, max), 0 outside.
+/// The derivative at x. A curve keeps its inward derivative at both ends.
 double slope_at(const SampledTable& t, std::uint32_t c, double x) {
   if (t.between == schema::SamplesBetween::Nearest) return 0;
   if (t.between == schema::SamplesBetween::Curve && x >= t.domain_min && x <= t.domain_max) {
@@ -1182,7 +1182,7 @@ Dual d_sampled(const Dual* x, const OpContext& n) {
   const double a = x[0].v;
   return chain(x[0], v, slope_at(t, n.index, a));
 }
-/// Within a segment the computed values lie between its two samples and are monotone
+/// For Straight and Nearest: within a segment the computed values lie between its two samples and are monotone
 /// in x, so over a box they lie between the values at its ends and the samples of
 /// the segments it reaches between them, and of a knot within a few ulps of an end
 /// (strictly inside the box whichever segment the rounded position there takes); an
@@ -1218,6 +1218,38 @@ Err b_sampled(const Dual* x, const Err* e, const Dual& r, const OpContext& n) {
   if (!bound_table(n) || !std::isfinite(A.v) || !std::isfinite(e[0].v)) return unbounded();
   const SampledTable& t = *n.table;
   const double off = std::fabs(A.v - t.domain_min), reach = e[0].v + kU * (std::fabs(t.domain_min) + 4 * off);
+  const double scale = double(t.count() - 1) / (t.domain_max - t.domain_min);
+  constexpr double kF32Max = 0x1.fffffep127;
+  if (scale > kF32Max || off * scale > kF32Max || std::fabs(t.domain_min) > kF32Max) return unbounded();
+  if (t.between != schema::SamplesBetween::Straight) {
+    const Interval around{A.v - reach, A.v + reach};
+    const Interval v = i_sampled(&around, n);
+    const double change = std::max(v.hi - r.v, r.v - v.lo);
+    if (t.between == schema::SamplesBetween::Nearest) {
+      const double size = std::max(std::fabs(v.hi), std::fabs(v.lo));
+      if (size > kF32Max) return unbounded();
+      return {change + kU * size};
+    }
+    // Charge the polynomial's operations at the size of all four samples: the two middle ones may both be 0.
+    double lo = kInf, hi = -kInf;
+    const auto first = segment_of(t, around.lo), last = segment_of(t, around.hi);
+    join_samples(t, n.index, first ? first - 1 : 0, std::min(last + 3, t.count()), lo, hi);
+    const double size = std::max(std::fabs(lo), std::fabs(hi));
+    if (64 * size > kF32Max || 64 * size * scale > kF32Max || scale < 0x1p-126) return unbounded();
+    const Interval d = curve_over(t, n.index, around, true);
+    const double here = slope_at(t, n.index, A.v);
+    const double round = 256 * kU * size;
+    double slope = std::max(d.hi - here, here - d.lo);
+    const double margin = reach + 0x1p-19 * (t.domain_max - t.domain_min + std::fabs(A.v));
+    if (A.v <= t.domain_min + margin || A.v >= t.domain_max - margin) slope = std::max(slope, std::fabs(here));
+    slope += round * scale;
+    Err out{change + round};
+    for (int i = 0; i < kTangents; ++i) {
+      const double err = tmul(std::fabs(here) + slope, e[0].d[i]) + tmul(slope, std::fabs(A.d[i]));
+      out.d[i] = err + kU * (std::fabs(r.d[i]) + err);
+    }
+    return out;
+  }
   const std::uint32_t last = t.count() - 2;
   std::uint32_t k0 = segment_of(t, A.v - reach), k1 = segment_of(t, A.v + reach);
   double steep = 0, size = 0;
@@ -1225,9 +1257,7 @@ Err b_sampled(const Dual* x, const Err* e, const Dual& r, const OpContext& n) {
     steep = std::max(steep, std::fabs(segment_slope(t, k, n.index)));
     size = std::max({size, std::fabs(sample_at(t, k, n.index)), std::fabs(sample_at(t, k + 1, n.index))});
   }
-  const double scale = double(t.count() - 1) / (t.domain_max - t.domain_min);
-  constexpr double kF32Max = 0x1.fffffep127;
-  if (2 * size > kF32Max || scale > kF32Max || off * scale > kF32Max || std::fabs(t.domain_min) > kF32Max) return unbounded();
+  if (2 * size > kF32Max) return unbounded();
   const double here = slope_at(t, n.index, A.v);
   // Past an end the slope is 0 or, within a few roundings of the end, that end's segment's.
   const double margin = 8 * reach + 0x1p-19 * (t.domain_max - t.domain_min + std::fabs(A.v));
@@ -1787,11 +1817,11 @@ constexpr std::array kTable = {
     OpRow{ExprOp::Mod, "Mod", 2, kF1, O::F64, kDecision | kMayJump, v_mod, d_mod, i_mod, b_mod, c_mod, di_mod},
     // Exact at the domain's two ends only: at an interior sample's own argument the
     // rounded t may fall just below it, giving the left segment at f just under 1.
-    OpRow{ExprOp::Sampled, "Sampled", 1, kF1, O::F64, kResource, v_sampled, d_sampled, i_sampled, b_sampled, nullptr,
+    OpRow{ExprOp::Sampled, "Sampled", 1, kF1, O::F64, kResource | kMayJump, v_sampled, d_sampled, i_sampled, b_sampled, nullptr,
           di_sampled},
     // A value of a table of rows, which the caller works out (Point::columns). Over a box it is any number.
     OpRow{ExprOp::Column, "Column", 0, kNone3, O::F64, kLeaf | kOfRow, v_leaf, d_leaf, i_leaf, b_sampled, nullptr, di_pass},
-    // A field at a place and a moment (Program::Node::field). No kernel reads one yet: no bound of its own in f32.
+    // A field at a place and a moment: a kernel reads texels, so no bound of its own in f32.
     OpRow{ExprOp::Field, "Field", 0, kNone3, O::F64, kResource | kOfGrid, v_field, d_field, i_field, b_field, nullptr, di_field},
     // A scale's colour (Program::Node::scale). A kernel runs it written out (scales.h): no bound of its own in f32.
     OpRow{ExprOp::ScaleColor, "ScaleColor", 3, kF1, O::F64, kResource | kMayJump, v_scale, d_scale, i_scale, b_scale, nullptr, di_scale},
@@ -1815,11 +1845,9 @@ static_assert(in_id_order(), "the operation table is in op-id order with no gap"
 std::span<const OpRow> op_table() { return kTable; }
 
 SampleCurve<double> SampledTable::curve(std::uint32_t i, std::uint32_t c) const {
-  const auto& t = *this;
-  const double a = sample_at(t, i, c), b = sample_at(t, i + 1, c);
-  const double m = i ? (b - sample_at(t, i - 1, c)) * .5 : b - a;
-  const double n = i + 2 < t.count() ? (sample_at(t, i + 2, c) - a) * .5 : b - a;
-  return {a, b, m, n};
+  const double a = sample_at(*this, i, c), b = sample_at(*this, i + 1, c);
+  const double prev = i ? sample_at(*this, i - 1, c) : NAN, next = i + 2 < count() ? sample_at(*this, i + 2, c) : NAN;
+  return {a, b, std::isfinite(prev) ? (b - prev) * .5 : b - a, std::isfinite(next) ? (next - a) * .5 : b - a};
 }
 
 void SampledTable::find_ranges() {

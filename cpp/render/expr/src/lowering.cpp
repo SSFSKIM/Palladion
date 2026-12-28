@@ -87,7 +87,8 @@ constexpr LowerRow kRows[] = {
      "more near a multiple, unbounded past a quotient of 2^22 (the operation table's f32 rule)"},
     {ExprOp::Sampled, "Sampled", op_tape(ExprOp::Sampled), F::Composite, 0, "aux[at + i], floor, *, +, ?:",
      "a column of a table (columns.h): s = (a - min) scale held to [0, n - 1], i = min(floor(s), n - 2), f = s - i, "
-     "v[i] + f (v[i+1] - v[i]), v[i+1] where f is 1, NaN where a is not finite. The tangent is not that line's: "
+     "the stated cubic and its slope, nearest with no slope, or straight; v[i+1] where f is 1, NaN where a is not finite. "
+     "For straight the tangent is not that line's: "
      "the slopes at its two samples, each the mean of the segments beside it, mixed by f, so that a surface over a "
      "smooth function's samples is lit as smooth, as a mesh of them is; the first and last segment's own at the ends, 0 outside. "
      "A table with corners has its segment's own slope"},
@@ -397,6 +398,8 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
     operand(i, 2, n.c);
     // A Sampled node's table and component are its column's; which others read the same table shares their position.
     put32(b, leaf(n) ? out.leaf_slot[i] : n.op == ExprOp::Sampled ? out.columns[out.column_of[i]].domain : n.index);
+    // Unlike a tape, a kernel specialises the reading so that a line with no tangents still needs just two loads.
+    if (n.op == ExprOp::Sampled) put32(b, std::uint32_t(out.columns[out.column_of[i]].table->between));
     put32(b, static_cast<std::uint32_t>(n.args.size()));
     for (std::uint32_t j = 0; j < n.args.size(); ++j) operand(i, 3 + j, n.args[j]);
   }
@@ -435,7 +438,8 @@ bool slopes_are_meant(const Lowered& l) {
   if (l.textures) return false;
   for (std::uint32_t s = 0; s < l.scopes.size(); ++s)
     for (const std::uint32_t x : l.scopes[s].nodes)
-      if (l.graph.nodes[x].op == ExprOp::Sampled && l.tangents_of(s, l.graph.nodes[x].a)) return false;
+      if (l.graph.nodes[x].op == ExprOp::Sampled && l.tangents_of(s, l.graph.nodes[x].a) &&
+          l.columns[l.column_of[x]].table->between != schema::SamplesBetween::Curve) return false;
   return true;
 }
 

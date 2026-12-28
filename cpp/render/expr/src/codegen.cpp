@@ -195,13 +195,15 @@ struct Walker {
   /// tangent that the lowering table's row says. Every load is of a sample that the column has, whatever `x` is.
   Dual sampled(std::uint32_t s, std::uint32_t node, const Dual& x) {
     const std::uint32_t k = L.column_of[node], first = static_cast<std::uint32_t>(L.constants.size());
+    const auto between = L.columns[k].table->between;
+    const bool curve = between == schema::SamplesBetween::Curve;
     const std::uint32_t domain = L.columns[k].domain, argument = L.graph.nodes[node].a;
     const auto word = [&](std::uint32_t column, std::uint32_t w) { return T.ulit(first + kColumnHeader * column + w); };
     const V one = T.flit(1.0f), half = T.flit(0.5f);
     const auto [at, fresh] = places.try_emplace({s, domain, L.graph.nodes[argument].op == ExprOp::Const ? kNone - k : argument});
     Place& p = at->second;
     if (fresh) {
-      const V words = T.load(Buf::Aux, word(domain, 1)), count = T.bin(Bin::UMod, words, T.ulit(kCorners));
+      const V words = T.load(Buf::Aux, word(domain, 1)), count = T.bin(Bin::UMod, words, T.ulit(kCurve));
       p.last = T.bin(Bin::FSub, T.un(Un::UToF, count), one);
       p.scale = bits_at(word(domain, 3));
       const V free = T.bin(Bin::FMul, T.bin(Bin::FSub, x.v, bits_at(word(domain, 2))), p.scale);
@@ -210,7 +212,7 @@ struct Walker {
       const V low = T.sel(T.bin(Bin::FLt, down, p.last), down, T.bin(Bin::FSub, p.last, one));
       p.i = T.un(Un::FToU, low);
       p.f = T.bin(Bin::FSub, held, low);
-      if (any(x)) {
+      if (curve || any(x)) {
         p.smooth = T.bin(Bin::ULt, words, T.ulit(kCorners));
         // At the domain's two ends the argument may be a rounding outside: the end's own slope holds there.
         const V reach = T.bin(Bin::FAdd, p.last, T.bin(Bin::FMul, T.un(Un::FAbs, x.v), p.scale));
@@ -219,18 +221,27 @@ struct Walker {
     }
     const V start = T.bin(Bin::IAdd, T.load(Buf::Aux, word(k, 0)), p.i);
     const V a = bits_at(start), b = bits_at(whole(start, 1)), rise = T.bin(Bin::FSub, b, a);
-    const V line = T.sel(T.bin(Bin::FLt, p.f, one), T.bin(Bin::FAdd, a, T.bin(Bin::FMul, p.f, rise)), b);
-    const V broken = T.bin(Bin::Or, T.un(Un::IsNan, x.v), T.un(Un::IsInf, x.v));
-    const V value = T.sel(broken, T.flit(std::nanf("")), line);
-    if (!any(x)) return {value, {}};
+    const V broken = endless(x.v);
+    const auto guard = [&](V y) { return T.sel(broken, T.flit(std::nanf("")), y); };
+    if (between == schema::SamplesBetween::Nearest) return {guard(T.sel(T.bin(Bin::FLt, p.f, half), a, b)), {}};
+    const auto mul = [&](V u, V v) { return T.bin(Bin::FMul, u, v); };
+    const auto add = [&](V u, V v) { return T.bin(Bin::FAdd, u, v); };
+    const auto sub = [&](V u, V v) { return T.bin(Bin::FSub, u, v); };
+    const auto step = [&](V u, V v) { return add(u, mul(p.f, v)); };
+    const auto value = [&](V v) { return guard(T.sel(T.bin(Bin::FLt, p.f, one), v, b)); };
+    if (!curve && !any(x)) return {value(step(a, rise)), {}};
     const V one_before = T.bin(Bin::And, p.smooth, T.bin(Bin::ULt, T.ulit(0), p.i));
     const V before = bits_at(T.sel(one_before, whole(start, 0xFFFFFFFFu), start));
     const V more = T.bin(Bin::And, p.smooth, T.bin(Bin::FLt, T.un(Un::UToF, whole(p.i, 1)), p.last));
     const V after = bits_at(T.sel(more, whole(start, 2), start));
-    const V m0 = T.sel(one_before, T.bin(Bin::FMul, half, T.bin(Bin::FSub, b, before)), rise);
-    const V m1 = T.sel(more, T.bin(Bin::FMul, half, T.bin(Bin::FSub, after, a)), rise);
-    const V slope = T.bin(Bin::FMul, T.bin(Bin::FAdd, m0, T.bin(Bin::FMul, p.f, T.bin(Bin::FSub, m1, m0))), p.scale);
-    return chain(x, value, T.sel(p.slope, slope, zero()));
+    const auto have = [&](V inside, V v) { return curve ? T.bin(Bin::And, inside, T.un(Un::Not, endless(v))) : inside; };
+    const V m0 = T.sel(have(one_before, before), mul(half, sub(b, before)), rise);
+    const V m1 = T.sel(have(more, after), mul(half, sub(after, a)), rise);
+    const auto result = [&](V v, V d) { return chain(x, value(v), T.sel(p.slope, mul(d, p.scale), zero())); };
+    if (!curve) return result(step(a, rise), step(m0, sub(m1, m0)));
+    const V two = T.flit(2), three = T.flit(3);
+    const V q = sub(sub(mul(three, rise), mul(two, m0)), m1), r = sub(add(m0, m1), mul(two, rise));
+    return result(step(a, step(m0, step(q, r))), step(m0, step(mul(two, q), mul(three, r))));
   }
 
   const Dual& get(std::uint32_t s, std::uint32_t node) { return val[L.home(s, node)][node]; }

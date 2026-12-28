@@ -165,8 +165,8 @@ std::uint64_t held_at_once(const Lowered& lowered, std::uint32_t scope);
 std::vector<std::uint8_t> divided_again(const Lowered& lowered);
 
 /// Whether its derivatives say more of the shape that is meant than the normals at a grid's corners. Not where it reads
-/// samples along the surface (Sampled, at a place that u or v changes): between two of them it goes straight, and its slope is
-/// that line's or a blend of the samples' own. One that reads them at a time alone is as any other. Nor where it reads a field
+/// straight or nearest samples along the surface (Sampled, at a place that u or v changes). A curve has its own
+/// derivative everywhere inside. One that reads them at a time alone is as any other. Nor where it reads a field
 /// from point to point, which is such a grid too, whose textures the evaluator of its points alone is given.
 bool slopes_are_meant(const Lowered& lowered);
 

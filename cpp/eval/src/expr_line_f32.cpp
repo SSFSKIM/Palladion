@@ -71,7 +71,8 @@ f::F32Knot read_sample(const OpContext& n, f::F32Knot x) {
   const auto i = std::min(std::uint32_t(step), last - 1);
   const float a = at(i), b = at(i + 1), s = step - float(i);
   if (t.between == schema::SamplesBetween::Nearest) return {s < .5f ? a : b, 0};
-  const SampleCurve<float> p(a, b, i ? .5f * (b - at(i - 1)) : b - a, i + 1 < last ? .5f * (at(i + 2) - a) : b - a);
+  const float prev = i ? at(i - 1) : NAN, next = i + 1 < last ? at(i + 2) : NAN;
+  const SampleCurve<float> p(a, b, std::isfinite(prev) ? .5f * (b - prev) : b - a, std::isfinite(next) ? .5f * (next - a) : b - a);
   return {s == 1 ? b : p.value(s), f::f32_slope(p.slope(s) * by, x.d)};
 }
 }  // namespace

@@ -111,6 +111,13 @@ TEST(Lowering, ATableIsDataOfItsKernel) {
   const Lowered one = three_reads(a, 1, b, 0), other = three_reads(c, 2, a, 0), same = three_reads(a, 0, a, 1);
   EXPECT_EQ(one.structure, other.structure);
   EXPECT_NE(one.structure, same.structure);
+  auto curve = std::make_shared<pe::SampledTable>(*a);
+  curve->between = palladion::schema::SamplesBetween::Curve;
+  const auto rounded = three_reads(curve, 1, b, 0);
+  EXPECT_NE(one.structure, rounded.structure);
+  auto nearest = std::make_shared<pe::SampledTable>(*a);
+  nearest->between = palladion::schema::SamplesBetween::Nearest;
+  EXPECT_NE(rounded.structure, three_reads(nearest, 1, b, 0).structure);
   ASSERT_EQ(one.columns.size(), 3u);
   std::vector<std::uint32_t> domains;
   for (const Column& k : one.columns) domains.push_back(k.domain);
@@ -246,6 +253,10 @@ TEST(Lowering, SlopesAreMeantButAlongSamples) {
   EXPECT_TRUE(meant([&](pe::Builder& b) { return b.param(0) * b.sampled(table, 0, b.time()); }));
   EXPECT_FALSE(meant([&](pe::Builder& b) { return b.sampled(table, 0, b.param(0)); }));
   EXPECT_FALSE(meant([&](pe::Builder& b) { return b.sampled(table, 0, b.time() * pe::cos(b.param(1))); }));
+  table->between = palladion::schema::SamplesBetween::Curve;
+  EXPECT_TRUE(meant([&](pe::Builder& b) { return b.sampled(table, 0, b.param(0)); }));
+  table->between = palladion::schema::SamplesBetween::Nearest;
+  EXPECT_FALSE(meant([&](pe::Builder& b) { return b.sampled(table, 0, b.param(0)); }));
 }
 
 TEST(Lowering, RefusesWhatThePrepassCannotRun) {

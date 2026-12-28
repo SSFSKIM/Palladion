@@ -296,9 +296,8 @@ struct GridField::Reach {
                          : samples(f.axes_[a], std::floor(whole ? q[a].lo + 0.5 : q[a].lo), whole ? std::floor(q[a].hi + 0.5) : std::ceil(q[a].hi));
     return out;
   }
-  /// Where the box lies in at most two cells along each axis: from the values at the box's own corners in each of those cells,
-  /// between which a cell's rule is straight along each axis, so its bounds close in on one place. Of the component, or with
-  /// `along` below the axes how much it changes along that one from a cell's lower side to its upper.
+  /// Up to two cells along each axis: restrict each cell to the box. Bound the straight mix by its corners,
+  /// the curve by its controls. With `along` below the axes, bound its slope along that axis instead.
   std::optional<Span> cells(const std::array<Span, 3>& q, std::uint32_t j, std::uint32_t along = 3) const {
     struct Piece {
       double low, from, to;  // the cell, and the box's part of it as shares of the way through
@@ -357,7 +356,8 @@ struct GridField::Reach {
   /// (The reductions commute in exact arithmetic; pad at the inputs' size for all their roundings.)
   Span broad(const std::array<Span, 3>& q, std::uint32_t j, bool derivative) const {
     auto wider = q;
-    for (std::uint32_t a = 0; a < axes; ++a) wider[a] = {q[a].lo - 1, q[a].hi + 1};
+    // Count from whole cells. Adding one to the upper endpoint first can round away its fraction and lose a slope.
+    for (std::uint32_t a = 0; a < axes; ++a) wider[a] = {std::floor(q[a].lo) - 1, std::floor(q[a].hi) + 2};
     Span v = ask(touched(wider), j * (1 + axes));
     const double size = std::max(std::fabs(v.lo), std::fabs(v.hi));
     if (!(size < std::numeric_limits<double>::max() / 512)) return {-kInf, kInf};

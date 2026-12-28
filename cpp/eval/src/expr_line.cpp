@@ -482,6 +482,8 @@ std::optional<LineProgram> LineProgram::make(const Program& program, double seco
   std::vector<std::int32_t> place_of, table_of;
   std::vector<Place> places;
   if (w.tables_read > 0) {
+    for (const auto& t : program.tables_)
+      if (t->between != schema::SamplesBetween::Straight) out.readings_.push_back(t);
     struct Column {
       TableTerm term;
       std::uint32_t from, to;
@@ -858,7 +860,7 @@ std::vector<double> LineProgram::corners_between(double lo, double hi) const {
         break;
       case ExprOp::Sampled: {
         TableGrid grid = op.table == kNoTable ? TableGrid::of(*op.context.table) : tables_[std::size_t(op.table)].grid;
-        if (op.context.table && op.context.table->between == schema::SamplesBetween::Nearest) {
+        if (op.table == kNoTable && op.context.table->between == schema::SamplesBetween::Nearest) {
           const double half = .5 * (grid.max - grid.min) / (grid.count - 1);
           grid.min += half, grid.max -= half;
           if (--grid.count == 1) {

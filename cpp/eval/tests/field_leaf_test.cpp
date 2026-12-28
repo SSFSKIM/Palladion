@@ -110,12 +110,31 @@ TEST(FieldLeaf, BetweenTheSamples) {
   check(two, 1, 7, 2);
   check(three, 0.5, 0.625, 1.25);
   check(three, -0.5, 0, 0);
+  check(three, 2.01, 0, 0);
+  check(three, 2, 0, -1);
   check(ring, -0.5, -0.625, 1.25);
   check(ring, 3.5, -0.625, 1.25);
   for (int i = 0; i < 16; ++i) {
     const double x = i / 16.;
     check(wave, 1 + x, 1 - 2 * x * x + x * x * x, -4 * x + 3 * x * x);
   }
+}
+
+TEST(FieldLeaf, RoundingCannotLoseTheLastSlopesNeighbour) {
+  Package s;
+  s.t().root = s.frames(60);
+  const U g = s.grid({axis(5, 0, 1)});
+  s.grid_column(g, "wave", 1, column_data(std::vector<double>{0, 0, 0, 1e40, 0})).between = S::SamplesBetween::Curve;
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto& c = *built->container;
+  const FieldReading f{grid_field(*c.package()->composition()->nodes()->Get(g)->kind_as_SampledField(), {[&](U i) { return c.resource(i); }, U(c.resources.size())})};
+  ASSERT_TRUE(f.field);
+  // The upper end lies in cell 1, but plus one it rounds to 2. The slope at 2 still reads sample 3.
+  const double end[] = {std::nextafter(1., 2.), 0};
+  const Interval box[] = {{-1, end[0]}, {0, 0}};
+  EXPECT_LT(f.value(end), -1);
+  EXPECT_TRUE(f.over(box).contains(f.value(end)));
 }
 
 void check_bounds(bool curve) {

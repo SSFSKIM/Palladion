@@ -132,29 +132,17 @@ struct OpContext {
 /// Mod 1 = the value nearer zero, past the nearest multiple of the divisor, 0 = the
 /// value a period from it.
 ///
-/// Sampled (C3 B2) is component `index` of its table at its argument x:
-/// NaN at a NaN or infinite x; the first sample at x <= domain_min and the last at
-/// x >= domain_max (held outside the domain, exact at both ends); otherwise, with
-/// s = (x - min) / (max - min) * (n - 1), i = min(floor(s), n - 2) and f = s - i, the
-/// value v[i] + f * (v[i+1] - v[i]) clamped between v[i] and v[i+1], computed in that
-/// order (Python's constant evaluator runs the same operations). It returns a sample
-/// exactly only at the domain's two ends: at an interior sample's own argument the
-/// rounded s may fall just below it, giving the left segment at f just under 1. The
-/// table's width and its neighbouring samples' differences are finite (resources.h), so
-/// s and the difference are finite, and the clamp keeps the value finite. Its derivative is the slope of segment i, (v[i+1] - v[i]) * (n - 1) /
-/// (max - min), and 0 outside [min, max): right-continuous, except that a knot whose
-/// rounded s falls just below it takes the segment to its left (s is rounded, and i
-/// follows it, so the value and the derivative agree). Its interval is the hull of its
-/// values at the box's ends and every sample whose knot is inside it, NaN possible where
-/// an end is infinite (NaN only for a box of one infinity); its interval derivative also holds both sides of a knot at either end of
-/// the box (a corner, wherever the rounded s puts it); its f32 bound is of K8's
-/// form: this line, and as its tangent the samples' slopes mixed, unless the table has corners (lowering.cpp's row).
+/// Sampled is component `index` of its table at x; NaN at a nonfinite x, the exact end samples at and
+/// past the ends. Inside, s = (x - min) / (max - min) * (n - 1), i = min(floor(s), n - 2) and f = s - i,
+/// in that order. Straight clamps v[i] + f * (v[i+1] - v[i]) to the samples and takes the slope of
+/// segment i (0 outside [min, max)); its legacy f32 tangent mixes the samples' slopes unless folded.
+/// Curve uses common.fbs's polynomial and its derivative, including the one-sided slope at either end.
+/// Nearest steps at f = 1/2 and has no slope. A rounded s that lies just below a knot belongs to the
+/// segment before it. The box holds both sides of each corner and the range between the samples too.
 ///
-/// Field (package.fbs SampledField) is a component of a column of its grid at a place and a moment: fields.h GridField's
-/// value, which is one polynomial in each cell of the grid between two samples of time (but where a flow is followed out of
-/// the cell). Its derivative is that cell's, of a place on a border the cell's after it; its interval the hull of the samples
-/// that the box touches, of a larger box of blocks of them; its interval derivative the hull of their differences, both sides
-/// of a border at either end of the box. No kernel reads one yet, so it has no f32 bound.
+/// Field is a component of a grid column at a place and a moment (fields.h). A polynomial in each cell
+/// between two moments, except where a flow takes it into another cell. Its interval and slopes take both
+/// sides of a border. A kernel reads a field as operations over texels (field_kernel.cpp), not as this op.
 ///
 /// ScaleColor (package.fbs ColorScale) is a component of the colour at how far a lies from b to c: scales.h ColourScale's.
 /// Its interval is [0, 1] wherever an operand is not one number, which jumps and may be none, and nothing bounds its

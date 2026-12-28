@@ -64,8 +64,21 @@ TEST(SampledInPackages, BetweenTheSamples) {
     line->points({&u, 1}, values);
     EXPECT_EQ(values[0], got[0].v);
     EXPECT_EQ(values[1], got[1].v);
+    const float u32 = float(u);
+    float knots[4];
+    ASSERT_TRUE(line->knots_f32({&u32, 1}, knots));
+    for (int j = 0; j < 2; ++j) {
+      EXPECT_EQ(knots[j], got[j].v);
+      EXPECT_EQ(knots[j + 2], got[j].d[0]);
+    }
   }
   const auto& op = op_row(ExprOp::Sampled);
+  const double lo = 1.125, hi = 1.375;
+  Jet jets[2];
+  line->jets({&lo, 1}, {&hi, 1}, jets);
+  EXPECT_EQ(jets[0].twist, 0.);
+  EXPECT_GT(jets[0].bend, 0.);
+  EXPECT_EQ(jets[1].bend, 0.);
   const Interval crossing{1.49, 1.51};
   EXPECT_TRUE(op.interval(&crossing, {.table = steps.get()}).may_jump);
   std::mt19937 rng(42);

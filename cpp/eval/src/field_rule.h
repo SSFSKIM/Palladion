@@ -1,6 +1,7 @@
 // The value of a field (fields.h GridField) as one rule over numbers of any sort: plain ones, ones with tangents, and series
 // of ranges (expr_jets.cpp). internal to cpp/eval. T has + - * with T and double, / by double, and:
 //   static T of(double);
+//   bool missing(const T&), at_start(const T&)  no neighbour; the inward derivative at the held upper end
 //   std::optional<double> cell(const T&);      the whole number of the cell that all of it lies in, or none where it is in several
 //   T held(const T&)                           within kFar of 0, where a cell has a whole number
 //   std::optional<T> over(const T&, const T&)  the quotient, or none where the divisor may be 0 and is not
@@ -34,7 +35,7 @@ T across_axes(std::uint32_t axes, const Sample& sample, const Mix& mix) {
 
 struct CurveAxis {
   std::array<std::uint32_t, 4> index{};
-  bool first, last, held;
+  bool first = false, last = false, held = false;
   void set(const GridField::Axis& x, double low) {
     for (std::uint32_t k = 0; k < 4; ++k) index[k] = x.within(low + k - 1);
     first = x.past == schema::Spread::Pad && low == 0;
@@ -65,10 +66,7 @@ struct FieldRule {
     }
     if (f.curved(column)) {
       std::array<CurveAxis, 3> stencil;
-      for (std::uint32_t a = 0; a < axes; ++a) {
-        const auto& axis = f.axis(a);
-        stencil[a].set(axis, low[a]);
-      }
+      for (std::uint32_t a = 0; a < axes; ++a) stencil[a].set(f.axis(a), low[a]);
       const auto from = f.rows().sample(column, k);
       const std::uint32_t nx = f.axis(0).count, ny = axes > 1 ? f.axis(1).count : 1;
       Values result{};

@@ -59,6 +59,33 @@ Dual dual_at(const Program& p, double x) {
 double up(double x) { return std::nextafter(x, INFINITY); }
 double down(double x) { return std::nextafter(x, -INFINITY); }
 
+TEST(SampledExpr, MissingOuterSamplesTakeTheOneSidedSlope) {
+  // On the bare graph (packages refuse nonfinite data), the missing side contributes no slope.
+  const auto t = table(0, 3, 1, {NAN, 1, 3, INFINITY});
+  t->between = schema::SamplesBetween::Curve;
+  const auto p = program(t);
+  EXPECT_DOUBLE_EQ(at(p.p, 1.25), 1.5);
+  EXPECT_DOUBLE_EQ(dual_at(p.p, 1.25).d[0], 2);
+}
+
+TEST(SampledExpr, TheF32ErrorIncludesANearbyStepAndTheCurvesOuterSamples) {
+  const auto& op = op_row(ExprOp::Sampled);
+  const auto t = table(0, 3, 1, {1, 0, 0, -1});
+  const OpContext n{.table = t.get()};
+  const Err err{1e-6};
+  t->between = schema::SamplesBetween::Nearest;
+  const Dual x{.4999999, {1}};
+  EXPECT_GE(op.f32_bound(&x, &err, op.derivative(&x, n), n).v, 1.);
+  t->between = schema::SamplesBetween::Curve;
+  const Dual y{1.125, {1}};
+  const auto z = op.derivative(&y, n);
+  const auto e = op.f32_bound(&y, &err, z, n);
+  const Dual other{y.v + err.v, {1}};
+  const auto moved = op.derivative(&other, n);
+  EXPECT_GE(e.v, std::fabs(z.v - moved.v));
+  EXPECT_GE(e.d[0], std::fabs(z.d[0] - moved.d[0]));
+}
+
 TEST(SampledExpr, HeldAtTheEndsAndExactThere) {
   const auto t = table(-1, 2, 2, {5, -1, 0.3, 7, -2.5, 9, 4, 0.1});  // 4 samples of 2 components
   for (std::uint32_t c = 0; c < 2; ++c) {

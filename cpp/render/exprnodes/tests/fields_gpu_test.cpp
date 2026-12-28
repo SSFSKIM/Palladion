@@ -147,7 +147,14 @@ class SurfaceFields : public testing::Test {
             want = mean(*field, column, r, at, moment);
           } else {
             want = value(at);
-            if (r.slopes)
+            if (field->curved(column)) {
+              std::array<eval::Dual, 3> q{};
+              for (U a = 0; a < at.size(); ++a) q[a] = {at[a], {r.place[a][1], r.place[a][2]}};
+              std::array<eval::Dual, 4> d{};
+              const double seconds = r.seconds ? *r.seconds : eval::FrameGrid::seconds(times[p.layout.steps == 1 ? 0 : step]);
+              field->value(column, {q.data(), at.size()}, {seconds, {}}, {d.data(), field->width(column)});
+              slope = {d[r.component].d[0], d[r.component].d[1]};
+            } else if (r.slopes)
               for (U a = 0; a < at.size(); ++a) {
                 const double along = slope_at(*field, value, at, a);
                 slope[0] += along * r.place[a][1], slope[1] += along * r.place[a][2];
@@ -254,6 +261,24 @@ std::vector<float> numbers(U count, U width, const std::function<double(U, U)>& 
   for (U i = 0; i < count; ++i)
     for (U k = 0; k < width; ++k) v.push_back(float(f(i, k)));
   return v;
+}
+
+TEST_F(SurfaceFields, CurvedAcrossBothAxes) {
+  et::Package s;
+  s.camera();
+  const U g = s.grid({et::axis(5, 0, 1), et::axis(3, 0, 1, S::Spread::Repeat)});
+  s.grid_column(g, "wave", 1, et::column_data(numbers(15, 1, [](U i, U) { return std::sin(i * 0.7); }))).between = S::SamplesBetween::Curve;
+  read(s, {.name = "wave", .node = g, .place = {{-1, 6, 0}, {-2, 1, 3}}, .seconds = 0.}, 31);
+  const U room = s.grid({et::axis(1, 0, 1), et::axis(2, 0, 1), et::axis(3, 0, 1, S::Spread::Reflect)});
+  s.grid_column(room, "room", 1, et::column_data(std::vector<float>{0, 2, 1, 0, -1, 2})).between = S::SamplesBetween::Curve;
+  read(s, {.name = "room", .node = room, .place = {{0, .1, 1}, {.125, .5, .125}, {-.3, 2, 2}}, .seconds = 0.});
+  const U line = s.grid({et::axis(4, 0, 1, S::Spread::Repeat)}, eval::kFlicksPerSecond);
+  s.grid_column(line, "flowing", 1).between = S::SamplesBetween::Curve;
+  s.grid_column(line, "flow", 1).between = S::SamplesBetween::Curve;
+  s.grid_of(line).flow = 1;
+  s.grid_samples(line, 2, {et::column_data(std::vector<float>{0, 1, 0, -1, .2, 1, .5, 0}), et::column_data(std::vector<float>{.3, 1, .75, -.2, -.1, .5, .1, .3})});
+  read(s, {.name = "carried", .node = line, .place = {{-1, 3, 1}}, .seconds = .375});
+  draw(s, 1);
 }
 
 TEST_F(SurfaceFields, AStoredFieldIsReadAsItsDefinitionHasIt) {
