@@ -342,8 +342,13 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
             parts[i].way = &way->second.decibels;
             const double from = double(parts[i].start) / kMixRate, to = from + double(parts[i].count) / kMixRate;
             for (const MakingWay::Passage& p : way->second.passages)
-                if (const double a = std::max(from, double(p.first) / 10), b = std::min(to, double(p.end) / 10); a < b)
-                    out->lowered.push_back({i, a, b, p.front, p.behind, p.lowered});
+                if (const double a = std::max(from, double(p.first) / 10), b = std::min(to, double(p.end) / 10); a < b) {
+                    // Straight between the tenths: it is furthest down at one of them, or where the stem begins or ends.
+                    const int64_t last = std::llround(b * kMixRate);
+                    double by = parts[i].makesWay(last);
+                    for (int64_t k = std::llround(a * kMixRate); k < last; k = (k / (kMixRate / 10) + 1) * (kMixRate / 10)) by = std::min(by, parts[i].makesWay(k));
+                    if (by < 0) out->lowered.push_back({i, a, b, p.front, p.behind, -by});
+                }
         }
     }
     add(true, [](const Stem& s) { return !s.effect; });

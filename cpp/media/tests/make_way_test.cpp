@@ -89,6 +89,39 @@ TEST(MakeWay, ASoftVoiceIsHeardBesideALoudOne) {
     EXPECT_GT(way.decibels[120], -15) << "and not as far under the first";
 }
 
+// Three seconds are three seconds: as long a soft voice between two loud ones is held apart over all of it.
+TEST(MakeWay, ThreeSecondsOfASoftVoiceAreEnough) {
+    Row speech = row(400, -80), music = row(400, -20);
+    put(speech, 100, 160, -14), put(speech, 160, 190, -32), put(speech, 190, 250, -14);
+    const MakingWay way = makeWay(speech, music, 12);
+    for (size_t h = 160; h <= 190; ++h) EXPECT_LE(way.decibels[h], -21 + 1e-4) << h;
+    EXPECT_LE(left(music, way, 160, 190), -32 - 9 + 1e-3);
+}
+
+// The last tenth of a word, or a breath, beside a long pause is no soft voice.
+TEST(MakeWay, TheEndOfAWordIsNoSoftVoice) {
+    Row speech = row(400, -80);
+    put(speech, 100, 150, -20), put(speech, 150, 152, -36), put(speech, 180, 230, -20);
+    const MakingWay way = makeWay(speech, row(400, -14), 12);
+    ASSERT_EQ(way.passages.size(), 1u);
+    EXPECT_NEAR(way.passages[0].lowered, 18, 0.3);
+}
+
+// What ends as a short answer begins is not under it: only what plays while it is heard is measured.
+TEST(MakeWay, WhatIsOverBeforeAWordIsNotUnderIt) {
+    for (const size_t tenths : {2u, 3u, 4u}) {
+        Row speech = row(200, -80), cue = row(200, -200);
+        put(speech, 100, 100 + tenths, -20), put(cue, 50, 100, -8);
+        put(speech, 20, 40, -20);
+        EXPECT_TRUE(makeWay(speech, cue, 12).decibels.empty()) << tenths;
+        put(cue, 100, 200, -14);
+        const MakingWay way = makeWay(speech, cue, 12);
+        ASSERT_EQ(way.passages.size(), 1u) << tenths;
+        EXPECT_NEAR(way.passages[0].front, -20, 1e-6) << tenths;
+        EXPECT_NEAR(way.passages[0].lowered, 18, 1e-6) << tenths;
+    }
+}
+
 // An edit that moves what is said moves the way with it, and changes nothing else of it.
 TEST(MakeWay, ItGoesAlong) {
     const auto at = [](size_t first) {

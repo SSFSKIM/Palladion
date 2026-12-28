@@ -82,7 +82,7 @@ struct Mix {
         size_t stem = 0;
         double from = 0, to = 0;       // seconds of the video: a passage of what leads, as much of it as the stem plays under
         double front = 0, behind = 0;  // LUFS over the passage before the mix's gain: what leads, and all that makes way as it was
-        double by = 0;                 // the most decibels that took, > 0
+        double by = 0;                 // the most decibels that this stem goes down from `from` to `to`, > 0
     };
     std::vector<Lowered> lowered;  // by stem, then time
     uint64_t frames() const { return samples.size() / channels; }

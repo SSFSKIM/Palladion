@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <numeric>
 #include <utility>
 
 namespace palladion::media {
@@ -17,7 +18,9 @@ constexpr size_t kHop = kMixRate / 10;
 // three tenths after the last. In a pause of under three seconds it stays down: it would hardly be back before it left again.
 constexpr size_t kDown = 5, kBefore = 1, kAfter = 3, kBack = 15, kPause = 30;
 static_assert(kPause > kAfter + kBack + kBefore + kDown);
-constexpr size_t kAround = 15;     // each side of a moment, over which it is measured there and evened out
+constexpr size_t kMoment = 30;     // over which the two are held apart inside a passage, too
+constexpr double kWord = 5;        // tenths of it that have to hold something of the group in front
+constexpr size_t kAround = 15;     // each side of a tenth, over which the way is evened out
 constexpr double kOwnShape = 3;    // LU that the two may be closer at a moment than over the passage
 constexpr double kNotThere = 20;   // LU under the loudness of the group in front
 constexpr double kLeast = 0.5;     // dB
@@ -51,6 +54,13 @@ std::vector<double> around(const std::vector<double>& v, bool largest) {
     return out;
 }
 
+// LUFS over a passage and nothing beside it. One shorter than the measure's block of four tenths is as loud as its own mean.
+double over(std::span<const double> passage) {
+    if (passage.size() >= 4) return integrated(passage);
+    const double mean = lufs(std::accumulate(passage.begin(), passage.end(), 0.0) / double(passage.size()));
+    return mean > -70 ? mean : -1e9;
+}
+
 }  // namespace
 
 MakingWay makeWay(std::span<const double> front, std::span<const double> behind, double under) {
@@ -61,19 +71,25 @@ MakingWay makeWay(std::span<const double> front, std::span<const double> behind,
     if (speaks < -1e8) return out;
     const double from = std::max(speaks - kNotThere, -70.0);
     for (const auto& [first, end] : passagesOf(front, from)) {
-        // A block of the measure is four tenths: a shorter passage is measured with what is beside it.
-        const size_t count = std::max(end - first, size_t(4)), a = std::min(first - std::min(first, (count - (end - first)) / 2), n - count);
-        MakingWay::Passage p{.first = first, .end = end, .front = integrated(front.subspan(a, count)), .behind = integrated(behind.subspan(a, count))};
+        const size_t count = end - first;
+        MakingWay::Passage p{.first = first, .end = end, .front = over(front.subspan(first, count)), .behind = over(behind.subspan(first, count))};
         if (p.front < -1e8) p.front = speaks;
         if (p.behind < -1e8) continue;
         const double whole = std::max(0.0, p.behind - p.front + under);
-        std::vector<double> held = around({behind.begin() + long(first), behind.begin() + long(end)}, false);
-        std::vector<double> heard(end - first), there(end - first);  // of what is in front, without the pauses in it
-        for (size_t h = first; h < end; ++h)
-            if (lufs(front[h]) > from) heard[h - first] = front[h], there[h - first] = 1;
-        heard = around(heard, false), there = around(there, false);
-        for (size_t k = 0; k < held.size(); ++k)
-            held[k] = there[k] > 0 ? std::max(whole, lufs(held[k]) - lufs(heard[k] / there[k]) + under - kOwnShape) : whole;
+        // What each three seconds need, all through them. What is in front counts there without its pauses, and where hardly
+        // anything of it is, the last of a word before a pause, the passage alone decides.
+        std::vector<double> held(count, whole);
+        for (size_t a = 0; a == 0 || a + kMoment <= count; ++a) {
+            const size_t to = std::min(count, a + kMoment);
+            double heard = 0, there = 0, beside = 0;
+            for (size_t h = first + a; h < first + to; ++h) {
+                beside += behind[h];
+                if (lufs(front[h]) > from) heard += front[h], ++there;
+            }
+            if (there < kWord) continue;
+            const double need = lufs(beside / double(to - a)) - lufs(heard / there) + under - kOwnShape;
+            for (size_t h = a; h < to; ++h) held[h] = std::max(held[h], need);
+        }
         // The largest around each moment and then the mean around it: at least what the moment itself needs, and no step.
         held = around(around(held, true), false);
         p.lowered = std::ranges::max(held);

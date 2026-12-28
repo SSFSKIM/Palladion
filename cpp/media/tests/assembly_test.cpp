@@ -534,6 +534,37 @@ TEST_F(Assembly, MusicMakesWayForSpeech) {
     EXPECT_NEAR(both.lowered[0].by, l.by + 3, 0.5);
 }
 
+// Of two pieces one after the other under one voice, each is told by how much it went down itself.
+TEST_F(Assembly, EachPieceIsToldItsOwn) {
+    const auto noise = [&](const char* name, const char* seed, const char* loud, const char* seconds) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                       std::string("anoisesrc=c=pink:r=48000:seed=") + seed + ":a=" + loud + ":d=" + seconds,
+                                                       "-c:a", "pcm_f32le", at(name)});
+        EXPECT_EQ(r.status, 0) << r.err;
+        return at(name);
+    };
+    Stem voice = stem(noise("voice.wav", "1", "0.2", "16"), 3 * kS), one = stem(noise("one.wav", "2", "0.1", "13"), 0),
+         two = stem(noise("two.wav", "3", "0.316", "3"), 16 * kS);
+    voice.leads = true, one.under = two.under = 12;
+    const MixOptions quiet{.loudness = -40};
+    Mix m, alone;
+    std::string error;
+    ASSERT_TRUE(mix({voice}, 20 * kS, quiet, &alone, &error)) << error;
+    ASSERT_TRUE(mix({voice, one, two}, 20 * kS, quiet, &m, &error)) << error;
+    ASSERT_EQ(m.lowered.size(), 2u);
+    EXPECT_GT(m.lowered[1].by, m.lowered[0].by + 1);
+    const auto rawOf = [](const Mix& x, size_t k) { return double(x.samples[k]) / std::pow(10, x.gainDb / 20); };
+    Mix before;
+    one.under = two.under = -1;
+    ASSERT_TRUE(mix({voice, one, two}, 20 * kS, quiet, &before, &error)) << error;
+    for (const Mix::Lowered& l : m.lowered) {
+        double most = 0;
+        for (size_t k = size_t(l.from * 48000); k < size_t(l.to * 48000); ++k)
+            if (const double was = rawOf(before, k) - rawOf(alone, k); std::fabs(was) > 0.02) most = std::max(most, -20 * std::log10((rawOf(m, k) - rawOf(alone, k)) / was));
+        EXPECT_NEAR(l.by, most, 0.05) << l.stem;
+    }
+}
+
 TEST_F(Assembly, TheMixIsTheSumAtOneGain) {
     const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
                                                    "sine=f=440:r=48000:d=2", "-ac", "2", "-c:a", "pcm_f32le", at("t.wav")});
