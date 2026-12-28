@@ -111,3 +111,41 @@ void csFitted(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const uint n = 64u * (group.x + 64u * group.y) + i;
     if (n < g.fit->runs.load()) gathered<true>(g.points + g.fits[n]);
 }
+
+#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
+#include "found_point.slang"
+
+// A shader which only sums the lamps and matte light needs no fit, lobes or normal derivatives. Whole tiles
+// bring just the first pixel. Leave each place beside its answer for the package kernel, including its repeats.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csAffine(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
+    const uint n = group.x + 64u * group.y;
+    if (n >= g.slab->runs.load()) return;
+    const MaterialRun run = g.runs[n];
+    if (i >= writtenIn(run)) return;
+    const uint told = codeReads(g.tables, g.looks[g.points[run.first + 1u]].code);
+    const uint lamps = told >> 8 & 15u;
+    uint* from = g.points + (run.first + i * (kPaintedHead + arrivingWords(told)));
+    const bool fills = (run.count & kFills) != 0u;
+    const uint place = fills ? g.points[run.first] + (i & 7u) + (i >> 3 << 15) : from[0];
+    const int2 p = int2(place & 32767u, place >> 15 & 32767u);
+    Lit* lit = litOf(g.shaded);
+    const Surface s = surfaceAt(lit->surfaces, p, place >> 30);
+    const Chunk chunk = chunkOf(g.shaded, s.triangle);
+    const uint draw = g.tables[kTables + 4u * g.tables[0] + chunk.draw] - 1u;
+    const uint look = isCopy(g.shaded, s.triangle) ? g.tables[4] + chunk.place : draw;
+    if (fills && i != 0u) from[0] = place, from[1] = look;
+    ImageHead* of = (ImageHead*)(g.tables + g.tables[2]) + draw;
+    const uint moved = movedWord(lit->moved, uint2(pictureSize()), s, p);
+    MaterialPoint at = pointOf(g.shaded, chunk, of, s, surfacePoint(lit->camera, p, s), p, 0u, moved);
+    at.normal = heldPoint(at, 0u, g.view->none).normal;
+    at.position = (at.position + g.view->scene) - g.view->scene;
+    const uint uses = (told & (kUsesAround | kUsesRest | kUsesUnshaded | (15u << 8))) | kAffineShares;
+    bool fits = false;
+    Varied varied = variesNot();
+    uint* to = from + kPaintedHead;
+    const Arriving light = arrivingAt<false>(lit, p, s, at, spotOf(at.position, at.normal), uses, g.looks[look].lamps, to, lamps, varied, fits);
+    writeArriving(to, uses, light, 0u);
+}
+#endif
