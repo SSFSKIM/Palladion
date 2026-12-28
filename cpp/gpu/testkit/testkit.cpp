@@ -460,7 +460,7 @@ Instruments instruments() {
     o.recordLockWaits = s.recordLockWaits, o.recordLockWaitNs = s.recordLockWaitNs;
     o.submitLockWaits = s.submitLockWaits, o.submitLockWaitNs = s.submitLockWaitNs;
     o.lockHoldMaxNs = s.lockHoldMaxNs, o.holdsTimed = s.holdsTimed;
-    static_assert(kMemoryKinds == detail::kMemKinds && size_t(MemoryKind::ResidentIndex) == size_t(detail::MemKind::ResidentIndex) &&
+    static_assert(kMemoryKinds == detail::kMemKinds && size_t(MemoryKind::ProductTextures) == size_t(detail::MemKind::ProductTextures) &&
                   size_t(MemoryKind::Product) == size_t(detail::MemKind::Product) &&
                   size_t(MemoryKind::Staging) == size_t(detail::MemKind::Staging));
     for (size_t k = 0; k < kMemoryKinds; ++k) o.backendAllocs[k] = s.backendAllocs[k], o.backendFrees[k] = s.backendFrees[k];
@@ -484,6 +484,11 @@ Residency residency(Device& d) {
 FramePool framePool(Device& d) {
     const detail::FramePoolStats s = detail::coreOf(d).framePool();
     return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit, s.textureMade, s.textureFreed};
+}
+
+ProductMemory productMemory(Device& d, const Budget& budget) {
+    const detail::ProductMemoryStats s = detail::coreOf(d).productMemory(budget);
+    return {s.held, s.kept, s.leaving, s.charged, s.hold, s.past, s.chunks, s.chunkBytes, s.gapBytes, s.pending};
 }
 
 std::span<std::byte> slotBytes(Device& d, Recording& r, uint32_t slot) { return detail::coreOf(d).slotBytes(r, slot); }

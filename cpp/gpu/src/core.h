@@ -73,9 +73,9 @@ inline uint64_t chunkSize(uint64_t bytes) {
 }
 }  // namespace framepool
 
-// Memory of no owner kept for reuse (gpu.h, "Release"): resident byte ranges, products' components but textures, idle staging.
+// Memory of no owner kept for reuse (gpu.h, "Release"): resident byte ranges, products' chunks, idle staging.
 namespace kept {
-// The size a resident byte range or a product's component of bytes or structures takes of the device: eight a doubling, at most 12.5%
+// The size a resident byte range or a product's chunk of one component takes of the device: eight a doubling, at most 12.5%
 // over, so that sizes that differ from frame to frame find what was kept. Up to 2 KiB, where the steps are the
 // alignment, its bytes aligned. The rounding is no budget's: each is charged its aligned bytes, since an owner adds up
 // what it asked for and compares that with the budget's limit, and a wait for room that its own rounding takes would
@@ -86,6 +86,22 @@ inline uint64_t sizeClass(uint64_t bytes) {
     return b > UINT64_MAX - (step - 1) ? UINT64_MAX : (b + step - 1) / step * step;
 }
 }  // namespace kept
+
+// A product's memory (gpu.h, "A product's memory").
+namespace products {
+// A component of up to kShare lies beside others in a shared chunk; a larger one has a chunk alone.
+inline constexpr uint64_t kShare = uint64_t(8) << 20;
+inline constexpr uint64_t kChunk = uint64_t(32) << 20, kLeastChunk = uint64_t(4) << 20;
+// A shared chunk is made for a component of `bytes` where the root's shared chunks of the kind have `total`: about a
+// quarter of that, and room for four of the component.
+inline uint64_t chunkSize(uint64_t bytes, uint64_t total) {
+    uint64_t c = kLeastChunk;
+    while (c < kChunk && (c < 4 * bytes || c * 4 <= total)) c *= 2;
+    return c;
+}
+// What a root's products may hold beside its limit: one part in so many of it, for the derived root and for another.
+inline constexpr uint64_t kDerivedMore = 4, kOtherMore = 8;
+}  // namespace products
 
 // Submits and frees at the driver, which takes one of them at a time (on an L4 a submit beside a 128 MB free took as long
 // as the free, 1.8 ms against 23 us). Between two frees every submit that is waiting or under way goes first, so a submit
@@ -152,6 +168,14 @@ inline uint64_t growth(uint64_t bytes) { return alignUpSat(bytes); }
 // A staged copy, on the resident budget: its bytes, 256-byte aligned. Its staging memory's size class is the pool's.
 inline uint64_t staging(uint64_t bytes) { return alignUpSat(bytes); }
 }  // namespace charges
+
+// What a root's products hold, in the device's bytes, for tests and tools (gpu.h, "A product's memory"): of the whole `held`, what is
+// kept and what is on its way to its free; what they are charged; how much they may hold, and how much they hold past it that
+// only a product's end gives back; the shared chunks and what lies free in them; the shares whose image still stands.
+struct ProductMemoryStats {
+    uint64_t held = 0, kept = 0, leaving = 0, charged = 0, hold = 0, past = 0;
+    uint64_t chunks = 0, chunkBytes = 0, gapBytes = 0, pending = 0;
+};
 
 // What the frame pool holds, for tests (trace.h, testkit.h): every chunk it made and has not freed, lent to frames or
 // idle. The pool never holds more than its budget's root limit.
@@ -251,7 +275,7 @@ struct ReclaimStats {
 //  - the delivering thread's account: from a submission's end reaching the core (Core::backendFinished) to its
 //    delivery, the delay serial order adds (an earlier submission's hook still running), and the hooks' own time;
 //  - admissions, and those that said "wait".
-inline constexpr size_t kMemKinds = 9;  // MemKind's values, below
+inline constexpr size_t kMemKinds = 10;  // MemKind's values, below
 struct Instruments {
     uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
     uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
@@ -304,11 +328,15 @@ struct ResidencyStats {
 // ---------------------------------------------------------------------------------------------------------------------
 
 // ResidentIndex: a resident byte range allocated ResidentUsage::Index (gpu.h): a buffer of its own, which the Vulkan
-// backend makes with index usage; in every other way Resident's.
+// backend makes with index usage; in every other way Resident's. Product: products' components of bytes and structures.
+// ProductTextures: the memory that products' textures are placed in.
 enum class MemKind : uint8_t {
-    Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface, ResidentIndex
+    Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface, ResidentIndex, ProductTextures
 };
-static_assert(size_t(MemKind::ResidentIndex) + 1 == kMemKinds);
+static_assert(size_t(MemKind::ProductTextures) + 1 == kMemKinds);
+// Memory that textures are placed in (BackendImpl::placeTexture), and no buffer.
+constexpr bool holdsTextures(MemKind k) { return k == MemKind::Textures || k == MemKind::ProductTextures; }
+constexpr bool productKind(MemKind k) { return k == MemKind::Product || k == MemKind::ProductTextures; }
 constexpr bool residentKind(MemKind k) { return k == MemKind::Resident || k == MemKind::ResidentIndex; }
 const char* memKindName(MemKind);
 
@@ -868,9 +896,10 @@ struct UploadRec {
     TextureDesc desc;
 };
 
-// Where and how a texture lives in an arena of MemKind::Textures (BackendImpl::footprint).
+// Where and how a texture lives in an arena that holdsTextures (BackendImpl::footprint). `apart`: the driver places it in none.
 struct TextureFootprint {
     uint64_t bytes = 0, align = 1;
+    bool apart = false;
 };
 
 // What a pass's work names of one of its slots, as the backend records it.
@@ -1093,10 +1122,10 @@ public:
     // continueRenderPass): Vulkan's dynamic rendering and Metal 4 can; the trace device models it.
     virtual bool suspendsRenderPasses() const { return false; }
     // False when the device refuses the memory (a refusal after admission: the caller reports it by name). An arena
-    // of MemKind::Textures is memory that textures are placed in (placeTexture): where the facts name a border, one
+    // that holdsTextures is memory that textures are placed in (placeTexture): where the facts name a border, one
     // allocation to the core however many memories the backend makes of it.
     virtual bool allocate(MemKind, uint64_t bytes, Allocation& out) = 0;
-    // A texture of its own memory (a resident texture, a product's or a surface's texture component): out.texture is
+    // A texture of its own memory (a resident texture, a surface's, a product's that lies apart): out.texture is
     // its object. By default the trace device's: `allocate` of its byte size.
     virtual bool allocateTexture(MemKind kind, const TextureDesc& d, Allocation& out) {
         return allocate(kind, textureBytes(d), out);
@@ -1161,7 +1190,7 @@ public:
     virtual void reclaim() {}
     virtual ResidencyStats residencyStats() const { return {}; }
     virtual FeedbackHold feedbackHold() const { return {}; }
-    // A texture placed in an arena of MemKind::Textures: its size and alignment there. A multisampled description the
+    // A texture placed in an arena that holdsTextures: its size and alignment there. A multisampled description the
     // facts deny (msaaRefusal) is answered with its plain bytes without asking the driver: no promise it can be made
     // (Device::need).
     virtual TextureFootprint footprint(const TextureDesc& d) { return {textureBytes(d), 1}; }
@@ -1178,6 +1207,10 @@ public:
     // An idle chunk becomes the queue's: what the backend still owes the textures in it at a submission's head goes.
     virtual void becomesQueue(const Allocation&) {}
     virtual Serial unplaceTexture(uint64_t) { return 0; }  // answers as free does
+    // Whether the memory of a placed texture that nobody will use again may take another now: nothing that was submitted
+    // and has not ended, nor what waits for the next submission, names it. A look under the backend's lock, no driver
+    // call; also under the core's. True for one unplaced already.
+    virtual bool textureClear(uint64_t) { return true; }
     // A placed texture the core kept and binds again, in another frame or to another slot: its contents are dead, and
     // its first use is told so (Vulkan: a transition from UNDEFINED at the head of the next submission, as for a new
     // image; Metal: nothing more than the first use's load action, a clear or a discard, NX4 rule 3).
@@ -1385,6 +1418,7 @@ public:
     virtual std::span<std::byte> slotBytes(Recording&, uint32_t slot) = 0;
     // The frame pool of the frame budget's root.
     virtual FramePoolStats framePool() const = 0;
+    virtual ProductMemoryStats productMemory(const Budget&) const = 0;  // of the root it is under
     virtual CompletionStats completions() const = 0;
     virtual ReclaimStats reclaimStats() const = 0;
     // The system's memory level as the backend last reported it (BackendImpl::watchSystemMemory); none before a report.

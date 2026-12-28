@@ -201,6 +201,15 @@ struct FramePool {
     uint64_t textureMade = 0, textureFreed = 0;
 };
 FramePool framePool(Device&);
+// What the products of a root hold (gpu.h, "A product's memory"), in the device's bytes, `budget` being the root or one under
+// it: of the whole `held`, what is kept and what is on its way to its free; what they are charged; how much they may hold, and
+// how much they hold past it that only a product's end gives back; the shared chunks and what lies free in them; and the places
+// whose image still stands.
+struct ProductMemory {
+    uint64_t held = 0, kept = 0, leaving = 0, charged = 0, hold = 0, past = 0;
+    uint64_t chunks = 0, chunkBytes = 0, gapBytes = 0, pending = 0;
+};
+ProductMemory productMemory(Device&, const Budget& budget);
 // Driver calls by the calling thread's role (the plan's NX3 Budget, "A steady frame frees nothing and creates
 // nothing"): made (a driver object created or device memory allocated), released (destroyed or freed) and residency
 // (Metal's set changed or committed), process-wide since the last reset. On a trace device, the core's calls into it.
@@ -251,8 +260,8 @@ Reclaim reclaim(Device&);
 // time, and admissions that said "wait".
 // What a backend allocation is for: a frame pool's chunk by its kind (Scratch, Stream, Readback, Textures), a resident
 // byte range, a staging buffer, a product's component, a surface's image, a resident index range.
-enum class MemoryKind : uint8_t { Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface, ResidentIndex };
-inline constexpr size_t kMemoryKinds = 9;
+enum class MemoryKind : uint8_t { Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface, ResidentIndex, ProductTextures };
+inline constexpr size_t kMemoryKinds = 10;
 struct Instruments {
     uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
     uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
