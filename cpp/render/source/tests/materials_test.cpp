@@ -299,8 +299,8 @@ struct AtRest : ISurfaceMaterial {
     struct Params { float3 base; float near; float high; };
     static const uint reads = kReadsUv;
     static Material eval(Params p, MaterialPoint at) {
-        bool good = all(abs(at.uv * 4.0 - 2.0 - at.own.xy) < 2e-3) && abs(at.own.z - 0.2 * sin(3.0 * at.own.x) * sin(2.0 * at.own.y)) < p.high;
-        const float off = 1e-4 + p.near * (length(at.ownX) + length(at.ownY));
+        const float off = 1e-4 + p.near * (length(at.ownX) + length(at.ownY)) * at.steps;  // of the whole pixel, wherever in it it is asked
+        bool good = all(abs(at.uv * 4.0 - 2.0 - at.own.xy) < 2e-3 + off) && abs(at.own.z - 0.2 * sin(3.0 * at.own.x) * sin(2.0 * at.own.y)) < p.high + off;
         good = good && all(abs(at.uvX * 4.0 - at.ownX.xy) < off) && all(abs(at.uvY * 4.0 - at.ownY.xy) < off);
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
