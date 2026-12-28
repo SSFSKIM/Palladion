@@ -10,17 +10,20 @@ hangs as late as it is, and all that is left to do is to go over from the paint 
 
 from __future__ import annotations
 
+import contextlib
+import zlib
 from typing import Callable, NamedTuple, Sequence
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.morph.laid import Laid, lay
 
 from .light import covered
 from .parts import all_along
-from .reads import now
+from .reads import as_it_begins, now
 from .sheet import _picture as picture_of
 
 #: How many squares a picture of them has along its longer side when it is asked what of the one is behind the other.
@@ -528,15 +531,21 @@ class Painted:
 
 
 def _colour(h, part: str) -> tuple:
-    """Red, green, blue, how much, and how wide, as it is at this line; what isn't known then is thought a middle grey."""
+    """Red, green, blue, how much, and how wide, as it is at this line, or as the film begins where that isn't known, or some colour that all have alike whose own is made
+    in the same way: two views have one part by what its colour is and not by what that is now."""
     from .lining import _colour as mean
 
-    try:
-        colour = now(mean(h, lambda n: n.base("fill_color")[:3]) if part == "fill" else h.node.base("stroke_color")[:3], "the colour of a head")
-        much, wide = now([h.node.base(f"{part}_opacity"), h.node.base("stroke_width")], "how much of a head is seen")
-    except (DiagnosticError, TypeError, ValueError):
-        colour, much, wide = (.5, .5, .5), float(part == "fill"), 0.0
+    colour = _known(mean(h, lambda n: n.base("fill_color")[:3]) if part == "fill" else h.node.base("stroke_color")[:3],
+                    lambda c: [.1 + .8 * b / 255 for b in zlib.crc32(repr(tuple(c)).encode()).to_bytes(4, "big")[:3]])
+    much, wide = _known([h.node.base(f"{part}_opacity"), h.node.base("stroke_width")], lambda _: (float(part == "fill"), 0.0))
     return *colour, float(much) * (part == "fill" or wide > 0), float(wide)
+
+
+def _known(values: Sequence, else_: Callable) -> Sequence:
+    for read in (lambda: now(values, "the colour of a head"), lambda: [as_it_begins(v) if isinstance(v, X.Expr) else float(v) for v in values]):
+        with contextlib.suppress(DiagnosticError, TypeError, ValueError):
+            return read()
+    return else_(values)
 
 
 def _stroke(line: np.ndarray, wide: float, low: np.ndarray, cell: float, size) -> np.ndarray:

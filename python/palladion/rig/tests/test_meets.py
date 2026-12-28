@@ -10,6 +10,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.face import Run
+from palladion.rig.meets import looks
 from palladion.rig.reads import now, place_of
 from palladion.rig.turnaround import LASTS, OVER
 
@@ -248,3 +249,15 @@ def test_a_copy_goes_its_own_way(changed) -> None:
     alone = head().set(turn=1.05)
     for a, b in zip(twin.views, alone.views):
         assert np.allclose(outline(a), outline(b), atol=1e-6)
+
+
+def test_parts_of_a_colour_that_changes_are_told_by_what_it_is() -> None:
+    """Two that change at every frame are no one grey: what follows the same is alike, and the blue beside the red is not."""
+    v, s = P.ValueTracker(.1), P.Scene(fps=10)
+    v.add_updater(lambda m, dt: m.increment_value(dt))
+    s.add(v)
+    s.wait(.3)
+    follows = lambda *rgb: P.Circle(.2, fill_color=rgb, fill_opacity=1, stroke_width=0)  # noqa: E731
+    x = v.node.read("value", 0)
+    a, b, c = (looks(follows(*rgb)) for rgb in ((x, .2, .2), (x, .2, .2), (.2, .2, x + .6)))
+    assert a == b and np.abs(np.subtract(a, c)).max() > .3
