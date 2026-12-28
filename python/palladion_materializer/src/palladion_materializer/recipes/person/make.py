@@ -8,7 +8,6 @@ person is as ``figure`` gives one, and the result says what it lacks."""
 from __future__ import annotations
 
 from dataclasses import replace
-from importlib.metadata import version
 
 import numpy as np
 
@@ -142,7 +141,7 @@ def make(job: Job) -> dict:
     (job.out / "card.toml").write_text(bodies.toml(card, "Measured on this person: a line in metres is where it is at rest, x to its left, y behind it, z up."))
     return {"main": "figure.glb",
             "files": [{"path": "figure.glb", "role": "model", "media_type": "model/gltf-binary"}, {"path": "card.toml", "role": "card", "media_type": "application/toml"}],
-            "tools": {**thing.tools(), "ai-edge-litert": version("ai-edge-litert"), "marks": "sha256:" + detect.FILES["face"].sha256, "face": "; ".join(said),
+            "tools": {**thing.tools(), **detect.reader(), "marks": "sha256:" + detect.FILES["face"].sha256, "face": "; ".join(said),
                       **({"picture": "; ".join(light)} if light else {})}}
 
 

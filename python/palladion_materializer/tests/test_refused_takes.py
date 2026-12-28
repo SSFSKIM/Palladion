@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 import pytest
-from helpers import Env, image, manifest, outcomes, tree
+from helpers import Env, image, manifest, outcomes, tree, with_reader
 from test_assets_3d import FORM, approve, asset, solid, thing, words
 from test_figures_made import _one_leg, rig
 from test_run_says import film  # noqa: F401  (a fixture)
@@ -251,6 +251,7 @@ def judged(env, host, monkeypatch):
     return of, run, lock
 
 
+@with_reader
 def test_a_portrait_that_is_none_is_drawn_again_and_the_one_taken_is_shown(env, judged):
     of, run, lock = judged
     got, heard, shows = run(of(), lock, "no face is seen in it", None)
@@ -260,6 +261,7 @@ def test_a_portrait_that_is_none_is_drawn_again_and_the_one_taken_is_shown(env, 
     assert held["nurse/portrait"]["blob"] == held["nurse/near"]["blob"] and held["nurse/near"]["provenance"]["attempt"] == 2  # the very file
 
 
+@with_reader
 def test_where_every_portrait_has_a_fault_the_last_is_taken_and_it_is_said(env, judged):
     of, run, lock = judged
     got, heard, shows = run(of(), lock, "a small figure")
@@ -299,6 +301,7 @@ def test_a_step_of_somebody_who_was_made_before_portraits_were_judged_is_made_ag
     assert got["nurse"].outcome == "waiting" and "nurse/near-unlit is stale" in got["nurse"].message
 
 
+@with_reader
 def test_somebody_who_was_made_before_portraits_were_judged_stands_and_is_renewed_from_the_one_there(env, judged):
     of, run, lock = judged
     run(of(judge=False), lock)
