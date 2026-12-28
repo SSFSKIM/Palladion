@@ -94,9 +94,9 @@ class Part(NamedTuple):
         turned = np.sort((self.far[self.corners] - self.far[start]) % long) if self.closed else np.array([0.0])
         return (long - far[::-1], line[::-1], np.sort((long - turned) % long)) if back else (far, line, turned)
 
-    def onto(self, other: "Part") -> tuple[np.ndarray, np.ndarray]:
-        """Where its points are when it has the other's outline, and where that is in the other's drawing: as far along between the same corners, the way round and
-        from where on the two are nearest."""
+    def _goes(self, other: "Part") -> tuple:
+        """Where it is when it has the other's outline, and where that is in the other's drawing: as far along between the same corners, the way round and from where on the two are nearest. Told by
+        how far along it is from the place at which it begins, which is the second."""
         area = lambda q: float(q[:, 0] @ np.roll(q[:, 1], -1) - q[:, 1] @ np.roll(q[:, 0], -1))  # noqa: E731
         if self.closed:
             backs = (area(self.line) * area(other.line) < 0,)
@@ -117,6 +117,17 @@ class Part(NamedTuple):
                 if best is None or off < best[0]:
                     best = off, a, b, its_far, its
         _, a, b, its_far, its = best
+        return lambda s: np.stack([np.interp(np.interp(s, a, b), its_far, v) for v in its.T], 1), start
+
+    def along(self, other: "Part") -> tuple[np.ndarray, np.ndarray]:
+        """As `onto`, of the places along its line."""
+        put, start = self._goes(other)
+        goes = put((self.far - self.far[start]) % self.far[-1] if self.closed else self.far)
+        return goes[:, :2], goes[:, 2:]
+
+    def onto(self, other: "Part") -> tuple[np.ndarray, np.ndarray]:
+        """Where its points are when it has the other's outline, and where that is in the other's drawing."""
+        put, start = self._goes(other)
         on = self.far[np.arange(0, len(self.line), STEPS)]  # its points that are on the outline
         if self.closed:
             begin = (on - self.far[start]) % self.far[-1]
@@ -124,12 +135,34 @@ class Part(NamedTuple):
             begin, ends = begin[:-1], np.where(ends[:len(on) - 1] < begin[:-1], self.far[-1], ends[:len(on) - 1])
         else:
             begin, ends = on[:-1], on[1:]
-        put = lambda s: np.stack([np.interp(np.interp(s, a, b), its_far, v) for v in its.T], 1)  # noqa: E731
         p, q = put(begin), put(ends)
         u, v = put(begin + .32 * (ends - begin)), put(begin + .68 * (ends - begin))
         out = through(p, u, v, q)
         out = np.r_[out[:1, 0], out[:, 1:].reshape(-1, 4)][:len(self.points)]
         return out[:, :2], out[:, 2:]
+
+
+class Along:
+    """What is known at places of a line, `told`, a row for each: anywhere else what it is at the nearest place of the line."""
+
+    def __init__(self, line: np.ndarray, told: np.ndarray):
+        self.line, self.told = np.asarray(line, float), np.asarray(told, float)
+        self.cell = max(float(np.ptp(self.line, axis=0).max()), 1e-9) / 20
+
+    def __call__(self, points) -> np.ndarray:
+        p = np.asarray(points, float).reshape(-1, 2)
+        a, way = self.line[:-1], np.diff(self.line, axis=0)
+        u = np.clip(np.einsum("nkd,kd->nk", p[:, None] - a, way) / np.maximum((way * way).sum(1), 1e-18), 0, 1)
+        k = np.square(p[:, None] - a - u[..., None] * way).sum(2).argmin(1)
+        u = u[np.arange(len(p)), k, None]
+        return (1 - u) * self.told[k] + u * self.told[k + 1]
+
+
+def beside(own: Part, its: Part, lies: Lies, other: Lies) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A part that goes into its like in another drawing, for a `Toward` of its own: places along it as it is drawn, how far from each the same place of the other drawing is, and how far that is,
+    where the two change, from where this one has it."""
+    to, same = own.along(its)
+    return own.drawn, same - own.drawn, (to - other.there(same)) @ np.linalg.inv(lies.M).T
 
 
 def large(them: Sequence) -> int:
