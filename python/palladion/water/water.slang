@@ -101,9 +101,9 @@ struct Waves : IDataPasses {
 
 // ---- What folded before ----------------------------------------------------------------------------------------------
 
-// Foam is found and not remembered: how much less room the water took at `kMoments` moments, `every` seconds apart, by the tiles
-// whose waves can fold (a sum of xx and yy, below 0 where it is drawn together: of several tiles it is their sum, whichever way
-// each lies). Four moments go into a texel. A box for each four: a column of them, the newest first, a row a tile.
+// Foam is found and not remembered: how much less room the water took at `kMoments` moments, `every` seconds apart, along the way
+// that its waves run (below 0 where it is drawn together; of several tiles it is their sum), by the tiles whose waves can fold.
+// Four moments go into a texel. A box for each four: a column of them, the newest first, a row a tile.
 static const int kMoments = 16, kFolding = 4, kBox = 256, kFours = kMoments / 4;
 
 struct Before : IDataPasses {

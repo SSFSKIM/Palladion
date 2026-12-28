@@ -359,12 +359,13 @@ class Sea(SurfaceHandle):
 
         def foamed(j: int) -> list:
             """The waves of a state that foam is found from."""
-            return story.once(("folds", j, len(states)), lambda: [W.longer(c, l, peaks[j] / 28) for c, l in zip(seas[j][:3], tiles.lengths)])
+            return story.once(("folds", j, len(states)), lambda: [W.breaking(W.longer(c, l, peaks[j] / 28), l, a, states[j].way)
+                                                                       for c, l, a in zip(seas[j][:3], tiles.lengths, tiles.turns)])
 
-        told = [story.once(("told", j, len(states)), lambda: kept("figures", (said, chop, peaks[j]), lambda: W.figures(seas[j], tiles.lengths, chop, foamed(j))))
+        told = [story.once(("told", j, len(states)), lambda: kept("figures", (said, chop, peaks[j], states[j].way), lambda: W.figures(seas[j], tiles.lengths, chop, foamed(j))))
                 for j, said in enumerate(self._said())]
         told_asked = [story.once(("told asked", j, len(story.asked)), lambda: kept("figures asked", (a.height, a.length, a.way, a.at, *asked[:2], chop), lambda: W.figures(
-            [asked[2][j]], asked[:1], chop, [asked[2][j]], in_step=True))) for j, a in enumerate(story.asked)]
+            [asked[2][j]], asked[:1], chop, [W.breaking(asked[2][j], *asked[:2], a.way)], in_step=True))) for j, a in enumerate(story.asked)]
         fields, lost = [], np.zeros((5, 12))
         for i, (length, _, cs, sets) in enumerate(kinds):
             waves, those = story.once(("field", i, len(cs)), lambda: _field(np.stack(cs))), [(f, i) for f in told] if i < 4 else [(f, 0) for f in told_asked]
@@ -377,7 +378,7 @@ class Sea(SurfaceHandle):
         every = max(.18, .03 * math.sqrt(max(peaks)))
         # Both shaders bring this tracker to the root. The surface supplies its own time to them once.
         moment = at_opening(X.floor(t / every))  # one choice in a frame; the time since it goes on
-        begins = [story.once(("begins", j, len(states)), lambda: kept("begins", (said, chop, peaks[j], s.speed, s.foam), lambda: _fold(s, foamed(j), tiles, chop)))
+        begins = [story.once(("begins", j, len(states)), lambda: kept("begins", (said, chop, peaks[j], s.way, s.speed, s.foam), lambda: _fold(s, foamed(j), tiles, chop)))
                   for j, (s, said) in enumerate(zip(states, self._said()))]
         ago = (moment + 1.0) * every - t
         then = self._sets(ago)
