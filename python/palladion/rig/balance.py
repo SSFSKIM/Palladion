@@ -26,17 +26,21 @@ MIDDLES = {"upper arm": .576, "forearm": .456, "thigh": .385, "shin": .442}
 WAYS = ("hips f", "hips l", "hips z", "hips yaw", "hips nod", "hips tilt", "chest yaw", "chest nod", "chest tilt", "left shoulder f", "left shoulder z", "right shoulder f", "right shoulder z",
         "left foot f", "left foot l", "right foot f", "right foot l")
 #: How dear each of them is, as the square of so much, by itself.
-DEAR = np.array([.70, 1.0, .85, .30, .30, 1.1, .13, .40, .9, 1.2, 1.2, 1.2, 1.2, .30, .8, .30, .8])
+DEAR = np.array([.70, 1.0, .85, .45, .30, 1.1, .13, .40, .9, 1.2, 1.2, 1.2, 1.2, .30, .8, .30, .8])
 #: How far each goes at the most, and how dear it is to have it farther.
-AT_MOST = np.array([2.0, 2.0, 1.0, 1.0, 1.8, .5, .85, .9, .5, .13, .10, .13, .10, 9.0, 9.0, 9.0, 9.0]), np.array([0.0, 0.0, 0.0, 6.0, 4.0, 6.0, 8.0, 4.0, 6.0, 12.0, 12.0, 12.0, 12.0, 0.0, 0.0, 0.0, 0.0])
+AT_MOST = np.array([2.0, 2.0, 1.0, .55, 1.8, .5, .85, .9, .5, .13, .10, .13, .10, 9.0, 9.0, 9.0, 9.0]), np.array([0.0, 0.0, 0.0, 9.0, 4.0, 6.0, 8.0, 4.0, 6.0, 12.0, 12.0, 12.0, 12.0, 0.0, 0.0, 0.0, 0.0])
 #: From what share of its length on an arm would rather not go further, and how dear that is; the same of a leg, that carries and that only stands there.
 ARM, LEG = (.90, 9.0), (.965, 14.0)
+#: How much of that counts of a leg whose foot is in the air.
+IN_AIR = .3
 #: How much longer a leg is that stands behind him on its ball, by how far that is from the ankle.
 TIPS = .5
 #: How near to its shoulder a hand is that works, at which bend of the elbow, by share of the arm: pushing and pulling. And how dear it is to be elsewhere, for the whole of a force.
 WORKS_AT, FOR_WORK = {"push": .80, "pull": .96}, 1.4
 #: How much dearer that is where something heavy hangs on the arms: these are ropes then, and the legs lift.
 HANGS_ON = 2.2
+#: How much dearer a shoulder's way is whose arm hangs.
+HANGING = 5.0
 #: How dear it is to have a hand at work behind the chest, for each length of the arm.
 BEHIND = 5.0
 #: How dear it is to have what the hands do bend the back: about the hips, the chest and the shoulders, by the body's weight times its leg.
@@ -253,12 +257,13 @@ def trouble(body: Body, told: Told, b: Bearing, long: np.ndarray) -> np.ndarray:
         weighs = _over(told.force[..., 2]) / HARDEST * (_over(-away[..., 2]) / (np.linalg.norm(away, axis=-1) + 1e-9)) ** 4
         out.append((FOR_WORK * np.sqrt(strong) + HANGS_ON * np.sqrt(weighs)) * (far - best))
         out.append(told.on * 3.0 * _over(.30 - far))
+        out.append(HANGING * np.repeat(1.0 - told.on, 2, 1) * (x - told.wants)[:, 9:13])
         out.append(told.on * BEHIND * _over(-np.einsum("ni,nki->nk", b.turns[1][:, :, 0], b.reaches - b.shoulders) / A - .10))
     # Legs: long enough, and one that carries doesn't stand on its last tenth.
     legs = np.linalg.norm(b.feet - b.sockets, axis=-1) / L
     behind = _over(b.sockets[..., 0] - b.feet[..., 0]) / L  # one that is behind comes up on its ball, and is so much the longer
     room = TIPS * body.sole[2] / L * np.minimum(behind / .4, 1.0)
-    out.append(LEG[1] * _over(legs - np.maximum(LEG[0], long) - room))
+    out.append((IN_AIR + (1.0 - IN_AIR) * told.bears) * LEG[1] * _over(legs - np.maximum(LEG[0], long) - room))
     out.append(2.0 * _over(.45 - legs))
     # The weight, and what the hands do, over the feet.
     stand = told.bears.max(1)

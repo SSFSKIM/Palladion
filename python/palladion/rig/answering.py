@@ -483,7 +483,7 @@ class _Asked:
         # What is lifted weighs more while it gathers speed upwards, and less as it is let down.
         there = told.on[..., None] * told.hands
         faster = np.zeros((n + 1, 2))
-        faster[1:-1] = (there[2:] - 2 * there[1:-1] + there[:-2])[..., 2] / step ** 2 / (FALLS_AT * b.L)
+        faster[1:-1] = (there[2:] - 2 * there[1:-1] + there[:-2])[..., 2] / step ** 2 / (FALLS_AT * b.head[2])
         told.force[..., 2] *= 1.0 + np.clip(faster, -.6, .8) * (told.force[..., 2] > 0)
         if still is not None:
             told.still[times < still[0] - 1e-9], told.presses[:] = 1.0, still[1]
@@ -570,7 +570,7 @@ class _Asked:
         `[(which, from when, until when, from where, where to)]`, over the ground; and until when he still presses the ground where he did, and where that is."""
         b, a = self.frame.body, self.frame.axis
         k = int(np.argmin(np.abs(was.times - m.t)))
-        t, g, step = was.times[k], FALLS_AT * b.L, was.times[1] - was.times[0]
+        t, g, step = was.times[k], FALLS_AT * b.head[2], was.times[1] - was.times[0]
         x, v, z = was.b.middle[k, a], (was.b.middle[k + 1, a] - was.b.middle[k - 1, a]) / (2 * step), was.b.middle[k, 2]
         w, still = math.sqrt(g / z), [t + STARTLED, was.b.comes_down[k].copy(), t + STARTLED, float(np.clip(m.force.sum(0)[0] / HARDEST, -1.0, 1.0)) * m.gives]
         feet = was.told.feet[k, :, a].copy()

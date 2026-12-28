@@ -14,10 +14,10 @@ import numpy as np
 
 from .balance import _ROWS, WAYS, Bearing, Body, Told, comes_down, edges, legs_may, stands, trouble
 
-#: How fast what falls gathers speed, in legs a second for each second: a leg is some nine tenths of a metre.
-FALLS_AT = 10.9
+#: How fast what falls gathers speed, a second for each second, by how high the middle of the head is: of somebody grown that is some 1.6 metres, however long the legs are drawn.
+FALLS_AT = 6.1
 #: How dear it is that a way changes its speed, by `WAYS`, a second for each second: the longer a part takes to anywhere, the dearer.
-HEAVY = np.array([.020, .022, .021, .009, .012, .024, .006, .011, .020, .012, .012, .012, .012, .02, .02, .02, .02])
+HEAVY = np.array([.020, .022, .021, .016, .012, .024, .006, .011, .020, .012, .012, .012, .012, .02, .02, .02, .02])
 #: From what share of its weight on it is dear to have the body gather speed upwards or let it down, and how dear.
 LETS_DOWN = .32, 1.6
 #: How dear it is to have an arm go out or in while it works, a length of it in a second, for the whole of a force: the legs drive, and the arms hand that on.
@@ -38,7 +38,7 @@ _KNOWN: dict = {}  # what was found last: an act is worked out again where the s
 
 
 def _goes(body: Body, told: Told, step: float, start: np.ndarray, speed: np.ndarray, guess: np.ndarray, rounds: int) -> Bearing:
-    n, k, h, G = told.n, len(WAYS), 1e-5, FALLS_AT * body.L
+    n, k, h, G = told.n, len(WAYS), 1e-5, FALLS_AT * body.head[2]
     free = ~told.held
     free[0] = False
     free[:, 13:] = False
