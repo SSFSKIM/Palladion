@@ -382,23 +382,35 @@ class Placed:
         return Placed(self.points, matmul3(M, self.M), affine_vector(M, self.c, (0.0, 0.0, 0.0)),
                       None if size is None or self.size is None else mul(size, self.size))
 
+    def _apart(self) -> np.ndarray:
+        moving = [j for j in range(3) if self._span(j)[0] != self._span(j)[1]]
+        return _hull(self.points, moving) if len(moving) == 2 else np.unique(self.points, axis=0)
+
     def corners(self) -> Placed:
         """Those of its points that can be the farthest one way, whatever the map is."""
-        moving = [j for j in range(3) if self._span(j)[0] != self._span(j)[1]]
-        kept = _hull(self.points, moving) if len(moving) == 2 else np.unique(self.points, axis=0)
+        kept = self._apart()
         if len(kept) > _MOST:
+            if (known := self._known()) is not None:
+                return Placed(kept, known, self.c)
             raise TypeError(f"where an outline of {len(self)} points reaches while its turn or its size follows a value "
                             "is known only as the scene plays: read it by `.live`, as `mob.live.get_center()`")
         return Placed(kept, self.M, self.c)
+
+    def _known(self) -> np.ndarray | None:
+        """How it is turned at this line of the script, where a plain read asks and that is known."""
+        from .plain_reads import for_decision
+
+        M = np.array([[for_decision(v) if is_expr(v) else v for v in row] for row in self.M], object)
+        return None if any(map(is_expr, M.flat)) else M.astype(float)
 
     def _reaches(self) -> tuple[np.ndarray, bool]:
         """Its corners from the middle of its box, and whether each has another as far on the other side, as in a box, an
         ellipse or a line: then only one of the two is given, and the middle stays the middle however it is turned."""
         if self._away is None:
-            away = self.corners().points - (self.points.min(0) + self.points.max(0)) / 2
+            away = self._apart() - (self.points.min(0) + self.points.max(0)) / 2
             near = 1e-9 * max(1.0, float(np.abs(self.points).max()))
             away[np.abs(away) <= near] = 0.0
-            even = all(np.abs(away + p).max(1).min() <= near for p in away)
+            even = np.abs(np.sort(away, axis=0) + np.sort(away, axis=0)[::-1]).max() <= near and all(np.abs(away + p).max(1).min() <= near for p in away)
             if even:
                 away = away[[not p.any() or p[p != 0][0] > 0 for p in away]]
             self._away = away, even
@@ -434,6 +446,10 @@ class Placed:
             lo, hi = self._span(j)
             return _as_lin(add(still, mul((lo - hi) / 2 if take_min else (hi - lo) / 2, abs(m))))
         away, even = self._reaches()
+        if len(away) > _MOST:
+            away, even, moving = self.corners(), False, self._parts(dim)[1]
+            far = away.points[:, [j for j, _ in moving]] @ np.array([away.M[dim, j] for j, _ in moving], float)
+            return _as_lin(add(self.c[dim], float(far.min() if take_min else far.max()) + 0.0))
         far = [_sum(mul(m, float(p[j])) for j, m in moving) for p in away]
         if even:  # as far one way as the other
             far = lin_reduce([Lin.of(abs(v)) for v in far], False).value()

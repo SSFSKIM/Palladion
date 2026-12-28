@@ -352,13 +352,13 @@ class Controls:
         all of them are, and make 1. `whole`: with those nothing is said of, which are then 0."""
         first, *others = names
         out = {**(dict.fromkeys(others, 0.0) if whole or first in given else {}), **given}
-        if first in given:
+        if first in given and any(given[n] for n in others if n in given):
             total = sum(given.values())
             if isinstance(total, float) and abs(total - 1.0) > 1e-9:
                 raise ValueError(f"{first!r} is the drawing the others go from: it has what they leave, {1 - total + given[first]:g} here, not "
                                  f"{given[first]:g}. Say how much of the others")
-        else:
-            out[first] = 1.0 - sum(v for n, v in out.items())
+        else:  # said alone, it has all of it
+            out[first] = 1.0 - sum(v for n, v in out.items() if n != first)
         return {n: out[n] for n in names if n in out}
 
     @property

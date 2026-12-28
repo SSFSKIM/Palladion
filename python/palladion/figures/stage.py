@@ -234,6 +234,7 @@ class Figure(Hands, Posable, SpaceHandle):
     goes with a part of it, and so does what is added to that: `girl["right hand"].add(cup)`. `levels`: how often its faces are divided, else as its
     maker has it. `girl.sheet(path=...)` draws every word it knows, `girl.act(poses).strip(path=...)` an act before it is played."""
 
+    in_world = True  # and no flat drawing, though most of its nodes draw nothing (`three_d.camera`)
     _BY_WHO_HAS = (*Hands._BY_WHO_HAS, "gives")
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
     _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_drives", "_swings", "_lines", "_tracks", "_steps", "_looking", "_clock")
@@ -2698,6 +2699,10 @@ STAYS_THERE = 1.5
 
 class Part(Owner):
     """What goes with a part of a figure; what is added to it lies there and goes with it, until a hand takes it (`rig.holding.Worn`)."""
+
+    in_world = True
+
+    in_world = True
 
     def __init__(self, node, name: str, still=False):
         self.name, self.still = name, still

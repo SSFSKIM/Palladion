@@ -936,6 +936,8 @@ class Figure:
         else:
             if (joint := self._joint_of(side, what)) is not None:
                 return joint
+            if name in self.own_places and "hips" in c.body:  # where a hand hangs, and the like
+                return c.body["hips"], np.asarray(self.own_places[name](self._at_rest)[0], float)
             bone = c.body.get(what if side in ("left", "right") else name)
             bone = bone[-1][0] if isinstance(bone, list) else bone and c.side(bone, side or "left")
             if bone is None:
