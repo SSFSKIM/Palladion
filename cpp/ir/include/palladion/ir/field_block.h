@@ -9,13 +9,16 @@
 //
 // What is there at a place: the finest level that has the place's brick counts, mixed of the eight cells round the place; one
 // of them that lies in a brick which that level has not is what the next level has at its middle, found the same way; beyond the
-// last level, nothing (field_at).
+// last level, nothing (field_at). A level can also have a brick that holds nothing, of which only its table says so: nothing is
+// there, whatever the means of a coarser level's wide cells would make of the stuff beside it.
 //
 // Little-endian. A head of 512 bytes, then the streams, each from a multiple of 256 bytes on; the file ends with the last, filled
 // to a multiple of 4. The bricks of all levels are numbered through, the finest first.
 //
 //   table    of each level, one after another, a word for each brick of its box `first` to `first + across`, x first, then y: its
-//            number, or 0xFFFFFFFF where there is none. A level's bricks are numbered in its table's order
+//            number, 0xFFFFFFFE where it holds nothing, or 0xFFFFFFFF where there is none. A level's bricks are numbered in its
+//            table's order; one that holds nothing has no number and nothing in the other streams, and how what is there goes, the
+//            next level says
 //   ranges   of each brick and channel, one after another, two floats, low and step: a cell's number is low + n * step, and
 //            low + 255 * step is not below any of them, so whoever walks through may go by it
 //   cells    of each brick and channel 512 bytes n, x first, then y
@@ -35,7 +38,7 @@
 namespace palladion::ir {
 
 inline constexpr char kFieldMagic[24] = "palladion.field/1";
-inline constexpr std::uint32_t kFieldBrick = 8, kMostFieldChannels = 4, kMostFieldLevels = 8, kNoBrick = 0xFFFFFFFF;
+inline constexpr std::uint32_t kFieldBrick = 8, kMostFieldChannels = 4, kMostFieldLevels = 8, kNoBrick = 0xFFFFFFFF, kEmptyBrick = 0xFFFFFFFE;
 inline constexpr std::uint64_t kMostFieldTable = std::uint64_t(1) << 26;  // words of all levels: 256 MB of them
 
 struct FieldRange {
@@ -76,13 +79,14 @@ std::optional<FieldHead> field_head(std::span<const std::uint8_t> bytes, std::ui
 struct FieldCell {
   std::array<float, kMostFieldChannels> numbers{};
   std::array<float, 3> speed{};
+  bool empty = false;  // its brick holds nothing, and says of no flow
 };
 std::optional<FieldCell> field_cell(const FieldHead& head, const std::uint8_t* bytes, std::uint32_t level, std::array<std::int32_t, 3> cell);
 /// The same at a place, in metres from the point that cells are counted from: what whoever draws it has to come to.
 FieldCell field_at(const FieldHead& head, const std::uint8_t* bytes, std::array<double, 3> place);
 
 /// A moment as a processor has it, and its file: bricks in any order, none twice in a level. One in which no channel is above 0 is
-/// left out.
+/// left out, but that it holds nothing is said where a coarser one is over it.
 struct FieldBrick {
   std::array<std::int32_t, 3> at{};
   std::uint32_t level = 0;
@@ -99,6 +103,7 @@ struct FieldMoment {
 std::vector<std::uint8_t> field_block(FieldMoment moment);  // throws as field_frame does
 
 /// The head and the table of a block whose other streams somebody else fills in: bricks stand in the order that this puts them in.
+/// Those of `empty`, none of which is among them, hold nothing; the table says so of those that a coarser one of the bricks is over.
 /// Throws std::runtime_error, before it takes any room for them, where they lie so far apart that no table names them (kMostFieldTable).
 struct FieldPlace {
   std::array<std::int32_t, 3> at{};
@@ -109,6 +114,6 @@ struct FieldFrame {
   std::vector<std::uint32_t> table;
   std::vector<std::uint32_t> order;   // of each number, which of the places it is
 };
-FieldFrame field_frame(std::span<const FieldPlace> bricks, float cell, std::uint32_t channels, bool flows);
+FieldFrame field_frame(std::span<const FieldPlace> bricks, float cell, std::uint32_t channels, bool flows, std::span<const FieldPlace> empty = {});
 
 }  // namespace palladion::ir

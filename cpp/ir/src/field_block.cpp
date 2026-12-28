@@ -60,7 +60,7 @@ std::optional<FieldHead> field_head(std::span<const std::uint8_t> bytes, std::ui
       for (std::uint64_t k = 0; k < box; ++k) {
         std::uint32_t at;
         std::memcpy(&at, bytes.data() + h.table_at + 4 * (v.table + k), 4);
-        if (at != kNoBrick && (at != next++ || at >= end)) return refuse(wrong);
+        if (at < kEmptyBrick && (at != next++ || at >= end)) return refuse(wrong);
       }
       if (next != end) return refuse(wrong);
     }
@@ -83,6 +83,10 @@ std::optional<FieldCell> field_cell(const FieldHead& h, const std::uint8_t* byte
   std::uint32_t at;
   read(at, h.table_at + 4 * (v.table + place));
   if (at == kNoBrick) return std::nullopt;
+  if (at == kEmptyBrick) {
+    out.empty = true;
+    return out;
+  }
   for (std::uint32_t k = 0; k < h.channels; ++k) {
     FieldRange r;
     read(r, h.ranges_at + (std::uint64_t(at) * h.channels + k) * sizeof r);
@@ -117,7 +121,8 @@ FieldCell at_level(const FieldHead& h, const std::uint8_t* bytes, std::uint32_t 
         c[a] = first[a] + far, middle[a] = (c[a] + .5) * cell, w *= far ? share[a] : 1 - share[a];
       }
       const std::optional<FieldCell> there = field_cell(h, bytes, level, c);
-      const FieldCell v = there ? *there : at_level(h, bytes, level + 1, middle);
+      FieldCell v = there && !there->empty ? *there : at_level(h, bytes, level + 1, middle);
+      if (there && there->empty) v.numbers = {};
       for (std::size_t k = 0; k < kMostFieldChannels; ++k) out.numbers[k] += float(w * v.numbers[k]);
       for (std::size_t k = 0; k < 3; ++k) out.speed[k] += float(w * v.speed[k]);
     }
@@ -128,7 +133,7 @@ FieldCell at_level(const FieldHead& h, const std::uint8_t* bytes, std::uint32_t 
 }  // namespace
 FieldCell field_at(const FieldHead& h, const std::uint8_t* bytes, std::array<double, 3> place) { return at_level(h, bytes, 0, place); }
 
-FieldFrame field_frame(std::span<const FieldPlace> bricks, float cell, std::uint32_t channels, bool flows) {
+FieldFrame field_frame(std::span<const FieldPlace> bricks, float cell, std::uint32_t channels, bool flows, std::span<const FieldPlace> empty) {
   FieldFrame out;
   FieldHead& h = out.head;
   std::memset(&h, 0, sizeof h);
@@ -136,22 +141,33 @@ FieldFrame field_frame(std::span<const FieldPlace> bricks, float cell, std::uint
   h.cell = cell, h.channels = channels, h.bricks = std::uint32_t(bricks.size()), h.bytes = sizeof h;
   std::ranges::fill(h.factor, 1.f);
   if (bricks.empty()) return out;
+  const auto place = [](const FieldPlace& p) { return std::tuple(p.level, p.at[2], p.at[1], p.at[0]); };
   out.order.resize(bricks.size());
   for (std::uint32_t i = 0; i < bricks.size(); ++i) out.order[i] = i;
-  std::ranges::sort(out.order, {}, [&](std::uint32_t i) { return std::tuple(bricks[i].level, bricks[i].at[2], bricks[i].at[1], bricks[i].at[0]); });
-  std::uint32_t number = 0;
+  std::ranges::sort(out.order, {}, [&](std::uint32_t i) { return place(bricks[i]); });
   h.levels = bricks[out.order.back()].level + 1;
+  std::vector<FieldPlace> bare;
+  for (const FieldPlace& p : empty)
+    for (FieldPlace over = p; ++over.level < h.levels;) {
+      for (std::int32_t& x : over.at) x >>= 1;
+      if (!std::ranges::binary_search(out.order, place(over), {}, [&](std::uint32_t i) { return place(bricks[i]); })) continue;
+      bare.push_back(p);
+      break;
+    }
+  std::uint32_t number = 0;
   for (std::uint32_t l = 0; l < h.levels; ++l) {
     FieldLevel& v = h.level[l];
     v.table = std::uint32_t(out.table.size());
+    std::array<std::int32_t, 3> low, high;
+    low.fill(std::numeric_limits<std::int32_t>::max()), high.fill(std::numeric_limits<std::int32_t>::min());
+    const auto holds = [&](const FieldPlace& p) {
+      for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], p.at[a]), high[a] = std::max(high[a], p.at[a]);
+    };
     std::uint32_t end = number;
-    std::array<std::int32_t, 3> low{}, high{};
-    for (; end < out.order.size() && bricks[out.order[end]].level == l; ++end)
-      for (std::size_t a = 0; a < 3; ++a) {
-        const std::int32_t x = bricks[out.order[end]].at[a];
-        low[a] = end == number ? x : std::min(low[a], x), high[a] = end == number ? x : std::max(high[a], x);
-      }
-    if (end == number) continue;
+    for (; end < out.order.size() && bricks[out.order[end]].level == l; ++end) holds(bricks[out.order[end]]);
+    for (const FieldPlace& p : bare)
+      if (p.level == l) holds(p);
+    if (low[0] > high[0]) continue;
     std::uint64_t box = 1;
     std::array<std::uint64_t, 3> across{};
     for (std::size_t a = 0; a < 3; ++a) across[a] = std::uint64_t(std::int64_t(high[a]) - low[a] + 1), box *= std::min(across[a], kMostAcross + 1);
@@ -169,10 +185,10 @@ FieldFrame field_frame(std::span<const FieldPlace> bricks, float cell, std::uint
     for (std::size_t a = 0; a < 3; ++a) v.first[a] = low[a], v.across[a] = std::uint32_t(across[a]);
     v.bricks = end - number;
     out.table.resize(v.table + std::size_t(v.across[0]) * v.across[1] * v.across[2], kNoBrick);
-    for (; number < end; ++number) {
-      const auto& at = bricks[out.order[number]].at;
-      out.table[v.table + std::size_t(at[0] - low[0]) + v.across[0] * (std::size_t(at[1] - low[1]) + v.across[1] * std::size_t(at[2] - low[2]))] = number;
-    }
+    const auto word = [&](const std::array<std::int32_t, 3>& at) -> std::uint32_t& { return out.table[v.table + std::size_t(at[0] - low[0]) + v.across[0] * (std::size_t(at[1] - low[1]) + v.across[1] * std::size_t(at[2] - low[2]))]; };
+    for (const FieldPlace& p : bare)
+      if (p.level == l) word(p.at) = kEmptyBrick;
+    for (; number < end; ++number) word(bricks[out.order[number]].at) = number;
   }
   const auto stream = [&](std::uint64_t bytes) {
     const std::uint64_t at = (h.bytes + 255) / 256 * 256;
@@ -186,7 +202,12 @@ FieldFrame field_frame(std::span<const FieldPlace> bricks, float cell, std::uint
 }
 
 std::vector<std::uint8_t> field_block(FieldMoment m) {
-  std::erase_if(m.bricks, [](const FieldBrick& b) { return std::ranges::none_of(b.cells, [](float x) { return x > 0; }); });
+  std::vector<FieldPlace> empty;
+  std::erase_if(m.bricks, [&](const FieldBrick& b) {
+    const bool none = std::ranges::none_of(b.cells, [](float x) { return x > 0; });
+    if (none) empty.push_back({b.at, b.level});
+    return none;
+  });
   float fastest = 0;
   if (m.flows)
     for (const FieldBrick& b : m.bricks)
@@ -194,7 +215,7 @@ std::vector<std::uint8_t> field_block(FieldMoment m) {
         for (const float x : v) fastest = std::max(fastest, std::abs(x));
   std::vector<FieldPlace> places;
   for (const FieldBrick& b : m.bricks) places.push_back({b.at, b.level});
-  FieldFrame f = field_frame(places, m.cell, m.channels, fastest > 0);
+  FieldFrame f = field_frame(places, m.cell, m.channels, fastest > 0, empty);
   FieldHead& h = f.head;
   std::ranges::copy(m.factor, h.factor);
   h.fastest = fastest;

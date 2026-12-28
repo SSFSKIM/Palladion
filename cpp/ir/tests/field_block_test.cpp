@@ -103,6 +103,43 @@ TEST(FieldBlock, LevelsGoOverIntoEachOther) {
     }
 }
 
+// A finer brick that holds nothing says so, and nothing is there; without it the coarse one's wide cells mix what lies beside it into it.
+TEST(FieldBlock, WhatAFineBrickKnowsToBeEmptyIsEmpty) {
+  const auto file = [](bool said) {
+    FieldMoment m;
+    m.cell = 1, m.flows = true;
+    const auto add = [&](std::array<std::int32_t, 3> at, std::uint32_t level, auto&& much) {
+      FieldBrick b;
+      b.at = at, b.level = level;
+      for (int c = 0; c < 512; ++c) b.cells.push_back(much(c % 8));
+      for (auto& v : b.flow) v = {float(1 + level), 0, 0};
+      m.bricks.push_back(std::move(b));
+    };
+    add({0, 0, 0}, 0, [](int) { return 1.f; });             // full up to x = 8, and nothing from there on
+    add({0, 0, 0}, 2, [](int x) { return x < 2 ? 1.f : 0.f; });  // of 32 metres
+    if (said) add({1, 0, 0}, 0, [](int) { return 0.f; });
+    if (said) add({9, 0, 0}, 0, [](int) { return 0.f; });  // over which nothing is
+    return field_block(m);
+  };
+  const auto at = [](const std::vector<std::uint8_t>& f, double x) {
+    std::string why;
+    const auto h = field_head(f, f.size(), why);
+    EXPECT_TRUE(h) << why;
+    return h ? field_at(*h, f.data(), {x, 4, 4}) : FieldCell{};
+  };
+  const auto said = file(true), unsaid = file(false);
+  EXPECT_GT(at(unsaid, 8.6).numbers[0], .3f);
+  EXPECT_EQ(at(said, 8.6).numbers[0], 0);
+  EXPECT_NEAR(at(said, 8.1).numbers[0], .4, 1e-3) << "between the last cell and the first empty one";
+  EXPECT_NEAR(at(said, 7.9).numbers[0], .6, 1e-3);
+  EXPECT_NEAR(at(said, 12).speed[0], 3, 1e-3) << "as the coarse one goes";
+  std::string why;
+  const auto h = field_head(said, said.size(), why);
+  ASSERT_TRUE(h) << why;
+  EXPECT_EQ(h->bricks, 2u);
+  EXPECT_EQ(h->level[0].across[0], 2u) << "and not as far as what needn't be said";
+}
+
 TEST(FieldBlock, WhatLiesTooFarApartForItsTableIsRefusedBeforeThereIsRoomForIt) {
   const std::vector<FieldPlace> near{{{0, 0, 0}, 0}, {{300, 300, 300}, 0}}, far{{{0, 0, 0}, 0}, {{1000, 1000, 1000}, 0}}, farthest{{{-2147483647, 0, 0}, 0}, {{2147483647, 0, 0}, 0}};
   EXPECT_EQ(field_frame(near, .0012f, 1, false).table.size(), 301u * 301 * 301);

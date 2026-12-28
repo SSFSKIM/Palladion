@@ -664,18 +664,21 @@ class GasSolver final : public Solver {
   // A file of what the card has packed: those bricks that hold something.
   Block packed(const std::vector<std::uint32_t>& words) const {
     const Gas& g = f_.gas;
-    std::vector<ir::FieldPlace> places;
+    std::vector<ir::FieldPlace> places, empty;
     std::vector<std::uint32_t> which;
     const auto word = [&](std::size_t i, std::size_t k) { return std::bit_cast<float>(words[i * kPackedWords + k]); };
     float most = 0, fastest = 0;
     for (std::uint32_t i = 0; i < keys_.size(); ++i) {
       const float high = word(i, 0) + 255 * word(i, 1);
-      if (!(high > kDrawn)) continue;
+      if (!(high > kDrawn)) {
+        empty.push_back({place_of(keys_[i]), level_of(keys_[i])});
+        continue;
+      }
       places.push_back({place_of(keys_[i]), level_of(keys_[i])}), which.push_back(i);
       most = std::max(most, high);
       for (std::size_t k = 0; k < 24; ++k) fastest = std::max(fastest, std::abs(word(i, 2 + k)));
     }
-    ir::FieldFrame f = ir::field_frame(places, float(g.cell / g.unit), 1, fastest > 0);
+    ir::FieldFrame f = ir::field_frame(places, float(g.cell / g.unit), 1, fastest > 0, empty);
     ir::FieldHead& h = f.head;
     const double drawn = dt_ > 0 ? h_ / dt_ / g.unit : 0;
     h.factor[0] = float(g.dark * g.unit), h.most[0] = most, h.fastest = float(fastest * drawn);
