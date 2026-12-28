@@ -35,13 +35,13 @@ std::shared_ptr<const FrameParts> FrameParts::make(FrameLayers& frame, std::vect
     Open& to = open[upload.folds];
     // Its lists are of the whole part, however little is read of it.
     const std::vector<uint64_t> lists = parts::front_slots(upload);
-    bool room = to.maker != UINT32_MAX && to.tiles + own <= kMostMakerTiles && to.places + upload.paints.places.size() <= parts::kMostPlaces;
+    bool room = to.maker != UINT32_MAX && to.tiles + own <= kMostMakerTiles && to.places + upload.paints.place_count() <= parts::kMostPlaces;
     for (size_t k = 0; room && k < lists.size(); ++k) room = to.bytes[k] + lists[k] <= kMostMakerSlot;
     if (!room) {
       to = {uint32_t(out->makers_.size()), 0, 0, std::vector<uint64_t>(lists.size())};
       out->makers_.emplace_back().folds = upload.folds, named.emplace_back();
     }
-    to.tiles += own, to.places += upload.paints.places.size();
+    to.tiles += own, to.places += upload.paints.place_count();
     for (size_t k = 0; k < lists.size(); ++k) to.bytes[k] += lists[k];
     const uint32_t maker = to.maker;
     Maker& by = out->makers_[maker];

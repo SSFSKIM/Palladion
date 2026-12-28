@@ -343,6 +343,7 @@ TEST(TracedFrames, APictureIsOffByWhatItSays) {
   options.rays = true;
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   const auto scene = Film().room();
   ASSERT_TRUE(scene);
   Frames engine(*dev, std::make_shared<source::SceneWorkers>(scene));

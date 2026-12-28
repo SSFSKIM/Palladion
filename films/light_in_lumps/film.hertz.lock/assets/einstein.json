@@ -1,0 +1,52 @@
+{
+  "approval": {"at": "2026-12-26T05:35:29Z", "blob": "sha256:097a36aa5a8fc8b56de994384db56aaaea9ec26c3a38efa437fbdc1205a86050", "by": "policy:speech-auto"},
+  "blob": "sha256:097a36aa5a8fc8b56de994384db56aaaea9ec26c3a38efa437fbdc1205a86050",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6520831800, "sample_rate": 24000, "samples": 221797},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-aea615973ae8bddd79722eb1d8644549",
+    "cost": {"amount": "50", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:29Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:f57ec1a4e25e2d9d4162c52d6cdb05dbde878925fbfd43bc4adad5253ab3fa4f",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "KhUoWw7eaIOBMZmPhpsz", "request-id": "NOBsS0zmHMzrfnYwop4z"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "In 1905 Albert Einstein took them seriously. Suppose light itself comes in lumps: sent whole, carried whole, swallowed whole.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:f57ec1a4e25e2d9d4162c52d6cdb05dbde878925fbfd43bc4adad5253ab3fa4f",
+  "size": 443638,
+  "speech": {
+    "alignment_blob": "sha256:1e7f62c71074c5f828961109298b3326e09c9ba4a5836f067f92447e19186d2c",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 106545600, "w": "In"},
+      {"c0": 3, "c1": 7, "t0": 139003200, "t1": 712656000, "w": "1905"},
+      {"c0": 8, "c1": 14, "t0": 819201600, "t1": 1048521600, "w": "Albert"},
+      {"c0": 15, "c1": 23, "t0": 1081684800, "t1": 1433779200, "w": "Einstein"},
+      {"c0": 24, "c1": 28, "t0": 1474704000, "t1": 1605945600, "w": "took"},
+      {"c0": 29, "c1": 33, "t0": 1638403200, "t1": 1728720000, "w": "them"},
+      {"c0": 34, "c1": 44, "t0": 1777406400, "t1": 2228284800, "w": "seriously."},
+      {"c0": 45, "c1": 52, "t0": 2678457600, "t1": 2990332800, "w": "Suppose"},
+      {"c0": 53, "c1": 58, "t0": 3031257600, "t1": 3186489600, "w": "light"},
+      {"c0": 59, "c1": 65, "t0": 3219652800, "t1": 3497659200, "w": "itself"},
+      {"c0": 66, "c1": 71, "t0": 3547051200, "t1": 3702988800, "w": "comes"},
+      {"c0": 72, "c1": 74, "t0": 3743913600, "t1": 3792600000, "w": "in"},
+      {"c0": 75, "c1": 81, "t0": 3841992000, "t1": 4104475200, "w": "lumps:"},
+      {"c0": 82, "c1": 86, "t0": 4522190400, "t1": 4726814400, "w": "sent"},
+      {"c0": 87, "c1": 93, "t0": 4751510400, "t1": 5021755200, "w": "whole,"},
+      {"c0": 94, "c1": 101, "t0": 5128300800, "t1": 5390078400, "w": "carried"},
+      {"c0": 102, "c1": 108, "t0": 5414774400, "t1": 5644094400, "w": "whole,"},
+      {"c0": 109, "c1": 118, "t0": 5750640000, "t1": 6061809600, "w": "swallowed"},
+      {"c0": 119, "c1": 125, "t0": 6086505600, "t1": 6340521600, "w": "whole."}
+    ]
+  },
+  "tier": "final"
+}

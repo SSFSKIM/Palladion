@@ -131,6 +131,8 @@
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: a window far away: Light.width and Light.height of a Directional, in radians.
 #     Clear solids: Surface.clear (ClearBody).
+#     And light that drawn things give: FormPaint.wide and WideLight, NodeKind 52, for 51 is SurfaceMark's.
+#     And a blur whose width grows over the picture: BlurGrowth, BlurHorizon.
 #     How much stronger a finish's contrast makes strong colours: ContrastColor, FinishSection.contrast_color.
 version = 87
-fingerprint = "2b7e307f530dd654fd2883eb920db8d69c47d90bfedae30611ae24939b7813cf"
+fingerprint = "3ce8a7818ba0dec9a9d98b9864bdea9b935a69bf3f0f61a2ac688eb143042141"

@@ -166,3 +166,34 @@ A frame without a cloud makes the first alone, and nobody waits for the second b
 **Judged once more** (nine clouds under `P.ClearSky`, suns from 55 degrees up to 2 below, seeds nobody had looked at, among nine photographs; `films/hours.py` beside the data of this study): all nine told, two of them (a heap at 48 and one at 24 degrees) said to pass in a film. Whiteness and shaded sides are right now. What gives them away, the greatest first: one hard outline all round, where a real one is hard where it grows and torn into veils where it dies; a base cut like a plate; one cone with one size of bumps; perfect clouds alone in clean air; the storm's sheet, lozenges and no ice; a rim toward the sun that is thin and even all round, where a real one is wide and burns near the sun.
 
 **Most of the first and all of the last is one number.** Ours held 400 to 1,000 optical depths across their width. A heap a kilometre wide with .3 g of water in a cubic metre holds some 60, a mountain of turrets 150 to 400, a storm 1,500. With .3 of the kinds' `thick` the rim is wide and bright toward the sun, light comes through the furrows, and the heads keep their form; with .15 they turn to cotton.
+
+## 2026-12-27, later: a sky of clouds
+
+`P.Clouds` is one walk over a table of rows: each tile of 16 pixels has a list of the clouds before it, nearest first, and clouds that are alike but for place and size have one form, one light and, for each sun, one picture of what they keep from the ground. So a thousand clouds have ten or so of each, as fine as a lone cloud's.
+
+What the shared pictures changed, over the same skies with one coarse picture a cloud (codes of 255, 1080p): the ground under .8 of cover 1.27 rms with 1 % of it over 8 codes, all of it at the edges of shadows, which are sharper; at .5 of cover 1.5 (1.4 %); seen from the ground 1.7, about 3 codes lighter near the horizon. A picture that is shared and one of the cloud's own differ by .013 of the light at most.
+
+Times on an L4 alone, 1080p, in ms, with a picture a cloud and with shared ones:
+
+| | frame | the ground's shadows | description, on the processor |
+|---|---|---|---|
+| cover .5, a still camera | 2.06, 1.24 | kept | |
+| cover .8, a still camera | 2.78, 1.39 | kept | |
+| cover .5, drifting | 41.3, 41.3 | .84, .76 | 4.4, 3.0 |
+| cover .8, drifting | 85.8, 86.8 | 1.27, 1.21 | 7.0, 4.5 |
+| cover .8 from above, drifting | 60.7, 60.7 | 1.60, 1.29 | 7.2, 4.6 |
+
+A sky that drifts, or a camera that moves in it, costs what its walk costs in each frame: 38 ms at .5 and 82 ms at .8. The design of a walk that is read from another moment is in the densities' specification; it is not built.
+
+**Judged once more, on frames that were not tuned on** (`third.py`: nine of ours among nine photographs, fresh eyes, order by lot). All eighteen were told rightly. An ordinary viewer in a film would mostly not notice the single clouds and the sky that is seen steeply. What gives them away, the most telling first:
+
+1. What lies under the sky is no place: a bare floor with a blurred round edge and no horizon.
+2. Detail sits on the outline and not on the face.
+3. Rounded undersides, balls on balls, where real heaps have flat dark bases at one height.
+4. Clouds of one age: no shreds, no veils, no second layer above.
+5. Whites stop at a pale grey and shadows at a middle one.
+6. The edges of the shadows on the ground are too definite.
+7. An even, slightly green sky, and far clouds without haze.
+8. Sizes too alike.
+
+The first and the last three are the scene's, and an author can mend them; the others are the engine's next work. (Rows of black pixels on huge ground boxes, in 3a and 3g, are the start of the shadow rays, which `c5/ray-start-54` mends.)

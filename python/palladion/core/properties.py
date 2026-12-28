@@ -123,6 +123,8 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.Heat: (0.0,),
     P.Outward: (0.0,),
     P.ContrastColor: (1.0,),
+    P.BlurGrowth: (1.0, 0.0, 0.0),
+    P.BlurHorizon: (0.0, 0.0),
 }
 
 # The discrete properties (C3 AD13): a step clip's samples of them are held for the

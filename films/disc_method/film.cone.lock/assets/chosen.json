@@ -1,0 +1,58 @@
+{
+  "approval": {"at": "2026-12-27T03:13:00Z", "blob": "sha256:ef877a44c4c88286d509cbbdea0e13fabdc9cb726388f56b1d36e9fd45246e79", "by": "policy:speech-auto"},
+  "blob": "sha256:ef877a44c4c88286d509cbbdea0e13fabdc9cb726388f56b1d36e9fd45246e79",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5210121000, "sample_rate": 24000, "samples": 177215},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-4a712c17aa0492531a489301af0b680a",
+    "cost": {"amount": "50", "unit": "credits"},
+    "delivered_at": "2026-12-27T03:12:59Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:45f5c98c8e045da48e235d66865f8411b5366c0b43bda7a758c8540e288e111a",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "LKMhB4siD094QjwqYbac", "request-id": "k8i2HQVr0sJzZM1kg1y0"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Now bend it back. This is the curve our pot was drawn with. It wasn't measured, it was chosen, so that its square is friendly.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:45f5c98c8e045da48e235d66865f8411b5366c0b43bda7a758c8540e288e111a",
+  "size": 354474,
+  "speech": {
+    "alignment_blob": "sha256:f9ae7d72afbf0be1fc3da33102d9df58fa004146bb10ceb9369c6f71058f3da5",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 147470400, "w": "Now"},
+      {"c0": 4, "c1": 8, "t0": 196862400, "t1": 335865600, "w": "bend"},
+      {"c0": 9, "c1": 11, "t0": 376790400, "t1": 426182400, "w": "it"},
+      {"c0": 12, "c1": 17, "t0": 467107200, "t1": 687960000, "w": "back."},
+      {"c0": 18, "c1": 22, "t0": 892584000, "t1": 1040054400, "w": "This"},
+      {"c0": 23, "c1": 25, "t0": 1081684800, "t1": 1138838400, "w": "is"},
+      {"c0": 26, "c1": 29, "t0": 1171296000, "t1": 1220688000, "w": "the"},
+      {"c0": 30, "c1": 35, "t0": 1261612800, "t1": 1490932800, "w": "curve"},
+      {"c0": 36, "c1": 39, "t0": 1515628800, "t1": 1589011200, "w": "our"},
+      {"c0": 40, "c1": 43, "t0": 1629936000, "t1": 1769644800, "w": "pot"},
+      {"c0": 44, "c1": 47, "t0": 1802102400, "t1": 1883952000, "w": "was"},
+      {"c0": 48, "c1": 53, "t0": 1917115200, "t1": 2113272000, "w": "drawn"},
+      {"c0": 54, "c1": 59, "t0": 2137968000, "t1": 2293905600, "w": "with."},
+      {"c0": 60, "c1": 62, "t0": 2523225600, "t1": 2613542400, "w": "It"},
+      {"c0": 63, "c1": 69, "t0": 2637532800, "t1": 2825928000, "w": "wasn't"},
+      {"c0": 70, "c1": 79, "t0": 2859091200, "t1": 3120868800, "w": "measured,"},
+      {"c0": 80, "c1": 82, "t0": 3260577600, "t1": 3342427200, "w": "it"},
+      {"c0": 83, "c1": 86, "t0": 3374884800, "t1": 3440505600, "w": "was"},
+      {"c0": 87, "c1": 94, "t0": 3481430400, "t1": 3801067200, "w": "chosen,"},
+      {"c0": 95, "c1": 97, "t0": 3907612800, "t1": 3989462400, "w": "so"},
+      {"c0": 98, "c1": 102, "t0": 4030387200, "t1": 4112236800, "w": "that"},
+      {"c0": 103, "c1": 106, "t0": 4145400000, "t1": 4227249600, "w": "its"},
+      {"c0": 107, "c1": 113, "t0": 4251945600, "t1": 4522190400, "w": "square"},
+      {"c0": 114, "c1": 116, "t0": 4554648000, "t1": 4620268800, "w": "is"},
+      {"c0": 117, "c1": 126, "t0": 4652726400, "t1": 4980830400, "w": "friendly."}
+    ]
+  },
+  "tier": "final"
+}

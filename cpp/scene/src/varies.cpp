@@ -149,6 +149,9 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         } else if (const auto* form = node->kind_as_Form()) {
           const auto* o = form->values() ? form->values()->outputs() : nullptr;
           time = !o || timed(geometry_at(i), {o->data(), o->size()});
+        } else if (const auto* room = node->kind_as_WideLight()) {
+          const auto* o = room->values()->outputs();
+          time = timed(geometry_at(i), {o->data(), o->size()});
         } else if (node->kind_as_RestMesh()) {
           time = timed(geometry_at(i), p.linear.values);
         } else {
@@ -535,15 +538,28 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
       for (std::uint32_t d : own[node])
         if (e_.order[d].kind == kind) to.push_back(d);
     };
+    const auto order_of = [&](std::uint32_t node) {
+      for (const std::uint32_t d : own[node])
+        if (e_.order[d].kind == Kind::Property && e_.order[d].property == P::Order) to.push_back(d);
+    };
     switch (step.kind) {
       case Kind::Property: break;
       case Kind::Transform:
         properties(kTransformProps);
+        properties(std::span<const P>({P::Choice}));  // where a glyph's chosen item is placed
         if (p.parent >= 0) step_of(std::uint32_t(p.parent), Kind::Transform);
         break;
       case Kind::Paint:
         properties(kPaintProps);
         if (p.parent >= 0) step_of(std::uint32_t(p.parent), Kind::Paint);
+        // Beside whom it stands, and whether that one shows, which its parent's paint step says (eval's place_follows).
+        if (p.ordered) {
+          order_of(step.node);
+          for (const std::uint32_t by : p.ordered->reach) {
+            order_of(by);
+            if (e_.nodes[by].parent >= 0) step_of(std::uint32_t(e_.nodes[by].parent), Kind::Paint);
+          }
+        }
         break;
       case Kind::Geometry:
         properties(kGeometryProps);
@@ -870,8 +886,11 @@ bool Varies::own_varies(std::uint32_t s, Span scene, const Scratch& sc) const {
       if (geometry_time_[step.node] && time_varies(s, span)) return true;
       // A StepTrail's range (eval/trail.h) grows every frame a clip of its track runs, whatever the
       // values (static_path.cpp's line): its track's clips are all moving (the constructor), so
-      // clips_vary answers.
-      if (p.trail) return clips_vary(tracks_[p.trail->track], span_of(e_.tracks[p.trail->track].node, scene, sc));
+      // clips_vary answers; none while its track's time is held.
+      if (p.trail) {
+        const Span its = span_of(e_.tracks[p.trail->track].node, scene, sc);
+        return its.t0 != its.t1 && clips_vary(tracks_[p.trail->track], its);
+      }
       const std::int32_t w = p.track[std::size_t(P::Geometry)];
       return w >= 0 && clips_vary(tracks_[std::size_t(w)], span);
     }

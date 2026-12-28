@@ -124,6 +124,8 @@ constexpr PropertyInfo kRows[] = {
     {P::Heat, "heat", 1, {0}},
     {P::Outward, "outward", 1, {0}},
     {P::ContrastColor, "contrast_color", 1, {1}},
+    {P::BlurGrowth, "blur_growth", 3, {1, 0, 0}},
+    {P::BlurHorizon, "blur_horizon", 2, {0, 0}},
 };
 
 // Its place in kRows plus one, or 0: some ids have no property (package.fbs PropertyId).

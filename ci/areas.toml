@@ -54,6 +54,7 @@ mac-hosted = ["exact", "exact-reads"]
 "examples/tools/encode_check.py" = ["encode-check", "unit"]
 "examples/tools/reference_check.py" = ["c9-geometry", "c9-geometry-loop", "c9-geometry-xbackend", "reference", "frame-xbackend", "unit", "unit-sanitize"]
 "films/check.py" = ["films", "unit@linux"]
+"films/lay.py" = ["films", "unit@linux"]
 "tests/reference/portability/portability.py" = ["portability-order", "unit@linux"]
 "cpp/daemon/lint/tests/corpus.py" = ["lint-corpus", "unit"]
 # The exact renderer: its own tests, one of cpp/scene's, and perf/c11's of the pictures it drew. No other job runs its programs,

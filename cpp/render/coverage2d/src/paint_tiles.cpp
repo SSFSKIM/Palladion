@@ -39,9 +39,6 @@ AlphaMap::AlphaMap(uint32_t width, uint32_t height, std::span<const std::array<d
       for (uint32_t x = block(b[0], to.columns); x <= block(b[2], to.columns); ++x) to.blocks[size_t(y) * to.columns + x] = kSeen | kClear;
   }
   finish();
-  // Nor is it known that a block holds something.
-  for (Level& l : levels_)
-    for (uint8_t& b : l.blocks) b &= uint8_t(~kAllSeen);
 }
 uint8_t AlphaMap::in(double x0, double y0, double x1, double y1) const {
   const auto within = [](double v, uint32_t side) { return uint32_t(std::clamp(std::floor(v), 0., double(side - 1))); };
@@ -52,7 +49,7 @@ uint8_t AlphaMap::in(double x0, double y0, double x1, double y1) const {
   uint8_t all = kAllSeen | kAllClear;
   for (uint32_t y = b >> (k + 3); y <= d >> (k + 3); ++y)
     for (uint32_t x = a >> (k + 3); x <= c >> (k + 3); ++x) all = joined(all, l.blocks[size_t(y) * l.columns + x]);
-  return all;
+  return uint8_t(all | (a >> 3 == c >> 3 && b >> 3 == d >> 3 ? kOneBlock : 0));
 }
 
 namespace {
@@ -61,27 +58,29 @@ constexpr InTile kNever = InTile(3);  // of some tiles: none of them is Nothing 
 
 double real(uint32_t w) { return double(std::bit_cast<float>(w)); }
 
-// The tiles from x0, y0 and up to x1, y1: all at once where they are one, else by quarters.
+// The tiles from x0, y0 and up to x1, y1: all at once where they are one, else by quarters, down to squares of `least` tiles a side,
+// which lie at multiples of it wherever the box begins.
 struct Teller {
   PaintTiles to;
   bool any = false;
+  int least = 1;
   void tell(const auto& of, int x0, int y0, int x1, int y1) {
     const InTile is = of(Pixels{16. * x0, 16. * y0, 16. * x1 - 1, 16. * y1 - 1});
     if (is == kNever) return;
     if (is != InTile::Some) {
       any = true;
-      for (int y = y0; y < y1; ++y)
-        for (int x = x0; x < x1; ++x) to.words[size_t(y - to.box[1]) * to.pitch() + size_t(x - to.box[0]) / 16] |= uint32_t(is) << 2 * ((x - to.box[0]) & 15);
+      for (int y = std::max(y0, to.box[1]); y < std::min(y1, to.box[3]); ++y)
+        for (int x = std::max(x0, to.box[0]); x < std::min(x1, to.box[2]); ++x) to.words[size_t(y - to.box[1]) * to.pitch() + size_t(x - to.box[0]) / 16] |= uint32_t(is) << 2 * ((x - to.box[0]) & 15);
       return;
     }
-    if (x1 - x0 <= 1 && y1 - y0 <= 1) return;
-    const int x = x1 - x0 > 1 ? (x0 + x1) / 2 : x1, y = y1 - y0 > 1 ? (y0 + y1) / 2 : y1;
+    if (x1 - x0 <= least && y1 - y0 <= least) return;
+    const int x = x1 - x0 > least ? (x0 + x1) / 2 & -least : x1, y = y1 - y0 > least ? (y0 + y1) / 2 & -least : y1;
     tell(of, x0, y0, x, y);
     if (x < x1) tell(of, x, y0, x1, y);
     if (y < y1) tell(of, x0, y, x, y1);
     if (x < x1 && y < y1) tell(of, x, y, x1, y1);
   }
-  void tell(const auto& of) { tell(of, to.box[0], to.box[1], to.box[2], to.box[3]); }
+  void tell(const auto& of) { tell(of, to.box[0] & -least, to.box[1] & -least, (to.box[2] + least - 1) & -least, (to.box[3] + least - 1) & -least); }
 };
 
 // Of an image: from the pixels of it that are read for any of those, in the image's own size.
@@ -119,25 +118,27 @@ void tell_image(const Paint& p, const PlacedPicture& picture, Teller& to) {
     const uint8_t all = map->in(low[0], low[1], high[0], high[1]), seen = inverse ? all >> 1 : all, clear = inverse ? all : all >> 1;
     if (!(seen & AlphaMap::kSeen)) return InTile::Nothing;
     if (solid && !(clear & AlphaMap::kSeen)) return InTile::Whole;
-    return seen & AlphaMap::kAllSeen && (!solid || clear & AlphaMap::kAllSeen) ? kNever : InTile::Some;
+    return all & AlphaMap::kOneBlock || (seen & AlphaMap::kAllSeen && (!solid || clear & AlphaMap::kAllSeen)) ? kNever : InTile::Some;
   });
 }
 
-// Of a blurred picture: where none of the cells that are read has anything.
-void tell_picture(const Paint& p, const PlacedPicture& picture, Teller& to) {
-  if (p.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
-  const auto& w = picture.place;
-  const bool kept = p.what & PICTURE_KEPT, own = p.what & PICTURE_OWN && w[PICTURE_EXTENT];
-  if ((kept && !picture.alphas) || (own && !picture.own_alphas)) return;
+// Of a blurred picture: whether any of the cells that are read has something.
+struct ToldPicture {
+  const PlacedPicture& picture;
+  bool kept, own;
   std::array<double, 4> turn{};
-  std::array<double, 2> from{}, on{};
-  if (kept) {
-    for (size_t i = 0; i < 4; ++i) turn[i] = real(w[PICTURE_TURN + i]);
-    for (size_t i = 0; i < 2; ++i) from[i] = real(w[PICTURE_FROM + i]), on[i] = real(w[PICTURE_STEP + i]) * double(w[PICTURE_READS] - 1);
+  std::array<double, 2> from{}, on{}, corner;
+  ToldPicture(const PlacedPicture& p, uint32_t what) : picture(p), kept(what & PICTURE_KEPT), own(what & PICTURE_OWN && p.place[PICTURE_EXTENT]) {
+    const auto& w = p.place;
+    if (kept) {
+      for (size_t i = 0; i < 4; ++i) turn[i] = real(w[PICTURE_TURN + i]);
+      for (size_t i = 0; i < 2; ++i) from[i] = real(w[PICTURE_FROM + i]), on[i] = real(w[PICTURE_STEP + i]) * double(w[PICTURE_READS] - 1);
+    }
+    corner = {double(int32_t(w[PICTURE_CORNER])), double(int32_t(w[PICTURE_CORNER + 1]))};
   }
-  const std::array corner{double(int32_t(w[PICTURE_CORNER])), double(int32_t(w[PICTURE_CORNER + 1]))};
-  to.tell([&](const Pixels& q) {
-    uint8_t all = AlphaMap::kAllSeen;
+  bool known() const { return (!kept || picture.alphas) && (!own || picture.own_alphas); }
+  InTile operator()(const Pixels& q) const {
+    uint8_t all = AlphaMap::kAllSeen | AlphaMap::kOneBlock;
     bool seen = false;
     if (kept) {  // three cells from the place on, and one more for its rounding
       std::array<double, 2> low, high;
@@ -154,7 +155,44 @@ void tell_picture(const Paint& p, const PlacedPicture& picture, Teller& to) {
       const bool past = q[2] < corner[0] || q[3] < corner[1] || q[0] - corner[0] >= picture.own_alphas->width() || q[1] - corner[1] >= picture.own_alphas->height();
       seen = seen || (!past && in & AlphaMap::kSeen), all = out ? 0 : all & in;
     }
-    return !seen ? InTile::Nothing : all & AlphaMap::kAllSeen ? kNever : InTile::Some;
+    return !seen ? InTile::Nothing : all & (AlphaMap::kAllSeen | AlphaMap::kOneBlock) ? kNever : InTile::Some;
+  }
+};
+void tell_picture(const Paint& p, const PlacedPicture& picture, Teller& to) {
+  if (p.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
+  const ToldPicture of(picture, p.what);
+  if (of.known()) to.tell(of);
+}
+
+// Of one whose blur grows: where none of the steps that are read has anything. By squares of tiles, each of which asks several steps.
+void tell_grown(const Paint& p, std::span<const PlacedPicture> at, Teller& to) {
+  if (p.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
+  to.least = 2;
+  const auto& head = at[0].place;
+  const int sharp = int(head[GROWN_SHARP]), last = int(head[GROWN_COUNT]) - 1;
+  const std::array<double, 3> over{real(head[GROWN_OVER]), real(head[GROWN_OVER + 1]), real(head[GROWN_OVER + 2])},
+      under{real(head[GROWN_UNDER]), real(head[GROWN_UNDER + 1]), real(head[GROWN_UNDER + 2])};
+  std::vector<ToldPicture> steps;
+  for (int k = 0; k <= last; ++k)
+    if (!steps.emplace_back(at[size_t(1 + k)], at[size_t(1 + k)].place[PICTURE_WHAT]).known()) return;
+  to.tell([&](const Pixels& q) {
+    // The ratio of two straight lines is the most and the least at the corners, where the lower one is above 0 at all.
+    double least = INFINITY, most = 0;
+    for (const double x : {q[0], q[2]})
+      for (const double y : {q[1], q[3]}) {
+        const double above = over[0] * x + over[1] * y + over[2], below = under[0] * x + under[1] * y + under[2];
+        const double wide = below > 0 ? std::max(above / below, 0.) : INFINITY;
+        least = std::min(least, wide), most = std::max(most, wide);
+      }
+    if (most == INFINITY) least = 0;
+    const auto step = [&](double wide) { return wide > 0 ? std::clamp(sharp + std::ilogb(std::clamp(wide * wide, 0x1p-60, 0x1p60)), 0, last) : 0; };  // the steps' squares are the powers of two
+    const int from = step(least * (1 - 1e-5)), upto = std::min(step(most * (1 + 1e-5)) + 1, last);
+    bool some = false, never = true;
+    for (int k = from; k <= upto; ++k) {
+      const InTile is = steps[size_t(k)](q);
+      some = some || is != InTile::Nothing, never = never && is == kNever;
+    }
+    return !some ? InTile::Nothing : never ? kNever : InTile::Some;
   });
 }
 
@@ -197,6 +235,7 @@ std::optional<PaintTiles> paint_tiles(const Paint& p, const Paints& of, std::arr
   Teller out{{box, {}}};
   out.to.words.resize(size_t(out.to.pitch()) * size_t(box[3] - box[1]));
   if (p.kind() == PAINT_IMAGE) tell_image(p, of.pictures[p.gradient], out);
+  else if (p.kind() == PAINT_PICTURE && p.what & PICTURE_GROWN) tell_grown(p, of.pictures.subspan(p.gradient), out);
   else if (p.kind() == PAINT_PICTURE) tell_picture(p, of.pictures[p.gradient], out);
   else tell_gradient(p, of.gradients[p.gradient], out);
   if (!out.any) return std::nullopt;

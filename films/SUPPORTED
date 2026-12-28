@@ -1,1 +1,4 @@
 unit_circle
+light_in_lumps stills
+# linux: a Mac draws no shader on a 3D surface yet (SHADER_LOOKS_NOT_DRAWN), so the pot, the room and the wheel are plain there, and the clips of the hands come out torn.
+disc_method stills linux --shutter-angle 180

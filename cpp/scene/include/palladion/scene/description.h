@@ -46,6 +46,7 @@
 #include "palladion/ir/hash.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/schema.h"
+#include "palladion/ir/soft_reach.h"
 #include "palladion/scene/frame_block.h"
 
 namespace palladion::eval { struct RowWork; }
@@ -161,10 +162,11 @@ struct FrameDescription;
 /// or a move of what it paints is the same picture. `sigma`: the Gaussian's widths along the axes of the content's
 /// space, 0 for none. `light`: the values whose mean a blur takes, Encoded or Linear. `alpha`: it is wanted for its
 /// alpha alone; the colours that cannot be seen in it are then black and the light Encoded, so that contents that
-/// differ in colour share one picture.
+/// differ in colour share one picture. `growth`: how `sigma` grows over the content's space; one that does not is in `sigma`.
 struct SoftPicture {
   std::shared_ptr<const PictureContent> content;
   std::array<double, 2> sigma{};
+  ir::Growth growth;
   schema::Interpolation light = schema::Interpolation::Encoded;
   bool alpha = false;
   Hash hash;
@@ -342,6 +344,37 @@ struct FormSurface {
   std::shared_ptr<const ShaderUse> shader;
   bool at_rest = false;  // never a shader's
 };
+/// One picture of a room, in its drawing space. For a surface, the share returned by each draw;
+/// the other two kinds have one strength. Plane and rows are FormCaster.stands.
+/// Of a surface that is painted with a picture in which some draws have shares of their own, `within` has those, by the draw:
+/// -1 for one that is no part of the sheet.
+struct WideShares {
+  std::vector<double> gives;
+  std::vector<std::shared_ptr<const WideShares>> within;  // as many, or none
+};
+struct WideSheet {
+  enum class Kind { Surface, Picture, Stopper } kind;
+  std::array<double, 20> sheet{};
+  std::shared_ptr<const PictureContent> picture;
+  std::vector<double> gives;
+  double strength = 1;
+  std::vector<std::shared_ptr<const WideShares>> within = {};  // as many as `gives`, or none
+};
+
+struct WideRoom {
+  double factor = 4, closed = 0;
+  std::vector<WideSheet> sheets;
+  std::vector<std::vector<std::array<double, 6>>> skies;
+  Hash hash;
+};
+
+struct WideUse {
+  std::shared_ptr<const WideRoom> room;
+  Affine2d drawing;  // form coordinates to room drawing
+  std::array<double, 4> standing;  // in the form, before drawing, z by sqrt |area|
+  std::vector<std::uint32_t> omit;  // the giver or stopper holding this receiver, not its returned light
+};
+
 /// The paint that a form gives under its lights, laid over one another and over `base` (package.fbs FormPaint). `place`
 /// takes the form's and the lamps' space on to the draw's geometry. `strokes`: an image whose red and green are the way to
 /// the middle of the stroke that covers a place, along the geometry's axes, or those at rest where the draw has a net
@@ -363,6 +396,11 @@ struct FormUse {
   /// Their shadow by each lamp (package.fbs FormPaint), as lengths of the form's; reach 0: without an end.
   std::vector<FormCaster> casters;
   double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
+  std::shared_ptr<const WideUse> wide;
+  double wide_gain = 1;
+  // Drawing a room's material or emission picture: take the per-fragment difference before composition.
+  enum class Return { None, Material, Emission } returning = Return::None;
+  double gives = 1;
   Hash hash;
 };
 
@@ -731,6 +769,10 @@ struct Draw3 {
   Hash skin{};
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;
+  /// A generated cap: the cutter whose motion carries it, even where its mesh is flattened to hide it in favour
+  /// of another section. Derived from the cutters and bodies of the scene, never from a package or snapshot.
+  struct Cap { std::uint32_t cutter, body; };
+  std::optional<Cap> cap_on{};
   std::optional<Clear> clear;  // no FrameSnapshot holds one
   std::uint32_t entity = 0;
 };
@@ -894,6 +936,13 @@ struct Cloud {
   /// they reach, so that the cells it is worked out in stay where they are.
   bool ages = false;
   std::array<float, 3> low{}, high{};
+  /// Boxes that hold its balls with what they reach, where those are many: who asks in which part of a picture it shows goes by
+  /// them. None: by the balls. They follow from the rest, and no hash has them.
+  struct Box {
+    std::array<float, 3> low, high;
+    bool operator==(const Box&) const = default;
+  };
+  std::vector<Box> boxes;
   Hash hash;  // cloud_hash's
   /// How far heads stand out from the balls' common surface, and that from the balls where they run into each other, in lumps: a
   /// head, its half and its quarter come to .95 where all three are at their highest.
@@ -1062,6 +1111,9 @@ struct Scene3 {
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
   std::vector<Cutter> cutters;  // the scene's, in node order: all of them in every frame that has a draw
+  // Derived from the geometry by cuts::Faced, never in the package. A pair of views cannot show these cuts.
+  enum class CutSteps : std::uint8_t { None, Transient, Layered, Deforming, Unbounded };
+  CutSteps cut_steps = CutSteps::None;
   /// Which lamps have to do with a thing, where not every one of them lights every thing and is in the way of none but by its
   /// shape (snapshot.fbs Tier1Section.draw_lamps): the rows, and for each draw and then each card 0, all the lamps, or 1 + its
   /// row. Both empty in any other frame.
@@ -1142,6 +1194,8 @@ struct PictureContent {
   std::vector<DrawGroup> groups;
   Hash hash;
   std::vector<eval::IncompleteDraw> loose = {};
+  bool direct = false;  // made without any WideLight, including every picture within it
+  std::vector<std::uint32_t> by = {};  // of a direct one, the node that each draw is of; in no hash
 };
 
 /// One shutter step's overlay section: its header, present exactly when the composition has a
