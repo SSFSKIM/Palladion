@@ -158,5 +158,5 @@ void csExactJoin(uint3 t : SV_DispatchThreadID) {
         }
     }
     table()->light.Store(t.xy, float4(min(light, 6e4), count != 0u ? 1.0 : 0.0));
-    table()->near.Store(t.xy, 0.0);
+    table()->stands.Store(t.xy, 0u);
 }
