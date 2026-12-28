@@ -47,7 +47,7 @@ def test_it_lies_where_the_thing_is_nearest_and_faces_out() -> None:
     m = P.Mark(P.RED, on=P.Sphere(radius=2).shift(3 * P.RIGHT), at=(3, -9, 0), width=.5, height=.25)
     assert np.allclose(m.get_center(), (3, -2, 0), atol=.01)
     assert np.allclose(ways(m), [(1, 0, 0), (0, 0, 1), (0, -1, 0)], atol=.02)
-    assert m.width == pytest.approx(.5, abs=.01) and m.depth == pytest.approx(.25, abs=.01)
+    assert m.width == pytest.approx(.5, abs=.01) and m.height == pytest.approx(.25, abs=.01)
 
 
 def test_of_several_things_it_is_the_nearest_ones() -> None:

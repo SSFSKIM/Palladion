@@ -207,9 +207,13 @@ class Rope(Group):
 class _Rod(Owner):
     """What each rod is to the others: nothing of it is seen."""
 
+    _Z_UP = True
+
 
 class _Drawn(Mobject):
     """The rope as it is seen."""
+
+    _Z_UP = True
 
     def __init__(self, node, reach: np.ndarray):
         super().__init__(node)
