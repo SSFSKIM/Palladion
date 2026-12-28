@@ -160,6 +160,8 @@ class Feels:
         felt = feels.spelled(plain, {t: s for t, s in (begins or {}).items() if not isinstance(t, tuple)}, start, self._says_of_face, parts, self._looks()._itself._seed)
         if felt is None:
             return super()._ways_through(keys, start, begins=begins, overlap=overlap, **how)
+        if not c._has_breath:
+            plain = {t: {k: v for k, v in says.items() if k[0] != breath.BREATH} for t, says in plain.items()}
         out = super()._ways_through({t: Pose(says, p.of, p.figure) for (t, says), p in zip(plain.items(), keys.values())}, start, begins=begins, overlap=overlap, **how)
         moves, first = {t: {k: v for k, v in says.items() if k[0] != breath.BREATH or c._has_breath} for t, says in felt.keys.items()}, dict(felt.begins)
         for t, says in moves.items():  # with the feeling over it breathes as much as it does by itself

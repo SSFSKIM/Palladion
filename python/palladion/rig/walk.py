@@ -87,8 +87,9 @@ class Gait:
         return replace(self, **grown, toes_off=min(by * self.toes_off, 1.35), stride=self.stride * by ** .35, drag=self.drag * by ** .5)
 
     def backward(self) -> "Gait":
-        """The same manner of one who walks backward and sees no ground there: short steps, the toes feel for it and come down first and the heel after, and it is the heel that leaves it last; the trunk stays before the hips."""
-        return replace(self, stride=.66 * self.stride, pace=.92 * self.pace, double=min(self.double + .06, .4), lift=.7 * self.lift, toes_up=-.38 - .1 * max(self.toes_up, 0), toes_off=-.16,
+        """The same manner of one who walks backward and sees no ground there: short steps with bent knees, the toes feel for it and come down first and the heel after, and it is the heel that leaves it last; the trunk stays before the hips.
+        A foot that leaves by its heel is no longer for that, as one on its toes is: with longer steps or straighter legs the hips would sink over it and spring up as it goes."""
+        return replace(self, stride=.6 * self.stride, pace=.92 * self.pace, crouch=self.crouch + .03, lift=.7 * self.lift, toes_up=-.38 - .1 * max(self.toes_up, 0), toes_off=-.16,
                        lean=abs(self.lean) + .05, swing=.45 * self.swing, twist=.5 * self.twist, flex=.6 * self.flex, bounce=.8 * self.bounce)
 
     def aside(self) -> "Gait":
