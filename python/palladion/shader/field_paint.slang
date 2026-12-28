@@ -12,14 +12,14 @@ struct FieldColours2 : IPaint {
         [Color] float4 ink;
         float ink_opacity, width, holes;
         [Color] float4 missing;
-        float nearest;
+        float nearest, grain;
         float2 end;   // 1 for an axis that just ends, whose numbers don't come again
         float2 x, y;  // the places at the box's left and right, at its foot and top, in the field's own units
     };
     static const uint reads = kAskedOnce;  // it looks at all that a pixel covers itself
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
-        const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest };
+        const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest, p.grain };
         const Numbers2 n = { p.numbers, p.shown, 0, p.end > 0.0, false };
         const float2 by = float2(p.x.y - p.x.x, p.y.y - p.y.x) / p.numbers.step;
         const float2 q = (float2(p.x.x, p.y.x) - p.numbers.first) / p.numbers.step + at.box * by;
@@ -37,7 +37,7 @@ struct FieldColours1 : IPaint {
         [Color] float4 ink;
         float ink_opacity, width, holes;
         [Color] float4 missing;
-        float nearest;
+        float nearest, grain;
         float2 end;   // 1 for an axis that just ends, whose numbers don't come again
         float2 x, y;  // the places at the box's left and right, at its foot and top, in the field's own units
         float upright;  // 1: its axis is y
@@ -45,7 +45,7 @@ struct FieldColours1 : IPaint {
     static const uint reads = kAskedOnce;  // it looks at all that a pixel covers itself
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
-        const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest };
+        const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest, p.grain };
         const Numbers1 n = { p.numbers, p.shown, p.end.x > 0.0, false };
         const bool up = p.upright > 0.0;
         const float2 part = up ? p.y : p.x;

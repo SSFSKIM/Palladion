@@ -172,6 +172,7 @@ std::string preset_name(const W::RenderSettings* s) {
   return s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
 }
 bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
+bool blurred_unasked(const W::RenderSettings* s) { return finished(s) && !all_light(s) && !(s && (s->shutter_steps() || s->shutter_angle())); }
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
 render::traced::Enough all_light(const W::RenderSettings* s) { return s ? render::traced::Enough{s->light_grain(), s->light_samples()} : render::traced::Enough{}; }
