@@ -34,7 +34,7 @@ public struct MaterialView {
     public float steps;       // how many of a point's ...X and ...Y go to a pixel: 1, or as of a picture so many times finer
     public uint asked;        // kAsked: where the slots' points begin, in words of the pool
     public uint stride;       // and from one's to the next's
-    public uint pad;
+    public uint pad[3];       // two of them lie in a row in asked.slang's, and a vector begins at a multiple of 16 bytes in each
     // Of the points that are listed for a material, how many run `n` of them has.
     public uint packed(uint* counts, uint n) { return packed(counts, n, room); }
     public uint packed(uint* counts, uint n, uint room) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
