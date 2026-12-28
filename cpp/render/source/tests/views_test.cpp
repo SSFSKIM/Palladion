@@ -158,7 +158,11 @@ Frame shows(const Frame& frame, const Frame& seen, bool tiled = false, bool turn
 // By who draws the overlay: the front passes, or the CPU's records.
 class Views : public ::testing::TestWithParam<const char*> {
  protected:
-  static void SetUpTestSuite() { device = gpu::testkit::open().release(); }
+  static void SetUpTestSuite() {
+    gpu::DeviceOptions o = gpu::testkit::options();
+    o.rays = gpu::testkit::executor() == "metal";  // as the daemon has it: there only what draws the lamps' shadows draws mist
+    device = gpu::testkit::open(o).release();
+  }
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device) GTEST_SKIP() << "no device";

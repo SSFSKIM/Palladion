@@ -112,15 +112,15 @@ def lot(tree, *said):
     return sha256("\0".join((tree, *said)).encode()).hexdigest()
 
 
-def drawn(pool, tree, count, kept=None, fits=lambda field, film: True):
-    """`count` fields by lot and of each the film that the lot puts first and that `fits`; every second one that leaves the choice is three-dimensional. Two of three stay from the
+def drawn(pool, tree, count, kept=None, fits=lambda field, film: True, elsewhere=frozenset()):
+    """`count` fields by lot and of each the film that the lot puts first, that isn't `elsewhere` in the round and that `fits`; every second one that leaves the choice is three-dimensional. Two of three stay from the
     round before, as far as it had fields of this pool."""
     order = sorted((f for f in kept or () if f in pool), key=lambda f: lot(tree, "stay", f))
     stay = {f: kept[f] for f in order[:round(count*2/3)]}
     fields = sorted((f for f in pool if f not in stay), key=lambda f: lot(tree, "field", f))[:count-len(stay)]
     out, spatial = dict(stay), False
     for f in fields:
-        taken = {film["id"] for film in out.values()}
+        taken = {film["id"] for film in out.values()} | elsewhere
         out[f] = next(film for film in map(dict, sorted(pool[f], key=lambda r: lot(tree, f, r["title"]))) if film["id"] not in taken and fits(f, film))
         if f in SPATIAL or f in FLAT:
             out[f]["spatial"] = f in SPATIAL
@@ -169,14 +169,28 @@ def plain(title):
     return re.split(r" \| | - (?=[A-Z][a-zé]+ [A-Z])| [-–]+ (?:OverSimplified|by |History of)|\s+\((?:Part|Updated|Recap)", re.sub(r"^\d{4} - ", "", title))[0].strip()
 
 
+def pools():
+    """The films of each subject, and of each kind of shot."""
+    subjects, works = (json.loads((HERE/name).read_text()) for name in ("pool.json", "works.json"))
+    return subjects, of_kinds(works)
+
+
+def drawn_round(tree, kinds, subjects, kept=None, fits=lambda kind, film: True):
+    """A round's films, none of them twice: a film can be in the pool of a kind and of a subject."""
+    of_subjects, of_shots = pools()
+    ids = lambda films: {film["id"] for film in films.values()}
+    shots = drawn(of_shots, tree, kinds, kept, fits, ids(kept or {}))
+    return shots | drawn(of_subjects, tree, subjects, kept, elsewhere=ids(shots))
+
+
 def stage(tree, directory, hosts, kinds, subjects, kept=None):
-    chosen = drawn(of_kinds(json.loads((HERE/"works.json").read_text())), tree, kinds, kept, makers_say) | drawn(json.loads((HERE/"pool.json").read_text()), tree, subjects, kept)
+    chosen = drawn_round(tree, kinds, subjects, kept, makers_say)
     directory.mkdir(parents=True)
     for k, (field, film) in enumerate(sorted(chosen.items(), key=lambda f: not f[1]["spatial"])):
         at = directory/field
         at.mkdir()
         brief = OF_A_KIND if field in KINDS else BRIEF
-        for key, said in dict(title=plain(film["title"]), form=FORM if film["spatial"] and field not in SPATIAL-FIELDS.keys() else "", dir=at, said=f' Its makers say of it: "{film["said"]}"' if film.get("said") else "",
+        for key, said in dict(title=plain(film["title"]), form=FORM if film["spatial"] else "", dir=at, said=f' Its makers say of it: "{film["said"]}"' if film.get("said") else "",
                 shot=KINDS[field][1] if field in KINDS else "").items():
             brief = brief.replace("{"+key+"}", str(said))
         for file, said in (("brief.txt", brief), (".host", hosts[k % len(hosts)]), ("run", unseen_writers.RUN)):
@@ -255,7 +269,8 @@ def pairs(directory, ours, judges, more=2):
     """JUDGES/pair-NN/{A,B}{1,2,3}.jpg and subjects.txt; which side is whose goes beside the directory, for nobody to find in it."""
     said = json.loads((directory/"round.json").read_text())
     tree, chosen = said["tree"], said["films"]
-    pool = json.loads((HERE/"pool.json").read_text())
+    of_subjects, of_shots = pools()
+    pool = of_subjects | of_shots
     rows = [(f, "ours", film) for f, film in chosen.items()]
     for f in sorted(chosen, key=lambda f: lot(tree, "two real ones", f))[:more]:  # real films both: how strict the judges are
         others = sorted((r for r in pool[f] if r["id"] != chosen[f]["id"]), key=lambda r: lot(tree, "two real ones", r["title"]))
