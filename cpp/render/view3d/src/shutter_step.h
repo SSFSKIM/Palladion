@@ -37,7 +37,7 @@ struct ShapePush {
   float scale, code;
   U cull, under;
   float ahead;
-  U none = 0;
+  U before = 0;  // an eight-step pose: number of intervals before the view within its half
   Address nearest = 0, given = 0;
 };
 struct ShapeCopiesPush {
