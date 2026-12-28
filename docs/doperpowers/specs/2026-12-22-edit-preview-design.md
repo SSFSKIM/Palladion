@@ -127,7 +127,7 @@ The whole wait, from the save to the picture, on a quiet L4 host in the 53rd (4d
 
 - container_port's light took 0.6 s earlier in the 54th, when the measured light didn't ask the surfaces' shaders yet. 3d-light's mend (230c46c336, for the 54th) finds the kept light again where an edit doesn't touch it: a changed background there 10.8 → 0.27 s on a shared build machine. A colour of something that stands in the light still has it all measured again, 6.4 s for this film.
 - *Buildings and cities* computes its statue anew because the colour that was changed is used inside the kept function. An edit elsewhere takes its script 0.2 s.
-- *Drawn and strange* was left out: its preview failed there. Why, I haven't looked.
+- *Drawn and strange* was left out: its preview failed there, since the small picture that the exposure is measured in met more sizes that were too small than it has tries. As old as the 53rd, mended by #1240 (the 55th).
 
 **What authors ask for is mostly not `--at`.** Of 202 runs that agents started to look at shots of theirs (23 to 26 December, counted in their transcripts), 93 asked for `--strip A-B`, mostly with `--lint`, 40 for `--at`, 39 for `--storyboard` and 5 for a sheet alone. Only 18 went through `palladion preview`, all of them `--at`; the others were `python3 scene.py`. And an agent sees nothing before the command ends. So these are the waits that count next. Eight lesson-length shots on a quiet L4 host (the 51st's line, medians of 3, then of the eight, start of the command to its end, in ms):
 
