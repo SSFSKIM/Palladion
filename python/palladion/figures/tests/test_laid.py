@@ -59,6 +59,23 @@ def test_a_program_is_made_of_one_that_nobody_has_looked_at(file, pld_ir, tmp_pa
     s.to_wire()
 
 
+@pytest.mark.parametrize("which", ["the near one", "the far one"])
+def test_a_hand_lies_on_somebodys_shoulder(file, which):  # noqa: F811
+    """On top of a near shoulder, and round a far one from outside: the palm to the skin, the joint in the body behind it, and no finger in it."""
+    hand = Figure(file).hand("right")
+    long = grasp._long(hand)
+    body = skin.of_box((1.1 * long, 1.1 * long, 1.4 * long))  # rounded off, about the joint
+    shoulder, out = np.array((1.0 if which == "the near one" else 3.4, .4, 1.2)) * long, np.array((1.0, 0, 0) if which == "the near one" else (-1.0, 0, 0))
+    prefers = (.9 * np.array((0, 0, 1.0)) + .4 * out) if which == "the near one" else out + (0, 0, .25)
+    elbow = shoulder + long * np.array((.6, 1.4, -1.0))
+    F, at, joints = laid.on_somebody(hand, body, np.zeros(3), True, prefers / np.linalg.norm(prefers), shoulder, elbow, 5.0 * long)
+    assert np.allclose(F.T @ F, np.eye(3), atol=1e-6) and -F[:, 2] @ prefers > .6 * np.linalg.norm(prefers)  # its palm looks in
+    assert .7 * long < at[2] < 1.9 * long  # the joint is behind the skin that the palm is on
+    ways = {f_: grasp.places(hand, f_, np.asarray(a)[None, :len(hand.bones[f_])])[0] for f_, a in joints.items()}
+    field = skin.Field(body @ F + at, at, 3 * long)
+    assert not {f_ for f_, q in ways.items() if field.through(q[:-1], q[1:]).any()}
+
+
 def test_skin_is_where_the_rig_has_it_whatever_space_its_mesh_is_kept_in(file):  # noqa: F811
     f, g = Figure(file), Figure(file)
     bone, *p = f.card.places["chin"]

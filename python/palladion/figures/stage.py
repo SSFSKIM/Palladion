@@ -40,7 +40,7 @@ from palladion.three_d.coloring import SpaceHandle, SurfaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
 from palladion.timeline.stepped import Stepped
 
-from . import arms, clear, drives, grasp, lamps, leaning, made, record, riding, skin, tears, usual
+from . import arms, clear, drives, grasp, laid, lamps, leaning, limbs, made, record, riding, skin, tears, usual
 from . import turns as T
 from .bones import Row
 from .figure import HAPPENS, OVERLAP, STAYS_IN, WITHIN, Gazes, _frame, _rolled, breathing, calmed, darting, darts, happens, held_faces, not_wide, shifts, speaks, round_box, spoken, sways, turned, went
@@ -1866,6 +1866,8 @@ class Figure(Hands, Posable, SpaceHandle):
             return None
         of_one = on is not None and isinstance(on.at, Follows) and hasattr(on.at.of, "get_center")  # and not at a point whose numbers go by values
         thing = takes.of if takes is not None else on.at.of if of_one else None
+        if takes is None and isinstance(thing, Part) and thing.figure._itself is not self._itself and hand in c.hands and told <= {"relaxed", "flat"} and not again and not any(says.get((hand, ("with", w)), 0.0) > .5 for w in ("fingers", "pinch")) and not any((hand, (w, 0)) in says for w in ("fingers", "palm")):
+            return self._lies_on_somebody(hand, shape, on, thing, says, self._foresees(plain, start, through).then(late(hand, t), {}), any(says.get((hand, ("by", on, i))) for i in range(3)))
         pinches = says.get((hand, ("with", "pinch")), 0.0) > .5 or "pinch" in told
         lies = bool(told) and told <= {"flat", "open"} and not pinches and not says.get((hand, ("with", "fingers")))  # on a hand that is held so whatever is in it
         if thing is None or pinches and "thumb" not in shape.bones or not (lies or (told <= {"pinch"} if pinches else told <= {"hold"} and (got or told))):
@@ -2001,6 +2003,34 @@ class Figure(Hands, Posable, SpaceHandle):
             bent = {(hand, ("joint", f, k)): float(a - less(f, k)) for f, row in comes[1].items() for k, a in enumerate(row)}
             self._from_above[hand, t] = bent, {(hand, ("joint", f, k)): float(a - less(f, k)) for f, row in angles.items() for k, a in enumerate(row)}, -(shape.frame @ comes[0]) * float(np.linalg.norm(A[:, 0]))
         closed, open_ = (flat | {(hand, ("joint", f, k)): float(a + m * (wide(f, k) - a) - less(f, k)) for f, row in angles.items() for k, a in enumerate(row)} for m in (0.0, grasp.COMES_OPEN))
+        return closed, open_
+
+    def _lies_on_somebody(self, hand: str, shape, on, part, says: dict, stands, told_where: bool) -> tuple | None:
+        """The same of a hand that is laid on somebody else, on a shoulder, a back, a knee: on the skin there, its fingers on it too (`laid.on_somebody`), and it goes along as that turns."""
+        F, side, (values, S, _), (A, b) = self.plain, hand.split(" ")[0], stands, self._stands_at()
+        its, other = part.figure._itself, part.name.split(" ")[0]
+        elbow, size, long = F.elbow_at(S, side), float(np.linalg.norm(A[:, 0])), float(np.linalg.norm(shape.knuckles - shape.wrist))
+        if elbow is None or shape.wraps or (tris := its._skin_round(part, 4 * long * size, own=True)) is None:
+            return None
+        own = lambda p: np.linalg.solve(A, (np.asarray(p, float) - b).reshape(-1, 3).T).T  # noqa: E731
+        there = np.asarray(self._goal_now(on, {}), float)
+        shoulder = F.arm_at(S, side)[0]
+        there = own(there)[0] + [float(says.get((hand, ("by", on, i)), 0.0)) for i in range(3)]
+        up, comes = T.unit(np.linalg.solve(A, (0.0, 0.0, 1.0))[None])[0], T.unit((shoulder - there)[None])[0]
+        prefers = .6 * up + .5 * comes
+        if part.name.endswith(" shoulder"):  # on top of the near one, and round the far one from outside
+            twin = own(its._part_now(f"{'left' if other == 'right' else 'right'} shoulder", part.still))[0]
+            out = T.unit((there - twin)[None])[0]
+            prefers = .9 * up + .4 * out if out @ comes > 0 else out + .25 * up
+        inside = part.name not in its.plain.card.places and not told_where
+        if (got := laid.on_somebody(shape, own(tris.reshape(-1, 3)).reshape(-1, 3, 3), there, inside, T.unit(prefers[None])[0], shoulder, elbow, sum(F._arm_long(side)))) is None:
+            return None
+        turn, at, angles = got
+        says |= {(hand, (w, i)): float(v) for w, row in (("fingers", turn[:, 0]), ("palm", turn[:, 2])) for i, v in enumerate(row * (1, -1, 1))}
+        says |= {(hand, ("held", on, i)): float(v) for i, v in enumerate((*(shape.frame @ at), 1.0))} | {(hand, ("along", on)): 1.0} | {(hand, ("was", on, i)): float(v) for i, v in enumerate(self._ways_now(on, {}))}
+        says |= {k: 0.0 for k in says if k[0] == hand and isinstance(k[1], tuple) and k[1][:2] == ("half", on)}
+        flat = {(hand, ("drawing", d)): float(d == "flat") for d in self._controls.drawings.get(hand, ())} | {(hand, ("fitted",)): 1.0} | {(hand, ("leans", i)): 0.0 for i in range(3)}
+        closed, open_ = (flat | {(hand, ("joint", f, k)): float(a + m * (wide - a) - HANDS["flat"][f][k]) for f, row in (angles or {}).items() for k, (a, wide) in enumerate(zip(row, grasp.row("open", f, shape)))} for m in (0.0, grasp.COMES_OPEN))
         return closed, open_
 
     def _goes_round_it(self, hand: str, limb: tuple, says: dict, S) -> dict:
@@ -2551,11 +2581,16 @@ class Figure(Hands, Posable, SpaceHandle):
         tris = self._skin_near(S, M[:3, 3], reach / size, whole)
         return None if tris is None else tris @ A.T + b, T.unit((A @ M[:3, :3] @ way)[None])[0], A @ M[:3, 3] + b
 
-    def _skin_round(self, part, reach: float) -> np.ndarray | None:
-        """The skin within `reach` of a part of it at this line of the script, a shoulder or a hand that somebody has hold of: triangles in the scene; None where nothing is drawn there."""
+    def _skin_round(self, part, reach: float, own: bool = False) -> np.ndarray | None:
+        """The skin within `reach` of a part of it at this line of the script, a shoulder or a hand that somebody has hold of: triangles in the scene; None where nothing is drawn there. `own`: without what hangs before that, a braid over a
+        shoulder, hair and what goes with a head it isn't of."""
         A, b = self._stands_at()
         S, at = self._state_now(part.still != "built" and part.still), self._bone_now(part.name, part.still)[0, :3, 3]
-        out = self._skin_near(S, at, reach / float(np.linalg.norm(A[:, 0])))
+        c, B = self.plain.card, self.plain.rig.bones
+        first = {b for chain in c.hangs.values() for b in (chain.get("bones", ())[:1] if isinstance(chain, dict) else ())} | {b for b, _ in c.body.get("head", ())[-1:]}
+        mine = self._frame(part.name, part.still)[0]
+        no = {f for f in first if f in B and f != mine and f not in limbs.above(mine, B)}
+        out = self._skin_near(S, at, reach / float(np.linalg.norm(A[:, 0])), {n for n in B if n not in no and not no & limbs.above(n, B)} if own else None)
         return None if out is None else out @ A.T + b
 
     def _skin_near(self, S, at, reach: float, of: set | tuple | None = None) -> np.ndarray | None:
