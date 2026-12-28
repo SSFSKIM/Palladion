@@ -1763,6 +1763,21 @@ static_assert(in_id_order(), "the operation table is in op-id order with no gap"
 
 std::span<const OpRow> op_table() { return kTable; }
 
+std::shared_ptr<const std::vector<double>> SampledTable::at_integers(std::uint32_t component, std::uint32_t n) const {
+  // Even if the knots are integers, (i / last) * last can round away from i.
+  // Store the rule's answers in reading order. Grow a prefix geometrically: a
+  // shorter loop may still be reading the previous one, even on another thread.
+  std::lock_guard guard(integers.mutex);
+  auto& column = integers.by_component[component];
+  if (!column || column->size() < n) {
+    if (column) n = std::max(n, std::min(count(), 2 * std::uint32_t(column->size())));
+    auto values = std::make_shared<std::vector<double>>(n);
+    for (std::uint32_t i = 0; i < n; ++i) (*values)[i] = sampled_value(*this, component, double(i));
+    column = std::move(values);
+  }
+  return column;
+}
+
 void SampledTable::find_ranges() {
   ranges.clear();
   std::size_t at = 0;  // of the level that is read, once the first is there
