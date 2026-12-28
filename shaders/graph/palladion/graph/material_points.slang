@@ -28,7 +28,7 @@ public struct MaterialView {
     public uint lists;    // where the lists of the materials' points begin, in words of the pool, one after another
     public uint room;     // of each, in points
     public uint listed;   // how many words from here on each one's number of points
-    public uint againListed;  // how many words from here on each one's number of points that are asked again
+    public uint againListed;  // how many words from here on each one's number of points that are asked again, right after those
     public uint pairs;        // the first of the view's other records that pixels with two have, two for each entry of those lists
     public uint deeps;        // how many words from the first look on a skin_depth.slang SkinOf for each of the draws'; 0: no look asks how deep it lies
     public float steps;       // how many of a point's ...X and ...Y go to a pixel: 1, or as of a picture so many times finer
@@ -38,8 +38,10 @@ public struct MaterialView {
     // Of the points that are listed for a material, how many run `n` of them has.
     public uint packed(uint* counts, uint n) { return packed(counts, n, room); }
     public uint packed(uint* counts, uint n, uint room) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
-    // And of a run of those that are asked again.
+    // And of a run of those that are asked again: `counts` are of those that have two places, or of the others.
     public uint inAgain(uint* counts, uint n) { return min(max(min(counts[0], againRoom), kAgainRun * n) - kAgainRun * n, kAgainRun); }
+    // Where its first entry lies in the material `code`'s list. The runs of kTwo fill that from its end: a list has a run's room more than points.
+    public uint againFirst(uint code, uint n, bool two) { return (againRoom + kAgainRun) * code + (two ? againRoom - kAgainRun * n : kAgainRun * n); }
 };
 public static const uint kSeenThrough = 1u, kAsked = 2u;
 // Of a surface.
@@ -63,7 +65,7 @@ public struct MaterialRun {
     public uint first;
     public uint count;
 };
-public static const uint kRunPoints = 64u, kWholeTile = 1u << 31, kPacked = 1u << 30, kAgain = 1u << 28, kFills = 1u << 27;
+public static const uint kRunPoints = 64u, kWholeTile = 1u << 31, kPacked = 1u << 30, kAgain = 1u << 28, kFills = 1u << 27, kTwo = 1u << 26;
 // Of a run of a painted surface's.
 public uint writtenIn(MaterialRun run) { return run.count & ~kFills; }
 // The surface `k` of a pixel.
@@ -222,7 +224,7 @@ public MaterialPoint heldPoint(MaterialPoint at, uint reads, uint none) {
 // Then the answers fall in two groups, those nearer to the middle's and those nearer to the one farthest from that, and each has a record of
 // its own (RecordsMean), which are lit apart: the picture's curve makes something else of the mean of two lights than their mean
 // (packedPair, lit.slang).
-public static const uint kAgainWords = 3u, kAgainRun = 16u, kOuterPlaces = 4u, kInnerPlaces = 12u, kFewInner = 4u;
+public static const uint kAgainWords = 3u, kAgainRun = 32u, kOuterPlaces = 4u, kInnerPlaces = 12u, kFewInner = 4u;
 
 // The four samples that see the surface, where the place of its point is, as packS has it (surfaces.slang), and whether all
 // places are asked whatever the first four say.
@@ -247,7 +249,6 @@ public bool mayAskAll(uint word) { return (word >> 8 & 3u) == 0u; }
 // Two of the outer places that lie opposite to each other, and in the pixel beside it, `odd`, the other two.
 static const uint kOdd = 1u << 11;
 public uint withOdd(uint word, bool odd) { return word | (odd ? kOdd : 0u); }
-public bool hasTwo(uint word) { return (word >> 8 & 3u) == 3u; }
 public uint ofTwo(uint word, uint k) { return (word & kOdd) != 0u ? 1u + k : 3u * k; }
 public uint twoPlaces(uint word) { return (word & kOdd) != 0u ? 0x0420u : 0x8001u; }
 // Of a point that bends by so many half octaves, where those from `from` on have 16.
@@ -273,12 +274,15 @@ public float2 againWay(uint word, uint place) {
 }
 // The bit `n` of those that are set, from the lowest.
 public uint bitAt(uint bits, uint n) {
-    [ForceUnroll] for (uint k = 0u; k < kAgainRun - 1u; ++k)
-        if (k < n) bits &= bits - 1u;
-    return firstbitlow(bits);
+    uint at = 0u;
+    [ForceUnroll] for (uint half = 16u; half != 0u; half >>= 1u) {  // whether it is among the lower half of what is left
+        const uint low = countbits(bits >> at & ((1u << half) - 1u));
+        if (n >= low) n -= low, at += half;
+    }
+    return at;
 }
 // What a view's points are asked for, by its preset (materials.h, Often) and by the shader: pushed as `asking`.
-public static const uint kLooksTwice = 1u, kLooksAll = 2u, kFewPlaces = 4u, kBounded = 8u;
+public static const uint kLooksTwice = 1u, kLooksAll = 2u, kFewPlaces = 4u, kBounded = 8u, kThrifty = 16u;
 // What no pixel's own answer tells: a line much thinner than a pixel lies between their middles, and one that comes and goes as the
 // camera moves is the worst there is. So a point is asked at a second place of its pixel too, only to see whether the answers part. The
 // place is another for each of four by four pixels, so that a line of a quarter of a pixel's width, whichever way it runs, is met by one
@@ -296,67 +300,30 @@ public float2 probeWay(uint target, uint asking) {
 // What the points that are asked leave for bends.slang, words, one plane after another. For each pixel of the view, `size`, whose first
 // surface is an author's: its answer (seenWord); its second answer, where that parts from it; one more than where the point lies in the
 // pool, or, of one that nobody wrote, than its look, with kByLook, and with kParts where the two answers part. For each eight by eight pixels
-// kTileWords: an EvenTile, where one shader's answers fill them and lie on a plane, and then nothing for each of its pixels; and whether two answers
-// of one of them part. And for each further surface of the pixels what the third has. The first two hold nothing where the third is 0.
+// evenWord, where one shader's answers fill them and are all but one; and for each whether two answers of one of them part. And for each further surface of the pixels what the third has.
+// The first two hold nothing where the third is 0.
 public static const uint kParts = 1u << 31, kByLook = 1u << 30;
 public static const uint kAskedSeen = 0u, kAskedSecond = 1u, kAskedAt = 2u;
-static const uint kTileWords = 7u;
 uint tilesOf(uint size) { return ((size & 0xffffu) + 7u >> 3) * ((size >> 16) + 7u >> 3); }
 public uint askedPlace(uint plane, uint size, uint target) {
     const uint width = size & 0xffffu, pixels = width * (size >> 16);
-    return (target & kOfRest) != 0u ? 3u * pixels + kTileWords * tilesOf(size) + (target & ~kOfRest) : plane * pixels + (target >> 15) * width + (target & 32767u);
+    return (target & kOfRest) != 0u ? 3u * pixels + 2u * tilesOf(size) + (target & ~kOfRest) : plane * pixels + (target >> 15) * width + (target & 32767u);
 }
 public uint evenPlace(uint size, uint target) {
     const uint width = size & 0xffffu;
-    return 3u * width * (size >> 16) + kTileWords * ((target >> 18) * (width + 7u >> 3) + ((target & 32767u) >> 3));
+    return 3u * width * (size >> 16) + (target >> 18) * (width + 7u >> 3) + ((target & 32767u) >> 3);
 }
-public uint partedPlace(uint size, uint target) { return evenPlace(size, target) + kTileWords - 1u; }
+// And whether two answers of one of its pixels part.
+public uint partedPlace(uint size, uint target) { return evenPlace(size, target) + tilesOf(size); }
+// Of eight by eight answers that lie within kEvenOff codes of the first. 0: they don't.
+public static const uint kEvenOff = 1u;
+public uint evenWord(uint seen) { return min(seen, 0xfffffffeu) + 1u; }
 // An answer as an eye takes it (seenAnswer), eight bits a part.
 public uint seenWord(float4 seen) {
     const uint4 u = uint4(saturate(seen) * 255.0 + 0.5);
     return u.x | u.y << 8 | u.z << 16 | u.w << 24;
 }
 public float4 ofSeenWord(uint w) { return float4(uint4(w, w >> 8, w >> 16, w >> 24) & 255u) / 255.0; }
-// Eight by eight pixels' answers that all lie within kEvenOff codes of a plane, so that none bends: by the plane, in codes, at the tile's middle and
-// how it slopes to a pixel's right and down.
-public static const float kEvenOff = 1.5;
-static const float kMostSlope = 15.0;
-public struct EvenTile {
-    public uint at, stride;  // kAskedAt's of its first pixel, or 0; and how much more the next one's is
-    public uint2 middle;
-    public uint across, down;
-    public float4 seen(float2 pixel) {
-        const float4 at_ = float4(middle.x & 0xffffu, middle.x >> 16, middle.y & 0xffffu, middle.y >> 16) / 256.0;
-        return (at_ + float4(int4(across << 24, across << 16, across << 8, across) >> 24) * (pixel.x - 3.5) / 8.0 + float4(int4(down << 24, down << 16, down << 8, down) >> 24) * (pixel.y - 3.5) / 8.0) / 255.0;
-    }
-    public uint of(uint2 pixel) { return at + stride * (8u * pixel.y + pixel.x); }
-};
-// By the seenWord of its corners: first the upper ones. `at` is 0 where they slope by more than is written.
-public EvenTile evenTile(uint at, uint stride, uint4 corners) {
-    const float4 a = 255.0 * ofSeenWord(corners.x), b = 255.0 * ofSeenWord(corners.y), c = 255.0 * ofSeenWord(corners.z), d = 255.0 * ofSeenWord(corners.w);
-    const float4 across = (b + d - a - c) / 14.0, down = (c + d - a - b) / 14.0;
-    const uint4 middle = uint4(64.0 * (a + b + c + d) + 0.5);
-    const uint4 x = uint4(int4(round(8.0 * across))) & 255u, y = uint4(int4(round(8.0 * down))) & 255u;
-    EvenTile t;
-    t.at = any(max(abs(across), abs(down)) > kMostSlope) ? 0u : at, t.stride = stride;
-    t.middle = middle.xz | middle.yw << 16;
-    t.across = x.x | x.y << 8 | x.z << 16 | x.w << 24, t.down = y.x | y.y << 8 | y.z << 16 | y.w << 24;
-    return t;
-}
-public bool isEven(EvenTile t, float2 pixel, float4 seen) {
-    const float4 off = abs(seen - t.seen(pixel));
-    return t.at != 0u && 255.0 * max(max(off.x, off.y), max(off.z, off.w)) <= kEvenOff;
-}
-public void writeEvenTile(uint* asked, uint size, uint target, EvenTile t) {
-    uint* to = asked + evenPlace(size, target);
-    to[0] = t.at, to[1] = t.stride, to[2] = t.middle.x, to[3] = t.middle.y, to[4] = t.across, to[5] = t.down;
-}
-public EvenTile readEvenTile(uint* asked, uint size, uint target) {
-    uint* from = asked + evenPlace(size, target);
-    EvenTile t;
-    t.at = from[0], t.stride = from[1], t.middle = uint2(from[2], from[3]), t.across = from[4], t.down = from[5];
-    return t;
-}
 // The point a part of a pixel aside, on the surface's plane. What an author reads of the pixel's size stays the pixel's.
 public MaterialPoint pointAside(MaterialPoint at, MaterialView* view, float2 way, float finer) {
     at.position += at.positionX * way.x + at.positionY * way.y;

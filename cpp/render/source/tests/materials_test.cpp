@@ -1214,7 +1214,7 @@ TEST_F(Materials, AGrainFinerThanThePixelsIsAskedForLessInAFilm) {
   std::printf("[grain] asked once %.1f, in a film %.1f, in a still %.1f\n", rough(once), rough(film), rough(still));
   EXPECT_LT(rough(film), 0.95 * rough(once));
   EXPECT_LT(rough(still), 0.8 * rough(film));
-  EXPECT_EQ(grain("Grain", materials::Often::Film, 12'000'000), film);  // drawn in parts
+  EXPECT_EQ(grain("Grain", materials::Often::Film, 24'000'000), film);  // drawn in parts
 }
 
 TEST_F(Materials, APictureLiesUpright) {

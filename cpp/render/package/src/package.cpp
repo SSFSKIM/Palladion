@@ -123,7 +123,7 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
         x.passes = std::make_shared<PassRules>(std::span(b->code()->data(), b->code()->size()), *own, x.name);
       }
       // The code of a kernel of it; null where it has none.
-      const auto module_of = [&](const std::string& kernel, bool surface) -> std::shared_ptr<const gpu::ShaderModule> {
+      const auto module_of = [&](const std::string& kernel) -> std::shared_ptr<const gpu::ShaderModule> {
         auto module = std::make_shared<gpu::ShaderModule>();
         std::string entry;
         std::vector<std::uint8_t> id;
@@ -145,16 +145,22 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
         module->noContract = true;
         gpu::ShaderEntry e;
         e.name = entry;
-        e.threads[0] = e.threads[1] = 8;
-        if (surface) e.threads[0] = 64, e.threads[1] = 1;
+        // As the code itself has it: OpExecutionMode LocalSize.
+        const auto word = [&](std::size_t at) {
+          std::uint32_t w = 0;
+          if (4 * at + 4 <= module->spirv.size()) std::memcpy(&w, module->spirv.data() + 4 * at, 4);
+          return w;
+        };
+        for (std::size_t at = 5; word(at) >> 16 && (word(at) & 0xffffu) != 54; at += word(at) >> 16)
+          if (word(at) == (6u << 16 | 16u) && word(at + 2) == 17) e.threads[0] = word(at + 3), e.threads[1] = word(at + 4);
         module->entries = {e};
         return module;
       };
       const std::string kernel = kernel_of(x.point, of_half, row->passes());
-      x.module = module_of(kernel, eval::on_surface(x.point));
+      x.module = module_of(kernel);
       if (!x.module) throw std::runtime_error("the package holds no " + kernel + " of \"" + x.name + "\"; build it again");
-      if (x.point == S::ShaderPoint::PaintedSurface) x.place = module_of(eval::kPlaceKernel, true);
-      if (eval::on_surface(x.point)) x.first = module_of(kernel + shaderc::kFirst, true);
+      if (x.point == S::ShaderPoint::PaintedSurface) x.place = module_of(eval::kPlaceKernel);
+      if (eval::on_surface(x.point)) x.first = module_of(kernel + shaderc::kFirst);
       out->shaders_.push_back(std::move(x));
     }
   }

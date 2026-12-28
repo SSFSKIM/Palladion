@@ -37,23 +37,8 @@ struct Bends {
 
 int2 sizeOf() { return int2(g.origin >> 16); }
 bool within(int2 p) { return all(p >= 0) && all(p < sizeOf()); }
-uint size() { return uint(sizeOf().x) | uint(sizeOf().y) << 16; }
-uint asked(uint plane, int2 p) { return g.asked[askedPlace(plane, size(), materialTarget(p))]; }
-// The group's own tile, the fifth, and those about it: what one says for all of its pixels is not written for each. All pixels asked about lie in these.
-groupshared EvenTile gTiles[9];
-groupshared int2 gCorner;
-EvenTile tileAt(int2 p) {
-    const uint2 t = uint2(p - gCorner + 8) >> 3;
-    return gTiles[t.x + 3u * t.y];
-}
-uint askedAt(int2 p) {
-    const EvenTile t = tileAt(p);
-    return t.at != 0u ? t.of(uint2(p) & 7u) : asked(kAskedAt, p);
-}
-float4 seenAt(int2 p) {
-    const EvenTile t = tileAt(p);
-    return t.at != 0u ? t.seen(float2(uint2(p) & 7u)) : ofSeenWord(asked(kAskedSeen, p));
-}
+uint asked(uint plane, int2 p) { return g.asked[askedPlace(plane, uint(sizeOf().x) | uint(sizeOf().y) << 16, materialTarget(p))]; }
+uint askedAt(int2 p) { return asked(kAskedAt, p); }
 // And of the pixel's surface `k`, whose place among the further ones is `index`. The room for those is learned: 0 past it, where the frame is
 // drawn again if an author's shader is among them.
 uint askedOf(int2 p, uint k, uint index) {
@@ -78,7 +63,7 @@ bool beside(Surfaces surfaces, int2 p, uint own, uint2 mine, out float4 answer) 
         const uint triangle = k == 0u ? surfaces.s.Load(int3(p, 0)).y : surfaces.rest[index].w;
         if (triangle != own && any(whose(triangle) != mine)) continue;
         if (askedOf(p, k, index) == 0u) return false;  // nobody has answered for it
-        answer = k == 0u ? seenAt(p) : seen(g.others[index]);
+        answer = k == 0u ? ofSeenWord(asked(kAskedSeen, p)) : seen(g.others[index]);
         return true;
     }
     return false;
@@ -99,6 +84,9 @@ static const uint kAlong = 6u, kAbout = 8u + 2u * kAlong;
 // The first surfaces' answers from a pixel more on each side, 8 bits a part; kNothing where none is an author's.
 static const uint kNothing = 0x00ffffffu, kWide = kAbout + 2u;
 groupshared uint gSeen[kWide * kWide];
+// How far those pixels bend that lie in the group or one off it, whosever surfaces are beside each other.
+static const uint kNear = 10u;
+groupshared float gNear[kNear * kNear];
 groupshared Atomic<uint> gParts[kAbout];  // from kAlong pixels before the group's: whose answers part
 groupshared Atomic<uint> gLines[kAbout];  // and those that a thin line was met at
 groupshared Atomic<uint> gApart;      // the most that two answers part by there, in codes
@@ -108,6 +96,16 @@ bool near(uint2 at, out float4 v) {
     const uint w = gSeen[at.y * kWide + at.x];
     v = ofSeenWord(w);
     return w != kNothing;
+}
+// How far the pixels about the group's pixel `t` bend, by the fifth of nine. In a grain finer than the pixels one that happens to bend little is as
+// far off as those about it, while along an edge fewer than half of them bend.
+float usual(uint2 t) {
+    float v[9];
+    [ForceUnroll] for (uint k = 0u; k < 9u; ++k) v[k] = gNear[(t.y + k / 3u) * kNear + t.x + k % 3u];
+#define ORDER(a, b) { const float low = min(v[a], v[b]); v[b] = max(v[a], v[b]), v[a] = low; }
+    ORDER(1, 2) ORDER(4, 5) ORDER(7, 8) ORDER(0, 1) ORDER(3, 4) ORDER(6, 7) ORDER(1, 2) ORDER(4, 5) ORDER(7, 8) ORDER(0, 3) ORDER(5, 8) ORDER(4, 7) ORDER(3, 6) ORDER(1, 4) ORDER(2, 5) ORDER(4, 7) ORDER(4, 2) ORDER(6, 4) ORDER(4, 2)
+#undef ORDER
+    return v[4];
 }
 // Whether something that no pixel about it shows was met there, which a thin line is: at its second place, or in its middle, unlike
 // both sides of it.
@@ -147,39 +145,23 @@ bool onLine(uint2 t) {
     return false;
 }
 
-// A point that bends. `of`: kAskedAt's of the surface `k` of the pixel.
-struct Bent {
-    uint word, code, how;  // where the point is, whose, and strengthOf
-    bool is;
-};
-// `strength`: in codes.
-Bent bentOf(uint of, int2 p, float strength) {
-    Bent b;
-    b.word = (of & ~(kParts | kByLook)) - 1u, b.code = g.looks[(of & kByLook) != 0u ? b.word : g.points[b.word + 1u] & 0x7fffffffu].code;
-    // Two answers that bend alike don't lose their places at one moment, but one after another.
-    b.how = strengthOf(strength, 1.5 * frac(52.9829189 * frac(dot(float2(p), float2(0.06711056, 0.00583715)))) - 0.75);
-    b.is = g.twice[b.code].asks != 0u;
-    return b;
-}
 uint* bentCounts() { return (uint*)g.view + (g.view->againListed + (g.counts & 0xffffu)); }
-uint* howCounts(uint code) { return bentCounts() + ((g.counts & 0xffffu) + kStrengths * code); }
-// `all`: its answers part, or a line may pass between the places asked first.
-void list(Bent b, uint place, uint of, int2 p, uint k, Surface s, bool all, float4 here) {
-    const uint room = g.view->againRoom;
-    if (place >= room) return;  // the frame is drawn again
-    uint* entry = g.points + (g.view->again + kAgainWords * (room * ((g.counts & 0xffffu) + b.code) + place));
-    entry[0] = (of & kByLook) != 0u ? materialPlace(p, k) : b.word, entry[2] = seenWord(here);
-    entry[1] = ((of & kParts) != 0u ? kSurelyParts : 0u) | withOdd(withStrength(againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all), b.how), ((p.x ^ p.y) & 1) != 0);
+uint* howCounts(uint code) { return bentCounts() + (3u * (g.counts & 0xffffu) + kStrengths * code); }  // between them the points with two places, and the runs
+// `asked`: kAskedAt's of the surface `k` of the pixel. `all`: its answers part, or a line may pass between the places asked first.
+// `strength`: in codes.
+void list(uint of, int2 p, uint k, Surface s, bool all, float4 here, float strength) {
+    const bool byLook = (of & kByLook) != 0u;
+    const uint word = (of & ~(kParts | kByLook)) - 1u, code = g.looks[byLook ? word : g.points[word + 1u] & 0x7fffffffu].code;
+    if (g.twice[code].asks == 0u) return;
+    const uint place = ((Atomic<uint>*)(bentCounts() + code))->add(1u);
+    if (place >= g.view->againRoom) return;  // the frame is drawn again
+    // Two answers that bend alike don't lose their places at one moment, but one after another.
+    const uint how = strengthOf(strength, 1.5 * frac(52.9829189 * frac(dot(float2(p), float2(0.06711056, 0.00583715)))) - 0.75);
+    ((Atomic<uint>*)(howCounts(code) + how / 16u))->add(1u);
+    uint* entry = g.points + (g.view->again + kAgainWords * (g.view->againFirst((g.counts & 0xffffu) + code, 0u, false) + place));
+    entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here);
+    entry[1] = ((of & kParts) != 0u ? kSurelyParts : 0u) | withOdd(withStrength(againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all), how), ((p.x ^ p.y) & 1) != 0);
 }
-void listAlone(Bent b, uint of, int2 p, uint k, Surface s, bool all, float4 here) {
-    if (!b.is) return;
-    ((Atomic<uint>*)(howCounts(b.code) + b.how / 16u))->add(1u);
-    list(b, ((Atomic<uint>*)(bentCounts() + b.code))->add(1u), of, p, k, s, all, here);
-}
-// The pixels of a group are counted at once, since a list's one number is what all groups wait for: those whose first surface wears what the most
-// of them do, or nearly: the material of the lowest number.
-groupshared Atomic<uint> gCode, gBent[2], gHow[kStrengths];
-groupshared uint gPlace;
 
 // From how strong a bend on, in half octaves from 4 codes, a film's points have 16 places where nothing bounds them: 24 codes, of which they leave
 // two thirds of one, as 8 leave of the half. More places than that nobody sees.
@@ -189,12 +171,12 @@ static const float kEnough = 5.17;
 float placesGiven(uint code) {
     const uint codes = g.counts & 0xffffu;
     const uint runs = ((uint*)g.view)[g.view->listed - (g.counts >> 16) - codes + code];
-    return float(kRunPoints * runs) * ((g.asking & kLooksTwice) != 0u ? 0.5 : 1.0) + float(g.origin.y);  // the second places are half as many
+    return float(kRunPoints * runs) * ((g.asking & kLooksTwice) != 0u ? 0.5 : (g.asking & kThrifty) != 0u ? 0.125 : 1.0) + float(g.origin.y);  // the second places are half as many
 }
 // From how strong a bend on they have 16 of them each: kEnough where there are enough for that.
 float strongest(uint code) {
     if ((g.asking & kBounded) == 0u) return 0.0;
-    uint* counts = (uint*)g.view + (g.view->againListed + 2u * (g.counts & 0xffffu) + kStrengths * code);
+    uint* counts = howCounts(code);
     const float given = placesGiven(code), enough = kEnough;
     float before = 0.0;
     [loop] for (float from = enough; from < float(kStrengths) + 7.0; from += 1.0) {
@@ -206,6 +188,8 @@ float strongest(uint code) {
     return float(kStrengths) + 6.0;
 }
 groupshared float gFrom;
+groupshared Atomic<uint> gPicked[4];
+groupshared uint gFirst[2];
 static const uint kPickAcross = 1024u;  // materials.cpp's
 // The points of the material `origin.x` that bend, sixty-four a group, once all are listed: those that are asked again go to its list, with how many
 // places they have, and into runs.
@@ -218,44 +202,48 @@ void csPick(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     if (at - i >= all) return;
     if (i == 0u) gFrom = strongest(code);
     GroupMemoryBarrierWithGroupSync();
-    if (at >= all) return;
-    uint* from = g.points + (g.view->again + kAgainWords * (room * (codes + code) + at));
-    const uint word = from[1], most = placesFrom(float(strengthIn(word)) / 16.0, gFrom);
+    if (i == 0u) [ForceUnroll] for (uint n = 0u; n < 4u; ++n) gPicked[n].store(0u);
+    GroupMemoryBarrierWithGroupSync();
+    uint* from = g.points + (g.view->again + kAgainWords * (g.view->againFirst(codes + code, 0u, false) + at));
+    const uint word = at < all ? from[1] : 0u, most = at < all ? placesFrom(float(strengthIn(word)) / 16.0, gFrom) : 0u, two = most == 2u ? 2u : 0u, bit = 1u << (i & 31u);
+    if (most != 0u) gPicked[two + i / 32u].or(bit);
+    GroupMemoryBarrierWithGroupSync();
+    // Those with two places are a list of their own, so that all threads of a run ask as often.
+    if (i < 2u) {
+        const uint many = countbits(gPicked[2u * i].load()) + countbits(gPicked[2u * i + 1u].load());
+        if (many != 0u) gFirst[i] = ((Atomic<uint>*)(counts + (2u * i * codes + code)))->add(many);
+    }
+    GroupMemoryBarrierWithGroupSync();
     if (most == 0u) return;
-    const uint place = ((Atomic<uint>*)(counts + code))->add(1u);
-    uint* to = g.points + (g.view->again + kAgainWords * (room * code + place));
+    const uint place = gFirst[two / 2u] + (i < 32u ? 0u : countbits(gPicked[two].load())) + countbits(gPicked[two + i / 32u].load() & (bit - 1u));
+    const uint n = place / kAgainRun;
+    uint* to = g.points + (g.view->again + kAgainWords * (g.view->againFirst(code, n, two != 0u) + place % kAgainRun));
     // Where there are too few places, one that a line may go by has the first four alone unless they show it, or the line is a strong one: one that is
     // a quarter of a pixel wide meets them or the middle.
     const bool all_ = (word & kSurelyParts) != 0u || float(strengthIn(word)) / 16.0 >= 2.0 * gFrom - kEnough;
     to[0] = from[0], to[1] = withPlaces(all_ ? word : withoutAll(word), most), to[2] = from[2];
     if (place % kAgainRun != 0u) return;
     const Twice twice = g.twice[code];
-    const uint next = place / kAgainRun;
-    const MaterialRun one = { next, kAgain | code };
+    const uint next = ((Atomic<uint>*)(counts + (3u * codes + code)))->add(1u);
+    const MaterialRun one = { n, kAgain | (two != 0u ? kTwo : 0u) | code };
     g.runs[twice.runs + next] = one;
     Slab* slab = g.slabs + (twice.slabs + (next >> twice.shift));
     slab->runs.add(1u);
     if ((next & 63u) == 0u) slab->y.add(1u);
 }
 
-// Whether nothing bends between the group's tile and the one on its left, right, upper or lower side: both are even, and go on alike.
-bool goesOn(uint side) {
-    const bool down = side >= 2u, after = (side & 1u) != 0u;
-    const int2 way = down ? int2(0, after ? 1 : -1) : int2(after ? 1 : -1, 0);
-    if (!within(gCorner + 8 * way)) return true;
-    const EvenTile mine = gTiles[4], other = gTiles[4 + way.x + 3 * way.y];
-    if (mine.at == 0u || other.at == 0u) return false;
-    [ForceUnroll] for (uint end = 0u; end < 2u; ++end) {  // both are planes: what holds at the border's ends holds between them
-        const float along = 7.0 * float(end), last = after ? 8.0 : -1.0, first = after ? 0.0 : 7.0;
-        if (255.0 * most(mine.seen(down ? float2(along, last) : float2(last, along)) - other.seen(down ? float2(along, first) : float2(first, along))) > 2.0 * (kBend - 2.0 * kEvenOff)) return false;
-    }
-    return true;
+// Whether nothing bends in the group at `corner`: one shader's answers fill it and all about it, and are the same (evenWord).
+bool even(int2 corner, uint k) {
+    const int2 p = corner + 8 * (int2(k % 3u, k / 3u) - 1);
+    if (!within(p)) return true;
+    const uint size = uint(sizeOf().x) | uint(sizeOf().y) << 16, mine = g.asked[evenPlace(size, materialTarget(corner))], word = g.asked[evenPlace(size, materialTarget(p))];
+    return mine != 0u && word != 0u && most(ofSeenWord(mine - 1u) - ofSeenWord(word - 1u)) * 255.0 <= kBend - 2.0 * float(kEvenOff);
 }
 
 // Whether two answers of a pixel part there (partedPlace).
 bool parted(int2 corner, uint k) {
     const int2 p = corner + 8 * (int2(k % 3u, k / 3u) - 1);
-    return within(p) && g.asked[partedPlace(size(), materialTarget(p))] != 0u;
+    return within(p) && g.asked[partedPlace(uint(sizeOf().x) | uint(sizeOf().y) << 16, materialTarget(p))] != 0u;
 }
 
 [shader("compute")]
@@ -263,15 +251,9 @@ bool parted(int2 corner, uint k) {
 void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_GroupIndex) {
     const int2 corner = int2((g.origin & 0xffffu) + 8u * group.xy), p = corner + int2(t.xy);
     if (i < kAbout) gParts[i].store(0u), gLines[i].store(0u);
-    if (i == 0u) gCorner = corner, gAny.store(0u), gApart.store(0u), gCode.store(~0u), gBent[0].store(0u), gBent[1].store(0u);
-    if (i < kStrengths) gHow[i].store(0u);
-    if (i < 9u) {
-        const int2 q = corner + 8 * (int2(i % 3u, i / 3u) - 1);
-        gTiles[i] = {};
-        if (within(q)) gTiles[i] = readEvenTile(g.asked, size(), materialTarget(q));
-    }
+    if (i == 0u) gAny.store(0u), gApart.store(0u);
     GroupMemoryBarrierWithGroupSync();
-    if (i < 4u && !goesOn(i)) gAny.or(4u);
+    if (i < 9u && !even(corner, i)) gAny.or(4u);
     if (i < 9u && (g.asking & kLooksTwice) != 0u && parted(corner, i)) gAny.or(2u);
     GroupMemoryBarrierWithGroupSync();
     if (gAny.load() == 0u) return;
@@ -284,13 +266,13 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
     const uint any_ = gAny.load();
     if ((any_ & 1u) == 0u) return;
     // Near answers that part a line's other ends are looked for: more of them.
-    const uint side = (any_ & 2u) != 0u ? kWide : 10u, off = (kWide - side) / 2u;
+    const uint side = (any_ & 2u) != 0u ? kWide : kNear + 2u, off = (kWide - side) / 2u;
     for (uint n = i; n < side * side; n += 64u) {
         const uint2 at = uint2(n % side, n / side) + off;
         const int2 q = corner - int(kAlong + 1u) + int2(at);
         uint w = kNothing;
         const uint of = within(q) ? askedAt(q) : 0u;
-        if (of != 0u) w = seenWord(seenAt(q)), w -= w == kNothing ? 1u : 0u;
+        if (of != 0u) w = asked(kAskedSeen, q), w -= w == kNothing ? 1u : 0u;
         gSeen[at.y * kWide + at.x] = w;
         if ((of & kParts) == 0u || any(at == 0u) || any(at > kAbout)) continue;
         gParts[at.y - 1u].or(1u << (at.x - 1u));
@@ -303,7 +285,18 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
             if (lineAt(at + 1u, corner - int(kAlong) + int2(at))) gLines[at.y].or(1u << at.x);
         }
     GroupMemoryBarrierWithGroupSync();
+    const bool bounded = (g.asking & kBounded) != 0u;
+    if (bounded) {
+        for (uint n = i; n < kNear * kNear; n += 64u) {
+            const uint2 at = uint2(n % kNear, n / kNear) + kAlong;
+            float4 here, a, b, c, d;
+            const bool is_ = near(at, here), hasA = near(at - uint2(1, 0), a), hasB = near(at + uint2(1, 0), b), hasC = near(at - uint2(0, 1), c), hasD = near(at + uint2(0, 1), d);
+            gNear[n] = is_ ? max(hasA && hasB ? bend(here, true, a, true, b) : 0.0, hasC && hasD ? bend(here, true, c, true, d) : 0.0) : 0.0;
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
     const uint word = count != 0u ? askedAt(p) : 0u;
+    const float about = bounded && word != 0u ? usual(t.xy) : 0.0;
     bool line = false, flat = count == 0u;
     if (word != 0u) {
         line = (word & kParts) != 0u || ((any_ & 2u) != 0u && onLine(t.xy));
@@ -312,40 +305,24 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
             const uint2 at = t.xy + kAlong + 1u;
             near(at, here);
             const bool hasA = near(at - uint2(1, 0), a), hasB = near(at + uint2(1, 0), b), hasC = near(at - uint2(0, 1), c), hasD = near(at + uint2(0, 1), d);
-            flat = hasA && hasB && hasC && hasD && max(bend(here, true, a, true, b), bend(here, true, c, true, d)) < kBend - 1.0;
+            flat = about < kBend && hasA && hasB && hasC && hasD && max(bend(here, true, a, true, b), bend(here, true, c, true, d)) < kBend - 1.0;
         }
     }
-    Bent first = {};
-    Surface own = {};
-    float4 shown = 0.0;
-    for (uint k = 0u; k < count && !flat; ++k) {
+    if (flat) return;
+    for (uint k = 0u; k < count; ++k) {
         const Surface s = surfaceAt(surfaces, p, k);
         const uint of = k == 0u ? word : askedOf(p, k, s.index);
         if (of == 0u) continue;
         const uint2 mine = whose(s.triangle);
-        const float4 here = k == 0u ? seenAt(p) : seen(g.others[s.index]);
+        const float4 here = k == 0u ? ofSeenWord(asked(kAskedSeen, p)) : seen(g.others[s.index]);
         float4 a, b, c, d;
         const bool hasA = beside(surfaces, p - int2(1, 0), s.triangle, mine, a), hasB = beside(surfaces, p + int2(1, 0), s.triangle, mine, b);
         const bool hasC = beside(surfaces, p - int2(0, 1), s.triangle, mine, c), hasD = beside(surfaces, p + int2(0, 1), s.triangle, mine, d);
         const bool sure = (k == 0u && line) || (!hasA && !hasB && !hasC && !hasD);  // or nothing tells of it
-        const float bent = max(bend(here, hasA, a, hasB, b), bend(here, hasC, c, hasD, d));
+        const float bent = max(k == 0u ? about : 0.0, max(bend(here, hasA, a, hasB, b), bend(here, hasC, c, hasD, d)));
         if (!sure && bent < kBend) continue;
         // A line that no answer here has met is as strong as what was met of it near by.
-        const Bent it = bentOf(of, p, !sure ? bent : k == 0u && line ? max(bent, float(gApart.load())) : max(bent, 24.0));
-        if (k == 0u) first = it, own = s, shown = here;
-        else listAlone(it, of, p, k, s, (of & kParts) != 0u, here);
+        const float strength = !sure ? bent : k == 0u && line ? max(bent, float(gApart.load())) : max(bent, 24.0);
+        list(of, p, k, s, (of & kParts) != 0u || (k == 0u && line), here, strength);
     }
-    if (first.is) gCode.min(first.code);
-    GroupMemoryBarrierWithGroupSync();
-    const bool together = first.is && first.code == gCode.load();
-    if (together) gBent[i / 32u].or(1u << (i & 31u)), gHow[first.how / 16u].add(1u);
-    GroupMemoryBarrierWithGroupSync();
-    const uint2 bits = uint2(gBent[0].load(), gBent[1].load());
-    if (all(bits == 0u)) return;
-    if (i == 0u) gPlace = ((Atomic<uint>*)(bentCounts() + gCode.load()))->add(countbits(bits.x) + countbits(bits.y));
-    if (i < kStrengths && gHow[i].load() != 0u) ((Atomic<uint>*)(howCounts(gCode.load()) + i))->add(gHow[i].load());
-    GroupMemoryBarrierWithGroupSync();
-    const uint before = countbits(bits.x & (i < 32u ? (1u << i) - 1u : ~0u)) + (i < 32u ? 0u : countbits(bits.y & ((1u << (i - 32u)) - 1u)));
-    if (together) list(first, gPlace + before, word, p, 0u, own, line, shown);
-    else if (first.is) listAlone(first, word, p, 0u, own, line, shown);
 }

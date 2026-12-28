@@ -6,7 +6,6 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -141,7 +140,7 @@ struct BendPush {
   Bytes k, s, more;
 };
 static_assert(sizeof(BendPush) == view3d::shaders::push::bends::g::size && sizeof(BendPush) <= gpu::kPushBytes);
-constexpr U kAgainPlaces = 16, kAgainWords = 3, kAgainRun = 16, kLooksTwice = 1, kLooksAll = 2, kFewPlaces = 4, kBounded = 8, kStrengths = 13;  // material_points.slang's
+constexpr U kAgainPlaces = 16, kAgainWords = 3, kAgainRun = 32, kLooksTwice = 1, kLooksAll = 2, kFewPlaces = 4, kBounded = 8, kThrifty = 16, kStrengths = 13;  // material_points.slang's
 // copied_materials.slang's.
 struct CopiedPush {
   Bytes copies, places, looks, tables, worn;
@@ -152,9 +151,10 @@ constexpr U kPickAcross = 1024;  // csPick's groups
 constexpr Bytes kEdgesPs = 500'000'000;  // what a film's places aside may take in a view, by their shaders' prices, however little is seen of those
 constexpr U kTables = 8;  // the words of Tables before its codes
 // After the counts of runs, one for each code. After all of these how many points the list of each code has,
-// and then how many of each are asked again, how many it was that bend, and how many of those by how strongly (kStrengths).
+// and then how many of each are asked again at four places or more, how many it was that bend, how many are asked at two, how many runs there are of
+// both, and how many of those that bend by how strongly (kStrengths).
 enum Told : U { RestNeeded, RunRoom, RestRoom, PlacesNeeded, PlacesRoom, FurtherNeeded, FurtherRoom, ListRoom, AgainRoom, kTold };
-constexpr U kEachCode = 4 + kStrengths;  // words
+constexpr U kEachCode = 6 + kStrengths;  // words
 // Of a blurred frame's painted surfaces what each lamp's share goes through meanwhile: arriving.slang's ShareChanges, a table that the
 // passes write which gather their light; and further records for the points at which it matters, after all the points.
 constexpr U kFurtherStride = 28;  // words
@@ -352,7 +352,7 @@ Layout layout(const FrameData& d, Bytes pixels, U places, Bytes blocks, Bytes ru
     l.codes.push_back({told(row_of(d, k)), shift, k * l.run_room, l.slab_count});
     l.slab_count += U((runs + (Bytes(1) << shift) - 1) >> shift);
   }
-  l.again_room = U(again), l.again_run_room = U((again + kAgainRun - 1) / kAgainRun);
+  l.again_room = U(again), l.again_run_room = U((again + kAgainRun - 1) / kAgainRun + 1);  // the last run of those with two places, and that of the others
   for (U k = 0; k < codes && again; ++k) {
     U shift = least_shift(l.again_run_room, codes);
     const Bytes run_ps = kAgainPlaces * kAgainRun * point_ps(d, k, cls);
@@ -388,7 +388,7 @@ Layout layout(const FrameData& d, Bytes pixels, U places, Bytes blocks, Bytes ru
   l.lists = l.points + blocks * block_words(lit) * sizeof(U);
   l.further = l.lists + codes * list_room * sizeof(U);
   l.again = l.further + further * kFurtherStride * sizeof(U);
-  l.again_runs = l.again + 2 * kAgainWords * codes * again * sizeof(U);  // those that are asked, and before that all that bend
+  l.again_runs = l.again + 2 * kAgainWords * codes * (again + kAgainRun) * sizeof(U);  // those that are asked, and before that all that bend
   return l;
 }
 template <class Context>
@@ -414,7 +414,7 @@ Bytes stated_room(const SizeContext& c) {
 
 // What askedPlace of material_points.slang finds, and the first of it that is clear before anybody writes.
 constexpr Bytes asked_cleared(Bytes width, Bytes height) { return 2 * width * height * sizeof(U); }
-constexpr Bytes asked_bytes(Bytes width, Bytes height, Bytes rest) { return (3 * width * height + 7 * ((width + 7) / 8 * ((height + 7) / 8)) + rest) * sizeof(U); }
+constexpr Bytes asked_bytes(Bytes width, Bytes height, Bytes rest) { return (3 * width * height + 2 * ((width + 7) / 8 * ((height + 7) / 8)) + rest) * sizeof(U); }
 
 // Points of one shader that are asked again, of any: along the edges in a material, at a guess at first. 0 where none is.
 Bytes again_points(const SizeContext& c, const FrameData& d) {
@@ -480,7 +480,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   // room is as large, so there is a bound on them all: what is past it lies in the pool, in runs of the group that found it.
   const Bytes list_room = listed ? 1 : std::max<Bytes>(std::min(most_listed(pixels, d.codes().size()), c.learned[3].value_or(pixels <= 1u << 20 ? pixels : pixels / 8)), 1);
   const Bytes again = again_points(c, d);
-  if (blocks * kBlockWords + d.codes().size() * (list_room + 2 * kAgainWords * again) + further * kFurtherStride > UINT32_MAX) {
+  if (blocks * kBlockWords + d.codes().size() * (list_room + 2 * kAgainWords * (again + kAgainRun)) + further * kFurtherStride > UINT32_MAX) {
     s.error = "the points of a view's surfaces that wear shaders exceed what is numbered";
     return s;
   }
@@ -851,12 +851,11 @@ struct Impl {
 /// Marks of one light each (kStatesPlace) are wider than a pixel, or are so many that no line of theirs stands alone: in a film the second place
 /// changed nothing that is seen of three scenes painted with them, and took 1.7 to 4 ms of each frame.
 /// `each_ps`: what the shader says that a point of it costs. In a film one that is dearer than kDearPs goes without the second place, which half of
-/// its first answers would cost again: what they buy at the places that bend is worth more. And one past kDearestPs, an open sea, is asked
-/// once, as kOnce says.
-constexpr U kOnce = ~0u;
+/// its first answers would cost again: what they buy at the places that bend is worth more. And one past kDearestPs, an open sea, has an eighth
+/// as many places: its hardest edges alone.
 U asking_of(const Impl& im, U told, Bytes each_ps) {
   if ((im.asking & kLooksAll) == 0) {
-    if (each_ps > kDearestPs) return kOnce;
+    if (each_ps > kDearestPs) return kBounded | kThrifty;
     if (told & eval::kStatesPlace) return kFewPlaces | kBounded;
     if (each_ps > kDearPs) return im.asking & ~kLooksTwice;
   }
@@ -943,9 +942,7 @@ void record(RecordContext& c, const Impl& im) {
   if (!e) return;
   const Bytes work = e->address(c.uses[0][0]);
   const auto reported = [&] { return e->address(c.uses.back().at(0)); };
-  // Where each of the frame's shaders is asked once, nobody has said what bends could be.
-  const auto again = [&](U code) { return l.twice[code].count && asking_of(im, told(row_of(d, code)), point_ps(d, code, gpu::DeviceClass::VulkanCore)) != kOnce; };
-  if ((at == Bend || at == Pick || at == Repeat) && std::ranges::none_of(std::views::iota(U(0), U(l.twice.size())), again)) return e->end();
+  if ((at == Bend || at == Pick || at == Repeat) && !l.again_slab_count) return e->end();
   const auto address_of = [&](SlotRef slot) {
     const auto at = std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot);
     if (at == c.tmpl.uses.end()) throw std::logic_error("undeclared input of the material's place table");
@@ -1110,7 +1107,7 @@ void record(RecordContext& c, const Impl& im) {
     for (U& code = push.origin[0]; code < l.codes.size(); ++code) {
       push.asking = asking_of(im, told(row_of(d, code)), point_ps(d, code, gpu::DeviceClass::VulkanCore));
       push.origin[1] = U(std::min<Bytes>(kEdgesPs / (l.codes.size() * point_ps(d, code, im.cls)), 1u << 30));
-      if (again(code)) e->dispatch(c.pipelines[CsPick], &push, sizeof push, std::min((l.again_room + 63) / 64, kPickAcross), (l.again_room + 64 * kPickAcross - 1) / (64 * kPickAcross));
+      if (l.twice[code].count) e->dispatch(c.pipelines[CsPick], &push, sizeof push, std::min((l.again_room + 63) / 64, kPickAcross), (l.again_room + 64 * kPickAcross - 1) / (64 * kPickAcross));
     }
   } else {
     // Of the points of each slab, or where they are asked again of each slab of those.
@@ -1138,7 +1135,7 @@ void record(RecordContext& c, const Impl& im) {
       const Bytes record = slab * sizeof(Slab);
       const Bytes runs = repeats ? work + l.again_runs + (l.twice[code].runs + ((slab - l.twice[code].slabs) << l.twice[code].shift)) * sizeof(Run) : work + l.runs + (of.runs + ((slab - of.slabs) << of.shift)) * sizeof(Run);
       const U asking = asking_of(im, of.reads, point_ps(d, code, gpu::DeviceClass::VulkanCore));
-      const Bytes asked = repeats || l.twice.empty() || !l.twice[code].count || asking == kOnce ? 0 : address_of(SlotRef::own(Asked));  // 0: nobody reads what it answers, nor asks it again
+      const Bytes asked = repeats || l.twice.empty() || !l.twice[code].count ? 0 : address_of(SlotRef::own(Asked));  // 0: nobody reads what it answers, nor asks it again
       // The kernel that can ask a second place only where one is asked.
       const bool alone = !repeats && im.first[std::size_t(place)] >= 0 && (!asked || !(asking & kLooksTwice));
       gpu::Pipeline* const pipeline = c.pipelines[std::size_t((alone ? im.first : im.pipeline)[std::size_t(place)])];
@@ -1380,7 +1377,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package,
       const Bytes marks = publish ? places_bytes(stated_room(c)) : 8;
       const Bytes light = publish ? shadows::placed::groups(*data_of(c.frame).view().source->scene3) * shadows::placed::shares_bytes(stated_room(c)) : 8;
       return std::vector<std::vector<Bytes>>{listed ? std::vector<Bytes>{Bytes(c.width) * c.height * sizeof(U), rest_room(c) * 16, rest_room(c) * 16, marks, light}
-                                                     : std::vector<Bytes>{0, (rest_room(c) + 2 * codes * again_points(c, data_of(c.frame))) * 16, marks, light}};  // and two for each point asked again (packedPair)
+                                                     : std::vector<Bytes>{0, (rest_room(c) + 2 * codes * (again_points(c, data_of(c.frame)) + kAgainRun)) * 16, marks, light}};  // and two for each point asked again (packedPair)
     };
     x.sizes = [](const SizeContext& c) { return sizes(c, cls); };
     x.fits = [](const FitContext& c) { return fits(c, cls); };

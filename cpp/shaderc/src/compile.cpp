@@ -719,7 +719,7 @@ class Job {
     if (block.surface && m && !(out_->reads & kAskedOnce)) first();
   }
 
-  /// A kernel for the first answers alone, beside the one for all places that a point may be asked at (wrapper.cpp's first_surface).
+  /// A kernel for the first answers alone, beside the one for all places that a point may be asked at (`alone` of wrapper.cpp's shipped_surface).
   void first() {
     const auto shipping = linked_far(Of::First);
     if (!shipping) return;
