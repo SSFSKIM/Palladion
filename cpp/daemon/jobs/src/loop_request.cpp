@@ -148,6 +148,15 @@ bool loop_draws_materials() {
   }
 }
 
+bool loop_bends_light() {
+  try {
+    const auto& device = *loop_gpu().device;
+    return device.deviceClass() == gpu::DeviceClass::VulkanCore && device.facts().rays.enabled;  // as source::make_registry has the kind
+  } catch (const JobError&) {
+    return false;
+  }
+}
+
 namespace {
 
 // The request's 2D function, by its name in make_registry's Parts.

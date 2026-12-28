@@ -224,6 +224,8 @@ const char* name(Mutation m) {
     case Mutation::LeftOutStays: return "left-out-stays";
     case Mutation::PackedAgain: return "packed-again";
     case Mutation::AfterOneClean: return "after-one-clean";
+    case Mutation::RetryForNewSizeCounted: return "retry-for-new-size-counted";
+    case Mutation::RetryNeverCounted: return "retry-never-counted";
     case Mutation::RejectedReadAgain: return "rejected-read-again";
     case Mutation::LostTeachesAlone: return "lost-teaches-alone";
     case Mutation::LostCommits: return "lost-commits";
@@ -3857,6 +3859,7 @@ void Core::onSegmentDone(const Event& e) {
   u.errors += e.errors;
   u.retry |= e.retry && !(config_.mutation == Mutation::IgnoreRetry && !u.spec.producer);
   u.reject |= e.reject;
+  u.anew |= e.anew;
   u.demand = std::max(u.demand, e.demand);
   if (e.reject) learnHeld(*a, u);
   if (e.holdRefused) u.holdRefused = e.text.empty() ? "a readback hold was refused" : e.text;
@@ -4063,7 +4066,9 @@ void Core::judge(Attempt& a) {
       return;
     }
   if (retry || reject) {
-    if (++a.retries > config_.retryLimit * streams_[a.stream].positions[a.pos].pictures) {
+    const bool anew = config_.mutation == Mutation::RetryNeverCounted ||
+                      (std::ranges::any_of(r.units, &Unit::anew) && config_.mutation != Mutation::RetryForNewSizeCounted);
+    if (!anew && ++a.retries > config_.retryLimit * streams_[a.stream].positions[a.pos].pictures) {
       failJob(a, Failure::RetryLimit, "a frame retried past its bound");
       return;
     }
@@ -6565,7 +6570,8 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
         h(std::uint64_t(u.wait) | u.admitted << 8 | u.grownOk << 9 | u.roomSeen << 10 | u.prepared << 11 |
           u.preparing << 12 | u.recording << 13 | u.recorded << 14 | u.recLive << 15 | u.submitting << 16 |
           u.submitted << 17 | u.done << 18 | u.dropped << 19 | u.retry << 20 | u.reject << 21 | u.trustAsked << 22 |
-          u.trusted << 23 | std::uint64_t(u.growDone ? 1 + *u.growDone : 0) << 24 | std::uint64_t(u.outcome) << 28);
+          u.trusted << 23 | std::uint64_t(u.growDone ? 1 + *u.growDone : 0) << 24 | std::uint64_t(u.outcome) << 28 |
+          std::uint64_t(u.anew) << 32);
         if (!u.holdRefused.empty()) h(0x105e0000ull);
         if (u.early) h(0x106e0000ull);
         if (u.noLoanAsked && !u.admitted) h(0x105f0000ull);  // from the admission on, its frame's (above)

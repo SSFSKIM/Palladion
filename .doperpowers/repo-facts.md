@@ -526,7 +526,9 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
      The head of landings writes on the same pull request what paid it: the run, its commit and its result.
 5. Documents go to `main` directly under the same lock, always with `-k` (without it the
    lock file is unlinked on exit and the next two writers lock different files):
-   `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
+   `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`;
+   on Linux `flock -w 300` in place of `lockf -k -t 300`. The lock holds within one machine's clone. Between machines
+   git decides: a push that comes second is refused, so rebase on `origin/main` and push again.
 
 ## The L4 on demand
 

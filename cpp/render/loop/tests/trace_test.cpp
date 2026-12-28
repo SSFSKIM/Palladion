@@ -3554,6 +3554,32 @@ TEST(TraceLoop, ASceneIsSizedForItselfAlone) {
   for (const ShotRig::Made& x : job(w, 8, "light")) EXPECT_EQ(x.charge, light);
 }
 
+// A small picture of a scene, as the one its light is measured in, after a large one: the sizes that its first frame would
+// find too small are known from the large one's, and it is drawn once. Of another scene it is drawn again.
+TEST(TraceLoop, ASmallerPictureIsSizedByTheLargerOne) {
+  ShotRig w;
+  const auto draws = [&](JobId id, std::uint32_t side, std::uint32_t used, const char* scene) {
+    w.r.gpu->decide = [&w, id, used](const std::vector<SubmittedSegment>&) {
+      Decision d;
+      d.used = used;
+      std::lock_guard l(w.m);
+      if (!w.asked.empty()) d.held = std::uint32_t(std::min(w.asked.back().nodes.value_or(1024), w.asked.back().store.value_or(1024)));
+      return d;
+    };
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, id, Class::Edit, side, 1, 1, sink);
+    const auto source = std::make_shared<ShotSource>(w.r, *j.preset, 4, 1, named(scene), kMoving);
+    source->sizedAs = named(scene);
+    j.source = source;
+    w.r.engine->add(std::move(j));
+    w.delivered(id, *sink, 1);
+    return w.of(id).size();
+  };
+  EXPECT_EQ(draws(1, 128, 400'000, "lit"), 2u);
+  EXPECT_EQ(draws(2, 64, 180'000, "lit"), 1u);
+  EXPECT_EQ(draws(3, 64, 180'000, "another"), 2u);
+}
+
 // A film: a heavy shot, a passage to a light one, the light one, and the heavy one again, whose frames of another place are
 // sized as the first ones were. Only the first frame of the heavy shot and of the light one is drawn twice, and none of the
 // passage, which starts from the size of the heavy shot before it. The light frames take the
@@ -5581,8 +5607,8 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
   }
 }
 
-// A frame may be drawn again once for each of its stages, eight times (Config::retryLimit). One that shows another frame has
-// that one's stages too, so twice as often, and one that never fits ends by name then.
+// A frame may be drawn again once for each of its sizes, and eight times for those it had asked for (Config::retryLimit), here
+// all of one. One that shows another frame has that one's sizes too, so twice as often, and one that never fits ends by name then.
 TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
   struct Showing : JobSource {
     std::shared_ptr<ShotSource> of;
@@ -5594,7 +5620,7 @@ TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
     }
   };
   struct Case { std::size_t pictures; std::uint32_t short_of, draws; Failure end; };
-  for (const auto [pictures, short_of, drawn, end] : {Case{1, 11, 9, Failure::RetryLimit}, Case{2, 11, 12, Failure::None}, Case{2, UINT32_MAX, 17, Failure::RetryLimit}}) {
+  for (const auto [pictures, short_of, drawn, end] : {Case{1, 9, 10, Failure::None}, Case{1, 11, 10, Failure::RetryLimit}, Case{2, 11, 12, Failure::None}, Case{2, UINT32_MAX, 18, Failure::RetryLimit}}) {
     SCOPED_TRACE(testing::Message() << pictures << " frames, too small " << short_of << " times");
     std::atomic<std::uint32_t> draws{0};
     ShotRig w;
