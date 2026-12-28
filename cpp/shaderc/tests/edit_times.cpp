@@ -1,5 +1,5 @@
 // Where the time of one edit of a shader goes, stage by stage: `edit-times [runs] [--metal] [--only <words of a name>] [--file <path> <type>
-// <kind>]`, where nothing else runs (`devcloud run --alone`). For each shader of edits.h, or the one file, medians in ms of runs that
+// <kind>] [--keep <folder for the SPIR-V>]`, where nothing else runs (`devcloud run --alone`). For each shader of edits.h, or the one file, medians in ms of runs that
 // each have another number in the text: what whoever waits sees (wall) and what the processor spent on it, and below that the stages, which
 // lie side by side where each is a process of its own; with --metal, when Metal's text has come, which a package that is kept waits for. `first`: the wall of a run before those, with no engine's part kept yet (shells.h), as
 // one that follows a change of what the shader reads of its point has it. By hand, in no gate; shaderc_test's bounds stand in its place there.
@@ -37,7 +37,7 @@ struct Stage {
 int main(int argc, char** argv) {
   int runs = 9;
   bool metal = false;
-  std::string only, text;
+  std::string only, text, keep;
   std::vector<edits::Sample> all = edits::samples();
   const std::map<std::string, bool wire::CompileT::*> kinds = {{"effect", nullptr}, {"texel", &wire::CompileT::texel}, {"paint", &wire::CompileT::paint}, {"material", &wire::CompileT::material}, {"matter", &wire::CompileT::matter}, {"space", &wire::CompileT::space}};
   std::string type = "E";
@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
     const std::string a = argv[i];
     if (a == "--metal") metal = true;
     else if (a == "--only" && i + 1 < argc) only = argv[++i];
+    else if (a == "--keep" && i + 1 < argc) keep = argv[++i];
     else if (a == "--file" && i + 3 < argc && kinds.contains(argv[i + 3])) {
       std::ifstream in(argv[i + 1]);
       text.assign(std::istreambuf_iterator<char>(in), {});
@@ -53,7 +54,7 @@ int main(int argc, char** argv) {
       all = {{argv[i + 1], text.c_str(), kinds.at(argv[i + 3])}};
       i += 3;
     } else if (std::atoi(a.c_str()) > 0) runs = std::atoi(a.c_str());
-    else return std::fprintf(stderr, "edit-times [runs] [--metal] [--only <words>] [--file <path> <type> effect|texel|paint|material|matter|space]\n"), 2;
+    else return std::fprintf(stderr, "edit-times [runs] [--metal] [--only <words>] [--keep <folder>] [--file <path> <type> effect|texel|paint|material|matter|space]\n"), 2;
   }
   // Kept here alone, so that the first of each finds nothing.
   char kept[] = "/tmp/edit-times.XXXXXX";
@@ -98,6 +99,11 @@ int main(int argc, char** argv) {
           for (const auto& m : c->checked->messages) std::printf("  tried: %s:%u: %s\n", m->file.c_str(), m->line, m->text.c_str());
       }
       (k < 0 ? made_first : made) = edits::made(*r->compiled);
+      if (!keep.empty())
+        for (const auto& c : r->compiled->codes) {
+          const std::string of = c->kernel.empty() ? r->compiled->kernel : c->kernel;
+          std::ofstream(keep + "/" + type + "." + of + ".spv", std::ios::binary).write(reinterpret_cast<const char*>(c->code.data()), std::streamsize(c->code.size()));
+        }
       if (k < 0) {
         first = done - began, trial.clear();
         continue;
