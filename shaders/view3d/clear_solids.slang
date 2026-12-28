@@ -53,7 +53,7 @@ struct Solid {  // what the CPU knows of one
     float ior, depth;  // the length after which white light has the solid's colour
     uint rank;         // where several hold a place the one of the highest counts: the smaller one
     float middle[3], by[3];  // rays meet it drawn in about there by so much (Solids::One::drawn)
-    uint pad;
+    uint round;        // with whose rays from a lamp its light goes (thrown.slang): its own, or those of the one that it stands in
 };
 // A point of a solid's own space as rays meet it.
 float3 drawnIn(uint which, float3 p) {
@@ -68,7 +68,7 @@ struct Body {
     float3 absorbs;
     float ior;
     float width;       // of its faces' lobe, GGX's alpha; 0: polished
-    uint rank, draw, pad;
+    uint rank, draw, round;
 };
 // A lamp and a solid that stands in its light: rays go from the one to the disc that the other fills as the lamp sees it.
 struct Pair {
@@ -108,7 +108,7 @@ void csBodies(uint3 t : SV_DispatchThreadID) {
     o.vertices = mesh.vertices, o.indices = mesh.indices + chunk.indices;
     o.absorbs = -log(clamp(look.base.rgb, 1e-4, 1.0)) / max(s.depth, 1e-9);
     const float width = look.emission.w * look.emission.w;
-    o.ior = s.ior, o.width = width <= kPolished ? 0.0 : width, o.rank = s.rank, o.draw = s.draw, o.pad = 0u;
+    o.ior = s.ior, o.width = width <= kPolished ? 0.0 : width, o.rank = s.rank, o.draw = s.draw, o.round = s.round;
     g.bodies[t.x] = o;
 }
 

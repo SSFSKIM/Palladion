@@ -29,12 +29,14 @@ Places places(const view3d::FrameData& view, const Solids& s) {
 }
 
 std::size_t most_pairs(const view3d::FrameData& view, const Solids& s) { return s.all.size() * view3d::casting_lamps(*view.source->scene3).size(); }
-std::vector<Pair> pairs_of(const void* frame, U step) {
+std::vector<Pair> pairs_of(const void* frame, U step, std::vector<U>* round) {
   const auto& view = *context(frame).producers.view;
   const auto& s = *view.source->scene3;
   struct Stands {
     U which, draw;
     regions::Box box;
+    float share;
+    std::vector<U> lamps{};
   };
   std::vector<Stands> all;
   U which = 0;
@@ -47,33 +49,41 @@ std::vector<Pair> pairs_of(const void* frame, U step) {
     if (!w.casts_shadows || (!mesh && (!w.shape || w.shape->skinned()))) continue;  // how large a formula's surface is only the GPU knows
     const scene::Mat4 m = scene::seen_from(w.model[w.model.size() == 1 ? 0 : step], s.origin);
     const regions::Box own = mesh ? view.mesh(one.draw).bounds : regions::Box{{w.shape->low[0], w.shape->low[1], w.shape->low[2]}, {w.shape->high[0], w.shape->high[1], w.shape->high[2]}};
-    Stands o{at, one.draw, {{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}}};
+    Stands o{at, one.draw, {{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}}, w.material.base_color[3]};
     for (U corner = 0; corner < 8; ++corner)
       for (std::size_t c = 0; c < 3; ++c) {
         float x = m[12 + c];
         for (std::size_t k = 0; k < 3; ++k) x += m[4 * k + c] * (corner >> k & 1 ? own.hi : own.lo)[k];
         o.box.lo[c] = std::min(o.box.lo[c], x), o.box.hi[c] = std::max(o.box.hi[c], x);
       }
-    all.push_back(o);
+    for (const U lamp : view3d::casting_lamps(s))
+      if ((s.lamps_of.empty() || (s.lamps_at(one.draw).casts >> lamp & 1)) && !std::ranges::binary_search(s.lamps[lamp].stands_in, one.draw)) o.lamps.push_back(lamp);
+    all.push_back(std::move(o));
+  }
+  if (round) {
+    round->resize(which);
+    for (U k = 0; k < which; ++k) (*round)[k] = k;
   }
   std::vector<Pair> out;
   for (const Stands& a : all) {
-    // What stands wholly in another meets no ray of a lamp's first.
-    const auto within = [&](const Stands& b) {
+    // The rays about a solid go by all that stands in its box too, of whose light as much is stopped: the water in a bowl.
+    const auto within = [](const Stands& a, const Stands& b) {
       for (std::size_t c = 0; c < 3; ++c)
         if (!(a.box.lo[c] > b.box.lo[c] && a.box.hi[c] < b.box.hi[c])) return false;
-      return true;
+      return a.share == b.share && a.lamps == b.lamps;
     };
-    if (std::ranges::any_of(all, [&](const Stands& b) { return &b != &a && within(b); })) continue;
-    Pair p{{}, 0, a.which, 0, s.draw(a.draw).material.base_color[3], 0};
+    const Stands* outer = nullptr;
+    for (const Stands& b : all)
+      if (within(a, b) && (!outer || within(*outer, b))) outer = &b;
+    if (outer) {
+      if (round) (*round)[a.which] = outer->which;
+      continue;
+    }
+    Pair p{{}, 0, a.which, 0, a.share, 0};
     for (std::size_t c = 0; c < 3; ++c) p.middle[c] = (a.box.lo[c] + a.box.hi[c]) / 2, p.radius += (a.box.hi[c] - a.box.lo[c]) * (a.box.hi[c] - a.box.lo[c]) / 4;
     p.radius = std::sqrt(p.radius);
     if (!(p.radius > 0)) continue;
-    for (const U lamp : view3d::casting_lamps(s)) {
-      if (!s.lamps_of.empty() && !(s.lamps_at(a.draw).casts >> lamp & 1)) continue;
-      if (std::ranges::binary_search(s.lamps[lamp].stands_in, a.draw)) continue;
-      p.lamp = lamp, out.push_back(p);
-    }
+    for (const U lamp : a.lamps) p.lamp = lamp, out.push_back(p);
   }
   return out;
 }
@@ -104,9 +114,11 @@ void put_frame(const void* frame, ClearFrame f, U step, U light, U width, std::b
   std::vector<U> of(s.draw_count);
   std::vector<Solid> bodies;
   const auto& ids = view.triangle_ids();
+  std::vector<U> round;
+  pairs_of(frame, step, &round);
   for (const Solids::One& one : solids.all) {
     if (one.draw >= ids.first.size() || !ids.first[one.draw]) continue;  // no triangle
-    bodies.push_back({one.draw, view.index_count(one.draw) / 3, one.ior, one.depth, one.rank, {}, {}, 0});
+    bodies.push_back({one.draw, view.index_count(one.draw) / 3, one.ior, one.depth, one.rank, {}, {}, round.at(bodies.size())});
     std::ranges::copy(one.drawn.middle, bodies.back().middle), std::ranges::copy(one.drawn.by, bodies.back().by);
     of.at(one.draw) = U(bodies.size());
   }

@@ -287,6 +287,29 @@ TEST(ClearGpu, WhatFadesLetsALampBy) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Water in an open cup gets the lamp's light from above, though it stands wholly in the cup's box: what it throws is what it throws where it
+// stands a hair over the rim.
+TEST(ClearGpu, WaterInACupThrowsItsLightToo) {
+  PLD_CLEAR_OPEN(dev);
+  const auto filled = [&](double top) {
+    Still s;
+    s.sky({.1, .1, .1}, {.1, .1, .1}, {.1, .1, .1}, 0);
+    const auto lamp = s.light(0, S::LightKind::Rectangle);
+    s.pkg->composition->nodes[lamp]->kind.AsLight()->width = s.pkg->composition->nodes[lamp]->kind.AsLight()->height = .5;
+    s.base(lamp, P::Translation, constant({0, 5, .5})), s.base(lamp, P::Power, constant({200})), s.base(lamp, P::Rotation, constant({-std::sqrt(.5), 0, 0, std::sqrt(.5)}));  // it looks down
+    s.block({0, -1.1, 0}, {8, .5, 8}, {{.75, .72, .68}, 0, 1, {}, {}});
+    s.turned({{{0, -.5}, {.5, -.5}}, {{.5, -.5}, {.5, .5}}, {{.5, .5}, {.45, .5}}, {{.45, .5}, {.45, -.45}}, {{.45, -.45}, {0, -.45}}}, 64, {0, .3, .5}, {1.6, .5, 1.6}, clear(1.5));
+    if (top > 0) s.turned({{{0, -.46}, {.46, -.46}}, {{.46, -.46}, {.46, top}}, {{.46, top}, {0, top}}}, 64, {0, .3, .5}, {1.6, .5, 1.6}, clear(1.33));
+    return picture(*dev, std::move(s));
+  };
+  const auto thrown = [](U x, U y) { return y > kHigh * 2 / 3 && x > kWide / 4 && x < kWide * 3 / 4; };
+  const Picture over = filled(.503);
+  const Off in = off(filled(.497), over, thrown);
+  say("water below the rim against over it", in);
+  EXPECT_LT(in.patch, 1);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // The camera sees the sky's picture through what neither bends nor swallows as it is without that.
 TEST(ClearGpu, ASkysPictureIsSeenThroughClearThings) {
   PLD_CLEAR_OPEN(dev);

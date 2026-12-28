@@ -162,7 +162,9 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     const float3 at = from + way * h.far;
     o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way, specularOf(d));
     o.shut = d.params.z;
-    const float3 large = abs(at);
+    // Off the face by more than a ray can miss it: that goes by how far its corners are, and not by where on it the ray came. A table a metre wide would
+    // else shade itself here and there.
+    const float3 p0 = place.point(c.pa), large = max(max(abs(p0), abs(p0 + b)), max(abs(p0 + e), abs(at)));
     o.from = at + o.flat * (8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, h.far)) + 1e-5 * h.far);
     return o;
 }
