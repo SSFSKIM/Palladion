@@ -12,6 +12,8 @@
 #include <cstdlib>
 #include <ctime>
 #include <mutex>
+#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -108,6 +110,15 @@ class At {
   std::uint32_t was_;
   const char* phase_;
 };
+
+// A name made at run time, kept for good. Nothing while the probes are off.
+inline const char* named(const char* what, const std::string& of) {
+  if (!on.load(std::memory_order_relaxed)) return what;
+  static std::mutex m;
+  static std::set<std::string> all;
+  std::lock_guard l(m);
+  return all.insert(std::string(what) + " " + of).first->c_str();
+}
 
 inline std::vector<Row> take() {
   std::lock_guard l(rows_m);

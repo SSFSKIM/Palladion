@@ -675,8 +675,12 @@ class Engine::Resolver final : public graph::Resolver {
     if (s.acquire) {
       const auto lin = e_.productLineage_.find(k);
       if (e_.productProbe_) e_.productProbe_->before(k);
+      bool texture = false;
+      for (const auto& c : r.components) texture |= c.kind == gpu::SlotKind::Texture;
+      graph::probe::Span making(graph::probe::named(texture ? "make textures" : "make bytes", r.label.substr(0, r.label.find('@')) + " " + std::to_string(productCharge(r.components) >> 10) + "K"));
       auto p = e_.dev_.product(e_.dev_.derivedBudget(), r.components, r.label,
                                lin != e_.productLineage_.end() ? lin->second : gpu::Lineage{});
+      making.end();
       if (p->state() == gpu::ProductState::Refused) {
         const auto why = p->refused();
         const auto ticket = why.ticket();
@@ -2199,6 +2203,7 @@ Engine::Over Engine::takeOver() {
 }
 
 void Engine::destroy(Over over) {
+  const graph::probe::Span probed("destroy");
   const std::size_t n = over.size();
   std::vector<JobId> jobs;  // one entry a thing that was a job's
   for (const auto& a : over.attempts) jobs.push_back(a->job);
@@ -3716,7 +3721,8 @@ void Engine::doRecord(const Effect& e) {
     std::optional<Event> fail;
     std::string holdRefused;
     if (c.outcome == gpu::Outcome::Completed) {
-      graph::judge(*tr->inst, tr->unit, ev.segment(), *raw, so.verdict);
+      static const bool believed = std::getenv("PLD_BELIEVE") != nullptr;  // on the trace device, where no kernel ran
+      if (!believed) graph::judge(*tr->inst, tr->unit, ev.segment(), *raw, so.verdict);
       for (const auto& [capacity, need] : so.verdict.needs)
         sizes->needed(sizedAs, tr->job, tr->inst->capacities[capacity], need);
       if (auto rows = rowsOf(*tr->inst, tr->unit, ev.segment(), *raw)) {

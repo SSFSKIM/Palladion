@@ -386,7 +386,7 @@ static std::vector<float> points_of(const exprnodes::Package& formulas, const sc
 
 OverlayStores OverlayStores::make() {
   return {std::make_shared<coverage2d::OutlineStore>(), std::make_shared<coverage2d::bin::PathStore>(),
-          std::make_shared<coverage2d::SoftStore>(), std::make_shared<coverage2d::LayerStore>(), std::make_shared<cuts::Faced>(), nullptr, std::make_shared<graph::PlanMemo>(kPlansKept)};
+          std::make_shared<coverage2d::SoftStore>(), std::make_shared<coverage2d::LayerStore>(), std::make_shared<cuts::Faced>(), nullptr, std::getenv("PLD_OWN_MEMO") ? nullptr : std::make_shared<graph::PlanMemo>(kPlansKept)};
 }
 
 std::size_t OverlayStores::bytes() const { return outlines->bytes() + paths->bytes() + soft->bytes() + soft->images().bytes() + cuts->bytes(); }

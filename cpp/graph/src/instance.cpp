@@ -997,7 +997,7 @@ class Build {
                         " (Fragment::row_quantum), so no band or dispatch of it could start and end on the quantum");
     // The learned values are read whether or not the work has a `sizes` callback: the terminal check below needs them.
     const SizeContext sc = size_context(w, l, dm, caps);
-    probe::Span sizes("inst: sizes");
+    probe::Span sizes(probe::named("sizes", ctx_.plan->nodes[w.node].shape.kind));
     w.sizes = w.exec->sizes ? w.exec->sizes(sc) : Sizes{};
     sizes.end();
     if (!w.sizes.error.empty())
@@ -1346,7 +1346,10 @@ class Build {
     for (const Fragment* f : {&plain, with_ids, published}) {
       if (!f) continue;
       const FitContext c{nodes, *f, w, h, frame, bound_ps_, ceiling_ps_, by_rows(x, node)};
-      if (x.fits(c) && !c.misfit.defect) continue;
+      probe::Span fits(probe::named("fits", ctx_.plan->nodes[node].shape.kind));
+      const bool fit = x.fits(c);
+      fits.end();
+      if (fit && !c.misfit.defect) continue;
       if (c.misfit.text.empty())
         c.misfit = {"its fit check (Executable::fits) says it does not fit and names no figure and limit (FitContext::within), "
                     "which a refusal would have to give", ~0u, 0, 0, true};
@@ -1555,6 +1558,7 @@ class Build {
     if (d.w.exec->outputs) {
       std::vector<std::optional<std::uint64_t>> l;
       std::vector<std::uint8_t> dm;
+      const probe::Span outputs(probe::named("outputs", pn.shape.kind));
       d.outputs = d.w.exec->outputs(size_context(d.w, l, dm, d.caps));
     }
     for (const std::optional<std::uint32_t>& q : {pn.main, pn.ids})
@@ -1892,7 +1896,9 @@ class Build {
     for (const std::uint32_t in : names) req.names.push_back(I_.answers[in].product);
     if (elidable_[q] && !(I_.only && std::ranges::find(*I_.only, q) != I_.only->end()))
       if (std::string e = would_elide(q, req.elidable); !e.empty()) return e;
+    probe::Span resolving("resolve");
     Resolution r = ctx_.resolver->resolve(req);
+    resolving.end();
     if (r.answer != Answer::Keep && !r.product) return who(pp.node) + ": the resolver answered " + name(r.answer) + " with no product";
     if (no_reuse_ && r.answer != Answer::Keep)
       return who(pp.node) + ": the resolver answered " + name(r.answer) + " under no_reuse, which produces and keeps every product";
@@ -4354,7 +4360,10 @@ class Build {
     std::vector<std::uint8_t> dm;
     const SizeContext sc = size_context(W, l, dm, caps);
     for (std::size_t k = 0; k < g.products.size(); ++k)
-      if (!I_.works[g.producers[k]].ids) g.stated[k] = W.exec->input_region(sc, g.port, g.elements[k]);
+      if (!I_.works[g.producers[k]].ids) {
+        const probe::Span region("region");
+        g.stated[k] = W.exec->input_region(sc, g.port, g.elements[k]);
+      }
     return g.stated;
   }
 
@@ -5003,7 +5012,10 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
     for (std::uint32_t t = 0; t < stream.size(); ++t)
       if (auto it = regions.find({w, t}); it != regions.end()) stream[t] = it->second;
     CpuContext cc{work.nodes, work.sizes, stream, work.frame, work.width, work.height};
-    work.exec->cpu(cc);
+    {
+      const probe::Span cpu(probe::named("cpu", work.nodes.front()->kind->id));
+      work.exec->cpu(cc);
+    }
   }
   return true;
 }

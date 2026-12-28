@@ -21,7 +21,9 @@ STEPS = [
     ("keys (frame, products)", "describe", ("frame key", "product keys")),
     ("the first walk, with the nodes' input", "ahead", None),
     ("instance: walk", "instantiate", ("inst: walk",)),
-    ("instance: sizes", "instantiate", ("inst: sizes",)),
+    ("instance: sizes", "instantiate", ("sizes*", "fits*", "outputs*", "region")),
+    ("instance: asking for the products", "instantiate", ("resolve",)),
+    ("instance: products made", "instantiate", ("make textures*", "make bytes*", "destroy")),
     ("instance: running totals", "instantiate", ("count totals",)),
     ("instance: cuts", "instantiate", ("inst: cut",)),
     ("instance: units", "instantiate", ("inst: unit",)),
@@ -35,6 +37,7 @@ STEPS = [
     ("submitting", "submit", None),
     ("the engine round these", None, ("engine",)),
 ]
+SELF, OUTER = 250., 350.  # of a span, by its own clock, where the file doesn't say (a daemon's): `plan` measures them (K)
 PLANNING = {"graph", "plan, from the memo", "plan, cold: the walk", "plan, cold: lowering", "plan, cold: its hash", "keys (frame, products)"}
 INSTANCE = {s for s, *_ in STEPS if s.startswith("instance:")} | {"layer: need (derivation, layout)", "L5 and validate, new"}
 
@@ -69,10 +72,40 @@ def read(path):
 def steps_of(frame):
     out = {}
     for step, phase, names in STEPS:
-        v = [us for (p, n), us in frame.items() if (phase is None or p == phase) and (names is None or n in names) and not (p == "ahead" and phase != "ahead")
+        v = [us for (p, n), us in frame.items() if (phase is None or p == phase) and (names is None or n in names or n.split(' ')[0] + '*' in names or ' '.join(n.split(' ')[:2]) + '*' in names) and not (p == "ahead" and phase != "ahead")
              and not (names is None and n == "engine")]
         out[step] = sum(v) if v else 0.
     return out
+
+
+def daemon(walls, *files):
+    """A daemon's pictures, by what was edited: between two marks one request. Its planning, and what that is of the wait outside."""
+    wall = defaultdict(list)
+    for line in open(walls):
+        if line.startswith("W "):
+            wall[line.split()[1]].append(int(line.split()[2]) / 1000)
+    print(f"{'us of a thread, medians':38}{'graph':>7}{'memo':>6}{'walk':>6}{'lower':>7}{'hash':>7}{'keys':>6}{'instance':>9}{'write':>7}{'record':>8}{'describe':>9}{'data':>7}{'all timed':>10}{'wait ms':>9}{'n':>4}  planned anew")
+    for file in files:
+        arm = file.rsplit("/", 1)[-1].split(".")[1]
+        asked, now = defaultdict(list), None
+        for line in open(file):
+            t, *x = line.rstrip("\n").split("\t")
+            if t == "M":
+                now = defaultdict(float)
+                asked[x[0]].append(now)
+            elif now is not None:
+                now[x[1], x[2]] += (float(x[3]) - SELF - int(x[4]) * OUTER) / 1000
+        for of, frames in asked.items():
+            frames = [f for f in frames if ("describe", "graph") in f]
+            if not frames:
+                continue
+            all_of = [steps_of(f) for f in frames]
+            m = lambda *names: median(sum(o[n] for n in names) for o in all_of)
+            cold = sum(("describe", "plan: lower") in f for f in frames)
+            w = wall.get(f"{arm}.{of}", [0])
+            print(f"{arm + '.' + of:38}{m('graph'):7.0f}{m('plan, from the memo'):6.0f}{m('plan, cold: the walk'):6.0f}{m('plan, cold: lowering'):7.0f}{m('plan, cold: its hash'):7.0f}{m('keys (frame, products)'):6.0f}"
+                  f"{m(*INSTANCE):9.0f}{m('what the passes read, written'):7.0f}{m('layer: places', 'encoding', 'submitting'):8.0f}{m('the scene described'):9.0f}{m('the frame' + chr(39) + 's data'):7.0f}"
+                  f"{median(sum(f.values()) for f in frames):10.0f}{median(w):9.1f}{len(frames):4}  {cold} of {len(frames)}")
 
 
 def edits(files):
@@ -96,7 +129,10 @@ def main():
     a.add_argument("files", nargs="+")
     a.add_argument("--frames", action="store_true")
     a.add_argument("--edits", action="store_true", help="files of edit:N, one line each: the median over the rounds but the first")
+    a.add_argument("--daemon", action="store_true", help="WALLS ROWS ..., of .n3rows_daemon.sh")
     a = a.parse_args()
+    if a.daemon:
+        return daemon(*a.files)
     if a.edits:
         return edits(a.files)
     for path in a.files:

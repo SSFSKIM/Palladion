@@ -575,8 +575,8 @@ void planned(const Given& g, gpu::Device& device, Jobs& jobs, const std::vector<
   loop::Engine engine(device, options);
   const media::VideoFormat format{g.width, g.height, {30, 1}};
   const bool stays = !edit && std::string(device.facts().adapter).find("trace") == std::string::npos && device.facts().backend == gpu::Backend::Vulkan && !std::getenv("BYTES");
-  const auto stores = source::OverlayStores::make();
-  auto memo = std::make_shared<graph::PlanMemo>();
+  auto stores = source::OverlayStores::make();
+  if (edit && !kept) stores.plans = nullptr;
   std::map<const graph::Plan*, U> plans;
   std::vector<std::shared_ptr<loop::JobSource>> sources;
   for (U round = 0; round < rounds; ++round) {
@@ -587,7 +587,7 @@ void planned(const Given& g, gpu::Device& device, Jobs& jobs, const std::vector<
     if (edit) {
       const Part& p = parts[round % parts.size()];
       from = std::make_shared<source::PackageSource>(p.workers, std::vector<std::int64_t>{p.first}, made.job.registry, made.job.preset, engine.residents(), roots, source::ViewBounds::Whole,
-                                                     source::Positions::Frames, std::span<const ir::Hash>{}, stores, kept ? memo : nullptr, made.flat);
+                                                     source::Positions::Frames, std::span<const ir::Hash>{}, stores, nullptr, made.flat);
       positions = 1;
     } else {
       std::vector<source::Shot> shots;
@@ -707,6 +707,7 @@ int main(int argc, char** argv) try {
     } else {
       gpu::DeviceOptions o;
       o.rays = true;
+      ::setenv("PLD_BELIEVE", "1", 1);
       device = gpu::trace::TraceDevice::running(on == "apple_tile" ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore, o);
     }
     std::ofstream out(argv[9]);
