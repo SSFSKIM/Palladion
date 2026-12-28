@@ -343,3 +343,46 @@ def test_only_the_paint_on_the_other_wall_fades_by_itself(scene):
     comp, marks = written(scene)
     fades = {comp.Nodes(t.Node()).Key() for t in (comp.Tracks(i) for i in range(comp.TracksLength())) if t.Property() == fb.PropertyId.Opacity}
     assert {tuple(keys(comp, m)): n.Key() in fades for n, m, _ in marks.values()} == {("wall",): False, ("other",): True}
+
+
+def test_prints_fade_with_the_ground_but_can_fade_alone(scene):
+    wall = P.Box(key="wall")
+    prints = P.Copies(P.Mark(P.BLACK, on=wall, width=.2), P.Rows(place=[(0, -1, 0)]), key="prints")
+    scene.play(P.FadeIn(P.Group(wall, prints)))
+    scene.play(P.FadeOut(prints))
+    comp, _ = written(scene)
+    fades = {comp.Nodes(t.Node()).Key(): t.ClipsLength() for t in (comp.Tracks(i) for i in range(comp.TracksLength()))
+             if t.Property() == fb.PropertyId.Opacity}
+    assert fades == {b"wall": 1, b"prints": 1}
+
+
+def test_fading_back_in_restores_the_paints_authored_opacity(scene):
+    wall = P.Box(key="wall")
+    paint = P.Mark(P.RED, on=wall, at=(0, -1, 0), key="paint")
+    together = P.Group(wall, paint)
+    scene.add(together)
+    scene.play(paint.animate.set_opacity(.2))
+    scene.play(P.FadeOut(together))
+    scene.play(P.FadeIn(together))
+    comp, _ = written(scene)
+    track, = (t for t in (comp.Tracks(i) for i in range(comp.TracksLength())) if t.Property() == fb.PropertyId.Opacity and comp.Nodes(t.Node()).Key() == b"paint")
+    assert track.ClipsLength() == 2
+    tween = fb.Tween()
+    reset = track.Clips(1).Content()
+    tween.Init(reset.Bytes, reset.Pos)
+    for endpoint in (tween.From(), tween.To()):
+        opacity = fb.Constant()
+        opacity.Init(endpoint.Bytes, endpoint.Pos)
+        assert opacity.Values(0) == 1
+
+
+def test_a_fading_glass_keeps_its_own_transmission_beneath_the_paint(scene):
+    pane = P.Box(opacity=.3, key="glass")
+    paint = P.Mark(P.RED, on=pane, at=(0, -1, 0), key="paint")
+    both = P.Group(pane, paint)
+    scene.add(both)
+    scene.play(P.FadeOut(both))
+    comp, _ = written(scene)
+    glass = next(comp.Nodes(i) for i in range(comp.NodesLength()) if comp.Nodes(i).Key() == b"glass")
+    # A pane's own opacity says how much of it shows through the paint. Only an enclosing fade acts on both.
+    assert [t.Node() for t in (comp.Tracks(i) for i in range(comp.TracksLength())) if t.Property() == fb.PropertyId.Opacity] == [glass.Parent()]
