@@ -153,12 +153,37 @@ For five frames each at 64 paths I compared the unfiltered and independently fit
 
 **Rabbit is marginal.** The belly and ear surfaces look less grainy, but isolated coloured flecks in the sky, by the ears and on the belly sparkle. The larger block changes confirm the shift from fine grain to clusters. No strong broad pulsation is visible in either short shot. Neither the filter nor the comparison justifies changing the exact lighting setting.
 
+## Where chance enters the path
+
+The separate diagnostic at `c12/parts-of-chance` (`45b8ea0935`) used **1,024 samples per pixel**, not 1,024 independent primary looks. Each group of four shares the pixel position and shutter moment. Members 0–1 share one outgoing direction and 2–3 another; each member samples what the path finds beyond that hit independently, including the lamp there. The first surface's direct light is recorded separately.
+
+Let R be indirect luminance and L the first surface's light. Half the mean squared difference between the two R values **within a pair** estimates variation after the hit. Half the mean squared difference **across the pairs** adds the choice of outgoing direction, including whether to pursue a matte or reflected path. The difference of the two estimates isolates that choice. Half the mean squared difference of L within pairs estimates first-surface lamp and shadow variation. The remainder of total variance includes the primary look. Not all of the lamp estimate is independent: the stratum shift of the finite-light lobe candidates follows the shared direction, so any variation from that shared shift falls outside the lamp estimate. Variation of L over all looks is a generous ceiling on the lamp component, not another estimate of it.
+
+The [reader](../../../perf/tools/fine/fit_parts.py) checks the factors with enumerated independent signs. It pools differences **before** clipping small negative estimates at an 8 × 8 tile and normalizes the result to the tile total. A path in a nearly black region does not have the same screen cost as one in a bright glint. The first weighting follows the tracer's display response to ± one standard error at the mean hue, with its 0.9 factor. There is no separate second moment for held glints in this diagnostic. The cross-check keeps the same local proportions but weights tiles by the *observed* squared difference between two independent 64-path renders, multiplied by 32. That includes the actual film curve and glints, but not the common bias of both renders.
+
+| Frame | Cost shares %, direction / lamp / later / remainder | Best removing direction | Lamp | Later | Remainder | Direction + later |
+|---|---:|---:|---:|---:|---:|---:|
+| Piano 157 | 44.4 / 5.3 / 37.1 / 13.3 | 1.80× | 1.06× | 1.59× | 1.15× | 5.39× |
+| Piano 250 | 16.0 / 14.6 / 9.6 / 59.8 | 1.19× | 1.17× | 1.11× | 2.49× | 1.35× |
+| Piano 400 | 25.7 / 13.1 / 21.3 / 39.9 | 1.35× | 1.15× | 1.27× | 1.66× | 1.89× |
+| Rabbit 200 | 27.5 / 4.5 / 33.7 / 34.4 | 1.38× | 1.05× | 1.51× | 1.52× | 2.57× |
+| Port 700 | 53.5 / 0.6 / 41.0 / 4.9 | 2.15× | 1.01× | 1.69× | 1.05× | 18.11× |
+
+These use the observed 64-path weights. Using display response alone instead gives 4.95 / 1.29 / 1.81 / 2.67 / 16.48× in the last column; the remainder accounts for 15 / 65 / 44 / 34 / 5%. The tracer owner's calculation with the slope over ±2% of radiance, no 0.9 factor and pixel-level clipping puts the five unfiltered costs at 314 / 420 / 106 / 292 / 208 uniform-random equivalent paths, of which approximately 50 / 272 / 47 / 101 / 14 are the primary look. The exact percentages depend on the weighting. The distinction survives: **primary detail matters most on piano 250, indirect light on 157 and the port.** Treating light beyond the first bounce as free is insufficient on every shot. In the rabbit, even removing *both* kinds of indirect variation falls short of three times.
+
+The variance of all first-hit lamp contributions, including variations in subpixel visibility and surface, accounts for at most about 15 / 76 / 49 / 17 / 1.4% under the display weighting. This loose ceiling cannot separate the shared lobe shift from true surface changes, especially on piano 250. It does not warrant attributing the whole remainder to a lamp or to visibility alone.
+
+**From variance to a ceiling.** If a component accounts for fraction f of variance, removing it for free buys at most `1 / (1 − f)` times fewer independent paths, with no minimum and perfect allocation. For a threefold gain at unchanged per-path cost it must account for **two thirds**. With m redraws of that component and all else shared, the most is `1 / (1 − f + f/m)`. If each redraw costs q of a full path, divide again by `1 + (m − 1)q`. Perfectly known light at the next hit could *also* shorten a path: a new cost fraction c would make the ideal time gain `1 / ((1 − f)c)`. The records measure no c. A cheaper path and a reduction in the number of paths are different gains.
+
+These are optimistic limits for removing **one recorded source**, not for replacing a whole renderer. Learning a better proposal need not eliminate all direction variance. A cache can remove continuation variance only if it gives the correct outgoing light for this hit, direction and moment without introducing its own error. Forcing separate matte and reflected continuations removes the coin toss, not all the variation with outgoing direction; the diagnostic does not split that toss out.
+
 ### Reproduction
 
-The [CPU programs](../../../perf/tools/fine/fit_batch.py) require NumPy, SciPy and, for motion, Pillow. Use the `.told` files from the diagnostic branch above with their matching `.frame` files. Under `ROOT`, `t/` has piano 157, `tB/` the other four, `tC/` the adjacent piano/rabbit frames, `tE/` the adjacent port frames and `tD/` the second references. Names are `SCENE-FRAME-s1-16.told` and similarly for s2, `ref-4096`, `s10-4096` or `ref-2048` or `ref-1024`. The data themselves are not checked in. From `perf/tools/fine`, with `OPENBLAS_NUM_THREADS=1`:
+The [CPU programs](../../../perf/tools/fine/fit_batch.py) require NumPy, SciPy and, for motion, Pillow. Use the `.told` files from the diagnostic branch above with their matching `.frame` files. Under `ROOT`, `t/` has piano 157, `tB/` the other four, `tC/` the adjacent piano/rabbit frames, `tE/` the adjacent port frames and `tD/` the second references. Names are `SCENE-FRAME-s1-16.told` and similarly for s2, `ref-4096`, `s10-4096` or `ref-2048` or `ref-1024`. For the component bounds, place the separate diagnostic's five `-s1-1024.told` files under `tP/`. The data themselves are not checked in. From `perf/tools/fine`, with `OPENBLAS_NUM_THREADS=1`:
 
 ```
 python fit_smoke.py
+python fit_parts.py ROOT
 python fit_batch.py ROOT basis 64 s1 2
 python fit_batch.py ROOT scores 16,32,64 s1,s2 2
 python fit_extra.py ROOT 32,16,64
