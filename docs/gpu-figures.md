@@ -48,7 +48,9 @@ What to do about it, with what it gave in the 2D kernel that lays a tile's level
 - **Lay what is even before the pixels are.** Between two rough layers of a tile (a photo, a painted form, an edge) its
   gradients, glows and grades come together to one even map of the colour below, `a + b c`. A pass before works that map out at 25
   points of the tile (`coverage_join`, coverage2d_join.slang), so a pixel walks its rough layers alone, and a further even layer
-  costs it nothing. For painted figures at 4K the tiles went from 4.2 ms to 2.8, and the joining takes .67.
+  costs it nothing. For painted figures at 4K the tiles went from 4.4 ms to 2.3, and the joining takes 1.0. Give a tile's program
+  room for its worst tiles: with 10 maps for 16, the tiles along the figures' outlines stayed out, 2,500 of 32,400, and those alone
+  took a third of the pass.
 - **Watch how much group memory a kernel takes.** It decides how many groups a core has in hand, as registers do. Holding every
   even paint at its 25 points before the list was walked, instead of asking for each as it came, took 6.4 KB a group instead of 2.5
   and made the joining half again as slow. The Vulkan layers add up what *all* entry points of a module declare, and Mesa's
