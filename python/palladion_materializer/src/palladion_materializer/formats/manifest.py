@@ -21,7 +21,7 @@ CALLED = ("speech", "image", "video", *caps.SOLID_KINDS)  # one provider call ea
 KINDS = (*CALLED, "made")
 APPROVE = ("by-name", "on-delivery")
 MOST_TAKES = 16
-DEFAULT_CAP = {"speech": 10, "draft": 10, "final": 3}  # attempts of one asset at a tier, until its request says otherwise
+DEFAULT_CAP = {"one": 10, "draft": 10, "final": 3}  # attempts of one asset at a tier (``one``: of a kind that has none), until its request says otherwise
 TIERS = ("draft", "final")
 SOURCE_KINDS = ("render", "blob", "asset")
 TIMESTAMP_MODES = ("provider", "forced_alignment")
@@ -262,10 +262,10 @@ def _check_requests(
             deps[r["id"]] = _check_inputs(ck, r["inputs"], f"{w}.inputs", given_by_id, lambda role: takes[role][0], file)
             continue
 
-        if kind == "speech":
+        if kind not in caps.TIERED:
             for key in ("tier", "renditions"):
                 if key in r:
-                    raise ck.fail(f"{w}.{key}", "speech is not tiered (C6-D1)")
+                    raise ck.fail(f"{w}.{key}", f"{kind} is not tiered (C6-D1)")
             if "attempt_cap" in r:
                 ck.integer(r["attempt_cap"], f"{w}.attempt_cap", lo=1)
         else:
@@ -321,14 +321,14 @@ def _check_requests(
         if lacking := [n for n in model_caps.needs if n not in spec]:
             raise ck.fail(f"{w}.spec", f"{model} can't be asked without {' and '.join(f'{n} ({model_caps.spec_fields[n]})' for n in lacking)}")
         strict = model_caps.spec_fields is not None  # a model whose adapter's parameters are all known
-        for t, params in r.get("renditions", {}).items() if kind != "speech" and strict else ():
+        for t, params in r.get("renditions", {}).items() if strict else ():
             known = model_caps.allowed_renditions.get(t, {})
             for param in params:
                 if param not in known:  # an adapter would drop it and spend on another request
                     raise ck.fail(f"{w}.renditions.{t}.{param}", f"{model} at {t} takes no rendition parameter {param!r}")
 
         for tier, allowed in model_caps.allowed_renditions.items():
-            if kind == "speech" or tier not in TIERS:
+            if kind not in caps.TIERED or tier not in TIERS:
                 continue
             effective = caps.effective_rendition(model_caps, r, tier)
             for param, values in allowed.items():
@@ -361,9 +361,8 @@ def _check_inputs(ck: Checker, items: list, where: str, given: Mapping[str, str]
             raise ck.fail(w, f"no request {target!r} in this manifest")
         want = takes(item["role"])
         if given[target] != want:
-            word = {"film": "a video", "picture": "an image", "solid": "a mesh", "speech": "speech"}
             raise Checker(CONDITIONING_UNSUPPORTED, file).fail(
-                w, f"{item['role']} needs {word[want]}, and {target!r} gives {word[given[target]]}")
+                w, f"{item['role']} needs {caps.WORD[want]}, and {target!r} gives {caps.WORD[given[target]]}")
         out.append(target)
     return out
 

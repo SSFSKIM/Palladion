@@ -200,8 +200,8 @@ def validate_entry(entry: Any, *, file: str | None = None) -> dict:
             made.check_asked(ck, entry["asked"], "$.asked")
 
     tier = ck.enum(entry["tier"], "$.tier", TIERS)
-    if kind == "speech" and tier != "final":
-        raise ck.fail("$.tier", "speech is not tiered and is locked as final (C6-D1)")
+    if kind not in caps.TIERED and tier != "final":
+        raise ck.fail("$.tier", f"{kind} is not tiered and is locked as final (C6-D1)")
     ck.scalars_obj(entry["rendition"], "$.rendition")
 
     req = ck.obj(entry["request"], "$.request", required=("kind", "spec", "conditioning"))
@@ -232,8 +232,8 @@ def validate_entry(entry: Any, *, file: str | None = None) -> dict:
 
     _record(ck, entry["approval"], "$.approval", "blob")
     if entry["go_ahead"] is not None:
-        if kind == "speech":
-            raise ck.fail("$.go_ahead", "speech needs no go-ahead")
+        if kind not in caps.TIERED:
+            raise ck.fail("$.go_ahead", f"{kind} needs no go-ahead")
         _record(ck, entry["go_ahead"], "$.go_ahead", "request_hash")
 
     prov = ck.obj(entry["provenance"], "$.provenance", required=_PROVENANCE_KEYS, optional=("machine", "attempts"))
@@ -272,7 +272,7 @@ def _pin_against_provenance(ck: Checker, entry: dict) -> None:
             raise ck.fail("$.request_hash", "differs from provenance.generated_request_hash with no accept recorded")
         if canonical_bytes(entry["rendition"]) != canonical_bytes(prov["generated_rendition"]):
             raise ck.fail("$.rendition", "differs from provenance.generated_rendition with no accept recorded")
-    if entry["kind"] != "speech" and entry["tier"] == "final":
+    if entry["kind"] in caps.TIERED and entry["tier"] == "final":
         if entry["go_ahead"] is None:
             raise ck.fail("$.go_ahead", "a final-tier image or video needs the go-ahead it was generated under")
         if entry["go_ahead"]["request_hash"] != prov["generated_request_hash"]:

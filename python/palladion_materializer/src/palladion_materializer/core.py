@@ -216,14 +216,14 @@ def cap_for(request: Mapping[str, Any], tier: str) -> int:
     cap = request.get("attempt_cap")
     if request["kind"] == made.KIND:
         return UNCAPPED
-    if request["kind"] == "speech":
-        return cap if isinstance(cap, int) else DEFAULT_CAP["speech"]
+    if request["kind"] not in caps.TIERED:
+        return cap if isinstance(cap, int) else DEFAULT_CAP["one"]
     return (cap or {}).get(tier, DEFAULT_CAP[tier])
 
 
 def _policy(row: L.Row) -> str | None:
     """Who approves an attempt's result as it comes: speech, and a step of a thing that says so; ``None``: a person."""
-    if row.kind == "speech":
+    if row.kind in caps.ON_DELIVERY:
         return SPEECH_APPROVER
     return ON_DELIVERY if (row.extra or {}).get("approve") == "on-delivery" else None
 
@@ -1049,7 +1049,7 @@ class Materializer:
             floor=entry["provenance"].get("attempts", entry["provenance"]["attempt"]) if entry is not None and entry["tier"] == tier else 0,
             estimate=(est.amount, est.unit), lock_dir=str(lock.path.resolve()),
             lock_base=st.base,
-            needs_go_ahead=kind not in ("speech", made.KIND) and tier == "final",
+            needs_go_ahead=kind in caps.TIERED and tier == "final",
             takes=request.get("takes", 1), extra=extra or None,
             max_in_flight=model.max_in_flight, one_by_one=model.one_by_one, regenerate=anew, max_processing_s=model.max_processing_s,
             refused=refused,
@@ -1487,10 +1487,10 @@ class Materializer:
     def go_ahead(self, manifest: Mapping[str, Any], asset: str, by: str) -> dict:
         """Record a go-ahead for the request's final tier, bound to its request hash and final rendition."""
         request = self._request(manifest, asset)
-        if request["kind"] == "speech":
-            raise UsageError("speech needs no go-ahead (C6-D1)")
         if request["kind"] == made.KIND:
             raise UsageError("a made step buys nothing and needs no go-ahead; its steps that are bought do")
+        if request["kind"] not in caps.TIERED:
+            raise UsageError(f"{request['kind']} needs no go-ahead (C6-D1)")
         model_caps = self._caps(request)
         rendition = caps.effective_rendition(model_caps, request, "final")
         rec = self.ledger.add_go_ahead(manifest["project"], manifest["scene"], asset, request_hash(request), rendition, by)

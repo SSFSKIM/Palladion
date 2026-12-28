@@ -21,6 +21,11 @@ IMAGE_ROLES = frozenset({"first_frame", "last_frame", "reference", "base", *VIEW
 # What a request of each kind gives (a made one what its recipe does), and what an input's role takes.
 SOLID_KINDS = ("mesh", "skeleton", "texture")
 GIVES = {"image": "picture", "video": "film", "speech": "speech", **dict.fromkeys(SOLID_KINDS, "solid")}
+WORD = {"picture": "an image", "film": "a video", "speech": "speech", "solid": "a mesh"}  # what is given, as an author says it
+
+# A draft and a final one, the latter bought with a go-ahead. A kind that isn't here is made one way: locked as final, with one cap.
+TIERED = frozenset({"image", "video", *SOLID_KINDS})
+ON_DELIVERY = frozenset({"speech"})  # bound as it comes; anything else waits for somebody to take it by name
 
 
 def role_takes(role: str) -> str:
