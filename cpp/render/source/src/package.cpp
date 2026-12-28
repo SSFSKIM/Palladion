@@ -580,6 +580,22 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
   return result;
 }
 
+PicturesSource::PicturesSource(std::shared_ptr<SceneWorkers> workers, std::string name, std::uint32_t positions, Describe describe, FrameMaker maker)
+    : workers_(std::move(workers)), name_(std::move(name)), positions_(positions), describe_(std::move(describe)), maker_(std::move(maker)) {
+  if (!workers_ || !describe_) throw std::invalid_argument("pictures of a scene require it opened, and what they are");
+}
+
+std::shared_ptr<const loop::Described> PicturesSource::describe(std::uint32_t stream, std::uint32_t pos) {
+  if (stream != 0 || pos >= positions_) {
+    auto result = std::make_shared<loop::Described>();
+    result->refusal = name_ + ": no picture at stream " + std::to_string(stream) + ", position " + std::to_string(pos);
+    return result;
+  }
+  auto result = maker_.make(name_, [&](ir::Diagnostics&, std::span<const ir::Hash>) { return describe_(pos); }, resources_of(workers_->scene, workers_->footage), workers_->brought);
+  result->sizedAs = workers_->name;
+  return result;
+}
+
 std::shared_ptr<loop::Described> FrameMaker::beside(const loop::Described& own,
                                                     std::span<const std::shared_ptr<const loop::Described>> frames,
                                                     const std::array<std::uint32_t, 5>& sets) const {
