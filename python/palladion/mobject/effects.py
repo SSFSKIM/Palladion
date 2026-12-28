@@ -305,36 +305,31 @@ def tie(h, apart: bool = True) -> None:
 
 
 # -- an object that turns into another ------------------------------------------------------------------------------------
-_THROWN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # an object's node -> the `CastShadow`s of it
-
-
-def throws(h, shadow) -> None:
-    """Notes that `shadow`, a `CastShadow`, is of `h`."""
-    _THROWN.setdefault(h.node, weakref.WeakSet()).add(shadow)
+_SHADOWS: weakref.WeakSet = weakref.WeakSet()  # every `CastShadow`
 
 
 def settle_shadows(scene, in_place) -> None:
-    """Has each shadow of an object of the core `scene` be of what is drawn in the object's place too, once the object has
-    turned into another, as the package is written. `in_place`: `(a node, the one it takes the place of)`."""
+    """Has each shadow in the core `scene` be of what is drawn in its object's place too, once the object has turned into
+    another, as the package is written. `in_place`: `(a node, the one it takes the place of)`."""
     nodes, stack = [], [scene.root]
     while stack:
         nodes.append(n := stack.pop())
         stack.extend(n.children)
-    thrown_by = {id(n): v for n, v in _THROWN.items()}  # by identity: a node may have no hash
-    on, after = {id(n) for n in nodes}, {}
+    by_node, on, after = {id(s.node): s for s in _SHADOWS}, {id(n) for n in nodes}, {}
     for n, source in in_place:
         if id(n) in on:
             after.setdefault(id(source), []).append(n)
-    for n in nodes:
-        thrown = [s for s in thrown_by.get(id(n), ()) if id(s.node) in on]
-        more, seen = [n], {id(n)}
-        for x in more if thrown else ():
+    shadows = [s for n in nodes if (s := by_node.get(id(n))) is not None]
+    thrown = {id(s.source) for s in shadows}  # what has its own
+    for s in shadows:
+        more = [s.source]
+        seen = {id(s.source)}
+        for x in more:
             for y in after.get(id(x), ()):
-                if id(y) not in seen and not any(id(s.node) in on for s in thrown_by.get(id(y), ())):  # which has its own
+                if id(y) not in seen and id(y) not in thrown:
                     seen.add(id(y))
                     more.append(y)
-        for s in thrown:
-            s._settle(*more)
+        s._settle(*more)
 
 
 def cast_by(h) -> list:
@@ -506,13 +501,23 @@ def _together(src, up, nodes: list) -> Group:
 def _upright(src, pictures: list) -> None:
     """Has the `pictures` of `src`, which leans, be of a group that holds it alone and stands where it does: a blur is as wide as
     it says along the two axes of what it is of, and round only where these are square."""
+    from palladion.expr import Op
+
+    from palladion.timeline.view import replace_reads
+
+    def leaf(e):
+        return X.read(replace(e.owner, node=group)) if e.op == Op.Read and e.owner.channel == "world" and e.owner.node is src else None
+
     up, group = src.parent, Group(type_name="Upright")
     group.site, group.parent, group.group_part = src.site, up, src.group_part
     up.children[next(i for i, c in enumerate(up.children) if c is src)] = group
     group.children[:], src.parent, src.group_part = [src], group, fb.Part.Content
     for p in pictures:
         p.source = group
-        p.blur_sigma = tuple(v * measure(src, k) for k, v in enumerate(p.base("blur_sigma")))
+        if vars(p).get("by_the_scene"):  # it goes by where that lies in the scene
+            replace_reads(p, leaf)
+        else:
+            p.blur_sigma = tuple(v * measure(src, k) for k, v in enumerate(p.base("blur_sigma")))
 
 
 def measure(src, k: int):

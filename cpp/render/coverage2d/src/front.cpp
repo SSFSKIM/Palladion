@@ -80,7 +80,7 @@ struct Operand {
   U stages = gpu::kStageCompute;
 };
 // Of the cards' nodes, after those of their passes: the pack pass, that of a drawing in strips, and for drawings on planes P6's
-// three and, where they fold, the levels' twelve.
+// three and, where they fold, the levels' ones.
 enum CardKernel : U { CardPack, CardStrips, CardLight, CardLevels = CardLight + 3, kCardKernels = CardLevels + (Values - Edged + 1) };
 constexpr U card_kernel(U k, bool folds) { return (folds ? U(kAllKernels) : U(kKernels)) + k; }
 struct Stage {
