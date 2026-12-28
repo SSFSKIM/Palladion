@@ -11,6 +11,7 @@ struct Place {
   std::uint32_t word;      // kMirrors; the other bits are its writer's
 };
 inline constexpr std::uint32_t kMirrors = 1;
+inline constexpr std::uint32_t kBends = 4;  // of a copy's, whose bit 1 says that it moves, and whose row is from bit 3 on
 struct Look {
   float base[4], emission[4], params[4];
   std::uint32_t meta[4];  // as DrawRecord's; none of them mirrors
@@ -44,8 +45,9 @@ struct Chunk {
   std::uint32_t mesh;           // of the meshes', DrawSet::meshes and then its surfaces given as a formula
   std::uint32_t indices;        // the first of the chunk's
   std::uint32_t triangles;
+  std::uint32_t points;         // words from the mesh's vertices to the form's that a copy has
 };
-static_assert(sizeof(Chunk) == 28);
+static_assert(sizeof(Chunk) == 32);
 struct Mesh {
   std::uint64_t vertices, indices;  // a formula's surface's at the step
 };
@@ -57,7 +59,7 @@ struct Shaded {  // then a Mesh each, and after them a Run each
 static_assert(sizeof(Shaded) == 64);
 // copies.slang.
 struct CopyDraw {
-  std::uint64_t which, matrices, values;
+  std::uint64_t which, matrices, values, forms, boxes;
   std::uint32_t which_stride, matrix_stride;  // words
   std::uint32_t rows, child;
   std::uint32_t first_unit, units, kind;
@@ -66,9 +68,11 @@ struct CopyDraw {
   std::uint32_t chunks;
   std::uint32_t own[5];  // words in `values` of the first row's colour, metalness, roughness, emission and opacity; UINT32_MAX: `look`'s
   std::uint32_t params, param_count;  // among the CopyParams after the steps
+  std::uint32_t form_words;  // from the points of a form to the next one's; 0: there is one
+  std::uint32_t bends;       // kBends, where a form changes its shape in the shutter
   Look look;             // which every copy has but for these
 };
-static_assert(sizeof(CopyDraw) == 184);
+static_assert(sizeof(CopyDraw) == 208);
 struct CopyStep {
   float clip[4][4];  // by columns
   float box[3][4];

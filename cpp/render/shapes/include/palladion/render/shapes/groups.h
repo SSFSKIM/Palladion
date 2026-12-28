@@ -15,6 +15,8 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <memory>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -265,6 +267,39 @@ inline ir::Hash boxes_hash(const scene::Scene3& s, const Group& g) {
   const ir::Hash of = group_hash(s, g);
   w.put("boxes", 5), w.put(of.bytes.data(), 32);
   return ir::blake3(w.bytes);
+}
+
+/// A copied draw's words in the frame's table of forms (form.h, kTableForm): one for each row, from `first` on. A draw whose copies are
+/// all of one form has none.
+struct FormWords {
+  std::uint32_t draw = 0, rows = 0;
+  std::uint64_t first = 0;
+  std::shared_ptr<const eval::RowForms> forms;
+};
+/// In the draws' order. Not shared by draws whose rows have the same forms: who says how fine a copy is drawn says it of each thing.
+inline std::vector<FormWords> forms_table(const scene::Scene3& s) {
+  std::vector<FormWords> out;
+  std::uint64_t words = 0;
+  for (const auto& [run, first] : s.runs)
+    for (std::uint32_t k = 0; run->sampled && k < run->draws.size(); ++k) {
+      const scene::Draw3& d = run->draws[k];
+      if (!d.copied || !posed(d) || scene::forms_of(*d.shape) < 2) continue;
+      const auto& f = d.shape->forms;
+      out.push_back({first + k, f->of_row.empty() ? f->count : std::uint32_t(f->of_row.size()), words, f});
+      words += out.back().rows;
+    }
+  return out;
+}
+inline ir::Hash table_hash(std::span<const FormWords> table) {
+  detail::Words w;
+  w.put("forms", 5);
+  for (const FormWords& f : table) w.put(f.forms->hash.bytes.data(), 32), w.put(&f.rows, sizeof f.rows);
+  return ir::blake3(w.bytes);
+}
+/// Null where every copy of the draw has the one form.
+inline const FormWords* words_of(std::span<const FormWords> table, std::uint32_t draw) {
+  const auto at = std::ranges::lower_bound(table, draw, {}, &FormWords::draw);
+  return at != table.end() && at->draw == draw ? &*at : nullptr;
 }
 
 /// The shape at rest that rays' structure of a large one is refitted from: its record's first sample, or as its rig has it when it

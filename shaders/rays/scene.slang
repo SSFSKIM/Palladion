@@ -35,12 +35,14 @@ struct CopiesOf {
     uint first;                  // its first record
     uint index, what;            // a placed one's last two words
     uint work;
+    uint forms, apart;           // where in the push's its rows' begin; and the structures from form to form, 0: there is one
 };
 struct CopiesPush {
     CopiesOf* of;
     uint* rows;            // a product of engine.rows
     uint64_t* structures;
     uint* records;
+    [MayBeNull] uint* forms;  // the frame's table of them (cpp/render/shapes form.h); null: no copy here has several
     uint absent;           // DeviceFacts::rays.absentInstances
     uint count;            // how many of them share a place for each row, which shows one of them at most
 };
@@ -87,7 +89,8 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
     uint at = 0;
     while (at + 1 < gCopies.count && gCopies.of[at].child != shown) ++at;
     const CopiesOf of = gCopies.of[at];
-    const uint64_t structure = gCopies.structures[of.what & 0xFFFFFFu];
+    const uint form = of.apart == 0u ? 0u : gCopies.forms[of.forms + row] & 0x0FFFFFFFu;
+    const uint64_t structure = gCopies.structures[(of.what & 0xFFFFFFu) + form * of.apart];
     if (shown == of.child) {
         Matrix m;
         for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);

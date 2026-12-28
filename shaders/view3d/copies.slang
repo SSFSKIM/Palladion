@@ -10,17 +10,19 @@ static const uint kFold = 32768;  // workgroups along x
 static const uint kNone = 0xFFFFFFFFu, kBlock = 256;
 static const uint kRunFrom = 13;  // of Chunk::looks and places
 
-struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
+struct Chunk { uint draw, place, looks, places, mesh, indices, triangles, points; };  // shade.slang's
 struct Place {
     float turn[9];  // where the axes of its space go, one after the other
     float high[3], low[3];  // its origin, as a sum
-    uint word;      // bit 0: it mirrors; bit 1: it is not at the same place at every step (copied.slang); then the row
+    uint word;      // bit 0: it mirrors; bit 1: it is not at the same place at every step; bit 2: it changes its shape between them (copied.slang); then the row
 };
 struct Look { float base[4], emission[4], params[4]; uint meta[4]; };  // of the draws' records, with the roughness in emission[3], the metalness in params[0]
 struct Draw {
     uint* which;      // which child each row shows (rows.h), at the first step
     float* matrices;  // where each stands: three rows of four
     float* values;    // what each row has of its look
+    uint* forms;      // which form of its mesh each row's copy has, where that has several: the frame's table (cpp/render/shapes form.h)
+    float* boxes;     // of what is posed for the frame, the box of each form over the shutter, the least x, y and z, the greatest, and a stretch; null: it is the Step's
     uint whichStride, matrixStride;  // words from a step to the next
     uint rows, child;
     uint firstUnit, units, kind;
@@ -29,6 +31,8 @@ struct Draw {
     uint chunks;      // each copy's
     uint own[5];      // of the first row, words in `values`: its colour, metalness, roughness, emission, opacity; kNone: it is the look's
     uint params, paramCount;  // what its shader is called with by the row, among the Params
+    uint formWords;   // from a form's points to the next one's; 0: there is one form
+    uint bends;       // bit 2 of its places' words
     Look look;
 };
 struct Step {
@@ -77,6 +81,15 @@ Draw drawOfUnit(uint unit) {
 void rowOf(Draw d, uint step, uint row, out float4 r[3]) {
     float4* at = (float4*)(d.matrices + step * d.matrixStride + 12 * row);
     r[0] = at[0], r[1] = at[1], r[2] = at[2];
+}
+
+static const uint kFormMask = 0x0FFFFFFFu;  // form.h's
+uint formOf(Draw d, uint row) { return d.formWords == 0 ? 0 : d.forms[row] & kFormMask; }
+// The box of a copy of what is posed, in the copied thing's space.
+void boxOf(Draw d, uint row, inout Step s) {
+    float* at = d.boxes + 7 * formOf(d, row);
+    const float3 lo = float3(at[0], at[1], at[2]), hi = float3(at[3], at[4], at[5]), mid = lo + (hi - lo) * .5, half = (hi - lo) * .5;
+    for (uint r = 0; r < 3; ++r) s.box[r] = float4(s.below[r].xyz * half, dot(s.below[r].xyz, mid) + s.below[r].w);
 }
 
 // Whether the row has all of its own look, which is worked out as the shutter opens: one that comes later has none until the
@@ -136,7 +149,9 @@ void copiesTest(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             if (d.which[s * d.whichStride + row] != d.child) continue;
             float4 r[3];
             rowOf(d, s, row, r);
-            shown = seen(steps()[d.firstStep + s], r, float2(head.size), head.reach);
+            Step at = steps()[d.firstStep + s];
+            if (d.boxes != nullptr) boxOf(d, row, at);
+            shown = seen(at, r, float2(head.size), head.reach);
         }
         if (shown && looked(d, row)) InterlockedOr(gRows[thread.x / 32], 1u << (thread.x % 32));
     }
@@ -200,7 +215,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     bool moves = false;
     for (uint s = 0; s < head.steps; ++s) {
         Place p = {};
-        p.word = row << 2;
+        p.word = row << 3 | d.bends;
         if (d.which[s * d.whichStride + row] == d.child) {
             const Step t = steps()[d.firstStep + s];
             float4 r[3];
@@ -257,6 +272,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     for (uint c = 0; c < d.chunks; ++c) {
         Chunk k = d.chunk;
         k.place = place;
+        k.points = formOf(d, row) * d.formWords;
         k.indices += c * (3u << head.bits);
         k.triangles = min(d.chunk.triangles - (c << head.bits), 1u << head.bits);
         chunks[first + c] = k;

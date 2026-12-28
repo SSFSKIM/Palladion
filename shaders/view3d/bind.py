@@ -145,7 +145,7 @@ PER_PIXEL Corners cornersIn(uint triangle, Chunk chunk, Placed place, out uint o
     const Mesh mesh = gScene.meshes[chunk.mesh];
     const uint first = chunk.indices + 3u * (triangle & ((1u << gScene.bits) - 1u));
     own = first / 3u;
-    return cornersAt(mesh.vertices, uint3(mesh.indices[first], mesh.indices[first + 1], mesh.indices[first + 2]), place, gScene.step);
+    return cornersAt(mesh.vertices + chunk.points, uint3(mesh.indices[first], mesh.indices[first + 1], mesh.indices[first + 2]), place, gScene.step);
 }
 PER_PIXEL Chunk chunkAt(uint triangle) { return gScene.chunks[triangle >> gScene.bits]; }
 PER_PIXEL Look lookAt(VSOut i) {

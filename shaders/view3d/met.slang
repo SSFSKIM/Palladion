@@ -9,8 +9,8 @@
 //   MET_THINGS   from there, three words a draw: the number of its first triangle (shade.slang), or 0 and where, from these words'
 //                beginning, the Chunk of a copied one is; and where the draws of a structure that begins with it are, the second first
 //   MET_TAKES    with GLASS: from there, view3d::Takes
-//   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows. Then after a copied one's Chunk comes an OwnLook, and a
-//                copy met has its own colour, metalness, roughness and glow; without it all have the draw's
+//   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows, and last of the frame's table of forms. Then a copy met has its own colour, metalness, roughness and
+//                glow, by the OwnLook that comes after its Chunk; without it all have the draw's
 #pragma once
 #include "../rays/let_by.slang"
 #include "../sky/leaves.slang"
@@ -86,12 +86,14 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     return o;
 }
 
-#ifdef MET_ROWS
 struct OwnLook {
     uint first, rows;   // the first instance of its copies: one for each row, and as many again for each further place in the shutter
     uint work;          // which of the products has the values; ~0: every copy has the draw's look
     uint own[4];        // of the first row, words in it: colour, metalness, roughness, glow; ~0: it is the draw's
+    uint formWords;     // from one form of its mesh to the next, in words; 0: there is one
+    uint forms, table;  // where in the frame's table of forms its rows' begin; and which of the products that is
 };
+#ifdef MET_ROWS
 bool numbers(float3 v) { return all((asuint(v) & 0x7F800000u) != 0x7F800000u); }
 // As copies.slang makes a copy's look for the raster, and lookOf takes it.
 void wearOwn(inout Look d, OwnLook* o, uint instance) {
@@ -126,11 +128,18 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     Met o;
     uint* things = MET_WORDS + MET_THINGS;
     const uint id = things[3u * h.draw];
-    const Chunk chunk = id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[3u * h.draw + 1u]);
+    Chunk chunk = id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[3u * h.draw + 1u]);
+#ifdef MET_ROWS
+    if (id == 0u) {
+        const OwnLook own = *(OwnLook*)(things + things[3u * h.draw + 1u] + 8u);
+        const uint row = (h.instance - own.first) % own.rows;
+        if (own.formWords != 0u) chunk.points = own.formWords * (((uint*)MET_ROWS[own.table])[own.forms + row] & 0x0FFFFFFFu);
+    }
+#endif
     forgetMarks();
     Look d = lookOf(chunk);
 #ifdef MET_ROWS
-    if (id == 0u) wearOwn(d, (OwnLook*)(things + things[3u * h.draw + 1u] + 7u), h.instance);
+    if (id == 0u) wearOwn(d, (OwnLook*)(things + things[3u * h.draw + 1u] + 8u), h.instance);
 #endif
     Placed place;
     place.x = h.placed._m00_m10_m20, place.y = h.placed._m01_m11_m21, place.z = h.placed._m02_m12_m22, place.at = h.placed._m03_m13_m23;
@@ -138,7 +147,7 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
     uint* corners = mesh.indices + chunk.indices + 3u * h.triangle;
     Corners c = (Corners)0;
-    c.vertices = mesh.vertices, c.at = uint3(corners[0], corners[1], corners[2]);
+    c.vertices = mesh.vertices + chunk.points, c.at = uint3(corners[0], corners[1], corners[2]);
     c.pa = words3(c.vertices + 6u * c.at.x), c.pb = words3(c.vertices + 6u * c.at.y), c.pc = words3(c.vertices + 6u * c.at.z);
     const float3 w = float3(1.0 - h.corner.x - h.corner.y, h.corner);
     const float3 b = place.way(c.pb - c.pa), e = place.way(c.pc - c.pa), n = cross(b, e) * place.side;

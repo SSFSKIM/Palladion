@@ -339,7 +339,7 @@ class CopiesOnTheGpu : public ::testing::Test {
         }
         const bool is = place < head.places && [&] {  // the next one in the list
           const abi::Chunk& k = chunks[head.first_chunk[U(t.kind)] + next[U(t.kind)]];
-          return next[U(t.kind)] < words[4 * U(t.kind)] / 3 >> head.bits && k.draw == draw && k.place == place && places[place].word >> 2 == row;
+          return next[U(t.kind)] < words[4 * U(t.kind)] / 3 >> head.bits && k.draw == draw && k.place == place && places[place].word >> 3 == row;
         }();
         if (is) ASSERT_TRUE(may) << "draw " << draw << " row " << row << " is listed for no sample";
         else ASSERT_FALSE(must) << "draw " << draw << " row " << row << " is not listed, or not where it should be: " << place;
@@ -379,7 +379,7 @@ class CopiesOnTheGpu : public ::testing::Test {
         ASSERT_EQ((d.draw.chunk.looks >> abi::kRunFrom == d.draw.chunk.places >> abi::kRunFrom), i < 2);
         for (U k = 0; k < c.steps; ++k) {
           const abi::Place& p = places[k * head.places + place];
-          ASSERT_EQ(p.word >> 2, row);
+          ASSERT_EQ(p.word >> 3, row);
           if (!there[k]) {
             for (const float x : p.turn) ASSERT_EQ(x, 0);
             continue;

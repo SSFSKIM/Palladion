@@ -107,7 +107,7 @@ std::shared_ptr<const DrawSet> DrawSet::of(const scene::Scene3& s, std::uint32_t
   for (std::uint32_t k = 0; k < list->order.size(); ++k) {
     for (; part < starts.size() && k == starts[part]; ++part) out->parts[1 + part] = std::uint32_t(chunks.size());
     const std::uint32_t draw = list->order[k], run = run_of[draw] << abi::kRunFrom | list->flags[draw];
-    abi::Chunk chunk{draw, draw, run, run, 0, 0, 0};
+    abi::Chunk chunk{draw, draw, run, run, 0, 0, 0, 0};
     if (const auto at = std::uint32_t(chunks.size()), n = std::uint32_t((triangles[k].second + (std::uint64_t(1) << ids.bits) - 1) >> ids.bits); n && list->images(draw) != DrawList::Images::None) {
       auto& all = out->imaged;
       if (all.empty() || all.back().chunks.first + all.back().chunks.count != at || all.back().images != list->images(draw)) all.push_back({{at, 0}, list->images(draw)});
@@ -1152,7 +1152,7 @@ void put_pictures(const FrameData& f, U step, std::byte* to) {
   if (!pictures) return;
   const U draws = f.source->scene3->draw_count, cards = U(pictures->cards.size());
   for (U i = 0; i < cards; ++i, to += sizeof(abi::Chunk)) {
-    const abi::Chunk chunk{draws + pictures->cards[i].card, 0, 0, 0, abi::kCardChunk, i, 1};
+    const abi::Chunk chunk{draws + pictures->cards[i].card, 0, 0, 0, abi::kCardChunk, i, 1, 0};
     std::memcpy(to, &chunk, sizeof chunk);
   }
   to += (f.picture_chunks - cards) * sizeof(abi::Chunk);

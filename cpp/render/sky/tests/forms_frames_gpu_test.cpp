@@ -1,0 +1,104 @@
+// A small film of blades that are copied for the rows of a table, each bent by its own row (eval::RowForms), over a floor under a sun, a
+// panel and a sky: the same bytes whoever draws it, and the same picture as of as many nodes, each bent by numbers of its own.
+#include <set>
+
+#include "blades.h"
+#include "frames.h"
+#include "palladion/gpu/testkit.h"
+
+namespace palladion::render::sky::test {
+namespace {
+namespace tk = gpu::testkit;
+
+using namespace shapes::testing::blades;
+
+struct How {
+  std::uint32_t steps;
+  bool film;
+};
+void same_film(Way way, std::vector<How> hows) {
+  Film copied, single;
+  way.copies = true;
+  const auto field = copied.open(way);
+  way.copies = false;
+  const auto nodes = single.open(way);
+  ASSERT_TRUE(field && nodes);
+  const auto workers = [](const Film& f, const auto& scene) {
+    source::Brought brought = source::brought_by(scene);
+    brought.blobs = f.blobs;
+    return std::make_shared<source::SceneWorkers>(scene, brought);
+  };
+  const auto of_field = workers(copied, field), of_nodes = workers(single, nodes);
+  std::vector<std::int64_t> all;
+  for (std::int64_t f = 0; f < kFrames; ++f) all.push_back(f);
+  using Pictures = std::vector<std::vector<std::uint8_t>>;
+  const auto draw = [&](const char* how, const auto& by, gpu::DeviceOptions options, const std::vector<std::int64_t>& frames, How h, std::vector<ir::Hash>& want, Pictures* pictures) {
+    std::fprintf(stderr, "[forms] %s, %u steps%s\n", how, h.steps, h.film ? ", looked up in two views" : "");
+    options.rays = true;
+    PLD_GPU_OPEN(dev, options);
+    if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+    FramesAsk ask{.width = 640, .height = 360, .steps = h.steps, .film = h.film, .angle = 360};
+    std::mutex m;
+    if (pictures) {
+      pictures->resize(frames.size());
+      ask.deliver = [&](std::uint32_t at, std::span<const std::uint8_t> bytes) {
+        const std::lock_guard lock(m);
+        if (at < pictures->size()) (*pictures)[at].assign(bytes.begin(), bytes.end());
+      };
+    }
+    const auto made = make_frames(*dev, by, frames, ask);
+    ASSERT_EQ(made.failure, "") << how;
+    EXPECT_TRUE(tk::noErrors(*dev));
+    if (want.empty()) want = made.bytes;
+    std::string other;
+    for (std::size_t k = 0; k < frames.size(); ++k)
+      if (made.bytes[k] != want[std::size_t(frames[k])]) other += " " + std::to_string(frames[k]);
+    EXPECT_EQ(other, "") << how << ", " << h.steps << (h.film ? " steps looked up in two views" : " steps");
+  };
+  for (const How& h : hows) {
+    if (h.film && !kLit) continue;
+    std::vector<ir::Hash> want, other;
+    Pictures of, one;
+    const gpu::DeviceOptions plain = tk::options();
+    ASSERT_NO_FATAL_FAILURE(draw("in order", of_field, plain, all, h, want, &of));
+    if (::testing::Test::IsSkipped()) return;
+    EXPECT_EQ(std::set<ir::Hash>(want.begin(), want.end()).size(), way.sways ? all.size() : 1);
+    ASSERT_NO_FATAL_FAILURE(draw("backwards", of_field, plain, {all.rbegin(), all.rend()}, h, want, nullptr));
+    gpu::DeviceOptions how = plain;
+    how.poison = true, how.poisonPattern = 0x7f7fffffu, how.budgets.derived = 64 << 10;  // nothing that is kept from one frame to the next
+    ASSERT_NO_FATAL_FAILURE(draw("poisoned, nothing kept", of_field, how, all, h, want, nullptr));
+    ASSERT_NO_FATAL_FAILURE(draw("a node each", of_nodes, plain, all, h, other, &one));
+    if (const char* to = std::getenv("PLD_PICTURES"))
+      for (const auto& [name, pictures] : {std::pair{"copies", &of}, std::pair{"nodes", &one}}) {
+        const std::string path = std::string(to) + "/" + name + (way.sways ? "_sways" : "_leans") + (way.mirror ? "_mirror" : "") + std::to_string(h.steps) + (h.film ? "film" : "") + ".ppm";
+        if (std::FILE* out = std::fopen(path.c_str(), "wb")) {
+          std::fprintf(out, "P6\n640 360\n255\n");
+          for (std::size_t i = 0; i < pictures->at(1).size(); i += 4) std::fwrite(pictures->at(1).data() + i, 1, 3, out);
+          std::fclose(out);
+        }
+      }
+    for (std::size_t f = 0; f < all.size(); ++f) {
+      ASSERT_EQ(of[f].size(), one[f].size());
+      std::size_t far = 0;
+      double sum = 0;
+      for (std::size_t i = 0; i < of[f].size(); i += 4) {
+        int most = 0;
+        for (std::size_t c = 0; c < 3; ++c) most = std::max(most, std::abs(int(of[f][i + c]) - int(one[f][i + c]))), sum += std::abs(int(of[f][i + c]) - int(one[f][i + c]));
+        far += most > 12;
+      }
+      const double pixels = double(of[f].size()) / 4;
+      std::fprintf(stderr, "[forms] frame %zu: %.4f %% of the pixels are apart, %.4f of 255 in the mean\n", f, 100 * double(far) / pixels, sum / 3 / pixels);
+      // Not the same bytes, as of copies that keep their shape (copies_frames_gpu_test.cpp).
+      EXPECT_LT(double(far) / pixels, .004) << "frame " << f << ", " << h.steps << " steps";
+      EXPECT_LT(sum / 3 / pixels, .4) << "frame " << f << ", " << h.steps << " steps";
+    }
+  }
+}
+
+TEST(FormsFrames, BladesThatShareAFewForms) { same_film({.sways = false}, {{1, false}, {8, true}}); }
+TEST(FormsFrames, BladesThatEachHaveTheirOwn) { same_film({}, {{1, false}}); }
+TEST(FormsFrames, TheyBlurAsTheySway) { same_film({}, {{8, false}, {8, true}}); }
+TEST(FormsFrames, AMirrorShowsThem) { same_film({.mirror = true}, {{1, false}, {8, true}}); }
+
+}  // namespace
+}  // namespace palladion::render::sky::test

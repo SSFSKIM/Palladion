@@ -40,6 +40,9 @@
 #include "palladion/graph/graph.h"
 #include "palladion/scene/description.h"
 
+namespace palladion::render::shapes {
+struct Group;  // groups.h
+}
 namespace palladion::graph {
 
 /// The output kinds: engine.out.rgba8, engine.out.nv12, engine.out.surface, engine.out.surface10.
@@ -173,6 +176,12 @@ float look_exposure(std::uint32_t param);
 
 /// Adds the nodes of the surfaces given as a formula: the list that every reader of them takes as its input.
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
+/// And of one group of its posed meshes, the node that makes their points, as that list has it.
+NodeRef posed_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes::Group&);
+/// The node that says the boxes of its forms.
+NodeRef boxes_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes::Group&);
+/// And the one node that says which form each copy of the frame's has (engine.copy_forms); none where no thing has several.
+std::vector<Input> forms_table(GraphBuilder& b, const scene::Scene3& s);
 
 /// The kinds of a package's shaders (cpp/render/package registers and runs them): what one does to the whole picture from
 /// each pixel alone and from those round it, the pixels it paints a shape with, and the texture one makes, a kind for each form it

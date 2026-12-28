@@ -166,6 +166,28 @@ std::vector<Input> made_textures(GraphBuilder& b, const scene::ShaderCall& c) {
   return all;
 }
 
+NodeRef posed_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes::Group& g) {
+  using namespace render;
+  const Value of = Value::of(shapes::group_hash(s, g));
+  if (!g.bent()) return b.add(shapes::kKind, {of});
+  const Input rest = Input::of(b.add(shapes::kKind, {Value::of(shapes::rest_hash(s, g))}));
+  if (!g.formed) return b.add(kExprBend, {of}, {{rest}});
+  const NodeRef rows = b.add("engine.rows", {Value::of(s.draw(g.members[0].draw).shape->told->hash)});
+  return b.add(kExprForms, {of}, {{rest}, {Input::of(rows)}});
+}
+
+NodeRef boxes_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes::Group& g) {
+  using namespace render;
+  std::vector<Input> rest;
+  if (g.bent()) rest.push_back(Input::of(b.add(shapes::kKind, {Value::of(shapes::rest_hash(s, g))})));
+  return b.add(shapes::kBoxesKind, {Value::of(shapes::boxes_hash(s, g))}, {{Input::of(posed_node(b, s, g))}, std::move(rest)});
+}
+std::vector<Input> forms_table(GraphBuilder& b, const scene::Scene3& s) {
+  const auto table = render::shapes::forms_table(s);
+  if (table.empty()) return {};
+  return {Input::of(b.add(render::shapes::kTableKind, {Value::of(render::shapes::table_hash(table))}))};
+}
+
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
   using namespace render::exprnodes;
   std::vector<Input> out;
@@ -174,15 +196,7 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
     for (const scene::FrameTexture& t : made_of(s, g)) fields.push_back(made_texture(b, t));
     out.push_back(Input::of(b.add(kExprSurface, {Value::of(group_hash(s, g)), Value::boolean(textured(s, g))}, {std::move(fields)})));
   }
-  for (const render::shapes::Group& g : render::shapes::groups_of(s)) {
-    const NodeRef posed = b.add(render::shapes::kKind, {Value::of(g.bent() ? render::shapes::rest_hash(s, g) : render::shapes::group_hash(s, g))});
-    if (g.formed) {
-      const NodeRef rows = b.add("engine.rows", {Value::of(s.draw(g.members[0].draw).shape->told->hash)});
-      out.push_back(Input::of(b.add(kExprForms, {Value::of(render::shapes::group_hash(s, g))}, {{Input::of(posed)}, {Input::of(rows)}})));
-      continue;
-    }
-    out.push_back(Input::of(g.bent() ? b.add(kExprBend, {Value::of(render::shapes::group_hash(s, g))}, {{Input::of(posed)}}) : posed));
-  }
+  for (const render::shapes::Group& g : render::shapes::groups_of(s)) out.push_back(Input::of(posed_node(b, s, g)));
   return out;
 }
 

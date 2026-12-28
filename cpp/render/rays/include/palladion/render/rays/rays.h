@@ -26,7 +26,8 @@
 // (scene::Lamp::stands_in) is with no other.
 //
 // Copies (scene::Copied) are instances too, one for each row of their table at each step of theirs, made on the GPU from what
-// engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index.
+// engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index. A mesh
+// that has several forms (scene::Shape::forms) is a structure for each, and each copy's instance is of its form's.
 //
 // Both sides of every triangle are hit. In-world cards are not here: a card's shape is a curve's coverage, which only a
 // kernel that draws it knows.
@@ -123,8 +124,10 @@ struct CopiesOf {
   std::uint32_t first;            // its first instance, which others may have with it: of a row, at most one of them shows
   std::uint32_t index, what;      // Placed's
   std::uint32_t work;             // of Casters::works
+  std::uint32_t forms;            // of a mesh with several forms, where in the frame's table (shapes/form.h) its rows' begin
+  std::uint32_t apart;            // the structures from one form's to the next one's; 0: it has one
 };
-static_assert(sizeof(CopiesOf) == 128);
+static_assert(sizeof(CopiesOf) == 136);
 
 /// A formula surface's points in the product that has them.
 struct Sheet {
@@ -138,6 +141,7 @@ struct Posed {
   std::uint64_t offset = 0;
   ir::Hash faces{};  // of its triangles (shapes/faces.h)
   std::uint32_t corners = 0;  // three times how many there are
+  std::uint32_t forms = 1;    // each of `layout`, one after another
 };
 
 /// What casts in a frame, from its description alone.
@@ -151,7 +155,7 @@ struct Casters {
     std::uint32_t evaluated = 0;  // which of graph::formula_surfaces has either
     bool mesh = true;             // else one of those two, by which list is not empty
     bool opaque = true;
-    std::uint32_t structures = 1;
+    std::uint32_t structures = 1;  // of a mesh with several forms, form after form
     std::uint32_t node = 0, before = 0;  // which of `nodes` builds them, and how many of others lie in its product first
     std::uint32_t draw_of(std::uint32_t geometry) const { return geometry ? more.at(geometry - 1) : draw; }
   };
@@ -169,6 +173,7 @@ struct Casters {
   std::vector<Structure> structures;
   std::vector<Placed> placed;
   std::vector<CopiesOf> copies;  // their instances come after `placed`
+  bool formed = false;           // whether some have several forms: the scene's node reads the frame's table of them
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // of the copies: each a node's product (engine.rows)
   std::uint32_t instances = 0;   // of all
   /// By draw, the one after it in the structure that a hit's instance names by its first: none is ~0. So a hit of geometry g

@@ -10,9 +10,10 @@ struct CopiedPlaces {  // view3d::Copies::seen_at; `chunks`, `now` and `then` ar
 };
 struct CopiedPlace { float turn[9], high[3], low[3]; uint word; };  // copies.slang's Place
 static const uint kCopyMoves = 2u;  // of `word`: its places are not all the same
+static const uint kCopyBends = 4u;  // and its shape is not: no place says where a point of it goes
 
 // Which copy a triangle past the scene's own is of; and where that one is.
-uint copyOf(uint* product, CopiedPlaces* c, uint triangle) { return product[c->chunks + 7u * (((triangle - 1u) >> c->bits) - c->first) + 1u]; }
+uint copyOf(uint* product, CopiedPlaces* c, uint triangle) { return product[c->chunks + 8u * (((triangle - 1u) >> c->bits) - c->first) + 1u]; }
 CopiedPlace* copyAt(uint* product, uint places, uint copy) { return (CopiedPlace*)(product + places) + copy; }
 
 // Three rows that take a point of the copy from where it is by `now` to where it is by `then`. False where there is no way

@@ -12,8 +12,8 @@ struct Ends {
 };
 #ifdef SHAPE_COPIES
 struct Place { float turn[9], high[3], low[3]; uint word; };  // places.slang's
-struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
-struct Mesh { uint* vertices; uint* indices; };
+struct Chunk { uint draw, place, looks, places, mesh, indices, triangles, points; };  // shade.slang's
+struct Mesh { uint* now; uint* from; uint* to; uint* indices; };  // its points at the three steps, which are one for what keeps its shape
 static const uint kFlagDoubleSided = 512u;
 struct ShapePush {
     Ends* ends;
@@ -81,6 +81,12 @@ bool placed(Place* places, uint place, float3 p, inout float3 to) {
     to = x * p.x + y * p.y + z * p.z + middle;
     return true;
 }
+float3 pointIn(uint* points, uint i) { return float3(asfloat(points[i]), asfloat(points[i + 1u]), asfloat(points[i + 2u])); }
+// A corner that has no place at that end stays where the view has it.
+float3 there(uint* points, uint i, float3 now) {
+    const float3 p = pointIn(points, i);
+    return abs(p.x) + abs(p.y) + abs(p.z) < 1e30 ? p : now;
+}
 [shader("vertex")]
 Corner vsShape(uint v : SV_VertexID) {
     Corner o;
@@ -89,14 +95,14 @@ Corner vsShape(uint v : SV_VertexID) {
     const Chunk chunk = g.chunks[triangle >> g.bits];
     if (k >= chunk.triangles) return o;
     const Mesh mesh = g.meshes[chunk.mesh];
-    float* at = (float*)(mesh.vertices + 6u * mesh.indices[chunk.indices + 3u * k + v % 3u]);
-    const float3 p = float3(at[0], at[1], at[2]);
+    const uint i = chunk.points + 6u * mesh.indices[chunk.indices + 3u * k + v % 3u];
+    const float3 p = pointIn(mesh.now, i);
     float3 now;
     if (!placed(g.now, chunk.place, p, now)) return o;
     o.pos = g.ends->clip[0] * now.x + g.ends->clip[1] * now.y + g.ends->clip[2] * now.z + g.ends->clip[3];
     o.here = here(o.pos);
     float3 from = now, to = now;  // one that is not there at an end stays where the view has it
-    placed(g.from, chunk.place, p, from), placed(g.to, chunk.place, p, to);
+    placed(g.from, chunk.place, there(mesh.from, i, p), from), placed(g.to, chunk.place, there(mesh.to, i, p), to);
     o.from = ended(from, g.ends->from), o.to = ended(to, g.ends->to);
     const bool mirrored = (g.now[chunk.place].word & 1u) != g.ends->mirrored;
     o.faces = chunk.draw << 2 | ((chunk.places & kFlagDoubleSided) != 0u ? 0u : mirrored ? 1u : 2u);

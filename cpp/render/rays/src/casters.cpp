@@ -242,6 +242,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   for (const scene::Lamp& l : d->scene3->lamps)
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
   const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
+  const std::vector<shapes::FormWords> table = shapes::forms_table(*d->scene3);
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
@@ -266,8 +267,9 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         scene::Encoder e("palladion.rays.posed.v1");
         part.evaluated = streams.at(i).node;
         for (std::uint32_t k = i; k != Alike::kNone; k = same.next[k]) {
-          const Posed& p = part.posed.emplace_back(shapes::layout_of(*draws[k]), streams.at(k).offset, draws[k]->shape->mesh, 3 * draws[k]->shape->triangles);
+          const Posed& p = part.posed.emplace_back(shapes::layout_of(*draws[k]), streams.at(k).offset, draws[k]->shape->mesh, 3 * draws[k]->shape->triangles, scene::forms_of(*draws[k]->shape));
           if (k != i) part.more.push_back(k);
+          if (p.forms > 1) e.u32(p.forms);
           e.hash(p.faces).u32(p.layout.steps).u32(p.layout.vertices).u32(p.layout.valued | p.layout.rested << 1).u64(p.offset).u32(p.corners);
         }
         part.meshes = e.done();
@@ -293,21 +295,25 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       } else {
         first = std::uint32_t(out->structures.size());
       }
-      const std::uint32_t count = mesh ? 1 : std::uint32_t(at.size());
+      const std::uint64_t count = mesh ? 1 : at.size() * std::uint64_t(part.posed.empty() ? 1 : part.posed[0].forms);
+      if (out->structures.size() + count > (1u << 24)) throw std::length_error("rays: more structures than an instance's 24 bits name");
       for (std::uint32_t k = 0; k < count; ++k) out->structures.push_back({std::uint32_t(out->parts.size()), k});
-      part.structures = count;
+      part.structures = std::uint32_t(count);
       out->parts.push_back(std::move(part));
     };
     if (!mesh) at = moment_steps(of_leaves, moments);
     if (draw.copied) {
       const scene::Copied& c = *draw.copied;
       const rows::Layout l = rows::layout_of(*c.places);
-      if (!l.rows || !mesh) continue;
+      if (!l.rows) continue;
+      if (draw.kind == scene::Draw3::Kind::Kernel) throw std::invalid_argument("rays: a surface given as a formula is not met as copies yet (entity " + std::to_string(draw.entity) + ")");
       name();
+      const shapes::FormWords* const forms = shapes::words_of(table, i);
+      out->formed = out->formed || forms;
       const std::uint32_t work = std::uint32_t(std::ranges::find(out->works, c.places->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
       if (work == out->works.size()) out->works.push_back(c.places);
       const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
-      const auto shows = [&](std::uint32_t m) { return std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size())}; };
+      const auto shows = [&](std::uint32_t m) { return std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size()), moment_step(m, of_leaves, moments)}; };
       for (std::uint32_t m = 0; m < kMoments;) {
         const auto now = shows(m);
         std::uint32_t mask = 0;
@@ -318,7 +324,8 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
         p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
         p.rows = l.rows, p.child = c.child, p.work = work;
-        p.index = i | mask << 24, p.what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
+        p.index = i | mask << 24, p.forms = forms ? std::uint32_t(forms->first) : 0, p.apart = forms ? std::uint32_t(at.size()) : 0;
+        p.what = (first + (mesh ? 0 : std::uint32_t(std::ranges::find(at, now[3]) - at.begin()))) | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
         out->copies.push_back(p);
       }
       continue;
@@ -445,8 +452,8 @@ void register_kinds(Registry& r) {
   scene.id = kSceneRays;
   data.name = "parts";
   data.list = true;
-  scene.inputs = {data, data};
-  scene.inputs[1].name = "rows";
+  scene.inputs = {data, data, data};
+  scene.inputs[1].name = "rows", scene.inputs[2].name = "forms";  // the last: one or none
   scene.params = {param("placed", ParamType::Hash), param("instances", ParamType::U32)};
   add(std::move(scene));
 }
@@ -484,7 +491,7 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
   }
   std::vector<Input> rows;
   for (const auto& w : c.works) rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
-  return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances)}, {std::move(parts), std::move(rows)});
+  return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances)}, {std::move(parts), std::move(rows), c.formed ? forms_table(b, *c.description->scene3) : std::vector<Input>{}});
 }
 
 Scenes Scenes::of(const std::shared_ptr<const scene::FrameDescription>& d, std::uint32_t steps, Casters::Choice choice) {

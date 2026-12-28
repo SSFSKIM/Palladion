@@ -12,6 +12,7 @@ namespace palladion::render::shapes {
 
 inline constexpr char kKind[] = "engine.shapes";  // who writes them of samples
 inline constexpr char kBoxesKind[] = "engine.form_boxes";  // and the box of each form (form.h)
+inline constexpr char kTableKind[] = "engine.copy_forms";  // and which form each row's copy has (form.h)
 
 struct PosedLayout {
   std::uint32_t steps = 0;     // the mesh's own; 0: there is none

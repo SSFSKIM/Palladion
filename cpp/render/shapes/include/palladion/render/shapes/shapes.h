@@ -11,8 +11,11 @@
 // as it is: a normal is the mean over the triangles that share it, each by its angle there. Normals that the samples bring
 // are mixed by the first.
 //
-// engine.form_boxes: the box of each form of the meshes that one posing node wrote, over the shutter (form.h). Its input is that
-// node's product, whichever kind it is of; its parameter what boxes_hash says. Who draws copies takes it for the box of what is copied.
+// engine.form_boxes: the box of each form of the meshes that one posing node wrote, over the shutter (form.h). Its inputs are that
+// node's product, whichever kind it is of, and, of meshes that bend, theirs at rest; its parameter what boxes_hash says. Who draws copies takes it for the box of what is copied.
+//
+// engine.copy_forms: which form each row's copy has, for all of the frame's copied draws that have several (form.h). No input; its
+// parameter what table_hash says. Whoever reads a copy's form reads it here.
 #pragma once
 #include <map>
 #include <memory>
@@ -33,7 +36,7 @@ namespace palladion::render::shapes {
 
 inline constexpr char kImplementation[] = "shapes.posed";
 inline constexpr char kGroup[] = "shapes";
-inline constexpr char kBoxesImplementation[] = "shapes.boxes";
+inline constexpr char kBoxesImplementation[] = "shapes.boxes", kTableImplementation[] = "shapes.copy_forms";
 inline constexpr char kBlockLayout[] = "shapes.block";
 inline constexpr char kSharesLayout[] = "shapes.shares";  // a skin's last stage: where each point's begin, then a point and its share by turns
 
@@ -84,14 +87,24 @@ class FrameData {
   /// What a node of boxes reads: the members of a group that are worked out.
   struct Boxed {
     ir::Hash hash;
-    std::vector<Member> members;
+    struct Of {
+      Member member;
+      ir::Hash mesh;
+      std::uint32_t triangles = 0;
+      std::optional<Member> rest;  // where it lies in the second input
+    };
+    std::vector<Of> members;
     std::uint32_t boxes = 0;
   };
   const Boxed* boxed(const ir::Hash& hash) const;
+  /// And one of the table of forms.
+  std::span<const FormWords> table(const ir::Hash& hash) const;
 
  private:
   std::vector<Prepared> prepared_;
   std::vector<Boxed> boxed_;
+  std::vector<FormWords> table_;
+  ir::Hash table_hash_;
   std::shared_ptr<const Residents> residents_;
 };
 

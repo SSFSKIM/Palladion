@@ -50,7 +50,7 @@ float3 aboutPixel(float4 q, int2 p) {
 void positionsOf(Numbered n, out float3 p[3]) {
     const Mesh mesh = ((Mesh*)(g.shaded + 1))[n.chunk.mesh];
     uint* at = mesh.indices + 3u * n.own;
-    [ForceUnroll] for (uint k = 0; k < 3; ++k) p[k] = words3(mesh.vertices + 6u * at[k]);
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) p[k] = words3(mesh.vertices + n.chunk.points + 6u * at[k]);
 }
 // Whether a triangle's corners wind as a front face's do.
 bool frontOf(uint id, int2 corner) {
