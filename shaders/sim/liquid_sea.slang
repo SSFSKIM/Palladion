@@ -108,10 +108,13 @@ void lqSeaFill(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     else InterlockedMax(G.count[FAST], asuint(length(s.v)));
     parts(0)[P.a + i] = p;
 }
+static const int kAir = 6;  // halves of a cell
 /// Of a cell of the box, by its number in the sheet that comes round, which it is in the scene.
 int2 cellOf(uint i, int2 lo, int2 n) { return lo + ((int2(i % n.x, i / n.x) - lo) % n + n) % n; }
 /// How high the water stands over each cell of the box, by a sheet as large as that which comes round, where a cell lies by its number in the scene: so a box
-/// that goes along writes each place where it was. It is read from `work`, where the surface is as it is drawn; P.a = 1: from the one that is kept.
+/// that goes along writes each place where it was. P.a = 0: how high the sea itself stands, by `work`, where what is thin has sunk (lqSink), and under all that
+/// flies: the sea's own sheet goes over into that, and would stand up in spikes to a crown over its rim. P.a = 1: the topmost surface, by the one that is kept,
+/// for foam.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqSeaTop(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
@@ -119,16 +122,28 @@ void lqSeaTop(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const int2 lo = int2(G.box0[0], G.box0[1]), n = max(int2(G.box1[0], G.box1[1]) - lo, 1);
     if (i >= uint(n.x * n.y)) return;
     const int2 c = cellOf(i, lo, n);
-    float before = G.h, seen = 2 * G.box0[2];
+    const bool itself = P.a == 0;
+    const int low = 2 * G.box0[2], tall = 2 * (G.box1[2] - G.box0[2]) + 4;
+    float before = G.h, seen = low;
+    int air = 0;  // how much of it lies over the highest surface found so far: a bubble is no more than kAir
+    bool found = false;
     // Four of the surface's columns stand in a cell; what is between their middles is their mean.
-    [loop] for (int z = 2 * G.box1[2] + 3; z >= 2 * G.box0[2]; z--) {
+    [loop] for (int j = 0; j < tall; j++) {
+        const int z = itself ? low + j : low + tall - 1 - j;
         float d = 0;
+        bool open = true;
         [ForceUnroll] for (int k = 0; k < 4; k++) {
             const int3 e = int3(2 * c + int2(k & 1, k >> 1), z);
-            const uint s = slotAt(0, 0, e >> 3);
-            d += .25 * (s < G.flows ? (P.a != 0 ? phi(0)[s * 512 + in8(e)] : G.work[s * 512 + in8(e)]) : G.h);
+            const uint s = slotAt(0, 0, e >> 3), at = s * 512 + in8(e);
+            d += .25 * (s < G.flows ? (itself ? G.work[at] : phi(0)[at]) : G.h);
+            open = open && s < G.flows && G.solid[at] > 0;  // a thing that the water has gone round is no air
         }
-        if (d < 0) { seen = float(z) + .5 + saturate(d / min(d - before, -1e-9)); break; }
+        if (!itself) {
+            if (d < 0) { seen = float(z) + .5 + saturate(d / min(d - before, -1e-9)); break; }
+        } else if (d >= 0) {
+            if (before < 0) seen = float(z) - .5 + saturate(before / min(before - d, -1e-9)), found = true, air = 0;
+            if (found && open && ++air > kAir) break;
+        }
         before = d;
     }
     ((float*)G.known0)[i] = seen * .5 * G.h - G.stands;

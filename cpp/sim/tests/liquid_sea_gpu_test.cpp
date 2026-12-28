@@ -169,5 +169,23 @@ TEST(LiquidSea, WhatFallsIntoItIsTheSameInOneGoAndStopped) {
   EXPECT_GT(off(t, a.tops.back(), 10 / 24., 8, [](double) { return 0; }), .04) << "it opened";
 }
 
+/// The sea's own sheet goes over into the water of the box by how high that stands, and what flies above isn't it.
+TEST(LiquidSea, ACrownOverItsRimIsntHowHighItStands) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const Told t{.steps = 12, .ball = [](double s) { return kLevel + .25 - 6 * s; }};
+  const Folder at;
+  const auto plan = plan_of(t);
+  EXPECT_TRUE(go(at.at, *plan, *d).whole);
+  const Shown a = shown(at.at, *plan);
+  float high = 0, dark = 0, flies = 0;
+  for (std::size_t n = 0; n < a.tops.size(); ++n) {
+    for (const float z : a.tops[n]) high = std::max(high, z);
+    for (const LiquidPoint& p : a.meshes[n].points) dark = std::max(dark, float(p.x[2] - kLevel));
+    for (const LiquidPoint& p : a.thin[n].points) flies = std::max(flies, float(p.x[2] - kLevel));
+  }
+  EXPECT_LT(high, dark + kCell) << "no higher than what is drawn as the sea";
+  EXPECT_GT(flies, high + 3 * kCell) << "over which its crown stands";
+}
+
 }  // namespace
 }  // namespace palladion::sim
