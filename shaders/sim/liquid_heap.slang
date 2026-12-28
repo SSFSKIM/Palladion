@@ -291,7 +291,7 @@ void stands(uint slot, uint cell, int3 c, bool first) {
             for (int a = 0; a < 3; a++) { const float3 t = cross(arm, float3(along(a))); all += dot(t, by9(f.turns, t)); }
             out_ += many * (f.share + one), aside += many * (f.share + all - one);
         }
-        const float cling = G.clings * G.pull * G.dt / G.h;
+        const float cling = G.clings * G.pull * G.dt / G.h * saturate(1 - s->gap / (.1 * G.h));  // what only comes near isn't drawn over
         const float3 was = first ? 0 : of(s->by);
         float3 by = of(s->by);
         if (!first) {

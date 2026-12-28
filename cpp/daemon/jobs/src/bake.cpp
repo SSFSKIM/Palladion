@@ -61,9 +61,13 @@ struct At {
 class Left {
  public:
   At take(const ir::Hash& package, const std::filesystem::path& root) {
-    const std::lock_guard l(m_);
-    At out;
-    if (at_.package && at_.package->container().package_hash == package && at_.root == root) out = std::exchange(at_, {});
+    At was, out;
+    {
+      const std::lock_guard l(m_);
+      was = std::exchange(at_, {});
+    }
+    if (!was.package) return out;  // of another package it goes at once: its solvers hold memory that the next ones need
+    if (was.package->container().package_hash == package && was.root == root) out = std::move(was);
     return out;
   }
   void put(At at) {
@@ -72,15 +76,16 @@ class Left {
     was = std::exchange(at_, std::move(at)), since_ = std::chrono::steady_clock::now();
     if (!std::exchange(watched_, true)) std::thread([this] { watch(); }).detach();
   }
-  void drop() { take_if([](auto) { return true; }); }
+  bool drop() { return take_if([](auto) { return true; }); }
 
  private:
   static constexpr std::chrono::seconds kStays{30};
   template <class F>
-  void take_if(F f) {
+  bool take_if(F f) {
     At was;  // which goes when others may ask again
     const std::lock_guard l(m_);
     if (at_.package && f(since_)) was = std::exchange(at_, {});
+    return was.package != nullptr;
   }
   void watch() {
     for (;;) {
@@ -196,7 +201,7 @@ JobReply bake_job(const JobRequest& q) {
 
 }  // namespace
 
-void detail::let_go_of_bakes() { left().drop(); }
+bool detail::let_go_of_bakes() { return left().drop(); }
 
 void detail::register_bake_job(JobRegistry& registry) { registry.add_flatbuffer<W::BakeRequest>("bake", Replay::Yes, bake_job, Lane::Device); }
 

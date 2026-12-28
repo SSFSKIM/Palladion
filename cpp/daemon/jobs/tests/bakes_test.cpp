@@ -1403,8 +1403,29 @@ TEST(Loose, WhatReachesIntoAnotherIsSaidByName) {
 TEST(Loose, TheBuildPutsInWhereTheyAre) {
   Folder f;
   Blocks blocks(3, 100);
+  // What a shader is told of how one of them went (package.fbs Followed): the wake of what is thrown into a sea.
+  S::NodeKindUnion follows;
+  follows.Set(S::TrackerT{});
+  const std::uint32_t goes = blocks.add(std::move(follows), 0, "Tracker");
+  blocks.base(goes, S::PropertyId::Value, blocks.expr({blocks.read(blocks.blocks[1], S::ReadChannel::World, 12).id, blocks.b.constant(0).id}));
+  const std::uint32_t went = blocks.grid({axis(1, 0, 1. / 120), axis(1)});
+  {
+    std::vector<float> one(1);
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    fbb.Finish(S::CreateColumnDataDirect(fbb, &one));
+    blocks.grid_column(went, "place", 1, {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()});
+    auto& of = *blocks.pkg->composition->nodes[went]->kind.AsSampledField();
+    of.followed = std::make_unique<S::FollowedT>(), of.followed->of = {goes};
+  }
+  const auto way = [&](const Built& b, double frame) {
+    const auto& field = *b.container->package()->composition()->nodes()->Get(went)->kind_as_SampledField();
+    const auto& rate = *b.container->package()->frame_rate();
+    return flatbuffers::GetRoot<S::ColumnData>(b.container->resource(field.columns()->Get(0)->data()->index()).data())->singles()->Get(std::uint32_t(std::lround(frame * rate.den() / rate.num() * 120)));
+  };
   const Built none = packed(blocks, f.at);
   ASSERT_EQ(none.states.size(), 1u);
+  EXPECT_FLOAT_EQ(way(none, 50), 0) << "it isn't known yet that it goes";
   EXPECT_EQ(none.states[0].called, "Loose"); EXPECT_EQ(none.states[0].of, 101u);
   const auto number = [](const Built& b, const S::Table& t, std::uint32_t piece, std::uint32_t column, std::uint32_t at) {
     return flatbuffers::GetRoot<S::ColumnData>(b.container->resource(t.samples()->Get(piece)->values()->Get(column)->index()).data())->singles()->Get(at);
@@ -1431,6 +1452,8 @@ TEST(Loose, TheBuildPutsInWhereTheyAre) {
   EXPECT_EQ(t.samples()->Get(0)->count(), 64u); EXPECT_EQ(t.samples()->Get(1)->count(), 2u);
   EXPECT_FLOAT_EQ(number(some, t, 1, 1, 4 * 3 + 4 + 2), 24 + 65 + .18f);  // of moment 65 the second block's turn, z
   EXPECT_FLOAT_EQ(number(some, t, 0, 3, 3 * 3 * 2 + 8), 24 + 2 + .38f);   // of moment 2 the third's spin about z
+  EXPECT_FLOAT_EQ(way(some, 2), 24 + 2 + .13f) << "what was worked out is what is followed";
+  EXPECT_FLOAT_EQ(way(some, 50), 24 + 50 + .13f);
   EXPECT_EQ(names(some), all);
 }
 

@@ -134,5 +134,7 @@
 #     without a mesh, ShapeSample.mesh, count and triangles, and ShapeMesh.bare.
 #     And how values went over the film, as a field over its seconds: SampledField.followed (Followed).
 #     And a part of an open sea: LiquidSolver.sea (LiquidSea).
+#     And smoke that comes out in patches: Vent.patches.
+#     And heaps, sand and snow and mud: LiquidSolver.heap (HeapStuff), and where the pattern of a mesh that bends lies: ShapeMesh.owns.
 version = 87
 fingerprint = "cbd2e41ada4cce906b5832f18430f8a16199825f1ab6bd2cd5a85115f749895c"

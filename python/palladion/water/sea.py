@@ -305,8 +305,8 @@ class Sea(SurfaceHandle):
             body = afloat.Body()
             level = self._moves(self._groups(body), lean=True)(*afloat.rest(self._moves(self._groups(body)), x, y))[2]
             goer.says(*self._passed(x, y, body, False, 0.0), level - box[2], *wakes.facing(hull, node))
-        for _, part in self.__dict__.get("_splashes", ()):
-            part.settled()
+        for liquid, part in self.__dict__.get("_splashes", ()):
+            part.settled(liquid.node)
 
     def _bears(self, x, y, body: afloat.Body, drifts: bool, seconds) -> tuple:
         """How a body placed at (x, y) is carried after so many seconds, along x, y and up, and how it leans along x and y.

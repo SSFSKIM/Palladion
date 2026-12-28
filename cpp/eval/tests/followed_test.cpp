@@ -84,6 +84,28 @@ TEST(Followed, TheFieldHoldsWhatTheFramesHave) {
   EXPECT_GT(most, .5) << "it was carried round";
 }
 
+TEST(Followed, WhatHasATimeOfItsOwnIsWhereThatTimeHasIt) {
+  Scene3 s;
+  auto slow = std::make_unique<S::ExprRefT>();
+  slow->outputs = {(.5 * s.b.time()).id};
+  s.pkg->composition->nodes[s.thing]->own_time = std::move(slow);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const ir::Container& c = *b->container;
+  const auto& f = *c.package()->composition()->nodes()->Get(s.field)->kind_as_SampledField();
+  const auto* held = flatbuffers::GetRoot<S::ColumnData>(c.resource(f.columns()->Get(0)->data()->index()).data())->singles();
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const double fps = double(kFlicksPerSecond) / double(e->grid().frame_start(1));
+  double most = 0;
+  for (std::int64_t k = 0; k < 60; ++k) {
+    const EvaluatedScene frame = e->evaluate(e->grid().frame_start(k));
+    for (U n = 0; n < 2; ++n) EXPECT_NEAR(held->Get(2 * U(std::lround(double(k) / fps * 120)) + n), frame.nodes[s.of[n]][P::Value][0], 1e-6) << k;
+    most = std::max(most, std::abs(frame.nodes[s.of[1]][P::Value][0]));
+  }
+  EXPECT_GT(most, .1) << "it goes";
+}
+
 TEST(Followed, WhatDoesNotHoldTogetherIsRefusedByName) {
   const auto refused = [](Scene3& s) {
     ir::Diagnostics d;

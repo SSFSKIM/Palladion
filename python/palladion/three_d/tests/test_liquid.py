@@ -181,6 +181,32 @@ def test_a_part_of_a_sea_goes_with_what_splashes():
     assert sum(p.nodes[k].TypeName() == b"Went" for k in range(len(p.nodes))) == 1, "and it makes rings beyond"
 
 
+def test_the_sheet_is_open_only_while_the_part_is_seen(monkeypatch):
+    from palladion.water import splash
+
+    said, settled = [], splash.Part.settled
+    monkeypatch.setattr(splash.Part, "settled", lambda self, node: (settled(self, node), said.append((repr(self.there.base("value")[0]), len(node.clips("visible"))))))
+    s = P.Scene()
+    sea, ball = P.Sea(3), P.Sphere(radius=.2)
+    part = P.Liquid(sea, touches=ball, finest=.05, size=(2, 2, 1))
+    s.add(sea, ball)
+    s.wait(1)
+    s.add(part)
+    s.wait(1)
+    s.remove(part)
+    s.wait(1)
+    s.to_wire()
+    (there, times), = said
+    assert "read(Surface.property" in there and times == 2, "it comes and it goes"
+    faded = P.Scene()
+    sea, ball = P.Sea(3), P.Sphere(radius=.2)
+    part = P.Liquid(sea, touches=ball, finest=.05, size=(2, 2, 1))
+    faded.add(sea, ball)
+    faded.play(P.FadeIn(part))
+    with pytest.raises(NotImplementedError, match="doesn't fade"):
+        faded.to_wire()
+
+
 @pytest.mark.parametrize("say, why", [
     (lambda sea, x: P.Liquid(sea, "milk", touches=x), "that sea's water"), (lambda sea, x: P.Liquid(sea, level=.5, touches=x), "that sea's water"),
     (lambda sea, x: P.Liquid(sea), "touches= names what falls"), (lambda sea, x: P.Liquid(sea, touches=x, size=(1, -1)), "above 0"),

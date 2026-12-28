@@ -3,22 +3,23 @@
 #include <algorithm>
 #include <cmath>
 
+#include "palladion/eval/bakes.h"
 #include "palladion/eval/scene.h"
 #include "scene_impl.h"
 #include "values_over.h"
 
 namespace palladion::eval {
 
-std::vector<std::uint32_t> plan_followed(const schema::ScenePackage& package) {
+std::vector<std::uint32_t> plan_followed(const schema::ScenePackage& package, bool all) {
   std::vector<std::uint32_t> out;
   const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i)
-    if (const auto* f = nodes->Get(i)->kind_as_SampledField(); f && f->followed() && !f->followed()->made()) out.push_back(i);
+    if (const auto* f = nodes->Get(i)->kind_as_SampledField(); f && f->followed() && (all || !f->followed()->made())) out.push_back(i);
   return out;
 }
 
 std::optional<std::vector<FollowedBaked>> bake_followed(const ir::Container& package, std::span<const std::uint32_t> nodes,
-                                                        bool before_layout, ir::Diagnostics& diagnostics) {
+                                                        bool before_layout, ir::Diagnostics& diagnostics, bool by_runs) {
   EvaluatorOptions options;
   options.defer_missing_bakes = true;
   ir::Diagnostics early;  // before the layout a scene may be no scene yet
@@ -27,9 +28,16 @@ std::optional<std::vector<FollowedBaked>> bake_followed(const ir::Container& pac
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
   const std::int64_t end = evaluator->grid().frame_start(std::max<std::int64_t>(evaluator->duration(), 1));
   std::vector<FollowedBaked> out;
+  if (by_runs && !e.clip_graph) return out;  // nothing reads anything
+  const std::optional<RunReach> runs = by_runs ? std::optional<RunReach>(std::in_place, *e.pkg->composition(), e.graph, e.clip_graph->steps()) : std::nullopt;
   for (const std::uint32_t n : nodes) {
     const schema::SampledField& f = *e.pkg->composition()->nodes()->Get(n)->kind_as_SampledField();
     const std::vector<std::uint32_t> of(f.followed()->of()->begin(), f.followed()->of()->end());
+    if (runs) {
+      std::vector<std::uint32_t> steps;
+      for (const std::uint32_t i : of) steps.push_back(e.clip_graph->steps().position[step_index(i, EvalStep::Kind::Property, schema::PropertyId::Value)]);
+      if (!runs->from(steps)) continue;
+    }
     const ValuesOver values(e, of);
     ir::Diagnostics later;
     if (before_layout && !values.goes_by_no_layout()) continue;

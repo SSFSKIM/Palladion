@@ -154,7 +154,7 @@ Fixed fixed_of(Liquid l) {
   for (std::uint32_t i = 0; i < l.floats.size(); ++i) {
     if (l.floats[i] != out.from + i || !(out.solids >> l.floats[i] & 1)) throw std::runtime_error("what the liquid moves are the last things that it goes round");
     out.floating |= 1u << l.floats[i];
-    skin_of(skin, l.shapes[l.floats[i]], i, l.cell);
+    if (!l.heap.is) skin_of(skin, l.shapes[l.floats[i]], i, l.cell);  // what a heap bears stands on its grains
   }
   out.skin = std::uint32_t(skin.size());
   out.at_skin = put(out.constant, skin), out.at_shapes = put(out.constant, out.shapes), out.at_grids = put(out.constant, out.flat);
@@ -164,13 +164,11 @@ Fixed fixed_of(Liquid l) {
     if (!l.fills.empty()) throw std::runtime_error("a liquid is a part of a sea or lies in a vessel, not both");
     if (std::ranges::any_of(s.waves, [](const LiquidWave& w) { return w.lot >= 12; })) throw std::runtime_error("a sea has more than 12 lots of waves");
     if (l.step * l.thick / (l.weight * l.cell * l.cell) > kThick) throw std::runtime_error("what is as thick as this makes no sea that can be worked out yet");
-    double all = 1;
-    for (std::size_t a = 0; a < 3; ++a) {
-      const double n = a < 2 ? std::ceil(s.wide[a] / l.cell - 1e-6) : std::ceil((s.level + s.high) / l.cell) + 2 - std::floor((s.level - std::min(s.wide[2], s.depth)) / l.cell);
-      all *= n;
-      if (!(all * 8 <= l.particles)) throw std::runtime_error("the part of the sea that is worked out has too many cells of " + std::to_string(l.cell) + " m: make them longer, or the part smaller");
-      out.box[a] = std::max(std::int32_t(n), 24);
-    }
+    std::array<double, 3> n{};
+    for (std::size_t a = 0; a < 3; ++a) n[a] = std::max(a < 2 ? std::ceil(s.wide[a] / l.cell - 1e-6) : std::ceil((s.level + s.high) / l.cell) + 2 - std::floor((s.level - std::min(s.wide[2], s.depth)) / l.cell), 24.);
+    const double rim = 2, all = n[0] * n[1] * n[2] + n[0] * n[1] * rim + 2 * rim * (n[0] + n[1]) * n[2];  // its rim is filled anew before what was there is taken out
+    if (!(all * 8 <= l.particles)) throw std::runtime_error("the part of the sea that is worked out has too many cells of " + std::to_string(l.cell) + " m: make them longer, or the part smaller");
+    for (std::size_t a = 0; a < 3; ++a) out.box[a] = std::int32_t(n[a]);
     out.at_waves = put(out.constant, s.waves);
   }
   out.constant.resize((out.constant.size() + 15) / 16 * 16);
@@ -379,7 +377,9 @@ std::uint64_t words_of(std::uint32_t a, const Room& r) {
     case Phi0: case Phi1: case Far0: case Far1: case Solid: case Work: return f * 512;
     case Bricks0: case Bricks1: return p * 32;
     case Table0: case Table1: return t;
-    case U0: case U1: case Known0: case Known1: case Pushes: case Mass: case Faces: case Open: case Wall: return f * 192;
+    case U0: case U1: case Known1: case Mass: case Faces: case Open: case Wall: return f * 192;
+    case Known0: return std::max<std::uint64_t>(f * 192, r.top);  // and how high the sheet over its box stands
+    case Pushes: return std::max<std::uint64_t>(f * 192, 6ull * r.top);  // and what the foam is told, which few bricks under a wide box have no room for
     case Cells: case Own: case X: case S: case Q: case W: case Tally: return f * 64;
     case D: case A0: case A1: case A2: case Z: case Y: case R: return p * 64;
     case First: return f * 64 + 1;
@@ -443,7 +443,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     constant_->retire();
   }
 
-  void begin() override { given_ = {}, ready_ = begun_ = fresh_ = false, half_ = turn_ = 0, n_ = gone_ = 0, fastest_ = bias_ = 0, way_.assign(f_.l.taps.size(), 0), stood_.clear(), goes_.clear(), t_ = 0, box_ = {}, filled_ = 0; }
+  void begin() override { given_ = {}, ready_ = begun_ = fresh_ = false, half_ = turn_ = 0, n_ = gone_ = 0, fastest_ = bias_ = 0, lain_.clear(), way_.assign(f_.l.taps.size(), 0), stood_.clear(), goes_.clear(), t_ = 0, box_ = {}, filled_ = 0; }
 
   bool step(std::span<const std::uint8_t> bytes, const Stop&) override {
     open(bytes, {});
@@ -456,6 +456,8 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     // Where something doesn't go on as it went, what hangs on the walls is made anew, as after a state that was kept.
     if (now.poses.size() != given_.poses.size() || !std::ranges::equal(now.poses, given_.poses, [](const GasPose& a, const GasPose& b) { return a.at0 == b.at1 && a.rate0 == b.rate1; })) ready_ = false;
     if (sea() && now.sea.size() == 2 && begun_ && first_cell(now.sea[0].at) != box_) begun_ = ready_ = false;  // it is elsewhere at once, where nothing is known of what was
+    // Nor does the sea about it go on as it went where its current changes: the card has its columns as the last step ended.
+    if (sea() && now.sea.size() == 2 && given_.sea.size() == 2 && now.sea[0] != given_.sea[1]) ready_ = false;
     given_ = std::move(now);
     whole(given_);
     if (now_.size() != f_.l.floats.size()) throw std::runtime_error("a liquid was told not where each thing is that it moves");
@@ -481,10 +483,11 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
   std::vector<LiquidPushed> press(const std::vector<LiquidAfloat>& now) override {
     std::vector<LiquidPushed> out;
     for (const LiquidAfloat& a : now) out.push_back({a.v, a.w});
-    if (n_ == 0) return out;
+    if (n_ == 0 && !sea()) return out;
     stood_ = goes_ = now, lasted_ = dt_;
     for (LiquidAfloat& a : goes_) a = gone_on(a, dt_);
     pose(t_, dt_, parts_);
+    if (n_ == 0) return out;  // its rim is filled about where things are
     heap() ? hold() : push_out();
     if (now.empty()) return out;
     std::vector<Afloat> to(now.size());
@@ -640,7 +643,6 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
   // Of each cell of its box how high the water stands there, how much of it foam covers, and how young that is.
   Bytes tops() {
     const std::uint64_t n = std::uint64_t(f_.box[0]) * std::uint64_t(f_.box[1]);
-    if (n > std::uint64_t(room_.flows) * 192) throw std::runtime_error("the part of the sea is too flat to be told");
     run(k_.sea_top, {}, by64(n));
     std::vector<float> high(n);
     back(Known0, 0, n * 4, reinterpret_cast<std::uint8_t*>(high.data()));
@@ -1154,11 +1156,11 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     run(k_.solid, {.a = when}, lay_.flows * 8ull);
   }
   /// What is told of particles that begin: as they lie, whole, and in lumps of which one is stronger than another.
-  // What a tap gives has the pattern of a column that comes out of it.
-  std::vector<Grain> grains_of(const std::vector<Particle>& p, double t) const {
+  // What a tap gives has the pattern of the column that has come out of it so far (`lain_`), wherever each layer is by now.
+  std::vector<Grain> grains_of(const std::vector<Particle>& p) const {
     std::vector<Grain> out(heap() ? p.size() : 0, Grain{{}, 1, 1, 1, 0, {}, {}});
     for (std::size_t i = 0; i < out.size(); ++i)
-      for (std::size_t a = 0; a < 3; ++a) out[i].from[a] = float(p[i].x[a] - p[i].v[a] * t);
+      for (std::size_t a = 0; a < 3; ++a) out[i].from[a] = lain_.size() == p.size() ? lain_[i][a] : p[i].x[a];
     const double lump = f_.l.heap.lump;
     const auto one = [](std::int32_t a, std::int32_t b, std::int32_t c) {
       std::uint32_t q = std::uint32_t(a) * 73856093u ^ std::uint32_t(b) * 19349663u ^ std::uint32_t(c) * 83492791u;
@@ -1386,6 +1388,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
   // left the mouth. They are drops, which are liquid where they are dense, as any that fly together.
   std::vector<Particle> pour(double t) {
     std::vector<Particle> out;
+    lain_.clear();
     const double d = h() / 2, T = f_.l.step;
     for (std::size_t k = 0; k < given_.flows.size(); ++k) {
       const LiquidFlow& f = given_.flows[k];
@@ -1418,7 +1421,10 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
               const double own = v[c] + goes[c] + (p * x[c] + e * y[c]) / rim * fast + (wob[0] * x[c] + wob[1] * y[c]) * side, fall = c == 2 ? given_.gravity * age : 0;
               to.x[c] = float(mouth[c] - goes[c] * age + p * x[c] + e * y[c] + own * age - fall * age / 2), to.v[c] = float(own - fall);
             }
-            to.free = 1, to.c[0] = float(mix(n) >> 12) / 1048576;
+            if (heap()) {  // a grain is none of the drops that fly by themselves
+              auto& from = lain_.emplace_back();
+              for (std::size_t c = 0; c < 3; ++c) from[c] = float(mouth[c] + p * x[c] + e * y[c] - side * z[c] * double(j) * d);
+            } else to.free = 1, to.c[0] = float(mix(n) >> 12) / 1048576;
             out.push_back(to);
           }
       }
@@ -1444,7 +1450,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
       make_room(r);
     }
     send(P0 + turn_, std::uint64_t(n_) * 64, raw(come));
-    if (heap()) send(Grains0 + turn_, grains(n_), raw(grains_of(come, n_ ? t_ + dt_ : 0)));
+    if (heap()) send(Grains0 + turn_, grains(n_), raw(grains_of(come)));
     n_ = std::uint32_t(all), came_ = std::uint32_t(come.size());
     bounds(come, came_low_, came_high_);
     for (std::size_t a = 0; a < 3; ++a) low_[a] = std::min(low_[a], came_low_[a]), high_[a] = std::max(high_[a], came_high_[a]);
@@ -1476,7 +1482,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     const std::uint32_t flows = std::max(n_ / 512 * 4, 2048u);
     make_room({std::max(n_, room_.particles), std::max(flows, room_.flows), std::max(flows * 3 / 2, room_.pool), std::max(lay_.table() * 3 / 2, room_.table), room_.points, room_.sides}, false);
     send(P0, 0, raw(p));
-    if (heap()) send(Grains0, 0, raw(grains_of(p, t_ > 0 ? t_ + dt_ : 0)));
+    if (heap()) send(Grains0, 0, raw(grains_of(p)));
     parts_ = 0;
     slots([&] { mark(); });
     std::vector<Brick> bricks(lay_.flows);
@@ -1526,6 +1532,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
   double fastest_ = 0, bias_ = 0;
   Place low_{}, high_{};  // the cells between which its particles are
   std::vector<double> way_ = std::vector<double>(f_.l.taps.size(), 0);  // metres of stuff that have come out of each tap
+  std::vector<V3> lain_;  // of the particles that `pour` made last, where a heap's pattern lies: only until they are put in
   std::uint32_t came_ = 0;  // of the particles those that no move has seen yet
   Place came_low_{}, came_high_{};
   std::vector<Said> said_;
