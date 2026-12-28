@@ -97,7 +97,8 @@ class Figure:
 
     # -- from the back to the front -------------------------------------------------------------------------------------
     def _ordered(self) -> list[tuple]:
-        """All that is drawn, from the back to the front: `(what, fade)`, `what` the number of a pair, or of a rider after them; `fade`: None, or `(1 or -1, when)`, for what comes or goes there."""
+        """All that is drawn, from the back to the front: `(what, fade)`, `what` the number of a pair, or of a rider after them; `fade`: None, or `(1, 0 or -1, when, 1 or -1)` of what is at two places of the order
+        (`_passing`)."""
         n = len(self.got.pairs)
         pairs = [tuple(self.got.behind[k][1] if k in self.got.behind and self.got.behind[k][0] == of else p[of] for of in (0, 1)) for k, p in enumerate(self.got.pairs)]
         numbers = self.got.pairs
@@ -131,12 +132,12 @@ class Figure:
                 key[k] = [(two, None)]
             else:
                 when = self._apart(k, between)
-                key[k] = [(one, (-1, when) if a > b else (0, when)), (two, (1, when) if b > a else (0, when))]
+                key[k] = [(one, (-1, when, -1) if a > b else (0, when, 1)), (two, (1, when, 1) if b > a else (0, when, -1))]
         # movers that lie together go at one time
         for k in key:
             for m in key:
                 if m < k and len(key[k]) == len(key[m]) == 2 and slots[k] == slots[m]:
-                    key[k] = [(x, (f[0], key[m][0][1][1])) for x, f in key[k]]
+                    key[k] = [(x, (f[0], key[m][0][1][1], f[2])) for x, f in key[k]]
                     break
         out = [((*x, 0, 0), k, f) for k in key for x, f in key[k]]
         for r, (of, k, host, *_) in enumerate(self.riders):
@@ -230,7 +231,7 @@ class Figure:
         parts = [(1.0 - t) * out[0] + t * out[1] for t in self.moved.shares]
         return N.LinearPath(_verbs(len(out[0]), True), moving(np.stack(parts, 1).reshape(len(out[0]), -1).astype(np.float32), self.moves), type_name="Page")
 
-    def _passing(self, its: list, way: int, when: float) -> N.Group:
+    def _passing(self, its: list, way: int, when: float, front: int) -> N.Group:
         """What is at one of its two places in the order: before the others it comes (1) or goes (-1) softly, behind them (0) it is there till that has come, or from when it begins to go."""
         from .stage import eased
 
@@ -243,7 +244,6 @@ class Figure:
             g.layer_opacity = much if way > 0 else 1.0 - much
             g.visible = X.where(self.r > a, 1.0, 0.0) if way > 0 else X.where(self.r < b, 1.0, 0.0)
         else:
-            front = next(f for _, f in self.order if f is not None and f[0] and f[1] == when)[0]
             g.visible = X.where(self.r < b, 1.0, 0.0) if front > 0 else X.where(self.r > a, 1.0, 0.0)
         return g
 
