@@ -14,6 +14,35 @@ namespace palladion::eval {
 
 constexpr double kFar = 1e15;  // steps from the first place: still a whole number and its neighbour
 
+/// Read the tensor product in first-axis-first order. Four along each axis, except past a held edge: one sample
+/// there, and at the edge itself one-sided differences. The same stencil for numbers, jets, boxes and graph nodes.
+template <class T, class Sample, class Mix>
+T across_axes(std::uint32_t axes, const Sample& sample, const Mix& mix) {
+  std::array<std::uint32_t, 3> at{};
+  const auto read = [&](auto&& self, std::uint32_t axis) -> T {
+    if (!axis) return sample(at);
+    std::array<T, 4> v;
+    for (auto& x : v) {
+      x = self(self, axis - 1);
+      ++at[axis - 1];
+    }
+    at[axis - 1] = 0;
+    return mix(axis - 1, v);
+  };
+  return read(read, axes);
+}
+
+struct CurveAxis {
+  std::array<std::uint32_t, 4> index{};
+  bool first, last, held;
+  void set(const GridField::Axis& x, double low) {
+    for (std::uint32_t k = 0; k < 4; ++k) index[k] = x.within(low + k - 1);
+    first = x.past == schema::Spread::Pad && low == 0;
+    last = x.past == schema::Spread::Pad && low == double(x.count) - 2;
+    held = index[1] == index[2];
+  }
+};
+
 template <class T>
 struct FieldRule {
   using Place = std::array<T, 3>;  // in steps from the first place of each axis
@@ -33,6 +62,37 @@ struct FieldRule {
       if (!at) return {};
       low[a] = *at;
       if (!whole) way[a] = q[a] - low[a];
+    }
+    if (f.curved(column)) {
+      std::array<CurveAxis, 3> stencil;
+      for (std::uint32_t a = 0; a < axes; ++a) {
+        const auto& axis = f.axis(a);
+        stencil[a].set(axis, low[a]);
+      }
+      const auto from = f.rows().sample(column, k);
+      const std::uint32_t nx = f.axis(0).count, ny = axes > 1 ? f.axis(1).count : 1;
+      Values result{};
+      for (std::uint32_t j = 0; j < width; ++j) {
+        const auto sample = [&](const auto& at) {
+          const auto i = [&](int a) { return stencil[a].index[at[a]]; };
+          return T::of(from[std::size_t(i(0) + nx * (i(1) + ny * i(2))) * width + j]);
+        };
+        const auto mix = [&](std::uint32_t a, const std::array<T, 4>& v) {
+          const auto& s = stencil[a];
+          if (s.held) {
+            // Exactly on the last sample the inward slope still belongs to it. Past it the value is held.
+            if (f.axis(a).past == schema::Spread::Pad && low[a] == f.axis(a).count - 1 && at_start(way[a]))
+              return v[1] + way[a] * (v[1] - v[0]);
+            return v[1];
+          }
+          const T d = v[2] - v[1];
+          const T m = s.first || missing(v[0]) ? d : (v[2] - v[0]) * 0.5;
+          const T n = s.last || missing(v[3]) ? d : (v[3] - v[1]) * 0.5;
+          return SampleCurve<T>(v[1], v[2], m, n).value(way[a]);
+        };
+        result[j] = across_axes<T>(axes, sample, mix);
+      }
+      return result;
     }
     std::array<GridField::Four, 8> corner;
     f.corners(column, k, low, corner);

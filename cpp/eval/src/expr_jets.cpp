@@ -147,6 +147,8 @@ Taylor each(F f) {
   for (int k = 0; k < 5; ++k) r.c[k] = f(k);
   return r;
 }
+bool missing(const Taylor& a) { return !std::isfinite(a.c[0].lo) || !std::isfinite(a.c[0].hi); }
+bool at_start(const Taylor&) { return false; }  // cell() excludes a border
 Taylor operator+(const Taylor& a, const Taylor& b) { return each([&](int k) { return a.c[k] + b.c[k]; }); }
 Taylor operator-(const Taylor& a, const Taylor& b) { return each([&](int k) { return a.c[k] - b.c[k]; }); }
 Taylor operator+(Taylor a, double b) { return a.c[0] = a.c[0] + Range{b, b}, a; }
@@ -362,6 +364,28 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
           return exponential_terms(x[0].lo[0][0], {lo[0][i], hi[0][i]}, t);
         });
       break;
+    case ExprOp::Sampled: {
+      const auto& t = *op.context.table;
+      compose(0, [&](std::size_t i, Terms& terms) {
+        const Range x0 = x[0].at(0, i);
+        if (t.between == schema::SamplesBetween::Nearest || x0.hi < t.domain_min || x0.lo > t.domain_max) {
+          for (int k = 1; k <= 4; ++k) terms.g[k] = kZero;
+          return true;
+        }
+        const double by = (t.count() - 1) / (t.domain_max - t.domain_min);
+        const Range step = by * (x0 - Range{t.domain_min, t.domain_min});
+        const double low = std::floor(step.lo), near = 1e-9 * std::max(1., std::fabs(low));
+        if (!(low >= 0 && low < t.count() - 1 && step.lo > low + near && step.hi < low + 1 - near)) return false;
+        const auto p = t.curve(std::uint32_t(low), op.context.index);
+        const Range f = step - Range{low, low};
+        terms.g[1] = by * (Range{p.m, p.m} + f * (Range{2 * p.q, 2 * p.q} + (3 * p.r) * f));
+        terms.g[2] = (by * by) * (Range{p.q, p.q} + (3 * p.r) * f);
+        terms.g[3] = (by * by * by) * Range{p.r, p.r};
+        terms.g[4] = kZero;
+        return true;
+      });
+      return;
+    }
     case ExprOp::Field: {  // a polynomial in the cell that all of the box lies in, at a moment that stands still
       const GridField& field = *op.context.field->field;
       const std::uint32_t column = op.context.field->column, axes = field.axes();

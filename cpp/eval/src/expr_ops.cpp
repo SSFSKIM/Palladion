@@ -1068,6 +1068,9 @@ std::uint32_t segment_of(const SampledTable& t, double x) {
   const double s = (x - t.domain_min) / (t.domain_max - t.domain_min) * n1;
   return static_cast<std::uint32_t>(std::min(std::floor(s), n1 - 1));
 }
+double position(const SampledTable& t, double x) {
+  return (std::clamp(x, t.domain_min, t.domain_max) - t.domain_min) / (t.domain_max - t.domain_min) * (t.count() - 1);
+}
 /// The value rule (expr_ops.h states it); Python's constant evaluator mirrors it op for op.
 double sampled_value(const SampledTable& t, std::uint32_t c, double x) {
   if (!std::isfinite(x)) return Interval::kNaN;
@@ -1080,6 +1083,8 @@ double sampled_value(const SampledTable& t, std::uint32_t c, double x) {
   const double f = s - fi;
   const std::uint32_t i = static_cast<std::uint32_t>(fi);
   const double a = sample_at(t, i, c), b = sample_at(t, i + 1, c);
+  if (t.between == schema::SamplesBetween::Nearest) return f < .5 ? a : b;
+  if (t.between == schema::SamplesBetween::Curve) return f == 1 ? b : t.curve(i, c).value(f);
   const double r = a + f * (b - a);
   // The sum and the difference each round: clamped, a value stays within its segment's
   // samples and monotone in x, which the interval rule relies on.
@@ -1106,6 +1111,12 @@ std::optional<std::uint32_t> knot_near(const SampledTable& t, double x, bool up)
 }
 /// The derivative rule's slope at x: its segment's inside [min, max), 0 outside.
 double slope_at(const SampledTable& t, std::uint32_t c, double x) {
+  if (t.between == schema::SamplesBetween::Nearest) return 0;
+  if (t.between == schema::SamplesBetween::Curve && x >= t.domain_min && x <= t.domain_max) {
+    const auto i = segment_of(t, x);
+    const double rise = t.curve(i, c).slope(position(t, x) - i);
+    return rise * (t.count() - 1) / (t.domain_max - t.domain_min);
+  }
   return x >= t.domain_min && x < t.domain_max ? segment_slope(t, segment_of(t, x), c) : 0.0;
 }
 /// Joins component c of the samples [first, last) to lo and hi, in their order, by the blocks of SampledTable::ranges where whole
@@ -1127,6 +1138,38 @@ void join_samples(const SampledTable& t, std::uint32_t c, std::size_t first, std
   join_samples(t, c, from, to, lo, hi, level + 1, items / kBlock, level ? at + 2 * items * t.dims : 0);
   each(to * kBlock, last);
 }
+/// As for a grid, restrict short stretches to the box, and for long ones use the pyramid with a halo for slopes.
+Interval curve_over(const SampledTable& t, std::uint32_t c, const Interval& x, bool derivative) {
+  const double lo = position(t, x.lo), hi = position(t, x.hi);
+  const auto first = segment_of(t, x.lo), last = segment_of(t, x.hi);
+  SampleSpan s{kInf, -kInf};
+  if (last - first > 8) {
+    join_samples(t, c, first ? first - 1 : first, std::min(last + 3, t.count()), s.lo, s.hi);
+    const double size = std::max(std::fabs(s.lo), std::fabs(s.hi)), width = s.hi - s.lo;
+    const double pad = 256 * (std::numeric_limits<double>::epsilon() * size + std::numeric_limits<double>::denorm_min());
+    if (size >= std::numeric_limits<double>::max() / 64) s = {-kInf, kInf};
+    else if (derivative) s = {-3.5 * width - pad, 3.5 * width + pad};
+    else s = {s.lo - .25 * width - pad, s.hi + .25 * width + pad};
+  } else {
+    const auto sample = [&](std::uint32_t k) {
+      const double v = sample_at(t, k, c);
+      return SampleSpan{v, v};
+    };
+    for (std::uint32_t i = first; i <= last; ++i) {
+      const bool end = i + 2 == t.count();
+      const auto v = curve_span(sample(i ? i - 1 : i), sample(i), sample(i + 1), sample(end ? i + 1 : i + 2), !i, end,
+                                std::max(lo - i, 0.), std::min(hi - i, 1.), derivative);
+      s.lo = std::min(s.lo, v.lo), s.hi = std::max(s.hi, v.hi);
+    }
+  }
+  if (derivative) {
+    s.lo = s.lo * (t.count() - 1) / (t.domain_max - t.domain_min);
+    s.hi = s.hi * (t.count() - 1) / (t.domain_max - t.domain_min);
+    if (x.lo <= t.domain_min || x.hi >= t.domain_max) s.lo = std::min(s.lo, 0.), s.hi = std::max(s.hi, 0.);
+  }
+  return {s.lo, s.hi, false, !std::isfinite(s.lo) || !std::isfinite(s.hi)};
+}
+
 bool bound_table(const OpContext& n) { return n.table != nullptr && n.index < n.table->dims && n.table->count() >= 2; }
 
 double v_sampled(const double* x, const OpContext& n) {
@@ -1149,6 +1192,11 @@ Interval i_sampled(const Interval* x, const OpContext& n) {
   const Interval& a = x[0];
   if (a.empty() || !bound_table(n) || (a.is_point() && std::isinf(a.lo))) return inherit(Interval::nan(), {a});
   const SampledTable& t = *n.table;
+  if (t.between == schema::SamplesBetween::Curve) {
+    Interval r = curve_over(t, n.index, a, false);
+    r.may_be_nan |= std::isinf(a.lo) || std::isinf(a.hi);
+    return inherit(r, {a});
+  }
   Interval r = hull({sampled_value(t, n.index, std::max(a.lo, t.domain_min)),
                      sampled_value(t, n.index, std::min(a.hi, t.domain_max))});
   r.may_be_nan = std::isinf(a.lo) || std::isinf(a.hi);
@@ -1157,6 +1205,7 @@ Interval i_sampled(const Interval* x, const OpContext& n) {
   join_samples(t, n.index, std::size_t(k0) + 1, std::max(std::size_t(k0), std::size_t(k1)) + 1, r.lo, r.hi);
   if (const auto k = knot_near(t, a.lo, true)) add(*k);
   if (const auto k = knot_near(t, a.hi, false)) add(*k);
+  if (t.between == schema::SamplesBetween::Nearest && !r.is_point()) r.may_jump = true;
   return inherit(r, {a});
 }
 /// K8's f32 form at an argument off by ea: the place among the samples is off by ea, the rounding of the domain's minimum
@@ -1639,6 +1688,8 @@ Interval di_sampled(const IntervalDual* x, const Interval&, const OpContext& n) 
   if (zero(a.d)) return kZero;
   if (a.v.empty() || !bound_table(n)) return Interval::nan();
   const SampledTable& t = *n.table;
+  if (t.between == schema::SamplesBetween::Nearest) return kZero;
+  if (t.between == schema::SamplesBetween::Curve) return ichain(curve_over(t, n.index, a.v, true), a.d);
   Interval s{kInf, -kInf, false, false};
   auto add = [&](double v) { s.lo = std::min(s.lo, v), s.hi = std::max(s.hi, v); };
   if (a.v.lo <= t.domain_min || a.v.hi >= t.domain_max) add(0);  // outside, or a corner at an end
@@ -1762,6 +1813,14 @@ static_assert(in_id_order(), "the operation table is in op-id order with no gap"
 }  // namespace
 
 std::span<const OpRow> op_table() { return kTable; }
+
+SampleCurve<double> SampledTable::curve(std::uint32_t i, std::uint32_t c) const {
+  const auto& t = *this;
+  const double a = sample_at(t, i, c), b = sample_at(t, i + 1, c);
+  const double m = i ? (b - sample_at(t, i - 1, c)) * .5 : b - a;
+  const double n = i + 2 < t.count() ? (sample_at(t, i + 2, c) - a) * .5 : b - a;
+  return {a, b, m, n};
+}
 
 void SampledTable::find_ranges() {
   ranges.clear();

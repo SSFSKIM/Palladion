@@ -24,7 +24,7 @@ struct Grids {
   std::unique_ptr<Built> built;
   std::vector<FieldReading> all;
 
-  explicit Grids(std::uint32_t seed) {
+  explicit Grids(std::uint32_t seed, bool curve = false) {
     std::mt19937 rng(seed);
     std::uniform_real_distribution<double> any(-2, 2), part(0, 1);
     Package s;
@@ -60,6 +60,10 @@ struct Grids {
         s.grid_column(flowing, "followed", 1), s.grid_column(flowing, "flow", std::uint8_t(axes)), s.grid_column(flowing, "light", 4, {}, Kind::Light);
         s.grid_samples(flowing, 4, {numbers(4 * places), numbers(4 * places * U(axes), 0.4), light(4 * places)});
         s.grid_of(flowing).flow = 1;
+        if (curve)
+          for (U node : {n, flowing})
+            for (auto& col : s.grid_of(node).columns)
+              if (col->kind == Kind::Number) col->between = S::SamplesBetween::Curve;
         which.insert(which.end(), {{n, 0, 0}, {n, 1, 0}, {n, 2, 1}, {n, 2, 3}, {n, 3, 1}, {n, 4, 0}, {flowing, 0, 0}, {flowing, 2, 2}});
       }
     built = build(s);
@@ -75,8 +79,47 @@ struct Grids {
   }
 };
 
-TEST(FieldLeaf, ItsBoundsHoldEveryValueAndEverySlopeAndCloseIn) {
-  const Grids grids(7);
+TEST(FieldLeaf, BetweenTheSamples) {
+  Package s;
+  s.t().root = s.frames(60);
+  const auto add = [&](std::vector<double> v, S::Spread past = S::Spread::Pad) {
+    const U node = s.grid({axis(U(v.size()), 0, 1, past)});
+    s.grid_column(node, "wave", 1, column_data(v)).between = S::SamplesBetween::Curve;
+    s.grid_column(node, "line", 1, column_data(v));
+    return node;
+  };
+  const U wave = add({0, 1, 0, -1}), one = add({7}), two = add({5, 7}), three = add({0, 1, 0}), ring = add({0, 1, 0, -1}, S::Spread::Repeat);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto& c = *built->container;
+  const auto grid = [&](U node) {
+    return grid_field(*c.package()->composition()->nodes()->Get(node)->kind_as_SampledField(), {[&](U i) { return c.resource(i); }, U(c.resources.size())});
+  };
+  const auto check = [&](U node, double x, double value, double slope) {
+    const auto f = grid(node);
+    ASSERT_TRUE(f);
+    const FieldReading curve{f}, line{f, 1};
+    EXPECT_NE(curve.key(), line.key());
+    const Dual place[]{{x, {1}}, {}};
+    const Dual d = curve.value(place);
+    EXPECT_DOUBLE_EQ(d.v, value) << x;
+    EXPECT_DOUBLE_EQ(d.d[0], slope) << x;
+  };
+  check(one, 0.5, 7, 0);
+  check(two, 0.25, 5.5, 2);
+  check(two, 1, 7, 2);
+  check(three, 0.5, 0.625, 1.25);
+  check(three, -0.5, 0, 0);
+  check(ring, -0.5, -0.625, 1.25);
+  check(ring, 3.5, -0.625, 1.25);
+  for (int i = 0; i < 16; ++i) {
+    const double x = i / 16.;
+    check(wave, 1 + x, 1 - 2 * x * x + x * x * x, -4 * x + 3 * x * x);
+  }
+}
+
+void check_bounds(bool curve) {
+  const Grids grids(7, curve);
   ASSERT_FALSE(grids.all.empty());
   std::mt19937 rng(11);
   std::uniform_real_distribution<double> unit(0, 1);
@@ -138,9 +181,12 @@ TEST(FieldLeaf, ItsBoundsHoldEveryValueAndEverySlopeAndCloseIn) {
   }
 }
 
+TEST(FieldLeaf, ItsBoundsHoldEveryValueAndEverySlopeAndCloseIn) { check_bounds(false); }
+TEST(FieldLeaf, BoundsOfTheCurve) { check_bounds(true); }
+
 /// Along a line through a grid: one place's and many places' evaluators, and what bounds a curve drawn by it.
 TEST(FieldLeaf, AlongALineEveryEvaluatorSaysTheSame) {
-  const Grids grids(23);
+  const Grids grids(23, true);
   std::mt19937 rng(5);
   std::uniform_real_distribution<double> unit(0, 1);
   for (std::size_t g = 0; g < grids.all.size(); ++g) {

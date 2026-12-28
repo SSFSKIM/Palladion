@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_ops.h"
+#include "palladion/eval/sample_curve.h"
 #include "palladion/eval/tables.h"
 
 namespace palladion::eval {
@@ -20,9 +21,7 @@ class GridField {
  public:
   using Four = std::array<double, 4>;
   /// From one end to the other, both finite.
-  struct Span {
-    double lo = 0, hi = 0;
-  };
+  using Span = SampleSpan;
   struct Axis {
     std::uint32_t count;
     schema::Spread past;
@@ -37,6 +36,7 @@ class GridField {
   const Axis& axis(std::size_t a) const { return axes_[a]; }
   const RowTable& rows() const { return rows_; }
   schema::ColumnKind kind(std::uint32_t column) const { return columns_[column].kind; }
+  bool curved(std::uint32_t column) const { return columns_[column].between == schema::SamplesBetween::Curve; }
   std::uint32_t width(std::uint32_t column) const { return columns_[column].width; }
   std::uint32_t rate(std::uint32_t column) const { return columns_[column].rate; }  // kNone for none
   std::uint32_t flow() const { return flow_; }                                      // kNone for none
@@ -74,6 +74,7 @@ class GridField {
   std::vector<Axis> axes_;
   struct Column {
     schema::ColumnKind kind;
+    schema::SamplesBetween between;
     std::uint32_t width, rate;
     std::vector<double> least, greatest;  // of a Made one
   };

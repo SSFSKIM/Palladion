@@ -28,6 +28,8 @@ Plain operator-(Plain a, double b) { return {a.v - b}; }
 Plain operator*(Plain a, Plain b) { return {a.v * b.v}; }
 Plain operator*(Plain a, double b) { return {a.v * b}; }
 Plain operator/(Plain a, double b) { return {a.v / b}; }
+bool missing(Plain a) { return !std::isfinite(a.v); }
+bool at_start(Plain) { return false; }  // only the derivative differs
 std::optional<double> cell(Plain a) { return std::floor(a.v); }
 std::optional<Plain> over(Plain a, Plain b) { return Plain{b.v != 0 ? a.v / b.v : 0}; }
 
@@ -52,6 +54,8 @@ Sloped operator-(const Sloped& a, double b) { return {a.v - b, a.d}; }
 Sloped operator*(const Sloped& a, const Sloped& b) { return each(a.v * b.v, [&](auto i) { return a.d[i] * b.v + a.v * b.d[i]; }); }
 Sloped operator*(const Sloped& a, double b) { return each(a.v * b, [&](auto i) { return a.d[i] == 0 || b == 0 ? 0 : a.d[i] * b; }); }
 Sloped operator/(const Sloped& a, double b) { return each(a.v / b, [&](auto i) { return a.d[i] / b; }); }
+bool missing(const Sloped& a) { return !std::isfinite(a.v); }
+bool at_start(const Sloped& a) { return a.v == 0; }
 std::optional<double> cell(const Sloped& a) { return std::floor(a.v); }
 std::optional<Sloped> over(const Sloped& a, const Sloped& b) {
   if (b.v == 0) return Sloped{};
@@ -64,7 +68,7 @@ std::optional<Sloped> over(const Sloped& a, const Sloped& b) {
 GridField::GridField(const S::SampledField& f, const PackageResources& resources) : rows_(f, resources), flow_(f.flow()) {
   for (const S::FieldAxis* a : *f.axes()) axes_.push_back({a->count(), a->past(), a->first(), a->step()});
   for (const S::Column* c : *f.columns()) {
-    Column& to = columns_.emplace_back(Column{c->kind(), c->width(), c->rate(), {}, {}});
+    Column& to = columns_.emplace_back(Column{c->kind(), c->between(), c->width(), c->rate(), {}, {}});
     if (c->source() == S::ColumnSource::Made) to.least.assign(c->least()->begin(), c->least()->end()), to.greatest.assign(c->greatest()->begin(), c->greatest()->end());
   }
 }
@@ -313,6 +317,21 @@ struct GridField::Reach {
       for (std::uint32_t y = 0; y < count[1]; ++y)
         for (std::uint32_t x = 0; x < count[0]; ++x) {
           const std::array<const Piece*, 3> in{&pieces[0][x], &pieces[1][y], &pieces[2][z]};
+          if (f.curved(column)) {
+            std::array<CurveAxis, 3> stencil;
+            for (std::uint32_t a = 0; a < axes; ++a) stencil[a].set(f.axis(a), in[a]->low);
+            const auto sample = [&](const auto& at) {
+              const double v = part({stencil[0].index[at[0]], stencil[1].index[at[1]], stencil[2].index[at[2]]}, j);
+              return Span{v, v};
+            };
+            const auto mix = [&](std::uint32_t a, const std::array<Span, 4>& v) {
+              const CurveAxis& s = stencil[a];
+              if (s.held) return a == along ? Span{} : v[1];
+              return curve_span(v[0], v[1], v[2], v[3], s.first, s.last, in[a]->from, in[a]->to, a == along);
+            };
+            r = hull(r, across_axes<Span>(axes, sample, mix));
+            continue;
+          }
           std::array<Four, 8> corner;
           f.corners(column, k, {in[0]->low, in[1]->low, in[2]->low}, corner);
           for (std::uint32_t n = 0; n < 1u << axes; ++n) most = std::max(most, std::fabs(corner[n][j]));
@@ -332,11 +351,33 @@ struct GridField::Reach {
     const double off = 32 * std::numeric_limits<double>::epsilon() * most;  // each mix rounds
     return Span{r.lo - off, r.hi + off};
   }
+  /// Many cells: reach one sample farther each way. The Hermite basis for the two values is a convex mix,
+  /// and the absolute weights of the two slopes add to u(1-u) <= 1/4. Each slope is at most the span.
+  /// For a derivative take the first reduction along its axis: 6u(1-u) <= 1.5, each slope's weight <= 1.
+  /// (The reductions commute in exact arithmetic; pad at the inputs' size for all their roundings.)
+  Span broad(const std::array<Span, 3>& q, std::uint32_t j, bool derivative) const {
+    auto wider = q;
+    for (std::uint32_t a = 0; a < axes; ++a) wider[a] = {q[a].lo - 1, q[a].hi + 1};
+    Span v = ask(touched(wider), j * (1 + axes));
+    const double size = std::max(std::fabs(v.lo), std::fabs(v.hi));
+    if (!(size < std::numeric_limits<double>::max() / 512)) return {-kInf, kInf};
+    if (derivative) {
+      const double most = 3.5 * (v.hi - v.lo);
+      v = {-most, most};
+    }
+    for (std::uint32_t a = derivative; a < axes; ++a) {
+      const double extra = 0.25 * (v.hi - v.lo);
+      v = {v.lo - extra, v.hi + extra};
+    }
+    const double pad = 8192 * (std::numeric_limits<double>::epsilon() * size + std::numeric_limits<double>::denorm_min());
+    return {v.lo - pad, v.hi + pad};
+  }
   /// What the component can be over the places q; `straight`: of a Light's colour, not times its alpha, and of its alpha what
   /// the samples there have.
   Span value(const std::array<Span, 3>& q, std::uint32_t j, bool straight = false) const {
     if (!straight && f.columns_[column].kind != S::ColumnKind::Whole)
       if (const auto v = cells(q, j)) return *v;
+    if (f.curved(column)) return broad(q, j, false);
     return ask(touched(q), straight && j < 3 ? width * (1 + axes) + j : j * (1 + axes));
   }
   /// How much it can change along axis `a` from one sample to the next.
@@ -346,6 +387,7 @@ struct GridField::Reach {
     std::array<Span, 3> near = q;  // a border at an end of the box is a corner: both sides of it
     for (std::uint32_t b = 0; b < axes; ++b) near[b] = about(q[b]);
     if (const auto d = cells(near, j, a)) return *d;
+    if (f.curved(column)) return broad(near, j, true);
     // A value's mixes round by its own size, and a slope is a difference of two.
     const Span v = ask(touched(near), j * (1 + axes)), s = steps(near, j, a);
     const double off = s.lo == 0 && s.hi == 0 ? 0 : 32 * std::numeric_limits<double>::epsilon() * std::max(std::fabs(v.lo), std::fabs(v.hi));
@@ -606,7 +648,7 @@ ir::Hash FieldReading::key() const {
   const auto add = [&](std::uint32_t c) {
     put(c != kNone);
     if (c == kNone) return;
-    put(std::uint32_t(field->kind(c))), put(field->width(c));
+    put(std::uint32_t(field->kind(c))), put(field->width(c)), put(field->curved(c));
     for (std::uint32_t k = 0; k < (field->rows().sampled(c) ? field->rows().samples() : 1); ++k) put(field->rows().part(c, k).hash);
   };
   if (field->made(column)) return {};  // no one's: nothing is worked out from it

@@ -10,6 +10,9 @@
 #include <bit>
 #include <cmath>
 #include <memory>
+#include <random>
+
+#include "../src/expr_line.h"
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/resources.h"
@@ -32,6 +35,56 @@ double rule(double lo, double hi, std::uint32_t dims, const std::vector<double>&
   const double f = s - double(i);
   const double a = v[i * dims + c], b = v[(i + 1) * dims + c];
   return std::min(std::max(a + f * (b - a), std::min(a, b)), std::max(a, b));
+}
+
+TEST(SampledInPackages, BetweenTheSamples) {
+  const auto table = [](const std::vector<double>& v, S::SamplesBetween by) {
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, double(v.size() - 1), 1, &v, false, by));
+    return std::make_shared<const SampledTable>(*sampled_table({fbb.GetBufferPointer(), fbb.GetSize()}));
+  };
+  const auto wave = table({0, 1, 0, -1}, S::SamplesBetween::Curve), steps = table({0, 1, 0, -1}, S::SamplesBetween::Nearest);
+  Builder b;
+  const E x = b.param(0);
+  const std::uint32_t out[] = {b.sampled(wave, 0, x).id, b.sampled(steps, 1, x).id};
+  std::string error;
+  auto p = Program::compile(b.graph, out, 1, error);
+  ASSERT_TRUE(p) << error;
+  auto line = LineProgram::make(*p, 0, {}, 0, 3);
+  ASSERT_TRUE(line);
+  for (int k = 0; k <= 16; ++k) {
+    const double f = k / 16., u = 1 + f;
+    Dual got[2];
+    p->evaluate(Point{.params = {&u, 1}}, got);
+    EXPECT_EQ(got[0].v, 1 - 2 * f * f + f * f * f);
+    EXPECT_EQ(got[0].d[0], -4 * f + 3 * f * f);
+    EXPECT_EQ(got[1].v, f < 0.5 ? 1 : 0);
+    EXPECT_EQ(got[1].d[0], 0);
+    double values[2];
+    line->points({&u, 1}, values);
+    EXPECT_EQ(values[0], got[0].v);
+    EXPECT_EQ(values[1], got[1].v);
+  }
+  const auto& op = op_row(ExprOp::Sampled);
+  const Interval crossing{1.49, 1.51};
+  EXPECT_TRUE(op.interval(&crossing, {.table = steps.get()}).may_jump);
+  std::mt19937 rng(42);
+  std::uniform_real_distribution<double> any(-1, 1);
+  std::vector<double> v(201);
+  for (double& a : v) a = any(rng);
+  const auto t = table(v, S::SamplesBetween::Curve);
+  const OpContext n{.table = t.get()};
+  for (int i = 0; i < 1000; ++i) {
+    const double a = 100 + 101 * any(rng), width = i % 5 ? 1 + any(rng) : 200.;
+    const IntervalDual box{{a, a + width}, {1, 1}};
+    const Interval val = op.interval(&box.v, n), d = op.interval_derivative(&box, val, n);
+    for (int j = 0; j <= 256; ++j) {
+      const Dual u{std::lerp(a, a + width, j / 256.), {1}};
+      const Dual z = op.derivative(&u, n);
+      ASSERT_TRUE(z.v >= val.lo && z.v <= val.hi) << z.v << " in " << val.lo << " " << val.hi;
+      ASSERT_TRUE(z.d[0] >= d.lo && z.d[0] <= d.hi) << z.d[0] << " in " << d.lo << " " << d.hi;
+    }
+  }
 }
 
 /// A table of `dims` components added to the package as a resource, and its node.

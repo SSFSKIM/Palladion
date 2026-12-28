@@ -348,7 +348,7 @@ struct LineProgram::Writer {
         }
         const std::size_t at = std::size_t(x.at);
         if (!x.written() || !(at == i || (sums[at] && uses[at] == 1))) {
-          terms.push_back({x, by, std::uint32_t(terms.size()), x.written() && old[at].op == ExprOp::Sampled});
+          terms.push_back({x, by, std::uint32_t(terms.size()), x.written() && old[at].op == ExprOp::Sampled && old[at].context.table->between == schema::SamplesBetween::Straight});
           continue;
         }
         parts.push_back(at);
@@ -494,6 +494,8 @@ std::optional<LineProgram> LineProgram::make(const Program& program, double seco
     for (std::int32_t i = 0; i < end; ++i) {
       const Writer::Written& o = w.written[std::size_t(i)];
       if (last[std::size_t(i)] == kNever || o.op != ExprOp::Sampled) continue;
+      // Only straight segments have the precomputed rises of LineTable. Other reads keep the operation table's rule.
+      if (o.context.table && o.context.table->between != schema::SamplesBetween::Straight) continue;
       std::int32_t& table = table_of[std::size_t(i)];
       table = o.table;
       if (o.table == kNoTable) {
@@ -528,7 +530,7 @@ std::optional<LineProgram> LineProgram::make(const Program& program, double seco
     const Writer::Written& o = w.written[std::size_t(i)];
     Op op{o.op, o.count, false, 0, {}, kNoTable, 0, o.context};
     for (int k = 0; k < o.count; ++k) op.in[k] = ref(o.in[k]);
-    if (o.op == ExprOp::Sampled) {
+    if (o.op == ExprOp::Sampled && table_of[std::size_t(i)] != kNoTable) {
       op.table = table_of[std::size_t(i)];
       Place& p = places[std::size_t(place_of[std::size_t(i)])];
       if (p.slot < 0) {
@@ -595,6 +597,7 @@ void LineProgram::point_op(const Op& op, std::size_t n) {
       k.sine_points(out, at(a), op.op == ExprOp::Sin, kSlopes, all);
       return;
     case ExprOp::Sampled: {
+      if (op.table == kNoTable) break;
       const LineTable& table = tables_[std::size_t(op.table)];
       line::Places& place = point_places_[std::size_t(op.place)];
       if (op.places) k.place_points(table.grid, at(a), place, all);
@@ -677,7 +680,7 @@ void LineProgram::set_lane(std::int32_t r, std::size_t i, const IntervalDual& v)
 void LineProgram::enclose_one(const Op& op, std::size_t i) {
   IntervalDual x[kMostOperands];
   for (int k = 0; k < op.count; ++k) x[k] = lane(op.in[k], i);
-  set_lane(op.out, i, op.op == ExprOp::Sampled ? enclosed(tables_[std::size_t(op.table)], x[0]) : enclosed(op_row(op.op), x, op.context));
+  set_lane(op.out, i, op.table != kNoTable ? enclosed(tables_[std::size_t(op.table)], x[0]) : enclosed(op_row(op.op), x, op.context));
 }
 
 void LineProgram::enclose_op(const Op& op, int top, std::size_t n) {
@@ -693,7 +696,7 @@ void LineProgram::enclose_op(const Op& op, int top, std::size_t n) {
   const auto of = [&](Ref r) -> const Interval& { return constants_[std::size_t(~r)].box.v; };
   int& reaches = top_[std::size_t(op.out)];
   reaches = top;
-  if (op.op == ExprOp::Sampled) {
+  if (op.table != kNoTable) {
     const LineTable& table = tables_[std::size_t(op.table)];
     line::BoxPlaces& place = box_places_[std::size_t(op.place)];
     if (op.places) k.place_boxes(table.grid, rows(a), tame(a) ? nullptr : marks(a), place, all);
@@ -854,7 +857,15 @@ std::vector<double> LineProgram::corners_between(double lo, double hi) const {
         if (x.is && x.b != 0) put(-x.a / x.b);
         break;
       case ExprOp::Sampled: {
-        const TableGrid& grid = tables_[std::size_t(op.table)].grid;
+        TableGrid grid = op.table == kNoTable ? TableGrid::of(*op.context.table) : tables_[std::size_t(op.table)].grid;
+        if (op.context.table && op.context.table->between == schema::SamplesBetween::Nearest) {
+          const double half = .5 * (grid.max - grid.min) / (grid.count - 1);
+          grid.min += half, grid.max -= half;
+          if (--grid.count == 1) {
+            if (x.is && x.b != 0) put((grid.min - x.a) / x.b);
+            break;
+          }
+        }
         const double last = double(grid.count) - 1, step = (grid.max - grid.min) / last;
         if (!x.is || x.b == 0 || !(last >= 1)) break;
         if (std::find(met.begin(), met.end(), std::pair{x, grid}) != met.end()) break;

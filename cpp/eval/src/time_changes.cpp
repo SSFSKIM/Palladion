@@ -163,6 +163,8 @@ TimeChanges::Holds TimeChanges::table_holds(const ExprNode& n) const {
   const auto found = graph_.tables.find(n.resource);
   if (found == graph_.tables.end() || !found->second) return out;
   const SampledTable& t = *found->second;
+  // Equal neighbours need not make a flat cubic; a nearest read can switch the sign of a zero.
+  if (t.between != schema::SamplesBetween::Straight) return out;
   const std::uint32_t count = t.count();
   if (n.index >= t.dims || count < 2) return out;
   const std::optional<Clock> clock = Clock::of(graph_, n.a);

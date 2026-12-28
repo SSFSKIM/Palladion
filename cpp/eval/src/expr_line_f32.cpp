@@ -1,5 +1,9 @@
 // A line's points and slopes in binary32, by the text that a kernel shares (shaders/formula/palladion/formula/steps.h).
 #include "expr_line.h"
+
+#include <algorithm>
+#include <cmath>
+
 #include "palladion/formula/steps.h"
 
 namespace palladion::eval {
@@ -55,6 +59,21 @@ struct TableF32 {
   std::vector<float> samples;
   float lo, hi, each;
 };
+f::F32Knot read_sample(const OpContext& n, f::F32Knot x) {
+  const SampledTable& t = *n.table;
+  if (!std::isfinite(x.v)) return {NAN, NAN};
+  const auto at = [&](std::uint32_t i) { return f::f32_tidy(float(t.values[std::size_t(i) * t.dims + n.index])); };
+  const auto last = t.count() - 1;
+  const float by = float(double(last) / (t.domain_max - t.domain_min));
+  const float step = (x.v - float(t.domain_min)) * by;
+  if (!(step >= 0)) return {at(0), 0};
+  if (step > float(last)) return {at(last), 0};
+  const auto i = std::min(std::uint32_t(step), last - 1);
+  const float a = at(i), b = at(i + 1), s = step - float(i);
+  if (t.between == schema::SamplesBetween::Nearest) return {s < .5f ? a : b, 0};
+  const SampleCurve<float> p(a, b, i ? .5f * (b - at(i - 1)) : b - a, i + 1 < last ? .5f * (at(i + 2) - a) : b - a);
+  return {s == 1 ? b : p.value(s), f::f32_slope(p.slope(s) * by, x.d)};
+}
 }  // namespace
 
 bool LineProgram::knots_f32(std::span<const float> t, float* out) const {
@@ -69,7 +88,8 @@ bool LineProgram::knots_f32(std::span<const float> t, float* out) const {
     for (const Op& op : ops_) {
       f::F32Knot x[kMostOperands] = {};
       for (int k = 0; k < op.count; ++k) x[k] = at(op.in[k]);
-      registers[std::size_t(op.out)] = op.op == ExprOp::Sampled ? tables[std::size_t(op.table)].read(x[0]) : f::f32_step(std::uint32_t(op.op), x[0], x[1], x[2]);
+      registers[std::size_t(op.out)] = op.table != kNoTable ? tables[std::size_t(op.table)].read(x[0])
+                                         : op.op == ExprOp::Sampled ? read_sample(op.context, x[0]) : f::f32_step(std::uint32_t(op.op), x[0], x[1], x[2]);
     }
     for (std::size_t k = 0; k < outputs_.size(); ++k) {
       const f::F32Knot v = at(outputs_[k]);

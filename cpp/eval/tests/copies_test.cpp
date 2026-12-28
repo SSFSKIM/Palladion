@@ -394,6 +394,36 @@ TEST(Copies, AllRowsAtOnceAreEachRowsOwn) {
   }
 }
 
+TEST(Copies, APlaceFromACurvedGridAndTable) {
+  Rows s;
+  const auto t = s.table(17), g = s.grid({axis(3, 0, 1)});
+  const std::vector<double> samples{0, 1, 0};
+  s.grid_column(g, "wave", 1, column_data(samples)).between = S::SamplesBetween::Curve;
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, 2, 1, &samples, false, S::SamplesBetween::Curve));
+  const auto resource = s.resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()});
+  const E u = s.b.param(0) / 16.;
+  s.formula(t, "place", {s.b.field(nullptr, s.reads(g, 0), std::array{u, s.b.constant(0)}), s.b.sampled(nullptr, resource, u)}, Kind::Place);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto& c = *built->container;
+  const PackageResources resources{[&c](std::uint32_t i) { return c.resource(i); }, std::uint32_t(c.resources.size())};
+  std::string error;
+  const Graph graph = package_graph(*c.package(), resources);
+  auto opened = RowTables::open(*c.package(), graph, resources, error);
+  ASSERT_TRUE(opened) << error;
+  const auto tables = std::make_shared<const RowTables>(std::move(*opened));
+  const std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted{{t, 0}};
+  const auto rows = RowColumns::make(tables, graph, wanted, t, error);
+  ASSERT_TRUE(rows) << error;
+  RowColumns::Kept kept;
+  rows->at({0, {}}, kept);
+  for (int i = 0; i <= 16; ++i) {
+    const double f = i / 16.;
+    for (int j = 0; j < 2; ++j) EXPECT_EQ(rows->values(0, kept)[2 * i + j], f + f * f * (1 - f));
+  }
+}
+
 TEST(Copies, AColumnOfAScalesColoursIsOfTheRangeOfTheMoment) {
   // Where a scale's edges lie is worked out ahead of the rows, so it is no read of the formula's own: the range is reads 0
   // and 1 of the scene, and the formula has a read, a time and two scales of its own besides.
