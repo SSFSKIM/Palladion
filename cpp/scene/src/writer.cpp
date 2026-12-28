@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <numbers>
 #include <utility>
 
 #include "palladion/eval/curve_clip.h"
@@ -485,8 +486,8 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
     } else if (node == i) {
       out->own[std::size_t(std::find(ids.begin(), ids.end(), property) - ids.begin())] = k, out->looks = rows.looks;
     } else if (shader >= 0 && property == P::ShaderElement && prep(node).parent == shader) {
-      const auto [first, size] = o_.shaders->words(std::uint32_t(shader), node);
-      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x});
+      const auto [first, size, bare] = o_.shaders->words(std::uint32_t(shader), node);
+      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x, bare});
       out->looks = rows.looks;
     }
   }
@@ -609,6 +610,7 @@ void Writer::sections_at(const Scene& sc, std::size_t moment) {
       sky3_.push_back({reach, {eye[12], eye[13], eye[14]}});
     }
     camera_steps_.push_back(step);
+    eyes_.push_back(world(at(sc, cam), Reader::W9));
     light_->add(sc.time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
                 [&](std::uint32_t i) -> const eval::Mat4& { return world(at(sc, i), Reader::W9); });
     for (std::size_t c = 0; c < o_.cutters.size(); ++c) {
@@ -1197,10 +1199,10 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
 }
 
 /// The call of Shader node `shader`, by the values that `n`, node `p`, has of what it wears.
-std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const {
+std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader, const Stated& stated) const {
   return material_at(*o_.shaders, shader, [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
     return n.paints->shader[p.value_at(v)][x];
-  }, [&](std::uint32_t f) { return view_of(f); });
+  }, [&](std::uint32_t f) { return view_of(f); }, stated);
 }
 
 namespace {
@@ -3747,7 +3749,7 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
 // -- Tier 1 (Realizer::tier1, draw3d, in_card_frame, card) --------------------------------------------
 
 bool Writer::shares_run3(std::uint32_t x) const {
-  if (ctx_.held3.empty()) return false;
+  if (ctx_.held3.empty() || o_.shining_parts[x]) return false;
   std::int64_t from = 0, to = 0;
   return ctx_.held3[x].covers(ctx_.opens, times_.back()) || o_.parts3.holds(x, ctx_.opens, times_.back(), from, to);
 }
@@ -3960,7 +3962,7 @@ void Writer::tier1_first() {
   for (Density& a : scene3_->densities) a.pose.clear();
   for (Lines3& l : lines3_) l.places = {e_.rows, prep(l.node).space_lines->places};
   for (Lines& l : scene3_->lines) l.pose.clear(), l.part.clear();
-  camera_steps_.clear();
+  camera_steps_.clear(), eyes_.clear();
   cutters3_.assign(o_.cutters.size(), {});
   for (std::size_t c = 0; c < cutters3_.size(); ++c) cutters3_[c].shape = prep(o_.cutters[c]).cutter;
   sky3_.clear();
@@ -3989,6 +3991,106 @@ bool shows_light(const Scene3& s) {
 }
 
 }  // namespace
+
+// A solid of one to four pixels is found by some of the raster's samples and not by others, so its light changes from frame to
+// frame as it moves, by a quarter to a twentieth, and its glow and its veil with it. A soft ball in the air holds still at any
+// size (view3d/src/air.cpp). So from 6 of 1080 parts of the frame's height across down to 4 the solid's light goes over to one,
+// as much as its outline sends, right before it. The solid stays where it is, dark, and hides what it hid.
+void Writer::small_lamps() {
+  constexpr double kNone = 6, kAll = 4;
+  if (ctx_.all_light) return;  // every ray finds a lamp there, however small
+  // A lamp's light is only seen beside it where the finish spreads it; without one the solid is steadier, and smaller.
+  const double spread = finish_ ? 20 * std::max({double(finish_->bloom), double(finish_->halation), .3 * double(finish_->glare)}) : 0;
+  if (!(spread > 0) || !shows3_ || own3_.empty() || std::ranges::none_of(own3_, [&](std::uint32_t i) { return o_.shining[i] != nullptr; })) return;
+  const std::size_t m = scenes_.size(), n = own3_.size(), middle = m / 2;
+  // A frame that moves is looked up from two views, which know of nothing in the air (view3d/shutter.h): a lamp alone is not worth another blur.
+  if (m > 1 && scene3_->densities.empty() && lines3_.empty()) return;
+  using V = std::array<double, 3>;
+  const auto dot = [](const V& a, const V& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  const auto cross = [](const V& a, const V& b) { return V{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+  const auto smooth = [](double x) { x = std::clamp(x, 0., 1.); return x * x * (3 - 2 * x); };
+  std::size_t at = 0;
+  for (Run& r : runs3_) {
+    if (r.shared) continue;
+    for (Draw3& d : r.draws) {
+      const std::size_t j = at++;
+      const std::uint32_t i = own3_[j];
+      const Facing* const facing = o_.shining[i].get();
+      const auto& light = d.material.emission;
+      const double most = std::max({light[0], light[1], light[2]});
+      if (!facing || d.translucent || !d.cut_by.empty() || !(most > 1)) continue;
+      const eval::Bounds& box = node(*scenes_[middle], i).local_bounds;
+      if (box.empty()) continue;
+      // The ellipsoid in its box at each step, seen from the eye; then the ball that stands for it.
+      double across = 0, amount = 0;  // of 1080 parts of the frame's height, in the middle of the frame; and of its light
+      std::vector<Pose> poses(m);
+      for (std::size_t s = 0; s < m; ++s) {
+        const Pose& p = poses3_[s * n + j];
+        const eval::Mat4& eye = eyes_[s];
+        const CameraStep& camera = camera_steps_[s];
+        const auto column = [&](std::size_t c) { return V{p.turn[4 * c], p.turn[4 * c + 1], p.turn[4 * c + 2]}; };
+        V half[3], place = p.at;
+        for (std::size_t c = 0; c < 3; ++c) {
+          const V along = column(c);
+          const double by = .5 * (box.max[c] - box.min[c]), to = .5 * (box.max[c] + box.min[c]);
+          for (std::size_t x = 0; x < 3; ++x) half[c][x] = by * along[x], place[x] += to * along[x];
+        }
+        const bool perspective = camera.projection == S::Projection::Perspective;
+        V to = perspective ? V{place[0] - eye[12], place[1] - eye[13], place[2] - eye[14]} : V{-eye[8], -eye[9], -eye[10]};
+        const double far = std::sqrt(dot(to, to));
+        if (!(far > 0) || !std::isfinite(far)) { poses.clear(); break; }
+        for (double& x : to) x /= far;
+        // Across the line of sight, by the camera's own axes, so that the ball turns with nothing.
+        V u{eye[0], eye[1], eye[2]};
+        const double leans = dot(u, to);
+        for (std::size_t x = 0; x < 3; ++x) u[x] -= leans * to[x];
+        const double wide = std::sqrt(dot(u, u));
+        if (!(wide > 0)) { poses.clear(); break; }
+        for (double& x : u) x /= wide;
+        const V v = cross(to, u);
+        double uu = 0, uv = 0, vv = 0, deep = 0;  // and from its middle to its foremost point
+        for (const V& h : half) uu += dot(h, u) * dot(h, u), uv += dot(h, u) * dot(h, v), vv += dot(h, v) * dot(h, v);
+        if (facing->rim.empty())
+          for (const V& h : half) deep += std::abs(dot(h, to));
+        const V on{dot(column(0), to), dot(column(1), to), dot(column(2), to)};
+        for (const auto& f : facing->rim) deep = std::max(deep, -(f[0] * on[0] + f[1] * on[1] + f[2] * on[2]));
+        const double size = std::sqrt(uu + vv);
+        deep = std::max(deep, .05 * size);  // a flat one has a ball of some depth too
+        // What the camera cuts off, near or far, is the solid's to show.
+        const V ahead{-eye[8], -eye[9], -eye[10]};
+        const double away = dot(V{place[0] - eye[12], place[1] - eye[13], place[2] - eye[14]}, ahead) / std::sqrt(dot(ahead, ahead));
+        if (!(size > 0) || (perspective && far <= 2 * deep) || away - 1.2 * deep <= camera.near || away + deep >= camera.far) { poses.clear(); break; }
+        const double first = std::max(std::sqrt(uu), .02 * size), second = std::max(std::sqrt(std::max(uu * vv - uv * uv, 0.)) / first, .02 * size);
+        // As wide as it but thin, and as near as its front.
+        constexpr double kWide = 1.3, kThin = .05;
+        const double nearer = (1 + kThin) * deep, by = kWide * (perspective ? (far - nearer) / far : 1);
+        Pose& ball = poses[s];
+        ball = p;
+        for (std::size_t x = 0; x < 3; ++x) {
+          ball.turn[x] = f32(by * (first * u[x] + uv / first * v[x])), ball.turn[4 + x] = f32(by * second * v[x]), ball.turn[8 + x] = f32(kThin * deep * to[x]);
+          ball.at[x] = place[x] - nearer * to[x];
+        }
+        if (s != middle) continue;
+        across = 1080 * std::sqrt(first * second) / (perspective ? far * std::tan(.5 * double(camera.vertical_fov)) : .5 * double(camera.ortho_height));
+        // What it covers there, of what the ball does, whose light over its outline is 2/7 of its middle's.
+        double covers = facing->faces.empty() ? std::numbers::pi * std::sqrt(std::max(uu * vv - uv * uv, 0.)) : 0;
+        const V w{dot(cross(column(1), column(2)), to), dot(cross(column(2), column(0)), to), dot(cross(column(0), column(1)), to)};
+        for (const auto& f : facing->faces) covers += std::abs(f[0] * w[0] + f[1] * w[1] + f[2] * w[2]);
+        amount = covers / (std::numbers::pi * first * second * kWide * kWide * (2. / 7));
+      }
+      if (poses.empty() || !(across > 0) || !(amount > 0)) continue;
+      const double share = smooth((kNone - across) / (kNone - kAll)) * smooth((most - 1) / 2) * smooth(spread);
+      if (!(share > 0)) continue;
+      Density a;
+      a.kind = Density::Kind::Ball, a.domain = d.domain, a.entity = d.entity;
+      a.color = light;
+      a.amount = f32(share * amount);
+      a.pose = std::move(poses);
+      d.material.in_air = f32(share);
+      scene3_->densities.push_back(std::move(a));
+    }
+  }
+}
 
 std::shared_ptr<const Scene3> Writer::tier1() {
   Scene3& t = *scene3_;
@@ -4029,6 +4131,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       if (r.shared) drawn_.insert(drawn_.end(), r.shown->drawn.begin(), r.shown->drawn.end());
       else for (std::size_t k = 0; k < r.draws.size(); ++k, ++j) drawn_.push_back({own3_[j], boxes3_[j]});
   }
+  small_lamps();
   auto closed = closed3_.begin();
   for (Run& r : runs3_) {
     if (r.shared) {
@@ -4181,6 +4284,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
     d.kernel.u_samples = k.u_samples;
     d.kernel.v_samples = k.v_samples;
     d.kernel.texture_count = k.texture_count();
+    d.kernel.folds = k.folds;
     d.kernel.domain = {f32(k.domain[0]), f32(k.domain[1]), f32(k.domain[2]), f32(k.domain[3])};
   }
   const auto& base = n[P::BaseColor];
@@ -4280,6 +4384,7 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   const eval::NodePrep& p = prep(i);
   const EvaluatedNode& n = node(s0, i);
   if (!n.visible) return std::nullopt;
+  if (p.density.kind == S::DensityKind::Gas) return std::nullopt;  // C12-densities draws it from its samples (package.fbs GasOf); until then nothing is
   Density a;
   a.kind = Density::Kind(p.density.kind), a.covers = p.density.covers;
   a.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;

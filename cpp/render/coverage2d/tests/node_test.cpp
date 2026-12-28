@@ -14,6 +14,7 @@
 #include "node_fixture.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 
@@ -520,6 +521,58 @@ TEST(CoverageNode, SeveralUploadsLastAsLongAsTheLongest) {
     }
 }
 
+// A pass that reads the places reads the pictures too, at the addresses in them, so it names them as the places pass does: the
+// memory of a picture is given on after the last pass that names it, and one that is not named is drawn as what lies there since.
+TEST(CoverageNode, WhatReadsThePlacesNamesThePictures) {
+  graph::Registry all(*registry(fronted()));
+  register_layers2d(all, fronted());
+  std::string error;
+  const auto reg = all.freeze(&error);
+  ASSERT_TRUE(reg) << error;
+  const auto pictures = [](const graph::PassTemplate& p) {
+    std::set<std::pair<uint32_t, int32_t>> out;  // by port and element
+    for (const graph::UseTemplate& u : p.uses)
+      if (u.slot.space == graph::SlotRef::Space::Input) out.insert({u.slot.index, u.slot.element});
+    return out;
+  };
+  const std::tuple<std::string, size_t, std::set<std::string>> kinds[] = {
+      {kKind, 5, {kRecords, kFrontGroups}}, {kLayersKind, 4, {"coverage2d.layers.records", "coverage2d.layers.groups"}}, {kSoftKind, 1, {"coverage2d.soft"}}};
+  for (const auto& [kind, ports, expected] : kinds) {
+    std::set<std::string> seen;
+    for (const graph::Implementation* m : reg->members(kind, kGroup)) {
+      graph::InputShape made;
+      made.from = graph::InputShape::From::Node;
+      graph::NodeShape shape;
+      shape.kind = kind;
+      shape.shape = {{"room", graph::Value::u32(2)}};
+      shape.inputs.assign(ports, {made, made});
+      graph::PlanContext pc;
+      for (const DeviceClass c : kClasses) {
+        if (!m->runs_on(c)) continue;
+        pc.device_class = c;
+        const graph::Fragment f = m->exec.plan(std::span(&shape, 1), pc);
+        const auto places = std::ranges::find(f.slots, "places", &graph::SlotTemplate::role);
+        const auto writes = std::ranges::find(f.passes, kPlacesPass, &graph::PassTemplate::name);
+        EXPECT_EQ(places == f.slots.end(), writes == f.passes.end()) << m->id;
+        if (places == f.slots.end() || writes == f.passes.end()) continue;
+        const auto named = pictures(*writes);
+        EXPECT_EQ(named.size(), kind == kSoftKind ? 2u : 4u) << m->id;
+        size_t readers = 0;
+        for (const graph::PassTemplate& p : f.passes) {
+          const auto reads = [&](const graph::UseTemplate& u) { return u.access == gpu::Access::Read && u.slot == graph::SlotRef::own(uint32_t(places - f.slots.begin())); };
+          if (std::ranges::none_of(p.uses, reads)) continue;
+          ++readers;
+          const auto own = pictures(p);
+          for (const auto& [port, element] : named) EXPECT_TRUE(own.contains({port, element})) << m->id << ": " << p.name << " says nothing of element " << element << " of port " << port;
+        }
+        EXPECT_GT(readers, 0u) << m->id;
+        seen.insert(m->id);
+      }
+    }
+    EXPECT_EQ(seen, expected);
+  }
+}
+
 // A step with kept layers is one pass that lays them and what its runs show, each a node of its own; what shows nothing is
 // in neither. A draw that blends by what lies below it is one run with all of that.
 TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
@@ -626,6 +679,64 @@ TEST(CoverageNode, FramesBegunTogetherLayAPartOutOnce) {
   EXPECT_EQ(store->laid_out(), reads[0].layers->parts());
 }
 
+// The pictures of cards that are drawn for every frame lie in resident memory from the second frame on that has them: not one that comes for one frame, nor one without room.
+TEST(CoverageNode, ThePicturesOfDrawnCardsThatStandLieInResidentMemory) {
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  view3d::TestStore residents(*dev);
+  PicturesSeen seen;
+  const auto spot = scene::make_picture_content({square(200, {1, 0, 0, 1, 0, 0}, {1, .5f, .2f, 1}, 0)});
+  const auto cards = [&](std::vector<double> blurs) {
+    std::vector<DrawnCard> all;
+    std::vector<DrawnCards::Input> laid;
+    for (const double by : blurs) {
+      scene::Draw2 blurred = square(200, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 0);
+      scene::paint_with(blurred, scene::make_soft_picture(spot, {by, by}, schema::Interpolation::Encoded, true), {1, 0, 0, 1, 0, 0}, scene::Vec4{.2f, .3f, .4f, 1}, 1, false);
+      DrawnCard& c = all.emplace_back();
+      c.content = scene::make_picture_content({blurred}), c.to = {1, 0, 0, -1, 320, 200};
+      c.place = drawn_place({-100, -100, 100, 100}, c.to, 640, 400);
+      laid.push_back(DrawnCards::lay(c, coverage2d::testing::scene_images));
+      EXPECT_TRUE(laid.back().upload) << laid.back().upload.refusal;
+    }
+    return std::make_shared<DrawnCards>(std::move(all), std::move(laid));
+  };
+  // By card, how many of its pictures lie there, and whether the frame carries words of its own.
+  const auto after = [&](std::vector<double> blurs, uint64_t room) {
+    const auto frame = cards(std::move(blurs));
+    DrawnCards::keep_pictures({&frame, 1}, residents, seen, room);
+    std::vector<std::pair<size_t, bool>> out;
+    for (const auto& in : frame->laid()) {
+      const auto& of = in.upload.paints.sources;
+      EXPECT_FALSE(of.empty());
+      out.push_back({size_t(std::ranges::count_if(of, [](const auto& s) { return s.resident.has_value(); })), in.upload.paints.own_words != 0});
+    }
+    EXPECT_EQ(frame->residents() != nullptr, std::ranges::any_of(out, [](const auto& o) { return o.first > 0; }));
+    return out;
+  };
+  using Out = std::vector<std::pair<size_t, bool>>;
+  constexpr uint64_t kRoom = uint64_t(1) << 30;
+  EXPECT_EQ(after({9, 12}, kRoom), (Out{{0, true}, {0, true}}));
+  EXPECT_EQ(after({9, 15}, kRoom), (Out{{1, false}, {0, true}}));
+  EXPECT_EQ(after({9, 18}, kRoom), (Out{{1, false}, {0, true}}));
+  EXPECT_EQ(after({9, 18}, 100), (Out{{0, true}, {0, true}}));
+  EXPECT_EQ(after({9, 18}, kRoom), (Out{{1, false}, {1, false}}));
+  DrawnCards::keep_pictures({}, residents, seen, kRoom);  // a frame without any
+  EXPECT_EQ(after({9, 18}, kRoom), (Out{{0, true}, {0, true}}));
+  // What comes beside them has none of theirs written again.
+  const auto lie = [&](const std::vector<double>& blurs) {
+    std::set<ir::Hash> out;
+    for (int frames = 2; frames--;) {
+      const auto frame = cards(blurs);
+      DrawnCards::keep_pictures({&frame, 1}, residents, seen, kRoom);
+      for (uint32_t i = 0; frame->residents() && i < frame->residents()->size(); ++i) out.insert(frame->residents()->key(i).content);
+    }
+    return out;
+  };
+  const auto two = lie({9, 12}), three = lie({15, 9, 12});
+  EXPECT_EQ(two.size(), 2u);
+  EXPECT_EQ(three.size(), 3u);
+  EXPECT_TRUE(std::ranges::includes(three, two));
+}
+
 // What paints a new part's draws lies in resident memory once, for all its parts and for the frames that may make them: not for one that is made again long after.
 TEST(CoverageNode, ThePartsOfALayerReadTheirPicturesFromResidentMemory) {
   using coverage2d::testing::KeptScenes;
@@ -688,20 +799,17 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
     return out;
   };
   EXPECT_EQ(read(kMostLayerBytes, store).size(), 2u);
-  uint64_t bytes = 0;
-  std::array<uint64_t, 2> own{};
+  std::array<std::array<uint64_t, 2>, 3> takes{};  // of each, and of both: what they are taken to need, and the most
   const auto all = read_layers(*f, 160, 96, coverage2d::testing::scene_images, store);
   for (const LayerName& n : all.layers->steps.at(0).laid.names)
     if (const auto facts = all.data->facts(n, coverage2d::testing::scene_images)) {
-      const uint64_t takes = 4 * (uint64_t(facts->place.first()) + std::max(facts->words, facts->most_words));
-      bytes += takes, own[n.content == contents[1]->hash] += takes;
+      for (const size_t of : {size_t(n.content == contents[1]->hash), size_t(2)})
+        takes[of][0] += 4 * (uint64_t(facts->place.first()) + facts->words), takes[of][1] += 4 * (uint64_t(facts->place.first()) + facts->most_words);
     }
+  // The least limit that they are within: the most that they take stays under 15/8 of it.
+  const auto least = [&](size_t of) { return std::max(takes[of][0], (takes[of][1] + 14) / 15 * 8); };
+  const uint64_t bytes = least(2), own[2] = {least(0), least(1)};
   ASSERT_LT(own[1], own[0]);
-  // They have that room from the start, also where they are joined with a frame's others, whose parts begin with less.
-  const auto other = make.content(30, 3, true, false);
-  const auto joined = LayerData::make({contents[0], contents[1], other}, store, nullptr, nullptr, {&all.data, 1});
-  for (const auto& c : contents) EXPECT_TRUE(all.data->whole(c->hash) && joined->whole(c->hash));
-  EXPECT_FALSE(joined->whole(other->hash));
   EXPECT_EQ(read(bytes, store).size(), 2u);
   EXPECT_EQ(read(bytes - 1, store), std::vector{contents[1]->hash});
   EXPECT_EQ(read(bytes - 1, std::make_shared<LayerStore>()), std::vector{contents[1]->hash});
@@ -717,6 +825,48 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   EXPECT_EQ(over(1, bytes - 1), std::vector{contents[1]->hash});
   EXPECT_EQ(over(1, own[0] - 1), std::vector{contents[0]->hash});
   EXPECT_TRUE(over(0, bytes).empty());
+
+  // One of gradients may need far more than it is taken to. It is read only where all its tiles would find room if full.
+  for (int k = 0; k < 20; ++k) {
+    const auto ground = make.content(900, 0, true, false);
+    const auto g = coverage2d::testing::KeptScenes::frame({coverage2d::testing::KeptScenes::layer(ground, coverage2d::testing::KeptScenes::even(1, 0, false, 3, 0), 1, 1, 1)}, 160, 96);
+    const auto reads = read_layers(*g, 160, 96, coverage2d::testing::scene_images, store);
+    uint64_t need = 0, full = 0;
+    for (const LayerName& n : reads.layers->steps.empty() ? reads.layers->read.at(0).names : reads.layers->steps.at(0).laid.names) {
+      const auto facts = reads.data->facts(n, coverage2d::testing::scene_images);
+      need += 4 * (uint64_t(facts->place.first()) + facts->words), full += 4 * (uint64_t(facts->place.first()) + facts->most_words);
+    }
+    if (full < 3 * need) continue;  // of one colour
+    const auto drawn = [&](uint64_t most) { return read_layers(*g, 160, 96, coverage2d::testing::scene_images, store, nullptr, nullptr, most).drawn; };
+    EXPECT_EQ(drawn(need), std::vector{ground->hash});
+    EXPECT_EQ(drawn(full / 2), std::vector{ground->hash});
+    EXPECT_TRUE(drawn(full / 15 * 8 + 16).empty());
+    return;
+  }
+  FAIL() << "no ground of a gradient";
+}
+
+// A part is given half as much room again as it is taken to need. Where one took more, the others of its content are given as
+// much for their size, but not in a frame that had asked, whose sizes must agree. None is given more than it can take.
+TEST(CoverageNode, APartsRoomFollowsWhatOthersOfItsContentTook) {
+  coverage2d::testing::KeptScenes make(7);
+  const auto content = make.content(60, 3, true, false);
+  const LayerName one{content->hash, {1, 1}, 0, 0}, other{content->hash, {2, 2}, 0, 0}, foreign{make.content(30, 3, true, false)->hash, {1, 1}, 0, 0};
+  LayerFacts facts;
+  facts.words = 1000, facts.most_words = 4000;
+  const auto store = std::make_shared<LayerStore>();
+  const auto began = LayerData::make({content}, store);
+  EXPECT_EQ(began->room(one, facts, std::nullopt), 1500u);
+  EXPECT_EQ(began->room(one, facts, 2000), 2000u);  // it is made again with what it took
+  EXPECT_EQ(began->room(one, facts, std::nullopt), 1500u);
+  const auto next = LayerData::make({content}, store);
+  EXPECT_EQ(next->room(other, facts, std::nullopt), 2200u);
+  EXPECT_EQ(next->room(foreign, facts, std::nullopt), 1500u);
+  store->found(one, facts, 3990);
+  EXPECT_EQ(LayerData::make({content}, store)->room(other, facts, std::nullopt), 4000u);
+  EXPECT_EQ(next->room(other, facts, std::nullopt), 2200u);
+  facts.packed = true;
+  EXPECT_EQ(store->room(foreign, facts), 1000u);  // as it was counted
 }
 
 // The pictures of the layers that change go through one node: by the front passes, or all by the CPU's records where they

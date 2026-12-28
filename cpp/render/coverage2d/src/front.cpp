@@ -60,7 +60,7 @@ U layer_slot(LayerSlot s, bool folds) { return (folds ? kOwn : U(Cover)) + s; }
 using PackLayout = bin::shaders::push::coverage2d_pack::g;
 struct PackPush {
   uint64_t pixels, tiles, out, report, front;
-  U drawn_across, drawn_down, across, down, skip_x, skip_y, first, pad = 0;
+  U drawn_across, drawn_down, across, down, skip_x, skip_y, first, pairs = 0;
   uint64_t strips = 0, all_pixels = 0, all_tiles = 0;
 };
 static_assert(sizeof(PackPush) == PackLayout::size && offsetof(PackPush, first) == PackLayout::offset::first);
@@ -230,7 +230,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                                            : SlotRef::output(Port::Ids),
                         x.access, x.stages});
     }
-    if (s.kernel == Edged && !layer) read_shaded(p, shapes.front());
+    if (std::ranges::any_of(s.operands, [](const Operand& x) { return x.role == Places && x.access == gpu::Access::Read; })) read_placed(p, shapes.front());
     if (s.kernel == Edged && (layers || views)) read_products(f, p, 0, layers, views, view_port(shapes.front().kind));
     f.passes.push_back(std::move(p));
   }
@@ -307,11 +307,9 @@ bool fits_layer(const FitContext& c, bool folds) {
     return c.within("invalid frame data", 1, 0);
   }
 }
-// The words its product has room for: as counted on the host, or as a pass found, which the largest of another node's may
-// be too, so no more than it can take; or that at once (LayerData::whole).
+// The words its product has room for.
 uint64_t layer_words(const SizeContext& c, const LayerFacts& in) {
-  if (!in.packed && layers(regions::FrameContext::from(c.frame)).whole(layer_name(c.nodes.front()->params).content)) return in.most_words;
-  return in.packed ? in.words : std::min<uint64_t>(in.most_words, std::max<uint64_t>(in.words, c.demand(0).value_or(0)));
+  return layers(regions::FrameContext::from(c.frame)).room(layer_name(c.nodes.front()->params), in, c.demand(0));
 }
 std::vector<std::vector<uint64_t>> layer_outputs(const SizeContext& c) {
   const auto in = layer_facts(c.frame, c.nodes);
@@ -359,20 +357,19 @@ struct Several {
   bool folds = false;
   uint64_t bytes = 0;  // of the product
 };
+const DrawnCards& cards_of(const void* frame, const Node& node) {
+  const auto& ctx = regions::FrameContext::from(frame).producers;
+  const auto& hash = node.params[0].hash;
+  if (ctx.drawn && ctx.drawn->find(hash)) return *ctx.drawn;
+  for (const auto& step : ctx.drawn_steps)
+    if (step->find(hash)) return *step;
+  throw std::invalid_argument("the frame context holds no such cards (coverage2d::DrawnCards)");
+}
 Several several_of(const void* frame, std::span<const Node* const> nodes) {
   Several out;
   if (nodes.front()->kind->id == kCardsKind) {
-    const auto& ctx = regions::FrameContext::from(frame).producers;
-    const auto& hash = nodes.front()->params[0].hash;
-    const DrawnCards* of = ctx.drawn.get();
-    for (const auto& step : ctx.drawn_steps)
-      if (step->find(hash)) {
-        of = step.get();
-        break;
-      }
-    const DrawnCards::Maker* maker = of ? of->find(hash) : nullptr;
-    if (!maker) throw std::invalid_argument("the frame context holds no such cards (coverage2d::DrawnCards)");
-    const DrawnCards& cards = *of;
+    const DrawnCards& cards = cards_of(frame, *nodes.front());
+    const DrawnCards::Maker* maker = cards.find(nodes.front()->params[0].hash);
     for (const uint32_t i : maker->cards) {
       const DrawnCard& c = cards.cards()[i];
       out.all.push_back({&cards.laid()[i].upload, &c.place, cards.laid()[i].first, cards.laid()[i].words, c.rows.empty() ? nullptr : &c, c.light});
@@ -801,7 +798,7 @@ void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
     const auto slot = [&](LayerSlot s) { return d.at[layer_slot(s, d.upload.folds)]; };
     PackPush p{e->address(c.uses[0][0]) + slot(LayerPixels), e->address(c.uses[1][0]) + slot(LayerTiles), e->address(c.uses[2][0]) + d.out,
                      e->address(c.uses[3][0]) + slot(PackReport), e->address(c.uses[4][0]) + d.at[Report],
-                     at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first()};
+                     at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first(), U(!cards)};
     e->bump({c.uses[3][0], slot(PackReport), U(d.words), LAYER_FULL_WORDS});
     if (cards && d.plane) p.strips = e->address(c.uses[5][0]) + d.at[Constants] + 4 * kConstantWords, p.all_pixels = e->address(c.uses[0][0]), p.all_tiles = e->address(c.uses[1][0]);
     e->dispatch(c.pipelines[card_kernel(p.strips ? CardStrips : CardPack, d.upload.folds)], &p, sizeof p, at.across, at.down);
@@ -858,6 +855,7 @@ void record(RecordContext& c, const Options& o) {
     const loop::ResidentSet* lie = nullptr;  // (what another picture that the frame draws is painted by is the frame's too)
     if (!all[0].layer && !soft) lie = frame_data(ctx).residents().get();
     else if (c.nodes.front()->kind->id == kLayerKind) lie = layers(ctx).residents().get();
+    else if (c.nodes.front()->kind->id == kCardsKind) lie = cards_of(c.frame, *c.nodes.front()).residents().get();
     return record_places(c, places, c.pipelines[PicturePlaces], lie);
   }
   gpu::PassEncoder* e = c.open();

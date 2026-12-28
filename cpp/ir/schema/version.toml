@@ -120,6 +120,14 @@
 #     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
 #     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
 #     softer and shadow.
+#     And simulations: Bake with its BakeSolver (ClothSolver, ClothPart, Fabric) and what it reads (BakeRead, BakeInput,
+#     BakeWind, BakePin, BakeBody), Wind and Pin with Velocity, Gusts and Slack, and a Pin's Strength.
+#     And smoke: DensityKind.Gas with its GasOf (GasMoment), and what works it out: GasSolver (GasSource) in BakeSolver,
+#     Vent with Heat and Outward, and BakeVent.
+#     And stiff things: StiffSolver in BakeSolver with its StiffThing and StiffJoint, a BakeBody's friction and bounce, runs that go
+#     together (Bake.with), a figure's garment as cloth (Rig.rest); and rows of a table that a rig, or what leads one node, goes by
+#     (no new fields).
+#     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 version = 86
-fingerprint = "1e123961892eddabb27efa3dc3b0ff196f4c2542fbceed7594c24b53da5424d0"
+fingerprint = "a955c68e89f4f076536cb230b8768b604769210570ffda19d4035e7d455b9954"

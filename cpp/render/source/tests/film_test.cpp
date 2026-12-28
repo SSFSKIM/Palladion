@@ -373,6 +373,74 @@ TEST_F(FilmTest, ADissolveIsTwoShotsPicturesUnderAMix) {
   }
 }
 
+// On a device with little lasting memory the two shots of a passage leave each other room: what they can do without there goes with
+// the frame, for a frame whose lasting contents come to more than the device has ends the film.
+TEST_F(FilmTest, TheTwoShotsOfAPassageShareLittleMemory) {
+  constexpr static std::uint64_t kLimit = 12 << 20;
+  struct Little final : loop::ResidentStore {
+    explicit Little(std::shared_ptr<loop::ResidentStore> of) : of(std::move(of)) {}
+    std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> all) override { return of->request(all); }
+    std::shared_ptr<const loop::ResidentSet> join(std::span<const std::shared_ptr<const loop::ResidentSet>> parts) override { return of->join(parts); }
+    std::uint64_t sampler(const gpu::SamplerDesc& s) const override { return of->sampler(s); }
+    std::uint64_t limit() const override { return kLimit; }
+    const std::shared_ptr<loop::ResidentStore> of;
+  };
+  constexpr std::uint32_t kSide = 512;  // a picture takes a megabyte
+  // A solid of some megabytes, which it can't do without, and eight squares, each painted by a picture of its own.
+  const auto rich = [&](std::uint8_t first) {
+    using eval::test::constant;
+    eval::test::Package p;
+    p.t().root = p.frames(6);
+    p.camera();
+    p.mesh(0);
+    std::vector<double> points;
+    std::vector<std::uint32_t> corners;
+    for (std::uint32_t k = 0; k < 40000; ++k)
+      for (const double v : {k % 200 * .01 + first * 1e-6, k / 200 * .01 + (k % 3 == 2) * .01, (k % 3 == 1) * .01}) points.push_back(v);
+    for (std::uint32_t k = 0; k + 2 < 40000; k += 3) corners.insert(corners.end(), {k, k + 1, k + 2});
+    p.resources.back() = eval::test::mesh_data(points, corners);
+    for (std::uint8_t k = 0; k < 8; ++k) {
+      std::vector<std::uint8_t> pixels(4 * kSide * kSide, 255);
+      for (std::size_t i = 0; i < pixels.size(); i += 4) pixels[i] = std::uint8_t(first + k), pixels[i + 1] = std::uint8_t(i >> 7);
+      const auto square = p.path(0, eval::test::unit_square());
+      p.base(square, schema::PropertyId::FillOpacity, constant({1})), p.base(square, schema::PropertyId::Scale, constant({3, 3, 1}));
+      p.paint_with(square, true, p.image_paint(eval::test::image_data(kSide, kSide, pixels)));
+    }
+    ir::Diagnostics diag;
+    auto package = eval::test::build(p);
+    auto opened = package ? scene::OpenedScene::open(std::move(package->file), diag) : nullptr;
+    EXPECT_TRUE(opened) << eval::test::messages(diag);
+    return opened;
+  };
+  const Scene one = rich(10), two = rich(100);
+  ASSERT_TRUE(one && two);
+  Parts parts;
+  parts.overlay = coverage2d::kGroup;
+  with.registry = make_registry(cls, parts);
+  with.preset = std::make_shared<const graph::ResolvedPreset>(
+      graph::resolve_preset(graph::builtin_preset("preview", *with.registry).value(), *with.registry, cls, gpu::trace::factsFor(cls)).value());
+  with.store = std::make_shared<Little>(engine->residents());
+  // What a frame's set takes, with the staging of its largest beside it.
+  const auto takes = [](const loop::Described& frame) {
+    std::uint64_t all = 0, largest = 0;
+    for (std::uint32_t i = 0; frame.residents && i < frame.residents->size(); ++i) all += frame.residents->layout(i).bytes, largest = std::max(largest, frame.residents->layout(i).bytes);
+    return all + largest;
+  };
+  const std::vector<Shot> shots{shot("a", one, 0, 4), shot("b", two, 2, 6)};
+  const Passage p{1, {{Mix::Frame{0, 4}, Mix::Frame{1, 0}, {}, 1, 3}, {Mix::Frame{0, 5}, Mix::Frame{1, 1}, {}, 2, 3}}};
+  FilmSource film(shots, with, {p});
+  const std::uint32_t first = alone(shots[0])->positions();
+  std::uint64_t apart = 0;
+  for (const Shot& s : shots) apart += takes(*alone(s)->describe(0, 0));
+  EXPECT_GT(apart, kLimit) << "each by itself may take so much that the two don't fit";
+  for (std::uint32_t k = 0; k < 2; ++k) {
+    const auto got = film.describe(0, first + k);
+    ASSERT_EQ(got->refusal, "");
+    ASSERT_EQ(got->contexts.size(), 2u);
+    EXPECT_LE(takes(*got), kLimit);
+  }
+}
+
 // Where the shutter is for frames with something in 3D alone (Blur::only_3d): a passage of flat shots is drawn as they are,
 // and a flat picture beside one in 3D stays sharp, as its neighbours outside the passage are: described at the frame's start
 // alone, though the one preset that the two share has the shutter.

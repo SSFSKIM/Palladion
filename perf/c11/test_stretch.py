@@ -33,6 +33,16 @@ def test_an_error_that_stands_still_changes_nothing_and_the_standards_own_is_tak
     assert flicker["difference"]["rms"] == 1 and flicker["change"]["rms"] == 2
 
 
+def test_a_still_that_stands_for_a_video_has_its_edges_where_the_tree_tells_them_apart(tmp_path):
+    jobs = tmp_path/"cpp/daemon/jobs/schema/jobs.fbs"
+    assert stretch.as_a_video(tmp_path) == ()
+    jobs.parent.mkdir(parents=True)
+    jobs.write_text("table RenderSettings {\n  // edges: string;\n  look: string;\n}\n")
+    assert stretch.as_a_video(tmp_path) == ()
+    jobs.write_text("table RenderSettings {\n  look: string;\n  edges: string;\n}\n")
+    assert stretch.as_a_video(tmp_path) == ("--edges", "samples")
+
+
 def test_a_view_that_is_swapped_shows_as_a_tiles_step():
     exact, zero = panned(0, 0), np.zeros((N, H, W, 3))
     engine = exact.copy()

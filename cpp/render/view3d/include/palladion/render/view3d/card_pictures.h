@@ -75,7 +75,7 @@ struct CardPictures {
   bool ordered = true;
   bool shutter = false;                     // each at its moments; all else is as at the first view's
   std::vector<std::uint32_t> words;         // the places, one after another
-  std::shared_ptr<const coverage2d::DrawnCards> drawn;  // those drawn for this frame alone, whose products follow the kept parts'; or null
+  std::shared_ptr<coverage2d::DrawnCards> drawn;  // those drawn for this frame alone, whose products follow the kept parts'; or null
   std::size_t products() const { return layers.names.size() + (drawn ? drawn->cards().size() : 0); }
   coverage2d::StepLayers layers;            // the names, in the order of the view's list of pictures
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // that they are parts of

@@ -85,11 +85,6 @@ inline constexpr char kFinishSource[] = "engine.finish.source", kFinish[] = "eng
 /// The composed light and its small picture in one product, for a drawing step that writes both: RGBA16Float, then
 /// glow_source.slang's records, ceil(width / 4) a row, glow_source_bytes in all.
 inline constexpr char kFinishLight[] = "finish.light.v1";
-/// The composed light beside pictures of what lines there are in 3D, for engine.finish.source3d, which begins the lines' glow from them: a frame
-/// whose shutter is looked up in few views has its lines in none of those (view3d's lines_step.h). Of the lines that are light, their light with the
-/// cover over the whole shutter, and its shares; and the same of those that are shown as they are. The finish reads the light.
-inline constexpr char kLinedPicture[] = "picture.lines.v1";
-inline constexpr std::uint32_t kLinedPictures = 4;
 /// The small picture alone.
 inline constexpr char kGlowSource[] = "finish.glow-source.v1";
 /// With a veil, as many records for that lie after them.
@@ -167,7 +162,7 @@ struct alignas(16) FinishRow {
   float middle[2], corners[2];  // half of the picture's sides, and by what a squared way from there, px, is 1 at its edge (finish_picture.slang)
   float vignette, top;
   std::uint64_t shoulder;  // of design_shoulder
-  float shows, video_rows[10], pad;  // an output kind's fused_rows, for a kernel that composes the picture too
+  float shows, video_rows[8], pad[3];  // an output kind's fused_rows, for a kernel that composes the picture too
   float glow_read[16][4];
   float shoulder_at[2][kShoulder];
 };

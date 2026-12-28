@@ -1743,6 +1743,7 @@ public:
     void dispatchIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
+    void cull(CullFaces) override;
     void drawIndexed(Pipeline*, const void*, uint32_t pushBytes, const IndexSource&, uint32_t, uint32_t) override;
     void tile(Pipeline*, const void*, uint32_t pushBytes) override;
     void bump(const BumpPool&) override;
@@ -1996,7 +1997,9 @@ public:
     bool hasStructures = false;  // its graph has a Structure slot
     // Why pass `p`, which asks rays of a top-level structure, may not run: what that one names is not what the graph
     // binds, or the pass does not Read it (gpu.h, "Rays"). Empty where it may. Once every list up to the pass's ended.
-    std::string unnamedStructure(uint32_t p) const;
+    using HeldAt = std::vector<std::pair<const StructureContents*, uint32_t>>;  // what the slots hold, and where: ascending
+    HeldAt heldAt() const;
+    std::string unnamedStructure(uint32_t p, const HeldAt& held) const;
     std::function<void(SegmentEvent&)> segmentHook;
     std::function<void(const Completion&)> doneHook;
     Completion doneCompletion;
@@ -2218,6 +2221,10 @@ public:
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
     std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc&) override;
     uint64_t errorCount() const override { return errors_.load(); }
+    PipelineCounts pipelineCounts() const override {
+        const auto s = backend_->cacheStats();
+        return {s.missBuilds, s.hitBuilds, s.offeredMisses};
+    }
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
     uint64_t tableAddress() const override { return backend_->tableAddress(); }
@@ -5956,6 +5963,11 @@ void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, u
     if (!check(p, pushBytes, use, "drawIndirect") || !pointers(*p, push, pushBytes, "drawIndirect") || !list->nat) return;
     list->nat->drawIndirect(*p, push, pushBytes, view(use), offset);
 }
+void PassImpl::cull(CullFaces faces) {
+    RoleScope role_(Role::Recording);
+    RecordingImpl& r = *list->rec;
+    if (r.live() && r.graph->passes[pass].kind == PassKind::Render && list->nat) list->nat->cull(faces);
+}
 // Metal checks a tile kernel against its pass in its validation layer only, so what it would find is found here.
 void PassImpl::tile(Pipeline* p, const void* push, uint32_t pushBytes) {
     RoleScope role_(Role::Recording);
@@ -6352,46 +6364,61 @@ void PassImpl::compact(const StructurePlace& from, const StructurePlace& into) {
     settleBuild("compact");
 }
 
-std::string RecordingImpl::unnamedStructure(uint32_t p) const {
+RecordingImpl::HeldAt RecordingImpl::heldAt() const {
+    HeldAt out;
+    for (uint32_t s = 0; s < slots.size(); ++s)
+        if (slots[s].held) out.emplace_back(slots[s].held.get(), s);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+std::string RecordingImpl::unnamedStructure(uint32_t p, const HeldAt& held) const {
     const PassGraph& g = *graph;
     const PassDecl& pd = g.passes[p];
     if (pd.kind == PassKind::BuildStructures) return {};
+    std::vector<uint32_t> uses;  // the pass's slots, ascending, once a structure asks: one may name as many as the pass uses
+    // `here`: this graph built it, and `since` is its first pass after that. Under the lock of what holds `named`.
+    const auto judge = [&](uint32_t top, const std::vector<StructureContents::Named>& named, bool here, uint32_t since) -> std::string {
+        if (uses.empty()) {
+            for (uint32_t u = pd.firstUse; u < pd.firstUse + pd.useCount; ++u) uses.push_back(g.uses[u].slot);
+            std::sort(uses.begin(), uses.end());
+        }
+        for (const StructureContents::Named& n : named) {
+            const auto who = [&] {
+                return "pass " + passName(p) + " asks rays of the structure in slot " + slotName(top) + ", which names structures in " + n.label;
+            };
+            uint32_t s = n.slot;
+            if (!here) {  // another graph's: the slot that holds the very structures it names, if one does
+                const auto contents = n.contents.lock();
+                const auto at = std::lower_bound(held.begin(), held.end(), std::pair{static_cast<const StructureContents*>(contents.get()), 0u});
+                if (!contents || at == held.end() || at->first != contents.get()) return who() + ": the graph binds no slot that still holds them";
+                s = at->second;
+                if (!n.rewritten.empty())
+                    return who() + ": pass " + n.rewritten + " of the graph that built it wrote that slot since, so it is to be built again";
+            }
+            if (!std::binary_search(uses.begin(), uses.end(), s)) return who() + ": the pass does not Read them";
+            const std::vector<uint32_t>& writes = derived->slots[s].writes;
+            if (const auto w = std::lower_bound(writes.begin(), writes.end(), since); w != writes.end() && *w < p)
+                return who() + ": pass " + passName(*w) + " wrote that slot since, so it is to be built again";
+        }
+        return {};
+    };
     for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i) {
         const uint32_t top = g.uses[i].slot;
         if (g.slots[top].kind != SlotKind::Structure) continue;
         const SlotBind& sb = slots[top];
         // The last one built in the slot before the pass: by this graph, else by what the slot held when it was bound.
-        std::vector<StructureContents::Named> named;
-        bool here = false;
-        uint32_t since = 0;  // the graph's first pass after it was built
         if (sb.built) {
             TimedLock<LeafMutex> l(sb.built->m);
-            if (auto it = sb.built->tops.lower_bound(p); it != sb.built->tops.begin())
-                named = std::prev(it)->second, here = true, since = std::prev(it)->first + 1;
-        }
-        if (!here && sb.held) {
-            TimedLock<LeafMutex> l(sb.held->m);
-            if (!sb.held->tops.empty()) named = sb.held->tops.rbegin()->second;
-        }
-        for (const StructureContents::Named& n : named) {
-            const std::string who = "pass " + passName(p) + " asks rays of the structure in slot " + slotName(top) +
-                                    ", which names structures in " + n.label;
-            uint32_t s = n.slot;
-            if (!here) {  // another graph's: the slot that holds the very structures it names, if one does
-                const auto contents = n.contents.lock();
-                for (s = 0; s < slots.size() && !(contents && slots[s].held == contents); ++s) {}
-                if (s == slots.size()) return who + ": the graph binds no slot that still holds them";
-                if (!n.rewritten.empty())
-                    return who + ": pass " + n.rewritten + " of the graph that built it wrote that slot since, so it is to be built again";
+            if (auto it = sb.built->tops.lower_bound(p); it != sb.built->tops.begin()) {
+                --it;
+                if (std::string why = judge(top, it->second, true, it->first + 1); !why.empty()) return why;
+                continue;
             }
-            bool reads = false;
-            for (uint32_t u = pd.firstUse; u < pd.firstUse + pd.useCount; ++u) reads |= g.uses[u].slot == s;
-            if (!reads) return who + ": the pass does not Read them";
-            for (uint32_t w = since; w < p; ++w)
-                for (uint32_t u = g.passes[w].firstUse; u < g.passes[w].firstUse + g.passes[w].useCount; ++u)
-                    if (g.uses[u].slot == s && g.uses[u].access != Access::Read)
-                        return who + ": pass " + passName(w) + " wrote that slot since, so it is to be built again";
         }
+        if (!sb.held) continue;
+        TimedLock<LeafMutex> l(sb.held->m);
+        if (!sb.held->tops.empty())
+            if (std::string why = judge(top, sb.held->tops.rbegin()->second, false, 0); !why.empty()) return why;
     }
     return {};
 }
@@ -9044,9 +9071,11 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                         !r->headerWritten(h.pass, h.slot, h.offset))
                         why = r->headerUnwritten(h);
             }
-            if (r->hasStructures && why.empty())
+            if (r->hasStructures && why.empty()) {
+                const RecordingImpl::HeldAt held = r->heldAt();
                 for (uint32_t p = 0; p < g.passes.size() && why.empty(); ++p)
-                    if (r->derived->segmentOfList[r->derived->listOfPass[p]] == ref.segment) why = r->unnamedStructure(p);
+                    if (r->derived->segmentOfList[r->derived->listOfPass[p]] == ref.segment) why = r->unnamedStructure(p, held);
+            }
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotFacts& f = r->derived->slots[s];
                 if (!std::binary_search(f.segments.begin(), f.segments.end(), ref.segment)) continue;
@@ -9167,30 +9196,20 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 if (!st.empty) lowerSegmentEnd(sr.end, *r->derived, seg, opts_.sync);
                 for (uint32_t sl = 0; sl < g.slots.size(); ++sl) {
                     const SlotFacts& f = r->derived->slots[sl];
-                    if (!std::binary_search(f.segments.begin(), f.segments.end(), seg)) continue;
+                    const auto at = std::lower_bound(f.segments.begin(), f.segments.end(), seg);
+                    if (at == f.segments.end() || *at != seg) continue;
+                    const SlotFacts::Stages& used = f.stages[size_t(at - f.segments.begin())];
                     const SlotDecl& sd = g.slots[sl];
                     SlotBind& sb = r->slots[sl];
                     if (sd.own == Ownership::SharedDerived && !sd.produced) {
                         if (sb.producedBy) st.reads.push_back(sb.producedBy);
                         if (st.empty) continue;  // it reads nothing on the device
-                        uint32_t stages = 0;
-                        for (uint32_t p = 0; p < g.passes.size(); ++p)
-                            if (r->derived->segmentOfList[r->derived->listOfPass[p]] == seg)
-                                for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i)
-                                    if (g.uses[i].slot == sl) stages |= g.uses[i].stages;
-                        sb.product->readerStages[sb.component] |= stages;
+                        sb.product->readerStages[sb.component] |= used.all;
                     }
                     // A producer's own reads count too: a later production (a retry, at once) overwrites the memory
                     // while they may still run.
-                    if (sd.own == Ownership::SharedDerived && sd.produced && sb.product && !st.empty) {
-                        uint32_t stages = 0;
-                        for (uint32_t p = 0; p < g.passes.size(); ++p)
-                            if (r->derived->segmentOfList[r->derived->listOfPass[p]] == seg)
-                                for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i)
-                                    if (g.uses[i].slot == sl && g.uses[i].access != Access::Write)
-                                        stages |= g.uses[i].stages;
-                        sb.product->readerStages[sb.component] |= stages;
-                    }
+                    if (sd.own == Ownership::SharedDerived && sd.produced && sb.product && !st.empty)
+                        sb.product->readerStages[sb.component] |= used.reads;
                     if (sd.own == Ownership::FrameLocal && sd.carried && sb.carriedFrom) st.reads.push_back(sb.carriedFrom);
                     if (sd.own == Ownership::EncoderSurface && sb.surface) {
                         for (uint32_t p = 0; p < g.passes.size(); ++p)
