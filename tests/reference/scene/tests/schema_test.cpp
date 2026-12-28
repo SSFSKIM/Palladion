@@ -65,7 +65,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"Camera", {"projection", "frame_distance", "upright"}},
       {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach", "stands_in",
                  "lights", "casts", "picture", "unseen", "caps"}},  // of the picture the rest
-      {"Lines", {"table", "place", "line", "dots", "closed", "width_in", "cap", "covers", "casts_shadows", "most_smear", "width", "color", "light", "shown", "start", "end", "along"}},
+      {"Lines", {"table", "place", "line", "dots", "closed", "width_in", "cap", "covers", "casts_shadows", "most_smear", "width", "color", "light", "shown", "start", "end", "along",
+                 "glow"}},  // refused,
       {"Things", {"only", "but"}},
       {"SampledField", {"axes", "columns", "samples", "sample_step", "flow"}},
       {"Column", {"name", "kind", "width", "source", "data", "formula", "rate",
@@ -83,6 +84,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"LineWidth", {"Frame", "Space"}},
       {"ColumnSource", {"Constant", "Sampled", "Formula", "Made"}},
       {"LineCap", {"Butt", "Round", "Square"}},
+      {"LineGlow", {"None", "Own", "Stated"}},
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
       {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh", "SkinnedMesh"}},
       {"ShapeBetween", {"Carried", "Mixed"}},
@@ -116,7 +118,8 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure",
         "CutColor", "LightShadowed", "PlaneTurn", "Glare", "Vignette", "ScaleRange",
         "MotionBlur",  // of a Lines
-        "Velocity", "Gusts", "Slack", "Heat", "Outward"}},
+        "Velocity", "Gusts", "Slack", "Heat", "Outward",
+        "GlowColor", "GlowSize", "GlowStrength"}},
   };
   for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
 }
