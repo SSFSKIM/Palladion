@@ -888,7 +888,7 @@ class _Still:
     def _image(self, picture, *, alpha: bool = False):
         if "uv" not in self._arrays:
             return self._none("uv")
-        made = self.__dict__.setdefault("_pictures", {})
+        made = self.__dict__.setdefault("_images_read", {})
         if id(picture) not in made:
             made[id(picture)] = picture, _seen(picture, self._parts, self._d.part, _squared(self._parts, self._d, self._arrays["uv"]))
         got = made[id(picture)][1]
@@ -1130,7 +1130,7 @@ class OnRows(Rows):
         self.lies_on, self.stood, self._on_part = tuple(p.node for p in parts), d.place, d.part
         (ours, self._lacks), first = _laid(parts, d), np.cumsum([0] + [len(p.corners) for p in parts])
         # A formula is worked out at the very u and v that are asked for, a mesh has those of the place on its triangle.
-        self._pictures, self._uv = {}, _squared(parts, d, np.asarray(uv, float) if uv is not None and parts[0].formula else ours.get("uv"))
+        self._images_read, self._uv = {}, _squared(parts, d, np.asarray(uv, float) if uv is not None and parts[0].formula else ours.get("uv"))
         ours |= _of_parts(parts, d)
         ours = {n: a[:, 0] if a.shape[1] == 1 else a for n, a in ours.items()}
         ours["chance"] = d.chance[:, 0]
@@ -1248,13 +1248,13 @@ class OnRows(Rows):
         """The column of a picture's colours at the rows' u and v, or of how opaque it is there, made where it is first read."""
         if self._uv is None:
             _refuse("ROWS_ON_INVALID", f"r.image(...) of {self._who}({self._thing}): {self._lacks['uv']}.")
-        if id(picture) not in self._pictures:
-            self._pictures[id(picture)] = len(self._pictures), picture
+        if id(picture) not in self._images_read:
+            self._images_read[id(picture)] = len(self._images_read), picture
             got = _seen(picture, self._parts, self._on_part, self._uv)
-            k = self._pictures[id(picture)][0]
+            k = self._images_read[id(picture)][0]
             self.table.constant(f"image {k}", encoded(got[:, :3]), "color")
             self.table.constant(f"image {k} alpha", got[:, 3:], "number")
-        return f"image {self._pictures[id(picture)][0]}{' alpha' if alpha else ''}"
+        return f"image {self._images_read[id(picture)][0]}{' alpha' if alpha else ''}"
 
     def _read(self, name: str) -> tuple:
         kind, width = self._column(name)
