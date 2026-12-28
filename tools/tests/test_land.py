@@ -17,6 +17,9 @@ HOSTS = """
 [host.mac]
 ssh = "mini"
 status = "premerge (mac)"
+[host.mini]
+ssh = "mini"
+status = "premerge (mac)"
 [host.linux]
 ci = "ubuntu-22.04"
 [host.l4]
