@@ -319,6 +319,10 @@ def _parts(handle) -> list:
     return [m for m in handle._submobjects if isinstance(getattr(type(m), "clear", None), property) and (isinstance(m, SurfaceHandle) or _parts(m))]
 
 
+def holds_solids(handle) -> bool:
+    return bool(_parts(handle))
+
+
 def clear_of_parts(handle) -> Clear | None:
     """The one `clear` that all the solids of `handle` have, or None."""
     said = [m.clear for m in _parts(handle)]
