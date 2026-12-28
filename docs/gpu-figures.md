@@ -39,11 +39,12 @@ What to do about it, with what it gave in the 2D kernel that lays a tile's level
   in the loop over a tile's layers raised its registers, and cost milliseconds in frames without one of them. A lean kernel for
   the tiles without, and the full one for the rest, gave more than all of the above. Which kernel a tile gets is told on the
   processor, or by a pass before, from the tile's list.
-- **Then take the dear paints out of the loop altogether.** A pass before makes each one's colours over its tile, by a kernel for each
-  class of paint, and the lean kernel reads them (`MADE_BY` in paint_layout.h, `coverage2d.make`). A paint's kernel has no loop
-  and one paint, the tile's kernel no paint: LAID, for a frame of painted figures. It writes and reads
-  2 KB for each paint of each tile. What did not help: leaving out pixels that the paint doesn't cover (32 threads wait for the one that
-  has some), and making cheap paints before too, whose reading costs more than their making.
+- **Then take the dear paints out of the loop altogether.** A pass before makes each one's colours over its tile, by a kernel for
+  each class of paint, and the lean kernel reads them (`MADE_BY` in paint_layout.h, `coverage2d.make`). A paint's kernel then has
+  one paint and no loop, and the tile's kernel has a loop and no paint. For a frame of painted figures at 4K the tiles took
+  8.5 ms, and take 4.0 with 1.7 for the making. It writes and reads 2 KB for each paint of each tile: 60 MB each way in that
+  frame. What did not help: leaving out pixels that the paint doesn't cover (32 threads wait for the one that has some), and
+  making cheap paints before too, whose reading costs more than their making.
 
 Time each kernel with the others switched off. Two that run side by side take each other's turns, and a gain in one shows up in
 the other. And look at a pass's tail: one tile that goes through many batches can hold the whole pass while the card idles.

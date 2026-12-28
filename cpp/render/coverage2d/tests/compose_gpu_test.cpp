@@ -501,9 +501,9 @@ TEST(CoverageCompose, ListsDrawnInPartsGiveTheSameBytes) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
-// Without Options::exact a paint that is even in a tile is taken from 25 of its points, and what is dear is made before its tile is laid, in
-// sixteen bits a channel (paint_layout.h, MADE_BY): what that changes no eye sees, no
-// alpha at a point, and no id but where such a paint begins, a few pixels off; and it is the same to the bit whether ids are asked for or not.
+// Without Options::exact a paint that is even in a tile is taken from 25 of its points, and what is dear is made before its tile
+// is laid, in sixteen bits a channel (paint_layout.h, MADE_BY). What that changes no eye sees, no alpha at a point, and no id but
+// where such a paint begins, a few pixels off; and it is the same to the bit whether ids are asked for or not.
 TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
