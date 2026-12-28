@@ -11,6 +11,7 @@
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit, and
 //       the time of a frame in the middle half of them. PLD_BUSY=1: and how much of the middle half of the time the GPU was busy.
+//       PLD_DESCRIBE=1: and the time that one thread takes to describe a frame.
 //       $PALLADION_GPU_ADAPTER names the device, else the default one; $PLD_VALIDATION asks for the driver's checks.
 #include <cstdio>
 #include <cstdlib>
@@ -90,6 +91,7 @@ int main(int argc, char** argv) try {
   bool written = true;
   sky::test::FramesAsk ask{width, height, steps, group, argc > 8 ? U(std::stoul(argv[8])) : 0, argc > 9 ? U(std::stoul(argv[9])) : 0, steps > 1, {}};
   ask.beside = !std::getenv("BESIDE") || std::string_view(std::getenv("BESIDE")) != "0";
+  ask.describe = std::getenv("PLD_DESCRIBE");
   if (argc > 10 && std::string(argv[10]) != "-") ask.edges = std::stof(argv[10]);
   if (argc > 11 && std::string(argv[11]) != "-") ask.overflow = U(std::stoul(argv[11]));
   std::mutex m;
@@ -124,7 +126,7 @@ int main(int argc, char** argv) try {
   const double share = busy(*device, serials);
   std::string again;
   for (const U at : made.again_at) again += (again.empty() ? "" : ",") + std::to_string(asked[at]);
-  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"steady_ms\":%.3f,\"busy\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f,\"shared_mb\":%.0f,\"least_mb\":%.0f,\"taken_mb\":%.0f,\"again\":%u,\"again_at\":[%s]}\n", asked.size(), made.seconds, steady, share,
+  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"steady_ms\":%.3f,\"busy\":%.3f,\"described_ms\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f,\"shared_mb\":%.0f,\"least_mb\":%.0f,\"taken_mb\":%.0f,\"again\":%u,\"again_at\":[%s]}\n", asked.size(), made.seconds, steady, share, made.described_ms,
               keys.size(), made.key_lights, double(made.room) / (1 << 20), double(made.shared) / (1 << 20), double(made.least) / (1 << 20),
               double(made.taken) / (1 << 20), made.again, again.c_str());
   device->wait(device->mark());

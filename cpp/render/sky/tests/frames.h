@@ -42,6 +42,7 @@ struct FramesAsk {
   bool pictures = false;  // cards in the world are read as pictures, by N5's 2D function
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
+  bool describe = false;  // each is described once more after them, one after another on one thread, for FramesMade::described_ms
   std::function<void(loop::EngineOptions&)> engine{};  // what else to set
 };
 struct FramesMade {
@@ -55,6 +56,7 @@ struct FramesMade {
   std::uint64_t least = ~0ull;    // of both together, what the frame took that took the least
   std::uint64_t taken = 0;        // the most that the frame budget had lent
   std::uint32_t again = 0;        // frames drawn again
+  double described_ms = 0;        // of the processor, to describe a frame (FramesAsk::describe)
   std::vector<std::uint32_t> again_at;  // and which, by their place in the list
 };
 
@@ -135,8 +137,11 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   };
   if (ask.engine) ask.engine(options);
   loop::Engine engine(device, options);
-  auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
-                                                        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.film}, source::ViewBounds::Whole, source::Positions::Frames);
+  const auto positions = [&, registry = job.registry, preset = job.preset] {
+    return std::make_shared<source::PackageSource>(workers, frames, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.film},
+                                                   source::ViewBounds::Whole, source::Positions::Frames);
+  };
+  auto source = positions();
   out.bytes.resize(frames.size());
   media::LoopRawSinkOptions raw;
   raw.format = {ask.width, ask.height, {60, 1}};
@@ -169,6 +174,13 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     out.retries = loop::counters(c).retries;
   });
   if (engine.failure(1) != loop::Failure::None) out.failure = engine.failureText(1);
+  if (ask.describe && out.failure.empty()) {
+    const auto anew = positions();
+    const auto from = std::chrono::steady_clock::now();
+    for (std::uint32_t at = 0; at < anew->positions(); ++at)
+      if (const auto d = anew->describe(0, at); !d->refusal.empty()) out.failure = d->refusal;
+    out.described_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count() / double(std::max(anew->positions(), 1u));
+  }
   return out;
 }
 
