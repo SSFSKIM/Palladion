@@ -211,7 +211,7 @@ std::string first_surface(const Kernel& k, const std::string& values, const std:
   const std::string reads = k.type_name + "::reads", uses = std::to_string(k.told) + "u";
   const std::string surfaces = "pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more, pldPush.moved)";
   return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + (painted ? kSurfacePush : kFoundPush) +
-         (edges ? "groupshared uint gPldFirst;\ngroupshared Atomic<uint> gPldOff;\n" : "") +
+         (edges ? "groupshared uint gPldFirst, gPldCorners[4];\ngroupshared Atomic<uint> gPldOff;\n" : "") +
          "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
          "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" +
          (painted ? surface_point("materialPointWords(" + reads + ") + arrivingWords(" + uses + ")") + "    const uint pldTo = pldFrom[0];\n" :
@@ -244,15 +244,22 @@ std::string first_surface(const Kernel& k, const std::string& values, const std:
          "    const uint4 record = answer.packed(pldExposure);\n" + kStoresRecord +
          (!edges ? "" :
           "    if (pldPush.asked == nullptr) return;\n"
-          "    const uint pldSeen = seenWord(seenAnswer(answer, pldExposure)), pldAt = " + std::string(painted ? "run.first + i * (materialPointWords(" + reads + ") + arrivingWords(" + uses + "))" : "pldFound.look | kByLook") + ";\n"
-          "    if ((pldTo & kOfRest) == 0u) pldPush.asked[askedPlace(kAskedSeen, pldPush.size, pldTo)] = pldSeen;\n"
-          "    pldPush.asked[askedPlace(kAskedAt, pldPush.size, pldTo)] = pldAt + 1u;\n"
-          "    if ((run.count & kFills) == 0u) return;\n"
-          "    if (i == 0u) gPldFirst = pldSeen, gPldOff.store(0u);\n"
-          "    GroupMemoryBarrierWithGroupSync();\n"
-          "    gPldOff.max(uint(255.0 * answersApart(ofSeenWord(gPldFirst), ofSeenWord(pldSeen)) + 0.5));\n"
-          "    GroupMemoryBarrierWithGroupSync();\n"
-          "    if (i == 0u && gPldOff.load() <= kEvenOff) pldPush.asked[evenPlace(pldPush.size, pldTo)] = evenWord(gPldFirst);\n") +
+          "    const float4 pldSeen = seenAnswer(answer, pldExposure);\n"
+          "    const uint pldAt = " + std::string(painted ? "run.first + i * (materialPointWords(" + reads + ") + arrivingWords(" + uses + "))" : "pldFound.look | kByLook") + " + 1u;\n"
+          "    if ((run.count & kFills) != 0u) {\n"  // where one plane says it for all of a tile, nothing is written of each
+          "        if (i == 0u) gPldFirst = pldAt, gPldOff.store(0u);\n"
+          "        if (i % 7u == 0u && (i == 0u || i == 7u || i >= 56u)) gPldCorners[(i >= 56u ? 2u : 0u) + (i & 1u)] = seenWord(pldSeen);\n"
+          "        GroupMemoryBarrierWithGroupSync();\n"
+          "        const EvenTile pldTile = evenTile(gPldFirst, " + (painted ? "materialPointWords(" + reads + ") + arrivingWords(" + uses + ")" : std::string("0u")) + ", uint4(gPldCorners[0], gPldCorners[1], gPldCorners[2], gPldCorners[3]));\n"
+          "        if (!isEven(pldTile, float2(i & 7u, i >> 3), pldSeen)" + (painted ? "" : " || pldAt != gPldFirst") + ") gPldOff.or(1u);\n"
+          "        GroupMemoryBarrierWithGroupSync();\n"
+          "        if (gPldOff.load() == 0u) {\n"
+          "            if (i == 0u) writeEvenTile(pldPush.asked, pldPush.size, pldTo, pldTile);\n"
+          "            return;\n"
+          "        }\n"
+          "    }\n"
+          "    if ((pldTo & kOfRest) == 0u) pldPush.asked[askedPlace(kAskedSeen, pldPush.size, pldTo)] = seenWord(pldSeen);\n"
+          "    pldPush.asked[askedPlace(kAskedAt, pldPush.size, pldTo)] = pldAt;\n") +
          "}\n";
 }
 /// And on the points of one slab (find_materials.slang), a run of them to a group: `slab` is the slab's record, which is its own
@@ -270,6 +277,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
   const std::string answer = painted ? "Answer" : "Material";
   const auto of = [&](const char* a, const char* b) { return std::string(painted ? a : b); };
   const std::string surfaces = "pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more, pldPush.moved)";
+  const std::string tile = "evenTile(gPldAts[0] & ~kParts, " + (painted ? "materialPointWords(" + reads + ") + arrivingWords(" + uses + ")" : std::string("0u")) + ", uint4(gPldSeen[0], gPldSeen[7], gPldSeen[56], gPldSeen[63]))";
   return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + (painted ? kSurfacePush : kFoundPush) +
          "static const bool kPldEdges = (" + reads + " & kAskedOnce) == 0u;\n"  // and else none of what follows for them is in the kernel
          "groupshared Atomic<uint> gPldMore;\n"                  // the points of the run that more places are asked of
@@ -277,7 +285,9 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "groupshared uint4 gPldAnswers[kAgainRun * 16u];\n"
          "groupshared uint gPldSeen[64];\n"                    // or their own answers as an eye takes them, for those who look at a second place
          "groupshared Atomic<uint> gPldPairs;\n"               // the points of the run that two places are asked of at first, not four
-         "groupshared Atomic<uint> gPldOff;\n"                  // of a tile that a run fills, how far an answer of its is from its first
+         "groupshared uint gPldAts[64];\n"                     // of a tile that a run fills what goes to kAskedAt,
+         "groupshared uint gPldBase;\n"                        // its first pixel, and
+         "groupshared Atomic<uint> gPldOff;\n"                  // whether an answer of its is off the plane of its corners
          "static const uint kPldThreads = 32u;\n"  // hardware runs so many as one, so that none waits for others that have nothing to ask
          "[shader(\"compute\")] [numthreads(kPldThreads, 1, 1)]\n"
          "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n"
@@ -302,7 +312,8 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    } else if (!pldLeaves && i >= pldCount) return;\n"
          "    const float pldExposure = pldPush.view[0].exposure;\n"
          "    if (pldLeaves && i == 0u) gPldOff.store(0u);\n"
-         "    uint pldAt = 0u, pldWord = 0u, pldOwn = 0u, pldTo = 0u, pldHas = ~0u, pldMyTo = 0u;\n" +
+         "    uint pldAt = 0u, pldWord = 0u, pldOwn = 0u, pldTo = 0u, pldHas = ~0u;\n"
+         "    EvenTile pldTile;\n" +
          of("    uint* pldFrom = pldPush.points;\n", "") +
          "    MaterialPoint pldHere;\n" + (painted ? "" : "    float3 pldInside = 0.0;\n") + (face ? "    MaterialLook look;\n    PldValues* pldValues;\n    uint pldLook = 0u;\n" : "") +
          "    " + k.type_name + ".Params p;\n"
@@ -318,6 +329,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    if (pldRound == pldStart && (pldAgain || pldTwice)) {\n"
          "        AllMemoryBarrierWithGroupSync();\n"
          "        if (pldAgain) pldMore = gPldMore.load(), pldWhole = gPldAll.load(), pldFours = kFewInner * countbits(pldMore), pldRounds += (pldFours + (kInnerPlaces - kFewInner) * countbits(pldWhole) + kPldThreads - 1u) / kPldThreads;\n"
+         "        if (pldEven) pldTile = " + tile + ";\n"
          "    }\n"
          "    if (pldRound == pldRounds) break;\n"  // all at once: Mesa's software driver holds the threads of a group together by how often each came to the barrier's place
          "    const bool pldLater = pldRound >= pldStart, pldInner = pldAgain && pldLater, pldProbes = !pldAgain && pldLater;\n"
@@ -375,20 +387,27 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "        record = answer.packed(pldExposure);\n" + kStoresRecord +
          "        if (pldLeaves) {\n"
          "            const uint pldSeen = seenWord(seenAnswer(answer, pldExposure));\n"
-         "            pldMyTo = pldTo;\n"
-         "            pldPush.asked[askedPlace(kAskedAt, pldPush.size, pldTo)] = pldAt + 1u;\n"
-         "            if ((pldTo & kOfRest) == 0u) pldPush.asked[askedPlace(kAskedSeen, pldPush.size, pldTo)] = pldSeen;\n"
          "            gPldSeen[pldPoint] = pldSeen;\n"
+         "            if (pldEven) {\n"
+         "                gPldAts[pldPoint] = pldAt + 1u;\n"
+         "                if (pldPoint == 0u) gPldBase = pldTo;\n"
+         "            } else {\n"
+         "                pldPush.asked[askedPlace(kAskedAt, pldPush.size, pldTo)] = pldAt + 1u;\n"
+         "                if ((pldTo & kOfRest) == 0u) pldPush.asked[askedPlace(kAskedSeen, pldPush.size, pldTo)] = pldSeen;\n"
+         "            }\n"
          "        }\n"
          "    } else {\n"
          "        const float4 pldOther = seenAnswer(answer, pldExposure);\n"
          "        const float pldApart = answersApart(ofSeenWord(gPldSeen[pldPoint]), pldOther);\n"
          "        if (pldApart > 8.0 / 255.0) {\n"
-         "            pldPush.asked[askedPlace(kAskedAt, pldPush.size, pldTo)] = pldAt + 1u | kParts;\n"
+         "            if (pldEven) gPldAts[pldPoint] = pldAt + 1u | kParts;\n"
+         "            else pldPush.asked[askedPlace(kAskedAt, pldPush.size, pldTo)] = pldAt + 1u | kParts;\n"
          "            pldPush.asked[partedPlace(pldPush.size, pldTo)] = 1u;\n"
          "            pldPush.asked[askedPlace(kAskedSecond, pldPush.size, pldTo)] = seenWord(pldOther);\n"
          "        }\n"
-         "        if (pldEven) gPldOff.max(uint(255.0 * answersApart(ofSeenWord(gPldSeen[0]), pldOther) + 0.5));\n"
+         "        if (pldEven) {\n"
+         "            if (!isEven(pldTile, float2(pldPoint & 7u, pldPoint >> 3) + pldWay, pldOther)) gPldOff.or(1u);\n"
+         "        }\n"
          "    }\n"
          "    }\n"
          "    if (pldAgain) {\n"
@@ -433,10 +452,17 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "        if (pldTwo) record = packedPair(pldPair, clamp((16u * countbits(pldOther) + pldHad / 2u) / pldHad, 1u, 15u));\n"
          "    " + kStoresRecord +
          "    } else if (pldEven) {\n"
-         "            GroupMemoryBarrierWithGroupSync();\n"
-         "            for (uint n = i; n < 64u; n += kPldThreads) gPldOff.max(uint(255.0 * answersApart(ofSeenWord(gPldSeen[0]), ofSeenWord(gPldSeen[n])) + 0.5));\n"
-         "            GroupMemoryBarrierWithGroupSync();\n"
-         "            if (i == 0u && gPldOff.load() <= kEvenOff) pldPush.asked[evenPlace(pldPush.size, pldMyTo)] = evenWord(gPldSeen[0]);\n"
+         "        GroupMemoryBarrierWithGroupSync();\n"
+         "        pldTile = " + tile + ";\n"
+         "        for (uint n = i; n < 64u; n += kPldThreads)\n"
+         "            if (" + of("", "((gPldAts[n] ^ gPldAts[0]) & ~kParts) != 0u || ") + "!isEven(pldTile, float2(n & 7u, n >> 3), ofSeenWord(gPldSeen[n]))) gPldOff.or(1u);\n"
+         "        GroupMemoryBarrierWithGroupSync();\n"
+         "        const bool pldEach = gPldOff.load() != 0u;\n"
+         "        if (i == 0u && !pldEach) writeEvenTile(pldPush.asked, pldPush.size, gPldBase, pldTile);\n"
+         "        for (uint n = i; n < 64u && pldEach; n += kPldThreads) {\n"
+         "            const uint to = gPldBase + (n & 7u) + (n >> 3 << 15);\n"
+         "            pldPush.asked[askedPlace(kAskedAt, pldPush.size, to)] = gPldAts[n], pldPush.asked[askedPlace(kAskedSeen, pldPush.size, to)] = gPldSeen[n];\n"
+         "        }\n"
          "    }\n}\n";
 }
 

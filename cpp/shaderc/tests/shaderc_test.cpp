@@ -967,7 +967,7 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   Fault why;
   const auto m = parse(words, why, true);
   ASSERT_TRUE(m) << why.what;
-  EXPECT_EQ(m->group, (std::array<std::uint32_t, 3>{64, 1, 1}));
+  EXPECT_EQ(m->group, (std::array<std::uint32_t, 3>{32, 1, 1}));
   // One dispatch shades surfaces of many textures.
   std::set<std::uint32_t> marked;
   for (const Instruction& i : m->instructions)

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -140,7 +141,7 @@ struct BendPush {
   Bytes k, s, more;
 };
 static_assert(sizeof(BendPush) == view3d::shaders::push::bends::g::size && sizeof(BendPush) <= gpu::kPushBytes);
-constexpr U kAgainPlaces = 16, kAgainWords = 3, kAgainRun = 16, kLooksTwice = 1, kLooksAll = 2, kFewPlaces = 4, kBounded = 8, kStrengths = 12;  // material_points.slang's
+constexpr U kAgainPlaces = 16, kAgainWords = 3, kAgainRun = 16, kLooksTwice = 1, kLooksAll = 2, kFewPlaces = 4, kBounded = 8, kStrengths = 13;  // material_points.slang's
 // copied_materials.slang's.
 struct CopiedPush {
   Bytes copies, places, looks, tables, worn;
@@ -413,7 +414,7 @@ Bytes stated_room(const SizeContext& c) {
 
 // What askedPlace of material_points.slang finds, and the first of it that is clear before anybody writes.
 constexpr Bytes asked_cleared(Bytes width, Bytes height) { return 2 * width * height * sizeof(U); }
-constexpr Bytes asked_bytes(Bytes width, Bytes height, Bytes rest) { return (3 * width * height + 2 * ((width + 7) / 8 * ((height + 7) / 8)) + rest) * sizeof(U); }
+constexpr Bytes asked_bytes(Bytes width, Bytes height, Bytes rest) { return (3 * width * height + 7 * ((width + 7) / 8 * ((height + 7) / 8)) + rest) * sizeof(U); }
 
 // Points of one shader that are asked again, of any: along the edges in a material, at a guess at first. 0 where none is.
 Bytes again_points(const SizeContext& c, const FrameData& d) {
@@ -942,7 +943,9 @@ void record(RecordContext& c, const Impl& im) {
   if (!e) return;
   const Bytes work = e->address(c.uses[0][0]);
   const auto reported = [&] { return e->address(c.uses.back().at(0)); };
-  if ((at == Bend || at == Pick || at == Repeat) && !l.again_slab_count) return e->end();
+  // Where each of the frame's shaders is asked once, nobody has said what bends could be.
+  const auto again = [&](U code) { return l.twice[code].count && asking_of(im, told(row_of(d, code)), point_ps(d, code, gpu::DeviceClass::VulkanCore)) != kOnce; };
+  if ((at == Bend || at == Pick || at == Repeat) && std::ranges::none_of(std::views::iota(U(0), U(l.twice.size())), again)) return e->end();
   const auto address_of = [&](SlotRef slot) {
     const auto at = std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot);
     if (at == c.tmpl.uses.end()) throw std::logic_error("undeclared input of the material's place table");
@@ -1107,7 +1110,7 @@ void record(RecordContext& c, const Impl& im) {
     for (U& code = push.origin[0]; code < l.codes.size(); ++code) {
       push.asking = asking_of(im, told(row_of(d, code)), point_ps(d, code, gpu::DeviceClass::VulkanCore));
       push.origin[1] = U(std::min<Bytes>(kEdgesPs / (l.codes.size() * point_ps(d, code, im.cls)), 1u << 30));
-      if (l.twice[code].count && push.asking != kOnce) e->dispatch(c.pipelines[CsPick], &push, sizeof push, std::min((l.again_room + 63) / 64, kPickAcross), (l.again_room + 64 * kPickAcross - 1) / (64 * kPickAcross));
+      if (again(code)) e->dispatch(c.pipelines[CsPick], &push, sizeof push, std::min((l.again_room + 63) / 64, kPickAcross), (l.again_room + 64 * kPickAcross - 1) / (64 * kPickAcross));
     }
   } else {
     // Of the points of each slab, or where they are asked again of each slab of those.
