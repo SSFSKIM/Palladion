@@ -18,10 +18,10 @@ import re
 import sys
 from pathlib import Path
 
-#: Where the files are fetched from, tried in this order: addresses or folders that hold each file under its sha256 in hex, as a release
-#: of a repository on GitHub does, "https://github.com/<owner>/<repository>/releases/download/<tag>". None is decided yet.
-#: `PALLADION_LIBRARY`, an address or a folder too, is asked before them.
-SOURCES: tuple[str, ...] = ()
+#: Where the files are fetched from, tried in this order: addresses or folders that hold each file under its sha256 in hex. The first is
+#: a release of this repository that is no version of the engine; a release takes 1000 files, some 170 entries, and then the next is
+#: `library-2`, beside it here. `PALLADION_LIBRARY`, an address or a folder too, is asked before them.
+SOURCES: tuple[str, ...] = ("https://github.com/SSFSKIM/Palladion/releases/download/library-1",)
 
 ENTRIES = Path(__file__).parent / "entries"
 KINDS = {"person": "Persons", "creature": "Creatures", "plant": "Plants", "thing": "Things"}

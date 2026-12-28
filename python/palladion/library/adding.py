@@ -5,7 +5,8 @@
 
 FROM is a figure's folder (`<name>.rig.json` and what goes with it), a GLB, a folder with one GLB and what it needs (`card.toml`), or
 a made asset by its lock and its name there, `cast.lock:people/nurse`, which says by itself how it was made. The page is drawn by the
-engine; one that `python3 -m palladion.assets.sheet` drew elsewhere is `--page FILE`. Nothing is uploaded."""
+engine; one that `python3 -m palladion.assets.sheet` drew elsewhere is `--page FILE`. Nothing is uploaded.
+`check` then says whether each file of the entries is public, before they are committed."""
 
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ from palladion.figures.files import PARTS
 
 MOST = 30e6  # bytes that the first use of a name may fetch
 SMALL = 240
-RESERVED = {"add", "credits", *library.KINDS}
+RESERVED = {"add", "check", "credits", *library.KINDS}
 
 
 class Refused(SystemExit):
@@ -54,7 +55,7 @@ def main(argv: list[str]) -> int:
     print(f"{at}: {e['words']}, {' x '.join(f'{v:.3g}' for v in e['size'])} m, {e['triangles']:,} triangles, {library._large(_bytes(e))}"
           + (f", with {', '.join(e['can'])}" if e["can"] else ""))
     print(f"Look at it as an author does: PALLADION_LIBRARY={told.out.resolve()} {library.LISTS} {e['name']}")
-    print(f"Then upload what lies in {told.out}, each file under the name it has (gh release upload <tag> {told.out}/*), where `SOURCES` in {library.__file__} says, and commit the entry after that, never before")
+    print(f"Then upload what lies in {told.out}, each file under the name it has (gh release upload <tag> {told.out}/*), where `SOURCES` in {library.__file__} says, and commit the entry once this finds them: {library.LISTS} check {e['name']}")
     return 0
 
 
@@ -96,6 +97,28 @@ def add(name: str, given: str, *, kind: str, words: str, licence: str, source: s
     with open(at, "x") as f:
         f.write(json.dumps(e, indent=1, ensure_ascii=False) + "\n")
     return {"name": name, **e}, at
+
+
+def check(names: list[str]) -> int:
+    """Whether `SOURCES` gives every file of these entries, or of all, whole; nothing is kept."""
+    there, lacks = library.entries(), 0
+    for n in names or there:
+        if n not in there:
+            raise Refused(f"{n!r}: there is no such entry")
+        for what, row in {**there[n]["files"], "the page": there[n]["page"], "the small picture": there[n]["small"]}.items():
+            why = []
+            for source in library.SOURCES:
+                try:
+                    if hashlib.sha256(library._from(source, row)).hexdigest() == row["sha256"]:
+                        break
+                    why.append(f"{source}: another file")
+                except OSError as x:
+                    why.append(f"{source}: {x}")
+            else:
+                lacks += 1
+                print(f"{n}: {what} ({row['sha256']}) is not to be had: {'; '.join(why) or 'SOURCES is empty'}")
+    print(f"{lacks} files are missing" if lacks else f"all files of {len(names or there)} entries are there")
+    return int(lacks > 0)
 
 
 def _next(name: str, there) -> str:

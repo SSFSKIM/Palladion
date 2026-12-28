@@ -302,6 +302,14 @@ def test_a_made_asset_goes_in_by_its_lock(shelf, tmp_path, monkeypatch):
         adding.add("crow", f"{tmp_path / 'ward.lock'}:crow", kind="creature", words="a crow", licence="CC0-1.0", credit="nobody", source="ours", out=shelf)
 
 
+def test_what_is_not_public_yet_is_told_before_the_entry_is_committed(both, server, monkeypatch, capsys):
+    monkeypatch.setattr(library, "SOURCES", (f"http://127.0.0.1:{server.server_port}",))
+    assert main(["check"]) == 0 and "all files of 2 entries are there" in capsys.readouterr().out
+    (both / library.entries()["fern"]["files"]["model.glb"]["sha256"]).unlink()
+    assert main(["check", "nurse"]) == 0
+    assert main(["check"]) == 1 and "fern: model.glb" in capsys.readouterr().out
+
+
 def test_every_entry_that_ships_is_whole():
     there = library.entries()
     assert not there or library.SOURCES, "entries ship, and SOURCES names no place that has their files"

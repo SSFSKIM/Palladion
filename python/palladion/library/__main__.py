@@ -26,6 +26,10 @@ def main(argv: list[str]) -> int:
         from .adding import main as adding
 
         return adding(argv[1:])
+    if argv[:1] == ["check"]:
+        from .adding import check
+
+        return check(argv[1:])
     if argv[:1] == ["credits"]:
         print(library.credits(*argv[1:]) or "nobody has to be named")
         return 0
