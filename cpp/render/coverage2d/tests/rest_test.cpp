@@ -46,7 +46,9 @@ void drawn_in_a_sheet(scene::Draw2& d, float w, float h) {
   auto inside = d;
   inside.rest = nullptr;
   inside.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-w / 2, -h / 2}, {w / 2, -h / 2}, {w / 2, h / 2}, {-w / 2, h / 2}}));
+  const auto rest = d.rest;
   scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content({inside}), {}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
+  d.rest = rest;  // which another paint takes off
 }
 
 TEST(Rest, ALongGroundTakesABoundedGrid) {
