@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import math
-import subprocess
 
 import numpy as np
 import pytest
@@ -14,6 +13,7 @@ import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig import strand as S
 
+from .evaluation import build, lines
 from .test_figure import place, values, watched
 from .test_landing import M as Plain
 from .test_landing import ease, woman
@@ -410,10 +410,13 @@ def test_what_hangs_from_the_nose_comes_before_the_ring_and_goes_behind_it_again
     s.add(w)
     s.play(P.Act(w, {.6: {"scarf": {"over": "nose"}}, 1.4: {"scarf": {"over": None}}}))
     s.wait(2)
-    (tmp_path / "s.wire").write_bytes(s.to_wire())
-    subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], check=True, capture_output=True)
-    lines = subprocess.run([pld_ir, "evaluate", str(tmp_path / "s.pldn")], capture_output=True, text=True, check=True).stdout.splitlines()
-    first, lying, last = ({k: v for k, n in json.loads(lines[k])["nodes"].items() if (v := n["properties"].get("order"))} for k in (0, 24, -1))
+    package = build(s.to_wire(), tmp_path, pld_ir)
+    keep = {}
+    for i, line in enumerate(lines(package, pld_ir)):
+        if i in (0, 24):
+            keep[i] = line
+        keep[-1] = line
+    first, lying, last = ({k: v for k, n in json.loads(keep[i])["nodes"].items() if (v := n["properties"].get("order"))} for i in (0, 24, -1))
     assert first == last and lying != first, (first, lying)
 
 

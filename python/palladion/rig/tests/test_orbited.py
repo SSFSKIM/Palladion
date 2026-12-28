@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import math
 import struct
-import subprocess
 
 import numpy as np
 import pytest
@@ -14,6 +12,7 @@ import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.head import Acting
 
+from .evaluation import build, frames_by_id, nodes
 from .test_figure import place, values
 from .test_head import face
 from .test_heads_on_bodies import figure
@@ -34,13 +33,10 @@ SUBJECTS = {"a face": face, "a head": lambda: P.Head(view(0), view(.8)).set(turn
             "a figure in stances": lambda: sitter("sit")}
 
 
-def film(s: P.Scene, tmp, pld_ir) -> tuple[list, list]:  # noqa: F811
-    """The nodes of the package that stand in the world, and what the engine makes of all at each frame, by their ids."""
-    (tmp / "s.wire").write_bytes(s.to_wire())
-    run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
-    run("build", str(tmp / "s.wire"), "-o", str(tmp / "s.pldn"))
-    nodes = json.loads(run("dump", str(tmp / "s.pldn")))["composition"]["nodes"]
-    return [n for n in nodes if n.get("world")], [json.loads(line)["nodes"] for line in run("evaluate", str(tmp / "s.pldn")).splitlines()]
+def film(s: P.Scene, tmp, pld_ir) -> tuple[list, int]:  # noqa: F811
+    """The nodes of the package that stand in the world, and how many frames the engine evaluates."""
+    package = build(s.to_wire(), tmp, pld_ir)
+    return [n for n in nodes(package, pld_ir) if n.get("world")], sum(1 for _ in frames_by_id(package, pld_ir))
 
 
 @pytest.mark.parametrize("held", ["alone", "in a group", "in a layer"])
@@ -56,7 +52,7 @@ def test_the_camera_goes_round_whatever_is_drawn(kind, held, pld_ir, tmp_path) -
     s.play(h.animate(run_time=.2).shift((.5, 0, 0)))
     (node,), frames = film(s, tmp_path, pld_ir)
     x, y = (struct.unpack(">d", bytes.fromhex(node["world"][0]["anchor"][k][4:]))[0] for k in "xy")
-    assert math.hypot(x - 1.5, y - .5) < .01 and len(frames) > 4
+    assert math.hypot(x - 1.5, y - .5) < .01 and frames > 4
 
 
 def test_a_figure_lies_flat_beside_what_stands_in_the_world(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -194,10 +190,13 @@ def test_a_head_on_a_figure_stays_as_that_is_drawn(pld_ir, tmp_path) -> None:  #
 def lamps(s: P.Scene, tmp, pld_ir) -> list[np.ndarray]:  # noqa: F811
     """The lamps as each drawing of a head has them that is turned out of its plane: of each, where it is at each frame."""
     s.to_wire()
-    _, frames = film(s, tmp, pld_ir)
-    nodes = json.loads(subprocess.run([pld_ir, "dump", str(tmp / "s.pldn")], capture_output=True, text=True, check=True).stdout)["composition"]["nodes"]
-    its = [str(n["id"]) for n in nodes if n["type_name"] == "FormLamp"]
-    return [np.array([[float.fromhex(v) for v in f[i]["properties"]["translation"]] for f in frames]) for i in its]
+    package = build(s.to_wire(), tmp, pld_ir)
+    its = [str(n["id"]) for n in nodes(package, pld_ir) if n["type_name"] == "FormLamp"]
+    positions = {i: [] for i in its}
+    for f in frames_by_id(package, pld_ir):
+        for i in its:
+            positions[i].append([float.fromhex(v) for v in f[i]["properties"]["translation"]])
+    return [np.array(positions[i]) for i in its]
 
 
 def test_the_light_stays_in_the_world(pld_ir, tmp_path) -> None:  # noqa: F811

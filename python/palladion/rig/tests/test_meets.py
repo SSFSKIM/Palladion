@@ -14,7 +14,7 @@ from palladion.rig.meets import looks
 from palladion.rig.reads import now, place_of
 from palladion.rig.turnaround import LASTS, OVER
 
-from .test_figure import values
+from .evaluation import iter_values
 from .test_turnaround import NECK, view
 
 COLOURS = dict(fill_opacity=1, stroke_width=0)
@@ -175,7 +175,7 @@ def test_the_one_goes_over_into_the_other_and_nothing_is_ever_seen_through(fps, 
     goes("in a turn", at - .4, .5)
     number = lambda v: float.fromhex(v) if isinstance(v, str) else float(v)  # noqa: E731
     much = lambda p: number(p.get("layer_opacity", [1])[0]) * bool(number(p.get("visible", [1])[0]))  # noqa: E731
-    frames = [tuple(much(f[f"view {k}"]["properties"]) for k in (i, j)) for f in values(s, tmp_path, pld_ir)]
+    frames = [tuple(much(f[f"view {k}"]["properties"]) for k in (i, j)) for f in iter_values(s, tmp_path, pld_ir)]
     assert all(sum(f) == pytest.approx(1) for f in frames)  # and they are added, in a layer of their own
     over = [n for n, f in enumerate(frames[told["slowly"]]) if min(f) > 0]
     assert LASTS * fps * .6 < len(over) <= LASTS * fps + 1 and np.ptp(over) == len(over) - 1

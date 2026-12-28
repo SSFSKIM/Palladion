@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import subprocess
 from fractions import Fraction
@@ -21,6 +20,7 @@ from palladion.rig import Drawings, Limb, Rig, sheet
 from palladion.rig.reads import now
 from palladion.rig.sheet import lying
 
+from .evaluation import build, frames_by_id, nodes as package_nodes
 from .test_figure import girl
 from .test_head import PLACES, face
 
@@ -377,10 +377,9 @@ def test_what_throws_a_shadow_bends_with_the_limb_and_lies_on_what_it_is_moved_b
 
 def evaluated(scene, k: int, pld_ir, tmp, **at) -> dict:  # noqa: F811
     """Frame `k` of a scene, or of its wire of one frame, as the engine evaluates it."""
-    (tmp / "k.wire").write_bytes(scene.to_wire(**at))
-    subprocess.run([pld_ir, "build", str(tmp / "k.wire"), "-o", str(tmp / "k.pldn")], check=True, capture_output=True)
-    out = subprocess.run([pld_ir, "evaluate", str(tmp / "k.pldn"), "--frames", f"{k}:{k + 1}"], check=True, capture_output=True, text=True).stdout
-    return json.loads(out)["nodes"]
+    package = build(scene.to_wire(**at), tmp, pld_ir)
+    frame, = frames_by_id(package, pld_ir, f"{k}:{k + 1}")
+    return frame
 
 
 def test_one_frame_of_a_lit_figure_is_the_films(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -571,13 +570,11 @@ PUT = {"as they are": (lambda s, h, near, far: s.add(near, far, h), 1), "all of 
 
 def own_lamps(scene, pld_ir, tmp) -> list[list[tuple]]:  # noqa: F811
     """The lamps that lie under the faces of a scene, on each frame: whether it is a far one, where, how strong and how far it reaches."""
-    (tmp / "s.wire").write_bytes(scene.to_wire())
-    run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
-    run("build", str(tmp / "s.wire"), "-o", str(tmp / "s.pldn"))
-    nodes = json.loads(run("dump", str(tmp / "s.pldn")))["composition"]["nodes"]
+    package = build(scene.to_wire(), tmp, pld_ir)
+    nodes = package_nodes(package, pld_ir)
     them = [(str(n["id"]), n["kind"]["value"]["kind"]) for n in nodes if n["type_name"] == "FormLamp" and nodes[n["parent"]]["type_name"] == "Face"]
     number = lambda p, name: [float.fromhex(v) for v in p[name]]  # noqa: E731
-    frames = [json.loads(line)["nodes"] for line in run("evaluate", str(tmp / "s.pldn")).splitlines()]
+    frames = frames_by_id(package, pld_ir)
     return [[(kind, number(p, "translation"), *number(p, "light_gain"), *number(p, "lamp_reach")) for k, kind in them for p in [f[k]["properties"]]] for f in frames]
 
 
