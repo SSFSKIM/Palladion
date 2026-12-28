@@ -57,8 +57,8 @@ table RenderSettings {
   // light_samples until the picture is good enough: no place of it, but one in a thousand, may be off by more than so many of 255 codes.
   // With light_samples too, whichever comes first. A frame ends after 65,536 samples a pixel in the mean, whatever it is off by then.
   light_grain: float;
-  // From how many views of the scene motion blur in 3D is drawn, where it is not in plain steps (palladion/ir/look.h: "two",
-  // "one"); empty is two. A frame that has no single view is drawn as without this (render/view3d/shutter.h says which).
+  // From how many views of the scene motion blur in 3D is drawn, where it is not in plain steps (palladion/ir/look.h: "one",
+  // "two"); empty is one. A frame that has no single view is drawn from two (render/view3d/shutter.h says which).
   blur_views: string;
 }
 

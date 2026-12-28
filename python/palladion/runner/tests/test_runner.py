@@ -70,7 +70,7 @@ def test_how_edges_are_drawn_is_in_the_request():
 def test_from_how_many_views_blur_is_made_is_in_the_request():
     header = (Path(__file__).parents[4] / "cpp/ir/include/palladion/ir/look.h").read_text()
     assert tuple(re.findall(r'BlurViewsName\{BlurViews::\w+, "(\w+)"', header)) == runner.BLUR_VIEWS
-    for flags, views in (([], ""), (["--blur-views", "one"], "one")):
+    for flags, views in (([], ""), (["--blur-views", "two"], "two")):
         b = flatbuffers.Builder(64)
         run = runner.Runner(Path(), "", Path(), blur_views=runner.main_flags(flags).blur_views or "")
         b.Finish(run._settings(b, "preview", (64, 36)))
