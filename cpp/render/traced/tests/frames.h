@@ -98,10 +98,10 @@ class Frames {
     job.pipelines = pipelines_ = source::begin_pipelines(*job.registry, *job.preset, device_, pipelines_.get(), 2);
     job.renderEpoch = source::render_epoch(ir::blake3(std::span<const std::uint8_t>()), *job.registry, device_);
     // A source of sums asks for them while the job runs.
-    const auto of = [this, frames, registry = job.registry, preset = job.preset](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
+    const auto of = [this, frames, registry = job.registry, preset = job.preset, plans = source::plans_of_sums()](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
       graph::TodayRoots roots{{graph::OutputKind::Rgba8}};
       roots.sums = sums;
-      return std::make_shared<source::PackageSource>(workers_, frames, registry, preset, engine_->residents(), roots, source::ViewBounds::Whole, source::Positions::Frames, std::span<const ir::Hash>{}, kept_, sums ? nullptr : plans_);
+      return std::make_shared<source::PackageSource>(workers_, frames, registry, preset, engine_->residents(), roots, source::ViewBounds::Whole, source::Positions::Frames, std::span<const ir::Hash>{}, kept_, sums ? plans : plans_);
     };
     std::shared_ptr<source::SumsSource> sums;
     if (ask.enough && !ask.at_once) {

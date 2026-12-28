@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import files
 from . import turns as T
 from .words import FACE, SIDED
 
@@ -149,7 +150,7 @@ class Source:
                     name += "." + (g["materials"][p["material"]].get("name") or str(k)) if "material" in p else f".{k}"
                 while name in self.meshes:
                     name += "'"
-                self.meshes[name] = self._part(i, n, p, names)
+                self.meshes[name] = self._part(i, n, p, names) | dict(halfway={k: of for k, of in ((m.get("extras") or {}).get("halfway") or {}).items() if of in names and k in names})
 
     def _called(self, node, mesh, count):
         """Shape keys that the file gives no names get those of the expressions that are they alone."""
@@ -211,25 +212,7 @@ class Source:
         go = np.einsum("ij,njk->nik", self.turn, B[:, :3, :3])
         P = np.einsum("nij,nj->ni", go, P) + B[:, :3, 3] @ self.turn.T
         N, keys = T.unit(np.einsum("nij,nj->ni", go, N)), [np.einsum("nij,nj->ni", go, k) for k in keys]
-        # A file has a point once for each corner whose picture or normal differs; here one of one place and one normal is one again.
-        what = np.round(np.concatenate([P, *keys], 1) * 2e4).astype(np.int64)
-        _, of = np.unique(what, axis=0, return_inverse=True)
-        of = of.ravel()
-        order = np.argsort(of, kind="stable")
-        new, cut = np.empty(len(P), int), np.nonzero(np.diff(of[order], prepend=-1))[0]
-        firsts = []
-        for a, b in zip(cut, [*cut[1:], len(order)]):
-            here = []
-            for q in order[a:b]:
-                for r in here:
-                    if N[firsts[r]] @ N[q] > .5:
-                        new[q] = r
-                        break
-                else:
-                    new[q] = len(firsts)
-                    here.append(len(firsts))
-                    firsts.append(q)
-        firsts = np.array(firsts)
+        firsts, new = files.welded(P, N, keys)
         faces = new[tris]
         keep = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])
         self.used |= set(np.unique(bones[w > 0]).tolist())
@@ -253,8 +236,7 @@ class Source:
             rest = np.eye(4)
             rest[:3, 3] = at
             below = [np.linalg.norm(place(c) - at) for c in kids.get(i, ()) if c in need]
-            out.append(dict(name=self.names[i], parent=self.names[up] if up in need else None, rest=rest.tolist(), length=float(max([.02, *below])), deform=True, inherit_rotation=True, inherit_scale="FULL",
-                            local_location=True, connected=False, mode="QUATERNION", location=[0, 0, 0], quaternion=[1, 0, 0, 0], euler=[0, 0, 0], scale=[1, 1, 1], constraints=[], props={}))
+            out.append(files.bone(self.names[i], self.names[up] if up in need else None, rest, max([.02, *below])))
         return out
 
     def _deep(self, i):
@@ -264,37 +246,18 @@ class Source:
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         name = folder.name
-        bones, A, meta, looks, pictures = self.bones(), {}, {}, {}, {}
-        keys = {}
+        A, meta, looks, pictures = {}, {}, {}, {}
         for n, m in self.meshes.items():
-            keys |= {k: 0.0 for k, d in m["keys"] if np.abs(d).max() > 1e-6}
-        at_rest = np.eye(4).tolist()
-        bones.append(dict(bones[0], name="keys", parent=None, rest=at_rest, deform=False, props=keys))
-        drivers = []
-        for n, m in self.meshes.items():
-            F, count = m["faces"], len(m["points"])
-            pairs = np.unique(np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), 1), axis=0)
-            used = np.unique(m["bones"][m["weights"] > 0])
-            number = {b: i for i, b in enumerate(used)}
-            p, j = np.nonzero(m["weights"] > 0)
-            a = dict(points=m["points"], face_sizes=np.full(len(F), 3, np.int32), corners=F.ravel().astype(np.int32), uv=m["uv"].astype(np.float32), slot=np.zeros(len(F), np.int32), smooth_faces=np.ones(len(F), bool), edges=pairs.astype(np.int32),
-                     crease=np.zeros(len(pairs), np.float32), sharp=np.zeros(len(pairs), bool), hidden=np.zeros(count, bool), weight_point=p.astype(np.int32), weight_group=np.array([number[b] for b in m["bones"][p, j]], np.int32), weight=m["weights"][p, j],
-                     normals=m["normals"].astype(np.float32))
-            mine = [(k, d) for k, d in m["keys"] if np.abs(d).max() > 1e-6]
-            for i, (k, d) in enumerate(mine):
-                at = np.nonzero(np.abs(d).max(1) > 1e-7)[0]
-                a[f"key{i}.at"], a[f"key{i}.by"] = at.astype(np.int32), d[at]
-                drivers.append(dict(owner="keys:" + n, path=f'key_blocks["{k}"].value', index=0, type="SCRIPTED", expr="x", mute=False, mods=[], keys=dict(extend="CONSTANT", k=[]),
-                                    vars=[dict(name="x", type="SINGLE_PROP", targets=[dict(id=None, path=f'pose.bones["keys"]["{k}"]', bone="keys", channel=None, space=None, mode=None)])]))
-            meta[n] = dict(groups=[self.names[b] for b in used], stages=[dict(kind="skin", volume=False)], keys=[(k, 0.0, 0.0, 1.0) for k, _ in mine], materials=[m["material"].get("name", "")], matrix=at_rest)
+            a, meta[n] = files.mesh_data(m, self.names.__getitem__, m["material"].get("name", ""))
             A |= {f"{n}/{k}": v for k, v in a.items()}
             looks[n] = self._look(m["material"], pictures)
-        json.dump(dict(name=name, world=at_rest, bones=bones, actions={}, drivers=drivers, shapes={}, licence=self.vrm.get("meta", {})), open(folder / f"{name}.rig.json", "w"), ensure_ascii=False)
+        rig = files.rig_data(name, self.bones(), {n: [k for k, *_ in of["keys"]] for n, of in meta.items()}, {n: m["halfway"] for n, m in self.meshes.items()}, licence=self.vrm.get("meta", {}))
+        json.dump(rig, open(folder / f"{name}.rig.json", "w"), ensure_ascii=False)
         np.savez_compressed(folder / f"{name}.skin.npz", meta=json.dumps(meta), **A)
         np.savez_compressed(folder / f"{name}.look.npz", meta=json.dumps(looks), **pictures)
         card = folder / f"{name}.card.toml"
         if not card.exists():
-            card.write_text(draft(self, name) if self.human else self._listed(bones))
+            card.write_text(draft(self, name) if self.human else self._listed(rig["bones"]))
         return folder
 
     def _listed(self, bones):
@@ -317,17 +280,48 @@ class Source:
                           *rows, *([f"# Its shape keys: {', '.join(keys)}"] if keys else []), "", "[body]", ""])
 
     def _look(self, m, pictures):
-        p = m.get("pbrMetallicRoughness", {})
-        t, tint = p.get("baseColorTexture"), p.get("baseColorFactor", (1, 1, 1, 1))
-        out = dict(materials={m.get("name", ""): dict(color=list(tint[:3]), rough=p.get("roughnessFactor", 1.0), metal=0.0 if "metallicRoughnessTexture" in p or self.version is not None else p.get("metallicFactor", 1.0))}, low=[0, 0], tiles=[1, 1], tint=list(tint), alpha={"MASK": "cut", "BLEND": "mix"}.get(m.get("alphaMode")), both=m.get("doubleSided", False))
+        """A material as the figure's `look` has it. Its pictures lie on the mesh as its colour's does, or as the first of them that it has: one that lies otherwise is left out."""
+        p, turns = m.get("pbrMetallicRoughness", {}), lambda t: t.get("extensions", {}).get("KHR_texture_transform", {})
+        t, tint, shine, leans = p.get("baseColorTexture"), p.get("baseColorFactor", (1, 1, 1, 1)), p.get("metallicRoughnessTexture"), m.get("normalTexture")
+        way = lambda t: (tuple(turns(t).get("scale", (1, 1))), tuple(turns(t).get("offset", (0, 0))), turns(t).get("texCoord", t.get("texCoord", 0)))  # noqa: E731
+        first = next((x for x in (t, shine, leans) if x is not None), None)
+        shine, leans = (None if x is None or way(x) != way(first) else x for x in (shine, leans))
+        rough, metal = p.get("roughnessFactor", 1.0), p.get("metallicFactor", 1.0)
+        out = dict(low=[0, 0], tiles=[1, 1], tint=list(tint), alpha={"MASK": "cut", "BLEND": "mix"}.get(m.get("alphaMode")), both=m.get("doubleSided", False))
         if any(glow := m.get("emissiveFactor", (0, 0, 0))) and "emissiveTexture" not in m:
             out["glows"] = [float(c) * m.get("extensions", {}).get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1.0) for c in glow]
         if t is not None:
             out["picture"] = key = f"picture {t['index']}"
             if key not in pictures:
                 pictures[key] = self.file.picture(t["index"])
-            move = t.get("extensions", {}).get("KHR_texture_transform", {})
-            scale, off = np.array(move.get("scale", (1, 1)), float), np.array(move.get("offset", (0, 0)), float)
+        if self.version == 0 or "VRMC_materials_mtoon" in m.get("extensions", {}):  # what is drawn as a cartoon has none
+            shine = None
+        if self.version is not None and shine is None:
+            metal = 0.0
+        if shine is not None:
+            a = self.file.picture(shine["index"]).astype(np.float32)
+            # 0 is where no face lies
+            pictures.setdefault(key := f"rough {shine['index']} {rough:.4g}", np.clip(a[..., 1] * rough + .5, 1, 255).astype(np.uint8))
+            out["rough"], rough = key, float(np.median(pictures[key])) / 255
+            a = a[..., 2] * metal
+            if np.percentile(a, 99) - np.percentile(a, 1) > 25:
+                pictures.setdefault(key := f"metal {shine['index']} {metal:.4g}", np.clip(a + .5, 0, 255).astype(np.uint8))
+                out["metal"] = key
+            metal = float(np.median(a)) / 255
+            if metal > .99 and rough > .99 and "metal" not in out:  # all white, a picture that says nothing: wool of dull metal is what it would be
+                metal = 0.0
+        elif "metallicRoughnessTexture" in p:  # it says how far a metal, and isn't read
+            metal = 0.0
+        if leans is not None:
+            a = self.file.picture(leans["index"])[..., :3]
+            if (much := leans.get("scale", 1.0)) != 1:
+                v = (a.astype(np.float32) / 127.5 - 1) * (much, much, 1)
+                a = np.clip((v / np.maximum(np.linalg.norm(v, axis=2, keepdims=True), 1e-6) + 1) * 127.5 + .5, 0, 255).astype(np.uint8)
+            pictures.setdefault(key := f"normal {leans['index']} {much:.4g}", a)
+            out["normal"] = key
+        out["materials"] = {m.get("name", ""): dict(color=list(tint[:3]), rough=rough, metal=metal)}
+        if first is not None:
+            scale, off = (np.array(v, float) for v in way(first)[:2])
             out["low"], out["tiles"] = (-off / scale).tolist(), (1 / scale).tolist()
         return out
 
@@ -409,15 +403,19 @@ def draft(s: Source, name: str) -> str:
     else:
         out += [f'left = ["head", {v(eyes["left"])[1:]}', f'right = ["head", {v(eyes["right"])[1:]}']
     fingers = {"index": "Index", "middle": "Middle", "ring": "Ring", "pinky": "Little"}
-    if has("IndexProximal"):
-        out += ["", "[fingers]", *(f'{f} = ["*{n}Proximal", "*{n}Intermediate", "*{n}Distal"]' for f, n in fingers.items() if has(f"{n}Proximal", f"{n}Intermediate", f"{n}Distal"))]
-        if has("ThumbMetacarpal", "ThumbProximal", "ThumbDistal"):
-            out += ['thumb = ["*ThumbMetacarpal", "*ThumbProximal", "*ThumbDistal"]']
+    row = lambda n, *parts: f"[{', '.join(names)}]" if len(names := [f'"*{n}{x}"' for x in parts if has(n + x)]) > 1 else None  # noqa: E731
+    rows = {f: r for f, n in fingers.items() if (r := row(n, "Proximal", "Intermediate", "Distal"))}
+    if {"index", "pinky"} <= set(rows):  # by which a hand knows how it lies
+        rows |= {"thumb": r} if (r := row("Thumb", "Metacarpal", "Proximal", "Distal")) else {}
+        out += ["", "[fingers]", *(f"{f} = {r}" for f, r in rows.items())]
     out += ["", "[places]                                          # a point of the figure at rest, and the bone it goes with"]
     chest, hips = "upperChest" if "upperChest" in B else "chest" if "chest" in B else "spine", B["hips"]
     drop = mid[2] - lips[2]
     put = lambda n, bone, p: out.append(f'"{n}" = ["{bone}", {v(p)[1:]}')  # noqa: E731
     put("mouth", "head", front(0, lips[2])), put("chin", "head", front(0, lips[2] - .55 * drop)), put("forehead", "head", front(0, mid[2] + .75 * drop))
+    if "neck" in B:  # half-way up the neck, and not on hair that hangs over it
+        nape = (B["neck"] + head) / 2
+        put("nape", "head", (0, nape[1] + float(np.clip(_front(s, 0, nape[2], -1)[1] - nape[1], .2 * abs(up), .7 * abs(up))), nape[2]))
     for q, x in (("left", 1), ("right", -1)):
         put(f"{q} cheek", "head", front(x * .62 * apart, mid[2] - .6 * drop))
     top = B.get("leftUpperArm", B["head"])[2]
@@ -507,8 +505,8 @@ def _moved(s, key):
     return (P * W[:, None]).sum(0) / W.sum()
 
 
-def _front(s, x, z):
-    """The foremost place of the figure at x and z."""
+def _front(s, x, z, way=1):
+    """The foremost place of the figure at x and z, or with -1 the hindmost."""
     y = np.inf
     for m in s.meshes.values():
         a, b, c = (m["points"][m["faces"][:, i]][:, [0, 2]] for i in range(3))
@@ -519,9 +517,9 @@ def _front(s, x, z):
         u, v = side(b, c) / A, side(c, a) / A
         on = (u >= 0) & (v >= 0) & (u + v <= 1)
         if on.any():
-            Y = m["points"][:, 1][m["faces"][on]]
+            Y = way * m["points"][:, 1][m["faces"][on]]
             y = min(y, (Y[:, 0] * u[on] + Y[:, 1] * v[on] + Y[:, 2] * (1 - u[on] - v[on])).min())
-    return np.array([x, y if np.isfinite(y) else -.1, z])
+    return np.array([x, way * (y if np.isfinite(y) else -.1), z])
 
 
 def main():

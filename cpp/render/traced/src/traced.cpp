@@ -46,7 +46,7 @@ enum : U { More = kSlots, Pieces, Work, kAsked };  // from there on materials::A
 enum Part : U { Light, Shown, Squares, PlacesOf, StateOf, Learned };
 constexpr U kCells = 1 << 16, kCellRows = 512, kWaysAcross = 8;  // traced_learned.slang's
 constexpr A kHeard = 16 * kWaysAcross * kWaysAcross + 12, kCell = 2 * kWaysAcross * (kWaysAcross + 1) + 8, kLearned = kCells * (kHeard + kCell);
-constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 16384;  // traced_state.slang's
+constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 32768;  // traced_state.slang's
 enum Pass : U { WriteAddresses, Clear, Begin, Groups, Recall, Paths, Measure, Round, Level, Learn };
 // Where surfaces wear shaders, Paths is so many passes: for each round of the list's places a first wave of paths, and then kWaves times how many asked
 // (materials::Asked), what the shaders say, and a further wave.
@@ -54,7 +54,7 @@ enum Wave : U { AskedGroups, Answers, Further, kInWave };
 constexpr U kWaves = 64;             // even: a round begins with the lists of turn 0, which the last groups of the one before have made empty
 constexpr U kRoundOf = 1 << 14, kMostRounds = 64, kWaits = 80, kAskersAcross = 128;  // traced_state.slang's and traced.slang's
 constexpr U kAskedPiece = 8;         // samples that one thread follows there: in a room each asks five or ten times
-constexpr U kAskedSamples = 4 << 20; // and a node's of all pixels
+constexpr U kAskedSamples = 8 << 20; // and a node's of all pixels
 constexpr U in_round() { return 1 + kInWave * kWaves; }
 
 constexpr A kQuarters = 64, kSquare = 4;  // bytes of a pixel's records
@@ -262,12 +262,14 @@ Fragment show_plan(std::span<const NodeShape>) {
   PassTemplate show{"light.show", gpu::PassKind::Compute}, tell{"light.tell", gpu::PassKind::Compute};
   for (const U part : {Light, Shown, Squares, PlacesOf}) show.uses.push_back({SlotRef::input(0, 0, part), Read, cs});
   for (U part = 0; part < 4; ++part) show.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
+  show.uses.back().access = ReadWrite;  // whose first words are cleared
   tell.uses = {{SlotRef::input(0, 0, StateOf), Read, cs}, {SlotRef::own(0), Write, cs}};
-  f.passes = {std::move(show), std::move(tell)};
+  f.passes = {{"clear light", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::output(graph::Port::Main, 3), Write, gpu::kStageCopy}}, {}, {}}, std::move(show), std::move(tell)};
   f.judged = {{graph::kToldPoint, {0}}};
   return f;
 }
 void record_show(RecordContext& c) {
+  if (c.template_index == 0) return void(c.list.fill(c.pass, 0, light_words(c.width, c.height) * 4, 0));
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const Node& n = *c.nodes[0];
@@ -275,7 +277,7 @@ void record_show(RecordContext& c) {
   const auto out = [&](U part, bool handle = true) { return address_of(c, *e, SlotRef::output(graph::Port::Main, part), handle); };
   ShowPush p{in(Light), n.params[1].u ? in(Shown) : 0, in(Squares), in(PlacesOf), out(3, false), in(StateOf), address_of(c, *e, SlotRef::own(0)), out(0), out(1), out(2), c.width, c.height, {}};
   std::memcpy(p.background, n.params[0].f.data(), 3 * sizeof(float));
-  if (c.template_index == 0) e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+  if (c.template_index == 1) e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   else e->dispatch(c.pipelines[1], &p, sizeof p, U((told_bytes(n.params[2].u) / 4 + 63) / 64));
   e->end();
 }
@@ -315,6 +317,7 @@ std::string refusal(const scene::FrameDescription& d) {
   has(!s.lines.empty(), "lines or points in space");
   has(!d.world.empty(), "layers in the world");
   has(s.picture && s.picture->seen, "a sky that is a picture and is seen");
+  has(scene::shows_views(s), "a view that a surface shows");  // its picture is made in the frame, and the sums read the package's alone
   has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
   if (const char* why = materials::Asked::refusal(s)) what.push_back(why);
   has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");
@@ -441,10 +444,12 @@ void register_traced(Registry& r) {
   x.modules = {shaders::traced_show()};
   x.pipelines = {gpu::ComputePipelineDesc{x.modules[0], "csShow", "traced.show"}, gpu::ComputePipelineDesc{x.modules[0], "csTell", "traced.tell"}};
   x.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return show_plan(nodes); };
-  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, A(c.width) * c.height * 64}}; };
+  static constexpr auto stored = [](const SizeContext& c) { return (light_records(c.width, c.height) + A(c.width) * c.height) * 64; };
+  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, stored(c)}}; };
   x.sizes = [](const SizeContext& c) {
     Sizes s;
     s.slots = {told_bytes(c.nodes[0]->params[2].u)};
+    if (c.slot_bytes_limit && stored(c) > c.slot_bytes_limit) s.error = "all the light: a stored view exceeds the contiguous byte limit";
     return s;
   };
   x.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };

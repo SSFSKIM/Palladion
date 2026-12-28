@@ -773,6 +773,8 @@ JobReply build_job(const JobRequest& q) {
   o.blob_root = q.roots.blobs, o.kept_light = &kept_sent_light();
   std::vector<std::pair<std::string, double>> stage_seconds;
   o.stage_seconds = &stage_seconds;
+  std::vector<BakeState> bakes;
+  o.bakes = &bakes;
   const detail::HangReport hang(q.hung);
   std::optional<ir::BuiltPackage> built = build_package(q.resources[0], d, o);
   if (r.shader_files()) {
@@ -815,7 +817,9 @@ JobReply build_job(const JobRequest& q) {
   const auto ph = fbb.CreateString(built->package_hash.hex());
   const auto ih = fbb.CreateString(built->ir_hash.hex());
   const auto st = stages();
+  const auto progress = detail::progress_of(fbb, bakes);
   W::BuildReplyBuilder b(fbb);
+  b.add_bakes(progress);
   b.add_stages(st);
   b.add_write_seconds(write_seconds);
   b.add_outcome(oc);
@@ -1380,7 +1384,16 @@ JobReply lint_job(const JobRequest& q) {
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
-  if (pkg) d.add(*findings_of(*pkg));
+  if (pkg && r.alone() && r.alone()->size()) {
+    std::vector<lint::AloneFrame> alone;
+    for (const W::AloneFrame* f : *r.alone()) {
+      lint::AloneFrame& a = alone.emplace_back(lint::AloneFrame{.frame = f->frame(), .beside = f->beside() ? f->beside()->str() : "", .called = f->called() ? f->called()->str() : ""});
+      if (const W::AloneArea* at = f->area()) a.left = at->left(), a.top = at->top(), a.right = at->right(), a.bottom = at->bottom();
+    }
+    lint::whose(pkg->container(), pkg->evaluator(), alone, d);
+  } else if (pkg) {
+    d.add(*findings_of(*pkg));
+  }
   std::uint32_t errors = 0, warnings = 0;
   for (const ir::Diagnostic& x : d.items()) (x.severity() == ir::Severity::Error ? errors : warnings) += 1;
   const auto oc = outcome(fbb, pkg && errors == 0, d);
@@ -1689,6 +1702,7 @@ void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
 void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::BuildRequest>("build", Replay::Yes, build_job, Lane::Processor);
   registry.pictures_beside(loop_beside);
+  detail::register_bake_job(registry);
   registry.beside_the_first_job(open_ahead);
   registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, render_job, Calls::No, Patient::Yes);
   registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, painted<W::SheetRequest, sheet_job>, Lane::Picture);

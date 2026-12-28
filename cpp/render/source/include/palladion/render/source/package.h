@@ -18,6 +18,7 @@
 #include <tuple>
 #include <vector>
 
+#include "palladion/graph/neighbours.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/residency.h"
@@ -103,6 +104,8 @@ bool reads_beside(const scene::FrameDescription&, const Blur&);
 // Whether it has light that is found by rays, which key instants then tell: with Blur::light_keys the frame is named by those too
 // (scene::LightScenes::name).
 bool reads_keys(const scene::FrameDescription&, const Blur&);
+// Which those are, of frame `frame` of the scene (graph::frames_beside).
+std::array<std::int64_t, graph::kRecordOffsets.size()> frames_beside(const scene::OpenedScene&, std::int64_t frame);
 // Whether a preset's frames read kept pictures of what stands still on the overlay, wherever a scene has it; and whether it
 // has the nodes for any kept picture, a card's or a layer's in the world.
 bool keeps_layers(const graph::ResolvedPreset&);
@@ -149,8 +152,8 @@ class SceneWorkers final {
   explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {}, Ahead ahead = {},
                         std::shared_ptr<const ir::PictureSource> footage = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
-  // The pictures of its videos (package.fbs Footage); null for a scene without, or who has no blob store: a frame that shows
-  // one then fails by name.
+  // The pictures that it has as files, and those of its videos (package.fbs Footage), where there is a blob store: a frame that
+  // shows one else fails by name.
   const std::shared_ptr<const ir::PictureSource> footage;
   const std::string name;
   // brought_by(scene), once.
@@ -227,6 +230,7 @@ class LitScenes;
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
 // CPU. The one way there, for a package's frames (PackageSource) and for a description that no package gave, such as a
 // closed-form fixture's (tests/closedform.cpp). Any thread.
+class MeshSpreads;
 class FrameMaker final {
  public:
   // As PackageSource takes them, `flat` too: what it draws a frame with nothing in the 3D pass by.
@@ -248,7 +252,7 @@ class FrameMaker final {
 
   // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
   void tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const;
-  // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null outside the scene.
+  // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null where frames_beside has none.
   std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
@@ -285,6 +289,7 @@ class FrameMaker final {
   std::shared_ptr<view3d::DrawSets> draw_sets_;
   std::shared_ptr<cuts::Faced> cuts_;
   std::shared_ptr<const LitScenes> lit_;  // the instants that its light is read from; null: none is
+  std::shared_ptr<MeshSpreads> spreads_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;

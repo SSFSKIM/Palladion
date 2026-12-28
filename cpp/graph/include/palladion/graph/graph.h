@@ -57,6 +57,7 @@
 
 namespace palladion::scene {
 struct ShaderCall;
+struct FrameTexture;
 }
 
 namespace palladion::graph {
@@ -194,6 +195,8 @@ class GraphBuilder {
  public:
   /// Of the frame's shaders; without it every one runs once.
   PassesOf passes;
+  /// What stands for a view of the frame that one of them reads (scene::FrameDescription::maps).
+  std::function<NodeRef(const scene::FrameTexture&)> shown;
 
   /// Graph building is on a frame's path (N4 builds each frame's graph), so it reads a snapshot, never the builder. The
   /// snapshot outlives the builder; the graph's kinds are the snapshot's items, shared with every later snapshot.

@@ -195,7 +195,12 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     for (const std::string& c : f.capacities) o += " " + c;
     o += "\n";
   }
-  if (f.cpu) o += indent + "cpu\n";
+  if (f.cpu) o += indent + "cpu";
+  if (f.late) {
+    o += " late";
+    for (const SlotRef& r : *f.late) o += " " + fmt_ref(r);
+  }
+  if (f.cpu || f.late) o += "\n";
   if (f.abreast) o += indent + "abreast\n";
   if (f.row_quantum != 1) o += indent + "row-quantum " + std::to_string(f.row_quantum) + "\n";  // only where not 1
 }
@@ -338,6 +343,38 @@ std::string check_tables(const Fragment& f) {
   return {};
 }
 
+/// The fragment, told the handles of its inputs that have levels where it has CPU work (exec.h, Component::levels).
+Fragment told(Fragment f, std::span<const NodeShape> shapes, const RegistrySnapshot& reg) {
+  if (!f.cpu || f.late) return f;
+  std::vector<SlotRef> all;
+  for (std::uint32_t l = 0; l < shapes.size(); ++l)
+    for (std::uint32_t p = 0; p < shapes[l].inputs.size(); ++p)
+      for (std::uint32_t e = 0; e < shapes[l].inputs[p].size(); ++e)
+        if (const Form* form = shapes[l].inputs[p][e].form.empty() ? nullptr : reg.form(shapes[l].inputs[p][e].form))
+          for (std::uint32_t c = 0; c < form->components.size(); ++c)
+            if (form->components[c].levels) all.push_back(SlotRef::input(p, std::int32_t(e), c, Port::Main, l));
+  if (!all.empty()) f.late = std::move(all);
+  return f;
+}
+
+/// What late CPU work breaks of its declaration (exec.h, Fragment::late), or "".
+std::string check_late(const Fragment& f, std::span<const NodeShape> shapes) {
+  if (!f.late) return {};
+  if (!f.cpu) return "its CPU work is late, and it has none (Fragment::cpu)";
+  const auto kernel = [](const PassTemplate& p) {
+    return p.kind == gpu::PassKind::Compute || p.kind == gpu::PassKind::Render || p.kind == gpu::PassKind::Native;
+  };
+  if (std::ranges::none_of(f.passes, kernel)) return "its CPU work is late, and no pass of it has a kernel, whose recording it could run at";
+  for (const SlotRef& r : *f.late) {
+    const std::string where = "its late CPU work asks for the handle of " + slot_ref_name(f, r);
+    if (r.space != SlotRef::Space::Input || r.product != Port::Main || r.element < 0 || r.component == SlotRef::kAll)
+      return where + ", which is no one component of an element of an input";
+    if (r.link >= shapes.size() || r.index >= shapes[r.link].inputs.size() || std::size_t(r.element) >= shapes[r.link].inputs[r.index].size())
+      return where + ", which it has not";
+  }
+  return {};
+}
+
 /// What a fragment names that it has not, or, of a fused form's, a present input it does not read; or "".
 std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
                            std::span<const PortForms* const> forms, const RegistrySnapshot& reg, const FusedForm* fusion) {
@@ -407,6 +444,7 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
     if (std::string e = undefined_read(f.passes[p], f.passes, shapes, kinds, reg); !e.empty())
       return "pass " + std::to_string(p) + " '" + f.passes[p].name + "' " + e;
   if (std::string e = check_tables(f); !e.empty()) return e;
+  if (std::string e = check_late(f, shapes); !e.empty()) return e;
   for (const JudgedPoint& j : f.judged) {
     if (j.readbacks.empty()) return "judged point '" + j.name + "' reads no readback slot";
     if (j.readbacks.size() > kMaxReadbacksPerPoint)
@@ -793,7 +831,12 @@ std::optional<std::uint32_t> Plan::product(std::uint32_t node, Port port) const 
   return port == Port::Main ? n.main : n.ids;
 }
 
-std::string Plan::print() const {
+namespace {
+ir::Hash hash_of(const std::string& s) { return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}); }
+
+// Plan::print, or with a hash in the place of each node's fragments.
+std::string written(const Plan& plan, bool hashed) {
+  const auto& [context, nodes, products, chains, runs, roots, picture] = plan;
   std::string o = std::string("plan ") + gpu::className(context.device_class) + " samples " +
                   std::to_string(context.samples) + " steps " + std::to_string(context.shutter_steps) + " tuning";
   for (const auto& [k, v] : context.tuning) o += " " + k + "=" + std::to_string(v);
@@ -828,6 +871,24 @@ std::string Plan::print() const {
     }
     if (!n.outside_runs.empty()) o += " regional, outside runs: " + n.outside_runs;
     o += "\n";
+    if (hashed) {
+      const auto of = [](const auto& list) {
+        std::string f;
+        for (const auto& one : list) {
+          if constexpr (requires { one.has_value(); }) {
+            f += one ? "published\n" : "none\n";
+            if (one) print_fragment(f, *one, "");
+          } else {
+            print_fragment(f, one, "");
+          }
+        }
+        return hash_of(f);
+      };
+      o += "  members";
+      for (const std::string& m : n.members) o += " " + m;
+      o += " do " + n.fragments.hash(of).hex() + " " + n.ids_fragments.hash(of).hex() + " " + n.published_fragments.hash(of).hex() + "\n";
+      continue;
+    }
     if (n.like) {
       said[i] = said[*n.like], o.append(std::string(o, said[i].first, said[i].second));
       continue;
@@ -883,9 +944,11 @@ std::string Plan::print() const {
   return o;
 }
 
+}  // namespace
+
+std::string Plan::print() const { return written(*this, false); }
 ir::Hash Plan::hash() const {
-  const std::string s = print();
-  return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+  return hash_of(written(*this, std::ranges::any_of(nodes, [](const PlanNode& n) { return n.like.has_value(); })));
 }
 
 ir::Hash tuning_hash(const ResolvedPreset& preset) {
@@ -1047,7 +1110,7 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
                          const std::vector<const NodeKind*>& kinds, const FusedForm* fusion) {
     if (!exec.plan) return;
     try {
-      const Fragment f = exec.plan(shapes, ctx);
+      const Fragment f = told(exec.plan(shapes, ctx), shapes, registry);
       if (std::string e = check_cost(f, exec.regional, cls); !e.empty()) out.push_back(who + ": " + e);
       if (fusion)
         if (std::string e = unread_input(f, shapes, kinds, *fusion); !e.empty()) out.push_back(who + ": " + e);
@@ -1136,7 +1199,7 @@ std::vector<ProvisionalCost> Plan::provisional_costs(const Instance& instance) c
   return out;
 }
 
-Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistrySnapshot& reg) {
+Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistrySnapshot& reg, const Plan* near) {
   // Every refusal of the lowering is a Defect (plan.h, Refusal), with its node where one is known.
   const auto fail = [](std::string m, std::uint32_t node = Refusal::kUnknown) {
     return Lowered{nullptr, std::move(m), Refusal{Refusal::Kind::Defect, node}};
@@ -1190,9 +1253,9 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     if (sn.ids && impls[i][0]->forms.ids.empty())
       return fail(who(i) + ": its ids are demanded and implementation '" + impls[i][0]->id + "' names no ids form", i);
     if (sn.type.structure == Structure::Records)
-      if (const Form* f = reg.form(impls[i][0]->forms.main); !f || !bytes_only(*f))
+      if (const Form* f = reg.form(impls[i][0]->forms.main); !f || !read_whole(*f))
         return fail(who(i) + ": it writes Records, and implementation '" + impls[i][0]->id + "' stores it in form '" +
-                    impls[i][0]->forms.main + "': a table is stored in byte components only", i);
+                    impls[i][0]->forms.main + "': a table is stored in bytes, or in a texture with levels", i);
   }
   const auto main_form = [&](std::uint32_t i) -> const std::string& { return impls[i][0]->forms.main; };
 
@@ -1369,28 +1432,37 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
   // Fragments: each member's for every node, without its ids and, where they are demanded, with them; each match's
   // fused form's, likewise.
   std::map<const NodeKind*, std::vector<std::uint32_t>> firsts;  // of each kind, the nodes that none before is like
-  const auto alone = [&](std::uint32_t i) { return P.products[*P.nodes[i].main].storage == Storage::Shared && !P.nodes[i].shape.ids; };  // published with nothing but its main product
+  const auto alone_in = [](const Plan& of, const PlanNode& n) { return of.products[*n.main].storage == Storage::Shared && !n.shape.ids; };  // published with nothing but its main product
+  const auto alone = [&](std::uint32_t i) { return alone_in(P, P.nodes[i]); };
+  if (near && near->context != P.context) near = nullptr;
+  const auto takes = [](PlanNode& pn, const PlanNode& same) {
+    pn.fragments = same.fragments, pn.ids_fragments = same.ids_fragments, pn.published_fragments = same.published_fragments;
+  };
   for (std::uint32_t i = 0; i < N; ++i) {
     PlanNode& pn = P.nodes[i];
     const NodeKind* k = kinds[i];
     auto& before = firsts[k];
     if (const auto j = std::ranges::find_if(before, [&](std::uint32_t j) { return impls[j] == impls[i] && alone(j) == alone(i) && P.nodes[j].shape == pn.shape; }); j != before.end()) {
-      const PlanNode& same = P.nodes[*j];
-      pn.like = *j, pn.fragments = same.fragments, pn.ids_fragments = same.ids_fragments, pn.published_fragments = same.published_fragments;
+      pn.like = *j, takes(pn, P.nodes[*j]);
       continue;
     }
     before.push_back(i);
+    if (near)
+      if (const auto n = std::ranges::find_if(near->nodes, [&](const PlanNode& n) { return n.members == pn.members && alone_in(*near, n) == alone(i) && n.shape == pn.shape; }); n != near->nodes.end()) {
+        takes(pn, *n);
+        continue;
+      }
     for (int with_ids = 0; with_ids < (pn.shape.ids ? 2 : 1); ++with_ids) {
       NodeShape shape = pn.shape;
       shape.ids = with_ids;
       for (const Implementation* impl : impls[i]) {
-        Fragment f = impl->exec.plan({&shape, 1}, P.context);
+        Fragment f = told(impl->exec.plan({&shape, 1}, P.context), {&shape, 1}, reg);
         const PortForms* forms = &impl->forms;
         if (std::string e = check_fragment(f, {&shape, 1}, {&k, 1}, {&forms, 1}, reg, nullptr); !e.empty())
           return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
         if (std::string e = check_cost(f, impl->exec.regional, cls); !e.empty())
           return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
-        (with_ids ? pn.ids_fragments : pn.fragments).push_back(std::move(f));
+        (with_ids ? pn.ids_fragments : pn.fragments).edit().push_back(std::move(f));
       }
     }
     // Where the node may be published, and with nothing but its main product (Executable::plan_published).
@@ -1398,15 +1470,15 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     for (std::size_t m = 0; m < impls[i].size(); ++m) {
       const Implementation* impl = impls[i][m];
       if (!impl->exec.plan_published) continue;
-      Fragment f = impl->exec.plan_published({&pn.shape, 1}, P.context);
+      Fragment f = told(impl->exec.plan_published({&pn.shape, 1}, P.context), {&pn.shape, 1}, reg);
       const PortForms* forms = &impl->forms;
       std::string e = check_fragment(f, {&pn.shape, 1}, {&k, 1}, {&forms, 1}, reg, nullptr);
       if (e.empty()) e = check_cost(f, impl->exec.regional, cls);
       if (e.empty() && (impl->exec.regional || f.recyclable))
         e = "a published product's own fragment is of no regional implementation, and it recycles nothing";
       if (!e.empty()) return fail(who(i) + ", implementation '" + impl->id + "' published: " + e, i);
-      pn.published_fragments.resize(impls[i].size());
-      pn.published_fragments[m] = std::move(f);
+      auto& published = pn.published_fragments.edit();
+      published.resize(impls[i].size()), published[m] = std::move(f);
     }
   }
   // A main product a member declares recyclable is marked (Fragment::recyclable), with or without its ids.
@@ -1432,7 +1504,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       ks.push_back(kinds[v]);
       forms.push_back(&impls[v][0]->forms);
     }
-    c.fragment = F->exec.plan(shapes, P.context);
+    c.fragment = told(F->exec.plan(shapes, P.context), shapes, reg);
     if (std::string e = check_fragment(c.fragment, shapes, ks, forms, reg, F); !e.empty())
       return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e, c.nodes.back());
     if (std::string e = check_cost(c.fragment, F->exec.regional, cls); !e.empty())
@@ -1440,7 +1512,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     if (F->ids && any_ids) {
       for (std::size_t l = 0; l < c.nodes.size(); ++l) shapes[l].ids = P.nodes[c.nodes[l]].shape.ids;
       c.with_ids = true;
-      c.ids_fragment = F->exec.plan(shapes, P.context);
+      c.ids_fragment = told(F->exec.plan(shapes, P.context), shapes, reg);
       if (std::string e = check_fragment(c.ids_fragment, shapes, ks, forms, reg, F); !e.empty())
         return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e,
                     c.nodes.back());
@@ -1506,19 +1578,39 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
   return {plan, {}, std::nullopt};
 }
 
+void PlanMemo::asked(const Plan* plan) {
+  if (most_) asked_[plan] = ++now_;
+}
+void PlanMemo::let_go() {
+  while (most_ && nodes_ > most_ && plans_.size() > 1) {
+    const auto it = std::ranges::min_element(plans_, {}, [&](const auto& p) { return asked_.at(p.second.get()); });
+    const Plan* gone = it->second.get();
+    nodes_ -= gone->nodes.size(), asked_.erase(gone);
+    std::erase_if(ordered_, [&](const auto& o) { return o.second.plan.get() == gone; });
+    plans_.erase(it);
+  }
+}
+
 Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   const PlanKey key = plan_key(shape, preset, registry);
+  std::shared_ptr<const Plan> near;
   {
     std::lock_guard<std::mutex> l(m_);
     if (auto it = plans_.find(key); it != plans_.end()) {
-      ++hits_;
+      ++hits_, asked(it->second.get());
       return {it->second, {}, std::nullopt};
     }
+    PlanKey as = last_.first;
+    if (as.shape = key.shape; as == key) near = last_.second;
   }
-  Lowered out = lower(shape, preset, registry);
+  Lowered out = lower(shape, preset, registry, near.get());
   std::lock_guard<std::mutex> l(m_);
   ++misses_;
-  if (out.plan) plans_.emplace(key, out.plan);
+  if (!out.plan) return out;
+  last_ = {key, out.plan};
+  const auto [it, fresh] = plans_.emplace(key, out.plan);
+  if (fresh) nodes_ += out.plan->nodes.size();
+  asked(it->second.get()), let_go();
   return out;
 }
 
@@ -1527,7 +1619,7 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
   {
     std::lock_guard<std::mutex> l(m_);
     if (auto it = ordered_.find(key); it != ordered_.end()) {
-      ++order_hits_;
+      ++order_hits_, asked(it->second.plan.get());
       return it->second;
     }
   }
@@ -1536,7 +1628,7 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
   ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error), l.refusal};
   if (out.plan) {
     std::lock_guard<std::mutex> lock(m_);
-    ordered_.emplace(key, out);
+    if (!most_ || asked_.contains(out.plan.get())) ordered_.emplace(key, out);  // not of one that others have pushed out meanwhile
   }
   return out;
 }

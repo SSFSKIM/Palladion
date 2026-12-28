@@ -51,6 +51,7 @@
 // is regional and lies inside the run; the rows, the band height and the lags are the instance's (instance.h, L8),
 // since a reach is a function of parameter values, which the plan never sees.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -135,6 +136,41 @@ struct PlanProduct {
   bool operator==(const PlanProduct&) const = default;
 };
 
+/// A list that several nodes hold together: what those of one shape do is the same, in a plan and in those lowered after it (lower's `near`),
+/// so a chain of a hundred such nodes is no longer to lower, to copy or to hash than its first links.
+template <class T>
+class SharedList {
+ public:
+  std::size_t size() const { return held_ ? held_->list.size() : 0; }
+  bool empty() const { return size() == 0; }
+  const T& operator[](std::size_t i) const { return held_->list[i]; }
+  const T* begin() const { return held_ ? held_->list.data() : nullptr; }
+  const T* end() const { return begin() + size(); }
+  /// While it is made, before another holds it too.
+  std::vector<T>& edit() {
+    if (!held_) held_ = std::make_shared<Held>();
+    return held_->list;
+  }
+  /// What `of` makes of it, worked out once whoever holds it: always the same `of`.
+  template <class Of>
+  ir::Hash hash(Of&& of) const {
+    if (!held_) return {};
+    std::call_once(held_->once, [&] { held_->hash = of(held_->list); });
+    return held_->hash;
+  }
+  friend bool operator==(const SharedList& a, const SharedList& b) {
+    return a.held_ == b.held_ || (a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin()));
+  }
+
+ private:
+  struct Held {
+    std::vector<T> list;
+    std::once_flag once;
+    ir::Hash hash{};
+  };
+  std::shared_ptr<Held> held_;
+};
+
 struct PlanNode {
   NodeShape shape;
   std::vector<std::vector<ShapeInput>> wiring;
@@ -142,10 +178,10 @@ struct PlanNode {
   std::uint32_t context = 0;         // and the context they are of
   std::string group;                 // the identity group the preset resolved for its kind
   std::vector<std::string> members;  // the group's members registered for the class, in registration order
-  std::vector<Fragment> fragments;   // per member, without its ids
-  std::vector<Fragment> ids_fragments;  // per member, writing its ids too, when they are demanded
+  SharedList<Fragment> fragments;    // per member, without its ids
+  SharedList<Fragment> ids_fragments;  // per member, writing its ids too, when they are demanded
   /// Per member, that of a published product where it has one of its own (Executable::plan_published); empty where none has.
-  std::vector<std::optional<Fragment>> published_fragments;
+  SharedList<std::optional<Fragment>> published_fragments;
   /// The first node of the same members and shape, whose fragments these are too: a chain of many such nodes is lowered, checked and printed as one is.
   std::optional<std::uint32_t> like;
   std::optional<std::uint32_t> main, ids;  // its products
@@ -204,7 +240,7 @@ struct Plan {
   bool operator==(const Plan&) const = default;
   /// Every field, one line per node, product and chain, each fragment beneath its owner.
   std::string print() const;
-  /// BLAKE3 of print().
+  /// BLAKE3 of print(), or where nodes are like others, of that with hashes in the place of fragments.
   ir::Hash hash() const;
   /// The guard on provisional figures: each (node, implementation, pass) of this plan, every member's fragment and every
   /// fused form's, whose Cost is provisional (Cost::Provenance), or that is a compute pass with no Cost (`no_cost`;
@@ -285,8 +321,9 @@ struct Lowered {
   std::optional<Refusal> refusal;
 };
 
-/// Lowers a shape afresh (no memo).
-Lowered lower(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
+/// Lowers a shape afresh (no memo). `near`: a plan by the same preset and registry, whose nodes of a shape that is met again give their
+/// fragments. The same plan with it or without.
+Lowered lower(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry, const Plan* near = nullptr);
 
 /// A graph's plan with the canonical shape it was lowered from (the instance's mapping to the graph's nodes).
 struct ShapedPlan {
@@ -302,6 +339,9 @@ struct ShapedPlan {
 /// one plan. Thread-safe.
 class PlanMemo {
  public:
+  /// `most`: how many nodes its plans have together, or it lets go of those that were asked for longest ago; 0: it keeps all. For graphs that
+  /// grow by a node at a time (render/source/sums.h).
+  explicit PlanMemo(std::size_t most = 0) : most_(most) {}
   ShapedPlan get(const Graph& graph, const ResolvedPreset& preset, const RegistrySnapshot& registry);
   Lowered get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
   std::size_t size() const;
@@ -310,9 +350,16 @@ class PlanMemo {
   std::uint64_t order_hits() const { return order_hits_; }  // by the order key, with no walk
 
  private:
+  void asked(const Plan*);  // these two under m_
+  void let_go();
+  const std::size_t most_;
   mutable std::mutex m_;
   std::map<PlanKey, std::shared_ptr<const Plan>> plans_;
   std::map<PlanKey, ShapedPlan> ordered_;  // PlanKey::shape holds the order key here
+  std::map<const Plan*, std::uint64_t> asked_;  // where `most` is given, when each of plans_ was
+  std::uint64_t now_ = 0;
+  std::size_t nodes_ = 0;                  // of plans_
+  std::pair<PlanKey, std::shared_ptr<const Plan>> last_;  // the one lowered last
   std::uint64_t hits_ = 0, misses_ = 0, order_hits_ = 0;
 };
 

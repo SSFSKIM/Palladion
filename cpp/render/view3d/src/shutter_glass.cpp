@@ -8,6 +8,7 @@
 
 #include "glass_step.h"
 #include "id_step.h"
+#include "light_step.h"
 #include "images_step.h"
 #include "lit_step.h"
 #include "palladion/graph/forms.h"
@@ -30,8 +31,8 @@ constexpr U kSolid = lit_step::FrontAround + 1;  // the port after lit_step's
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 constexpr U kGlass = id_step::kSlots, kLayer = kGlass + glass_step::kSlots, kSlots = kLayer + 1;
 constexpr glass_step::Own kOwn{kGlass, 0, 1, id_step::kIds, raster_step::kDepth, raster_step::kMeshes, id_step::kAddresses};
-enum Pass : U { Addresses, ClearHeads, InitPools, ClearTiles, ClearLayer, Build, Route, Arguments, Layer, Resolve, Report, kPasses };
-constexpr const char* kNames[] = {"addresses", "clear.heads", "pools", "clear.tiles", "clear", "build", "route", "arguments", "layer", "lists", "report"};
+enum Pass : U { Addresses, ClearHeads, InitPools, ClearTiles, ClearLight, ClearLayer, Build, Route, Arguments, Layer, Resolve, Report, kPasses };
+constexpr const char* kNames[] = {"addresses", "clear.heads", "pools", "clear.tiles", "clear.light", "clear", "build", "route", "arguments", "layer", "lists", "report"};
 enum Pipeline : U { CsAddresses, CsRoute, CsRefs, GlassStep };
 
 // resolve.slang's GlassLayer.
@@ -75,6 +76,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       case ClearHeads: return glass_step::clear(kOwn);
       case InitPools: return glass_step::initialize(kOwn);
       case ClearTiles: return {"", gpu::PassKind::Fill, 0, Axis::None, {{out(GlassTiles), Write, copy}}, {}, {}};
+      case ClearLight: return light_step::clear(GlassStore);
       case ClearLayer: {
         PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None, {}, {}, {}};
         for (U k : {GlassLight, GlassDisplay, GlassNear}) p.uses.push_back({out(k), Write, gpu::kStageColorTarget});
@@ -97,6 +99,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
         PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None, {own(kLayer, Write, cs)}, {}, {}};
         p.cost = Cost{fixed, {}, {}};
         kept(p, Write);
+        p.uses.back() = light_step::raised(cs, GlassStore);
         return p;
       }
       case Resolve: {
@@ -124,8 +127,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
 
 const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
 Address edge_records(const SizeContext& c) {
-  const Address pixels = Address(c.width) * c.height;
-  return std::min(pixels, c.learned[1].value_or(first_edges(pixels)));
+  const Address pixels = Address(c.width) * c.height, tiles = light_records(c.width, c.height);
+  return std::clamp(c.learned[1].value_or(tiles + first_edges(pixels)), tiles + 1, tiles + pixels);
 }
 
 // A visible fragment of any layer may change the pixel, even if it is clear in the first view.
@@ -175,7 +178,7 @@ void upload(const CpuContext& c) {
     std::memcpy(c.stream[0].data() + sizeof(StepUniforms), paint.data(), paint.size_bytes());
   }
   lit_step::put(f, p[2].u, p[3].u, c.width, c.stream[1].data() + (c.stream[1].size() - lit_step::bytes(f)));
-  glass_step::upload(c, 1, kOwn, sample_words(c.sizes));
+  glass_step::upload(c, 1, kOwn, light_step::pool(c.width, c.height, c.sizes.output_bytes[0][GlassStore]));
 }
 
 void record(RecordContext& c) {
@@ -187,6 +190,7 @@ void record(RecordContext& c) {
     case InitPools: return glass_step::record_initialize(c);
     case Report: return glass_step::record_report(c);
     case ClearTiles: c.list.fill(c.pass, 0, 16, 0); return;
+    case ClearLight: return light_step::record_clear(c, c.width, c.height);
     case ClearLayer: {
       const gpu::Attachment targets[] = {{.use = 0}, {.use = 1}, {.use = 2}};
       if (auto* e = c.list.render(c.pass, targets, {})) e->end();

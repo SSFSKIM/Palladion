@@ -16,13 +16,13 @@ struct EdgeFrame {
     uint shades;        // whether a surface that no sample sees may be shaded as shade.slang does
     float exposure;     // the finish's, by which the look sees the light (graph::look_param)
     float peak;         // the brightest that the display shows, in multiples of white
-    uint pad;
+    uint width;         // of the view, px
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
     uint* sides;   // three for each, by number in the mesh: itself where a side is the surface's end. Null for a formula's surface,
     uint across;   // whose cells of two triangles lie in rows of so many,
-    uint cells;    // so many in all
+    uint cells;    // so many in all, twice, and one more where the domain runs backwards (the triangles' corners the other way round)
 };
 EdgeRing* ringsOf(EdgeFrame* f) { return (EdgeRing*)(f + 1); }
 

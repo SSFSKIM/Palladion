@@ -138,6 +138,20 @@ def test_a_cup_lies_over_the_palm_and_under_the_fingers(film):
     assert film(s)(0) == "saucer palm cup fingers sleeve"
 
 
+def test_a_figure_on_joints_is_told_as_anything_is(film):
+    cup, wall, coat = shapes(["cup", "wall", "coat"])
+    girl = P.Rig(joints={"hips": (0, 0), "chest": (0, 1)}, chains={"body": "hips chest"}, key="girl")
+    girl.add(coat, on="body")
+    s = stage(girl, cup, wall)
+    girl.set_order(in_front_of=cup)
+    s.wait(.1)
+    girl.set_order(behind=wall)
+    s.wait(.1)
+    girl.set_order()
+    s.wait(.1)
+    assert [film(s)(f) for f in range(3)] == ["cup coat wall", "cup coat wall", "coat cup wall"]
+
+
 def test_it_holds_from_where_it_is_said_until_something_else_is(film):
     a, b, c = shapes("abc")
     s = stage(a, b, c)

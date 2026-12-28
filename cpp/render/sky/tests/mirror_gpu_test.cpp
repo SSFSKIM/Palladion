@@ -135,6 +135,50 @@ TEST(MirrorGpu, AMirrorShowsAPaneAndWhatIsBehindIt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A lamp seen three pixels wide comes to the eye by a soft ball in the air where the finish spreads its light (scene/description.h,
+// Material::in_air): as bright as the thing itself, a box or a plate that faces the camera, and the floor mirrors that as before.
+TEST(MirrorGpu, ASmallLampIsMirroredAsItIs) {
+  PLD_MIRROR_OPEN(dev);
+  struct Form {
+    const char* name;
+    double deep, turned;  // half way through, and about the vertical, radians
+  };
+  for (const Form& form : {Form{"a box", .0035, 0}, Form{"a box, one edge ahead", .0035, .785398}, Form{"a plate", 0, 0}}) {
+    SCOPED_TRACE(form.name);
+    Picture of[2];
+    for (const bool spreads : {false, true}) {
+      Room room(true, 4, 2 * std::atan(.2));
+      room.floor(.02);
+      room.base(room.block({0, -.5, 0}, {.0035, .0035, form.deep}, {0, 0, 0}, 0, 1, {9, 6, 4}), P::Rotation, constant({0, std::sin(form.turned / 2), 0, std::cos(form.turned / 2)}));
+      room.base(room.picture_finish(), spreads ? P::Bloom : P::Contrast, constant({spreads ? .06 : 1.}));
+      const auto scene = room.open();
+      ASSERT_TRUE(scene);
+      ir::Diagnostics d;
+      scene::Worker w(scene);
+      const auto told = w.describe(0, {1}, d);
+      ASSERT_TRUE(told);
+      ASSERT_EQ(told->scene3->densities.size(), spreads ? 1u : 0u);
+      of[spreads] = picture(*dev, scene, kMany, 320, 1080);
+      ASSERT_EQ(of[spreads].size(), 320u * 1080 * 4);
+    }
+    // The lamp's own place, and its image's, which is as far under the floor as the lamp is above. What lies beside is the wide glow's.
+    const auto light = [&](const Picture& p, std::size_t row) {
+      double all = 0;
+      const auto shown = [&](std::size_t x, std::size_t y) { return std::pow(p[4 * (y * 320 + x)] / 255., 2.2); };
+      for (std::size_t y = row - 10; y < row + 10; ++y)
+        for (std::size_t x = 150; x < 170; ++x) all += shown(x, y) - .5 * (shown(148, y) + shown(171, y));
+      return all;
+    };
+    const double seen[2] = {light(of[0], 945), light(of[1], 945)}, mirrored[2] = {light(of[0], 1035), light(of[1], 1035)};
+    std::printf("[mirror] %s, a small lamp as itself and by a ball: %.2f and %.2f pixels of white, in the mirror %.2f and %.2f\n", form.name, seen[0], seen[1], mirrored[0], mirrored[1]);
+    EXPECT_GT(seen[0], 1);
+    EXPECT_NEAR(seen[1] / seen[0], 1, .35);
+    EXPECT_GT(mirrored[0], .4);
+    EXPECT_NEAR(mirrored[1] / mirrored[0], 1, .15);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(MirrorGpu, EachCopyIsMirroredWithItsOwnLook) {
   PLD_MIRROR_OPEN(dev);
   Room things, copies;
@@ -301,6 +345,39 @@ TEST(MirrorGpu, AFrameFullOfPolishedThingsIsDrawn) {
     const auto scene = room.open();
     ASSERT_TRUE(scene);
     EXPECT_EQ(picture(*dev, scene).size(), std::size_t(kWide) * kHigh * 4) << (metal ? "metal" : "nothing matte");
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Narrow rods of few sides, shaded as if they were round, that go along while the shutter is open. Where a rod turns from the eye a
+// round one's normal stands far from the side's own: a ray that way would go into the rod, is sent along the side instead, and has
+// next to no share of so narrow a lobe. Of some pixels none of the rays counts, and each of those has to say so. Nothing shows
+// what lay in memory that nobody wrote.
+TEST(MirrorGpu, NothingShowsThatNobodyWrote) {
+  const gpu::Fills fills;
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, fills.on(options));
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
+  Room room;
+  room.floor(.22);
+  const auto slide = room.frames(16);
+  room.t().root = slide;
+  for (int k = 0; k < 16; ++k) {
+    const V at{-2.6 + .33 * k, .1 + .05 * (k % 3), .4 * (k % 4)};
+    const auto rod = room.rod(at, std::array{.03, .08, .2}[k % 3], .7, {.9, .85, .8}, 1, k % 8 == 7 ? .03 : .12, k % 2 ? 8 : 5);
+    room.base(rod, P::Rotation, constant({std::cos(.3), std::sin(.3), 0, 0}));
+    room.tween(rod, P::Translation, slide, constant({at[0], at[1], at[2]}), constant({at[0] + .8, at[1], at[2]}));
+  }
+  const auto scene = room.open();
+  ASSERT_TRUE(scene);
+  const auto workers = std::make_shared<source::SceneWorkers>(scene);
+  for (const bool film : {true, false}) {
+    const gpu::FillsJudged j = judge_frames(fills, *dev, workers, {6, 7}, {.width = kWide, .height = kHigh, .steps = film ? 8u : 1u, .film = film});
+    EXPECT_EQ(j.text(), "") << (film ? "blurred" : "sharp");
+    std::printf("[mirror] %s, %zu slots filled three ways\n", film ? "blurred" : "sharp", j.slots);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

@@ -25,8 +25,9 @@ namespace palladion::render::source {
 struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
-  // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory).
-  bool tile_layers = false;
+  // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory), where the frame fits it: whole
+  // videos on an M2 Pro mostly took 0.2 to 0.8 of the time that they take with lists in device memory, which draw the others.
+  bool tile_layers = true;
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
@@ -54,6 +55,8 @@ struct Parts {
   std::string overlay = "tier0";
   // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone; add_kept_layers).
   bool layers = false;
+  // Whether it draws the blurred pictures that change with the frame on the device (Vulkan alone; drawn_soft.h).
+  bool soft = true;
   // Of the one scene that a program draws (SceneWorkers::brought): add_rows' tables, null for none.
   std::shared_ptr<const rows::Package> rows{};
   std::shared_ptr<const package::Package> shaders{};  // and add_shaders' own, by make_job

@@ -266,7 +266,7 @@ struct Asking {
     float3 at, across, down;  // where the rays begin: on the surface, off itself; and over which part of the pixel
     bool moves;       // in the shutter
 };
-Asking askingOf(uint2 p, Surface f) {
+Asking askingOfOne(uint2 p, Surface f) {
     Asking o = (Asking)0;
     if (!f.lit) return o;
     const Chunk chunk = chunkOf(SHADED, f.triangle);
@@ -317,6 +317,23 @@ Asking askingOf(uint2 p, Surface f) {
     o.at = s.position + lifted(way, f.flat, rayBegins(v, s.position, f.depth, o.across, o.down, f.lift, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing])));
     if (f.samples != 15u) o.across = o.down = 0.0;
     return o;
+}
+
+Asking askingOf(uint2 p, Surface f) {
+#ifdef VIEW_MATERIALS
+    // Of a pixel that shows two materials of its surface, the one that mirrors more.
+    Asking o = (Asking)0;
+    sPair = 0u, sTurn = 0u;
+    [loop] for (uint turn = 0u; turn < 2u; ++turn) {
+        sTurn = turn;
+        const Asking one = askingOfOne(p, f);
+        if (turn == 0u || one.weight > o.weight) o = one;
+        if (sPair == 0u) break;
+    }
+    return o;
+#else
+    return askingOfOne(p, f);
+#endif
 }
 
 // ---- the rays -----------------------------------------------------------------------------------------------------
@@ -554,7 +571,7 @@ static const float kHeard = 16.0;  // rays, its own and its neighbours', by whic
 // normal, `from` what comes along a way.
 void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 from) {
     facing = 0.0, from = 0.0;
-    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, way, 0.0, 1.0, 1.0, facing, from);
+    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, way, 1.0, 1.0, facing, from);
 }
 
 // How much of a thing's own light a surface shows in its lobe of this width: a polished one as the camera sees it, and one as

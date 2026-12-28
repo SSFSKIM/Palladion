@@ -63,6 +63,7 @@ struct DrawSet {
     DrawList::Images images;
   };
   std::vector<Imaged> imaged;
+  std::vector<ChunkRange> two_sided;  // likewise of the draws of which both faces are drawn
   std::vector<abi::Chunk> chunks;  // of the frame's triangles, ids.chunks of them
   ir::Hash name;                   // of their bytes
   std::uint32_t index_count(std::uint32_t draw) const {
@@ -88,6 +89,7 @@ struct Residence {
   struct Run {
     std::uint64_t serial = 0;          // scene::Run3::serial of the run that is kept; 0: none
     std::uint32_t place = kNowhere;    // its looks, and then its places
+    bool mirrors = false;              // a place of it does
   };
   std::vector<Run> runs;               // as DrawList::runs; empty: none is kept
 
@@ -140,6 +142,7 @@ struct FrameData final {
   const std::shared_ptr<const DrawSet> set;
   const std::vector<std::uint8_t> kept;  // per run of the scene: which parts of it are read from the residence (kKept...)
   const PreparedView view3d;
+  const bool mirrors;  // the view does at a step, or a surface's place may: front faces may then go clockwise on the screen
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residence->residents; }
   struct Mesh : PackedMesh {
     std::uint32_t place;  // in residents()
@@ -154,8 +157,9 @@ struct FrameData final {
   // The chunks of a step: the set's, and one for each card read as a picture, whose number is card_id's.
   std::uint32_t chunk_count() const { return set->ids.chunks + picture_chunks; }
   std::uint32_t card_id(std::uint32_t card) const { return ((set->ids.chunks + card) << set->ids.bits) + 1; }
-  // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle).
-  void put_images(std::span<std::byte> records) const;
+  // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle). `maps`: the
+  // handles of the maps in the view's list of surfaces (graph::CpuContext::handles), in the order of FrameDescription::maps.
+  void put_images(std::span<std::byte> records, std::span<const std::uint64_t> maps) const;
   /// And of a sky's picture as it is mirrored.
   void put_sky(GlintLight::Picture&) const;
   /// The sampler that mixes the four texels round a place, and stops at the edge.
@@ -185,7 +189,8 @@ struct FrameData final {
   };
   std::vector<Head> heads_;  // by entry
   struct Image {
-    std::uint32_t entry, place, bits;
+    std::uint32_t entry, place, bits;  // the place in residents(), or among the maps
+    bool map;
     std::uint64_t sampler;
   };
   std::vector<Image> images_;

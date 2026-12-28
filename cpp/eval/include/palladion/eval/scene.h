@@ -236,6 +236,7 @@ struct NodeGeometry {
 /// A definition as its user paints with it at an instant (package.fbs PaintUse), a gradient's degenerate cases taken as
 /// SVG 2 has them.
 struct EvaluatedPaint {
+  static constexpr std::uint32_t kNone = 0xFFFFFFFFu;  // no node
   enum class Kind : std::uint8_t {
     None,   // nothing is painted
     Solid,  // one colour everywhere: `color`
@@ -281,7 +282,7 @@ struct EvaluatedPaint {
     double width = 1, height = 1, low = 0, high = 1;
     /// Whether it is there, by the marks' radii.
     bool there(std::span<const double> marks) const {
-      return shape == schema::FormShape::Picture || (marks[4 * from + 3] >= 0 && (shape == schema::FormShape::Swell || marks[4 * to + 3] >= 0));
+      return shape == schema::FormShape::Plane || shape == schema::FormShape::Picture || (marks[4 * from + 3] >= 0 && (shape == schema::FormShape::Swell || marks[4 * to + 3] >= 0));
     }
   };
   struct FormLight {
@@ -296,14 +297,30 @@ struct EvaluatedPaint {
     std::array<double, 3> factor{1, 1, 1};
     double sheen = 0;
     double shadowed = 0;
+    std::uint32_t node = 0;  // the lamp's
   };
   /// What shades it: a form, its capsules alone, as its marks stand. `place` takes its space to that of the form it shades,
   /// where a height is the square root of that map's area times as much and `rise` more; `alpha` is how much of it is there.
+  /// Or in place of a form the `picture` of a node, a Soft paint, that lies `rise` over that form's plane, or where it `lies` over each
+  /// place of the form, with a shadow no longer than `far` where that isn't 0. It takes the light that it covers, or as an `inverse` the
+  /// rest, whose picture may be of nothing; that of `lamp`, a node, where it has one, and then with `over_all` a place that is higher
+  /// than it is as if right under it.
   struct FormCaster {
     std::shared_ptr<const std::vector<FormPiece>> pieces;
     std::shared_ptr<const EvaluatedPath> marks;
     std::array<double, 6> place{1, 0, 0, 1, 0, 0};
     double rise = 0, alpha = 1;
+    std::shared_ptr<const EvaluatedPaint> picture;
+    bool lies = false;
+    double far = 0;
+    bool inverse = false;
+    std::uint32_t lamp = kNone;
+    bool over_all = false;
+    /// A picture's sheet: plane, three rows taking the meeting point to its drawing, and (much, crisp, gains,
+    /// clear), all in the lit form's space. Capsules have already been lifted onto theirs.
+    std::shared_ptr<const std::array<double, 20>> stands{};
+    std::vector<std::shared_ptr<const EvaluatedPaint>> softer{};
+    bool shadow = false;
   };
   /// How much of the way to a stroke's middle its light and its shadows are read at (package.fbs FormPaint).
   static double share_of_way(double stroke_share, double torn) { return stroke_share + torn * (1 - stroke_share); }
@@ -347,6 +364,9 @@ struct EvaluatedPaint {
   Grain grain;                                     // of a gradient
   // Of a Soft and an Image. `interpolation` is a Soft's too.
   std::uint32_t source = 0;
+  /// Of a Soft that shades a form its SoftPicture: what it is of is then by what it covers, or where it isn't `tinted` by its colours, each form in it by its surface alone,
+  /// and is followed by that node's Content step and not by its source's. Its source may be none, which shows nothing.
+  std::uint32_t shades = kNone;
   std::array<double, 2> sigma{};
   double alpha = 1;  // what its source's fades leave of it
   double brightness = 1;  // of a Soft that is not tinted: its source's, as EvaluatedNode::brightness has it
@@ -483,6 +503,8 @@ struct EvaluatedScene {
   /// Whether all that a step waits for has run before it. Where only what a frame shows does (cpp/scene's workers), what a
   /// domain sees outside it is taken from a view though it may stand at the scene's own time.
   bool waited = true;
+  /// How far the figures are from their rest to what the scene says, from 0 to 1 (evaluate_as).
+  double told = 1;
 };
 
 struct Memo;  // captures.h
@@ -612,10 +634,13 @@ class SceneEvaluator {
   EvaluatedScene evaluate(std::int64_t flicks) const;
 
   /// The scene as `node` sees it when its own time (package.fbs Node.shown_frame) is `flicks`: `evaluate` in a package
-  /// where it has none.
-  EvaluatedScene evaluate_as(std::uint32_t node, std::int64_t flicks) const;
+  /// where it has none. `told`: how far the figures that have a rest (Rig.rest) are on the way from it to what the scene tells them, from 0 to 1, and
+  /// so all that goes with a rig's bones.
+  EvaluatedScene evaluate_as(std::uint32_t node, std::int64_t flicks, double told = 1) const;
   /// The instant, in Flicks, at which `node` is evaluated in `scene`: the scene's, or its own.
   std::int64_t time_of(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// The values of the reads that its expressions took there, the scene's or those of its own time; they live as long as `scene`.
+  std::span<const double> reads_at(std::uint32_t node, const EvaluatedScene& scene) const;
   /// Whether every node's own time is a time at every frame of the scene (OWN_TIME_INVALID, at the first where one isn't),
   /// and nothing that a clip takes once needs itself by way of a node that shows another time (EXPR_READ_CYCLE). A
   /// snapshot refuses the frames that meet either; the build asks for all of them. Free in a package without such a node.
@@ -683,6 +708,29 @@ class SceneEvaluator {
   /// it reads, in its kernel's order. Empty for any other node. The kernel itself names none of them: surfaces of one
   /// function have one kernel, whatever each reads.
   std::vector<double> surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// The points of a surface that is given by a formula, in `scene`: x, y and z of each over its grid, along u first, in its own
+  /// units. None for any other node.
+  std::vector<double> surface_points(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// Of a mesh that a rig bends (package.fbs SkinnedMesh), what its skin's stages take in `scene`, as NodeGeometry::bent has it; empty for
+  /// any other node.
+  std::vector<float> skin_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// And its points for such numbers, x, y, z each, in its own units.
+  std::vector<float> skin_points(std::uint32_t node, std::span<const float> inputs) const;
+  /// By which function they are given, whatever it reads, and from which numbers in `scene`: two surfaces of one function, one grid
+  /// and the same numbers have the same points, to the bit. Neither says anything of what colours it.
+  ir::Hash surface_function(std::uint32_t node) const;
+  std::vector<double> surface_points_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// Of a surface that is copied (package.fbs Copies): each copy of it that is there in `scene`, by its row, and what leads from the
+  /// surface's own space to where that copy is in the Copies' space; and what decides all that. None for any other node.
+  struct Copy {
+    std::uint32_t row = 0;
+    Mat4 at{};
+  };
+  std::vector<Copy> copies_of(std::uint32_t node, const EvaluatedScene& scene) const;
+  ir::Hash copies_key(std::uint32_t node, const EvaluatedScene& scene) const;
+  std::optional<std::uint32_t> copied_by(std::uint32_t node) const;
+  /// Whether it is certain that `node` lies, turns and is as large in the scene, or in `within` above it, at one time as at any other.
+  bool stands_still(std::uint32_t node, std::int32_t within = -1) const;
 
   /// Whether `node` is a group whose Opacity, with what reaches it from above, fades the picture of what it holds and not
   /// each draw of it (package.fbs Opacity).

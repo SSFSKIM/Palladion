@@ -145,10 +145,10 @@ class LoopPictures final : public PicturePath {
     if (!out || !out->beside) return out;
     std::array<std::optional<Shown>, graph::kRecordOffsets.size()> read;
     Near near{};
+    const auto from = source::frames_beside(*scene(package)->scene, frame);
     for (std::size_t k = 0; k < near.size(); ++k) {
-      const std::int64_t at = frame + graph::kRecordOffsets[k];
-      if (at < 0 || at >= scene(package)->scene->duration()) continue;
-      if (!(read[k] = own(package, at, d, nullptr))) return std::nullopt;
+      if (from[k] == graph::kNoFrame) continue;
+      if (!(read[k] = own(package, from[k], d, nullptr))) return std::nullopt;
       near[k] = &*read[k];
     }
     out->key = named(*out, near, frame);
@@ -202,11 +202,11 @@ class LoopPictures final : public PicturePath {
     if (roots.sums) {
       if (!mixed_.empty()) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a picture made of two");
       // It asks for them while it runs, when this call is over; `by` lasts as long as the request.
-      auto s = by_.by_sums(by, [this, frames, roots, store, &by](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
+      auto s = by_.by_sums(by, [this, frames, roots, store, &by, plans = source::plans_of_sums()](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
         graph::TodayRoots first = roots;
         first.sums = sums;
         return std::make_shared<source::PackageSource>(scene(), frames, by.registry, by.preset, store, first, source::ViewBounds::Whole, source::Positions::Frames,
-                                                       std::span<const ir::Hash>{}, by_.g.overlay, nullptr, by.flat, by.kept, by_.in_steps);
+                                                       std::span<const ir::Hash>{}, by_.g.overlay, plans, by.flat, by.kept, by_.in_steps);
       }, std::move(has_3d), engine);
       return {s, s->positions(), s};
     }
