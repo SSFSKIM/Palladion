@@ -411,7 +411,7 @@ Bytes stated_room(const SizeContext& c) {
 
 // What askedPlace of material_points.slang finds, and the first of it that is clear before anybody writes.
 constexpr Bytes asked_cleared(Bytes width, Bytes height) { return 2 * width * height * sizeof(U); }
-constexpr Bytes asked_bytes(Bytes width, Bytes height, Bytes rest) { return (3 * width * height + (width + 7) / 8 * ((height + 7) / 8) + rest) * sizeof(U); }
+constexpr Bytes asked_bytes(Bytes width, Bytes height, Bytes rest) { return (3 * width * height + 2 * ((width + 7) / 8 * ((height + 7) / 8)) + rest) * sizeof(U); }
 
 // Points of one shader that are asked again, of any: along the edges in a material, at a guess at first. 0 where none is.
 Bytes again_points(const SizeContext& c, const FrameData& d) {

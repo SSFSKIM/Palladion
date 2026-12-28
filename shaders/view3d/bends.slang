@@ -53,15 +53,15 @@ uint2 whose(uint triangle) {
     const Chunk chunk = chunkOf(SHADED, triangle);
     return uint2(chunk.draw, isCopy(SHADED, triangle) ? chunk.place : 0u);
 }
-// The answer of the same surface at the pixel `p`.
-bool beside(Surfaces surfaces, int2 p, uint2 mine, out float4 answer) {
+// The answer of the same surface at the pixel `p`: of the triangle `own`, or of another one of its thing, `mine`.
+bool beside(Surfaces surfaces, int2 p, uint own, uint2 mine, out float4 answer) {
     answer = 0.0;
     if (!within(p)) return false;
     const uint count = surfaceCount(surfaces, p);
     for (uint k = 0u; k < count; ++k) {
         const uint index = k == 0u ? 0u : surfaces.more.Load(int3(p, 0)) + k - 1u;
         const uint triangle = k == 0u ? surfaces.s.Load(int3(p, 0)).y : surfaces.rest[index].w;
-        if (any(whose(triangle) != mine)) continue;
+        if (triangle != own && any(whose(triangle) != mine)) continue;
         if (askedOf(p, k, index) == 0u) return false;  // nobody has answered for it
         answer = k == 0u ? ofSeenWord(asked(kAskedSeen, p)) : seen(g.others[index]);
         return true;
@@ -213,6 +213,12 @@ bool even(int2 corner, uint k) {
     return mine != 0u && word != 0u && most(ofSeenWord(mine - 1u) - ofSeenWord(word - 1u)) * 255.0 <= kBend - 2.0 * float(kEvenOff);
 }
 
+// Whether two answers of a pixel part there (partedPlace).
+bool parted(int2 corner, uint k) {
+    const int2 p = corner + 8 * (int2(k % 3u, k / 3u) - 1);
+    return within(p) && g.asked[partedPlace(uint(sizeOf().x) | uint(sizeOf().y) << 16, materialTarget(p))] != 0u;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_GroupIndex) {
@@ -221,6 +227,7 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
     if (i == 0u) gAny.store(0u), gApart.store(0u);
     GroupMemoryBarrierWithGroupSync();
     if (i < 9u && !even(corner, i)) gAny.or(4u);
+    if (i < 9u && (g.asking & kLooksTwice) != 0u && parted(corner, i)) gAny.or(2u);
     GroupMemoryBarrierWithGroupSync();
     if (gAny.load() == 0u) return;
     GroupMemoryBarrierWithGroupSync();  // before what follows writes what this one read
@@ -228,14 +235,6 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
     const bool is = within(p);
     const uint count = is ? surfaceCount(surfaces, p) : 0u;
     if (count > 1u || (is && askedAt(p) != 0u)) gAny.or(1u);
-    if ((g.asking & kLooksTwice) != 0u)
-        for (uint n = i; n < kAbout * kAbout; n += 64u) {
-            const uint2 at = uint2(n % kAbout, n / kAbout);
-            const int2 q = corner - int(kAlong) + int2(at);
-            if (!within(q) || (askedAt(q) & kParts) == 0u) continue;
-            gParts[at.y].or(1u << at.x), gAny.or(2u);
-            gApart.max(uint(255.0 * most(ofSeenWord(asked(kAskedSecond, q)) - ofSeenWord(asked(kAskedSeen, q)))));
-        }
     GroupMemoryBarrierWithGroupSync();
     const uint any_ = gAny.load();
     if ((any_ & 1u) == 0u) return;
@@ -245,8 +244,12 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
         const uint2 at = uint2(n % side, n / side) + off;
         const int2 q = corner - int(kAlong + 1u) + int2(at);
         uint w = kNothing;
-        if (within(q) && askedAt(q) != 0u) w = asked(kAskedSeen, q), w -= w == kNothing ? 1u : 0u;
+        const uint of = within(q) ? askedAt(q) : 0u;
+        if (of != 0u) w = asked(kAskedSeen, q), w -= w == kNothing ? 1u : 0u;
         gSeen[at.y * kWide + at.x] = w;
+        if ((of & kParts) == 0u || any(at == 0u) || any(at > kAbout)) continue;
+        gParts[at.y - 1u].or(1u << (at.x - 1u));
+        gApart.max(uint(255.0 * most(ofSeenWord(asked(kAskedSecond, q)) - ofSeenWord(w))));
     }
     GroupMemoryBarrierWithGroupSync();
     if ((any_ & 2u) != 0u)
@@ -275,8 +278,8 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
         const uint2 mine = whose(s.triangle);
         const float4 here = k == 0u ? ofSeenWord(asked(kAskedSeen, p)) : seen(g.others[s.index]);
         float4 a, b, c, d;
-        const bool hasA = beside(surfaces, p - int2(1, 0), mine, a), hasB = beside(surfaces, p + int2(1, 0), mine, b);
-        const bool hasC = beside(surfaces, p - int2(0, 1), mine, c), hasD = beside(surfaces, p + int2(0, 1), mine, d);
+        const bool hasA = beside(surfaces, p - int2(1, 0), s.triangle, mine, a), hasB = beside(surfaces, p + int2(1, 0), s.triangle, mine, b);
+        const bool hasC = beside(surfaces, p - int2(0, 1), s.triangle, mine, c), hasD = beside(surfaces, p + int2(0, 1), s.triangle, mine, d);
         const bool sure = (k == 0u && line) || (!hasA && !hasB && !hasC && !hasD);  // or nothing tells of it
         const float bent = max(bend(here, hasA, a, hasB, b), bend(here, hasC, c, hasD, d));
         if (!sure && bent < kBend) continue;

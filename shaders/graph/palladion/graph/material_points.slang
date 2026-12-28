@@ -289,19 +289,21 @@ public float2 probeWay(uint target, uint asking) {
 // What the points that are asked leave for bends.slang, words, one plane after another. For each pixel of the view, `size`, whose first
 // surface is an author's: its answer (seenWord); its second answer, where that parts from it; one more than where the point lies in the
 // pool, or, of one that nobody wrote, than its look, with kByLook, and with kParts where the two answers part. For each eight by eight pixels
-// evenWord, where one shader's answers fill them and are all but one. And for each further surface of the pixels what the third has.
+// evenWord, where one shader's answers fill them and are all but one; and for each whether two answers of one of them part. And for each further surface of the pixels what the third has.
 // The first two hold nothing where the third is 0.
 public static const uint kParts = 1u << 31, kByLook = 1u << 30;
 public static const uint kAskedSeen = 0u, kAskedSecond = 1u, kAskedAt = 2u;
 uint tilesOf(uint size) { return ((size & 0xffffu) + 7u >> 3) * ((size >> 16) + 7u >> 3); }
 public uint askedPlace(uint plane, uint size, uint target) {
     const uint width = size & 0xffffu, pixels = width * (size >> 16);
-    return (target & kOfRest) != 0u ? 3u * pixels + tilesOf(size) + (target & ~kOfRest) : plane * pixels + (target >> 15) * width + (target & 32767u);
+    return (target & kOfRest) != 0u ? 3u * pixels + 2u * tilesOf(size) + (target & ~kOfRest) : plane * pixels + (target >> 15) * width + (target & 32767u);
 }
 public uint evenPlace(uint size, uint target) {
     const uint width = size & 0xffffu;
     return 3u * width * (size >> 16) + (target >> 18) * (width + 7u >> 3) + ((target & 32767u) >> 3);
 }
+// And whether two answers of one of its pixels part.
+public uint partedPlace(uint size, uint target) { return evenPlace(size, target) + tilesOf(size); }
 // Of eight by eight answers that lie within kEvenOff codes of the first. 0: they don't.
 public static const uint kEvenOff = 1u;
 public uint evenWord(uint seen) { return min(seen, 0xfffffffeu) + 1u; }
