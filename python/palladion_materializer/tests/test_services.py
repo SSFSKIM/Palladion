@@ -110,7 +110,7 @@ def test_an_answer_that_is_lost_is_no_reason_to_ask_again(env, shop, who):
     if who == "tripo":  # it is found by our own id
         assert got["outcome"] == "locked", got
     else:
-        assert got["code"] == UNKNOWN, got
+        assert got["code"] == UNKNOWN and "resolve a/mesh --found <its task_id> --by" in got["message"], got
         other = env.cli("resolve", "a/mesh", "--found", "no-such-job", "--by", "owner", "--note", "a slip")
         assert other.returncode != 0 and env.states() == [UNKNOWN]
         env.cli("resolve", "a/mesh", "--not-created", "--by", "owner", "--note", "not in its records")
@@ -513,6 +513,33 @@ def test_what_it_costs_is_said_before_it_is_bought(env, shop):
     told = json.loads(env.cli("plan", "--manifest", m, "--lock-dir", lock).stdout)
     assert "0.90" in json.dumps(told) and not env.rows()
     assert "is asked for of hi3d, for 0.90 USD" in env.materialize(m, lock, "a/mesh").stderr
+
+
+def test_a_fresh_clone_is_told_the_price_before_it_has_the_picture(env, shop, tmp_path):
+    ours = solid(env, "hi3d")
+    ours["conditioning"][0]["source"] = {"kind": "asset", "id": "a/picture"}
+    step = {**image("a/picture"), "for": "a", "asked": ours["asked"]}
+    doc = manifest(step, *chain(ours)["requests"])
+    m, lock = env.checkout("a", doc)
+    blob = outcomes(env.materialize(m, lock))["a/picture"]["blob"]
+    assert env.cli("approve", "a/picture", blob, "--lock-dir", lock, "--by", "owner").returncode == 0
+    there = Env(tmp_path / "there")
+    m2, lock2 = there.checkout("a", doc)
+    shutil.copytree(lock, lock2)
+    p = there.cli("plan", "--manifest", m2, "--lock-dir", lock2)
+    its = {i["id"]: i for i in json.loads(p.stdout)}["a/mesh"]
+    assert its["would"] == "waiting" and its["code"] == "LOCK_BLOB_MISSING" and its["estimate"]["amount"] == "0.90", p.stderr
+
+
+def test_whoever_has_a_thing_remade_by_a_service_is_told_the_price_and_what_to_type(env, shop):
+    own = solid(env, "hi3d")
+    ours = {**own, "spec": {"provider": "mock", "model": "recoverable/mesh"}}
+    m, lock = env.checkout("a", chain(ours))
+    got = outcomes(env.materialize(m, lock))["a"]
+    assert env.cli("approve", "a", got["blob"], "--lock-dir", lock, "--by", "owner").returncode == 0, got
+    m.write_bytes(dump_bytes(chain(own)))
+    got = outcomes(env.materialize(m, lock))["a"]
+    assert got["outcome"] == "stale" and "for 0.90 USD" in got["message"] and "--renew a." in got["message"] and not shop.jobs, got
 
 
 def test_the_chain_that_the_sdk_writes_buys_nothing_before_the_picture_is_picked(tmp_path, shop):

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-VERSION = 2
+VERSION = 3
 
 GROUND = ("Plain, empty, light grey studio background. Soft, even, shadowless light from all sides, no cast shadow, no rim light, "
           "no reflections. Sharp everywhere.")
@@ -24,8 +24,8 @@ FRAME = {
                "above the head and below the feet. Seen straight from the front at chest height. Standing upright and still in an "
                "A-pose: arms straight and held away from the body at about forty degrees, hands open with the fingers slightly "
                "apart, legs a little apart with a clear gap between them. Mouth closed, eyes open, looking into the camera."),
-    "creature": ("The whole animal is in the picture, centred, with empty space around it, standing still with its legs well apart "
-                 "from each other, head level and looking ahead, mouth closed, seen from its left side and a little from the "
+    "creature": ("The whole animal is in the picture, centred, with empty space around it, standing still, "
+                 "head level and looking ahead, mouth closed, seen from its left side and a little from the "
                  "front, at the height of its shoulder."),
     "thing": ("The whole object is in the picture, centred, with empty space around it, seen three quarters from the front{front} "
               "and a little from above."),
@@ -116,6 +116,15 @@ def prompt(kind: str, words: str, *, body=None, wings=0, style=None, front=None,
     if same:
         said = f"The same {'person' if kind == 'person' else 'one'} as in the picture, with exactly the same {SAME[kind]}, now {said}"
     frame = FRAME["wings" if wings else "upright" if body == "upright" else "side" if body in ("fish", "snake") else kind]
+    if kind == "creature":
+        if body == "snake":
+            frame += " Uncoiled in one long line, from the distinct head to the very tip of the tail."
+        elif body == "fish":
+            frame += " Head in clear profile, fins spread out clear of the body, tail fully extended."
+        else:
+            legs = "four legs" if body == "four-legged" else "two legs"
+            frame += (f" All {legs} clearly visible, staggered slightly, with a wide gap of daylight between each pair from the belly "
+                      "down to the separate feet. Head held clear of the chest, any tail extended away from the body and legs.")
     frame = frame.replace("{front}", f", the side with the {front} turned to us" if front else "")
     return f"{style or STYLE[kind]} {said[:1].upper()}{said[1:]}. {frame} {GROUND}"
 

@@ -37,7 +37,7 @@ from .codes import (
 )
 from .formats.capabilities import SERVICES
 from .formats.jsonio import canonical_bytes
-from .formats.status import ON_DELIVERY
+from .formats.status import ON_DELIVERY, same_asking
 
 RESERVED = "RESERVED"
 SUBMITTING = "SUBMITTING"
@@ -306,6 +306,21 @@ class Reservation:
     takes: int = 1  # how many candidates there are to be to choose from
     extra: Mapping[str, Any] | None = None
     refused: frozenset[str] = frozenset()  # blobs that what is made from them can't use: they answer nothing, and another take is asked for
+
+
+def same_take(r: Reservation | Row, row: Row) -> bool:
+    """Of one asset: an exact submission, or a picture whose chain alone reworded its prompt. The latter
+    still counts towards the page the author asked for, even before a picture has been chosen."""
+    if row.submission_hash == r.submission_hash:
+        return True
+    if (r.kind != "image" or row.kind != "image" or row.tier != r.tier
+            or not same_asking(r.extra or {}, row.extra or {}) or r.extra["asked"]["version"] == row.extra["asked"]["version"]
+            or r.extra.get("approve") or row.extra.get("approve")):
+        return False
+
+    def picture(call):
+        return ({**call["spec"], "prompt": ""}, call["rendition"], [(i["role"], i["kind"], i["blob"]) for i in call["inputs"]])
+    return picture(r.call) == picture(row.call)
 
 
 class Ledger:
@@ -626,6 +641,14 @@ class Ledger:
 
     # --- reservation (the linearization point) --------------------------------------
 
+    def answers(self, r: Reservation, state: str) -> list[Row]:
+        key = (r.project, r.scene, r.asset)
+        if r.kind != "image" or "asked" not in (r.extra or {}):
+            rows = self.find("project=? AND scene=? AND asset=? AND submission_hash=? AND state=?", (*key, r.submission_hash, state))
+        else:
+            rows = self.find("project=? AND scene=? AND asset=? AND tier=? AND state=?", (*key, r.tier, state))
+        return [row for row in rows if row.blob not in r.refused and same_take(r, row)]
+
     def reserve(self, r: Reservation, *, dry_run: bool = False) -> New | InFlight | Adopt | Candidate | Refused | Unfit | Busy | Would:
         """Apply C6-D9's reservation rules in one transaction; the first that applies decides."""
         ctx = self.read() if dry_run else self.tx()
@@ -648,18 +671,18 @@ class Ledger:
                 return Refused(ATTEMPT_IN_FLIGHT, f"{r.asset} ({r.tier}): attempt {inflight[0].client_request_id} for another submission is in flight")
             if not r.regenerate:  # rule 3
                 for state, outcome in ((LOCKED, Adopt), (DELIVERED, Candidate)):
-                    rows = [row for row in self.find(
-                        "project=? AND scene=? AND asset=? AND submission_hash=? AND state=?",
-                        (*key, r.submission_hash, state),
-                    ) if row.blob not in r.refused]
+                    rows = self.answers(r, state)
                     if rows and (state == LOCKED or len(rows) >= r.takes):
                         return outcome(rows[-1])
             spent = 0
             if r.refused:  # every other take that is paid for was reused above, so the count is of all there are
                 alike = self.find("project=? AND scene=? AND asset=? AND submission_hash=?", (*key, r.submission_hash))
-                spent = sum(row.blob in r.refused for row in alike) or 1  # a clone's ledger may not have the one that its lock names
-                if spent >= REFUSED_PER_INPUT:
-                    return Unfit(spent, None)
+                refused = [row for row in alike if row.blob in r.refused]
+                # A clone's first refusal may be of a take that isn't in its ledger. Its replacement remembers that one.
+                spent = max([1, len(refused), *(1 + (row.extra or {}).get("refused_before", 0) for row in refused)])
+                # A rigger can miss a leg once. After a second look, change the mesh, not its bones.
+                if spent >= (2 if r.kind == "skeleton" else REFUSED_PER_INPUT):
+                    return Unfit(spent, r.cap if r.floor >= r.cap else None)
             # Rule 4, as a high-water mark shared by every checkout of the ledger: the
             # greatest ordinal any attempt that counts carries (it reached SUBMITTING and
             # did not end FAILED on proof that nothing was created), or this checkout's
@@ -704,6 +727,7 @@ class Ledger:
             at = now()
             client_id = new_client_id()
             call = dict(r.call, client_request_id=client_id)
+            extra = {**(r.extra or {}), "refused_before": spent} if spent else r.extra
             cur = db.execute(
                 """INSERT INTO attempts (client_request_id, project, scene, asset, tier, kind, provider, model,
                    account, account_label, period, request_hash, submission_hash, identity, call, ordinal, state, owner,
@@ -712,7 +736,7 @@ class Ledger:
                 (client_id, *key, r.tier, r.kind, r.provider, r.model, r.account, r.account_label, period_of(at),
                  r.request_hash, r.submission_hash, jdump(r.identity), jdump(call), count + 1, RESERVED,
                  self.owner.token, r.lock_dir, r.lock_base, jdump(go_ahead) if go_ahead else None,
-                 r.estimate[0], r.estimate[1], r.max_processing_s, at, at, jdump(r.extra) if r.extra else None),
+                 r.estimate[0], r.estimate[1], r.max_processing_s, at, at, jdump(extra) if extra else None),
             )
             self._event(db, cur.lastrowid, None, RESERVED)
             faults.point(f"{RESERVED}:before-commit")

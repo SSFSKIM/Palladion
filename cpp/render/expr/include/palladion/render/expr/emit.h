@@ -34,4 +34,9 @@ struct EmitOptions {
 std::vector<std::uint32_t> emit_spirv(const Lowered& lowered, const EmitOptions& options = {});
 std::string emit_msl(const Lowered& lowered, const EmitOptions& options = {});
 
+/// A formula of a place (lower_place) as the body of a Slang function of `float4 x`, its first `takes` arguments, that gives a float4: its
+/// outputs, and 0 for the rest. The arguments after those are pldGiven[first], pldGiven[first + 1] and so on, which whoever writes the
+/// function declares. By the rules of a surface's kernel, without its slopes.
+std::string emit_slang(const Lowered& lowered, std::uint32_t takes, std::uint32_t first);
+
 }  // namespace palladion::render::expr

@@ -83,6 +83,17 @@ def test_a_creature_says_its_body_and_the_refusal_names_those_there_are(scene):
     assert heron.form["card"] == "bird" and heron.request["recipe"]["name"] == "figure" and "a guess" in str(heron)
 
 
+@pytest.mark.parametrize("body,wings,visible", [
+    ("four-legged", 0, "four legs"), ("four-legged", 2, "four legs"), ("bird", 2, "two legs"), ("songbird", 0, "two legs"),
+    ("upright", 0, "two legs"), ("fish", 0, "fins"), ("snake", 0, "uncoiled"),
+])
+def test_the_picture_shows_what_the_skeleton_has_to_find(scene, body, wings, visible):
+    beast = scene.creature("beast", "a shaggy grey animal", body=body, wings=wings, height=1)
+    prompt = beast.steps[0].request["spec"]["prompt"].lower()
+    assert all(word in prompt for word in ("shaggy", "head", "tail", visible))
+    assert ("gap" in prompt) == ("legs" in visible)
+
+
 def test_wings_are_asked_for_by_their_number_and_drawn_open(scene):
     dragon = scene.creature("dragon", "a green dragon", body="four-legged", wings=2, height=2)
     picture, *_, thing = [s.request for s in (*dragon.steps, dragon)]
