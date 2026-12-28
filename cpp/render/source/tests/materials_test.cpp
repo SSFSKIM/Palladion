@@ -326,6 +326,16 @@ struct Board : IPaintedSurface {
     }
     static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(p, at.own.xy)); }
 };
+// A control for repeated points: ask for a fitted quantity with a zero coefficient so the engine writes the
+// whole point. Unlike a materialPlace the first word then names the destination even at a second surface.
+struct BoardWritten : IPaintedSurface {
+    struct Params { float rings, cells, line, zero; };
+    static const uint reads = 0u, lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const Board.Params q = { p.rings, p.cells, p.line };
+        return shown(Board.seen(q, at.own.xy) + p.zero * light.together.value);
+    }
+};
 // The same drawn from what the corners of a mesh hold; by one who asks for one place a pixel; and as each pixel shows it.
 struct Contours : IPaintedSurface {
     struct Params { float bands, line; };
@@ -1109,6 +1119,16 @@ TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
   }
 }
 
+TEST_F(Materials, RepeatedPaintAtACardEdgeReachesItsOwnSurface) {
+  const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
+  Values values = {{"rings", {5.3}}, {"cells", {6.7}}, {"line", {0.08}}};
+  Pictures compact, written;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none)}, compact));
+  values.emplace_back("zero", std::vector<double>{0});
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("BoardWritten", values, +none)}, written));
+  EXPECT_EQ(compact, written);  // include the multisurface pixels which the comparison to a dense reference excludes
+}
+
 TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
   const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
   // Compared well inside the two surfaces: at their borders the exact one looks past them.
@@ -1854,7 +1874,7 @@ TEST_F(Materials, ANormalMapLiesAlikeWithTheMeshsTangentsAndWithout) {
 TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   namespace st = shapes::testing;
   const auto blobs = std::make_shared<st::Blobs>();
-  const auto dress = [&](const std::string& type) {
+  const auto dress = [&](const std::string& type, double at = .5) {
     return [=](eval::test::Package& s, U, U card) {
       constexpr U kCells = 8;
       st::Mesh mesh = st::grid(kCells, kCells);
@@ -1890,7 +1910,7 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
       of.sample_step = eval::kFlicksPerSecond, of.between = schema::ShapeBetween::Mixed;
       auto& surface = *s.pkg->composition->nodes[card]->kind.AsSurface();
       surface.source.Set(std::move(of));
-      s.base(card, P::SampleTime, constant({.5}));
+      s.base(card, P::SampleTime, constant({at}));
       const U shader = s.shader(At::SurfaceMaterial, type, kLook);
       s.shader_value(shader, "base", {0.2, 0.5, 0.3});
       if (type == "Same") s.shader_value(shader, "metal", {0}), s.shader_value(shader, "rough", {0.6});
@@ -1901,6 +1921,11 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .blobs = blobs}, told));
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .blobs = blobs}, same));
   expect_alike(told, same);
+  // With all the light, too, where the first sample is no longer what is seen: rays' structure of it is refitted from that one.
+  if (!device->facts().rays.enabled) return;
+  Pictures followed;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", 1), .blobs = blobs, .sums = 1}, followed));
+  EXPECT_GT(*std::ranges::max_element(followed.at(0)) - *std::ranges::min_element(followed.at(0)), 60);
 }
 
 // ---- What lets light through -------------------------------------------------------------------------------------------
