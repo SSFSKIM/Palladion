@@ -543,7 +543,7 @@ void foldDeep(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 void foldTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   const uint tile = placed(group.x);
   if (tile == 0u)  // the composite's dispatches, before any has a tile
-    for (uint i=lid; i<V_FIRST; i+=LANES) g.cover[i] = i < 3u*V_ARGS && i%3u != 0u ? 1u : 0u;
+    for (uint i=lid; i<V_FIRST; i+=LANES) g.cover[i] = i < 3u*(SWEEP ? SW_LISTS : V_ARGS) && i%3u != 0u ? 1u : 0u;
   if (refused(lid)) return;
   constants();
   if (tile < cU(C_TX)*cU(C_TY)) fold_tile(tile,lid);
