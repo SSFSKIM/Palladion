@@ -216,27 +216,35 @@ EntryDir chunkStore(const fs::path& chunks, const std::string& epochHex) { retur
 EntryDir soundStore(const fs::path& chunks) { return EntryDir(chunks / "sound"); }
 fs::path workDirs(const fs::path& chunks) { return chunks / "work"; }
 
-std::unique_ptr<WorkDir> WorkDir::make(const fs::path& all, std::string* error) {
+namespace {
+int lock(const fs::path& path, int flags, int how) {
+    const int fd = ::open(path.c_str(), flags | O_CLOEXEC, 0666);
+    if (fd >= 0 && ::flock(fd, how | LOCK_NB) == 0) return fd;
+    if (fd >= 0) ::close(fd);
+    return -1;
+}
+
+// Removes the directories of runs whose owner is gone and in which nobody writes. Every one appears with its lock held (it is
+// named after that), so one whose lock can be taken alone, or that has none, is nobody's.
+void removeLeft(const fs::path& all) {
     std::error_code ec;
-    fs::create_directories(all, ec);
-    const auto lock = [](const fs::path& dir, int flags) {
-        const int fd = ::open((dir / "lock").c_str(), flags | O_CLOEXEC, 0666);
-        if (fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
-        if (fd >= 0) ::close(fd);
-        return -1;
-    };
-    // Every directory appears with its lock held (it is named after that), so one whose lock can be taken, or that has
-    // none, has no owner.
-    std::vector<fs::path> others;
+    std::vector<fs::path> runs;
     for (fs::directory_iterator it(all, ec), end; !ec && it != end; it.increment(ec))
-        if (plainName(it->path().filename().string())) others.push_back(it->path());
-    for (const fs::path& dir : others) {
+        if (plainName(it->path().filename().string())) runs.push_back(it->path());
+    for (const fs::path& dir : runs) {
         std::error_code e;
-        const int fd = lock(dir, O_RDONLY);
+        const int fd = lock(dir / "lock", O_RDONLY, LOCK_EX);
         if (fd < 0 && (fs::exists(dir / "lock", e) || e)) continue;
         fs::remove_all(dir, e);
         if (fd >= 0) ::close(fd);
     }
+}
+}  // namespace
+
+std::unique_ptr<WorkDir> WorkDir::make(const fs::path& all, std::string* error) {
+    std::error_code ec;
+    fs::create_directories(all, ec);
+    removeLeft(all);
 
     std::unique_ptr<WorkDir> w(new WorkDir);
     for (int i = 0;; ++i) {
@@ -244,7 +252,7 @@ std::unique_ptr<WorkDir> WorkDir::make(const fs::path& all, std::string* error) 
         const fs::path hidden = all / ("." + id + ".tmp");
         ec.clear();
         fs::create_directories(all, ec);  // another run may just have removed it, empty
-        if (fs::create_directory(hidden, ec) && (w->lock_ = lock(hidden, O_RDWR | O_CREAT)) >= 0) {
+        if (fs::create_directory(hidden, ec) && (w->lock_ = lock(hidden / "lock", O_RDWR | O_CREAT, LOCK_SH)) >= 0) {
             w->path_ = hidden;
             fs::rename(hidden, all / id, ec);
             if (!ec) {
@@ -262,6 +270,17 @@ WorkDir::~WorkDir() {
     std::error_code e;
     if (!path_.empty()) fs::remove_all(path_, e);
     if (lock_ >= 0) ::close(lock_);
+    if (!path_.empty()) removeLeft(path_.parent_path());  // those that were still InUse as this one came
+}
+
+InUse::InUse(const fs::path& dir) {
+    // What WorkDir::make made under workDirs(): beside any other output a file of that name is not this store's.
+    for (const fs::path& d : {dir, dir.parent_path()})
+        if (fd_ < 0 && d.parent_path().filename() == workDirs({}).filename()) fd_ = lock(d / "lock", O_RDONLY, LOCK_SH);
+}
+
+InUse::~InUse() {
+    if (fd_ >= 0) ::close(fd_);
 }
 
 uint64_t boundStore(const fs::path& chunks, uint64_t most) {

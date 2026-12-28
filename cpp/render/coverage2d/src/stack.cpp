@@ -109,7 +109,7 @@ void record(RecordContext& c) {
   const uint32_t rows = (p.count - 1) / 65535 + 1;
   p.columns = (p.count - 1) / rows + 1;
   p.layers = uint32_t(s.paints.size()), p.runs = step.runs, p.count_of = uint32_t(s.pieces.size()), p.pieces = uint32_t(s.words.size()) - 4 * p.count_of, p.base = s.base ? p.layers + 1 : 0;
-  e->dispatch(c.pipelines[2 * (s.groups ? 2 : step.runs != 0) + s.turned], &p, sizeof p, p.columns, rows);
+  e->dispatch(c.pipelines[2 * (s.shades ? 3 : s.groups ? 2 : step.runs != 0) + s.turned], &p, sizeof p, p.columns, rows);
   e->end();
 }
 
@@ -120,7 +120,7 @@ Implementation stack_member() {
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   const auto module = shaders::coverage2d_stack();
   i.exec.modules = {module};
-  for (const char* e : {"stack", "stackTurned", "stackRuns", "stackRunsTurned", "stackGroups", "stackGroupsTurned"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
+  for (const char* e : {"stack", "stackTurned", "stackRuns", "stackRunsTurned", "stackGroups", "stackGroupsTurned", "stackShades", "stackShadesTurned"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
   i.exec.plan = plan;
   i.exec.fits = fits;
   i.exec.sizes = sizes;
