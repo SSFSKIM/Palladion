@@ -547,7 +547,8 @@ float3 aimAt(uint i, float u, float3 x, out uint whose) {
     return midOf(c) + b.off - b.half_ + (float3(at & 1023, at >> 10 & 1023, at >> 20 & 1023) + .5) / 1024 * 2 * b.half_;
 }
 // Close by: one of the cell's own pieces, by what each brings.
-float3 pieceIn(uint i, float u, float3 x, float3 n) {
+float3 pieceIn(uint i, float u, float3 x, float3 n, out float3 color) {
+    color = lightOf(g.view->lit[i]);
     const View v = *g.view;
     if (!isLeaf(i)) {
         Walk k = v.walk[i];
@@ -570,7 +571,10 @@ float3 pieceIn(uint i, float u, float3 x, float3 n) {
     for (uint t = 0; t < looked; ++t) {
         const Piece p = v.pieces[k.from + uint(uint64_t(t) * k.many / looked)];
         const float s = sendsTo(p, from, n, k.size);
-        if (u < s || t + 1 == looked) return (corner(p, 0) + corner(p, 1) + corner(p, 2)) * (1.0 / 3.0) - v.shift;
+        if (u < s || t + 1 == looked) {
+            color = light(p);
+            return (corner(p, 0) + corner(p, 1) + corner(p, 2)) * (1.0 / 3.0) - v.shift;
+        }
         u -= s;
     }
     return midOf(k);
@@ -585,16 +589,23 @@ float meets(float3 from, float3 way, uint mask, float near, float far) {
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? q.CommittedRayT() : 1e30;
 }
 struct Heard { float3 m, way, asked, seen, squares; float narrow, stopped, count; float2 wide; };
-struct Pick { uint cell; float u; float3 tint; };
-// What a ray to a cell finds: how far it came (1e30: all the way) and what part of the light it lets by.
-float2 sent(Pick a, Spot s, out float far, out bool under) {
+struct Pick { uint cell; float u, weight; };
+// What a ray to a cell finds: how far it came (1e30: all the way) and what part of the light it lets by. `color`: of what it goes to, which of a
+// large cell is one thing of several, by what each sends: as light of a grey of 1.
+float2 sent(Pick a, Spot s, out float far, out bool under, out float3 color) {
     const Lit q = g.view->lit[a.cell];
     const float dist = length(midOf(q) - s.at), near = nearOf(a.cell, q.map, dist);
     const float3 from = s.at + s.flat * s.off;
     uint whose = q.map;
-    const float3 to = (near > 0 ? pieceIn(a.cell, a.u, s.at, s.normal) : aimAt(a.cell, a.u, s.at, whose)) - from;
+    const float3 to = (near > 0 ? pieceIn(a.cell, a.u, s.at, s.normal, color) : aimAt(a.cell, a.u, s.at, whose)) - from;
     far = length(to);
     const float3 d = to / far;
+    if (near <= 0) {
+        float3 unused;
+        color = mapAt(whose, -d, far, unused).rgb;
+        if (grey(color) <= 0) color = lightOf(g.view->lit[g.view->room + whose]);
+    }
+    color /= max(grey(color), 1e-20);
     under = dot(d, s.normal) <= 0;
     if (under) return 0;
     const float side = asfloat(g.view->owners[2 * whose]);
@@ -664,18 +675,20 @@ Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first) {
         if (t >= want) continue;
         const uint i = v.listed[l.x + k].cell;
         const Part p = part(i, v.lit[i], s.at, s.normal);
-        const float3 tint = p.m / (gives * min(want, 1) * (want > 1 ? ceil(want - t) : 1));
+        const float weight = p.c / (gives * min(want, 1) * (want > 1 ? ceil(want - t) : 1));
         const float u = r1 + turned(id + 7);
-        for (uint r = 0; float(r) + t < want && picks < 16; ++r) { Pick a; a.cell = i, a.u = frac(u + r * .618034), a.tint = tint; pick[picks++] = a; }
+        for (uint r = 0; float(r) + t < want && picks < 16; ++r) { Pick a; a.cell = i, a.u = frac(u + r * .618034), a.weight = weight; pick[picks++] = a; }
     }
     for (uint k = 0; k < picks; ++k) {
         float far;
         bool under;
-        const float2 x = sent(pick[k], s, far, under);
+        float3 tint;
+        const float2 x = sent(pick[k], s, far, under, tint);
         if (under) continue;
+        tint *= pick[k].weight;
         o.count += 1;
         if (x.x < 1e29) o.narrow += 1 / max(x.x, 1e-4) - 1 / far, o.stopped += 1;
-        o.asked += pick[k].tint, o.seen += pick[k].tint * x.y, o.squares += pick[k].tint * pick[k].tint;
+        o.asked += tint, o.seen += tint * x.y, o.squares += tint * tint;
     }
     return o;
 }
