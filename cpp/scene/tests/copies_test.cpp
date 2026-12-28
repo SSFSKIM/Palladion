@@ -376,7 +376,8 @@ TEST(SceneCopies, WhetherTheMiddlesNumbersAreOfTheRowsOfEveryStepIsTold) {
 TEST(SceneCopies, OneThatHasNoNumberAtSomeStepsComesOrGoes) {
   // Copies whose places are of one table's rows, and whose shader is told by those of another, which lacks one in the second half of a
   // frame; or by the same table's, which then lacks its place as well.
-  // When only the heat changes, the light from all round can keep the surface. When the number vanishes, the copy goes with it.
+  // Even with every row present, division by zero takes away the first copy before the change and the second after it.
+  // A change of rows matters separately for the light from all round.
   for (const auto& [same, gone] : {std::pair{false, false}, std::pair{false, true}, std::pair{true, true}}) {
     SCOPED_TRACE(gone);
     SCOPED_TRACE(same);
@@ -401,7 +402,9 @@ TEST(SceneCopies, OneThatHasNoNumberAtSomeStepsComesOrGoes) {
     s.pkg->composition->nodes[surface]->kind.AsSurface()->shader = stone;
     s.pkg->composition->nodes[v]->properties.clear();
     const auto zero = s.b.constant(0.);
-    s.base(v, P::ShaderElement, expr({s.b.column(s.reads(same ? told : places, 1, 0)).id, zero.id, zero.id, zero.id}));
+    const auto heat = s.b.column(s.reads(same ? told : places, 1, 0));
+    const auto amount = gone ? heat : 2. / ((heat - 1.) * (4. - heat));
+    s.base(v, P::ShaderElement, expr({amount.id, zero.id, zero.id, zero.id}));
     Spans{s, {}}.finish(3);
     const auto built = eval::test::build(s, [](ir::PackageBuild& pb) {
       eval::test::add_shaders(pb, {{"Stone", {eval::test::shader_field("amount", S::ShaderFieldType::Float)}}});
@@ -413,6 +416,8 @@ TEST(SceneCopies, OneThatHasNoNumberAtSomeStepsComesOrGoes) {
     const auto each = described(w, 0, 8), later = described(w, 1, 8);
     ASSERT_TRUE(each && later);
     EXPECT_EQ(numbers_come_or_go(*each->scene3), gone && !same);
+    EXPECT_EQ(placing_steps(*each), 8u) << "the first step's surfaces cannot be kept for the rest";
+    EXPECT_EQ(moving_steps(*each), 8u) << "the shader still needs the numbers of every instant";
     EXPECT_FALSE(numbers_come_or_go(*later->scene3));
     const detail::AroundTimes times(o->impl());
     EXPECT_EQ(times.still(times.stretches().front(), surface), !gone);

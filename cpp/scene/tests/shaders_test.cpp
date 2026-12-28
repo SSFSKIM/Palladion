@@ -316,6 +316,8 @@ TEST(SceneShaders, PaintAndMistFollowTheMomentOfTheHit) {
   EXPECT_EQ(at[1]->digest, at[2]->digest);
   EXPECT_EQ(scene3_steps(*at[0]), 8u);
   EXPECT_EQ(scene3_steps(*at[1]), 1u);
+  EXPECT_EQ(moving_steps(*at[0]), 8u);
+  EXPECT_EQ(placing_steps(*at[0]), 1u) << "nothing goes anywhere: only numbers change";
   // A single view in the middle needs its own evaluation. Neither quarter sees the pulse.
   ir::Diagnostics diagnostics;
   const auto scene = OpenedScene::open(made->file, diagnostics);

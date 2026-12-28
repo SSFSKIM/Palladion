@@ -2,8 +2,11 @@
 // key views are lit once.
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <set>
 
 #include "frames.h"
@@ -14,6 +17,7 @@
 namespace palladion::render::sky::test {
 namespace {
 namespace tk = gpu::testkit;
+using namespace std::chrono_literals;
 using eval::test::constant;
 using P = schema::PropertyId;
 namespace S = schema;
@@ -297,30 +301,49 @@ TEST(SkyFrames, ACutFaceIsAnotherAtEachMoment) {
 }
 
 // A frame may be submitted before the verdict on a key view that it reads and another frame lights (Config::standsAfter).
-// Here every third frame gives what it lights too little room, so what read it so early was drawn from a key view that
-// is then thrown away. Those frames are drawn again, and all are the bytes of a run that waited for each verdict. How many
-// go ahead is the threads' doing and is only printed; that one is lost and made again is in the loop's trace test.
+// Here a box slides, each frame is drawn twice in a row, and the first of every other pair gives what it lights too little
+// room. That verdict is held back until a later frame has gone ahead, so the GPU draws one from a key view that is then
+// thrown away. It is drawn again, and all are the bytes of a run that waited for each verdict.
 TEST(SkyFrames, AheadOfAWrongGuessTheSameBytes) {
   const auto scene = Film().open();
   ASSERT_TRUE(scene);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
+  const auto small = [](std::uint32_t pos) { return pos % 4 == 2; };
+  std::vector<std::int64_t> frames;
+  for (const std::int64_t f : run_of(23, 37)) frames.insert(frames.end(), {f, f});
   std::vector<ir::Hash> want;
   for (const bool ahead : {false, true}) {
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
     FramesAsk ask{192, 108};
+    std::mutex m;
+    std::condition_variable more;
+    std::map<loop::AttemptId, std::uint32_t> drawn;  // attempts whose frame's own unit was submitted, with their positions
     ask.engine = [&](loop::EngineOptions& o) {
-      o.startSmall = [](std::uint32_t pos) { return pos % 3 == 1; };
+      o.startSmall = small;
       o.core.standsAfter = o.core.standsAfterOverflow = ahead ? 0 : ~0u;
+      o.onSubmitted = [&](gpu::Serial, const std::vector<loop::SubmittedSegment>& segments) {
+        const std::lock_guard l(m);
+        for (const auto& s : segments)
+          if (!s.producer) drawn.emplace(s.att, s.pos);
+        more.notify_all();
+      };
+      if (ahead)
+        o.onReject = [&](std::uint32_t pos) {  // no longer than a frame could take: it may wait for something else
+          std::unique_lock l(m);
+          more.wait_for(l, 100ms, [&] { return std::ranges::any_of(drawn, [&](const auto& d) { return d.second > pos; }); });
+        };
     };
-    const FramesMade made = make_frames(*dev, workers, run_of(12, 32), ask);
+    const FramesMade made = make_frames(*dev, workers, frames, ask);
     ASSERT_EQ(made.failure, "");
     EXPECT_TRUE(tk::noErrors(*dev));
-    std::printf("[sky] %s: %llu drawn again for their own pools, %llu lost with what they read\n", ahead ? "ahead" : "waiting",
-                (unsigned long long)made.retries, (unsigned long long)made.lost);
-    EXPECT_GE(made.retries, 6u);
+    // Not those that had to be drawn again for their own pools anyway.
+    const auto twice = std::ranges::count_if(made.lost, [&](loop::AttemptId id) { return drawn.contains(id) && !small(drawn.at(id)); });
+    std::printf("[sky] %s: %llu drawn again for their own pools, %zu lost with what they read, %td of them drawn by then\n",
+                ahead ? "ahead" : "waiting", (unsigned long long)made.retries, made.lost.size(), twice);
+    if (ahead) EXPECT_GE(twice, 1);
     if (want.empty()) want = made.bytes;
     EXPECT_EQ(made.bytes, want);
   }
