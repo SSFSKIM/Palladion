@@ -23,6 +23,8 @@ ACROSS, BENDS = 1.9, .35
 #: How far a drawn hand goes from the way its forearm comes, at most, to lie across what it is round, in radians: as far as a wrist bends without a strain.
 ROUND = .4
 
+#: How far beside a limb a hand is as it comes for it, in lengths of the hand.
+CLEAR = 1.2
 
 def meeting(p, q, a, b, sqrt, soft=SOFT) -> tuple:
     """Where two are joined whose limbs begin at `p` and `q`, places in space, and are `a` and `b` long: halfway between them, and as low as both reach, so that the arm of
@@ -205,7 +207,7 @@ def beside(figure, hand: str, joint) -> tuple:
     its = joint.rig._itself
     v = now([*_seen(its, joint.name), *_seen(its, limb_round(joint)), *_seen(figure, _limb(figure, hand)[0]), *(figure.node.read_world(i) for i in (0, 1, 4, 5))], "from where a hand comes").tolist()
     (x, y), (a, b), (p, q), M = v[:2], v[2:4], v[4:6], v[6:]
-    way, far = (b - y, x - a), figure._hand_long(hand) * abs(M[0] * M[3] - M[1] * M[2]) ** .5
+    way, far = (b - y, x - a), CLEAR * figure._hand_long(hand) * abs(M[0] * M[3] - M[1] * M[2]) ** .5
     side = far * math.copysign(1.0, way[0] * (p - x) + way[1] * (q - y)) / max(math.hypot(*way), 1e-9)
     return way[0] * side, way[1] * side
 
