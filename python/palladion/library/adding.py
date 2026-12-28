@@ -27,7 +27,7 @@ import numpy as np
 from palladion import library
 from palladion.figures.files import PARTS
 
-MOST = 30e6  # bytes that the first use of a name may fetch
+MOST = 70_000_000  # a person with a face for close-ups has 40 to 66 MB; the first use waits some seconds for it, once
 SMALL = 240
 RESERVED = {"add", "check", "credits", *library.KINDS}
 
