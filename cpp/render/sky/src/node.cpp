@@ -579,12 +579,12 @@ U divide_of(const ResolvedPreset& p, const char* kind) {
 
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   const scene::Around& a = *d->around;
-  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.only = only, .bytes = bytes}); };
+  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.veils = true, .only = only, .bytes = bytes}); };
   Casting out;
   out.all = of({});
   if (!out.all) return out;
   // Whoever looks into a mirror sees a thing whether or not it throws a shadow: a backdrop that lets the sun by, a sky painted on a ball.
-  if (const auto seen = rays::Casters::seen_apart(*d->scene3)) out.seen = rays::Casters::of(d, steps, kMoments, {.seen = true, .only = *seen, .bytes = bytes});
+  if (const auto seen = rays::Casters::seen_apart(*d->scene3)) out.seen = rays::Casters::of(d, steps, kMoments, {.seen = true, .veils = true, .only = *seen, .bytes = bytes});
   std::vector<std::uint8_t> moving(a.still.size());
   for (std::size_t i = 0; i < moving.size(); ++i) {
     moving[i] = !a.still[i];
@@ -593,7 +593,7 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   out.still = out.moves ? of(a.still) : out.all;
   if (out.moves) out.moving = of(moving);
   if (out.still)
-    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.bytes = bytes}));
+    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.veils = true, .bytes = bytes}));
   return out;
 }
 
