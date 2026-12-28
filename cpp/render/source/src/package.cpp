@@ -45,6 +45,7 @@
 #include "palladion/render/traced/traced.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/bodies.h"
+#include "palladion/render/view3d/lines_halo.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
@@ -1132,6 +1133,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   };
   const bool whole = view3d::has_lines(*description) && graph::views_of(*description, roots) == graph::Views::Two;  // no view has its lines then
   roots.lines = [&](graph::GraphBuilder& b) { return view3d::add_lines(b, *description, settings.output_width, settings.output_height, 0, whole); };
+  if (const std::uint32_t glows = view3d::halos_of(*description)) {
+    const std::uint32_t across = settings.output_width, down = settings.output_height;
+    roots.halo = [&, glows, across, down](graph::GraphBuilder& b, bool shown) { return glows >> std::uint32_t(shown) & 1 ? std::optional(view3d::add_halo(b, *description, across, down, shown)) : std::nullopt; };
+    roots.halo_asks = [&, across, down](graph::GraphBuilder& b, bool shown, graph::NodeRef halo, const graph::Input& solids) { return view3d::add_halo_asks(b, *description, across, down, shown, halo, solids); };
+  }
   roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return view3d::walk_of(*description, body, step); };
   try {
@@ -1185,7 +1191,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
           for (const auto& step : pictures.steps)
             if (step && step->drawn) data.drawn_steps.push_back(step->drawn);
       }
-      if (node.kind->id == view3d::kLines) data.lines = view3d::ViewLines::of(*description, settings.output_width, settings.output_height, 0, whole);
+      if (node.kind->id == view3d::kLines) {
+        // Of the whole shutter, for the light round them, beside the steps' own.
+        const bool all = node.params[5].u != 0;
+        auto made = view3d::ViewLines::of(*description, settings.output_width, settings.output_height, 0, all);
+        if (all && !whole) data.whole_lines = std::move(made);
+        else data.lines = std::move(made);
+      }
       if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
       if (node.kind->id == graph::kWorld2d || node.kind->id == graph::kWorld2dPlanes) data.world = world.world;
       if (node.kind->id == graph::kExprSurface && !data.expressions)

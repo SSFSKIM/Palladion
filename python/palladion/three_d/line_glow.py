@@ -1,0 +1,104 @@
+"""The glow of a line in space (`P.Glow`, `mobject/effects.py`): the engine's own, `Lines.glow` (C12).
+
+It is what a stroke's glow is in 2D, and light: what stands before the line hides it place by place, and it goes with its line, fades
+with it and is drawn on with it. What an author says of one is held by trackers below the line's node, two for its colour, encoded,
+and one for its size and strength, so each animates like any property; `tie_glow` writes how the node follows from them.
+
+A node of lines has one glow. Where a line has several, or goes from its own colour to one that is said, each further one is of a
+black copy of the line below it, which adds nothing and glows; and a line that its glow turns white has a white one over it, as a
+drawing has in 2D, so that its own colour stays its author's to animate."""
+
+from __future__ import annotations
+
+from palladion import expr as X
+from palladion.core import Lines, Tracker
+from palladion.expr import call_site
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.theme.colors import LiveColor, srgb_to_linear
+
+from .emission import _SHOWN, light
+
+_FOLLOWS = "stroke_width", "trim_start", "trim_end", "motion_blur"
+
+
+def glow_of(source, spec, share: int, fixed: tuple):
+    from palladion.mobject.effects import _WHITE, Cast, _values
+
+    if spec is not None and spec.mix != "srgb":
+        raise DiagnosticError("SOLID_INVALID", f"a glow that mixes in {spec.mix!r}, on a line in space: it is light there, and lights add "
+                              "as they do", *call_site(), fix="Leave mix= out; strength= and size= make it brighter and wider.")
+    held = [Tracker(label="glow") for _ in range(1 if share == _WHITE else 3)]
+    for t in held:
+        t.casts = "glow"
+    source.add(*held)
+    cast = Cast("glow", tuple(held[1:2]), held[0], held[2] if share != _WHITE else None, share, fixed)
+    for n, prop, v in _values(cast, spec):
+        setattr(n, prop, (v[0], 0.0) if n is cast.lengths else v)
+    return cast
+
+
+def _own(node) -> tuple:
+    return tuple(node.read("stroke_color" if node.domain == _SHOWN else "emission", k) for k in range(3))
+
+
+def _said(node, cast) -> tuple:
+    """The colour that `cast` states, as the line's own is said: of a light as bright as that is."""
+    enc = LiveColor((*(cast.draws[0].read("value", k) for k in range(2)), cast.offset.read("value", 0)))
+    if node.domain == _SHOWN:
+        return tuple(enc)
+    strength = light(node)[1]
+    return tuple(c * strength for c in srgb_to_linear(enc))
+
+
+def _like(node, line, covers: bool) -> None:
+    """Has `line`, below `node`, be where that is and as much of it."""
+    line.table, line.by, line.site = node.table, dict(node.by), node.site
+    for name in ("dots", "closed", "width_in", "cap", "most_smear", "domain", "smears"):
+        setattr(line, name, getattr(node, name))
+    line.covers = covers
+    for name in _FOLLOWS:
+        setattr(line, name, node.read(name))
+    setattr(line, "stroke_color" if node.domain == _SHOWN else "emission", (0.0, 0.0, 0.0))
+
+
+def _shine(node, cast, colour) -> None:
+    node.glow = fb.LineGlow.Own if colour is None else fb.LineGlow.Stated
+    if colour is not None:
+        node.glow_color = colour
+    node.glow_size, node.glow_strength = cast.lengths.read("value", 0), cast.lengths.read("value", 1)
+
+
+def tie_glow(h, casts) -> None:
+    """Writes how the glow of `h` follows from its numbers and from the line."""
+    from palladion.mobject.effects import _WHITE
+
+    node, white = h.node, next((c for c in casts if c.share == _WHITE), None)
+    first, *more = sorted((c for c in casts if c.share != _WHITE), key=lambda c: c.fixed[0]) or [None]  # one in its own colour first
+    node.glow = fb.LineGlow.None_
+    if first is not None:
+        _shine(node, first, _said(node, first) if first.fixed[0] else None)
+    beside = [n for n in node.children if isinstance(n, Lines) and n.casts == "glow"]
+    count = len(more) + (white is not None)
+    for n in beside[count:]:
+        node.children.remove(n)
+        n.parent = None
+    while len(beside) < count:
+        beside.append(Lines(node.table, place=node.by["place"], type_name="Glow"))
+        beside[-1].casts = "glow"
+        node.add(beside[-1])
+    for n, cast in zip(beside, more, strict=False):
+        _like(node, n, covers=False)
+        _shine(n, cast, _said(node, cast) if cast.fixed[0] else _own(node))
+    if white is None:
+        return
+    over, much = beside[count - 1], X.minimum(X.maximum(white.lengths.read("value", 1), 0.0), 1.0)
+    over.glow = fb.LineGlow.None_
+    if node.domain == _SHOWN:
+        _like(node, over, covers=node.covers)
+        over.stroke_color, over.stroke_opacity = (1.0, 1.0, 1.0), node.read("stroke_opacity") * much
+    else:  # as a solid that glows (`air.tie_glow`): what it adds to the line's own light
+        from .air import _HOT
+
+        _like(node, over, covers=False)
+        over.emission = tuple(much * (_HOT[0] * c + _HOT[1]) for c in _own(node))

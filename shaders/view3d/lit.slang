@@ -164,12 +164,13 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
 // draw that the first of them sees, one more than its number: 0 where there is none.
 #ifdef VIEW_AIR
 static float litAlong[4];  // and how far along the view each sample's surface lies: 0 where there is none
+static uint litTriangle[4];  // of the frame, and one; 0: none
 #endif
 void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4], out uint draw) {
     Lit* lit = litOf(shaded);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) colour[s] = float4(background, 0.0);
 #ifdef VIEW_AIR
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) litAlong[s] = 0.0;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) litAlong[s] = 0.0, litTriangle[s] = 0u;
 #endif
     draw = 0u;
     const Surfaces surfaces = lit->surfaces;
@@ -200,7 +201,7 @@ void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4],
                 colour[s] = c;
 #endif
 #ifdef VIEW_AIR
-                litAlong[s] = f.depth;
+                litAlong[s] = f.depth, litTriangle[s] = f.triangle;
 #endif
             }
         if ((f.samples & 1u) != 0u) draw = drawOf(shaded, f.triangle) + 1u;

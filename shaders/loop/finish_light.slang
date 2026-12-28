@@ -401,7 +401,7 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
                     if ((gLight.flags & GLASS_DISPLAY) != 0u) shown = gLight.glassDisplay.Load(int3(on, 0)).xyz;
                     lines.front = { behind * float4(shown, lit.w), behind * lit.xyz };
                 }
-                if (cards) {
+                if (cards && lines.lines) {
                     const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, float2(xy), 1.0 / awayOf(lines)).w;
                     [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].sent = sent;
                 }

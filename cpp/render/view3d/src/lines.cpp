@@ -75,8 +75,9 @@ M34 looked_at(const M34& view, double unit) {
   return m;
 }
 
-const ViewLines& lines_of(const void* frame) {
-  const auto& l = regions::FrameContext::from(frame).producers.lines;
+const ViewLines& lines_of(const void* frame, const Node& n) {
+  const auto& all = regions::FrameContext::from(frame).producers;
+  const auto& l = n.params[5].u && all.whole_lines ? all.whole_lines : all.lines;  // the last says whether it is of the whole shutter
   if (!l) throw std::invalid_argument("the frame context holds no lines (view3d::ViewLines)");
   return *l;
 }
@@ -152,7 +153,7 @@ Fragment plan(const NodeShape& node) {
 Sizes sizes(const SizeContext& c) {
   Sizes s;
   try {
-    const ViewLines& all = lines_of(c.frame);
+    const ViewLines& all = lines_of(c.frame, *c.nodes.front());
     if (const Bytes most = all.bytes(); c.slot_bytes_limit && most > c.slot_bytes_limit)
       s.error = "engine.lines: the lines need " + std::to_string(most) + " bytes as one buffer; the device binds at most " + std::to_string(c.slot_bytes_limit);
     if (c.nodes.front()->inputs[0].size() != all.works.size()) s.error = "engine.lines: the frame's rows are not the node's inputs";
@@ -171,7 +172,7 @@ Sizes sizes(const SizeContext& c) {
 }
 
 void upload(const CpuContext& c) {
-  const ViewLines& all = lines_of(c.frame);
+  const ViewLines& all = lines_of(c.frame, *c.nodes.front());
   std::byte* to = c.stream[Input].data();
   const auto put = [&](const void* from, std::size_t bytes) { std::memcpy(to, from, bytes), to += bytes; };
   put(&all.head, sizeof all.head);
@@ -182,7 +183,7 @@ void upload(const CpuContext& c) {
 }
 
 void record(RecordContext& c) {
-  const ViewLines& all = lines_of(c.frame);
+  const ViewLines& all = lines_of(c.frame, *c.nodes.front());
   const U pass = c.template_index;
   const bool sorts = pass >= Lie;
   if (sorts && !(pass < Count ? all.head.lies : all.head.ordered)) {  // the last writes the product, and there is no order to put there
@@ -311,11 +312,16 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     a.shown = l.domain == schema::RadiometricDomain::DisplayReferred;
     a.flags = (l.dots ? abi::kLineDots : 0) | (l.closed ? abi::kLineClosed : 0) | (l.covers ? abi::kLineCovers : 0) | (l.in_space ? abi::kLineSpace : 0) |
               (l.color_encoded ? abi::kLineEncoded : 0) | (l.color_width == 4 ? abi::kLineAlpha : 0) | (whole && scene::rows_come_or_go(l) ? abi::kLineComes : 0) | U(l.cap) << abi::kLineCapFrom;
-    (a.shown ? out->shown : out->light) = true;
+    if (!l.covers && l.color[0] == 0 && l.color[1] == 0 && l.color[2] == 0) a.flags |= abi::kLineDark;  // drawn for the light round it alone (lines_halo.h)
+    else (a.shown ? out->shown : out->light) = true;
     for (std::size_t c = 0; c < 3; ++c) a.color[c] = float(l.color[c] * (a.shown ? 1. : exposure));  // as it is stated: the row's comes to it first
     a.color[3] = l.opacity;
     a.width = l.in_space ? l.width : float(double(l.width) / d.view->frame_size[1] * own);
     a.most = l.most_smear, a.blur = l.blur;
+    if (l.glow != schema::LineGlow::None) {
+      a.glows = U(l.glow), a.glow_size = l.in_space ? l.glow_size : float(double(l.glow_size) / d.view->frame_size[1] * own), a.glow[3] = l.glow_strength;
+      for (std::size_t c = 0; c < 3; ++c) a.glow[c] = float(l.glow_color[c] * (a.shown ? 1. : exposure));
+    }
     for (U k = 0; k < steps; ++k) {
       const scene::Pose& p = at_step(l.pose, k);
       M34 model = of_columns(p.turn);
@@ -368,6 +374,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
 }
 
 NodeRef add_lines(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin, bool whole) {
+  whole = whole && scene::scene3_steps(d) > 1;  // else its one step has all of it
   std::vector<graph::Input> rows;
   for (const auto& w : ViewLines::of(d, width, height, margin, whole)->works) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
   return b.add(kLines, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::u32(margin), Value::u32(whole)}, {rows});
@@ -424,7 +431,7 @@ void register_lines(Registry& r) {
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, entry});
   i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front()); };
   i.exec.sizes = sizes;
-  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{lines_of(c.frame).bytes()}}; };
+  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{lines_of(c.frame, *c.nodes.front()).bytes()}}; };
   i.exec.cpu = upload;
   i.exec.record = record;
   std::string error;

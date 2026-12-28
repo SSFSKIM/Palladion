@@ -10,12 +10,20 @@ bool linedShown(uint which) { return which == 1u; }
 static const uint LINED_PARALLEL = 1u, LINED_CARDS = 2u;  // lines of sight are parallel; there are cards that are read as pictures
 struct LinedRef {  // cpp's lines_tiles.h
     DescriptorHandle<Texture2D<float4>> light[kLined * LINE_PARTS], more[kLined];
-    uint pictures, flags;  // a bit for each that there is; LINED_…
+    DescriptorHandle<Texture2D<float4>> glow[2];  // the light round those that glow (lines_glow.slang): of the lines that are light, and of those that are shown
+    uint pictures, flags;  // a bit for each that there is, and from LINED_GLOWS on for each of the last two; LINED_…
 };
+static const uint LINED_GLOWS = 8u;
 // What a pixel has of each of them; and how much of it lies behind what is transparent there.
 // What the pixel shows of what lies before them, for that they hide nothing of: light, shown and lit (compose_step.slang's O, W and S).
 struct LinedFront { float4 ow; float3 s; };
-struct LinedHere { LineSpot of[kLined]; float behind[kLined]; LinedFront front; bool any; };
+struct LinedHere {
+    LineSpot of[kLined];
+    float behind[kLined];
+    LinedFront front;
+    float3 glow[2];
+    bool lines, any;  // whether it has some of a line; and that or light round one
+};
 // How far away they are there, all in all.
 float awayOf(LinedHere here) {
     float2 sum = float2(0.0);
@@ -55,11 +63,19 @@ bool lineSpot(LinedRef* seen, uint which, int2 p, float2 during, out LineSpot o,
 }
 LinedHere linedAt(LinedRef* seen, int2 p, float2 during) {
     LinedHere to;
-    to.any = false, to.front = { float4(0.0), float3(0.0) };
-    [ForceUnroll] for (uint which = 0; which < kLined; ++which) to.any = lineSpot(seen, which, p, during, to.of[which], to.behind[which]) || to.any;
+    to.lines = false, to.front = { float4(0.0), float3(0.0) };
+    [ForceUnroll] for (uint which = 0; which < kLined; ++which) to.lines = lineSpot(seen, which, p, during, to.of[which], to.behind[which]) || to.lines;
+    to.any = to.lines;
+    [ForceUnroll] for (uint which = 0; which < 2u; ++which) {
+        to.glow[which] = float3(0.0);
+        if ((seen->pictures >> (LINED_GLOWS + which) & 1u) == 0u) continue;
+        to.glow[which] = seen->glow[which].Load(int3(p, 0)).rgb;
+        to.any = to.any || any(to.glow[which] > 0.0);
+    }
     return to;
 }
-// All over an O, W, S and C, the farthest first; returns how much of what is behind them they leave. What lies before them is taken off for that.
+// All over an O, W, S and C, the farthest first, and the light round them under them all; returns how much of what is behind them they leave. What lies before them
+// is taken off for that.
 float linesLaid(LinedHere all_, inout float3 O, inout float W, inout float3 S, inout float C) {
     float left = 1.0;
     const float4 front = clamp(all_.front.ow, float4(0.0), max(float4(O, W), 0.0));
@@ -67,6 +83,12 @@ float linesLaid(LinedHere all_, inout float3 O, inout float W, inout float3 S, i
     const float own = lightLuminance(frontS);
     O -= front.xyz, W -= front.w, S -= frontS;
     if (C > 0.0) C = max(C - own * (W + front.w) - lightLuminance(S) * front.w, 0.0);  // which goes by both together
+    [ForceUnroll] for (uint which = 0; which < 2u; ++which) {
+        if (all(all_.glow[which] <= 0.0)) continue;
+        LineSpot l = (LineSpot)0;
+        l.light = all_.glow[which], l.sent = l.area = l.much = l.high = l.away = 1.0;
+        lineLaid(which, l, 1.0, { float3(0), 0.0, 0.0, l.light }, O, W, S, C);
+    }
     [loop] for (uint k = 0; k < kLined; ++k) {
         uint far = 0u;
         float most = 0.0;

@@ -4448,7 +4448,16 @@ std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {
   l.opacity = f32(clamp01(n.opacity) * (drawn ? clamp01(n[P::StrokeOpacity][0]) : 1));
   l.width = f32(stroke_width(at(s0, i), Reader::W9));
   l.covers = said.covers;
-  if (!(l.opacity > 0) || !(l.width > 0) || (!l.covers && l.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
+  if (!(l.opacity > 0) || !(l.width > 0)) return std::nullopt;  // a NaN shows nothing
+  if (said.glow != S::LineGlow::None) {
+    const auto& glow = n[P::GlowColor];
+    const bool stated = said.glow == S::LineGlow::Stated;
+    for (std::size_t c = 0; stated && c < 3; ++c) l.glow_color[c] = drawn ? decoded(glow[c]) : std::max(f32(glow[c]), 0.f);
+    l.glow = said.glow, l.glow_size = f32(n[P::GlowSize][0]), l.glow_strength = f32(n[P::GlowStrength][0]);
+    if ((stated && no_colour(glow)) || !(l.glow_size > 0) || !(l.glow_strength > 0) || (stated ? l.glow_color : l.color) == Vec3{})
+      l.glow = S::LineGlow::None, l.glow_color = {}, l.glow_size = l.glow_strength = 0;
+  }
+  if (!l.covers && l.color == Vec3{} && l.glow == S::LineGlow::None) return std::nullopt;
   l.values = said.values, l.origin = said.origin, l.rows = said.rows;
   l.color_width = said.color_width, l.color_encoded = said.color_encoded;
   l.dots = said.dots, l.closed = said.closed, l.in_space = said.in_space, l.cap = said.cap;
