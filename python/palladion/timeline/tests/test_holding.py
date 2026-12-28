@@ -631,3 +631,23 @@ def test_what_goes_along_with_a_group_that_is_matched_goes_the_way_of_all_of_it(
     far = b.get_center() - a.get_center()
     s.play(P.TransformMatchingShapes(a, b), run_time=.4)
     assert np.allclose(last(cup), far + UP) and np.allclose(film(s, "cup")[-1], far + UP, atol=1e-6)
+
+
+@pytest.mark.parametrize("kind", [R, P.Transform])
+@pytest.mark.parametrize("far", [(0, 0, 0), (2, 1, 0)])
+@pytest.mark.parametrize("which", ["all", 0])
+def test_what_goes_along_with_what_goes_as_one_shape_goes_the_way_of_the_whole(kind, far, which, film) -> None:
+    """Of a part too, for there are no parts on the way; and where the two stand at one place it stays."""
+    s, cup = P.Scene(fps=10), square("cup", 0, 1)
+    a, b = P.VGroup(square("a"), P.Circle(.2).shift(RIGHT)), P.VGroup(P.Circle(.2), square("b", 1)).shift(far)
+    b[1].shift(.4 * UP)  # so that the first part goes another way than the whole
+    s.add(a, cup)
+    cup.attach_to(a if which == "all" else a[0])
+    to = b.get_center() - a.get_center() + UP
+    s.play(kind(a, b, as_one=True), run_time=.4)
+    if kind is R:
+        assert np.allclose(last(cup), to, atol=1e-6)
+    else:  # the parts it had are none any more, and nothing is read by one
+        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+            last(cup)
+    assert np.allclose(film(s, "cup")[-1], to, atol=1e-6)

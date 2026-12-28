@@ -14,6 +14,9 @@ import palladion.shader;
 #define MATERIAL_OF lit  // what has the three words of Lit that say where the records of a package's materials are
 #endif
 
+#ifdef VIEW_LAYERS
+static Layers sHeld;  // what lies over the surface whose Scattering scatteringOf gave last
+#endif
 struct ArrivesAt : IArriving {
     Lit* lit;
     Surface at;
@@ -26,6 +29,14 @@ struct ArrivesAt : IArriving {
         return shareAt(lit, lamp, p, at);
     }
     float3 thrown(Lit* lit) { return thrownIn(lit->thrown, p, at); }
+    bool own(out float3 normal) {
+        normal = at.normal;
+#ifdef VIEW_LAYERS
+        return leans || any(sHeld.coatNormal != at.normal);
+#else
+        return leans;
+#endif
+    }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
     float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
@@ -38,9 +49,6 @@ static uint sPair;
 static uint sTurn;
 #endif
 
-#ifdef VIEW_LAYERS
-static Layers sHeld;  // what lies over the surface whose Scattering scatteringOf gave last
-#endif
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour,
 // nor of one whose shader has said its picture, `alone`: that is d.emission, light or, with a w of 0, as it is shown.
