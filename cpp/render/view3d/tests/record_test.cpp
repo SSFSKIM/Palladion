@@ -1823,8 +1823,9 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       // One draw for all that is opaque, one for what is translucent and one for the glyphs, however many meshes there
       // are; the triangles are the chunks', with those that a draw's last one lacks.
       const auto& data = *frame->producers.view;
-      const std::uint64_t triangles = 2 * view.glyphs.size() + (std::uint64_t(data.triangle_ids().chunks) << data.triangle_ids().bits);
-      EXPECT_EQ(attempt.view_draws, ((data.opaque().count != 0) + (data.translucent().count != 0) + !view.glyphs.empty()) * (8 - prefix));
+      // What is opaque is looked at once more, to see which of the draws that touch is in front.
+      const std::uint64_t triangles = 2 * view.glyphs.size() + ((std::uint64_t(data.triangle_ids().chunks) + data.opaque().count) << data.triangle_ids().bits);
+      EXPECT_EQ(attempt.view_draws, (2 * (data.opaque().count != 0) + (data.translucent().count != 0) + !view.glyphs.empty()) * (8 - prefix));
       EXPECT_EQ(attempt.view_triangles, triangles * (8 - prefix));
       if (fault == Fault::Queue && tight)
         std::cout << gpu::className(cls) << (restart ? " recycle" : " store") << " cut=" << failed_step

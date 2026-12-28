@@ -55,6 +55,7 @@ float tileCentreDepth(float4 clip, float2 slope, int2 p) {
 // validation abort the process inside MetalTools (a nil inserted while decoding a report, K6.b
 // report), though it touches no memory; inlined, by fsTileCard's flatten, it does not.
 float tileSampleDepth(float centre, float2 slope, uint s) { return sampleDepthAt(centre, slope, s); }
+export float tileTouching(float centre, float2 slope) { return touching(centre, slope); }
 
 // A translucent fragment as the build stores it: (key, colour rg, colour ba), the colour
 // premultiplied (display-linear, or pre-exposed radiance) as four halves. One export per light count

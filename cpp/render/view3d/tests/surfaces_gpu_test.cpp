@@ -263,6 +263,7 @@ struct Oracle {
     V at{}, flat{}, normal{};
     bool behind = false;    // seen from the side that its normals leave
     double inside = 0;      // px to the nearest edge of the triangle
+    double touch = 0;       // how far off another surface still touches it (tier1_depth.slang)
   };
   U width, height;
   std::vector<std::array<Hit, 4>> pixels;
@@ -330,14 +331,20 @@ struct Oracle {
               double sum = 0;
               for (int c = 0; c < 3; ++c) b[c] /= clip[c][2], sum += b[c];
               for (double& each : b) each /= sum;
+              double along = 0, down = 0;  // what 1/w changes by over a pixel
+              for (int c = 0; c < 3; ++c) {
+                const int i = (c + 1) % 3, j = (c + 2) % 3;
+                along -= (y[j] - y[i]) / area / clip[c][2], down += (x[j] - x[i]) / area / clip[c][2];
+              }
               Hit hit;
               hit.w = 1 / sum, hit.draw = int(draw), hit.triangle = t / 3, hit.flat = flat, hit.inside = inside, hit.behind = front == ((r.meta[1] & 1) != 0);
+              hit.touch = hit.w * hit.w * (std::abs(along) + std::abs(down)) / 256;
               hit.at = world[0] * b[0] + world[1] * b[1] + world[2] * b[2];
               hit.normal = unit(n[0] * b[0] + n[1] * b[1] + n[2] * b[2]) * (front == ((r.meta[1] & 1) != 0) ? -1. : 1.);
               Hit& have = pixels[std::size_t(py) * w + px][s];
               if (nearest && (*nearest)[std::size_t(py) * w + px] == draw + 1) continue;
-              if (hit.w <= have.w) hit.second = have.w, have = hit;
-              else have.second = std::min(have.second, hit.w);
+              if (hit.w <= have.w) hit.second = have.w - have.touch, have = hit;
+              else have.second = std::min(have.second, hit.w - hit.touch);
             }
       }
     }
@@ -355,7 +362,7 @@ struct Oracle {
   // Whether the raster may see something else at a sample than this did: an edge or another surface is that near.
   static bool close(const Hit& h) {
     if (h.w > 1e299) return false;
-    return h.inside < .02 || h.second - h.w < 1e-4 * h.w;
+    return h.inside < .02 || h.second - h.w < 1e-4 * h.w + h.touch;
   }
 };
 

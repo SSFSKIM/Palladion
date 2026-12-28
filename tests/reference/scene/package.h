@@ -22,6 +22,8 @@ struct Reading {
   /// Of the formula surfaces: how far their triangles lie from them at the most, in pixels; and how many there are.
   double departure = 0;
   std::size_t formulas = 0;
+  /// Of each of Choices::hidden, how many surfaces it hid.
+  std::map<std::string, std::size_t> hidden;
   /// The 2D over the view, or none; the same one as an instant before that shows the same.
   std::shared_ptr<const Over> overlay;
   /// And with Choices::finished what of it is fixed to the frame, over the finished picture.
@@ -34,6 +36,9 @@ struct Reading {
   double traced_departure = 0;
   /// With Choices::all_light, the fills that the author stated, which are left out.
   std::vector<std::string> stated_fills;
+  /// Whether the package says how much of what surfaces send on there is (World::surfaces_send), by an automatic fill. One without may
+  /// be a scene that says nothing of it, which is 1, or one whose author wants none: only its script can tell.
+  bool says_what_surfaces_send = false;
   /// The surfaces, by World::bodies' node, that shut in the camera at this instant: in a frame at one of whose instants one does so
   /// it is seen from both sides at all of them (seen_within).
   std::set<std::uint32_t> around_the_eye;
@@ -59,6 +64,7 @@ struct Choices {
   int mirror_steps = 0;     // World::steps
   Primaries primaries = Primaries::Rec2020;  // World::primaries
   bool all_light = false;   // World::all_light: no fill, and a sky sends nothing on
+  std::optional<double> surfaces_send;  // World::surfaces_send, in place of the package's
   bool grid = false;        // a formula as the triangles its u_samples by v_samples make, not as itself
   int finer = 1;            // a formula's triangles this many times closer together than they need be
   // What the frame is drawn at: how fine a formula's triangles must be.
@@ -73,6 +79,8 @@ struct Choices {
   std::optional<std::array<std::int64_t, 2>> shutter;
   /// Kinds that are neither drawn nor looked into, only named: may_leave_out's.
   std::set<std::string> leave_out;
+  /// Surfaces that are not there for anything, to see what is theirs: by name, or shader:TYPE for those that wear such a shader.
+  std::set<std::string> hidden;
   /// Each drawing of a card as a sheet by itself, lit alone and laid on those below it as light, as engines did until
   /// c12/card-pictures.
   bool card_paths = false;

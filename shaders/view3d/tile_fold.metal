@@ -8,6 +8,8 @@ struct TileSample {
 constant uint kMostLayers = 4096u;  // tier1_list.slang's kMaxWalk
 constant uint kLocal = 16u;         // ordered in registers: a larger array makes every pixel slower, with few layers too
 constant uint kNoFront = 0xffffffffu;
+constant uint kNodeBits = 26u, kNodeMask = (1u << kNodeBits) - 1u;  // tile_draw.metal's
+static inline float nearOf(uint word) { return exp2(-0.5f * float(word >> kNodeBits)); }
 
 // {depth, key, colour rg, colour ba}, as tier1_list.slang's inFront orders them.
 static inline bool tileBefore(uint4 a, uint4 b) {
@@ -28,8 +30,9 @@ struct TileNodes {
         device uint* n = node(at);
         return uint4(n[1], n[2], n[3], n[4]);
     }
-    uint next(uint at) const { return node(at)[0]; }
-    void link(uint at, uint to) const { node(at)[0] = to; }
+    uint next(uint at) const { return node(at)[0] & kNodeMask; }
+    float near(uint at) const { return nearOf(node(at)[0]); }
+    void link(uint at, uint to) const { node(at)[0] = (node(at)[0] & ~kNodeMask) | to; }
 };
 
 // Two lists in order made one. A node belongs to one sample, and this kernel is the last to read it.
@@ -89,6 +92,14 @@ static uint tileOrdered(uint count, thread uint& head, TileNodes nodes) {
     return all;
 }
 
+// Of layers that touch, the later draw is in front: tier1_held.slang's, for a list that nothing in the air is a part of.
+constant uint kHeld = 4u;
+struct TileHeld {
+    uint4 all[kHeld];
+    float end;
+    uint count;
+};
+
 // A sample's layers from the nearest on, under one another.
 static void tileLayers(TileSample s, TileNodes nodes, thread float4& ow, thread float4& st, thread uint& front,
                        KernelContext_0 thread* kernelContext) {
@@ -98,31 +109,50 @@ static void tileLayers(TileSample s, TileNodes nodes, thread float4& ow, thread 
         tileUnder_0(s.first, &ow, &st, &front, kernelContext);
         return;
     }
-    uint head = s.header.w, far = 0u;
+    uint head = s.header.w & kNodeMask, far = 0u;
     if (count > kLocal) far = tileOrdered(count - kLocal, head, nodes);
     uint4 near[kLocal];
+    float touch[kLocal];
     uint n = 1u;
-    near[0] = s.first;
+    near[0] = s.first, touch[0] = nearOf(s.header.w);
     for (; head != 0u && n < kLocal; head = nodes.next(head), ++n) {
         const uint4 l = nodes.layer(head);
         uint j = n;
-        for (; j > 0u && tileBefore(l, near[j - 1u]); --j) near[j] = near[j - 1u];
-        near[j] = l;
+        for (; j > 0u && tileBefore(l, near[j - 1u]); --j) near[j] = near[j - 1u], touch[j] = touch[j - 1u];
+        near[j] = l, touch[j] = nodes.near(head);
     }
     uint4 last = uint4(0u);
+    TileHeld held;
+    held.count = 0u, held.end = 0.0f;
     uint k = 0u;
-    for (uint i = 0u; i < count && (k < n || far != 0u); ++i) {
+    for (uint i = 0u; i <= count; ++i) {
+        const bool more = i < count && (k < n || far != 0u);
         uint4 l = k < n ? near[k] : uint4(0u);
+        float reach = k < n ? touch[k] : 0.0f;
         bool stored = false;
         if (far != 0u) {
             const uint4 f = nodes.layer(far);
-            if (k == n || tileBefore(f, l)) l = f, stored = true;
+            if (k == n || tileBefore(f, l)) l = f, stored = true, reach = nodes.near(far);
         }
         if (stored) far = nodes.next(far);
         else ++k;
-        if (i != 0u && tileSame(l, last)) continue;
-        tileUnder_0(l, &ow, &st, &front, kernelContext);
+        if (more && i != 0u && tileSame(l, last)) continue;
         last = l;
+        const float z = as_type<float>(l.x);
+        const uint gone = !more || (held.count != 0u && z < held.end) ? held.count : held.count == kHeld ? 1u : 0u;
+        for (uint h = 0u; h < gone; ++h) tileUnder_0(held.all[h], &ow, &st, &front, kernelContext);
+        if (!more) break;
+        if (gone == held.count) {
+            held.all[0] = l, held.end = z - reach, held.count = 1u;
+            continue;
+        }
+        if (gone != 0u) {
+            for (uint h = 1u; h < kHeld; ++h) held.all[h - 1u] = held.all[h];
+            --held.count;
+        }
+        uint to = held.count++;
+        for (; to > 0u && (held.all[to - 1u].y >> 16) < (l.y >> 16); --to) held.all[to] = held.all[to - 1u];
+        held.all[to] = l;
     }
 }
 

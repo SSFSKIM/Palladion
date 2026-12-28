@@ -2,6 +2,7 @@
 // whom it has its light.
 import palladion.gpu.bump;
 #include "palladion/msaa.slang"
+#include "tier1_depth.slang"
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded
@@ -16,7 +17,7 @@ float ocioTableAt(uint i) { return 0.0; }
 #include "edges_plane.slang"
 
 static const float kTie = 0.02;   // and what is nearer to each other than this share of one is in front as the raster has it
-static const float kSame = 1e-5;  // nearer than this share of its depth it is in one plane, where the later drawn is in front
+static const float kSame = 1e-5;  // two triangles of one draw that are nearer than this share of their depth are in one plane, where the later is in front
 static const uint kMany = 64u;     // a pixel with more triangles than this stays as the samples have it
 static const uint kFew = 4u;       // fewer places than this of what a sample sees, which has a quarter of them mostly, are no measure of it where a triangle is missing
 static const uint kNone = ~0u;    // the draw of what lies behind all
@@ -121,7 +122,7 @@ void add(inout Laid a, Piece t, uint2 at, Own own) {
         uint by = 0u;
         if (max(abs(low), abs(high)) < kTie * side && a.e[j].draw != t.draw) by = shown(own, t.draw, a.e[j].draw, both);
         if (by == 1u || by == 2u) nearer = by == 1u ? ~0u : 0u;
-        else if (max(abs(low), abs(high)) < kSame * zm) nearer = t.id > a.e[j].id ? ~0u : 0u;
+        else if (max(abs(low), abs(high)) <= (a.e[j].draw == t.draw ? kSame * zm : min(touching(zm, t.z.xy), touching(zm, a.e[j].z.xy)))) nearer = t.id > a.e[j].id ? ~0u : 0u;
         else if (low > 0.0) nearer = ~0u;
         else if (high < 0.0) nearer = 0u;
         else {

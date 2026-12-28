@@ -288,6 +288,20 @@ std::shared_ptr<const eval::SampledTable> slopes_of(const eval::SampledTable& t)
 
 }  // namespace
 
+TakesOf takes_of(const eval::Graph& graph, std::span<const std::uint32_t> outputs) {
+  TakesOf out;
+  std::vector<char> reached(graph.nodes.size());
+  for (const std::uint32_t o : outputs) reached[o] = 1;
+  for (std::size_t i = graph.nodes.size(); i-- > 0;) {
+    if (!reached[i]) continue;
+    const eval::ExprNode& n = graph.nodes[i];
+    if (n.op == Op::Read) out.reads.insert(n.index);
+    out.time |= n.op == Op::Time;
+    for (const std::uint32_t o : n.operands()) reached[o] = 1;
+  }
+  return out;
+}
+
 std::uint32_t put_mean(eval::Graph& graph, std::uint32_t& next, const eval::FieldReading& reading, std::span<const std::uint32_t> place, std::uint32_t width) {
   return Means{graph, next}.of(reading, place, width);
 }

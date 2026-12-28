@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -97,3 +98,16 @@ def test_what_an_act_does_not_take_is_said() -> None:
     for odd in (P.Dot(), P.ComplexValueTracker(1j)):
         with pytest.raises(TypeError, match="an act is of a P.Rig, .* or of a P.ValueTracker, not of a"):
             P.Act(odd, {.3: 1})
+
+
+def test_a_way_that_begins_later_than_said_is_told() -> None:
+    from palladion.rig.acting import HurriedWarning
+
+    g = girl()
+    with pytest.warns(HurriedWarning, match=r"the pose at 3 s is to begin at 1 s, while 'head' is still on the way to the pose at 2 s. So it begins there and takes 1 s, not 2") as told:
+        P.Act(g, {2.0: {"head": .3}, (1.0, 3.0): {"head": -.2, "right shoulder": .4}})
+    assert len(told) == 1 and told[0].filename == __file__
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        P.Act(g, {2.0: {"head": .3}, (2.0, 3.0): {"head": -.2}})
+        P.Act(g, {2.0: {"head": .3}, (1.0, 3.0): {"right shoulder": .4}})  # another part has time

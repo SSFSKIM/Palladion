@@ -73,11 +73,11 @@ struct Split {
 };
 constexpr Bytes kFewestNodes = 1024;
 // What the nodes of one band may take. A Mac's largest buffer is half its memory or more, which a frame alone would fill.
-constexpr Bytes kMostNodeBytes = Bytes(1) << 30;
+constexpr Bytes kMostNodeBytes = Bytes(1) << 30;  // a node's number has 26 bits (tile_draw.metal)
 
 enum Slot : U { Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback, Meshes, Header, First, Depth, Nodes };
 enum Use : U { StepUse, DrawsUse, GlyphsUse, CurvesUse, WordsUse, CountersUse, NodesUse, HeaderUse, FirstUse, DepthUse, MeshesUse, OutputUse, More };
-enum Pipelines : U { Solid, SolidCut, SolidFacing, Layer, CardLayer, Fold, kPipelines };
+enum Pipelines : U { Solid, SolidCut, SolidFacing, Layer, CardLayer, Fold, SolidAgain, SolidCutAgain, SolidFacingAgain, kPipelines };
 enum Capacity : U { NodeRecords, EdgeRecords };
 
 Fragment plan(const NodeShape& view, ViewStorage storage) {
@@ -258,9 +258,10 @@ void record(RecordContext& c) {
   const bool lamps = lit_step::whole(f);
   if (mesh_triangles(f)) {
     if (!parts::push_table(c, *e, push, f, surfaces, k)) return;
-    const auto solid = images_step::of_draws(c.pipelines, lamps, Solid, SolidCut, SolidFacing), layer = images_step::of_draws(c.pipelines, lamps, Layer, Layer, Layer);
-    parts::draw_ranges(*e, solid, push, f, f.opaque());
-    parts::draw_copies(c, *e, solid, push, f, true, surfaces);
+    const auto solid = images_step::of_draws(c.pipelines, lamps, Solid, SolidCut, SolidFacing, SolidAgain, SolidFacingAgain), layer = images_step::of_draws(c.pipelines, lamps, Layer, Layer, Layer);
+    const auto draw = [&](const raster_step::Faces& with) { parts::draw_ranges(*e, with, push, f, f.opaque()), parts::draw_copies(c, *e, with, push, f, true, surfaces); };
+    draw(solid);
+    if (parts::draws_twice(f)) draw(solid.again);
     parts::draw_ranges(*e, layer, push, f, f.translucent());
     parts::draw_copies(c, *e, layer, push, f, false, surfaces);
   }
@@ -331,6 +332,7 @@ Implementation member(const Implementation& like, ViewStorage storage) {
                  pipeline("vsMesh", "fsTileLayer", false),
                  pipeline("vsTileCard", "fsTileCard", false),
                  gpu::TilePipelineDesc{fold, "tkTileFold", {gpu::Format::RGBA32Uint, gpu::Format::RGBA32Uint}, 4, "view3d.tile.fold"}};
+  for (const U of : {Solid, SolidCut, SolidFacing}) x.pipelines.push_back(raster_step::touching(std::get<gpu::RenderPipelineDesc>(x.pipelines[of])));
   x.plan = [storage](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front(), storage); };
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, 0, 0, parts::edge_records(c, EdgeRecords) * 64}, {0}}; };
   x.fits = fits;

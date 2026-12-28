@@ -137,14 +137,16 @@ Pipelines of_frame(const graph::RecordContext& c, bool images) {
   return c.pipelines.subspan(images ? own : 0, own);
 }
 
-raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cut) {
+raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cut, std::size_t again) {
   const std::size_t own = all.size() / 2;
-  return {all[whole], all[own + cut], all[own + whole]};
+  const auto of = [&](std::size_t plain, std::size_t holes) { return raster_step::Faces{all[plain], all[own + holes], all[own + plain]}; };
+  return {of(whole, cut), again ? of(again, again + 1) : raster_step::Faces{}};
 }
-raster_step::Pipelines of_draws(Pipelines all, bool lamps, std::size_t whole, std::size_t cut, std::size_t facing) {
+raster_step::Pipelines of_draws(Pipelines all, bool lamps, std::size_t whole, std::size_t cut, std::size_t facing, std::size_t again, std::size_t again_facing) {
   const std::size_t own = all.size() / 2, from = lamps ? own / 2 : 0;
-  auto out = of_draws(all, from + whole, from + cut);
+  auto out = of_draws(all, from + whole, from + cut, again ? from + again : 0);
   out.facing = all[from + facing], out.facing_images = all[own + from + facing];
+  if (again) out.again.facing = all[from + again_facing], out.again.facing_images = all[own + from + again_facing];
   return out;
 }
 

@@ -273,3 +273,7 @@ void layerOn(inout Acc acc, Frag f) {
 #endif
     under(acc, f);
 }
+#if defined(VIEW_AIR) && defined(VIEW_IDS)
+#define FOLLOWS(f) ((f).id >> 16 == viewAir()->own)  // what the air hides of a fragment, behind it (see_through.slang)
+#endif
+#include "tier1_held.slang"

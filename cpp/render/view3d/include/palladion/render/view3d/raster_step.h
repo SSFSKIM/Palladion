@@ -29,12 +29,22 @@ gpu::RenderPipelineDesc over_opaque(gpu::RenderPipelineDesc);
 /// which its shader reads as well.
 inline constexpr gpu::Attachment kOverOpaque{.use = 5, .load = true, .store = false};
 /// For the draws without images, those with holes and the others with images (images_step.h, of_draws).
-struct Pipelines {
-  gpu::Pipeline *whole, *cut, *images;
+struct Faces {
+  gpu::Pipeline *whole = nullptr, *cut = nullptr, *images = nullptr;
   // Of draws whose faces the pass leaves out (PassEncoder::cull), so that no fragment asks which it is of: a GPU that finds
   // the nearest surface before it shades can do so only where no fragment is discarded. Null: the fragments ask.
   gpu::Pipeline *facing = nullptr, *facing_images = nullptr;
 };
+/// And touching() of them, or none: where several things are drawn, all is drawn once more with them.
+struct Pipelines : Faces {
+  Faces again{};
+};
+/// The same over what it has drawn itself: of surfaces that touch (tier1_depth.slang), the last that is drawn stays. The
+/// depth is that of the nearest still, so that what touches is told from there and no row of things that each touch the next
+/// comes to more. The GPU does it, and no search for faces in one plane before the frame, since a formula, a skin, a flow and
+/// copies put their surfaces there on the GPU, and the raster itself rounds. Copies are drawn after what stands once, whichever
+/// of them was added first.
+gpu::RenderPipelineDesc touching(gpu::RenderPipelineDesc);
 
 /// Each context is the form's own, its first node the view's.
 ///

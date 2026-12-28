@@ -37,8 +37,12 @@ def section(text, start, end, body=""):
     return replace(text, text[a:b], body)
 
 
+written: set[Path] = set()
+
+
 def put(path: Path, text: str) -> None:
     """Only what changed, or a build would compile every module again for a change to one."""
+    written.add(path)
     if not path.exists() or path.read_text() != text:
         path.write_text(text)
 
@@ -79,7 +83,7 @@ def generate(old, out):
     emit("palladion/light_colour", (old / "../common/palladion/light_colour.slang").read_text())
     emit("palladion/looks", (old / "../common/palladion/looks.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
-    for name in ("depth", "card_map"):
+    for name in ("depth", "card_map", "held"):
         emit("tier1_" + name, read(name))
     # The glass of engine.shutter wants the nearest layer's depth beside its draw: the depth as a half above the draw's
     # code, so that the largest is the nearest, and of equal ones the later draw.
@@ -208,7 +212,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "traced_sums", "traced_learn", "traced_show", "asked", "asked_groups", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
+    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "sent_light", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "clear", "clear_exact", "clear_solids", "thrown", "hidden", "traced_sums", "traced_learn", "traced_show", "asked", "asked_groups", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
         emit(name, (here / f"{name}.slang").read_text())
     for name in ("tile_copies", "tile_draws", "crowd_tiles.h", "copy_values", "copy_finish", "row_stands.h"):
         emit(name, (here / f"{name}.slang").read_text())
@@ -333,7 +337,7 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
     abuf = '#ifdef VIEW_GLASS\n#include "draw_code.slang"\n#endif\n' + replace(abuf, """    uint od = loadMS(gBuild.opaqueDraw, p, s);
     if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
-    return zs > zo || (zs == zo && draw + 1u > od);""", """#ifdef VIEW_GLASS
+    return abs(zs - zo) <= near ? draw + 1u > od : zs > zo;""", """#ifdef VIEW_GLASS
     const float code = loadMS(gBuild.opaqueDraw, p, s).w;
     uint od = code == 0.0 ? 0u : drawOf(code) + 1u;
 #else
@@ -342,9 +346,9 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
     float zo = loadMS(gBuild.opaqueDepth, p, s);
     if (od == 0u) return zo == 0.0;  // elsewhere the view is not drawn: engine.surfaces.wide's `open`
 #ifdef VIEW_IDS
-    return zs > zo || (zs == zo && draw > drawn(od));
+    return abs(zs - zo) <= near ? draw > drawn(od) : zs > zo;
 #else
-    return zs > zo || (zs == zo && draw + 1u > od);
+    return abs(zs - zo) <= near ? draw + 1u > od : zs > zo;
 #endif""")
     abuf = replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;")
     # VulkanCore keeps a fragment in four words, a card's with its element and opacity where a surface's has slopes.
@@ -401,7 +405,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     for name in ("tail_order", "fours_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store",
                  "pixels", "lists", "samples", "left_over"):
         emit(name, (here / f"{name}.slang").read_text())
-    shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "pixels.slang"\n'
+    shallow = replace(resolve[:resolve.index("// A 32-lane group")], '#include "tier1_held.slang"\n', "") + '#include "pixels.slang"\n'
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     lists = shallow + '#include "lists.slang"\n'
@@ -502,6 +506,11 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n"),
                         ("traced_asks", "#define GLASS\n#define ASKS\n"), ("traced_asks_images", "#define GLASS\n#define ASKS\n#define VIEW_IMAGES\n")):
         emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
+    # What is seen in clear solids (clear.slang): where all have polished faces, and where some don't.
+    for name, first in (("clear_images", "#define VIEW_IMAGES\n"), ("clear_dull", "#define VIEW_DULL\n"), ("clear_dull_images", "#define VIEW_DULL\n#define VIEW_IMAGES\n")):
+        emit(name, "//! targets spirv\n" + first + '#include "clear.slang"\n')
+        emit(name.replace("clear", "clear_exact"), "//! targets spirv\n" + first + '#include "clear_exact.slang"\n')
+    emit("thrown_images", "//! targets spirv\n#define VIEW_IMAGES\n#include \"thrown.slang\"\n")
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         put(out / f"view_{name}_images.slang", "#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
@@ -510,4 +519,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
 
 
 if __name__ == "__main__":
-    generate(*map(Path, sys.argv[1:]))
+    old, out, named = map(Path, sys.argv[1:])
+    generate(old, out)
+    if more := written - set(map(Path, named.read_text().splitlines())):  # the build doesn't know that these change
+        sys.exit("shaders/view3d/CMakeLists.txt names no " + ", ".join(sorted(str(p.relative_to(out)) for p in more)))

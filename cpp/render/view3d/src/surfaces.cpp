@@ -95,9 +95,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, co
 const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
 // What a node of engine.surfaces.front looks for.
 template <class Context>
-bool glass_of(const Context& c) { return c.nodes.front()->params.back().u != 0; }
+U class_of(const Context& c) { return c.nodes.front()->params.back().u; }
 template <class Context>
-ChunkRange front_of(const Context& c) { return data_of(c.frame).front(glass_of(c)); }
+ChunkRange front_of(const Context& c) { return data_of(c.frame).front(class_of(c)); }
 
 // The records of the pixels' other surfaces: three a pixel at most.
 Bytes rest_records(const SizeContext& c) {
@@ -144,13 +144,13 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
     case Numbers: {
-      const raster_step::Pipelines pipelines{c.pipelines[1], c.pipelines[3], c.pipelines[1]};
-      if (of == Of::Under) return id_step::record_under(c, pipelines, c.pipelines[4]);
+      const raster_step::Pipelines pipelines{{c.pipelines[1], c.pipelines[3], c.pipelines[1]}, {c.pipelines[4], c.pipelines[5], c.pipelines[4]}};
+      if (of == Of::Under) return id_step::record_under(c, pipelines, c.pipelines[6]);
       if (given(*c.nodes.front(), of == Of::Front)) {
-        const auto over = c.pipelines.first(own).last(3);
-        return id_step::record_over(c, {over[0], over[1], over[0]}, glass_of(c));
+        const auto over = c.pipelines.first(own).last(5);
+        return id_step::record_over(c, {{over[0], over[1], over[0]}, {over[2], over[3], over[2]}}, class_of(c));
       }
-      return id_step::record(c, pipelines, of == Of::Front ? std::optional(glass_of(c)) : std::nullopt, of == Of::Drawn, opened(*c.nodes.front(), of == Of::Front) ? c.pipelines[4] : nullptr);
+      return id_step::record(c, pipelines, of == Of::Front ? std::optional(class_of(c)) : std::nullopt, of == Of::Drawn, opened(*c.nodes.front(), of == Of::Front) ? c.pipelines[6] : nullptr);
     }
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
@@ -171,7 +171,7 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
     const U bits = f.triangle_ids().bits;
     from = front_of(c).count ? (front_of(c).first << bits) + 1 : UINT32_MAX;
     using Kind = DrawList::Copied::Kind;
-    copies = f.front_copies(glass_of(c)) ? ((f.chunk_count() + Copies::of_frame(c.frame, f).head.first_chunk[U(glass_of(c) ? Kind::Glass : Kind::Fading)]) << bits) + 1 : UINT32_MAX;
+    copies = f.front_copies(class_of(c)) ? ((f.chunk_count() + Copies::of_frame(c.frame, f).head.first_chunk[U(class_of(c) == kFrontGlass ? Kind::Glass : Kind::Fading)]) << bits) + 1 : UINT32_MAX;
   }
   const Find push{e->address(c.uses[kFound + 4][0]), left ? e->address(pool) : 0, e->address(out(SurfacesRest)), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, copies,
                   e->handle(c.uses[0][0]), e->handle(out(SurfacesK)), e->handle(out(SurfacesS)), e->handle(out(SurfacesMore))};
@@ -315,6 +315,7 @@ void register_surfaces_kind(Registry& r) {
   require(r.add_form({kOpenForm, {words("tiles", 4), cleared("near", gpu::Format::RG32Uint)}, "", false}, &error));
   require(r.add_form({kShutterForm, {words("tiles", 4), cleared("near", gpu::Format::RG32Uint), cleared("motion", gpu::Format::RG16Float), cleared("glass", gpu::Format::RG16Float),
                                      words("lists", 40), words("kinds", 4), words("queue", 4)}, "", false}, &error));
+  require(r.add_form({kHiddenForm, {words("bits", 4)}, "", false}, &error));
   add_kind(r, kSurfaces, Grid::frame(), Reuse::Shared);
   add_kind(r, kDrawnSurfaces, Grid::frame(), Reuse::Frame);
   add_kind(r, kWideSurfaces, Grid::frame(), Reuse::Frame, true);
@@ -352,12 +353,16 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
     x.modules[1] = shaders::view_ids_under();
     x.pipelines[1] = id_step::under_pipeline("surfaces.under");
   }
-  x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[1])));
+  const auto add = [&](gpu::RenderPipelineDesc whole) {
+    const auto cut = raster_step::cut(whole);
+    if (x.pipelines.size() != 3) x.pipelines.push_back(whole);  // else the first, which is there
+    x.pipelines.push_back(cut), x.pipelines.push_back(raster_step::touching(whole)), x.pipelines.push_back(raster_step::touching(cut));
+  };
+  add(std::get<gpu::RenderPipelineDesc>(x.pipelines[1]));
   if (wide) x.pipelines.push_back(id_step::open_pipeline("surfaces.open"));
   if (of == Of::Front) {
     i.forms.inputs.push_back({kDrawnForm}), x.modules.push_back(shaders::view_ids_over());
-    const auto over = id_step::over_pipeline("surfaces.over");
-    x.pipelines.push_back(over), x.pipelines.push_back(raster_step::cut(over));
+    add(id_step::over_pipeline("surfaces.over"));
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[2], "csFindLeft", "surfaces.find.left"});
   x.plan = [of, formulas](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, of, formulas.get()); };

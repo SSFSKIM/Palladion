@@ -66,12 +66,12 @@ IdCut fsIdCut(IdOut i, bool front : SV_IsFrontFace) {
 IdCut over(IdOut i, bool front, uint coverage) {
     const DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
     const int2 p = int2(i.pos.xy);
-    const float z = depthAt(dp, float2(p) + 0.5);
+    const float z = depthAt(dp, float2(p) + 0.5), near = touching(z, dp.slope);
     IdCut o;
     o.id = i.id, o.cover = 0u;
     if ((i.faces & (front ? 1u : 2u)) != 0u) return o;
     [ForceUnroll] for (uint s = 0; s < 4; ++s)
-        if ((coverage >> s & 1u) != 0u && sampleDepthAt(z, dp.slope, s) >= loadMS(gScene.opaqueDepth, p, int(s))) o.cover |= 1u << s;
+        if ((coverage >> s & 1u) != 0u && sampleDepthAt(z, dp.slope, s) + near >= loadMS(gScene.opaqueDepth, p, int(s))) o.cover |= 1u << s;
     return o;
 }
 [shader("fragment")]

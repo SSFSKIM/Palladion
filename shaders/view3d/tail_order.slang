@@ -110,16 +110,25 @@ void tailCompare(uint pair, uint span, uint step, uint s) {
 #endif
 uint tailFold(uint s, uint limit, TAIL_ACC acc) {
     uint layers = 0;
+    Held held;
+    held.count = 0u;
     Frag prev;
     prev.z = 2.0;
     prev.id = prev.ba = prev.rg = 0;
-    for (uint i = 0; i < limit; ++i) {
-        uint n = groupWords[i];
-        if (n == 0) break;
-        if ((tailMask(n) & (1u << s)) == 0) continue;
-        Frag f = tailFrag(n, s);
-        if (!sameKey(prev, f)) {
-            layerOn(acc, f);
+    bool over = false;
+    for (uint i = 0; !over; ++i) {
+        const uint n = i < limit ? groupWords[i] : 0;
+        over = n == 0;
+        Frag f = prev;
+        if (!over) {
+            if ((tailMask(n) & (1u << s)) == 0) continue;
+            f = tailFrag(n, s);
+            if (sameKey(prev, f)) continue;
+        }
+        const uint out = over ? held.count : leaves(held, f);
+        for (uint j = 0; j < out; ++j) layerOn(acc, held.all[j]);
+        if (!over) {
+            hold(held, out, f, touchingAt(tailFrag(n, 0).z, tailFrag(n, 1).z, tailFrag(n, 2).z, tailFrag(n, 3).z));
             ++layers;
             prev = f;
         }
