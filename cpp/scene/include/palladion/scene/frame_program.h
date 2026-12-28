@@ -403,6 +403,11 @@ class Worker {
   /// even if the moments already described happen to agree.
   bool shading_varies(std::int64_t frame, const eval::Shutter& shutter);
 
+  /// The lights of the last frame described, `of`, at each step of `shutter`: a description of its lamps, its sky, its fill and what
+  /// surfaces send on, and of nothing else, but for whether it has light from all round. Only what the lights go by is worked out, where
+  /// describe() has every figure and thing stand at every step. Null where the frame can't be described so.
+  std::shared_ptr<const FrameDescription> lights(const FrameDescription& of, std::int64_t frame, const eval::Shutter& shutter);
+
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not
   /// named is described as ever, and one named and never asked costs its share of an evaluation at most.

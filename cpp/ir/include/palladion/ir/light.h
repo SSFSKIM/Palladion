@@ -60,7 +60,10 @@ struct Cone {
 struct PictureValue {
   std::array<float, 3> color{};
   std::array<float, 9> turn{};
+  std::array<float, 3> mirrored{}, matte{};  // `color` for what mirrors it, which gets its LightSpecular of it, and for what is matte
 };
+/// The least and the most that a window far away looks wide or high, in radians.
+inline constexpr double kLeastWindow = 1e-4, kMostWindow = 2.8;
 /// The most spots of a sky's picture that lamps stand for.
 inline constexpr std::size_t kMostSkyCaps = 8;
 
@@ -83,7 +86,6 @@ struct FillValue {
 inline constexpr std::uint32_t kMostSentPlaces = 64;
 inline constexpr float kSentFar = 4.5F;            // how many times its reach a place counts at most
 inline constexpr float kSentDeep = 0.4F;           // less open than this, a surface gets of all that they say the less, and shut in nothing
-inline constexpr std::uint32_t kSentSlabs = 64;    // across each axis, by which a point finds its places
 /// What they send on at one step, scene-linear radiance (package.fbs SentLight): by place, then colour, what a surface gets that
 /// faces nowhere, by the parts of its normal the slopes along x, y and z, and what a hollow lacks. Zero past the places that there are.
 struct SentValue {
@@ -181,6 +183,20 @@ struct Within {
   }
 };
 
+/// What a snapshot holds of a sky or a fill: what matte surfaces get, in the one form for that.
+template <class V>
+Within<V> matte_part(const Within<V>& of) {
+  if (std::ranges::none_of(of.values, [](const V& v) { return v.apart != 0; })) return of;
+  std::vector<V> each;
+  for (std::size_t k = 0; k < std::max<std::size_t>(of.steps.size(), 1); ++k) each.push_back(of.at(k)), each.back().mirrored = {}, each.back().apart = 0;
+  return Within<V>::of(each);
+}
+
+/// The places are taken to whole numbers of this, a power of two under 1 / 256 of the least reach: what is counted from an origin that is
+/// a whole number of larger ones then has their very places in 32 bits, whichever origin a frame counts from.
+inline double sent_step(std::span<const float> reaches) {
+  return std::exp2(std::floor(std::log2(std::max(double(*std::min_element(reaches.begin(), reaches.end())), 1e-9) / 256)));
+}
 /// What a scene's surfaces send on at a frame.
 struct SentAround {
   std::vector<std::array<float, 3>> places;  // view-relative; none: nothing is known of it

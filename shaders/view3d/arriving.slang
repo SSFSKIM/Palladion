@@ -363,9 +363,9 @@ AroundLight* aroundOf(Lit* lit) { return (AroundLight*)((Lamp*)(lit->camera + 1)
 #ifdef VIEW_ALL_ROUND
 bool hasRound(Lit* lit) { return (lit->kinds & 1u << kLampSky) != 0u; }
 // `at`: where. It is taken to be a middling grey, as what it wears is not asked here: that says how much a hollow's sides send it.
-float3 roundLight(AroundLight* c, Round r, float3 at, float3 normal) {
+float3 roundLight(AroundLight* c, SentGrid sent, Round r, float3 at, float3 normal) {
     const float3 even = max(c->overhead.rgb * r.part.x + c->horizon.rgb * r.part.y + c->ground.rgb * r.part.z, 0.0);
-    return even + filled(c, r, at, normal, .5);
+    return even + filled(c, sent, r, at, normal, .5);
 }
 struct KeptRound : IQuick {
     LitRound round;
@@ -390,10 +390,10 @@ Amount openness<let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near,
 #ifdef VIEW_ALL_ROUND
     if (!hasRound(lit) || uint64_t(lit->around.rest) == 0u) return Amount(1.0);
     const float3 place = surfacePoint(lit->camera, p, s);
-    const float whole = lightLuminance(roundLight(aroundOf(lit), allArrives(s.normal.z), place, s.normal));
+    const float whole = lightLuminance(roundLight(aroundOf(lit), lit->sent, allArrives(s.normal.z), place, s.normal));
     if (!(whole > 0.0) || !s.lit) return Amount(1.0);
     AroundLight* c = aroundOf(lit);
-    const float fill = lightLuminance(filled(c, allArrives(s.normal.z), place, s.normal, .5));  // and of what surfaces send on, by as much as is open
+    const float fill = lightLuminance(filled(c, lit->sent, allArrives(s.normal.z), place, s.normal, .5));  // and of what surfaces send on, by as much as is open
     const KeptRound kept = { lit->around, float4(max(lightLuminance(c->overhead.rgb), 0.0), lightLuminance(c->horizon.rgb), lightLuminance(c->ground.rgb), fill) / whole };
     if (s.index == kFirstSurface && kept.between(p)) {  // which has no grain, and says itself how it changes
         const float3 v = kept.knots().between(p, kept.weight);
@@ -410,7 +410,7 @@ float3 aroundLight(Lit* lit, int2 p, Surface s, float3 normal) {
     if (hasRound(lit)) {
         Round r = allArrives(normal.z);
         if (s.lit) r = roundIn(lit->around, p, s, any(normal != s.normal), normal.z);
-        return roundLight(aroundOf(lit), r, surfacePoint(lit->camera, p, s), normal);
+        return roundLight(aroundOf(lit), lit->sent, r, surfacePoint(lit->camera, p, s), normal);
     }
 #endif
     return SHADED->step[0].env.rgb;
