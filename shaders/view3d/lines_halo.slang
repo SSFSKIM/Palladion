@@ -107,12 +107,13 @@ float4 endsAt(Stand s, float t) {
     return t < 0.5 ? lerp(float4(s.B0, s.C0), float4(s.Bm, s.Cm), 2.0 * t) : lerp(float4(s.Bm, s.Cm), float4(s.B1, s.C1), 2.0 * t - 1.0);
 }
 
-// Of a part of a piece that is so long at that time, what lies so many px within its line's ends; of a short line less.
+// Of a part of a piece that is so long at that time, what lies so many px within its line's ends; of a short line less. `begins`: how far along its line its
+// first row stands at the opening and at the close. (Piece's `ends` says it of the line's own place on the row's cross-section, along which that slides.)
 float pulledAt(Piece i, float within, float time) { return min(within, 0.45 * lerp(i.ends.x, i.ends.y, time)); }
-float2 keptAt(Piece i, float2 part, float own, float within, float time) {
+float2 keptAt(Piece i, float2 begins, float2 part, float own, float within, float time) {
     if (!(within > 0.0) || !(own > 0.0)) return part;
     // A piece counts for no more of its line than that (pieceLength).
-    const float pulled = pulledAt(i, within, time), before = lerp(i.ends.z, i.ends.w, time), after = lerp(i.ends.x, i.ends.y, time) - before - min(own, 65536.0);
+    const float pulled = pulledAt(i, within, time), before = lerp(begins.x, begins.y, time), after = lerp(i.ends.x, i.ends.y, time) - before - min(own, 65536.0);
     return float2(max(part.x, (pulled - before) / own), min(part.y, 1.0 + (after - pulled) / own));
 }
 // Point k's, from the n-th on where they are written; returns how far they go.
@@ -136,6 +137,7 @@ uint splatsOf(uint k, uint n) {
     const uint parts = max(grows > 1.2 ? uint(clamp(ceil(4.0 * log2(grows)), 1.0, 16.0)) : 1u, uneven > 0.05 ? uint(ceil(1.0 + 7.0 * uneven)) : 1u);
     // How long the piece and its line are, half-way between the ends of the time; and in the mean of all of it, by how the piece is.
     const float long = 0.5 * (i.ends.x + i.ends.y), own = 0.5 * (distance(s.B0, s.C0) + distance(s.B1, s.C1)), middling = long < kEndless ? long * (own > 1e-3 ? 0.5 + 0.5 * min(i.ja.w / own, 4.0) : 1.0) : long;
+    const float2 begins = i.ends.zw + float2(dot(s.B0 - s.sB0, s.u0), dot(s.B1 - s.sB1, s.u1));
     float2 times[4];
     const uint seen = timesThere(h, s, times);
     [loop] for (uint part = 0; part < parts; ++part) {
@@ -190,13 +192,13 @@ uint splatsOf(uint k, uint n) {
                     uint moments = min(length(w0), length(w1)) * turns * perPixel > 2.0 ? uint(clamp(ceil(turns / 0.4), 1.0, 8.0)) : 1u;
                     // And one that is drawn on meanwhile, by how much of it is there.
                     if (within > 0.0) {
-                        const float2 goes = abs(keptAt(i, from_to, length(w0), within, when.x) - keptAt(i, from_to, length(w1), within, when.y)) * max(length(w0), length(w1)) * perPixel;
+                        const float2 goes = abs(keptAt(i, begins, from_to, length(w0), within, when.x) - keptAt(i, begins, from_to, length(w1), within, when.y)) * max(length(w0), length(w1)) * perPixel;
                         moments = max(moments, uint(clamp(ceil(max(goes.x, goes.y) / 1.5), 1.0, 8.0)));
                     }
                     [loop] for (uint m = 0; m < moments; ++m) {
                         const float4 p = lerp(opens, shuts, float(m) / float(moments)), q = lerp(opens, shuts, float(m + 1u) / float(moments)), at = 0.5 * (p + q), by = q - p;
                         const float then = lerp(when.x, when.y, (float(m) + 0.5) / float(moments)), its = distance(at.xy, at.zw), line = lerp(i.ends.x, i.ends.y, then);
-                        const float2 kept = keptAt(i, from_to, its, within, then);
+                        const float2 kept = keptAt(i, begins, from_to, its, within, then);
                         if (kept.y <= kept.x) continue;
                         const float2 of_part = saturate((kept - from_to.x) * float(parts));
                         const float2 a = lerp(at.xy, at.zw, kept.x), b = lerp(at.xy, at.zw, kept.y);

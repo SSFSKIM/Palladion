@@ -206,7 +206,7 @@ TEST_F(LinesGlow, OfALineThatThinsOut) {
 TEST_F(LinesGlow, OfALineSeenFromItsEnd) {
   const auto light = [&](U rows) {
     Shot s = black();
-    Strand l = glowing({}, 4, 40, 1);
+    Strand l = glowing({}, 12, 40, 2);
     for (U k = 0; k < rows; ++k) l.from.push_back(seen_at(kWide, 160, 90, rows > 1 ? 8 + 2. * k / (rows - 1) : 9));
     l.dots = rows == 1;
     s.strands = {l};

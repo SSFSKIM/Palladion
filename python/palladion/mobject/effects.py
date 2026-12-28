@@ -960,7 +960,7 @@ def say(h, kind: str, given, changes: dict, later: bool, whole: bool = False) ->
         have, new = list(casts.get(kind, ())), []
         # The size that each has: of those that are alike in what can't change, the first was given first.
         sizes = {}
-        for k, cast in enumerate(have):
+        for k, cast in enumerate(have if kind == "glow" else ()):
             nth = sum(c.fixed == cast.fixed and c.share == cast.share for c in have[:k])
             sizes[id(cast)] = 0.0 if cast.share == _WHITE else next(itertools.islice((s.size for s in now if _fixed(s) == cast.fixed), nth, None), None)
         whole = whole or given is not None or not now or not changes  # else what is not said stays as an animation left it

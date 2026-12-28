@@ -650,12 +650,12 @@ def test_a_glow_of_its_own_colour_goes_as_bright_as_the_light_of_its_line(film):
 
 
 def test_a_line_whose_glow_is_gone_reads_nothing_of_it():
-    line = P.Line3D(stroke_width=2, glow=P.RED)
-    assert {"glow_size", "glow_strength", "glow_color"} <= line.node.stated_properties().keys()
+    line, of = P.Line3D(stroke_width=2, glow=P.RED), {"glow_size", "glow_strength", "glow_color"}
+    assert Glowing(line).kinds == [(fb.LineGlow.Stated, True)] and of <= line.node.stated_properties().keys()
     line.set_glow(True)
-    assert "glow_color" not in line.node.stated_properties(), "of its own colour now"
+    assert Glowing(line).kinds == [(fb.LineGlow.Own, True)] and "glow_color" not in line.node.stated_properties()
     line.set_glow(False)
-    assert not {"glow_size", "glow_strength", "glow_color"} & line.node.stated_properties().keys()
+    assert Glowing(line).kinds == [(fb.LineGlow.None_, True)] and not of & line.node.stated_properties().keys()
 
 
 def test_glows_of_several_sizes_keep_their_proportion_and_each_goes_as_wide_as_it_is():
@@ -670,7 +670,7 @@ def test_glows_of_several_sizes_keep_their_proportion_and_each_goes_as_wide_as_i
 
 def test_a_curve_takes_a_glow_of_three_numbers():
     c = P.Curve3D(helix, (0, 6), stroke_width=2, glow=np.array([1.0, 0, 0]))
-    assert c.node.glow == fb.LineGlow.Stated
+    assert Glowing(c).kinds == [(fb.LineGlow.Stated, True)]
 
 
 def test_a_white_glow_lays_white_over_the_line_and_keeps_its_colour():

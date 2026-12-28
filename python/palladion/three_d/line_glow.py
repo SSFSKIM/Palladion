@@ -17,7 +17,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.colors import LiveColor, srgb_to_linear
 
-from .emission import _SHOWN, _of_a_row, apart, light
+from .emission import _SHOWN, light, lights
 
 _FOLLOWS = "stroke_width", "trim_start", "trim_end", "motion_blur"
 _GLOWS = "glow_size", "glow_strength", "glow_color"
@@ -48,9 +48,8 @@ def _said(node, cast) -> tuple:
     enc = LiveColor((*(cast.draws[0].read("value", k) for k in range(2)), cast.offset.read("value", 0)))
     if node.domain == _SHOWN:
         return tuple(enc)
-    colour, strength = light(node)
-    if not _of_a_row(*colour, strength):  # a value of its own, which a play may change
-        strength = apart(node, "glow=")[2].read("value")
+    held = lights(node)  # there where a play changes it, or it follows a value
+    strength = held[2].read("value") if held else light(node)[1]
     return tuple(c * strength for c in srgb_to_linear(enc))
 
 
