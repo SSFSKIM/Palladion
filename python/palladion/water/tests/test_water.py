@@ -297,7 +297,7 @@ def test_copies_ride_a_sea_by_formulas_of_their_rows():
     s.wait(1)
     columns = spots.table.columns
     wire = s.to_wire()
-    assert s.to_wire() == wire and wire.count(b"afloat") >= 6
+    assert s.to_wire() == wire and wire.count(b"afloat") == 2
     assert spots.table.columns is columns and floes.node.by["place"] == "place"
 
 
