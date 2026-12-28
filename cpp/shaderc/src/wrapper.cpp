@@ -238,7 +238,7 @@ std::string first_surface(const Kernel& k, const std::string& values, const std:
           "    const uint pldTo = pldFound.target;\n"
           "    const float3 pldInside = pldFound.light;\n") +
          "    " + k.type_name + ".Params p;\n" + k.asked + fill +
-         "    const float pldExposure = pldPush.view[0].exposure;\n"
+         "    const float pldExposure = pldPush.view[0].exposure;\n" +
          (!painted ? "    const MaterialPoint at = completed(pldFound.at, pldPush.view[0], look, pldFound.by);\n    const Material answer = " + k.type_name + "::eval(p, at).shiningBy(pldInside);\n" :
           "    MaterialPoint at;\n" + painted_at("at", reads, surfaces) +
           "    const MaterialNormals normals = { at.normal, at.normalX, at.normalY };\n"
