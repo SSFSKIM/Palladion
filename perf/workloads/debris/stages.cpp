@@ -651,6 +651,47 @@ void planned(const Given& g, gpu::Device& device, Jobs& jobs, const std::vector<
   }
 }
 
+// `count` frames of a package described in order on this thread, as a film's are, each with those beside it: every step's time a frame.
+void described(const Given& g, gpu::Device& device, const std::string& package, U first, U count) {
+  ir::Diagnostics said;
+  const Scene scene = scene::OpenedScene::open_file(package, said);
+  require(scene && !said.has_errors(), "no such package: " + package);
+  loop::Engine engine(device, {});
+  Jobs jobs(device);
+  const auto workers = std::make_shared<source::SceneWorkers>(scene);
+  const auto made = jobs.of(g, workers->brought, false, false);
+  std::vector<std::int64_t> frames;
+  for (U i = 0; i < count; ++i) frames.push_back(std::int64_t(first) + i);
+  source::PackageSource from(workers, frames, made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Surface), source::ViewBounds::Whole,
+                             source::Positions::Frames, std::span<const ir::Hash>{}, source::OverlayStores::make(), nullptr, made.flat);
+  std::map<std::string, std::vector<double>> took;
+  std::map<std::string, std::size_t> times;
+  std::vector<double> whole, nodes, beside;
+  graph::probe::on = true, graph::probe::phase = "describe";
+  std::vector<std::shared_ptr<const loop::Described>> hold;
+  for (U i = 0; i < count; ++i) {
+    (void)graph::probe::take();
+    const double t0 = process_ms();
+    { const graph::probe::Span all("other"); hold.push_back(from.describe(0, i)); }
+    const double ms = process_ms() - t0;
+    if (!hold.back()->refusal.empty()) return void(std::cout << "refused " << hold.back()->refusal << std::endl);
+    if (hold.size() > 8) hold.erase(hold.begin());
+    if (i < 8) continue;  // the first ones describe those beside them too
+    std::map<std::string, double> sums;
+    for (const auto& r : graph::probe::take()) sums[r.name] += (double(r.ns) - 250 - 350. * r.spans) / 1000, ++times[r.name];
+    for (const auto& [name, us] : sums) took[name].push_back(us);
+    whole.push_back(ms), nodes.push_back(double(hold.back()->graph->nodes().size()));
+    beside.push_back(double(std::ranges::count_if(hold.back()->graph->nodes(), [](const graph::Node& n) { return n.frame != 0; })));
+  }
+  graph::probe::on = false;
+  std::cout << "== " << package.substr(package.rfind('/') + 1) << " steps " << g.steps << (g.film ? " film" : "") << ": " << median(whole) << " ms a frame, " << median(nodes) << " nodes, "
+            << median(beside) << " of other frames, " << hold.back()->contexts.size() << " contexts" << std::endl;
+  for (const auto& [name, v] : took) std::printf("   %-20s %9.0f us  x%.1f\n", name.c_str(), median(v), double(times[name]) / double(whole.size()));
+  std::fflush(stdout);
+  hold.clear();
+  require(engine.settle(std::chrono::seconds(60)), "the engine did not settle");
+}
+
 // Every frame of each package planned twice over by one memo, each time with a registry of its own, as a daemon that keeps the
 // memo meets a package again: what the memo gives is lowered again and compared (PlanMemo, under self_check). Nothing is drawn.
 void compared(const Given& g, gpu::Device& device, const std::vector<std::string>& packages) {
@@ -805,6 +846,16 @@ int main(int argc, char** argv) try {
     o.rays = true;
     const auto device = gpu::trace::TraceDevice::running(on == "apple_tile" ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore, o);
     compared(g, *device, {argv + 6, argv + argc});
+    return 0;
+  }
+  if (argc >= 9 && std::string(argv[1]) == "described") {  // described vulkan_core|apple_tile W H STEPS PACKAGE FIRST COUNT
+    const std::string on = argv[2], steps = argv[5];
+    Given g{.mode = "described", .width = U(std::stoul(argv[3])), .height = U(std::stoul(argv[4]))};
+    g.film = steps == "film", g.two_views = g.film || steps.ends_with('v'), g.steps = g.film ? 8 : U(std::stoul(steps));
+    gpu::DeviceOptions o;
+    o.rays = true;
+    const auto device = gpu::trace::TraceDevice::running(on == "apple_tile" ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore, o);
+    described(g, *device, argv[6], U(std::stoul(argv[7])), U(std::stoul(argv[8])));
     return 0;
   }
   // One device for all that a program asks for, made at the first line that draws.

@@ -563,11 +563,12 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
 
 std::shared_ptr<loop::Described> FrameMaker::beside(const loop::Described& own,
                                                     std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const {
+  graph::probe::Span whole("beside: rest");
   auto out = std::make_shared<loop::Described>(own);
   std::array<graph::Neighbour, graph::kRecordOffsets.size()> near;
   for (std::size_t k = 0; k < near.size(); ++k) near[k] = {graph::kRecordOffsets[k], frames[k] ? frames[k]->graph.get() : nullptr};
   const graph::ResolvedPreset& preset = own.preset ? *own.preset : *preset_;
-  graph::probe::Span building("graph");
+  graph::probe::Span building("beside: graph");
   auto joined = graph::beside(*own.graph, *registry_, near, frame);
   building.end();
   if (std::string why = plan_into(*out, std::move(joined), *plans_, preset, *registry_); !why.empty()) {
@@ -584,7 +585,10 @@ std::shared_ptr<loop::Described> FrameMaker::beside(const loop::Described& own,
     out->others.insert(frames[k]->others.begin(), frames[k]->others.end());
     if (std::ranges::find(residents, frames[k]->residents) == residents.end()) residents.push_back(frames[k]->residents);
   }
-  if (residents.size() > 1) out->residents = store_->join(residents);
+  if (residents.size() > 1) {
+    const graph::probe::Span sets("beside: residents");
+    out->residents = store_->join(residents);
+  }
   return out;
 }
 
