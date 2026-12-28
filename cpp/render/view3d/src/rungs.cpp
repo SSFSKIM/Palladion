@@ -185,7 +185,7 @@ void register_rungs_kind(Registry& r) {
 void register_rungs(Registry& r) {
   const auto module = shaders::copy_rungs();
   Implementation i;
-  i.kind = shapes::kRungKind, i.id = "copy_rungs", i.group = "copies";
+  i.kind = shapes::kRungKind, i.id = i.group = "copy_rungs";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {shapes::kTableForm, "", {{rows::kForm}, {shapes::kTableForm}}};
   i.exec.modules = {module};
