@@ -668,7 +668,29 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
     if (out_.x > 0.0 && (sharedKept >> of.x & 1u) != 0u) r->near[i.xy] = float4(near.rgb * (1.0 - out_.x), near.a);
     if (out_.y > 0.0 && (sharedKept >> of.y & 1u) != 0u) r->far[i.xy] = float4(far.rgb * (1.0 - out_.y), far.a);
 }
+// Nearer than this, px of disc, stands what may hide some of it: not what it lies on.
+float untilOf(Lamp x) { return x.disc[1] + max(0.5 + 0.06 * abs(x.disc[1]), x.before + 0.4); }
 float2 onSegment(float2 a, float2 b, float2 p) { const float2 d = b - a; return a + d * saturate(dot(p - a, d) / max(dot(d, d), 1e-6)); }
+static const uint kOpenTo = 1u << 31u;  // of an entry: nothing stands between the tile and the lamp
+// Whether nothing nearer than `until` may stand before a lamp at `lamp`, of the disc c, for any pixel of a tile of the picture: by the nearest disc of all the cells
+// of the view where a line from it to there can pass, which goes on beyond the pixel to what stands before the focus.
+bool openTo(uint tile, float2 middle, float2 lamp, float c, float until) {
+    Refs* r = refs();
+    Come* come = r->come + tile;
+    const uint n = min(setsIn(come->n), kFew);
+    if ((r->panes & 1u) != 0u && setsIn(r->paneCome[tile].n) != 0u) return false;
+    if (n == 0u || come->its[0].first <= until) return true;
+    float moves = 0.0;
+    for (uint j = 0; j < n && come->its[j].first > until; ++j) moves = max(moves, come->its[j].moves);
+    const float2 way = (lamp - middle) / (abs(c) < 0.5 ? 0.5 : c), a = middle + way * until, b = middle + way * come->its[0].first;
+    const float2 low = min(a, b) - moves - 9.0, high = max(a, b) + moves + 9.0;
+    uint l = 3u;
+    while (l < kLevels - 1u && any(int2(high) >> l > (int2(low) >> l) + 3)) ++l;
+    const int2 from = max(int2(floor(low)) >> l, int2(0)), to = min(int2(floor(high)) >> l, int2(whole() >> l) - 1);
+    if (any(to - from > 7)) return false;
+    [loop] for (int y = from.y; y <= to.y; ++y) [loop] for (int x = from.x; x <= to.x; ++x) if (r->bounds.Load(int3(boundsAt(l) + int2(x, y), 0)).x > until) return false;
+    return true;
+}
 KERNEL
 [numthreads(64, 1, 1)]
 void csLampTiles(uint3 i : SV_DispatchThreadID) {
@@ -679,6 +701,7 @@ void csLampTiles(uint3 i : SV_DispatchThreadID) {
     const int2 tiles_ = int2(tilesOfPicture());
     const int2 low = clamp(int2(floor((min(min(x.at[0], x.at[1]), x.at[2]) - x.reach - margin) / 16.0)), int2(0), tiles_);
     const int2 high = clamp(int2(floor((max(max(x.at[0], x.at[1]), x.at[2]) + x.reach - margin) / 16.0)), int2(-1), tiles_ - 1);
+    const bool still = length(x.at[0] - x.at[1]) + length(x.at[2] - x.at[1]) < 32.0;
     uint* heads = lampsOfTiles();
     uint2* nodes = lampEntries();
     [loop] for (int y = low.y; y <= high.y; ++y) [loop] for (int c = low.x; c <= high.x; ++c) {
@@ -690,7 +713,7 @@ void csLampTiles(uint3 i : SV_DispatchThreadID) {
         InterlockedAdd(to_->used, 1u, node);
         if (node >= kLampTiles) return;
         InterlockedExchange(heads[tile], node + 1u, before);
-        nodes[node] = uint2(i.x, before);
+        nodes[node] = uint2(i.x | (still && openTo(tile, middle, x.at[1], x.disc[1], untilOf(x)) ? kOpenTo : 0u), before);
         if (before == 0u) {
             uint to;
             InterlockedAdd(to_->tiles[0], 1u, to);
@@ -2190,11 +2213,10 @@ float2 inCircle(float2 a, float2 b, float2 p, float r) {
 }
 static const float kFine = 0.02;  // of a disc: how exactly what stands before a lamp cuts its disc
 // How much of what stands at the disc c and beyond a pixel sees from the lens's point o at the moment t.
-float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float t, float c, float before) {
+float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float t, float until) {
     Refs* r = refs();
     Come* come = r->come + index;
     const float4 place = float4(o, t, 0.0);
-    const float until = c + max(0.5 + 0.06 * abs(c), before + 0.4);  // it doesn't stand in its own way, nor what it lies on
     float left = 1.0;
     if ((r->panes & 1u) != 0u && setsIn(r->paneCome[index].n) != 0u) {
         float disc, moves;
@@ -2228,11 +2250,13 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
     [loop] for (uint node = lampsOfTiles()[index]; node != 0u;) {
         const uint2 its = nodes[node - 1u];
         node = its.y;
-        const Lamp x = *lampAt(its.x);
+        const Lamp x = *lampAt(its.x & ~kOpenTo);
+        const bool clear = (its.x & kOpenTo) != 0u;
+        const float until = untilOf(x);
         const float way = length(x.at[0] - x.at[1]) + length(x.at[2] - x.at[1]);
         // Where what stands before it moves, it is hidden for a part of the shutter: that is asked at several moments.
         float before = 0.0;
-        for (uint j = 0; j < poses && r->come[index].its[j].first > x.disc[1] + 1.0; ++j) before = max(before, r->come[index].its[j].moves);
+        for (uint j = 0; j < poses && !clear && r->come[index].its[j].first > until; ++j) before = max(before, r->come[index].its[j].moves);
         const uint moments = clamp(uint(ceil(max(before, way) / 3.0)), 1u, 8u);
         if (before >= 1.0 && moments > 1u) {
             float share = 0.0;
@@ -2241,7 +2265,7 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
                 const float t = (float(k) + 0.5) / float(moments), on = 2.0 * t;
                 const float2 from = on < 1.0 ? lerp(x.at[0], x.at[1], on) : lerp(x.at[1], x.at[2], on - 1.0);
                 const float c = on < 1.0 ? lerp(x.disc[0], x.disc[1], on) : lerp(x.disc[1], x.disc[2], on - 1.0), has_ = saturate(0.5 + 0.5 * (abs(c) - length(px - from)) / half_);
-                if (has_ > 0.002) share += has_ * seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, x.disc[1], x.before);
+                if (has_ > 0.002) share += has_ * seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, until);
             }
             sum += x.light * (share / float(moments));
             continue;
@@ -2262,7 +2286,7 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
             }
         }
         if (share <= 0.002) continue;
-        sum += x.light * (share * seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, x.disc[1], x.before));
+        sum += x.light * share * (clear ? 1.0 : seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, until));
     }
     written()->glow.Store(at, float4(sum, 0.0));
 }

@@ -70,7 +70,7 @@ enum class Pass : U { ClearState, ClearQueue, ClearStore, ClearLamps, ClearLampT
 struct Step { Pass pass; U which = 0; bool pane = false; };
 const std::vector<Step>& order(bool panes) {
   static const auto make = [](bool with) {
-    std::vector<Step> out{{Pass::ClearState}, {Pass::ClearQueue}, {Pass::ClearStore}, {Pass::ClearLamps}, {Pass::ClearLampTiles}, {Pass::Open}, {Pass::Take}, {Pass::TakeRest}, {Pass::Shine}, {Pass::Lamps}, {Pass::LampTiles}};
+    std::vector<Step> out{{Pass::ClearState}, {Pass::ClearQueue}, {Pass::ClearStore}, {Pass::ClearLamps}, {Pass::ClearLampTiles}, {Pass::Open}, {Pass::Take}, {Pass::TakeRest}, {Pass::Shine}, {Pass::Lamps}};
     if (with) out.push_back({Pass::TakePane, 0, true});
     for (U l = 1; l < kLevels; ++l) {
       out.push_back({Pass::Less, l});
@@ -80,7 +80,7 @@ const std::vector<Step>& order(bool panes) {
       out.push_back({p});
       if (with) out.push_back({p, 0, true});
     }
-    for (const Pass p : {Pass::Class, Pass::Focus, Pass::Each, Pass::Half, Pass::Quarter, Pass::Along, Pass::Glow, Pass::Together}) out.push_back({p});
+    for (const Pass p : {Pass::Class, Pass::Focus, Pass::Each, Pass::Half, Pass::Quarter, Pass::Along, Pass::LampTiles, Pass::Glow, Pass::Together}) out.push_back({p});
     return out;
   };
   static const std::vector<Step> without = make(false), all = make(true);
@@ -146,7 +146,10 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         break;
       case Pass::Shine: reads(p, {own(Near), own(Far)}), writes(p, {own(Shine)}), pixel = 30'000; break;
       case Pass::Lamps: reads(p, {own(Posed_), own(Shine), own(Disc), own(Sets), in(Need, ViewLists), in(Need, ViewNear)}), writes(p, {own(Near), own(Far), own(Lamps)}, ReadWrite), pixel = 40'000; break;
-      case Pass::LampTiles: reads(p, {own(Lamps)}, indirect), writes(p, {own(LampTiles)}, ReadWrite); break;
+      case Pass::LampTiles: 
+        reads(p, {own(Lamps)}, indirect), reads(p, {own(Come), own(Bounds)}), writes(p, {own(LampTiles)}, ReadWrite);
+        if (panes) reads(p, {own(PaneCome)});
+        break;
       case Pass::Less:
         if (step.which == 1) writes(p, {own(Near), own(Far), own(Disc), own(Sets)}, ReadWrite), writes(p, {own(Bounds)});
         else writes(p, {own(Near), own(Far), own(Disc), own(Sets), own(Bounds)}, ReadWrite);
