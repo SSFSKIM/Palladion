@@ -897,7 +897,7 @@ bool covers(const Draw2& d, Point at) {
 }
 /// The entity of the topmost draw there, 0 for none.
 std::uint32_t topmost(const FrameDescription& flat, Point at) {
-  EXPECT_TRUE(flat.world.empty() && !flat.scene3);
+  EXPECT_TRUE(flat.world.empty() && flat.scene3 && !flat.scene3->shows() && flat.scene3->cards.empty());
   EXPECT_TRUE(validate_description(flat, 1).items().empty()) << messages(validate_description(flat, 1));
   for (const Draw2* c : flat.overlay.at(0)->draws | std::views::reverse)
     if (covers(*c, at)) return c->entity;
@@ -924,7 +924,7 @@ void expect_found(const FrameDescription& d) {
   int seen = 0;
   for (std::uint32_t row = 0; row < 32; ++row)
     for (std::uint32_t column = 0; column < 56; ++column) {
-      const std::uint32_t got = found_at(d, {(column + 0.5 - 28) / 4, (16 - row - 0.5) / 4});
+      const std::uint32_t got = found_at(d, {(column + 0.5 - 28) / 4, (16 - (row + 0.5)) / 4});
       ASSERT_NEAR(picture[row * 56 + column][0], got ? light_of(colour(got)) : 0, 1e-6) << row << " " << column << ": " << got;
       seen += got != 0;
     }
@@ -978,10 +978,13 @@ TEST(ScenePlanes, AtOnePlaceTheGroundUnderAFigureIsAway) {
     const Opened o = opened(w, 2);
     const auto d = described(o, 0);
     if (!d) return;
-    EXPECT_EQ(found_at(*d, {0, -3}), how ? road : him) << how;
-    EXPECT_EQ(found_at(*d, {0, -1}), him) << how;
-    EXPECT_EQ(found_at(*d, {-5, -3}), road) << how;
-    EXPECT_EQ(standing_at(*d, {0, -1}) != nullptr, how != 1) << how;
+    const std::uint32_t of_road = o.scene->evaluator().entity(road), of_him = o.scene->evaluator().entity(him);
+    EXPECT_EQ(found_at(*d, {0, -3}), how ? of_road : of_him) << how;
+    EXPECT_EQ(found_at(*d, {0, -1}), of_him) << how;
+    EXPECT_EQ(found_at(*d, {-5, -3}), of_road) << how;
+    // Only where the ground passes before him is he asked for alone.
+    EXPECT_EQ(standing_at(*d, {0, -3}) != nullptr, how != 1) << how;
+    EXPECT_EQ(standing_at(*d, {0, -1}), nullptr) << how;
   }
 }
 

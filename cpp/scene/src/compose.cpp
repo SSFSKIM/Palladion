@@ -189,6 +189,21 @@ struct LayersAt {
   }
 };
 
+/// `d` without its solids and what they are seen by, as every frame that has none holds it.
+FrameDescription without_solids(const FrameDescription& d) {
+  FrameDescription out = d;
+  auto none = std::make_shared<Scene3>();
+  none->hash = scene3_hash(*none);
+  auto view = std::make_shared<View>();
+  view->background = d.view->background, view->frame_size = d.view->frame_size, view->middle = d.view->middle;
+  CameraStep step;
+  step.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  view->steps = {step};
+  view->hash = view_hash(*view);
+  out.scene3 = std::move(none), out.view = std::move(view), out.around = nullptr;
+  return out;
+}
+
 }  // namespace
 
 std::shared_ptr<const FrameDescription> laid_flat(std::shared_ptr<const FrameDescription> d) {
@@ -213,9 +228,7 @@ std::shared_ptr<const FrameDescription> standing_at(const FrameDescription& d, c
     if (of.there && l.stands && l.blend != schema::BlendMode::Plus && std::ranges::any_of(all.shares, [&](const LayerShare& g) { return g.plane == l.stands; }))
       flat.add(of.draws, *of.groups, of.map, of.scale, k + 1);
   }
-  FrameDescription out = d;
-  out.scene3 = nullptr, out.around = nullptr;
-  return flat.in(std::move(out), true);
+  return flat.in(without_solids(d), true);
 }
 
 std::shared_ptr<const FrameDescription> laid_flat_at(const FrameDescription& d, const std::array<double, 2>& at, std::uint32_t stands) {
@@ -226,9 +239,7 @@ std::shared_ptr<const FrameDescription> laid_flat_at(const FrameDescription& d, 
     const LayersAt::Layer& of = all.layers[k];
     if (of.there && !(without && all.shares[k].plane == without)) flat.add(of.draws, *of.groups, of.map, of.scale);
   }
-  FrameDescription out = d;
-  out.scene3 = nullptr, out.around = nullptr;
-  return flat.in(std::move(out));
+  return flat.in(without_solids(d));
 }
 
 std::shared_ptr<const FrameDescription> without_light(std::shared_ptr<const FrameDescription> d) {
