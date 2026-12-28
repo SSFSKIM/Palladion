@@ -219,7 +219,7 @@ class Act(Animation):
     def _moves(self) -> None:
         from .misses import instead
 
-        rests = [c for c in self._ways if isinstance(c[1], tuple) and c[1][0] == "against" and c not in self._rig._all_said()]
+        rests = [c for c in self._ways if isinstance(c[1], tuple) and is_rest(c[1]) and c not in self._rig._all_said()]
         for c in (c for c in self._ways if c not in rests):  # each has its value from here on, whichever play comes first
             self._rig._value(c).__dict__["_moves"] = True
         for c in rests:  # on the side of a thing that is towards the part where the act has that by then

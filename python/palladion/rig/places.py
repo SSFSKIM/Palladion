@@ -59,14 +59,30 @@ class Follow:
         return "({:g}, {:g})".format(*self.point) if self.still else "a point that moves"
 
 
+class Against:
+    """What a part rests on: an object, or a joint of another figure."""
+
+    def __init__(self, of):
+        self.of = of.__dict__.get("_real", of)
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Against) and other.of is self.of
+
+    def __hash__(self) -> int:
+        return hash(id(self.of))
+
+    def __repr__(self) -> str:
+        return repr(self.of)
+
+
 def is_place(what) -> bool:
     """Whether a control says where something is; `soft` how near to straight the limb comes that goes there (`Reach`)."""
     return what in ALONE or isinstance(what, tuple) and what[0] in OF
 
 
 def is_rest(what) -> bool:
-    """Whether a control says what a part rests on."""
-    return what in RESTS or isinstance(what, tuple) and what[0] == "against"
+    """Whether a control says what a part of a drawn figure rests on. A solid one's `("against", goal)` is a weight by itself, which nothing goes with (`figures/leaning.py`)."""
+    return what in RESTS or isinstance(what, tuple) and what[0] == "against" and isinstance(what[1], Against)
 
 
 def is_amount(what) -> bool:
