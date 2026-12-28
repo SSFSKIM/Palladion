@@ -211,6 +211,10 @@ status = "premerge (cross)"
 description = "the Mac mini (Metal), shared with other projects' CI"
 slots = 1
 min_free_gb = 15
+# `pytest -n auto` here: 16 GB for all. A worker of the SDK's tests holds 0.7 to 1.4 GB by the end, a test with drawn light 1.5 more for
+# some seconds, and ctest runs beside them, one of whose tests holds 7. Ten workers, one a core, filled the swap, and five of ctest's
+# programs ran into their time limits.
+test_workers = 5
 announce_file = "~/.local/state/ci-quiet.d/palladion"
 # the other CI's jobs: one on the host's runner, one in a VM guest (a guest lives for one job)
 foreign_job = "Runner.Worker|com.apple.Virtualization.VirtualMachine"
