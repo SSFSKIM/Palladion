@@ -12,7 +12,6 @@
 static const uint kSide = GAS_SIDE + 2u, kSlice = kSide * kSide, kMade = kSlice * kSide;  // the cells that are worked out for a brick
 static const uint kNodes = 4u;  // a side: where the flow is asked for, in the middle of its pieces of 4 cells
 static const uint kMostInstants = 32u;  // of a shutter
-static const uint kTurns = 6u;          // instants from which on the samples take turns
 static const float kApart = 1.5;         // cells from one to the next: what it holds is two wide at the least, so no gaps are seen
 static const uint kThreads = 256u;  // each with four of the cells: a Mac gives a kernel of so many registers no group of 512
 static const uint kNoBrick = 0xffffffffu, kEmptyBrick = 0xfffffffeu, kBrick = 8u, kCells = kBrick * kBrick * kBrick;  // of the samples (field_block.h)
@@ -188,28 +187,19 @@ void csGas(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const float open = h.closes - h.opens;
     const uint often = uint(clamp(ceil(float(gsFast) / 64.0 * open / kApart), 1.0, float(kMostInstants)));
     const uint finer = level == 0u ? h.finer : 1u;
-    // Where it goes far the two samples, which hold the same stuff, take turns, each with the weight that it has in all of the instants.
-    const bool turns = often >= kTurns;
-    float2 all = float2(0), taken = float2(0);
-    for (uint m = 0u; m < often; ++m) {
-        const float mix = saturate((h.opens + open * (float(m) + 0.5) / float(often)) / h.step);
-        const float2 has = float2(1.0 - mix, mix);
-        all += has, taken += turns ? ((m & 1u) == 0u ? float2(has.x, 0.0) : float2(0.0, has.y)) : has;
-    }
-    const float2 by = h.per / float(often) * select(taken > 0.0, all / max(taken, 1e-9), float2(0));
     for (uint k = i; there && k < kMade; k += kThreads) {
         const float3 corner = float3(uint3(k % kSide, k / kSide % kSide, k / kSlice)) - 1.0;
-        float2 sum = float2(0);
+        float sum = 0.0;
         for (uint n = 0u; n < finer * finer * finer; ++n) {
             const float3 at = corner + (float3(uint3(n % finer, n / finer % finer, n / (finer * finer))) + 0.5) / float(finer), place = low + at * cell;
             const float3 wasWay = between(0u, at), isWay = between(1u, at);
             [loop] for (uint m = 0u; m < often; ++m) {
                 const float t = h.opens + open * (float(m) + 0.5) / float(often), mix = saturate(t / h.step);
-                if (mix < 1.0 && (!turns || (m & 1u) == 0u)) sum.x += (1.0 - mix) * numberAt(h.was, place - t * wasWay);
-                if (mix > 0.0 && (!turns || (m & 1u) != 0u)) sum.y += mix * numberAt(h.is, place + (h.step - t) * isWay);
+                if (mix < 1.0) sum += (1.0 - mix) * numberAt(h.was, place - t * wasWay) * h.per.x;
+                if (mix > 0.0) sum += mix * numberAt(h.is, place + (h.step - t) * isWay) * h.per.y;
             }
         }
-        gsMade[k] = dot(sum, by) / float(finer * finer * finer);
+        gsMade[k] = sum / float(finer * finer * finer * often);
     }
     GroupMemoryBarrierWithGroupSync();
     const uint2 to = gasBrick(which, h.row);

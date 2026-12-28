@@ -223,9 +223,14 @@ Whole frames in motion, each with a form and light of its own, 1080p, on an L4 a
 | dust in the open | 8.1 | 4.9 | 9.6 | 7.9 |
 | a chimney in wind, with haze, glass and a mirror | 15.7 | 13.1 | 36.3 | 32.8 |
 
-The walk is the most of it, 1.8 to 11 ms; with the shutter open the form is, where the wind is fast: 19.5 of the chimney's 32.8 ms, for each cell is looked up in both samples at up to 32 instants. Since then the two take turns from six instants on.
+The walk is the most of it, 1.8 to 11 ms; with the shutter open the form is, where the wind is fast: 19.5 of the chimney's 32.8 ms, for each cell is looked up in both samples at some five instants. Beside instants a third as far apart, the picture with the open shutter is off by .03 to .09 codes rms, 3 at most (chimney, wood, steam, oil, ball). *Tried and left:* from six instants on each asks one of the two samples and not both; steam was 1.7 ms faster at .125 rms and not .05, and nothing else changed, for nothing else has so many. From three on it could take about 8 ms off the chimney.
 
-The processor held these frames up, not the card: they came every 12 to 50 ms, in step with their samples' size, because each sample's SHA-256 was worked out as a frame first read it (7 to 9 ms for 11 MB where the processor has an instruction for it; by these frames' times about 2.5 ms a megabyte where it has none). A film reads another sample for each frame. A sample's head and its whole table are looked at anyway, which is all that the card goes by, so the digest is left out.
+The processor held these frames up, not the card, because each sample's SHA-256 was worked out as a frame first read it (7 to 9 ms for 11 MB where the processor has an instruction for it, by these frames' times about 2.5 ms a megabyte where it has none), and a film reads another sample for each frame. A sample's head and its whole table are looked at anyway, which is all that the card goes by, so the digest is left out. Frames then come as fast as the card draws them, ms from one to the next, shutter closed:
+
+| | wood | steam | ball | oil | chimney |
+|---|---|---|---|---|---|
+| with the digests | 35.1 | 11.6 | 30.9 | 36.2 | 49.8 |
+| without | 14.8 | 9.5 | 21.9 | 16.5 | 19.0 |
 
 Against the sample itself, a mean over the shutter in many small steps (`air_gpu_test`): what the smoke covers is off by .0012 to .0036 rms and .022 at most, sharp and with the shutter open; what flies farther than its own size between two samples keeps 1.002 to 1.009 of its mass, in the right place; white smoke in an even sky hides in it to .45 of a code. Its shadow (`clouds_gpu_test`), as the share of a lamp's light that is let through, is off by .0001 in the mean and .007 at most, by itself and beside a ball.
 
