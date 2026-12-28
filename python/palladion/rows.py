@@ -193,6 +193,23 @@ class Row:
         return self._read(self._rows._random(name))
 
     @property
+    def on(self):
+        """`r.on(x, y, z)`: from the row's place, x and y along its surface and z off it, in the copy's own space
+        (before the row's place, turn and size). So `P.Copies(lambda r: scale.bent_by(r.on), rows)` lays each scale
+        along what its row stands on. Its size counts: two of them twice as wide go twice as far.
+
+        On a formula's surface the steps are along its u and v at the rates there. On a mesh the bend is by how the
+        normals turn there: a circle on a ball or across a cylinder, an approximation on a changing curve. Use short
+        pieces where the curvature changes quickly. The thing's own `bent_by` then bends the laid copy point by point.
+        Of `P.Rows.on`; an explicit column named `on` keeps that name instead."""
+        return self.__getattr__("on") if "on" in self._rows.columns() else self._on
+
+    def _on(self, x, y, z):
+        from palladion.three_d.lay import laid
+
+        return laid(self, x, y, z)
+
+    @property
     def image(self):
         """`row.image(picture)`: what `_image` says, but for rows that have a column of that name, which it then is."""
         return self.__getattr__("image") if "image" in self._rows.columns() else self._image
@@ -285,6 +302,7 @@ class Rows(AlongSamples):
             fur = P.Copies(lambda r: P.Mesh(*blade, color=r.tint), hairs)
             grass = P.Rows.on(hill, gap=.03, where=lambda r: r.normal[2] > .8)   # as many as fit, none on the cliffs
             trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                        # upright on a slope
+            scales = P.Copies(lambda r: scale.bent_by(r.on), P.Rows.on(back, 900))  # each bends along the back
 
         `thing` is a solid, a mesh, a model or a part of it, a formula's surface, or a group of them, as it stands at this line.
         `gap`: how near two may come; without a count as many as fit. With `clear_of=other_rows` they keep that gap from

@@ -830,7 +830,36 @@ class _Placing:
             name = next(x for i in range(len(names) + 1) if (x := f"{word}, bent{f' {i + 1}' if i else ''}") not in names)
             table.formula(name, tuple(value), kind=word)
             by[word] = name
+        if n.lies_on:
+            for leaf in _below(n):
+                if isinstance(leaf, Surface) and leaf.bend and any(
+                    e.op == Op.Column and not e.args and e.owner.table is table and table.columns[e.owner.column].name.startswith("_lay ")
+                    for e in _reads(leaf.bend)
+                ):
+                    self._laid(n, leaf, by, to)
         n.by = by
+
+    def _laid(self, n, leaf, by, to):
+        """The row still carries its origin and turn (as its other children and anyone following it expect).
+        For a child laid by r.on, take every point through the same bend and undo the new row before drawing."""
+        from palladion.three_d.lay import _axes
+
+        def column(name, width):
+            return tuple(n.table.cell(name, j) for j in range(width))
+
+        size = column(by["size"], next(c.width for c in n.table.columns if c.name == by["size"]))
+        if len(size) == 1:
+            size *= 3
+        local = self._reach(leaf, n)
+        p = _at(local, leaf.bend)
+        axes = _axes(column(n.by["turn"], 4))
+        move = tuple(v*s for v, s in zip(p, size, strict=True))
+        at = tuple(v + _dot(r, move) for v, r in zip(column(n.by["place"], 3), zip(*axes, strict=True), strict=True))
+        bent = X.substitute(to, dict(enumerate(at)))
+        delta = tuple(v - o for v, o in zip(bent, column(by["place"], 3), strict=True))
+        back = _axes(column(by["turn"], 4))
+        carried = tuple(_dot(r, delta) / X.where(abs(s) > 0, s, 1.) for r, s in zip(back, size, strict=True))
+        leaf.bend = _at(_inverse(local), carried)
 
     def _ride(self, wrapped: list) -> None:
         together: dict = {}  # what is one thing: the nodes that one act names and one node holds
