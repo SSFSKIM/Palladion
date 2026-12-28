@@ -55,6 +55,13 @@ So a film that doesn't ask for it pays nothing that can be measured, blurred one
 
 **Limits.** Films with motion blur are drawn from two views by samples, whatever is asked for. A pixel in which an image cuts holes into a surface, which the near plane cuts, or which a card fills, stays as its samples have it. The two findings that its review left are on issue #2. On a Mac the word changes nothing.
 
+**What was checked,** on 00cc8a6ea8 (2026-12-29; what is newer on the branch is documents):
+
+- *On an L4 with validation:* the suites `edges`, `lit`, `glass`, `surfaces`, `images`, `cuts`, `raster`, `shutter`, `air`, `glow` and `cards` of `view3d`, `pld_loop_finish`, `pld_render_copies_frames` and `pld_render_sky_frames` pass. So do 30 of the 34 closed forms. One of the others is a known miss, and three with the AgX look didn't run, since the program looks for that look's file where it was built. `copies`, `way_of` and `painted` passed on this head on the 55th's first state (7ce4927624) and were not run again.
+- *Without a card:* Python passes (32,497). 331 of 332 programs pass at once, and `pld_loop_trace_test` when run again: it counts the frames that the loop makes while the card stands still, and missed one of eight on a machine that had itself stood still for ten minutes. Nothing here touches it.
+- *From 7ce4927624, not measured again:* the times above, the frames that are the same bytes as before, and that all Metal texts compile.
+- *Not run:* anything on a Mac.
+
 **Next step: join it with the 55th.** It stands on `c1/55-next` at 57bfd4a7d2. What came into the 55th after that (`c1/55-trial` a0e78876c3) meets it in 13 files. Four of the meetings are more than two lists of names, and each side is right about its own part:
 
 - *A mesh's coarser lists* (`coarser_meshes`, `mesh_rings(…, rungs)` with rings behind the mesh's own). Here a frame's rings are found by `Residence` in the meshes' order, and seams lead from a mesh that ends into the next one (`mesh_seams`). A copy drawn by a coarser list needs that list's rings, and a mesh with coarser lists takes no part in a seam unless its finest one is drawn.
