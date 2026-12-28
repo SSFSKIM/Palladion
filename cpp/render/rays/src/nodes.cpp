@@ -777,7 +777,9 @@ void record(RecordContext& c) {
       p.records = e->address(at(2));
       p.count = std::uint32_t(k.placed.size());
       if (p.count) e->dispatch(c.pipelines[0], &p, sizeof p, (p.count + kGroup - 1) / kGroup);
-      std::uint64_t required = 0;
+      // An empty range must still point into a live input. Its count is zero on every copy
+      // when there is no table; use the start of the placed records, as for an empty csPlace.
+      std::uint64_t required = p.placed;
       if (!k.required.empty()) {
         const TableRow table = c.table(*e);
         if (table.bytes.empty()) return;
