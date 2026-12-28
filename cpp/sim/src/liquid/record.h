@@ -19,25 +19,35 @@ struct Particle {
 struct Point {
   V3 x, n, v;
 };
+struct Afloat {
+  V3 at, v, w, dv, dw;
+  float share, rest, turns[9], own[9];
+  V3 mid;
+};
+struct Skin {
+  V3 x, n;
+  std::uint32_t whose;
+};
 struct Said {
   std::int32_t full, parts, rim;
   std::uint32_t tied[3], none[2];
 };
-static_assert(sizeof(Brick) == 128 && sizeof(Particle) == 64 && sizeof(Said) == 32 && sizeof(Point) == 36);
+static_assert(sizeof(Brick) == 128 && sizeof(Particle) == 64 && sizeof(Said) == 32 && sizeof(Point) == 36 && sizeof(Afloat) == 152 && sizeof(Skin) == 28);
 
 inline constexpr std::uint32_t kLevels = 11;
 struct Scene {
   std::uint64_t p0, p1, phi0, phi1, bricks0, bricks1, table0, table1, far0, far1;
   std::uint64_t u0, u1, known0, known1, push, mass, faces, cells, open, wall, solid, own, d, a[3], z, y, r, x, s, q, w;
-  std::uint64_t work, first, tally, key, sums, tops, dots, num, count, said, give, shut, before, point, face, poses, shapes, grids, out;
+  std::uint64_t work, first, tally, key, sums, tops, dots, num, count, said, give, shut, before, point, face, whose, floats, pulls, tied, turns, poses, shapes, grids, skin, out;
   std::int32_t org0[3], org1[3];
   std::uint32_t dims[36], wide[3], half, level[12], start[12];
   std::uint32_t levels, particles, most, pool, flows, was, shape_n, solids, steps;
   float h, dt, sheet, ppc, to_int, to_speed, gravity, middle, sigma, wets, drag, dense, cfl;
   std::uint32_t turn;
   V3 low, high;
+  std::uint32_t float_n, floating, skin_n, which[32], none;
 };
-static_assert(sizeof(Scene) == 52 * 8 + 100 * 4);
+static_assert(sizeof(Scene) == 58 * 8 + 136 * 4);
 struct Push {
   std::uint64_t scene = 0;
   std::uint32_t a = 0, b = 0, c = 0, d = 0;

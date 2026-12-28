@@ -220,11 +220,15 @@ void lqOpen(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const int3 n = place(b) * 4 + un4(li);
     const uint k = indexOf(c, slot, n);
     float open = 1, goes = 0;
+    uint whose = NONE;
     if (b.near != 0) {
         const float3 x = placeOf(c, n);
         uint which;
         const float d = wallFar(b.near, P.a, x, which);
-        if (d < 3 * G.h) goes = speedOf(which, P.a, x)[c];
+        if (d < 3 * G.h) {
+            goes = speedOf(which, P.a, x)[c];
+            if ((G.floating >> which & 1) != 0) whose = G.which[which];
+        }
         if (d < 1.3 * G.h) {
             int3 one = 0;
             one[c] = 1;
@@ -250,4 +254,5 @@ void lqOpen(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         }
     }
     G.open[k] = open, G.wall[k] = goes;
+    if (G.floatN != 0) G.whose[k] = whose;
 }

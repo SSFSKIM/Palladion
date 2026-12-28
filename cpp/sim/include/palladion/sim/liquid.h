@@ -38,6 +38,7 @@ struct Liquid {
   std::uint32_t particles = 30000000;
   std::vector<GasShape> shapes;       // 32 at most
   std::vector<std::uint32_t> bodies;  // the shapes that it goes round
+  std::vector<std::uint32_t> floats;  // of these the ones that it moves too: the last of all shapes, whose poses its partner knows (afloat.h)
   std::vector<LiquidFill> fills;  // none, where all of it comes out of taps
   std::vector<LiquidTap> taps;
   double step = 1. / 24;  // seconds

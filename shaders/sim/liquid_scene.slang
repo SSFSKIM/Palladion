@@ -20,6 +20,11 @@ struct Particle { V3 x; float free; V3 v; float c[9]; };      // free: 1 where i
 struct Said { int full, parts, rim; uint tied[3], none[2]; };  // of a brick: how much is in it by the surface, 1/4096 cells, and by its particles, 1/256 of one; places at the surface; the slots below it along each axis, where they hang together with it
 
 struct Point { V3 x, n, v; };
+/// A thing that the liquid moves (liquid_float.slang): its middle; how fast it goes and turns, with what has pushed it in this step so far; and what a
+/// round of the solve would add. share and turns: what one unit of the solve's pushes does to these, as light as it is. own: from its shape's space to
+/// the scene, from its middle. rest: what the solve says where the surface about it lies.
+struct Afloat { V3 at, v, w, dv, dw; float share, rest, turns[9], own[9]; V3 mid; };
+struct Skin { V3 x, n; uint whose; };  // of its skin, in its shape's space: a place, and outwards, as long as it is large
 
 struct Scene {
     // The state, in two halves: what was before the last move, and what is.
@@ -54,11 +59,18 @@ struct Scene {
     uint* shut;                      // and whether it belongs to a pool that has no surface
     float* before;                   // 192 a brick, of a thick liquid: the speeds as its particles brought them; and as much again for its solve
     Point* point; uint* face;        // what is drawn: its points, and three numbers a face
+    // Of things that the liquid moves.
+    uint* whose;                     // 192 a brick: which of them the wall at a face is, or none
+    Afloat* floats;
+    int* pulls;                      // 48 of each, that many threads add to: by threes, see `tell`
+    uint* tied;                      // bricks that touch one, and which: 24 bits and 8
+    uint* turns;                     // how many of these, as a dispatch wants it
     // What each step is given.
     Pose* poses;
     // What never changes.
     Shape* shapes;
     float* grids;
+    Skin* skin;
     uint* out;
     int org0[3], org1[3];            // the region's first brick, in its two halves
     uint dims[36];                   // of each level how many bricks along each axis
@@ -77,6 +89,9 @@ struct Scene {
     float dense, cfl;
     uint turn;                       // which half of the particles is the one that is
     V3 low, high;                    // what goes beyond these is let go
+    uint floatN, floating, skinN;    // things that it moves; a bit for each shape that is one; the places on their skins
+    uint which[32];                  // of each shape, the which of them it is
+    uint none;
 };
 struct Push {
     Scene* scene;
@@ -392,7 +407,17 @@ float3 gone(uint o, float3 x, int n, uint mask, bool flies, float3 own, inout bo
     return x;
 }
 
+// ---- Of things that it moves (liquid_float.slang) ---------------------------------------------------------------------------
+/// How fast the wall at a face goes, along the face's axis.
+float wallOf(uint k, int a, int3 n) {
+    const uint b = G.floatN != 0 ? G.whose[k] : NONE;
+    if (b >= G.floatN) return G.wall[k];
+    return (of(G.floats[b].v) + cross(of(G.floats[b].w), placeOf(a, n) - of(G.floats[b].at)))[a];
+}
+
 // ---- Of thick liquids (liquid_drag.slang) ----------------------------------------------------------------------------------
+/// So thick that no drop comes off it and nothing in it goes 1 m/s over a cell by itself: honey, syrup.
+bool ropes() { return G.drag > G.h; }
 // In each brick's 512 of `work`, while speeds are made: how full each cell is, by 64; of each edge along x, y, z what is about it; about each
 // face; and the pressure so far.
 static const uint kEdges = 64, kFaces = 256, kSoFar = 448;

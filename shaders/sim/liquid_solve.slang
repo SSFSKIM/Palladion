@@ -165,7 +165,22 @@ void lqApply(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint slot = inRows(gid.xy);
     if (slot >= G.flows || done()) return;
     const uint me = slot * 64 + li;
-    const float y = G.y[me], r = G.r[me], w = G.d[me] > 0 ? G.d[me] * y - others(G.y, me, cross(slot, li)) : 0;
+    const float y = G.y[me], r = G.r[me];
+    float w = G.d[me] > 0 ? G.d[me] * y - others(G.y, me, cross(slot, li)) : 0;
+    // What it moves gives way: as a round's `y` pushes it, so it goes, and lets that much more in or out here.
+    if (G.floatN != 0 && G.d[me] > 0 && (bricks(0)[slot].near & G.floating) != 0) {
+        const int3 c = un4(li), at_ = place(bricks(0)[slot]) * 4;
+        for (int s = 0; s < 6; s++) {
+            const int a = s >> 1;
+            int3 n = c;
+            n[a] += s & 1;
+            const uint fs = beside4(slot, n);
+            if (fs >= G.flows) continue;
+            const uint k = indexOf(a, fs, n), b = G.whose[k];
+            if (b >= G.floatN || !(G.open[k] < 1)) continue;
+            w += ((s & 1) != 0 ? 1 : -1) * (1 - G.open[k]) * (of(G.floats[b].dv) + cross(of(G.floats[b].dw), placeOf(a, at_ + n) - of(G.floats[b].at)))[a];
+        }
+    }
     G.w[me] = w;
     gS[li] = float3(y * r, y * w, abs(r));
     GroupMemoryBarrierWithGroupSync();

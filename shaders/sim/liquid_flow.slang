@@ -223,7 +223,7 @@ void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             float open = 1, v = 0, wall = 0;
             if (fs < G.flows) {
                 const uint k = indexOf(a, fs, fc);
-                open = G.open[k], v = G.u0[k], wall = G.wall[k];
+                open = G.open[k], v = G.u0[k], wall = P.a == 0 && open < 1 ? wallOf(k, a, place(bricks(0)[slot]) * 4 + fc) : 0;
             }
             if (P.a == 0) rhs -= (up != 0 ? 1 : -1) * (open * v + (1 - open) * wall);
             if (open <= 0) continue;
@@ -387,6 +387,7 @@ void lqMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         // A drop on a wall: its rim holds on by as much as the liquid doesn't wet it, against all of its weight.
         const float3 by = v - w;
         if (G.sigma > 0) v = w + by * max(0, 1 - G.dt * G.sigma * max(1 - G.wets, .1) / (d * d) / max(length(by), 1e-9));
+        v = w + (v - w) / (1 + G.dt * 3 * G.drag / (d * d));
     }
     // Steps are a few cells long: what is told to go sixty-four was told by next to nothing, and goes on as it went.
     if (!(length(v) * G.dt < 64 * G.h) || !(dot(x, x) < 1e10)) {
@@ -415,6 +416,11 @@ void lqApart(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     [loop] for (uint g = 0; g < 3; g++) by[g] = at(0, g, x, mask, w, 0);
     const float l = length(by);
     if (l > .4 * G.h) by *= .4 * G.h / l;
+    if (ropes()) {  // what is out of it but still beside it is drawn back in: honey sprays no drops
+        float3 up;
+        const float d = mixed(about(0, 3, x + by, mask, w), 3, up, 3 * G.h), s = length(up);
+        if (d > 0 && d < 1.5 * G.h && s > .3) by -= up / s * min(d + .15 * G.h, .8 * G.h);
+    }
     float3 y = x + by;
     if (mask != 0) {
         [loop] for (int k = 0; k < 2; k++) y = outside(mask, w, y);

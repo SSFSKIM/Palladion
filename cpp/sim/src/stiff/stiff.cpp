@@ -64,6 +64,8 @@ Q4 turn_of(const std::array<std::array<double, 3>, 3>& r) {
   return whole(q);
 }
 
+std::uint32_t periods_in(double seconds) { return std::max(1u, std::uint32_t(std::ceil(seconds / kPeriod - 1e-6))); }
+
 // ---- What holds for the whole run -----------------------------------------------------------------------------------
 
 struct Fixed {
@@ -307,7 +309,7 @@ Fixed fixed_of(Stiff s) {
     out.start.push_back(m);
   }
   out.tries = rests && out.stiff.steps ? out.stiff.tries : 0;
-  out.periods = std::uint32_t(std::ceil(out.stiff.step / kPeriod - 1e-6));
+  out.periods = periods_in(out.stiff.step);
   if (grids.empty()) grids.push_back(0);
   std::vector<Joint> joints;
   std::vector<Tie> ties;
@@ -389,9 +391,9 @@ constexpr std::size_t kPairs = 1, kHits = 2, kHard = 3, kStray = 4, kOver = 5, k
 class StiffSolver final : public StiffPartner {
  public:
   /// `straight`: metres that a cloth in the same run lets a body leave its straight way in a period; 0: there is none. `grow`: how that run gets new room.
-  StiffSolver(const Fixed& f, gpu::Device& d, double straight = 0, std::function<void()> grow = {}) : straight_(straight), grow_(std::move(grow)), f_(f), d_(d), k_(kernels_on(d)), n_(std::uint32_t(f.start.size())), groups_((n_ + 63) / 64), h_(f.stiff.step), joints_(std::uint32_t(f.stiff.joints.size())), holds_(joints_ + 4 * f.ties) {
+  StiffSolver(const Fixed& f, gpu::Device& d, double straight = 0, std::function<void()> grow = {}) : straight_(straight), grow_(std::move(grow)), f_(f), d_(d), k_(kernels_on(d)), n_(std::uint32_t(f.start.size())), groups_((n_ + 63) / 64), h_(f.stiff.step), whole_(f.periods), joints_(std::uint32_t(f.stiff.joints.size())), holds_(joints_ + 4 * f.ties) {
     if (!grow_) constant_ = resident(d, f.constant, "the bodies' shapes");
-    periods_ = f.periods, subs_ = kSmall;
+    periods_ = whole_, subs_ = kSmall;
     most_pairs_ = std::max(1024u, 16 * n_), most_hits_ = f.stiff.room ? std::clamp(f.stiff.room, 8u, kAnyHits) : std::max(16384u, 192 * n_);
     if (!grow_) make_room();
   }
@@ -468,16 +470,16 @@ class StiffSolver final : public StiffPartner {
     if (over_hits_) most_hits_ = std::min(over_hits_ + over_hits_ / 2, kAnyHits);
   }
   void halved() override { ++course_.level, course_.good = 0, hard_ = true; }
-  std::uint32_t small() const override { return f_.periods * (kSmall << course_.level); }
+  std::uint32_t small() const override { return whole_ * (kSmall << course_.level); }
   void went() override {
     if (measures_.fastest > kFastest) throw std::runtime_error("the bodies blew up: one goes " + std::to_string(int(measures_.fastest)) + " m/s");
-    if (!hard_ && swing_ * 4 < .7f * kAllow && course_.level && (course_.good += f_.periods) >= kEasy) --course_.level, course_.good = 0;
+    if (!hard_ && swing_ * 4 < .7f * kAllow && course_.level && (course_.good += whole_) >= kEasy) --course_.level, course_.good = 0;
     course_.moved = led_on_, stood_ = next_;
     if (++at_ == f_.tries) stay();
   }
   void stand(std::span<const std::uint8_t> given) override {
     take(given), course_ = before_;
-    cut(f_.periods, kSmall);
+    cut(whole_, kSmall);
     Push p;
     p.a[0] = float(h_), p.a[2] = 1;
     push(k_.begin, p, {groups_});
@@ -525,9 +527,9 @@ class StiffSolver final : public StiffPartner {
         turn_ = turn0_;
         card_->load(), ready();
       };
-      for (std::uint32_t done = 0, all = f_.periods << kFiner; done < all;) {  // in the shortest periods there are
+      for (std::uint32_t done = 0, all = whole_ << kFiner; done < all;) {  // in the shortest periods there are
         const std::uint32_t finer = std::min(course_.level - std::min(course_.level, 1u), kFiner), each = 1u << (kFiner - finer);
-        cut(f_.periods << finer, kSmall << (course_.level - finer));
+        cut(whole_ << finer, kSmall << (course_.level - finer));
         first_ = done / each;
         const std::uint32_t from = turn_;
         if (!periods(stop)) {
@@ -647,6 +649,34 @@ class StiffSolver final : public StiffPartner {
   }
 
   Measures measures() const override { return measures_; }
+
+  void lasts(double seconds) override {
+    if (seconds == h_) return;
+    h_ = seconds, whole_ = periods_in(seconds);
+    card_->flush();  // what is gathered reads the record with its own length
+  }
+  std::vector<StiffNow> now() override {
+    const std::vector<Motion> m = motions();
+    std::vector<StiffNow> out(n_);
+    for (std::uint32_t i = 0; i < n_; ++i) {
+      const StiffBody& b = f_.stiff.bodies[i];
+      const double dd = double(m[i].d[0]) * m[i].d[0] + double(m[i].d[1]) * m[i].d[1] + double(m[i].d[2]) * m[i].d[2];
+      const Q4 q = whole(times({m[i].Q[0], m[i].Q[1], m[i].Q[2], m[i].Q[3]}, {std::sqrt(std::max(1 - dd, 0.)), m[i].d[0], m[i].d[1], m[i].d[2]}));
+      StiffNow& o = out[i];
+      const double half = m[i].step / 2;  // a speed is half a small step behind
+      V w;
+      for (std::size_t k = 0; k < 3; ++k) o.at[k] = double(m[i].X[k]) + m[i].u[k], o.v[k] = m[i].v[k] + half * m[i].gain[k], w[k] = m[i].w[k] + half * m[i].twirl[k];
+      o.w = turned(q, w), o.turn = times(q, back(f_.axes[b.shape]));
+      const auto& weights = reinterpret_cast<const Body*>(f_.constant.data() + f_.at.body)[i];
+      o.light = weights.im;
+      // Rows of its main axes in the run's space.
+      const V x = turned(q, {1, 0, 0}), y = turned(q, {0, 1, 0}), z = turned(q, {0, 0, 1});
+      for (std::size_t k = 0; k < 3; ++k)
+        for (std::size_t j = 0; j < 3; ++j) o.whirl[3 * k + j] = x[k] * x[j] * weights.ii[0] + y[k] * y[j] * weights.ii[1] + z[k] * z[j] * weights.ii[2];
+      o.middle = f_.middle(i);
+    }
+    return out;
+  }
 
  private:
   static constexpr std::uint64_t kPiece = sizeof(Touch) << 17;  // bytes at a time, of the touches that go to and fro with a state
@@ -814,7 +844,8 @@ class StiffSolver final : public StiffPartner {
   gpu::Device& d_;
   const Kernels k_;
   const std::uint32_t n_, groups_;
-  const double h_;
+  double h_;  // seconds of a step
+  std::uint32_t whole_;  // and its periods at least
   const std::uint32_t joints_, holds_;  // and of what these keep: a number for each, one for each tie, and three
   std::shared_ptr<gpu::ResidentRange> constant_;
   std::unique_ptr<Card> own_;  // where nobody else is on it
@@ -991,6 +1022,8 @@ std::unique_ptr<Plan> stiff_plan(Stiff stiff, std::function<StiffGiven(std::uint
   return plan;
 }
 std::unique_ptr<StiffPartner> stiff_partner(const Plan& plan, gpu::Device& d, double straight, std::function<void()> grow) { return dynamic_cast<const StiffPlan&>(plan).partner(d, straight, std::move(grow)); }
+Bytes stiff_bytes(const StiffGiven& given) { return bytes_of(given); }
+StiffGiven stiff_told(std::span<const std::uint8_t> bytes) { return given_of(bytes); }
 Bytes stiff_standing(const Plan& plan) { return dynamic_cast<const StiffPlan&>(plan).standing(false); }
 std::vector<std::array<float, 3>> stiff_places(const Plan& plan, std::uint32_t body, std::vector<std::array<float, 3>> places) {
   const Fixed& f = dynamic_cast<const StiffPlan&>(plan).fixed();
