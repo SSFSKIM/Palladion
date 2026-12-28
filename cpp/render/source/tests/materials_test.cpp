@@ -144,6 +144,8 @@ struct Painter : IPaintedSurface {
         good = good && near(light.unshaded.y, p.less / 3.14159265, 0.01 * white);
         const float mirrors = dot(light.highlight, float3(0.2126, 0.7152, 0.0722)) / white;
         good = good && mirrors > 0.0 && near(light.shine.value, mirrors, 1e-3 + 0.01 * mirrors);
+        // Its place's own ways stand before the light in what it is told.
+        good = good && dot(at.ownX, at.ownX) > 0.0 && dot(at.ownY, at.ownY) > 0.0;
         return good ? shown(p.ink) : shown(float3(1.0, 0.0, 1.0));
     }
 };
