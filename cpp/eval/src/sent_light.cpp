@@ -146,6 +146,7 @@ struct Look {
   std::shared_ptr<const Pressed> pressed, glows, metals, holes;
   V3 inner, inner_glow;  // of its cut faces; the glow is counted as its skin's is
   V3 inner_light;        // and the light that is stated for its inside, which is for no unit of its skin's
+  float inner_rough = .5f, inner_metal = 0;  // as the body states them, whatever a shader says of its skin
   Made skin, inside;     // where these are there, `color` and `inner` are what those leave unsaid
   RestPlace at_rest = kRestPlace;  // where it lies in the body at rest, of what has to do with a shader's
   bool shader = false;   // a package's shader gives its look
@@ -411,9 +412,9 @@ class Gatherer {
     to.put(origin_);
     to.put(in.looks.size());
     for (const Look& l : in.looks) {
-      const auto& [color, glow, rough, metal, opacity, share, cut, unlit, shades, palette, alpha, throws, gloss, shine, strong, pressed, glows, metals, holes, inner, inner_glow, inner_light, skin, inside, at_rest, shader, worn, through, own, told, mute] = l;
+      const auto& [color, glow, rough, metal, opacity, share, cut, unlit, shades, palette, alpha, throws, gloss, shine, strong, pressed, glows, metals, holes, inner, inner_glow, inner_light, inner_rough, inner_metal, skin, inside, at_rest, shader, worn, through, own, told, mute] = l;
       for (const V3 v : {color, glow, inner, inner_glow, inner_light}) to.put(v);
-      for (const float v : {rough, metal, opacity, share, cut, throws, gloss, strong}) to.put(v);
+      for (const float v : {rough, metal, opacity, share, cut, throws, gloss, strong, inner_rough, inner_metal}) to.put(v);
       for (const bool v : {unlit, shades, palette, alpha, shader, through, mute}) to.put(std::uint8_t(v));
       to.put(shine), to.put(worn), to.put(std::uint8_t(own != nullptr));
       if (own) {
@@ -518,7 +519,7 @@ class Gatherer {
     out.stamp = stir(out.stamp, V3{out.past[0], out.past[1], out.past[2]});
     for (const Lamp& l : out.lamps) out.stamp = stir(stir(stir(stir(stir(out.stamp, l.at), l.x), l.y), l.way), std::size_t(l.lit) | std::size_t(l.casts) << 1), out.stamp = stir(out.stamp, V3{l.radius, l.angle, l.softness});
     for (const Look& l : out.looks)
-      out.stamp = stir(stir(stir(stir(stir(stir(stir(stir(out.stamp, l.color), l.glow), l.inner), l.inner_glow), l.inner_light), V3{l.metal, l.opacity, l.share}), V3{l.cut, l.rough, l.gloss}), std::size_t(l.unlit) | std::size_t(l.shades) << 1);
+      out.stamp = stir(stir(stir(stir(stir(stir(stir(stir(stir(out.stamp, l.color), l.glow), l.inner), l.inner_glow), l.inner_light), V3{l.metal, l.opacity, l.share}), V3{l.cut, l.rough, l.gloss}), V3{l.inner_rough, l.inner_metal, 0}), std::size_t(l.unlit) | std::size_t(l.shades) << 1);
     const auto stir_in = [&](const auto& v) {
       for (const auto& x : v) out.stamp = stir(out.stamp, std::bit_cast<std::conditional_t<sizeof(x) == 1, std::uint8_t, std::uint64_t>>(x));
     };
@@ -721,7 +722,7 @@ class Gatherer {
       }
       for (std::size_t i = 0; i < is.size(); ++i) {
         const Look &x = a.looks[was[i]->look], &y = b.looks[is[i]->look];
-        float off = moves(was[i]->to_world, is[i]->to_world) + size(x.color - y.color) + std::fabs(x.metal - y.metal) + std::fabs(x.rough - y.rough) + std::fabs(x.gloss - y.gloss) + std::fabs(x.opacity - y.opacity) + std::fabs(x.share - y.share) + std::fabs(x.cut - y.cut) +
+        float off = moves(was[i]->to_world, is[i]->to_world) + size(x.color - y.color) + std::fabs(x.metal - y.metal) + std::fabs(x.rough - y.rough) + std::fabs(x.gloss - y.gloss) + std::fabs(x.inner_rough - y.inner_rough) + std::fabs(x.inner_metal - y.inner_metal) + std::fabs(x.opacity - y.opacity) + std::fabs(x.share - y.share) + std::fabs(x.cut - y.cut) +
                     part(size(x.glow - y.glow), std::max(size(x.glow), size(y.glow))) + size(x.inner - y.inner) + part(size(x.inner_glow - y.inner_glow), std::max(size(x.inner_glow), size(y.inner_glow))) + part(size(x.inner_light - y.inner_light), std::max(size(x.inner_light), size(y.inner_light))) + float(x.unlit != y.unlit) + float(x.shades != y.shades);
         const auto another = [](const Made& a, const Made& b) { return !a.says != !b.says || (a.says && a.says->hash != b.says->hash); };
         if (was[i]->shape != is[i]->shape) off += .02f;  // by how much isn't looked at
@@ -1191,6 +1192,7 @@ class Gatherer {
     if (p.matter >= 0) look.inside.says = made(std::uint32_t(p.matter), p, n);
     const bool untold = p.matter >= 0 && says_ && !look.inside.says;  // as bright as stated, and no colour: as a skin's
     if (p.matter < 0 && look.skin.says && (!said || look.skin.says->uses_base)) look.inside.says = look.skin.says;
+    look.inner_rough = std::clamp(float(n[P::Roughness][0]), 0.f, 1.f), look.inner_metal = untold ? 0 : std::clamp(float(n[P::Metalness][0]), 0.f, 1.f);
     const auto as_told = [&](V3 c) {
       if (!untold) return c;
       const float grey = luminance(to_light(c));
@@ -1642,7 +1644,7 @@ class Tracer {
     if (const SurfaceAnswer* a = h.cut ? nullptr : answer(h, way); a && a->known) return {lit(a->matte), lit(a->mirror), lit(a->glow), a->rough, std::ranges::max(a->mirror) > 0 ? 1.f : 0.f, {}};
     V3 color = l.color, glow = l.worn >= 0 ? V3{} : l.glow;
     float metal = l.metal, rough = l.rough;
-    if (h.cut) color = l.inner, glow = l.inner_glow;
+    if (h.cut) color = l.inner, glow = l.inner_glow, rough = l.inner_rough, metal = l.inner_metal;
     if (!h.cut && !l.shader && !b.shape->colors.empty()) {
       const auto& [i, j, k] = b.shape->triangles[h.triangle];
       const V3 c = b.shape->colors[i] * (1 - h.b - h.c) + b.shape->colors[j] * h.b + b.shape->colors[k] * h.c;

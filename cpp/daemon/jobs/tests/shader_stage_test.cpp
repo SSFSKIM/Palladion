@@ -900,7 +900,7 @@ struct Large : IDataPasses {
     ir::Diagnostics d;
     const auto b = [&] {
       jobs::BuildOptions o;
-      o.threads = 4;
+      o.threads = 4, o.light_places = 1;  // the same number of them for all
       return jobs::build_package(s.wire(), d, o);
     }();
     EXPECT_TRUE(b) << said(d);

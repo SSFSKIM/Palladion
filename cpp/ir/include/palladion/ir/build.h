@@ -187,6 +187,7 @@ struct LightOptions {
   const eval::OpensShaderSays* says = nullptr;
   /// And those that surfaces wear (surface_answers.h). Without it each is its one BaseColor.
   eval::OpenSurfaceAnswers answers = {};
+  std::uint32_t most_places = 1024;  // that the light which surfaces send on is told at (sent_light.h)
 };
 /// And what stands on all of that and on the package's compiled shaders, which a build that has any writes before it: how a 3D scene goes
 /// from frame to frame (cpp/eval's watch.h), the light that surfaces send on, and what the bakes are for each view that shows the scene
