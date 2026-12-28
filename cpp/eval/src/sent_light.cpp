@@ -344,20 +344,22 @@ class Gatherer {
     std::vector<char> jumps(std::size_t(frames), 0);
     // Of a few nodes alone a frame costs next to nothing beside a stretch's first, which is worked out in full.
     const std::size_t kStretch = cuts ? std::max<std::size_t>(32, (many + threads_ - 1) / threads_) : 32;
-    const std::vector<char> asked = cuts ? lit_by() : followed();
     Gatherer about(*this, Watching{});
     about.stands(cuts);
+    const std::function<bool(const EvalStep&)> asked = cuts ? about.stood_by() : [by = followed()](const EvalStep& s) { return by[s.node] != 0; };
     each((many + kStretch - 1) / kStretch, threads_, [&](std::size_t k) {
       Gatherer watch(about, Watching{});
       // Of the frame before the stretch and the one after it, too.
       const std::size_t first = k * kStretch + 1, end = std::min(first + kStretch, std::size_t(frames)), from = std::max<std::size_t>(first, 2) - 1, to = std::min(end + 1, std::size_t(frames));
       std::vector<Change> changes;
+      std::vector<Stood> stood;
       std::vector<std::int64_t> times;
       for (std::size_t f = from - 1; f < to; ++f) times.push_back(evaluator_.grid().frame_start(std::int64_t(f)));
       Instant before;
       const auto next = [&](std::size_t k, const EvaluatedScene& scene) {
         Instant now = watch.at(std::int64_t(from + k) - 1, scene);
         if (k) changes.push_back(change(before, now));
+        stood.push_back(watch.stood(now.eye, scene));
         before = std::move(now);
       };
       if (whole || !e_.domains.empty())  // with time of their own what stands still is not known
@@ -366,7 +368,8 @@ class Gatherer {
       for (std::size_t f = first; f < end; ++f) {
         const std::size_t c = f - from;
         if (!cuts) out.moved[f] = changes[c].moved;
-        jumps[f] = changes[c].jumps(c ? &changes[c - 1] : nullptr, c + 1 < changes.size() ? &changes[c + 1] : nullptr);
+        jumps[f] = changes[c].jumps(c ? &changes[c - 1] : nullptr, c + 1 < changes.size() ? &changes[c + 1] : nullptr) ||
+                   leaps(c ? &stood[c - 1] : nullptr, stood[c], stood[c + 1], c + 2 < stood.size() ? &stood[c + 2] : nullptr);
       }
     });
     for (std::size_t f = 1; f < jumps.size(); ++f)
@@ -513,11 +516,14 @@ class Gatherer {
       for (const std::uint32_t c : by) out.stamp = stir(out.stamp, std::size_t(c) + 1);
     return out;
   }
-  /// Of those that watch: where the surfaces are at the first frame. `cuts`: none is gathered from here on.
+  /// Of those that watch: where the surfaces are at the first frame, and what each is as large as. `cuts`: none is gathered from here on.
   void stands(bool cuts) {
     const EvaluatedScene now = evaluator_.evaluate(evaluator_.grid().frame_start(0));
     if (!placed_) at(0, now);  // the origin
     for (const std::uint32_t i : surfaces_) stands_.push_back({float(now.nodes[i].world[12] - origin_[0]), float(now.nodes[i].world[13] - origin_[1]), float(now.nodes[i].world[14] - origin_[2])});
+    // The copies that a table's rows place are not looked at one by one.
+    for (const std::uint32_t i : surfaces_)
+      if (e_.nodes[i].copied < 0 && !e_.nodes[i].stood_for) leapers_.push_back({i, now.nodes[i].local_bounds});
     if (cuts) surfaces_.clear();
   }
   /// The camera, the lights and all that they go by.
@@ -534,6 +540,33 @@ class Gatherer {
         for (const std::uint32_t j : *by) out[j] = 1;
     }
     return out;
+  }
+  /// The steps that the camera and the lights follow, and those that say where a body stands and whether it is there: not its shape, but a
+  /// rigged one's, whose bones may carry it, nor its look.
+  std::function<bool(const EvalStep&)> stood_by() const {
+    using K = EvalStep::Kind;
+    std::vector<char> whole = lit_by(), stands(e_.nodes.size(), 0);
+    std::set<std::pair<std::uint32_t, P>> read;
+    for (const auto& r : e_.read_entries)
+      if (r.channel == S::ReadChannel::Property) read.insert({r.node, r.property});
+      else (r.channel == S::ReadChannel::World ? stands : whole)[r.node] = 1;
+    for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)  // a box holds all that lies below
+      if (const std::int32_t up = e_.nodes[i].parent; up >= 0 && whole[std::size_t(up)]) whole[i] = 1;
+    for (const auto& [i, box] : leapers_) stands[i] = 1;
+    for (std::uint32_t i = std::uint32_t(e_.nodes.size()); i-- > 0;)
+      if (const std::int32_t up = e_.nodes[i].parent; up >= 0 && (stands[i] || whole[i])) stands[std::size_t(up)] = 1;
+    return [this, whole = std::move(whole), stands = std::move(stands), read = std::move(read)](const EvalStep& s) {
+      if (whole[s.node]) return true;
+      switch (s.kind) {
+        case K::Property:
+          if (s.property == P::Visible || s.property == P::Opacity || s.property == P::Order || s.property == P::Choice) return true;
+          return (stands[s.node] && std::ranges::find(kTransformProps, s.property) != std::end(kTransformProps)) || read.contains({s.node, s.property});
+        case K::Transform: return stands[s.node] != 0;
+        case K::Paint: return true;
+        case K::Geometry: return e_.nodes[s.node].skin && stands[s.node];
+        default: return false;
+      }
+    };
   }
   /// Of those that watch: which nodes a change in a surface, a lamp or the camera may come from. All but what draws flat things that
   /// nothing reads and nothing solid lies below.
@@ -556,6 +589,7 @@ class Gatherer {
   }
   /// Of the surfaces only those are gathered from here on that something may change of while no more than `written` is another.
   void moving(std::span<const char> written) {
+    std::erase_if(leapers_, [&](const auto& x) { return !written[x.first]; });
     std::erase_if(surfaces_, [&](std::uint32_t i) {
       const NodePrep& p = e_.nodes[i];
       if (written[i] || !p.cut_by.empty() || p.shader >= 0) return false;
@@ -635,6 +669,54 @@ class Gatherer {
 
  private:
   /// How much a scene changes from one frame to the next, about as a share of what is seen of it.
+  /// Where the bodies stand at a frame, as far as a leap of theirs goes.
+  struct Stood {
+    struct One {
+      V3 at;            // the middle of its box
+      float size = 0;   // the box's diagonal, in the world
+      float shows = 0;  // how much of it is there, 0 to 1
+    };
+    std::vector<One> bodies;  // by leapers_
+    V3 eye;
+    float tall = 1;  // what the picture is high, at a metre; `lens` false: at any distance
+    bool lens = true;
+  };
+  Stood stood(const Eye& eye, const EvaluatedScene& scene) const {
+    Stood out{.bodies = {}, .eye = eye.from, .tall = std::max(std::sqrt(dot(eye.down, eye.down)), 1e-6f), .lens = eye.lens};
+    out.bodies.reserve(leapers_.size());
+    for (const auto& [i, box] : leapers_) {
+      const EvaluatedNode& n = scene.nodes[i];
+      const Bounds b = world_bounds(e_.nodes[i].skin ? n.local_bounds : box, n.world);
+      Stood::One one;
+      double square = 0;
+      std::array<double, 3> mid{};
+      for (std::size_t a = 0; a < 3; ++a) mid[a] = (b.min[a] + b.max[a]) / 2 - origin_[a], square += (b.max[a] - b.min[a]) * (b.max[a] - b.min[a]);
+      if (!b.empty() && std::isfinite(square)) one = {{float(mid[0]), float(mid[1]), float(mid[2])}, float(std::sqrt(square)), n.visible ? std::clamp(float(n.opacity), 0.f, 1.f) : 0.f};
+      out.bodies.push_back(one);
+    }
+    return out;
+  }
+  static constexpr float kLarge = .1f;  // of the picture's height, as a body would be seen that is as far from the eye
+  /// Whether a large body can't have come from where it stood at `a` to where it stands at `b` by moving: it is there at one of them alone,
+  /// or its way is longer than half its box's diagonal, and far more than beside. What begins to move goes on as fast, so it is none; nor
+  /// is a turn, another look or shape. A small one's leap is none: what reads a frame across it has its own test of each place.
+  static bool leaps(const Stood* before, const Stood& a, const Stood& b, const Stood* after) {
+    const auto size = [](V3 v) { return std::sqrt(dot(v, v)); };
+    const auto way = [&](const Stood::One& x, const Stood::One& y) { return x.shows > 0 && y.shows > 0 ? size(y.at - x.at) + std::fabs(y.size - x.size) : 0; };
+    const auto comes = [](const Stood::One& x, const Stood::One& y) { return std::fabs(y.shows - x.shows); };
+    const auto seen = [&](const Stood& in, const Stood::One& x) { return x.shows > 0 ? x.size / (in.tall * (in.lens ? std::max(size(x.at - in.eye), 1e-3f) : 1)) : 0; };
+    for (std::size_t i = 0; i < b.bodies.size(); ++i) {
+      const Stood::One &x = a.bodies[i], &y = b.bodies[i];
+      const float gone = way(x, y), there = comes(x, y);
+      const bool far = gone > .5f * std::max(x.size, y.size), other = there > .5f;
+      if ((!far && !other) || std::max(seen(a, x), seen(b, y)) < kLarge) continue;
+      float moved = 0, came = 0;
+      for (const auto& [p, q] : {std::pair{before, &a}, std::pair{&b, after}})
+        if (p && q) moved = std::max(moved, way(p->bodies[i], q->bodies[i])), came = std::max(came, comes(p->bodies[i], q->bodies[i]));
+      if ((far && gone > Change::kJump * moved) || (other && there > Change::kJump * came)) return true;
+    }
+    return false;
+  }
   struct Change {
     enum Kind : std::uint8_t { kEye, kStrength, kLamp };
     std::map<std::pair<Kind, std::uint32_t>, float> by;  // what the whole picture is seen from and lit by
@@ -712,7 +794,7 @@ class Gatherer {
   /// Another that only watches, about the same origin.
   Gatherer(const Gatherer& of, Watching)
       : package_(of.package_), evaluator_(of.evaluator_), e_(of.e_), threads_(1), blobs_(of.blobs_), says_(of.says_), answers_(of.answers_), left_by_(of.left_by_), watching_(true), aspect_(of.aspect_), placed_(of.placed_), origin_(of.origin_),
-        surfaces_(of.surfaces_), lights_(of.lights_), lamps_(of.lamps_), shines_(of.shines_), strong_(of.strong_), bounding_(of.bounding_), stands_(of.stands_) {}
+        surfaces_(of.surfaces_), lights_(of.lights_), lamps_(of.lamps_), shines_(of.shines_), strong_(of.strong_), bounding_(of.bounding_), stands_(of.stands_), leapers_(of.leapers_) {}
 
   Move move(const Mat4& m) const {
     Move out;
@@ -1370,6 +1452,7 @@ class Gatherer {
   std::map<const void*, HashOnce> held_;  // of its shapes and pictures
   std::map<std::uint32_t, std::size_t> bounding_;  // by the first Surface of a body that is cut: how many bound it
   std::vector<V3> stands_;  // while frames are only watched: where the surfaces are at the first
+  std::vector<std::pair<std::uint32_t, Bounds>> leapers_;  // and which may leap, with their boxes then, in their own units
   std::vector<std::unique_ptr<Shape>> shapes_;  // all of them stay: an instant's bodies name them
   std::vector<Shape*> fresh_;
   std::map<std::pair<std::uint32_t, ir::Hash>, Shape*> posed_;  // by the node, and what its pose follows
