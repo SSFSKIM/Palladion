@@ -78,6 +78,39 @@ def about(X, v, wide, much=None):
     return np.squeeze(np.einsum("nk,nkj->nj", g, y[i]) / (g * m[i]).sum(1)[:, None])
 
 
+def unstained(c, X, flesh, tall):
+    """Colours of cloth without what a generator lets run into them from the skin. Told by hue alone, so that a fold's shade is none: what lies between the
+    hue that most of the cloth about it has and that of `flesh`. A button, a buckle or a stripe is another hue wholly and stays."""
+    lin = linear(c) + 1e-4
+    hue = lambda q: np.stack([np.log(q[..., 0] / q[..., 1]), np.log(q[..., 2] / q[..., 1])], -1)  # noqa: E731
+    q, to = hue(lin), hue(flesh + 1e-4)
+    _, back, many = np.unique(np.floor(X / (.010 * tall)).astype(int), axis=0, return_inverse=True, return_counts=True)
+    back = back.reshape(-1)
+    mean = lambda x: np.bincount(back, x) / many  # noqa: E731
+    x, u, light = np.stack([mean(X[:, r]) for r in range(3)], 1), np.stack([mean(q[:, r]) for r in range(2)], 1), mean(lin.mean(1))
+    d, i = cKDTree(x).query(x, min(260, len(x)))
+    ok = (d < .11 * tall) & (light[i] > .012)
+    # The hue that most have there: the cell about which the others lie closest, tried from a few.
+    some = i[:, np.linspace(0, i.shape[1] - 1, 13).astype(int)]
+    near = np.linalg.norm(u[i][:, None] - u[some][:, :, None], axis=3) < .12
+    votes = (near & ok[:, None]).sum(2)
+    best = votes.argmax(1)
+    at = np.arange(len(x))
+    inn = near[at, best] & ok
+    usual = np.einsum("nk,nkj->nj", inn, u[i]) / np.maximum(inn.sum(1), 1)[:, None]
+    most = inn.sum(1) / np.maximum(ok.sum(1), 1)
+    usual, most = usual[back], most[back]
+    way = to - usual
+    far = np.maximum((way ** 2).sum(1), 1e-6)
+    t = ((q - usual) * way).sum(1) / far
+    off = np.linalg.norm(q - usual - t[:, None] * way, axis=1) / np.sqrt(far)
+    k = ease((t - .06) / .08) * ease((.85 - t) / .15) * ease((.6 - off) / .25) * ease((most - .45) / .15) * ease((np.sqrt(far) - .12) / .08) * (light[back] > .012)
+    new = q - (t * k)[:, None] * way
+    y = lin @ np.array([.2126, .7152, .0722])
+    out = np.stack([np.exp(new[:, 0]), np.ones(len(new)), np.exp(new[:, 1])], 1)
+    return encoded(np.where(k[:, None] > 0, out * (y / (out @ np.array([.2126, .7152, .0722])))[:, None], lin))
+
+
 def bent(a, b, size):
     """The place in one picture for each pixel of another, from landmarks `a` there and `b` here: a thin plate that lets go of the points that are off."""
     keep = np.arange(468)
@@ -143,7 +176,14 @@ def main():
     lips = gaussian_filter(drawn(LIPS, 1.06).astype(np.float32), .012 * wide)[..., None]
     flesh_ = np.where(off < 1.2, 1, 1 - ease((off - 1.2) / .6))
     flesh_ = gaussian_filter((flesh_ * (of_pic[..., 2] > .5)).astype(np.float32), .004 * wide)[..., None]
-    raw = bare * (tone * flesh_ + lit * (1 - flesh_)) * (1 - lips) + full * np.clip(lit * (bare @ grey) / np.maximum(full @ grey, 1e-3), .4, 2.5)[..., None] * lips
+    # What shines on them is no colour of theirs, and beside each other they have nearly one: a lamp's glint left in would be painted there for good.
+    on_ = lips[..., 0] > .6
+    y = full @ grey
+    y = np.minimum(y, np.percentile(y[on_], 70))[..., None] ** .8 * np.median(y[on_]) ** .2
+    own = full / np.maximum(full @ grey, 1e-4)[..., None]
+    own = own * .45 + np.median(own[on_], 0) * .55
+    of_lips = y * own * np.clip(lit * np.median(bare[on_] @ grey) / max(np.median(y[on_]), 1e-4), .4, 2.5)
+    raw = bare * (tone * flesh_ + lit * (1 - flesh_)) * (1 - lips) + of_lips * lips
     raw = encoded(raw).astype(np.float32)
     print(f"tone {np.round(tone, 2)}", flush=True)
     # Where it says nothing, what it says round that.
@@ -260,7 +300,10 @@ def main():
     if rest.any():  # all of this is skin, but for the scalp, which is dark under dark hair
         lab_, scalp = W._lab(mine[rest] / 255), (X[rest, 2] > lo[2]) & (is_[rest, 1] > .3)
         c0[rest] = toned(mine[rest], X[rest], np.where(scalp, (lab_[:, 0] > .75 * flesh[0]) * no_hair(lab_), 1.0), .7)
-        by = (k * rest)[:, None]
+        d = cKDTree(front[::3]).query(X[rest], workers=8)[0]  # next to the face the picture lies on it as on the face itself, or a line shows
+        by = np.zeros(len(X))
+        by[rest] = np.maximum(k[rest], seen[rest] * ease(1 - d / (.16 * wide_)))
+        by = by[:, None]
         c0 = np.where(rest[:, None], c0 * (1 - by) + theirs * by, c0)
         write("face/color", at, c0)
 
@@ -297,27 +340,10 @@ def main():
             amid = amid * ease((np.hypot(*(lab_[:, 1:] - hairs[1:]).T) - 9) / 8)
             as_hair = np.c_[np.minimum(lab_[:, 0], hairs[0] + 8), np.tile(hairs[1:], (len(X), 1))]
             c = c * (1 - amid[:, None]) + 255 * paint.rgb(as_hair) * amid[:, None]
-        # A brown shade painted on a white shirt has the colour of the shirt that lies about it.
-        cloth = np.nonzero((is_[:, 3] > .6) & (skin < .1))[0]
+        # A shade of skin painted on cloth goes: a share of skin's hue where all about it has one other hue.
+        cloth = np.nonzero((is_[:, 3:].sum(1) > .5) & (skin < .15) & (much < .1))[0]
         if len(cloth) > 1000:
-            near_, lin = like(lab_[cloth]), linear(c[cloth])
-            _, back, many = np.unique(np.floor(X[cloth] / (.012 * tall)).astype(int), axis=0, return_inverse=True, return_counts=True)
-            back = back.reshape(-1)
-            mean = lambda x: np.bincount(back, x) / many  # noqa: E731
-            x, one_, tint = np.stack([mean(X[cloth, r]) for r in range(3)], 1), mean(near_), np.stack([mean(lin[:, r]) for r in range(3)], 1)
-            d, i = cKDTree(x).query(x, min(220, len(x)))
-            usual = np.percentile(one_[i], 75, axis=1)
-            good = (one_[i] > .85 * usual[:, None]) & (d < .1 * tall)
-            tint = np.einsum("nk,nkj->nj", good, tint[i]) / np.maximum(good.sum(1), 1)[:, None]
-            # Only on cloth that is itself pale and all of one colour there: stripes, a hem or a cape's edge are no stain.
-            tone_ = W._lab(encoded(tint) / 255)
-            pale = (tone_[:, 0] > 68) & (np.hypot(tone_[:, 1], tone_[:, 2]) < 16)
-            most = good.sum(1) / np.maximum((d < .1 * tall).sum(1), 1)
-            even = np.sqrt(np.einsum("nk,nk->n", good, (one_[i] - usual[:, None]) ** 2) / np.maximum(good.sum(1), 1))
-            stain = tone_[back] - lab_[cloth]  # and a bow tie is none either
-            stain = ease((40 - np.abs(stain[:, 0])) / 10) * ease((24 - np.hypot(stain[:, 1], stain[:, 2])) / 6)
-            k = stain * ease((.8 - near_ / np.maximum(usual[back], 1e-3)) / .25) * ((usual > .6) & (usual < 1.35) & (most > .5) & (even < .15) & pale)[back]
-            c[cloth] = encoded(lin * (1 - k[:, None]) + tint[back] * k[:, None])
+            c[cloth] = unstained(c[cloth], X[cloth], target, tall)
         c = toned(c, X, much)
         if name == "head":
             q, seen = seen_of(X, n)

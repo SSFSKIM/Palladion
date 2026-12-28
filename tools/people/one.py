@@ -160,6 +160,10 @@ class Bare:
             hair = is_[:, 1] if self.hairs is None else np.maximum(is_[:, 1], ease((.9 - by(self.hairs)) / .4) * ease((.7 - is_[:, 3:].sum(1)) / .3))
             self.cloth = self.cloth * ease((.6 - hair) / .3) * ease((near - m.P[:, 2]) / (.012 * self.tall))
         out *= ease(((.6 if near is None else .8) - self.cloth) / .3)  # a net that knows clothes knows better what is none
+        locks = [w for k, w in m.W.items() if k.startswith("lock.")]
+        if locks:  # what swings on a braid's bones is that braid
+            free = 1 - ease(np.sum(locks, 0) / .3)
+            out, self.cloth = out * free, self.cloth * free
         A, T = neighbours(m.F, len(m.P)), S.triangles(m)[0]
         edge = np.median(np.linalg.norm(m.P[T[:, 0]] - m.P[T[:, 1]], axis=1))
         for _ in range(int(np.clip(2 * (.0025 * self.tall / edge) ** 2, 4, 30))):  # as far in millimetres on a fine mesh as on a coarse one
@@ -400,6 +404,10 @@ class One:
         for _ in range(2):
             self.X, n, most = beneath.put_under(self.X, self.G, free, np.where(self.on, 2e-3, 1e-5), covers, room, .015 * tall, down, .0009 * tall, self.A, 30)
             self.log(f"{n} points of skin go in under hair and cloth, by {most * 1000:.1f} mm at most")
+        # The ground of an ear lies deep enough for the hollow of the generated one.
+        ear = np.asarray(self.M @ self.ear.astype(float)).ravel()
+        N = relief.unit(S.normals(functools.reduce(lambda Y, _: self.A @ Y, range(30), self.X), self.T))
+        self.X = self.X - N * beneath.pressed(.007 * tall * ease((ear - .5) / .5), free, np.full(self.n, 1e-3), self.A)[:, None]
         self.X, folds = unfolded(self.X, self.T, self.A, free)
         self.log(f"{folds} points of folds drawn flat")
 

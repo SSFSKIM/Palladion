@@ -16,10 +16,11 @@ STEP = lambda x: (t := np.clip(x, 0, 1)) * t * (3 - 2 * t)  # noqa: E731
 
 
 def lashes(rims, go, balls, man=False, drawn=True, tint="#1d120c", n=121):
-    """The lashes of both upper lids as one solid dark edge that widens to the outer corner and ends in a few points (`drawn`), or as many short thin
-    ones; a man's are a line. They stand on the lid's rim and turn with it about the ball. `rims`: that line for each side; `go`: how far it goes with
-    each shape."""
-    V, F, K, first = [], [], {}, 0
+    """The lashes of both upper lids: a thin dark edge on the lid's rim and single hairs on it that taper and curl upward, longest near the outer corner;
+    longest on large drawn eyes (`drawn`), short on a man's. They stand on the rim and turn with it about the ball. `rims`: that line for each side;
+    `go`: how far it goes with each shape."""
+    V, F, K, first, luck = [], [], {}, 0, np.random.default_rng(3)
+    long_, many, thick_ = (.075, 30, .0050) if man else (.19, 38, .0085) if drawn else (.14, 40, .0068)
     for side, s in (("Left", "L"), ("Right", "R")):
         X, (c, r, *_) = rims[s], balls[s]
         far = np.r_[0, np.cumsum(np.linalg.norm(np.diff(X, axis=0), axis=1))]
@@ -32,45 +33,59 @@ def lashes(rims, go, balls, man=False, drawn=True, tint="#1d120c", n=121):
                 Y = np.concatenate([Y[:1], Y[:1], Y, Y[-1:], Y[-1:]])
                 Y = np.stack([np.convolve(Y[:, i], soft, "valid") for i in range(3)], 1)  # noqa: B023
             return Y
+        unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)  # noqa: E731
         R, wide = smooth(line(X)), np.linalg.norm(X[0] - X[-1])
-        out = (R - c) / np.linalg.norm(R - c, axis=1, keepdims=True)
-        up = np.array([0, 0, 1.0]) - out[:, 2:] * out
-        up /= np.linalg.norm(up, axis=1, keepdims=True)
+        out = unit(R - c)
+        up = unit(np.array([0, 0, 1.0]) - out[:, 2:] * out)
         aside = np.array([1.0 if s == "L" else -1.0, 0, 0])
-        ends, inner = STEP(t / .04), STEP((.86 - t) / .34)
-        if man:
-            long, much = .030 * np.ones(n), 0
-        elif drawn:
-            points = 1 - np.abs(2 * ((t * 7.5) % 1) - 1) ** 1.4
-            long, much = (.045 + .115 * (1 - t) ** 1.3) * (1 - .26 * (1 - points) * STEP((.55 - t) / .2)), 1
-        else:
-            points = 1 - np.abs(2 * ((t * 30.5) % 1) - 1) ** 1.2
-            long, much = (.050 + .060 * (1 - t)) * (1 - .62 * (1 - points)), .7
-        way = .80 * out + .62 * up + much * .95 * STEP((.42 - t) / .42)[:, None] * aside
-        way /= np.linalg.norm(way, axis=1, keepdims=True)
-        thick = (.012 if man else .030 if drawn else .016) * wide * (.35 + .65 * ends) * inner
+        ends, inner = STEP(t / .04), STEP((.90 - t) / .30)
+        # The edge: a thin wedge along the rim.
+        thick = (.010 if man else .022 if drawn else .015) * wide * (.35 + .65 * ends) * inner
         low = R - .006 * wide * inner[:, None] * up + .004 * wide * inner[:, None] * out
-        three = [low, low + way * (long * wide * (.12 + .88 * ends) * inner)[:, None], R + thick[:, None] * up + .006 * wide * inner[:, None] * out]
-        Y = np.concatenate(three)
+        three = [low, low + unit(.80 * out + .62 * up) * (.026 * wide * (.12 + .88 * ends) * inner)[:, None], R + thick[:, None] * up + .006 * wide * inner[:, None] * out]
         i = np.arange(n - 1)
         for a, b in ((0, 1), (1, 2), (2, 0)):
             F.append(first + np.stack([a * n + i, b * n + i, b * n + i + 1, a * n + i + 1], 1))
         F.append(first + np.array([[0, n, 2 * n, 2 * n], [n - 1, 3 * n - 1, 2 * n - 1, 2 * n - 1]]))
-        o, root = Y - np.tile(R, (3, 1)), np.tile(R, (3, 1))
+        Y, at, k = [*three], [np.arange(n, dtype=float)] * 3, 3 * n
+        # The hairs: three sides, three rings and a tip.
+        for x in (np.arange(many) + .5 + luck.uniform(-.28, .28, many)) / many:
+            x = .02 + .86 * x ** 1.12
+            q = x * (n - 1)
+            of = lambda Z: np.array([np.interp(q, np.arange(n), Z[:, j]) for j in range(3)])  # noqa: B023, E731
+            o, u, root = unit(of(out)), unit(of(up)), of(R)
+            way = unit(.92 * o + .38 * u + (.62 * STEP((.50 - x) / .5) - .30 * STEP((x - .55) / .4)) * aside + luck.normal(0, .055, 3))
+            length = long_ * wide * (.42 + .58 * STEP((.80 - x) / .60)) * (.55 + .45 * STEP(x / .10)) * luck.uniform(.84, 1.08)
+            e1 = unit(np.cross(way, u))
+            e2, first_ = np.cross(e1, way), k
+            for z in (0, .38, .72):
+                mid, w = root + length * (z * way + .42 * z * z * u), thick_ * wide * (1 - z) ** .7
+                Y.append(mid + w * np.stack([e1, -.5 * e1 + .866 * e2, -.5 * e1 - .866 * e2]))
+                k += 3
+            Y.append((root + length * (way + .42 * u))[None])
+            k += 1
+            at.append(np.full(10, q))
+            for ring in (0, 3):
+                F.append(first + first_ + ring + np.array([[0, 1, 4, 3], [1, 2, 5, 4], [2, 0, 3, 5]]))
+            F.append(first + first_ + np.array([[6, 7, 9, 9], [7, 8, 9, 9], [8, 6, 9, 9]]))
+        Y, at = np.concatenate(Y), np.concatenate(at)
+        along = lambda Z: np.stack([np.interp(at, np.arange(n), Z[:, j]) for j in range(Z.shape[1])], 1)  # noqa: B023, E731
+        root = along(R)
+        o = Y - root
 
         def gone(D):
             """How far each point goes when the rim goes so far: along with it, and turned about the ball."""
-            by = np.tile(smooth(line(D)), (3, 1))  # noqa: B023
-            q = root + by  # noqa: B023
-            x = np.arctan2(q[:, 2] - c[2], c[1] - q[:, 1]) - np.arctan2(root[:, 2] - c[2], c[1] - root[:, 1])  # noqa: B023
-            x = np.clip(x, -1.1, 1.1) * STEP((np.hypot(root[:, 2] - c[2], c[1] - root[:, 1]) / np.linalg.norm(root - c, axis=1) - .45) / .35)  # noqa: B023
-            x = np.tile(smooth(np.repeat(x[:n, None], 3, 1), 12)[:, 0], 3)  # not at the corners, that lie beside the ball
+            by = smooth(line(D))  # noqa: B023
+            q = R + by  # noqa: B023
+            x = np.arctan2(q[:, 2] - c[2], c[1] - q[:, 1]) - np.arctan2(R[:, 2] - c[2], c[1] - R[:, 1])  # noqa: B023
+            x = np.clip(x, -1.1, 1.1) * STEP((np.hypot(R[:, 2] - c[2], c[1] - R[:, 1]) / np.linalg.norm(R - c, axis=1) - .45) / .35)  # noqa: B023
+            x = along(smooth(np.repeat(x[:, None], 3, 1), 12))[:, 0]  # noqa: B023  # not at the corners, that lie beside the ball
             turned = np.stack([o[:, 0], np.cos(x) * o[:, 1] + np.sin(x) * o[:, 2], np.cos(x) * o[:, 2] - np.sin(x) * o[:, 1]], 1)  # noqa: B023
-            return by + turned - o  # noqa: B023
-        for k, D in go[s].items():
-            d = gone(go[s][k[:-4]] / 2 + D) - gone(go[s][k[:-4]]) / 2 if k.endswith(".mid") else gone(D)
+            return along(by) + turned - o  # noqa: B023
+        for k_, D in go[s].items():
+            d = gone(go[s][k_[:-4]] / 2 + D) - gone(go[s][k_[:-4]]) / 2 if k_.endswith(".mid") else gone(D)
             if np.abs(d).max() > 2e-5:
-                K.setdefault(k, {})[s] = d
+                K.setdefault(k_, {})[s] = d
         V.append(Y)
         first += len(Y)
     k = {n_: np.concatenate([d.get(s, np.zeros_like(V[i])) for i, s in enumerate("LR")]) for n_, d in K.items()}
@@ -78,25 +93,30 @@ def lashes(rims, go, balls, man=False, drawn=True, tint="#1d120c", n=121):
     return Mesh(V, F, np.zeros((len(F), 4, 2)), {"head": np.ones(len(V))}, k, dict(rough=.6, color=list(linear(hexed(tint)))), {}, divide=0)
 
 
-def before(m, P, T, balls, wide):
+def before(m, P, T, balls, wide, n=121):
     """Lashes led out of the skin `P`, `T` where a heavy lid hangs over them, or only their points come through it, as flakes."""
-    n = len(m.P) // 6  # three rows for each side, the first on the rim
+    half = len(m.P) // 2  # for each side an edge of three rows of `n`, the first on the rim, then hairs of three rings and a tip
+
+    def lacks(X, out):
+        t, by = W.nearest_of(P, T, X)
+        a, b, c = (P[T[t, k]] for k in range(3))
+        N = np.cross(b - a, c - a)
+        N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+        at = (np.stack([a, b, c], 1) * by[..., None]).sum(1)
+        return (.0035 * wide - ((X - at) * N).sum(1)) / np.maximum((N * out).sum(1), .4)
     for i, s in enumerate("LR"):
-        rows = [slice((3 * i + r) * n, (3 * i + r + 1) * n) for r in range(3)]
-        out = m.P[rows[1]] - balls[s][0]
-        out /= np.linalg.norm(out, axis=1, keepdims=True)
-        need = np.zeros(n)
-        for r in rows[1:]:
-            t, by = W.nearest_of(P, T, m.P[r])
-            a, b, c = (P[T[t, k]] for k in range(3))
-            N = np.cross(b - a, c - a)
-            N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
-            at = (np.stack([a, b, c], 1) * by[..., None]).sum(1)
-            need = np.maximum(need, (.0035 * wide - ((m.P[r] - at) * N).sum(1)) / np.maximum((N * out).sum(1), .4))
-        need = np.clip(maximum_filter1d(need, 7), 0, .035 * wide)
+        Y = m.P[i * half:(i + 1) * half]
+        edge, hairs = Y[:3 * n].reshape(3, n, 3), Y[3 * n:].reshape(-1, 10, 3)
+        away = lambda X, s=s: (X - balls[s][0]) / np.linalg.norm(X - balls[s][0], axis=1, keepdims=True)  # noqa: E731
+        out = away(edge[1])
+        need = np.maximum(lacks(edge[1], out), lacks(edge[2], out))
+        root = cKDTree(edge[0]).query(hairs[:, :3].mean(1))[1]
+        for ring in (hairs[:, 3:6].mean(1), hairs[:, 6:9].mean(1), hairs[:, 9]):
+            np.maximum.at(need, root, lacks(ring, out[root]))
+        need = np.clip(maximum_filter1d(need, 9), 0, .035 * wide)
         need = gaussian_filter1d(need, 4, mode="nearest") * np.minimum(np.arange(n)[::-1] / 12, 1)
-        for r in rows[1:]:
-            m.P[r] += need[:, None] * out
+        go = need[:, None] * out
+        m.P[i * half:(i + 1) * half] = np.concatenate([edge[0], edge[1] + go, edge[2] + go, (hairs + go[root][:, None] * np.r_[np.full(3, .3), np.ones(7)][None, :, None]).reshape(-1, 3)])
 
 
 def teeth(m, size, drawn=False, tone="#ece1cf"):

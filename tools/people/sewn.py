@@ -569,11 +569,14 @@ def stands(W_):
     W_ = {k: np.asarray(w, float).copy() for k, w in W_.items()}
     go = sum(W_[k] for k in W_ if k.startswith(("head", "eye", "neck03"))) + .85 * W_.get("neck02", 0)
     if np.ndim(go):
+        go = go * (1 - np.clip(5 * sum(W_[k] for k in W_ if k.startswith("lock.")), 0, 1))  # but a braid that lies on it
+        whole_ = sum(W_[k] for k in W_ if k.startswith(("head", "eye", "neck03"))) + .85 * W_.get("neck02", 0)
+        left = 1 - go / np.maximum(whole_, 1e-9)
         for k in W_:
             if k.startswith(("head", "eye", "neck03")):
-                W_[k][:] = 0
+                W_[k] = W_[k] * left
         if "neck02" in W_:
-            W_["neck02"] *= .15
+            W_["neck02"] = W_["neck02"] * (.15 + .85 * left)
         for k, much in (("neck01", .35), ("spine01", .65)):
             W_[k] = W_.get(k, 0) + much * go
     return W_
