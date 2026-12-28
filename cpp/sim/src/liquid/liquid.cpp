@@ -488,6 +488,13 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     measures_.fastest = std::max(measures_.fastest, fastest_), measures_.shortest = std::min(measures_.shortest, dt_);
   }
 
+  /// As how many drops one particle is drawn that flies alone: water holds together in drops of three millimetres and less, half through; what is thick doesn't part.
+  std::uint32_t drops_in() const {
+    if (ropes()) return 1;
+    const double r = .33 * h() / .003;
+    return std::uint32_t(std::clamp(std::ceil(r * r * r - .01), 1., 8.));
+  }
+
   std::vector<Block> samples() override {
     stand();
     const std::uint32_t f = lay_.flows;
@@ -499,8 +506,8 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     back(Known0, 0, std::uint64_t(f) * 16, reinterpret_cast<std::uint8_t*>(of.data()));
     std::uint32_t points = 0, sides = 0, drops = 0;
     for (auto& b : of) points += std::exchange(b[0], points), sides += std::exchange(b[1], sides), drops += std::exchange(b[2], drops);
-    // A drop is a ball of 18 points and 32 faces.
-    const std::uint32_t all = points + 18 * drops, twos = sides + 16 * drops;
+    // A drop is a ball of 18 points and 32 faces, and what flies with it as smaller ones 6 and 8 each.
+    const std::uint32_t in = drops_in(), all = points + (18 + 6 * (in - 1)) * drops, twos = sides + (16 + 4 * (in - 1)) * drops;
     if (all > room_.points || twos > room_.sides) {
       Room r = room_;
       r.points = std::max(r.points, all * 5 / 4), r.sides = std::max(r.sides, twos * 5 / 4);
@@ -509,7 +516,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     send(Known0, 0, raw(of));
     run(k_.points, {}, f * 8ull);
     run(k_.sides, {}, f);
-    if (drops) run(k_.drops, {.a = points, .b = 2 * sides}, f);
+    if (drops) run(k_.drops, {.a = points, .b = 2 * sides, .c = in}, f);
     std::vector<Point> dots(std::max<std::uint32_t>(all, 3));
     std::vector<std::uint32_t> faces(std::max<std::size_t>(std::size_t(twos) * 6, 3));
     if (all) back(Points, 0, std::uint64_t(all) * sizeof(Point), reinterpret_cast<std::uint8_t*>(dots.data()));

@@ -409,6 +409,7 @@ void lqMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             v[g] = lerp(u, v[g], fr);
             for (uint k = 0; k < 3; k++) p.c[3 * g + k] = s[k] * (1 - fr);
         }
+    else p.c[1] += G.dt;  // how long it flies
     float3 x = x0;
     bool met = false;
     x = gone(0, x, 1, mask, fr >= .5, v, met);

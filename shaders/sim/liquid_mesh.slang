@@ -345,21 +345,24 @@ bool before(uint i, uint j) {
     if (a.x.z != b.x.z) return a.x.z < b.x.z;
     return i < j;
 }
-/// Lone drops, each a ball, in an order that hangs on where they are alone. P.a, P.b: behind which points and faces.
+/// Lone drops, each a ball, in an order that hangs on where they are alone. What is larger than a drop of water can be, since the cells are, flies as so many: the
+/// largest one a ball, the rest smaller and plainer, that part from it as it flies. P.a, P.b: behind which points and faces; P.c: how many each is.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint slot = inRows(gid.xy);
     if (slot >= G.flows) return;
-    const uint lo = G.first[slot * 64], hi = min(G.first[slot * 64 + 64], G.particles);
+    const uint lo = G.first[slot * 64], hi = min(G.first[slot * 64 + 64], G.particles), parts_ = clamp(P.c, 1, 16);
     const float mean = 1.06 * G.h * pow(.2387324 / G.ppc, 1. / 3);
+    const float whole = (1 - pow(.62, float(parts_))) / (1 - .62);  // of their shares, each .62 of the one before
     for (uint i = lo + li; i < hi; i += 64) {
         if (lone()[i] == 0) continue;
         uint n = counts()[slot * 4 + 2];
         for (uint j = lo; j < hi; j++) if (j != i && lone()[j] != 0 && before(j, i)) n++;
         const Particle p = parts(0)[i];
-        const float r = mean * (p.free >= 1 ? .55 * pow(2.6, p.c[0]) : 1);  // as much in all as if each had its own share
-        const uint first = P.a + kBall * n;
+        const float r = mean * (p.free >= 1 ? .55 * pow(2.6, p.c[0]) : 1) * pow(whole, -1. / 3);  // as much in all as if each had its own share
+        const float age = p.free >= 1 ? max(p.c[1], 0) : 0, fast = length(of(p.v));
+        const uint first = P.a + (kBall + 6 * (parts_ - 1)) * n;
         for (uint k = 0; k < kBall; k++) {
             float3 d = 0;
             if (k < 6) d[k / 2] = (k & 1) != 0 ? -1 : 1;
@@ -372,7 +375,7 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             o.x = to(of(p.x) + r * d), o.n = to(d), o.v = p.v;
             G.point[first + k] = o;
         }
-        uint* f = G.face + 3 * (P.b + kBallFaces * n);
+        uint* f = G.face + 3 * (P.b + (kBallFaces + 8 * (parts_ - 1)) * n);
         for (uint o = 0; o < 8; o++) {
             const uint a = o & 1, b = o >> 1 & 1, c = o >> 2 & 1;
             const uint X = a, Y = 2 + b, Z = 4 + c, XY = 6 + a + 2 * b, XZ = 10 + a + 2 * c, YZ = 14 + b + 2 * c;
@@ -380,6 +383,30 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             const bool turned = ((a + b + c) & 1) != 0;
             for (uint k = 0; k < 12; k += 3) f[k] = first + t[k], f[k + 1] = first + t[k + (turned ? 2 : 1)], f[k + 2] = first + t[k + (turned ? 1 : 2)];
             f = f + 12;
+        }
+        for (uint m = 1; m < parts_; m++) {
+            uint3 q = (uint3(asuint(p.c[0]) >> 3, m, m * 7919u)) * 1664525u + 1013904223u;
+            q.x += q.y * q.z, q.y += q.z * q.x, q.z += q.x * q.y, q ^= q >> 16, q.x += q.y * q.z, q.y += q.z * q.x, q.z += q.x * q.y;
+            float3 way = float3(q >> 12) / 524288 - 1;
+            way /= max(length(way), .3);
+            // It parts at a tenth of the speed of the whole and more, and is stayed by the air within two cells.
+            const float u = (.2 + .12 * fast) * (.4 + .6 * float(m) / float(parts_)), far = 2 * G.h, slower = exp(-age * u / far);
+            const float3 x = of(p.x) + way * (far * (1 - slower)), v = of(p.v) + way * (u * slower);
+            const float s = r * pow(.62, float(m) / 3);
+            const uint p0 = first + kBall + 6 * (m - 1);
+            for (uint k = 0; k < 6; k++) {
+                float3 d = 0;
+                d[k / 2] = (k & 1) != 0 ? -1 : 1;
+                Point o;
+                o.x = to(x + s * d), o.n = to(d), o.v = to(v);
+                G.point[p0 + k] = o;
+            }
+            for (uint o = 0; o < 8; o++) {
+                const uint a = o & 1, b = o >> 1 & 1, c = o >> 2 & 1;
+                const bool turned = ((a + b + c) & 1) != 0;
+                f[0] = p0 + a, f[1] = p0 + (turned ? 4 + c : 2 + b), f[2] = p0 + (turned ? 2 + b : 4 + c);
+                f = f + 3;
+            }
         }
     }
 }

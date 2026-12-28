@@ -275,7 +275,10 @@ struct Wakes : IDataPasses {
 
 // ---- The band behind ---------------------------------------------------------------------------------------------------
 
-// White water that a hull and its screw leave: how much there still is at a place, and how young it is; laid out as the tiles are.
+// White water: how much there still is at a place, and how young it is; laid out as the tiles are. Three things make it. A hull and its
+// screw leave a band behind the stern, that widens as it stirs on. The crest that stands off its bow breaks for as long as it is steep,
+// and leaves what it broke behind it, beside the hull. And what falls in, or comes up, leaves a round patch. Water that is stirred isn't
+// so evenly: `eddies` lie in the water where they were made, as large as what made them, and as foam goes it goes first between them.
 struct Band : IDataTexel {
     struct Params {
         Field2<float4> way;
@@ -289,24 +292,49 @@ struct Band : IDataTexel {
         const float2 x = (float2(int2(xy) - n * int2(scale, b)) / float(n) - 0.5) * head.z;
         const float2 in = abs(x) / (0.5 * head.z);
         if (max(in.x, in.y) >= 1.0) return 0.0;
-        const float reach = max(max(body.x, body.y), 0.01), lasts = 3.0 + 3.0 * sqrt(2.0 * reach);
-        float2 most = 0.0;
+        const float reach = max(max(body.x, body.y), 0.01), beam = max(min(body.x, body.y), 0.005), lasts = 3.0 + 3.0 * sqrt(2.0 * reach);
+        const float texel = head.z / float(n);
+        const float eddies = noise(17u + uint(b), float3((x + head.xy) / (1.1 * beam), 0.0), texel / (1.1 * beam), 4);
+        const float rough = 1.4 * (eddies - 0.5);
+        float2 most = 0.0;  // how strong it is, how young
         float4 newer = p.way.sample(int2(kHead, row));
+        bool first = true;
         for (int j = 1; j < kMarks; ++j) {
             const float4 older = p.way.sample(int2(kHead + j, row));
             const float2 piece = older.xy - newer.xy;
-            const float h = older.w - newer.w, far = dot(piece, piece);
-            if (h > 1e-4 && far > 1e-10) {
-                const float u = saturate(dot(x - newer.xy, piece) / far), age = max(newer.w + u * h, 0.0), fast = sqrt(far) / h;
+            const float h = older.w - newer.w, far = length(piece);
+            const float ends = smoothstep(1.0, 0.8, newer.w / head.w);
+            if (h > 1e-4 && far > 1e-5) {
+                // Before the newest place lies the front half of the hull.
+                const float u = clamp(dot(x - newer.xy, piece) / (far * far), first ? -reach / far : 0.0, 1.0);
+                const float fast = far / h, gone = (newer.w + u * h) * fast, off = length(x - newer.xy - u * piece);
                 // A hull that goes fast for its length throws up much; and a small slow one none.
-                const float much = smoothstep(0.12, 0.5, fast / sqrt(2.0 * kG * reach)) * smoothstep(0.8, 3.0, fast) * smoothstep(0.0, 0.2 * body.z, newer.z);
-                const float half = min(body.x, body.y) * (0.75 + 0.35 * pow(max(age * fast / (2.0 * reach), 0.0), 0.4));
-                const float d = length(x - newer.xy - u * piece) / half;
-                const float left = much * exp(-age / lasts) * smoothstep(1.25, 0.55, d) * smoothstep(1.0, 0.8, age / head.w);
+                const float froude = fast / sqrt(2.0 * kG * reach), wet = ends * smoothstep(0.0, 0.2 * body.z, newer.z);
+                const float behind = gone - 0.8 * reach, since = gone + reach;
+                if (behind > 0.0) {
+                    const float wide = beam * (0.8 + 0.4 * pow(behind / (2.0 * reach), 0.45));
+                    const float left = wet * smoothstep(0.12, 0.5, froude) * smoothstep(0.8, 3.0, fast) * exp(-behind / (fast * lasts)) * smoothstep(1.3, 0.4, off / wide + rough * saturate(0.3 + 0.1 * behind / reach));
+                    if (left > most.x) most = float2(left, exp(-3.0 * behind / (fast * lasts)));
+                }
+                // The crest goes outwards as the hull goes on; it passed here when the bow was `passed` away.
+                const float passed = max(off + 0.15 * beam * rough - beam * smoothstep(0.0, 0.7 * reach, since), 0.0) / 0.24, after = since - passed;
+                if (after > 0.0) {
+                    const float left = wet * smoothstep(0.18, 0.5, froude) * smoothstep(1.2, 4.0, fast) * exp(-passed / (1.3 * reach)) * exp(-after / (fast * 0.3 * lasts)) * smoothstep(0.0, 0.15 * beam, after * 0.24);
+                    if (left > most.x) most = float2(left, exp(-3.0 * after / (fast * lasts)));
+                }
+            }
+            // It comes to the water, or out of it.
+            const float falls = abs(newer.z - older.z) / max(h, 1e-4);
+            if (h > 1e-4 && (newer.z > 0.0) != (older.z > 0.0) && falls > 1.0) {
+                const float age = max(newer.w, 0.0), round = 0.5 * (body.x + body.y);
+                const float wide = round * (1.2 + 1.2 * (1.0 - exp(-1.5 * age)) * smoothstep(1.0, 5.0, falls));
+                const float left = ends * smoothstep(1.0, 4.0, falls) * exp(-age / lasts) * smoothstep(1.3, 0.5, length(x - lerp(newer.xy, older.xy, 0.5)) / wide + 0.6 * rough);
                 if (left > most.x) most = float2(left, exp(-3.0 * age / lasts));
             }
             newer = older;
+            first = false;
         }
-        return most * smoothstep(1.0, 0.85, max(in.x, in.y));
+        const float covered = smoothstep(0.0, 0.65, 1.45 * most.x - eddies) * lerp(0.5, 1.0, most.x);
+        return float2(covered, most.y) * smoothstep(1.0, 0.85, max(in.x, in.y));
     }
 };
