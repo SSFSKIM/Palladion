@@ -805,6 +805,7 @@ std::vector<std::vector<const Density*>> bodies_of(const scene::Scene3& s, const
 }
 }  // namespace
 float BodyArea::octaves() const { return float(std::log2(double(far) / near) / 65535); }
+U BodyArea::reads() const { return std::bit_cast<U>(float(shared ? -wide : wide)); }
 U body_count(const scene::Scene3& s) { return U(bodies_of(s).size()); }
 
 namespace {
@@ -904,10 +905,10 @@ struct Instant {
   U step;  // whose walks it reads
 };
 std::uint64_t row_bytes(std::uint64_t layers) { return sizeof(abi::AirHead) + layers * (sizeof(abi::AirLayer) + sizeof(abi::AirRow)); }
-// Its head, layers and rows, `table` words before the tiles'. `first_body`: which of the asker's products of bodies is that of the first here. `place`: where the k-th of `order` stands then, which is left as it is drawn, with
+// Its head, layers and rows, `table` words before the tiles'. `products`: AirHead::bodies. `place`: where the k-th of `order` stands then, which is left as it is drawn, with
 // the density as it is drawn.
 template <class Place>
-void put_instant(const scene::FrameDescription& d, const AirPicture& p, const Instant& at, std::span<const Density* const> order, const std::vector<BodyArea>& bodies, U own, U look, U table_of, U first_body, U table, std::byte* out,
+void put_instant(const scene::FrameDescription& d, const AirPicture& p, const Instant& at, std::span<const Density* const> order, const std::vector<BodyArea>& bodies, U own, U look, U products, U table, std::byte* out,
                  Place&& place) {
   const U n = U(bodies.size() + order.size());
   const Sight& e = at.eye;
@@ -915,7 +916,7 @@ void put_instant(const scene::FrameDescription& d, const AirPicture& p, const In
   const double half = std::tan(double(at.lens.vertical_fov) / 2);
   abi::AirHead head{n, U(bodies.size() + std::size_t(std::ranges::count_if(order, &Density::covers))), tiles(p.width), tiles(p.height),
                     {float(2. / p.width), float(-2. / p.height)}, {float(-1 - e.moved[0]), float(1 - e.moved[1])}, {depth[0], depth[1]}, {0, 0},
-                    e.perspective, own, look, table_of, table, 0, 0, 0};
+                    e.perspective, own, look, products, table, 0, 0, 0};
   if (e.perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin));
   if (e.perspective && at.lens.aperture > 0 && at.lens.focus > 0)
     head.kr = float((p.height - 2 * p.margin) / 2. / half * double(at.lens.aperture) / 2), head.focus = 1 / at.lens.focus;
@@ -944,7 +945,7 @@ void put_instant(const scene::FrameDescription& d, const AirPicture& p, const In
     const BodyArea& a = bodies[i];
     const auto word = [](U v) { return std::bit_cast<float>(v); };
     put_layer({{a.near, a.octaves(), a.far}, 5u | (a.covers ? 1u << 8 : 0u) | (a.domain == schema::RadiometricDomain::DisplayReferred ? 1u << 9 : 0u) | p.margin << 16,
-               1.f / float(a.divide), word((first_body + i) | a.walked << 12), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
+               1.f / float(a.divide), word(i | a.walked << 12), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
   }
   for (std::size_t i = 0; i < order.size(); ++i) {
     Map m = place(i);
@@ -1015,7 +1016,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
   const Instant at{camera, sight(camera, p), step};
   std::vector<U> bits(std::size_t(words) * across * tiles(p.height));
   mark(bits, words, *areas, p);
-  put_instant(d, p, at, order, *areas, own, look, table, 0, U(row_bytes(n) / sizeof(U)), to.data(), [&](std::size_t i) {
+  put_instant(d, p, at, order, *areas, own, look, table, U(row_bytes(n) / sizeof(U)), to.data(), [&](std::size_t i) {
     const Map m = placed(*order[i], s.origin, step);
     Map drawn = m;
     const Density a = resolved(*order[i], drawn, at.eye, p).a;
@@ -1172,7 +1173,7 @@ void AirShutter::put(U own, U look, U bodies, std::span<std::byte> to, const Air
     const double t = (k + .5) / moments_;
     const Instant at = all.at(t);
     const std::uint64_t begins = sizeof(abi::AirShutter) + k * stride();
-    put_instant(d, p, at, order, *areas[walked ? at.step : 0], own, look, bodies, walked * at.step, U((table - begins) / sizeof(U)), to.data() + begins, [&](std::size_t i) { return all.place(*order[i], i, t); });
+    put_instant(d, p, at, order, *areas[walked ? at.step : 0], own, look, bodies + 2 * walked * at.step, U((table - begins) / sizeof(U)), to.data() + begins, [&](std::size_t i) { return all.place(*order[i], i, t); });
   }
   std::vector<U> bits(std::size_t(words) * across * tiles(p.height));
   for (const auto& of : areas) mark(bits, words, *of, p);

@@ -20,7 +20,7 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
 #include "air_knots.slang"
 #include "its_own.slang"
 AirHead* viewAir() { return (AirHead*)(gRes.step + 1); }
-BodyAt* viewBodies() { return gRes.layer->bodies; }
+BodyAt* viewBodies(AirHead* air) { return gRes.layer->bodies; }
 // The view has its solid things' light as it leaves them, and how near they are (AirHead::bare): here is the air before them at the view's instant, for which what is
 // see-through is drawn as well.
 struct SolidInAir : AirSamples {

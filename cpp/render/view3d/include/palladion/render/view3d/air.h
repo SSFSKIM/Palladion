@@ -83,6 +83,7 @@ struct BodyArea {
   double wide = 1, middle = 0, way[3][4] = {}, from = 0, to = 0;
   std::uint32_t slabs = 1;
   bool shared = false;                 // more than one step reads it
+  std::uint32_t reads() const;         // these two, which the other steps have a say in, as a part of its key
   std::uint64_t places() const { return (std::uint64_t(tiles) + 7) / 8 * 32; }  // bytes, before the first record
   std::uint64_t bytes() const { return places() + walked * kBodyTileBytes + (std::uint64_t(tiles) + 7) / 8 * 32; }  // in all, with where in each tile it lies
   float octaves() const;               // of each of the 65535 steps from near to far

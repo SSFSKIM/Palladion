@@ -14,7 +14,7 @@ struct Push {
     DescriptorHandle<RWTexture2D<float4>> kept, passed;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
-BodyAt* viewBodies() { return g.bodies; }
+BodyAt* viewBodies(AirHead* air) { return (BodyAt*)((uint64_t*)g.bodies + air->bodies); }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]

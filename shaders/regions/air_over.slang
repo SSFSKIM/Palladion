@@ -7,7 +7,7 @@
 //   csAirOver    the knots of their pixels
 #include "../view3d/air.slang"
 #include "../view3d/air_knots.slang"
-BodyAt* viewBodies() { return g.bodies; }
+BodyAt* viewBodies(AirHead* air) { return (BodyAt*)((uint64_t*)g.bodies + air->bodies); }
 static const uint kAirQueue = 8u;  // words before the tiles: a dispatch's three, for how many records there is room, how many were asked for (each by 256)
 
 // Where a line of sight comes nearest to a layer's middle, in its own radii.
