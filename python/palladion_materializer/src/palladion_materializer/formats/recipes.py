@@ -27,7 +27,8 @@ class RecipeSpec:
     # its machine says; the others are free, and are simply run again.
     metered: bool = False
     form: bool = True  # whether it fits its result to what the author stated
-    yields: str | None = None  # its parameter that makes it take an input that it finds unfit, where no other is to be had
+    # Of one that judges its first input and passes it on: its parameter that makes it take one that it finds unfit, where no other is to be had.
+    yields: str | None = None
 
 
 _THING = {"turned": "decimal", "faced": "boolean", "level": "string", "faces": "boolean", "holes": "decimal", "shells": "boolean", "specks": "decimal",

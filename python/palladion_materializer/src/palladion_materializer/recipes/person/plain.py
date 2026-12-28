@@ -204,6 +204,8 @@ class Face:
     """The plain face as a dense skin, and all that its lids do."""
 
     def __init__(self, levels: int = 2):
+        from scipy.spatial import cKDTree
+
         d = data()
         self.coarse = d["points"].astype(float)
         on = d["part"] == 1
@@ -230,7 +232,8 @@ class Face:
         self.inner &= ~self.nostrils
         # What of the mouth lies behind its lips and cheeks, seen from in front.
         about = np.linalg.norm(self.points - self.marks_of([13, 14]).mean(0), axis=1) < .045
-        self.behind = about & ~self.nostrils & (Rays(self.points, self.three).cast(self.points - (0, 2e-4, 0), np.broadcast_to((0.0, -1.0, 0.0), self.points.shape)).face >= 0)
+        nose = cKDTree(self.points[self.nostrils]).query(self.points)[0] < .008  # the inner side of a wing is no lip's
+        self.behind = about & (self.inner | ~nose) & ~self.nostrils & (Rays(self.points, self.three).cast(self.points - (0, 2e-4, 0), np.broadcast_to((0.0, -1.0, 0.0), self.points.shape)).face >= 0)
         self.eyes = [Lids(self, k) for k in (0, 1)]
         for e, name in zip(self.eyes, ("Left", "Right")):
             e.made(self, name)

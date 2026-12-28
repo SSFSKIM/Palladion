@@ -16,7 +16,7 @@ from .marks import Marks
 from .head import Skin, along
 from .plain import OVAL
 from .stuffs import CLOTH, HAIR, SKIN, around, told
-from .surface import Near, Surface, filled, mean_of, met, normals, outside, painted, sliced, smoothed
+from .surface import Near, Nothing, Surface, filled, mean_of, met, normals, outside, painted, sliced, smoothed
 
 JAW = [i for i in OVAL if i not in (10, 338, 297, 332, 284, 251, 389, 356, 127, 162, 21, 54, 103, 67, 109)]
 AROUND, HIGH = 288, 224
@@ -59,6 +59,7 @@ class Hit:
     colour: np.ndarray  # (..., 3), Lab
     folds: np.ndarray  # how much further out the outermost skin lies than the first
     worn: np.ndarray  # and whether clothes lie further out there
+    off: np.ndarray  # how much further out the last skin of all lies, as an ear does
 
     def is_(self, k: int, sure: float = .5) -> np.ndarray:
         return np.isfinite(self.far) & (self.what[..., k] > sure)
@@ -87,7 +88,8 @@ def looked(s: Surface, rays: Rays, what: np.ndarray, fan: Fan, way: np.ndarray, 
     over = rays.cast(o + most * d, -d, most)
     ok, w2, _ = told(over)
     worn = ok & (w2[:, CLOTH] > .5) & (most - over.far > np.nan_to_num(far, nan=0) + 1e-4 * most)
-    return Hit(far.reshape(way.shape), w.reshape(*way.shape, 3), c.reshape(*way.shape, 3), folds.reshape(way.shape), worn.reshape(way.shape))
+    off = np.where(ok & on & (w2[:, SKIN] > .6), most - over.far - np.where(on, first.far, 0), 0)
+    return Hit(far.reshape(way.shape), w.reshape(*way.shape, 3), c.reshape(*way.shape, 3), folds.reshape(way.shape), worn.reshape(way.shape), off.reshape(way.shape))
 
 
 def settled(s: Surface, what: np.ndarray, chin: np.ndarray, wide: float) -> np.ndarray:
@@ -202,6 +204,29 @@ class Neck:
         return high - self.at(self.line, way, high)
 
 
+def _under_ears(h: Hit, fan: Fan, marks: Marks, way: np.ndarray, high: np.ndarray, wide: float) -> np.ndarray:
+    """How high the neck may reach each way round, for an ear is the head's down to its lobe."""
+    out = np.full(len(way), np.inf)
+    for a, up, _ in zip(*fan.of(marks.at[[234, 454]])):
+        aside = np.abs((way - a + np.pi) % (2 * np.pi) - np.pi)
+        its = (h.off > .03 * wide) & (aside < np.radians(45))[:, None] & (high > up - .7 * wide) & (high < up + .1 * wide)
+        its &= its.sum(1, keepdims=True) > 4
+        steep = np.gradient(np.nan_to_num(h.far, nan=0) + h.off, axis=1) / (high[1] - high[0]) > .7
+        for i in np.flatnonzero(its.any(1)):
+            # Where it hangs on the head nothing is behind it, and it ends in a step: the first one from there down.
+            low = k = int(np.argmax(its[i]))
+            while k > 0 and high[k] > high[low] - .35 * wide:
+                k -= 1
+                if steep[i, k]:
+                    while k > 0 and steep[i, k - 1]:
+                        k -= 1
+                    low = k
+                    break
+            # And beside it, further up the further from it.
+            out = np.minimum(out, high[low] - .04 * wide + wide * np.maximum(np.abs((way - way[i] + np.pi) % (2 * np.pi) - np.pi) - np.radians(6), 0) / np.radians(45))
+    return out
+
+
 def made(fan: Fan, marks: Marks, head: Surface, of_head: np.ndarray, body: Surface, of_body: np.ndarray, edge: np.ndarray | None, log=lambda *_: None):
     """The neck, and what one sees of head and body from within it. ``edge``: places on the lower edge of the face that acts, over which the head's own
     skin goes on."""
@@ -228,7 +253,8 @@ def made(fan: Fan, marks: Marks, head: Surface, of_head: np.ndarray, body: Surfa
     top = np.where(cloth, high, -np.inf).max(1)
     straight = 1 - step(np.pi - np.abs(way_), ahead.max(), ahead.max() + np.radians(25))
     ends = np.maximum(face - .05 * wide, np.minimum(top + .05 * wide, face - .015 * wide + (1 - straight) * wide))
-    line = _quiet(h, high_, np.minimum(ends, high_[-1] - .16 * wide), np.maximum(top + .05 * wide, ends - .30 * wide), wide, cell)
+    ends = np.minimum(ends, np.maximum(_under_ears(h, fan, marks, way_, high_, wide), top + .05 * wide))
+    line = _quiet(h, high_, np.minimum(ends, high_[-1] - .16 * wide), np.minimum(np.maximum(top + .05 * wide, ends - .30 * wide), ends), wide, cell)
     own = inward(shows, .004) & (high > line[:, None])  # there the head's own skin stays
     deep = _spread(~own, cell=cell) / wide
     dip = DEEP * wide * step(deep, .004, OVER)
@@ -415,9 +441,13 @@ def of_head(rest: Surface, what: np.ndarray, neck: Neck, seen: Hit, wide: float)
     hair = smoothed(np.clip(what[:, HAIR] / np.maximum(what[:, HAIR] + what[:, SKIN], 1e-9), 0, 1), mean, 6)
     s, level, over, hair = sliced(rest, level, over, hair)
     s, over, hair = s.only(level[s.faces].min(1) < -1e-12, over, hair)
-    of = groups(len(s.points), s.faces[:, [0, 1]].ravel(), s.faces[:, [1, 2]].ravel())
-    many, up = np.bincount(of[s.faces[:, 0]], minlength=of.max() + 1), np.bincount(of, over > .03 * wide)
-    return s.only((many[of[s.faces[:, 0]]] > 150) & (up[of[s.faces[:, 0]]] > 20), hair)
+    if len(s.faces):
+        of = groups(len(s.points), s.faces[:, [0, 1]].ravel(), s.faces[:, [1, 2]].ravel())
+        many, up = np.bincount(of[s.faces[:, 0]], minlength=of.max() + 1), np.bincount(of, over > .03 * wide)
+        s, hair = s.only((many[of[s.faces[:, 0]]] > 150) & (up[of[s.faces[:, 0]]] > 20), hair)
+    if not len(s.faces):
+        raise Nothing("of the head that was made from near nothing but clothes is left beside its face")
+    return s, hair
 
 
 def everywhere(body: Surface, shows: Surface, what: np.ndarray) -> np.ndarray:

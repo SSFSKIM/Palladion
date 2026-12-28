@@ -60,6 +60,7 @@ def test_a_person_is_a_chain_whose_steps_the_materializer_takes(scene):
      "a stout tram driver of eighty with a big nose, thick eyebrows and a bald crown, wearing a yellow cardigan over a blue shirt"),
     ("a girl of ten in red rubber boots and a yellow raincoat with the hood up.", "a girl of ten in a yellow raincoat with the hood up"),
     ("a bald man in slippers and a cardigan, holding a lantern in his left hand, with a white moustache", "a bald man in a cardigan, with a white moustache"),
+    ("a nurse holding a red umbrella with white dots and a blue scarf", "a nurse with a blue scarf"), ("a barefoot child with freckles", "a child with freckles"),
     ("a one-legged pirate", "a one-legged pirate")])
 def test_a_portrait_is_asked_for_without_what_is_below_the_chest(scene, said, near):
     scene.person("somebody", said, height=1.7)

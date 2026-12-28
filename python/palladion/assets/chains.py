@@ -114,24 +114,26 @@ def number(value) -> str:
 
 
 #: What a picture of a head and shoulders doesn't show. A drawer that is told of trousers draws some, on the chest if need be.
+_DOES = r"hold(?:s|ing)|carr(?:ies|ying)|lean(?:s|ing)|stand(?:s|ing)|sit(?:s|ting)|walk(?:s|ing)"
 _BELOW = re.compile(r"\b(trousers|pants|jeans|shorts|breeches|leggings|tights|stockings?|socks?|skirts?|kilts?|shoes?|boots?|slippers?|sandals?|sneakers|trainers|clogs?|loafers"
                     r"|barefoot|feet|foot|ankles?|legs?|knees?|thighs?|hips?|waist|belts?|buckles?|pockets?|hands?|fingers?|fists?|gloves?|mittens?|wrists?|watch|bracelets?|cuffs?"
                     r"|sleeves?|elbows?|bags?|satchels?|briefcases?|suitcases?|sticks?|canes?|crutch(?:es)?|umbrellas?|baskets?|buckets?|brooms?"
-                    r"|hold(?:s|ing)|carr(?:ies|ying)|lean(?:s|ing)|stand(?:s|ing)|sit(?:s|ting)|walk(?:s|ing))\b", re.I)
-_JOINT = re.compile(r"(\s*[,;.]\s+(?:and\s+|with\s+|in\s+|wearing\s+)*|\s+(?:and|with|wearing|over|under|in|on)\s+)", re.I)
+                    rf"|{_DOES})\b", re.I)
+_JOINT = re.compile(rf"(\s*[,;.]\s+(?:and\s+|with\s+|in\s+|wearing\s+)*|\s+(?:and|with|wearing|over|under|in|on)\s+|\s+(?={_DOES}))", re.I)
 
 
 def near(words: str) -> str:
     """What was said of somebody, without what is below the chest: part by part, the first of which says who it is."""
-    parts = _JOINT.split(words.strip().rstrip("."))
-    out, joint = parts[0], ""
+    parts = _JOINT.split(re.sub(r"\bbare-?(?:foot(?:ed)?|legged)\s+", "", words.strip().rstrip("."), flags=re.I))
+    out, joint, held = parts[0], "", False
     for how, what in zip(parts[1::2], parts[2::2]):
-        if _BELOW.search(what):
-            joint = joint or how
+        way = how.strip(" ,;.").lower()
+        does = bool(re.match(rf"(?:{_DOES})\b", what, re.I))
+        if _BELOW.search(what) or held and way and way != "and" and "," not in how:  # and what a thing in a hand is like
+            joint, held = joint or (how if way else " with "), does or held
             continue
-        plain_ = how.strip(" ,;.").lower() in ("", "and")
-        out += (joint if joint and plain_ and joint.strip(" ,;.").lower() not in ("", "and") else how) + what
-        joint = ""
+        out += (joint if joint and way in ("", "and") and joint.strip(" ,;.").lower() not in ("", "and") else how) + what
+        joint, held = "", False
     return out
 
 

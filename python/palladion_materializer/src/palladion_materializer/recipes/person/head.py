@@ -15,7 +15,7 @@ from . import plain, wears
 from .fit import Room
 from .marks import Marks, apart
 from .plain import BROWS, LIPS_IN, SIDES
-from .surface import Near, Surface, edges, filled, finer, laid, mean_of, met, normals, seen, sliced, smoothed
+from .surface import Near, Nothing, Surface, edges, filled, finer, laid, mean_of, met, normals, seen, sliced, smoothed
 
 #: Of the face's width: how far within the edge of our skin the generated one ends, how far ours goes on under that, and how deep.
 EDGE, UNDER, DIP = .035, .033, .010
@@ -130,7 +130,7 @@ def _straight(f, x: np.ndarray, shapes: dict[str, np.ndarray], much: float, mark
 def _rested(points: np.ndarray, shapes: dict[str, np.ndarray], much: float) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """What a face is made of once it rests: the smile that is no longer in it is in the shapes that smile."""
     out = {n: d * (1 + much) if n in SMILES else d for n, d in shapes.items() if n != REST}
-    return points + shapes[REST], out
+    return points + shapes.get(REST, 0), out  # what lies far from the mouth hasn't got it
 
 
 def _lined(f, room, skin: Surface) -> Surface:
@@ -308,6 +308,24 @@ def _folded(f, q, may: np.ndarray) -> np.ndarray:
     return bad
 
 
+def _nose(f) -> np.ndarray:
+    from scipy.spatial import cKDTree
+
+    return cKDTree(f.points[f.nostrils]).query(f.points)[0] < .015 if f.nostrils.any() else np.zeros(len(f.points), bool)
+
+
+def _creased(f, q, may: np.ndarray) -> np.ndarray:
+    """The points along which its skin turns back on itself, as a flap between two hollows does, that has no side of its own to be folded over."""
+    on = f.three[may[f.three].all(1)]
+    side = np.sort(np.concatenate([on[:, [0, 1]], on[:, [1, 2]], on[:, [2, 0]]]), 1)
+    order = np.lexsort(side.T)
+    side, of = side[order], np.tile(np.arange(len(on)), 3)[order]
+    two = np.flatnonzero((side[1:] == side[:-1]).all(1))
+    n, bad = unit(across(q, on)), np.zeros(len(q), bool)
+    bad[side[two[dot(n[of[two]], n[of[two + 1]]) < -.2]]] = True
+    return bad
+
+
 def _drawn_out(f, room, q, h, outer) -> np.ndarray:
     """Our skin about a nose, and wherever it was laid in folds or stretched over a hollow, drawn out on theirs until it lies there evenly."""
     from scipy.spatial import cKDTree
@@ -316,7 +334,7 @@ def _drawn_out(f, room, q, h, outer) -> np.ndarray:
     long = room.size * np.linalg.norm(f.points[e[:, 0]] - f.points[e[:, 1]], axis=1)
     lips = from_line(f.points, f.marks_of(LIPS_IN + LIPS_IN[:1])) / .14
     may = ~f.inner & ~f.behind & (_open(f, room, q) > 2.2) & (lips > .02) & (f.edge > .002)
-    nose = cKDTree(f.points[f.nostrils]).query(f.points)[0] < .015 if f.nostrils.any() else np.zeros(len(q), bool)
+    nose = _nose(f)
     for on, rounds in ((nose & may, 160), (None, 60), (None, 60)):
         if on is None:
             on = _folded(f, q, may)
@@ -351,8 +369,9 @@ def _dented(f, q, h, marks) -> np.ndarray:
 def _flat(f, room, q) -> np.ndarray:
     """What is still folded, flat between what is around it, further and further out. What hangs about the eyes and what lies behind the lips stay."""
     may = ~f.inner & (_open(f, room, q) > 2.2) & (from_line(f.points, f.marks_of(LIPS_IN + LIPS_IN[:1])) > .03 * .14)
+    nose = may & _nose(f)
     for rings in (2, 4, 7, 11):
-        bad = _folded(f, q, may)
+        bad = _folded(f, q, may) | _creased(f, q, nose)
         if not bad.any():
             break
         q = filled(q, _wider(f, bad, rings) & may, f.mean)
@@ -421,7 +440,7 @@ def _tucked(f, q, marks) -> np.ndarray:
     faces = faces[across(q, faces)[:, 1] < 0]
     x, most = q[f.behind], np.zeros(len(q))
     hit = Rays(q, faces).cast(x - (0, .01 * marks.wide, 0), np.broadcast_to((0.0, 1.0, 0.0), x.shape))
-    most[f.behind] = np.where((hit.face >= 0) & (hit.far < .12 * marks.wide), hit.far, 0)
+    most[f.behind] = np.where((hit.face >= 0) & (hit.far < .35 * marks.wide), hit.far, 0)  # under a nose like a ball the lip begins far back
     by = most
     for _ in range(25):  # what hangs together goes together
         by = np.where(f.behind | f.inner, np.maximum(most, .3 * by + .7 * (f.mean @ by)), 0)
@@ -564,7 +583,8 @@ def _painted(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, shown
     skin_there = np.median(c[about], 0) if about.sum() > 40 else tone.tone
     odd = np.linalg.norm((c - skin_there) / (17, 9, 9), axis=1) > 1
     line = ~f.inner & (seam < .018)
-    bad = ((eyes < 1.6) | (lining > 0) | (lid > .1) & (f.mean @ odd.astype(float) > 0) | line) & (~f.inner | (lining > 0))
+    hidden = (np.linalg.norm(near.at(h.points, found) - seen_at, axis=1) > .012 * wide) & (seam > .05)  # as under a nose: what is seen nearest to it is another place
+    bad = ((eyes < 1.6) | (lining > 0) | (lid > .1) & (f.mean @ odd.astype(float) > 0) | line | hidden) & (~f.inner | (lining > 0))
     if frame is not None:
         dark = np.linalg.norm((c - filled(c, wears.under(q, frame, wide, .05) > .5, f.mean)) / (11, 9, 9), axis=1) > 1  # a picture of it lies a little beside
         bad |= ((wears.under(q, frame, wide) > .5) | (wears.under(q, frame, wide, .04) > .5) & (f.mean @ (f.mean @ dark.astype(float)) > .1)) & ~f.inner
@@ -630,12 +650,16 @@ def _left(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, log) -> 
     whole[some], beyond[some] = level, edge - EDGE
     s, level, beyond, other = sliced(h, smoothed(whole, mean, 1), beyond, smoothed(1 - much, mean, 6))
     s, level, beyond, other = s.only(level[s.faces].min(1) < -1e-12, level, beyond, other)
+    if not len(s.faces):
+        raise Nothing("of the head that was made from near nothing is left beside its face")
     # Nothing stands on our skin that doesn't hang together with what is beside it, as a brow's upper hairs don't; but a moustache does.
     of = groups(len(s.points), s.faces[:, [0, 1]].ravel(), s.faces[:, [1, 2]].ravel())
     many, off = (np.bincount(of, v, minlength=of.max() + 1) for v in (None, beyond < -.003))
     hair, high = (np.bincount(of, v, minlength=of.max() + 1) / np.maximum(many, 1) for v in (other > .5, s.points[:, 2] > marks.at[1, 2]))
     size = np.bincount(of[s.faces[:, 0]], np.linalg.norm(across(s.points, s.faces), axis=1) / 2, minlength=of.max() + 1) / wide ** 2
     s, level = s.only(((many > 100) & (off > 40) | (hair > .7) & (high < .1) & (size > .03))[of[s.faces[:, 0]]], level)
+    if not len(s.faces):
+        raise Nothing("of the head that was made from near only crumbs are left beside its face")
     log(f"{count - len(s.faces)} of its {count} triangles make place for our skin")
     return s, np.abs(level) < 1e-12
 

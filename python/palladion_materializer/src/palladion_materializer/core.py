@@ -1126,7 +1126,7 @@ class Materializer:
                 report.add(Outcome(rid, "waiting", message=f"{', '.join(sorted(before_it))} is to be bound anew first"))
                 continue
             if regenerate:
-                request, left_out = self._on_what_is_there(request, lock, ids)
+                request, left_out = self._on_what_is_there(self._unjudged(request, order, lock, ids), lock, ids)
             o = self._materialize_one(request, lock, project, scene, regenerate=regenerate, renew=rid in renewed,
                                       shows=[(b, kind_of[b]) for b in shows.get(rid, ())], bound_before=before)
             if request["kind"] == made.KIND:
@@ -1140,6 +1140,15 @@ class Materializer:
             if rid in renewed and o.outcome not in ("locked", "adopted"):
                 open_.add(rid)
         return report
+
+    @staticmethod
+    def _unjudged(request: dict, order: Iterable[Mapping[str, Any]], lock: LockDirectory, ids: Iterable[str] = ()) -> dict:
+        """What stands, asked for without a judge that its chain has got since (``RecipeSpec.yields``): from what that would have judged."""
+        if not lock.header_path.is_file() or lock.read_asset(request["id"]) is None:
+            return request
+        judges = {r["id"]: r["inputs"] for r in order if r["kind"] == made.KIND and RECIPES[r["recipe"]["name"]].yields and r["id"] not in ids and lock.read_asset(r["id"]) is None}
+        first = lambda s: next((i["source"] for i in judges[s["id"]] if i["role"] == "picture"), s) if "scope" not in s and s.get("id") in judges else s  # noqa: E731
+        return {**request, **{k: [{**i, "source": first(i["source"])} for i in request[k]] for k in ("inputs", "conditioning") if request.get(k)}}
 
     def _on_what_is_there(self, request: dict, lock: LockDirectory, ids: Iterable[str] = ()) -> tuple[dict, list[str]]:
         """A thing that stands, as its recipe can be asked for it without a purchase: its chain may have got a step since, whose result the recipe
@@ -1722,6 +1731,7 @@ class Materializer:
             raise UsageError("accept refuses speech: an edited utterance is UNBOUND and is synthesized again under the cap")
         self.scope(manifest["project"], manifest["scene"], lock_dir)
         lock = LockDirectory(lock_dir)
+        request = self._unjudged(request, manifest["requests"], lock)
         st = self.status(request, lock)
         if st.status in S_REJECTED:
             return Outcome(asset, "rejected", st.status, st.reason)

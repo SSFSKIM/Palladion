@@ -21,7 +21,7 @@ from ..glb import Glb, Unread
 from ..rays import unit
 from . import detect, head, marks, neck, paint, plain, wears, whole, within
 from .stuffs import Shot
-from .surface import OURS, Near, Surface, calmed, combed, normals, outside, pictures, read, trued
+from .surface import OURS, Near, Nothing, Surface, calmed, combed, normals, outside, pictures, read, trued
 
 #: How the triangles are shared out, in thousandths; what lies in a face is small, and its edges show.
 SHARES = {"body": 430, "neck": 50, "head": 205, "face": 235, "teeth": 60, "tongue": 8, "glasses": 30}
@@ -91,10 +91,16 @@ def make(job: Job) -> dict:
     go = lambda x: k * x @ r.T + t  # noqa: E731
     close, its = replace(close, points=go(close.points)), its.moved(go, lambda y: (y - t) @ r / k)
 
-    h, inside, frame = faced(close, its, shown, log, most >= NEAR, keeps)
+    try:
+        h, inside, frame = faced(close, its, shown, log, most >= NEAR, keeps)
+    except Nothing as e:
+        return _as_figure(job, str(e))
     tone, top = head.Skin(h.whole, its), tree.names.index("head")
     shots[0] = None if shots[0] is None else replace(shots[0], back=its.back)
-    skin, rest, ours, body, joint = neck.joined(h, body, tree, shots, log)
+    try:
+        skin, rest, ours, body, joint = neck.joined(h, body, tree, shots, log)
+    except Nothing as e:
+        return _as_figure(job, str(e))
 
     rest = outside(rest, skin)
     ear = np.min([np.abs(rest.points - its.at[i]).max(1) for i in (234, 454)], 0) < .45 * its.wide
@@ -236,7 +242,7 @@ def _upright(body: Surface, tree: bones.Named, there: marks.Marks, log) -> tuple
 
 def _lean(body: Surface, tree: bones.Named) -> float | None:
     """How far somebody's soles lean forward: the way from under the heel to under the ball of each foot, whatever is between, as an angle."""
-    from scipy.spatial import ConvexHull
+    from scipy.spatial import ConvexHull, QhullError
 
     out, tall = [], float(np.ptp(body.points[:, 2]))
     for side in plain.SIDES:
@@ -244,7 +250,10 @@ def _lean(body: Surface, tree: bones.Named) -> float | None:
         x = body.points[body.bones[:, its].sum(1) > .5][:, 1:]
         if len(x) < 30 or np.ptp(x[:, 0]) < .06 * tall:  # none, or under a skirt
             return None
-        p = x[ConvexHull(x).vertices]
+        try:
+            p = x[ConvexHull(x).vertices]
+        except QhullError:  # all of it in one line
+            return None
         d = np.roll(p, -1, 0) - p
         under = d[:, 0] > 0  # the hull goes round against the clock: its lower side from before to behind
         i = np.flatnonzero(under)[np.argmax(d[under, 0])]
@@ -449,7 +458,8 @@ def _card(inside: within.Within, its: marks.Marks, tree: bones.Named, rest: Surf
     middle = (left.middle + right.middle) / 2
     chest = next(b for b in ("upperChest", "chest", "spine") if b in tree.names)
     ears = {f"{side} ear": ["head", *(round(float(v), 4) + 0.0 for v in p)] for side, p in _ears(its, rest).items()}
-    return {"breath": [f"{chest} turn.x -.025", "*Shoulder ~turn.y -.03"], "clear": list(CLEAR), "inside": ["teeth", "tongue"], "face_middle": [round(float(v), 4) + 0.0 for v in (middle[0], middle[1] + .03 * its.wide / .16, its.at[4, 2])],
+    shoulders = ["*Shoulder ~turn.y -.03"] if {"leftShoulder", "rightShoulder"} <= set(tree.names) else []
+    return {"breath": [f"{chest} turn.x -.025", *shoulders], "clear": list(CLEAR), "inside": ["teeth", "tongue"], "face_middle": [round(float(v), 4) + 0.0 for v in (middle[0], middle[1] + .03 * its.wide / .16, its.at[4, 2])],
             "eyes": {"left": eye("leftEye", left), "right": eye("rightEye", right), "reach": [28, 20, 24], "moves": 1.0, "glint": ["*Eye", round(size * 1.05, 5), round(size * .10, 5)]},
             "places": {"mouth": put([13, 14], .003), "chin": put([152, 175], .003), "forehead": put([151, 9], .004), "left cheek": put([425, 411], .003), "right cheek": put([205, 187], .003), **ears},
             "face": {"browInnerLift": ["key:browInnerUp 1"], "mouthNarrow": ["key:mouthPucker .5"], "browIn": ["key:browDown* .4"], "mouthRollOut": ["key:mouthRollOut .625"]}}

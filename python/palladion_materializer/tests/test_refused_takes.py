@@ -264,8 +264,17 @@ def test_where_every_portrait_has_a_fault_the_last_is_taken_and_it_is_said(env, 
     assert got["nurse"].outcome == "candidate" and shows == ["nurse/portrait"]
     many = bought(env, "image")
     approve(env, lock, "nurse")
-    got, heard, shows = run(of(), lock, "a small figure")
-    assert got["nurse"].outcome == "locked" and bought(env, "image") == many and not shows
+    for more in ({}, {"ids": ["nurse"], "renew": True}):  # and it answers for that picture: nothing is judged or drawn again
+        got, heard, shows = run(of(), lock, "a small figure", **more)
+        assert got["nurse"].outcome == "locked" and bought(env, "image") == many and not shows and "can't be used" not in heard
+
+
+def test_somebody_who_was_made_before_portraits_were_judged_is_made_again_from_the_one_there(env, judged):
+    of, run, lock = judged
+    run(of(judge=False), lock)
+    approve(env, lock, "nurse")
+    got, heard, _ = run(of(), lock, "a small figure", ids=["nurse"], regenerate=True)
+    assert got["nurse"].outcome in ("candidate", "locked") and "nurse/portrait" not in got and bought(env, "image") == 2
 
 
 def test_somebody_who_was_made_before_portraits_were_judged_stands_and_is_renewed_from_the_one_there(env, judged):

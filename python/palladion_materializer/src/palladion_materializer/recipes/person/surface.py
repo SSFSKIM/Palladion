@@ -18,6 +18,10 @@ from ..rays import Rays, across, dot, in_parts, unit
 OURS = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])  # glTF's axes to the engine's
 
 
+class Nothing(Exception):
+    """Why there is nothing to go on with, where a head that acts was to be made."""
+
+
 @dataclass
 class Surface:
     points: np.ndarray  # (n, 3)

@@ -76,11 +76,15 @@ def _bearded(out: np.ndarray, x: np.ndarray, c: np.ndarray, mean, face: np.ndarr
     """To the net a beard is skin of the face; but it hangs from it. ``c``: the colours. It is there if the chin isn't of the colour of the cheeks."""
     from scipy.spatial import cKDTree
 
+    if len(x) < 100 or not len(mean.indices):  # too little of it to say
+        return out
     tree = cKDTree(x)
     tone = np.median(c[tree.query(face[[50, 280, 101, 330, 5, 195, 151, 9]], 12)[1].ravel()], 0)
     dull = np.linalg.norm(c[:, 1:], axis=1) / np.maximum(c[:, 0], 5) < .6 * np.linalg.norm(tone[1:]) / tone[0]
     other = np.linalg.norm((c - tone) / (24, 11, 11), axis=1) > 1.3
     long = np.median(np.linalg.norm(x[mean.indices[:4000]] - x[np.repeat(np.arange(len(x)), np.diff(mean.indptr))[:4000]], axis=1))
+    if not long > 0:
+        return out
     much = smoothed((other & (dull | (c[:, 0] < .5 * tone[0]))) * 1.0, mean, int(np.clip(2 * (.03 * wide / long) ** 2, 2, 60)))
     if np.median(much[tree.query(face[[152, 148, 377, 176, 400, 149, 378, 175]], 12)[1]]) < .5:
         return out

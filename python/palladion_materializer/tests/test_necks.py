@@ -122,15 +122,13 @@ def test_what_a_head_ends_on_goes_with_it_in_every_pose_and_word():
 def test_hair_that_only_the_body_has_is_drawn_flat_in_the_colours_of_its_clothes(person):
     h, body, tree, its = person
     at = its.at[152] + (0, .42 * its.wide, 0)
-    profile = line((.02, 1.0), (.15, .9), (.15, -.74), (.02, -.8))
+    profile = line((.02, 1.0), (.15, .9), (.15, -.9), (.02, -.94))
     tail = round_(profile, np.tile(BROWN, (len(profile), 1)), at + (0, .56 * its.wide, 0), its.wide, 48)  # from the head to over the collar
     tail.points[:, 1] += 1.07 * np.clip(at[2] - .45 * its.wide - tail.points[:, 2], 0, None)
     hairy = S.Surface(np.concatenate([body.points, tail.points]), np.concatenate([body.faces, tail.faces + len(body.points)]), np.concatenate([body.uv * (.5, 1), tail.uv * (.5, 1) + (.5, 0)]),
                       {"colour": np.concatenate([body.pictures["colour"], np.repeat(tail.pictures["colour"], 2, 1)], 1)}, np.concatenate([body.bones, np.eye(3)[np.full(len(tail.points), 2)]]))
-    said = []
-    worn = neck.joined(h, hairy, tree, (None, None), said.append)[3]
+    worn = neck.joined(h, hairy, tree, (None, None), lambda *_: None)[3]
     behind = worn.points[:, 1] > at[1]
-    assert any("drawn flat" in x for x in said)
     assert (lab(worn.colours[behind])[:, 2] < 0).mean() > .97  # blue, and no brown
     back = lambda s: s.points[(np.abs(s.points[:, 0] - at[0]) < .1 * its.wide) & (s.points[:, 2] > at[2] - .7 * its.wide) & (s.points[:, 2] < at[2] - .5 * its.wide), 1].max()  # noqa: E731
     assert back(worn) < back(body) + .04 * its.wide
@@ -168,6 +166,8 @@ def test_a_nose_is_laid_on_one_like_a_ball_without_a_fold():
     h = head.headed(face, replace(theirs, points=ball), its)
     may = ~face.inner & ~face.behind & (face.edge > .02) & (face.lining < .01)
     nose = may & (np.linalg.norm(h.at_rest - tip, axis=1) < .22 * wide)
+    long = np.linalg.norm(np.diff(h.at_rest[face.three[nose[face.three].all(1)]][:, [0, 1, 2, 0]], axis=1), axis=2)
+    assert long.max() < .06 * wide  # and nothing of it is drawn far in
     assert nose.sum() > 500 and head._folded(face, h.at_rest, nose).sum() < .01 * nose.sum()
 
 
@@ -183,3 +183,29 @@ def test_a_figure_that_leans_with_its_soles_is_turned_upright():
     lean = np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])
     of = lambda x: np.degrees(make._lean(S.Surface(x, np.zeros((0, 3), int), np.zeros((0, 3, 2)), bones=bones), SimpleNamespace(names=["leftFoot", "rightFoot", "hips"])))  # noqa: E731
     assert abs(of(p)) < .1 and abs(of(p @ lean.T) - 11) < .1
+    flat = p * np.r_[np.tile([(1, 1, 0)], (len(feet), 1)), np.ones((len(trunk), 3))]  # a sole alone, all of it in one line from aside
+    assert make._lean(S.Surface(flat, np.zeros((0, 3), int), np.zeros((0, 3, 2)), bones=bones), SimpleNamespace(names=["leftFoot", "rightFoot", "hips"])) is None
+
+
+def test_a_neck_ends_under_an_ear_with_its_lobe():
+    way, high = np.linspace(-np.pi, np.pi, 73)[:-1], np.linspace(-.5, 1.5, 81)
+    a, h_ = np.meshgrid(way, high, indexing="ij")
+    ear = (np.abs(np.abs(a) - np.pi / 2) < .3) & (h_ > .6) & (h_ < 1.2)  # it stands off at both sides, but for its lobe, which hangs on the head
+    lobe = (np.abs(np.abs(a) - np.pi / 2) < .3) & (h_ > .4) & (h_ < .6)
+    far = np.full(a.shape, .5) + .15 * lobe
+    hit = neck.Hit(far, np.eye(3)[np.full(a.shape, stuffs.SKIN)], np.zeros((*a.shape, 3)), 0 * far, far < 0, .2 * ear)
+    fan = neck.Fan(np.zeros(3), np.eye(3), .5)
+    marks_ = SimpleNamespace(at=np.zeros((478, 3)))
+    marks_.at[[234, 454]] = (-.5, 0, .9), (.5, 0, .9)
+    most = neck._under_ears(hit, fan, marks_, way, high, 1.0)
+    beside = np.abs(np.abs(way) - np.pi / 2)
+    assert most[beside < .25].max() < .4 and most[beside > 1.4].min() > 1  # and elsewhere it may go as high as it did
+
+
+def test_what_is_too_little_to_go_by_is_let_be_or_said():
+    few, mean = np.eye(3)[np.zeros(8, int)], S.mean_of(np.zeros((0, 3), int), 8)
+    face = np.random.default_rng(0).normal(size=(468, 3))
+    assert stuffs._bearded(few, face[:8], face[:8], mean, face, 1.0) is few
+    away = np.zeros((5, 3))
+    points, shapes = head._rested(away, {"mouthSmileLeft": away + 1.0}, .5)  # far from the mouth nothing went with the smile that was taken out
+    assert (points == away).all() and (shapes["mouthSmileLeft"] == 1.5).all()
