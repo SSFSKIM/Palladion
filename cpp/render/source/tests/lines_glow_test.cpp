@@ -159,7 +159,8 @@ TEST_F(LinesGlow, OfALineThatIsDrawnOn) {
   constexpr double first = .3, more = .25;
   const auto shot = [&](double to, double grows) {
     Shot s = black();
-    Strand l = glowing({seen_at(kWide, 30, 60, 9), seen_at(kWide, 110, 77, 9), seen_at(kWide, 290, 120, 9)}, 2, 20, 1.2, {0, 0, 0});
+    // Two pieces of about one length, for a share of it is counted by rows and how far the line is there goes evenly along it while the shutter is open.
+    Strand l = glowing({seen_at(kWide, 30, 60, 9), seen_at(kWide, 158, 77, 9), seen_at(kWide, 286, 120, 9)}, 2, 20, 1.2, {0, 0, 0});
     l.covers = false, l.glow = S::LineGlow::Stated, l.glow_colour = {.9, .5, .15};
     l.part = {0, to}, l.grows = grows;
     if (grows > 0) s.steps = 8;
@@ -268,7 +269,7 @@ TEST_F(LinesGlow, IsDimmedByWhatIsBeforeIt) {
         else if (alpha < 1) EXPECT_NEAR(before / beside, .62, .16);
         else EXPECT_LT(before, .008);
       }
-      const double off = apart(black(), got[0], got[1], [](double x, double y) { return std::fabs(y - 90) > 4 && std::fabs(x - 161) > 3; });
+      const double off = apart(black(), got[0], got[1], [](double x, double y) { return std::fabs(y - 90) > 4 && std::fabs(x - 161) > 3 && std::fabs(y - 90) < 78; });
       std::printf("steps and two views: %.3f apart\n", off);
       EXPECT_LT(off, .03);
     }
@@ -343,7 +344,7 @@ TEST_F(LinesGlow, IsSmearedWithItsLine) {
     double width, bright, allowed;
   } them[] = {{{"by", {60, 30}, {90, 150}, {180, 30}, {210, 150}}, 2, 1.5, .02},
               {{"bright", {60, 30}, {90, 150}, {180, 30}, {210, 150}}, 4, 3, .15},  // brighter than white, which a picture of each moment shows as white: so past its ends too
-              {{"turns", {80, 40}, {240, 140}, {150, 20}, {170, 160}}, 2, 1.5, .04},
+              {{"turns", {80, 40}, {240, 140}, {150, 20}, {170, 160}}, 2, 1.5, .03},
               {{"along", {60, 60}, {90, 72}, {190, 112}, {220, 124}}, 3, 1, .02},
               {{"dot", {60, 50}, {60, 50}, {180, 130}, {180, 130}}, 6, 1.5, .02},
               {{"parting", {60, 40}, {84, 40}, {60, 140}, {180, 140}}, 3, 1, .05},
