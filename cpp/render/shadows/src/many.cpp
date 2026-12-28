@@ -340,7 +340,7 @@ void upload(const CpuContext& c, const Rays& rays) {
   f.room = U(c.sizes.output_bytes[0][view3d::ManyRest] / 8);
   const A work = c.sizes.slots[U(Of::Work)];
   m.spare = U(work - (is_second(n) ? 0 : 16 * A(f.room)));
-  m.edges = U(m.spare - (is_second(n) ? 0 : 2 * 64 * tiles));
+  m.edges = U(m.spare - (is_second(n) ? 0 : 64 * tiles));
   m.lists = U((kHead + 4 * tiles + 15) / 16 * 16);
   m.stake = U((A(m.edges) - (is_second(n) ? 0 : 65 * 4 * tiles)) / 16 * 16);
   f.list = (m.stake - m.lists) / 8;
