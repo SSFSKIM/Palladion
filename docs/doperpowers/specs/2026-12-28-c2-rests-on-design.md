@@ -76,4 +76,4 @@ Work stands still from 2026-12-28 at the owner's word. Each item has its first s
 6. **What a raised hand does to the body**, measured by `PC-characters-3d` from people (`pc/raised`), for the limbs' step and the body's own answers: at the shoulder's height the chest tilts 1.5° away, at the head's 5 to 6, at the
    arm's end 11 to 14, the hips 5 of that, and the head goes along with three quarters of it; with both hands up it doesn't tilt, the chest goes back by 7 to 14 and the hips by 1 to 6.
 7. **A body's skin from each of its drawings.** It is taken from the drawings of the figure as it was made; one that is drawn from the front too comes off a wall beside it as it turns to us, and one drawn sitting (`stances`) has the
-   standing one's outline. *First step:* `_skin_of` no longer leaves out what is `laid.elsewhere` but gives each stance its own places, mixed by `Chooser.share_of`; then `_sideways` can go.
+   standing one's outline. *First step:* `_skin_of` no longer leaves out what is `laid.elsewhere` but gives each stance its own places, mixed by `Chooser.share_of`; then `_from_the_side` can go.
