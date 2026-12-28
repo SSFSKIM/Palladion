@@ -68,7 +68,7 @@ def _as_one(item, as_one: bool | None, same) -> None:
     if as_one is False and len(same):
         raise ValueError(f"{what}: same= says what is the same in two drawings that go as one shape: leave out as_one=False")
     item.as_one, item.same = True if len(same) else as_one, tuple(_same(item, x, what) for x in ([same] if isinstance(same, str) else same))
-    if item.as_one and item.lag_ratio:
+    if item._goes_as_one() and item.lag_ratio:
         raise ValueError(f"{what}: one shape has no parts that go one after the other: leave out lag_ratio=, or as_one=")
 
 

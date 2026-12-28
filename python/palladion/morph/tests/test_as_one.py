@@ -632,3 +632,173 @@ def test_a_shape_without_the_word_goes_part_by_part_as_before():
     finally:
         shapes.Shapes.bind_boxes = held
     assert [type(p.captured) for x in got for p in x.pairs] == [Captured] and not got[0].one and N.own_drawing(a.node) == 1
+
+
+# -- at a line of the script ------------------------------------------------------------------------------------------------
+
+
+def stands(h) -> list:
+    """Its middle and its size, for a line."""
+    return [*h.get_center()[:2], h.width, h.height]
+
+
+def in_film(h) -> list:
+    """The same, for every frame."""
+    r, u = h.live.get_right(), h.live.get_top()
+    x, y = middle(h)
+    return [x, y, 2 * (r[0] - x), 2 * (u[1] - y)]
+
+
+def of_two(x=0.0) -> P.VGroup:
+    return P.VGroup(disc(x - .5), P.Square(.8, color=P.BLUE, fill_opacity=1).shift([x + .7, .4, 0]))
+
+
+def the_whole(s, a):
+    pass
+
+
+def moved(s, a):
+    s.play(a.animate.shift([.5, 1, 0]), run_time=.2)
+
+
+def moved_at_a_line(s, a):
+    a.shift([.5, 1, 0])
+
+
+def sized(s, a):
+    s.play(a.animate.scale(.5), run_time=.2)
+    a.next_to([0, 2, 0], P.UP)
+
+
+def as_one_again(s, a):
+    s.play(P.Transform(a, of_two(2), as_one=True), run_time=.2)
+
+
+def part_by_part(s, a):
+    s.play(P.Transform(a, of_two(2)), run_time=.2)
+    s.play(P.Transform(a, P.Square(1.5, fill_opacity=1).shift([0, 1, 0])), run_time=.2)
+
+
+def with_one_more(s, a):
+    a.add(disc(4))
+    s.wait(.1)
+
+
+def one_more_and_on(s, a):
+    a.add(disc(4))
+    s.play(P.Transform(a, P.Square(1.5, fill_opacity=1).shift([0, 1, 0])), run_time=.2)
+
+
+@pytest.mark.parametrize("then", [the_whole, moved, moved_at_a_line, sized, as_one_again, part_by_part, with_one_more, one_more_and_on])
+@pytest.mark.parametrize("target", ["drawing", "one", "group"])
+def test_a_line_reads_the_whole_as_it_is_drawn(art, tmp_path, target, then):
+    if target == "drawing" and then in (part_by_part, one_more_and_on):
+        pytest.skip("its gradient is placed in the scene, and goes nowhere part by part")
+    a = of_two()
+    b = {"drawing": lambda: art(SHIP).scale(.6).move_to([3, .5, 0]), "one": lambda: disc(2), "group": lambda: P.VGroup(of_two(3), disc(3))}[target]()
+    s = scene_of(a)
+    s.play(P.Transform(a, b, as_one=True), run_time=.2)
+    then(s, a)
+    says = stands(a)
+    s.wait(.1)
+    at = Film(s, tmp_path, at=in_film(a))["at"]
+    assert np.allclose(at[-1], says, atol=.01)
+    assert np.linalg.norm(at[-1] - at[0]) > .5
+
+
+def test_one_shape_that_becomes_another_is_read_at_a_line(tmp_path):
+    a = disc()
+    s = scene_of(a)
+    s.play(P.Transform(a, of_two(3), as_one=True), run_time=.2)
+    says = stands(a)
+    s.wait(.1)
+    assert np.allclose(Film(s, tmp_path, at=in_film(a))["at"][-1], says, atol=.01)
+
+
+def test_a_copy_at_a_line_is_what_the_object_became(art, tmp_path):
+    a = of_two()
+    s = scene_of(a)
+    s.play(P.Transform(a, of_two(3), as_one=True), run_time=.2)
+    b = a.copy().shift([0, 2, 0])
+    s.add(b)
+    says = stands(b)
+    s.wait(.1)
+    film = Film(s, tmp_path, at=in_film(b))
+    assert np.allclose(film["at"][-1], says, atol=.01)
+    still = scene_of(of_two(3), of_two(3).shift([0, 2, 0]))
+    still.wait(.2)
+    assert np.abs(film.picture(5) - Film(still, tmp_path).picture(1)).max() < .02
+
+
+def test_a_part_of_what_became_one_shape_is_no_part_any_more(tmp_path):
+    """What it says goes for a read, a move, a play and a copy: nothing is drawn where it stands."""
+    def scene():
+        a = of_two()
+        s = scene_of(a)
+        s.play(P.Transform(a, of_two(3), as_one=True), run_time=.2)
+        return s, a
+
+    acts = {
+        "read": lambda s, a: a[0].get_center(),
+        "size": lambda s, a: a[1].width,
+        "beside": lambda s, a: disc().next_to(a[1], P.UP),
+        "copied": lambda s, a: s.add(a[0].copy()),
+        "moved": lambda s, a: a[0].shift([1, 0, 0]),
+        "painted": lambda s, a: a[0].set_fill(P.RED),
+        "played": lambda s, a: s.play(a[0].animate.shift([1, 0, 0])),
+        "changed": lambda s, a: s.play(P.Transform(a[0], disc(1))),
+        "changed as one": lambda s, a: s.play(P.Transform(a[0], disc(1), as_one=True)),
+        "replaced": lambda s, a: s.play(P.ReplacementTransform(a[0], disc(1))),
+        "replaced as one": lambda s, a: s.play(P.ReplacementTransform(a[0], disc(1), as_one=True)),
+        "copied over": lambda s, a: s.play(P.TransformFromCopy(a[0], disc(1))),
+        "faded": lambda s, a: s.play(P.FadeOut(a[0])),
+        "faded over": lambda s, a: s.play(P.FadeTransform(a[0], disc(1))),
+        "stood on": lambda s, a: (s.add(c := disc(-3)), s.play(P.Transform(c, a[0]))),
+        "taken out": lambda s, a: a.remove(a[0]),
+        "taken off": lambda s, a: s.remove(a[0]),
+        "put elsewhere": lambda s, a: s.add(P.VGroup(a[0])),
+        "changed in its place": lambda s, a: a.__setitem__(0, disc(1)) if hasattr(a, "__setitem__") else a.remove(a[0]),
+    }
+    silent = []
+    for name, act in acts.items():
+        s, a = scene()
+        try:
+            act(s, a)
+            s.wait(.1)
+            s.to_wire()
+        except DiagnosticError as e:
+            if "ReplacementTransform(" not in str(e):
+                silent.append((name, str(e)))
+        except Exception as e:  # noqa: BLE001 - which it is, is said below
+            silent.append((name, repr(e)))
+        else:
+            silent.append((name, "goes through"))
+    assert silent == [], "\n".join(map(str, silent))
+
+
+@pytest.mark.parametrize("does", [lambda g: g.animate.shift([0, 1, 0]), lambda g: g.animate.scale(.5), lambda g: g.animate.set_opacity(.5), P.FadeOut])
+def test_all_its_former_parts_in_a_group_of_their_own_are_not_the_object(does):
+    a = of_two()
+    s = scene_of(a)
+    s.play(P.Transform(a, of_two(3), as_one=True), run_time=.2)
+    with pytest.raises(DiagnosticError, match="Act on the whole"):
+        s.play(does(P.VGroup(*a)), run_time=.2)
+        s.to_wire()
+
+
+def test_the_members_of_a_part_of_it_stay_as_they_are():
+    a = P.VGroup(of_two(), disc(2))
+    s = scene_of(a)
+    s.play(P.Transform(a, of_two(3), as_one=True), run_time=.2)
+    with pytest.raises(DiagnosticError, match="taken over as one shape"):
+        a[0].add(disc(5))
+
+
+def test_what_is_put_into_an_object_later_makes_no_earlier_change_one_shape(tmp_path):
+    a, b = of_two(), of_two(3)
+    s = scene_of(a)
+    s.play(P.Transform(a, b), run_time=.2)
+    a.add(P.ImageMobject(np.full((4, 4, 3), 200, np.uint8), height=1).shift([0, 2, 0]))
+    assert np.allclose(a[0].get_center()[:2], b[0].get_center()[:2])
+    s.wait(.1)
+    s.to_wire()

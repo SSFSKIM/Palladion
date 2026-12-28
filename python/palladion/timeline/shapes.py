@@ -451,8 +451,9 @@ class Shapes:
             arrives = mine.faded and mine.handle is other.handle
             first = leaf is not None and (not mine.faded or mine.by is not None) and id(leaf) not in used
             own, aside = first and isinstance(leaf, N.DRAWS) and self.own(leaf) is not None, None
-            if isinstance(leaf, N.DRAWS):
-                self._refuse_in_one(item, leaf)
+            for n in (leaf, leaf_of(other)):
+                if isinstance(n, N.DRAWS):
+                    self._refuse_in_one(item, n)
             if own:
                 node, leaves = leaf, ()
                 c._enroll(leaf)
@@ -883,7 +884,7 @@ class Shapes:
     def _drawn_as(self, node, item) -> tuple:
         """The `_LOOK` of what `node` draws as `item` begins: its own, or that of the outline an earlier change gave it."""
         choice = self.drawing(node, item) if id(node) in self._of else None
-        got = next((p.captured.look for p in self._of.get(id(node), ()) if p.choice == choice), None)
+        got = next((p.captured.look for p in self._of.get(id(node), ()) if not p.turn and p.choice == choice), None)
         return got or tuple(getattr(node, k) for k in _LOOK)
 
     def went(self, made: int) -> tuple:
@@ -2492,7 +2493,7 @@ class Shapes:
                 steps.append((_Event(0.0, iv, "start", s.item, k), node, float(pair.choice)))
                 if pair.turn:
                     end = float(pair.after)
-                    if pair.own and s.stays and end == nothing:
+                    if s.stays and end == nothing and s.instead is not None:
                         self._gone.setdefault(id(node), (nothing, []))[1].append((s, s.instead))
                 elif s.stays:
                     gone = self._ends_as_nothing(pair)

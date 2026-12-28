@@ -194,7 +194,11 @@ class Morphing(ManimAnimation):
             return self.as_one
         from palladion.mobject.picture import ImageMobject
 
-        return any(isinstance(h, ImageMobject) for end in (self.mobject, self.target_mobject) for h in end.get_family())
+        stack = [self.mobject, self.target_mobject]  # (a text that has not declared its letters has none that is a picture)
+        while stack and not isinstance(stack[-1], ImageMobject):
+            stack += vars(stack.pop()).get("_submobjects", ())
+        self.as_one = bool(stack)  # for good: what a later line puts into one of the two changes nothing of this
+        return self.as_one
 
     def _plan_as_one(self, compiler, item) -> None:
         from palladion.core import Tracker
