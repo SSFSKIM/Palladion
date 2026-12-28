@@ -16,7 +16,8 @@ from ..colour import lab
 from . import detect
 from .plain import OVAL
 
-# Measured on 11 people and 8 takes of one (2026-12-28): the 11 good ones keep to .54 of the height, 1.9 faces, .039 and .006, and each bad one misses one.
+# Measured on 18 pictures of ten people (2026-12-28). The ten good ones have .38 of the height, 1.9 faces, .032 and .006, and nobody is within .035 of another;
+# of the eight bad ones four are whole small figures and four have trousers or boots on the chest, .11 and more.
 SMALL = .30  # so much of the picture's height its face is at least, from chin to brow
 SHOULDERS = 1.5  # so many faces wide it is at least where the picture ends
 UNLIKE = .06  # so far the marks of two faces are apart, as a share of a face's size, where they are two people's

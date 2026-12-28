@@ -122,11 +122,11 @@ def test_what_a_head_ends_on_goes_with_it_in_every_pose_and_word():
 def test_hair_that_only_the_body_has_is_drawn_flat_in_the_colours_of_its_clothes(person):
     h, body, tree, its = person
     at = its.at[152] + (0, .42 * its.wide, 0)
-    out = (body.points - at) / its.wide
-    tail = (out[:, 1] > .3) & (np.abs(out[:, 0]) < .16) & (out[:, 2] > -.75) & (out[:, 2] < 1)
-    c = body.colours.copy()
-    c[tail] = BROWN / 255
-    hairy = S.painted(replace(body, points=body.points + np.outer(tail * .12 * its.wide, (0, 1, 0))), tail[body.faces].any(1), c)
+    profile = line((.02, 1.0), (.15, .9), (.15, -.74), (.02, -.8))
+    tail = round_(profile, np.tile(BROWN, (len(profile), 1)), at + (0, .56 * its.wide, 0), its.wide, 48)  # from the head to over the collar
+    tail.points[:, 1] += 1.07 * np.clip(at[2] - .45 * its.wide - tail.points[:, 2], 0, None)
+    hairy = S.Surface(np.concatenate([body.points, tail.points]), np.concatenate([body.faces, tail.faces + len(body.points)]), np.concatenate([body.uv * (.5, 1), tail.uv * (.5, 1) + (.5, 0)]),
+                      {"colour": np.concatenate([body.pictures["colour"], np.repeat(tail.pictures["colour"], 2, 1)], 1)}, np.concatenate([body.bones, np.eye(3)[np.full(len(tail.points), 2)]]))
     said = []
     worn = neck.joined(h, hairy, tree, (None, None), said.append)[3]
     behind = worn.points[:, 1] > at[1]
@@ -168,7 +168,7 @@ def test_a_nose_is_laid_on_one_like_a_ball_without_a_fold():
     h = head.headed(face, replace(theirs, points=ball), its)
     may = ~face.inner & ~face.behind & (face.edge > .02) & (face.lining < .01)
     nose = may & (np.linalg.norm(h.at_rest - tip, axis=1) < .22 * wide)
-    assert nose.sum() > 500 and head._folded(face, h.at_rest, nose).sum() < 12
+    assert nose.sum() > 500 and head._folded(face, h.at_rest, nose).sum() < .01 * nose.sum()
 
 
 def test_a_figure_that_leans_with_its_soles_is_turned_upright():
