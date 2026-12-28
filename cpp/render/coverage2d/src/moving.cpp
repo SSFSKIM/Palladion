@@ -81,11 +81,13 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   pass(NearDraws, {own(Constants, Read), own(Work, Read, both), own(Report, ReadWrite), own(Cover, ReadWrite), own(Sums, Write)}, 3000, 2);
   pass(LookTimes, {own(Constants, Read), own(Work, Read, both), own(Report, ReadWrite), own(Cover, ReadWrite), own(Looks, Write), own(Sums, ReadWrite)}, 5000);
   pass(ClearPixels, {own(Constants, Read), own(Sums, ReadWrite)}, 500);
-  const Uses looks{own(Constants, Read), own(Work, Read), own(Draws, Read), own(Places, Read), own(Cover, ReadWrite, both), own(Looks, ReadWrite), own(Sums, ReadWrite),
-                   own(Report, ReadWrite), {pixels, ReadWrite, compute}, {tiles, ReadWrite, compute}};
-  pass(Plain, looks, 20000, 3);
+  const auto looks = [&](gpu::Access to) {
+    return Uses{own(Constants, Read), own(Work, Read), own(Draws, Read), own(Places, Read), own(Cover, ReadWrite, both), own(Looks, ReadWrite), own(Sums, ReadWrite),
+                own(Report, ReadWrite), {pixels, to, compute}, {tiles, to, compute}};
+  };
+  pass(Plain, looks(Write), 20000, 3);  // what nobody finds written by it, the mean writes
   read_placed(f.passes.back(), shapes.front());
-  pass(PlainMany, looks, 10000, 2);
+  pass(PlainMany, looks(ReadWrite), 10000, 2);
   read_placed(f.passes.back(), shapes.front());
   pass(Mean, {own(Constants, Read), own(Report, Read), own(Sums, Read), {pixels, ReadWrite, compute}, {tiles, ReadWrite, compute}}, 1000);
   PassTemplate p;
