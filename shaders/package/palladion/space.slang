@@ -274,8 +274,7 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
         [ForceUnroll] for (uint k = 1u; k < kPieces; ++k)
             if (k == which + 1u) piece[k].is = back;
     }
-    BodyWalk<10> walk;
-    walk.begin(ray.near * ray.unit);
+    gWalk.begin(ray.near * ray.unit);
     Along sofar = Along();
     float last = ray.near;
     // Unrolled, so that a piece is let go of as it is met: all of them beside all of the walk are more than a thread has registers for.
@@ -283,8 +282,8 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
         if (!(piece[k].to > last)) continue;
         sofar = sofar.over(piece[k].is), last = piece[k].to;
         if (last >= stop) sofar = whole;
-        walk.met(last * ray.unit, grownOf(sofar));
+        walkMet(last * ray.unit, grownOf(sofar));
     }
-    end = walk.end(range, record);
+    end = gWalk.end(range, record);
     return true;
 }

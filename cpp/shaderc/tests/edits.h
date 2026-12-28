@@ -95,7 +95,7 @@ struct E : IAlongRay {
         return Along(p.ink * (1.0 - left), left);
     }
 };
-)", &wire::CompileT::space, 7600, 95700},
+)", &wire::CompileT::space, 7600, 66000},
       {"a march of noise", R"(import palladion.space;
 struct E : IAlongRay {
     struct Params { float x; [Color] float3 ink; };

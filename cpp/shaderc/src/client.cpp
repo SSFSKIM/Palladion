@@ -226,7 +226,8 @@ void Client::keep_in(std::string folder) {
 std::string Client::kept(std::string_view request) const {
   if (folder_.empty() || which(program_) != program_was_) return {};
   const std::span code(reinterpret_cast<const std::uint8_t*>(request.data()), request.size());
-  return folder_ + "/" + gpu::detail::cacheNameOf(code, std::string(program_is_.begin(), program_is_.end())) + ".answer";
+  // By the compiler, and by what this process takes for its generator: link() checks that the two are of one build, and a kept answer passes it by.
+  return folder_ + "/" + gpu::detail::cacheNameOf(code, std::string(program_is_.begin(), program_is_.end()) + std::string(kGenerator.begin(), kGenerator.end())) + ".answer";
 }
 
 std::unique_ptr<wire::ReplyT> Client::ask(const wire::RequestT& request) {
