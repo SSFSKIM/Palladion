@@ -42,6 +42,7 @@
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::render::source::test {
 namespace {
@@ -1317,6 +1318,35 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
       // The mean over the shutter, which is what the lamp gives in its middle, a quarter of a frame after its opening.
       if (!small && flickers) EXPECT_NEAR(d->scene3->lamps[0].value.at(0).strength, 325, 1e-2);
     }
+}
+
+// Whether another draw has copies must not multiply a changing surface's points and ray structures by the shutter length.
+TEST(PackageShutter, DenseSurfaceBesideCopies) {
+  for (const bool moving : {false, true}) {
+    eval::test::Rows p;
+    p.camera();
+    p.light(0, schema::LightKind::Directional);
+    const auto u = p.b.param(0), v = p.b.param(1);
+    p.surface(0, u, v, u * v * p.b.time(), 400);
+    const auto table = p.table(3);
+    p.formula(table, "centres", {u, moving ? p.b.time() : p.b.constant(0), p.b.constant(0)}, eval::test::Kind::Place);
+    schema::CopiesT c;
+    c.table = table, c.place = 0;
+    schema::NodeKindUnion kind;
+    kind.Set(std::move(c));
+    p.mesh(p.add(std::move(kind), 0, "Copies"));
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const auto scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    EXPECT_EQ(scene::scene3_steps(*d), 2u);
+    EXPECT_EQ(d->scene3->draw(0).kernel.steps(), 2u);
+    ASSERT_TRUE(d->scene3->draw(1).copied);
+    EXPECT_EQ(d->scene3->draw(1).copied->places->steps, moving ? 2u : 1u);
+  }
 }
 
 // Light that shines between the two moments alone is in neither of their descriptions, nor what stands in its way: a frame that has
