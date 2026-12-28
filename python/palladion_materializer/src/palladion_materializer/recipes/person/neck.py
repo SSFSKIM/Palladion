@@ -490,7 +490,9 @@ def unstained(s: Surface, what: np.ndarray, marks: Marks, wide: float) -> Surfac
     if not odd.any():
         return s
     among = mean_of(s.faces[(what[:, SKIN] > .5)[s.faces].all(1)], len(s.points))  # as the skin beside it, not as the cloth
-    return painted(s, odd[s.faces].any(1), np.clip(rgb(np.where(odd[:, None], filled(c, odd, among), c)), 0, 1))
+    got = filled(np.c_[c, np.ones(len(c))], odd, among)  # a piece that hangs together with no clean skin gets the face's tone
+    got = np.where(got[:, 3:] > .5, got[:, :3] / np.maximum(got[:, 3:], .5), tone)
+    return painted(s, odd[s.faces].any(1), np.clip(rgb(np.where(odd[:, None], got, c)), 0, 1))
 
 
 def everywhere(body: Surface, shows: Surface, what: np.ndarray) -> np.ndarray:

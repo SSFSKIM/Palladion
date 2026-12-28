@@ -236,6 +236,13 @@ def test_skin_beside_a_garment_is_rid_of_what_the_garment_left_on_it():
     skin, blue = lab(SKIN / 255)[1:], lab(BLUE / 255)[1:]
     assert np.linalg.norm(row(s, slice(22, 36)) - skin) > 15 and np.linalg.norm(row(new, slice(22, 36)) - skin) < 6
     assert np.linalg.norm(row(new, slice(44, 60)) - blue) < 4
+    alone = s.only(np.repeat(np.arange(60) >= 20, 160)[s.faces.min(1)])  # none of its skin there is clean
+    far = round_(line((.3, .4), (.3, .3), n=20), np.tile(SKIN, (21, 1)), at, its.wide)
+    both = S.Surface(np.concatenate([alone.points, far.points]), np.concatenate([alone.faces, far.faces + len(alone.points)]), np.concatenate([alone.uv * (.5, 1), far.uv * (.5, 1) + (.5, 0)]),
+                     {"colour": np.concatenate([alone.pictures["colour"], far.pictures["colour"]], 1)})
+    high = (both.points[:, 2] - at[2]) / its.wide
+    is_, edge = np.eye(3)[np.where(high < -.13 + 1e-6, stuffs.CLOTH, stuffs.SKIN)], (high < 0) & (high > -.13 + 1e-6)
+    assert edge.sum() > 100 and np.linalg.norm(lab(neck.unstained(both, is_, its, its.wide).colours)[edge, 1:].mean(0) - skin) < 6
 
 
 def test_in_a_hood_the_head_keeps_its_own_skin_and_the_neck_stays_below_the_eyes(person):

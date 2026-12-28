@@ -146,7 +146,8 @@ def _tube(line: np.ndarray, thick: float, deep: float, closed: bool, around: int
     n = len(line)
     go = np.roll(line, -1, 0) - np.roll(line, 1, 0) if closed else np.gradient(line, axis=0)
     go = unit(go)
-    ahead = unit(np.array([0, -1.0, 0]) + go[:, 1:2] * go)
+    from_ = np.array([0, -1.0, 0]) if np.abs(go[:, 1]).max() < .9 else np.array([0, 0, 1.0])  # an arm goes straight back
+    ahead = unit(from_ - (go @ from_)[:, None] * go)
     aside = np.cross(go, ahead)
     t = (np.arange(around) + .5) / around * 2 * np.pi
     p = line[:, None] + thick * np.cos(t)[None, :, None] * aside[:, None] + deep * np.sin(t)[None, :, None] * ahead[:, None]

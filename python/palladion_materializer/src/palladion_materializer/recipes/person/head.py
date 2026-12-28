@@ -650,9 +650,10 @@ def _left(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, log) -> 
     three = h.faces[hangs[h.faces].all(1)]
     of, off = groups(len(h.points), three[:, [0, 1]].ravel(), three[:, [1, 2]].ravel()), np.zeros(len(h.points))
     off[some] = edge < 0
-    stands |= hangs[some] & (np.bincount(of, off * hangs) > 40)[of[some]]
+    lock = hangs[some] & (np.bincount(of, off * hangs) > 40)[of[some]]
+    stands |= lock
     level = np.where((far < .10) & ~stands | (far < .20) & ~other & (edge > .06), edge - EDGE, -.01)
-    level = np.where((eyes < 1.5) & (over < .10) & (over > -.2) | (eyes < 2.6) & (over < .03) & (over > -.05), np.maximum(level, .01), level)  # lashes that were modelled
+    level = np.where((eyes < 1.5) & (over < .10) & (over > -.2) | (eyes < 2.6) & (over < .03) & (over > -.05) & ~lock, np.maximum(level, .01), level)  # lashes that were modelled
     whole, beyond = np.full(len(h.points), -.02), np.full(len(h.points), -1.0)
     whole[some], beyond[some] = level, edge - EDGE
     s, level, beyond, other = sliced(h, smoothed(whole, mean, 1), beyond, smoothed(1 - much, mean, 6))

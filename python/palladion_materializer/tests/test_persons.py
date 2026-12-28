@@ -306,6 +306,8 @@ def test_the_arms_of_glasses_go_from_their_rims_to_the_ears():
     assert has.min() < .01 and .78 < has.max() < .83
     for q in parts:
         assert np.abs(q.points - np.stack([.5 + .1 * q.points[:, 1], q.points[:, 1], .04 * q.points[:, 1]], 1)).max() < .02
+    straight = wears._mended(arm * (0, 1, 0) + (.5, 0, 0), np.array([.5, 0, 0]), .8, .01, 1.0)  # one that goes straight back is as thick
+    assert straight and all(np.ptp(q.points[:, k]) > .015 for q in straight for k in (0, 2))
     assert not wears._mended(arm[:20], np.array([.5, 0, 0]), .8, .01, 1.0)  # of a mesh's arm there is too little to go by
 
 
