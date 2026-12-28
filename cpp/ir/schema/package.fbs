@@ -2336,7 +2336,8 @@ union NodeKind {
   ColorScale,
   Lines,
   Wind, Pin, Bake, Vent,
-  WideLight,
+  // 51: SurfaceMark, of another head. It goes here, and WideLight keeps its number.
+  WideLight = 52,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

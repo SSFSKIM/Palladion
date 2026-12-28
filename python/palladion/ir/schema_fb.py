@@ -732,7 +732,7 @@ class NodeKind(object):
     Pin = 48
     Bake = 49
     Vent = 50
-    WideLight = 51
+    WideLight = 52
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
