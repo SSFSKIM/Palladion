@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..clean import groups
 from ..colour import step
 from ..rays import Rays, dot, unit
 from .surface import Near, edges, mean_of, normals
@@ -203,6 +204,8 @@ class Face:
     """The plain face as a dense skin, and all that its lids do."""
 
     def __init__(self, levels: int = 2):
+        from scipy.spatial import cKDTree
+
         d = data()
         self.coarse = d["points"].astype(float)
         on = d["part"] == 1
@@ -216,29 +219,60 @@ class Face:
         self.points = m @ self.coarse[self.used]
         self.three = three(quads)
         soft = lambda name: np.asarray(m @ d[name][self.used].astype(float))  # noqa: E731
-        self.inner, self.lining, self.edge = soft("inner") > .5, soft("lining"), soft("edge")
+        self.inner, self.lining = soft("inner") > .5, soft("lining")
         self.mean = mean_of(quads, len(self.points))
+        self.edge = self._edge()
         # The bag of the mouth goes whole with the teeth from some way behind the lips on.
         lips = self.points[:, 2] < d["balls"][0, 2] - 1.6 * d["balls"][0, 3]
-        self.deep = step(self._behind(self.inner & lips), .008, .028)
+        self.within = self._behind(self.inner & lips)  # how far in it lies, along the skin
+        self.deep = step(self.within, .008, .028)
         self.marks = d["marks"], d["marks_share"].astype(float)
         self.lips = self._lips()
+        self.nostrils = self._nostrils()  # what lies in the nose is skin as that is outside of it
+        self.inner &= ~self.nostrils
         # What of the mouth lies behind its lips and cheeks, seen from in front.
         about = np.linalg.norm(self.points - self.marks_of([13, 14]).mean(0), axis=1) < .045
-        self.behind = about & (Rays(self.points, self.three).cast(self.points - (0, 2e-4, 0), np.broadcast_to((0.0, -1.0, 0.0), self.points.shape)).face >= 0)
+        nose = cKDTree(self.points[self.nostrils]).query(self.points)[0] < .008  # the inner side of a wing is no lip's
+        self.behind = about & (self.inner | ~nose) & ~self.nostrils & (Rays(self.points, self.three).cast(self.points - (0, 2e-4, 0), np.broadcast_to((0.0, -1.0, 0.0), self.points.shape)).face >= 0)
         self.eyes = [Lids(self, k) for k in (0, 1)]
         for e, name in zip(self.eyes, ("Left", "Right")):
             e.made(self, name)
 
     def _behind(self, which: np.ndarray) -> np.ndarray:
         """How far each of these points lies behind the others, along the skin."""
+        return np.where(which, self._beside(np.flatnonzero(~which)), 0)
+
+    def _edge(self) -> np.ndarray:
+        """How far each point is from the edge about the whole face: the longest of those that it has, for a mouth and eyes have theirs."""
+        from scipy.spatial import cKDTree
+
+        two, times = np.unique(np.sort(np.concatenate([self.three[:, [i, (i + 1) % 3]] for i in range(3)]), 1), axis=0, return_counts=True)
+        a, b = two[times == 1].T
+        of = groups(len(self.points), a, b)[a]
+        its = of == max(np.unique(of), key=lambda i: np.ptp(self.points[a[of == i], 2]))
+        t = np.linspace(0, 1, 9)[:-1, None, None]
+        line = self.points[a[its]] * (1 - t) + self.points[b[its]] * t
+        return np.where(self.inner, .1, cKDTree(line.reshape(-1, 3)).query(self.points)[0])
+
+    def _beside(self, some: np.ndarray, limit: float = .1) -> np.ndarray:
+        """How far each point is from ``some``, along the skin."""
         from scipy.sparse import coo_matrix
         from scipy.sparse.csgraph import dijkstra
 
         e = edges(self.three)
         far, n = np.linalg.norm(self.points[e[:, 0]] - self.points[e[:, 1]], axis=1), len(self.points)
         g = coo_matrix((np.r_[far, far], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n)).tocsr()
-        return np.where(which, dijkstra(g, indices=np.flatnonzero(~which), min_only=True, limit=.05), 0)
+        return np.minimum(dijkstra(g, indices=some, min_only=True, limit=limit), limit)
+
+    def _nostrils(self) -> np.ndarray:
+        """The skin inside the nose."""
+        its = self.inner & (self.lining == 0)
+        on = self.three[its[self.three].all(1)]
+        of, out = groups(len(self.points), on[:, [0, 1]].ravel(), on[:, [1, 2]].ravel()), np.zeros(len(self.points), bool)
+        for i in np.unique(of[its]):
+            piece = its & (of == i)
+            out |= piece & (self.deep[piece].max() == 0) & (self.points[piece, 2].mean() > self.marks_of([0])[0, 2])
+        return out
 
     def _lips(self) -> list[np.ndarray]:
         """Points of the upper lip where it looks down on the lower one, and of that where it looks up."""
