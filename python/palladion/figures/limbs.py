@@ -180,13 +180,13 @@ class Chain:
         return np.sqrt(np.clip(q, 1e-12, most))
 
     def fitted(self, angles, far):
-        """By how much angles that nearly fit grow so that the ends are as far apart: a few steps from as they are."""
+        """By how much angles that nearly fit grow so that the ends are as far apart, or as near to that as they come: a few steps from as they are."""
         L, s = self.longs, 1.0
         for _ in range(5):
             x, y = sum(l * np.cos(b * s) for l, b in zip(L, angles)), sum(l * np.sin(b * s) for l, b in zip(L, angles))
             r = np.sqrt(x * x + y * y + 1e-12)
             by = sum(l * b * (y * np.cos(b * s) - x * np.sin(b * s)) for l, b in zip(L, angles)) / r
-            s = np.clip(s - (r - far) / np.minimum(by, -.05 * self.long), .4, 1.8)
+            s = np.clip(s - (r - far) * by / (by * by + (.02 * self.long) ** 2), .4, 1.8)
         return s
 
     def folds(self, turns, much):

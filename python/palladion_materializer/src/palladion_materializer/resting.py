@@ -689,6 +689,11 @@ class Plan:
                 up[0] = max(up[0], .03 * b.high - _add(p, _turn(R, _sub(root[1], b.bones[root[0]][1])))[2])
             part = 1.0 if turn < 2 else .35  # a leg folds as the hips go down, so what is under them goes further than they
             end = (end[0] + part * up[0], end[1] + part * up[1], *end[2:])
+            if self.arches:  # what sags between keeps a breast off the ground: the back is rounded over it
+                chest = sorted(p[2] for p, q in zip(skin, self.body_skin) if b._heavy(q) in b.trunk and abs(q.at[1] - b.withers[1]) < .22 * b.stride)
+                bend = max(-.4, min(0.0, end[3] - .5 * ((chest[min(3, len(chest) - 1)] if chest else 0.0) - .045 * b.high) / b.stride))
+                up.append(b.stride * (bend - end[3]))
+                end = (*end[:3], bend, *end[4:])
             for k in (2, 3):
                 low = sorted(p[2] for p in _skinned(b, made.bones, self.shank[k]))
                 more = max(-low[min(len(low) // 20, len(low) - 1)], -self.hock[k]) if low else 0.0
@@ -714,6 +719,8 @@ class Plan:
 
     #: Whether its breast is held up, on its forelegs: then what is in the ground comes up by its hips alone.
     props_up = False
+    #: Whether its back is rounded so that breast and belly both lie.
+    arches = False
 
     def _lowest(self, skin: Sequence[Vec], trunk, nth: int = 0) -> tuple[float, float]:
         """How high its skin is over the ground behind and before, each by the lowest but so many, for a few may be stray ones; as heights of its hips and its breast."""
@@ -750,6 +757,10 @@ def _paws(plan: Plan, lies: bool):
     b = plan.b
     high = b.high
     if lies:
+        plan.arches = True
+        # Its forearms lie ahead of it by themselves (``forearm``), so what is on them holds up no breast.
+        fore = {n for leg in b.front if leg.elbow is not None for n in leg.bones[leg.joints[leg.elbow]:]}
+        plan.body_skin = [p for p in plan.body_skin if b._heavy(p) not in fore]
         end = (plan.folded, .98 * b.deep, .10 * b.stride, 0.0, 0.0, 0.0)
         end, feet = plan.settled(end, lambda trunk: [plan.forearm(trunk, k) for k in (0, 1)] + [plan.haunch(trunk, k, .9, math.radians(32), .12) for k in (2, 3)])
     else:
@@ -769,7 +780,7 @@ def _paws(plan: Plan, lies: bool):
     for i in range(1, STEPS + 1):
         t = i / STEPS
         if lies:
-            behind, before, on, bow = _eased(t, .0, .62), _eased(t, .28, 1.0), _eased(t, .05, .95), .25 * math.sin(math.pi * _eased(t, 0.0, 1.0))
+            behind, before, on, bow = _eased(t, .0, .62), _eased(t, .28, 1.0), _eased(t, .05, .95), .25 * math.sin(math.pi * _eased(t, 0.0, 1.0)) + end[3] * _eased(t, .4, 1.0)
             steps = (.46, .74), (.62, .92), (.06, .40), (.24, .60)
         else:
             behind, before, on = _eased(t, .0, .92), _eased(t, .1, 1.0), _eased(t, .05, .95)
