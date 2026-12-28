@@ -624,7 +624,7 @@ AirSum airSum(AirHead* air, float2 place, float s, bool glows = false, float4 le
                     const uint j = 32u * w + firstbitlow(others);
                     const AirLayer other = layer[j];
                     float left = 1.0;
-                    if ((other.kind & AIR_KIND) == AIR_BODY) left = 1.0 - bodySeenFrom(air, other, row[j], place, q).before(away).a;
+                    if ((other.kind & AIR_KIND) == AIR_BODY) left = 1.0 - bodySeenFrom(air, other, row[j], place, q, false).before(away).a;
                     else {
                         AirRun c;
                         if (!airRun(other, row[j], q, s, way, c)) continue;
