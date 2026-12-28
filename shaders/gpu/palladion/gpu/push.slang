@@ -35,8 +35,8 @@ public struct MayBeNullInAttribute { public string entries; };
 
 /// `[RelaxedMath]` on an entry point: on Metal it is compiled with relaxed math, with the functions that only such entries
 /// reach. On Vulkan it changes nothing. Without the mark an entry is safe, as IEEE 754 has it, which is the default because
-/// only its author knows what its numbers are for; and safe costs, a third of a lit frame at one step on an M2 Pro, nearly all
-/// of it in divisions.
+/// only its author knows what its numbers are for; and safe costs: on an M2 Pro the pass that lights a view takes 1.1 to 2.1
+/// times as long, nearly all of it in divisions.
 ///
 /// What relaxed math allows here: a division may be a product with an approximate reciprocal, a square root, a power or a sine
 /// may be approximate, and the sign of a zero may be lost. What it doesn't: sums and products keep their order and each is
