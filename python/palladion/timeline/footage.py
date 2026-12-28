@@ -351,7 +351,7 @@ class _Sound:
             if all(v < 1e-4 for _, v in own):
                 continue
             core.sound(p.file.digest, core.timeline, size=p.file.size, offset_flicks=start, gain_db=self.gain, name=p.file.name,
-                       from_flicks=passed, duration_flicks=lasts, levels=() if all(v > 1 - 1e-4 for _, v in own) else own, with_picture=True)
+                       from_flicks=passed, duration_flicks=lasts, levels=() if all(v > 1 - 1e-4 for _, v in own) else own, with_picture=True, **self.clock.handle._beside)
 
     def _pieces(self, end: int) -> list:
         """The stretches at its own speed until the scene's end, those that go on from one another as one."""

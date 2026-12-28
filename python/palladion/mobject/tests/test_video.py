@@ -283,6 +283,27 @@ def test_its_sound_goes_with_it_and_follows_what_is_seen(files):
     assert (start, lasts, second) == (0, 3, 0) and levels == [(0, 1), (1, 1), (1.005, 0), (2, 0), (2.005, 1), (3, 1)]
 
 
+def test_who_speaks_in_it_is_speech_and_a_street_goes_under_it(files):
+    from palladion.ir import schema_fb as fb
+    from palladion.ir.container import read
+
+    def said(**how):
+        s = P.Scene(fps=60)
+        s.add(P.VideoMobject("lake.mp4", **how))
+        s.wait(1)
+        comp = fb.ScenePackage.GetRootAs(read(s.to_wire()).ir).Composition()
+        [c] = [comp.Sounds(k) for k in range(comp.SoundsLength())]
+        return c.Speech(), c.UnderSpeech()
+
+    assert said() == (False, -1)
+    assert said(speech=True) == (True, -1)
+    assert said(under_speech=True) == (False, 12) and said(under_speech=0) == (False, 0)
+    with pytest.raises(ValueError, match="what is speech doesn't stay under it"):
+        P.VideoMobject("lake.mp4", speech=True, under_speech=6)
+    with pytest.raises(ValueError, match="from 0 to 60"):
+        P.VideoMobject("lake.mp4", under_speech=90)
+
+
 def test_a_loop_is_heard_in_each_round_and_a_group_fades_it(files):
     s = P.Scene(fps=60)
     lake = P.VideoMobject("lake.mp4", trim=(1, 3), loop=True, delay=.5)
