@@ -591,7 +591,8 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
     // it: that lies there, and at another moment.
     const bool known = layered && m.over == Over.Found, covered = known && keptOf(m.hit.z) <= m.near;
     const Source source = sourceOf(g.views[m.seen], m.hit.at, m.over, m.layer, m.near, kAll);
-    const float2 goes = m.seen == k ? lasts / (r.time.z - r.time.y) * r.motion0.Load(clamped(m.hit.at)) : float2(0);
+    // A sample that is free (kThrough) is of something farther than its pixel's nearest thing, whose way isn't its own: that is read where it is.
+    const float2 goes = m.seen == k && m.hit.set != kThrough ? lasts / (r.time.z - r.time.y) * r.motion0.Load(clamped(m.hit.at)) : float2(0);
     const uint reads = starts.apart * lasts <= together() ? clamp(uint(ceil(length(goes) / stepOfPlace())), 1u, 8u) : 1u;
     Seen its;
     if (reads > 1u) its = seenOf(r, q, m.hit.at, t);
