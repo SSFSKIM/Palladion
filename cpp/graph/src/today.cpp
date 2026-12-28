@@ -577,7 +577,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (air) asked.push_back(Input::of(b.add("engine.air.tiles", whole, {{need, motion}, {stands}, walked})));
       const Input solids = Input::of(b.add("engine.solids", whole, {{need, motion}, {Input::of(one), Input::of(two)}, {stands}, glass, asked}));
       for (std::size_t k = 0; k < kinds.size(); ++k) {
-        const Input raw = Input::of(b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards}));
+        const Input raw = Input::of(b.add(air ? "engine.lines.drawn.air" : "engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards}));
         drawn.push_back(air ? Input::of(b.add("engine.air.before", kinds[k], {{raw}, {asked.back()}, walked})) : raw);
       }
       if (air) aired.push_back(Input::of(b.add("engine.air.over", whole, {{need, motion}, {stands}, {asked.back()}, {solids}, {light}, walked})));

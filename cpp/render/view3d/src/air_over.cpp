@@ -266,7 +266,8 @@ void record(RecordContext& c) {
 enum BeforePort : U { Picture, InAir, Walks };
 struct BeforePush {
   Address air = 0, bodies = 0;
-  U width = 0, height = 0, shown = 0, pictures = 0;
+  U shown = 0, pictures = 0;
+  Address quarters = 0;
   Address from[kLineParts + 2]{}, to[kLineParts + 2]{};
 };
 static_assert(kLinePictures <= kLineParts + 2);
@@ -275,7 +276,7 @@ SlotRef picture(U k) { return SlotRef::input(Picture, 0, k); }
 SlotRef seen(U k) { return SlotRef::output(graph::Port::Main, k); }
 Fragment plan_before(const NodeShape& n) {
   Fragment f;
-  auto pixels = compute("air.before", {use(SlotRef::input(InAir, 0, AirBlock), Read)}, {{"pixels", Cost::Fs::fs(300'000)}});
+  auto pixels = compute("air.before", {use(SlotRef::input(InAir, 0, AirBlock), Read), use(picture(kLinePictures), Read)}, {{"pixels", Cost::Fs::fs(300'000)}});
   for (U k = 0; k < kLinePictures; ++k) {
     pixels.uses.push_back(use(picture(k), Read));
     pixels.uses.push_back(use(seen(k), Write));
@@ -311,9 +312,9 @@ void record_before(RecordContext& c) {
     BeforePush p;
     p.air = by.address(SlotRef::input(InAir, 0, AirBlock)) + kParams;
     if (walks) p.bodies = by.address(SlotRef::own(Refs));
-    p.width = c.width, p.height = c.height, p.shown = n.params[2].u, p.pictures = kLinePictures;
+    p.quarters = by.handle(picture(kLinePictures)), p.shown = n.params[2].u, p.pictures = kLinePictures;
     for (U k = 0; k < p.pictures; ++k) p.from[k] = by.handle(picture(k)), p.to[k] = by.handle(seen(k));
-    e->dispatch(c.pipelines[walks ? 2 : 1], &p, sizeof p, (p.width + 7) / 8, (p.height + 7) / 8);
+    e->dispatch(c.pipelines[walks ? 2 : 1], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   }
   e->end();
 }
@@ -388,7 +389,7 @@ void register_air_over(Registry& r) {
   Implementation i;
   i.kind = i.id = i.group = kAirBefore;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kAirBeforeForm, "", {{kLinesDrawnForm}, {kAirTilesForm}, {kBodiesForm}}};
+  i.forms = {kAirBeforeForm, "", {{kLinesToAirForm}, {kAirTilesForm}, {kBodiesForm}}};
   const auto before = shaders::air_before();
   i.exec.modules = {module, before};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csOverlays", "air.csOverlays"}};
