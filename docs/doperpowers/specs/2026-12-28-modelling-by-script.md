@@ -41,9 +41,9 @@ hut.move_to(hills.point_at(20, -40), aligned_edge=P.IN)                 # hills(
 ```
 
 - **`P.Union`, `P.Difference`, `P.Intersection`** are the words for flat shapes already, `inner_radius` among them, and mean the same of solids. What they are given decides. `bevel=` rounds the edge that the cut makes, as it rounds a box's.
-- **`P.Rounded(solid, radius)`** rounds all outer edges of any closed solid, a model's too. `bevel=` on a `Cylinder` and a `Cone`, exact and cheap, is on `c5/solid-figures`, as is `P.Rows.on`.
-- **What goes in** is taken as it stands on that line, isn't drawn unless it is added, and may change later without effect. One that follows a value or bends is refused by name. `cut_by` is the other cut: live, sharp, and moving as the scene plays.
-- **Colours:** a union keeps on each part the colour of the solid it came from, gone over into one another as the seam does; where something was cut out one sees the `inside=` of what it was cut from. What is stated on the result wins. Gloss and metal are one for the whole, the first solid's: a mesh has one of each.
+- **`P.Rounded(solid, radius)`** rounds all outer edges of any closed solid, a model's too. `bevel=` on a `Cylinder` and a `Cone` is exact and costs less.
+- **What goes in** is taken as it stands on that line, isn't drawn unless it is added, and may change later without effect. One that has no one form is refused by name: what follows a value, bends (`bent_by`), is rigged or simulated, changes its points, is cut open, or is an open sheet. What was made bends, carries rows and marks, and is cut open like any solid. `cut_by` is the other cut: live, sharp, and moving as the scene plays.
+- **Colours:** a union keeps on each part the colour of the solid it came from, gone over into one another as the seam does; where something was cut out one sees the `inside=` of what it was cut from. What is stated on the result wins. They go on through groups and further cuts. Gloss and metal are one for the whole, the first solid's: a mesh has one of each. `P.Weathered` says its colour itself, and is laid on last: a solid made of a worn one is refused, for wear goes by the form that it was read from.
 - **`P.Terrain`** is asked like a field, `hills(x, y)`, and things are strewn on it by `P.Rows.on`.
 - Ropes, cloth, broken things and what is strewn have their own words (`P.Rope`, `P.Cloth`, `P.Shards`, `P.Rows.on`); pieces and rows take these solids.
 - **`finest=`** is the size in metres of the finest thing the mesh shows. Without it, it follows the smallest radius or relief asked for, held so that the mesh stays at about half a million triangles or fewer.
@@ -57,7 +57,7 @@ hut.move_to(hills.point_at(20, -40), aligned_edge=P.IN)                 # hills(
 
 *Relief* moves the points of such a mesh along their normals by a sum of noises, large ones first, each held back where the one before says so. The sharp edges of what goes in are rounded first by about the relief's height: no rough thing has any, and points moved to both sides of one would run through each other.
 
-*Wear* is read from the form: how convex or hollow each point is at a few sizes (from the distance just inside and outside of the skin), how open it is (from the distance further out, at four sizes), which way it faces. The mesh carries three numbers a point as its colours, and one shader makes the look from them and from noise finer than any mesh.
+*Wear* is read from the form: how convex or hollow each point is at a few sizes (from the distance just inside and outside of the skin), how open it is (from the distance further out, at four sizes), which way it faces. The mesh carries three numbers a point as its colours, and one shader makes the look from them and from noise finer than any mesh. Paint, metal and stone lose their skin where they rub; planed wood and nothing else is polished there instead, darker and smoother, and has its year's rings about a pith that lies outside the board, and fibres of their true size, in metres.
 
 *Land* is a height field. While it rises, rivers cut in by how much runs in them and how steep they are (the implicit solution of Braun and Willett 2013, every hollow drained as by Barnes and others 2014), first on a lattice of some 60 cells and then on each twice as fine, so that large valleys and small ones hang together. Then rain carries loose ground (Beyer 2015), and what is too steep slides. A water layer (Mei and others 2007) would add lakes and broad fans, at many times the cost.
 
@@ -72,4 +72,4 @@ hut.move_to(hills.point_at(20, -40), aligned_edge=P.IN)                 # hills(
 
 ## Limits
 
-These are forms for the whole scene. One that must change its form as it plays goes by `bent_by` or by samples. A wall thinner than `finest` is lost, and the build says so.
+These are forms for the whole scene. One that must change its form as it plays goes by `bent_by` or by samples. A part thinner than `finest` may be lost, and the build says so. A sweep whose way both turns and climbs in one corner can't keep `up=` through it and is refused there, as is a bend tighter than its shape is wide.
