@@ -19,7 +19,7 @@ struct AirHead {
     float2 half_;           // the picture's half sides at distance 1
     uint perspective;
     uint own;               // the number that stands for the air's own shown light among the draws
-    uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
+    uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is, and by which exposure
     uint bodies;            // the word of the view's table from which on it has its bodies' products
     uint table;             // from here to its tiles' bits, in words
     uint bare;              // not 0: whoever draws the view leaves the air out, and says how near its things are (resolve_pixel.slang)

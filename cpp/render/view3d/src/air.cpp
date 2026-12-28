@@ -882,7 +882,9 @@ std::shared_ptr<const std::vector<BodyArea>> body_areas(const scene::FrameDescri
 U air_look(const scene::FrameDescription& d, const schema::PresetSettingsT& s) {
   if (!d.scene3->develops()) return 0;
   const auto look = ir::shown_by(s.view_transform, d.scene3->air_look);
-  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0);
+  const U by = (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0);
+  const float exposed = d.scene3->air_exposure;
+  return by | (exposed == 1 ? 0u : U(std::bit_cast<std::uint16_t>(_Float16(std::clamp(exposed, 0x1p-24f, 65504.f)))) << 16);
 }
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {

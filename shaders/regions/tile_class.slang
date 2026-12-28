@@ -65,7 +65,8 @@ uint withCards(uint kind, uint cards) {
 // the places of a pixel, since a thin thing that is alone in its moment shows as often as it is read.
 uint inAir(uint word, bool each) {
     if (!each || kindIn(word) != ALONG_GLASS) return word;
-    return (word & ~(0xfu << kKindAt | 0xffu)) | GLASS << kKindAt | min(4u * (word & 0xffu), 255u);
+    uint reads = 4u * (word & 0xffu);
+    return (word & ~(0xfu << kKindAt | 0xffu)) | GLASS << kKindAt | (reads < 255u ? reads : 255u);
 }
 // Its list, and so its kernel: the kinds once more for the tiles that no overlay has anything in at any moment. A kernel that
 // merely contains the code for an overlay takes 1.4 to 1.9 times as long (L4) where there is none. A tile with cards is never

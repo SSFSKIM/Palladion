@@ -50,7 +50,7 @@ struct AirPicture {
 };
 /// By which look scene light in the air is developed where it meets what is shown as it is, a bare background or a card:
 /// developed.slang's number, 0 where the air holds none. By the preset's view transform. One that has no formula there
-/// (ACES) is taken for the default look.
+/// (ACES) is taken for the default look. In the upper half is the exposure by which that sees its light, as graph::look_param has it.
 std::uint32_t air_look(const scene::FrameDescription&, const schema::PresetSettingsT&);
 /// Whether a view of the frame asks what lies before a thing: light and mist, or lines (lines.h).
 inline bool asks_air(const scene::FrameDescription& d) { return d.scene3 && !(d.scene3->densities.empty() && d.scene3->lines.empty()); }

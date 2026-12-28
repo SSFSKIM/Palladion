@@ -689,41 +689,56 @@ TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
   }
 }
 
-// An exposure acts on the light in the air as on every other: a finish's of one stop is what all lights doubled are, before a black background
-// and beside what shines itself.
-TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
-  PLD_GPU_OPEN(dev, tk::options());
-  const Meshes meshes;
-  Drawer draw(*dev, meshes);
+// A frame whose finish exposes it by a stop, as its description says and as its picture is finished.
+void with_finish(Drawer& draw, gpu::Device& dev) {
   Registry with(*registry(false));
   loop::register_finish(with, [](FusedForm&) { return false; });
   register_glow_light(with);
   std::string why;
   draw.reg = with.freeze(&why);
   ASSERT_TRUE(draw.reg) << why;
-  draw.pl = Pipelines::begin(*draw.reg, *dev, nullptr, &why, 0);
+  draw.pl = Pipelines::begin(*draw.reg, dev, nullptr, &why, 0);
   ASSERT_TRUE(draw.pl) << why;
+}
+Ask a_stop_more(Ask ask) {
+  ask.finish = [](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>&, auto) {
+    loop::Finish f;
+    f.exposure = 2;
+    return loop::add_finish(b, light, std::nullopt, {}, f, {});
+  };
+  return ask;
+}
+std::shared_ptr<const scene::FrameDescription> a_stop_more(const scene::FrameDescription& d) {
+  auto out = std::make_shared<scene::FrameDescription>(d);
+  auto finish = std::make_shared<scene::Finish>();
+  finish->exposure = 2, finish->hash = scene::finish_hash(*finish);
+  out->finish = std::move(finish);
+  if (out->scene3->develops()) {
+    auto s = std::make_shared<scene::Scene3>(*out->scene3);
+    s->air_exposure = 2, s->hash = scene::scene3_hash(*s);
+    out->scene3 = std::move(s);
+  }
+  return out;
+}
+
+// An exposure acts on the light in the air as on every other: a finish's of one stop is what all lights doubled are, before a black background
+// and beside what shines itself.
+TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  ASSERT_NO_FATAL_FAILURE(with_finish(draw, *dev));
   AirShot s{{{{2.2, 1.4, -1}, .8, .9, {0, 0, 0, 1}, true, {.9f, .5f, .2f}}},
             {density(Kind::Haze, true, kScene, {.1f, .12f, .16f}, .05f, {}), density(Kind::Halo, false, kScene, {1, .7f, .3f}, 2, placed({-1.2, .2, 1}, {3, 3, 3}), .1f)},
             false, 160, 90, {0, 0, 0}};
   for (const char* look : {"Khronos PBR Neutral", "AgX", "film 2"}) {
     const Ask ask{.width = s.width, .height = s.height, .transform = look};
-    Ask exposing = ask;
-    exposing.finish = [](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>&, auto) {
-      loop::Finish f;
-      f.exposure = 2;
-      return loop::add_finish(b, light, std::nullopt, {}, f, {});
-    };
-    auto stated = std::make_shared<scene::FrameDescription>(*describe(meshes, s));
-    auto finish = std::make_shared<scene::Finish>();
-    finish->exposure = 2;
-    stated->finish = std::move(finish);
     AirShot twice = s;
     for (float& v : twice.cubes[0].sends) v *= 2;
     for (auto& a : twice.air)
       for (float& v : a.color) v *= 2;
     std::vector<std::uint8_t> exposed, doubled, dim;
-    ASSERT_NO_FATAL_FAILURE(draw(stated, exposing, exposed));
+    ASSERT_NO_FATAL_FAILURE(draw(a_stop_more(*describe(meshes, s)), a_stop_more(ask), exposed));
     ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, twice), ask, doubled));
     ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, s), ask, dim));
     double most = 0, moved = 0;
@@ -736,6 +751,33 @@ TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
     EXPECT_LE(most, 1);
     EXPECT_GT(moved, 20);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A light that is shown as it is goes out into nothing: one that is hardly there leaves the picture as it is without it, whatever scene light is in the air and by
+// whatever exposure the look sees that.
+TEST(AirGpu, ShownLightThatIsHardlyThereChangesNothing) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  ASSERT_NO_FATAL_FAILURE(with_finish(draw, *dev));
+  const AirShot s{{{{2.2, 1.4, -1}, .8, .9, {0, 0, 0, 1}, true, {.9f, .5f, .2f}}, {{-.6, -.9, -1}, .8, .4, {0, 0, 0, 1}, true, {.2f, .3f, .5f}}, {{-2.6, 1, 0}, .5, .2, {.3f, .1f, .5f, 1}}},
+                  {density(Kind::Haze, true, kScene, {.3f, .34f, .4f}, .08f, {}), density(Kind::Halo, false, kScene, {1, .7f, .3f}, 2, placed({-1.2, .2, 1}, {3, 3, 3}), .1f)},
+                  false, 160, 90, {0, 0, 0}};
+  AirShot lit = s;
+  lit.air.push_back(density(Kind::Halo, false, kShown, {1e-4f, 2e-4f, 3e-4f}, 1, placed({0, 0, 1.5}, {9, 9, 9}), .5f));
+  for (const char* look : {"Khronos PBR Neutral", "AgX", "film 2"})
+    for (const bool exposed : {false, true}) {
+      const Ask plain{.width = s.width, .height = s.height, .transform = look}, ask = exposed ? a_stop_more(plain) : plain;
+      std::vector<std::uint8_t> without, with;
+      const auto of = [&](const AirShot& shot) { return exposed ? a_stop_more(*describe(meshes, shot)) : describe(meshes, shot); };
+      ASSERT_NO_FATAL_FAILURE(draw(of(s), ask, without));
+      ASSERT_NO_FATAL_FAILURE(draw(of(lit), ask, with));
+      int most = 0;
+      for (std::size_t i = 0; i < with.size(); ++i) most = std::max(most, std::abs(int(with[i]) - int(without[i])));
+      std::printf("[air] by %-20s%s a shown light that is hardly there: %d codes at most\n", look, exposed ? ", a stop more," : "", most);
+      EXPECT_LE(most, 2);
+    }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
