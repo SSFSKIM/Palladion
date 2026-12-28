@@ -255,3 +255,16 @@ def test_in_a_hood_the_head_keeps_its_own_skin_and_the_neck_stays_below_the_eyes
     alone = neck.joined(h, body, tree, (None, None))[1]
     size = lambda s: np.linalg.norm(across(s.points, s.faces), axis=1).sum()  # noqa: E731
     assert size(rest) > .9 * size(alone)
+
+
+@pytest.mark.parametrize(("edge", "least", "most"), [(.03, -.02, .02), (.45, .01, .10)])
+def test_skin_ends_at_a_collar_where_the_neck_waits_for_it_and_in_a_hood_a_little_before(edge, least, most):
+    at, n = np.zeros(3), 120
+    z = np.linspace(-.5, .9, 281)
+    s = round_(np.stack([np.full(281, .3), z], 1), np.where(z[:, None] < edge, BLUE, SKIN), at, 1.0, n)
+    what = np.eye(3)[np.where(np.repeat(z, n) < edge, stuffs.CLOTH, stuffs.SKIN)]
+    way, high = np.linspace(-np.pi, np.pi, neck.AROUND + 1)[:-1], np.linspace(-.6, 1, 80)
+    grid = np.full((neck.AROUND, 80), .3)
+    its = neck.Neck(neck.Fan(at, np.eye(3), 1.0), way, high, grid, grid > 0, np.full(neck.AROUND, 0.0), grid * np.nan, np.full(neck.AROUND, -.2), grid * 0)
+    left, _ = neck.of_head(s, what, its, SimpleNamespace(far=grid), 1.0)
+    assert least < left.points[:, 2].min() - edge < most

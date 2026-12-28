@@ -445,12 +445,13 @@ def of_head(rest: Surface, what: np.ndarray, neck: Neck, seen: Hit, wide: float)
     way, high, far = neck.fan.of(rest.points)
     mean = mean_of(rest.faces, len(rest.points))
     cloth = smoothed(np.minimum(what[:, CLOTH] - .4, 1.5 * (what[:, CLOTH] - what[:, HAIR])), mean, 2)
-    even = (cloth > 0) * 1.0
-    for _ in range(2):  # an even line where skin ends at a garment, as a face does in its hood
-        even = smoothed((even > .5) * 1.0, mean, 30)
-    k = step(smoothed(what[:, HAIR], mean, 4), .1, .3)
-    cloth = cloth * k + (even - .12) * (1 - k)  # without the lip that a mesh has between the two
     over = high - neck.at(neck.line, way, high)
+    even = (cloth > 0) * 1.0
+    for _ in range(2):
+        even = smoothed((even > .5) * 1.0, mean, 30)
+    # Well over the neck, where only a hood ends it, skin has an even edge, and not the lip that a mesh has between the two.
+    k = (1 - step(smoothed(what[:, HAIR], mean, 4), .1, .3)) * step(over / wide, .08, .25)
+    cloth = cloth * (1 - k) + (even - .12) * k
     skin = np.where(what[:, SKIN] > what[:, HAIR], np.minimum(-over / (.04 * wide), 1 - (far - neck.at(np.nan_to_num(seen.far, nan=9.0), way, high)) / (.03 * wide)), -1.0)
     level = np.maximum(4 * cloth, np.clip(skin, -1, 1))
     over = np.where(what[:, HAIR] <= what[:, SKIN], over, wide)
