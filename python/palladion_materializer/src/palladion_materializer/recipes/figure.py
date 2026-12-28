@@ -89,6 +89,8 @@ def make(job: Job) -> dict:
         if form.get("lands") is not False:  # one that only flies has its legs drawn up or none
             found |= _legs(its, pieces, body)
         card = _card(its, pieces, body, how, form.get("hooves", False))
+        if card and "eats" in card.get("never", {}):
+            found["eats"] = "it hasn't the word: " + card["never"]["eats"]
         if eyes:
             _eyes(its, pieces, eyes, by, body, card)
         _written(g, pieces, its, body, sockets, form)

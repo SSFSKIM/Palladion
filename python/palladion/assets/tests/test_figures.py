@@ -379,6 +379,26 @@ def test_a_stride_of_its_own_keeps_a_back_level_whose_feet_stand_apart(scene):  
     assert short.steps > usual.steps and np.ptp(short.rows["hips", "z"]) < .5 * np.ptp(usual.rows["hips", "z"])
 
 
+def test_a_sprawler_that_lies_and_eats_has_its_mouth_on_the_ground_and_not_in_it(home, scene, monkeypatch):  # noqa: F811
+    was = standin_figures.standing
+
+    def spread(form):
+        b = was(form)
+        out = lambda p: (p[0] + math.copysign(1.4 * max(.22 - p[2], 0), p[0]), p[1], p[2])  # noqa: E731
+        s = b.skins["body"]
+        s.points[:] = [out(p) if sum(v for n, v in w.items() if " leg " in n or " toes " in n) > .5 else p for p, w in zip(s.points, s.weights)]
+        b.bones.update({n: (up, out(p)) for n, (up, p) in b.bones.items() if " leg " in n or " toes " in n})
+        return b
+
+    monkeypatch.setattr(standin_figures, "standing", spread)
+    asked(scene, "four-legged", size=(.13, .56, .4))
+    it = asked(settled(home, scene, "four-legged"), "four-legged", size=(.13, .56, .4))
+    F = P.Figure(it).plain
+    assert "lies down" in F.card.data["never"]["sits"] and {"lies", "eats"} <= set(F.card.courses)
+    for pose in ({"eats": 1}, {"lies": 1}, {"lies": 1, "eats": 1}, {"lies": .5, "eats": 1}):
+        assert _lowest(F, F.state(pose)) > -.02, pose
+
+
 def test_one_on_hooves_answers_who_has_it_sit(scene):  # noqa: F811
     stag = P.Figure(asked(scene, "four-legged", hooves=True))
     with pytest.raises(KeyError, match="lies down"):

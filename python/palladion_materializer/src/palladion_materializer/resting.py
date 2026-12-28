@@ -864,12 +864,13 @@ def _eats(plan: Plan, mouth: Vec, by: str):
 
     over_it = max(.03 * b.high, .08 * _long(face))  # a head that comes down swings on a little, and not into the ground
     helps, most = 0.0, min(.5 * len(b.over), 2.1)
-    bends = all(len(leg.longs) > 1 for leg in b.legs) and not b.sprawls  # on a leg without a joint its trunk stays where it is, and all but on the ground as well
+    bends = b.sprawls or all(len(leg.longs) > 1 for leg in b.front)  # on forelegs without a joint its breast stays where it is
     while bends and helps < 1 and lowest((it := made(helps, most))[2], snout) > over_it:
         if helps and lowest(it[2], plan.trunk_skin) < .015 * b.high:  # its breast is on the ground
+            helps -= .05 * b.sprawls  # of one that is so low from the first it stays as it was
             break
         helps += .05
-    while 1 <= helps < 1.4 and lowest((it := made(helps, most))[2], snout) > over_it and lowest(it[2], plan.trunk_skin) > .1 * b.high:
+    while bends and 1 <= helps < 1.4 and lowest((it := made(helps, most))[2], snout) > over_it and lowest(it[2], plan.trunk_skin) > .1 * b.high:
         # Half of its neck may be in its chest, as a generated skeleton has it: what bones it has there bend more, and it goes deeper on its forelegs.
         helps, most = helps + .05, min(most + .1, 1.6)
     lo, hi = 0.0, most
@@ -880,9 +881,9 @@ def _eats(plan: Plan, mouth: Vec, by: str):
     for i in range(1, STEPS + 1):
         pose, over, _, longer = made(helps, hi, _eased(i / STEPS, 0.0, 1.0))
         out.append((pose, plan.tail((pose.shift, pose.turn, pose.bend)), over, longer))
-    end = made(helps, hi)[2].bones
-    x = _skinned(b, end, [Point(mouth, ((by, 1.0),))])[0]
-    return out, (x[0], x[1], x[2] + b.ground)
+    end = made(helps, hi)[2]
+    x = _skinned(b, end.bones, [Point(mouth, ((by, 1.0),))])[0]
+    return out if lowest(end, snout) < over_it + .1 * b.high else None, (x[0], x[1], x[2] + b.ground)
 
 
 def lines(b: Body, course) -> list[str]:
@@ -934,6 +935,19 @@ SITS_NOT = 'one on hooves doesn\'t sit on its haunches: it lies down, {"lies": 1
 SPRAWLS_NOT = 'one whose legs go out to its sides doesn\'t sit: it is all but down as it stands; it lies down, {"lies": 1}'
 
 
+#: And one whose mouth doesn't get there.
+EATS_NOT = "its mouth stays {:.2f} m over the ground, for its neck is short and its legs don't fold for it: hold its food up to it"
+
+
+def in_steps(rows: Sequence[str]) -> list[str]:
+    """Lines that say how far a word goes, with where each is after every part of the way."""
+    out = []
+    for what, much in (row.rsplit(" ", 1) for row in rows):
+        single = what[-2:] in (".x", ".y", ".z")  # and not one that has them already
+        out.append(f"{what} " + (" ".join(f"{round(float(much) * k / STEPS, 4) + 0.0:g}" for k in range(1, STEPS + 1)) if single else much))
+    return out
+
+
 def words(b: Body, on_hooves: bool) -> dict[str, list[str]]:
     """The lines of ``lies``, and of ``sits`` for one on paws."""
     if on_hooves:
@@ -941,9 +955,11 @@ def words(b: Body, on_hooves: bool) -> dict[str, list[str]]:
     return {"sits": lines(b, _paws(Plan(b, False), False)), "lies": lines(b, _paws(Plan(b, False), True))}
 
 
-def eats(b: Body, on_hooves: bool, mouth: Vec, by: str) -> tuple[list[str], Vec]:
-    """The lines of ``eats``, and where its mouth is then, with its face on the ground."""
+def eats(b: Body, on_hooves: bool, mouth: Vec, by: str) -> tuple[list[str] | None, Vec]:
+    """The lines of ``eats``, and where its mouth is then, with its face on the ground; no lines where that doesn't come there."""
     course, food = _eats(Plan(b, on_hooves), (mouth[0], mouth[1], mouth[2] - b.ground), by)
+    if course is None:
+        return None, food
     legs = {n for leg in b.legs for n in (*leg.bones, leg.name.replace("leg", "paw"), leg.toe)} if b.sprawls else ()  # such legs are planned nowhere: they stay as they stand
     return [line for line in lines(b, course) if not any(line.startswith(n + " ") for n in legs)], food
 

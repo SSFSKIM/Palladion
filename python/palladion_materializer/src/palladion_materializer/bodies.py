@@ -195,8 +195,13 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: M
                     own.pop("sits", None)
                     own |= resting.words(its, hooves)
             if its.over and "mouth" in spots:
-                own["eats"], food = resting.eats(its, hooves, spots["mouth"], end)
-                places |= {"food": put("", food), "breast": put(before[0], resting.breast(its))}
+                own |= {w: resting.in_steps(own[w]) for w in ("lies", "sits") if w in own}  # as movements too: its mouth is put where food is after them, and it stands no more
+                eats, food = resting.eats(its, hooves, spots["mouth"], end)
+                places["breast"] = put(before[0], resting.breast(its))
+                if eats is None:
+                    out.setdefault("never", {})["eats"] = resting.EATS_NOT.format(food[2] - its.ground)
+                else:
+                    own["eats"], places["food"] = eats, put("", food)
             out["takes"] = {w: s for w, s in resting.seconds(its).items() if w in own}
     if body == "bird" and "left foot" in limbs:
         leg = [at(b) for b in row(bones, "left leg")]

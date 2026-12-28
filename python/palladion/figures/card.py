@@ -48,7 +48,7 @@ class Card:
             rows = [self._goes(x, s) for x in lines for s in (("left", "right") if "*" in x.rsplit(" ", 1)[0] else ("left",))]
             self.face[name] = [r for r in rows if type(r[2]) is float]
             if steps := [r for r in rows if type(r[2]) is not float]:
-                self.courses[name] = Course(steps)
+                self.courses[name] = Course(steps, data.get("body", {}).get("hips"))
         for shapes in data.get("shapes", {}).values():  # a shape of a feature may be a key of the figure's
             for name in {n for s in shapes.values() for n in s if n.startswith("key:")}:
                 for s in ("left", "right"):
@@ -141,7 +141,7 @@ class Course:
     """How a word gets to what it says: rows `(what, axis, how far after each part of the way)`. Between those each goes smoothly, and never past one of them, so
     that a foot that stands meanwhile stands."""
 
-    def __init__(self, rows):
+    def __init__(self, rows, hips=None):
         #: The limbs that it puts elsewhere, by what it says of them.
         self.limbs: dict = {}
         by: dict = {}
@@ -152,7 +152,7 @@ class Course:
         self.rows = [(steps, [(at, axis) for at, axis, _ in its], numpy.array([c for *_, c in its]).T) for steps, its in by.items()]
         self.steps = max(by)
         #: Whether it takes the figure off its feet: then nothing else has it shift its weight on them.
-        self.settles = any("move" in says for says in self.limbs.values())
+        self.settles = any("move" in says for says in self.limbs.values()) or self.moves(hips)
 
     def moves(self, bone: str | None) -> bool:
         """Whether it brings this bone somewhere."""

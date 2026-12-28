@@ -116,7 +116,8 @@ def test_one_whose_legs_go_out_to_its_sides_sinks_between_them():
             b.bones[n] = up, (p[0] + math.copysign(1.4 * max(.55 - p[2], 0), p[0]), p[1], p[2])
     card = bodies.card(FOUR, b.bones, b.spots, None, standin_figures.some(b))
     assert set(card["takes"]) == {"lies", "eats"} and not any(" leg " in line or " paw " in line for word in card["takes"] for line in card["own"][word])
-    assert not any(line.startswith(("hips", "spine")) for line in card["own"]["eats"]) and {"food", "breast"} <= set(card["places"])  # by its neck alone
+    ground, high = b.spots["ground"][2], b.bones["left hind leg 1"][1][2]
+    assert {"food", "breast"} <= set(card["places"]) and card["places"]["food"][3] - ground < .15 * high  # and none in the air
     assert "sits" not in card["own"] and "lies down" in card["never"]["sits"]  # it is all but down as it stands
 
 
@@ -176,8 +177,28 @@ def test_one_with_a_leg_without_a_joint_has_the_words_of_its_kind():
     for hooves in (False, True):
         card = bodies.card(FOUR, b.bones, b.spots, None, standin_figures.some(b), hooves)
         assert ("sits" in card["own"]) is not hooves and ("sits" in card.get("never", {})) is hooves
-        assert "lies" in card["own"] and card["own"]["eats"] and "food" in card["places"] and "eats" in card["takes"]
-        assert not any(" paw move" in line for line in card["own"]["eats"])
+        assert "lies" in card["own"] and card["own"]["eats"] and "eats" in card["takes"]
+        assert card["places"]["food"][3] - b.spots["ground"][2] < .15 * b.bones["left hind leg 1"][1][2]
+
+
+def test_one_whose_mouth_doesnt_come_to_the_ground_has_no_word_for_it_and_no_food_in_the_air():
+    b = standin_figures.standing(form(FOUR))
+    for leg in ("left front leg", "right front leg"):  # no joint in its forelegs, and a neck that is too short
+        first, *between, last = bodies.row(b.bones, leg)
+        for n in between:
+            del b.bones[n]
+        at = b.bones.pop(last)[1]
+        b.bones[f"{leg} 2"] = first, at
+        for n, (up, p) in list(b.bones.items()):
+            if up == last or up in between:
+                b.bones[n] = f"{leg} 2", p
+        for s in b.skins.values():
+            for w in s.weights:
+                for n in [n for n in w if n in (*between, last)]:
+                    w[f"{leg} 2"] = w.get(f"{leg} 2", 0) + w.pop(n)
+    card = bodies.card(FOUR, b.bones, b.spots, None, standin_figures.some(b))
+    assert "eats" not in card["own"] and "eats" not in card["takes"] and "food" not in card["places"]
+    assert "over the ground" in card["never"]["eats"]
 
 
 def test_a_stride_is_as_long_as_its_legs_reach_that_stand_apart():
