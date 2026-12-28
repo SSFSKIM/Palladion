@@ -35,7 +35,7 @@ def test_up_is_the_scenes_up_even_for_a_flat_mesh_or_a_turned_solid():
 
 def test_a_rope_and_a_tube_stand_in_space():
     for m in (P.Rope((0, 0, 1), (0, 0, 3)), P.Curve3D([(0, 0, 1), (0, 0, 3)], thickness=.01)):
-        assert m.height >= 2 and m.depth < .03
+        assert 2 <= m.height < 2.03 and m.depth < .03
 
 
 def test_copies_measure_the_way_their_members_do():

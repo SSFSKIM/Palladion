@@ -101,7 +101,7 @@ class Rope(Group):
         rows = self._lies(knots, np.stack([x, np.cross(d, x), d], -1), r)
         look = Surface(**dict(zip(("positions", "indices"), _rod(r, self._c / 2), strict=True)), normals="smooth", type_name="Rod")
         look.visible = False
-        self.rods = Copies(_Rod(look), rows)
+        self.rods = _Rods(_Rod(look), rows)
 
         # The skin that is drawn, and the rig that bends it: a joint a rod.
         program, skin, mesh, rest = self._bends()
@@ -202,6 +202,16 @@ class Rope(Group):
             if a is not None and a.node.__dict__.get("loose") is not None and a is not b:
                 out.append(bakes.Joint(a.node, None if b is None else b.node, np.array([[*at, *to]]), slack=self.length, eases=_EASES, meets=True))
         return out
+
+
+class _Rods(Copies):
+    """The skin alone gives the rope its box. Its unseen rods contribute no point, not even the origin."""
+
+    def _shaped(self) -> bool:
+        return False
+
+    def _reduce_across_dimension(self, take_min: bool, dim: int, skip: frozenset = frozenset()):
+        return None
 
 
 class _Rod(Owner):
