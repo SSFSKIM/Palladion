@@ -284,7 +284,7 @@ def test_second_candidate_on_one_tip_waits_until_it_merged_main_and_passed_again
     world.green(head_b)
     assert world.land(wt_a, "a").returncode == 0
     r = world.land(wt_b, "b")
-    assert r.returncode != 0 and "changes outside docs/" in r.stderr and "a.txt" in r.stderr
+    assert r.returncode != 0 and "changes to more than documents" in r.stderr and "a.txt" in r.stderr
     sh("git", "fetch", "-q", "origin", cwd=wt_b)
     sh("git", "merge", "-q", "--no-edit", "origin/main", cwd=wt_b)
     wt_b, head_b2 = world.push(wt_b, "b")
@@ -421,6 +421,8 @@ def test_commits_on_main_that_touch_only_docs_do_not_force_a_retest(world):
     world.commit(world.main, "docs only")
     write(world.main, "CLAUDE.md", "a rule for agents\n")
     world.commit(world.main, "the root's CLAUDE.md, which nothing reads")
+    write(world.main, ".doperpowers/repo-facts.md", "how the lock is taken\n")
+    world.commit(world.main, "the facts of the repository, which nothing reads either")
     sh("git", "push", "-q", "origin", "main", cwd=world.main)
     r = world.land(wt, "a")
     assert r.returncode == 0, r.stderr

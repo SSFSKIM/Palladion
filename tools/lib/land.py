@@ -19,8 +19,8 @@ Under the land lock (<git common dir>/palladion-land.lock, which every writer to
   4. requires that what was tested is what lands, so that two candidates tested on
      one tip never both land untested against each other (the second merges `main`
      and passes again). Either every commit of `origin/main` that the head lacks
-     touches nothing but documents (areas.DOCUMENTS: `docs/` and the root's
-     `CLAUDE.md`). No build reads those and few tests do, which meet a change to one
+     touches nothing but documents (areas.DOCUMENTS: `docs/`, `.doperpowers/` and
+     the root's `CLAUDE.md`). No build reads those and few tests do, which meet a change to one
      on `main` at the next head's `unit`. Or, where `main` has other commits (the
      landing before this one, whose head this one contains), merging it into the head
      changes nothing there but documents that nobody reads, by trunk's ci/areas.toml
@@ -297,7 +297,7 @@ def land(a) -> int:
     if moved := lacks(head, trunk, main_co):
         tree, none = merge_of(trunk, head, main_co)
         if new := not_tested(head, trunk, tree, main_co) if tree else none or ["a conflict"]:
-            raise Refused(f"origin/main has changes outside docs/ that {head[:12]} lacks ({some(moved)}), and merging it brings what "
+            raise Refused(f"origin/main has changes to more than documents that {head[:12]} lacks ({some(moved)}), and merging it brings what "
                           f"was not tested there: {some(new)}. Merge main into the branch, push, and pass premerge again")
         print(f"land: merging origin/main changes nothing in {head[:12]} but documents that nobody reads")
 

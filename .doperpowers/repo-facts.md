@@ -294,7 +294,7 @@ requirements and never relaxes a plan.
     On a pull request it runs only for a landing's branch, or while the pull request carries the label `hosted`, which counts
     from the next push. Any other pull request's jobs are skipped and take none of the runners that all of the owner's
     projects share. For one run on any branch: `gh workflow run gate --ref <branch>`; its result stands on the commit, where
-    `tools/land` reads it. A push to `main` of documents alone (`docs/`, the root's `CLAUDE.md`) starts none.
+    `tools/land` reads it. A push to `main` of documents alone (`docs/`, `.doperpowers/`, the root's `CLAUDE.md`) starts none.
     A landing's pull request keeps what its runs compile, on both hosted platforms and also when a run fails or is
     superseded, so its next run compiles only what changed; its branch is known by its name, `c1/<nn>-landing`.
     Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
@@ -503,7 +503,7 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;
    - a head missing any green premerge context;
-   - a head that lacks a commit of `origin/main` touching anything outside `docs/` and the root's `CLAUDE.md`, unless
+   - a head that lacks a commit of `origin/main` touching anything but documents (`docs/`, `.doperpowers/`, the root's `CLAUDE.md`), unless
      merging `origin/main` changes nothing in the head but documents that nobody reads (`ci/areas.toml` `[reads]`). So a
      head that contains the landing before it needs no second run once that one is on `main`.
    It merges with a merge commit pinned to the tested head.
