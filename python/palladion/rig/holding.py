@@ -102,10 +102,6 @@ class Thing:
         return _box(self.of)
 
 
-class Hold(Thing):
-    """What a hand is closed on for as long as it is there (`{"at": rail, "hold": 1}`)."""
-
-
 class Spot:
     """A place on what a hand holds: a part of that, or a point of the scene on it as it is at the line of the script where it is asked."""
 

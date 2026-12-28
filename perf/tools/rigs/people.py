@@ -7,7 +7,15 @@ from palladion.rig import Limb
 INK, L, R = "#2b2233", "left hand", "right hand"
 
 
-def person(coat, trousers, skin, hair, x, tall=1.0):
+def a_hand(skin, side):
+    """A mitten that hangs from the origin, its thumb to the body, as it is relaxed and as it has hold of something."""
+    paint = dict(fill_color=skin, fill_opacity=1, stroke_color=INK, stroke_width=1.5)
+    flat = P.VGroup(P.RoundedRectangle(width=.2, height=.34, corner_radius=.09, **paint).shift((0, -.16, 0)), P.RoundedRectangle(width=.08, height=.2, corner_radius=.035, **paint).rotate(-side * .5).shift((-side * .12, -.12, 0)))
+    hold = P.VGroup(P.RoundedRectangle(width=.23, height=.25, corner_radius=.09, **paint).shift((0, -.13, 0)), P.RoundedRectangle(width=.08, height=.2, corner_radius=.035, **paint).rotate(side * 1.1).shift((-side * .01, -.13, 0)))
+    return {"relaxed": flat, "hold": hold}
+
+
+def person(coat, trousers, skin, hair, x, tall=1.0, mittens=False):
     who = P.Rig(joints={"hips": (0, 1.9), "chest": (0, 2.8), "neck": (0, 3.25), "head": (0, 3.75), "shoulder": (.4, 3.02), "elbow": (.72, 2.4), "hand": (.86, 1.76), "hip": (.2, 1.8), "knee": (.23, 1.0), "foot": (.22, .12)},
                 chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"}, sides=("arm", "leg"), alive=1)
     line = dict(stroke_color=INK, stroke_width=2.5)
@@ -22,6 +30,12 @@ def person(coat, trousers, skin, hair, x, tall=1.0):
     who.add(face, on="head", name="face")
     for side, s in (("left", 1), ("right", -1)):
         who.add(Limb(width=(.28, .24, .19), color=coat, key=f"{side} sleeve {x}"), on=f"{side} arm")
+        if mittens:
+            at = who[f"{side} hand"].get_center()
+            drawn = {k: v.shift(at) for k, v in a_hand(skin, s).items()}
+            who.add(P.Drawings(drawn), on=f"{side} hand", name=f"{side} hand")
+            who.hand(f"{side} hand", palm=at + (0, -.15, 0), over={k: v[1] for k, v in drawn.items()}, holds="hold")
+            continue
         who.add(P.Circle(.12, fill_color=skin, fill_opacity=1, stroke_width=0).move_to(who[f"{side} hand"]), on=f"{side} hand")
     return who.scale(tall, about_point=(0, 0, 0)).shift((x, 0, 0))
 

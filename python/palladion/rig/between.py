@@ -58,16 +58,105 @@ def place(of: holding.Held, node, core) -> None:
 def place_round(core) -> None:
     """And what drawn hands are round that none of them holds."""
     from .hands import DrawnHands
+    from .points import Joint
 
-    things, painted, found = {c[1][1] for f in holding._FIGURES if isinstance(f, DrawnHands) for c in f._said if c[1][0] == "round"}, _painted(core.root), []
+    things, painted, found, limbs = {c[1][1] for f in holding._FIGURES if isinstance(f, DrawnHands) for c in f._said if c[1][0] == "round"}, _painted(core.root), [], []
     for what in things:
         if what is None or (of := what.of.__dict__.get("_lent")) is not None and of.hands:
+            continue
+        if isinstance(what.of, Joint):
+            limbs.append(what)
             continue
         if nodes := [n for n in _nodes(what.of) if core.root in _above(n)]:
             found.append((painted[id(nodes[0])], what, nodes))
     for _, what, nodes in sorted(found, key=lambda e: e[0]):  # in one order in every run
         if hands := _hands(what.of, None, core):
             _paint(nodes, hands, {h: _round(h, what.of) for h in hands}, core)
+    # Of two hands that are joined the one painted first goes first, and what of the other one is over it goes by it.
+    for what in sorted(limbs, key=lambda w: -max((painted.get(id(n), -1) for n in _of_limb(w.of.rig._itself, w.of.name, True)), default=-1)):
+        _round_a_limb(what, core)
+
+
+def _but_for(n: Node, parts: set) -> Node:
+    """The last thing painted of a drawing, but for some parts of it."""
+    def holds(m: Node) -> bool:
+        return id(m) in parts or any(map(holds, m.children))
+
+    while n.children and holds(n) and (rest := [c for c in n.children if id(c) not in parts]):
+        n = rest[-1]
+    return n
+
+
+def _round_a_limb(what, core) -> None:
+    """Has what of a hand lies over somebody's wrist, or its own other one, painted after that, and its palm before: the thumb or the fingers that its figure says, or of one that
+    says none the whole hand. Here it is the hand that goes, for an arm has its own place before a body or behind it. Of two hands that are joined the one painted later lies over
+    the other, whose thumb or fingers come round it."""
+    from .clasp import Clasp
+
+    figure, painted = what.of.rig._itself, _painted(core.root)
+    its = [n for n in _of_limb(figure, what.of.name, isinstance(what, Clasp)) if id(n) in painted]
+    if not its:
+        return
+    first, last = min(its, key=lambda n: painted[id(n)]), max(its, key=lambda n: painted[id(n)])
+    for h in _hands(what, None, core):
+        node, when, lies = h.figure._drawn_hand(h.name), _round(h, what), X.lift(h.figure._says(h.name, "lies"))
+        if not _may_leave(node, core.root) or not _may_leave(first, core.root):
+            continue
+        says, over = (h.name, "lies") in h.figure._said, not _whole(h)
+        if isinstance(what, Clasp):
+            back, later = X.lift(figure._says(what.of.name, "lies")), h.rank > painted[id(last)]
+            on_top = X.where(abs(lies) > .5, lies < 0, X.where(abs(back) > .5, back > 0, X.lift(float(later)) > .5))
+            palm = _but_for(last, {id(n) for part in getattr(figure._grips.get(what.of.name), "over", ()) for n in _nodes(part)})  # its thumb comes round this one, as this one's round it
+            if not later:  # of the two it is this one that goes, or each would be told by the other
+                _beside(node, first, False, when & ~on_top)
+                if says or (what.of.name, "lies") in figure._said:
+                    _beside(node, palm, True, when & on_top)
+            if over:
+                _parts_after(h, palm, when & ~on_top)
+            continue
+        over_it = lies < -.5 if over else lies < .5
+        if over or says:
+            _beside(node, first, False, when & ~over_it)
+        if h.rank < painted[id(first)]:
+            _beside(node, last, True, when & over_it)
+            for n in _comes_along(h, painted):  # and not from behind what the limb lies before, a face
+                _beside(n, first, False, when)
+        if over:
+            _parts_after(h, last, when & (abs(lies) < .5))
+
+
+def _comes_along(h: _Hand, painted: dict) -> list[Node]:
+    """What a hand's arm is drawn with, if that lies before its body."""
+    figure, name = h.figure, h.name
+    hand, arm = set(map(id, _of_limb(figure, name, True))), [n for n in _of_limb(figure, name, False) if id(n) in painted]
+    sides = figure.skeleton.limbs()
+    body = [painted[id(n)] for c, js in figure.skeleton.chains.items() if not sides & {js[-1]} for part in figure._along_chain.get(c, ()) for n in _nodes(part) if id(n) in painted]
+    return [n for n in arm if id(n) not in hand and painted[id(n)] > max(body, default=-1)]
+
+
+def _of_limb(figure, joint: str, hand: bool) -> list[Node]:
+    """What a limb is drawn with about a joint: the parts along the chains that have the bone to it, or that lie on the joint before it, and what is drawn from there on; `hand`: this alone."""
+    before = figure.skeleton.parent[joint]
+    parts = [] if hand else [h for c, js in figure.skeleton.chains.items() if joint in js and before in js for h in figure._along_chain.get(c, ())]
+    on = [figure._places[j] for j in ((joint,) if hand else (joint, before))]
+    parts += [h for h in figure.get_family() if any(getattr(h, "_joint", None) is j for j in on)]
+    return [n for h in parts for n in _nodes(h)]
+
+
+def _beside(n: Node, other: Node, over: bool, when) -> None:
+    """Has a node painted right before another, or right after what lies `over` that, at the times `when`."""
+    if _goes_by(other, n):
+        return
+    was = _order(n) if n.order_by else 0.0
+    k = n.beside(other, behind=not over) if other.order_by else n.beside(_mark(other, over=over))  # a mark stays behind when that goes somewhere
+    n.paint_order, n.__dict__["_lies_by"] = X.where(when, float(k), was), n.order_by[k - 1]
+
+
+def _parts_after(h: _Hand, other: Node, when) -> None:
+    """The same of the parts of a hand that lie over what it is on."""
+    for part in h.figure._grips[h.name].over:
+        for n in _nodes(part):
+            _beside(n, other, True, when)
 
 
 def _paint(nodes: list[Node], hands: list[_Hand], near: dict, core) -> None:
@@ -150,19 +239,20 @@ def _within(node: Node) -> list[Node]:
 
 def _round(h: _Hand, thing):
     """Whether its poses have the hand round a thing."""
-    return X.lift(h.figure._says(h.name, "round", holding.Thing(thing))) > .02
+    return X.lift(h.figure._says(h.name, "round", thing if isinstance(thing, holding.Thing) else holding.Thing(thing))) > .02
 
 
 def _hands(thing, of, core) -> list[_Hand]:
     """The hands of drawn figures that are ever on a thing, in the order in which they are painted."""
     from .hands import DrawnHands
 
+    whole = thing if isinstance(thing, holding.Thing) else holding.Thing(thing)
     out = {} if of is None else {(id(f()), name): (f(), name, n) for n, (f, name) in enumerate(of.hands, 1) if isinstance(f(), DrawnHands)}
     for f in holding._FIGURES:
         if isinstance(f, DrawnHands):
             for name, what in f._said:
                 if isinstance(what, tuple) and (what[0] == "on" and of is not None and isinstance(what[1], Follow) and holding.of_point(what[1].point) is of
-                                                or what[0] == "round" and what[1] == holding.Thing(thing)):
+                                                or what[0] == "round" and what[1] == whole):
                     out.setdefault((id(f), name), (f, name, None))
     painted = _painted(core.root)
     hands = [_Hand(painted[id(w)], f, name, n) for f, name, n in out.values() if name in f.skeleton.rest and id(w := f._drawn_hand(name)) in painted]

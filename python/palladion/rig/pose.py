@@ -132,10 +132,22 @@ class Controls:
                 for part in self.pairs[name]:
                     out.update(self._drawing(part, v, number))
                 continue
-            if name in self.skeleton.rest and isinstance(v, _Mapping) and v.get("hold") and hasattr(v.get("at"), "live") and "holds" not in v and "round" not in v:
-                from .holding import Hold
+            if name in self.skeleton.rest and isinstance(v, _Mapping) and "joins" in v:
+                from .clasp import joined
 
-                out.update(self._held(name, {"round": Hold(v["at"])}))  # closed on what it is on, it has hold of that for as long as it is there
+                v, its = joined(figure, name, v)
+                out.update(its)
+                if not v:
+                    continue
+            if name in self.skeleton.rest and isinstance(v, _Mapping) and v.get("hold") and hasattr(v.get("at"), "live") and "holds" not in v and "round" not in v:
+                from .clasp import held_on
+                from .points import Joint
+
+                out.update(self._held(name, {"round": v["at"]}) | {(name, "stays"): 1.0})  # closed on what it is on, it has hold of that for as long as it is there
+                if figure is not None and isinstance(v["at"], Joint):
+                    out.update(held_on(figure, name, v["at"], v))
+                if "hold" not in self.drawings.get(name, ()):  # a hand that is drawn in one way has hold of it as it is
+                    v = {k: x for k, x in v.items() if k != "hold"}
             if name in self.skeleton.rest and isinstance(v, _Mapping) and any(k in v for k in HELD):
                 out.update(self._held(name, {k: x for k, x in v.items() if k in HELD}))
                 v = {k: x for k, x in v.items() if k not in HELD}

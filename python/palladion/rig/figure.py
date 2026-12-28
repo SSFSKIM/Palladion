@@ -131,6 +131,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         self._aims: dict[str, ValueTracker] = {}  # and what each hand's own turn is told against, of those that hold something at some time
         self._on_held: dict[tuple, Pair] = {}  # where a hand is on a thing that some hand holds
         self._kept_as: dict[str, float] = {}  # and of a copy, what the hands are turned against in which the original has something
+        self._clasps: list = []  # what its hands have together with others' that they are joined with (`clasp`)
         self._copied_from = weakref.ref(self)  # the figure that a copy was made of, until it is one of its own
         self._turns: Mapping = {}  # how far each joint turns what hangs from it, as the expressions are made
         self._sole, self._limbs = sole if sole is None or isinstance(sole, Sole) else Sole(*sole), None
@@ -191,6 +192,8 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         for among in (self._places, self._drawn):
             if (j := among.get(name)) is not None:
                 return j
+        if name.endswith(" wrist") and (j := self._places.get(name.removesuffix("wrist") + "hand")) is not None:  # as a solid figure has it: a hand is drawn from there on
+            return j
         if name not in self.skeleton.chains:
             from palladion.mobject.names import element, named, walk
 
