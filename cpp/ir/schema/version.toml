@@ -129,6 +129,8 @@
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
-# 87: strands, which the scene's light goes round and through: Lines.strand, scale_tilt and ground. Specular is theirs too.
+# 87: a window far away: Light.width and Light.height of a Directional, in radians.
+#     Clear solids: Surface.clear (ClearBody).
+#     Strands, which the scene's light goes round and through: Lines.strand, scale_tilt and ground. Specular is theirs too.
 version = 87
-fingerprint = "639f9ff49da3f1413caf023b02adb1771a785cf1b0f6143f29cb863d2c47afc2"
+fingerprint = "0"
