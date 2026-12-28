@@ -707,3 +707,37 @@ def test_light_of_what_changes_as_one_shape_stays_in_its_layer(stages) -> None:
     assert seen
     for _, _, light, layer, its in seen:
         assert light is None or its == {id(layer)}
+
+
+def test_a_figure_that_goes_from_pose_to_pose_has_the_light_of_its_room_in_every_part(given, monkeypatch) -> None:
+    from palladion.morph.as_one import stage
+    from palladion.timeline import as_one_picture
+
+    sun = P.Lamp(direction=(-.5, .6, .5))
+    wall, floor, rug, ground = a_room(sun)
+
+    def man(raised: float, x: float):
+        arm = pane(.2, 1, color=P.BLUE).move_to((.5, -.4, 0)).rotate(raised, about_point=(.5, .1, 0))
+        return P.VGroup(pane(.25, 1, color=P.GRAY).move_to((-.2, -1.6, 0)), pane(.25, 1, color=P.GRAY).move_to((.2, -1.6, 0)), pane(.9, 1.4, color=P.RED).move_to((0, -.5, 0)),
+                        P.Circle(.35, color=P.YELLOW, fill_opacity=1, stroke_width=0).move_to((0, .5, 0)), arm).shift((x, 0, 0)).set_light(sun).stand_on(ground)
+
+    a, b = man(.2, -2), man(2.2, -1)
+    scene, copies, copied, ways, between = P.Scene(), [], as_one_picture.light_on_copies, [], stage.between
+
+    def also(them, originals) -> None:
+        originals = list(originals)
+        copied(them, originals)
+        copies.extend(them[id(n)] for n in originals if n.__dict__.get("lit") is not None)
+
+    monkeypatch.setattr(as_one_picture, "light_on_copies", also)
+    monkeypatch.setattr(stage, "between", lambda *a: ways.append(between(*a)) or ways[-1])
+    scene.add(wall, floor, rug, a)
+    scene.play(P.Transform(a, b, as_one=True))
+    settle, seen = module.settle, []
+    monkeypatch.setattr(module, "settle", lambda *a: (settle(*a), seen.extend((n.fill_paint and n.fill_paint.node.wide, n) for n in copies), None)[-1])
+    scene.to_wire()
+    assert isinstance(ways[0], stage.Figure) and len(ways[0].got.pairs) == 5
+    there = [wide for wide, n in seen if wide is not None]
+    assert len({id(wide) for wide in there}) == 1 and len(there) >= 15  # five parts of either pose, and what it lands as
+    turns = [source.base("angle") for (of, *_), source in ways[0].sources.items() if of == 0]
+    assert sum(module.is_expr(v) for v in turns) >= 1

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from palladion.core import nodes as N
 from palladion.ir import schema_fb as fb
 from palladion.morph.as_one.drawn import CantLay
@@ -9,12 +11,14 @@ from palladion.morph.as_one.drawn import CantLay
 
 def needs_picture(tops, room):
     """Decide independently for each side. Don't count other stages, including this Transform's landing."""
+    from palladion.light import _empty
+
     stack = list(tops)
     while stack:
         n = stack.pop()
         if n is room or n.group_part == fb.Part.Source:
             continue
-        if isinstance(n, (N.Glyph, N.WholePicture)) or n.casts is not None or vars(n).get("lit") is not None or getattr(n, "edge", None) is not None:
+        if isinstance(n, (N.Glyph, N.WholePicture)) or n.casts is not None or vars(n).get("lit") is not None and not _empty(n) or getattr(n, "edge", None) is not None:
             return True
         for part in ("fill", "stroke"):
             use = getattr(n, f"{part}_paint", None)
@@ -49,24 +53,32 @@ def refuse_cast_outside(one, tops):
             raise CantLay(f"it throws a shadow on {n.type_name} by casts=", "Bend them as one drawing, or remove it from casts= first")
 
 
-def picture(one, its, number):
-    """The same unbent source at this instant, but never held back by the choice that takes the original off the stage."""
+def pictures(one, some, number, under=None):
+    """A source for each of `some` lists of `(node, the map of what holds it, how much wider strokes are in that)`: the same unbent drawing at this instant, but never held back by the
+    choice that takes the original off the stage. What is lit is lit as one drawing, whose parts throw their shadows on one another. `under`: the map and the strokes of the stage of a
+    change that this one takes over, where what a part of that is painted with may lie beside it."""
     import numpy as np
-    from palladion import expr as X
-    from .as_one import _lay_out, nothing
-    from .shapes import PAINT
 
-    source = N.Group(type_name="RestDrawing")
-    pairs = []
-    for top, m, w in its:
-        copy = top.copy()
+    from palladion import expr as X
+
+    from .as_one import _lay_out, nothing
+    from .shapes import PAINT, _above
+
+    def held(source, m, w):
         outer = N.Group(type_name="Placed")
         outer.translation, outer.stroke_scale = (*m[4:], 0.0), w
         inner = _lay_out(outer, np.reshape(m[:4], (2, 2)))
         if inner is not None:
             outer.add(inner)
-        (inner or outer).add(copy)
         source.add(outer)
+        return inner or outer
+
+    sources, pairs, copies = [], [], {}
+    twice = []  # a part that is there at two places
+
+    def taken(top, into, copies):
+        copy = top.copy()
+        into.add(copy)
         pending = [(top, copy)]
         while pending:
             a, b = pending.pop()
@@ -75,10 +87,35 @@ def picture(one, its, number):
                 b.parent = None
             else:
                 pairs.append((a, b))
+                copies[id(a)] = b
                 pending.extend(zip(a.children, b.children, strict=True))
-    copies = {id(a): b for a, b in pairs}
-    light_on_copies(copies, (a for a, _ in pairs))
-    takeover = one.amid is not None and its[0][0] is one.amid.made
+
+    for its in some:
+        source = N.Group(type_name="RestDrawing")
+        mine = {} if any(id(top) in copies for top, *_ in its) else copies
+        first = len(pairs)
+        for top, m, w in its:
+            taken(top, held(source, m, w), mine)
+        beside, k = None, first
+        while under is not None and k < len(pairs):
+            _, b = pairs[k]
+            for name in b.NAMES:
+                use = getattr(b, name)
+                n = use.node if isinstance(use, N.PaintUse) else use
+                if not isinstance(n, N.Node):
+                    continue
+                if id(n) not in mine and any(x is one.amid.made for x in _above(n)):
+                    beside = beside or held(source, *under)
+                    taken(n, beside, mine)
+                if (new := mine.get(id(n))) is not None:
+                    setattr(b, name, replace(use, node=new) if isinstance(use, N.PaintUse) else new)
+            k += 1
+        if mine is not copies:
+            twice.append(mine)
+        sources.append(source)
+    for its in (copies, *twice):
+        light_on_copies(its, [a for a, b in pairs if its.get(id(a)) is b])
+    takeover = one.amid is not None and any(n is one.amid.made for n in _above(some[0][0][0]))
     for a, b in pairs:
         if takeover and isinstance(a, (N.LinearPath, N.RestMesh)):
             # Both the carrier and its lookup must stand at the same pose. Node.copy shares expressions.
@@ -113,4 +150,4 @@ def picture(one, its, number):
             if value is None:
                 value = number(a, prop)
             setattr(b, prop, value if len(value) > 1 else value[0])
-    return source
+    return sources

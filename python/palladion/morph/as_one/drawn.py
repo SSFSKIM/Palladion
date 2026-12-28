@@ -58,7 +58,7 @@ class Piece:
 
     def __init__(self, node, map_, thick: float, number: Callable, line_of: Callable):
         self.node, self.map, self.thick = node, map_, thick
-        self.parent_map = STILL
+        self.parent_map, self.within = STILL, 1.0  # that of what holds it, and by how much that widens its strokes
         self.number, self.value = number, lambda prop: number(node, prop)
         self.kids: list[Piece] = []
         self.clip = self.mask = None
@@ -78,7 +78,7 @@ class Piece:
             if self._number(number, c, "visible") == 0:
                 continue
             kid = Piece(c, gradients._through(map_, placed(c, number)), thick * float(number(c, "stroke_scale")[0]), number, line_of)
-            kid.parent_map = map_
+            kid.parent_map, kid.within = map_, thick
             if c.group_part == fb.Part.Clip:
                 self.clip = kid if kid.line is not None else None
             elif c.group_part == fb.Part.Mask:
@@ -98,6 +98,8 @@ class Piece:
             amount = self.number(edge, "soft")[0]
             places = [self.number(p, "soft")[0] for p in edge.children if isinstance(p, N.EdgePlace)]
             return .5 * amount * max(places, default=1.) * np.linalg.norm(np.reshape(self.map[:4], (2, 2)), 2)
+        if (like := vars(self.node).get("_like")) is not None:  # a picture of a part
+            return like[2] * sized(self.map)
         if isinstance(self.node, N.WholePicture):
             use = self.node.fill_paint
             sigma = self.number(use.node, "blur_sigma")
@@ -118,6 +120,9 @@ class Piece:
         for k in (*self.kids, *(x for x in (self.clip, self.mask) if x is not None)):
             out += k.leaves()
         return out
+
+    def all(self) -> list["Piece"]:
+        return [self, *(x for k in (*self.kids, *(m for m in (self.clip, self.mask) if m is not None)) for x in k.all())]
 
     # -- a look at it ------------------------------------------------------------------------------
     def look(self, low, cell: float, size) -> np.ndarray:
@@ -201,7 +206,7 @@ class Piece:
             at = np.array([self.number(c, "offset")[0] for c in stops])
             colours = np.array([[*self.number(c, "fill_color"), 1.0] for c in stops], float) * np.array([[self.number(c, "opacity")[0]] for c in stops])
             return np.stack([np.interp(t, at, colours[:, k]) for k in range(4)], 1)
-        return np.full((len(points), 4), (.5, .5, .5, 1.0))
+        return np.full((len(points), 4), (*vars(paint).get("_like", (.5, .5, .5)), 1.0))
 
 
 def placed(node, number: Callable) -> tuple:
@@ -285,11 +290,19 @@ class Drawn:
     """What several nodes draw together, `tops` pairs of a node and the map from its parent's coordinates to the drawing's. `live(node, prop)`: what goes on changing meanwhile, or None. `after`: the same drawing as something paints it
     meanwhile, and how far that has come."""
 
+    #: All of it as a source that a net can be painted with (`picture.carry`), where some of it can't be bent by its outlines; how one is made; the same of some of its pieces, one each;
+    #: and whether a piece is such.
     picture: N.Group | None = None
+    make_picture: Callable | None = None
+    of_pieces: Callable | None = None
+    needs: Callable = staticmethod(lambda piece: False)
     after: tuple | None = None
 
     def __init__(self, tops: Sequence[tuple], number: Callable, line_of: Callable, live: Callable | None = None, values: Callable | None = None):
         self.tops = [Piece(n, gradients._through(m, placed(n, number)), thick * float(number(n, "stroke_scale")[0]), number, line_of) for n, m, thick in tops]
+        for p, (_, m, thick) in zip(self.tops, tops):
+            p.parent_map, p.within = m, thick
+        self.tops.sort(key=lambda p: (float(p.value("z_index")[0]), float(p.value("paint_rank")[0])))  # from the back to the front
         self.leaves = [p for t in self.tops for p in t.leaves()]
         self.nets: dict[int, Net] = {}
         for p in self.leaves:
@@ -301,15 +314,9 @@ class Drawn:
         low = np.min([p.points.min(0) - p.wide / 2 for p in inked], 0)
         high = np.max([p.points.max(0) + p.wide / 2 for p in inked], 0)
         self.box = (*low, *high)
-
         # Match on the shape, not on its shadow. An edge and a shadow can each spread past the other.
-        def pieces(t):
-            yield t
-            for child in t.kids:
-                yield from pieces(child)
-
         self.margin = max((p.margin() for p in inked), default=0.) + max(
-            (p.margin() for t in self.tops for p in pieces(t) if isinstance(p.node, N.WholePicture)), default=0.)
+            (p.margin() for t in self.tops for p in t.all() if isinstance(p.node, N.WholePicture)), default=0.)
 
     def seen(self) -> "Drawn":
         """Itself, if anything of it is seen."""

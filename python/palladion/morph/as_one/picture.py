@@ -86,7 +86,7 @@ def turn(curve):
 
 def carry(side, core):
     """Pose the source for its lamps. The net already holds that pose, and samples it in source coordinates (Rest)."""
-    from .stage import ring_verbs, xy
+    from .stage import xy
 
     curve, of = side.curve, side.of
     source = side.drawing.picture
@@ -97,9 +97,15 @@ def carry(side, core):
     source.translation = (s * y - c * x, -s * x - c * y, 0.0)
     source.group_part = fb.Part.Source
     paint = N.SoftPicture(source)
-    n = side.bent.net
-    rings = boundary(n.triangles)
-    outline = N.LinearPath(ring_verbs([len(r) for r in rings]), moving(n.weights[np.concatenate(rings)], xy(side.parts)), type_name="Sheet")
-    outline.rest, outline.fill_paint = side.rest, N.PaintUse(paint, unit="rest")
+    core.add(source, paint, carried(side.rest, paint, side.bent.net.weights, xy(side.parts)))
+
+
+def carried(net, paint, weights, moves) -> N.LinearPath:
+    """What of a picture lies on a net, as far as that reaches: `weights` say how its corners move by `moves`."""
+    from .stage import ring_verbs
+
+    rings = boundary(net.triangles)
+    outline = N.LinearPath(ring_verbs([len(r) for r in rings]), moving(weights[np.concatenate(rings)], moves), type_name="Sheet")
+    outline.rest, outline.fill_paint = net, N.PaintUse(paint, unit="rest")
     outline.fill_opacity, outline.stroke_opacity, outline.stroke_width = 1.0, 0.0, 0.0
-    core.add(source, paint, outline)
+    return outline

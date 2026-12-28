@@ -190,12 +190,24 @@ class One(Shape):
             on_way = self.amid is not None and self.drawer == "source"
             if (seen := S.drawing(n, item)) != nothing(n) or on_way:
                 self._turn(n, nothing(n), nothing(n) if self.lands or on_way else S.own(n) if seen is None else seen, own=not new)
+        self._uncut(host)
         if self.lands:
             self._land()
         self._by_choice()
         S._at_once(self)
         S._casting(self)
         S.all.append(self)
+
+    def _uncut(self, host) -> None:
+        """What cuts all that is in the host, the edge of a page, is there only while the host's own drawing shows: once that draws nothing it would cut off all that is under way."""
+        turned = {id(t.node) for t in self.turns}
+        for n in host.children:
+            if n.group_part not in (fb.Part.Clip, fb.Part.Mask) or vars(n).get("_shown_by") is not None:
+                continue
+            leaf = next((x for x in _subtree(n) if id(x) in turned), None)
+            if leaf is not None:
+                n._shown_by = leaf
+                n.visible = n.base("visible") * X.where(X.eq(leaf.read("choice"), nothing(leaf)), 0.0, 1.0)
 
     def _before(self) -> One | None:
         """The change that the source is on its way in, or stays in, as this one begins."""
@@ -282,6 +294,8 @@ class One(Shape):
     # -- in numbers --------------------------------------------------------------------------------------
     def number(self, node, prop: str) -> tuple:
         """What a property is as the change begins."""
+        if prop == "visible" and (leaf := vars(node).get("_shown_by")) is not None:  # what cuts a page (`_uncut`)
+            return (0.0 if self.shapes.drawing(leaf, self.item) == nothing(leaf) else 1.0,)
         got = self._numbers.get((id(node), prop), ())
         if not got:
             if (id(node), prop) in self._numbers:
@@ -375,6 +389,8 @@ class One(Shape):
             if use is not None and isinstance(use.node, Shader):
                 raise CantLay(f"its {node.type_name} is painted by a shader, which cannot be drawn inside a picture", _FADE)
         if self.amid is not None and any(n is self.amid.made for n in _above(node)):
+            if (like := vars(node).get("_like")) is not None:  # a picture of a part, on a net that reaches beyond it
+                return Line(like[0], points_of(like[1], self._values))
             return Line(node.verbs, points_of(node.terms, self._values), node.widths)
         return line_of(node)
 
@@ -455,7 +471,7 @@ class One(Shape):
         amid = self.amid if k == 0 else None
         if amid is not None:
             tops = (amid.made,)
-        from .as_one_picture import needs_picture, picture, refuse_cast_outside
+        from .as_one_picture import needs_picture, pictures, refuse_cast_outside
 
         sheet = needs_picture(tops, self.room)
         if not sheet:
@@ -490,12 +506,18 @@ class One(Shape):
 
         def make_picture():
             refuse_cast_outside(self, tops)
-            return picture(self, its, number)
+            return pictures(self, [its], number)[0]
 
+        def of_pieces(some):
+            it = drawn.tops[0]
+            return pictures(self, [[(p.node, p.parent_map, p.within)] for p in some], number, None if amid is None else (it.map, it.thick))
+
+        drawn.make_picture = make_picture
         if sheet:
             drawn.picture = make_picture()
+            drawn.of_pieces, drawn.needs = of_pieces, lambda p: needs_picture((p.node,), self.room)
         drawn.after = self._painted(drawn, lambda to: Drawn(its, lambda node, prop: to.get((id(node), prop)) or number(node, prop), self._line))
-        return SimpleNamespace(drawn=drawn, arounds=arounds, rel=rel, shown=shown, strokes=strokes, make_picture=make_picture)
+        return SimpleNamespace(drawn=drawn, arounds=arounds, rel=rel, shown=shown, strokes=strokes)
 
     def _painted(self, drawn, again) -> tuple | None:
         """The drawing as something paints it while the change runs, and how far that has come; None: nothing does."""
@@ -608,13 +630,10 @@ class One(Shape):
             raise self._refusal(k if e.of is None else e.of, e) from None
 
     def _build(self, first, second) -> None:
-        from palladion.morph.as_one.block import Blocks
-        from palladion.morph.as_one.stage import Curve, stage
+        from palladion.morph.as_one.stage import between
 
         S = self.shapes
-        marks = self._marks(first, second)
-        blocks = None if marks else Blocks.for_pair(first.drawn, second.drawn)
-        curve = blocks or Curve(first.drawn, second.drawn, marks)
+        curve = between(first.drawn, second.drawn, self._marks(first, second), self._same(first, second), [_names(h) for h in (self.by.mobject, self.by.target_mobject)])
         if curve.weak is not None:
             self._warn(*curve.weak)
         holds = 0 if self.drawer == "source" else 1
@@ -622,8 +641,7 @@ class One(Shape):
         host = self.tops[holds][0]
         self._straight(host)
         if not S._brief(self):
-            progress, at = self.at(self.moving), curve.middles[holds]
-            made = blocks.stage((first, second), progress, at) if blocks else stage(first.drawn, second.drawn, curve, progress, at=at)
+            made = curve.stage(self.at(self.moving), at=curve.middles[holds])
             self.into.add(made)
             self.made, r = made, self.last(0)
             for n in _draws([made]):
@@ -715,6 +733,14 @@ class One(Shape):
             out.append(tuple(pair))
         return out
 
+    def _same(self, first, second) -> list:
+        """What `same=` names, as the nodes that draw it: a pair of sets of their ids."""
+        out = []
+        for one in self.by.same:
+            if not any(isinstance(what, tuple) for what in one):
+                out.append(tuple({id(n) for m in what._carriers() for n in _subtree(m.node)} for what in one))
+        return out
+
     def _warn(self, why: str, at) -> None:
         """Says where the two are weak as a pair, once a line."""
         import warnings
@@ -729,6 +755,20 @@ class One(Shape):
                       if why == "far" else
                       f"{what} are drawn differently inside their outlines{at}: what goes across there fades from its one place to the other. Play it over a drawing "
                       "between the two, or, where both have the same parts, leave out as_one=", WeakPairWarning, *self.item.site[:2])
+
+
+def _names(h) -> dict:
+    """What an author called the parts of a drawing, by the ids of their nodes. A word and a number (`path12`, `brown-3`) is a program's, and says nothing."""
+    import re
+
+    from palladion.mobject.names import element
+
+    out: dict = {}
+    for m in h.get_family():
+        e = element(m)
+        if e is not None and m.node is not None and (its := tuple(x for x in (e.id, e.label) if x and not re.fullmatch(r"[A-Za-z]*[-_ ]?\d[\d-]*", x))):
+            out[id(m.node)] = its
+    return out
 
 
 def _lay_out(outer, m: np.ndarray, inner=None):

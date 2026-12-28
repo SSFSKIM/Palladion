@@ -32,7 +32,7 @@ from palladion.rig.net import net
 from palladion.morph import laid as L
 from palladion.morph.laid import kept
 
-from .contour import LEVELS, TOLD, Silhouette, _inside, _off, _onto, _within, means, most, pair
+from .contour import LEVELS, TOLD, Silhouette, _inside, _off, _onto, _within, kin, means, most, pair
 from .drawn import Drawn, Net, Piece, copied, cover, nothing_seen
 from .inside import Inside, details
 
@@ -44,6 +44,8 @@ SMALL, LARGE, MELTED, CLOSES = (.12, .5), (.2, .68), .56, (0.0, .32)
 FAR, BLUR, NEAR = 96, .07, .02
 #: How far apart the places of an outline are at the most, and how far off it the line between two of them, in squares of the contour's.
 STEP, OFF = 2.5, .02
+#: How far beyond a part, in squares of the contour's, the net under its paints reaches.
+_MARGIN = 3.0
 #: A stroke wider than so many of these squares is bent as a shape: it grows wider and narrower with what it is part of.
 WIDE = 3.0
 
@@ -77,7 +79,7 @@ class Curve:
     """Where all of two drawings is on the way from the one to the other. Its places are told from the middle of the first."""
 
     def __init__(self, first: Drawn, second: Drawn, marks: Sequence[tuple] = ()):
-        boxes = np.array([first.box, second.box])
+        self.drawings, boxes = (first, second), np.array([first.box, second.box])
         self.middles = (boxes[:, :2] + boxes[:, 2:]) / 2
         w, h = np.maximum(boxes[:, 2:] - boxes[:, :2], 1e-9).T
         self.grows = float(np.sqrt(w[1] * h[1] / (w[0] * h[0])))
@@ -88,10 +90,12 @@ class Curve:
         self.one = alike > SURE and (self.laid.apart[0] < LITTLE or len(marks) > 0 and alike > ALIKE)
         #: Where the two are weak as a pair, told about the middles of both, and why: "far", or "inside".
         self.weak = ("far", self.laid.apart[1]) if alike > ALIKE and not self.one else None
-        self.sides = tuple(Silhouette(*x, slits=not self.one) for x in its)
+        self.sides = tuple(Silhouette(*x, slits=False) for x in its)
         for of, s in enumerate(self.sides):
             if not s.outer:
                 raise nothing_seen(of)
+        if not self.one and not kin(*self.sides):  # what is between two fingers is a gap that closes, unless the other has such fingers too
+            self.sides = tuple(Silhouette(*x) for x in its)
         self.lines = pair(*self.sides, marks, AT if self.one else None)
         #: The rings of all lines, a row a place: x and y of each part.
         self.rings = [r for line in self.lines for r in np.split(line.parts.reshape(len(line.parts), -1), np.cumsum(line.counts)[:-1])]
@@ -141,9 +145,24 @@ class Curve:
         out[0][-1], out[1][-1] = out[0][-1] + first - (1.0 - r), out[1][-1] + last - r
         return [v * g for v in (*out[0], *out[1], *between)]
 
+    def stage(self, r, at=None) -> N.Group:
+        return stage(*self.drawings, self, r, at)
+
     def at(self, k: int, r: float) -> np.ndarray:
         """Line `k` at a share, in numbers."""
         return np.einsum("nkd,k->nd", self.lines[k].parts, np.array(self.parts(r, np), float))
+
+
+def between(first: Drawn, second: Drawn, marks: Sequence[tuple] = (), same: Sequence[tuple] = (), names: Sequence[dict] = ({}, {})) -> "Figure | Blocks | Curve":
+    """How the one goes over into the other: by the parts that both have, where they are made of the same; else as one shape that melts. `marks`: places known to be the same; `same`: what is
+    known to be the same part, the ids of the nodes that draw it in either; `names`: what the parts are called, by the ids of their nodes. Writing goes as blocks (`block`)."""
+    from .block import Blocks
+
+    blocks = None if marks else Blocks.for_pair(first, second)
+    if blocks is not None and any(isinstance(p.node, N.Glyph) for d in (first, second) for p in d.leaves):
+        return blocks
+    figure = Figure(first, second, names, same, marks)
+    return figure if figure.good else blocks or Curve(first, second, marks)
 
 
 def levels(v, m=X) -> list:
@@ -158,12 +177,12 @@ def levels(v, m=X) -> list:
     return its
 
 
-def shares(r) -> list:
-    """How much each of the shares `AT` counts at the share `r`: the one curve through them all (Lagrange's)."""
+def shares(r, told: Sequence[float] = AT) -> list:
+    """How much each of the shares `told` counts at the share `r`: the one curve through them all (Lagrange's)."""
     out = []
-    for i, a in enumerate(AT):
+    for i, a in enumerate(told):
         v = 1.0
-        for j, b in enumerate(AT):
+        for j, b in enumerate(told):
             if i != j:
                 v = v * ((r - float(b)) / float(a - b))
         out.append(v)
@@ -467,6 +486,8 @@ class _Side:
 
     def far(self, weights: list, moves, name: str, much, which: int, blend: int = fb.BlendMode.PlusLighter) -> list[N.LinearPath]:
         """A shape painted with one of the drawing's pictures (`_Bent.shades`), by so much; twice where that goes over into another."""
+        if not weights:
+            return []
         shares = [much]
         if len(self.paints) > 1:
             over = self.drawing.after[1]
@@ -658,4 +679,6 @@ def _polygons(weights: list, moves, name: str) -> N.LinearPath:
     return N.LinearPath(ring_verbs([len(w) for w in weights]), moving(np.concatenate(weights).astype(np.float32), moves), type_name=name)
 
 
-__all__ = ["Curve", "Way", "eased", "stage"]
+from .figure import Figure  # noqa: E402 - it draws with what is here
+
+__all__ = ["Curve", "Figure", "Way", "between", "eased", "stage"]

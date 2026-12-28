@@ -51,26 +51,26 @@ class Ink:
 class Blocks:
     weak = None
 
-    def __init__(self, ink):
-        self.ink = ink
+    def __init__(self, ink, drawings):
+        self.ink, self.drawings = ink, drawings
         self.middles = [s.middle for s in ink]
 
     @classmethod
     def for_pair(cls, a, b):
         ink = Ink(a), Ink(b)
-        return cls(ink) if any(s.thin for s in ink) else None
+        return cls(ink, (a, b)) if any(s.thin for s in ink) else None
 
-    def stage(self, sides, r, at):
+    def stage(self, r, at=None):
         out = N.Group(type_name="OneShape")
-        out.isolate, out.translation = True, (*map(float, at), 0.)
+        out.isolate, out.translation = True, (*map(float, self.middles[0] if at is None else at), 0.)
         # Meet by overall length. Limit unequal scaling: a wide word into a tall figure must never turn into bars.
         a, b = self.ink
         scale = math.log(float(b.size.max() / a.size.max()))
         aspect = float(np.clip(.5 * math.log(float(b.size[0] * a.size[1] / (a.size[0] * b.size[1]))), -.09, .09))
         over = eased(r, .40, .60)
-        for k, side in enumerate(sides):
+        for k, side in enumerate(self.drawings):
             ink = self.ink[k]
-            source = side.drawn.picture or side.make_picture()
+            source = side.picture or side.make_picture()
             x, y = map(float, ink.middle)
             sx, sy = (X.exp((r - float(k)) * rate) for rate in (scale + aspect, scale - aspect))
             source.group_part = fb.Part.Source
@@ -79,7 +79,7 @@ class Blocks:
             # Two rows, following a single low-curvature arch. At the ends the net is exactly at rest.
             w, h = ink.size
             bend = (b.bow - a.bow) * float(h) if ink.thin else 0.
-            margin = side.drawn.margin
+            margin = side.margin
             end, top = max(1.25, 1. + 2 * margin / w), max(.7, .5 + margin / h)
             u = np.linspace(-end, end, 17 if bend else 2)
             n = len(u)
