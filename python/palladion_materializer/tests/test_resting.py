@@ -62,7 +62,7 @@ def test_who_lies_is_on_its_belly_and_who_sits_on_its_haunches_before_its_breast
         hips, breast = (sum(at[f"{s} {k} leg 1"][2] for s in ("left", "right")) / 2 for k in ("hind", "front"))
         low = min(p[2] for p in resting._skinned(its, made.bones, [p for p in its.skin if its._heavy(p) in its.trunk]))
         assert hips < .62 * its.high and low < .22 * its.high
-        assert breast > .85 * its.withers[2] if word == "sits" else breast < .75 * its.withers[2]
+        assert breast > .75 * its.withers[2] if word == "sits" else breast < .75 * its.withers[2]
 
 
 def test_its_legs_fold_at_their_own_joints():

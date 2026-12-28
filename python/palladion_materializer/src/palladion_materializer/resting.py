@@ -759,7 +759,7 @@ def _paws(plan: Plan, lies: bool):
         for _ in range(4):  # over its front feet, and no higher than its legs are long; one whose haunches are down as it stands rises before
             end, feet = plan.settled(end, legs)
             back = _long(_sub(b.withers, b.hang))  # and its back no steeper than such a one sits
-            end = (end[0], min(max(end[0] + .7 * back, .96 * b.withers[2]), 1.3 * b.withers[2], end[0] + .78 * back), *end[2:])
+            end = (end[0], min(max(end[0] + .7 * back, .96 * b.withers[2]), 1.3 * b.withers[2], max(end[0] + .78 * back, .87 * b.withers[2])), *end[2:])
             trunk = plan.trunk(*end)
             back = plan._hang(_trunk(b, Pose(*trunk, ())), b.front)[1] - b.withers[1] - .04 * high
             room = min(math.sqrt(max((.985 * leg.long) ** 2 - (plan.hung(trunk, k)[1] - leg.rest[-1][1]) ** 2, 0.0)) + leg.rest[-1][2] - plan.hung(trunk, k)[2] for k, leg in enumerate(b.front))
