@@ -43,7 +43,8 @@ struct Compose {
     uint ends;       // the groups' ends' first word in `paints`
     uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
                      // a group; and this is the word of `tiles` that says how many. The others': the first word there of the made paints' tiles and rows
-    [MayBeNull] uint64_t* products;  // of a step that reads kept layers: where each of them is, for a row of PAINT_LAYER
+    [MayBeNull] uint64_t* products;  // of a step that reads kept layers: where each of them is, for a row of PAINT_LAYER. Of the
+                     // kernels of joined tiles, which have none: what is joined (coverage2d_join.slang), whose lists have room for `begin` tiles
     DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
@@ -102,7 +103,8 @@ bool opaqueTile(uint* record) {
     return PAINTS != 0 && (based() || (record[(record[1] & 1u) != 0u ? 10u : 2u] >> 30) == 1u);
 }
 void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity, bool opaque) {
-    if (opaque) ((uint2*)(g.pixels + placeOf(tile)))[q] = y5.xy;
+    if (PAINTS != 0 && (g.base & COMPOSE_NAMES) != 0u) {}
+    else if (opaque) ((uint2*)(g.pixels + placeOf(tile)))[q] = y5.xy;
     else g.pixels[placeOf(tile) + q] = y5;
     if (IDS && (PAINTS == 0 || (g.base >> 31) != 0u)) storeId(p, entity);
 }
@@ -122,14 +124,14 @@ bool unseen(Row row, Drawn d) {
     return false;
 #endif
 }
-bool based() { return PAINTS != 0 && (g.base & 0x0FFFFFFFu) != 0u; }
+bool based() { return PAINTS != 0 && (g.base & 0x07FFFFFFu) != 0u; }
 uint4 recordOf(uint4 c, float4 keep) {
     if (PAINTS != 0 && (g.base & COMPOSE_CELLS) != 0u) return packCells(c);
     return packY5(PAINTS != 0 && (g.base & COMPOSE_ABOVE) != 0u ? uint4(c.xyz << ABOVE_BITS, c.w) : c, keep);
 }
 uint4 baseColor() {
     if (!based()) return uint4(0u);
-    return rowOf((g.base & 0x0FFFFFFFu) - 1u).color;
+    return rowOf((g.base & 0x07FFFFFFu) - 1u).color;
 }
 
 // What the draws so far leave at the four 3D positions, and the last draw

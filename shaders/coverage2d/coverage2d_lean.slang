@@ -6,17 +6,34 @@
 //   a soft paint (a gradient, a blurred picture) that covers a tile is nearly always so even there that 25 points say what it
 //     is everywhere, by quadratics between them; where they don't, each lane asks for its own pixel's
 //   an image is filtered along its rows once for all pixels of a column
-static const uint kPool = 1536u, kBatch = 32u, kPixels = 256u;
+static const uint kPool = 2100u, kBatch = 32u, kPixels = 256u;
 static const uint SOFT_ROOM = 105u;  // 25 points, at pixels 0, 4, 8, 12 and 16, then five a row of the tile
 // An image's: by the tile's rows, the weights; its columns' the same; the first of each row's four texel rows; the first of each
-// column's four texels; its tint; and its flags, how many texel rows there are, and where in the group's memory.
-static const uint IMAGE_ACROSS = 16u, IMAGE_FIRSTS = 32u, IMAGE_TINT = 40u, IMAGE_MORE = 41u, IMAGE_HEAD = 42u;
+// column's four texels; its tint; its picture's head (its flags, how many texel rows there are); then those rows.
+static const uint IMAGE_ACROSS = 32u, IMAGE_FIRSTS = 64u, IMAGE_TINT = 80u, IMAGE_MORE = 82u, IMAGE_HEAD = 84u;
 static const uint P_PLAIN = 0u, P_SOFT = 1u, P_IMAGE = 2u, P_OWN = 3u, P_OPEN = 4u, P_MASK = 5u, P_CLOSE = 6u, P_MADE = 7u;
 //   P_PLAIN  its colour, then what it lets through
 //   P_CLOSE  the end's words
 //   P_MADE   nothing: its number is in sRows
 static const float kSoftOff = 0.0009765625f;
-groupshared uint4 sPool[kPool];
+groupshared uint2 sPool[kPool];  // a colour by sixteen bits a channel, or half of what is held whole
+uint2 packed16(float4 c) {
+    uint4 v = uint4(clamp(c, float4(0.0f), float4(1.0f)) * 65535.0f + 0.5f);
+    v = max(v, select(c > 0.0f, uint4(1u), uint4(0u)));  // what is there at all stays, however faint: it has an id
+    return uint2(v.x | v.y << 16, v.z | v.w << 16);
+}
+float4 unpacked16(uint2 v) { return float4(uint4(v.x & 0xFFFFu, v.x >> 16, v.y & 0xFFFFu, v.y >> 16)); }  // of 65535ths
+void hold(uint at, float4 c) { sPool[at] = packed16(c); }
+float4 heldRaw(uint at) { return unpacked16(sPool[at]); }
+static const float kHeld = 1.0f / 65535.0f;
+float4 held(uint at) { return heldRaw(at) * kHeld; }
+void holdWhole(uint at, uint4 v) { sPool[at] = v.xy, sPool[at + 1u] = v.zw; }
+uint4 heldWhole(uint at) { return uint4(sPool[at], sPool[at + 1u]); }
+// What an image's four texels along a row come to, of 255ths, which a sharp filter takes a little beyond them: 170 to each, from
+// where nothing is, so that nothing stays nothing.
+static const float kAlongFrom = 10880.0f, kAlongUnit = 170.0f;
+void holdAlong(uint at, float4 c) { hold(at, (c * kAlongUnit + kAlongFrom) * kHeld); }
+float4 heldAlong(uint at) { return heldRaw(at) - kAlongFrom; }
 groupshared uint sRoom[kBatch];
 groupshared uint4 sRows[kBatch];  // an image's: low0, low1, until | first << 8 | rows << 16; P_MADE: its number
 groupshared uint sPaint[kBatch];  // P_* | blend << 4 | opaque << 8 | edged << 9 | place in the pool << 16
@@ -29,7 +46,7 @@ float3 softWeights(uint at) {  // of the points about pixel `at` of eight
     return float3((0.5f * (s - 1.0f)) * (s - 2.0f), s * (2.0f - s), (0.5f * s) * (s - 1.0f));
 }
 float4 softAt(uint at, float3 along, bool opaque) {
-    float4 c = (along.x * asfloat(sPool[at]) + along.y * asfloat(sPool[at + 1u])) + along.z * asfloat(sPool[at + 2u]);
+    float4 c = ((along.x * heldRaw(at) + along.y * heldRaw(at + 1u)) + along.z * heldRaw(at + 2u)) * kHeld;
     if (opaque) c.w = 1.0f;
     c = clamp(c, float4(0.0f), float4(1.0f));
     return float4(min(c.xyz, float3(c.w)), c.w);
@@ -40,7 +57,8 @@ uint4 leanAt(Row row, uint2 p) {
     return gradientAt<false, false>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, row.what() & 15u, p, false));
 }
 // Whether its points, four pixels apart, show all it has: of a gradient a place at which it bends always is seen by the third
-// differences where it is the only one in the tile; of more, up to one between two points, each has to be too slight to be seen.
+// differences, each over 12 pixels, where it is the only one in those; of more, up to one between two points, each has to be too
+// slight to be seen. (`reach`: what it changes by over half a pixel.)
 bool mayBeSoft(Row row, uint2 corner) {
     if ((g.base & COMPOSE_EXACT) != 0u) return false;
     const uint what = row.what();
@@ -63,7 +81,7 @@ bool mayBeSoft(Row row, uint2 corner) {
     const float reach = asfloat((what & 15u) == PAINT_RADIAL ? g.paints[row.more() + PLACE_REACH] : row.more());
     uint* list = g.paints + row.at();
     const float narrow = asfloat(list[LIST_NARROW]);
-    return 32.0f * reach <= narrow || (8.0f * reach <= narrow && 2.0f * reach * asfloat(list[LIST_BEND]) <= 0.00048828125f);
+    return 24.0f * reach <= narrow || (8.0f * reach <= narrow && 2.0f * reach * asfloat(list[LIST_BEND]) <= 0.00048828125f);
 }
 
 // The texel rows of an image that a tile sees: two stretches of the copy where a border of what repeats lies in the tile.
@@ -125,11 +143,11 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
                 }
             }
             paint |= mode << 4 | ((what & PAINT_OPAQUE) != 0u ? 256u : 0u) | (entry >> 31) << 9;
-            if (kind == PAINT_SOLID && !made) room = 2u;
+            if (kind == PAINT_SOLID && !made) room = 3u;
         } else {
             const uint kind = (entry >> 28) & 3u;
             paint = kind == 0u ? P_OPEN : kind == 1u ? P_MASK : P_CLOSE;
-            if (paint == P_CLOSE) room = 1u;
+            if (paint == P_CLOSE) room = 2u;
         }
         sPaint[q] = paint;
         sRoom[q] = room;
@@ -149,49 +167,49 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
         const uint paint = sPaint[q], kind = paint & 15u;
         if (kind == P_PLAIN) {
             let row = rowOf(list[q]);
-            sPool[placeIn(paint)] = asuint(unitOf(row.color));
-            sPool[placeIn(paint) + 1u].x = asuint(solidOf(row.color, row.keep(), row.what()).keep.x);
-        } else if (kind == P_CLOSE) sPool[placeIn(paint)] = ((uint4*)(g.paints + g.ends))[list[q] & 0x0FFFFFFFu];
+            holdWhole(placeIn(paint), asuint(unitOf(row.color)));
+            sPool[placeIn(paint) + 2u].x = asuint(solidOf(row.color, row.keep(), row.what()).keep.x);
+        } else if (kind == P_CLOSE) holdWhole(placeIn(paint), ((uint4*)(g.paints + g.ends))[list[q] & 0x0FFFFFFFu]);
     }
     const uint soft = sSoft & bitsBelow(count), images = sImages & bitsBelow(count), softs = countbits(soft), k = q & 31u;
     if (k < 25u) [loop] for (uint l = q >> 5; l < softs; l += 8u) {
         const uint j = nthSetBit(soft, l);
-        sPool[placeIn(sPaint[j]) + k] = asuint(float4(leanAt(rowOf(list[j]), corner + 4u * uint2(k % 5u, k / 5u))) * asfloat(0x33800000u));
+        hold(placeIn(sPaint[j]) + k, unitOf(leanAt(rowOf(list[j]), corner + 4u * uint2(k % 5u, k / 5u))));
     }
     [loop] for (uint n = q; n < 32u * countbits(images); n += 256u) {  // along each image's two axes
         const uint j = nthSetBit(images, n >> 5), at = placeIn(sPaint[j]), axis = 1u - ((n >> 4) & 1u), i = n & 15u;
         uint4* place = g.places + rowOf(list[j]).at();
         const ImageAxis a = ImageLine(place, axis).at(int((axis == 0u ? corner.x : corner.y) + i) << 8);
-        sPool[at + IMAGE_ACROSS * (1u - axis) + i] = asuint(a.weights);
+        holdWhole(at + IMAGE_ACROSS * (1u - axis) + 2u * i, asuint(a.weights));
         uint cell = uint(a.cell);
         if (axis != 0u) {
             const uint4 rows = sRows[j];
             cell = i < (rows.z & 255u) ? cell - rows.x : ((rows.z >> 8) & 255u) + (cell - rows.y);
         }
-        sPool[at + IMAGE_FIRSTS + 4u * (1u - axis) + (i >> 2)][i & 3u] = cell;
+        sPool[at + IMAGE_FIRSTS + 8u * (1u - axis) + (i >> 1)][i & 1u] = cell;
     }
     if (q < count && ((images >> q) & 1u) != 0u) {
         let row = rowOf(list[q]);
         const uint4 head = g.places[row.at()];
-        sPool[placeIn(sPaint[q]) + IMAGE_TINT] = row.color;
-        sPool[placeIn(sPaint[q]) + IMAGE_MORE] = head;
+        holdWhole(placeIn(sPaint[q]) + IMAGE_TINT, row.color);
+        holdWhole(placeIn(sPaint[q]) + IMAGE_MORE, head);
     }
     GroupMemoryBarrierWithGroupSync();
     [loop] for (uint m = images; m != 0u; m &= m - 1u) {
         // In range without an image too: where every lane has left a loop, lavapipe still reads what they would all read alike.
         const uint j = firstbitlow(m) & 31u, at = min(placeIn(sPaint[j]), kPool - IMAGE_HEAD), i = q & 15u;
-        const uint4 rows = sRows[j], head = sPool[at + IMAGE_MORE];
-        const float4 weights = asfloat(sPool[at + IMAGE_ACROSS + i]);
-        uint* copy = addressOf(head.xy) + sPool[at + IMAGE_FIRSTS + 4u + (i >> 2)][i & 3u];
+        const uint4 rows = sRows[j], head = heldWhole(at + IMAGE_MORE);
+        const float4 weights = asfloat(heldWhole(at + IMAGE_ACROSS + 2u * i));
+        uint* copy = addressOf(head.xy) + sPool[at + IMAGE_FIRSTS + 8u + (i >> 1)][i & 1u];
         [loop] for (uint r = q >> 4; r < (rows.z >> 16); r += 16u) {
             const uint first = (rows.z >> 8) & 255u, of = r < first ? rows.x + r : rows.y + (r - first);
-            sPool[at + IMAGE_HEAD + 16u * r + i] = asuint(imageAlong(copy + of * head.z, weights));
+            holdAlong(at + IMAGE_HEAD + 16u * r + i, imageAlong(copy + of * head.z, weights));
         }
     }
     [loop] for (uint n = q; n < 20u * softs; n += 256u) {  // the third differences along the lines, which a quadratic has none of
         const uint l = n / 20u, m = n - 20u * l, line = (m >> 1) % 5u, begin = m & 1u, along = m < 10u ? 1u : 5u, j = nthSetBit(soft, l);
         const uint at = placeIn(sPaint[j]) + line * (6u - along) + begin * along;
-        const float4 d = (asfloat(sPool[at]) - asfloat(sPool[at + 3u * along])) - 3.0f * (asfloat(sPool[at + along]) - asfloat(sPool[at + 2u * along]));
+        const float4 d = (held(at) - held(at + 3u * along)) - 3.0f * (held(at + along) - held(at + 2u * along));
         if (any(abs(d) > kSoftOff)) InterlockedAnd(sSoft, ~(1u << j));
     }
     GroupMemoryBarrierWithGroupSync();
@@ -203,14 +221,14 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
     if (mine) [loop] for (uint m = (sOwn & bitsBelow(count)) | rough; m != 0u; m &= m - 1u) {
         const uint j = firstbitlow(m);
         const uint at = ((rough >> j) & 1u) != 0u ? used + kPixels * countbits(rough & bitsBelow(j)) : placeIn(sPaint[j]);
-        sPool[at + q] = asuint(unitOf(leanAt(rowOf(list[j]), corner + uint2(q & 15u, q >> 4))));
+        hold(at + q, unitOf(leanAt(rowOf(list[j]), corner + uint2(q & 15u, q >> 4))));
     }
     GroupMemoryBarrierWithGroupSync();
     if (((rough >> q) & 1u) != 0u && q < count) sPaint[q] = (sPaint[q] & 0xFFF0u) | P_OWN | (used + kPixels * countbits(rough & bitsBelow(q))) << 16;
     [loop] for (uint n = q; n < 80u * countbits(even); n += 256u) {
         const uint l = n / 80u, m = n - 80u * l, y = m / 5u, at = placeIn(sPaint[nthSetBit(even, l)]), of = at + 10u * (y >> 3) + m % 5u;
         const float3 w = softWeights(y & 7u);
-        sPool[at + 25u + m] = asuint((w.x * asfloat(sPool[of]) + w.y * asfloat(sPool[of + 5u])) + w.z * asfloat(sPool[of + 10u]));
+        hold(at + 25u + m, ((w.x * heldRaw(of) + w.y * heldRaw(of + 5u)) + w.z * heldRaw(of + 10u)) * kHeld);
     }
     if (q == 0u) sSoft = sImages = sOwn = 0u, sStop = kBatch;
     GroupMemoryBarrierWithGroupSync();
@@ -219,13 +237,13 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
 
 float4 imageIn(uint at, uint q) {
     const uint y = q >> 4;
-    const float4 by = asfloat(sPool[at + y]), tint = asfloat(sPool[at + IMAGE_TINT]);
-    const uint row = at + IMAGE_HEAD + 16u * sPool[at + IMAGE_FIRSTS + (y >> 2)][y & 3u] + (q & 15u);
-    float4 sum = by.x * asfloat(sPool[row]);
-    sum = sum + by.y * asfloat(sPool[row + 16u]);
-    sum = sum + by.z * asfloat(sPool[row + 32u]);
-    sum = sum + by.w * asfloat(sPool[row + 48u]);
-    return imageUnits(sum, sPool[at + IMAGE_MORE][IMAGE_FLAGS], tint);
+    const float4 by = asfloat(heldWhole(at + 2u * y)), tint = asfloat(heldWhole(at + IMAGE_TINT));
+    const uint row = at + IMAGE_HEAD + 16u * sPool[at + IMAGE_FIRSTS + (y >> 1)][y & 1u] + (q & 15u);
+    float4 sum = by.x * heldAlong(row);
+    sum = sum + by.y * heldAlong(row + 16u);
+    sum = sum + by.z * heldAlong(row + 32u);
+    sum = sum + by.w * heldAlong(row + 48u);
+    return imageUnits(sum * (1.0f / kAlongUnit), heldWhole(at + IMAGE_MORE)[IMAGE_FLAGS], tint);
 }
 
 // `blend` in binary32: what these tiles paint is so rounded before it is laid, and no picture of theirs has to be the
@@ -340,7 +358,7 @@ void leanTile<let FLAT : bool>(uint3 group, uint q) {
                 continue;
             }
             if (kind == P_CLOSE) {
-                const End e = endBy(sPool[at]);
+                const End e = endBy(heldWhole(at));
                 c = on.close(e);
                 mode = e.blend;
             } else {
@@ -352,9 +370,10 @@ void leanTile<let FLAT : bool>(uint3 group, uint q) {
                 if (kind == P_SOFT) c = softAt(at + 25u + 5u * (q >> 4) + 2u * ((q >> 3) & 1u), softWeights(q & 7u), (paint & 256u) != 0u);
                 else if (kind == P_IMAGE) c = imageIn(at, q);
                 else if (kind == P_MADE) c = madeAt(sRows[j].x, q, (paint & 256u) != 0u);
-                else c = asfloat(sPool[kind == P_PLAIN ? at : at + q]);
+                else if (kind == P_PLAIN) c = asfloat(heldWhole(at));
+                else c = held(at + q);
                 if (!FLAT) {
-                    const float keep = kind == P_PLAIN ? asfloat(sPool[at + 1u].x) : BLEND_KEEPS(mode) ? 1.0f : 1.0f - c.w;
+                    const float keep = kind == P_PLAIN ? asfloat(sPool[at + 2u].x) : BLEND_KEEPS(mode) ? 1.0f : 1.0f - c.w;
                     const uint bits = hit != 1u ? w.record[hit] >> 17 : 15u;
                     if (kind == P_PLAIN || any(c != 0.0f)) {
                         if (bits != 0u && (g.base >> 31) != 0u) {
