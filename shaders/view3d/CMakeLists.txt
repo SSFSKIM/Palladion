@@ -61,7 +61,7 @@ set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.
 set(_shared "")
-foreach(name palladion/mirrored palladion/light_colour palladion/looks palladion/radiance_word scene_types shade triangles shading half16 surfaces lit lamps_of arriving lit_through corners corner_values images cutter surface_image turning places painted_points through surface_place formula_table formula_place moved_place shares)
+foreach(name palladion/mirrored palladion/light_colour palladion/looks palladion/radiance_word scene_types shade triangles shading half16 surfaces lit lamps_of arriving lit_through corners corner_values images cutter surface_image turning places painted_points through surface_place formula_table formula_place moved_place shares along arrived arrived_join leaving)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
 # What moves hits onto formulas (cpp/render/view3d/src/formula_hits.h).
