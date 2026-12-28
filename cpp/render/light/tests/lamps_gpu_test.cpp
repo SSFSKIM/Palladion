@@ -369,6 +369,7 @@ TEST_F(LampsGpu, AStripIsMirroredAsItIsAtFlatAngles) {
   constexpr double angles[] = {60, 70, 75, 80, 85, 88}, roughs[] = {.1, .2, .4, .6, .8};
   constexpr const char* places[] = {"opposite", "beside", "behind", "opposite, half set", "beside, half set"};
   constexpr int each = 12;
+  constexpr float kBright = 100;
   Random r;
   std::vector<Case> cases;
   std::vector<double> want;
@@ -388,7 +389,7 @@ TEST_F(LampsGpu, AStripIsMirroredAsItIsAtFlatAngles) {
             if (!q.lights()) q.x = q.x * -1;
             s.c.lamp = record(s.c, q);
             q = rounded(s.c);
-            s.c.lamp.light = {100, 100, 100};  // what is dark is not walked
+            s.c.lamp.light = {kBright, kBright, kBright};  // what is dark is not walked
             cases.push_back(s.c);
             want.push_back(ref::mirrored(s.s, 400, [&](V w) { return q.holds(w) ? 1. : 0.; }) * ref::bounces(s.s));
           }
@@ -403,7 +404,7 @@ TEST_F(LampsGpu, AStripIsMirroredAsItIsAtFlatAngles) {
         for (const double angle : angles) {
           double is = 0, off = 0, most = 0;
           for (int i = 0; i < each; ++i, ++j) {
-            const double e = got[j].mirrored[0] - want[j];
+            const double e = got[j].mirrored[0] / kBright - want[j];
             is += want[j], off += e, most = std::abs(e) > std::abs(most) ? e : most;
           }
           std::printf(" | %4.0f %+4.0f %+4.0f", 1e3 * is / each, 100 * off / is, 100 * most / (is / each));
