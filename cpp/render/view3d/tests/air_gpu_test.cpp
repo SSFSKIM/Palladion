@@ -616,8 +616,9 @@ TEST(AirGpu, ACloudIsReadFromOtherMoments) {
     const char* name;
     AirShot s;
     double rms = .3, most = 6;
+    bool open = false;  // a frame of all eight steps, which share what is read as they share walks
   };
-  for (auto [name, s, bound, top] : std::vector<Case>{
+  for (auto [name, s, bound, top, open] : std::vector<Case>{
            {"it goes by", {.cubes = kSolids, .air = {heap(4)}, .drift = {1.2, .3, 0}}, .42, 13},
            {"the camera goes past", {.cubes = with_glass(), .air = {heap(4), even}, .dolly = {.5, .1, 0}}},
            {"the camera turns", {.cubes = with_glass(), .air = {heap(4), even}, .pan = .12}},
@@ -630,22 +631,26 @@ TEST(AirGpu, ACloudIsReadFromOtherMoments) {
            {"parallel", {.cubes = kSolids, .air = {heap(4)}, .ortho = true, .drift = {.4, .1, 0}, .shift = {-.15f, .1f}}},
            {"it leaves the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, {{{0, 0, 0}, 1.5f}}, 4, placed({8.2, 0, 0}, {1, 1, 1}))}, .drift = {.6, 0, 0}}},
            {"in the sun", {.cubes = kSolids, .air = {lit}, .drift = {.6, .2, 0}, .sun = std::vector<float>(8, 2)}},
-           {"the sun fades", {.cubes = kSolids, .air = {lit}, .sun = {2.4f, 2.3f, 2.2f, 2.1f, 2.0f, 1.9f, 1.8f, 1.7f}}}}) {
+           {"the sun fades", {.cubes = kSolids, .air = {lit}, .sun = {2.4f, 2.3f, 2.2f, 2.1f, 2.0f, 1.9f, 1.8f, 1.7f}}},
+           {"an open shutter, it goes by", {.cubes = kSolids, .air = {heap(4)}, .drift = {1.2, .3, 0}}, .42, 13, true},
+           {"an open shutter, dense, turning", {.cubes = with_glass(), .air = {heap(4)}, .spin = .15}, .42, 13, true},
+           {"an open shutter, a lens that moves", {.cubes = kSolids, .air = {heap(4)}, .pan = .12, .shift = {.1f, -.1f}, .slide = {.1, .08}}, .42, 13, true},
+           {"an open shutter, one before another", {.cubes = kSolids, .air = {near, far}, .dolly = {1.5, 0, 0}}, .5, 40, true}}) {
     SCOPED_TRACE(name);
     s.width = 320, s.height = 180, s.steps = 8;
     const auto at = [&](int instant) {
       s.instant = instant;
       return describe(meshes, s);
     };
-    const auto own = at(3);
+    const auto own = at(open ? -1 : 3);
     auto read = std::make_shared<scene::FrameDescription>(*own);
     scene::Walked from;
-    from.at = {at(0), at(7)}, from.on = {3.f / 7}, from.hash = scene::walked_hash(from);
+    from.at = {at(0), at(7)}, from.on = open ? std::vector<float>{0, 1.f / 7, 2.f / 7, 3.f / 7, 4.f / 7, 5.f / 7, 6.f / 7, 1} : std::vector<float>{3.f / 7}, from.hash = scene::walked_hash(from);
     read->walked = std::make_shared<const scene::Walked>(std::move(from));
     scene::seal(*read);
     std::vector<std::uint8_t> mine, theirs;
-    ASSERT_NO_FATAL_FAILURE(draw(own, {.width = s.width, .height = s.height}, theirs));
-    ASSERT_NO_FATAL_FAILURE(draw(read, {.width = s.width, .height = s.height}, mine));
+    ASSERT_NO_FATAL_FAILURE(draw(own, {.width = s.width, .height = s.height, .steps = open ? s.steps : 1}, theirs));
+    ASSERT_NO_FATAL_FAILURE(draw(read, {.width = s.width, .height = s.height, .steps = open ? s.steps : 1}, mine));
     double sum = 0, most = 0;
     std::size_t over = 0, where = 0;
     for (std::size_t i = 0; i < mine.size(); ++i) {
@@ -654,7 +659,7 @@ TEST(AirGpu, ACloudIsReadFromOtherMoments) {
       if (by > most) most = by, where = i / 4;
     }
     const double rms = std::sqrt(sum / (.75 * double(mine.size())));
-    std::printf("[air] read from other moments, %-31s of 255: rms %.3f, most %.0f at %zu,%zu, %zu over 2\n", name, rms, most, where % s.width, where / s.width, over);
+    std::printf("[air] read from other moments, %-35s of 255: rms %.3f, most %.0f at %zu,%zu, %zu over 2\n", name, rms, most, where % s.width, where / s.width, over);
     if (const char* to = std::getenv("PLD_AIR_OUT"))
       if (std::FILE* f = std::fopen((std::string(to) + "/kept-" + std::string(name) + ".ppm").c_str(), "wb")) {
         std::fprintf(f, "P6 %u %u 255\n", s.width, 2 * s.height);

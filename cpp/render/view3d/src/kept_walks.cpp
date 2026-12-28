@@ -87,7 +87,7 @@ void far_record(RecordContext& c) {
 
 // ---- engine.bodies.read ----
 enum Slot : U { Head, Cells };
-enum Pass : U { None, Carry, Read_ };
+enum Pass : U { None, Carry, Read_, Lie };
 Area read_area(const FrameData& f, const Node& n) { return area_in(*f.source, {f.width, f.height, 0}, n.params[Step].u, n.params[Set].u); }
 std::array<U, 2> cells_of(const BodyArea& a) { return {(a.width + 1) / 2, (a.height + 1) / 2}; }
 
@@ -122,7 +122,7 @@ void read_cpu(const CpuContext& c) {
     first[0] = float(-1 + scale[0] / 2 - e.moved[0]), first[1] = float(1 + scale[1] / 2 - e.moved[1]);
   };
   ReadHead h{};
-  const AirSight e = air_sight(d, p, step);
+  const AirSight e = walk_sight(d, p, *a);
   grid(p, a->divide, e, h.scale, h.first);
   const auto cells = cells_of(*a);
   h.size[0] = a->width, h.size[1] = a->height, h.cells[0] = cells[0], h.cells[1] = cells[1];
@@ -135,7 +135,7 @@ void read_cpu(const CpuContext& c) {
   for (U k = 0; k < h.moments; ++k) {
     const scene::FrameDescription& at = *d.walked->at[k];
     const Area of = area_in(at, wide, 0, set);
-    const WalkedWay way = walked_way(d, p, set, step, at, wide);
+    const WalkedWay way = walked_way(d, p, set, *a, at, wide);
     Moment& m = h.moment[k];
     for (std::size_t i = 0; i < 3; ++i)
       for (std::size_t j = 0; j < 4; ++j) m.to[i][j] = float(way.to[i][j]), m.back[i][j] = float(way.back[i][j]);
@@ -151,6 +151,7 @@ void read_cpu(const CpuContext& c) {
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += c.stream[Head].size();
 }
 void read_record(RecordContext& c) {
+  if (c.template_index == Lie) return record_lie(c, *read_area(data_of(c.frame), *c.nodes.front()), c.pipelines[Lie]);
   auto* e = c.open();
   if (!e) return;
   const FrameData& f = data_of(c.frame);
@@ -257,8 +258,9 @@ void register_kept_walks(Registry& r) {
   Implementation w;
   w.id = "clouds.read";
   w.forms = {kBodiesForm, "", {std::vector<std::string>{kBodiesForm}, std::vector<std::string>{kBodiesFarForm}}};
-  w.exec.modules = {shaders::kept_walks()};
+  w.exec.modules = {shaders::kept_walks(), shaders::bodies_lie()};
   for (const char* entry : {"csNone", "csCarry", "csRead"}) w.exec.pipelines.push_back(gpu::ComputePipelineDesc{shaders::kept_walks(), entry, std::string("clouds.") + entry});
+  w.exec.pipelines.push_back(lie_pipeline());
   w.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) {
     const NodeShape& n = nodes.front();
     Fragment f;
@@ -277,12 +279,13 @@ void register_kept_walks(Registry& r) {
         for (const U part : {BodiesWhole, BodiesPlaces}) all.uses.push_back({SlotRef::input(0, std::int32_t(k), part), Read, cs});
     all.uses.push_back({SlotRef::output(), Write, cs});
     for (PassTemplate* p : {&none, &carry, &all}) p->kind = gpu::PassKind::Compute, p->cost = Cost{Cost::Fs::fs(200'000'000'000), {}, {}, 2}, f.passes.push_back(std::move(*p));  // provisional
+    f.passes.push_back(lie_pass());
     return f;
   };
   w.exec.sizes = read_sizes, w.exec.cpu = read_cpu, w.exec.record = read_record;
   w.exec.outputs = [](const SizeContext& c) {
     const Area a = read_area(data_of(c.frame), *c.nodes.front());
-    return std::vector<std::vector<Bytes>>{{0, a->bytes()}};  // where in its tiles the body lies nobody asks here: a step reads for itself alone
+    return std::vector<std::vector<Bytes>>{{0, a->bytes()}};
   };
   add(r, std::move(read), std::move(w));
 }
