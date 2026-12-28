@@ -117,6 +117,8 @@ The first consumer is `C10`'s first video: at least 8 minutes, narrated, finishe
   - *Its length is said, never found.* `seconds` is part of the request, so a scene is laid out before anything is bought, and stays as it is when a take is bound: silence of that length stands in until then. The scene plays the file as it came: an end that comes earlier is silence, one that comes later is heard, and `until=` or `loop=` say otherwise. A take whose length is off by more than a twentieth of a second is reported with both lengths.
   - *A piece of music may be in parts*, each with its words and seconds, `scene.music("theme", [("sparse piano, uneasy", 12), ("strings enter and rise", 8)])`, so that its turns lie where the film's do.
   - *Made instrumental* unless `sung=True`: a voice in the music fights the narration.
+  - *A sound's hit meets the moment*, not its first sample (`add_sound(slam, at=shut.end, hit=True)`): a made file begins with some 0 to 550 ms of nothing or of a rise, another in each take, so no author can lay it by hand once for all takes. It is where the file gets louder most suddenly and most, found once by its bytes and kept; `hit=.12` says it. It serves any file.
+  - *What one costs* (28 December, the starter plan, by the account's own count): 10 credits a second of an effect, 12.5 a second of music. An effect's reply says its cost, music's doesn't. Neither is in their history, so a lost reply goes to a person.
   - *Where it caps:* a sound is made from words alone: neither from the picture it belongs to nor to a beat; both are inputs of the same kind later (`conditioning`). A sound of a session's tool, which no build can ask again, is an author's own file by `add_sound`.
 
 ## Milestones
