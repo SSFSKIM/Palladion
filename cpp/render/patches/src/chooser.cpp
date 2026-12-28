@@ -260,9 +260,10 @@ std::shared_ptr<const scene::Patches> held(const scene::Draw3& d, const Ready& r
 
 /// One with an image that lets light through keeps its grid: a ray that asks the image finds its place by the grid's numbers
 /// (rays/let_by.slang), and a patch's places are known on the card alone. So does one that is cut, whose cut faces are made of its
-/// grid (render/cuts), and one that reads a field from place to place, of which no bound is known.
+/// grid (render/cuts), one that reads a field from place to place, of which no bound is known, and one that is drawn for the rows of a
+/// table: one cut can't be as fine as each of its copies asks from where it stands.
 bool asked(const scene::Draw3& d) {
-  return d.kind == scene::Draw3::Kind::Kernel && d.kernel.bases[0] && !d.kernel.patches && !d.kernel.texture_count && d.cut_by.empty() &&
+  return d.kind == scene::Draw3::Kind::Kernel && d.kernel.bases[0] && !d.kernel.patches && !d.kernel.texture_count && d.cut_by.empty() && !d.copied &&
          std::ranges::none_of(d.maps, [&](const scene::SurfaceMap& m) { return scene::lets_light(d, m); });
 }
 }  // namespace

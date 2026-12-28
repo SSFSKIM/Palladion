@@ -134,4 +134,4 @@
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87 (as numbered at the merge): triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
 version = 87
-fingerprint = "0"
+fingerprint = "1e8862ab91450af03eaeff6611806118a43cd5d01ad18183d367ac761eec8beb"

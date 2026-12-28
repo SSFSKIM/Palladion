@@ -249,6 +249,19 @@ TEST(Chooser, AFramesTrianglesFollowFromItAlone) {
   EXPECT_NE(forward[0], forward[1]);
 }
 
+// A cut for the draw's own place would be too coarse for a copy that stands nearer to the camera.
+TEST(Chooser, WhatIsCopiedKeepsItsGrid) {
+  Scenes all;
+  const Shape sphere = shape("sphere");
+  scene::Draw3 d = all.draw(sphere, 0);
+  const auto grid = std::array{d.kernel.u_samples, d.kernel.v_samples};
+  d.copied = std::make_shared<const scene::Copied>();
+  const auto made = by_the_picture(all.frame({d, all.draw(sphere, 0)}, sphere.flight(0)), all.find, {1080});
+  EXPECT_FALSE(made->scene3->draw(0).kernel.patches);
+  EXPECT_EQ((std::array{made->scene3->draw(0).kernel.u_samples, made->scene3->draw(0).kernel.v_samples}), grid);
+  EXPECT_TRUE(made->scene3->draw(1).kernel.patches);
+}
+
 // A fold has its two normals from the formula at the pixel: patches have no corners of a side, and a grid keeps them.
 TEST(Chooser, WhatIsFoldedIsCutToo) {
   Scenes all;
