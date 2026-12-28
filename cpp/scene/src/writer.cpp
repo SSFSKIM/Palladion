@@ -3982,16 +3982,19 @@ void Writer::tier1_first() {
   exposure_ = f32(node(s0, camera)[P::ExposureEv100][0]);
 }
 
-namespace {
-
-/// Ink is drawn unlit: what light there is, and its look, shows on scene-referred draws, cards, densities and lines alone.
 bool shows_light(const Scene3& s) {
   return std::any_of(s.runs.begin(), s.runs.end(), [](const Scene3::Placed& p) { return p.run->lit; }) ||
          std::any_of(s.cards.begin(), s.cards.end(), [](const Card& c) { return c.domain == S::RadiometricDomain::SceneReferred; }) ||
          s.lights_air();
 }
 
-}  // namespace
+Lamp lamp_of(const OpenedScene::Impl& o, eval::FrameLight::Lamp&& from) {
+  const eval::NodePrep& p = o.e->nodes[from.node];
+  Lamp out{p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(from.value)};
+  if (o.shaders)
+    if (const auto named = o.shaders->lamps.find(from.node); named != o.shaders->lamps.end()) out.named = named->second;
+  return out;
+}
 
 // A solid of one to four pixels is found by some of the raster's samples and not by others, so its light changes from frame to
 // frame as it moves, by a quarter to a twentieth, and its glow and its veil with it. A soft ball in the air holds still at any
@@ -4233,12 +4236,10 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     }
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
-      t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});
+      t.lamps.push_back(lamp_of(o_, std::move(l)));
       if (p.stands_in >= 0 && p.casts_shadows)
         for (std::uint32_t k = 0; k < drawn_.size(); ++k)
           if (eval::is_under(e_.nodes, drawn_[k].node, p.stands_in)) t.lamps.back().stands_in.push_back(k);
-      if (o_.shaders)
-        if (const auto named = o_.shaders->lamps.find(l.node); named != o_.shaders->lamps.end()) t.lamps.back().named = named->second;
     }
     t.sky = std::move(light.sky);
     t.fill = std::move(light.fill);

@@ -323,8 +323,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     const std::uint64_t points = changing_points(*two);
     if (!blur.lit || (points ? points < kDense : changes)) return nullptr;
     if (points) {
-      const auto every = worker_.describe(frame, blur.shutter, later, keeps(blur), blur.cards);
-      if (!every || later.has_errors() || !scene::same_lights(*two, *every)) return nullptr;
+      const auto every = worker_.lights(*two, frame, blur.shutter);  // the things needn't stand at each step for that
+      if (!every || !scene::same_lights(*two, *every)) return nullptr;
       two = scene::with_still_light(*two, *every);
     }
   }
