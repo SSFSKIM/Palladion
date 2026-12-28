@@ -26,6 +26,10 @@ inline constexpr char kKind[] = "engine.expr_surface";
 /// input and its output are posed.points.v1, and its parameter what shapes::group_hash says of the group.
 inline constexpr char kBend[] = "engine.bend";
 
-void register_kind(graph::Registry& r);  // both
+/// The same of one mesh that is copied and has several forms (scene::Shape::forms): where its points go in each. Two inputs, the points
+/// at rest and, rows.v1, what engine.rows works out of `Shape::told`; its output has form after form (shapes/layout.h).
+inline constexpr char kForms[] = "engine.forms";
+
+void register_kind(graph::Registry& r);  // all three
 
 }  // namespace palladion::render::exprnodes

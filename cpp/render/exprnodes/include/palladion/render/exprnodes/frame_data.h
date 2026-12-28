@@ -46,6 +46,8 @@ struct FrameData {
     const scene::Kernel* kernel = nullptr;
     StreamsLayout layout;
     std::uint64_t offset = 0;
+    const scene::Shape* formed = nullptr;  // of engine.forms: whose forms these are, and at which step
+    std::uint32_t step = 0;
   };
   struct Prepared {
     ir::Hash hash;               // the node's `surfaces`
@@ -56,7 +58,7 @@ struct FrameData {
     std::uint64_t leaves = 0;         // the words of all of them
     std::vector<scene::FrameTexture> textures;  // the entries', step after step, as Record::textures counts them
     std::vector<ir::Hash> made;                 // of those that the frame makes, each once: the node's inputs (groups.h, made_of)
-    /// Of meshes that bend (engine.bend): an entry for each one's each step, with its leaves of that step alone. A record's `uv`
+    /// Of meshes that bend (engine.bend, engine.forms): an entry for each one's each step, with its leaves of that step alone. A record's `uv`
     /// is where in what it goes on from the step's points lie, in words. Entries point at these, so it moves and is never copied.
     std::vector<std::unique_ptr<const scene::Kernel>> steps{};
   };

@@ -190,6 +190,13 @@ inline constexpr std::uint32_t kJobPlacesValues = kJobGridU;   // a number goes 
 inline constexpr std::uint32_t kJobPlacesStride = kJobGridV;   // how many words apart they are,
 inline constexpr std::uint32_t kJobPlacesValuesTo = kJobOutB;  // and where they go in `out`, one after another; or kNoRegion
 inline constexpr std::uint32_t kJobPlacesRestTo = kJobOutI;    // where the places it was told go, three words each; or kNoRegion
+// Where such a kernel reads rows of a table (Lowered::formed), it says where the points go in each of several forms, form after form:
+// kJobCount is the points of them all. `leaves` then has the values of the rows, and `aux` the leaves too, from kJobPlacesOf on, behind a
+// Use (rows.h) for each of the kernel's values, whose `at` is of the step that is worked out. Four words more are named.
+inline constexpr std::uint32_t kJobPlacesPoints = kJobU0;  // of one form
+inline constexpr std::uint32_t kJobPlacesForm = kJobU1;    // words from one form to the next in `out`
+inline constexpr std::uint32_t kJobPlacesRows = kJobV0;    // where `aux` says the row of each form; kNoRegion: a form's number is its row's
+inline constexpr std::uint32_t kJobPlacesOf = kJobV1;
 
 inline constexpr std::uint32_t kFlagNormalFallback = 1u << 0;
 inline constexpr std::uint32_t kFlagDerivative = 1u << 1;

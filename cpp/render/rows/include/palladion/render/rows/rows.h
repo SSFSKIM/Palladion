@@ -31,23 +31,13 @@
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/expr/lowering.h"
 #include "palladion/render/loop/residency.h"
+#include "palladion/render/rows/form.h"
+#include "palladion/render/rows/layout.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::rows {
 
-inline constexpr char kKind[] = "engine.rows", kForm[] = "rows.v1", kImplementation[] = "rows", kGroup[] = "rows";
-inline constexpr std::uint32_t kNoCopy = 0xFFFFFFFFu, kMatrixWords = 12;
-
-/// Where a result lies in its product, in words.
-struct Layout {
-  std::uint32_t steps = 1, rows = 0;
-  std::uint64_t matrices = 0, which = 0;  // of placed copies
-  std::vector<std::uint64_t> kept;        // of each value that was asked for
-  std::uint64_t words = 0;
-  std::uint64_t matrices_of(std::uint32_t step) const { return matrices + std::uint64_t(step < steps ? step : steps - 1) * rows * kMatrixWords; }
-  std::uint64_t which_of(std::uint32_t step) const { return which + std::uint64_t(step < steps ? step : steps - 1) * rows; }
-};
-Layout layout_of(const eval::RowWork& work);
+inline constexpr char kKind[] = "engine.rows", kImplementation[] = "rows", kGroup[] = "rows";
 
 /// The formulas of a package's tables that its copies read, each lowered once as it is opened.
 class Package {
@@ -113,8 +103,6 @@ std::vector<std::shared_ptr<const eval::RowWork>> copies_works_of(const scene::S
 
 /// Declares the kind and its form. Throws std::logic_error when the registry refuses.
 void register_kind(graph::Registry& r);
-/// The form alone, for kinds that read it, where it is not declared yet.
-void ensure_form(graph::Registry& r);
 /// Its implementation for a package, by the package hook: every package, also one without tables, has one. The number of
 /// kernels added.
 std::size_t add_rows(graph::Registry& r, std::shared_ptr<const Package> package);

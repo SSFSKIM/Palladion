@@ -335,16 +335,6 @@ void record(RecordContext& c, const Impl& im) {
 
 }  // namespace
 
-void ensure_form(Registry& r) {
-  if (r.form(kForm)) return;
-  Component words;
-  words.name = "words";
-  words.kind = gpu::SlotKind::Bytes;
-  words.record_bytes = 4;
-  std::string error;
-  if (!r.add_form({kForm, {words}, ""}, &error)) throw std::logic_error("rows: " + error);
-}
-
 void register_kind(Registry& r) {
   NodeKind k;
   k.id = kKind;

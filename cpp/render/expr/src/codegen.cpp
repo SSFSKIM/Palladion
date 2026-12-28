@@ -32,7 +32,8 @@ struct Walker {
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<Dual>> results;
   V leaf_base, u, v;
   V at[3], ways[kMaxTangents][3];  // of a kernel of places: the place, and two ways from it
-  V row, step;  // of rows (rows.h)
+  V row, step;  // of rows (rows.h); of forms (abi.h), the form's row
+  V forms;      // of forms: where `aux` has the uses, and then the leaves
   // Where an argument lies among a table's samples: columns of one table at one argument share it.
   struct Place {
     V i, f, last, scale;  // the sample before it, how far past that, the last sample
@@ -145,6 +146,10 @@ struct Walker {
 
   /// Use `k` at this row, or at the one nearest to `at`: not a number where there is none.
   V value_of_table(std::uint32_t k, const Dual* at) {
+    if (L.formed) {
+      const auto word = [&](std::uint32_t w) { return T.load(Buf::Aux, whole(forms, k * kUseWords + w)); };
+      return T.load(Buf::Leaves, T.bin(Bin::IAdd, word(0), T.bin(Bin::IMul, row, word(2))));
+    }
     const auto word = [&](std::uint32_t w) {
       return T.load(Buf::Aux, T.ulit(std::uint32_t(L.constants.size() + kColumnHeader * L.columns.size()) + k * kUseWords + w));
     };
@@ -271,7 +276,7 @@ struct Walker {
         case ExprOp::Const: break;  // skipped above
         case ExprOp::Time:
         case ExprOp::Read:
-          r.v = T.load(Buf::Leaves, T.bin(Bin::IAdd, leaf_base, T.ulit(L.leaf_slot[x])));
+          r.v = L.formed ? bits_at(whole(forms, L.formed * kUseWords + L.leaf_slot[x])) : T.load(Buf::Leaves, T.bin(Bin::IAdd, leaf_base, T.ulit(L.leaf_slot[x])));
           break;
         case ExprOp::Param:
           if (L.params == 3) {
@@ -487,8 +492,15 @@ void walk_places(const Lowered& L, Walker& w, Target& T) {
   auto both = [&](V a, V b) { return T.bin(Bin::And, a, b); };
   auto finite = [&](V a) { return T.un(Un::Not, T.bin(Bin::Or, T.un(Un::IsNan, a), T.un(Un::IsInf, a))); };
   auto all3 = [&](const V a[3]) { return both(both(finite(a[0]), finite(a[1])), finite(a[2])); };
-  const V i = T.gid(0);
+  V i = T.gid(0), form;
   T.return_if(T.un(Un::Not, T.bin(Bin::ULt, i, job(kJobCount))));
+  if (L.formed) {
+    const V points = job(kJobPlacesPoints), all = i, rows = job(kJobPlacesRows), itself = T.bin(Bin::UEq, rows, T.ulit(kNoRegion));
+    form = T.bin(Bin::UDiv, all, points), i = T.bin(Bin::UMod, all, points);
+    w.forms = job(kJobPlacesOf);
+    w.row = T.sel(itself, form, T.load(Buf::Aux, T.sel(itself, w.forms, add(rows, form))));
+    form = mul(form, job(kJobPlacesForm));
+  }
   const V from = mul(i, T.ulit(kStreamFloats)), one = T.flit(1.0f);
   V n[3];
   for (std::uint32_t k = 0; k < 3; ++k) w.at[k] = T.load(Buf::Uv, add(from, T.ulit(k))), n[k] = T.load(Buf::Uv, add(from, T.ulit(3 + k)));
@@ -518,7 +530,8 @@ void walk_places(const Lowered& L, Walker& w, Target& T) {
   const V scale = T.sel(turns, most, one);
   for (V& c : cross) c = T.bin(Bin::FDiv, c, scale);
   const V length = T.call(ExprOp::Sqrt, fadd(fadd(fmul(cross[0], cross[0]), fmul(cross[1], cross[1])), fmul(cross[2], cross[2])));
-  const V to = add(job(kJobOutA), from);
+  const auto in_form = [&](V word) { return form ? add(word, form) : word; };
+  const V to = in_form(add(job(kJobOutA), from));
   auto put = [&](V word, V value) { T.store(word, T.un(Un::FloatBits, value)); };
   for (std::uint32_t k = 0; k < 3; ++k) {
     put(add(to, T.ulit(k)), P[k]);
@@ -527,9 +540,9 @@ void walk_places(const Lowered& L, Walker& w, Target& T) {
   // What goes along with it, and where it was. What isn't asked for writes the place's own word once more.
   const V none = T.ulit(kNoRegion), values = job(kJobPlacesValuesTo), rest = job(kJobPlacesRestTo);
   const V valued = T.un(Un::Not, T.bin(Bin::UEq, values, none)), rested = T.un(Un::Not, T.bin(Bin::UEq, rest, none));
-  put(T.sel(valued, add(values, i), to), T.sel(valued, T.load(Buf::Uv, T.sel(valued, add(job(kJobPlacesValues), mul(i, job(kJobPlacesStride))), from)), P[0]));
+  put(T.sel(valued, in_form(add(values, i)), to), T.sel(valued, T.load(Buf::Uv, T.sel(valued, add(job(kJobPlacesValues), mul(i, job(kJobPlacesStride))), from)), P[0]));
   for (std::uint32_t k = 0; k < 3; ++k)
-    put(T.sel(rested, add(rest, add(mul(i, T.ulit(3)), T.ulit(k))), add(to, T.ulit(k))), T.sel(rested, w.at[k], P[k]));
+    put(T.sel(rested, in_form(add(rest, add(mul(i, T.ulit(3)), T.ulit(k)))), add(to, T.ulit(k))), T.sel(rested, w.at[k], P[k]));
 }
 
 Walker walker(const Lowered& L, const EmitOptions& o, Target& T) {

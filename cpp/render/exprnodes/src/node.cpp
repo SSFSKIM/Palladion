@@ -13,6 +13,9 @@
 #include "palladion/render/package/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/expr/rows.h"
+#include "palladion/render/rows/form.h"
+#include "palladion/render/rows/layout.h"
 #include "palladion/render/shapes/form.h"
 #include "palladion/shaders/pld_exprnodes_shaders.h"
 
@@ -35,8 +38,9 @@ enum Pipe : std::uint32_t { kFixup, kFlags, kEvaluate };
 struct Impl {
   Evaluator evaluator = Evaluator::Tape;
   Options options;
-  bool bends = false;  // engine.bend: the evaluate pass alone, over its input's points
-  const char* kind() const { return bends ? kBend : kKind; }
+  bool bends = false;  // engine.bend and engine.forms: the evaluate pass alone, over its input's points
+  bool forms = false;  // engine.forms, which bends too: its second input has what the rows of a table say
+  const char* kind() const { return forms ? kForms : bends ? kBend : kKind; }
   std::map<ir::Hash, std::uint32_t> kernel_of;  // Kernel: structure -> its index among the evaluate pipelines
 };
 
@@ -50,10 +54,11 @@ Fragment plan(const NodeShape& s, const Impl& im) {
   const Coefficients row = im.options.coefficients.value_or(coefficients(im.evaluator));
   for (int k = 0; k < (im.bends ? 1 : 3); ++k) {
     PassTemplate p;
-    p.name = im.bends ? "expr.bend" : kPassNames[k];
+    p.name = im.forms ? "expr.forms" : im.bends ? "expr.bend" : kPassNames[k];
     p.kind = gpu::PassKind::Compute;
     p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute}, {SlotRef::output(Port::Main), k ? ReadWrite : Write, gpu::kStageCompute}};
     if (im.bends) p.uses.insert(p.uses.begin() + 1, {SlotRef::input(0), Read, gpu::kStageCompute});
+    if (im.forms) p.uses.insert(p.uses.begin() + 2, {SlotRef::input(1), Read, gpu::kStageCompute});
     if (textured && !k) {
       p.uses.push_back({SlotRef::own(1), Read, gpu::kStageCompute}), p.table = 1;
       for (std::size_t e = 0; e < s.inputs[0].size(); ++e) p.uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, gpu::kStageCompute});
@@ -76,16 +81,31 @@ const FrameData::Prepared* prepared(const void* frame, const Node& node) {
   return frame_data(regions::FrameContext::from(frame)).find(node.params[0].hash);
 }
 
-/// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then what the evaluator reads.
+/// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then what the evaluator reads. Of forms,
+/// whose leaves the kernel has beside its constants, then for each entry the uses of rows and those leaves, and which row each form is.
 struct Places {
   std::uint64_t leaves = 0;
   Auxiliary aux;  // per entry
+  std::uint64_t uses = 0, rows = 0, words = 0;
 };
 Places places(const Impl& im, const FrameData::Prepared& g) {
   const std::uint64_t leaves = g.records.size() * (sizeof(Record) / 4);
   std::vector<const Surface*> surfaces;
   for (const FrameData::Entry& e : g.entries) surfaces.push_back(e.surface);
-  return {leaves, {surfaces, im.evaluator == Evaluator::Tape, leaves + g.leaves}};
+  Places p{leaves, {surfaces, im.evaluator == Evaluator::Tape, leaves + g.leaves}};
+  p.uses = p.rows = p.words = p.aux.words;
+  if (!im.forms) return p;
+  for (const FrameData::Entry& e : g.entries) p.rows += expr::kUseWords * e.formed->uses.size() + e.kernel->params.size();
+  p.words = p.rows + (g.entries.empty() ? 0 : g.entries[0].formed->forms->rows.size());
+  return p;
+}
+/// The k-th value of a row that an entry's kernel reads, in what engine.rows gives.
+expr::Use use_of(const FrameData::Entry& e, std::size_t k) {
+  const eval::RowWork& told = *e.formed->told;
+  const rows::Layout l = rows::layout_of(told);
+  const auto [value, component] = e.formed->uses[k];
+  const std::uint32_t width = told.ask->plan.values[told.ask->plan.wanted[value]].width;
+  return {std::uint32_t(l.kept[value] + std::uint64_t(std::min(e.step, l.steps - 1)) * l.rows * width + component), 0, width, l.rows};
 }
 
 std::string too_large(const Impl& im, const char* what, std::uint64_t needed, std::uint64_t limit) {
@@ -113,6 +133,8 @@ std::string refusal(const Impl& im, const FrameData& fd, const FrameData::Entry&
   if (im.evaluator == Evaluator::Tape && !e.surface->tape_error.empty()) return e.surface->tape_error;
   if (im.evaluator == Evaluator::Kernel && !im.kernel_of.contains(e.surface->structure))
     return who + "the package's kernel evaluator holds no kernel of structure " + e.surface->structure.hex();
+  if (bool(e.formed) != im.forms || (im.forms && e.surface->lowered && e.surface->lowered->formed > e.formed->uses.size()))
+    return who + "its kernel and the frame differ in what they read of a row";
   if (e.surface->leaf_count != k.leaf_count)
     return who + "leaf_count is " + std::to_string(k.leaf_count) + ", but its kernel has " + std::to_string(e.surface->leaf_count) + " Time and Read nodes";
   if (e.surface->lowered && e.surface->lowered->textures > k.texture_count)
@@ -142,7 +164,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     const std::uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     // Word offsets fit the records' 32 bits (prepass.cpp's output_limit).
     const std::uint64_t words_limit = std::min(limit, 4 * std::uint64_t(0xFFFFFFFFu));
-    const std::uint64_t input = 4 * places(im, *g).aux.words;
+    const std::uint64_t input = 4 * places(im, *g).words;
     if (g->bytes > words_limit) s.error = too_large(im, "streams", g->bytes, words_limit);
     else if (input > words_limit) s.error = too_large(im, im.evaluator == Evaluator::Tape ? "surfaces, tapes and tables" : "surfaces, constants and tables", input, words_limit);
     if (s.error.empty() && !im.bends && c.nodes.front()->inputs.at(0).size() != g->made.size()) s.error = "engine.expr_surface: the graph and the frame's data differ in what is made for its surfaces";
@@ -176,14 +198,29 @@ void cpu(const CpuContext& c, const Impl& im) {
     Record r = g->records[i];  // `uv` is there already, or read by none
     r.leaves = std::uint32_t(leaves), r.aux = at.aux.at[i];
     std::memcpy(in + i * sizeof r, &r, sizeof r);
+    if (im.forms) continue;
     if (!own.empty()) std::memcpy(in + 4 * leaves, own.data(), 4 * own.size());
     leaves += own.size();
   }
   at.aux.write(in);
+  std::uint64_t uses = at.uses;
+  for (std::size_t i = 0; im.forms && i < g->records.size(); ++i) {
+    const FrameData::Entry& e = g->entries[i];
+    const std::vector<std::uint32_t>& row_of = e.formed->forms->rows;  // the entries of a node are of one mesh
+    const std::uint32_t words[] = {row_of.empty() ? abi::kNoRegion : std::uint32_t(at.rows - at.aux.at[i]), std::uint32_t(uses - at.aux.at[i]), 0};
+    static_assert(abi::kJobPlacesOf == abi::kJobPlacesRows + 1);
+    std::memcpy(in + i * sizeof(Record) + 4 * abi::kJobPlacesRows, words, 8), std::memcpy(in + i * sizeof(Record) + offsetof(Record, leaves), words + 2, 4);
+    for (std::size_t k = 0; k < e.formed->uses.size(); ++k, uses += expr::kUseWords) {
+      const expr::Use u = use_of(e, k);
+      std::memcpy(in + 4 * uses, &u, sizeof u);
+    }
+    if (const auto& own = e.kernel->params; !own.empty()) std::memcpy(in + 4 * uses, own.data(), 4 * own.size()), uses += own.size();
+    if (i == 0 && !row_of.empty()) std::memcpy(in + 4 * at.rows, row_of.data(), 4 * row_of.size());
+  }
   if (counts) {  // however the passes are cut, and the bytes written, not the region's size
     counts->expr_prepare_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
     (im.evaluator == Evaluator::Kernel ? counts->kernel_evaluations : counts->tape_evaluations) += g->entries.size();
-    counts->expr_stream_bytes += 4 * at.aux.words;
+    counts->expr_stream_bytes += 4 * at.words;
   }
 }
 
@@ -192,7 +229,7 @@ void record(RecordContext& c, const Impl& im) {
   if (!g) throw std::logic_error("engine.expr_surface: a record of a node that was not sized");
   const Pass pass = Pass(c.template_index);
   const int axis = pass == Pass::Evaluate ? 0 : 1;
-  const std::size_t to = im.bends ? 2 : 1;
+  const std::size_t to = im.forms ? 3 : im.bends ? 2 : 1;
   if (c.uses[to].size() != 1) throw std::logic_error("engine.expr_surface: its product is one slot");
   // The chunk N3's lowering handed this pass (every pass declares a cut axis; uncut, the whole extent).
   const std::uint64_t whole = g->units[axis];
@@ -221,7 +258,7 @@ void record(RecordContext& c, const Impl& im) {
       std::memcpy(row.bytes.data() + 8 * k, &handle, 8);
     }
   }
-  const std::uint64_t in = e->address(c.uses[0][0]), out = e->address(c.uses[to][0]), points = im.bends ? e->address(c.uses[1][0]) : in;
+  const std::uint64_t in = e->address(c.uses[0][0]), out = e->address(c.uses[to][0]), points = im.bends ? e->address(c.uses[1][0]) : in, rows = im.forms ? e->address(c.uses[2][0]) : in;
   const auto first = [&](std::uint32_t i) { return i < g->records.size() ? g->records[i].first[axis] : whole; };
   // The last record that starts at or before a unit.
   const auto holds = [&](std::uint64_t unit) {
@@ -240,7 +277,7 @@ void record(RecordContext& c, const Impl& im) {
       pipe = c.pipelines[evaluate + im.kernel_of.at(g->entries[from].surface->structure)];
     }
     const std::uint64_t last = std::min(end, first(to)), units = last - at;
-    const ExprPush q{.job = in, .leaves = in, .aux = in, .uv = points, .out = out, .textures = textures, .unit_base = std::uint32_t(at), .unit_end = std::uint32_t(last), .first = from, .count = to - from};
+    const ExprPush q{.job = in, .leaves = rows, .aux = in, .uv = points, .out = out, .textures = textures, .unit_base = std::uint32_t(at), .unit_end = std::uint32_t(last), .first = from, .count = to - from};
     const std::uint32_t x = std::uint32_t(std::min<std::uint64_t>(units, kFold)), y = std::uint32_t((units + kFold - 1) / kFold) + im.options.pad_rows;
     if (im.options.observe) im.options.observe(pass, {q, x, y, 1, sizeof q, c.pass, c.chunk});
     e->dispatch(pipe, &q, sizeof q, x, y);
@@ -257,6 +294,7 @@ Implementation make(const Impl& im, const char* id, const char* group, const std
   i.group = group;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = im.bends ? PortForms{shapes::kForm, "", {{shapes::kForm}}} : PortForms{kForm, "", {}};
+  if (im.forms) i.forms.inputs.push_back({rows::kForm});
   if (!im.bends) i.forms.inputs.push_back(package::texel_forms());
   i.exec.modules = {fused};
   if (!im.bends)
@@ -289,6 +327,9 @@ void register_tape(Registry& r, const Options& o) {
   if (!r.add_implementation(make(im, kTapeImplementation, kTapeGroup, {}), &error)) throw std::logic_error(error);
   im.bends = true;
   if (r.kind(kBend) && !r.add_implementation(make(im, kTapeBend, kTapeGroup, {}), &error)) throw std::logic_error(error);
+  im.forms = true;
+  if (r.kind(kForms)) rows::ensure_form(r);
+  if (r.kind(kForms) && !r.add_implementation(make(im, kTapeForms, kTapeGroup, {}), &error)) throw std::logic_error(error);
 }
 
 std::size_t add_kernel_evaluator(Registry& r, std::shared_ptr<const Package> package, const Options& o) {
@@ -300,20 +341,22 @@ std::size_t add_kernel_evaluator(Registry& r, std::shared_ptr<const Package> pac
   im.options = o;
   const expr::EmitOptions eo = production_emit_options();
   std::size_t all = 0;
-  for (const bool bends : {false, true}) {
-    if (bends && !r.kind(kBend)) break;
+  constexpr const char* kIds[] = {kKernelImplementation, kKernelBend, kKernelForms};
+  for (int k = 0; k < 3; ++k) {
+    im.bends = k > 0, im.forms = k > 1, im.kernel_of.clear();
+    if (!r.kind(im.kind())) break;
+    if (im.forms) rows::ensure_form(r);
     std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
-    im.bends = bends, im.kernel_of.clear();
     for (const ir::Hash& structure : package->structures())
       for (const Surface& s : package->surfaces())
         if (s.lowered && s.structure == structure) {
-          if (bends != (s.lowered->params == 3)) break;
+          if (im.bends != (s.lowered->params == 3) || im.forms != (s.lowered->formed > 0)) break;
           im.kernel_of[structure] = std::uint32_t(modules.size());
           modules.push_back(kernel_module(*s.lowered, eo));
           break;
         }
     std::string error;
-    if (!r.add_implementation(make(im, bends ? kKernelBend : kKernelImplementation, kKernelGroup, modules), &error)) throw std::logic_error(error);
+    if (!r.add_implementation(make(im, kIds[k], kKernelGroup, modules), &error)) throw std::logic_error(error);
     all += modules.size();
   }
   return all;

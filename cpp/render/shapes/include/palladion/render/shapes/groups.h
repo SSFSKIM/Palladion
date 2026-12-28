@@ -7,6 +7,9 @@
 // One whose points go on from there (scene::Shape::bend) is worked out in two: engine.shapes poses it at rest, and engine.bend
 // (exprnodes/node.h) says where each of those points goes. A reader sees the second one's product alone, which is laid out as the
 // other's. What is at rest at every moment is posed once, however long it bends.
+//
+// One that is copied and bends by its copy's row (scene::Shape::forms) has a node of its own, engine.forms (exprnodes/node.h), which
+// poses all its forms from the one at rest, by what engine.rows works out of the rows.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -17,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "palladion/eval/tables.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/shapes/layout.h"
 #include "palladion/scene/description.h"
@@ -36,6 +40,7 @@ inline std::uint32_t steps_of(const scene::Shape& s) { return scene::shape_steps
 inline bool posed(const scene::Draw3& d) { return d.kind == scene::Draw3::Kind::Shape && d.shape && d.shape->triangles && d.shape->vertices && !d.shape->at.empty(); }
 /// Whether its points are the same at every step.
 inline bool holds_still(const scene::Shape& s) {
+  if (scene::told_steps(s) > 1) return false;
   const std::size_t n = s.bend.leaf_count;
   for (std::size_t i = n; i < s.bend.params.size(); ++i)
     if (std::memcmp(&s.bend.params[i], &s.bend.params[i - n], sizeof(float))) return false;
@@ -54,6 +59,9 @@ struct Member {
   std::uint64_t offset = 0;  // the bytes before it in the product
   bool again = false;        // an earlier member of the group is the same: these are its points
   std::uint32_t rest = 0;    // of a bent one, which of `Group::rest` it goes on from
+  std::uint32_t forms = 1;   // each of them of `layout`, one after another
+  std::uint32_t box = 0;     // which box of the group's is its first form's (form.h)
+  std::uint64_t bytes() const { return forms * layout.bytes(); }
 };
 struct Group {
   std::vector<Member> members;  // in the draws' order
@@ -62,6 +70,9 @@ struct Group {
   std::vector<Member> rest;
   std::uint64_t rest_bytes = 0;
   bool bent() const { return !rest.empty(); }
+  bool formed = false;    // each copy, or each of some, has a form of its own: there is one member then
+  bool copied = false;    // some of its members are copied, and whoever draws those asks for the forms' boxes
+  std::uint32_t boxes = 0;  // of all members' forms
 };
 
 inline constexpr std::uint64_t kAloneBytes = std::uint64_t(1) << 20;
@@ -120,6 +131,12 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
   const auto put_bent = [&](std::uint32_t i, const scene::Draw3& d) {
     const std::uint32_t value = value_of(d);
     Member m{i, layout_of(d), 0, false};
+    if (d.shape->forms) {
+      const PosedLayout rest = rest_layout_of(*d.shape, value);
+      m.forms = scene::forms_of(*d.shape);
+      bends.push_back({{m}, m.bytes(), {{i, rest, 0, false}}, rest.bytes(), true});
+      return;
+    }
     const std::size_t rest_key = shape_key(*d.shape, value), key = bend_key(d.shape->bend, rest_key);
     for (auto [it, last] = bending.equal_range(key); it != last; ++it) {
       const Member o = bends[it->second.first].members[it->second.second];
@@ -173,6 +190,15 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
     for (std::uint32_t k = 0; run->sampled && k < run->draws.size(); ++k)
       if (posed(run->draws[k])) put(first + k, run->draws[k]);
   for (Group& g : bends) out.push_back(std::move(g));
+  for (Group& g : out) {
+    std::unordered_map<std::uint64_t, std::uint32_t> first;  // of those that are worked out, by where they lie
+    for (Member& m : g.members) {
+      g.copied = g.copied || s.draw(m.draw).copied;
+      const auto [at, fresh] = first.try_emplace(m.offset, g.boxes);
+      m.box = at->second;
+      if (fresh) g.boxes += m.forms;
+    }
+  }
   return out;
 }
 
@@ -223,11 +249,21 @@ inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
       const scene::Kernel& k = d.shape->bend;
       const std::uint32_t counts[] = {m.rest, m.layout.steps, m.layout.vertices, value_of(d), m.layout.rested, std::uint32_t(k.outputs.size()), k.leaf_count, std::uint32_t(k.params.size())};
       w.put(k.kernel.bytes.data(), 32), w.put(counts, sizeof counts), w.put(k.outputs.data(), 4 * k.outputs.size()), w.put(k.params.data(), 4 * k.params.size());
+      if (!g.formed) continue;
+      w.put(d.shape->forms->hash.bytes.data(), 32), w.put(d.shape->told->hash.bytes.data(), 32), w.put(d.shape->uses.data(), sizeof(d.shape->uses[0]) * d.shape->uses.size());
     }
     return ir::blake3(w.bytes);
   }
   for (const Member& m : g.members)
     if (!m.again) w.put(*s.draw(m.draw).shape, value_of(s.draw(m.draw)));
+  return ir::blake3(w.bytes);
+}
+
+/// Of the node that says the boxes of a group's forms from its product (engine.form_boxes, shapes.h).
+inline ir::Hash boxes_hash(const scene::Scene3& s, const Group& g) {
+  detail::Words w;
+  const ir::Hash of = group_hash(s, g);
+  w.put("boxes", 5), w.put(of.bytes.data(), 32);
   return ir::blake3(w.bytes);
 }
 

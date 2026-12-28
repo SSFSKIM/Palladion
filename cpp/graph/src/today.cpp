@@ -176,6 +176,11 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
   }
   for (const render::shapes::Group& g : render::shapes::groups_of(s)) {
     const NodeRef posed = b.add(render::shapes::kKind, {Value::of(g.bent() ? render::shapes::rest_hash(s, g) : render::shapes::group_hash(s, g))});
+    if (g.formed) {
+      const NodeRef rows = b.add("engine.rows", {Value::of(s.draw(g.members[0].draw).shape->told->hash)});
+      out.push_back(Input::of(b.add(kExprForms, {Value::of(render::shapes::group_hash(s, g))}, {{Input::of(posed)}, {Input::of(rows)}})));
+      continue;
+    }
     out.push_back(Input::of(g.bent() ? b.add(kExprBend, {Value::of(render::shapes::group_hash(s, g))}, {{Input::of(posed)}}) : posed));
   }
   return out;

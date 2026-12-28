@@ -10,6 +10,9 @@
 // that its colour follows, or from the shares of a skin's points that its last stage gives it, and `shapes.normals` makes the normals from the places, which a producer of its own places can use
 // as it is: a normal is the mean over the triangles that share it, each by its angle there. Normals that the samples bring
 // are mixed by the first.
+//
+// engine.form_boxes: the box of each form of the meshes that one posing node wrote, over the shutter (form.h). Its input is that
+// node's product, whichever kind it is of; its parameter what boxes_hash says. Who draws copies takes it for the box of what is copied.
 #pragma once
 #include <map>
 #include <memory>
@@ -30,6 +33,7 @@ namespace palladion::render::shapes {
 
 inline constexpr char kImplementation[] = "shapes.posed";
 inline constexpr char kGroup[] = "shapes";
+inline constexpr char kBoxesImplementation[] = "shapes.boxes";
 inline constexpr char kBlockLayout[] = "shapes.block";
 inline constexpr char kSharesLayout[] = "shapes.shares";  // a skin's last stage: where each point's begin, then a point and its share by turns
 
@@ -77,9 +81,17 @@ class FrameData {
   static std::shared_ptr<const FrameData> make(const scene::Scene3&, std::shared_ptr<const Residents>);
   const Prepared* find(const ir::Hash& hash) const;
   const Residents& residents() const { return *residents_; }
+  /// What a node of boxes reads: the members of a group that are worked out.
+  struct Boxed {
+    ir::Hash hash;
+    std::vector<Member> members;
+    std::uint32_t boxes = 0;
+  };
+  const Boxed* boxed(const ir::Hash& hash) const;
 
  private:
   std::vector<Prepared> prepared_;
+  std::vector<Boxed> boxed_;
   std::shared_ptr<const Residents> residents_;
 };
 

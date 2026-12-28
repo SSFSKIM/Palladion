@@ -37,8 +37,12 @@ void register_kind(Registry& r) {
   bend.inputs = {points};
   bend.params.resize(1);  // it reads no pictures
   bend.params[0].name = "shapes";
+  NodeKind forms = bend;
+  forms.id = kForms;
+  points.name = "rows";
+  forms.inputs.push_back(points);
   std::string error;
-  if (!r.add_kind(std::move(k), &error) || !r.add_kind(std::move(bend), &error)) throw std::logic_error("exprnodes: " + error);
+  if (!r.add_kind(std::move(k), &error) || !r.add_kind(std::move(bend), &error) || !r.add_kind(std::move(forms), &error)) throw std::logic_error("exprnodes: " + error);
 }
 
 }  // namespace palladion::render::exprnodes

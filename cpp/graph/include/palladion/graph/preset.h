@@ -39,7 +39,9 @@ bool named_class(gpu::DeviceClass c);
 inline constexpr std::string_view kExprSurface = "engine.expr_surface";
 /// The same evaluators over the points of a mesh: whatever is said of kExprSurface is said of this.
 inline constexpr std::string_view kExprBend = "engine.bend";
-inline bool by_evaluator(std::string_view kind) { return kind == kExprSurface || kind == kExprBend; }
+/// And over them once for each form that rows of a table say.
+inline constexpr std::string_view kExprForms = "engine.forms";
+inline bool by_evaluator(std::string_view kind) { return kind == kExprSurface || kind == kExprBend || kind == kExprForms; }
 /// The group of kExprSurface an evaluator is; "" for a value the schema does not name.
 std::string_view expr_group(schema::ExprEvaluator e);
 
