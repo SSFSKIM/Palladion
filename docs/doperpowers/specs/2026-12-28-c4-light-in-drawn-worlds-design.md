@@ -1,6 +1,6 @@
 # A lamp in a drawn world: light on everything that stands there
 
-> **Parent:** [one camera for everything](2026-12-23-c4-one-camera-design.md) (`C4`). It joins three pieces: [layers](2026-12-24-c4-world-layers-engine-design.md) and [planes](2026-12-24-c4-leaning-layers-design.md) in the world (`C4`), [light between drawings that stand apart](2026-12-28-c2-plane-light.md) (`C2`, on `c2/plane-light`) and [drawings in the light](2026-12-26-c12-drawings-in-the-light.md) (`C12-cards`). Status, 2026-12-28: stills and a clip are made, an independent architectural read is in and has changed the design (what it changed stands at the end), and step 1 is being built. Binding: the meaning, the question and its answer, what must belong together. The passes are provisional.
+> **Parent:** [one camera for everything](2026-12-23-c4-one-camera-design.md) (`C4`). It joins three pieces: [layers](2026-12-24-c4-world-layers-engine-design.md) and [planes](2026-12-24-c4-leaning-layers-design.md) in the world (`C4`), [light between drawings that stand apart](2026-12-28-c2-plane-light.md) (`C2`, on `c2/plane-light`) and [drawings in the light](2026-12-26-c12-drawings-in-the-light.md) (`C12-cards`). Status, 2026-12-29: steps 1 and 2 are built on `c4/world-light` (a lamp that is added lights the drawn world, with shadows by means of covers), not reviewed and on no landing; [what the engine draws and costs](#what-the-engine-draws-and-what-it-costs). Work pauses there by the owner's word. An independent architectural read changed the design before (what it changed stands at the end). Binding: the meaning, the question and its answer, what must belong together. The passes are provisional.
 
 ## What it is for
 
@@ -139,7 +139,56 @@ One node, `engine.world_light`, makes **a light picture for each lit run**, on t
   - *a run that itself is smeared over the world, or by the camera while a lamp moves:* it needs the light of each instant at each read. The shared sums along the way (`world_shutter.slang`) know no time, so such a run is read by the pixels' own reads, each with its moment's light. Until step 4 it takes the middle's, and that is said here as a miss.
 - **Nothing is made where nothing is said:** a scene without an added lamp has no such node, and its bytes and time.
 
-## What it costs
+## What the engine draws, and what it costs
+
+*Steps 1 and 2, 2026-12-29.* `examples/clockmaker/lit.py` is the room by an author's words alone: its plain drawings by day, `scene.add(P.Lamp(flame, reach=1.7), P.Lamp(direction=...))`, and with `--directed` the second lamps of the still. `--swing` hangs the lamp from a beam.
+
+**It is the law's picture.** One lamp and the moon at 4 s, beside the same drawings lit by rays (`light.py --flame 1`): .65 of 255 off on average, 8 at the 99th percentile, 27 at the 99.9th. What is off lies on edges of the lamp itself, which has no light and is drawn sharper here; on the snow and the moth, which that script draws another way; and in a thin strip where the bench's shadow ends on the cat, where the lamp of that script stands .007 higher. On test pictures (`LightGpu`), against sums at every pixel: .02 on average on a layer, .005 on a floor, .1 to .2 where hard edges throw shadows, all within one sharp edge's width.
+
+**How the shadows are made.** Every run that is lit is a caster for the lamps that light it; what shines itself, and what a lamp leaves out, throws none.
+
+- *A cover* (`engine.cover2d`, kept as long as the drawing rests; `engine.cover2d.drawn` for one that changes): how much light the drawing stops, by at most 1024 cells along its longer side, each level halved from the one before, and beside the means the least and the most of each cell from the second level on. It is made on the card of the parts that the layer has kept already, so no path is drawn for it. This took the place of `C2`'s six blurred copies.
+- *One read* is a parabola through the cells of two levels whose spread is the lamp's piece's: .1 of an edge's step off a disc at the most, and that only where an edge is a pixel or two wide.
+- *A tile asks by the pixel* where the least and the most of a caster before it differ and its edge there is narrower than two tiles. So a thin bar between four bright corners isn't missed, which corners alone can't tell.
+- *Two edges* before one lamp: 16 pieces of it, as above.
+- *What holds the lamp:* a caster in whose own plane the lamp stands lets it by. That follows from where planes lie, and not from what `P.Lamp(bulb)` was given, as this page has it above: a wall in which a bulb is set, and anything else in the plane of the lamp, throws no shadow of it either. It is right for a card, which is thin from the side.
+- *What stands on a ground* goes in by four of its cells, so no light comes through under its foot.
+
+**Its time,** an L4, the card's time by pass, the least of 12 to 30 laps, beside other jobs of that machine (a run alone was not made; three runs gave the passes of light within a few percent wherever the card was not crowded). `pld-world2d times 30 1080 lit.pldn 96`:
+
+| ms | 1080p | 2160p |
+|---|---:|---:|
+| light, no shadows: all of `world_light` | .02 | .03 |
+| light with shadows, corners | .34 | .42 |
+| which tiles ask | .10 | .28 |
+| **pixels of those** (`world_light.inside`) | **2.5** | **4.3** |
+| *together* | *2.9* | *5.0* |
+| all covers made anew; what rests keeps its own | .84 | .82 |
+| the room's drawn world by day, every blurred copy made | 10.6 | 30.7 |
+| the same, lit | 14.4 | 36.9 |
+
+(The first figures given out, 5.1 and 11.1 ms, were of a lamp that stood half a unit too near the viewer by a fault, since mended: the bench then shaded the cat and more of the floor.)
+
+What it says:
+
+- **Light alone is nothing:** .02 ms at 1080p. That is what the first word to the owner, "under 1 ms", is true of.
+- **Shadows cost what `world_light.inside` costs,** the pixels of tiles in which a shadow's edge lies. By reading the code: each of them asks every caster of the scene for every lamp, and again for every piece of the lamp. The tile has just found out which of them lie before it. Handing that on, a list for each tile and lamp, is the first thing to do next; expected to bring it to about 1 ms at 1080p, not measured.
+- *Blurred layers whose light changes are copied again* (gather, light and tiles of the lens): in this room as many as a camera that goes ahead has made again without any light.
+
+**In motion** (`--swing`, 8 s at 1080p, every frame's light made anew): the edge of the bench's shadow goes over the boards evenly, the moth's shadow crosses the ceiling without a jump, no grid shows and no surface flashes. To look into: the short dark at the mug's foot comes and goes within a frame or two as the lamp passes over its plane (4.6 to 4.9 s); whether that is the light or what a card must do there isn't known.
+
+**What still differs from the directed still, and why:**
+
+| | what it is |
+|---|---|
+| the cat and the mug are flatter and paler, no rim, no light on the bench's edge | a missing step: forms (step 5) |
+| no dark under the lamp's foot | a missing step: the stand-in |
+| the moon's patch on the boards is greyer | a missing word: a sheen |
+| the lamp moves within the shutter, and its light doesn't | a missing step: moments (step 4) |
+
+None of these is a fault of what is built. *Known faults:* a layer that is see-through as a whole and has several runs shows one through the other; only the frame loop draws this light, as it alone draws layers in the world, and any other path of a package refuses it by name; `fill`'s colour has no word yet, only `scene.core.fill_color` (`scene.light["fill"]` is on another branch).
+
+## What it was counted to cost
 
 *Counted in the room,* on the exact shares: its 15 lit layers cover 1.34 screens. At 1080p that is 46,000 corners, and 128,000 pixels ask for the lamp and 74,000 for the moon; at 4K 180,000 corners, 302,000 and 185,000 pixels.
 
