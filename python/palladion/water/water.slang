@@ -101,9 +101,10 @@ struct Waves : IDataPasses {
 
 // ---- What folded before ----------------------------------------------------------------------------------------------
 
-// Foam is found and not remembered: how much the water was squeezed (xx, yy, xy) at `kMoments` moments, `every` seconds apart,
-// of the tiles whose waves can fold. A box for each: a column a moment, the newest first, a row a tile.
-static const int kMoments = 16, kFolding = 4, kBox = 256;
+// Foam is found and not remembered: how much less room the water took at `kMoments` moments, `every` seconds apart, by the tiles
+// whose waves can fold (a sum of xx and yy, below 0 where it is drawn together: of several tiles it is their sum, whichever way
+// each lies). Four moments go into a texel. A box for each four: a column of them, the newest first, a row a tile.
+static const int kMoments = 16, kFolding = 4, kBox = 256, kFours = kMoments / 4;
 
 struct Before : IDataPasses {
     struct Params {
@@ -121,29 +122,28 @@ struct Before : IDataPasses {
     typealias Texel = float4;
     static int passes(Params p, int2 extent) { return 1 + 2 * stages(kBox); }
     static float4 eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float4> before, uint seed) {
-        const int2 box = int2(xy) / kBox, o = int2(xy) - box * kBox;
+        const int2 box = int2(xy) / kBox, o_ = int2(xy) - box * kBox;
         const float length = p.lengths[clamp(box.y, 0, 3)];
         if (length <= 0.0) return 0.0;
-        if (!pass.first) return transformed(kBox, pass.index - 1, o, box * kBox, before);
+        if (!pass.first) return transformed(kBox, pass.index - 1, o_, box * kBox, before);
         Lattice l;
         l.length = length; l.depth = p.depth; l.n = kBox;
-        const float later = -float(box.x) * p.every;
-        float2 k, even, odd;
-        if (box.y == 0) l.pair(p.one, o, p.sets, later, k, even, odd);
-        else if (box.y == 1) l.pair(p.two, o, p.sets, later, k, even, odd);
-        else if (box.y == 2) l.pair(p.three, o, p.sets, later, k, even, odd);
-        else l.pair(p.four, o, p.asked, later, k, even, odd);
-        const float q = max(sqrt(dot(k, k)), 1e-6);
-        // A wave asked for by hand breaks along its crest and not over all its back: it counts for less here.
-        const float chop = box.y == 3 ? 0.5 * p.chop : p.chop;
-        const float2 a = -even * (chop * k.x * k.x / q), b = -even * (chop * k.y * k.y / q), c = -even * (chop * k.x * k.y / q);
-        return float4(a + float2(-b.y, b.x), c);
+        float4 o = 0.0;
+        for (int m = 0; m < 4; ++m) {
+            const float later = -float(4 * box.x + m) * p.every;
+            float2 k, even, odd;
+            if (box.y == 0) l.pair(p.one, o_, p.sets, later, k, even, odd);
+            else if (box.y == 1) l.pair(p.two, o_, p.sets, later, k, even, odd);
+            else if (box.y == 2) l.pair(p.three, o_, p.sets, later, k, even, odd);
+            else l.pair(p.four, o_, p.asked, later, k, even, odd);
+            // A wave asked for by hand breaks along its crest and not over all its back: it counts for less here.
+            const float2 v = -even * ((box.y == 3 ? 0.5 * p.chop : p.chop) * sqrt(dot(k, k)));
+            o += m == 0 ? float4(v, 0.0, 0.0) : m == 1 ? float4(-v.y, v.x, 0.0, 0.0) : m == 2 ? float4(0.0, 0.0, v) : float4(0.0, 0.0, -v.y, v.x);
+        }
+        return o;
     }
 };
-// How much a squeeze narrows the water across the way in which it does so most; of several together it is no less than their sum.
-float narrowest(float3 q) { return 0.5 * (q.x + q.y) - sqrt(0.25 * (q.x - q.y) * (q.x - q.y) + q.z * q.z); }
-// The boxes with their smaller copies: level l of all of them in rows of their own below, each half as large. The fourth number
-// is a place's narrowest.
+// The boxes with their smaller copies: level l of all of them in rows of their own below, each half as large.
 struct BeforeCopies : IDataPasses {
     struct Params { Tex2D boxes; };
     typealias Texel = float4;
@@ -152,35 +152,11 @@ struct BeforeCopies : IDataPasses {
     static float4 eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float4> before, uint seed) {
         const int2 q = int2(xy);
         const int l = pass.index, whole = int(extent.y) / 2;
-        if (pass.first) {
-            const float3 s = q.y < whole ? p.boxes.Load(int3(q, 0)).xyz : float3(0.0);
-            return float4(s, narrowest(s));
-        }
+        if (pass.first) return q.y < whole ? p.boxes.Load(int3(q, 0)) : float4(0.0);
         const int2 t = q - int2(0, top(l, whole));
         if (t.y < 0 || t.y >= (whole >> l) || t.x >= (int(extent.x) >> l)) return before.load(q);
         const int2 up = int2(0, top(l - 1, whole)) + 2 * t;
-        const float3 s = 0.25 * (before.load(up) + before.load(up + int2(1, 0)) + before.load(up + int2(0, 1)) + before.load(up + 1)).xyz;
-        return float4(s, narrowest(s));
-    }
-};
-
-// Where foam can lie at all, by which most of the sea is seen to have none at one glance: of the first box of each tile and copy,
-// the narrowest that a place and the next ones were at the first four moments, the second four, and so on.
-struct Possible : IDataTexel {
-    struct Params { Tex2D past; };
-    typealias Texel = float4;
-    static float4 eval(Params p, uint2 xy, uint2 extent, uint seed) {
-        const int2 q = int2(xy);
-        const int whole = int(extent.y) / 2;
-        int l = 0;
-        for (int k = 1; k < 7; ++k) if (q.y >= BeforeCopies.top(k, whole)) l = k;
-        const int size = kBox >> l, begins = BeforeCopies.top(l, whole);
-        if (q.x >= size || q.y >= begins + (whole >> l)) return 0.0;
-        const int2 corner = int2(0, begins + (q.y - begins) / size * size), at = q - corner;
-        float4 o = 9.0;
-        for (int m = 0; m < kMoments; ++m)
-            for (int k = 0; k < 4; ++k) o[m >> 2] = min(o[m >> 2], p.past.Load(int3(corner + int2(m * size, 0) + ((at + int2(k & 1, k >> 1)) & (size - 1)), 0)).w);
-        return o;
+        return 0.25 * (before.load(up) + before.load(up + int2(1, 0)) + before.load(up + int2(0, 1)) + before.load(up + 1));
     }
 };
 
@@ -254,7 +230,7 @@ struct Sheet {
 
 // What folded, as the shaders that ask are given it.
 struct Folded {
-    Tex2D past, possible;   // BeforeCopies and Possible
+    Tex2D past;             // BeforeCopies
     Sampler even;
     float2 turns[4];        // of the four tiles that fold
     float4 lengths;
@@ -276,26 +252,21 @@ struct Folded {
         o.g = frac(into(x, turns[i]) / L) * float(o.size) - 0.5 + 0.5 / float(1 << level);
         return o;
     }
-    // Its squeeze a number of moments ago.
-    float3 squeezed(Place at, float2 turn, int ago) {
-        const int2 b = int2(floor(at.g)), corner = int2(ago * at.size, at.row);
+    // How much less room it takes there, at the `four`th four moments.
+    float4 squeezed(Place at, int four) {
+        const int2 b = int2(floor(at.g)), corner = int2(four * at.size, at.row);
         const int m = at.size - 1;
-        float3 s;
-        if (all(b >= 0) && all(b < m)) s = past.SampleLevel(even, (float2(corner) + at.g + 0.5) / float2(kBox * int2(kMoments, 2 * kFolding)), 0.0).xyz;
-        else {  // across a box's edge
-            const float2 w = at.g - float2(b);
-            s = lerp(lerp(past.Load(int3(corner + (b & m), 0)), past.Load(int3(corner + ((b + int2(1, 0)) & m), 0)), w.x),
-                     lerp(past.Load(int3(corner + ((b + int2(0, 1)) & m), 0)), past.Load(int3(corner + ((b + 1) & m), 0)), w.x), w.y).xyz;
-        }
-        const float c = turn.x, z = turn.y;
-        return float3(c * c * s.x + z * z * s.y - 2.0 * c * z * s.z, z * z * s.x + c * c * s.y + 2.0 * c * z * s.z, c * z * (s.x - s.y) + (c * c - z * z) * s.z);
+        if (all(b >= 0) && all(b < m)) return past.SampleLevel(even, (float2(corner) + at.g + 0.5) / float2(kBox * int2(kFours, 2 * kFolding)), 0.0);
+        const float2 w = at.g - float2(b);  // across a box's edge
+        return lerp(lerp(past.Load(int3(corner + (b & m), 0)), past.Load(int3(corner + ((b + int2(1, 0)) & m), 0)), w.x),
+                    lerp(past.Load(int3(corner + ((b + int2(0, 1)) & m), 0)), past.Load(int3(corner + ((b + 1) & m), 0)), w.x), w.y);
     }
 
     // How much foam lies on a place `width` wide, and how young it is: what folded at a moment before, thinner with its age. Of
     // folds narrower than the place the variance alone is known, and so the share of it that lies below the fold.
     float2 at(float2 x, float width) {
-        // The tiles one by one in the program, here and below: a number that says which of them is meant makes the card keep them all
-        // in memory.
+        // The tiles and the moments one by one in the program: a number that says which of them is meant makes the card keep them all in
+        // memory.
         float lost = 0.0;
         [ForceUnroll] for (int i = 0; i < kFolding; ++i) {
             const float L = lengths[i];
@@ -305,30 +276,22 @@ struct Folded {
             lost += lerp(squeeze_lost[a][i], squeeze_lost[a + 1][i], level - float(a));
         }
         const float soft = sqrt(foam.y * foam.y + lost) * 1.6;
-        // Which moments it can have folded at. Between two of them the curve below goes under both by up to a ninth of what the
-        // four about them differ by, for which there is room up to a stretch of twice the narrowest squeeze.
-        float4 least = 0.0;
-        Place at[kFolding];
+        float4 room[kFours];
+        [ForceUnroll] for (int k = 0; k < kFours; ++k) room[k] = 1.0;
         [ForceUnroll] for (int i = 0; i < kFolding; ++i) {
-            at[i] = place(i, x, width);
-            if (at[i].size > 0) least += possible.Load(int3(int2(0, at[i].row) + (int2(floor(at[i].g)) & (at[i].size - 1)), 0));
+            const Place at = place(i, x, width);
+            if (at.size > 0)
+                [ForceUnroll] for (int k = 0; k < kFours; ++k) room[k] += squeezed(at, k);
         }
-        uint folds = 0u;
-        [ForceUnroll] for (int i = 0; i < 4; ++i)
-            if (1.0 + 1.35 * least[i] < foam.x + soft) folds |= 15u << uint(4 * i);
-        if (folds == 0u) return 0.0;
-        const uint asked = folds | folds << 1u | folds << 2u | folds >> 1u | folds >> 2u;  // what the curve at such a moment goes by
+        // Between two moments the curve below goes under both by up to a ninth of what the four about them differ by.
+        const float4 low = min(min(room[0], room[1]), min(room[2], room[3])), high = max(max(room[0], room[1]), max(room[2], room[3]));
+        const float least = min(min(low.x, low.y), min(low.z, low.w)), most = max(max(high.x, high.y), max(high.z, high.w));
+        if (least - (most - least) / 9.0 >= foam.x + soft) return 0.0;
         float prev = 0.0, a = 0.0, b = 0.0;
         float2 all = 0.0;
-        for (int m = -2; m < kMoments - 2; ++m) {
-            float c = 1.0;
-            if ((asked >> uint(m + 2) & 1u) != 0u) {
-                float3 q = 0.0;
-                [ForceUnroll] for (int i = 0; i < kFolding; ++i)
-                    if (at[i].size > 0) q += squeezed(at[i], turns[i], m + 2);
-                c += narrowest(q);
-            }
-            for (int k = 0; k < 3 && m >= 0 && (folds >> uint(max(m, 0)) & 3u) != 0u; ++k) {
+        [ForceUnroll] for (int m = -2; m < kMoments - 2; ++m) {
+            const float c = room[(m + 2) >> 2][(m + 2) & 3];
+            for (int k = 0; k < 3 && m >= 0; ++k) {
                 const float w = float(k) / 3.0;
                 const float v = a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev))));
                 const float age = clock.x + (float(m) - 1.0 + w) * clock.y;
@@ -349,7 +312,7 @@ struct Folded {
 struct Water : ISurfaceMaterial {
     struct Params {
         Field2<float4> moved0, slopes0, moved1, slopes1, moved2, slopes2, moved3, slopes3, moved4, slopes4;
-        Tex2D past, possible, lace;
+        Tex2D past, lace;
         Sampler smooth;
         float2 turns[5];    // cosine and sine
         float lengths[5];   // 0: no such tile
@@ -408,7 +371,9 @@ struct Water : ISurfaceMaterial {
         o.fine += lostOf(p, i, log2(max(sqrt(length(r) * length(d)) * 512.0 / L, 1.0)));
         if (min(length(r), length(d)) > 0.2 * L) return;  // nothing is left of its waves
         const FieldCell cell = slopesOf(p, i).cell(at, r, d);
-        const float4 s = slopesOf(p, i).mean(cell, p.smooth), m = movedOf(p, i).mean(cell, p.smooth);
+        const float4 s = slopesOf(p, i).mean(cell, p.smooth);
+        float4 m = 0.0;
+        if (i < 2 || i == 4) m = movedOf(p, i).mean(cell, p.smooth);  // of short waves neither how high they are nor a squeeze aslant is seen
         o.up += back(s.xy, turn);
         o.lift += float3(back(m.xy, turn), m.z);
         const float c = turn.x, z = turn.y;
@@ -492,7 +457,7 @@ struct Water : ISurfaceMaterial {
         // With a form of the author's own under the waves, once more over the mesh's cell: what the mesh leans beyond that is the form's.
         const float2 across = p.shaped != 0 ? sheet.place(at.uv + float2(p.cells.x, 0.0)) - stands : right, on = p.shaped != 0 ? sheet.place(at.uv + float2(0.0, p.cells.y)) - stands : below;
         Seen seen = {}, mesh = {};
-        [ForceUnroll] for (int i = 0; i < 5; ++i)
+        for (int i = 0; i < 5; ++i)
             if (p.lengths[i] > 0.0) add(p, i, x, right, below, seen);
         for (int i = 0; i < 5 && p.shaped != 0; ++i)
             if (p.lengths[i] > 0.0) add(p, i, x, across, on, mesh);
@@ -524,7 +489,7 @@ struct Water : ISurfaceMaterial {
         o.covered = 0.0;
         if (p.foam.w > 0.0) {
             Folded f;
-            f.past = p.past; f.possible = p.possible; f.even = p.even; f.squeeze_lost = p.squeeze_lost; f.foam = p.foam; f.clock = p.clock;
+            f.past = p.past; f.even = p.even; f.squeeze_lost = p.squeeze_lost; f.foam = p.foam; f.clock = p.clock;
             f.lengths = float4(p.lengths[0], p.lengths[1], p.lengths[2], p.lengths[4]);
             f.turns = { p.turns[0], p.turns[1], p.turns[2], p.turns[4] };
             o.covered = f.at(x, max(narrow, 0.35 * wide));

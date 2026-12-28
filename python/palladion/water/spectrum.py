@@ -269,17 +269,13 @@ def figures(cs: list, lengths, chop: float, foamed: list, in_step: bool = False)
                 small=few, small_lost=[slope_lost(c, l, 8) for c, l in zip(few, lengths)])
 
 
-def squeezed(cs: list, lengths, turns, chop: float) -> np.ndarray:
-    """How narrow the water is drawn together at some tens of thousands of places of a sea, its narrowest way: 1 at rest, 0 where
-    it folds."""
+def squeezed(cs: list, lengths, chop: float) -> np.ndarray:
+    """How much room the water takes at some tens of thousands of places of a sea: 1 at rest, 0 where a wave that all others run
+    along with folds."""
     rng = np.random.default_rng(1)
-    q = np.zeros((3, 60000))
-    for c, length, a in zip(cs, lengths, turns):
+    room = np.ones(60000)
+    for c, length in zip(cs, lengths):
         n = len(c)
         (kx, ky), _ = lattice(n, length)
-        k = np.maximum(np.hypot(kx, ky), 1e-9)
-        at = rng.integers(0, n * n, q.shape[1])
-        xx, yy, xy = ((-chop * np.real(np.fft.ifft2(c * m / k)) * n * n).ravel()[at] for m in (kx * kx, ky * ky, kx * ky))
-        u, v = math.cos(a), math.sin(a)
-        q += np.array([u * u * xx + v * v * yy - 2 * u * v * xy, v * v * xx + u * u * yy + 2 * u * v * xy, u * v * (xx - yy) + (u * u - v * v) * xy])
-    return 1 + .5 * (q[0] + q[1]) - np.sqrt(.25 * (q[0] - q[1]) ** 2 + q[2] ** 2)
+        room -= (chop * np.real(np.fft.ifft2(c * np.hypot(kx, ky))) * n * n).ravel()[rng.integers(0, n * n, len(room))]
+    return room

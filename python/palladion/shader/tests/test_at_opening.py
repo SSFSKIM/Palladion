@@ -150,7 +150,7 @@ def check_foam(w):
                     and w.shader(n.Parent()).TypeName() == shader and (v := w.table(i, fb.ShaderValue)).Field() == name
                     and v.Element() == 0)
 
-    assert inputs(w, output(w, field(b"Cover", b"clock"), 0)) == {moment, "time"}
+    assert inputs(w, output(w, field(b"Water", b"clock"), 0)) == {moment, "time"}
     assert moment in inputs(w, output(w, field(b"Before", b"sets"), 1))
 
 

@@ -383,11 +383,10 @@ class Sea(SurfaceHandle):
         then = self._sets(ago)
         boxed = [story.once(("small", i, len(states)), lambda: _field(np.stack([f["small"][i] for f in told]))) for i in range(3)]
         fourth = story.once(("small asked", len(story.asked)), lambda: _field(np.stack([f["small"][0] for f in told_asked]))) if asked else boxed[0]
-        boxes = ShaderTexture(SHADERS, "Before", size=(W.SMALL * MOMENTS, W.SMALL * FOLDING), values=dict(
+        boxes = ShaderTexture(SHADERS, "Before", size=(W.SMALL * MOMENTS // 4, W.SMALL * FOLDING), values=dict(
             **{name: f.column("waves") for name, f in zip(("one", "two", "three", "four"), (*boxed, fourth))}, sets=filled(then[0]), asked=filled(then[1]),
             lengths=(*tiles.lengths[:3], asked[0] if asked else 0.0), every=every, depth=depth, chop=chop))
-        past = ShaderTexture(SHADERS, "BeforeCopies", size=(W.SMALL * MOMENTS, 2 * W.SMALL * FOLDING), boxes=boxes)
-        possible = ShaderTexture(SHADERS, "Possible", size=(W.SMALL, 2 * W.SMALL * FOLDING), past=past)
+        past = ShaderTexture(SHADERS, "BeforeCopies", size=(W.SMALL * MOMENTS // 4, 2 * W.SMALL * FOLDING), boxes=boxes)
         # The sheet.
         high = max(1.1 * 4 * math.sqrt(f["variance"]) for f in told)
         top = max([high, *(a.height * .8 for a in story.asked)])
@@ -412,8 +411,8 @@ class Sea(SurfaceHandle):
             slopes = [max(.5 * story.once(("waves of", s), s.waves).slopes - .5 * f["slopes"], .0012) for s, f in zip(states, told)]
             spare = kinds + [(0.0, 0.0)] * (5 - len(kinds))
             squeeze = np.stack([*(np.max([f["small_lost"][i] for f in told], axis=0) for i in range(3)),
-                                np.max([f["small_lost"][0] for f in told_asked], axis=0) if asked else np.zeros(8)]) * chop**2 / 2
-            self._look = look = ShaderMaterial(SHADERS, "Water" if given is None else "PaintedWater", smooth=ShaderSampler(wrap="repeat"), past=past, possible=possible, lace=story.once("lace", lambda: ShaderTexture(
+                                np.max([f["small_lost"][0] for f in told_asked], axis=0) if asked else np.zeros(8)]) * chop**2
+            self._look = look = ShaderMaterial(SHADERS, "Water" if given is None else "PaintedWater", smooth=ShaderSampler(wrap="repeat"), past=past, lace=story.once("lace", lambda: ShaderTexture(
                 SHADERS, "Lace", size=(2048, 2048), cells=8)), values=dict(
                 **{f"{name}{i}": fields[i if i < len(fields) else 0][j] for i in range(5) for j, name in enumerate(("moved", "slopes"))},
                 turns=[(math.cos(k[1]), math.sin(k[1])) for k in spare], lengths=[k[0] for k in spare],
@@ -493,7 +492,7 @@ def _fold(s: State, waves: list, tiles: W.Tiles, chop: float) -> tuple[float, fl
     cover = min(3.84e-6 * s.speed**3.41 * .6 * s.foam, .4)
     if cover <= 0:
         return -9.0, .02
-    narrow = W.squeezed(waves, tiles.lengths, tiles.turns, chop)
+    narrow = W.squeezed(waves, tiles.lengths, chop)
     return float(np.quantile(narrow, cover)), max(.3 * float(narrow.std()), 1e-3)
 
 
