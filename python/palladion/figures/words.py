@@ -212,7 +212,7 @@ class SolidControls(Controls):
     the face that this figure alone has. `has`: the face controls that its card gives a meaning, if not all: a pose that says another of them, or
     a shape made of others alone, shows nothing, and a warning says so. So it does where a pose speaks of a finger that isn't among `fingers`."""
 
-    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, fingers=CURLS, key_sides=("L", "R"), sees: bool = True, limbs: Mapping[str, bool] | None = None, heads=()):
+    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, fingers=CURLS, key_sides=("L", "R"), sees: bool = True, limbs: Mapping[str, bool] | None = None, heads=(), aloft: str | None = None):
         shapes = shapes or {}
         self.shapes = {"eyes": {**EYES, **shapes.get("eyes", {})}, "brows": {**BROWS, **shapes.get("brows", {})}, "mouth": {**MOUTHS, **shapes.get("mouth", {})}}
         eyes, brows = ({f"{s} {p}": tuple(self.shapes[p + "s"]) for s in SIDES} for p in ("eye", "brow"))
@@ -227,6 +227,7 @@ class SolidControls(Controls):
         if held:
             self.pairs["hands"] = self.hands
         self.sees = sees  # whether it has eyes and a head to look with
+        self.aloft = aloft  # what is answered to who seats one that never lands
         self.heads = tuple(heads)  # the places that go with its head, which that puts on things
         #: Limbs that are put somewhere.
         self.rests: tuple = ()  # what of its body can rest on a thing (`leaning.names`)
@@ -359,6 +360,8 @@ class SolidControls(Controls):
         v, out = self._wears(name, v)
         self._parts(name, v, ("turn", "nod", "tilt", "shift", "wears", *(("at", "by") if name == "hips" else ("at", "with", "by") if name == "head" else ())))
         out |= {(name, k): number(name, x) for k, x in v.items() if k in ("turn", "nod", "tilt")}
+        if name == "hips" and "at" in v and self.aloft:
+            raise ValueError(self.aloft)
         if "at" in v and v["at"] is None:  # it stands up, or the head is let go (`Figure.on_goals`)
             out[name, ("off",)] = 1.0
         elif name == "head" and any(k in v for k in ("at", "with", "by")):

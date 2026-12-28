@@ -1,3 +1,8 @@
+# The figure that this card goes with is a changed copy of "Rain", version 4: Rain Rig (CC) Blender Foundation | studio.blender.org,
+# by Blender Studio, https://studio.blender.org/characters/rain/v4/ . Licensed under Creative Commons Attribution 4.0
+# (https://creativecommons.org/licenses/by/4.0/), as it is and without warranties (section 5 of the licence).
+# Changed: read out of the .blend into Palladion's own files (rig, meshes, pictures of colour and roughness), mirrored halves made
+# whole, masked parts left out. This card is Palladion's.
 # Rain, version 4, by Blender Studio (studio.blender.org), CC BY 4.0. What her rig's own controls mean in the words of a pose.
 sides = ["L", "R"]
 face_middle = [0.0, -0.10, 1.475]

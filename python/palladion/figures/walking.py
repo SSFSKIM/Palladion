@@ -598,7 +598,7 @@ class Walk(Animation):
     _known = False
     _during = None, 0.0  # in which play of the script it is, and how many seconds after that begins
 
-    def __init__(self, figure, to=None, *, by: float | None = None, facing=None, through=(), before: float | None = None, mood="usual", push: float = 1.0, first: str | None = None, ground=None, flies: bool | None = None, lands: bool = True,
+    def __init__(self, figure, to=None, *, by: float | None = None, facing=None, through=(), before: float | None = None, mood="usual", push: float = 1.0, first: str | None = None, ground=None, flies: bool | None = None, lands: bool | None = None,
                  along=None, late: float = LATE, run_time=None, rate_func=linear, key: str | None = None, **gait):
         self._figure = f = figure._itself
         self._along, self._with = along, None
@@ -613,8 +613,11 @@ class Walk(Animation):
         through = tuple(through)  # what is read more than once
         waits = [w for w in f._walks if not w._known]
         stands = waits[-1].after if waits else f._stands_at()
-        self._air, self._lands = self._through_air(f, stands, to, through, ground, flies), lands
-        if not lands and not self._air:
+        only = going.never_lands(f.plain)
+        if only and (lands or flies is False):
+            raise ValueError(going.aloft_for_good(f.plain.name))
+        self._air, self._lands = self._through_air(f, stands, to, through, ground, flies), True if lands is None else lands
+        if not self._lands and not (self._air or only):
             raise ValueError("lands: only one that walks and flies goes on in the air at the end of its way, and this walk is on the ground")
         self._own = self._air or going.of_its_own(f.plain)
         ways, kind = (going.TRAVELS, going.Travel) if self._own else (PACES, Paces) if len(_pairs(f.plain.legs)) > 1 else (G.GAITS, G.Gait)
@@ -738,9 +741,9 @@ class Walk(Animation):
         level = self._level()
         ground = None if level is None else lambda x, y: (float(level(*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / float(np.linalg.norm(A[:, 0]))
         if self._own:
-            much, points = 1.0, own[np.unique(np.searchsorted(far, np.linspace(0, far[-1], max(math.ceil(far[-1] / leg / 2), 1) + 1)).clip(0, len(far) - 1))] + (*going.guide(F, going.says(F)), 0.0)
+            much, points = 1.0, own[np.unique(np.searchsorted(far, np.linspace(0, far[-1], max(math.ceil(far[-1] / leg / 2), 1) + 1)).clip(0, len(far) - 1))] + (*going.guide(F, going.says(F, self._air)), 0.0)
             for _ in range(3):
-                way = going.Way(F, points if not back else points[:1], -float(far[-1]) if back else None, [h.but(pace=much * h.pace) for h in self._how], ends=float(ends), ground=ground, was=self._was, back=path if back else None)
+                way = going.Way(F, points if not back else points[:1], -float(far[-1]) if back else None, [h.but(pace=much * h.pace) for h in self._how], ends=float(ends), ground=ground, was=self._was, air=self._air, lands=self._lands, back=path if back else None)
                 much *= way.seconds / (whole + self._behind)
             way.in_time(far[here], times)
         else:
