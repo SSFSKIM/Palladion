@@ -50,7 +50,6 @@ ONE = {
     "a beam along a way": (lambda: P.Extrusion(P.Square(.2), along=[(0, 0, 0), (1, 0, 0), (1, 2, 0)]), 3 * .04),
     "a ring along a circle": (lambda: P.Extrusion(P.Circle(.1), along=P.Circle(1)), 2 * math.pi**2 * .01),
     "a cone along a way": (lambda: P.Extrusion(P.Circle(.3), along=[(0, 0, 0), (0, 0, 1)], size=lambda s: 1 - s), math.pi * .03),
-    "a rounded cylinder": (lambda: P.Cylinder(.5, 1, bevel=.5), BALL * .125),
 }
 
 
@@ -127,7 +126,7 @@ def test_every_relief_leaves_a_body(kind):
 
 
 def test_wear_reads_edges_and_hollows():
-    m = P.Weathered(P.Union(P.Box(1, 1, .3, bevel=.02), P.Cylinder(.2, .5, bevel=.02).move_to((0, 0, .3))), "bronze")
+    m = P.Weathered(P.Union(P.Box(1, 1, .3, bevel=.02), P.Rounded(P.Cylinder(.2, .5), .02).move_to((0, 0, .3))), "bronze")
     p, _, _ = mesh(m)
     edge, hollow, open_ = np.asarray(m.node.colors).reshape(len(p), -1).T[:3]
     r = np.hypot(p[:, 0], p[:, 1])
@@ -173,24 +172,6 @@ def test_what_a_way_refuses():
         P.Extrusion(P.Circle(1), 2, along=[(0, 0, 0), (1, 0, 0)])
     with pytest.raises(DiagnosticError, match="go with along="):
         P.Extrusion(P.Circle(1), 2, size=.5)
-
-
-# -- rounded round things --------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("make", (lambda: P.Cylinder(.5, 1.2, bevel=.1), lambda: P.Cone(.5, 1, bevel=.04)))
-def test_a_bevel_of_a_round_thing_is_exact(make):
-    m = make()
-    p, _, _ = mesh(m)
-    assert max(abs(float(m._deep(*q))) for q in p[::37].tolist()) < 1e-12
-    assert open_edges(m) == 0 and turned_over(m) == 0
-    low, high = p.min(0), p.max(0)
-    assert np.allclose((m.get_width(), m.get_height()), (high - low)[:2], atol=2e-3)
-
-
-def test_a_bevel_too_large():
-    with pytest.raises(DiagnosticError, match="at most"):
-        P.Cylinder(.5, .3, bevel=.2)
-    with pytest.raises(DiagnosticError, match="at most"):
-        P.Cone(.5, 1, bevel=.4)
 
 
 # -- noise -----------------------------------------------------------------------------------------------------------------------

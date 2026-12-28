@@ -137,7 +137,7 @@ class Intersection(_Modelled):
 
 class Rounded(_Modelled):
     """`P.Rounded(solid, radius)`: the solid, or a group of them as one, with its outer edges and corners rounded, as a cast, a
-    pebble or a used thing has them; no made thing has none. A `Box`, a `Cylinder` and an `Extrusion` have a `bevel=` of their own,
+    pebble or a used thing has them; no made thing has none. A `Box` and an `Extrusion` have a `bevel=` of their own,
     which is exact and costs less. `finest=` is the size in metres of the finest thing that the mesh shows."""
 
     def __init__(self, solid, radius: float, *, finest: float | None = None, **look):

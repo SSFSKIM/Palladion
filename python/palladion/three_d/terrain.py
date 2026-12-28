@@ -203,7 +203,7 @@ class Terrain(Mesh):
     an array of heights, its first row the front.
 
     `land(x, y)` is how high it lies at a place, `land.point_at(x, y)` that point, of numbers or of arrays, where a thing stands:
-    `tree.move_to(land.point_at(20, -5), aligned_edge=P.IN)`; `P.Rows.on(land, ...)` strews many over it.
+    `tree.move_to(land.point_at(20, -5), aligned_edge=P.IN)`, or many by `P.Copies(tree, P.Rows(place=land.point_at(xs, ys)))`.
     What lies on it follows how steep it is, how high, and where water ran: its rock, scree, soil, grass and snow are the fields of its `material`
     (`land.material.animate.set(snow=.3)`), and `color=` or a `material=` of your own replaces them all. `finest` is the size of a cell in metres,
     without it a five hundredth of the longer side; the stones in the foreground are not in it: strew some."""

@@ -41,7 +41,7 @@ hut.move_to(hills.point_at(20, -40), aligned_edge=P.IN)                 # hills(
 ```
 
 - **`P.Union`, `P.Difference`, `P.Intersection`** are the words for flat shapes already, `inner_radius` among them, and mean the same of solids. What they are given decides. `bevel=` rounds the edge that the cut makes, as it rounds a box's.
-- **`P.Rounded(solid, radius)`** rounds all outer edges of any closed solid, a model's too. `bevel=` comes to `Cylinder` and `Cone`, exact and cheap.
+- **`P.Rounded(solid, radius)`** rounds all outer edges of any closed solid, a model's too. `bevel=` on a `Cylinder` and a `Cone`, exact and cheap, is on `c5/solid-figures`, as is `P.Rows.on`.
 - **What goes in** is taken as it stands on that line, isn't drawn unless it is added, and may change later without effect. One that follows a value or bends is refused by name. `cut_by` is the other cut: live, sharp, and moving as the scene plays.
 - **Colours:** a union keeps on each part the colour of the solid it came from, gone over into one another as the seam does; where something was cut out one sees the `inside=` of what it was cut from. What is stated on the result wins. Gloss and metal are one for the whole, the first solid's: a mesh has one of each.
 - **`P.Terrain`** is asked like a field, `hills(x, y)`, and things are strewn on it by `P.Rows.on`.
