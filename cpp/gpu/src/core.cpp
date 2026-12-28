@@ -9956,8 +9956,8 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
         if (std::FILE* f = plog::file()) {
             const uint64_t t1 = plog::now();
             const TextureFootprint fp = c.kind == SlotKind::Texture ? backend_->footprint(c.texture) : TextureFootprint{a.bytes, 256};
-            std::fprintf(f, "M,%llu,%llu,%llu,%s,%llu,%llu,%llu,%u,%u,%d,%u,%llu,%llu,%zu,%s|%s\n", (unsigned long long)a.id, (unsigned long long)plog::frames.load(), (unsigned long long)t1, c.kind == SlotKind::Texture ? "tex" : c.kind == SlotKind::Bytes ? "buf" : "as",
-                         (unsigned long long)(c.kind == SlotKind::Texture ? textureBytes(c.texture) : c.bytes), (unsigned long long)fp.bytes, (unsigned long long)fp.align, c.texture.width, c.texture.height, int(c.texture.format), c.texture.usage, (unsigned long long)(t1 - t0), (unsigned long long)plog::memNs, p->comps_.size(), p->label_.c_str(), c.label.c_str());
+            std::fprintf(f, "M,%llu,%llu,%llu,%s,%llu,%llu,%llu,%u,%u,%d,%u,%llu,%llu,%zu,wants%d %s|%s\n", (unsigned long long)a.id, (unsigned long long)plog::frames.load(), (unsigned long long)t1, c.kind == SlotKind::Texture ? "tex" : c.kind == SlotKind::Bytes ? "buf" : "as",
+                         (unsigned long long)(c.kind == SlotKind::Texture ? textureBytes(c.texture) : c.bytes), (unsigned long long)fp.bytes, (unsigned long long)fp.align, c.texture.width, c.texture.height, int(c.texture.format), c.texture.usage, (unsigned long long)(t1 - t0), (unsigned long long)plog::memNs, p->comps_.size(), c.kind == SlotKind::Texture ? plog::wants : 0, p->label_.c_str(), c.label.c_str());
         }
         made.push_back(a);
     }

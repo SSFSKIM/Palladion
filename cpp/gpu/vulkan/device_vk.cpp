@@ -2275,8 +2275,10 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
     const VkImageCreateInfo ci = imageInfo(placedDesc(d));
     VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
     q.pCreateInfo = &ci;
-    VkMemoryRequirements2 r{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    VkMemoryDedicatedRequirements alone{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    VkMemoryRequirements2 r{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &alone};
     vkGetDeviceImageMemoryRequirements(dev, &q, &r);
+    plog::wants = alone.requiresDedicatedAllocation ? 2 : alone.prefersDedicatedAllocation ? 1 : 0;
     return {r.memoryRequirements.size, r.memoryRequirements.alignment};
 }
 

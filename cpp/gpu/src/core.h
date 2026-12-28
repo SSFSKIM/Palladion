@@ -34,6 +34,7 @@ inline std::FILE* file() {
     return f;
 }
 inline std::atomic<uint64_t> frames{0};
+inline thread_local int wants = 0;  // 1: the driver prefers memory of its own for the texture last asked about, 2: requires
 inline thread_local uint64_t memNs = 0;  // in the driver's memory calls on this thread
 inline uint64_t now() { return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 struct Timed { uint64_t t = now(); ~Timed() { memNs += now() - t; } };
