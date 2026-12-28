@@ -4284,7 +4284,7 @@ TEST(Beside, WhatAPackageHadMadeIsThereWhenItIsOpenedAgain) {
     const auto registry = more.freeze();
     const auto set = Pipelines::begin(*registry, device, plain.get(), &e, 1);
     EXPECT_TRUE(set) << e;
-    const auto* const of = set->of(*registry->fused_forms().at(0));
+    const auto* const of = set->of("", "t.fuse.offset_tint");
     EXPECT_EQ(set->await(*of), "");
     std::vector<gpu::Pipeline*> now = *of;
     EXPECT_TRUE(Pipelines::fill(now));
