@@ -143,13 +143,12 @@ struct Before : IDataPasses {
 // How much a squeeze narrows the water across the way in which it does so most; of several together it is no less than their sum.
 float narrowest(float3 q) { return 0.5 * (q.x + q.y) - sqrt(0.25 * (q.x - q.y) * (q.x - q.y) + q.z * q.z); }
 // The boxes with their smaller copies: level l of all of them in rows of their own below, each half as large. The fourth number
-// is a place's narrowest; in the newest moment's box the least of it that the place and the next ones had at any moment, by
-// which most of the sea is seen to have no foam at one glance.
+// is a place's narrowest.
 struct BeforeCopies : IDataPasses {
     struct Params { Tex2D boxes; };
     typealias Texel = float4;
     static int top(int l, int whole) { return 2 * whole - (2 * whole >> l); }
-    static int passes(Params p, int2 extent) { return 8; }
+    static int passes(Params p, int2 extent) { return 7; }
     static float4 eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float4> before, uint seed) {
         const int2 q = int2(xy);
         const int l = pass.index, whole = int(extent.y) / 2;
@@ -157,21 +156,31 @@ struct BeforeCopies : IDataPasses {
             const float3 s = q.y < whole ? p.boxes.Load(int3(q, 0)).xyz : float3(0.0);
             return float4(s, narrowest(s));
         }
-        if (pass.last) {
-            int of = 0;
-            while (of < 6 && q.y >= top(of + 1, whole)) ++of;
-            const int size = kBox >> of, begins = top(of, whole);
-            float4 o = before.load(q);
-            if (q.x >= size || q.y >= begins + (whole >> of)) return o;
-            const int2 corner = int2(0, begins + (q.y - begins) / size * size), at = q - corner;
-            for (int k = 0; k < 4 * kMoments; ++k) o.w = min(o.w, before.load(corner + int2((k >> 2) * size, 0) + ((at + int2(k & 1, k >> 1 & 1)) & (size - 1))).w);
-            return o;
-        }
         const int2 t = q - int2(0, top(l, whole));
         if (t.y < 0 || t.y >= (whole >> l) || t.x >= (int(extent.x) >> l)) return before.load(q);
         const int2 up = int2(0, top(l - 1, whole)) + 2 * t;
         const float3 s = 0.25 * (before.load(up) + before.load(up + int2(1, 0)) + before.load(up + int2(0, 1)) + before.load(up + 1)).xyz;
         return float4(s, narrowest(s));
+    }
+};
+
+// Where foam can lie at all, by which most of the sea is seen to have none at one glance: of the first box of each tile and copy,
+// the narrowest that a place and the next ones were at the first four moments, the second four, and so on.
+struct Possible : IDataTexel {
+    struct Params { Tex2D past; };
+    typealias Texel = float4;
+    static float4 eval(Params p, uint2 xy, uint2 extent, uint seed) {
+        const int2 q = int2(xy);
+        const int whole = int(extent.y) / 2;
+        int l = 0;
+        for (int k = 1; k < 7; ++k) if (q.y >= BeforeCopies.top(k, whole)) l = k;
+        const int size = kBox >> l, begins = BeforeCopies.top(l, whole);
+        if (q.x >= size || q.y >= begins + (whole >> l)) return 0.0;
+        const int2 corner = int2(0, begins + (q.y - begins) / size * size), at = q - corner;
+        float4 o = 9.0;
+        for (int m = 0; m < kMoments; ++m)
+            for (int k = 0; k < 4; ++k) o[m >> 2] = min(o[m >> 2], p.past.Load(int3(corner + int2(m * size, 0) + ((at + int2(k & 1, k >> 1)) & (size - 1)), 0)).w);
+        return o;
     }
 };
 
@@ -227,16 +236,10 @@ struct Sheet {
     float4 rows;     // the picture's height of the first row and of the last; how much flatter the last is seen; how far the sheet reaches past the picture
     float4 within;   // the middle and half the size of the water; a size of 0 is an open sea
     float2 turn;     // that rectangle's own x
-    // How far up the picture a row lies, of what the sheet takes of it, and the row that lies there: they are the denser the further.
-    float upOf(float v) {
-        const float r = 1.0 + (sqrt(sqrt(max(rows.z, 0.0))) - 1.0) * v;
-        return 1.0 - rows.z < 1e-3 ? v : (1.0 - r * r * r * r) / (1.0 - rows.z);
-    }
-    float rowAt(float up) {
-        return 1.0 - rows.z < 1e-3 ? up : (1.0 - sqrt(sqrt(max(1.0 - up * (1.0 - rows.z), 0.0)))) / (1.0 - sqrt(sqrt(max(rows.z, 0.0))));
-    }
     float2 place(float2 uv) {
-        const float b = lerp(rows.x, rows.y, upOf(uv.y)), down = max(looks.x - b * looks.y, 1e-7);
+        const float r = 1.0 + (sqrt(sqrt(max(rows.z, 0.0))) - 1.0) * uv.y;
+        const float share = 1.0 - rows.z < 1e-3 ? uv.y : (1.0 - r * r * r * r) / (1.0 - rows.z);
+        const float b = lerp(rows.x, rows.y, share), down = max(looks.x - b * looks.y, 1e-7);
         const float before = 1.0 - uv.y;
         const float far = looks.w * (looks.y + b * looks.x) / down - rows.w * before * before * before * before;
         const float aside = (2.0 * uv.x - 1.0) * (looks.z * looks.w / down + rows.w);
@@ -245,20 +248,13 @@ struct Sheet {
         const float2 own = into(x - within.xy, turn);
         return within.xy + back(clamp(own, -within.zw, within.zw), turn);
     }
-    // The place at (across, up the picture), and how wide a cell of `one` is there.
-    float2 cell(float2 at, float2 one, out float width) {
-        const float v = rowAt(at.y);
-        const float2 x = place(float2(at.x, v));
-        width = widthOf(length(place(float2(at.x + one.x, v)) - x), length(place(float2(at.x, rowAt(at.y - one.y))) - x));
-        return x;
-    }
 };
 
 // ---- Where foam lies -------------------------------------------------------------------------------------------------
 
 // What folded, as the shaders that ask are given it.
 struct Folded {
-    Tex2D past;             // BeforeCopies
+    Tex2D past, possible;   // BeforeCopies and Possible
     Sampler even;
     float2 turns[4];        // of the four tiles that fold
     float4 lengths;
@@ -266,28 +262,35 @@ struct Folded {
     float4 foam;            // where it begins, how soft, how long it stays (s), the size of its cells (m)
     float2 clock;           // seconds since the newest moment, seconds between two
 
-    // The squeeze a number of moments ago, over a place `width` wide; -1: in the fourth number no more than what it was at the
-    // narrowest at any of them.
-    float4 squeezed(float2 x, int ago, float width) {
-        float4 q = 0.0;
+    // Of tile i, over a place `width` wide: which copy, how large it is, and where the place lies in it; false where nothing is left.
+    bool place(int i, float2 x, float width, out int size, out int row, out float2 g) {
+        const float L = lengths[i];
+        size = 1; row = 0; g = 0.0;
+        if (L <= 0.0 || width > L * 0.25) return false;
+        const int level = clamp(int(log2(max(width * float(kBox) / L, 1.0)) + 0.5), 0, 6);
+        size = kBox >> level;
+        row = BeforeCopies.top(level, kFolding * kBox) + i * size;
+        g = frac(into(x, turns[i]) / L) * float(size) - 0.5 + 0.5 / float(1 << level);
+        return true;
+    }
+    // The squeeze a number of moments ago.
+    float3 squeezed(float2 x, int ago, float width) {
+        float3 q = 0.0;
         for (int i = 0; i < kFolding; ++i) {
-            const float L = lengths[i];
-            if (L <= 0.0 || width > L * 0.25) continue;
-            const float2 turn = turns[i];
-            const int level = clamp(int(log2(max(width * float(kBox) / L, 1.0)) + 0.5), 0, 6), size = kBox >> level;
-            const float2 g = frac(into(x, turn) / L) * float(size) - 0.5 + 0.5 / float(1 << level), w = frac(g);
-            const int2 b = int2(floor(g)), corner = int2(max(ago, 0) * size, BeforeCopies.top(level, kFolding * kBox) + i * size);
+            int size, row;
+            float2 g;
+            if (!place(i, x, width, size, row, g)) continue;
+            const int2 b = int2(floor(g)), corner = int2(ago * size, row);
             const int m = size - 1;
-            if (ago < 0) {
-                q.w += past.Load(int3(corner + (b & m), 0)).w;
-                continue;
+            float3 s;
+            if (all(b >= 0) && all(b < m)) s = past.SampleLevel(even, (float2(corner) + g + 0.5) / float2(kBox * int2(kMoments, 2 * kFolding)), 0.0).xyz;
+            else {  // across a box's edge
+                const float2 w = g - float2(b);
+                s = lerp(lerp(past.Load(int3(corner + (b & m), 0)), past.Load(int3(corner + ((b + int2(1, 0)) & m), 0)), w.x),
+                         lerp(past.Load(int3(corner + ((b + int2(0, 1)) & m), 0)), past.Load(int3(corner + ((b + 1) & m), 0)), w.x), w.y).xyz;
             }
-            float4 s;
-            if (all(b >= 0) && all(b < m)) s = past.SampleLevel(even, (float2(corner) + g + 0.5) / float2(kBox * int2(kMoments, 2 * kFolding)), 0.0);
-            else s = lerp(lerp(past.Load(int3(corner + (b & m), 0)), past.Load(int3(corner + ((b + int2(1, 0)) & m), 0)), w.x),  // across a box's edge
-                          lerp(past.Load(int3(corner + ((b + int2(0, 1)) & m), 0)), past.Load(int3(corner + ((b + 1) & m), 0)), w.x), w.y);
-            const float c = turn.x, z = turn.y;
-            q.xyz += float3(c * c * s.x + z * z * s.y - 2.0 * c * z * s.z, z * z * s.x + c * c * s.y + 2.0 * c * z * s.z, c * z * (s.x - s.y) + (c * c - z * z) * s.z);
+            const float c = turns[i].x, z = turns[i].y;
+            q += float3(c * c * s.x + z * z * s.y - 2.0 * c * z * s.z, z * z * s.x + c * c * s.y + 2.0 * c * z * s.z, c * z * (s.x - s.y) + (c * c - z * z) * s.z);
         }
         return q;
     }
@@ -304,14 +307,24 @@ struct Folded {
             lost += lerp(squeeze_lost[a][i], squeeze_lost[a + 1][i], level - float(a));
         }
         const float soft = sqrt(foam.y * foam.y + lost) * 1.6;
-        // It has not folded at all: between two moments the curve below goes under both by up to a ninth of what the four about
-        // them differ by, for which there is room up to a stretch of twice the narrowest squeeze.
-        if (1.0 + 1.35 * squeezed(x, -1, width).w >= foam.x + soft) return 0.0;
+        // Which moments it can have folded at. Between two of them the curve below goes under both by up to a ninth of what the
+        // four about them differ by, for which there is room up to a stretch of twice the narrowest squeeze.
+        float4 least = 0.0;
+        for (int i = 0; i < kFolding; ++i) {
+            int size, row;
+            float2 g;
+            if (place(i, x, width, size, row, g)) least += possible.Load(int3(int2(0, row) + (int2(floor(g)) & (size - 1)), 0));
+        }
+        uint folds = 0u;
+        for (int i = 0; i < 4; ++i)
+            if (1.0 + 1.35 * least[i] < foam.x + soft) folds |= 15u << uint(4 * i);
+        if (folds == 0u) return 0.0;
+        const uint asked = folds | folds << 1u | folds << 2u | folds >> 1u | folds >> 2u;  // what the curve at such a moment goes by
         float prev = 0.0, a = 0.0, b = 0.0;
         float2 all = 0.0;
         for (int m = -2; m < kMoments - 2; ++m) {
-            const float c = 1.0 + narrowest(squeezed(x, m + 2, width).xyz);
-            for (int k = 0; k < 3 && m >= 0; ++k) {
+            const float c = (asked >> uint(m + 2) & 1u) != 0u ? 1.0 + narrowest(squeezed(x, m + 2, width)) : 1.0;
+            for (int k = 0; k < 3 && m >= 0 && (folds >> uint(max(m, 0)) & 3u) != 0u; ++k) {
                 const float w = float(k) / 3.0;
                 const float v = a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev))));
                 const float age = clock.x + (float(m) - 1.0 + w) * clock.y;
@@ -326,48 +339,13 @@ struct Folded {
         return saturate(all);
     }
 };
-static const float2 kCover = float2(1152.0, 768.0);  // as sea.py has it
-static const int kAsks = 2;  // 0: Cover alone; 1: each pixel for itself; 2: the one or the other
-static const float kOfTexel = 0.6;  // about a pixel's share of a place of Cover in a picture of 1080 rows
-float widthOf(float right, float below) { return max(min(right, below), 0.35 * max(right, below)); }
-
-// How much foam covers a place of the sheet, and how young it is. It is smooth beside a pixel, the threads that it is drawn as
-// are not: so it is worked out once for some pixels, over the sheet, by columns and rows that are even in the picture. A
-// slope that faces the eye takes more pixels than the sheet does lying flat: there a pixel asks for itself (Water.here).
-struct Cover : IDataTexel {
-    struct Params {
-        Tex2D past;
-        Sampler even;
-        float2 turns[4];
-        float4 lengths;
-        float4 squeeze_lost[8];
-        float4 foam;
-        float2 clock;
-        float2 adrift;
-        float2 foot, ahead;
-        float4 looks, rows, within;
-        float2 within_turn;
-    };
-    typealias Texel = float2;
-    static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) {
-        if (p.foam.w <= 0.0) return 0.0;
-        Sheet sheet;
-        sheet.foot = p.foot; sheet.ahead = p.ahead; sheet.looks = p.looks; sheet.rows = p.rows; sheet.within = p.within; sheet.turn = p.within_turn;
-        const float2 one = 1.0 / float2(extent), at = (float2(xy) + 0.5) * one;
-        float width;
-        const float2 x = sheet.cell(at, one, width);
-        Folded f;
-        f.past = p.past; f.even = p.even; f.turns = p.turns; f.lengths = p.lengths; f.squeeze_lost = p.squeeze_lost; f.foam = p.foam; f.clock = p.clock;
-        return f.at(x - p.adrift, kOfTexel * width);
-    }
-};
 
 // ---- What it looks like ----------------------------------------------------------------------------------------------
 
 struct Water : ISurfaceMaterial {
     struct Params {
         Field2<float4> moved0, slopes0, moved1, slopes1, moved2, slopes2, moved3, slopes3, moved4, slopes4;
-        Tex2D cover, past, lace;
+        Tex2D past, possible, lace;
         Sampler smooth;
         float2 turns[5];    // cosine and sine
         float lengths[5];   // 0: no such tile
@@ -424,9 +402,11 @@ struct Water : ISurfaceMaterial {
         const float L = p.lengths[i];
         const float2 turn = p.turns[i], at = into(x, turn), r = into(right, turn), d = into(below, turn);
         o.fine += lostOf(p, i, log2(max(sqrt(length(r) * length(d)) * 512.0 / L, 1.0)));
-        if (min(length(r), length(d)) > 0.4 * L) return;  // nothing is left of its waves
+        if (min(length(r), length(d)) > 0.2 * L) return;  // nothing is left of its waves
         const FieldCell cell = slopesOf(p, i).cell(at, r, d);
-        const float4 s = slopesOf(p, i).mean(cell, p.smooth), m = movedOf(p, i).mean(cell, p.smooth);
+        const float4 s = slopesOf(p, i).mean(cell, p.smooth);
+        float4 m = 0.0;
+        if (i < 2 || i == 4) m = movedOf(p, i).mean(cell, p.smooth);  // of short waves neither how high they are nor a squeeze aslant is seen
         o.up += back(s.xy, turn);
         o.lift += float3(back(m.xy, turn), m.z);
         const float c = turn.x, z = turn.y;
@@ -546,18 +526,11 @@ struct Water : ISurfaceMaterial {
         o.foam = 0.0;
         o.covered = 0.0;
         if (p.foam.w > 0.0) {
-            const float2 seen_at = float2(at.uv.x, sheet.upOf(at.uv.y));
-            const float width = widthOf(length(right), length(below));
-            float cell = 0.0;
-            if (kAsks == 2) sheet.cell(seen_at, 1.0 / kCover, cell);
-            if (kAsks == 0 || (kAsks == 2 && width >= 0.7 * kOfTexel * cell)) o.covered = p.cover.SampleLevel(p.even, seen_at, 0.0).xy;
-            else {
-                Folded f;
-                f.past = p.past; f.even = p.even; f.squeeze_lost = p.squeeze_lost; f.foam = p.foam; f.clock = p.clock;
-                f.lengths = float4(p.lengths[0], p.lengths[1], p.lengths[2], p.lengths[4]);
-                f.turns = { p.turns[0], p.turns[1], p.turns[2], p.turns[4] };
-                o.covered = f.at(x, width);
-            }
+            Folded f;
+            f.past = p.past; f.possible = p.possible; f.even = p.even; f.squeeze_lost = p.squeeze_lost; f.foam = p.foam; f.clock = p.clock;
+            f.lengths = float4(p.lengths[0], p.lengths[1], p.lengths[2], p.lengths[4]);
+            f.turns = { p.turns[0], p.turns[1], p.turns[2], p.turns[4] };
+            o.covered = f.at(x, max(narrow, 0.35 * wide));
         }
         const float2 q = float2(dot(x, p.wind), dot(x, float2(-p.wind.y, p.wind.x)));
         const float texel = p.foam.w * 8.0 / 2048.0;

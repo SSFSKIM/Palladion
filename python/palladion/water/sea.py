@@ -45,7 +45,6 @@ SETS, MOMENTS, FOLDING = 6, 16, 4  # as water.slang has them
 EARTH = 6.371e6
 SHEET = (900, 1200)  # columns and rows of the sheet
 PAST_PICTURE = 1.12  # how much further than the picture it reaches
-COVER = (1152, 768)  # places of the sheet at which it is found how much foam lies there
 TAKES = (.30, .055, .045)  # of red, green and blue, what a metre of clear sea water takes away, its bubbles and motes among it
 START = 100.0  # seconds: the sea has been going for a while when a film begins
 _ALL: weakref.WeakSet = weakref.WeakSet()
@@ -388,6 +387,7 @@ class Sea(SurfaceHandle):
             **{name: f.column("waves") for name, f in zip(("one", "two", "three", "four"), (*boxed, fourth))}, sets=filled(then[0]), asked=filled(then[1]),
             lengths=(*tiles.lengths[:3], asked[0] if asked else 0.0), every=every, depth=depth, chop=chop))
         past = ShaderTexture(SHADERS, "BeforeCopies", size=(W.SMALL * MOMENTS, 2 * W.SMALL * FOLDING), boxes=boxes)
+        possible = ShaderTexture(SHADERS, "Possible", size=(W.SMALL, 2 * W.SMALL * FOLDING), past=past)
         # The sheet.
         high = max(1.1 * 4 * math.sqrt(f["variance"]) for f in told)
         top = max([high, *(a.height * .8 for a in story.asked)])
@@ -413,21 +413,18 @@ class Sea(SurfaceHandle):
             spare = kinds + [(0.0, 0.0)] * (5 - len(kinds))
             squeeze = np.stack([*(np.max([f["small_lost"][i] for f in told], axis=0) for i in range(3)),
                                 np.max([f["small_lost"][0] for f in told_asked], axis=0) if asked else np.zeros(8)]) * chop**2 / 2
-            foam = (mixed([b[0] for b in begins]), mixed([b[1] for b in begins]), 5.0, mixed([float(np.clip(.1 * math.sqrt(p), .12, 1.6)) for p in peaks]))
-            adrift, fold = tuple(v * X.time() for v in self._current), [*spare[:3], spare[4]]
-            folded = dict(squeeze_lost=[tuple(map(float, r)) for r in squeeze.T], foam=foam, clock=(t - moment * every, every), adrift=adrift, **lay)
-            cover = ShaderTexture(SHADERS, "Cover", size=COVER, past=past, even=ShaderSampler(), values=dict(
-                turns=[(math.cos(k[1]), math.sin(k[1])) for k in fold], lengths=tuple(k[0] for k in fold), **folded))
-            self._look = look = ShaderMaterial(SHADERS, "Water" if given is None else "PaintedWater", smooth=ShaderSampler(wrap="repeat"), cover=cover, past=past, lace=story.once("lace", lambda: ShaderTexture(
+            self._look = look = ShaderMaterial(SHADERS, "Water" if given is None else "PaintedWater", smooth=ShaderSampler(wrap="repeat"), past=past, possible=possible, lace=story.once("lace", lambda: ShaderTexture(
                 SHADERS, "Lace", size=(2048, 2048), cells=8)), values=dict(
                 **{f"{name}{i}": fields[i if i < len(fields) else 0][j] for i in range(5) for j, name in enumerate(("moved", "slopes"))},
                 turns=[(math.cos(k[1]), math.sin(k[1])) for k in spare], lengths=[k[0] for k in spare],
                 slope_lost=[tuple(map(float, r)) for r in lost.reshape(-1, 4)],
+                squeeze_lost=[tuple(map(float, r)) for r in squeeze.T], adrift=tuple(v * X.time() for v in self._current),
                 rain=(self._rain, X.time()), **self._bed(),
                 under=mixed(slopes), body=tuple(self.node.read("base_color", k) for k in range(3)), through="#2f8f86", sun=sun[0], sun_light=sun[1], top=top,
-                wind=(mixed([math.cos(a) for a in ways]), mixed([math.sin(a) for a in ways])),
+                foam=(mixed([b[0] for b in begins]), mixed([b[1] for b in begins]), 5.0, mixed([float(np.clip(.1 * math.sqrt(p), .12, 1.6)) for p in peaks])),
+                clock=(t - moment * every, every), wind=(mixed([math.cos(a) for a in ways]), mixed([math.sin(a) for a in ways])),
                 streaks=mixed([float(np.clip((s.speed - 9) / 11, 0, 1)) * min(s.foam, 1.0) for s in states]), shaped=self._shape_by is not None,
-                cells=(1.0 / nu, 1.0 / nv), **_inks(given), **folded))
+                cells=(1.0 / nu, 1.0 / nv), **_inks(given), **lay))
         self.__dict__["report"] = (f"peak {np.round(peaks, 1)} m, tiles {np.round([k[0] for k in kinds], 2)}, top {top:.2f} m, every {every:.2f} s, "
                                    f"fold {np.round(begins, 3).tolist()}")
         return trace(surface, 2), (self.node.shader if given is not None and not isinstance(given, PaintedMaterial) else look.node)
