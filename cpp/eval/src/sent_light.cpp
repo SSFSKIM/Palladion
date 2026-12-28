@@ -308,7 +308,7 @@ struct HashOnce {
 struct Carried {
   V3 mid;
   std::array<V3, 3> half{};  // from the middle to a face, along each of its own axes
-  float shows = 1;           // how much of it is there where all of that is, 0 to 1
+  float shows = 1;           // what its opacity is times that of what carries it
   static Carried of(const Bounds& box, const Mat4& to, float shows) {
     Carried out{.shows = shows};
     std::array<double, 3> mid{to[12], to[13], to[14]};
@@ -381,7 +381,9 @@ class Gatherer {
     const std::size_t kStretch = cuts ? std::max<std::size_t>(32, (many + threads_ - 1) / threads_) : 32;
     Gatherer about(*this, Watching{});
     const EvaluatedScene start = about.stands(cuts);
-    const std::vector<char> asked = cuts ? about.stood_by() : steps_of(followed());
+    std::vector<char> asked = about.stood_by();
+    if (const std::vector<char> all = cuts ? std::vector<char>{} : steps_of(followed()); !cuts)
+      for (std::size_t s = 0; s < all.size(); ++s) asked[s] |= all[s];
     // Their values, but for shapes, many frames at a time.
     std::vector<std::uint64_t> together(asked.size(), 0);
     for (const std::uint32_t s : e_.static_plan.maybe) together[s] = asked[s] && e_.order[s].kind == EvalStep::Kind::Property;
@@ -765,7 +767,7 @@ class Gatherer {
     struct One {
       std::array<V3, 3> turn;  // columns, from the node's units into the world's
       V3 at;
-      float shows = 0;  // how much of it is there, 0 to 1
+      float shows = 0;  // its opacity, or 0 where it isn't visible
       Carried bent;     // the body itself, where bones carry it
       bool operator==(const One&) const = default;
     };
@@ -783,7 +785,7 @@ class Gatherer {
       Stood::One one;
       for (std::size_t c = 0; c < 3; ++c) one.turn[c] = {float(m[4 * c]), float(m[4 * c + 1]), float(m[4 * c + 2])};
       one.at = {float(m[12] - origin_[0]), float(m[13] - origin_[1]), float(m[14] - origin_[2])};
-      one.shows = n.visible ? std::clamp(float(n.opacity), 0.f, 1.f) : 0.f;
+      one.shows = n.visible ? float(n.opacity) : 0.f;
       if (l.bones && n.local_bounds.empty()) one.shows = 0;
       else if (l.bones) one.bent = Carried::of(n.local_bounds, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, 1);
       out.leads.push_back(one);
@@ -809,7 +811,7 @@ class Gatherer {
         const V3 w = by(one, half);
         wide = wide + V3{std::fabs(w.x), std::fabs(w.y), std::fabs(w.z)};
       }
-      const Seen out{by(one, c.mid) + one.at, 2 * size(wide), one.shows * c.shows};
+      const Seen out{by(one, c.mid) + one.at, 2 * size(wide), std::clamp(one.shows * c.shows, 0.f, 1.f)};
       return finite(out.at) && std::isfinite(out.size) ? out : Seen{};
     };
     const auto way = [&](const Seen& x, const Seen& y) { return x.shows > 0 && y.shows > 0 ? size(y.at - x.at) + std::fabs(y.size - x.size) : 0; };
