@@ -126,14 +126,13 @@ BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<c
   lay(joined, g, beside, frame);
   BuildResult out;
   out.graph = joined.done();
-  if (ir::self_check()) {
-    GraphBuilder b(registry);
-    lay(b, g, beside, frame);
-    BuildResult built = b.build();
-    if (!built.graph) return built;
-    if (const char* what = differs(*out.graph, *built.graph))
-      throw std::logic_error(std::string("a frame's graph with those beside it is not what a builder makes: ") + what);
-  }
+  if (out.graph && !ir::self_check()) return out;
+  GraphBuilder b(registry);
+  lay(b, g, beside, frame);
+  BuildResult built = b.build();
+  if (!out.graph) return built;  // or why there is none
+  if (const char* what = built.graph ? differs(*out.graph, *built.graph) : "a builder refuses it")
+    throw std::logic_error(std::string("a frame's graph with those beside it is not what a builder makes: ") + what);
   return out;
 }
 
