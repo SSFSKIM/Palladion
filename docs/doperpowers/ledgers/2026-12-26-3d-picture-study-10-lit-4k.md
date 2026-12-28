@@ -387,9 +387,73 @@ About 1.7 of classroom's 4.2 ms at 4K is another pass that the first run had slo
 
 **A second of a slow camera,** frames 200 to 224 at 1080p, against the loop over all places: `classroom` is off by .42 to .43 codes (rms) at every frame, `gearbox` by .15, one or two codes over whole walls. From a frame to the next that difference changes by .13 and .025 codes over blocks of 8 x 8 pixels, so nothing swims. Single blocks change by up to 4 codes. The one of 7, in `gearbox` 203, is a dark line of contact a pixel wide that is broken in either picture, at another pixel in each. Films without such light are the same bytes.
 
-## 14. Next
+## 14. Where 4K stands
 
-1. The look-up along the motion in `hub_gear` 1680 (21 of a frame's 44 ms at 4K): fewer reads along long ways, one read between two columns.
-2. The tile's record, one that every pass reads, with light from keys' word in it and not beside it (`c12/light-keys`): what it holds, who writes it where ids are made, and what each pass would keep.
+The 54th's films with the grid of section 13, every 240th run of 8 frames, palladion-l4 alone, ms of GPU a frame:
+
+| | 1080p | 4K | times | over twice, ms |
+|---|---:|---:|---:|---:|
+| classroom | 13.99 | 33.53 | 2.4 | 5.6 |
+| gearbox | 28.86 | 74.82 | 2.6 | 17.1 |
+| saddle | 7.03 | 19.08 | 2.7 | 5.0 |
+| reading_room | 11.63 | 37.68 | 3.2 | 14.4 |
+| hub_gear | 8.88 | 28.50 | 3.2 | 10.7 |
+| container_port | 6.90 | 20.96 | 3.0 | 7.2 |
+| forces | 7.10 | 20.11 | 2.8 | 5.9 |
+| mean | | | 2.9 | 9.4 |
+
+The 9.4 ms over twice, by what they are spent on: transparent layers 2.24, finding the surfaces 1.74, lamps 1.67, shading 1.58, blur's look-up 1.51, motion and what it needs .80, writing the picture .36, glow .27. The sky's light is within twice, and what is mirrored is .93 below it.
+
+**What stays over twice, and why.** A record of what is plain in a tile (section 9) that every pass reads would bring `classroom` to twice and `gearbox` to about 65 ms, 2.25 times. `forces` would save 2.2 of its 20 ms and `hub_gear` 1.4 of 28.5: their pictures are fine wire and machine parts at every place, so few tiles are plain, and what they cost is the look-up along ways twice as long in pixels, and more triangles at an edge. Nothing here says that those can't be had for less, only that knowing plain tiles doesn't do it.
+
+**The look-up, tried and dropped:** reading a quarter of the texels along a way changes nothing by itself. Finding the ways is a third to a half of the pass, and one loop over 16 texels is faster at 4K than row after row (`2026-12-27-shutter-first-pass.md`, on its own branch, 766a0813b1).
+
+**Transparent layers, tried and dropped:** a pixel whose layers cover it whole, put together once and not at each sample. In `reading_room`, alone on palladion-l4, the lists of such pixels take 1.4 ms less at 4K and the kernel that reads them 2.3 more: 34.9 ms against 35.1 at 4K, 11.1 against 10.8 at 1080p. It also broke tests of films whose views other nodes draw, and wasn't mended for that. What costs is the drawing into lists (10.3 of the 35 ms at 4K), before any pixel is put together.
+
+## 15. The sky where nothing shares a plane
+
+In `drawn_and_strange` (grass, fur, dandelions) the sky's openness was 110 of 192 ms of a 1080p film frame. A surface asks four rays that its neighbours of the same plane use too, and what has too few such neighbours asks 16 of its own after them. On a blade of grass the first four are wasted, in both of the blurred frame's views and in what moves.
+
+**Built** (`c12/n4-sky-whole`, for the 55th):
+
+1. What has less than half of the sharing window on its own plane is known before any ray is sent. It skips the four and asks its 16 at once.
+2. Each ray is of one moment of the shutter, as the lamps' rays are. It meets what moves where it is then, and leaves a surface that moves from where that is then. Before, both views had the shade of a passing body as it stood at the first view's moment, one hard shade under a blurred body.
+3. So a place that both views show has one light, and the second view takes it from the first at full size, by plane and normal. It sends rays only where the first has shown nothing.
+
+Passes of a film frame at 1080p, a third NVIDIA L4 host alone, two runs each by turns (within 1 %), ms:
+
+| | before | after | of it the sky, before | after |
+|---|---:|---:|---:|---:|
+| drawn_and_strange | 191.6 | 147.3 | 110.0 | 63.7 |
+| life_and_the_body | 97.4 | 84.0 | 34.9 | 21.2 |
+| gearbox | 31.6 | 31.5 | 4.3 | 4.5 |
+| classroom | 19.7 | 19.6 | 1.9 | 1.8 |
+
+**What moves is nearer to the truth.** A ball low over a floor, a bar that turns and a post along a wall, under the sky alone, film frames against the mean of eight plain steps with 256 rays, 1080p, in codes:
+
+| | before | after |
+|---|---:|---:|
+| blocks of 8 x 8, rms | .473 | .364 |
+| the same from frame to frame | .654 | .467 |
+| the worst block | 44 | 23 |
+
+**The films' pictures stay as good.** Four frames in motion beside 512 rays a surface, 1080p, codes rms; "steady" is how much the error of an 8 x 8 block changes from frame to frame:
+
+| | picture, before / after | blocks | steady |
+|---|---|---|---|
+| drawn_and_strange | 2.92 / 3.02 | .978 / 1.016 | .703 / .713 |
+| life_and_the_body | .845 / .864 | .303 / .313 | .389 / .398 |
+| music | .152 / .165 | .065 / .078 | .067 / .079 |
+
+Looked at side by side, a frame of `drawn_and_strange` and its hairs enlarged are the same picture; the largest difference of a block is 6 codes.
+
+**Tried and dropped: a blade that borrows its neighbours' rays,** though they stand on other planes. The sky's share fell from 87 to 45 ms and the single picture was hardly worse (3.23 codes rms against 2.93). But what a blade borrows depends on who stands beside it, and that changes with every frame: the error of a block changed by 1.13 codes from frame to frame against .70, by 21 at the worst against 11. Lending only what far things take, or checking the borrowed light by a few rays of one's own, didn't cure it. A blade's own rays always go the same ways, so their error stays on the blade, where nobody sees it.
+
+**Also dropped:** fewer, other ways in the second view (6 for 16). It took 150.7 ms in `drawn_and_strange` before the second view took from the first, but the small scene above was worse than before (.518): where only the second view shows a place, six rays are all it has. And 8 rays for every blade, about 130 ms: from frame to frame .96 codes against .70. That is for a quick setting.
+
+## 16. Next, after the pause
+
+1. The lamps' shares by the same thought (35 ms in `drawn_and_strange`; 2.3 of 5.1 s in the second round's film of that name): what shares with nobody asks for itself at once. And the sky on that film's fur, 2.0 s on the 54th, measured again with section 15.
+2. The tile's record: written once by the pass that finds the surfaces and added to by the light, read first by the motion and by shading.
 3. Shading: the panels' lamps and the lobe's table (section 12); kernels by the kinds of lamp that a film has.
 4. Textures at 4K, as section 5 has it.
