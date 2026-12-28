@@ -1079,9 +1079,9 @@ def becoming(h, mobject, match_height=False, match_width=False, match_depth=Fals
     from palladion.morph.transform import Transform
 
     now = mobject.copy()
-    for dim, (name, match) in enumerate((("width", match_width), ("height", match_height), ("depth", match_depth))):
+    for name, match in (("width", match_width), ("height", match_height), ("depth", match_depth)):
         if match or stretch and getattr(now, name):
-            now.rescale_to_fit(getattr(h, name), dim, stretch=stretch)
+            now.rescale_to_fit(getattr(h, name), now._size_dim(name), stretch=stretch)
     if match_center:
         now.move_to(h.get_center())
     return Transform(h, now, **timing), now

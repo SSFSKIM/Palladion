@@ -41,7 +41,7 @@ static const uint kTileHead = 32u, kTurn = 24u, kOwnHead = 24u, kOwnThrough = 16
 // take a point of it from where this view shows it to where it is then, and by view3d::chunk_draws' chunks which of them a
 // surface is of, from 1, or 0. With the upper bit it is of a thing that changes its shape: which way its places go is not
 // here, so it is asked about as it stands where the view shows it, at the one moment that the uint4's y names. Where copies
-// move, theirs is kCopied, and CopiedPlaces lies as many bytes past the uint4 as its z says; the includer has `copies()`,
+// move or change their shape, theirs is kCopied, and CopiedPlaces lies as many bytes past the uint4 as its z says; the includer has `copies()`,
 // the product of engine.copies.
 //
 // MOVES: things move in the shutter, and what is asked for is the mean over it. A ray then is of its point's moment: it
@@ -143,7 +143,8 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     if (whose == kCopied) {
         CopiedPlaces* places = placesOf(f);
         const uint copy = copyOf(copies(), places, s.triangle);
-        whose = (copyAt(copies(), places->now, copy)->word & kCopyMoves) != 0u ? kCopied | copy : 0u;
+        const uint word = copyAt(copies(), places->now, copy)->word;
+        whose = (word & kCopyBends) != 0u ? 1u << 31 : (word & kCopyMoves) != 0u ? kCopied | copy : 0u;
     }
     const bool shapes = (whose >> 31) != 0u;
     o.mover = shapes ? 0u : whose, o.only = shapes ? moves->y : kMoments;
@@ -166,7 +167,7 @@ Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
         float4 rows[3];
         if (s.mover >= kCopied) {
             CopiedPlaces* places = placesOf(f);
-            if (!copyCarried(copies(), places, s.mover & ~kCopied, places->then[moment], rows)) return s;
+            if (!copyCarried(copies(), places, s.mover & ~kCopied, moment, rows)) return s;
         } else {
             float4* at = (float4*)(uint64_t(f) + uint64_t(f->moves)) + 1u + 3u * (kMoments * (s.mover - 1u) + moment);
             rows[0] = at[0], rows[1] = at[1], rows[2] = at[2];
@@ -417,7 +418,7 @@ float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 wa
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex();
             uint takes = ((uint*)(f + 1))[draw];
             if (inside != 0u && standsIn(f, inside, draw)) continue;
-            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t, (f->sheer & 4u) != 0u ? firstbitlow(mask) : 0u);
+            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t, 0.0, (f->sheer & 4u) != 0u ? firstbitlow(mask) : 0u);
             if (takes == 0u) continue;
             if (takes >= kTakesAll) {
                 q.CommitNonOpaqueTriangleHit();

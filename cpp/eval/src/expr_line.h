@@ -6,8 +6,8 @@
 // and a sum of tables read at one place, which is one table (line_table.h).
 //
 // Every number is the Program's own, bit for bit (an interval's zero ends may differ in sign,
-// which no rule tells apart), but for three things: a sine or a cosine is within an ulp of the
-// library's (line_lanes.h), a sum that holds tables read at one place adds them up first, and an
+// which no rule tells apart), but for the enclosures of sine and cosine (slack of line_lanes.h),
+// a sum that holds tables read at one place adding them up first, and an
 // enclosure of what only the instant decides is the number itself. The operations are the table's
 // (expr_ops.h), in the Program's order, or lane kernels of the same rules.
 #pragma once

@@ -243,6 +243,8 @@ def _name(memo: dict) -> None:
                 had = {id(a): b for a, b in n.__dict__.get("_palladion_lamps", ())}
                 now = [(a, had.get(id(a), a)) for a in worn.lamps]
                 n._palladion_lamps = tuple((a, memo.get(id(b), b)) for a, b in now)
+            if (laid := n.__dict__.get("laid_as")) is not None:
+                n.laid_as = laid.under(memo, n, SHADOW[0] > 0)
             for simulated in ("cloth", "smoke", "piece"):
                 if (about := n.__dict__.get(simulated)) is not None:
                     setattr(n, simulated, bakes.among(about, memo))
@@ -304,7 +306,7 @@ def _copy_handle(handle, memo: dict):
     _note_shared(handle, memo)
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
     for name, v in list(vars(handle).items()):
-        if name in ("_members_view", "_cut_view"):  # no cached views
+        if name in ("_members_view", "_cut_view", "_bent_in"):  # no cached views or external links
             continue
         if name == "_lent" and not SHADOW[0]:  # by a hand (`rig.holding`), which has the original
             continue
@@ -635,10 +637,16 @@ def rebind_reads(memo: dict) -> None:
     Internal shadows and compiler copies are not new authoring graphs.
     """
     from palladion import expr as X
-    from palladion.core.tables import Lines, Table, of_copies
+    from palladion.core.tables import Copies, Lines, Table, of_copies
     from palladion.expr.containers import PLAIN, expressions, mapped
 
     leaf = read_in_copy(memo)
+    for obj in list(memo.values()):  # copies that lie on what was copied with them lie on its copy
+        if isinstance(obj, Copies) and any(id(n) in memo for n in obj.lies_on):
+            obj.lies_on = tuple(memo.get(id(n), n) for n in obj.lies_on)
+            if id(obj.table) not in memo:
+                memo[id(obj.table)] = obj.table.reading(leaf)
+            obj.table = memo[id(obj.table)]
     seen, roots, fields = set(), [], []
     for k, obj in memo.items():
         if not (isinstance(obj, (Mobject, Node)) or hasattr(type(obj), "in_copy")) or id(obj) in seen or k == id(obj):

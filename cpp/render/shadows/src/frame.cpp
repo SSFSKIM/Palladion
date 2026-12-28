@@ -199,7 +199,7 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
       const bool by_place = std::ranges::any_of(w.model, [&](const scene::Pose& p) { return !(p == at_step(w, step)); });
       if (w.copied) {
-        if (scene::rows_move(w) || by_place) out.any = out.copies = true;
+        if (scene::rows_move(w) || scene::shape_changes(w) || by_place) out.any = out.copies = true;
         continue;
       }
       // A section has another mesh at another moment. Carrying its point by the visibility matrix would
@@ -251,7 +251,7 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   for (std::size_t k = 1; k < of.size(); ++k) of[k] = of[k] < place.size() ? place[of[k]] : 0;
   std::memcpy(to, of.data(), of.size() * 4), to += aligned(of.size() * 4);
   if (m.copies) {
-    const auto places = copies->seen_at(step, then);
+    const auto places = copies->seen_at(step, then, steps == 2);
     std::memcpy(to, &places, sizeof places);
   }
   return after_bytes(taken, m, chunks.size());

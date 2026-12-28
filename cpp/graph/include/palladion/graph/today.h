@@ -40,6 +40,9 @@
 #include "palladion/graph/graph.h"
 #include "palladion/scene/description.h"
 
+namespace palladion::render::shapes {
+struct Group;  // groups.h
+}
 namespace palladion::graph {
 
 /// The output kinds: engine.out.rgba8, engine.out.nv12, engine.out.surface, engine.out.surface10.
@@ -130,6 +133,10 @@ struct TodayRoots {
   std::function<NodeRef(GraphBuilder&)> copies{};
   /// And the one that says where its lines are in the view (view3d::kLines), of a frame that has some.
   std::function<NodeRef(GraphBuilder&)> lines{};
+  /// And the light round those that glow (view3d::kLinesHalo), of the lines that are light, `shown` 0, or of those that are shown as they are, 1; none where none
+  /// of them does. `asks`: of a frame whose shutter is looked up in two views, which tiles of `solids` that asks.
+  std::function<std::optional<NodeRef>(GraphBuilder&, bool shown)> halo{};
+  std::function<NodeRef(GraphBuilder&, bool shown, NodeRef halo, const Input& solids)> halo_asks{};
   /// Adds what is laid over the frame's finished picture, and gives that back; `view`: its 3D, by the shutter's step. For
   /// tests of what frames share, by kinds of their own. None: nothing.
   std::function<NodeRef(GraphBuilder&, const scene::FrameDescription&, std::span<const Input> view, NodeRef picture)> over{};
@@ -145,6 +152,12 @@ struct TodayRoots {
   /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
   /// made by.
   bool cards = true;
+  /// Where `lit` and some of those cards stand in the scene's light: adds the nodes that say how much of each lamp arrives on them, as
+  /// `shares` has it for surfaces, for the last port of engine.lit3d. `cards`: the pictures' nodes; `seen`: the view's opaque things,
+  /// behind which nobody asks. None: all of it arrives.
+  std::function<std::vector<Input>(GraphBuilder&, const std::vector<Input>& cards, NodeRef seen, std::uint32_t step, bool whole)> sheets{};
+  /// The same of a frame that engine.shutter.lookup makes, for its last port: over the shutter, in the light of step `light`.
+  std::function<std::vector<Input>(GraphBuilder&, const std::vector<Input>& cards, std::uint32_t light)> swept{};
   /// Whether some card is left to its paths, and so to the layer of what is transparent in a view: said with the pictures.
   bool cards_in_views = true;
   /// Where each sharp view reads its own pictures, in step order. Equal makers are one graph node.
@@ -189,6 +202,15 @@ float look_exposure(std::uint32_t param);
 
 /// Adds the nodes of the surfaces given as a formula: the list that every reader of them takes as its input.
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
+/// And of one group of its posed meshes, the node that makes their points, as that list has it.
+NodeRef posed_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes::Group&);
+/// The node that says the boxes of its forms.
+NodeRef boxes_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes::Group&);
+/// And the one node that says which form each copy of the frame's has (engine.copy_forms); none where no thing has several.
+std::vector<Input> forms_table(GraphBuilder& b, const scene::Scene3& s);
+/// The one node that gives the words of all of the frame's copies that have some (render/shapes groups.h, copy_words): that one, or
+/// engine.copy_rungs, where some may be drawn coarser than their mesh.
+std::vector<Input> copy_words(GraphBuilder& b, const scene::FrameDescription& d);
 
 /// The kinds of a package's shaders (cpp/render/package registers and runs them): what one does to the whole picture from
 /// each pixel alone and from those round it, the pixels it paints a shape with, and the texture one makes, a kind for each form it
@@ -211,6 +233,8 @@ struct Seen {
   std::vector<Input> cards{};
   /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn, or engine.lines.drawn.air and engine.air.before).
   std::vector<Input> lined{};
+  /// The light on those of `cards` that stand in the scene's (TodayRoots::swept).
+  std::vector<Input> sheets{};
   /// What the air makes of the views' light over the whole shutter, where something is in it (engine.air.over).
   std::vector<Input> aired{};
 };
@@ -226,6 +250,10 @@ bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
 /// A call's parameters, in its kind's order: its hash, then what follows from it and the output (derived): whether its
 /// values are in memory, its passes, and whether those have sizes; and a texture's extent.
 Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes);
+/// A texture the frame makes, including a field's smaller copies.
+Input made_texture(GraphBuilder& b, const scene::FrameTexture& t);
+/// The values of a table's rows (engine.rows), after whatever makes the fields that they read, each once, in the order of their first use.
+NodeRef rows_node(GraphBuilder& b, const eval::RowWork& work);
 /// The textures of a call that others make for it, in the order of its fields, one of a made field.
 std::vector<Input> made_textures(GraphBuilder& b, const scene::ShaderCall& call);
 

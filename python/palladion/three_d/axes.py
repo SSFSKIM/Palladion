@@ -27,6 +27,8 @@ from .camera import Camera
 from .facing import Eye, Facing, beside, seen_way, starts, turned_side
 from .lines import PIECES, LineHandle, refuse_two_widths
 from .solids import Line3D, Solids, _number, _Rod, _size, _Tip
+from .roundness import remeshed, rounded
+from .solids import _ACROSS, _standing_tip, _turned_round
 from .surface import ParametricSurface
 
 _X, _Y, _Z = (-6, 6, 1), (-5, 5, 1), (-4, 4, 1)
@@ -69,6 +71,7 @@ class _Ticks(LineHandle, _Rod):
         else:
             thick = _TICK[1] * bulk
             _Rod.__init__(self, shapes.rings(places, reach, thick, shapes.sides_for(reach)), color=color, casts_shadows=False, key="ticks")
+            rounded(self.node, reach, reach, remeshed(lambda k: shapes.rings(places, reach, thick, shapes.sides_for(reach, k))), _ACROSS)
         self._HULL = Hull(((min(places) - thick / 2, reach, 0.0), (max(places) + thick / 2, reach, 0.0)))
 
     def _points(self) -> np.ndarray:
@@ -107,6 +110,7 @@ class Axis3D(Solids):
             radius = _TIP[0] * (bulk or 1.0)
             self.tip = _Tip(shapes.standing(shapes.cone, shapes.sides_for(radius)), place=(0.0, 0.0, self._reach - plan.tip),
                             size=(radius, radius, plan.tip), color=color, unlit=bulk is None, casts_shadows=False, key="tip")
+            _turned_round(self.tip, _standing_tip, radius, None, _ACROSS)
             self.tip.node.ends_a_line = bulk is None
             self.add(self.tip)
 

@@ -233,6 +233,7 @@ struct World {
   std::shared_ptr<const rows::Package> tables;   // of the frames' copies
   std::shared_ptr<const ir::Blobs> blobs;        // of the frames' meshes whose points are data over time
   bool ids = false;                              // with an ids root on it
+  bool between = false;                          // Casters::Choice's
   bool apart = false;                            // and what isn't opaque in a scene by itself, which nothing asks
   /// Of the last frame: its instances, first attempt first, and each pass's name and nanoseconds where it was timed.
   std::vector<Instance> attempts;
@@ -279,6 +280,7 @@ struct World {
             bool output = false) const {
     Casters::Choice choice;
     choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+    choice.between = between;
     if (apart) choice.kind = Casters::Kind::Opaque;
     const auto casters = Casters::of(desc, steps, moments, choice);
     ASSERT_TRUE(casters);

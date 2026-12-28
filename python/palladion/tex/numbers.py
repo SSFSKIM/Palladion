@@ -952,7 +952,7 @@ class DecimalNumber(SingleStringMathTex):
 
     @property
     def font_size(self) -> float:
-        """Manim's `DecimalNumber.font_size`: the size it was made at times its height now
+        """Manim's `DecimalNumber.font_size`: the size it was made at times its height along y now
         over its height when its characters were last arranged (at construction and at
         each `set_value`, whose font-size setter then keeps the old size, as Manim's
         does); setting it scales about the centre. Not available on a following number,
@@ -964,7 +964,7 @@ class DecimalNumber(SingleStringMathTex):
         if self._initial_height == 0:
             raise ValueError(f"{type(self).__name__} has no height, so it has no font size to read (Manim divides "
                              "by its height when made)")
-        return self._font_size * float(self.height) / self._initial_height
+        return self._font_size * float(self._picture_height()) / self._initial_height
 
     @font_size.setter
     def font_size(self, value) -> None:

@@ -86,6 +86,7 @@ struct Residence {
   std::shared_ptr<const loop::ResidentSet> residents;
   std::size_t first_also = 0, also = 0;  // the meshes' number, where `also`'s contents begin, and how many those are
   std::vector<std::uint32_t> meshes;   // per DrawSet::meshes: its place in `residents`
+  std::vector<ir::Hash> coarser;       // of those the ones that lie there with their coarser versions, ascending
   // Where each texture of `residents` is, by how it is read (ResidentKey::layout) and its content.
   std::map<std::pair<std::string, ir::Hash>, std::uint32_t> textures;
   std::map<ir::Hash, std::uint32_t> faces;  // likewise of the meshes whose points are data over time (shapes/faces.h)
@@ -110,7 +111,7 @@ class DrawSets {
     most_ = std::max(most_, kKept * scenes);
   }
   std::shared_ptr<const Residence> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&,
-                                      std::vector<loop::ResidentRequest> also = {});
+                                      std::vector<loop::ResidentRequest> also = {}, std::uint32_t picture_height = 0);
   // What frames write anew though it holds still, in bytes, from which on it goes to the device. Less costs a frame less to
   // write, a few microseconds, than another set costs; and where many runs come to rest one after another, not each makes one.
   static constexpr std::uint64_t kWorthKeeping = 16 << 10;
@@ -141,6 +142,8 @@ struct FrameData final {
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
   const CardFrames pictures;
+  /// The pictures of cards that stand in light, null without one. A frame drawn step by step draws such a card by its paths.
+  const CardPictures* sheets() const { return pictures.at(0) && !pictures.at(0)->sheets.empty() ? pictures.at(0) : nullptr; }
   const std::uint32_t picture_chunks;  // reserve the same numbers for the copies at every step
   const std::shared_ptr<const Residence> residence;
   const std::shared_ptr<const DrawSet> set;
@@ -170,6 +173,7 @@ struct FrameData final {
   std::uint64_t smooth() const { return store_->sampler({}); }
   // Likewise the records of a draw's images that let light through, for a kernel that asks rays (takes.h, Takes::put).
   void put_ray_images(std::uint32_t draw, std::byte* to) const;
+  void put_ray_mark(std::uint32_t draw, std::uint32_t which, std::uint32_t step, std::byte* to) const;  // of what is painted onto it, as rays ask it
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
   // one that has it later finds the numbers as they are.
   ChunkRange opaque() const { return range(0, 1); }
@@ -247,7 +251,10 @@ std::string edge_group(float contrast);  // "areas.16", and "samples" for 0
 float edge_contrast(const graph::ResolvedPreset&, bool lit);  // 0 too where the class has no such kind
 /// What such a view reads beside the scene's own: a table, and which triangles lie beside each in its mesh. For FrameData's
 /// `also`, after all else in it.
-std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3&, const ResourceFn&);
+std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3&, const ResourceFn&, std::uint32_t picture_height = 0);
+/// The meshes some copies of which may be drawn by coarser lists of their triangles, in a picture so high (0: none), in the
+/// names' order. Those are asked for by rung_request.
+std::vector<ir::Hash> coarser_meshes(const scene::Scene3&, std::uint32_t picture_height);
 /// Whether a node of this kind needs the frame's FrameData (regions::Producers::view).
 bool reads_view(std::string_view kind);
 

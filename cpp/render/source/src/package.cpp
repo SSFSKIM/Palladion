@@ -31,6 +31,7 @@
 #include "palladion/render/cuts/in_frame.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/exprnodes/groups.h"
+#include "palladion/render/exprnodes/kind.h"
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/tape.h"
@@ -39,6 +40,7 @@
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/materials/materials.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/patches/chooser.h"
 #include "palladion/render/pictures/map.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
@@ -50,6 +52,7 @@
 #include "palladion/render/traced/traced.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/bodies.h"
+#include "palladion/render/view3d/lines_halo.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
@@ -131,7 +134,7 @@ static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescrip
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
   std::vector<exprnodes::SurfaceKey> keys;
-  for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
+  for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs), f.params});
   const auto asks = scene->row_asks();
   std::vector<Brought> all{{exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()),
                             asks.empty() ? nullptr : rows::Package::open(asks), scene->has_world(), scene->may_finish(), scene->has_finish(), scene->may_layer(), false, {}, scene->has_planes()}};
@@ -141,7 +144,7 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
       if (std::ranges::find(seen, v.scene.get()) == seen.end()) {
         seen.push_back(v.scene.get());
         std::vector<exprnodes::SurfaceKey> theirs;
-        for (auto& f : v.scene->formulas()) theirs.push_back({f.kernel, std::move(f.outputs)});
+        for (auto& f : v.scene->formulas()) theirs.push_back({f.kernel, std::move(f.outputs), f.params});
         const auto rows = v.scene->row_asks();
         const schema::View& view = *eval::view_of(*of.container().package()->composition(), v.node);
         const auto own = view.shot() ? package::Package::open(v.scene->container()) : shaders;
@@ -265,6 +268,9 @@ Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scen
 Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
   const auto& settings = *preset.table.settings;
   Blur out{eval::Shutter::of(settings), only_3d, kept};
+  out.height = settings.output_height;
+  // Best, or fast: the evaluators are the presets' own word for which of the two they are for.
+  out.cell = settings.expr_evaluator == schema::ExprEvaluator::Kernel ? 4 : 8;
   out.beside = !preset.group(graph::kRecord).empty();
   out.cards = !preset.group(coverage2d::kCardsKind).empty();
   if (!two_views || preset.group(view3d::kShutter).empty()) return out;
@@ -286,11 +292,15 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
     if (!(placed.run->formula || placed.run->sampled) || placed.run->steps < 2) continue;
     for (const scene::Draw3& w : placed.run->draws) {
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
-      if (w.kind == scene::Draw3::Kind::Shape && w.shape->at.size() > 1) out += w.shape->points;
+      if (w.kind == scene::Draw3::Kind::Shape && scene::shape_steps(*w.shape) > 1) out += std::uint64_t(w.shape->points) * scene::forms_of(*w.shape);
       if (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) out += std::uint64_t(w.kernel.u_samples) * w.kernel.v_samples;
     }
   }
   return out;
+}
+
+std::shared_ptr<const scene::FrameDescription> Describer::cut(std::shared_ptr<const scene::FrameDescription> made, const Blur& blur, std::int64_t frame) const {
+  return patches::by_the_picture(std::move(made), resources_of(scene_).bytes(), {blur.height, blur.cell, scene_.get(), frame});
 }
 
 // Whether it shows something clear, which only a lit view does (clear.h).
@@ -357,6 +367,17 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   // visibility matrices would make it shrink to a point every time the tessellation changes.
   if (scene::cutters_slide(*two)) return nullptr;
   if (two->scene3 && two->scene3->bodies()) return nullptr;  // a cloud is walked through at steps of its own
+  // Two views cannot interpolate the rows a field places, or tell by equal samples that the maker held.
+  if (two->scene3) {
+    const auto reads = [](const auto& w) { return w && w->textures; };
+    for (const auto& p : two->scene3->runs)
+      if (p.run->copied)
+        for (const auto& d : p.run->draws)
+          if (d.copied && reads(d.copied->places)) return nullptr;
+    for (const auto& l : two->scene3->lines)
+      if (reads(l.places) || (l.copied && reads(l.copied->places))) return nullptr;
+  }
+  two = cut(std::move(two), blur, frame);  // before its points are counted
   const bool still = scene::scene3_steps(*two) == 1;
   if (blur.middle && !still && !two->scene3->densities.empty()) return nullptr;  // the air is laid over two views so far
   // Equal quarters cannot prove a shader held through the exposure. The single-view mode already
@@ -370,9 +391,9 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     return nullptr;
   if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
   if (!still && !blur.middle && !long_turn(*two, blur.size[0], blur.size[1], resources_of(scene_), *spreads_).why.empty()) return nullptr;
-  if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
-  // Copies have two placed meshes for motion, but no interpolated place in the middle view.
+  // The rows of what is copied are worked out at the steps of the description alone (scene::with_middle).
   if (blur.middle && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
+  if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
   if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3) || clears(*two)))) {
     const std::uint64_t points = changing_points(*two);
@@ -415,7 +436,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   if (auto two = at_two(frame, blur)) return two;
-  return worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards, drawn_);
+  return cut(worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards, drawn_), blur, frame);
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
@@ -874,6 +895,12 @@ static InSteps::Why why_in_steps(const scene::FrameDescription& d, std::uint32_t
         if (view3d::card_as_picture(c)) out.things.push_back({"drawing", c.entity});
       return out;
     }
+    case AirGlow: {
+      InSteps::Why out{"lines glow in the air of a frame that moves", "Without their glow, or without what is in the air, such a frame is quick.", {}};
+      for (const scene::Lines& l : d.scene3->lines)
+        if (l.glow != schema::LineGlow::None) out.things.push_back({"line", l.entity});
+      return out;
+    }
     case Many:
       return {"more than " + std::to_string(view3d::kCodedDraws) + " separate things stand in 3D", "All the copies that one `P.Copies` makes of a thing count as one.", {}};
     case LargeUnder2d:
@@ -947,6 +974,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
+  // Copies that are small on its picture may be drawn coarser than their mesh; not where all the light is followed, for a picture to judge others by.
+  const auto for_picture = [&](std::shared_ptr<const scene::FrameDescription> d) {
+    static const char* const off = std::getenv("PALLADION_COARSER_COPIES");
+    if (roots_.sums || !d->scene3 || !registry_->kind(shapes::kRungKind) || (off && std::string_view(off) == "0")) return d;
+    auto out = std::make_shared<scene::FrameDescription>(*d);
+    out->picture_height = preset_->table.settings->output_height;
+    return scene::has_coarser(*out) ? std::shared_ptr<const scene::FrameDescription>(std::move(out)) : d;
+  };
   // The views that it shows, each made as a frame of its own size is; before anything is found by the description.
   const OnSurfaces on{resources, *spreads_, [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; }};
   std::vector<std::shared_ptr<loop::Described>> views;
@@ -954,7 +989,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   try {
     PlacedViews placed = place_views(description, preset_->table.settings->output_width, preset_->table.settings->output_height, on);
     maps = placed.maps;
-    description = placed.frame;
+    description = for_picture(placed.frame);
     if (!placed.shown.empty() && roots_.ids) return refuse("a frame that shows views has no entity ids");
     beside *= std::uint32_t(1 + placed.shown.size());
     key_views_->beside(beside), draw_sets_->beside(beside);
@@ -1078,7 +1113,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
   const bool apple = preset.table.device_class == schema::DeviceClass::apple_tile;  // where engine.lit3d alone asks what lies in the air
-  if (!roots.sums && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies || (apple && view3d::asks_air(*description)))) {
+  // Cards that stand in light are read as pictures too, by a sharp frame's lit view and over a shutter's two, where no light or mist is in its air.
+  const bool sheets = roots.cards && !roots.ids && layers_ && description->scene3 && registry_->kind(shadows::kSheetCells) && !preset.group(shadows::kSheetCells).empty() && !preset.group(coverage2d::kCardsKind).empty() &&
+                      (scene::moving_steps(*description) == 1 || (two && !preset.group(shadows::kSweptCells).empty())) && description->scene3->densities.empty() &&
+                      std::ranges::any_of(description->scene3->cards, [](const scene::Card& c) { return c.domain == schema::RadiometricDomain::SceneReferred && !c.content->draws.empty(); });
+  if (!roots.sums && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies || sheets || (apple && view3d::asks_air(*description)))) {
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
@@ -1254,6 +1293,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       auto again = describe(said, over);
       if (!again || said.has_errors()) break;
       again = place_views(drawn_as(std::move(again)).description, settings.output_width, settings.output_height, on).frame;
+      again = for_picture(std::move(again));
       if (again->digest == description->digest) break;
       description = std::move(again);
     }
@@ -1265,7 +1305,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     // Cards that are read as pictures lie over the views' light, and know nothing yet of the air before them.
     if (roots.cards && !(airy && views == graph::Views::Two) && !on_planes && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && !roots.traced)
       pictures = view3d::card_frames(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true, views, store_.get(),
-                                       [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });
+                                       [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; },
+                                       sheets && roots.lit);
+    if (const auto* p = pictures.at(0); p && !p->sheets.empty() && !casters.empty())  // a frame drawn step by step has none
+      roots.sheets = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& cards, graph::NodeRef seen, std::uint32_t step, bool whole) {
+        return shadows::add_sheet_light(b, *description, *pictures.at(0), cards, seen, add_casters(b), step, whole);
+      };
+    if (const auto* p = pictures.at(0); p && !p->swept.empty())
+      roots.swept = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& cards, std::uint32_t light) {
+        return shadows::add_swept_light(b, *description, *pictures.at(0), cards, casters.empty() ? std::vector<shadows::CastScenes>{} : add_casters(b), 0, light);
+      };
     pictures.inputs(roots, card_parts, drawn);
     if (description->scene3) roots.cards_in_views = view3d::cards_in_views(*description->scene3, pictures.at(0));
     if (outlines_ && !preset.group(coverage2d::kSoftKind).empty() && (!description->overlay.empty() || world.world)) {
@@ -1286,10 +1335,15 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return finished(b, *description, *output, bits, light, effects, seen, past, pictures, soft);
     };
   // Its shaders' pictures are asked for with its meshes, and after them what the tables of its copies hold.
+  auto works = description->scene3 ? rows::works_of(*description->scene3) : std::vector<std::shared_ptr<const eval::RowWork>>{};
+  if (description->around)  // and what the views from other times show (sky.h)
+    for (const scene::KeyView& k : description->around->keys)
+      for (const auto& w : rows::works_of(*k.seen->scene3))
+        if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
   const auto reads_fields = [](const scene::FrameDescription& of) {
     return of.scene3 && std::ranges::any_of(of.scene3->runs, [](const auto& p) { return p.run->formula && std::ranges::any_of(p.run->draws, [](const auto& d) { return d.kernel.texture_count > 0; }); });
   };
-  bool fields = reads_fields(*description);
+  bool fields = reads_fields(*description) || std::ranges::any_of(works, [](const auto& w) { return w->textures != nullptr; });
   if (description->around)
     for (const scene::KeyView& k : description->around->keys) fields = fields || reads_fields(*k.seen);
   // Formulas may read stored fields where the package has no shader.
@@ -1299,11 +1353,6 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<loop::ResidentRequest> also;
   std::shared_ptr<rows::Residents> tables;
   std::size_t before_tables = 0, before_skins = 0;
-  auto works = description->scene3 ? rows::works_of(*description->scene3) : std::vector<std::shared_ptr<const eval::RowWork>>{};
-  if (description->around)  // and what the views from other times show (sky.h)
-    for (const scene::KeyView& k : description->around->keys)
-      for (const auto& w : rows::works_of(*k.seen->scene3))
-        if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
   try {
     if (asks_shaders && shaders) also = package::pictures(*description, *shaders, resources);
     for (const auto& r : also) before_tables += r.contents.size();
@@ -1335,7 +1384,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // A view whose edges are cleaned reads which triangles lie beside each.
   roots.edges = has_3d(*description) && graph::views_of(*description, roots) == graph::Views::One && view3d::edge_contrast(preset, roots.lit) > 0;
   if (roots.edges) {
-    auto more = view3d::edge_requests(*description->scene3, resources);
+    auto more = view3d::edge_requests(*description->scene3, resources, description->picture_height);
     also.insert(also.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
   }
   const auto view_of = [&] {
@@ -1362,6 +1411,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   };
   const bool whole = view3d::has_lines(*description) && graph::views_of(*description, roots) == graph::Views::Two;  // no view has its lines then
   roots.lines = [&](graph::GraphBuilder& b) { return view3d::add_lines(b, *description, settings.output_width, settings.output_height, 0, whole); };
+  if (const std::uint32_t glows = view3d::halos_of(*description)) {
+    const std::uint32_t across = settings.output_width, down = settings.output_height;
+    roots.halo = [&, glows, across, down](graph::GraphBuilder& b, bool shown) { return glows >> std::uint32_t(shown) & 1 ? std::optional(view3d::add_halo(b, *description, across, down, shown)) : std::nullopt; };
+    roots.halo_asks = [&, across, down](graph::GraphBuilder& b, bool shown, graph::NodeRef halo, const graph::Input& solids) { return view3d::add_halo_asks(b, *description, across, down, shown, halo, solids); };
+  }
   roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return view3d::walk_of(*description, body, step); };
   try {
@@ -1415,10 +1469,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
           for (const auto& step : pictures.steps)
             if (step && step->drawn) data.drawn_steps.push_back(step->drawn);
       }
-      if (node.kind->id == view3d::kLines) data.lines = view3d::ViewLines::of(*description, settings.output_width, settings.output_height, 0, whole);
+      if (node.kind->id == view3d::kLines) {
+        // Of the whole shutter, for the light round them, beside the steps' own.
+        const bool all = node.params[5].u != 0;
+        auto made = view3d::ViewLines::of(*description, settings.output_width, settings.output_height, 0, all);
+        if (all && !whole) data.whole_lines = std::move(made);
+        else data.lines = std::move(made);
+      }
       if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
       if (node.kind->id == graph::kWorld2d || node.kind->id == graph::kWorld2dPlanes) data.world = world.world;
-      if (node.kind->id == graph::kExprSurface && !data.expressions)
+      if ((graph::by_evaluator(node.kind->id) || node.kind->id == exprnodes::kPatchesKind) && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == shapes::kKind && !data.shapes) data.shapes = shapes::FrameData::make(*description->scene3, samples);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);

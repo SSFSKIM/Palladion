@@ -133,6 +133,17 @@ void each_point_root(const schema::Node& n, F&& visit) {
     for (const auto* a : *alternates) each_point_root(*a, visit);
 }
 
+/// And for every one that the points of a surface, and the number that its colour follows at them, are computed from.
+template <class F>
+void each_surface_root(const schema::Surface& s, F&& visit) {
+  if (const auto* f = s.source_as_ParametricSurface()) {
+    visit(f->x()), visit(f->y()), visit(f->z());
+    if (const auto* c = s.color_by(); c && c->value() == schema::SurfaceValue::Formula) visit(c->formula());
+  }
+  if (s.bend() && s.bend()->outputs())
+    for (const std::uint32_t o : *s.bend()->outputs()) visit(o);
+}
+
 /// Read.frame's default: the world (no frame).
 inline constexpr std::uint32_t kWorldFrame = 0xFFFFFFFFu;
 /// Read.drawing's default: what the node and its descendants draw.
@@ -488,6 +499,12 @@ void each_drawing(const schema::Path2D& path, F&& visit) {
   if (s && s->alternates())
     for (const schema::PathAlternate* a : *s->alternates()) visit(*a);
 }
+/// The images on a surface, or on what is painted onto surfaces; null for none.
+inline const flatbuffers::Vector<flatbuffers::Offset<schema::SurfaceMap>>* maps_of(const schema::Node& n) {
+  if (const schema::SurfaceMark* m = n.kind_as_SurfaceMark()) return m->maps();
+  const schema::Surface* s = n.kind_as_Surface();
+  return s ? s->maps() : nullptr;
+}
 /// The uses of definitions a node paints with (package.fbs PaintUse).
 inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
   std::vector<const schema::PaintUse*> out;
@@ -496,8 +513,8 @@ inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
       for (const schema::PaintUse* use : {drawing.fill_paint(), drawing.stroke_paint()})
         if (use) out.push_back(use);
     });
-  if (const schema::Surface* s = n.kind_as_Surface(); s && s->maps())
-    for (const schema::SurfaceMap* m : *s->maps())
+  if (const auto* maps = maps_of(n))
+    for (const schema::SurfaceMap* m : *maps)
       if (m->paint()) out.push_back(m->paint());
   return out;
 }

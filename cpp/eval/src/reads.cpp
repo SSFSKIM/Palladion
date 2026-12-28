@@ -91,14 +91,9 @@ struct Roots {
       std::vector<std::uint32_t> g;
       each_point_root(n, [&](std::uint32_t o) { append_node(g, o); });
       if (const S::Surface* s = n.kind_as_Surface()) {
-        if (const S::ParametricSurface* ps = s->source_as_ParametricSurface()) {
-          append_node(g, ps->x());
-          append_node(g, ps->y());
-          append_node(g, ps->z());
-          if (const S::ColorBy* c = s->color_by(); c && c->value() == S::SurfaceValue::Formula) append_node(g, c->formula());
-        } else if (const S::SkinnedMesh* k = s->source_as_SkinnedMesh()) {
+        each_surface_root(*s, [&](std::uint32_t o) { append_node(g, o); });
+        if (const S::SkinnedMesh* k = s->source_as_SkinnedMesh())
           if (const S::Rig* rig = k->rig() < nodes->size() ? nodes->Get(k->rig())->kind_as_Rig() : nullptr) append(g, rig->values());
-        }
       } else if (const S::Rig* rig = n.kind_as_Rig()) {
         append(g, rig->values());
       } else if (const S::Form* f = n.kind_as_Form()) {

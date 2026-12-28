@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 
+from palladion.expr import _nodes
 from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
@@ -124,6 +125,9 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.Outward: (0.0,),
     P.BlurGrowth: (1.0, 0.0, 0.0),
     P.BlurHorizon: (0.0, 0.0),
+    P.GlowColor: (1.0, 1.0, 1.0),
+    P.GlowSize: (0.148,),
+    P.GlowStrength: (1.0,),
 }
 
 # The discrete properties (C3 AD13): a step clip's samples of them are held for the
@@ -155,7 +159,7 @@ def linear_part(rotation, angle: float, skew, scale) -> list[list[float]]:
     r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
          (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
          (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
-    c, sn = math.cos(angle), math.sin(angle)
+    c, sn = _nodes.trig(angle, True, math.cos), _nodes.trig(angle, False, math.sin)
     rz = ((c, -sn, 0.0), (sn, c, 0.0), (0.0, 0.0, 1.0))
     out = []
     for row in r:

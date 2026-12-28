@@ -194,6 +194,12 @@ enum PropertyId : ushort {
   BlurHorizon = 106,  // 2: hx and hy of a SoftPicture, which make its blur grow over the picture: at a place (x, y) of its source's
                       // own space it is BlurSigma times (a + gx x + gy y) / (1 + hx x + hy y), none where that is below 0, and
                       // where the lower part is not above 0 the picture is empty. A BlurSigma of 0, 0 has neither. Base 1, 0, 0 and 0, 0: one width all over
+  // Of a Lines that glows.
+  GlowColor = 107,    // 3: where its glow is Stated, the colour of that: as StrokeColor is where it is DisplayReferred, else a light, as
+                      // Emission is. Base 1
+  GlowSize = 108,     // 1: how far the glow reaches, in the units of StrokeWidth, but no StrokeScale changes it: most of it as a Gaussian
+                      // whose deviation is a quarter of this, and a faint one of all of it. Below 0 counts as 0. Base 0.148
+  GlowStrength = 109, // 1: how bright it is, 1 as every glow is unless its author says otherwise; below 0 counts as 0. Base 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1461,6 +1467,13 @@ table ParametricSurface {
   v_max:double (id: 6);
   u_samples:uint (id: 7);   // grid vertices along u
   v_samples:uint (id: 8);
+  /// Of a surface that asks for triangles by the picture, how many of the coarsest patches it has along u and along v: powers
+  /// of two, at most 64, about as the sides of the surface are long, so that a patch is about square; else noughts. Each frame
+  /// then has as many triangles as its picture shows of the surface, and the samples are an even grid's, for who can't cut it so.
+  u_patches:uint (id: 9);
+  v_patches:uint (id: 10);
+  /// Of such a surface: its smallest triangles are twice as wide as a best picture's, for a faster frame.
+  wide_cells:bool (id: 11);
 }
 
 /// A triangle mesh: a MeshData resource.
@@ -1630,8 +1643,8 @@ table Surface {
   body_with:uint = 4294967295 (id: 13);
   /// Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
   /// double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
-  /// own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
-  /// set, nor for the copies of a surface below a Copies, which show their outsides alone.
+  /// own space at some shutter step. From outside, an opaque one looks the same either way. Where double_sided is set it only
+  /// tells a SurfaceMark that this is no sheet; and nothing of how many sides are drawn is changed for the copies of a surface below a Copies, which show their outsides alone.
   closed:bool (id: 14);
   /// Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
   /// lowest corner and then its highest. None: the box round the surface itself.
@@ -1643,7 +1656,10 @@ table Surface {
   /// two are one. The place at rest of p is RestSize times (at_rest of p). What makes a thing is its shape, and is in here: a box's sides,
   /// a model's height; what is done to it later stretches it and isn't. One without a determinant is refused.
   at_rest:[double] (id: 17);
-  other_18:bool (id: 18, deprecated);  // `bend` (C5), whose head comes to the 54th by itself
+  /// Where each of its points goes from where its source puts it: x, y and z of Param 0 to 2, both in the surface's own space, of
+  /// time and reads too; normals follow by its slope. One that it gives no finite place shows nothing, or stays. What asks for a place at rest gets
+  /// the source's: a colour by X, Y or Z or by a formula, a material's `own`.
+  bend:ExprRef (id: 18);
   /// It is a clear solid. Not on display-referred content, nor beside color_by, lines, maps, shader, strand or a mesh's colours.
   clear:ClearBody (id: 19);
 }
@@ -1682,6 +1698,65 @@ enum CutterShape : ubyte {
   Cylinder = 3,   // x^2 + y^2 < 1/4, |z| < 1/2
 }
 table Cutter { shape:CutterShape (id: 0); }
+
+/// Something painted onto surfaces, which has no thickness: asked at a place in space, it says how much of it is there, its
+/// cover, and of what it is made (docs/doperpowers/specs/2026-12-25-marks.md). It draws nothing itself. Its node places it; its
+/// properties are a Surface's (MARK_INVALID names those that it has) and its colour is BaseColor times its Color map; its
+/// cover is Opacity times that map's alpha, and what its source leaves of it.
+///
+/// Which point of a surface is asked: where it lay when the mark was laid, `laid_at` or what `laid` says of it, so that the mark goes
+/// along with whatever it lies on; or, where it doesn't `stick`, where it lies now. What holds both, the node next above the mark and
+/// the surface, counts as of now in both cases, and so does the mark's own transform below that. What moves the mark and the surface
+/// alike, each by tracks of its own, is among `taken`, in their order: the mark lies still on it meanwhile, and from the end on the
+/// surface counts as having lain where that motion took it.
+///
+/// A mark covers what it lies on, in the order: those that don't stick and multiply last, then by ZIndex, then by the scene's order.
+/// Paint is whole: what it doesn't state is that of plain paint, Metalness 0, Roughness 0.5, no Coat, no Emission. One that is
+/// `sheer` changes only what it states and lets the rest show. Where its node's blend is Multiply, its colour multiplies the one below; of one that also
+/// doesn't stick, the light that leaves the surface, its highlights too. On display-referred content it is a colour alone.
+enum MarkLay : ubyte { Flat = 0, Round = 1, FromPoint = 2 }
+/// Its picture lies in x and y of the node's space, centred on its origin, y upwards, and what is painted faces +z. Round: about the y
+/// axis at `radius`, its middle towards +z. FromPoint: seen from the origin along -z. A place counts where its z lies from
+/// `near` to `far`, and by how its surface's outward normal there leans from +z, wholly up to the angle `full`, in radians, and not at all from
+/// `none` on. That normal is the smooth one that its corners say, never one that an image leans.
+table Thrown {
+  lay:MarkLay (id: 0);
+  size:Vec2 (id: 1);                   // in units; FromPoint: at a distance of 1. Absent: it has no edge and no picture
+  radius:double (id: 2);               // Round
+  near:double = -1e300 (id: 3);        // as far as anything lies
+  far:double = 1e300 (id: 4);
+  full:double = 1.0471975511965976 (id: 5);
+  none:double = 1.3962634015954636 (id: 6);
+}
+/// Along a curve in space: `curve` is a Path2D node with Embedding Curve3D, whose Trim the mark takes, `width` a number of the node's reads and
+/// Param 0, the way along it from 0 to 1, and nothing farther than `reach` off it counts.
+table Along { curve:uint = 4294967295 (id: 0); width:ExprRef (id: 1); reach:double (id: 2); }
+/// By the place itself, x, y and z of Param 0 to 2 in the node's space: how much of it is there, from 0 to 1.
+table Everywhere { cover:ExprRef (id: 0); }
+union MarkSource { Thrown, Along, Everywhere }
+/// Of a sheet, a Surface that bounds no body and isn't closed: the side that faces the mark, the other, where the picture is mirrored as
+/// ink that has come through, or both. Of a body the outward side counts always, seen from either.
+enum MarkSides : ubyte { Front = 0, Back = 1, Both = 2 }
+/// A Surface as it stood in the space of what holds it and the mark: `way`, twelve numbers, the columns of its map, the last its place.
+table LaidOn { on:uint (id: 0); way:[double] (id: 1); }
+/// The Surfaces `on`, and how what moves them moves: as the node `by` does, the mark itself or another SurfaceMark, below what holds it and
+/// the surface; or by `way`, as LaidOn has it, where that is at one moment, `since` and `until` being the same.
+table TakenAlong { since:TimeAnchor (id: 0); until:TimeAnchor (id: 1); on:[uint] (id: 2); by:uint = 4294967295 (id: 3); way:[double] (id: 4); }
+table SurfaceMark {
+  on:Things (id: 0);                   // the Surfaces among them; absent: every one of its own space
+  source:MarkSource (id: 2);
+  laid_at:TimeAnchor (id: 3);          // absent: the scene's start
+  sticks:bool = true (id: 4);
+  sheer:bool (id: 5);
+  maps:[SurfaceMap] (id: 6);           // laid as the source says, over (0, 0) to (1, 1); one at most of each kind
+  shader:uint = 4294967295 (id: 7);
+  soft:double (id: 8);                 // how far its edge fades inwards, in units of the node's space
+  sides:MarkSides (id: 9);
+  laid:[LaidOn] (id: 10);              // of those that `laid_at` doesn't say
+  taken:[TakenAlong] (id: 11);
+  goes_along:bool (id: 12);            // what places it goes along with what it lies on, as the rows of a Copies above it do that stand on it:
+                                       // each place is asked where both are now, though it sticks
+}
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
 
@@ -2042,6 +2117,18 @@ table Copies {
   /// A Whole or a Number 1 wide: which child that is content, from 0, a Number to the nearest; one that is none of them,
   /// no copy. None: the first, which is then the only one.
   which:uint = 4294967295 (id: 5);
+  /// Its rows lie so close together that, seen from afar, an even part of them shows the same, each as much larger: a picture
+  /// may draw no copy narrower than about a pixel and the fewer of them for it. Never of what stands apart, as stars do.
+  thins:bool (id: 6);
+}
+
+/// Light round a line, spread over the picture: what a glow is in 2D (two blurred pictures of the line, added to it), and as light, so
+/// that glows add up, what stands before one hides it place by place, and it goes with its line in the shutter. It lights nothing.
+enum LineGlow : ubyte {
+  None = 0,
+  Own = 1,     // in the line's own colour, each row's, with its light and its opacity
+  Stated = 2,  // in GlowColor, as bright all along
+  Alone = 3,   // as Own, and of the line itself nothing is drawn
 }
 
 enum LineWidth : ubyte {
@@ -2091,6 +2178,8 @@ table Lines {
   end:uint = 4294967295 (id: 15);
   along:uint = 4294967295 (id: 16); // a Number 1 wide, 0 at a line's first row to 1 at its last, never falling: how the two are
                                     // counted. None: by the rows, evenly
+  glow:LineGlow (id: 17);           // with GlowSize and GlowStrength. It fades with the line's own opacity, and a thin line has less
+                                    // of it than a thick one, as in 2D
 }
 
 /// Air that moves, everywhere: how fast is its Velocity, and its Gusts. It draws nothing; what gives way to it is what names it.
@@ -2352,7 +2441,7 @@ union NodeKind {
   ColorScale,
   Lines,
   Wind, Pin, Bake, Vent,
-  // 51: SurfaceMark, of another head. It goes here, and WideLight keeps its number.
+  SurfaceMark,
   WideLight = 52,
 }
 

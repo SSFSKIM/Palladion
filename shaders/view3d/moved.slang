@@ -9,7 +9,7 @@ import palladion.gpu.push;
 #include "moves.slang"
 #include "cutter.slang"
 #include "distinct.slang"
-struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
+struct Chunk { uint draw, place, looks, places, mesh, indices, triangles, points; };  // shade.slang's
 
 struct MovedPush {
     DrawMotion* draws;

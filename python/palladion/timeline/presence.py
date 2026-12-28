@@ -2728,7 +2728,7 @@ def _bring_tables(root: Node, extra, of: Node | None = None) -> tuple[list[Node]
     exprs, tables, brought = list(extra), [], []
     for n in _subtree(root if of is None else of):
         exprs.extend(_exprs_of(n))
-        if isinstance(n, (row_tables.Copies, row_tables.Lines)) or isinstance(n, Density) and n.table is not None:
+        if isinstance(n, (row_tables.Copies, row_tables.Lines, Density)) and n.table is not None:
             tables.append(n.table)
     seen: dict = {}
     while exprs or tables:

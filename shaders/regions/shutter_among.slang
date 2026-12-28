@@ -273,7 +273,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
     const CardWord word = CardWord(cards->tiles[tile]);
     const uint2 pixel = xy - g.p->margin;
     const float2 at = float2(xy) + 0.5;
-    const bool one = onlyFirst(tile) || g.p->views < 2u, still = word.still();
+    const bool one = onlyFirst(tile) || g.p->views < 2u, still = word.still(), fixed = word.fixed();
     // How often the views are looked up, and how often the cards are asked: eight moments at once, each such run all along
     // the shutter. What the views show at up to eight instants is kept for all runs.
     uint looks = one ? instants(0u, tile) : 2u * max(instants(0u, tile), instants(1u, tile));
@@ -327,17 +327,18 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
             }
             ends = k == kRankMask;
             CardReader card = CardReader(cards, ends ? 0u : k);
-            bool open = false, had = false;
-            float4 v = float4(0);
+            bool open = false, had = false, shown = false;
+            float4 paper = float4(0);
+            CardShown v = CardShown();
             for (uint i = 0; i < each; ++i) {
                 const bool asks = !ends && left[i] > 1.0 / 1024.0;
+                const float t = (float(i * runs + run) + 0.5) / float(n);
                 if (kMayLean && asks) {
-                    const float t = (float(i * runs + run) + 0.5) / float(n);
                     open = true;
                     if (!card.there(cards, pixel, t)) continue;
-                    if (!still || !had) v = card.whole(cards, pixel, still ? 0.5 : t, still);
+                    if (!still || !had) paper = card.whole(cards, pixel, still ? 0.5 : t, still);
                     had = true;
-                    if (all(v == 0.0)) continue;  // nothing lies behind it here
+                    if (all(paper == 0.0)) continue;  // nothing lies behind it here
                 }
                 [loop] while (next[i] < kParts && (ends || places.under(k, parts[from[i]].place[next[i]]))) {
                     const Part part = Part(parts[from[i]].of[next[i]]);
@@ -347,11 +348,13 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
                 }
                 if (ends || left[i] <= 1.0 / 1024.0) continue;
                 if (!kMayLean) {
-                    if (!still || !open) v = card.time(cards, pixel, still ? 0.5 : (float(i * runs + run) + 0.5) / float(n), still);
+                    if (!still || !open) paper = card.whole(cards, pixel, still ? 0.5 : t, still);
                     open = true;
                 }
-                seen[i].xyz += left[i] * v.rgb;
-                left[i] *= 1.0 - v.a;
+                if (!fixed || !shown) v = card.shows(cards, pixel, t, paper);
+                shown = true;
+                v.under(left[i], seen[i], seenS[i]);
+                left[i] *= 1.0 - v.hides();
             }
             if (ends || !open) break;
         }

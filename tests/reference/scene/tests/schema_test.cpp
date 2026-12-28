@@ -43,7 +43,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"Group", {"space"}},  // of a place beside the scene, which its group hides
       {kSurface, {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
                    "body", "body_with", "inside", "at_rest",  // of what a Cutter leaves
-                   "closed", "closed_box", "clear"}},
+                   "closed", "closed_box", "clear",
+                   "bend"}},
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high",
                    "scale", "of"}},
       {"ColorScale", {"stops", "interpolation", "spacing"}},
@@ -58,14 +59,16 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                "rest"}},  // of a bake that brings a figure from its rest alone; in a picture that input is as `values` says
       {"SkinData", {"rest", "stages", "boxes", "margin"}},
       {"SkinStage", {"keys", "joints", "lattice", "smooth", "thickness", "shares", "divide"}},
-      {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
+      {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples",
+                             "u_patches", "v_patches", "wide_cells"}},  // how an engine cuts what is here cut as finely as its picture needs
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
                     "uvs", "uvs2", "tangents"}},  // of Surface.maps
       {"Camera", {"projection", "frame_distance", "upright"}},
       {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach", "stands_in",
                  "lights", "casts", "picture", "unseen", "caps"}},  // of the picture the rest
-      {"Lines", {"table", "place", "line", "dots", "closed", "width_in", "cap", "covers", "casts_shadows", "most_smear", "width", "color", "light", "shown", "start", "end", "along"}},
+      {"Lines", {"table", "place", "line", "dots", "closed", "width_in", "cap", "covers", "casts_shadows", "most_smear", "width", "color", "light", "shown", "start", "end", "along",
+                 "glow"}},  // refused,
       {"Things", {"only", "but"}},
       {"SampledField", {"axes", "columns", "samples", "sample_step", "flow"}},
       {"Column", {"name", "kind", "width", "source", "data", "formula", "rate",
@@ -85,6 +88,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"LineWidth", {"Frame", "Space"}},
       {"ColumnSource", {"Constant", "Sampled", "Formula", "Made"}},
       {"LineCap", {"Butt", "Round", "Square"}},
+      {"LineGlow", {"None", "Own", "Stated", "Alone"}},
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
       {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh", "SkinnedMesh"}},
       {"ShapeBetween", {"Carried", "Mixed"}},
@@ -102,7 +106,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
         "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "WideLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "Inside", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines", "Wind", "Pin", "Bake", "Vent",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
-        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode",  // refused
+        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode", "SurfaceMark",  // refused
         "Rig"}},
       {"PropertyId",
        {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "RestSize", "InsideShare", "LightColor", "Strength",
@@ -118,7 +122,8 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure",
         "CutColor", "LightShadowed", "PlaneTurn", "Glare", "Vignette", "ScaleRange",
         "MotionBlur",  // of a Lines
-        "Velocity", "Gusts", "Slack", "Heat", "Outward", "BlurGrowth", "BlurHorizon"}},
+        "Velocity", "Gusts", "Slack", "Heat", "Outward", "BlurGrowth", "BlurHorizon",
+        "GlowColor", "GlowSize", "GlowStrength"}},
   };
   for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
 }

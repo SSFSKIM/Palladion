@@ -22,6 +22,7 @@ struct AirHead {
   std::uint32_t perspective, own, look, bodies;
   std::uint32_t table, bare;
   float kr, focus;
+  std::uint32_t glows, halos, pad[2];
 };
 // Of a shutter (air.slang): a frame's air at `moments` instants.
 struct AirShutter {
@@ -38,7 +39,7 @@ struct AirLayer {
 struct AirRow {
   float p[3], at, px[3], inv, py[3], pad0, d[3], pad1;
 };
-static_assert(sizeof(AirHead) == 80 && sizeof(AirShutter) == 32 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
+static_assert(sizeof(AirHead) == 96 && sizeof(AirShutter) == 32 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
 inline constexpr std::uint32_t kAirTile = 16;  // px
 inline constexpr std::uint32_t kBareView = 1;   // AirHead::bare
 }  // namespace abi
@@ -54,6 +55,14 @@ struct AirPicture {
 std::uint32_t air_look(const scene::FrameDescription&, const schema::PresetSettingsT&);
 /// Whether a view of the frame asks what lies before a thing: light and mist, or lines (lines.h).
 inline bool asks_air(const scene::FrameDescription& d) { return d.scene3 && !(d.scene3->densities.empty() && d.scene3->lines.empty()); }
+/// The light round its lines that glow (lines_halo.h), which a view that draws them has in its air: a bit where some of those glow that are light, and one where
+/// some do that are shown as they are.
+inline std::uint32_t halos_of(const scene::FrameDescription& d) {
+  std::uint32_t out = 0;
+  if (d.scene3)
+    for (const scene::Lines& l : d.scene3->lines) out |= l.glow == schema::LineGlow::None ? 0 : l.domain == schema::RadiometricDomain::DisplayReferred ? 2 : 1;
+  return out;
+}
 inline constexpr std::uint32_t kBodySide = 8;  // texels of a tile
 inline constexpr std::uint64_t kBodyTileBytes = kBodySide * kBodySide * 32;
 /// Where in the picture of a view a body may show, and between which distances: the same for whoever walks through it and for
