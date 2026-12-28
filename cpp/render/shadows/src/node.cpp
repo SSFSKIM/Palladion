@@ -5,6 +5,7 @@
 #include <string>
 
 #include "frame.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/rays/parts.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
@@ -653,6 +654,7 @@ std::vector<NodeRef> add_shares_from_first(GraphBuilder& b, const scene::FrameDe
 }
 
 void register_shadows(Registry& r) {
+  pictures::ensure_map_form(r);
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shadows: " + error); };
   NodeKind k;

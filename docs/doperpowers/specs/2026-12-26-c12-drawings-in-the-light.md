@@ -44,7 +44,7 @@ It opens more than cards: the lamp that carries a picture which C5 asks for (a w
 
 **5. Opaque tiles hide.** Their quads go into the raster of surfaces before anything is lit, so what lies behind a sheet costs no light, which also closes the open point of rule 14. They are a sheet's pixels like any other of its pixels and take their light from the same picture, so no line shows where a tile ends.
 
-**6. It throws a shadow where its author says so** (`casts_shadows`, as rule 10 has it): a ray stops at the sheet's quad or the mesh's triangle, asks the tile's word, and only where that is neither empty nor opaque the alpha. *Coloured light:* a sheet that is said to be glass takes from the ray, by channel, what its colour takes. The same question serves a mask before a lamp.
+**6. It throws a shadow where the light shows on it or its author says so** (`casts_shadows`, as rule 10 has it; step 4 has the default): a ray stops at the sheet's quad or the mesh's triangle, asks the tile's word, and only where that is neither empty nor opaque the alpha. *Coloured light:* a sheet that is said to be glass takes from the ray, by channel, what its colour takes. The same question serves a mask before a lamp.
 
 **7. Light that it sends** is stated by a factor in the units of the scene, times the drawing's colour. It is seen by the camera and by the lens's glow as light, and whether it lights others is a second word, since that costs rays: then the sheet is a lamp with a picture, chosen from by its cells' averages.
 
@@ -118,7 +118,7 @@ The measure for speed, at 1080p on an L4: twelve sheets that rest, each with a h
 
 ## Step 4: a drawing is a map, and a card is a sheet that rays meet
 
-*Proposed 27 December, not built.* The order had two readers of kept cells to be written, one for rays (here) and one for meshes (step 6), both over the packed words of `engine.layer2d`. Two things that came in since make one simpler thing of them:
+*Proposed 27 December; the first three of its steps are built (below).* The order had two readers of kept cells to be written, one for rays (here) and one for meshes (step 6), both over the packed words of `engine.layer2d`. Two things that came in since make one simpler thing of them:
 
 - *`engine.map`* ([views](2026-12-25-views.md), step 4): a picture that the frame's own graph makes, as a texture with its smaller copies, stored by its hash and read by whatever reads an image of a surface.
 - *Holes and thin places in a surface's image* are asked by every ray already (`takenAt` in `shaders/rays/let_by.slang`, words and records of `view3d/takes.h`): at the place that the ray meets, from the copy whose texels are as large as the rays that share an answer lie apart. That is the reader rule 6 asks for.
@@ -148,6 +148,22 @@ Its cells are kept or made per frame by the map's own name (content, size), whic
 *Tests:* a bar drawn on a card and the same bar as a mesh throw the same shadow, on a floor, on a mesh and on another card, sharp and soft, at rest and in motion; a drawing half see-through takes half; a net of lines of half a texel takes its share; a card throws none on itself or on its neighbour in the plane; a card behind the camera still throws one; ink with the word and without.
 
 *In steps:* the map of a drawing with its cover; the unseen quad and the lamps' shadows; the word in the SDK and the schema; the sky and the fill; the hits of mirrors and returned light. `C4`'s flat casters in parallel planes read the same map by a disc.
+
+## Step 4, how it is built
+
+*Built 28 December: the map with its cover, the unseen quad, the lamps' shadows, the word. The sky, the fill, mirrors and returned light don't know of cards yet.*
+
+- *The word.* `Node.card_shadow` (`CardShadow`: by its light, throws, none), told apart from "unsaid" so that a card's own light decides; `P.InWorld(..., casts_shadows=None | bool)`. The frame's card says it resolved (`scene::Card::casts_shadows`), and it is in the card's hash only where it casts.
+- *The drawing's picture is a flat frame* that holds the card's content alone, made as a view's is (`place_views`, `place_covers` in `render/source/src/views.cpp`): the 2D function draws it, and `engine.map.cover` turns the overlay, before anything is laid behind it, into colour times cover and cover, with the smaller copies. Cards with one drawing at one size share it.
+- *Who places the quads:* whoever draws the frame, not who describes it, since the map's size hangs on the output's and the drawing's box on its outlines. `scene::Draw3::unseen` marks them. They come after all other draws in a run of their own, so that no draw changes its number; the numbers that views count by (opaque, lit, images) leave them out. A frame in which no lamp casts or nothing is lit has none, nor has a render of ids alone.
+- *Its size* goes by the distance from the eye to the nearest point of the sheet in any direction, so a card behind the camera is as fine as one before it. The floor of 512 wins over the ceiling of twice the frame. Two clear pixels go round the drawing.
+- *Its own plane* (`startsOn`, `shaders/rays/let_by.slang`): a ray whose start lies on a sheet's plane, to within 128 units in the last place of the largest number about, doesn't meet that sheet at all. Where it starts says so and not how far it has gone, so a glancing ray doesn't meet it either. What it costs: the shadow of a card nearer to a wall than about 1.5e-5 of their distance from the scene's origin, which stands by the camera, is left out.
+- *Moving.* An unseen quad stands at the eight moments exactly where the sheet does whose light is asked there (`rays::Places`): it turns about its card's origin, which is not its own corner (`Draw3::pivot`).
+- *How the rays get the map.* A map is a node's product, whose handle is known as the frame is recorded; so every node that asks for lamps has a last port for them, which is in no hash (what a drawing shows is in the hash of what its images take). A frame without a card that casts keeps every key.
+- *Mirrors.* A polished surface's rays ask the lamps through the same scenes, and let the quads by: the shadow of a card is missing in a mirror's picture of the floor that it falls on, as the card itself is.
+- *The sky and the fill* don't come for free: they keep what stands still in views from other times (`engine.key_light`), which are described where no quad is placed. Either those views get their cards' maps too, or every card counts as a thing that moves, and `engine.sky_now` runs in each frame that has one. The first is right for a card that rests.
+- *The exact renderer* (`traced`) refuses cards, so nothing here is held against it: the tests hold a drawing against the same shape as a mesh.
+- *Older films change* where a card stands in the scene's light beside a lamp that casts: it throws a shadow now. Films whose cards are ink keep their keys.
 
 ## Order
 

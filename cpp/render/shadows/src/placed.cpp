@@ -4,6 +4,7 @@
 #include <string>
 
 #include "frame.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/shadows/placed.h"
 #include "palladion/render/view3d/surfaces.h"

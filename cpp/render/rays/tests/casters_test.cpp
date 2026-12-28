@@ -173,6 +173,48 @@ TEST(Casters, TwoStepsTellWhereAThingIsAtEveryMoment) {
   EXPECT_EQ(Casters::of(d, 2)->placed.size(), 2u + 2u);
 }
 
+// A sheet with a drawing that no view shows is among the lamps' casters, and in no scene of all that is seen. It turns about the place that its
+// card does, and between more than two moments goes straight from one to the next, as the card's light is asked for.
+TEST(Casters, AnUnseenSheetIsWhereItsCardIs) {
+  const auto turned = [](double t) {
+    const double by = (t - .5) * 1.2;
+    const float c = float(std::cos(by)), s = float(std::sin(by));
+    return scene::Mat4{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, float(t), 0, 0, 1};
+  };
+  const float aside[2] = {.7f, -.3f};
+  const auto sheet = [&](std::vector<double> moments) {
+    std::vector<scene::Mat4> at;
+    for (const double t : moments) {
+      scene::Mat4 m = turned(t);
+      for (int r = 0; r < 3; ++r) m[12 + r] += m[r] * aside[0] + m[4 + r] * aside[1];
+      at.push_back(m);
+    }
+    auto d = draw(1, at);
+    d.unseen = d.translucent = true, d.pivot = {-aside[0], -aside[1], 0};
+    return d;
+  };
+  Casters::Choice choice;
+  choice.between = true;
+  const auto two = frame({sheet({.25, .75}), draw(2, {at(0)})});
+  const auto c = Casters::of(two, 2, kMoments, choice);
+  ASSERT_EQ(c->placed.size(), 8u + 1u);
+  for (U m = 0; m < 8; ++m) {
+    auto want = turned((m + .5) / 8);
+    for (int r = 0; r < 3; ++r) want[12 + r] += want[r] * aside[0] + want[4 + r] * aside[1];
+    for (int r = 0; r < 3; ++r)
+      for (int k = 0; k < 4; ++k) EXPECT_NEAR(c->placed[m].transform[4 * r + k], want[4 * k + r], 1e-6) << m;
+  }
+  const auto four = Casters::of(frame({sheet({.125, .375, .625, .875})}), 4, kMoments, choice);
+  ASSERT_EQ(four->placed.size(), 8u);
+  const auto a = turned(.125), b = turned(.375);
+  EXPECT_NEAR(four->placed[1].transform[0], .75 * a[0] + .25 * b[0], 1e-6);
+  choice.unseen = false;
+  EXPECT_EQ(Casters::of(two, 2, kMoments, choice)->placed.size(), 1u);
+  EXPECT_FALSE(Casters::of(frame({sheet({.5})}), 1, kMoments, choice));
+  choice = {}, choice.seen = true;
+  EXPECT_EQ(Casters::of(two, 2, kMoments, choice)->placed.size(), 1u);
+}
+
 TEST(Casters, ASurfaceHasAStructureForEveryStepShown) {
   auto bending = surface({0, 1, 2, 3, 4, 5, 6, 7}), still = surface({0});
   std::vector<scene::Mat4> moving;
@@ -215,6 +257,38 @@ TEST(Casters, SmallSurfacesOfOneNodeAreOneStructure) {
   EXPECT_EQ(c->nodes[1].parts, (std::vector<U>{1, 2}));
   EXPECT_EQ(c->nodes[1].structures, 2u);
   EXPECT_EQ(c->parts[2].before, 1u);
+}
+
+// Meshes whose points are data over time are refitted from their shapes at rest, however small: each distinct one is there once,
+// whoever poses it. One that rests nowhere is of another node, which each frame builds, and so is a large one.
+TEST(Casters, PosedMeshesAreRefittedFromTheirShapesAtRest) {
+  constexpr std::uint8_t kBody = 1, kCoat = 2, kRobe = 3, kRag = 4, kSea = 5;
+  const auto posed = [](std::uint8_t mesh, std::uint8_t now, float x, bool rests = true, U triangles = 500) {
+    scene::Shape s;
+    s.mesh = named(mesh), s.samples = {named(now)}, s.at = {{0, 0, 0}};
+    if (rests) s.rest = named(std::uint8_t(100 + mesh));
+    s.points = s.vertices = 300, s.triangles = triangles;
+    scene::Draw3 d = draw(mesh, {at(x)});
+    d.kind = scene::Draw3::Kind::Shape, d.shape = std::make_shared<const scene::Shape>(s);
+    return d;
+  };
+  // Three figures of a body and a coat, the third in another coat, one thing without a rest, and a large one.
+  const auto c = Casters::of(frame({posed(kBody, 11, 1), posed(kCoat, 12, 1), posed(kBody, 13, 2), posed(kCoat, 14, 2), posed(kBody, 15, 3), posed(kRobe, 16, 3),
+                                    posed(kRag, 17, 4, false), posed(kSea, 18, 5, true, shapes::kRestFrom)}), 1);
+  ASSERT_EQ(c->parts.size(), 5u);
+  ASSERT_EQ(c->nodes.size(), 3u);
+  const Casters::Node &small = c->nodes[0], &built = c->nodes[1], &large = c->nodes[2];
+  EXPECT_EQ(small.parts, (std::vector<U>{0, 1, 2}));
+  EXPECT_EQ(small.rest.of, (std::vector<U>{0, 0, 1}));
+  ASSERT_EQ(small.rest.sets.size(), 2u);
+  EXPECT_EQ(small.rest.points.size(), 3u);  // the body's is in both
+  EXPECT_EQ(small.rest.sets[1][0].offset, small.rest.sets[0][0].offset);
+  EXPECT_EQ(small.rest.sets[1][1].faces, named(kRobe));
+  EXPECT_TRUE(built.rest.sets.empty());
+  EXPECT_EQ(large.rest.sets.size(), 1u);
+  // What they are refitted from is the same in a frame that poses them otherwise.
+  const auto later = Casters::of(frame({posed(kBody, 21, 1), posed(kCoat, 22, 1), posed(kBody, 23, 2), posed(kRobe, 24, 2)}), 1);
+  EXPECT_EQ(later->nodes[0].rest.hash, small.rest.hash);
 }
 
 TEST(Casters, WhatIsFlattenedCastsAndWhatIsNothingDoesNot) {

@@ -7,6 +7,7 @@
 
 #include "frame.h"
 #include "palladion/ir/light_colour.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/light/lamps.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"

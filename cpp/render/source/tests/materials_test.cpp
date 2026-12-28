@@ -692,8 +692,9 @@ struct Marble : IMatter {
   const std::size_t parts = off[0] + off[1] + off[2] + off[3];
   std::printf("a Matter drawn and asked: of %zu parts, from %d to %d, %zu alike, %zu one step of 255 apart, %zu two, %zu more; the most %d\n", parts, range[0], range[1], off[0], off[1], off[2], off[3], most);
   EXPECT_GT(range[1] - range[0], 60);
-  EXPECT_LE(most, 2);
-  EXPECT_LT(off[2] + off[3], parts / 100);
+  // Where a vein ends within a pixel the frame asks at more places of it and shows their mean; it was asked for the middle alone.
+  EXPECT_LE(most, 16);
+  EXPECT_LT(off[3], parts / 100);
 }
 
 TEST_F(Materials, AMatterIsToldItsPlaceItsWidthAndTheTime) {
@@ -2008,6 +2009,47 @@ TEST_F(Materials, AMarkHasOneLightFromEdgeToEdge) {
     EXPECT_GT(whole, 30u);
     EXPECT_GT(half, 4u);
     EXPECT_GT(tones.size(), 5u);
+  }
+}
+
+// Marks ask for their light at places of their own: a drawing on a card is in its way there too, as a mesh in its place is.
+TEST_F(Materials, AMarkLiesInTheShadowOfADrawing) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
+  for (const bool two_views : {false, true}) {
+    SCOPED_TRACE(two_views ? "from two views" : "sharp");
+    enum What { Nothing, Drawing, Mesh };
+    const auto shown = [&](What what, bool casts) {
+      Ask ask{.moves = two_views, .steps = two_views ? 4u : 1u, .two_views = two_views};
+      ask.more = [=](eval::test::Package& s, U hills, U card) {
+        const std::vector<double> at{-1.15, -0.8, 1.6}, size{0.7, 0.7, 1};
+        const U sun = in_soft_shadow(s, at), over = U(s.pkg->composition->nodes.size()) - 1;
+        s.pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = casts;
+        if (what == Mesh) s.resources.back() = card_mesh(false, true);
+        else s.base(over, P::Translation, constant({0, 0, -500}));
+        if (what == Drawing) {
+          const U n = s.path(0, eval::test::unit_square(), schema::FillRule::NonZero, schema::Embedding::PlanarInWorld);
+          s.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::SceneReferred;
+          s.base(n, P::FillOpacity, constant({1})), s.base(n, P::StrokeOpacity, constant({0}));
+          s.base(n, P::Translation, constant(at)), s.base(n, P::Scale, constant(size));
+        }
+        of_marks(s, sun, {hills, card}, 0.25);
+      };
+      Pictures out;
+      draw_frames(*device, built(ask), {.width = kWide, .height = kHigh, .steps = ask.steps, .overlay = "coverage2d", .two_views = two_views}, out);
+      return out;
+    };
+    const Pictures none = shown(Nothing, true), drawing = shown(Drawing, true), mesh = shown(Mesh, true), clear = shown(Nothing, false), self[] = {shown(Drawing, false), shown(Mesh, false)};
+    ASSERT_FALSE(HasFatalFailure());
+    std::size_t in_shadow = 0, other = 0;
+    const std::size_t each = none.at(0).size() / (kWide * kHigh);
+    for (std::size_t k = 0; k + 2 < none[0].size(); k += each) {
+      const auto off = [&](const Pictures& a, const Pictures& b) { return std::max({std::abs(int(a.at(0).at(k)) - int(b.at(0).at(k))), std::abs(int(a[0][k + 1]) - int(b[0][k + 1])), std::abs(int(a[0][k + 2]) - int(b[0][k + 2]))}); };
+      if (off(self[0], clear) > 1 || off(self[1], clear) > 1) continue;
+      in_shadow += off(mesh, none) > 12, other += off(mesh, drawing) > 12;
+    }
+    std::printf("[materials] %zu pixels in a mesh's shadow, %zu of them otherwise in that of a drawing\n", in_shadow, other);
+    EXPECT_GT(in_shadow, 300u);
+    EXPECT_LT(other, in_shadow / 20);
   }
 }
 

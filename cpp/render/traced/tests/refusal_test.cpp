@@ -82,10 +82,10 @@ std::shared_ptr<scene::Copied> copied() {
 
 TEST(AllLight, SaysOfEveryPartOfAFrame) {
   FrameDescription none;
-  auto& [view, scene3, world, overlay, around, effects, finish, above_white, overlay_above, digest, keeps_none, pins, loose, maps] = none;
+  auto& [view, scene3, world, overlay, around, effects, finish, above_white, overlay_above, digest, keeps_none, pins, loose, maps, covers] = none;
   // The camera, whose lens solids don't have yet, and the picture after its 3D: whatever makes that.
   (void)view, (void)around, (void)effects, (void)finish, (void)above_white, (void)overlay_above, (void)digest, (void)keeps_none, (void)pins, (void)loose;
-  (void)scene3, (void)world, (void)overlay, (void)maps;
+  (void)scene3, (void)world, (void)overlay, (void)maps, (void)covers;
   refused("layers in the world", [](Frame& f) { f.d->world.emplace_back(); });
   drawn("drawings over it", [](Frame&) {});
   refused("a view that a surface shows", [](Frame& f) { f.draw.maps.emplace_back().view = std::make_shared<scene::ViewUse>(); });
@@ -126,11 +126,11 @@ TEST(AllLight, SaysOfEveryPartOfTheScene) {
 TEST(AllLight, SaysOfEveryPartOfAThing) {
   Draw3 none;
   auto& [kind, mesh, kernel, shape, model, material, color_by, maps, cut, shader, copied_, lines, layers, vertex_colors, translucent, domain, double_sided, casts_shadows, glass, cut_by, body, joint,
-         cut_color, cut_shader, cut_light, in_body, exact, inside_of, skin, fleeting, entity] = none;
+         cut_color, cut_shader, cut_light, in_body, exact, inside_of, skin, unseen, pivot, fleeting, entity] = none;
   auto& [base_color, metalness, roughness, emission, specular, throws, in_air] = none.material;
-  // The kinds, the places and the plain look: below, or as every thing has them. Of a cut thing's faces each is a thing by itself.
+  // The kinds, the places and the plain look: below, or as every thing has them. Of a cut thing's faces each is a thing by itself; an unseen one is there for cards, which are refused.
   (void)kind, (void)mesh, (void)kernel, (void)shape, (void)model, (void)material, (void)color_by, (void)maps, (void)cut, (void)shader, (void)copied_, (void)lines, (void)layers, (void)vertex_colors,
-      (void)translucent, (void)domain, (void)double_sided, (void)casts_shadows, (void)glass, (void)cut_by, (void)body, (void)joint, (void)cut_color, (void)cut_shader, (void)cut_light, (void)in_body, (void)exact, (void)inside_of, (void)skin, (void)fleeting, (void)entity;
+      (void)translucent, (void)domain, (void)double_sided, (void)casts_shadows, (void)glass, (void)cut_by, (void)body, (void)joint, (void)cut_color, (void)cut_shader, (void)cut_light, (void)in_body, (void)exact, (void)inside_of, (void)skin, (void)unseen, (void)pivot, (void)fleeting, (void)entity;
   (void)base_color, (void)metalness, (void)roughness, (void)emission, (void)specular, (void)throws, (void)in_air;  // the last is 0 with all light
 
   EXPECT_EQ(refusal(*made([](Frame& f) { f.draw.model = {at(0), at(3)}; })), "") << "one that moves";
