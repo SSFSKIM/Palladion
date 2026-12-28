@@ -199,6 +199,37 @@ TEST(ProductMemory, ATexturesPlaceIsFreeOnceNothingSubmittedNamesItsImage) {
     }
 }
 
+// What a submission binds keeps its place until that submission has ended, whoever dropped the product. A backend may hold
+// a submission back before it commits it (Metal, with structure builds), and its images are still to be read then.
+TEST(ProductMemory, WhatASubmissionBindsKeepsItsPlaceUntilItHasEnded) {
+    Fixture f;
+    auto frame = f.busy();
+    auto stays = f.make({image(256, 256), bytes(4 * KiB)});
+    auto p = f.make({image(256, 256), bytes(4 * KiB)});
+    const auto first = f.t->texturePlaces().back();
+    const uint64_t offset = p->location(1).offset;
+    Builder b;
+    const uint32_t t = b.product(true, 4 * KiB), s = b.product(true, 4 * KiB);
+    b.g.slots[t].kind = SlotKind::Texture, b.g.slots[t].bytes = 0, b.g.slots[t].texture = image(256, 256).texture;
+    b.compute({{t, W, kStageCompute}, {s, W, kStageCompute}});
+    auto rec = f.d().record(frame, b.build(), Bindings{{{p, 0, nullptr, 0}, {p, 1, nullptr, 0}}});
+    ASSERT_EQ(rec->refusal(), "");
+    rec->list(0)->compute(0)->end(), rec->list(0)->end();
+    const SegmentRef ref{rec, 0};
+    ASSERT_NE(f.d().submit({&ref, 1}), 0u);
+    rec.reset();
+    p.reset();
+    ASSERT_TRUE(f.d().reclaim());
+    auto q = f.make({image(256, 256), bytes(4 * KiB)});
+    EXPECT_NE(f.t->texturePlaces().back().offset, first.offset);
+    EXPECT_NE(q->location(1).offset, offset);
+    f.t->completeAll();
+    ASSERT_TRUE(f.d().reclaim());
+    q = f.make({image(256, 256), bytes(4 * KiB)});
+    EXPECT_EQ(f.t->texturePlaces().back().offset, first.offset);
+    EXPECT_EQ(q->location(1).offset, offset);
+}
+
 // Who was refused between a texture's credit and its place is called when the place is free.
 TEST(ProductMemory, APlaceThatIsFreeLaterCallsWhoWaitsOnTheDevice) {
     Fixture f;
