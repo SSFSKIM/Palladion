@@ -16,6 +16,7 @@
 //                          three_d/outlines.py's steps over single points (outlines.h): the first changes `keep` in place,
 //                          the second gives the triangles as a bytearray of int64
 //   body_depth(corners), depths(body, places)
+//   noise(places, kind, seed, octaves, share), skin(points, normals, triangles), skin_at(skin, places)
 //                          three_d/depth.py's depth in a body of triangles (eval/depth.h): what the first makes, asked for
 //                          places, gives a bytearray of numbers
 //
@@ -39,6 +40,7 @@
 #include "palladion/pywire/builder.h"
 #include "palladion/pywire/expr_record.h"
 #include "palladion/eval/depth.h"
+#include "palladion/eval/forms.h"
 #include "palladion/pywire/normals.h"
 #include "palladion/pywire/outlines.h"
 #include "palladion/pywire/smooth.h"
@@ -727,6 +729,55 @@ PyObject* depths(PyObject*, PyObject* const* a, Py_ssize_t n) {
   });
 }
 
+PyObject* room(std::size_t numbers) { return PyByteArray_FromStringAndSize(nullptr, Py_ssize_t(numbers * sizeof(double))); }
+std::span<double> of_room(PyObject* o) { return {reinterpret_cast<double*>(PyByteArray_AS_STRING(o)), std::size_t(PyByteArray_GET_SIZE(o)) / sizeof(double)}; }
+
+PyObject* noise(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (n != 5) return PyErr_Format(PyExc_TypeError, "noise takes the places, the kind, the seed, how many octaves and each one's share");
+  return checked([&]() -> PyObject* {
+    const Numbers<double> places(a[0], 'd');
+    const palladion::eval::NoiseOf of{palladion::eval::NoiseKind(PyLong_AsUnsignedLongMask(a[1])), std::uint32_t(PyLong_AsUnsignedLongMask(a[2])),
+                                      std::uint32_t(PyLong_AsUnsignedLongMask(a[3])), PyFloat_AsDouble(a[4])};
+    if (PyErr_Occurred()) return nullptr;
+    PyObject* out = room(places.all().size() / 3);
+    if (!out) return nullptr;
+    Py_BEGIN_ALLOW_THREADS palladion::eval::noise(of, places.all(), of_room(out));
+    Py_END_ALLOW_THREADS return out;
+  });
+}
+
+constexpr const char* kSkin = "palladion.Skin";
+
+PyObject* skin(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (n != 3) return PyErr_Format(PyExc_TypeError, "skin takes the points, their normals and the triangles");
+  return checked([&]() -> PyObject* {
+    const Numbers<double> points(a[0], 'd'), normals(a[1], 'd');
+    const Numbers<std::uint32_t> triangles(a[2], 'I');
+    if (points.all().size() != normals.all().size() || std::ranges::any_of(triangles.all(), [&](std::uint32_t k) { return 3 * std::size_t(k) + 2 >= points.all().size(); }))
+      return PyErr_Format(PyExc_ValueError, "skin: a normal for each point, and triangles of points that there are");
+    auto made = std::make_unique<palladion::eval::Skin>(points.all(), normals.all(), triangles.all());
+    PyObject* capsule = PyCapsule_New(made.get(), kSkin, [](PyObject* c) { delete static_cast<palladion::eval::Skin*>(PyCapsule_GetPointer(c, kSkin)); });
+    if (capsule) made.release();
+    return capsule;
+  });
+}
+
+PyObject* skin_at(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (n != 2) return PyErr_Format(PyExc_TypeError, "skin_at takes what skin made, and the places");
+  return checked([&]() -> PyObject* {
+    const auto* of = static_cast<const palladion::eval::Skin*>(PyCapsule_GetPointer(a[0], kSkin));
+    if (!of) return nullptr;
+    const Numbers<double> places(a[1], 'd');
+    PyObject *away = room(places.all().size() / 3), *normals = room(places.all().size());
+    if (!away || !normals) {
+      Py_XDECREF(away), Py_XDECREF(normals);
+      return nullptr;
+    }
+    Py_BEGIN_ALLOW_THREADS of->at(places.all(), of_room(away), of_room(normals));
+    Py_END_ALLOW_THREADS return Py_BuildValue("NN", away, normals);
+  });
+}
+
 PyMethodDef module_methods[] = {{"install", install, METH_O, nullptr},
                                 {"unit_normals", as_method<unit_normals>(), METH_FASTCALL, nullptr},
                                 {"smooth_normals", as_method<smooth_normals>(), METH_FASTCALL, nullptr},
@@ -735,6 +786,9 @@ PyMethodDef module_methods[] = {{"install", install, METH_O, nullptr},
                                 {"outline_crossing", as_method<outline_crossing>(), METH_FASTCALL, nullptr},
                                 {"body_depth", as_method<body_depth>(), METH_FASTCALL, nullptr},
                                 {"depths", as_method<depths>(), METH_FASTCALL, nullptr},
+                                {"noise", as_method<noise>(), METH_FASTCALL, nullptr},
+                                {"skin", as_method<skin>(), METH_FASTCALL, nullptr},
+                                {"skin_at", as_method<skin_at>(), METH_FASTCALL, nullptr},
                                 {nullptr, nullptr, 0, nullptr}};
 PyModuleDef definition = {PyModuleDef_HEAD_INIT, "_palladion_wire", nullptr, -1, module_methods, nullptr, nullptr, nullptr, nullptr};
 
