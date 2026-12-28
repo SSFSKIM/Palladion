@@ -36,9 +36,9 @@ bool imaged(uint word) { return (word >> 31) != 0u; }
 // `placed`: from the mesh to the scene.
 // `wide`: how far the rays that share an answer are apart there. As far as it is less than a texel each asks the image
 // itself; past that, what the image says of its smaller copies, or a mesh of leaves far off would be noise.
-uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
+uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, float3x4 placed, float wide, uint moment = 0u) {
     if ((word >> 30) == 3u) {
-        RayCuts* cuts = (RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu));
+        RayCuts* cuts = (RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu)) + moment;
         for (uint c = 0u; c < cuts->count; ++c) {
             const CutterPlace p = cuts->places[c];
             if (inCutter(cuts->shape[c], p.into(at), p.least(abs(at)))) return 0u;

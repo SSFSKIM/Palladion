@@ -21,13 +21,14 @@ struct Push {
     LineLists* lists;  // and behind them where each 256 tiles' entries begin, and where each tile's end
     uint64_t cards;    // Cards; 0: none are read as pictures
     uint* sorted;
-    uint64_t pad;
     uint width, height, shown, margin;  // of the views
     SolidPixel* solid;
     VeilPixel* veil;
+    DescriptorHandle<RWTexture2D<uint4>> quarters;
     DescriptorHandle<RWTexture2D<float4>> part0, part1, part2, part3, more;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
+[SpecializationConstant] const bool kToAir = false;
 
 float3 decoded(float3 c) { return select(c <= 0.04045, c / 12.92, pow((max(c, 0.04045) + 0.055) / 1.055, 2.4)); }
 // Its colour between its ends as its columns have it, for the few whose ends don't tell: light times opacity, and that.
@@ -138,6 +139,7 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
     const uint2 list = listOf((uint*)(g.lists + 1) + 256u, (uint*)(g.lists + 1), g.lists->entriesRoom, tile);
     float3 light[4] = { float3(0.0), float3(0.0), float3(0.0), float3(0.0) };
     float4 open = float4(1.0), more = float4(0.0);
+    float4 depth = float4(0), weight = float4(0), covered = float4(0);
     const SolidAsked standing = g.asked[tile];
     const uint asked = hasSolids(standing.word) ? standing.word : 0u, own_ = asked != 0u ? solidPlace(asked, pixel) : 0u;
 #ifdef CARDS
@@ -274,14 +276,14 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
 #ifdef CARDS
         asks = asks || carded;
 #endif
+        const float slide = its.w;  // how it goes along itself
+        const float shareAt = dot(on.xy, x) - on.z + slide * 0.5 * (lasts.x + lasts.y);
+        const float4 from = float4(0.0, 0.25, 0.5, 0.75);
         if (asks) {
             const float inv = 1.0 / (abs(v) > 1e-3 ? v : 1e-3), q0 = (-r - 0.5 - d0) * inv, q1 = (r + 0.5 - d0) * inv;
             const float2 p = clamp(float2(min(q0, q1), max(q0, q1)), t0, t1);
-            const float4 from = float4(0.0, 0.25, 0.5, 0.75);
             // Over the shutter's halves of a quarter, as long as it is beside the pixel in each: how far away the line is then.
             const float4 ta4 = clamp(from + 0.0625, p.x, p.y), tb4 = clamp(from + 0.1875, p.x, p.y);
-            const float slide = its.w;  // and how it goes along itself
-            const float shareAt = dot(on.xy, x) - on.z + slide * 0.5 * (lasts.x + lasts.y);
             const float4 fa = awayAt(a.w, b.w, goesAway, saturate(shareAt - slide * ta4), ta4, parallel_) * nearer.x - nearer.y;
             const float4 fb_ = awayAt(a.w, b.w, goesAway, saturate(shareAt - slide * tb4), tb4, parallel_) * nearer.x - nearer.y;
             const float4 la = max(min(p.y, from + 0.125) - max(p.x, from), 1e-6), lb = max(min(p.y, from + 0.25) - max(p.x, from + 0.125), 1e-6);
@@ -334,6 +336,20 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         parts = min(parts, 1.0);
         const float4 sent = parts * open;
         [ForceUnroll] for (uint q = 0; q < 4u; ++q) light[q] += color.rgb * (sent[q] * dims[q]);
+        if (kToAir) {
+            // When the piece passes the pixel, along the same four chords as quarters(). In perspective its way can
+            // bend by many pixels just because it goes in depth: the time on the chord of the whole shutter is wrong.
+            const float4 start = clamp(from, t0, t1), end = clamp(from + 0.25, t0, t1);
+            const float4 d = d0 + start * (v + bend * (1.0 - start)), by = (end - start) * (v + bend * (1.0 - end - start));
+            const float4 inv = 1.0 / select(abs(by) > 1e-3, by, 1e-3);
+            const float4 t = lerp(start, end, 0.5 * (saturate((-w - 0.5 - d) * inv) + saturate((w + 0.5 - d) * inv)));
+            const float4 awayIn = awayAt(a.w, b.w, goesAway, saturate(shareAt - slide * t), t, parallel_) * nearer.x - nearer.y;
+            // A pane dims both the piece and the air we see instead of the background, not what the piece hides of it.
+            // Keep a distance for light that hides nothing too, and only average pieces present in the same quarter.
+            const float4 via = sent * color.a * dims;
+            depth += via * clamp(awayIn * 0.999, 0.0, 65024.0), weight += via;
+            if ((flags & QUICK_HIDES) != 0u) covered += via;
+        }
         area *= seen;
         if ((flags & QUICK_HIDES) != 0u) open *= 1.0 - parts * color.a, area *= color.a;
         if (g.shown != 0u) area *= thin;  // what a line is thinner than a pixel, light has less of at each place, and what is shown has fewer places
@@ -346,4 +362,9 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
     g.part2[pixel] = float4(min(light[2], 65024.0), 1.0 - open.z);
     g.part3[pixel] = float4(min(light[3], 65024.0), 1.0 - open.w);
     g.more[pixel] = more;
+    if (kToAir && more.w > 0.0) {
+        uint4 out;
+        [ForceUnroll] for (uint q = 0; q < 4u; ++q) out[q] = packHalf2(depth[q] / max(weight[q], 1e-20), covered[q]);
+        g.quarters[pixel] = out;
+    }
 }

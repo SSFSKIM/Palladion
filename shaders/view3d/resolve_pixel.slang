@@ -41,7 +41,7 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
 #ifdef VIEW_AIR
 #include "air.slang"
 AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
-BodyAt* viewBodies() { return (BodyAt*)((uint64_t*)(gRes.shaded + 1) + viewAir()->bodies); }
+BodyAt* viewBodies(AirHead* air) { return (BodyAt*)((uint64_t*)(gRes.shaded + 1) + air->bodies); }
 // A pixel's opaque samples, or the background's, seen through the air. Every kernel that shades has them in halves.
 static AirSum gLineAir;  // what lies before the line that is shown (lines_over.slang), where the pixel has one: asked with its samples
 uint4 shownWords(float3 c) { return uint4(packHalf2(c.r, c.g), packHalf2(c.b, 0.0), 0u, 0u); }
@@ -120,7 +120,7 @@ float4 leanOfAll(AirHead* air, int2 p) {
     const float2 slope = float2(dot(z, float4(-0.4, 1.2, -1.2, 0.4)), dot(z, float4(-1.2, -0.4, 0.4, 1.2)));  // the least squares' over the four places
     const float off = abs(z.x + z.w - z.y - z.z), far = abs(z.x - z.w) + abs(z.y - z.z);
     const float2 own = airLean(air, 0.25 * (z.x + z.y + z.z + z.w), slope) * saturate(2.0 - 4.0 * off / max(far, 1e-30));  // one that folds there has no plane
-    const HaloAt halo = *(HaloAt*)((uint64_t*)viewBodies() + air->halos);
+    const HaloAt halo = *(HaloAt*)((uint64_t*)viewBodies(air) + air->halos);
     const float by = haloAside(halo);
     const float2 size = 2.0 / abs(air->scale);  // the view's
     float4 beside;
@@ -130,8 +130,19 @@ float4 leanOfAll(AirHead* air, int2 p) {
     }
     return haloLean(1.0 / airDistance(air, z.x), beside, by, own);
 }
+// In a view that is looked up for a frame whose shutter is open the light stays as it leaves things (AirHead::bare), and the pixel keeps how near they are for
+// whoever lays the air over it then: one over each sample's distance, 0 where there is nothing.
+static bool gBare = false;
+static float4 gNear = float4(0);
 void wordsInAir(int2 p, inout uint4 words[4], float line = 0.0) {
     AirHead* air = viewAir();
+#ifdef VIEW_LIT
+    if (air->bare != 0u) {
+        gBare = true;
+        [ForceUnroll] for (uint i = 0; i < 4; ++i) gNear[i] = litAlong[i] > 0.0 ? 1.0 / litAlong[i] : 0.0;
+        return;
+    }
+#endif
     if (air->layers == 0u && !airGlows(air)) return;
     float4 s;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
@@ -262,6 +273,15 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 l
     float3 sm;
     bool differ;
     combineSamples(words[0], words[1], words[2], words[3], ow, sm, differ);
+#if defined(VIEW_IDS) && defined(VIEW_AIR) && defined(VIEW_LIT)
+    // Two things of one colour are two all the same where the air between them is laid over them later.
+    bool distances = false;
+    if (gBare) {
+        const float2 ends = float2(max(max(gNear.x, gNear.y), max(gNear.z, gNear.w)), min(min(gNear.x, gNear.y), min(gNear.z, gNear.w)));
+        distances = ends.x - ends.y > 0.05 * ends.x;
+        differ = differ || distances;
+    }
+#endif
     uint edge = 0;
     float bright = brightOf(ow.rgb, sm);
 #ifdef VIEW_IDS
@@ -286,9 +306,27 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 l
             edge = base / 16 + 1;
         }
     }
+#if defined(VIEW_IDS) && defined(VIEW_AIR) && defined(VIEW_LIT)
+    if (gBare) {
+        if (edge != 0u)
+            [ForceUnroll] for (uint s = 0; s < 4; ++s) gRes.store[16u * (edge - 1u) + 4u * s + 3u] = (words[s].w & 0xffffu) | packHalf2(gNear[s], 0.0) << 16u;
+        gRes.outOW.Store(p, ow);
+        // Below 0 where its samples have airs of their own, and are there to say so: a snowflake's is not a quarter of all the mist behind it.
+        const float mean = dot(gNear, float4(0.25));
+        gRes.outS.Store(p, float4(sm, distances && edge != 0u ? -mean : mean));
+        gRes.outEdge.Store(p, edge);
+        raiseLight(gRes.store, uint2(p), gScene.step[0].size.x, bright);
+        if (gRes.entities != nullptr) ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
+        return;
+    }
+#endif
     // The C of its samples (regions/compose_step.slang), where they keep one.
     float sent = 0.0;  // the gap of areas has their place, below 0
+#ifdef VIEW_AIR
+    sent = sentOfAll(words);
+#else
     [ForceUnroll] for (uint s = 0; s < 4; ++s) sent += 0.25 * max(unpackHalf2(words[s].w).y, 0.0);
+#endif
     storeEnd(p, ow, sm, sent, edge, front, again, bright);
 }
 #endif

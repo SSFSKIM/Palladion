@@ -82,7 +82,7 @@ struct SweptSheet {       // CardPictures::Swept
     uint first;           // of its SheetThens, one a moment
     uint table;           // where its place's words are, from the first
     uint moments;         // kSheetMoments, or 1
-    uint pad;
+    uint held;            // not 0: that one's light is another at others, and is asked of the shutter's middle
     float4 back[3];       // with 1: times a place in the picture's cells and 1, the place among those tiles' pixels, counted by their middles,
                           // times the third
     bool lit() { return size != 0u; }

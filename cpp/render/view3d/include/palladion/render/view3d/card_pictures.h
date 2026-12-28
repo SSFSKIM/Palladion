@@ -85,7 +85,8 @@ struct CardPictures {
   // have the same numbers.
   struct Swept {
     std::uint32_t places = 0, tiles = 0, corner = 0, size = 0;
-    std::uint32_t first = 0, table = 0, moments = 0, pad = 0;  // kMoments, or 1 where the light on it is the same all along
+    std::uint32_t first = 0, table = 0, moments = 0, held = 0;  // kMoments, or 1 where the light on it is the same all along, or `held`: that of the shutter's middle
+                                                                                // stands for it, where a frame has more sheets than room
     float back[3][4]{};
     std::uint32_t across() const { return size & 0xffff; }
     std::uint32_t down() const { return size >> 16; }
@@ -153,7 +154,7 @@ struct CardFrames {
 //
 // `shutter`: for a frame that engine.shutter makes; without it, the sharp picture of `step`. That
 // node lays what is drawn from paths, and transparent surfaces, as one sheet among the pictures, so a card between two of
-// those, or that goes through one, is drawn from its paths too, unless it has none (only_as_picture). `store` tells where
+// those, or that goes through one, is drawn from its paths too, unless it has none (only_as_picture; one in the light, whose paths take no shadow). `store` tells where
 // the meshes are, and `about` where a surface given as a formula lies about at a step, in its own space, its least and then
 // its greatest; without them they may be anywhere.
 using FormulaBox = std::function<std::optional<std::array<float, 6>>(const scene::Kernel&, std::uint32_t step)>;

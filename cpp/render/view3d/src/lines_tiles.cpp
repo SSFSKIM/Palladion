@@ -1,5 +1,6 @@
 // engine.lines.tiles and engine.lines.drawn (lines_tiles.h). shaders/view3d/lines_tiles.slang and lines_lay.slang have the kernels.
 #include "palladion/render/view3d/lines_tiles.h"
+#include "palladion/render/view3d/air_over.h"
 
 #include <algorithm>
 #include <cstring>
@@ -37,9 +38,9 @@ struct TilesPush {
   U width = 0, height = 0, shown = 0, pad = 0;
 };
 struct LayPush {
-  Address head = 0, quick = 0, asked = 0, lists = 0, cards = 0, sorted = 0, pad = 0;
+  Address head = 0, quick = 0, asked = 0, lists = 0, cards = 0, sorted = 0;
   U width = 0, height = 0, shown = 0, margin = 0;
-  Address solid = 0, veil = 0, pictures[kLinePictures]{};
+  Address solid = 0, veil = 0, quarters = 0, pictures[kLinePictures]{};
 };
 struct GlowPush {
   Address head = 0, asked = 0, solid = 0, veil = 0, cards = 0;
@@ -194,6 +195,7 @@ Fragment plan_drawn(const NodeShape& node) {
   for (const U k : {LineListsOf, LineRecords, LineSorted}) uses.push_back(use(SlotRef::input(Tiles, 0, k), Read));
   for (const U k : {SolidsAsked, SolidsSolid, SolidsVeil}) uses.push_back(use(SlotRef::input(Solids, 0, k), Read));
   for (U k = 0; k < kLinePictures; ++k) uses.push_back(use(out(k), Write));
+  if (node.kind == kLinesToAir) uses.push_back(use(out(kLinePictures), Write));
   if (!pictures.empty()) {
     f.cpu = true;
     const auto all = moment_step::slots();
@@ -276,6 +278,7 @@ void record_drawn(RecordContext& c) {
   p.solid = by.address(SlotRef::input(Solids, 0, SolidsSolid)), p.veil = by.address(SlotRef::input(Solids, 0, SolidsVeil));
   if (cards) p.cards = by.address(SlotRef::own(1)), p.margin = regions::FrameContext::from(c.frame).producers.shutter->margin;
   for (U k = 0; k < kLinePictures; ++k) p.pictures[k] = by.handle(out(k));
+  if (c.nodes.front()->kind->id == kLinesToAir) p.quarters = by.handle(out(kLinePictures));
   p.width = size.width, p.height = size.height, p.shown = c.nodes.front()->params[ShownOnes].u;
   e->dispatch(c.pipelines[(veils(c.frame) ? CsLayVeils : CsLay) + (cards ? CsLayCards : 0)], &p, sizeof p, 2 * size.of[0], 4 * size.of[1]);  // a group is an eighth of a tile
   e->end();
@@ -328,7 +331,8 @@ void register_lines_tiles(Registry& r) {
   require(r.add_form({kLineTilesForm, {bytes("asked", 4), bytes("lists", 4), bytes("records", kQuickBytes, "lists"), bytes("sorted", 4, "lists")}, ""}, &error));
   ensure_lines_drawn_form(r);
   register_halo_asks_form(r);
-  register_solids(r, {kLineTilesForm, kHaloAsksForm});
+  ensure_air_forms(r);
+  register_solids(r, {kLineTilesForm, kHaloAsksForm, kAirTilesForm});
   register_halo_asks(r);
 
   NodeKind tiles = kind(kLineTiles, {port("lines", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kLinesDrawn, {port("lines", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::Records), r.kind("engine.view3d")->inputs.at(1)});
@@ -336,9 +340,13 @@ void register_lines_tiles(Registry& r) {
   Raster frame;
   frame.grid = Grid::frame();
   drawn.output = fixed(ProductType{Domain::Data, Structure::PerPixel, graph::Coverage::None, frame});
-  NodeKind glows = drawn;
+  NodeKind glows = drawn, to_air = drawn;
   glows.id = kLinesDrawnGlow, glows.inputs.push_back(port("halo", Structure::PerPixel));
-  require(r.add_kind(std::move(tiles), &error) && r.add_kind(std::move(drawn), &error) && r.add_kind(std::move(glows), &error));
+  to_air.id = kLinesToAir;
+  auto pictures = r.form(kLinesDrawnForm)->components;
+  pictures.push_back({"quarters", gpu::SlotKind::Texture, gpu::Format::RGBA32Uint, gpu::kTexSampled | gpu::kTexStorage, 0, gpu::Memory::Scratch, "more"});
+  require(r.add_form({kLinesToAirForm, std::move(pictures), ""}, &error));
+  require(r.add_kind(std::move(tiles), &error) && r.add_kind(std::move(drawn), &error) && r.add_kind(std::move(glows), &error) && r.add_kind(std::move(to_air), &error));
 
   Implementation t, d;
   t.kind = t.id = t.group = kLineTiles, d.kind = d.id = d.group = kLinesDrawn;
@@ -359,8 +367,15 @@ void register_lines_tiles(Registry& r) {
   Implementation g = d;
   g.kind = g.id = g.group = kLinesDrawnGlow, g.forms.main = kLinesDrawnGlowForm, g.forms.inputs.push_back({kLineHaloForm});
   for (std::size_t k = 0; const char* name : {"lines.glow", "lines.glow.cards"}) g.exec.modules.push_back(round[k]), g.exec.pipelines.push_back(gpu::ComputePipelineDesc{round[k++], "csGlow", name});
-  require(r.add_implementation(std::move(t), &error) && r.add_implementation(std::move(d), &error) && r.add_implementation(std::move(g), &error));
-  for (const char* id : {kLineTiles, kLinesDrawn, kLinesDrawnGlow}) require(r.prefer(id, gpu::DeviceClass::VulkanCore, {id}, &error));
+  Implementation a = d;
+  a.kind = a.id = a.group = kLinesToAir, a.forms.main = kLinesToAirForm;
+  // The air's frames have no cards read as pictures. Only these two pipelines need distances per quarter.
+  for (const U k : {CsLay, CsLayVeils}) {
+    auto& p = std::get<gpu::ComputePipelineDesc>(a.exec.pipelines[k]);
+    p.constants = {{"kToAir", true}}, p.label += ".air";
+  }
+  require(r.add_implementation(std::move(t), &error) && r.add_implementation(std::move(d), &error) && r.add_implementation(std::move(g), &error) && r.add_implementation(std::move(a), &error));
+  for (const char* id : {kLineTiles, kLinesDrawn, kLinesDrawnGlow, kLinesToAir}) require(r.prefer(id, gpu::DeviceClass::VulkanCore, {id}, &error));
 }
 
 }  // namespace palladion::render::view3d

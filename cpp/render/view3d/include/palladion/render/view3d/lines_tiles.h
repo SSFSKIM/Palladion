@@ -39,6 +39,10 @@ inline constexpr char kLinesDrawnGlow[] = "engine.lines.drawn.glow", kLinesDrawn
 template <class Form>
 std::uint32_t line_pictures(const Form& form) { return kLinePictures + (form == kLinesDrawnGlowForm ? 1 : 0); }
 
+/// Where the lines are to be seen through the air: the drawn form plus one RGBA32Uint picture. Only where "more" has
+/// area: a pair of halves per quarter, its distance and how much of the cover comes through what lies before it.
+inline constexpr char kLinesToAir[] = "engine.lines.drawn.air", kLinesToAirForm[] = "lines_to_air.v1";
+
 /// Whose picture a frame has: a bit for the lines that are light, one for those that are shown as they are, one for strands. Who lays them over the shutter's
 /// light or begins a glow from them has a port with a product for each, in this order.
 inline constexpr std::uint32_t kLinedPictures = 3;

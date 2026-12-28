@@ -52,7 +52,8 @@ struct KindsPush {
     uint moments;
 };
 // `cards`: as KindsPush's, of tiles whose kinds were decided without them; `to` has the words with them, where they are kept.
-struct FilePush { Params* p; uint* kinds; uint* queue; [MayBeNull] OverlayRef* overlays; [MayBeNull] uint* cards; [MayBeNull] uint* to; uint moments; };
+// `air`: the picture's tiles' words (view3d/air_knots.slang), in a frame with something in its air.
+struct FilePush { Params* p; uint* kinds; uint* queue; [MayBeNull] OverlayRef* overlays; [MayBeNull] uint* cards; [MayBeNull] uint* to; [MayBeNull] uint* air; uint moments; };
 [[vk::push_constant]] ConstantBuffer<SweepPush> forSweep;
 [[vk::push_constant]] ConstantBuffer<ClearPush> forClear;
 [[vk::push_constant]] ConstantBuffer<AgainPush> forAgain;
@@ -270,11 +271,11 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     }
     if (tile == 0u && forNeed.finished != nullptr) openTileList(forNeed.finished, 0u, 1u, countOf(forNeed.p));
     if (tile >= countOf(forNeed.p)) return;
-    // A clear or off-screen pane leaves no motion from which to find its second footprint.
+    // A hidden surface leaves no motion, and a turning one can go beyond its first motion.
     // Open the swept region even in the margin, and keep its destinations from using one view.
     bool swept = false;
     if ((forNeed.p->flags & SWEPT) != 0u) {
-        swept = (((uint*)(forNeed.p + 1))[tile >> 5u] & (1u << (tile & 31u))) != 0u;
+        swept = (((uint*)(forNeed.p + 1))[forNeed.p->beforeSwept + (tile >> 5u)] & (1u << (tile & 31u))) != 0u;
         if (swept && forNeed.second != nullptr) {
             Opening open;
             open.at(uint2(tile % forNeed.p->tiles.x, tile / forNeed.p->tiles.x));
@@ -428,6 +429,11 @@ void csFile(uint3 id : SV_DispatchThreadID) {
     uint word = forFile.kinds[tile];
     const bool shown = ofPicture(forFile.p, tile);
     if (shown && forFile.cards != nullptr) word = amongCards(word, forFile.cards[tile]);
+    if (shown && forFile.air != nullptr) {
+        const uint across = (forFile.p->size.x - 2u * forFile.p->margin + kTile - 1u) / kTile;
+        const uint2 at = uint2(tile % forFile.p->tiles.x, tile / forFile.p->tiles.x) - forFile.p->margin / kTile;
+        word = inAir(word, (forFile.air[at.y * across + at.x] & 2u) != 0u);
+    }
     if (forFile.to != nullptr) forFile.to[tile] = word;
     if (shown) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, tile, word);
 }

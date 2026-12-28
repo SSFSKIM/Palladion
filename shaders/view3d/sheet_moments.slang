@@ -66,7 +66,7 @@ LightPlace placeAt(SweptSheet s, uint moment, float2 px, float wide, uint2 own) 
     float3 normal, dx, dy;
     o.whose = kNoPlace;
     if (!thenOf(s, moment).at(px, o.at, normal, dx, dy)) return o;
-    o.whose = ofSheet(g.frame->draws + g.card, s.moments > 1u ? moment : kAllMoments);
+    o.whose = ofSheet(g.frame->draws + g.card, s.moments > 1u ? moment : s.held != 0u ? kSheetMoments / 2u : kAllMoments);
     o.normal = octahedral(normal, 16);
     o.sides = packSides(fromOctahedral(o.normal, 16), dx * wide, dy * wide);
     if (any(o.sides != 0u)) o.clear = placeTurn(own, g.card, moment);
