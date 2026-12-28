@@ -640,7 +640,8 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   const World world = !brought.world || blur.kept == source::Kept::None || light ? World::None : brought.planes ? World::Planes : World::Upright;
   const bool own = world != World::None;
   if (own && !lowered_) lowered_ = lower_frames(g, preset->table.settings->output_width, preset->table.settings->output_height);
-  out.pipelines = pipelines(world);
+  const auto engines = out.pipelines = pipelines(world);
+  std::size_t brings = 0;
   lap("pipelines");
   const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick) : drawing;
   out.registry = by.plain, out.preset = own ? preset_on(*by.plain) : preset;
@@ -654,6 +655,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.preset = preset_on(*out.registry);  // the same key, but of such a scene: a preset names the kernels' group, whichever scene's
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
+    brings += out.pipelines->created();
     if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
@@ -678,6 +680,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), layers, false, world, false, quick).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
+    brings += out.pipelines->created();
     if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the package's own %zu pipelines were ready in %.3f s\n", made, seconds);
     });
@@ -695,12 +698,15 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.preset = preset_on(*out.registry);
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
+    brings += out.pipelines->created();
     if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the tables' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("tables");
   }
   if (how.only_3d) out.flat = preset_on(*out.registry, true);
+  // 0 for another still of the same package: who waits for a driver sees here whether anything was new (loop_check.py).
+  if (out.pipelines != engines) std::fprintf(stderr, "palladiond: the package brings %zu pipelines that the last ones didn't have\n", brings);
   return out;
 }
 

@@ -29,6 +29,10 @@ class Client {
   ~Client();
   Client(const Client&) = delete;
 
+  /// Has the answers kept in `folder`, which is there, and takes from it what another client of the same program was answered: the
+  /// next process then compiles no shader that this one did. Before the first question. An answer is a function of the question and the
+  /// program, whose bytes are in its file's name; one that the machine had a part in (Ended) is not kept.
+  void keep_in(std::string folder);
   /// Answers from any thread, side by side. Throws std::runtime_error where there is no compiler to ask; what a shader does
   /// to it is in the reply (Ended).
   std::unique_ptr<wire::ReplyT> ask(const wire::RequestT& request);
@@ -40,8 +44,14 @@ class Client {
  private:
   struct Link;
   std::shared_ptr<Link> link();
+  std::unique_ptr<wire::ReplyT> asked(std::string_view request);
+  /// The file that holds the answer to this, or "" where none is kept: no folder, or the program is not what it was as this began.
+  std::string kept(std::string_view request) const;
 
   std::string program_;
+  std::string folder_;
+  std::array<std::uint8_t, 32> program_is_{};  // the digest of its bytes
+  std::string program_was_;                    // and which file that was, for a build beside this process puts another there
   mutable std::mutex m_;
   std::shared_ptr<Link> link_;
   std::string version_;

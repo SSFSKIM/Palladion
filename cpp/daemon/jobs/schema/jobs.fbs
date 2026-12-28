@@ -97,6 +97,9 @@ table BuildRequest {
   package: string;     // the .pldn to write
   threads: uint;       // bake threads; 0 the hardware's (the bytes never depend on it)
   shader_files: [string];  // whole paths of the files its shaders were read from, the first of each: watched from now on
+  /// The package is drawn by this machine and then gone, as that of a first picture is: it need not hold what another backend
+  /// draws by, nor is anything wrong with that waited for. The build whose package stays says it.
+  drawn_here: bool;
 }
 // One build stage's wall time in the daemon (FD3's stages, in order), for the edit loop's phases.
 table StageTime {
