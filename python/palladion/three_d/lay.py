@@ -40,9 +40,29 @@ def _column(rows, name, values):
     return rows._read(name)
 
 
+def _check_chart(rows, k, p, du, dv):
+    """A pole of a chart is no place for two independent steps, even if a row can stand there."""
+    mine = np.flatnonzero(rows._on_part == k)
+    if not len(mine):
+        return
+    uv = next(c.values for c in rows.table.columns if c.name == "its u and v")[mine]
+    a, b = (S._over(s, list(uv.T)) for s in (du, dv))
+    if a is None or b is None:
+        return
+    a *= np.ptp(p.node.u_range)
+    b *= np.ptp(p.node.v_range)
+    area = np.linalg.norm(np.cross(a, b), axis=1)
+    bad = np.flatnonzero(~(area > 1e-14 * ((a*a).sum(1) + (b*b).sum(1))))
+    if len(bad):
+        S._refuse("ROWS_ON_INVALID", f"r.on of Rows.on: at row {mine[bad[0]]} the surface's u and v give no two independent directions.",
+                  "Move the row away from the pole, or give the surface another formula there.")
+
+
 def _formula(rows, k, p, axes, normal, x, y, height, offset):
     A, (u, v) = S._world(p.node), rows._read("its u and v")
     du, dv = S._slopes(p.node.components)
+    if not any(c.name == f"_lay steps {k}" for c in rows.table.columns):
+        _check_chart(rows, k, p, du, dv)
     tangents = [S._linear(A, X.substitute(c, {0: u, 1: v})) for c in (du, dv)]
     a, b, c, d = _column(rows, f"_lay steps {k}", _inverse(*tangents, *_chart(normal, axes)))
     at = {0: u + a*x + b*y, 1: v + c*x + d*y}
@@ -213,6 +233,15 @@ def laid(row, x, y, z):
     size = rows._read("size")
     if len(size) == 1:
         size *= 3
+    else:
+        from palladion.flow.start import starts
+
+        given = starts(size, (np.arange(len(rows)),))
+        if given is not None:
+            zero = np.stack(np.broadcast_arrays(*given), axis=-1) == 0
+            if (zero.any(-1) & ~zero.all(-1)).any():
+                S._refuse("ROWS_ON_INVALID", "r.on of Rows.on: a copy with zero size along one axis cannot bend out of that plane.",
+                          "Give size= a nonzero length on each axis; for a thin sheet use a flat mesh.")
     x, y, z = (X.lift(v)*s for v, s in zip((x, y, z), size, strict=True))
     offset = 0.
     if callable(rows._offset) or isinstance(rows._offset, X.Expr) or rows._offset != 0:

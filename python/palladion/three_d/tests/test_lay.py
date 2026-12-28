@@ -121,6 +121,13 @@ def test_one_warning_if_the_pieces_still_cut_across_the_curve():
     assert len(said) == 1
 
 
+def test_no_steps_at_a_pole_or_through_a_flattened_copy():
+    disk = P.ParametricSurface(lambda u, v: (v*X.cos(u), v*X.sin(u), 0), u_range=(0, P.TAU), v_range=(0, 1))
+    for rows, word in [(P.Rows.on(disk, uv=[(1, 0)]), "u and v"), (P.Rows.on(P.Sphere(), 1, size=(1, 1, 0)), "size")]:
+        with pytest.raises(DiagnosticError, match="r.on.*" + word):
+            P.Copies(lambda r: P.Box(1, .5, .01).bent_by(r.on), rows)
+
+
 def test_cannot_lay_on_a_volume_or_a_line_or_a_plain_table():
     for rows, word in [(P.Rows.inside(P.Cube(), 3), "Rows.inside"), (P.Rows.along(P.Circle(), 3), "Rows.along"), (P.Rows(1, place=P.ORIGIN), "Rows")]:
         with pytest.raises(DiagnosticError, match=r"r.on.*" + word):
