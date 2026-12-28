@@ -135,5 +135,6 @@
 # 87: triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
 #     And of what stands so close that far copies may be fewer and larger: Copies.thins.
 #     And light through a thin sheet: Translucency and TranslucentColor with their images, Surface.own_through, and SentLight.beyond.
+#     And clear solids: Surface.clear (ClearBody).
 version = 87
-fingerprint = "7cab953f35838c80445aeffec25ca33f56d36d292959b52f9f1223c9365b7374"
+fingerprint = "067675d123319a51b29094b28078a47befaaa5a009b17aeb3a787ba7612475a0"

@@ -28,6 +28,8 @@ from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 
 from . import depth, shapes
+from .clear import ROUGHNESS, ClearParts, clear_of
+from .clear import refuse as refuse_clear
 from .coloring import SpaceHandle, SurfaceHandle, surface_look
 from .lines import PIECES, LineHandle, refuse_of_a_line, refuse_two_widths, table_of
 from .images import OVER
@@ -131,6 +133,11 @@ class _Closed(SurfaceHandle):
         return self
 
 
+def _inked(color, ink, clear):
+    """The colour a solid is given: the one stated, or `ink`, unless it is a clear one, which has none."""
+    return ink if color is None and clear is None else color
+
+
 class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness`, `metalness` and `specular`
     are each one for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `coat`, `coat_roughness`,
@@ -140,7 +147,10 @@ class Solid(_Closed):
     that falls on it goes on through it and lights its other side, in `translucent_color`, the solid's own colour unless one
     is given. Of a solid it is the wall that is thin, and a lamp inside lights it from behind, a paper lantern:
     `P.Sphere(translucent=.6)` with a `Light(kind="ball")` in it. It is as opaque as before and throws its shadow;
-    `opacity` is what lets things be seen through it. `material` is a `ShaderMaterial` in place of them all. `inside` is what it is
+    `opacity` is what lets things be seen through it. `material` is a `ShaderMaterial` in place of them all, and so is `clear`: `clear="glass"`, "water", "ice" or "ruby", or a `P.Clear`, makes it
+    a clear solid that bends what is seen through it. Where such solids lie in one another the smaller one rules: water in a
+    glass is a body that reaches a hair into the glass, and `clear="air"` is a bubble. A matte thing in water is a little
+    darker than in air, as in nature. `inside` is what it is
     made of inside, seen where it is cut open (`cut_by`): a colour, or a `ShaderMatter`; the same as outside unless given.
     `double_sided`: whether its inside is drawn too; None draws it where it can be
     seen, which is while the camera is in it, or where it is see-through.
@@ -158,15 +168,15 @@ class Solid(_Closed):
     _deep = None  # how deep a place lies in it, for one that a formula says it of (`depth.py`)
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
-                 opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1,
-                 unlit: bool = False, material=None, casts_shadows: bool = True, double_sided: bool | None = None, lights_others: float = 1, glow=None, inside=None, key: str | None = None, **over):
+                 opacity=None, metalness=0.0, roughness=ROUGHNESS, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1,
+                 unlit: bool = False, material=None, clear=None, casts_shadows: bool = True, double_sided: bool | None = None, lights_others: float = 1, glow=None, inside=None, key: str | None = None, **over):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, shuts=True, tangents=self._ways(shape), casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name=what.lstrip("_"))
         node.mathematics = "body"
         node.closed = shape.body
         _state_sides(node, double_sided)
         surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness, specular=specular,
-                     normal=normal, occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit,
+                     normal=normal, occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit, clear=clear,
                      closes=shape.closes, **over)
         if opacity is not None:
             node.opacity = opacity
@@ -221,8 +231,8 @@ def _even(n: int) -> int:
 class Dot3D(Sphere):
     """A small ball that marks a point of the scene."""
 
-    def __init__(self, point=C.ORIGIN, radius=0.08, color=WHITE, **kwargs):
-        super().__init__(point, radius, color=color, **kwargs)
+    def __init__(self, point=C.ORIGIN, radius=0.08, color=None, **kwargs):
+        super().__init__(point, radius, color=_inked(color, WHITE, kwargs.get("clear")), **kwargs)
 
 
 class Box(Solid):
@@ -418,7 +428,7 @@ class _Tip(_Rod):
         return depth.cone(x, y, z, r, 0.0, h)
 
 
-class Solids(depth.Deep, Owner):
+class Solids(ClearParts, depth.Deep, Owner):
     """An object made of several solids: a reveal draws them on one after another, itself nothing. How it shines and what lies over
     it (`roughness`, `coat`, ...) is said to all of them at once, and read of the first. It glows as they do."""
 
@@ -497,7 +507,7 @@ class Line3D(LineHandle, _Rod):
         r = _size(0.02 if thickness is None else thickness, what, "thickness")
         a, _, turn, length, _ = _between(start, end, what)
         super().__init__(shapes.standing(shapes.cylinder, _sides(resolution, r, what)), place=a, turn=turn, size=(r, r, length),
-                         color=WHITE if color is None else color, **kwargs)
+                         color=_inked(color, WHITE, kwargs.get("clear")), **kwargs)
         _turned_round(self, _standing_rod, r, resolution, _ACROSS)
 
     def get_start(self):
@@ -515,9 +525,9 @@ class Arrow3D(Solids):
     its base. Both ends may follow what moves; the cone keeps its size, but on an arrow shorter than two cones it
     shrinks with it. `arrow.rod` and `arrow.tip` are its parts."""
 
-    def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=0.02, height=0.3, base_radius=0.08, color=WHITE, *,
+    def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=0.02, height=0.3, base_radius=0.08, color=None, *,
                  resolution=None, key: str | None = None, **kwargs):
-        what = type(self).__name__
+        what, color = type(self).__name__, _inked(color, WHITE, kwargs.get("clear"))
         r, h, w = (_size(v, what, n) for v, n in ((thickness, "thickness"), (height, "height"),
                                                   (base_radius, "base_radius")))
         a, b, turn, length, v = _between(start, end, what)
@@ -650,7 +660,8 @@ class Extrusion(Solid):
             shape = shapes.extruded(pieces, deep, r, _bevel_steps(r) if r else 0)
         except ValueError as e:
             _refuse(f"{what}(outline=...): {e}")
-        super().__init__(shape, place=(*middle, z), size=(1.0, 1.0, 1.0 if r else d), color=ink if color is None else color,
+        super().__init__(shape, place=(*middle, z), size=(1.0, 1.0, 1.0 if r else d),
+                         color=_inked(color, ink, kwargs.get("clear")),
                          **kwargs)
         if r or any(run.points.ndim == 3 for run in runs):
 
@@ -711,8 +722,8 @@ class SolidOfRevolution(Solids):
     another."""
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
-                 metalness: float = 0.0, roughness: float = 0.5, specular: float = 1.0, emission=None, emission_strength=1, unlit: bool = False,
-                 material=None, casts_shadows: bool = True, double_sided: bool | None = None, lights_others: float = 1, inside=None, glow=None, key: str | None = None, **over):
+                 metalness: float = 0.0, roughness: float = ROUGHNESS, specular: float = 1.0, emission=None, emission_strength=1, unlit: bool = False,
+                 material=None, clear=None, casts_shadows: bool = True, double_sided: bool | None = None, lights_others: float = 1, inside=None, glow=None, key: str | None = None, **over):
         what = type(self).__name__
         turn = fold(angle)
         if not is_expr(turn) and not 0 < turn <= C.TAU * (1 + 1e-9):
@@ -743,7 +754,11 @@ class SolidOfRevolution(Solids):
         pieces = _pieces(lines, what, "profile")
         far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
-        look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
+        if clear is not None and is_expr(turn) and not (clear := clear_of(clear)).thin:
+            refuse_clear(f"{what}(angle=..., clear=...): while its angle follows a value it is drawn as its sides and its two ends, each a sheet, "
+                         "and there is no inside that light could go through",
+                         "Give the angle as a number and bring the solid in by FadeIn or GrowFromCenter, or show a matte one while it sweeps.")
+        look = dict(color=_inked(color, ink, clear), material=material, clear=clear, opacity=opacity, metalness=metalness, roughness=roughness,
                     specular=specular, emission=emission, emission_strength=emission_strength, unlit=unlit, casts_shadows=casts_shadows,
                     double_sided=double_sided, lights_others=lights_others, **over)
         try:

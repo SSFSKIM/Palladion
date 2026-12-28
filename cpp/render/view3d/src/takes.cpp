@@ -34,8 +34,9 @@ U takes(float opacity) {
   return U(by > 0 ? std::min(std::round(-std::log2(by) * kHalf), double(kAll)) : kAll);
 }
 
-Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Draw3&)>& asks) {
+Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Draw3&)>& asks, bool lamps) {
   Takes out;
+  const auto by = [&](const scene::Draw3& d) { return !d.clear ? d.material.base_color[3] : lamps && scene::bends(d) ? 1 - std::sqrt(std::max(1 - d.material.base_color[3], 0.f)) : scene::clear_takes(d); };
   const auto open = [&](const scene::Draw3& d) { return (d.translucent || scene::has_holes(d)) && asks(d); };
   const auto some = [&](const auto& placed) {
     const scene::Run3& run = *placed.run;
@@ -53,7 +54,7 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
         images.hash(m.image).u32(U(m.kind)).raw(m.to_image.data(), sizeof m.to_image).u32(U(m.wrap_u)).u32(U(m.wrap_v));
         images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1).f32(d.shape ? d.shape->uv_area : 0);
       }
-    const U word = !open(d) ? 0 : out.images > first ? kImaged | first : d.translucent ? takes(d.material.base_color[3]) : kAll;
+    const U word = !open(d) ? 0 : out.images > first ? kImaged | first : d.translucent ? takes(by(d)) : kAll;
     const auto stopping = open(d) ? stops(d) : std::vector<const scene::DrawMark*>{};
     if (!open(d) || (d.cut_by.empty() && stopping.empty())) return out.words.push_back(word);
     out.words.push_back(kImaged | kOpened | U(out.cuts.size()));

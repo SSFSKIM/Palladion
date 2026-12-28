@@ -33,7 +33,7 @@ struct StepUniforms {
 struct Look {
     float4 base;        // straight base colour: scene-linear (lit) or display-linear (DisplayReferred); alpha
     float4 emission;    // rgb: emitted radiance, pre-exposed; w: roughness
-    float4 params;      // x: metalness; y: with base.rgb, a surface coloured by value (meta.w): its value's place, linear in the position before the model;
+    float4 params;      // x: metalness; y: with base.rgb, a surface coloured by value (meta.w): its value's place, linear in the position before the model; of a thin clear sheet its index;
                         // z: the share of the light from all sides that does not arrive; w: what its Specular is over 1
     uint4 meta;         // x: flags, and what view3d/images.slang says; y: bit 0 when the model mirrors (its front faces wind clockwise on screen); bit 1, kCasts; bit 2, kSheet;
                         // z: the draw's first slot in the entity table (a card's sub-element k at z + k);
