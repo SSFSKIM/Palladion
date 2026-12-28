@@ -59,7 +59,8 @@ DAEMON_LOG_KEPT_BYTES = 256 * 2**10  # bytes of each daemon log kept when the ch
 def validation_env() -> dict[str, str]:
     env = dict(os.environ)
     if sys.platform == "darwin":
-        env.update(MTL_DEBUG_LAYER="1", MTL_SHADER_VALIDATION="1", MTL_DEBUG_LAYER_ERROR_MODE="assert")
+        # Metal's API checks alone: beside its shader checks they end a daemon whose kernel takes more than half the group memory.
+        env.update(MTL_DEBUG_LAYER="1", MTL_SHADER_VALIDATION="0", MTL_DEBUG_LAYER_ERROR_MODE="assert")
     else:
         env["PALLADION_GPU_VALIDATION"] = "1"
     return env
