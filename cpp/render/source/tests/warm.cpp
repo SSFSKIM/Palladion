@@ -2,11 +2,13 @@
 // one, and with a cache of the driver's that is empty where the first time ever is asked for: NVIDIA's is where
 // __GL_SHADER_DISK_CACHE_PATH says, Apple's for this program is the folder org.palladion.source-warm in
 // `getconf DARWIN_USER_CACHE_DIR`.
-//   pld-source-warm each | THREADS
-// each: one after another, the time of each and whether it was kept or compiled, the slowest first. THREADS: all of them as the daemon makes them, on that
+//   pld-source-warm each [PART] | THREADS
+// each: one after another, the time of each and whether it was kept or compiled, the slowest first; PART: only those with that in
+// their name. THREADS: all of them as the daemon makes them, on that
 // many. On the device that $PALLADION_GPU_ADAPTER names, or the default one. $PLD_PIPELINE_CACHE: the directory of the
 // GPU layer's own cache, where each is kept as it is made; without it that cache is off. $PLD_OVERLAY: the
-// 2D function by name (Parts::overlay), where it is not the usual one.
+// 2D function by name (Parts::overlay), where it is not the usual one. $PLD_VIEWS: "two" for motion blur in 3D from two views too (Parts::two_views),
+// and "one" for that from one view as well (Parts::middle), as a film is drawn by default.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -24,8 +26,8 @@ int main(int argc, char** argv) try {
   using namespace palladion;
   using Clock = std::chrono::steady_clock;
   const auto ms = [](Clock::time_point from) { return std::chrono::duration<double, std::milli>(Clock::now() - from).count(); };
-  if (argc != 2) throw std::runtime_error("usage: pld-source-warm each|THREADS");
-  const std::string how = argv[1];
+  if (argc < 2 || argc > 3) throw std::runtime_error("usage: pld-source-warm each [PART]|THREADS");
+  const std::string how = argv[1], part = argc > 2 ? argv[2] : "";
   gpu::DeviceOptions options;
   options.validation = false;
   if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = asked;
@@ -37,6 +39,7 @@ int main(int argc, char** argv) try {
   std::printf("device %.0f ms, ", ms(opened));
   render::source::Parts parts;
   if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;
+  if (const std::string views = std::getenv("PLD_VIEWS") ? std::getenv("PLD_VIEWS") : ""; !views.empty()) parts.two_views = true, parts.middle = views == "one";
   const auto registry = render::source::add_kernels(*render::source::make_registry(device->deviceClass(), parts),
                                                     std::make_shared<const render::exprnodes::Package>());
   const auto preset = render::source::make_preset("master-1080p", *registry, *device);
@@ -50,10 +53,11 @@ int main(int argc, char** argv) try {
   if (how == "each") {
     const auto make = [&](const graph::Executable& e) {
       for (const auto& d : e.pipelines) {
+        const std::string label = std::visit([](const auto& x) { return x.label; }, d);
+        if (!label.contains(part)) continue;
         const std::uint64_t kept = device->pipelineCounts().kept;
         const auto from = Clock::now();
         const bool made = graph::make_pipeline(*device, d) != nullptr;
-        const std::string label = std::visit([](const auto& x) { return x.label; }, d);
         if (!made) throw std::runtime_error(label + " was refused");
         each.push_back({ms(from), device->pipelineCounts().kept != kept, label});
       }

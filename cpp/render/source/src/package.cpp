@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <deque>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -12,6 +14,7 @@
 
 #include "palladion/eval/watch.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/timing.h"
 #include "palladion/eval/view_scene.h"
 #include "palladion/graph/preset.h"
 #include "palladion/ir/look.h"
@@ -187,7 +190,7 @@ static std::vector<const ir::Container*> containers_of(const scene::OpenedScene&
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead,
                            std::shared_ptr<const ir::PictureSource> videos)
     : scene(std::move(opened)), footage(scene ? media::openPictures(containers_of(*scene), made.blobs, std::move(videos)) : std::move(videos)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
-      brought(whole(std::move(made), scene)), ahead_(std::move(ahead)) {}
+      brought(whole(std::move(made), scene)), sets(*scene), ahead_(std::move(ahead)) {}
 
 bool keeps_layers(const graph::ResolvedPreset& preset) {
   return reads_layers(preset) && preset.group(coverage2d::kPartsKind) == coverage2d::kGroup;
@@ -217,8 +220,28 @@ std::array<std::int64_t, graph::kRecordOffsets.size()> frames_beside(const scene
   return graph::frames_beside(frame, scene.duration(), eval::jumps(*scene.container().package()));
 }
 
+RecordSets::RecordSets(const scene::OpenedScene& scene) : from_{0} {
+  const auto begin = [&](std::int64_t frame) {
+    if (frame > from_.back()) from_.push_back(frame);
+  };
+  for (const schema::SolvedInterval& item : eval::timeline_items(*scene.container().package()))
+    if (item.end() - item.start() >= kCounted) begin(item.start()), begin(item.end());
+}
+
+std::uint32_t RecordSets::at(std::int64_t frame) const {
+  if (frame < 0) return 0;  // outside the scene: nobody reads it
+  return std::uint32_t((frame - *std::prev(std::ranges::upper_bound(from_, frame))) % graph::kRecordSets);
+}
+
+std::array<std::uint32_t, 5> RecordSets::around(std::int64_t frame) const {
+  static_assert(graph::kRecordOffsets.size() == 4);
+  std::array<std::uint32_t, 5> out{at(frame)};
+  for (std::size_t k = 0; k < graph::kRecordOffsets.size(); ++k) out[k + 1] = at(frame + graph::kRecordOffsets[k]);
+  return out;
+}
+
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
-    : scene_(std::move(scene)), worker_(scene_, options), flat_pictures_(std::make_shared<view3d::FlatPictures>()), all_light_(options.all_light) {
+    : scene_(std::move(scene)), worker_(scene_, options), flat_pictures_(std::make_shared<view3d::FlatPictures>()), spreads_(std::make_shared<MeshSpreads>()), all_light_(options.all_light) {
   if (!scene_ || scene_->views().empty()) return;
   views_ = std::make_shared<Views>();
   for (const auto& v : scene_->views()) {
@@ -300,6 +323,53 @@ bool Describer::crowd_apart(std::shared_ptr<const scene::FrameDescription>& d, c
   return true;
 }
 
+// One view is asked where a thing was by the depth that the thing has in it. What turns far about an axis that points aside of the eye goes
+// over the picture by its depth as well, and where a guess of that misses by a good part of the thing, another part of it is found or none.
+// How far such a one turns from the middle of the shutter to its end, in degrees; 0: none does.
+static double turns_aslant(const scene::FrameDescription& two, std::uint32_t height, const regions::ResourceFn& resources, MeshSpreads& meshes) {
+  constexpr double kFar = std::numbers::pi / 4, kPart = .35, kPixelsAt1080 = 8;
+  using V = std::array<double, 3>;
+  const auto dot = [](const V& a, const V& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  const auto unit = [&](V a) { const double n = std::max(std::sqrt(dot(a, a)), 1e-30); return V{a[0] / n, a[1] / n, a[2] / n}; };
+  std::optional<scene::Between::Place> eye;  // the world from the view, in the middle
+  for (const auto& placed : two.scene3->runs) {
+    if (placed.run->steps < 2) continue;
+    for (const scene::Draw3& d : placed.run->draws) {
+      if (d.kind != scene::Draw3::Kind::Mesh || d.apart() || d.model.size() != 2 || d.model[0].turn == d.model[1].turn) continue;
+      const scene::Between between(d.model[0], d.model[1]);
+      const double angle = between.turn() / 2;
+      if (angle < kFar) continue;
+      if (!eye) eye = scene::EyeBetween(two.view->steps).world_from_view(8);
+      const auto box = meshes.of(d.mesh, 0, resources);
+      const auto m = between.at(8), way = between.way(8, 16);
+      V middle{m[12], m[13], m[14]};
+      for (std::size_t axis = 0; axis < 3; ++axis)
+        for (std::size_t k = 0; k < 3; ++k) middle[k] += m[4 * axis + k] * (box.lo[axis] + box.hi[axis]) / 2;
+      const scene::CameraStep& lens = two.view->steps[0];
+      const bool flat = lens.projection != schema::Projection::Perspective;
+      V to{middle[0] - (*eye)[12], middle[1] - (*eye)[13], middle[2] - (*eye)[14]};
+      const double away = std::sqrt(dot(to, to));
+      if (flat) to = {-(*eye)[8], -(*eye)[9], -(*eye)[10]};
+      to = unit(to);
+      V turned{};
+      for (std::size_t k = 0; k < 3; ++k) turned[k] = way[k] * to[0] + way[4 + k] * to[1] + way[8 + k] * to[2];
+      turned = unit(turned);
+      double deep = 0, wide = 0;
+      for (std::size_t axis = 0; axis < 3; ++axis) {
+        V side{};
+        for (std::size_t k = 0; k < 3; ++k) side[k] = m[4 * axis + k] * (box.hi[axis] - box.lo[axis]) / 2;
+        const double in = dot(side, to);
+        deep += std::abs(in), wide = std::max(wide, std::sqrt(std::max(dot(side, side) - in * in, 0.)));
+      }
+      const V off{turned[0] - to[0], turned[1] - to[1], turned[2] - to[2]};
+      const double misses = deep * std::sqrt(dot(off, off));
+      const double pixels = height / (flat ? double(lens.ortho_height) : 2 * std::tan(double(lens.vertical_fov) / 2) * std::max(away, 1e-9));
+      if (misses > kPart * wide && misses * pixels > kPixelsAt1080 * height / 1080) return angle * 180 / std::numbers::pi;
+    }
+  }
+  return 0;
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur, std::string& why) {
   const auto no = [&](std::string reason) { return why = std::move(reason), nullptr; };
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments) return no("its shutter has another number of steps than a film's");
@@ -336,11 +406,12 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (std::string refused; !still && (scene::moving_steps(*two) != 2 || !(refused = view3d::shutter_refuses(*two, blur.size[0], blur.size[1])).empty())) return no(std::move(refused));
   if (!still && scene::comes_or_goes(*two->scene3)) return no("a thing comes or goes while its shutter is open");  // the two don't tell when
   if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
-  // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
+  if (const double far = !still && middle ? turns_aslant(*two, blur.size[1], resources_of(scene_), *spreads_) : 0; far > 0)
+    return no("something in it turns by " + std::to_string(std::lround(2 * far)) + " degrees while its shutter is open, about an axis aslant to the camera");
+  // One view asks for the copies' rows at its own moment too.
   const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) { return w.copied && !w.apart(); }); });
-  if (copied && !middle) return blur.middle ? no(std::move(pair)) : nullptr;
   // Where a tile has more things that move than its list holds, nearly every pixel looks for them at every instant.
-  if (const std::uint64_t rows = copied ? moving_copies(*two->scene3) : 0; rows > std::uint64_t(blur.size[0]) * blur.size[1] / kCrowded)
+  if (const std::uint64_t rows = copied && middle ? moving_copies(*two->scene3) : 0; rows > std::uint64_t(blur.size[0]) * blur.size[1] / kCrowded)
     return no(std::to_string(rows) + " copies move in it, and one view has to look for each of so many longer than eight steps take to draw them");
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
   if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)))) {
@@ -383,7 +454,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   // Copies set apart are asked for in the middle too, which tells those that leap to another place from those that go there.
   const bool apart = crowd && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.apart() && scene::rows_move(d); }); });
   if (crowd && !copied && !apart) return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
-  if (copied || apart) {
+  if ((copied && middle) || apart) {
     const auto three = worker_.describe(frame, {3, blur.shutter.angle, true}, later, false);
     auto out = three && !later.has_errors() ? scene::with_middle(*two, three.get()) : nullptr;
     return out ? out : no("its copies are of other rows at one moment than at another");
@@ -501,7 +572,7 @@ std::vector<scene::OpenedScene::Run> PackageSource::runs_of(std::span<const std:
 }
 
 // `runs` of [first, end) of a scene, where a frame reads those beside it. Two frames are one picture only where all that both read is of
-// their own run: of another, each brings the rays of its own place in the scene, so the same contents at the same offsets are two pictures.
+// their own run: of another, each brings the rays of its own place in its item (RecordSets), so the same contents at the same offsets are two pictures.
 static std::vector<scene::OpenedScene::Run> runs_beside(std::span<const scene::OpenedScene::Run> runs, std::int64_t first, std::int64_t end,
                                                         const scene::OpenedScene& scene) {
   const auto run_of = [&](std::int64_t frame) {
@@ -577,7 +648,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     result->name = it->name, result->fault = frames.back()->fault;
     return result;
   }
-  return maker_.beside(*it, frames, frame);
+  return maker_.beside(*it, frames, workers_->sets.around(frame));
 }
 
 std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame) {
@@ -630,12 +701,13 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
 }
 
 std::shared_ptr<loop::Described> FrameMaker::beside(const loop::Described& own,
-                                                    std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const {
+                                                    std::span<const std::shared_ptr<const loop::Described>> frames,
+                                                    const std::array<std::uint32_t, 5>& sets) const {
   auto out = std::make_shared<loop::Described>(own);
   std::array<graph::Neighbour, graph::kRecordOffsets.size()> near;
-  for (std::size_t k = 0; k < near.size(); ++k) near[k] = {graph::kRecordOffsets[k], frames[k] ? frames[k]->graph.get() : nullptr};
+  for (std::size_t k = 0; k < near.size(); ++k) near[k] = {graph::kRecordOffsets[k], frames[k] ? frames[k]->graph.get() : nullptr, sets[k + 1]};
   const graph::ResolvedPreset& preset = own.preset ? *own.preset : *preset_;
-  if (std::string why = plan_into(*out, graph::beside(*own.graph, *registry_, near, frame), *plans_, preset, *registry_); !why.empty()) {
+  if (std::string why = plan_into(*out, graph::beside(*own.graph, *registry_, near, sets[0]), *plans_, preset, *registry_); !why.empty()) {
     out->refusal = out->name + ", with those beside it: " + why;
     return out;
   }
@@ -1057,8 +1129,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (!layers_only && on_planes)
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
-  // in all its frames: its glow reads one. And those of a frame with lines, which are laid against what two such views show.
-  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || view3d::has_lines(*description));
+  // in all its frames: its glow reads one. And those of a frame with lines, which are laid against what two such views show, and the one
+  // view of a frame with copies, or with something transparent: engine.shutter alone draws no copies in its one view, and would leave a pale
+  // rim where a solid thing goes by before what is transparent.
+  const auto by_itself = [](const scene::Scene3& s) {
+    return s.middle && std::ranges::any_of(s.runs, [](const auto& placed) { return std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.translucent || d.copied; }); });
+  };
+  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || view3d::has_lines(*description) || by_itself(*description->scene3));
   view3d::CardFrames pictures;
   std::vector<graph::Params> card_parts;
   std::vector<graph::Params> drawn;

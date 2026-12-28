@@ -107,6 +107,22 @@ bool has_3d(const scene::FrameDescription&);
 bool reads_beside(const scene::FrameDescription&, const Blur&);
 // Which those are, of frame `frame` of the scene (graph::frames_beside).
 std::array<std::int64_t, graph::kRecordOffsets.size()> frames_beside(const scene::OpenedScene&, std::int64_t frame);
+// The set of rays of each frame's record (graph/neighbours.h): the frame's place, modulo graph::kRecordSets, in the item of the
+// timeline that it lies in, so that an edit which lengthens a pause or a play changes the pictures of no other item. What lies
+// between two items counts on from the end of the one before, and so do items shorter than kCounted: each beginning anew, a row
+// of them would show every frame under the same few sets. An edit in such a row reaches the next long one. At thirty frames
+// the four at a border, two of which may have one set, are an eighth of an item at most.
+class RecordSets final {
+ public:
+  static constexpr std::int64_t kCounted = 30;  // frames
+  explicit RecordSets(const scene::OpenedScene&);
+  std::uint32_t at(std::int64_t frame) const;
+  // Of a frame and of those at graph::kRecordOffsets from it, in their order.
+  std::array<std::uint32_t, 5> around(std::int64_t frame) const;
+
+ private:
+  std::vector<std::int64_t> from_;  // the frames that a count begins at, in order
+};
 // Whether a preset's frames read kept pictures of what stands still on the overlay, wherever a scene has it; and whether it
 // has the nodes for any kept picture, a card's or a layer's in the world.
 bool keeps_layers(const graph::ResolvedPreset&);
@@ -114,6 +130,7 @@ bool reads_layers(const graph::ResolvedPreset&);
 // How a job describes its frames; `two_views`: they may have two.
 Blur blur_of(const graph::ResolvedPreset&, const graph::RegistrySnapshot&, bool only_3d, Kept kept, bool two_views);
 
+class MeshSpreads;
 // A worker that describes frames so. Which of the two a frame takes follows from the frame alone. A view that the frame shows
 // is a frame of its own, and described as one.
 class Describer {
@@ -136,6 +153,7 @@ class Describer {
   scene::Worker worker_;
   struct Views;  // that it shows, each with a describer of its own; null for none
   std::shared_ptr<Views> views_;
+  std::shared_ptr<MeshSpreads> spreads_;
   std::span<const ir::Hash> drawn_;  // while it describes
   std::map<ir::Hash, std::optional<std::array<float, 4>>> extents_;  // of the paths that moved
   std::shared_ptr<view3d::FlatPictures> flat_pictures_;
@@ -162,6 +180,7 @@ class SceneWorkers final {
   const std::string name;
   // brought_by(scene), once.
   const Brought brought;
+  const RecordSets sets;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn = {});
 
  private:
@@ -225,7 +244,6 @@ class InSteps final {
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
 // CPU. The one way there, for a package's frames (PackageSource) and for a description that no package gave, such as a
 // closed-form fixture's (tests/closedform.cpp). Any thread.
-class MeshSpreads;
 class FrameMaker final {
  public:
   // As PackageSource takes them, `flat` too: what it draws a frame with nothing in the 3D pass by.
@@ -245,8 +263,10 @@ class FrameMaker final {
 
   // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
   void tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const;
-  // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null where frames_beside has none.
-  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const;
+  // A frame it made that has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null where
+  // frames_beside has none. `sets`: RecordSets::around the frame.
+  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames,
+                                          const std::array<std::uint32_t, 5>& sets) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }

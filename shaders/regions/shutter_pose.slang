@@ -317,7 +317,13 @@ Found beside(uint k, uint slot, float2 x, float t) {
     const Edge e = edgeFrom(r, q, clamp(at, float2(0.5), float2(g.p->size) - 0.5), x, t);
     Found f = { e.gone && !e.through && e.there.s.z > e.own.s.z ? e.before : e.past, 0.0, 0.0, kNothing, true };
     const Shown s = shownAt<0>(r, q, int2(floor(f.at)));
-    f.z = e.through && m > 0u ? list->z[m - 1u] : s.z;  // through: that of the farthest thing here
+    f.z = s.z;
+    if (e.through) {
+        // As far as the farthest thing here, or as what begins a pixel on: a tile that one thing fills has no other in its list.
+        const float longest = max(max(abs(e.back.x), abs(e.back.y)), 1e-6);
+        f.z = shownAt<0>(r, q, int2(floor(e.past + e.back / longest))).z;
+        if (m > 0u) f.z = min(f.z, list->z[m - 1u]);
+    }
     f.set = e.through ? kThrough : s.set;
     f.depth = f.z;
     return f;
@@ -500,8 +506,11 @@ Middle seenThen<let kind : uint>(uint k, uint tile, float2 at, float t, bool pla
     Middle m;
     m.seen = k;
     m.hit = seenAt(m.seen, tile, at, t, place, starts.solid, m.hides);
-    if (m.hit.any) moved = moved || any(abs(m.hit.at - at) > kStill);
-    else moved = moved || shownAt<0>(r, q, int2(floor(at))).set != kNothing;
+    if (!moved) {
+        // What holds still is seen at its own place, and yet the view's pixel isn't what is seen where something nearer went by there just then.
+        const Shown s = shownAt<0>(r, q, int2(floor(at)));
+        moved = m.hit.any ? any(abs(m.hit.at - at) > kStill) || (s.set != m.hit.set && s.z > m.hit.z) : s.set != kNothing;
+    }
     m.over = Over.Nothing;
     m.layer = noLayer();
     m.near = kNone;
@@ -596,7 +605,8 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
     const ViewRef r = g.views[k];
     const PosedRef q = posedOf(k), p = posedOf(m.seen);
     const Source source = sourceOf(g.views[m.seen], m.hit.at, m.over, m.layer, m.near, kAll);
-    const float2 goes = m.seen == k ? lasts / (r.time.z - r.time.y) * r.motion0.Load(clamped(m.hit.at)) : float2(0);
+    // A free sample is of something farther than its pixel's nearest thing, whose way is the only one kept there.
+    const float2 goes = m.seen == k && m.hit.set != kThrough ? lasts / (r.time.z - r.time.y) * r.motion0.Load(clamped(m.hit.at)) : float2(0);
     const uint reads = starts.apart * lasts <= together() ? clamp(uint(ceil(length(goes) / stepOfPlace())), 1u, 8u) : 1u;
     Seen its;
     if (reads > 1u) its = seenOf(r, q, m.hit.at, t);
@@ -622,10 +632,12 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
 #ifndef NO_LIGHT
 // The light of the thing that the pixel's middle sees, where a read about its place would have that of a nearer one too, which hides a part of it in the
 // view and has gone another way by then: from the texels and samples about the place that this leaves free. What ends there itself is
-// read with what lies beside it, for by as much the pixel has it. False where nothing nearer has parted from it there.
-bool freeLight<let layered : bool>(Source source, PosedRef q, Middle m, float2 x, float t, out float4 c, out float3 d) {
+// read with what lies beside it, for by as much the pixel has it. False where nothing nearer has parted from it there. `across`, `down`: how the
+// light goes on over the four texels, the nearer one's too (Exposure): the pixel's places see the one or the other.
+bool freeLight<let layered : bool>(Source source, PosedRef q, Middle m, float2 x, float t, out float4 c, out float3 d, out float across, out float down) {
     c = float4(0);
     d = float3(0);
+    across = down = 0.0;
     const Bilinear about = bilinear(m.hit.at);
     // How far it has gone itself: what stands at its place in the view may be the nearer one.
     const Seen its = { { m.hit.z, m.hit.set, 15u }, x - m.hit.at };
@@ -640,13 +652,20 @@ bool freeLight<let layered : bool>(Source source, PosedRef q, Middle m, float2 x
         // What holds still together is one thing, and parts by its depth where the camera goes.
         if (s.z > m.hit.z && !(s.set == m.hit.set && goesOn(keptOf(s.z), keptOf(m.hit.z))) && part(its, seenOf(source.r, q, float2(on) + 0.5, t))) free[j] = ~s.samples & 15u;
         any = any || free[j] != 15u;
-        share[j] = ((j & 1u) != 0u ? about.f.x : 1.0 - about.f.x) * ((j & 2u) != 0u ? about.f.y : 1.0 - about.f.y) * 0.25 * float(countbits(free[j]));
+        // Never nothing: a place in the middle of a pixel that is all of the nearer thing takes what is seen beside that.
+        share[j] = (((j & 1u) != 0u ? about.f.x : 1.0 - about.f.x) * ((j & 2u) != 0u ? about.f.y : 1.0 - about.f.y) + 1.0 / 256.0) * float(countbits(free[j]));
         all += share[j];
     }
-    if (!any || all < 1e-3) return false;
+    if (!any || all == 0.0) return false;
     [loop] for (uint j = 0u; j < 4u; ++j) {
-        if (share[j] == 0.0) continue;
         const int3 on = int3((j & 1u) != 0u ? about.b.x : about.a.x, (j & 2u) != 0u ? about.b.y : about.a.y, 0);
+        float4 whole;
+        float3 lit;
+        source.read<layered, false>(on, 0u, whole, lit);
+        const float light = 0.5 * lightLuminance(layered || kTwoLights ? lit : whole.xyz);
+        across += (j & 1u) != 0u ? light : -light;
+        down += (j & 2u) != 0u ? light : -light;
+        if (share[j] == 0.0) continue;
         [loop] for (uint left = free[j]; left != 0u; left &= left - 1u) {
             float4 a;
             float3 b;
@@ -709,6 +728,14 @@ float2 wayOver(Found f) {
     PoseRows* rows = rowsOf(posedOf(0u).posed);
     return goes(poseAt(rows, f.set, 1.0), f.at, f.z).xy - goes(poseAt(rows, f.set, 0.0), f.at, f.z).xy;
 }
+// Of a pixel in which something is seen that a nearer thing leaves free: it shows as fast as that goes. `shown`: whether some of it is
+// display-referred, of which one read a moment leaves a comb where that goes far, as expose() has it; without any light all is.
+void leftFree(ViewRef r, float2 at, float interval, bool shown, inout Exposure sum) {
+    const float goes = length(r.motion0.Load(clamped(at)));
+    sum.parted = true;
+    sum.way = max(sum.way, goes / (r.time.z - r.time.y));
+    if ((kTwoLights ? shown : !kLit) && g.p->slow > 0.0 && interval * goes > kFarWay * g.p->unit) sum.missed = true;
+}
 // Adds a pixel's light at the moment t, or that of its place `of`, as shutter.slang's lightAt. Always true.
 bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {
     const ViewRef r = g.views[k];
@@ -759,16 +786,18 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         float3 d;
         placeLight<kind == GLASS>(k, m, starts, t, lasts, float2(0), c, d);
         gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
-        sum.way = max(sum.way, length(r.motion0.Load(clamped(at))) / (r.time.z - r.time.y));  // it shows as fast as that leaves it free
+        leftFree(r, at, interval, any(c.xyz > 0.01), sum);
         return true;
     }
     if (m.seen == k && abs(t - r.time.x) * starts.apart >= together()) {
         float4 c;
         float3 d;
-        if (freeLight<kind == GLASS>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kAll), posedOf(k), m, at, t, c, d)) {
+        float across, down;
+        if (freeLight<kind == GLASS>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kAll), posedOf(k), m, at, t, c, d, across, down)) {
+            sum.across += share * through.x * across;
+            sum.down += share * through.x * down;
             gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
-            sum.parted = true;
-            sum.way = max(sum.way, length(r.motion0.Load(clamped(at))) / (r.time.z - r.time.y));
+            leftFree(r, at, interval, any(c.xyz > 0.01), sum);
             return true;
         }
     }
