@@ -1,5 +1,5 @@
-// Coarser versions of a mesh as lists over its own vertices: what copies of it that are small on the picture are drawn and met by rays
-// with (view3d's engine.copy_rungs).
+// Coarser triangle lists over the same vertex buffer. With no normals the buffer is unrolled for flat
+// shading: the lists then name corners of the full list, not positions.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -12,24 +12,24 @@ namespace palladion::render::shapes {
 inline constexpr std::uint32_t kRungs = 3;
 
 struct MeshView {
-  std::span<const double> positions;       // 3 a vertex
-  std::span<const double> normals;         // 3 a vertex; empty: faces are flat, and the lists name corners of `indices`, not vertices
-  std::span<const double> uvs, uvs2;       // 2 a vertex, or empty
-  std::span<const double> values;          // 1 a vertex, or empty
-  std::span<const float> colors;           // color_width (3 or 4) a vertex, or empty
-  std::uint32_t color_width = 0;
-  std::span<const std::uint32_t> indices;  // 3 a triangle
+  std::span<const double> positions, normals;  // three a vertex; normals optional
+  std::span<const double> uvs, uvs2;           // two a vertex, or empty
+  std::span<const double> values;              // one a vertex, or empty
+  std::span<const float> colors;
+  std::uint32_t color_width = 0;              // three or four when present
+  std::span<const std::uint32_t> indices;
 };
-/// Corners first .. first + count of Coarser::indices, and how far off, in the mesh's units, what any point of the surface shows may
-/// be. One that is no use has none, and lies infinitely far off, as all after it.
+
 struct Rung {
-  std::uint32_t first = 0, count = 0;
-  float far = std::numeric_limits<float>::infinity();
+  std::uint32_t first = 0, count = 0;  // corners in Coarser::indices; zero count ends the ladder
+  float far = std::numeric_limits<float>::infinity();  // sampled error in mesh units, including shading
 };
+
 struct Coarser {
   std::vector<std::uint32_t> indices;
-  std::array<Rung, kRungs> rungs;  // each about a quarter of the one before it
+  std::array<Rung, kRungs> rungs;
 };
+
 Coarser coarser_of(const MeshView&);
 
 }  // namespace palladion::render::shapes
