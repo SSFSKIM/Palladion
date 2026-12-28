@@ -113,6 +113,10 @@ std::shared_ptr<const DrawSet> DrawSet::of(const scene::Scene3& s, std::uint32_t
       if (all.empty() || all.back().chunks.first + all.back().chunks.count != at || all.back().images != list->images(draw)) all.push_back({{at, 0}, list->images(draw)});
       all.back().chunks.count += n;
     }
+    if (const auto at = std::uint32_t(chunks.size()), n = std::uint32_t((triangles[k].second + (std::uint64_t(1) << ids.bits) - 1) >> ids.bits); n && (list->flags[draw] & kFlagDoubleSided)) {
+      if (auto& all = out->two_sided; !all.empty() && all.back().first + all.back().count == at) all.back().count += n;
+      else all.push_back({at, n});
+    }
     const auto* surface = list->surface(draw);
     chunk.mesh = surface ? std::uint32_t(out->meshes.size() + (surface - list->surfaces.data())) : out->mesh_of[draw];
     for (std::uint64_t t = 0, n = triangles[k].second; t < n; t += std::uint64_t(1) << ids.bits) {
@@ -275,7 +279,7 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
       const std::uint64_t there = found->residence->runs.empty() ? 0 : found->residence->runs[r].serial;
       if (!serials[r] || (serials[r] != found->serials[r] && serials[r] != there)) continue;
       loader->add(s.runs[r].run);
-      made->runs[r] = {serials[r], std::uint32_t(runs.contents.size())};
+      made->runs[r] = {serials[r], std::uint32_t(runs.contents.size()), std::ranges::any_of(s.runs[r].run->draws, [](const scene::Draw3& d) { return place_of(d.model.front()).word & abi::kMirrors; })};
       runs.contents.push_back(s.runs[r].run->hash);
     }
     const std::size_t first = chunks + !made->set->chunks.empty();
@@ -371,6 +375,13 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         }) : Pictured{};
         if (auto* shapes = lease.shapes()) return prepare_view(*source, s, resources, *shapes, set->list, pictured, kept);
         return prepare_view(*source, s, resources, set->list, pictured, kept);
+      }()),
+      mirrors([&] {
+        const auto turns = [](const abi::Place& p) { return (p.word & abi::kMirrors) != 0; };
+        if (std::ranges::any_of(view3d.steps, &StepUniforms::mirrored) || std::ranges::any_of(view3d.places, turns)) return true;
+        for (std::size_t r = 0; r < view3d.runs.size(); ++r)
+          if (view3d.runs[r].places == PreparedView::Run::kKept && residence->runs[r].mirrors) return true;
+        return false;
       }()), store_(&store) {
   if (std::uint64_t(chunk_count()) << set->ids.bits > UINT32_MAX) throw std::length_error("view3d: more triangles and cards than numbers");
   const scene::Scene3& scene = *source->scene3;
@@ -1583,18 +1594,42 @@ void draw_ranges(gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, a
       count_draw(vertices);
     }
   };
+  // Few draws of many triangles: where one-sided things and others take turns this often, the fragments ask.
+  constexpr std::size_t kMostTurns = 512;
+  const bool culls = pipelines.facing && !f.mirrors && f.set->two_sided.size() <= kMostTurns;
+  // Whether chunk `at` is in one of the ranges from `it` on, which follows it, and up to where that holds.
+  const auto in = [](auto& it, const auto& all, U at, auto&& chunks) -> std::pair<bool, U> {
+    while (it != all.end() && chunks(*it).first + chunks(*it).count <= at) ++it;
+    if (it == all.end()) return {false, UINT32_MAX};
+    const ChunkRange r = chunks(*it);
+    return r.first <= at ? std::pair{true, r.first + r.count} : std::pair{false, r.first};
+  };
+  const auto after = [](U at, auto&& chunks) { return [at, chunks](const auto& x) { return chunks(x).first + chunks(x).count <= at; }; };
+  const auto imaged_chunks = [](const DrawSet::Imaged& x) { return x.chunks; };
   for (const ChunkRange& r : ranges) {
-    U at = r.first;
-    const U end = r.first + r.count;
-    const auto& imaged = f.set->imaged;
-    for (auto k = std::ranges::upper_bound(imaged, at, {}, [](const auto& x) { return x.chunks.first + x.chunks.count; }); k != imaged.end() && k->chunks.first < end; ++k) {
-      gpu::Pipeline* const other = k->images == DrawList::Images::Holes ? pipelines.cut : pipelines.images;
-      if (other == pipelines.whole) continue;
-      const U from = std::max(at, k->chunks.first), to = std::min(end, k->chunks.first + k->chunks.count);
-      draw(pipelines.whole, at, from), draw(other, from, to);
-      at = to;
+    auto imaged = std::ranges::partition_point(f.set->imaged, after(r.first, imaged_chunks));
+    auto two = std::ranges::partition_point(f.set->two_sided, after(r.first, std::identity{}));
+    gpu::Pipeline* now = nullptr;
+    bool one_sided = false;
+    U from = r.first;
+    for (U at = r.first, end = r.first + r.count, to; at < end; at = to) {
+      const auto [has, images_to] = in(imaged, f.set->imaged, at, imaged_chunks);
+      const auto [both, both_to] = culls ? in(two, f.set->two_sided, at, std::identity{}) : std::pair{true, UINT32_MAX};
+      to = std::min({end, images_to, both_to});
+      const auto how = has ? imaged->images : DrawList::Images::None;
+      const bool one = !both;
+      gpu::Pipeline* const with = how == DrawList::Images::Holes  ? pipelines.cut
+                                  : how == DrawList::Images::Some ? culls ? pipelines.facing_images : pipelines.images
+                                  : culls                         ? pipelines.facing
+                                                                  : pipelines.whole;
+      if (with != now || one != one_sided) {
+        if (now) draw(now, from, at);
+        if (one != one_sided) e.cull(one ? gpu::CullFaces::Back : gpu::CullFaces::None);
+        now = with, one_sided = one, from = at;
+      }
     }
-    draw(pipelines.whole, at, end);
+    if (now) draw(now, from, r.first + r.count);
+    if (one_sided) e.cull(gpu::CullFaces::None);
   }
 }
 // The triangles of the copies of these kinds, in a pass whose first use of the surfaces is `first`. Their chunks have the
@@ -1605,12 +1640,23 @@ void draw_copies(const RecordContext& c, gpu::PassEncoder& e, const raster_step:
   const Copies& all = Copies::of_frame(c.frame, f);
   const U product = c.uses[surface_uses(c, first).back()][0];
   std::swap(push.chunks, push.others);
+  const bool turned = std::ranges::any_of(f.view3d.steps, &StepUniforms::mirrored);
   for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::Fading, Kind::Glass}) {
     if (all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1] || !drawn(which, kind)) continue;
-    const bool images = std::ranges::any_of(f.view3d.list->copied, [&](const auto& d) { return d.kind == kind && f.view3d.list->images(d.draw) != DrawList::Images::None; });
+    const auto any = [&](auto&& is) { return std::ranges::any_of(f.view3d.list->copied, [&](const auto& d) { return d.kind == kind && is(d.draw); }); };
+    const bool images = any([&](U draw) { return f.view3d.list->images(draw) != DrawList::Images::None; });
     push.first = (f.chunk_count() + all.head.first_chunk[U(kind)]) << push.bits;
-    e.drawIndirect(kind == Kind::Holes ? pipelines.cut : images ? pipelines.images : pipelines.whole, &push, sizeof push, product, U(kind) * 16);
-    if (auto* counts = regions::CounterScope::current()) ++counts->view_draws;
+    gpu::Pipeline* const asking = kind == Kind::Holes ? pipelines.cut : images ? pipelines.images : pipelines.whole;
+    const bool split = pipelines.facing && !turned && !any([&](U draw) { return (f.view3d.list->flags[draw] & kFlagDoubleSided) != 0; });
+    if (split) {  // whether a copy mirrors the GPU knows: one of the two draws nothing
+      e.cull(gpu::CullFaces::Back);
+      e.drawIndirect(kind == Kind::Holes ? pipelines.cut : images ? pipelines.facing_images : pipelines.facing, &push, sizeof push, product, 4 * abi::kCopiesFacing + U(kind) * 16);
+      e.cull(gpu::CullFaces::None);
+      e.drawIndirect(asking, &push, sizeof push, product, 4 * abi::kCopiesAsking + U(kind) * 16);
+    } else {
+      e.drawIndirect(asking, &push, sizeof push, product, U(kind) * 16);
+    }
+    if (auto* counts = regions::CounterScope::current()) counts->view_draws += split ? 2 : 1;
   }
 }
 // The triangles of these chunks at a step, and of these copies. False as push_table says.
@@ -1948,7 +1994,10 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   }
   const ChunkRange all[] = {build ? f.translucent() : f.opaque()};
   const auto some = films ? f.films() : f.listed();
-  if (!draw_chunks(c, *e, build ? images_step::of_draws(pipelines, air + (films ? BlendFilms : BuildMesh)) : images_step::of_draws(pipelines, OpaqueMesh, lists ? CutMesh : OpaqueCutMesh), push, f,
+  const U cut = lists ? CutMesh : OpaqueCutMesh;
+  if (!draw_chunks(c, *e, build    ? images_step::of_draws(pipelines, air + (films ? BlendFilms : BuildMesh))
+                          : shaded ? images_step::of_draws(pipelines, OpaqueMesh, cut)
+                                   : images_step::of_draws(pipelines, lit_step::whole(f), OpaqueMesh, cut, pipelines.size() / 4 - 1), push, f,
                    build && blended ? std::span<const ChunkRange>(some) : std::span<const ChunkRange>(all),
                    films ? Copied::None : build ? Copied::SeenThrough : Copied::Solid,
                    build ? kBuildUses - shaded + lit : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
@@ -2132,6 +2181,12 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
 gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc p) {
   p.fragment = p.fragment == "fsId" ? "fsIdCut" : "fsCut";
   p.label += ".cut";
+  return p;
+}
+
+gpu::RenderPipelineDesc facing(gpu::RenderPipelineDesc p) {
+  p.fragment += "Facing";
+  p.label += ".facing";
   return p;
 }
 
@@ -2756,6 +2811,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       line.colors = {2, {gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha}};
       exec.modules.push_back(line.module), exec.pipelines.push_back(line);
     }
+    if (!shaded) exec.pipelines.push_back(raster_step::facing(std::get<gpu::RenderPipelineDesc>(exec.pipelines[OpaqueMesh]))), images_step::with_lamps(exec);  // draw_chunks' last
     images_step::with_images(exec);
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
@@ -2832,11 +2888,12 @@ void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
     auto& modules = member.exec.modules;
     U at = FirstTail;
     for (const auto& other : {tail32_pipeline(sort, shades(cls)), tail128_pipeline(sort, shades(cls))}) {
-      auto& pipeline = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(at++));
-      const auto it = std::ranges::find(modules, pipeline.module);
+      const auto own_module = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(at++)).module;
+      const auto it = std::ranges::find(modules, own_module);
       if (it == modules.end()) throw std::logic_error("missing view3d tail module");
       *it = other.module;
-      pipeline = other;
+      for (auto& p : member.exec.pipelines)  // with_lamps' half has it too
+        if (auto* c = std::get_if<gpu::ComputePipelineDesc>(&p); c && c->module == own_module) *c = other;
     }
     member.exec.pipelines.at(MakeArguments) = arguments_pipeline(sort);
     images_step::with_images(member.exec);

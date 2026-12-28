@@ -810,7 +810,7 @@ TEST(TraceLoop, TimeoutAtKAndAgain) {
 TEST(TraceLoop, TimeoutWhileCommitInFlight) {
   const char* const kName = "TimeoutWhileCommitInFlight";
   constexpr std::uint32_t k = 1;
-  // Shared with the hook and the source (which outlive the test's frame on a failure's exit); opened on every exit.
+  // Shared with the hook (which outlives the test's frame on a failure's exit); opened on every exit.
   struct Hold {
     std::mutex m;
     std::condition_variable cv;
@@ -824,23 +824,7 @@ TEST(TraceLoop, TimeoutWhileCommitInFlight) {
     }
   };
   auto h = std::make_shared<Hold>();
-  // Position k is described only once position 0's check has run.
-  class Gated final : public JobSource {
-   public:
-    Gated(std::shared_ptr<JobSource> inner, std::shared_ptr<Hold> h) : inner_(std::move(inner)), h_(std::move(h)) {}
-    std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) override {
-      if (pos == k) {
-        std::unique_lock l(h_->m);
-        h_->cv.wait_for(l, 20s, [&] { return h_->checked || h_->open; });
-      }
-      return inner_->describe(stream, pos);
-    }
-
-   private:
-    std::shared_ptr<JobSource> inner_;
-    std::shared_ptr<Hold> h_;
-  };
-  std::atomic<bool> stopSeen{false}, held{false};  // before the rig: its engine's hook reads them until it goes
+  std::atomic<bool> stopSeen{false}, held{false}, ranOut{false};  // before the rig: its threads use them until it goes
   Rig r;
   struct Opener {
     std::shared_ptr<Hold> h;
@@ -860,10 +844,12 @@ TEST(TraceLoop, TimeoutWhileCommitInFlight) {
       if (!stopSeen) std::this_thread::sleep_for(5ms);
     }
   });
-  r.source = std::make_shared<Gated>(std::make_shared<TodaySource>(r.g, r.canonical, r.plan), h);
+  // Position k's work ends only once position 0's check has run.
   r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
     Decision d;
     if (carries(segs, k)) {
+      std::unique_lock l(h->m);
+      if (!h->cv.wait_for(l, 20s, [&] { return h->checked || h->open; })) ranOut = true;
       d.fail = true;
       d.what = "the command queue timed out (the test's)";
     }
@@ -872,6 +858,7 @@ TEST(TraceLoop, TimeoutWhileCommitInFlight) {
   r.start(3, 2);
   EXPECT_EQ(r.end(), Failure::Incident) << r.failureText();
   summary(r, kName);
+  EXPECT_FALSE(ranOut.load());
   EXPECT_TRUE(held.load()) << "position 0's check never passed";
   EXPECT_TRUE(stopSeen.load()) << "the core never stopped the job while position 0's answer was held";
   checkCommitted(r, 1);  // position 0 delivered, by an attempt with no cause
@@ -4921,8 +4908,9 @@ struct SumJob {
     source->onDescribe = std::move(onDescribe), source->reads = std::move(reads);
     w.r.engine->add(std::move(j));
   }
-  // How much of the sum that a position's picture reads is stored.
-  std::uint32_t standing(ShotRig& w, std::uint32_t pos) { return w.r.engine->standing(*source->describe(0, pos), *preset, *w.r.w.snapshot(), {}); }
+  // How much of the sum that a position's picture reads is stored; and how far that sum was asked for so far.
+  Engine::Standing chain(ShotRig& w, std::uint32_t pos) { return w.r.engine->standing(*source->describe(0, pos), *preset, *w.r.w.snapshot(), {}); }
+  std::uint32_t standing(ShotRig& w, std::uint32_t pos) { return chain(w, pos).now; }
 };
 
 // Each part goes on from the sum that the one before left, though no other position was known to want it when it was made: every
@@ -4966,6 +4954,7 @@ TEST(TraceLoop, OlderSumsMakeRoomFirst) {
     EXPECT_LE(made, kParts * kFrames * 4 / 3);
     EXPECT_LE(w.draws("standin.tier0"), 4u);
     EXPECT_EQ(job.standing(w, 0), 0u) << "nothing had to go";
+    EXPECT_EQ(job.chain(w, 0).ever, kParts) << "the first one alone does not tell how far to look";
   }
 }
 
