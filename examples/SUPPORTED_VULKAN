@@ -2,3 +2,4 @@
 # alone, beside those of SUPPORTED, whose readers draw every line on both machines and compare them. Same form of line.
 plate --size 640x360  # C5 water: a field that a shader works out, moving a surface and read by its material
 open_sea --size 640x360  # C5 water: a sea under a rising wind, a wave asked for, a boat afloat, the computed sky
+night_room --size 640x360  # C5 lamps: a bulb in its shade, a spot that opens, and what the room sends back of them; not tried on a Mac

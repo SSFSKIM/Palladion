@@ -47,10 +47,6 @@ def lamp_with_shade(place, burns):
     return P.Group(foot, shade, bulb).shift((x, y, z)), bulb
 
 
-def mirror(at):
-    return P.Group(P.Box(1.0, .05, .8, bevel=.02, **BRASS), P.Box(.9, .02, .7, color="#eef2f2", metalness=1, roughness=.005).shift((0, -.022, 0))).move_to(at)
-
-
 def build():
     s = P.Scene(fps=24, background="#05070c")
     burns = P.ValueTracker(0)  # how strongly the bulb does, for what is seen of it and for its light
@@ -59,10 +55,10 @@ def build():
     vase = turned((.06, 0), (.12, .09), (.15, .22), (.12, .36), (.055, .46), (.045, .51), (.07, .56), (.062, .565), (.036, .51), (.04, .46),
                   smooth=True, color="#2f6f86", roughness=.18, coat=1).move_to((*corner, .88))
     plinth = P.Box(.42, .42, .6, bevel=.01, color="#cfc8ba", roughness=.8).move_to((*corner, .3))
-    books = P.Group(*(P.Box(.26, .19, .035, bevel=.005, color=c).rotate(a, axis=P.OUT).move_to((.06, .98, TABLE + .0185 + .036 * k))
+    books = P.Group(*(P.Box(.26, .19, .035, bevel=.005, color=c).rotate(a, axis=P.OUT).move_to((-.02, .95, TABLE + .0185 + .036 * k))
                       for k, (c, a) in enumerate((("#8c3b2e", .2), ("#c9a24b", .05), ("#34506b", .35)))))
-    ball = P.Sphere(radius=.075, metalness=1, roughness=.06, color="#e9ecef").move_to((.44, .95, TABLE + .075))
-    s.add(room(), table().shift((0, 1.15, 0)), standing, books, ball, mirror((.42, 1.68, 1.5)), plinth, vase)
+    ball = P.Sphere(radius=.075, metalness=1, roughness=.06, color="#e9ecef").move_to((.42, .95, TABLE + .075))
+    s.add(room(), table().shift((0, 1.15, 0)), standing, books, ball, plinth, vase)
 
     lamp = P.Lamp(bulb, radius=.032, color="#ffbe78", aim=(-.34, 1.7, 1.75), strength=burns.value)
     spot = P.Lamp((.9, -1.3, 2.5), radius=.04, angle=6 * P.DEGREES, soft=.35, aim=vase, color="#fff0dc", strength=0)
