@@ -102,7 +102,8 @@ struct Way : IDataTexel {
             mean += (s < from ? first.xy + speed * (s - from) : placeAt(p, s, b).xy) - here.xy;
         }
         mean /= 12.0;
-        const float2 middle = here.xy + mean * min(1.0, 0.34 * L / max(length(mean), 1e-6));
+        // Before it the inner ones go on for as long as the water there still stands up to it, some two of its lengths.
+        const float2 middle = here.xy + mean * min(1.0, (scale == kScales - 1 ? 0.34 : 0.22) * L / max(length(mean), 1e-6));
 
         const int j = int(xy.x) - kHead;
         if (j < 0) {

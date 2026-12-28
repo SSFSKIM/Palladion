@@ -125,10 +125,13 @@ class Wakes:
                 on = side > 0.0
                 side = X.maximum(side, .01)
                 u, v = (x - mx) / side, (y - my) / side
-                on = X.logical_and(on, X.logical_and(X.maximum(X.abs(u), X.abs(v)) < .5, cell < .1 * side))
+                far = X.maximum(X.abs(u), X.abs(v))
+                on = X.logical_and(on, X.logical_and(far < .5, cell < .1 * side))
+                ends = X.minimum(X.maximum((.5 - far) / .07, 0.0), 1.0)  # what still stands at its sides goes out softly: a wave is wider than a point
+                ends = ends * ends * (3.0 - 2.0 * ends)
                 u, v = (X.minimum(X.maximum(k, -.5), .5) for k in (u, v))
                 m = self.moved(s + .5 + u, b + .5 + v, width=X.minimum(cell / side, .1))
-                out = [a + X.where(on, k, 0.0) for a, k in zip(out, m)]
+                out = [a + X.where(on, ends * k, 0.0) for a, k in zip(out, m)]
         return tuple(out)
 
     def told(self) -> dict:
