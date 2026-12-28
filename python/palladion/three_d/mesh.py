@@ -86,7 +86,7 @@ class Mesh(SurfaceHandle):
 
     @classmethod
     def from_samples(cls, fps, samples, faces, *, sliding: bool = False, time=None, exact: bool = False, normals: str = "smooth",
-                     crease: float | None = None, uvs=None, vertex_colors=None, color=None, color_by=None, palette=None,
+                     crease: float | None = None, uvs=None, vertex_colors=None, values: str | None = None, color=None, color_by=None, palette=None,
                      color_range=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = False,
                      casts_shadows: bool = True, material=None, key: str | None = None) -> Mesh:
         """A mesh that bends as data says: water, cloth, a simulation, a surface that was solved elsewhere.
@@ -96,7 +96,8 @@ class Mesh(SurfaceHandle):
         For more, a dict: `dict(place=points, velocity=v, foam=foam)`. `velocity`, a second, says how each point moves, which
         motion blur and slow motion show; without it, it is made from the moments beside each. `normal` is one for each point,
         if yours are better than those of the triangles. Any other name is a number at each point, up to four, for
-        `color_by="foam"`. A generator that gives one moment at a time, an array or a dict, is read as it comes, so
+        `color_by="foam"`. With `material=`, write `values="foam"` to choose the number the shader reads at each point;
+        otherwise it reads the first named number. A generator that gives one moment at a time, an array or a dict, is read as it comes, so
         a film's moments never have to be in memory together. Each is packed and written to the blob store at once.
 
         `sliding=True`: the points are a grid's, through which the thing moves (a height field, a sheet laid out anew for each
@@ -121,7 +122,9 @@ class Mesh(SurfaceHandle):
             raise TypeError(f'{what}: crease= is how sharp an edge normals="smooth" still shades as round')
         if isinstance(samples, (list, tuple)) and samples and isinstance(samples[0], tuple):
             raise NotImplementedError(f"{what}: faces of their own at each moment (a flip book) are not drawn yet; give the faces once, for all moments")
-        moments = _moments(what, samples)
+        if values is not None and material is None:
+            raise TypeError(f"{what}(values={values!r}): name a number for a material to read with material=, or use color_by={values!r}")
+        moments = _moments(what, samples, values)
         first = next(moments, None)
         if first is None:
             shapes.refuse(f"{what}: there is no moment")
@@ -193,7 +196,7 @@ def _strayed(before: dict, now: dict, seconds: float) -> float | None:
     return float(np.median(told[moved]) / max(np.median(went[moved]), 1e-30))
 
 
-def _moments(what: str, samples):
+def _moments(what: str, samples, selected=None):
     """Each moment of what `from_samples` was given: its arrays by name, checked, and `values` with their `names`."""
     if isinstance(samples, dict):
         samples = {n: a if hasattr(a, "ndim") else np.asarray(a) for n, a in samples.items()}
@@ -222,6 +225,10 @@ def _moments(what: str, samples):
             shapes.refuse(f"{what}: a value is named {taken[0]}, which color_by= has for the surface's own: give it another name")
         if len(names) > shapes.MOST_VALUES:
             shapes.refuse(f"{what}: {len(names)} values at each point ({', '.join(names)}); there can be {shapes.MOST_VALUES}")
+        if selected is not None:  # a material reads the first stream (Preparer, scene.cpp)
+            if not isinstance(selected, str) or selected not in names:
+                shapes.refuse(f"{what}(values={selected!r}): moment {k} has {', '.join(names) or 'no named values'}; give the name of a number at each point")
+            names.insert(0, names.pop(names.index(selected)))
         if count == 0:
             shapes.refuse(f"{what}: moment {k} has no points")
         yield {**{n: a for n, a in out.items() if n in _OWN}, "values": [out[n] for n in names], "names": names}

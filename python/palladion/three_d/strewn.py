@@ -798,8 +798,8 @@ def _within(skin: np.ndarray, at: np.ndarray) -> np.ndarray:
 def _below(skin: np.ndarray, at: np.ndarray, asked: str = "r.inside_by") -> np.ndarray:
     """How far each place is from a skin, whichever way its triangles run."""
     make, ask = (builder.compiled(name) for name in ("body_depth", "depths"))
-    if make is None:
-        raise RuntimeError(f"{asked} is worked out by the SDK's compiled part, and this tree has none that fits: build the release preset")
+    if make is None or ask is None:
+        _refuse("ROWS_ON_INVALID", f"{asked} is worked out by the SDK's compiled part, and this tree has none that fits: build the release preset")
     q = skin - skin.mean((0, 1))
     if np.einsum("ni,ni->", q[:, 0], np.cross(q[:, 1], q[:, 2])) < 0:
         skin = skin[:, ::-1]

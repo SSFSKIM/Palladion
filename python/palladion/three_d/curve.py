@@ -337,13 +337,14 @@ class Curve3D(LineHandle):
         node = self.node
         self._all_points = self._points()
         start, rest, pieces = tubes.stretches(*line)
-        whole = {name: tuple(node.read(name, i) for i in range(n)) for name, n in
-                 (("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1), ("specular", 1))}
-        for word, *beside in (("coat", "coat_roughness"), ("anisotropy", "anisotropy_turn"), ("sheen", "sheen_roughness")):
-            said = node.base(word)
-            if is_expr(said) or np.any(said):  # what lies over it; one that has none while it is drawn on gets none later
-                whole[word] = tuple(node.read(word, i) for i in range(3)) if word == "sheen" else (node.read(word, 0),)
-                whole[beside[0]] = (node.read(beside[0], 0),)
+        reads = [("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1), ("specular", 1)]
+        if node.shader is None:  # even a plain tube may be varnished later; a shader supplies its own finish
+            reads.extend((("coat", 1), ("coat_roughness", 1), ("sheen", 3), ("sheen_roughness", 1)))
+            # Stating anisotropy asks for mesh tangents, even when it is zero.
+            said = node.base("anisotropy")
+            if is_expr(said) or np.any(said):
+                reads.extend((("anisotropy", 1), ("anisotropy_turn", 1)))
+        whole = {name: tuple(node.read(name, i) for i in range(n)) for name, n in reads}
 
         def below(shape, key):
             part = Surface(mesh=shape.mesh, uvs=shape.uvs, shuts=True, casts_shadows=node.casts_shadows, lights_others=node.lights_others, key=key, type_name="Stretch")

@@ -351,3 +351,19 @@ def test_how_much_of_an_image_a_square_metre_shows(own_store):
     points[..., 2] = 0  # three metres by four
     uvs = points[0, :, :2] / (2, 1)
     assert shapes.constant(points[0], faces, normals="smooth", crease=None, uvs=uvs, colors=None).uv_area == pytest.approx(.5)
+
+
+def test_a_material_reads_the_named_number_at_every_moment(own_store):
+    from palladion.shader.tests.test_materials import marble
+
+    points, faces = waves()
+    data = dict(place=points, foam=np.zeros(points.shape[:2]), heat=points[..., 2] + 5)
+    sea = P.Mesh.from_samples(24, data, faces, material=marble(), values="heat")
+    shape = sea.node.shape
+    assert shape.names == ("heat", "foam")
+    for k, sample in enumerate(shape.samples):
+        numbers = read(own_store, sample)["values"]
+        np.testing.assert_allclose(numbers[:, 0], data["heat"][k, shape.constant.numbers], atol=.002)
+        assert not numbers[:, 1].any()
+    with pytest.raises(DiagnosticError, match="salt.*foam.*heat"):
+        P.Mesh.from_samples(24, data, faces, material=marble(), values="salt")

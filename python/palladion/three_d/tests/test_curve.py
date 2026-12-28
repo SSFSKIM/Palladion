@@ -195,10 +195,14 @@ def test_a_tube_has_what_lies_over_a_solid_and_has_it_as_it_is_drawn_on():
     plain = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0)], thickness=.1)
     scene = P.Scene(fps=10)
     scene.play(P.Create(scarf), P.Create(plain))
+    scene.play(plain.animate.set(coat=1, sheen="#ff0000"))
     scene.to_wire()
     parts = [m[-1] for m in scarf._stretches] + [scarf._rest]
-    assert parts and all(is_expr(p.base("sheen")[0]) and is_expr(p.base("sheen_roughness")) and p.base("coat") == 0 for p in parts)
-    assert not np.any(plain._rest.base("sheen"))
+    assert parts and all(is_expr(p.base("sheen")[0]) and is_expr(p.base("sheen_roughness")) for p in parts)
+    for part in [plain._rest, *(p for _, _, p in plain._stretches)]:
+        for name in ("coat", "sheen"):
+            value = part.base(name) if name == "coat" else part.base(name)[0]
+            assert is_expr(value) and value.owner.node is plain.node and value.owner.property == plain.node.read(name).owner.property
     with pytest.raises(TypeError, match="'shine'"):
         P.Curve3D([(0, 0, 0), (1, 0, 0)], shine=1)
 
@@ -260,3 +264,14 @@ def test_a_curve_wears_an_image_and_is_drawn_on_in_it():
         assert [m.kind for m in curve.node.maps] == ["color"]
     through._in_stretches()
     assert all(part.maps == through.node.maps and part.uvs is not None for part in through.node.children if part.KIND == through.node.KIND)
+
+
+def test_drawing_on_a_shader_tube_does_not_add_an_incompatible_layer():
+    from palladion.shader.tests.test_materials import marble
+
+    wire = P.Curve3D([(0, 0, 0), (1, 0, 0)], thickness=.1, material=marble())
+    scene = P.Scene()
+    scene.play(P.Create(wire))
+    scene.to_wire()
+    for part in [wire._rest, *(p for _, _, p in wire._stretches)]:
+        assert part.shader is not None and not {"coat", "coat_roughness", "sheen", "sheen_roughness"}.intersection(part.stated_properties())
