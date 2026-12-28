@@ -1126,3 +1126,12 @@ def test_it_greets_the_first_time_its_eyes_come_to_another_and_not_again(file):
     assert greets(look) == []
     boy.alive.set_value(0)
     assert [t for t, _ in boy.act({.5: {"gaze": girl}}).greets] == []
+
+
+def test_an_eye_behind_a_clear_front_has_no_gloss_of_its_own():
+    """The lamp mirrors itself in the front; the gloss of the iris behind lay over the pupil in the sun as a pale veil. A face with a clear eye in it is not behind that."""
+    from types import SimpleNamespace as N
+
+    box = lambda middle, half: N(points=np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]) * half + middle)  # noqa: E731
+    meshes = {"front": box((.05, -.12, 1.0), (.025, .01, .025)), "eye": box((.05, -.09, 1.0), (.03, .03, .03)), "other": box((-.05, -.09, 1.0), (.03, .03, .03)), "face": box((0, 0, 1.0), (.1, .13, .15))}
+    assert stage._under_clear(N(skins=N(meshes=meshes)), ("front",), list(meshes)) == {"eye"}

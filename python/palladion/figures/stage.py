@@ -183,6 +183,8 @@ TO_WHOM = .6
 _STILL = {False: "", "looks": ", but for looks", True: ", still", "built": ", as built"}
 
 
+#: How rough the clear front of an eye is: a lamp shows there as a small sharp spot; at .12 sun lay over the whole iris as a pale veil.
+CORNEA = .04
 #: How much it greets by itself, of what `"greets": 1` does; and with what in its face it doesn't.
 MEETS, GRIM = .6, {"sad", "angry", "low", "afraid", "suspicious", "in pain", "crying", "sulking", "disgusted", "worried", "sleepy", "surprised"}
 
@@ -262,7 +264,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self.rig = rigs.Rig(b"", {}, (), key="rig")
         node = Group(self.rig, key=key, type_name="Figure")
         self.meshes = [n for n in F.file.skins.meshes if n not in F.card.hidden and n not in F.file.apart]
-        self._drawn, worn = [], getattr(F.file, "worn", {})
+        self._drawn, worn, under = [], getattr(F.file, "worn", {}), _under_clear(F.file, F.card.clear, self.meshes)
         for part, mesh in enumerate(self.meshes):
             skin, own, rest, slots = _skins(F.file, mesh, levels)
             if mesh in worn:  # a solid of the script's, which is bent from now on
@@ -274,6 +276,8 @@ class Figure(Hands, Posable, SpaceHandle):
                 if len(slots) > 1:
                     s._skin_slot = slot  # a selector of the skin; node keys do not survive a copy
                 _look(F.file, s, mesh, slot, mesh in F.card.clear, F.card.inside)
+                if mesh in under:
+                    s.specular = 0.0
                 self._drawn.append(s)
                 node.add(s)
         super().__init__(node)
@@ -3342,7 +3346,7 @@ def _look(file, node, name, slot, clear=False, inside=()):
     k = of[slot] if slot < len(of) and isinstance(of[slot], dict) else {}
     own, tint = look.get("picture", f"{name}/color"), look.get("tint", (1, 1, 1, 1))
     if clear:  # what a clear thing mirrors is a twenty-fifth of what a white metal does, and the rest is what lies behind it
-        surface_look(node, "Figure", material=None, color=(1.0, 1.0, 1.0), default=(1, 1, 1), metalness=1.0, roughness=.12)
+        surface_look(node, "Figure", material=None, color=(1.0, 1.0, 1.0), default=(1, 1, 1), metalness=1.0, roughness=CORNEA)
         node.opacity, node.double_sided = .04, False
         return
     node.double_sided = bool(look.get("both", True))  # as Blender draws what says nothing else: one sees into an eye by its pupil
@@ -3360,6 +3364,18 @@ def _look(file, node, name, slot, clear=False, inside=()):
         node.visible = False
     if own not in file.pictures and tint[3] < 1:
         node.opacity = float(tint[3])
+
+
+def _under_clear(file, clear, meshes) -> set:
+    """The meshes that lie right behind a clear one, an eye behind its front: what a lamp mirrors it does there, and the gloss of what is behind would lie over iris and pupil as a second, pale one."""
+    box = lambda n: (np.asarray(file.skins.meshes[n].points).min(0), np.asarray(file.skins.meshes[n].points).max(0))  # noqa: E731
+    out = set()
+    for low, high in (box(n) for n in clear if n in file.skins.meshes):
+        for n in meshes:
+            a, b = box(n)
+            if n not in clear and (a <= (low + high) / 2 + .5 * (high - low).max()).all() and (b >= (low + high) / 2 - .5 * (high - low).max()).all() and (b - a).max() < 2.5 * (high - low).max():
+                out.add(n)
+    return out
 
 
 @functools.lru_cache(None)
