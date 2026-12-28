@@ -11,8 +11,11 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <utility>
+#include <vector>
 
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/watch.h"
 #include "palladion/ir/hash.h"
 
 namespace palladion::eval {
@@ -28,6 +31,9 @@ class KeptSentLight {
   };
   std::optional<Next> find(const ir::Hash& state);
   void keep(const ir::Hash& state, Next next);
+  /// How a scene goes from frame to frame (watch.h), by what that was found by; the last few.
+  std::shared_ptr<const SceneWatch> watched(const ir::Hash& by) const;
+  void keep(const ir::Hash& by, SceneWatch watch);
 
   /// Held by who measures from a state on: who begins from the same one meanwhile waits here, and finds it then.
   class Turn {
@@ -42,9 +48,9 @@ class KeptSentLight {
     const ir::Hash state_;
   };
 
-  /// How many results it holds, and how often one was found.
+  /// How many results it holds, and how often one was found; and how many watches it holds.
   struct Counts {
-    std::size_t held = 0, found = 0;
+    std::size_t held = 0, found = 0, watches = 0;
   };
   Counts counts() const;
 
@@ -59,6 +65,7 @@ class KeptSentLight {
   std::condition_variable done_;
   std::map<ir::Hash, Entry> entries_;
   std::set<ir::Hash> measured_;  // now, by somebody
+  std::vector<std::pair<ir::Hash, std::shared_ptr<const SceneWatch>>> watches_;  // the last one kept at the end
   std::size_t bytes_ = 0, found_ = 0;
   std::uint64_t clock_ = 0;
 };
