@@ -20,6 +20,7 @@
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/gpu/export.h"
 #include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/coverage2d/moving.h"
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/look.h"
