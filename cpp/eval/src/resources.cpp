@@ -68,6 +68,7 @@ std::string sampled_function_problem(std::span<const std::uint8_t> bytes) {
     return "holds fewer than 2 samples, or samples of other than 1 (y = f(x)) or 2 (x, y) dimensions";
   if (dims == 1 && !(std::isfinite(f->domain_min()) && std::isfinite(f->domain_max())))
     return "has a domain that is not finite";
+  if (f->between() != S::SamplesBetween::Straight) return "is a curve or steps between its samples; a plot joins them straight";
   return {};
 }
 
@@ -81,6 +82,8 @@ std::string sampled_expression_problem(std::span<const std::uint8_t> bytes) {
   if (values / dims > (1u << 24)) return "holds more than 2^24 samples";
   if (!(f->domain_min() < f->domain_max() && std::isfinite(f->domain_max() - f->domain_min())))
     return "has a domain that is not finite with its minimum below its maximum and a finite width";
+  if (f->between() > S::SamplesBetween::MAX) return "goes from sample to sample in an unknown way";
+  if (f->corners() && f->between() != S::SamplesBetween::Straight) return "has corners at its samples, and is not straight between them";
   const auto& v = *f->values();
   for (std::uint32_t k = 0; k < v.size(); ++k) {
     if (!std::isfinite(v[k])) return "holds a sample that is not finite";

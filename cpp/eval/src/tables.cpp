@@ -189,6 +189,9 @@ bool check_tables(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       wrong("has " + std::to_string(t->rows()) + " rows; a table has 1 to 2^24");
     check_columns(t->columns(), t->samples(), t->sample_step(), wrong);
     for (std::uint32_t c = 0; c < size_of(t->columns()); ++c)
+      if (t->columns()->Get(c)->between() != S::SamplesBetween::Straight)
+        wrong("has " + column_name(*t->columns(), c) + ", which says what it is between two of its rows; those of a grid alone lie beside each other");
+    for (std::uint32_t c = 0; c < size_of(t->columns()); ++c)
       if (t->columns()->Get(c)->source() == S::ColumnSource::Made) wrong("has " + column_name(*t->columns(), c) + ", made by a shader; those of a grid alone are so far");
   }
   return ok;
@@ -291,6 +294,12 @@ void each_field_problem(const S::SampledField& f, const Wrong& wrong) {
     if (x.source() == S::ColumnSource::Formula) bad("a formula, which a grid's columns are not: a surface or a shader works it out from the field");
     if (x.kind() == S::ColumnKind::Place || x.kind() == S::ColumnKind::Turn)
       bad("a " + std::string(S::EnumNameColumnKind(x.kind())) + "; a grid holds Numbers, Colors, Lights and Wholes");
+    if (x.between() > S::SamplesBetween::MAX) bad("which goes from place to place in an unknown way");
+    else if (x.between() == S::SamplesBetween::Nearest) bad("which says that it is the nearest place's; that is a Whole, which says it by its kind");
+    else if (x.between() == S::SamplesBetween::Curve && x.kind() != S::ColumnKind::Number)
+      bad("a " + std::string(S::EnumNameColumnKind(x.kind())) + " that is a curve from place to place; only a Number is");
+    else if (x.between() == S::SamplesBetween::Curve && x.source() == S::ColumnSource::Made)
+      bad("made by a shader, and a curve from place to place; it is mixed straight, since a curve may pass the least and the greatest that it states");
     if (x.rate() != kNone && f.flow() != kNone) bad("which has a rate beside the field's flow: it is followed along the one or the other");
   }
   for (std::uint32_t e = 0; e < size_of(f.samples()); ++e)

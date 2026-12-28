@@ -44,6 +44,22 @@ class Spread(object):
     Repeat = 2
 
 
+# What numbers given at even places are between two of them: a grid's column (package.fbs Column) or a table
+# (SampledFunction). It belongs to the samples: every formula that reads them, whatever for, gets the same value. With `a` and
+# `b` the samples on the two sides of a place and `f` how far it is from a to b, 0 to 1:
+class SamplesBetween(object):
+    # a + f (b - a). The samples are folds, or steps that nothing may pass, and a surface over them is lit so.
+    Straight = 0
+    # a + f (m + f (3 d - 2 m - n + f (m + n - 2 d))), d = b - a: the cubic through both with the slopes m and n that the samples
+    # have there, per step. A sample's slope is half the difference between those on its two sides, which past an end are
+    # those that stand there (Spread); at an end that is held it is the difference to its one neighbour, and past that end the value
+    # is the end's. So of two samples on a held axis it is the straight line. It passes the samples beside a sudden step, by at
+    # most .074 of it for one step between two levels.
+    Curve = 1
+    # a, or b from f = 1/2 on: a class, a step without a slope.
+    Nearest = 2
+
+
 # The space in which a gradient's colours are interpolated between two stops: the sRGB-encoded values, the linear
 # light they stand for, or OKLab.
 class Interpolation(object):
@@ -10407,8 +10423,18 @@ class Column(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
         return o == 0
 
+    # Of a SampledField's Number that no shader makes: how it goes from place to place, Straight or Curve. Every other column says
+    # Straight, as nothing: a Whole is the nearest place's by its kind, colours and what a shader makes are mixed straight, and
+    # between two rows of a Table there is nothing.
+    # Column
+    def Between(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ColumnStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def ColumnAddName(builder, name):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
@@ -10445,6 +10471,9 @@ def ColumnAddGreatest(builder, greatest):
 
 def ColumnStartGreatestVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def ColumnAddBetween(builder, between):
+    builder.PrependUint8Slot(10, between, 0)
 
 def ColumnEnd(builder):
     return builder.EndObject()
@@ -10741,8 +10770,10 @@ def FieldAxisEnd(builder):
 # Table is, and says nothing of what its numbers are for or where it lies: its coordinates are its own, and whoever reads
 # it works out the place it asks for.
 #
-# Between places the samples round one are mixed along the first axis, then the second, then the third, by the column's
-# kind as two samples in time are; a Whole is the nearest place's, and of a Light whose mixed alpha is 0 the colour is 0. Between two moments a column is mixed as a Table's is.
+# Between places the samples round one are taken along the first axis, then the second, then the third: a Number's as its
+# `between` says, colours mixed as two samples in time are; a Whole is the nearest place's, and of a Light whose mixed alpha is 0
+# the colour is 0. What a shader takes of a grid (ShaderTexture.column) is mixed straight whatever `between` says. Each moment is
+# read so, and between two a column is mixed as a Table's is.
 # With a `flow` it is followed: the value at x, a share w of the way through a step of h seconds, is the mix by w of
 # sample k at x - v w h and of sample k + 1 at x + v' (1 - w) h, v and v' the flow at x in k and in k + 1.
 class SampledField(object):
@@ -20350,6 +20381,8 @@ class SampledFunction(object):
 
     # Its segments are straight and meet in corners (a folded strip, steps), and a surface over them is lit so. Without it
     # they stand for a smooth curve, and the surface is lit as one. The values are the same.
+    # It goes, as the last step of the landing that brings `between`, once every reader follows that and the SDK writes it:
+    # Straight then says it alone. Until then it stands beside Straight only, and Straight without it is lit as above.
     # SampledFunction
     def Corners(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
@@ -20357,8 +20390,15 @@ class SampledFunction(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # SampledFunction
+    def Between(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def SampledFunctionStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def SampledFunctionAddDomainMin(builder, domainMin):
     builder.PrependFloat64Slot(0, domainMin, 0.0)
@@ -20377,6 +20417,9 @@ def SampledFunctionStartValuesVector(builder, numElems):
 
 def SampledFunctionAddCorners(builder, corners):
     builder.PrependBoolSlot(4, corners, 0)
+
+def SampledFunctionAddBetween(builder, between):
+    builder.PrependUint8Slot(5, between, 0)
 
 def SampledFunctionEnd(builder):
     return builder.EndObject()

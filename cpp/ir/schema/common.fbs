@@ -82,6 +82,22 @@ enum LineCap : ubyte { Butt = 0, Round = 1, Square = 2 }
 /// What a gradient does past its two ends.
 enum Spread : ubyte { Pad = 0, Reflect = 1, Repeat = 2 }
 
+/// What numbers given at even places are between two of them: a grid's column (package.fbs Column) or a table
+/// (SampledFunction). It belongs to the samples: every formula that reads them, whatever for, gets the same value. With `a` and
+/// `b` the samples on the two sides of a place and `f` how far it is from a to b, 0 to 1:
+enum SamplesBetween : ubyte {
+  /// a + f (b - a). The samples are folds, or steps that nothing may pass, and a surface over them is lit so.
+  Straight = 0,
+  /// a + f (m + f (3 d - 2 m - n + f (m + n - 2 d))), d = b - a: the cubic through both with the slopes m and n that the samples
+  /// have there, per step. A sample's slope is half the difference between those on its two sides, which past an end are
+  /// those that stand there (Spread); at an end that is held it is the difference to its one neighbour, and past that end the value
+  /// is the end's. So of two samples on a held axis it is the straight line. It passes the samples beside a sudden step, by at
+  /// most .074 of it for one step between two levels.
+  Curve = 1,
+  /// a, or b from f = 1/2 on: a class, a step without a slope.
+  Nearest = 2,
+}
+
 /// The space in which a gradient's colours are interpolated between two stops: the sRGB-encoded values, the linear
 /// light they stand for, or OKLab.
 enum Interpolation : ubyte { Encoded = 0, Linear = 1, OkLab = 2 }

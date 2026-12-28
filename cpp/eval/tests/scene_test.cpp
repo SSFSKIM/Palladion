@@ -3144,6 +3144,10 @@ TEST(BuildStages, AMalformedGeometryResourceIsRefusedByTheBuild) {
   EXPECT_NE(path.find("verbs and points that disagree"), std::string::npos) << path;
   const std::string sampled = refusal([](Package& s) { s.sampled(0, 0, 1, 1, {0.5}); });
   EXPECT_NE(sampled.find("fewer than 2 samples"), std::string::npos) << sampled;
+  flatbuffers::FlatBufferBuilder curve;
+  const std::vector<double> three{0, 1, 0};
+  curve.Finish(S::CreateSampledFunctionDirect(curve, 0, 1, 1, &three, false, S::SamplesBetween::Curve));
+  EXPECT_NE(sampled_function_problem({curve.GetBufferPointer(), curve.GetSize()}).find("a plot joins them straight"), std::string::npos);
   const std::string mesh = refusal([](Package& s) {
     const auto m = s.mesh(0);
     s.resources[s.pkg->composition->nodes[m]->kind.AsSurface()->source.AsMeshResource()->data->index()] =

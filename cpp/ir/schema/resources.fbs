@@ -25,7 +25,10 @@ table SampledFunction {
   values:[double] (id: 3);
   /// Its segments are straight and meet in corners (a folded strip, steps), and a surface over them is lit so. Without it
   /// they stand for a smooth curve, and the surface is lit as one. The values are the same.
+  /// It goes, as the last step of the landing that brings `between`, once every reader follows that and the SDK writes it:
+  /// Straight then says it alone. Until then it stands beside Straight only, and Straight without it is lit as above.
   corners:bool (id: 4);
+  between:SamplesBetween (id: 5);
 }
 
 /// A triangle mesh in metres, counter-clockwise front faces.

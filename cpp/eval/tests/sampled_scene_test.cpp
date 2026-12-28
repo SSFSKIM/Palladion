@@ -126,6 +126,17 @@ TEST(SampledInPackages, TheBuildRefusesATableItCannotEvaluate) {
   EXPECT_NE(short_table.find("(Sampled)"), std::string::npos) << short_table;
   EXPECT_NE(short_table.find("fewer than 2 samples"), std::string::npos) << short_table;
 
+  const auto between = [&](S::SamplesBetween by, bool corners) {
+    flatbuffers::FlatBufferBuilder fbb;
+    const std::vector<double> v{0, 1, 0};
+    fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, 1, 1, &v, corners, by));
+    return sampled_expression_problem({fbb.GetBufferPointer(), fbb.GetSize()});
+  };
+  for (const auto by : {S::SamplesBetween::Straight, S::SamplesBetween::Curve, S::SamplesBetween::Nearest}) EXPECT_EQ(between(by, false), "");
+  EXPECT_EQ(between(S::SamplesBetween::Straight, true), "");
+  EXPECT_NE(between(S::SamplesBetween::Curve, true).find("has corners"), std::string::npos);
+  EXPECT_NE(between(S::SamplesBetween(3), false).find("unknown way"), std::string::npos);
+
   const std::string component =
       refusal([&](Package& s) { translate(s, sampled(s, 0, 1, 2, {0, 1, 2, 3}, s.b.time(), 2)); });
   EXPECT_NE(component.find("PACKAGE_INVALID"), std::string::npos) << component;

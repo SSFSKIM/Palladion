@@ -307,6 +307,7 @@ TEST(Tables, WhatDoesNotHoldTogetherIsRefusedByName) {
       {"through more than 64 columns", [](Rows& s, std::uint32_t t) {
          for (std::uint32_t k = 0; k < 65; ++k) s.formula(t, std::to_string(k), {s.b.column(s.reads(t, k)) + 1.0});
        }},
+      {"what it is between two of its rows", [&](Rows& s, std::uint32_t t) { first(s, t).between = S::SamplesBetween::Curve; }},
       {"which has no name", [&](Rows& s, std::uint32_t t) { first(s, t).name.clear(); }},
       {"\"size\", whose name another column has too", [](Rows& s, std::uint32_t t) { s.constants(t, "size", Kind::Number, 1, {1, 2}); }},
       {"4 wide, which a Place is not", [](Rows& s, std::uint32_t t) { s.constants(t, "at", Kind::Place, 4, std::vector<float>(8)); }},
