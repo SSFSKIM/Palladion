@@ -20,10 +20,12 @@ public struct FoundPoint {
     public MaterialPoint at;  // as readMaterialPoint has it before `completed`
     public uint target;       // materialTarget, or kOfRest and a place
     public uint look;
+    public SeenBy by;
     public float3 light;      // of a cut face, that its body is said to send inside: on top of a surface's own, and in place of what a Matter leaves unsaid
 };
 FoundPoint found(Shaded* v, MaterialView* view, uint* draws, Surface on, int2 p, uint target, uint reads, uint moved) {
     FoundPoint o;
+    o.by = {};
     o.target = target;
     const Chunk chunk = chunkOf(v, on.triangle);
     const uint look = draws[chunk.draw] - 1u;
@@ -58,6 +60,12 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
         const uint place = (run.count & kWholeTile) != 0u ? run.first + (i & 7u) + (i >> 3 << 15)
                          : points[((run.count & kPacked) != 0u ? view->lists + view->room * (run.count & ~kPacked) + kRunPoints * run.first : run.first) + i];
         return foundAt(shaded, view, draws, place, reads, rest, k, s, more, moved);
+    }
+    if (view->through == kAsked) {
+        uint* from = points + (view->asked + view->stride * points[view->lists + view->room * (run.count & ~kPacked) + kRunPoints * run.first + i]);
+        ImageHead* of = (ImageHead*)(draws + view->heads) + (from[1] & 0x7fffffffu);
+        const FoundPoint o = { storedPoint(from, reads), from[0], from[1] & 0x7fffffffu, readSeen(from + materialPointWords(reads)), of->bits != 0u ? words3((uint*)of + of->bits + 12) : 0.0 };
+        return o;
     }
     uint* e = points + (run.first + kThroughWords * i);
     Surface on;
