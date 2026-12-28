@@ -111,6 +111,16 @@ def test_host_bends_each_point_not_just_the_origin(monkeypatch):
             np.testing.assert_allclose(drawn, [x, y + .3*x, x*y + t*np.cos(4*x)], atol=1e-7)
 
 
+def test_one_warning_if_the_pieces_still_cut_across_the_curve():
+    host = P.Sphere(radius=.025)
+    blank = P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)])
+    scene = P.Scene()
+    scene.add(host, P.Copies(lambda r: P.Group(blank, blank.copy()).bent_by(r.on), P.Rows.on(host, 2)))
+    with pytest.warns(UserWarning, match="r.on.*pieces") as said:
+        scene.to_wire()
+    assert len(said) == 1
+
+
 def test_cannot_lay_on_a_volume_or_a_line_or_a_plain_table():
     for rows, word in [(P.Rows.inside(P.Cube(), 3), "Rows.inside"), (P.Rows.along(P.Circle(), 3), "Rows.along"), (P.Rows(1, place=P.ORIGIN), "Rows")]:
         with pytest.raises(DiagnosticError, match=r"r.on.*" + word):

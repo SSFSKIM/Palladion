@@ -507,6 +507,14 @@ class _Placing:
         for n, acts in copies:
             self._copies(n, acts)
         self._ride(wrapped)
+        warned = set()
+        for n, acts in surfaces:
+            if n.shape is not None and (table := _laid_on(n)) is not None:
+                from palladion.three_d.lay import check_edges
+
+                site = self.acts[acts[0]].site
+                if site not in warned and check_edges(n, table, site):
+                    warned.add(site)
 
     def _below(self, n: Node) -> None:
         """What a thing that rides holds goes with it."""
@@ -832,10 +840,7 @@ class _Placing:
             by[word] = name
         if n.lies_on:
             for leaf in _below(n):
-                if isinstance(leaf, Surface) and leaf.bend and any(
-                    e.op == Op.Column and not e.args and e.owner.table is table and table.columns[e.owner.column].name.startswith("_lay ")
-                    for e in _reads(leaf.bend)
-                ):
+                if isinstance(leaf, Surface) and _laid_on(leaf) is table:
                     self._laid(n, leaf, by, to)
         n.by = by
 
@@ -906,6 +911,12 @@ def _cut(points, corners, more, most: float, many: int):
         fine //= 2
     longest = np.linalg.norm(points[corners] - points[np.roll(corners, 1, axis=1)], axis=2).max(initial=0)
     return meshes.divided(points, corners, more, math.inf) if longest < most * _FINE / 4 else got
+
+
+def _laid_on(leaf):
+    """Which table's surface a bend follows. Only r.on writes the private chart columns."""
+    return next((e.owner.table for e in _reads(leaf.bend) if e.op == Op.Column and not e.args
+                 and e.owner.table.columns[e.owner.column].name.startswith("_lay ")), None)
 
 
 def _reads(exprs) -> list:

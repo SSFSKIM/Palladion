@@ -171,6 +171,37 @@ def _arc(shape, x, y, height, offset):
     return x + u*along, y + v*along, height - offset - cosc*(drop + height*t)
 
 
+class CoarseBendWarning(UserWarning):
+    """Even after cutting, a copy's edges cross a sizeable arc."""
+
+
+def check_edges(leaf, table, site):
+    """Probe a longest edge after subdivision, on a few rows at the start. An error of 5% of the
+    chord is that of an edge about .4 times the radius. This works for a formula and a bent host too."""
+    from palladion.core.lighting import _OfRow, _OfRows, _Unknown
+    from palladion.ir.diagnostics import warn_at
+
+    c = leaf.shape.constant
+    p = shapes.moment(leaf.shape.samples[0])["place"][c.vertices[c.indices]]
+    if not len(p):
+        return False
+    lengths = np.linalg.norm(p - np.roll(p, 1, axis=1), axis=2)
+    i, j = np.unravel_index(lengths.argmax(), lengths.shape)
+    a, b = p[i, j], p[i, j-1]
+    now = _OfRows([_OfRow(table, int(k)) for k in np.linspace(0, table.rows-1, min(table.rows, 32))])
+    expressions = [X.substitute(leaf.bend, dict(enumerate(q))) for q in (a, b, (a+b)*.5)]
+    try:
+        x, y, mid = (np.stack(np.broadcast_arrays(*(now.at_start(e) for e in es)), -1) for es in expressions)
+    except (_Unknown, NotImplementedError, RecursionError):
+        return False
+    error = np.linalg.norm(mid - (x+y)*.5, axis=-1)
+    if not np.any(error > .05 * np.maximum(np.linalg.norm(y-x, axis=-1), 1e-6 * lengths[i, j])):
+        return False
+    warn_at(CoarseBendWarning("r.on: even after subdivision, a straight edge of the copy cuts across the surface. "
+                              "Give its mesh more points or lay it in shorter pieces."), *site[:2])
+    return True
+
+
 def laid(row, x, y, z):
     rows = row._rows
     who = getattr(rows, "_who", "Rows")
