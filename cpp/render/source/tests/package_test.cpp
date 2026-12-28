@@ -1451,12 +1451,12 @@ TEST_F(PackageTest, TwoViewsOfAirWithNothingInIt) {
     EXPECT_EQ(std::ranges::any_of(nodes, [](const auto& n) { return n.kind->id == "engine.shutter.lookup"; }), moves);
     for (const auto& n : nodes)
       if (n.kind->id == "engine.composite") EXPECT_EQ(n.inputs[0].size(), 1u);
-    // A device whose views have no air asks for every step.
+    // A device whose views have no air asks for every step; a glow's own light is one within the shutter.
     Describer by(scene);
     for (const bool lit : {false, true}) {
       const auto d = by.describe(30, Blur{.shutter = {8, 180}, .size = {320, 180}, .lit = lit}, diag);
       ASSERT_TRUE(d) << eval::test::messages(diag);
-      EXPECT_EQ(scene::scene3_steps(*d), moves && lit ? 2u : 8u);
+      EXPECT_EQ(scene::scene3_steps(*d), !moves ? 1u : lit ? 2u : 8u);
     }
   }
 }
