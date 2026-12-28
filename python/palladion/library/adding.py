@@ -44,6 +44,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--kind", required=True, choices=library.KINDS)
     p.add_argument("--words", required=True, help="what it is, in words that somebody would look for")
     p.add_argument("--licence", default="", help="its short name, as CC0-1.0 or CC-BY-4.0")
+    p.add_argument("--limits", help="what its maker's terms keep whoever uses it from, in a sentence, where the licence's name doesn't say it")
     p.add_argument("--source", default="", help="where it comes from: an address, or who made it")
     p.add_argument("--credit", default="", help='the line of the end titles that the licence asks for, as "Rain by Blender Studio, CC BY 4.0", or nobody')
     p.add_argument("--made", help="how it was made")
@@ -60,7 +61,7 @@ def main(argv: list[str]) -> int:
     return 0
 
 
-def add(name: str, given: str, *, kind: str, words: str, licence: str, source: str, credit: str = "", made: str | None = None,
+def add(name: str, given: str, *, kind: str, words: str, licence: str, source: str, credit: str = "", limits: str | None = None, made: str | None = None,
         better_than: str | None = None, large: bool = False, page: Path | None = None, out: Path) -> tuple[dict, Path]:
     there = library.entries()
     if not library.NAME.fullmatch(name) or name in RESERVED:
@@ -87,7 +88,7 @@ def add(name: str, given: str, *, kind: str, words: str, licence: str, source: s
         size, triangles, acts, can = _measured(folder, files, kind)
         page = _page(page or drawn, folder, Path(tmp), kind if acts else None)
         pictures = {"page": page, "small": _small(page, Path(tmp) / "small.png")}
-        e = {"kind": kind, "words": words, "size": size, "triangles": triangles, "acts": acts, "can": can, "licence": licence, "source": source,
+        e = {"kind": kind, "words": words, "size": size, "triangles": triangles, "acts": acts, "can": can, "licence": licence, **({"limits": limits} if limits else {}), "source": source,
              "credit": None if credit == "nobody" else credit, "made": made, **({"better_than": better_than} if better_than else {}), "files": rows,
              **{n: _row(p) for n, p in pictures.items()}}
         marks = (signs.file(files["model.glb"], files) if "model.glb" in files else

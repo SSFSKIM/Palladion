@@ -105,6 +105,7 @@ def _one(e: dict, shown: list[dict]) -> str:
             f"{w:.3g} wide, {d:.3g} deep, {h:.3g} high, in metres; {e['triangles']:,} triangles; {library._large(sum(r['bytes'] for r in e['files'].values()))}",
             *([f"It has {', '.join(e['can'])}. print({_written(e)}.words()) says all that its poses may say"] if e["acts"] and e["can"] else []),
             f"Licence: {e['licence']}, from {e['source']}. " + (f"The end titles say: {e['credit']}" if e["credit"] else "Nobody has to be named"),
+            *([f"Its limits: {e['limits']}"] if e.get("limits") else []),
             f"Made: {e['made']}"]
     try:
         rows.append(f"Its page: {_laid(e['page'], e['name'] + '.jpg', library.kept(e, e['page'], 'the page'))}")

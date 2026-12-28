@@ -259,6 +259,13 @@ def test_the_list_says_what_there_is_and_draws_it(both, tmp_path, capsys):
     assert Path(out.split("Its page: ")[1].split("\n")[0]).read_bytes()[:2] == b"\xff\xd8"
 
 
+def test_what_its_maker_keeps_users_from_is_said_with_the_licence(shelf, tmp_path, capsys):
+    adding.add("fern", str(fern(tmp_path / "fern.glb")), out=shelf, page=page_of(tmp_path), **FERN, limits="Not for training rival models.")
+    assert main(["fern"]) == 0 and "Its limits: Not for training rival models." in capsys.readouterr().out
+    adding.add("moss", str(fern(tmp_path / "fern.glb")), out=shelf, page=page_of(tmp_path), **FERN)
+    assert main(["moss"]) == 0 and "limits" not in capsys.readouterr().out and "limits" not in library.entries()["moss"]
+
+
 def test_the_list_is_there_without_its_pictures(both, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PALLADION_LIBRARY", str(tmp_path / "nowhere"))
     assert main([]) == 0
