@@ -51,6 +51,8 @@ class OneFrame:
             self.reached.need(view, ALL)
         if core.background_of is not None:
             self.reached.need(core.background_of, ALL)
+        for lamp in () if core.world_light is None else (*core.world_light[0], core.world_light[1]):
+            self.reached.need(lamp, ALL)
         if inset.views(core.root):  # what a view sees, at whatever moment
             for n in _tree(core.root):
                 self.reached.need(n, ALL)

@@ -312,6 +312,16 @@ class WorldLayer:
             raise ValueError("a layer that lies on a ground (lies=True) names it: on=...")
 
 
+@dataclass(frozen=True)
+class WorldLit:
+    """How what a node of a drawn world and all below it draw takes the light of the world's lamps (package.fbs Lit): of which, by their places in `Scene.world_light`; as
+    a `body`, the picture of something round, or as the surface that it lies on; or `unlit`, in its own colours."""
+
+    lamps: tuple[int, ...] = ()
+    body: bool = False
+    unlit: bool = False
+
+
 def _takes_one_more(fn: Callable, n: int) -> bool:
     """Whether `fn` is called with n + 1 positional arguments rather than n: only
     when n do not bind its signature and n + 1 do. A function that n bind (a default
@@ -699,6 +709,8 @@ class Node:
     # The nodes this one can be drawn beside, each with whether behind it: entry k - 1 is what a
     # value k of `paint_order` picks. Empty (the class's) for one that has only its own place.
     order_by: tuple[tuple[Node, bool], ...] = ()
+    # How the lamps of a drawn world light it (package.fbs Node.lit); None: as what it is in.
+    world_lit: WorldLit | None = None
     # The Cutters that take part of it and of all below it away (package.fbs Node.cut_by).
     cut_by: tuple[Node, ...] = ()
 

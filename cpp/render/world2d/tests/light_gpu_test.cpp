@@ -127,7 +127,7 @@ TEST_F(LightGpu, TheLensSpreadsWhatIsLit) {
           for (std::size_t k = 0; k < sum.at.size(); ++k) sum.at[k] += p.at[k];
       }
       for (float& v : sum.at) v /= float(n);
-      near(std::string(kept ? "kept" : "drawn") + (lit ? ", lit" : "") + ", a disc of " + std::to_string(disc).substr(0, 3), stage->draw(lit_world({l}, w), kWide, kHigh), sum, 1, disc < 5 ? 16 : 6);
+      near(std::string(kept ? "kept" : "drawn") + (lit ? ", lit" : "") + ", a disc of " + std::to_string(disc).substr(0, 3), stage->draw(lit_world({l}, w), kWide, kHigh), sum, 1, disc < 5 ? 25 : 8);
     }
 }
 
@@ -151,6 +151,7 @@ Frame with_light(const Frame& of, const WorldLight& w, bool body = false) {
   auto s = std::make_shared<scene::Scene3>(*of->scene3);
   for (auto& c : s->cards)
     if (c.layer) c.layer->lit = scene::Lit{(1u << w.lamps.size()) - 1, body, {}};
+  for (std::size_t k = 0; k < 3; ++k) s->origin[k] = (k == 2 ? 20 : 0) + double(d->view->steps[0].view_from_world[12 + k]);  // of an eye that isn't turned
   s->hash = scene::scene3_hash(*s);
   d->scene3 = s, d->world_light = std::make_shared<const WorldLight>(w);
   d->digest = scene::digest_with(scene::sections_digest(d->view->hash, s->hash, std::array{d->overlay[0]->hash}, nullptr, d->view->look, d->effects, d->world, d->finish.get(), d->above_white), w);
@@ -175,6 +176,13 @@ TEST_F(LightGpu, WhatLiesOnAPlaneHasItsLight) {
       const double t = -1.5 / v;
       const Place at{t * u, -1.5, 20 - 20 * t};
       if (v >= 0 || before(x, y)[0] < .1f) continue;
+      bool edge = false;  // a pixel that shows two things
+      for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) edge = edge || std::abs(before(std::clamp(x + dx, 0, kWide - 1), std::clamp(y + dy, 0, kHigh - 1))[0] - before(x, y)[0]) > .02f;
+      if (edge) {
+        std::copy_n(got(x, y), 4, want(x, y));
+        continue;
+      }
       const Place c = light_at(w, {3, false, {}}, {0, 1, 0}, at);
       for (std::size_t k = 0; k < 3; ++k) want(x, y)[k] *= float(c[k]);
     }

@@ -1017,6 +1017,10 @@ def stand(compiler) -> None:
     light that what is drawn gives, for which it has to be known what is ever seen."""
     depth.burn(compiler)
     _lamp.stand(compiler)
+    if _lamp._MADE[0]:
+        from . import room
+
+        room.shine(compiler)
     if not _ANY:
         return
     core = compiler.core

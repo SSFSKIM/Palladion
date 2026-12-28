@@ -222,25 +222,33 @@ def burn(compiler) -> None:
         if lamp.over is not None and needs:
             raise SceneInvalid("front=ground.under(...) says where a lamp is in a painted room, and this one lights what lies in the world: stand it there, "
                                "`lamp.stand_on(ground, at=(3, 12), above=2.4)`", lamp.node.site)
-        own = _layer(lamp.node)
-        if own is None:
-            layers = _bulbs(lamp)
-            layer = next(iter(layers.values())) if len(layers) == 1 else None
-            if layer is None or not (needs or way.grounded(layer)):
-                if needs:
-                    raise SceneInvalid(f"a lamp lights {_paint._named(needs)}, which is in the world, and has no place there: `lamp.stand_on(ground, at=(3, 12), above=2.4)`, "
-                                       "`lamp.at_distance(12)`, or have it burn at something that has one, `P.Lamp(bulb)`", lamp.node.site)
-                continue
-            node = lamp.node
-            node.world, node.world_choice = layer.world, layer.read("world_choice") if layer.clips("world_choice") else layer.base("world_choice")
-            node.distance = layer.read("distance") if layer.clips("distance") else layer.base("distance")
-            node.plane_turn = tuple(layer.read("plane_turn", k) for k in range(4)) if layer.clips("plane_turn") else layer.base("plane_turn")
-            x = way.by[id(layer)]
-            if x.laid is not None and x.laid.shift is not None:
-                lamp._lamp.scale = (x.laid.size, x.laid.size, 1.0)
-            lamp.node.__dict__["in_world"] = layer
-        elif needs or way.grounded(own):
-            lamp.node.__dict__["in_world"] = own
+        into(way, lamp, needs and _paint._named(needs))
+
+
+def into(way: _Way, lamp, needs: str | None):
+    """Puts a lamp where it burns in the world, and gives the layer; None for one that is flat, which is refused where what it lights `needs` it there."""
+    own = _layer(lamp.node)
+    if own is not None:
+        if not (needs or way.grounded(own)):
+            return None
+        lamp.node.__dict__["in_world"] = own
+        return own
+    layers = _bulbs(lamp)
+    layer = next(iter(layers.values())) if len(layers) == 1 else None
+    if layer is None or not (needs or way.grounded(layer)):
+        if needs:
+            raise SceneInvalid(f"a lamp lights {needs}, which is in the world, and has no place there: `lamp.stand_on(ground, at=(3, 12), above=2.4)`, "
+                               "`lamp.at_distance(12)`, or have it burn at something that has one, `P.Lamp(bulb)`", lamp.node.site)
+        return None
+    node = lamp.node
+    node.world, node.world_choice = layer.world, layer.read("world_choice") if layer.clips("world_choice") else layer.base("world_choice")
+    node.distance = layer.read("distance") if layer.clips("distance") else layer.base("distance")
+    node.plane_turn = tuple(layer.read("plane_turn", k) for k in range(4)) if layer.clips("plane_turn") else layer.base("plane_turn")
+    x = way.by[id(layer)]
+    if x.laid is not None and x.laid.shift is not None:
+        lamp._lamp.scale = (x.laid.size, x.laid.size, 1.0)
+    lamp.node.__dict__["in_world"] = layer
+    return layer
 
 
 def front(lamp):

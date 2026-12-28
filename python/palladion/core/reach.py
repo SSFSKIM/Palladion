@@ -113,6 +113,9 @@ def of_frame(core, at) -> Reached | None:
         reached.need(core._view_group, ALL)
     if core.background_of is not None:
         reached.need(core.background_of, ALL)
+    if core.world_light is not None:
+        for lamp in (*core.world_light[0], core.world_light[1]):
+            reached.need(lamp, ALL)
     reached.run()
     if any(id(t) in reached.nodes for n in core._names for t in n.trackers()):
         return None  # what hides a name's place, and where the others go, is planned over every frame that shows them

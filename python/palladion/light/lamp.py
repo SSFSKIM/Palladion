@@ -90,9 +90,7 @@ _NOT_OF = {
         "size": f"a lamp is what it was made as: say size= where it is made, {PANEL}",
         "angular_size": f"angular_size= is of a lamp far away, {FAR[:-2]}, angular_size=.05)`",
         "power": _NO_UNITS, "illuminance": _NO_UNITS,
-        "casts_shadows": f"a lamp without a size= lights drawings, which cast none. For solids, {PANEL}",
-        **dict.fromkeys(_OF_SOLIDS, f"a lamp without a size= lights the drawings it is given to, "
-                         f"`fox.set_light(lamp)`, and this is said of one for solids, {PANEL}")},
+        "specular": f"what glints of a lamp is of solids: a drawing has none yet. For solids, {PANEL}"},
     "picture": {
         "direction": "what is drawn shines to all sides from where it stands: front= says how far before the picture, away=ground.wall(...) in what",
         "size": "a lamp that is a picture is as large as that is drawn. A panel that shows a picture to solids is not built yet; for drawings leave size= out",
@@ -241,8 +239,9 @@ class Lamp(Dot):
         self._angular_size = self._casts_shadows = self._only = self._exclude = None
         if angular_size is not None:
             self._constant("angular_size", angular_size)
-        if kind not in ("near", "picture", "sky"):
-            self._constant("casts_shadows", casts_shadows)
+        if kind not in ("picture", "sky"):
+            if casts_shadows is not None or kind != "near":
+                self._constant("casts_shadows", casts_shadows)
             for word in _THINGS:
                 if word in said:
                     self._constant(word, said[word])
@@ -271,6 +270,9 @@ class Lamp(Dot):
         if kind != "near":
             self._diffuse, self._specular = (ValueTracker(_number(f"a lamp's {word}", said.get(word, 1.0))) for word in _SHARES)
             values += [self._diffuse, self._specular]
+        elif diffuse is not None:
+            self._diffuse = ValueTracker(_number("a lamp's diffuse", diffuse))
+            values.append(self._diffuse)
         if kind == "near":
             self._front, self._front_said = Front(0.0), front is not None
             self._hang(1.5 if front is None else front)

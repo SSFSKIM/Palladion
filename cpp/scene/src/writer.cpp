@@ -4421,7 +4421,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       if (boxes_) drawn_.push_back({std::uint32_t(e_.sky_picture), {}});
     }
   }
-  if (!t.runs.empty() || !t.densities.empty() || !t.lines.empty()) t.origin = origin_;
+  if (!t.runs.empty() || !t.densities.empty() || !t.lines.empty() || (world_light_ && !planes_.empty())) t.origin = origin_;
   if (!t.runs.empty()) {
     for (Cutter& c : cutters3_)
       if (std::ranges::all_of(c.place, [&](const Pose& p) { return same_bits(p, c.place[0]); })) c.place.resize(1);

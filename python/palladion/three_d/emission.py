@@ -307,6 +307,11 @@ def say(h, said: dict) -> None:
     """`h.set(emission=..., emission_strength=..., unlit=...)`."""
     from palladion.mobject.handle import _guard_edit
 
+    if not said.keys() - {"unlit"} and (_flat(h) is not None or not surfaces(h)):  # drawings, by the lamps of a drawn world (`light/room.py`)
+        _guard_edit(h)
+        h.__dict__["_shows_itself"] = bool(said["unlit"])
+        if not surfaces(h):
+            return
     own = _own(h, said)
     for s in own:
         if _IN_CALL and (call := stepping.CALL.get()) is not None:
@@ -399,6 +404,8 @@ def emission_strength(h):
 
 def unlit(h) -> bool:
     own = surfaces(h)
+    if not own:
+        return vars(getattr(h, "_real", h)).get("_shows_itself", False)
     return _common(h, "unlit", [(getattr(s, "_real", s)).node.domain == _SHOWN for s in own]) if own else False
 
 

@@ -11,6 +11,7 @@
 # C2 (light from a form): a Form's own bounds, which are none, are written; the rest are FormPaint's field stroke_reach.
 # C3 names: names.cpp and sight.cpp read the world transforms of the camera, of surfaces and of what a name leads to, at the build alone, from
 # evaluations of those and of what they wait for; shown.h's one is color_range.cpp's, moved there. on_screen.cpp's two are the frame's camera and the view group, for what of a thing is on the screen.
+# C4 (the lamps of a drawn world): `.world_light`, `.world_lamps` and `.world_fill` are its light, and read no node's world.
 # C5 (schema 68): the camera's world and a surface's, as W9 has them, for whether the camera is in what shuts a space in; writer.cpp's
 # two are fields of a Closed3, which keeps one.
 cpp/eval/src/bake.cpp 0
@@ -24,6 +25,7 @@ cpp/eval/src/expr_ops.cpp 0
 cpp/eval/src/expr_path.cpp 0
 cpp/eval/src/expr_program.cpp 0
 cpp/eval/src/finish.cpp 1
+cpp/eval/src/frame_layers.cpp 3
 cpp/eval/src/frame_of.cpp 0
 cpp/eval/src/frame_snapshot.cpp 43
 cpp/eval/src/glyph_nodes.cpp 0
@@ -39,7 +41,7 @@ cpp/eval/src/properties.cpp 1
 cpp/eval/src/range.cpp 25
 cpp/eval/src/reads.cpp 10
 cpp/eval/src/resources.cpp 0
-cpp/eval/src/scene.cpp 28
+cpp/eval/src/scene.cpp 34
 cpp/eval/src/scene_impl.h 3
 cpp/eval/src/sent_light.cpp 20
 cpp/eval/src/shown.h 1
@@ -52,7 +54,7 @@ cpp/eval/src/timing.cpp 1
 cpp/eval/src/timing_optimize.cpp 7
 cpp/eval/src/tracks.cpp 0
 cpp/eval/src/trail.cpp 0
-cpp/eval/src/validate.cpp 12
+cpp/eval/src/validate.cpp 17
 cpp/eval/src/view_scene.cpp 6
 cpp/scene/src/blake3_many.h 0
 cpp/scene/src/bridge.cpp 10
@@ -60,7 +62,7 @@ cpp/scene/src/carry.cpp 0
 cpp/scene/src/compare.cpp 9
 cpp/scene/src/compare.h 1
 cpp/scene/src/compose.cpp 2
-cpp/scene/src/description.cpp 13
+cpp/scene/src/description.cpp 22
 cpp/scene/src/hashes.cpp 2
 cpp/scene/src/layers.cpp 3
 cpp/scene/src/leaf4.cpp 0

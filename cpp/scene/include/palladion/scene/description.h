@@ -1095,7 +1095,7 @@ struct Scene3 {
   /// The view-relative world's origin in the world: next to the camera's place at the first shutter step, and the same from
   /// frame to frame while the camera is near it (eval/src/lens.h counted_from). The view, the
   /// lamps and the cards are in that world as they are; a draw is seen from here (seen_from). Zero in a
-  /// frame without a draw.
+  /// frame without a draw, unless its cards are lit from there (WorldLight).
   Vec3d origin{};
   struct Placed {
     std::shared_ptr<const Run3> run;
