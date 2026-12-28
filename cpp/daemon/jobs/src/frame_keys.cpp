@@ -560,7 +560,7 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
   PackageFacts out{package.frame_count(), package.frame_size(),
                    rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), wears_a_shader(scene), /*sooner_by_present=*/{},
-                   package.evaluator().draws_3d() || views_show_3d(package.container()),
+                   package.evaluator().draws_3d() || views_show_3d(package.container()), package.evaluator().has_world(),
                    media::pictureFiles(package.container())};
   eval::each_shot(package.container(), [&](const ir::Container& shot) {
     for (media::PictureFile& f : media::pictureFiles(shot)) out.pictures.push_back(std::move(f));
