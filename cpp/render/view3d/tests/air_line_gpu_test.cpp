@@ -3,6 +3,7 @@
 // lens is closed, is what airSum has to say of the line.
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -140,13 +141,16 @@ std::vector<Said> said(gpu::Device& d, const Kernels& kernels, const Frame& fram
     walk.scale[0] = 2.f * float(a.divide) / kPicture.width, walk.scale[1] = -2.f * float(a.divide) / kPicture.height;
     walk.least = a.near, walk.per = a.octaves(), walk.row = a.across, walk.tiles = a.tiles;
     groups[0] = a.across, groups[1] = a.tiles / a.across;
+    auto* bodies = reinterpret_cast<abi::AirLayer*>(air.data() + sizeof head);  // whose walk here goes through all of its tiles
+    for (U k = 0; k < head.layers; ++k)
+      if ((bodies[k].kind & 255u) == 5u) bodies[k].a = std::bit_cast<float>((std::bit_cast<U>(bodies[k].a) & 0xfffu) | a.tiles << 12);
   }
 
   // The walk; and whose products the view has, after it in the stream.
   Builder b;
   const Address bodies = sizeof walk, given = bodies + 2 * sizeof(Address), questions = given + air.size();
   const Address records = groups[0] * groups[1], answers = asks.size() * sizeof(Said);
-  const U in = b.stream(questions + asks.size() * sizeof(Ask)), places = b.scratch((records + 7) / 8 * 32 + records * kBodyTileBytes);
+  const U in = b.stream(questions + asks.size() * sizeof(Ask)), places = b.scratch(2 * ((records + 7) / 8 * 32) + records * kBodyTileBytes);
   const U whole = b.texture(gpu::kTexSampled | gpu::kTexStorage, gpu::Format::RGBA32Float, groups[0] * kBodySide, groups[1] * kBodySide);
   const U out = b.scratch(answers), back = b.readback(answers);
   constexpr U kHere = gpu::kStageCompute;
