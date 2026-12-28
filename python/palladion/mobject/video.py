@@ -35,7 +35,7 @@ class VideoEnd(TimePoint):
     def __init__(self, video: _Plays):
         super().__init__(None, "start")
         self.video = video
-        self.__dict__["later"] = Fraction(video.duration).limit_denominator(10 ** 9)
+        self.__dict__["_later"] = Fraction(video.duration).limit_denominator(10 ** 9)
 
     def __repr__(self) -> str:
         after = self.later - Fraction(self.video.duration).limit_denominator(10 ** 9)

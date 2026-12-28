@@ -1,7 +1,8 @@
 // Lays the overlay of a step that is cut (layer_view.h's LayerStack, whose `lay` this repeats): its kept layers, and
 // between them what each of its runs shows, a tile a group, from the front. The group first looks at which cells' tiles
 // each layer has under this one, sixteen layers at a time: one with nothing there is left out, and nothing is looked at
-// behind one that is opaque all over, or a run that is. Then its lanes lay what is left, a pixel each.
+// behind one that is opaque all over, or a run that is. Then its lanes lay what is left, a pixel each. What a group that
+// is laid lets through is known as it is entered, and one that shows nothing under the tile is passed over.
 #define PAINTS 1
 #include "coverage2d_paint.slang"
 #include "overlay_record.slang"
@@ -20,11 +21,15 @@ struct Stack {
     uint layers;
     uint runs;
     uint base;           // 1 + the row that the first of them lies on; 0: on nothing
-    uint under;          // the word of `paints` from which on it says by run how many of the layers lie under it
+    uint pieces;         // the word of `paints` from which on the pieces between the layers are, four words each: how many of
+                         // the layers lie under it; its kind, whether a mask's light counts << 2, a group's first piece << 8;
+                         // a run's place, or the clip's and the mask's << 16, one more each, or 0; the group's fade
+    uint count_of;       // and how many
 };
 [[vk::push_constant]] ConstantBuffer<Stack> g;
 
-static const uint kLanes = 256u;
+static const uint kLanes = 256u, kDeep = 2u;  // layer_view.h's kMostLaid
+static const float3 kLight = float3(13933.0f, 46871.0f, 4732.0f) / 65536.0f;  // coverage2d_levels.slang's luminanceOf
 
 // By layer of this round, SIDE x SIDE of its tiles from sFrom on: where what the tile's word names is, whose low four
 // bits are the word's; 0: nothing shows.
@@ -54,10 +59,37 @@ uint2 look(uint4* place, int2 at) {
     return uint2(uint(to) | (word & 15u), uint(to >> 32));
 }
 float4 halves(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
+uint4 pieceOf(uint k) { return ((uint4*)(g.paints + g.pieces))[k]; }
+
+// What a run shows under the lane's pixel, and of the tile: whether its pixels may differ, and nothing shows below them.
+struct Shown {
+    uint4 y5;
+    bool pixels, whole;
+    __init(uint run, uint tile, uint lane) {
+        uint4* drawn = (uint4*)g.products[2u * run];
+        const uint4 was = ((uint4*)g.products[2u * run + 1u])[tile];
+        // A value of all the tile, or where its pixels are.
+        pixels = was.x >= OVERLAY_OPAQUE;
+        whole = pixels ? was.x == OVERLAY_OPAQUE : (was.y >> 16) == 0x3C00u && all(was.zw == OVERLAY_WHOLE);
+        y5 = !pixels ? was : whole ? uint4(((uint2*)(drawn + was.y))[lane], OVERLAY_WHOLE, OVERLAY_WHOLE) : drawn[was.y + lane];
+    }
+};
+// The layers' own light, laid so far from the front, and what a group lets through.
+struct Level {
+    float3 color;
+    float left, open;  // of what is below all so far; of the layers alone
+    float4 points;     // what the runs let through there
+    float seen;        // of a group: how much of it shows, and there
+    float4 let_;
+    __init(float seen_, float4 there) {
+        color = float3(0.0f), left = 1.0f, open = 1.0f, points = float4(1.0f), seen = seen_, let_ = there;
+    }
+    [mutating] void close() { if (left == 0.0f && all(points == 0.0f)) open = 0.0f; }
+};
 
 // SIDE: how many of a layer's tiles lie under one of the frame along an axis at most: a pixel is up to 2.83 cells, the
-// sixteen's middles 43 apart, and 60 along an axis that lies askew. RUNS: the step has any.
-void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool>(uint3 group, uint lane) {
+// sixteen's middles 43 apart, and 60 along an axis that lies askew. RUNS: the step has any. GROUPS: it has groups that are laid.
+void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool, let GROUPS : bool>(uint3 group, uint lane) {
     static const uint each = SIDE * SIDE, most = min(kLanes / each, 16u);
     const uint slot = group.y * g.columns + group.x;
     if (slot >= g.count) return;
@@ -65,36 +97,79 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool>(uint3 group, 
     const uint2 corner = 16u * uint2(tile % across, tile / across), last = min(corner + 15u, uint2(g.width, g.height) - 1u);
     const uint2 own_ = corner + uint2(lane & 15u, lane >> 4), pixel = min(own_, last);  // past the frame's edge the last
 
-    float3 color = float3(0.0f);
-    float left = 1.0f, open = 1.0f;  // of what is below all so far; of the layers alone
-    float4 points = float4(1.0f);    // what the runs let through there
+    Level l = Level(1.0f, float4(1.0f)), over[kDeep];
+    bool solid[kDeep];                    // of a group: all of it shows, all over the tile
+    bool covered = false;                 // of the group: nothing below what is laid of it shows in it
+    uint starts[kDeep], depth = 0u;       // the pieces that the groups start with
     bool stored = false, opaque = false;  // of the tile: its pixels may differ; nothing below shows
-    uint run = RUNS ? g.runs : 0u;
+    uint next = RUNS ? g.count_of : 0u;
     for (uint end = g.layers;;) {
-        if (RUNS && run != 0u && end == g.paints[g.under + run - 1u]) {
-            --run;
-            uint4* drawn = (uint4*)g.products[2u * run];
-            const uint4 was = ((uint4*)g.products[2u * run + 1u])[tile];
-            // A value of all the tile, or where its pixels are.
-            const bool pixels = was.x >= OVERLAY_OPAQUE, whole = pixels ? was.x == OVERLAY_OPAQUE : (was.y >> 16) == 0x3C00u && all(was.zw == OVERLAY_WHOLE);
-            stored = stored || pixels;
-            if (open > 0.0f) {
-                const uint4 y5 = !pixels ? was : whole ? uint4(((uint2*)(drawn + was.y))[lane], OVERLAY_WHOLE, OVERLAY_WHOLE) : drawn[was.y + lane];
-                const float4 c = halves(y5.xy);
-                color += left * c.xyz;
-                left *= 1.0f - c.w;
-                points *= 1.0f - halves(y5.zw);
-                if (left == 0.0f && all(points == 0.0f)) open = 0.0f;
+        while (RUNS && next != 0u) {
+            const uint4 piece = pieceOf(next - 1u);
+            if (piece.x != end) break;
+            --next;
+            if (!GROUPS || (piece.y & 3u) == 0u) {
+                const Shown run = Shown(piece.z, tile, lane);
+                stored = stored || run.pixels;
+                if (l.open > 0.0f) {
+                    const float4 c = halves(run.y5.xy);
+                    l.color += l.left * c.xyz;
+                    l.left *= 1.0f - c.w;
+                    l.points *= 1.0f - halves(run.y5.zw);
+                    l.close();
+                }
+                if (!run.whole) continue;
+                if (!GROUPS || depth == 0u) {
+                    opaque = true;
+                    break;
+                }
+                covered = true;
+            } else if ((piece.y & 3u) == 2u) {
+                const float fade = asfloat(piece.w);
+                float seen = fade;
+                float4 there = float4(fade);
+                bool none = false, full = fade == 1.0f;
+                [ForceUnroll] for (uint k = 0u; k < 2u; ++k) {
+                    const uint by = (piece.z >> (16u * k)) & 0xFFFFu;
+                    if (by == 0u) continue;
+                    const Shown run = Shown(by - 1u, tile, lane);
+                    const float4 c = halves(run.y5.xy);
+                    const bool light = k == 1u && (piece.y & 4u) != 0u;
+                    const float lit = c.x * kLight.x + c.y * kLight.y + c.z * kLight.z;
+                    seen *= light ? lit : c.w;
+                    there *= light ? float4(lit) : halves(run.y5.zw);
+                    stored = stored || run.pixels;
+                    full = full && run.whole && !light;
+                    none = none || (!run.pixels && all(run.y5 == 0u));
+                }
+                over[depth] = l;
+                solid[depth] = full;
+                starts[depth] = piece.y >> 8;
+                ++depth;
+                l = Level(seen, there);
+                covered = none;
+            } else {
+                const Level in_ = l;
+                --depth;
+                l = over[depth];
+                l.color += l.left * (min(in_.color, float3(1.0f)) * in_.seen);
+                l.left *= 1.0f - (1.0f - in_.left) * in_.seen;
+                l.points *= 1.0f - (1.0f - in_.points * in_.open) * in_.let_;
+                l.close();
+                covered = covered && solid[depth];
+                if (!covered) continue;
+                if (depth == 0u) {
+                    opaque = true;
+                    break;
+                }
             }
-            if (whole) {
-                opaque = true;
-                break;
-            }
+            if (covered) next = starts[depth - 1u] + 1u, end = pieceOf(next - 1u).x;  // on to where the group starts
         }
+        if (opaque) break;
         if (end == 0u) break;
         if (lane == 0u) sLive = 0u, sOpen = 0u;
         GroupMemoryBarrierWithGroupSync();
-        const uint k = lane / each, here = min(RUNS && run != 0u ? end - g.paints[g.under + run - 1u] : end, most);
+        const uint k = lane / each, here = min(RUNS && next != 0u ? end - pieceOf(next - 1u).x : end, most);
         if (k < here) {
             const Row row = rowOf(end - 1u - k);
             uint4* place = placeOf(row);
@@ -117,7 +192,7 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool>(uint3 group, 
         uint live = sLive;
         if (closed != 0u) live &= (2u << firstbitlow(closed)) - 1u;
         stored = stored || live != 0u;
-        for (; live != 0u && open > 0.0f; live &= live - 1u) {
+        for (; live != 0u && l.open > 0.0f; live &= live - 1u) {
             const uint of = firstbitlow(live);
             const Row row = rowOf(end - 1u - of);
             uint4* place = placeOf(row);
@@ -127,33 +202,38 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool>(uint3 group, 
             if (all(found == 0u)) continue;
             uint* w = (uint*)(uint64_t(found.x & ~15u) | (uint64_t(found.y) << 32));
             const float4 v = layerPainted(row, layerIn<TURNS>(place, found.x & 15u, w, p - float2(LAYER_TILE * at)));
-            color += left * v.xyz;
-            left *= 1.0f - v.w;
-            open *= 1.0f - v.w;
-        }
-        if (closed != 0u) {
-            opaque = true;
-            break;
+            l.color += l.left * v.xyz;
+            l.left *= 1.0f - v.w;
+            l.open *= 1.0f - v.w;
         }
         end -= here;
+        if (closed != 0u) {
+            if (!GROUPS || depth == 0u) {
+                opaque = true;
+                break;
+            }
+            covered = true, next = starts[depth - 1u] + 1u, end = pieceOf(next - 1u).x;
+        }
         GroupMemoryBarrierWithGroupSync();  // the next round's words are over these
     }
     if (!opaque && g.base != 0u) {
-        if (open > 0.0f) color += left * (float3(rowOf(g.base - 1u).color.xyz) * asfloat(0x33800000u)), left = open = 0.0f;
+        if (l.open > 0.0f) l.color += l.left * (float3(rowOf(g.base - 1u).color.xyz) * asfloat(0x33800000u)), l.left = l.open = 0.0f;
         opaque = true;
     }
-    const uint4 y5 = packUnits(float4(clamp(color, float3(0.0f), float3(1.0f)), 1.0f - left), points * open);
+    const uint4 y5 = packUnits(float4(clamp(l.color, float3(0.0f), float3(1.0f)), 1.0f - l.left), l.points * l.open);
     if (lane == 0u) g.records[tile] = stored ? uint4(opaque ? OVERLAY_OPAQUE : OVERLAY_STORED, first, 0u, 0u) : y5;
     if (!stored || any(own_ != pixel)) return;
     if (opaque) ((uint2*)(g.pixels + first))[lane] = y5.xy;
     else g.pixels[first + lane] = y5;
 }
 
-#define STACK(NAME, SIDE, TURNS, RUNS)              \
+#define STACK(NAME, SIDE, TURNS, RUNS, GROUPS)      \
     [shader("compute")] [numthreads(256, 1, 1)] \
-    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { stackTile<SIDE, TURNS, RUNS>(group, lane); }
+    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { stackTile<SIDE, TURNS, RUNS, GROUPS>(group, lane); }
 
-STACK(stack, 4u, false, false)
-STACK(stackTurned, 5u, true, false)
-STACK(stackRuns, 4u, false, true)
-STACK(stackRunsTurned, 5u, true, true)
+STACK(stack, 4u, false, false, false)
+STACK(stackTurned, 5u, true, false, false)
+STACK(stackRuns, 4u, false, true, false)
+STACK(stackRunsTurned, 5u, true, true, false)
+STACK(stackGroups, 4u, false, true, true)
+STACK(stackGroupsTurned, 5u, true, true, true)

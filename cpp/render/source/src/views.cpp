@@ -90,6 +90,11 @@ PlacedViews place_views(std::shared_ptr<const scene::FrameDescription> frame, st
           left = std::min(left, u), right = std::max(right, u), top = std::min(top, v), bottom = std::max(bottom, v);
         }
     }
+    // Another scene's glow comes from beyond the part that is seen, and its effects go by their place in the picture: so all of it
+    // is drawn, unless it is shown so large that it would be many frames' work.
+    const scene::FrameDescription& shot = *s.use->frame;
+    if ((!shot.effects.empty() || (shot.finish && (shot.finish->bloom > 0 || shot.finish->halation > 0))) && w * h <= 4. * width * height)
+      left = top = -1, right = w + 1, bottom = h + 1;
     // Only pixels that lie in the view whole: one on its edge reads the next, or what ends where the view does would end twice there.
     const auto ends = [](double at, double size, double from, double to) {
       const double first = snapped(from) > 0 ? std::floor(at + from) : std::ceil(snapped(at)), last = snapped(to) < size ? std::ceil(at + to) : std::floor(snapped(at + size));

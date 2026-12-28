@@ -6,9 +6,11 @@ pld_library(pld_package_source SOURCES src/package.cpp src/setup.cpp src/film.cp
 pld_test(pld_package_source_test SOURCES tests/package_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_render_shadows pld_render_sky pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks pld_loop_finish pld_view3d_glow pld_view3d_meter pld_daemon_build)
 target_include_directories(pld_package_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+pld_test_memory(pld_package_source_test 2 3)
 pld_test(pld_film_source_test SOURCES tests/film_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_gpu_trace pld_loop_engine pld_loop_mix pld_loop_sinks pld_daemon_build)
 target_include_directories(pld_film_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+pld_test_memory(pld_film_source_test 1 3)
 # Their scenes are built as an author's are, and drawn on lavapipe or a Linux GPU.
 pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp tests/paints_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
@@ -27,8 +29,8 @@ pld_test(pld_views_gpu_test SOURCES tests/views_test.cpp
   LABELS gpu)
 target_include_directories(pld_views_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_views_gpu_test PROPERTIES ENVIRONMENT
-    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+  set_tests_properties(pld_views_gpu_test PROPERTIES ENVIRONMENT  # the API's checks alone: view3d/CMakeLists.txt, of its cards
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0;MTL_DEBUG_LAYER_ERROR_MODE=assert;PALLADION_GPU_API_VALIDATION_ONLY=1")
 endif()
 # Every pipeline of a daemon's registries, made and not drawn with. Where the driver has kept none of them that takes minutes.
 pld_test(pld_source_forms_gpu_test SOURCES tests/forms_gpu_test.cpp
@@ -110,3 +112,9 @@ foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-fade pld-so
   target_compile_options(${target} PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endforeach()
+# What the frame loop records for scenes that mix the engine's things, on the GPU layer's trace devices (tests/mixes/check.py).
+add_executable(pld-mixes EXCLUDE_FROM_ALL tests/mixes/mixes.cpp)
+target_link_libraries(pld-mixes PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks
+  pld_coverage2d_node pld_view3d pld_gpu_trace pld_daemon_build)
+target_compile_options(pld-mixes PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+set_target_properties(pld-mixes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

@@ -15,4 +15,9 @@ namespace palladion::reference {
 std::array<double, 3> light_by_points(const World& world, int i, int j, int moments, int side, const std::function<double()>& random,
                                       int draws = 1);
 
+/// What a square of the frame gives a finish (give_layers), the mean over `places` by `places` of its places, each at a moment of its own, where
+/// the light is the mean of twice `side` by `side` points of each layer or rays. `over`: of what `at_point` draws without random numbers.
+std::array<double, 4> given_by_points(const World& world, const Picture& over, const Gives& gives, P2 corner, double size, int places, int side,
+                                      const std::function<double()>& random);
+
 }  // namespace palladion::reference

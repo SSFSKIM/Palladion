@@ -287,9 +287,10 @@ def test_a_number_keeps_the_face_and_the_size_it_was_given():
     large, scaled = P.Integer(3, font_size=60), P.Integer(3).scale(2)
     line = P.Readout("a ", own, large, scaled, " b", font_size=30)
     a = em(line[0])
-    assert em(own) == em(large) == 2 * a and own.node.style.font_family.startswith("Noto Sans Mono")
+    assert em(own) == 2 * a and own.node.style.font_family.startswith("Noto Sans Mono")
     assert large.node.style.font_family == line[0].node.style.font_family == scaled.node.style.font_family
     assert em(scaled) == a and scaled.height == pytest.approx(2 * P.Text("3", font_size=30).height, rel=.02)  # and its scale
+    assert large.height == pytest.approx(P.Integer(3, font_size=60).height, rel=.08)  # as large as outside the line
     alone = P.Readout("a ", P.Integer(3, font_size=30))  # the words are as large as it looked
     assert em(alone[0]) == pytest.approx(em(alone[1])) and alone[1].height == pytest.approx(P.Integer(3, font_size=30).height, rel=.08)
 

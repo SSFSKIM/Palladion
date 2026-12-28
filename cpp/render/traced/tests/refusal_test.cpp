@@ -117,11 +117,11 @@ TEST(AllLight, SaysOfEveryPartOfTheScene) {
 TEST(AllLight, SaysOfEveryPartOfAThing) {
   Draw3 none;
   auto& [kind, mesh, kernel, shape, model, material, color_by, maps, cut, shader, copied_, lines, layers, vertex_colors, translucent, domain, double_sided, casts_shadows, glass, cut_by, body, joint,
-         cut_color, exact, inside_of, fleeting, entity] = none;
+         cut_color, cut_shader, cut_light, in_body, exact, inside_of, skin, fleeting, entity] = none;
   auto& [base_color, metalness, roughness, emission, specular, throws] = none.material;
   // The kinds, the places and the plain look: below, or as every thing has them. Of a cut thing's faces each is a thing by itself.
   (void)kind, (void)mesh, (void)kernel, (void)shape, (void)model, (void)material, (void)color_by, (void)maps, (void)cut, (void)shader, (void)copied_, (void)lines, (void)layers, (void)vertex_colors,
-      (void)translucent, (void)domain, (void)double_sided, (void)casts_shadows, (void)glass, (void)cut_by, (void)body, (void)joint, (void)cut_color, (void)exact, (void)inside_of, (void)fleeting, (void)entity;
+      (void)translucent, (void)domain, (void)double_sided, (void)casts_shadows, (void)glass, (void)cut_by, (void)body, (void)joint, (void)cut_color, (void)cut_shader, (void)cut_light, (void)in_body, (void)exact, (void)inside_of, (void)skin, (void)fleeting, (void)entity;
   (void)base_color, (void)metalness, (void)roughness, (void)emission, (void)specular, (void)throws;
 
   EXPECT_EQ(refusal(*made([](Frame& f) { f.draw.model = {at(0), at(3)}; })), "") << "one that moves";

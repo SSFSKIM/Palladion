@@ -2,6 +2,7 @@
 keeps the engine from decoding it as it stands."""
 
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -47,3 +48,9 @@ def test_a_turned_file_is_recorded(tmp_path):
     subprocess.run(["ffmpeg", "-v", "error", "-display_rotation", "90", "-i", str(tmp_path / "a.mp4"), "-c", "copy",
                     str(tmp_path / "b.mp4")], check=True)
     assert probe_video(tmp_path / "b.mp4")["irregular"] == ["a rotation of 90 degrees"]
+
+
+@pytest.mark.parametrize("stated,aspect", [("10/11", Fraction(10, 11)), ("4/3", Fraction(4, 3)), ("1", 1), ("0", 1)])
+def test_a_pixel_has_the_aspect_the_file_states(tmp_path, stated, aspect):
+    make(tmp_path / "a.mkv", "-vf", f"setsar={stated}", "-c:v", "ffv1")
+    assert probe_video(tmp_path / "a.mkv", decode=False)["shown"]["square"] == aspect

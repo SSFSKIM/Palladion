@@ -28,6 +28,14 @@ inline double length(const Vec& a) { return std::sqrt(dot(a, a)); }
 inline Vec unit(const Vec& a) { return a / length(a); }
 inline double largest(const Vec& a) { return std::max({std::fabs(a.x), std::fabs(a.y), std::fabs(a.z)}); }
 inline bool finite(const Vec& a) { return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z); }
+/// The primaries that light is worked out in; what is written is stated in sRGB's.
+enum class Primaries : unsigned char { Srgb, Rec2020 };
+/// Between the two, over the same white, from their chromaticities (ITU-R BT.709 and BT.2020).
+Vec to_rec2020(const Vec& srgb);
+Vec from_rec2020(const Vec& c);
+inline Vec lit_in(Primaries p, const Vec& srgb) { return p == Primaries::Srgb ? srgb : to_rec2020(srgb); }
+/// Of a colour over sRGB's primaries, or over others.
+double luminance(const Vec& c, Primaries p);
 inline double luminance(const Vec& c) { return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z; }
 
 /// Two unit vectors that make a right-handed frame with the unit vector `z`.

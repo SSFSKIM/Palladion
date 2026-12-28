@@ -32,7 +32,7 @@ from dataclasses import dataclass, fields, replace
 from typing import NamedTuple
 
 from palladion import expr as X
-from palladion.core import Density, ExprPath, Group, PaintUse, SoftPicture, Tracker, WholePicture
+from palladion.core import Density, ExprPath, Group, Node, PaintUse, SoftPicture, Tracker, WholePicture
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import ManimColor, _live, is_color, srgb_to_linear
 from palladion.theme.tokens import has, named, token
@@ -277,8 +277,6 @@ def tie(h, apart: bool = True) -> None:
     for kind in casts:
         if apart and casts[kind]:
             _refuse_apart(h, kind)
-    if any(casts.values()) and _is_on_a_card(src):
-        refuse_on_a_card(h, [kind for kind in casts if casts[kind]])
     size = [measure(src, k) for k in (0, 1)]
     away = None
     for cast in _all(casts):
@@ -523,11 +521,13 @@ def measure(src, k: int):
 
 
 def _above(node) -> tuple | None:
-    """How what `node` is drawn in lies in the scene, as (a, b, c, d) in columns; None where that is the scene."""
+    """How what `node` is drawn in lies in the scene, as (a, b, c, d) in columns, or on the card in the world that it lies on: a
+    sheet of its own, on which a shadow falls to the same side however the card stands. None where it is drawn in that itself."""
+    from .embed import _card_above
     from .membership import _is_root
 
-    up = node.parent
-    return None if up is None or _is_root(up) else tuple(up.read_world(k) for k in (0, 1, 4, 5))
+    up, card = node.parent, _card_above(node)
+    return None if up is None or up is card or _is_root(up) else tuple(up.read_world(k, frame=card) for k in (0, 1, 4, 5))
 
 
 def _into(m: tuple | None, x, y) -> tuple:
@@ -685,17 +685,9 @@ def _refuse_solid(h, kind: str, solid) -> None:
                               "`set_shadow` is for what is drawn in 2D")
 
 
-def _is_on_a_card(node) -> bool:
-    """Whether a node lies on a plane in the 3D world, or is one, as far as the tree is made."""
-    from .embed import _PLANAR_IN_WORLD, _card_above
-
-    return node.embedding == _PLANAR_IN_WORLD or _card_above(node) is not None
-
-
-def refuse_on_a_card(h, kinds) -> None:
-    raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it away, or "
-                              "lay the object flat on the screen" + (
-                                  f". What is to look soft in that world is painted so: {_SOFT}" if "blur" in kinds else ""))
+def _refuse_a_card(h, kind: str) -> None:
+    raise NotImplementedError(f"{h!r} is a card in the 3D world, which takes no {kind} as one thing yet: give it to what lies on the "
+                              f"card, `P.InWorld(P.Layer(shape, {kind}={'.1' if kind == 'blur' else 'True'}))`")
 
 
 def _refuse_clip(h, kind: str) -> None:
@@ -825,8 +817,8 @@ class EffectsMixin:
                                       f"`set_{kind}({'...' if kind == 'blur' else 'blur=t.value' if kind == 'shadow' else 'strength=t.value'})`")
         real = self._real if is_view(self) else self
         _refuse(real, kind)
-        if given is not False and real.node.KIND not in _SOLID and _is_on_a_card(real.node):
-            refuse_on_a_card(real, (kind,))
+        if given is not False and real.node.embedding == Node.EMBEDDINGS["planar_in_world"]:
+            _refuse_a_card(real, kind)
         if not is_view(self):
             _guard_edit(self)
         ends = say(real, kind, given, changes, later=is_view(self))

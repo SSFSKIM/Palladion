@@ -148,3 +148,21 @@ Times on an L4 held at 1,200 MHz, 1080p, six rounds, in ms (`form` and `light`: 
 | no cloud: a haze; a glow in a haze; 8 glows | none | none | none | .51; .78; 1.17 |
 
 Frames without a cloud pay for the code that reads one: a haze was .47 before there were bodies, 8 glows 1.06. The kernels that have air in them grow by it too (the lit one from 1,632 to 2,024 kB of SPIR-V), so a driver that meets them for the first time compiles for longer. A form of each without bodies, as there is one without air, takes both back: that is the next thing here.
+
+## 2026-12-27: forms by a pipeline's constants, a cloud's shadow, and clouds under the clear sky
+
+**Kernels leave out what a tile's air hasn't.** The kernels that ask the air fix a constant when their pipeline is made (`kAirBodies`): one form for tiles with clouds, one for tiles with haze and lights alone, beside the one without air. The driver's figures for one still in a haze with a cone and words, first compile, no cache (L4, `PALLADION_GPU_FIGURES=1`):
+
+| | made in | registers | binary |
+|---|---|---|---|
+| the lit resolve by tiles, without bodies / with | 8.8 s / 24.9 s | 128 / 168 | 618 kB / 1,164 kB |
+| the cards' fragments, without / with; the 52nd's one form | 1.7 s / 3.2 s; - | 128 / 168; 168 | 185 kB / 244 kB; 330 kB |
+| the folds of long lists (128, parallel), without / with | 1.6 s / 5.0 s | 96 / 168 | 142 kB / 267 kB |
+
+A frame without a cloud makes the first alone, and nobody waits for the second before a cloud comes.
+
+**A cloud's shadow** is a picture of the cloud from each lamp, of how much is lost a quarter, half, three quarters and all of the way through it (`cloud_shade.slang`), and multiplies the shares of light that the solids' shadows leave (`shaders/shadows/clouds.slang`), for up to eight lamps by threes and for more, or for balls of light, by their tiles' table: there a lamp may be open, named, one of several on the last name, or known by blocks of 4 x 4 pixels, and each of the four takes it. The test (`cpp/render/shadows/tests/clouds_gpu_test.cpp`) holds it to lines through the cloud to 48 points of the lamp.
+
+**Judged once more** (nine clouds under `P.ClearSky`, suns from 55 degrees up to 2 below, seeds nobody had looked at, among nine photographs; `films/hours.py` beside the data of this study): all nine told, two of them (a heap at 48 and one at 24 degrees) said to pass in a film. Whiteness and shaded sides are right now. What gives them away, the greatest first: one hard outline all round, where a real one is hard where it grows and torn into veils where it dies; a base cut like a plate; one cone with one size of bumps; perfect clouds alone in clean air; the storm's sheet, lozenges and no ice; a rim toward the sun that is thin and even all round, where a real one is wide and burns near the sun.
+
+**Most of the first and all of the last is one number.** Ours held 400 to 1,000 optical depths across their width. A heap a kilometre wide with .3 g of water in a cubic metre holds some 60, a mountain of turrets 150 to 400, a storm 1,500. With .3 of the kinds' `thick` the rim is wide and bright toward the sun, light comes through the furrows, and the heads keep their form; with .15 they turn to cotton.

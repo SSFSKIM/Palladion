@@ -4,6 +4,10 @@
 // pld-n5-compose-times.
 //
 //   pld-n5-layer-make LAPS HEIGHT LAYER.wire...
+//
+// HEIGHT may be flat:HEIGHT, light:HEIGHT or floor:HEIGHT: then each is drawn as a card that changes (engine.cards2d) in a
+// frame so high, as it lies there, as a drawing on a plane seen straight on, or on a floor that goes to the horizon; and
+// each pass is said with what it took, and with what it is priced at on apple_tile, all its dispatches together and the longest.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -11,12 +15,14 @@
 #include <cstring>
 #include <map>
 
+#include "../src/front_cost.h"
 #include "layer_wires.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
 #include "palladion/graph/preset.h"
+#include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/regions/context.h"
 
@@ -81,7 +87,7 @@ void register_check(graph::Registry& r) {
   p.exec.record = [](RecordContext& rc) { rc.list.fill(rc.pass, 0, uint64_t(rc.width) * rc.height * 4, 0); };
   require(r.add_implementation(p, &error));
   for (const auto cls : c.classes) require(r.prefer(kCapture, cls, {kCapture}, &error)), require(r.prefer(kPicture, cls, {kPicture}, &error));
-  require(r.prefer(kLayerKind, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
+  for (const auto cls : c.classes) require(r.prefer(kLayerKind, cls, {kGroup}, &error)), require(r.prefer(kCardsKind, cls, {kGroup}, &error));
 }
 
 struct Run {
@@ -101,7 +107,7 @@ struct World {
   explicit World(gpu::Device& d) : device(d) {
     graph::Registry r;
     graph::register_graph_tuning(r);
-    register_layer2d(r);
+    register_layer2d(r), register_cards2d(r);
     register_check(r);
     reg = r.freeze();
     std::string error;
@@ -120,6 +126,30 @@ struct World {
   }
 
   Run run(const std::vector<LayerName>& names, std::shared_ptr<const LayerData> data, const CpuResources& resources, bool each, uint64_t demand = 0) {
+    std::vector<Product> products;
+    for (const LayerName& n : names) {
+      const LayerInput* in = data->build(n, resources);
+      if (!in || !in->facts->error.empty()) throw std::runtime_error(in ? in->facts->error : "no such layer");
+      products.push_back({kLayerKind, layer_params(n), 4ull * (in->facts->place.first() + std::min<uint64_t>(in->facts->most_words, std::max<uint64_t>(in->facts->words, demand)))});
+    }
+    render::regions::Producers producers;
+    producers.layers = data;
+    return run(products, producers, resources, each, demand);
+  }
+  Run run(std::shared_ptr<const DrawnCards> cards, const CpuResources& resources, bool each) {
+    std::vector<Product> products;
+    for (const auto& m : cards->makers()) products.push_back({kCardsKind, m.params(), std::max<uint64_t>(m.bytes, 16)});
+    render::regions::Producers producers;
+    producers.drawn = cards;
+    return run(products, producers, resources, each, 0);
+  }
+
+  struct Product {
+    const char* kind;
+    graph::Params params;
+    uint64_t bytes;
+  };
+  Run run(const std::vector<Product>& products, const render::regions::Producers& producers, const CpuResources& resources, bool each, uint64_t demand) {
     const auto must = [](bool ok, const std::string& why) {
       if (!ok) throw std::runtime_error(why);
     };
@@ -129,18 +159,12 @@ struct World {
     view.steps.assign(1, scene::CameraStep{});
     empty.view(view);
     const auto frame = empty.finish();
-    render::regions::Producers producers;
-    producers.layers = data;
     const render::regions::FrameContext context(frame, settings, resources, producers);
     graph::GraphBuilder b(*reg);
     std::vector<graph::Input> list;
-    std::vector<uint64_t> bytes;
-    for (const LayerName& n : names) {
-      const LayerInput* in = data->build(n, resources);
-      must(in && in->facts->error.empty(), in ? in->facts->error : "no such layer");
-      bytes.push_back(4ull * (in->facts->place.first() + std::min<uint64_t>(in->facts->most_words, std::max<uint64_t>(in->facts->words, demand))));
-      const auto made = b.add(kLayerKind, layer_params(n));
-      list.push_back(graph::Input::of(b.add(kCapture, {graph::Value::u32(uint32_t(bytes.back()))}, {{graph::Input::of(made)}})));
+    for (const Product& p : products) {
+      const auto made = b.add(p.kind, p.params);
+      list.push_back(graph::Input::of(b.add(kCapture, {graph::Value::u32(uint32_t(p.bytes))}, {{graph::Input::of(made)}})));
     }
     b.picture(b.add(kPicture, {}, {list}));
     auto built = b.build();
@@ -254,15 +278,77 @@ void compare(const std::vector<uint32_t>& words, const LayerPlace& at, const Cel
 }
 }  // namespace
 
+// A drawing as a card in a frame W x H, `rest` pixels a unit.
+static std::optional<DrawnCard> card_of(const std::string& how, const std::shared_ptr<const scene::PictureContent>& content, double rest, int W, int H, const CpuResources& resources) {
+  if (how == "flat") {
+    DrawnCard c;
+    c.content = content, c.to = {rest, 0, 0, -rest, .5 * W, .5 * H};
+    const auto box = content_box(*content, resources);
+    if (box) c.place = drawn_place(*box, c.to, W, H);
+    return c;
+  }
+  const double units = H / rest, far = how == "floor" ? 20 : 0;
+  PlaneMap m;
+  m.w = {0, far / units, 1 + .5 * far};  // 1 at the frame's lower edge
+  m.x = {rest, .5 * W * m.w[1], .5 * W * m.w[2]};
+  if (far > 0) m.y = {0, .3 * H * m.w[1], .3 * H * m.w[2] + .7 * H}, m.keep = {{0, m.w[1], m.w[2] - .1}};
+  else m.y = {0, -rest, .5 * H};
+  return plane_card(*content, m, W, H, resources);
+}
+static void draw_cards(World& world, const std::string& how, int H, int laps, std::span<const render::coverage2d::testing::Layer> layers) {
+  using namespace parts;
+  constexpr std::pair<const char*, Kernel> kPasses[] = {{"draws", BinDraws}, {"bases", BinPrep}, {"chords", BinCurves}, {"count", BinCount}, {"rows", BinRows}, {"offsets", BinScan}, {"place", BinPlace},
+                                                        {"records", Records}, {"tiles", FineOne}, {"batches", FineBatch}, {"any", FineAny}, {"fold", FoldTiles}, {"fold_deep", FoldDeep}, {"cover", CoverDraws},
+                                                        {"pixels", CoverPixels}, {"cover_deep", CoverDeep}, {"lay", LayTiles}, {"levels", Edged}, {"pack", PackLayer}};
+  for (const auto& l : layers) {
+    const double units = double(l.wire.frame->view->frame_size[1]);
+    const auto content = scene::make_picture_content(l.draws, l.groups);
+    const auto resources = l.wire.resources();
+    const auto card = card_of(how, content, H / units, l.wire.width(H), H, resources);
+    if (!card || !card->place.across) continue;
+    DrawnCards::Input in = DrawnCards::lay(*card, resources);
+    std::printf("{\"card\": \"%s\", \"how\": \"%s\", \"height\": %d, \"tiles\": %u, \"strips\": %zu, \"segments\": %u, \"entries\": %u, \"incidences\": %u, \"refusal\": \"%s\"", l.name.c_str(), how.c_str(), H, card->place.tiles(), card->rows.size(), in.upload.bounds.max_tile_segments, in.upload.bounds.max_entries, in.upload.bounds.incidences, in.upload.refusal.c_str());
+    if (in.upload) {
+      std::vector<const bin::Upload*> all{&in.upload};
+      const DrawnCards of({*card}, {std::move(in)});
+      all = {&of.laid()[0].upload};
+      for (const auto& row : of.laid()[0].rows)
+        if (row.constants[C_TX]) all.push_back(&row);
+      std::map<std::string, uint64_t> least;
+      for (int lap = 0; lap < std::max(1, laps); ++lap)
+        for (const auto& [pass, ns] : world.run(std::shared_ptr<const DrawnCards>(&of, [](const DrawnCards*) {}), resources, true).ns) {
+          const auto [at, fresh] = least.try_emplace(pass, ns);
+          at->second = std::min(at->second, ns);
+        }
+      for (const auto& [pass, ns] : least) {
+        uint64_t priced = 0, longest = 0;
+        for (const auto& [name, kernel] : kPasses)
+          if (pass == "coverage2d." + std::string(name))
+            for (const bin::Upload* u : all) {
+              const Timed t = timed(kernel, *u);
+              priced += t.parts * t.ns, longest = std::max(longest, t.ns);
+            }
+        std::printf(", \"%s\": [%.0f, %.0f, %.0f]", pass.c_str(), double(ns) / 1000, double(priced) / 1000, double(longest) / 1000);
+      }
+    }
+    std::printf("}\n");
+    std::fflush(stdout);
+  }
+}
+
 int main(int argc, char** argv) try {
   if (argc < 4) throw std::invalid_argument("LAPS HEIGHT LAYER.wire...");
-  const int laps = std::stoi(argv[1]), H = std::stoi(argv[2]);
+  std::string how = argv[2];
+  const size_t colon = how.find(':');
+  const int laps = std::stoi(argv[1]), H = std::stoi(how.substr(colon == std::string::npos ? 0 : colon + 1));
+  how.resize(colon == std::string::npos ? 0 : colon);
   std::string why;
   const auto device = gpu::testkit::open(gpu::testkit::options(), &why);
   if (!device) throw std::runtime_error("no device: " + why);
   World world(*device);
   std::vector<render::coverage2d::testing::Layer> layers;
   for (int a = 3; a < argc; ++a) layers.push_back(render::coverage2d::testing::read_layer(argv[a]));
+  if (!how.empty()) return draw_cards(world, how, H, laps, layers), 0;
   std::map<std::string, double> passes;
   double sum = 0, bytes = 0, room = 0;
   std::printf("%-14s parts   tiles  empty    one  eighth   full opaque   MB  room  again | off by, of 255: mean most | ms, host ms\n", "");

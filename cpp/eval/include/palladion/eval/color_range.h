@@ -1,6 +1,7 @@
 // The range of a surface's colours where its author states none (package.fbs ColorBy.automatic): one for the whole
 // scene, found at build, so that a surface that moves keeps the colour of a height.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -10,6 +11,8 @@
 #include "palladion/ir/schema.h"
 
 namespace palladion::eval {
+
+class SceneEvaluator;
 
 struct ColorRangeBaked {
   std::uint32_t node = 0;

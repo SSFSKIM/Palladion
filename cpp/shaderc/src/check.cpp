@@ -210,6 +210,40 @@ RayAsked ray_asked(std::uint32_t k, const std::vector<float>& box) {
   o.where = "along a ray from (" + shown(from[0]) + ", " + shown(from[1]) + ", " + shown(from[2]) + ") towards (" + shown(way[0]) + ", " + shown(way[1]) + ", " + shown(way[2]) + "), between the distances " + shown(words[6]) + " and " + shown(words[7]);
   return o;
 }
+/// A place in a body that what it is made of is asked at: one of `places` (CheckValues), or where there are none any in cubes of
+/// several sizes; for the exact line, a pixel or a wide step. `inside`: the time and what holds for the whole body, as the scene gives them.
+struct PlaceAsked {
+  std::array<std::uint32_t, kInsideWords> words{};
+  std::string where;
+};
+PlaceAsked place_asked(std::uint32_t k, const std::vector<float>& places, const std::vector<float>& inside) {
+  Random r{hashed(k, 3, 23)};
+  static constexpr float kSizes[] = {1, 0.05f, 10, 1000}, kSteps[] = {0.002f, 0, 0.05f, 0.0001f, 0.7f};
+  PlaceAsked o;
+  std::array<float, 3> at;
+  float depth, size = kSizes[k % 4];
+  const std::size_t count = places.size() / 4;
+  if (count) {
+    std::array<float, 3> low, high;
+    low.fill(INFINITY), high.fill(-INFINITY);
+    for (std::size_t i = 0; i < 4 * count; ++i)
+      if (i % 4 < 3) low[i % 4] = std::min(low[i % 4], places[i]), high[i % 4] = std::max(high[i % 4], places[i]);
+    size = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
+    std::copy_n(places.begin() + std::ptrdiff_t(4 * (k % count)), 3, at.begin()), depth = places[4 * (k % count) + 3];
+  } else {
+    for (float& x : at) x = size * (r.unit() - 0.5f);
+    depth = k % 4 == 1 ? 0 : size / 2 * r.unit() * r.unit();
+  }
+  for (std::size_t a = 0; a < 3; ++a) o.words[kInPlace + a] = bits(at[a]);
+  o.words[kInWidth] = bits(size * kSteps[k % 5]), o.words[kInDepth] = bits(depth), o.words[kInOne] = 1;
+  std::size_t from = 0;
+  for (std::uint32_t c = 0; c < 3; ++c) o.words[kInColor + c] = bits(0.5f);
+  for (const auto& f : kInsideFields)
+    for (std::uint32_t c = 0; c < f.size; ++c, ++from)
+      if (from < inside.size()) o.words[f.word + c] = bits(inside[from]);
+  o.where = "at (" + shown(at[0]) + ", " + shown(at[1]) + ", " + shown(at[2]) + ") in a body, " + shown(depth) + " below its skin, after " + shown(real(o.words[kInSeconds])) + " s" + (count ? "" : "; how far the body reaches was not known");
+  return o;
+}
 
 /// A place that a shape's paint is asked for: in the middle of its box, at its corners, in it and round it; the shape as large as a
 /// letter or as the frame, near the scene's middle or far from it, upright, turned or mirrored, seen from so close by that a
@@ -335,6 +369,9 @@ class Shader {
       std::ranges::copy(ray_asked(x, q_.box).words, push.begin());
       push[kRaySeed] = q_.seed;
       x = y = 0;
+    } else if (block_.inside) {
+      std::ranges::copy(place_asked(x, given_from_ ? given_from_->places : std::vector<float>(), given_from_ ? given_from_->inside : std::vector<float>()).words, push.begin());
+      x = y = 0;
     } else if (block_.paint) {
       std::ranges::copy(paint_place(x).words, push.begin());
       push[kPaintSeed] = q_.seed;
@@ -358,6 +395,7 @@ class Shader {
     o.steps += std::exchange(*making_, 0);
     return o;
   }
+  const wire::CheckValuesT& moment() const { return *given_from_; }
   /// Whether what ran since the last asking read a number of a table that the question does not hold.
   bool absent() const { return std::exchange(*absent_, false); }
   std::int64_t farthest() const { return std::max(far_x_, far_y_); }
@@ -556,7 +594,7 @@ class Check {
     // The corners and the middle, then anywhere; each on another colour.
     std::vector<std::array<std::uint32_t, 2>> places = {{q_.width / 2, q_.height / 2}, {0, 0}, {q_.width - 1, q_.height - 1}, {q_.width - 1, 0}, {0, q_.height - 1}};
     while (places.size() < 64) places.push_back({random_.below(q_.width), random_.below(q_.height)});
-    if (on_surface(q_.point) || space() || paint())
+    if (on_surface(q_.point) || space() || paint() || inside())
       for (std::uint32_t k = 0; k < places.size(); ++k) places[k] = {k, 0};
     const bool any = std::any_of(q_.fields.begin(), q_.fields.end(), [](const auto& f) { return f->ranged; });
     // Every moment at a few places before any at more, and the ranges have a part of the steps for themselves. The more moments,
@@ -698,15 +736,17 @@ class Check {
 
   void one(const std::vector<std::uint32_t>& words, std::uint32_t reach, std::array<std::uint32_t, 2> p, std::uint32_t colour, const std::string& with) {
     if (out_->steps > most_ || out_->messages.size() >= 8) return;
+    guessed_ = inside() && shader_.moment().places.empty();
     const Outcome o = shader_.at(words, reach, p[0], p[1], colour);
     out_->steps += o.steps;
     ++out_->runs;
     if (shader_.absent()) return;
-    const std::string where = on_surface(q_.point) || space() || paint() ? (space() ? ray_asked(p[0], q_.box).where : paint() ? paint_place(p[0]).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
+    const std::string where = inside() ? place_asked(p[0], shader_.moment().places, shader_.moment().inside).where + (with.empty() ? "" : ", with " + with) : on_surface(q_.point) || space() || paint() ? (space() ? ray_asked(p[0], q_.box).where : paint() ? paint_place(p[0]).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
                               std::to_string(q_.height) + (shader_.effect() && colour < kColours ? ", on the colour " + colour_text(p, colour) : "") + (with.empty() ? "" : ", with " + with);
     judge(o, where, shader_.effect() || paint());
   }
   bool space() const { return q_.point == kAlongRay; }
+  bool inside() const { return q_.point == kMatter; }
   bool paint() const { return q_.point == kPaint; }
   void judge(const Outcome& o, const std::string& where, bool colour) {
     if (o.fault) return say(*o.fault, where);
@@ -718,6 +758,10 @@ class Check {
       else if (!(real(o.bits[kSaidClear]) >= 0)) say({{}, "says in `place` a `clear` of " + shown(real(o.bits[kSaidClear])) + "; it is a length, 0 or more"}, where);
       return;
     }
+    if (const float way = real(o.bits[kSaidWay]); inside() && way < 0)
+      return say({{}, "says a `way` of " + shown(way) + "; it is how far light goes there before it meets something, 0 for what is opaque"}, where);
+    if (const float light = real(o.bits[kSaidLight]); inside() && light < 0)
+      return say({{}, "says a `light` of " + shown(light) + "; what is dark sends none, 0"}, where);
     if (const float share = real(o.bits[3]); space() && share < 0)
       return say({{}, share < -1.5f ? "sends light below 0; what is dark lets less through" : "lets a share through that is not between 0, a wall, and 1, nothing there"}, where);
     if (const float alpha = real(o.bits[3]); colour && !(alpha >= -0.002f && alpha <= 1.002f))
@@ -740,6 +784,7 @@ class Check {
   }
 
   void say(const Fault& f, const std::string& where, bool error = true) {
+    error = error && !guessed_;
     // The first example of each; a refusal takes the place of the advice on the same.
     const auto same = std::find_if(out_->messages.begin(), out_->messages.end(), [&](const auto& m) {
       return m->line == (f.at.line ? f.at.line : q_.type_line) && m->text.starts_with(f.what.substr(0, f.what.find_first_of("0123456789")));
@@ -762,6 +807,7 @@ class Check {
   std::uint64_t most_ = kAllSteps;
   Random random_;
   bool place_ = false;
+  bool guessed_ = false;  // asked at a place that no body is known to have: a fault there is one that may never be met
 };
 
 }  // namespace
