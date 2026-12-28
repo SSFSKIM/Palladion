@@ -106,6 +106,19 @@ def test_a_sound_follows_a_value(scene) -> None:
     assert alone.SoundsLength() == 0 and alone.NodesLength() < comp.NodesLength()
 
 
+def test_what_makes_way_for_speech(scene) -> None:
+    s = scene()
+    s.play(P.Create(P.Circle()))
+    for how in ({}, {"under_speech": True}, {"under_speech": 18}, {"under_speech": 0}, {"speech": True}):
+        s.add_sound("pop.wav", at=0, **how)
+    comp = package(s).Composition()
+    assert [(comp.Sounds(k).UnderSpeech(), comp.Sounds(k).Speech()) for k in range(5)] == [
+        (-1, False), (12, False), (18, False), (0, False), (-1, True)]
+    for how in ({"under_speech": 61}, {"under_speech": "18"}, {"speech": True, "under_speech": True}, {"speech": "yes"}):
+        with pytest.raises(ValueError, match="under_speech"):
+            s.add_sound("pop.wav", at=0, **how)
+
+
 def test_a_sound_changes_nothing_else(scene) -> None:
     def wire(with_sound: bool, **how):
         s = scene()

@@ -58,6 +58,7 @@ struct Film {
     std::int64_t fade_in = 0, fade_out = 0;  // frames
     bool loops = false;                      // the file goes round until `end`
     std::int64_t overlap = 0;                // Flicks that each round has in common with the next
+    double under_speech = -1;                // LU that it stays under speech while that is heard; below 0: it goes its own way
     std::vector<std::pair<std::int64_t, double>> gain;  // by frame of the film, ascending: decibels on top of `gain_db`, from kSilenceDb on
   };
   std::uint32_t rate_num = 0, rate_den = 1;

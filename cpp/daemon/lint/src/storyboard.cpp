@@ -430,6 +430,8 @@ std::vector<Action> sounds(const S::ScenePackage& pkg, const eval::SceneEvaluato
     } else if (c->loops() && begins < end) {
       name += " (round and round to the scene's end, for " + fixed(eval::FrameGrid::seconds(end - begins)) + " s)";
     }
+    if (c->speech()) name += " (speech)";
+    if (c->under_speech() >= 0) name += " (stays " + fixed(c->under_speech()) + " LU under speech)";
     const Speech::Word* w = speech.at(grid.frame_start(frame));
     out.push_back({frame, frame, std::string(kSound), "", w ? "during " + std::string(w->word) : "", "", {std::move(name)}});
   }

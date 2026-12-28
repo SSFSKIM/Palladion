@@ -2,6 +2,7 @@
 
 #include "aac.h"
 #include "loudness.h"
+#include "make_way.h"
 #include "mapped.h"
 #include "mp4.h"
 
@@ -13,7 +14,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <map>
 #include <numbers>
 #include <random>
 #include <span>
@@ -225,13 +228,22 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     struct Part {  // of a file, where it plays
         int64_t start = 0, from = 0, count = 0, in = 0, out = 0;
         int64_t risen = 0;  // samples of `in` before the first
+        const std::vector<float>* way = nullptr;  // MakingWay::decibels
         int64_t round = 0, over = 0;  // of a file that goes round: from the start of one to the next, and what two have in common
         double gain = 1;
         using Levels = std::vector<std::pair<int64_t, double>>;
         Levels levels, passage, decibels;
         double level(int64_t k) const {
             const double db = decibels.empty() ? 0 : at(decibels, k);
-            return db > kSilenceDb ? at(levels, k) * at(passage, k) * std::pow(10, db / 20) : 0;
+            return db > kSilenceDb ? at(levels, k) * at(passage, k) * std::pow(10, (db + makesWay(start + k)) / 20) : 0;
+        }
+        double makesWay(int64_t sample) const {
+            if (!way) return 0;
+            constexpr int64_t kTenth = kMixRate / 10;
+            const size_t h = size_t(sample / kTenth);
+            if (h + 1 >= way->size()) return way->back();
+            const double was = (*way)[h], next = (*way)[h + 1];
+            return was == next ? was : was + (next - was) * double(sample % kTenth) / double(kTenth);
         }
         static double at(const Levels& levels, int64_t k) {
             const auto after = std::ranges::upper_bound(levels, k, {}, &std::pair<int64_t, double>::first);
@@ -265,12 +277,13 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         parts.push_back(std::move(p));
     }
     out->samples.resize(size_t(total) * channels);  // filled below, by the threads that go on with it
-    const auto add = [&](bool effects) {
+    // Adds the stems that `takes` says to the mix, or puts them alone in it.
+    const auto add = [&](bool alone, const auto& takes) {
         stretches(size_t(total), [&](size_t first, size_t end) {
             float* const to = out->samples.data();
-            if (!effects) std::fill(to + first * channels, to + end * channels, 0.0f);
+            if (alone) std::fill(to + first * channels, to + end * channels, 0.0f);
             for (size_t i = 0; i < parts.size(); ++i) {
-                if (stems[i].effect != effects) continue;
+                if (!std::invoke(takes, stems[i])) continue;
                 const Part& p = parts[i];
                 const Pcm& from = pcm[of[i]];
                 const int64_t begin = std::max<int64_t>(0, int64_t(first) - p.start), stop = std::min(p.count, int64_t(end) - p.start);
@@ -303,7 +316,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
                     return g * p.level(k);
                 };
                 play(0, faded, fade);
-                if (p.levels.empty() && p.passage.empty() && p.decibels.empty()) play(faded, fading, [g = float(p.gain)](int64_t) { return g; });
+                if (p.levels.empty() && p.passage.empty() && p.decibels.empty() && !p.way) play(faded, fading, [g = float(p.gain)](int64_t) { return g; });
                 else play(faded, fading, fade);
                 play(fading, p.count, fade);
             }
@@ -312,7 +325,28 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     const double ceiling = std::pow(10, o.truePeakDb / 20);
     const auto linear = [](double db) { return std::pow(10, db / 20); };
     const bool effects = std::ranges::any_of(stems, &Stem::effect);
-    add(false);
+    std::map<double, MakingWay> ways;  // by how far under; each group is measured by itself, as it is without this
+    if (std::ranges::any_of(stems, &Stem::leads))
+        for (const Stem& s : stems)
+            if (s.under >= 0 && !s.leads) ways.try_emplace(s.under);
+    if (!ways.empty()) {
+        add(true, &Stem::leads);
+        const std::vector<double> front = energies(out->samples, channels);
+        for (auto& [under, way] : ways) {
+            add(true, [under = under](const Stem& s) { return s.under == under && !s.leads; });
+            way = makeWay(front, energies(out->samples, channels), under);
+        }
+        for (size_t i = 0; i < stems.size(); ++i) {
+            const auto way = stems[i].leads ? ways.end() : ways.find(stems[i].under);
+            if (way == ways.end() || way->second.decibels.empty()) continue;
+            parts[i].way = &way->second.decibels;
+            const double from = double(parts[i].start) / kMixRate, to = from + double(parts[i].count) / kMixRate;
+            for (const MakingWay::Passage& p : way->second.passages)
+                if (const double a = std::max(from, double(p.first) / 10), b = std::min(to, double(p.end) / 10); a < b)
+                    out->lowered.push_back({i, a, b, p.front, p.behind, p.lowered});
+        }
+    }
+    add(true, [](const Stem& s) { return !s.effect; });
     std::vector<double> energy = energies(out->samples, channels);
     const double loudness = out->loudnessIn = out->loudness = integrated(energy);
     std::vector<Cut> cuts;
@@ -336,7 +370,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         }
         out->gainDb = gainDb;
     }
-    if (effects) add(true);
+    if (effects) add(false, &Stem::effect);
     if (effects || loudness < -1e8) {
         // The effects at the gain of the rest, or what is too short or too faint to have a loudness at none: still no peak
         // over the ceiling.

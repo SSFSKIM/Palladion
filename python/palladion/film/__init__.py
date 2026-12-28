@@ -29,7 +29,7 @@ from palladion.core.lighting import light as named_light
 from palladion.core.lighting import look as named_look
 from palladion.core.timing import to_flicks
 from palladion.expr import call_site
-from palladion.sound import loop_of, sound_path
+from palladion.sound import loop_of, sound_path, under_speech_of
 from palladion.timeline.animation import _Anchor
 
 __all__ = ["Dissolve", "FadeThrough", "Film", "Music", "Shot"]
@@ -160,9 +160,15 @@ class Music:
     loudness is set after it, over everything. It may be a list of places and levels, `[(0, -18), (talk.start, -18),
     (talk.start + 1, -30)]`, straight from each to the next, and -100 is silence. `fade_in` and `fade_out` are seconds.
     With `loop=True` the file goes round until `end`, its last sample followed by its first; `loop=2` lets each round
-    and the next cross for two seconds."""
+    and the next cross for two seconds.
 
-    def __init__(self, file, /, *, start=None, end=None, offset=0, gain_db=0., fade_in=0, fade_out=0, loop=False):
+    While someone speaks the music stays at least 12 dB quieter than the speech, by itself: it goes down by what is missing
+    a moment before the first word, stays down through short pauses, and comes back slowly after the last. Music that is quiet
+    enough already is left as it is. `under_speech=18` says how much quieter, `under_speech=False` leaves it at `gain_db`
+    throughout. `--json` says by how much it went down, and where."""
+
+    def __init__(self, file, /, *, start=None, end=None, offset=0, gain_db=0., fade_in=0, fade_out=0, loop=False,
+                 under_speech=True):
         self.site = call_site()
         self.path = sound_path(file, "music")
         self.name = Path(self.path).stem
@@ -187,6 +193,7 @@ class Music:
         self.start, self.end, self.offset = start, end, offset
         self.gain_db, self.fade_in, self.fade_out = 0. if self.levels else float(gain_db), fade_in, fade_out
         self.loop = loop_of(loop, f"music {self.name}")
+        self.under_speech = under_speech_of(under_speech, f"music {self.name}")
 
 
 class Film:

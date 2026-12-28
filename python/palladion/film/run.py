@@ -361,6 +361,8 @@ def music_rows(film: Film, reel: Reel) -> tuple[list[dict], list[str]]:
             rows[-1]["loop"] = [*Fraction(m.loop).limit_denominator(SAMPLES).as_integer_ratio()]
         if levels:
             rows[-1]["gain"] = levels
+        if m.under_speech is not None:
+            rows[-1]["under_speech"] = m.under_speech
     return rows, wrong
 
 

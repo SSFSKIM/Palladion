@@ -15926,8 +15926,26 @@ class SoundClip(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # LU that it stays quieter than speech while speech is heard, at least: the mix lowers it by what is missing, together with the
+    # other sounds and music that say as many. From 0 to 60; -1: it goes its own way.
+    # SoundClip
+    def UnderSpeech(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return -1.0
+
+    # It is somebody speaking, as a narration is: what stays under speech stays under it, and it counts for the loudness that the mix
+    # is brought to.
+    # SoundClip
+    def Speech(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def SoundClipStart(builder):
-    builder.StartObject(17)
+    builder.StartObject(19)
 
 def SoundClipAddBlob(builder, blob):
     builder.PrependUint32Slot(0, blob, 0)
@@ -15982,6 +16000,12 @@ def SoundClipAddFadeOut(builder, fadeOut):
 
 def SoundClipAddGainOf(builder, gainOf):
     builder.PrependUint32Slot(16, gainOf, 4294967295)
+
+def SoundClipAddUnderSpeech(builder, underSpeech):
+    builder.PrependFloat64Slot(17, underSpeech, -1.0)
+
+def SoundClipAddSpeech(builder, speech):
+    builder.PrependBoolSlot(18, speech, 0)
 
 def SoundClipEnd(builder):
     return builder.EndObject()

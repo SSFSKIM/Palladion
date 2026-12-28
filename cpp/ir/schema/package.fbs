@@ -2830,6 +2830,12 @@ table SoundClip {
   /// A Tracker whose Value is how loud it is at each moment, in decibels on top of `gain_db`; 100 below and less is silence.
   /// 0xFFFFFFFF: none. The build bakes it (Baked.sound_gains), so whoever mixes evaluates nothing.
   gain_of:uint = 4294967295 (id: 16);
+  /// LU that it stays quieter than speech while speech is heard, at least: the mix lowers it by what is missing, together with the
+  /// other sounds and music that say as many. From 0 to 60; -1: it goes its own way.
+  under_speech:double = -1 (id: 17);
+  /// It is somebody speaking, as a narration is: what stays under speech stays under it, and it counts for the loudness that the mix
+  /// is brought to.
+  speech:bool (id: 18);
 }
 
 struct SoundEnd { interval:uint; at_end:bool; offset:long; }

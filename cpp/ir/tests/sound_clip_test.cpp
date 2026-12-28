@@ -69,6 +69,8 @@ TEST(SoundClip, ASoundIsInThePackageAndItsHash) {
   EXPECT_NE(hash(scene([](S::SoundClipT& s) { s.loops = true; })), hash(scene([](S::SoundClipT& s) { s.loops = true, s.overlap = 1; })));
   EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.fade_in = 1; })));
   EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.fade_out = 1; })));
+  EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.under_speech = 0; })));
+  EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.speech = true; })));
   EXPECT_EQ(is, hash(scene([](S::SoundClipT& s) { s.name = "renamed.wav"; })));
 }
 
@@ -93,6 +95,9 @@ TEST(SoundClip, RefusalsNameTheSound) {
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.loops = true, s.duration = 1; }), "has a duration"));
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.loops = s.with_picture = true; }), "with its picture alone"));
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.gain_of = 0; }), "no Tracker"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.under_speech = 61; }), "0 to 60"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.under_speech = -2; }), "0 to 60"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.speech = true, s.under_speech = 12; }), "makes way for speech"));
 }
 
 // A sound as loud as a value of the scene: the build works it out for each frame while the sound can be heard, and nobody after it.

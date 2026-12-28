@@ -54,16 +54,30 @@ def loop_of(loop, what: str):
     return loop
 
 
+UNDER_SPEECH = 12.  # LU; why: C7's plan, D18
+
+
+def under_speech_of(under, what: str) -> float | None:
+    """`under_speech=` as LU, or None where it is False."""
+    if isinstance(under, bool):
+        return UNDER_SPEECH if under else None
+    if not isinstance(under, (int, float)) or not 0 <= under <= 60:
+        raise ValueError(f"{what}: under_speech is how many dB it stays quieter than speech, from 0 to 60, or False, not {under!r}")
+    return float(under)
+
+
 class Sound:
     """One `Scene.add_sound`. `at` is a point of the timeline or seconds of the scene; None is the script's own point
     before anything has played, which a scene with a declared timeline does not have. `until` is one too, or None: with
     the file. `loop` is `loop_of`'s, and `level` a tracker whose value is added to `gain`, or None."""
 
-    __slots__ = "path", "at", "delay", "gain", "site", "until", "loop", "fades", "level"
+    __slots__ = "path", "at", "delay", "gain", "site", "until", "loop", "fades", "level", "under_speech", "speech"
 
-    def __init__(self, path: str, at, delay, gain: float, site: tuple, until=None, loop=None, fades=(0, 0), level=None):
+    def __init__(self, path: str, at, delay, gain: float, site: tuple, until=None, loop=None, fades=(0, 0), level=None,
+                 under_speech=None, speech=False):
         self.path, self.at, self.delay, self.gain, self.site = path, at, delay, gain, site
         self.until, self.loop, self.fades, self.level = until, loop, fades, level
+        self.under_speech, self.speech = under_speech, speech
 
     @property
     def name(self) -> str:
@@ -116,7 +130,7 @@ def write_sounds(compiler) -> None:
                             gain_db=s.gain, name=s.name, until=None if s.until is None else place(s.until),
                             loop_flicks=None if s.loop is None else T.to_flicks(s.loop),
                             fade_flicks=tuple(T.to_flicks(f) for f in s.fades),
-                            gain_of=None if s.level is None else s.level.node)
+                            gain_of=None if s.level is None else s.level.node, under_speech=s.under_speech, speech=s.speech)
 
 
-__all__ = ["Sound", "SoundFiles", "loop_of", "sound_path", "why", "write_sounds"]
+__all__ = ["UNDER_SPEECH", "Sound", "SoundFiles", "loop_of", "sound_path", "under_speech_of", "why", "write_sounds"]

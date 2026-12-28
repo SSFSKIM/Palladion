@@ -129,5 +129,6 @@
 #     (no new fields).
 # 87: a sound as a stretch of the timeline: SoundClip.until (SoundEnd), loops, overlap, fade_in, fade_out and gain_of, whose
 #     values the build bakes: Baked.sound_gains (SoundGain).
+#     And what makes way for speech: SoundClip.under_speech, speech.
 version = 87
 fingerprint = "b0f3f39c7f884fce33f92cfe56cb91bf436e6dc067aeaa9c2598b7162f55e8f9"

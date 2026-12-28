@@ -31,7 +31,7 @@ target_link_libraries(pld_faac PUBLIC m)
 
 # Final assembly (C7): encoded chunks joined, the narration mixed once, the captions. No device and no daemon: the
 # native command line links it.
-pld_library(pld_media_assembly SOURCES src/aac.cpp src/assembly.cpp src/captions.cpp src/loudness.cpp src/sound_work.cpp src/mp4.cpp PUBLIC_DEPS pld_media_io DEPS pld_hevc_repeats pld_faac)
+pld_library(pld_media_assembly SOURCES src/aac.cpp src/assembly.cpp src/captions.cpp src/loudness.cpp src/make_way.cpp src/sound_work.cpp src/mp4.cpp PUBLIC_DEPS pld_media_io DEPS pld_hevc_repeats pld_faac)
 target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # Media in (C7 D10): which frame of a locked clip is shown when, what its planes mean, and reading them. No device.
@@ -90,7 +90,7 @@ pld_test(pld_media_test SOURCES tests/media_test.cpp DEPS pld_media)
 
 # Assembly, without a GPU: the caption rules, the loudness meter against ffmpeg's, and whole files made with the pinned
 # ffmpeg and read back.
-pld_test(pld_media_assembly_test SOURCES tests/captions_test.cpp tests/loudness_test.cpp tests/assembly_test.cpp
+pld_test(pld_media_assembly_test SOURCES tests/captions_test.cpp tests/loudness_test.cpp tests/make_way_test.cpp tests/assembly_test.cpp
   DEPS pld_media_assembly pld_hevc_repeats)
 pld_source_paths(tests/assembly_test.cpp PLD_HEVC_REPEATS_DATA=${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_repeats)
 
