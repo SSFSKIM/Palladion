@@ -35,16 +35,33 @@ float4 lightOf(float4 v, bool adding, float most) {
 }
 float4 halves4(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
 
-// Where a tile's word lies, of a picture's parts: null where it has none.
-uint* tileWord(uint partsAt, uint2 parts, uint first, int2 tile, uint side) {
-    if (any(tile < 0)) return nullptr;
-    const uint2 of = uint2(tile) / side;
-    if (any(of >= parts)) return nullptr;
-    uint4* part = (uint4*)(g.table + partsAt) + LAYER_PART_WORDS / 4 * (of.y * parts.x + of.x);
-    const uint4 where = part[0];
-    const uint2 own = uint2(tile) - where.xy;
-    if (any(own >= where.zw)) return nullptr;
-    return (uint*)g.products[first + part[1].x] + own.y * where.z + own.x;
+// Where a lens's copy of so many tiles holds what one of them is.
+uint2 copyWordAt(uint2 tiles, uint2 tile) {
+    const uint wide = uint(COPY_TILE) * tiles.x + 2u, i = tile.y * tiles.x + tile.x;
+    return uint2(i % wide, uint(COPY_TILE) * tiles.y + 2u + i / wide);
+}
+
+// Where a tile of a picture's parts lies: in which product, and there; or nowhere.
+struct PartTile {
+    bool there;
+    uint product;
+    uint2 own, tiles;  // the place in the part, and how many that has
+    __init(uint partsAt, uint2 parts, int2 tile, uint side) {
+        there = false, product = 0u, own = tiles = uint2(0u);
+        if (any(tile < 0)) return;
+        const uint2 of = uint2(tile) / side;
+        if (any(of >= parts)) return;
+        uint4* part = (uint4*)(g.table + partsAt) + LAYER_PART_WORDS / 4 * (of.y * parts.x + of.x);
+        const uint4 where = part[0];
+        own = uint2(tile) - where.xy, tiles = where.zw, product = part[1].x;
+        there = all(own < where.zw);
+    }
+};
+// A kept picture's tile's word: null where it has none.
+uint* tileWord(uint partsAt, uint2 parts, int2 tile) {
+    const PartTile at = PartTile(partsAt, parts, tile, uint(LAYER_PART));
+    if (!at.there) return nullptr;
+    return (uint*)g.products[at.product] + at.own.y * at.tiles.x + at.own.x;
 }
 
 // A tile's cells around p, for one of many reads of a layer that moves: the plain mean over a square along the cells' axes,
@@ -116,10 +133,11 @@ struct CopyPart {
     uint copy;        // which of the frame's
     float2 size;      // of the part, cells, without those beside it
     float2 in;        // the place in it
+    float2 per;       // one over the texture's size
     bool there;
     // `p`: a place in the copy's cells, from its first part's corner.
     __init(uint4* C, float2 p) {
-        there = false, in = float2(0.0f), size = float2(0.0f), copy = 0u;
+        there = false, in = per = float2(0.0f), size = float2(0.0f), copy = 0u;
         const int2 tile = int2(floor(p * (1.0f / float(COPY_TILE))));
         const uint2 of = uint2(tile) / uint(COPY_PART), parts = C[COPY_FROM / 4].zw;
         if (any(tile < 0) || any(of >= parts)) return;
@@ -129,9 +147,11 @@ struct CopyPart {
         there = true;
         copy = part[1].x;
         size = float2(place.zw * uint(COPY_TILE)), in = p - float2(int2(place.xy) * COPY_TILE);
+        per = float2(1.0f / (size.x + 2.0f), asfloat(part[COPY_HIGH / 4][COPY_HIGH % 4]));
     }
 };
-DescriptorHandle<Texture2D<float4>> cellsOf(CopyPart part) { return nonuniform(((DescriptorHandle<Texture2D<float4>>*)g.cells)[part.copy]); }
+// Neighbouring pixels can lie in different parts. Every read says so itself: a `nonuniform` in here is lost on the way out.
+DescriptorHandle<Texture2D<float4>> cellsOf(CopyPart part) { return ((DescriptorHandle<Texture2D<float4>>*)g.cells)[part.copy]; }
 float2 inCopy(uint4* C, float2 q) {
     const float4 turn = asfloat(C[COPY_TURN / 4]);
     return (turn.xy * q.x + turn.zw * q.y) + asfloat(C[COPY_FROM / 4].xy);
@@ -146,7 +166,7 @@ float4 copyAt(uint4* C, float2 q) {
     float4 v = float4(0.0f);
     [ForceUnroll] for (uint b = 0u; b < 3u; ++b)
         [ForceUnroll] for (uint a = 0u; a < 3u; ++a)  // from the cell before, both ways, as the first is one beside
-            v += (x[a] * y[b]) * cellsOf(part).Load(int3(int2(low) + int2(int(a), int(b)), 0));
+            v += (x[a] * y[b]) * nonuniform(cellsOf(part)).Load(int3(int2(low) + int2(int(a), int(b)), 0));
     return asfloat(C[COPY_PARTS / 4].y) * v;
 }
 // Its mean over a piece of a pixel's way through it, `way` about q, both in the frame's pixels. The card's filter takes it
@@ -158,15 +178,14 @@ float4 copyAlong(uint4* C, float2 q, float2 way) {
     const float2 ahead = len > 1e-4f ? go * (1.0f / len) : float2(1.0f, 0.0f), reach = 0.5f * whole * abs(ahead);
     const CopyPart part = CopyPart(C, p);
     if (part.there && all(part.in >= reach) && all(part.in + reach <= part.size)) {
-        const float2 per = 1.0f / (part.size + 2.0f);
-        return share * cellsOf(part).SampleGrad(g.smooth, (part.in + 1.0f) * per, (whole * ahead) * per, float2(-ahead.y, ahead.x) * per);
+        return share * nonuniform(cellsOf(part)).SampleGrad(g.smooth, (part.in + 1.0f) * part.per, (whole * ahead) * part.per, float2(-ahead.y, ahead.x) * part.per);
     }
     // It goes past the part: by cells.
     const uint many = min(uint(ceil(whole)), 16u);
     float4 sum = float4(0.0f);
     for (uint k = 0u; k < many; ++k) {
         const CopyPart one = CopyPart(C, p + (((float(k) + 0.5f) / float(many) - 0.5f) * whole) * ahead);
-        if (one.there) sum += cellsOf(one).SampleLevel(g.smooth, (one.in + 1.0f) * (1.0f / (one.size + 2.0f)), 0.0f);
+        if (one.there) sum += nonuniform(cellsOf(one)).SampleLevel(g.smooth, (one.in + 1.0f) * one.per, 0.0f);
     }
     return (share / float(many)) * sum;
 }

@@ -79,6 +79,25 @@ TEST_F(World2dGpu, ALampSeventyTimesWhiteKeepsItsLightAndGetsItsRadius) {
   }
 }
 
+// What lies behind a copy's cells (world_layout.h, COPY_WORD_ROWS) reaches no pixel.
+TEST_F(World2dGpu, AFlatColourThroughTheLensIsThatColourInEveryPixel) {
+  for (const auto& [color, bright] : {std::pair{Vec4{.004f, .003f, .005f, 1}, 1.f}, {Vec4{.31f, .57f, .73f, 1}, 1.f}, {Vec4{1, .9f, .8f, 1}, 12.f}, {Vec4{.2f, .7f, .4f, .37f}, 1.f}})
+    for (const bool moves : {false, true}) {
+      auto l = standing(one(box(-19, -12, 19, 12, color)), moves ? pan(14, 3) : std::vector<Affine2d>{kHome}, 20, float(20 * kPx));
+      const auto lit = [&](float blur) {
+        l.blur = blur, l.brightness = bright;
+        return drawn(world({l}, {.3f, .3f, .3f}));
+      };
+      const Picture soft = lit(float(20 * kPx)), sharp = lit(0);
+      const auto want = sharp(kWide / 2, kHigh / 2);
+      double off = 0;
+      for (int y = 0; y < kHigh; ++y)
+        for (int x = 0; x < kWide; ++x)
+          for (std::size_t k = 0; k < 3; ++k) off = std::max(off, std::fabs(double(soft(x, y)[k]) / double(want[k]) - 1));
+      EXPECT_LE(off, 2.01 / 1024) << color[1] << " times " << bright << (moves ? ", moving" : "") << ": two of a half's last places at most";
+    }
+}
+
 TEST_F(World2dGpu, AStraightEdgeOutOfFocusIsTheDiscsPartBeyondIt) {
   for (const double across : {3., 10., 48.}) {
     const Picture p = drawn(world({standing(one(box(-9, -6, 0, 6, {1, 1, 1, 1})), {kHome}, 20, float(across * kPx))}));
