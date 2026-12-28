@@ -41,8 +41,10 @@ struct DrawnSoft::Wanted {
     auto of = std::dynamic_pointer_cast<const LaterCells>(p);
     if (!of) return out;
     const CellsJob& job = of->job;
-    const auto by_kernel = [](const std::vector<Tap>& taps) { return taps.size() == 2 * ir::kSoftTaps + 1; };
-    if (!job.kept || job.points || (job.mean.colour && job.mean.linear) || !by_kernel(job.along) || !by_kernel(job.across)) return out;
+    const auto by_kernel = [](const std::vector<Tap>& taps, bool down) {  // no further than its taps go; none leave the cells as they are
+      return std::ranges::all_of(taps, [&](const Tap& t) { return (down ? t.x : t.y) == 0 && std::abs(down ? t.y : t.x) <= ir::kSoftTaps; });
+    };
+    if (!job.kept || job.points || (job.mean.colour && job.mean.linear) || !by_kernel(job.along, false) || !by_kernel(job.across, true)) return out;
     // What the frame loop alone draws, in textures of its own: who makes the cells refuses it by name.
     if (std::ranges::any_of(job.content->draws, [](const scene::Draw2& d) { return scene::shader_of(d) || (d.picture && d.picture->view); })) return out;
     try {
@@ -104,7 +106,7 @@ std::shared_ptr<DrawnSoft> DrawnSoft::lay_out(std::span<const One> all, const Cp
     } catch (const std::exception&) {
       continue;
     }
-    if (!u || u.paints.places.size() > parts::kMostPlaces) continue;
+    if (!u || u.paints.place_count() > parts::kMostPlaces) continue;
     u.constants[C_CELLS] = 1;
     const uint64_t own = regions::overlay_tiles(job.width, job.height);
     // The node's slots and its product (soft_places in front.cpp), each picture's bytes a multiple of 256.
@@ -113,10 +115,10 @@ std::shared_ptr<DrawnSoft> DrawnSoft::lay_out(std::span<const One> all, const Cp
                                        own * parts::kTileRecord, uint64_t(job.width) * job.height * (job.mean.colour ? 8 : 4), 4 * uint64_t(one.of->words)};
     for (uint64_t& n : lists) n = (n + 255) & ~uint64_t(255);
     if (std::ranges::max(lists) > most) continue;  // by itself, too large for the device's buffers
-    bool room = !fresh && tiles + own <= kMostSoftTiles && places + u.paints.places.size() <= parts::kMostPlaces;
+    bool room = !fresh && tiles + own <= kMostSoftTiles && places + u.paints.place_count() <= parts::kMostPlaces;
     for (size_t k = 0; room && k < lists.size(); ++k) room = bytes[k] + lists[k] <= most;
     if (!room) out->makers_.push_back({{}, reads, 0, {}}), named.emplace_back(), tiles = places = 0, bytes = {}, fresh = false;
-    tiles += own, places += u.paints.places.size();
+    tiles += own, places += u.paints.place_count();
     for (size_t k = 0; k < lists.size(); ++k) bytes[k] += lists[k];
     Maker& by = out->makers_.back();
     picture.first = by.bytes;

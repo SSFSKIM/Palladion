@@ -32,7 +32,7 @@ def test_a_painted_ground_is_where_it_is_drawn() -> None:
 def test_a_ground_in_the_world_is_said_by_its_height() -> None:
     assert P.Ground(below=1.6).below == 1.6 and P.Ground(above=3).below == -3 and P.Ground(below=1.6).level(1).below == pytest.approx(.6)
     P.Ground(below=1.6).wall(-1)
-    with pytest.raises(NotImplementedError, match="light doesn't fall on it yet"):
+    with pytest.raises(NotImplementedError, match="has no place in a flat picture"):
         P.Ground(below=1.6).drawn(0, 0)
     for wrong in (dict(horizon=1), dict(tilt=1), dict(eye=20), dict(above=2), dict(y=-2)):
         with pytest.raises(ValueError, match="don't go together"):
