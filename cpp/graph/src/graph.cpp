@@ -1,3 +1,4 @@
+#include "palladion/graph/probe.h"
 #include "palladion/graph/graph.h"
 
 #include <algorithm>
@@ -287,6 +288,8 @@ NodeRef GraphBuilder::graft(const Graph& g, std::uint32_t node, const std::strin
 BuildResult GraphBuilder::build() const {
   BuildResult result;
   std::vector<GraphError>& errors = result.errors;
+  std::optional<probe::Span> part;
+  part.emplace("g: wiring");
   const auto wiring = [&](std::optional<std::uint32_t> at, const std::string& port, std::string m) {
     GraphError e{"wiring", at, {}, {}, port, std::move(m)};
     if (at) {
@@ -369,6 +372,7 @@ BuildResult GraphBuilder::build() const {
     else if (added_[r.node].frame != 0) wiring(r.node, {}, "a root on a node of another frame");
     else if (added_[r.node].context != 0) wiring(r.node, {}, "a root on a node of another context");
   if (!errors.empty()) return result;
+  part.reset(), part.emplace("g: cycles");
 
   // T10, over the places of each context: every node of one place is one vertex (a node of another frame is the same node when it comes
   // from the same place), a node with no place a vertex of its own; an edge for each input of this frame, and for each
@@ -438,6 +442,7 @@ BuildResult GraphBuilder::build() const {
       if (state[v] == 0) visit(v);
   }
 
+  part.reset(), part.emplace("g: rules");
   // Per node, in order: the parameters (T12), the type, the rules on its inputs and output, the identity (T9).
   Graph g;
   std::vector<std::uint32_t> alias(added_.size());  // added index -> the added node it became
@@ -591,6 +596,7 @@ BuildResult GraphBuilder::build() const {
     }
   }
 
+  part.reset(), part.emplace("g: outputs");
   // T8: an Output root is an output-encode node with no other above it, and nothing reads an encode.
   {
     std::vector<std::vector<std::uint32_t>> consumers(added_.size());
@@ -634,6 +640,7 @@ BuildResult GraphBuilder::build() const {
   }
   if (!errors.empty()) return result;
 
+  part.reset(), part.emplace("g: nodes");
   // The graph: present nodes in order, inputs through aliases, each hashed; a node equal to an earlier one is that one.
   std::vector<std::uint32_t> index(added_.size(), 0);  // added node -> graph node, for present nodes
   std::map<ir::Hash, std::uint32_t> by_hash;
@@ -665,7 +672,7 @@ BuildResult GraphBuilder::build() const {
       }
       n.inputs.push_back(std::move(resolved));
     }
-    n.hash = hash_node(n, g.nodes_, nullptr);
+    { const probe::Span h("g: hash"); n.hash = hash_node(n, g.nodes_, nullptr); }
     if (auto it = by_hash.find(n.hash); it != by_hash.end()) {
       // One node: it holds the frame nearest the host (then the earlier one, then the lowest context), and its place is
       // read if either's is. The two go together: data of another pair might not be there.
@@ -683,6 +690,7 @@ BuildResult GraphBuilder::build() const {
     by_hash.emplace(n.hash, index[i]);
     g.nodes_.push_back(std::move(n));
   }
+  part.reset(), part.emplace("g: order");
   scene::Encoder order("palladion.graph.order.v1");
   for (const Node& n : g.nodes_) encode_order(order, n);
   g.alias_.resize(added_.size());
@@ -702,6 +710,7 @@ BuildResult GraphBuilder::build() const {
       if (g.nodes_[i].context) order.u32(i).u32(g.nodes_[i].context);
   }
   g.order_key_ = order.done();
+  part.reset(), part.emplace("g: roots");
   // The roots hang off the picture, so that the frame key (the picture's hash) covers every byte a root can carry: the
   // picture is display-linear per pixel; an output root is on a node of an output kind (stage 7, an output encode)
   // whose only input is the picture; a cache write is on such a node whose kind declares the frame cache's layout
