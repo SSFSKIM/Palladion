@@ -297,6 +297,8 @@ class Figure(Hands, Posable, SpaceHandle):
         self._steps, self._walks = {}, []  # what its walks say of its body, by its name, and they (`walking.py`)
         self.loose = {n: how for n, (_, _, how) in F.swinging.items()} | self._springs(loose)
         self._swings = {(n, i, k): self._own(ValueTracker(0.0)) for n, how in self.loose.items() if how is not None for i in range(F.swinging[n][0]) for k in range(4)}
+        if any(v and self._has_tears(c) for c, v in F.stands.items()):
+            self._weeps()
         for bone, things in getattr(F.file, "parts", {}).items():
             self._part(bone, still="built").add(*things)
         if "glint" in F.card.eyes:  # at hand when the scene is compiled
@@ -478,6 +480,9 @@ class Figure(Hands, Posable, SpaceHandle):
         for part in new._parts.values():
             if part.node.parent is None:
                 new.node.add(part.node)
+        if tears.NAME in self.meshes and not any(c.key == tears.NAME for c in new.node.children):  # and so the skin of its tears
+            new.meshes, new._drawn = [n for n in self.meshes if n != tears.NAME], list(new._drawn)
+            new._weeps()
 
     def _copied(self) -> None:
         super()._copied()
@@ -684,9 +689,16 @@ class Figure(Hands, Posable, SpaceHandle):
         if control == breath.RATE and it._clock is None:
             it._clock = it._own(ValueTracker(0.0))
             it._clock.node._called = repr(it), "the seconds of its breath"
-        if control in _TEARS and tears.NAME not in it.meshes:
+        if tears.NAME not in it.meshes and self._has_tears(control):
             it._weeps()
         return super()._value(control)
+
+    def _has_tears(self, control) -> bool:
+        """Whether a control is of its tears, or a shape of a feature in which there are some."""
+        name, what = control
+        part = name.split(" ")[-1]
+        says = self._controls.shapes.get(part if part == "mouth" else part.rstrip("s") + "s", {}).get(what[1], ()) if isinstance(what, tuple) and what[0] == "drawing" else ()
+        return control in _TEARS or any(k.startswith("tears") for k in says)
 
     def _weeps(self) -> None:
         """Puts the skin of its tears among what is drawn of it (`tears.py`), from the first time that they are spoken of."""
@@ -1184,6 +1196,37 @@ class Figure(Hands, Posable, SpaceHandle):
                 out.append((m, those))
         return out
 
+    def _who_stands_about(self, near, reach: float, goals) -> list:
+        """The other figures within `reach` of some places that may be in an arm's way, `(the figure, the boxes round its trunk and its head)`, as they are at this line of the script; not one that a hand is told to go to, nor one it is
+        joined with."""
+        def there(f):
+            F, S, (A, b), out = f.plain, f._state_now(), f._stands_at(), []
+            size = float(np.linalg.norm(A[:, 0]))
+            ways = lambda bone: A @ S.matrix(bone)[0, :3, :3] @ np.asarray(F.rig.bones[bone]["rest"], float)[:3, :3].T / size  # noqa: E731
+            if balls := F.trunk[:-2]:
+                W = ways(F.card.body["chest"])
+                p = np.array([A @ np.asarray(F._goes(S, bone, at)[0], float) + b for bone, at, _ in balls]) @ W
+                half = .85 * size * np.array([r for *_, r in balls])[:, None]  # a body is round
+                low, high = (p - half).min(0), (p + half).max(0)
+                out.append((W @ ((low + high) / 2), W, (high - low) / 2))
+            if F._room is not None:
+                bone, middle, half = F._room
+                out.append((A @ np.asarray(F._goes(S, bone, middle)[0], float) + b, ways(bone), .85 * size * np.asarray(half, float)))
+            return out
+
+        of = lambda at: [f for f, *_ in at.joined.ends] if isinstance(at, Meets) else [at.of if isinstance(at.of, Figure) else at.of.figure if isinstance(at.of, Part) else None] if isinstance(at, Follows) else []  # noqa: E731
+        told = {self._itself._me, *(f._itself._me for g in goals for f in of(g.at) if f is not None)}
+        A, b = self._stands_at()
+        body = np.array([A @ np.asarray(self.plain.rig.bones[self.plain.card.body[k]]["rest"], float)[:3, 3] + b for k in ("hips", "chest") if isinstance(self.plain.card.body.get(k), str)]).reshape(-1, 3)
+        out = []
+        for h in on_stage(self._itself.node):
+            for f in h.get_family():
+                if isinstance(f, Figure) and f._me not in told and np.linalg.norm(f._stands_at()[1] - near, axis=1).min() < 3 * reach:
+                    those = [box for box in once((id(f), "body"), functools.partial(there, f)) if clear.depth(near, box, reach)[0].max() > 0 and not (len(body) and (clear.depth(body, box)[0] > 0).any())]
+                    if those:
+                        out.append((f, those))
+        return out
+
     def _hand_long(self) -> float:
         """How long a hand of it is in the scene, to its knuckles."""
         A, _ = self._stands_at()
@@ -1194,12 +1237,13 @@ class Figure(Hands, Posable, SpaceHandle):
         body = self.plain.card.body
         return {"arm", "hand", "chest"} <= set(body) and bool({"forearm", "elbow"} & set(body)) and any(self.plain.hand(h.split(" ")[0]) is not None for h in self._controls.hands)
 
-    def _arms_reach(self, ends: float) -> list:
-        """What stands about it at some time until a second, as far as its arms reach."""
+    def _arms_reach(self, ends: float, goals=()) -> list:
+        """What stands about it at some time until a second, and who, as far as its arms reach that are told to go to some `goals`."""
         F, size = self.plain, float(np.linalg.norm(self._stands_at()[0][:, 0]))
         chest = np.asarray(F.rig.bones[F.card.body["chest"]]["rest"], float)[:3, 3]
         near = np.array([A @ chest + b for A, b in (self._stands_then(u) for u in np.linspace(0.0, ends, max(int(2 * ends), 1) + 1))])
-        return self._stands_about(near, 1.6 * size * sum(F._arm_long("left")))
+        reach = size * sum(F._arm_long("left"))
+        return self._stands_about(near, 1.6 * reach) + self._who_stands_about(near, 1.3 * reach, goals)
 
     def _arms_clear(self, plain, start, through, late, begins, when=None) -> "_Clears | None":
         """What has the arms of an act go round what stands about its figure and not through that; None where there is nothing, or as long as nobody knows when it is played."""
@@ -1207,7 +1251,7 @@ class Figure(Hands, Posable, SpaceHandle):
             return None
         ends = max(plain) + .5
         carried = {i for _, _, what in self._all_takes if what is not None for i in _both_ids(what.of)}  # goes with them
-        about = [(m, box) for m, its in self._arms_reach(ends) if id(m) not in carried for box in its]
+        about = [(m, box) for m, its in self._arms_reach(ends, _goals([c for says in (start, *plain.values()) for c in says])) if id(m) not in carried for box in its]
         return _Clears(self, plain, start, through, late, begins, about, ends) if about else None
 
     def _elbow_out(self, hand: str, S, way) -> dict:

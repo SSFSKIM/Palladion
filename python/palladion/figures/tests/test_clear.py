@@ -9,7 +9,7 @@ import pytest
 
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
-from palladion.figures import clear, skin
+from palladion.figures import clear, skin, stage
 from palladion.rig.tests.test_figure import values
 
 from .test_stage import spots
@@ -69,7 +69,7 @@ def test_what_is_bent_is_several_boxes():
     assert np.isclose(area(below) + area(above), area(whole))
 
 
-def test_of_copies_those_that_are_near_are_there():
+def test_of_copies_those_that_are_near_are_there(monkeypatch):
     P.Scene(fps=FPS)
     posts = P.Copies(P.Box(.1, .1, 1.0), P.Rows(place=[(x, 0, .5) for x in range(200)], size=[1.0 + (x == 7) for x in range(200)])).shift((0, 2, 0))
     tris = skin.of(posts)
@@ -77,6 +77,10 @@ def test_of_copies_those_that_are_near_are_there():
     near = clear.Solid(tris, np.eye(3)).near(np.array([(100, 1.5, 1)]), .8, .3)
     assert len(near) == 1 and np.allclose(near[0][0][0], (100, 2, .5)) and not clear.Solid(tris, np.eye(3)).near(np.array([(100.5, 1, 1)]), .5, .3)
     assert skin.of(P.Copies(P.Sphere(), P.Rows(late=[0.0, 1.0], place=lambda r: (P.expr.time() + r.late, 0, 0)))) is None  # flakes that fall, no ball of a metre where nothing is
+    beside = P.Group(P.Box(1, 1, 1), P.Copies(P.Sphere(), P.Rows(late=[0.0, 1.0], place=lambda r: (P.expr.time() + r.late, 0, 0))))
+    assert len(skin.of(beside)) == 12
+    monkeypatch.setattr(skin, "COPIES", 200 * 12 + 100)  # of all that is copied together
+    assert len(skin.of(posts)) == 200 * 12 and skin.of(P.Copies([P.Group(P.Box(.1, .1, 1), P.Box(.2, .2, .2))], P.Rows(place=[(x, 0, .5) for x in range(200)]))) is None
 
 
 def test_an_elbow_goes_round_only_as_far_as_it_has_to():
@@ -115,6 +119,18 @@ def test_nothing_that_it_is_in_and_nothing_small_is_in_its_way(file):  # noqa: F
     assert [m for m, _ in about] == [table]
     girl.keep_off(cup)
     assert [m for m, _ in girl._stands_about(np.array([(0, 0, 1.2)]), 1.0)] == [cup, table]
+
+
+def test_other_figures_are_in_its_way_but_not_one_whom_it_touches(file):  # noqa: F811
+    s, girl, boy, far = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0).shift((.55, -.1, 0)), P.Figure(file, alive=0).shift((4, 0, 0))
+    s.add(girl, boy, far)
+    boy.plain.__dict__["_room"] = girl.plain.__dict__["_room"] = "head", np.array((0, -.02, 1.55)), np.array((.09, .11, .13))
+    boy.plain.__dict__["trunk"] = [("hips", np.array((0, 0, .95)), .12), ("chest", np.array((0, 0, 1.2)), .13), ("chest", np.zeros(3), .1), ("chest", np.zeros(3), .1)]
+    chest = np.array([(0, 0, 1.2)])
+    (who, (trunk, head)), = girl._who_stands_about(chest, .7, [])
+    assert who is boy and np.allclose(trunk[0], (.55, -.1, 1.08), atol=.02) and abs(head[0][0] - .55) < .01
+    assert not girl._who_stands_about(chest, .7, [stage.Goal(boy["left hand"])])  # whom one embraces one goes to
+    assert not girl._who_stands_about(chest, .2, [])
 
 
 def test_a_hand_told_to_be_in_a_wall_is_said(file):  # noqa: F811

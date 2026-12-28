@@ -6,6 +6,7 @@ of it by itself, so that a cup with its handle, or dough with its icing, is all 
 from __future__ import annotations
 
 import copy
+import math
 
 import numpy as np
 
@@ -403,12 +404,11 @@ def of_one(h, seen=None, threads=False) -> np.ndarray | None:
     from palladion.core.tables import Copies
     from palladion.mobject.membership import scene_affine
     from palladion.rig.reads import now
-
     from palladion.three_d.copies import stand
 
     from .made import _nodes, _placed, _threads, _world
 
-    seen, got = set() if seen is None else seen, []
+    seen, got, copies = set() if seen is None else seen, [], {}
     if h.node is not None and _in_copies(h.node, None):
         return None  # it is drawn where its copies are, which are of what copies it
     try:
@@ -416,13 +416,20 @@ def of_one(h, seen=None, threads=False) -> np.ndarray | None:
             if isinstance(n, Surface) and id(n) not in seen:
                 seen.add(id(n))
                 copied = _in_copies(n, h.node)
+                try:  # copies that go by the time are nowhere, and what stands beside them is where it is
+                    stands = [stand(node, node.children.index(child) if len(node.children) > 1 else None) for node, child in copied]
+                except TypeError:
+                    continue
                 P, _, tris, _ = _placed(n, copied[0][1] if copied else h.node)
-                many = P[tris]
-                for k, (node, child) in enumerate(copied):
-                    M, at = stand(node, node.children.index(child) if len(node.children) > 1 else None)
-                    if len(M) * len(many) > COPIES:
-                        many = many[:0]
-                        break
+                if copied:
+                    copies.setdefault(id(copied[-1][0]), []).append((P[tris], copied, stands))
+                else:
+                    got.append(P[tris])
+        for those in copies.values():
+            if sum(len(many) * math.prod(len(M) for M, _ in stands) for many, _, stands in those) > COPIES:
+                continue
+            for many, copied, stands in those:
+                for k, ((node, _), (M, at)) in enumerate(zip(copied, stands)):
                     many = (np.einsum("nij,tkj->ntki", M, many) + at[:, None, None]).reshape(-1, 3, 3)
                     A = _world(node, copied[k + 1][1] if k + 1 < len(copied) else h.node)
                     many = many @ A[:3, :3].T + A[:3, 3]

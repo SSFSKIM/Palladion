@@ -37,6 +37,7 @@ class Face:
         self.points = _own(m, m.points)
         start = numpy.cumsum(m.face_sizes) - m.face_sizes
         self.tris = m.corners[numpy.concatenate([numpy.stack([f := start[m.face_sizes > i + 1], f + i, f + i + 1], 1) for i in range(1, int(m.face_sizes.max()) - 1)])]
+        self.tris = self.tris[~m.hidden[self.tris].any(1)]
         T = self.points[self.tris]
         n = numpy.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
         size = numpy.linalg.norm(n, axis=1)
@@ -133,7 +134,7 @@ def face_of(figure) -> str | None:
                 for dx, dz in ((-.3, -1.3), (.3, -1.3), (0, -1.7), (0, 1.6)):
                     if (got := f.at(eye[0] + dx * size, eye[2] + dz * size)) is not None:
                         hits.setdefault((side, dx, dz), []).append((got[2][1], n))
-    first = [min(v)[1] for v in hits.values()]
+    first = sorted(min(v)[1] for v in hits.values())
     return max(first, key=first.count) if first else None
 
 

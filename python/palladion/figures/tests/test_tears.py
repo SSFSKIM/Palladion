@@ -65,6 +65,26 @@ def test_a_figure_gets_them_as_they_are_spoken_of():
     assert her.meshes.count(tears.NAME) == 1 and her.get_pose()["face", ("number", "tearsRight")] == pytest.approx(.8)
 
 
+def test_a_copy_and_a_shape_and_a_stance_have_them_too():
+    s = P.Scene(fps=20)
+    her = _head()
+    s.add(her)
+    s.play(her.animate(run_time=.5).shift((.5, 0, 0)))
+    s.play(P.Act(her, {.5: {"tears": 1}}))
+    twin = her.copy()
+    s.add(twin.shift((1, 0, 0)))
+    drawn = [c.key for c in twin.node.children].count(tears.NAME)
+    assert drawn == 1 and twin.meshes.count(tears.NAME) == 1 and [c.key for c in her.node.children].count(tears.NAME) == 1
+    assert next(c for c in twin.node.children if c.key == tears.NAME).bent.rig is twin.rig
+    s.play(P.Act(twin, {.5: {"tears": 2}}))
+    assert tears.NAME in _head("sad", stands={"tears": .6}).meshes
+    his = _head("sobs", shapes={"eyes": {"cry": {"tears": .6}}})
+    s.add(his)
+    assert tears.NAME not in his.meshes
+    his.set_pose({"eyes": "cry"})
+    assert tears.NAME in his.meshes
+
+
 def test_a_figure_without_a_face_says_so():
     s = P.Scene(fps=20)
     post = P.Figure.made("post", {"post": (0, 0, 0)}, parts={"post": P.Box(.1, .1, 1)})
