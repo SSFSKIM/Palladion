@@ -361,3 +361,33 @@ So the distance between formula and triangle explains a quarter of the streaks o
 **Open: copies.** A thing drawn for each row of a table is drawn in all of its triangles, however small a copy is in the picture: a copied `P.Sphere` in those that its rule of sides gives it, a copied formula surface in those of its grid (one cut would be too coarse for the copy that stands nearest). For thousands of small copies that is most of what the raster does. *What it would take:* the thing in a few sizes of triangle, each with half the sides of the last (a formula over a coarser grid of its own, a solid by its rule of sides), made once; for each row, where the card works out its place, the size whose sides are within a quarter of a pixel from there; a list of rows and a drawing order for each size in place of the one there is; and for rays one structure for each size, of which a copy names its own. A row that crosses from one size to the next jumps by less than half a pixel, which has to be looked at in motion. What a pixel says of its triangle (`TriangleIds`) counts a draw's triangles times its rows and would count each size by itself.
 
 **Open: formulas that read fields** keep a grid of 129 x 129 because the bound has no rule for such a read. A given field's numbers lie on the processor with their range and slopes by blocks (`eval::GridField::over`), so a rule is possible; one that the card makes has none.
+
+## Where it stands, and what is open
+
+2026-12-28. `resolution="auto"` and `"fast"` are built for bounded and closed ranges, in motion and at rest, and stand for the 55th landing. The items below are open. None is begun; gains that are not measured are marked so.
+
+**What was asked of the faces** (by the project's advisor), and where each stands for a surface that is cut by the picture:
+
+| | | Known from |
+|---|---|---|
+| 1. A straight edge is at most about 1/4 px off the formula | Met on smooth bodies: sphere .25 at most, torus .23, sheet .24. **Not met** where the smallest cell of 4 px holds: 99.9 % under .32 (wind sea), .57 (storm), .98 (crease); at most .48, .82, 1.92 | Measured at 1080p, "Steps 2 and 3" |
+| 2. The number follows from formula, moment, camera and size alone | Met, with two additions: at rest the cameras of a fixed block of up to 24 frames count together, and the smallest cell is 4 or 8 px by the preset, the formula's length and `"fast"` | Code; the same bytes in another order of frames and from another process |
+| 3. No crack between parts of different fineness | Met | 35,389 edges compared to the bit; on the card every side of ten surfaces has its other |
+| 4. A place keeps its u, v and values, and no jump is seen when the number changes | Met: points slide on the surface and the formula is asked where they stand | Six films, no frame over 5 % off its neighbours, 3 % at blocks' borders. Not looked at for a surface that changes between patches and its grid (below) |
+| 5. Blur asks once, at the middle of the shutter | Met | Code (`middle`, `chooser.cpp`); storm, wind sea and bodies looked at with eight steps |
+| 6. What throws a visible shadow edge is no coarser than what is seen | Met inside the picture: raster and rays have one skin. **Not** for what throws a shadow from outside the picture: there cells grow up to 16 times over 20 degrees. Nor does anything count how much a low lamp enlarges a shadow | Code (`grid.cpp`, `outside`); no such shadow was looked for in a picture |
+| 7. A stated `resolution=` stays | Met | 13 films with stated grids are the same bytes as the base |
+
+Of the scenes it is to be judged by: `mends` reads a field and keeps an even grid of 129 x 129, so it gains nothing yet beyond that. A ripple with a slow push in was drawn (step 4). A plane has one patch of 512 triangles, where two would do.
+
+**Open, in the order they were planned.** The notes of `c12/n6-faces` (2c40952ae9, `2026-12-28-faces-of-a-surface-notes.md`) have the places in the code for most.
+
+1. *The default.* An author who writes no number gets 32 x 32 (`python/palladion/three_d/surface.py`). By hand, the ring of `mends` is then 6 to 12 px off at 1080p. Against 32 x 32 no picture was compared. First the readers of the grid without a cap need a bound of their own, or they go from 33 x 33 to 129 x 129 samples: cut faces (`cpp/render/cuts/src/in_frame.cpp`), points for bakes (`cpp/eval/src/surface_points.cpp`), places in a body for its shader (`cpp/eval/src/body_places.cpp`).
+2. *Surfaces that read a given field.* They keep 129 x 129 (`asked`, `cpp/render/patches/src/chooser.cpp`, `texture_count`). `eval::GridField::over` has a given field's range and slopes over a box; `cpp/eval/src/misses.cpp` has to know the field again where the kernel has taken it apart (`kFetch`). Expected: `mends` within the bound of point 1 above, and a sea from tables gets as many samples as the picture asks. How samples are read between (`curve`, `straight`, `nearest`) is being built on `c12/n4-samples-between`; the bound has to cover the curve's overshoot, .074 of a sudden step.
+3. *One choice for a whole clip.* `asked` is answered for each frame. By the code, a surface with an alpha image would change between patches and grid at the first frame of its fade, and one whose formula reads a value that isn't finite in some frame would at that frame. Nobody has seen it. Two tests were planned, one for each.
+4. *Copied formula surfaces* keep their grid (**Open: copies** above). The form of each copy is to be chosen by the same number as copied meshes' forms (`c5/copies-own-forms`). That was to be agreed before it is built.
+5. *The join with the smaller sheet* (`c5/sheet-moments`: a formula surface's triangles once for all moments; `c5/copies-at-two`: `csCopies`). It meets patches in `cpp/render/exprnodes/include/palladion/render/exprnodes/layout.h` and in every reader of `shares_words()`, `side_corners()` and `rest_words()`. A patch surface stores 32 bytes and a flag for a sample and 24 bytes of corner numbers for a cell, at every moment.
+6. *By a table, later:* a plane as one cell (`Misses::steps()` is 0); a level for u and one for v, for tubes and rolled sheets; the 1 ms of a thread that a small body's table takes, which a film with a hundred of them would pay for each. No gain measured.
+7. *Not this branch's, seen on the way:* the streaks near a rough surface (above, handed to who works on the rays), the gold ball's rim in mirrors, the dots along the outline of a grid far finer than the pixels.
+
+Not known: the time and the picture on a Mac.
