@@ -7,10 +7,10 @@
 //
 // Where the path has come by a wide way, the small bright spot of a lamp on something polished is met by few rays, each a dot in the
 // picture. So its gloss is there no narrower than `least`, and gives as much light as its own. What that costs is the edge of what a
-// polished thing throws on a matte one: a caustic is blurred by about that angle. The more rays share a place the less.
+// polished thing throws on a matte one: a caustic is blurred by about that angle.
 #pragma once
 
-float leastFor(uint rays) { return .4 * sqrt(min(sqrt(64.0 / float(max(rays, 1u))), 1.0)); }
+float leastFor(uint rays) { return .4 * sqrt(min(sqrt(1024.0 / float(max(rays, 1u))), 1.0)); }  // from a thousand on less and less
 
 // Of what lights a thing, one lamp drawn by how much it gives, and whether that arrives.
 float3 lampsLeaving(Met m, Lobe lobe, uint draw, float least, uint moment, inout Numbers u) {
