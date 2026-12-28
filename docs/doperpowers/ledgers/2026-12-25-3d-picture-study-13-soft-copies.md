@@ -188,7 +188,7 @@ So copies longer than 16 px whose depth isn't one all over are cut along one gri
 
 The bay is no faster yet, and leaves, bay and smoke are far from the study's 2.9, 3.0 and 0.7 ms for the copies alone. Which pass takes it isn't measured yet.
 
-## The head for the 55th (2026-12-29)
+## The first head, for the 56th (2026-12-29)
 
 Branch `c12/soft-copies`, on `c12/one-view-54` (c663ad622d), both on `c1/55-next` (e7b7a616a6). What the two sections above say of the engine's copies is of the 26th; this is what stands now.
 
@@ -231,7 +231,14 @@ Of the 4K frames the card works 16.9 ms on the cards' (3.8 on the copies themsel
 
 **Checked.** @@CHECKED@@ An independent review of the whole head returned ten findings, all mended; one more came out of its test: a frame with leaves and a drawing with a line round it was refused, since one view has its cards from their paths; it now keeps its two views. **Nobody ran it on a Mac.** The copies are registered for Vulkan alone, but `finish_light.slang` and `placed.slang` changed, which Metal compiles too.
 
-## Next: copies that an author's shader paints (stopped 2026-12-28 with the owner's pause)
+**Next, after the pause, in this order**
+
+1. *Merge it with the 55th*, together with `c12/one-view-54`, as one piece of work. The 55th's trial (`c1/55-trial` a0e78876c3) meets the two branches in 52 files, 37 of them one view's; most of it comes from C5's `c5/copies-on-row` (75d7e161db), where two views draw a moving copy between two moments and blur it by its own motion.
+2. *Measure against that first.* The times above are against eight steps, which the 55th no longer takes for many moving copies. Two views still keep only what is nearest, so many see-through copies one over another are where this head should stay ahead; for opaque cards it is open. If two views are as fast and as near there, `engine.crowd.cards` can go, and most of what the merge meets with it.
+3. *One run on a Mac* (below), then the offer.
+4. The raster of cards of a few pixels, if 400,000 of them are wanted.
+
+## Copies that an author's shader paints (stopped 2026-12-28 with the owner's pause)
 
 Branch `c12/painted-copies` (b62acd6174, on `c12/soft-copies`). **It is written and wired, and has never been built as it stands.** C5's bay is what it is for: of its 376 ms a frame at eight steps, 205 are the strokes' shader, asked anew at every step for every fragment (`c12/n6-marks-once`, plan M16).
 
