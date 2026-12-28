@@ -163,7 +163,8 @@ def _shape(rows, order, axes, normal):
         side = X.where(_dot(n, normal) < 0, -1., 1.)
         normal = _column(rows, "_lay normal", tuple(side * v for v in n))
     across = S._unit(_cross(local, rows._read("its way")), (0., 1., 0.))
-    basis = _chart(normal, axes)
+    aligned = not smooth and rows._up is None and "turn" not in rows._stated
+    basis = axes[:2] if aligned else _chart(normal, axes)
     a, b, c, d = _inverse(S._linear(A, _cross(across, local)), S._linear(A, across), *basis)
     xx, xy, yy = rows._read("_lay curvature")
     h = _dot(normal, S._linear(A, local))
@@ -171,7 +172,7 @@ def _shape(rows, order, axes, normal):
     def form(i, j, k, l):
         return h * (i*k*xx + (i*l + j*k)*xy + j*l*yy)
 
-    return _column(rows, "_lay bend", (form(a, c, a, c), form(a, c, b, d), form(b, d, b, d))), (*basis, normal)
+    return _column(rows, "_lay bend", (form(a, c, a, c), form(a, c, b, d), form(b, d, b, d))), None if aligned else (*basis, normal)
 
 
 def _arc(shape, x, y, height, offset):
@@ -248,14 +249,18 @@ def laid(row, x, y, z):
         off = tuple(a - b for a, b in zip(rows._read("place on it"), rows._own()[0], strict=True))
         offset, = _column(rows, "_lay offset", (_dot(off, normal),))
     order = [k for k, p in enumerate(rows._parts) if not p.formula]
+    def back(delta):
+        return tuple(_dot(axis, delta) for axis in axes)
+
     if order:
         shape, basis = _shape(rows, order, axes, normal)
         step = _arc(shape, x, y, z + offset, offset)
-        mesh = tuple(_dot(c, step) for c in zip(*basis, strict=True))
-    options = [_formula(rows, k, p, axes, normal, x, y, z + offset, offset) if p.formula else mesh for k, p in enumerate(rows._parts)]
+        # Ordinarily the arc already lies in the copy's axes: no need to rotate it out and back per point.
+        mesh = step if basis is None else back(tuple(_dot(c, step) for c in zip(*basis, strict=True)))
+    options = [back(_formula(rows, k, p, axes, normal, x, y, z + offset, offset)) if p.formula else mesh for k, p in enumerate(rows._parts)]
     of = rows.table.cell("its part") if len(options) > 1 else None
     move = tuple(S._chosen(of, list(c)) for c in zip(*options, strict=True))
-    out = tuple(_dot(axis, move) / X.where(abs(s) > 0, s, 1.) for axis, s in zip(axes, size, strict=True))
+    out = tuple(v / X.where(abs(s) > 0, s, 1.) for v, s in zip(move, size, strict=True))
     if row._at is not None:
         def read(e):
             if e.op == X.Op.Column and not e.args and e.owner.table is rows.table:
