@@ -273,9 +273,13 @@ std::vector<Shot> shots() {
   // Light in the air behind a pane that is lit itself, and a cloud behind one.
   Box lit = kPane;
   lit.sends = true, lit.colour = {.3f, .4f, .45f}, lit.alpha = .25f;
-  out.push_back({"a bright beam behind a lit pane, the camera goes by", all(kRoom, std::vector{lit}), {{density(Kind::Cone, false, kScene, {8, 7, 5}, .5f, {.05f, 0}), [](double) { return down({.3, 4, 1.6}, {1.6, 1.6, 8}, .2); }}}, 0, {.4, 0, 0}});
+  const Mist beam{density(Kind::Cone, false, kScene, {8, 7, 5}, .5f, {.05f, 0}), [](double) { return down({.3, 4, 1.6}, {1.6, 1.6, 8}, .2); }};
+  out.push_back({"a bright beam behind a lit pane, the camera goes by", all(kRoom, std::vector{lit}), {beam}, 0, {.4, 0, 0}});
   out.push_back({"a cloud behind a pane, the camera goes by", all(kRoom, std::vector{kPane}), {cloud({.9f, .92f, .95f}, .9f, {{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}}, still({0, .2, 0}))}, 0, {.3, 0, 0}});
   out.push_back({"light between two walls of one colour", all({kFar}, posts(0)), {ball(false, kScene, {.5f, .6f, .9f}, 1, 1.6, goes({-.5, .2, -3}, {.4, 0, 0}))}});
+  // Mist that is shown as it is among that light: the light stays light, and the pane lies over light.
+  const Mist shown{density(Kind::Haze, true, kShown, {.3f, .35f, .42f}, .03f), [](double) { return scene::Pose{}; }};
+  out.push_back({"that beam behind that pane, in shown mist", all(kRoom, std::vector{lit}), {beam, shown}, 0, {.4, 0, 0}});
   return out;
 }
 

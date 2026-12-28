@@ -657,9 +657,10 @@ AirOnShown airOnShown(AirHead* air, AirSum a) {
     o.light = airMeets(air->look, a.light + a.adds, a.weight, a.open), o.plain = a.plain, o.hides = a.hides, o.left = a.left;
     return o;
 }
-// Whether light of both kinds lies before a lit solid, or shown light that takes more of one colour than of another: neither
-// can be said by one share of the pixel, and the solid is then a colour as it is shown.
+// Whether shown light lies over light of the other kind that the air sends before a lit solid, or takes more of one colour than of another:
+// neither can be said by one share of the pixel, and the solid is then a colour as it is shown. Shown mist alone leaves light what it is: its C says how it meets that.
 bool airMixes(AirSum a) {
+    if (all(a.hides == 1.0)) return false;
     return 1.0 - a.left - a.weight > 1e-3 && any(a.light + a.adds > 0.0) || max(a.hides.x, max(a.hides.y, a.hides.z)) - min(a.hides.x, min(a.hides.y, a.hides.z)) > 1e-3;
 }
 // How the air's light meets what is shown before a solid of so much light; or, not `lit`, before what is shown as it is.
