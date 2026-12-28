@@ -140,7 +140,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
         return p;
       }
       case Search: {
-        auto p = lists({product(ViewLists, Read, cs), product(ViewKinds, ReadWrite, cs), product(ViewQueue, Read, indirect)}, a.layers(), 1'000'000);
+        auto p = lists({product(ViewLists, Read, cs), product(ViewKinds, ReadWrite, cs), product(ViewQueue, Read, indirect)}, a.layers() + a.glass, 1'000'000);  // and what parts
         for (U k : {ViewNear, ViewMotion}) p.uses.push_back(product(k, Read, cs)), p.uses.push_back({first(k), Read, cs});
         return p;
       }
