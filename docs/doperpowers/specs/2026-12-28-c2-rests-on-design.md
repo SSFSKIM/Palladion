@@ -39,7 +39,7 @@ Everything is a formula of the frame, without memory, but what `moves`, whose wa
 
 - On every frame with the contact whole, skin and face are within a pixel at 1080p; the feet stay; nothing jumps as it comes, slides or goes.
 - A film that says no `against` has the bytes it had.
-- It costs less than .1 ms of a frame for each contact.
+- It costs less than .1 ms of a frame for each contact. **Not met**: 2 ms (2026-12-28, eight figures by `pld-scene cost`, 19.3 ms of values against 2.9 without a contact).
 - Films to look at: a shoulder pushes a door open; a back slides down a wall until she sits; one sleeps against another whose chest breathes; the night porter's cheek on the crate and his back that pushes it. In light as well as flat: where two drawings lie on each other the lamp on each stays its own, and it needed no hint of the contact so far.
 
 ## Where it ends
@@ -54,18 +54,21 @@ Everything is a formula of the frame, without memory, but what `moves`, whose wa
 
 Work stands still from 2026-12-28 at the owner's word. Each item has its first step, so that it can be taken up from here.
 
-1. **`lands` for a figure drawn from several sides** (his keys lie on the stone while he does). `Rig.lands` and `Stages.drawn` refuse it, since a chain swings in the plane in which the figure is posed and lies on things
+1. **What a contact costs**, twenty times too much. Some 30,000 expressions a contact, most of them the two dozen places of every skin, placed anew in each of the three looks. *First step:* a part that a joint carries whole
+   needs no places: how far it goes each way, and where that is, is a table over the way (its support and the slope of it), one look-up in the joint's own turn, as `Round` is one over a head's turn. A part that bends by one joint
+   takes a second row for that bend. `_touch`, `_clears` and `between` ask nothing else of a skin.
+2. **`lands` for a figure drawn from several sides** (his keys lie on the stone while he does). `Rig.lands` and `Stages.drawn` refuse it, since a chain swings in the plane in which the figure is posed and lies on things
    where it is seen. *First step:* in `Rig._write_out`, where the `hung` chains get their steps, give `steps_of` the stage and the linear part of the picture in place of the figure's: about the seen place of the joint
    the chain hangs from, x of the posed plane times `aside` (not nearer to 0 than `SIDEWAYS`, with its sign), the tilt with that sign too. Then drop both refusals. The test: the same strap over the same box, seen from the
    right and from the left, is its mirror picture.
-2. **Faces that aren't straight**: a round thing, a cushion, a hill; today it is refused with the reason. *First step:* `face_of` gives, for a bent outline, places with their ways out, and `_deepest` asks each skin place for its own
+3. **Faces that aren't straight**: a round thing, a cushion, a hill; today it is refused with the reason. *First step:* `face_of` gives, for a bent outline, places with their ways out, and `_deepest` asks each skin place for its own
    nearest one; `_Contact.face` is then the plane at the deepest, and all after that stays.
-3. **The give**: where the skin is still in the face, by `press` of what the part can give (`soft=` where it is added, a share of its thickness), it is laid onto it and comes out beside it along the face. These are columns more in
+4. **The give**: where the skin is still in the face, by `press` of what the part can give (`soft=` where it is added, a share of its thickness), it is laid onto it and comes out beside it along the face. These are columns more in
    the bending that a drawing has anyway (`skin.Added`, as a jaw's), so vector, painted and imported parts, their light, brush marks and shadows follow, and the engine needs nothing new. In numbers: a soft round part with 24 places
    comes out flat to .3 % of its size on a wall and .6 % on a round face, with 97 to 99 % of its area. *First step:* `_comes_to_rest` leaves a soft part in the face by its give, and what it left is the depth those columns read.
-4. **Limbs**: an elbow on a table, a chin in a hand, a palm that leans. The limb turns first and the body gives the rest; an elbow is held at the table's height and not at a place on it. *First step:* `_joints_of` and `ways` take a
+5. **Limbs**: an elbow on a table, a chin in a hand, a palm that leans. The limb turns first and the body gives the rest; an elbow is held at the table's height and not at a place on it. *First step:* `_joints_of` and `ways` take a
    joint of a limb, whose own two turns come before the back's and cost a tenth.
-5. **What a raised hand does to the body**, measured by `PC-characters-3d` from people (`pc/raised`), for the limbs' step and the body's own answers: at the shoulder's height the chest tilts 1.5° away, at the head's 5 to 6, at the
+6. **What a raised hand does to the body**, measured by `PC-characters-3d` from people (`pc/raised`), for the limbs' step and the body's own answers: at the shoulder's height the chest tilts 1.5° away, at the head's 5 to 6, at the
    arm's end 11 to 14, the hips 5 of that, and the head goes along with three quarters of it; with both hands up it doesn't tilt, the chest goes back by 7 to 14 and the hips by 1 to 6.
-6. **A body's skin from each of its drawings.** It is taken from the drawings of the figure as it was made; one that is drawn from the front too comes off a wall beside it as it turns to us, and one drawn sitting (`stances`) has the
+7. **A body's skin from each of its drawings.** It is taken from the drawings of the figure as it was made; one that is drawn from the front too comes off a wall beside it as it turns to us, and one drawn sitting (`stances`) has the
    standing one's outline. *First step:* `_skin_of` no longer leaves out what is `laid.elsewhere` but gives each stance its own places, mixed by `Chooser.share_of`; then `_sideways` can go.
