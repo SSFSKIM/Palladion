@@ -177,3 +177,14 @@ def write_png(path, picture):
     piece = lambda kind, d: struct.pack(">I", len(d)) + kind + d + struct.pack(">I", zlib.crc32(kind + d))  # noqa: E731
     with open(path, "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n" + piece(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + piece(b"IDAT", zlib.compress(rows, 6)) + piece(b"IEND", b""))
+
+
+def read_png(data):
+    """A picture that `write_png` wrote."""
+    w, h = struct.unpack(">II", data[16:24])
+    at, body = 8, b""
+    while at < len(data):
+        n = struct.unpack(">I", data[at:at + 4])[0]
+        body += data[at + 8:at + 8 + n] if data[at + 4:at + 8] == b"IDAT" else b""
+        at += n + 12
+    return np.frombuffer(zlib.decompressobj().decompress(body, h * (3 * w + 1)), np.uint8).reshape(h, -1)[:, 1:].reshape(h, w, 3)
