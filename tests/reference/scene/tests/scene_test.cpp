@@ -2414,12 +2414,11 @@ import numbers;
 struct Ground : INumbers {
     float level, rise, step;  // so high, so much higher from one column to the next, and a step up at every other place or so
     float2 sample(int2 at, bool holes) { return float2(level + rise * float(at.x) + (random(1u, 2u, int3(at, 3)) < 0.5 ? step : 0.0), 1.0); }
-    float3 read(float2 q, bool mask) {  // straight between them, and its changes per step
-        if (mask) return float3(1.0, 0.0, 0.0);
+    float3 read(float2 q, bool mask) {  // straight between them, and how it changes from one to the next
         const int2 i = int2(floor(q));
-        const float2 t = q - floor(q);
+        const float2 f = q - floor(q);
         const float a = sample(i, false).x, b = sample(i + int2(1, 0), false).x, c = sample(i + int2(0, 1), false).x, d = sample(i + int2(1, 1), false).x;
-        return float3(lerp(lerp(a, b, t.x), lerp(c, d, t.x), t.y), lerp(b - a, d - c, t.y), lerp(c - a, d - b, t.x));
+        return float3(lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y), lerp(b - a, d - c, f.y), lerp(c - a, d - b, f.x));
     }
     bool one() { return false; }
     float2 size() { return 1e4; }
@@ -2449,8 +2448,8 @@ struct Lined : IPaint {
     EXPECT_NEAR(most(10, 0.01, 2e-2, 0, 0, pixel), 1, 1e-6) << pixel;
     EXPECT_EQ(most(10, 0.01, 5e-5, 0, 0, pixel), 0) << pixel;
     // Air at sea level in Pa, whose numbers go in steps of a 128th: what their rounding does is no slope, and told nothing of it a line would be drawn.
-    EXPECT_EQ(most(100, 101300.1, 0, 0x1p-7, 0x1p-7, pixel, 200), 0) << pixel;
-    EXPECT_GT(most(100, 101300.1, 0, 0x1p-7, 0, pixel, 200), 0.3) << pixel;
+    EXPECT_EQ(most(10, 101300 + 0x1p-7, 0, 0x1p-7, 0x1p-7, pixel, 200), 0) << pixel;
+    EXPECT_GT(most(10, 101300 + 0x1p-7, 0, 0x1p-7, 0, pixel, 200), 0.3) << pixel;
   }
 }
 
