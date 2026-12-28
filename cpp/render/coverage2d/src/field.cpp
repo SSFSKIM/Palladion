@@ -189,7 +189,7 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
     }
   if (d.edge && !(p.color[3] > 0 && paint_edge(d, px, width, height, resources, store, to, p, net))) return {{}, d.entity, BLEND_PLUS << 4};
   if (plane && p.kind() != PAINT_SOLID) {
-    at = to.nets.lean(*plane, picture, at);
+    at = to.nets.lean(*plane, picture, wide, high, at);
     if (!at) return {{}, d.entity, BLEND_PLUS << 4};
   }
   if (net && p.kind() != PAINT_SOLID) p.what |= PAINT_BENT | PAINT_RARE, p.net = at;

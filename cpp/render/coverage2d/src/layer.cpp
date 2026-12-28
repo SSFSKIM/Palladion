@@ -337,7 +337,7 @@ graph::Params layers2d_params(const DrawnLayers& all) {
 
 std::vector<graph::BlurredNode> soft2d_nodes(const DrawnSoft& all) {
   std::vector<graph::BlurredNode> out;
-  for (const DrawnSoft::Maker& m : all.makers()) out.push_back({{graph::Value::of(m.hash), graph::Value::u32(uint32_t(std::bit_ceil(m.pictures.size())))}, m.reads, m.softens});
+  for (const DrawnSoft::Maker& m : all.makers()) out.push_back({{graph::Value::of(m.hash), graph::Value::u32(uint32_t(std::bit_ceil(m.made)))}, m.reads, m.softens});
   return out;
 }
 

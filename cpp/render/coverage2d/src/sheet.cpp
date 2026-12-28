@@ -36,10 +36,10 @@ bool sheet(const scene::SoftPicture& soft, const PlacedNet& net, const maps::Aff
   const size_t first = pictures.size();
   const std::span<const uint32_t> w = net.words;
   std::map<int, Window> wanted;
-  // rest_at can extend a triangle's map arbitrarily far. Use the actual lookup lists, including the nearest
+  // RestPlaces can extend a triangle's map arbitrarily far. Use the actual lookup lists, including the nearest
   // nonempty list inherited by empty cells and the clamping to the outer rows and columns beyond the net.
   const size_t start = w[NET_TRIANGLES];
-  std::vector<Window> seen((w.size() - start) / TRIANGLE_WORDS);
+  std::vector<Window> seen(((net.creases ? net.creases : w.size()) - start) / TRIANGLE_WORDS);
   const uint32_t nx = w[NET_COLUMNS], ny = w[NET_ROWS], step = 1u << w[NET_SHIFT];
   for (uint32_t y = 0; y < ny; ++y) {
     const double top = w[NET_CORNER + 1] + y * step;
@@ -47,7 +47,7 @@ bool sheet(const scene::SoftPicture& soft, const PlacedNet& net, const maps::Aff
       const double left = w[NET_CORNER] + x * step;
       const Box pixels{x ? left : 0., y ? top : 0., x + 1 < nx ? left + step : width, y + 1 < ny ? top + step : height};
       const size_t cell = NET_HEADER + 2 * (y * nx + x);
-      for (uint32_t i : w.subspan(w[NET_LIST] + w[cell], w[cell + 1])) join(seen[i], pixels);
+      for (uint32_t i : w.subspan(w[NET_LIST] + w[cell], w[cell + 1] & NET_COUNT)) join(seen[i], pixels);
     }
   }
   for (size_t i = 0; i < seen.size(); ++i)

@@ -130,5 +130,7 @@ graph::Implementation layers2d_records(const Options&);
 graph::Implementation soft_member(const Options&);
 // Of engine.soften2d (soften.cpp).
 graph::Implementation soften_member();
+// The scratch between a picture's two passes.
+inline uint64_t half_blurred_bytes(const CellsJob& job) { return (uint64_t(job.width) * job.height * (job.mean.colour ? 8 : 4) + 255) & ~uint64_t(255); }
 
 }  // namespace palladion::render::coverage2d::parts

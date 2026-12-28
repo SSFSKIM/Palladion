@@ -35,7 +35,7 @@ SofteningOf softenings(const void* frame, std::span<const Node* const> nodes) {
   for (const uint32_t i : maker->pictures) {
     const DrawnSoft::Picture& p = soft->pictures()[i];
     out.all.push_back({&p, out.mids});
-    const CellsJob& job = p.of->job;
+    const CellsJob& job = p.made[0].of->job;
     out.mids = (out.mids + uint64_t(job.width) * job.sharper->height * (job.mean.colour ? 8 : 4) + 255) & ~uint64_t(255);
   }
   return out;
@@ -59,10 +59,10 @@ void record(RecordContext& c) {
   if (!e) return;
   const size_t mid = along ? c.uses.size() - 1 : 0;  // the passes' last use, and their first
   for (const Softening& s : of.all) {
-    const CellsJob& job = s.picture->of->job;
+    const CellsJob& job = s.picture->made[0].of->job;
     SoftenPush p{};
     p.from = along ? e->address(c.uses[s.picture->maker][0]) + s.picture->from : e->address(c.uses[mid][0]) + s.mid;
-    p.to = along ? e->address(c.uses[mid][0]) + s.mid : e->address(c.uses[1][0]) + s.picture->first;
+    p.to = along ? e->address(c.uses[mid][0]) + s.mid : e->address(c.uses[1][0]) + s.picture->made[0].first;
     p.width = job.width, p.height = job.height, p.across = job.sharper->width, p.down = job.sharper->height;
     p.shift_x = job.shift[0], p.shift_y = job.shift[1], p.halved = job.halved;
     const std::vector<Tap>& taps = along ? job.along : job.across;  // in pairs from the middle out

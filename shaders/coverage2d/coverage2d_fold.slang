@@ -249,7 +249,7 @@ bool linear(uint blend) { return BLEND_LINEAR(blend); }
 uint row_of(uint d, uint taken) { return taken == 0u ? d : gDraws[tGroupOf+2u*d+1u]+taken-1u; }
 
 // What P6 and the composite's kernels ask of a draw that is shown.
-static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u, A_DRAWN = 16u, A_LEAN = 32u;
+static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u, A_DRAWN = 16u, A_LEAN = 32u, A_GROWS = 64u, A_CREASED = 128u;
 // Whether every pixel of a tile has its centre's colour, though the gradient is PAINT_RARE (paint_layout.h EVEN_*): the same
 // bits as `even_gradient`. `row`: its row in the paint table.
 bool evenGradient(uint what, uint row, uint tile) {
@@ -288,11 +288,22 @@ bool evenGradient(uint what, uint row, uint tile) {
   }
   return plain;
 }
-uint asks(uint flags, uint row, uint tile) {
-  const uint what = G2_WHAT(flags), kind = what&15u;
+// Whether a pixel of the tile may show more than one place at rest of a bent draw (CREASES_*).
+bool creased(uint draw, uint tile) {
+  const uint at = gDraws[G2_DRAW_WORDS*draw+G2_CREASES];
+  if (at == 0u) return false;
+  const uint across = cU(C_TX), from = gDraws[at+CREASES_FROM], size = gDraws[at+CREASES_SIZE], columns = size&0xffffu;
+  const int2 of = int2(int(tile%across),int(tile/across))-int2(int(from&0xffffu),int(from>>16));
+  const uint2 to = uint2(clamp(of,int2(0),int2(int(columns),int(size>>16))-1));
+  return ((gDraws[at+CREASES_BITS+to.y*((columns+31u)>>5)+(to.x>>5)]>>(to.x&31u))&1u) != 0u;
+}
+// `draw`: whose paint's row it is, among the draws' own.
+uint asks(uint flags, uint draw, uint tile) {
+  const uint what = G2_WHAT(flags), kind = what&15u, row = tRows+draw;
   const bool even = (kind == PAINT_LINEAR || kind == PAINT_RADIAL) && evenGradient(what,row,tile);
   return ((flags&G2_PAINTED) != 0u ? A_HELD : 0u)|(!linear(PAINT_BLEND(what)) ? A_SAMPLED : 0u)|(EVEN_PAINT(what) ? 0u : A_GRADED)
-       | DIRECT_FORM(what) | (PAINT_DRAWN(what) ? A_DRAWN : (what&PAINT_RARE) == 0u ? 0u : PAINT_LEAN(what) || even ? A_LEAN : A_RARE);
+       | DIRECT_FORM(what) | ((what&PAINT_BENT) != 0u && creased(draw,tile) ? A_CREASED : 0u)
+       | (PAINT_GROWS(what) ? A_GROWS|A_LEAN : PAINT_DRAWN(what) ? A_DRAWN : (what&PAINT_RARE) == 0u ? 0u : PAINT_LEAN(what) || even ? A_LEAN : A_RARE);
 }
 
 // The folded list, to where its reader is.
@@ -300,6 +311,8 @@ void put_steps(uint tile, uint first, Folding f) {
   const uint word = at(R_TCNT,1u,tile,0u), tail = gWork[word]&0xffffu;
   uint n = 0u, now = 1u, levels = 1u, deep = 0u, edged = 0u, own = 0u;
   uint all = 0u;  // A_*; held: also of a level or a clip
+  uint dear = 0u;  // draws whose paint can be made before the tile is laid
+  bool here = cU(C_ABOVE) != 0u;  // whether something keeps the tile to the kernels that know all paints
   for (uint i=0u; i<f.steps; ++i) {
     const uint s = sStep[STEP(i)];
     if (s == G2_NONE) continue;
@@ -316,10 +329,13 @@ void put_steps(uint tile, uint first, Folding f) {
     if (kind == S_END) {
       const uint blend = gDraws[tEnds+4u*(group_of(k)[GF_END]+(more>>16))+2u]&255u;
       all |= (linear(blend) ? 0u : A_SAMPLED)|(BLEND_FURTHER(blend) ? A_DRAWN : 0u);
+      here = here || BLEND_FURTHER(blend);
     }
     if (kind != S_DRAW) continue;
     const uint flags = (more>>16) == 0u ? sFlags[ENT(k)] : gDraws[G2_DRAW_WORDS*row_of(sDraw[ENT(k)],more>>16)+10u];
-    all |= asks(flags,tRows+row_of(sDraw[ENT(k)],more>>16),tile);
+    all |= asks(flags,row_of(sDraw[ENT(k)],more>>16),tile);
+    if (PAINT_DEAR(G2_WHAT(flags))) ++dear;
+    here = here || PAINT_HERE(G2_WHAT(flags));
     if ((sWhat[ENT(k)]&E_EDGED) != 0u) ++own;
     if ((sWhat[ENT(k)]&E_EDGED) != 0u || (more&0xffffu) != 0u) ++edged;
     for (uint c = more&0xffffu; c != 0u && !clip_used(c); c = clip_around(c)) sClip[ENT(c-1u)] |= C_USED;
@@ -342,12 +358,15 @@ void put_steps(uint tile, uint first, Folding f) {
   const bool fits = take(B_STEP_WORDS,n+2u*(edged+clips),steps) && take(B_COVERS,own+clips,covers) && take(B_HELD,1u,slot);
   if (!fits) return;
   const bool value = edged == 0u && (all&A_GRADED) == 0u;
-  const uint kind = (all&A_DRAWN) != 0u || cU(C_ABOVE) != 0u ? 3u : (all&A_RARE) != 0u ? 2u : (all&A_LEAN) != 0u || levels > 1u ? 1u : 0u;
+  const uint kind = (all&A_DRAWN) != 0u || cU(C_ABOVE) != 0u || (all&(A_GROWS|A_RARE)) == (A_GROWS|A_RARE) ? 3u : (all&A_RARE) != 0u ? 2u : (all&A_LEAN) != 0u || levels > 1u ? 1u : 0u;
   const uint h = at(R_HELD,G2_HELD_WORDS,slot,0u), to = regOff(R_STEPS)+steps, list = at(R_COVERS,G2_COVER_WORDS,covers,0u);
   gWork[h] = tile;
   gWork[h+1u] = steps;
-  const uint lit = !value && n == 1u && edged == 0u ? ((all&FORM_SIMPLE) != 0u ? H_LIT : (all&FORM_BRUSH) != 0u ? H_BRUSH : 0u) : 0u;
-  gWork[h+2u] = n|kind<<28|lit|((all&A_SAMPLED) != 0u ? H_SAMPLED : 0u)|(value ? H_VALUE : 0u);
+  const bool several = !value && (all&A_CREASED) != 0u;
+  const uint lit = !value && !several && n == 1u && edged == 0u ? ((all&FORM_SIMPLE) != 0u ? H_LIT : (all&FORM_BRUSH) != 0u ? H_BRUSH : 0u) : 0u;
+  const bool made = kind >= 2u && !value && !several && lit == 0u && !here;  // where a pixel shows several places its paints are found in its own kernel
+  if (made) InterlockedAdd(gCtr[found(B_MADE)],dear);
+  gWork[h+2u] = n|kind<<28|lit|(several ? H_CREASED : 0u)|(made ? H_MADE : 0u)|((all&A_SAMPLED) != 0u ? H_SAMPLED : 0u)|(value ? H_VALUE : 0u);
   gWork[h+3u] = edged|clips<<16;
   const uint args = regOff(R_ARGS);
   const uint rows = (covers+own+clips+63u)/64u;
