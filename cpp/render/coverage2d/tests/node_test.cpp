@@ -719,6 +719,8 @@ TEST(CoverageNode, ThePicturesOfDrawnCardsThatStandLieInResidentMemory) {
   EXPECT_EQ(after({9, 18}, kRoom), (Out{{1, false}, {0, true}}));
   EXPECT_EQ(after({9, 18}, 100), (Out{{0, true}, {0, true}}));
   EXPECT_EQ(after({9, 18}, kRoom), (Out{{1, false}, {1, false}}));
+  DrawnCards::keep_pictures({}, residents, seen, kRoom);  // a frame without any
+  EXPECT_EQ(after({9, 18}, kRoom), (Out{{0, true}, {0, true}}));
 }
 
 // What paints a new part's draws lies in resident memory once, for all its parts and for the frames that may make them: not for one that is made again long after.
