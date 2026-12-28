@@ -67,6 +67,8 @@ An agent that knew nothing of the shot watched it (its reader refused the film, 
 
 - 26 C2-rigs warned that this base can turn soft shadows and blurred things into noise in some frames (memory shared on the GPU). The film was drawn once more with `PALLADION_GPU_SHARE_MEMORY=0`: byte for byte the same file, all 430 frames. It has nothing blurred in it. Both were drawn on the processor (llvmpipe), not on a card.
 
+- 27 **Found after the owner had judged it**, by a model that watches video and then in the frames: the far arm stands clear of the jacket in the walk (frames 31-36), the keys are missing in frame 324 and there twice in 337 (two switches one frame apart, a slip of this script). And the largest: his chest and hips hardly answer what arms and legs do. `stands` has a word for it, `tw`, that no pose uses.
+
 #### What was given up, and what it cost
 
 - **Given up:** light by the engine's own lamp (two palettes instead, 01, 02) · keys that he really takes hold of, and keys that lie on the stone when he lies there (18, 21) · a walk round the crate's corner to size it up (he goes up on his toes and then down with a bend of the knees; the crate has only a front) · a cheek pressed flat, that is, a face that gives (it lies on the wood and keeps its shape) · the drawing of a body bent far forward (the side drawing bends well enough).
