@@ -63,6 +63,7 @@ struct CrowdWear {                     // what the copies of a draw show
     DescriptorHandle<Texture2D<float4>> picture, glow;
     DescriptorHandle<SamplerState> read, readGlow;
 };
+static const uint kCrowdPainted = 1u << 26;  // its author's shader says what it shows, by texels (crowd_marks.slang), and the words of what it gives off hold its row
 static const uint kCrowdOpaque = 1u << 27;  // nothing shows through it: it is seen where it is the nearest (crowd_cards.slang), if it is small
 static const uint kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;  // it has one, another for what it gives off, the same
 struct CrowdPose {                     // of a draw at a pose

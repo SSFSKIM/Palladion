@@ -87,7 +87,8 @@ void crowdLight(uint3 id : SV_DispatchThreadID) {
     const ComesToCopy comes = { copy };
     const bool isShown = (which & kCrowdShown) != 0;
     const bool apart = (flags & (kCrowdSame | kCrowdGlow)) != 0;  // what it gives off has a picture
-    float most = isShown ? largest(tint) : 0.0;
+    // What an author's shader sends is known by its texels alone: as bright as the light on a sunlit white thing about.
+    float most = (flags & kCrowdPainted) != 0 ? 16.0 : isShown ? largest(tint) : 0.0;
     if ((flags & kCrowdOpaque) != 0) {
         if (!isShown) {
             float turns = 1.0;

@@ -677,6 +677,8 @@ struct FlatPicture {
   float most = 1, soft = 0;
   /// And their mean where it is seen, each by itself: the opacity at which what is seen of it mostly is.
   float own = 1;
+  /// Its author's shader says what it shows at each place, and how much of it: a stroke of paint.
+  bool painted = false;
 };
 
 struct Draw3 {

@@ -34,6 +34,11 @@
 //                      halves, 0 where they aren't; `about`, the least and the most of that in each 8 x 8 pixels; and a slab for each
 //                      slice, laid as engine.crowd's: `light`, and with things that part them `under`; each with a second one of those that
 //                      are shown as they are, in a frame with both kinds. engine.crowd lays them behind its own copies.
+//   ....marks          either with a second slab, for frames with copies whose author's shader says what they show: with two inputs more,
+//                      engine.crowd.marks' and the answers to it.
+//   engine.crowd.marks what texels of those copies are to be worked out, once a frame: a tile for each that is seen, about a texel for each
+//                      pixel that it takes in the middle of the shutter, or fewer where all of them wouldn't fit. Input: the list. Output, form
+//                      crowd_tiles.v1 (crowd_tiles.h); CrowdTile::at[0] is which of the copies seen a tile is of. engine.materials.tiles answers.
 //   engine.crowd.asks  in which of the picture's tiles the copies ask engine.solids for its pixels, as one of its readers. Inputs: the list;
 //                      engine.solids.tiles'. Output, form crowd_asks.v1: `asks`, a word for each tile.
 //
@@ -66,10 +71,10 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kCrowdList[] = "engine.crowd.list", kCrowdLow[] = "engine.crowd.low", kCrowd[] = "engine.crowd";
-inline constexpr char kCrowdAsks[] = "engine.crowd.asks", kCrowdLight[] = "engine.crowd.light", kCrowdCards[] = "engine.crowd.cards";
+inline constexpr char kCrowdMarks[] = "engine.crowd.marks", kCrowdAsks[] = "engine.crowd.asks", kCrowdLight[] = "engine.crowd.light", kCrowdCards[] = "engine.crowd.cards";
 inline constexpr char kCrowdListForm[] = "crowd_list.v1", kCrowdLowForm[] = "crowd_low.v1", kCrowdAsksForm[] = "crowd_asks.v1", kCrowdLightForm[] = "crowd_light.v1";
 /// Of the slabs, one kind for each way of them: "engine.crowd", and what it has besides; the form of its product is likewise.
-std::string crowd_kind(bool more, bool parted);
+std::string crowd_kind(bool more, bool parted, bool marks = false);
 std::string crowd_form(bool more, bool parted);
 /// Likewise of engine.crowd.cards, by whether copies of both kinds of light are in the frame.
 std::string cards_kind(bool both, bool parted);
@@ -83,7 +88,7 @@ constexpr std::uint32_t crowd_slab(bool more, bool under, bool second) { return 
 namespace abi {
 // crowd.h.slang's.
 inline constexpr std::uint32_t kCrowdPoses = 5, kCrowdBatches = 4, kCrowdLevels = 16, kCrowdBins = 256, kCrowdLook = 12, kCrowdGrids = 5, kCrowdLightHead = 4, kCrowdLightEach = 3;
-inline constexpr std::uint32_t kCrowdOpaque = 1u << 27, kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;
+inline constexpr std::uint32_t kCrowdPainted = 1u << 26, kCrowdOpaque = 1u << 27, kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;
 inline constexpr std::uint32_t kHoldsLight = 1, kHoldsShown = 2, kHoldsSecond = 4;
 struct CrowdHead {
   std::uint32_t draws, rows, slices, poses;
@@ -139,7 +144,7 @@ static_assert(sizeof(CrowdPose) == 96);
 }  // namespace abi
 
 /// Which draws engine.crowd takes: copies of a flat parallelogram, of a constant or an image's colour and opacity, with the light
-/// that they give off, and no more; of opaque ones those copies that are small (CrowdHead::largest). Kept by the meshes and images, for the frames of a job.
+/// that they give off, and no more; or, see-through, with a painted surface's shader; of opaque ones those copies that are small (CrowdHead::largest). Kept by the meshes and images, for the frames of a job.
 /// Thread-safe.
 class FlatPictures {
  public:
@@ -178,6 +183,7 @@ struct Crowd {
   std::vector<abi::CrowdPose> poses;  // draw after draw
   abi::CrowdHead head{};
   bool light = false, shown = false, cards = false;  // whether some are light, some are shown as they are, and some opaque
+  std::uint32_t marks = 0;                           // the most copies that a shader paints
   std::uint32_t stride() const { return 9 * head.poses + abi::kCrowdLook; }  // words
   std::uint64_t head_bytes() const { return sizeof(abi::CrowdHead) + sizeof(abi::CrowdFound) + draws.size() * sizeof(abi::CrowdWear); }
   std::uint32_t records() const { return head.rows + head.room; }  // the most copies and pieces that there may be
@@ -191,6 +197,7 @@ struct Crowd {
 /// How the nodes are asked for: what of them a frame has.
 struct CrowdPlan {
   bool low = false, more = false, parted = false, light = false, shown = false, cards = false;  // whether some are light, shown as they are, and opaque
+  bool marks = false;                                                                           // and painted by a shader, whose answers are of either kind
   std::uint32_t slices = 1;
   std::array<std::uint32_t, 2> size{}, low_size{};  // of their targets
   /// Of a description that with_crowds gave.
@@ -209,6 +216,10 @@ struct CrowdNodes {
 struct CrowdBehind {
   graph::NodeRef tiles, solids;
 };
+/// The most texels that a picture's painted copies are worked out at: with more to be seen their tiles are coarser.
+std::uint32_t crowd_texels(std::uint32_t width, std::uint32_t height);
+/// Adds what answers engine.crowd.marks (materials::add_tiles), with room for crowd_texels.
+using CrowdAnswers = std::function<graph::NodeRef(graph::GraphBuilder&, graph::NodeRef marks)>;
 /// Adds what says how much of the lamps arrives at the copies of a list: the products for engine.crowd.light, by share_nodes.
 using CrowdShares = std::function<std::vector<graph::NodeRef>(graph::GraphBuilder&, graph::NodeRef list)>;
 /// The list alone, as add_crowd has it.
@@ -217,7 +228,7 @@ graph::NodeRef add_crowd_list(graph::GraphBuilder&, const scene::FrameDescriptio
 graph::NodeRef add_crowd_asks(graph::GraphBuilder&, const scene::FrameDescription&, const CrowdView&, graph::NodeRef tiles);
 /// `behind`: none where nothing else is in the frame. `parted`: some of it lets the copies through.
 CrowdNodes add_crowd(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, const CrowdView&,
-                     std::optional<CrowdBehind> behind, bool parted, const CrowdShares& shares = {});
+                     std::optional<CrowdBehind> behind, bool parted, const CrowdShares& shares = {}, const CrowdAnswers& answers = {});
 bool has_crowd(const scene::FrameDescription&);
 
 /// The list's form alone, for engine.copies, which reads it.
@@ -226,5 +237,8 @@ void ensure_crowd_list_form(graph::Registry&);
 void register_crowd_kinds(graph::Registry&);
 /// Their implementations, for Vulkan alone; after shadows::register_shadows, or none reads what arrives.
 void register_crowd(graph::Registry&);
+/// And of the nodes for copies that a shader paints: into a registry that has register_crowd's and the form that `answers` names.
+/// Nothing in one without.
+void register_crowd_marks(graph::Registry&, const char* answers);
 
 }  // namespace palladion::render::view3d

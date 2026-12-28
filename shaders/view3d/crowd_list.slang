@@ -284,6 +284,7 @@ void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     [ForceUnroll] for (uint j = 0; j < 3; ++j) to[j] = tint[j], to[8 + j] = glow[j];
     to[3] = saturate(look.base.w), to[7] = saturate(look.params.x), to[11] = saturate(look.emission.w);
     ((uint*)to)[4] = index | leap << kCrowdLeaps | (shown ? kCrowdShown : 0), ((uint*)to)[5] = rank, ((uint*)to)[6] = cell;
+    if ((flags & kCrowdPainted) != 0) ((uint*)to)[8] = row;
     if (i >= fine) return;
     // How much of the picture its box takes, for the batches.
     for (uint c = 0; c < 4; ++c) {

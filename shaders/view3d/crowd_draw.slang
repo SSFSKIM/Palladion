@@ -7,10 +7,16 @@
 //
 // The slices lie beside one another in one target, an instance each. All passes have one vertex shader, so that a copy's
 // depth is the same number in all of them.
+//
+// CROWD_MARKS: some of the copies show what their author's shader answered for texels of theirs (crowd_marks.slang), whose tent is
+// one of the sampler's.
 import palladion.gpu.push;
 #include "crowd_over.slang"
 #include "crowd_colour.slang"
 #include "crowd_behind.slang"
+#ifdef CROWD_MARKS
+#include "crowd_tiles.h.slang"
+#endif
 struct Push {
     CrowdHead* head;
     float* copies;
@@ -21,6 +27,10 @@ struct Push {
     [MayBeNull] SolidPixel* solid;
     [MayBeNull] VeilPixel* veil;
     [MayBeNull] float2* about;                  // how near the opaque cards are, by squares (crowdSquare); not read without kCards
+#ifdef CROWD_MARKS
+    CrowdTiles* marks;                          // the texels of the copies that a shader paints,
+    uint4* answers;                             // and what it says of each (Answer::packed)
+#endif
     DescriptorHandle<Texture2D<float2>> then;   // and at each pixel, for each slice of its halves
     DescriptorHandle<Texture2D<float4>> low;    // what the coarse layer adds up to; in fsShut the target
 };
@@ -51,7 +61,61 @@ struct Varying {
     nointerpolation float3 beside : BESIDE;
     nointerpolation float3 glow : GLOW;   // what the picture that it gives off is times
     nointerpolation uint4 what : WHAT;    // its draw; its slice, or in the coarse layer its level; which piece it is, and the bits of a square's side
+#ifdef CROWD_MARKS
+    nointerpolation uint3 tile : TILE;    // its first texel, and how many there are along its two sides; none of one that no shader paints
+#endif
 };
+#ifdef CROWD_MARKS
+// The tile of a copy, by which of those seen it is: they are in that order. Nothing where it has none.
+uint3 tileOfCopy(uint copy) {
+    const uint n = gPush.marks->tiles;
+    const CrowdTile* all = crowdTiles(gPush.marks);
+    if (n == 0) return 0;
+    // Before it lie no more than there are copies before it, and no fewer than would be if all that have none came first.
+    const uint seen = found()->seen;
+    uint least = copy + n > seen ? copy + n - seen : 0, most = min(copy, n - 1);
+    while (least < most) {
+        const uint middle = (least + most + 1) / 2;
+        if (all[middle].at.x <= copy) least = middle;
+        else most = middle - 1;
+    }
+    const CrowdTile t = all[least];
+    return t.at.x == copy ? uint3(t.first, tileSize(t)) : 0;
+}
+struct Answered {
+    float4 light;  // times how much of what lies behind it covers, and that
+    bool asIs;
+};
+uint4 answerAt(uint3 tile, uint2 at) { return gPush.answers[tile.x + at.y * tile.y + at.x]; }
+float coversOf(uint4 a) { return (a.x >> 29 & 1u) != 0 ? float(a.x & 0xFFFFu) / 65535.0 : 1.0; }
+// Between four texels, where a place (tileShare the other way round) lies among them.
+float4 answersAt(uint3 tile, float2 p) {
+    const float2 last = float2(tile.yz - 1), x = clamp(select(tile.yz < 3, 0.0, p * float2(max(tile.yz, 2) - 2) + 0.5), 0.0, last);
+    const uint2 a = uint2(x), b = min(a + 1, tile.yz - 1);
+    const float2 f = x - float2(a);
+    float4 sum = 0.0;
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) {
+        const uint2 at = uint2((k & 1) != 0 ? b.x : a.x, (k & 2) != 0 ? b.y : a.y);
+        const uint4 v = answerAt(tile, at);
+        const float by = ((k & 1) != 0 ? f.x : 1.0 - f.x) * ((k & 2) != 0 ? f.y : 1.0 - f.y) * coversOf(v);
+        sum += by * float4(asfloat(v.yzw), 1.0);
+    }
+    return sum;
+}
+// Along a stretch, which is `along` long: each texel of it once, but of a long one so many places.
+static const float kMostPlaces = 8.0;
+Answered answeredAlong(uint3 tile, float2 at, float2 along) {
+    const uint2 inner = max(tile.yz, 3) - 2;
+    const uint n = uint(clamp(ceil(length(along * float2(inner)) - 0.25), 1.0, kMostPlaces));
+    Answered o;
+    o.light = 0.0;
+    for (uint k = 0; k < n; ++k) o.light += answersAt(tile, saturate(at + along * ((float(k) + 0.5) / float(n) - 0.5)));
+    o.light /= float(n);
+    // Of a drawing's colour and of light there is no middle: the nearest texel says which.
+    o.asIs = answerAt(tile, min(uint2(at * float2(tile.yz)), tile.yz - 1)).x >> 30 == 3u;
+    return o;
+}
+#endif
 // Rows by which a pixel (x, y, 1) is taken to q.
 float3x3 back(Leaf l) {
     const float3 a = cross(l.up, l.corner), b = cross(l.corner, l.across), c = cross(l.across, l.up);
@@ -74,6 +138,13 @@ Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     o.at = float4(0, 0, -1, 1);
     o.tint = float4(words[0], words[1], words[2], words[3]), o.glow = float3At(words + 8);
     const uint piece = asuint(words[6]);
+#ifdef CROWD_MARKS
+    o.tile = 0;
+    if ((wears()[crowdDrawOf(asuint(words[4]))].flags & kCrowdPainted) != 0) {
+        o.tile = tileOfCopy(asuint(words[5]));
+        if (o.tile.y == 0) return o;
+    }
+#endif
     o.what = uint4(crowdDrawOf(asuint(words[4])), coarse ? (i - found()->fine) * kCrowdLevels / found()->coarse : instance, piece, 0);
     // Of the coarse layer's levels the k-th holds the copies from k N / kCrowdLevels on (crowdArguments).
     if (coarse) for (const uint n = found()->coarse; (o.what.y + 1) * n / kCrowdLevels <= i - found()->fine;) ++o.what.y;
@@ -225,7 +296,11 @@ Shown shown(Varying i, float2 at, bool hides) {
     if (known == 0) return r;
     const float2 uv = m.xy / m.z, x = (mx.xy - uv * mx.z) / m.z, y = (my.xy - uv * my.z) / m.z;
     const uint flags = d->flags;
-    const float2 texel = 1.0 / max(float2(d->u.w, d->v.w), 1.0);
+    float2 texel = 1.0 / max(float2(d->u.w, d->v.w), 1.0);
+#ifdef CROWD_MARKS
+    const bool painted = i.tile.y != 0;
+    if (painted) texel = 1.0 / float2(max(i.tile.yz, 3) - 2);
+#endif
     const Part s = stretch(i.q0.xy * z0, i.q1.xy * z1, x, y, texel);
     if (s.cover <= 0.0) return r;
     float4 c = 1.0;
@@ -234,7 +309,14 @@ Shown shown(Varying i, float2 at, bool hides) {
     float3 gives = 0.0;
     if ((flags & kCrowdGlow) != 0)
         gives = (nonuniform(d->glow).SampleGrad(nonuniform(d->readGlow), pictureAt(d->u2, d->v2, s.at), pictureBy(d->u2, d->v2, s.along), pictureBy(d->u2, d->v2, s.across)).rgb);
-    const float3 light = crowdSends(flags, c, gives, i.tint.rgb, i.by, i.beside, i.glow);
+    float3 light = crowdSends(flags, c, gives, i.tint.rgb, i.by, i.beside, i.glow);
+    r.asIs = (flags & kFlagDisplay) != 0;
+#ifdef CROWD_MARKS
+    if (painted) {
+        const Answered a = answeredAlong(i.tile, s.at, s.along);
+        c = a.light, light = a.light.rgb, r.asIs = a.asIs;
+    }
+#endif
     // Of one that stands still, of how much of the pixel its light is all there is: where its opacity changes over the pixel, less.
     const float vary = ddx(c.a) * ddx(c.a) + ddy(c.a) * ddy(c.a);
     r.touched = s.cover * c.a * c.a / max(c.a * c.a + vary / 12.0, 1e-12);
@@ -255,7 +337,6 @@ Shown shown(Varying i, float2 at, bool hides) {
         const float4 before = crowdLowBetween(head, gPush.low, at, parts, distance);
         o.rgb = o.rgb * before.a + before.rgb * o.a;
     }
-    r.asIs = (flags & kFlagDisplay) != 0;
     r.light = min(o, 65504.0);
     return r;
 }
@@ -335,6 +416,9 @@ void fsNearest(Varying i) {
     if (any(p < 0.0) || any(p > 1.0) || !mine(i, ownPlace(i, false))) discard;
     float a = i.tint.w;
     if ((d->flags & kCrowdPicture) != 0) a *= nonuniform(d->picture).SampleGrad(nonuniform(d->read), pictureAt(d->u, d->v, p), pictureBy(d->u, d->v, x), pictureBy(d->u, d->v, y)).a;
+#ifdef CROWD_MARKS
+    if (i.tile.y != 0) a *= answersAt(i.tile, p).a;
+#endif
     if (a < kWeight) discard;
 }
 
