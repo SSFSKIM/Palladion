@@ -146,6 +146,18 @@ def test_it_is_taken_from_where_that_is_at_the_pace_of_what_it_is_in(does, pld_i
     assert np.sort(np.linalg.norm(np.diff(x, axis=0), axis=1))[-2] < .06  # nothing jumps but by the line
 
 
+@pytest.mark.parametrize("cut", [1.0, 2.6], ids=["before he takes it", "after that"])
+def test_it_is_taken_from_where_a_cut_of_the_same_play_leaves_it(cut) -> None:
+    """What takes no time at all has gone by a second or it hasn't."""
+    s, g = P.Scene(fps=FPS), girl()
+    tray = P.Rectangle(width=.7, height=.06).move_to((-1.2, 2.3, 0))
+    cup = P.Square(.12).move_to(tray.live.get_center() + (.2, .09, 0))
+    s.add(g, tray, cup)
+    lay = at(cup)
+    s.play(tray.animate(run_time=0).shift((.3, .1, 0)).at(cut), P.Act(g, {2.0: {R: {"at": cup, "holds": cup}}, 3.0: {R: {"at": cup}}}))
+    assert np.allclose(at(cup), np.add(lay, (.3, .1) if cut < 2 else 0), atol=1e-6)
+
+
 def test_it_is_put_back_on_what_the_same_play_moves(pld_ir, tmp_path) -> None:  # noqa: F811
     s, g = P.Scene(fps=FPS), girl()
     tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-1.2, 2.3, 0))

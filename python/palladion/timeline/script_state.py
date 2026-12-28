@@ -27,6 +27,7 @@ from palladion.rate import linear
 
 from .along import Along
 from .animation import TRANSFORM
+from .clocks import gone_by
 from .facts import WHOLE, Facts, own_z
 from .goes_on import _FOLLOWED, _PAINTED, GoesOn, NotKnown, follows, of_itself
 from .lens import _bound, _operands, only_says
@@ -1679,7 +1680,7 @@ class ScriptState:
         if item is not None:
             return when.share(item, frame)
         begins, ends = self._seconds(leaf, order)
-        return 1.0 if second >= ends - 1e-6 else max((second - begins) / (ends - begins), 0.0)
+        return gone_by(begins, ends, second, 1e-6)
 
     def pace(self, item) -> tuple | None:
         """Of an animation of the play that the script has come to, in something whose rate is its own: `(the play's second at a share of its time, that at a second)`."""
