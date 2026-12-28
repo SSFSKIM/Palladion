@@ -21,6 +21,8 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
+#include "palladion/graph/preset.h"
+#include "palladion/render/sky/gather.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/source/package.h"
@@ -41,6 +43,7 @@ struct FramesAsk {
   std::uint32_t overflow = ~0u;  // the frame, by the order they are begun in, whose every capacity is one: it overflows and is drawn again
   bool pictures = false;  // cards in the world are read as pictures, by N5's 2D function
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
+  std::string gather{};  // one of gather.h's qualities, or of traced.h's paths; none where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
   std::function<void(loop::EngineOptions&)> engine{};  // what else to set
 };
@@ -73,6 +76,8 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
       register_exact(r, many);
     };
+  else if (also_registered)
+    parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r), also_registered(r); };
   const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
@@ -81,6 +86,12 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       if (ask.edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(*ask.edges)};
       if (line->node == graph::kRecord && !ask.beside) line->implementations.clear();
       if (line->node == graph::kRecord && ask.beside && !ask.mirror.empty()) line->implementations = {ask.mirror};
+    }
+    if (!ask.gather.empty()) {
+      auto line = std::make_unique<schema::ClassPreferenceT>();
+      line->node = ask.gather.starts_with("paths.") ? "engine.light_arrived" : kGather, line->device_class = graph::schema_class(device.deviceClass()), line->implementations = {ask.gather};
+      std::erase_if(preset.class_preferences, [&](const auto& l) { return l->node == line->node; });
+      preset.class_preferences.push_back(std::move(line));
     }
     if (!many) return choose(preset, ask.group);
     for (auto& line : preset.class_preferences)

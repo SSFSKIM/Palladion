@@ -40,6 +40,32 @@ struct AroundRules {
   double loose = 30;   // the frames in which what moves passes from one manner of taking light to the other (Around::Box)
 };
 
+/// Where the scene's camera is at a frame's start, and how far off what it sees is. One thread's.
+class CameraPath {
+ public:
+  explicit CameraPath(const OpenedScene::Impl&);
+  struct Camera {
+    std::array<double, 3> at{}, right{}, up{}, back{};
+    double lens = 0;
+    bool operator==(const Camera&) const = default;
+  };
+  /// Whether it can change at all; without it, `at` is not to be asked.
+  bool goes() const { return !steps_.empty(); }
+  std::size_t steps() const { return steps_.size(); }  // run again for each frame
+  Camera at(std::int64_t frame);
+  /// The way from a camera to the scene's surfaces as they rest, those that could cover more of all round counting for more.
+  double far(const Camera&) const;
+  /// Whether the picture is cut from one to the next, by `jump`, `turn` and `lens`; `far`: from the scene.
+  static bool jumps(const Camera&, const Camera& next, double far, const AroundRules&);
+
+ private:
+  const OpenedScene::Impl& o_;
+  EvaluatedScene scene_;
+  std::vector<std::uint32_t> steps_, reads_;
+  bool perspective_ = false;
+  std::vector<eval::Bounds> boxes_;
+};
+
 class AroundTimes {
  public:
   explicit AroundTimes(const OpenedScene::Impl&, const AroundRules& = {});
@@ -62,21 +88,16 @@ class AroundTimes {
   /// Around::Box::loose of a surface that is not still in a stretch.
   float loose(std::size_t stretch, std::int64_t frame, std::uint32_t node) const;
   double reach() const { return rules_.reach; }
-  bool sky() const { return sky_; }  // Around::sky
-  bool sky_casts() const { return sky_casts_; }  // what stands in the way of one keeps it off
+  bool sky() const { return sky_; }    // Around::sky: there is one, and what stands in its way keeps it off
+  bool flat() const { return flat_; }  // the scene says that surfaces send nothing on, and none of its lights casts shadows
   std::size_t camera_steps() const { return camera_steps_; }  // run again at each frame to find where the camera is
 
  private:
-  struct Camera {
-    std::array<double, 3> at{}, right{}, up{}, back{};
-    double lens = 0;
-    bool operator==(const Camera&) const = default;
-  };
   void cut(const OpenedScene::Impl&, std::int64_t frames);
   void place_keys(const OpenedScene::Impl&);
   const AroundRules rules_;
   double per_frame_ = 1;  // sixtieths
-  bool sky_ = false, sky_casts_ = false;
+  bool sky_ = false, flat_ = false;
   std::vector<std::int32_t> place_;
   std::vector<std::uint32_t> surfaces_;
   std::vector<Stretch> stretches_;

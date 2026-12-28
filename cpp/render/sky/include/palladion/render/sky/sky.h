@@ -107,8 +107,22 @@ class Lit {
   /// enough. `formulas`: the frame's surfaces given as a formula. `shares`: the view's products of its lamps' shares. `light`: the step whose light it is; `whole`: as `add` had it.
   /// `casters`: by view3d::share_nodes, the scenes of what throws these lamps' shadows, opaque and not, where there are. All of a frame's views read the record
   /// that the first one asked for makes, those of another step one of their own before it, and where the preset has a group for graph::kRecord those of the frames beside it.
-  std::optional<graph::NodeRef> mirror(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& materials,
+  std::optional<graph::NodeRef> mirror(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& sent, const std::vector<graph::Input>& materials, const std::vector<graph::Input>& hidden,
                                        std::uint32_t step, std::uint32_t light, bool whole, std::span<const std::array<std::optional<graph::NodeRef>, 2>> casters = {});
+  /// How a view's surfaces are lit from their lamps and the sky, which spares rays that meet what the view shows. A view that has none of it is lit anew there.
+  struct Lighted {
+    std::vector<graph::Input> shares;
+    std::optional<graph::NodeRef> around;
+    std::vector<graph::Input> materials;
+  };
+  /// The light that comes to the view's places (view3d/arrived.h) by kGather, whole and joined; none where the preset names no group for it.
+  /// `kept`: an engine.arrived_kept of these surfaces, of gather_cell's cells: only what it leaves is asked.
+  std::optional<graph::NodeRef> places(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const Lighted&, std::uint32_t step, std::uint32_t light, bool whole,
+                                       std::span<const std::array<std::optional<graph::NodeRef>, 2>> casters, std::optional<graph::NodeRef> kept = {});
+  /// gather.h's kArrivedSeen of the same, which engine.lit3d takes beside the mirror's; none where there are no `places`: whoever found them, whole and
+  /// joined, or none: the ones above.
+  std::optional<graph::NodeRef> arrived(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& materials,
+                                        std::uint32_t step, std::uint32_t light, bool whole, std::span<const std::array<std::optional<graph::NodeRef>, 2>> casters = {}, std::optional<graph::NodeRef> places = {});
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `formulas`: the scene's, for the key views' own surfaces; `rows`: the values of the frame's tables, the key views' among them, or none. `kept`: the key views' data by what they are of, for frames near one another to share.
   /// What stands in this light's way, for Producers::around; none where no node of `mirror`'s reads it.
@@ -138,7 +152,7 @@ class Lit {
   std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
   std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
   std::optional<std::pair<graph::NodeRef, std::uint32_t>> record_;  // mirror's, and the step that it is of
-  bool beside_ = false;
+  bool beside_ = false, gathers_ = false, gathered_ = false;  // `gathers_`: the preset has a group for kGather; `gathered_`: some node of it was asked for
 };
 
 /// The last key views' data. Thread-safe.

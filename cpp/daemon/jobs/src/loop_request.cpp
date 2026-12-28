@@ -25,6 +25,7 @@
 #include "palladion/ir/look.h"
 #include "palladion/render/materials/materials.h"
 #include "palladion/render/package/package.h"
+#include "palladion/render/sky/gather.h"
 #include "palladion/render/traced/traced.h"
 #include "palladion/render/view3d/lit.h"
 
@@ -416,10 +417,11 @@ void Running::extend(loop::JobId id, std::uint32_t had, loop::StreamMore more) {
 }
 
 void Running::wait() {
-  while (!engine.wait(jobs_.back(), 1s)) look();
+  while (!engine.wait(jobs_.back(), 1s))
+    if (!look()) engine.cancel(jobs_.back());
 }
 
-void Running::look() {
+bool Running::look() {
   std::optional<Crowded::Wait> wait;
   for (const loop::JobId id : jobs_)
     if (const auto w = wait ? std::nullopt : engine.othersWait(id)) {
@@ -428,9 +430,10 @@ void Running::look() {
     }
   const auto who = [&] { return holders(gpu::exportFacts(*by_.g.device).deviceUuid); };
   if (const auto what = crowded_.look(wait, who, std::chrono::steady_clock::now())) by_.note(*what);
-  if (wait) return;  // the other's words say less of the same
+  if (wait) return !by_.q.waiting || (*by_.q.waiting)() != Waiting::Gone;  // the other's words say less of the same
   const gpu::Budget& frames = by_.g.device->frameBudget();
   if (const auto what = squeeze_.look(frames.limit(), frames.bound(), frames.used(), std::chrono::steady_clock::now())) by_.note(*what);
+  return true;
 }
 
 void Running::settle() {
@@ -506,6 +509,15 @@ void set_asking(schema::PresetT& p, const W::RenderSettings* s, bool video) {
   for (auto& line : p.class_preferences)
     if (materials::asks(line->node)) line->implementations = {group};
 }
+void set_near_light(schema::PresetT& p, const W::RenderSettings* s) {
+  const std::string group = near_light(s);
+  if (group.empty()) return;
+  const std::string_view kind = group.starts_with("paths.") ? render::traced::kLightArrived : render::sky::kGather;
+  bool there = false;
+  for (auto& line : p.class_preferences)
+    if (line->node == kind && line->device_class == schema::DeviceClass::vulkan_core) line->implementations = {group}, there = true;
+  if (!there) throw std::runtime_error("light \"near\" is found on Vulkan alone, by a device that traces rays");
+}
 }  // namespace
 
 std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph::RegistrySnapshot& registry, bool flat) const {
@@ -526,6 +538,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       set_output(*p.settings, settings);
       set_edges(p, settings);
       set_asking(p, settings, what_ == For::Video);
+      set_near_light(p, settings);
       if (!kernels_) return;
       p.settings->expr_evaluator = schema::ExprEvaluator::Kernel;
       for (const auto& line : p.class_preferences)

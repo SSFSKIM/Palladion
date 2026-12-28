@@ -67,7 +67,8 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     ManyKnown known = {};
     if (many && s.lit) known = manyAt(lit->many, *lit->camera, p, s, surfacePoint(lit->camera, p, s));  // else its pixel may be none of the picture's
     Near near = nearOf(lit);
-    if (many && s.lit) near.about = manyAbout(lit, p, near.last);
+    const bool raw = (uses & kAffineShares) != 0u;  // only the compact, single-record kernel
+    if (!raw && many && s.lit) near.about = manyAbout(lit, p, near.last);
     float strongest = 0.0;
     float3 sum = 0.0;  // of the light by its luminance, and its slope
     const uint2 forIt = lampsFor(lit, drawOf(SHADED, s.triangle));
@@ -79,8 +80,10 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         const Lamp lamp = spot.lamps(lit)[k];
         const float3 from = spot.from(lamp), way = toLampFrom(lamp, from);
         // What a white matte surface that faces it sends of it, and what one does that lies as this.
+        const bool named_here = any((uint4(named, named >> 8, named >> 16, named >> 24) & 255u) == k);
         float3 light = 0.0, falling = 0.0;
-        [loop] for (uint i = 0u; i < 2u; ++i) {
+        const uint sides = together || (rests && !named_here) ? 2u : 1u;
+        [loop] for (uint i = 0u; i < sides; ++i) {
             const float3 v = matteLight(lamp, from, i == 0u ? way : spot.normal, pixel);
             if (i != 0u) falling = v;
             else light = v;
@@ -88,7 +91,6 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         }
         const float strong = lightLuminance(light), falls = lightLuminance(falling);
         strongest = max(strongest, strong);
-        const bool named_here = any((uint4(named, named >> 8, named >> 16, named >> 24) & 255u) == k);
         if (!named_here) o.unshaded += light;
         // What this mirrors of it, and by how much that changes to the next pixels.
         float3 gleam = 0.0;
@@ -114,7 +116,8 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         // None of a lamp that sends nothing this way.
         Amount share = Amount(0.0), back = Amount(0.0);
         bool second = !scattered;
-        if (scattered || mirrored) [loop] for (;;) {
+        if (raw) share = Amount(scattered ? kept.x : 0.0);
+        else if (scattered || mirrored) [loop] for (;;) {
             const Amount v = many && !named_here && known.byBlocks(k) ? Amount(second ? kept.y : kept.x) : lampShare<Longer>(lit, p, s, spot, near, k, second, named_here, second ? kept.y : kept.x, fits);
             if (!second) share = v;
             if (second || !many) back = v;

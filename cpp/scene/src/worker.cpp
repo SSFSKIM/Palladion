@@ -615,16 +615,19 @@ struct Worker::State {
   State(const State&) = delete;
   State& operator=(const State&) = delete;
 
+  /// `alone`: the frame's 3D alone is wanted, for its light (light_scene.h).
   static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false, bool cards = false,
-                                                             std::span<const ir::Hash> drawn = {}, Shade shade = Shade::AtSteps);
+                                                             std::span<const ir::Hash> drawn = {}, Shade shade = Shade::AtSteps,
+                                                             bool alone = false);
   std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&, bool layers, Shade shade = Shade::AtSteps);
   /// The first of the frames that are alike with `frame` and follow one another up to it (OpenedScene::runs). What goes by a
   /// frame's number goes by this one's, so that they stay alike.
   std::int64_t first_alike(std::int64_t frame, const eval::Shutter& shutter) const;
   /// The light from all round of a frame `d` whose 3D draws are `drawn` and whose origin is at `at` in the world; null
   /// where a key view cannot be described.
+  /// `alone`: of an instant whose light is found there for all that it shows: all of it counts as still, and no key view is named.
   std::shared_ptr<const Around> around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
-                                          const std::array<double, 3>& at, std::int64_t frame);
+                                          const std::array<double, 3>& at, std::int64_t frame, bool alone = false);
 
   /// Runs step s of Impl::order at t in scene ss: a geometry step N1 has the input list of
   /// through the memo, any other as it is; and marks what the step makes the kept records read.
@@ -999,9 +1002,12 @@ Worker::StateParts Worker::state_parts() const {
 namespace {
 
 /// Whether light from all round falls on anything of the frame that things darken. Such light has a fill in it, or what
-/// those things send on (eval's frame_light.h). A sky or an environment that casts no shadows arrives whole without either.
+/// those things send on (eval's frame_light.h), or is of a sky that casts shadows: one that casts none arrives whole. Or something is
+/// polished: what stands about it is seen in it, whatever light there is; in a flat scene (AroundTimes::flat), as clean mathematics is, in
+/// metals alone.
 bool lit_around(const OpenedScene::Impl& o, const Scene3& s) {
-  return (!s.fill.dark() || !s.sent.places.empty() || (!s.sky.dark() && o.around->times(o).sky_casts())) &&
+  return (!s.fill.dark() || !s.sent.places.empty() || (!s.sky.dark() && o.around->times(o).sky()) ||
+          ((!s.lamps.empty() || !s.sky.dark()) && may_mirror(s, !o.around->times(o).flat(), o.around->times(o).flat()))) &&
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
@@ -1066,7 +1072,7 @@ std::int64_t Worker::State::first_alike(std::int64_t frame, const eval::Shutter&
 }
 
 std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
-                                                       const std::array<double, 3>& at, std::int64_t f) {
+                                                       const std::array<double, 3>& at, std::int64_t f, bool alone) {
   const detail::AroundTimes& times = o.around->times(o);
   const std::size_t which = times.stretch_at(f);
   const detail::AroundTimes::Stretch& stretch = times.stretches()[which];
@@ -1078,6 +1084,14 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
     return out;
   };
   auto out = std::make_shared<Around>();
+  if (alone) {  // the light of one instant, found there for all that it shows
+    out->still.resize(d.scene3->draw_count);
+    d.scene3->each_draw([&](std::uint32_t i, const Draw3& draw) { out->still[i] = draw.domain == schema::RadiometricDomain::SceneReferred; });
+    out->reach = d.scene3->sent.places.empty() ? float(times.reach()) : d.scene3->sent.near;
+    out->sky = times.sky();
+    out->hash = around_hash(*out);
+    return out;
+  }
   out->still = still_in(*d.scene3, drawn);
   out->reach = d.scene3->sent.places.empty() ? float(times.reach()) : d.scene3->sent.near;
   out->sky = times.sky();
@@ -1142,8 +1156,16 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
   return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards, drawn, shade);
 }
 
+std::optional<LightScene> Worker::describe_light(std::int64_t frame, const eval::Shutter& shutter, ir::Diagnostics& diagnostics) {
+  if (shutter.steps != 1) throw std::invalid_argument("a scene for its light is of one instant");
+  const auto seen = State::describe_in(*s_, frame, shutter, diagnostics, false, false, {}, Shade::AtSteps, true);
+  if (!seen) return std::nullopt;
+  return LightScene{seen, s_->origin};
+}
+
 std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std::int64_t frame, const eval::Shutter& shutter,
-                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn, Shade shade) {
+                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn, Shade shade,
+                                                                   bool alone) {
   const OpenedScene::Impl& o = s.o;
   const eval::SceneEvaluator& ev = *o.evaluator;
   if (layers) o.begin_layers();
@@ -1221,6 +1243,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     ctx.time = s.time_steps;
     ctx.stretch_bound = s.stretch_bound;
     ctx.all_light = s.all_light;
+    ctx.light_alone = alone;
     ctx.full = full;
     ctx.clock = &s.clock;
     if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);
@@ -1326,7 +1349,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (d && !own.has_errors()) {
       s.drew = w.drawn(), s.origin = w.origin();
       if (!s.bare && lit_around(s.o, *d->scene3)) {
-        d->around = s.around_of(*d, s.drew, s.origin, s.first_alike(frame, shutter));
+        d->around = s.around_of(*d, s.drew, s.origin, alone ? frame : s.first_alike(frame, shutter), alone);
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);
       }
@@ -1335,7 +1358,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     }
     if (out && (layers || cards)) layered = w.layered(out);
   }
-  if (ir::self_check()) {
+  if (ir::self_check() && !alone) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
     // A package with pictures or shaders has no snapshots: the description's oracle alone.
     const bool alone = !o.has_snapshots();

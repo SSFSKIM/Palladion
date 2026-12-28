@@ -78,14 +78,20 @@ struct Film : eval::test::Rows {
     return done();
   }
   /// Rough white things under light that is the same from every side: one, many that light each other, or a room about the eye, which
-  /// lets that light in by a twentieth of what bounds it.
+  /// lets that light in by a twentieth of what bounds it. `pictured`: of a picture that isn't seen.
   enum class Even { One, Many, Room };
-  std::shared_ptr<const scene::OpenedScene> even(Even what) {
+  std::shared_ptr<const scene::OpenedScene> even(Even what, bool pictured = false) {
     const auto eye = camera();
     base(eye, P::Translation, constant({0, 0, what == Even::Room ? 2.9 : 9.}));
     base(eye, P::ExposureEv100, constant({0}));
-    const auto sky = light(0, S::LightKind::Sky);
-    for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, p, constant({.2, .3, .4}));
+    const auto sky = light(0, pictured ? S::LightKind::Environment : S::LightKind::Sky);
+    if (pictured) {
+      auto& of = *pkg->composition->nodes[sky]->kind.AsLight();
+      of.picture = std::make_unique<S::ResourceRef>(ref(eval::test::half_data(8, 4, std::vector<std::uint16_t>(8 * 4 * 3, 0x3C00)))), of.unseen = true;
+      base(sky, P::LightColor, constant({.2, .3, .4}));
+    } else {
+      for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, p, constant({.2, .3, .4}));
+    }
     base(sky, P::Illuminance, constant({1}));
     std::vector<U> things{block({0, 0, -.5}, {12, 9, .5}, {1, 1, 1})};
     if (what == Even::Room)
@@ -168,26 +174,28 @@ struct Film : eval::test::Rows {
     return done();
   }
   /// Three blocks over a floor, each with a colour, a metalness, a roughness and a glow of its own: as three things, or as copies of one.
-  std::shared_ptr<const scene::OpenedScene> three(bool copies) {
+  std::shared_ptr<const scene::OpenedScene> three(bool copies, bool thin = false) {
     using eval::test::Kind;
     eye_above();
     const auto sun = light();
     base(sun, P::Illuminance, constant({2})), base(sun, P::Rotation, constant({std::sin(.3), 0, 0, std::cos(.3)}));
     block({0, 0, -.5}, {12, 9, .5}, {.7, .7, .7});
     const std::vector<double> places{-2.5, 0, .75, 0, .5, .75, 2.5, -.5, .75};
-    const std::vector<float> colours{.8f, .1f, .1f, .2f, .7f, .2f, .3f, .3f, .9f}, metal{0, .5f, 1}, rough{1, .6f, .3f}, glow{0, 0, 0, .6f, .2f, 0, 0, 0, .1f};
+    const std::vector<float> colours{.8f, .1f, .1f, .2f, .7f, .2f, .3f, .3f, .9f}, metal{0, .5f, 1}, rough{1, .6f, .3f}, glow{0, 0, 0, .6f, .2f, 0, 0, 0, .1f}, there{.4f, 1, .7f};
     const std::array<double, 3> half{.6, .8, .3};
     if (!copies) {
       for (std::size_t k = 0; k < 3; ++k) {
         const U n = block({places[3 * k], places[3 * k + 1], places[3 * k + 2]}, half, {colours[3 * k], colours[3 * k + 1], colours[3 * k + 2]});
         base(n, P::Metalness, constant({metal[k]})), base(n, P::Roughness, constant({rough[k]}));
         base(n, P::Emission, constant({glow[3 * k], glow[3 * k + 1], glow[3 * k + 2]}));
+        if (thin) base(n, P::Opacity, constant({there[k]}));
       }
     } else {
       const U rows = table(3);
       column(rows, "at", Kind::Place, 3, S::ColumnSource::Sampled);
       constants(rows, "tint", Kind::Color, 3, colours), constants(rows, "metal", Kind::Number, 1, metal);
       constants(rows, "rough", Kind::Number, 1, rough), constants(rows, "glow", Kind::Color, 3, glow);
+      if (thin) constants(rows, "there", Kind::Number, 1, there);
       for (int k = 0; k < 4; ++k) samples(rows, {places});
       S::CopiesT c;
       c.table = rows, c.place = 0;
@@ -199,6 +207,7 @@ struct Film : eval::test::Rows {
       std::erase_if(has, [](const auto& p) { return p->id == P::BaseColor; });
       base(n, P::BaseColor, scene_expr({read(1, 0), read(1, 1), read(1, 2)})), base(n, P::Metalness, scene_expr({read(2)})), base(n, P::Roughness, scene_expr({read(3)}));
       base(n, P::Emission, scene_expr({read(4, 0), read(4, 1), read(4, 2)}));
+      if (thin) base(n, P::Opacity, scene_expr({read(5)}));
     }
     t().root = par({frames(2)});
     return done();
@@ -387,8 +396,8 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   constexpr std::array<double, 3> kSky{120.81, 144.03, 161.44};  // tests/reference/film_look.py, of (.2, .3, .4) at EV100 0
-  for (const Film::Even what : {Film::Even::One, Film::Even::Many, Film::Even::Room}) {
-    const auto scene = Film().even(what);
+  for (const auto [what, pictured] : {std::pair{Film::Even::One, false}, {Film::Even::Many, false}, {Film::Even::Many, true}, {Film::Even::Room, false}}) {
+    const auto scene = Film().even(what, pictured);
     ASSERT_TRUE(scene);
     FramesAsk ask;
     ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
@@ -406,7 +415,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
         sum[c] += v, least[c] = std::min(least[c], v), most[c] = std::max(most[c], v);
       }
     const double pixels = ask.width * ask.height;
-    std::printf("[traced] %s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : "a room", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
+    std::printf("[traced] %s%s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : "a room", pictured ? " under a picture" : "", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
                 sum[2] / pixels, least[2], most[2]);
     for (int c = 0; c < 3; ++c) {
       const double mean = sum[c] / pixels;
@@ -527,9 +536,11 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// The copies of a thing that have a look of their own are met with it, as so many things would be.
-TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
-  const std::array scenes{Film().three(false), Film().three(true)};
+// The copies of a thing that have a look of their own are met with it, as so many things would be; and one that is there in part lets as much
+// light by, of a lamp's too.
+class TracedCopies : public ::testing::TestWithParam<bool> {};
+TEST_P(TracedCopies, EachIsMetWithItsOwnLook) {
+  const std::array scenes{Film().three(false, GetParam()), Film().three(true, GetParam())};
   ASSERT_TRUE(scenes[0] && scenes[1]);
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
@@ -557,11 +568,12 @@ TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
   }
   const double codes = double(pictures[0].size());
   std::printf("[traced] copies beside things: %.4f codes apart, %.4f in the mean, %zu of %.0f by more than 8\n", apart / codes, more / codes, off, codes);
-  EXPECT_LT(apart / codes, .4);
+  EXPECT_LT(apart / codes, GetParam() ? .8 : .4);  // which of its samples pass a copy is another choice than a thing's
   EXPECT_LT(std::abs(more / codes), .05);
   EXPECT_LT(off, pictures[0].size() / 300);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
+INSTANTIATE_TEST_SUITE_P(All, TracedCopies, ::testing::Values(false, true), [](const auto& at) { return at.param ? "ThereInPart" : "Whole"; });
 
 }  // namespace
 }  // namespace palladion::render::traced::test

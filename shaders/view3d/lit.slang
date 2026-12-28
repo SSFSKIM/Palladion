@@ -28,6 +28,7 @@ struct ArrivesAt : IArriving {
         if ((lit->kinds & kManyLit) != 0u) return at.lit ? known.share(lamp) : 1.0;
         return shareAt(lit, lamp, p, at);
     }
+    float3 thrown(Lit* lit) { return thrownIn(lit->thrown, p, at); }
     bool own(out float3 normal) {
         normal = at.normal;
 #ifdef VIEW_LAYERS
@@ -39,6 +40,7 @@ struct ArrivesAt : IArriving {
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
     float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
+    Come comes(Lit* lit) { return comeIn(lit->mirror, p, lit->camera->width, lit->camera->width * lit->camera->height, at); }
 #endif
 };
 

@@ -13,6 +13,7 @@
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/rays/parts.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/sky/gather.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -406,7 +407,7 @@ void record(RecordContext& c) {
   } p;
   const auto bytes_of = [&](const SlotRef& at) -> A {
     const U u = find(at);
-    return u < c.tmpl.uses.size() ? c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + u].slot].bytes : 0;
+    return u < c.tmpl.uses.size() ? c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[u].at(0)].slot].bytes : 0;
   };
   std::memset(&p, 0, sizeof p);
   std::size_t bytes = 0;
@@ -579,7 +580,7 @@ U divide_of(const ResolvedPreset& p, const char* kind) {
 
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   const scene::Around& a = *d->around;
-  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.only = only, .bytes = bytes}); };
+  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.veils = true, .only = only, .bytes = bytes}); };
   Casting out;
   out.all = of({});
   if (!out.all) return out;
@@ -591,7 +592,7 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   out.still = out.moves ? of(a.still) : out.all;
   if (out.moves) out.moving = of(moving);
   if (out.still)
-    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.bytes = bytes}));
+    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.veils = true, .bytes = bytes}));
   return out;
 }
 
@@ -601,7 +602,7 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   if (a.still.size() != d->scene3->draw_count || a.keys.size() > kMostKeys) throw std::invalid_argument("sky: the frame's draws or key views are not what it says of them");
   Lit l;
   const auto& settings = *preset.table.settings;
-  l.settings_ = settings, l.divide_ = divide_of(preset, kKeyLight), l.by_ = kNowBy * divide_of(preset, kSkyNow), l.beside_ = !preset.group(kRecord).empty();
+  l.settings_ = settings, l.divide_ = divide_of(preset, kKeyLight), l.by_ = kNowBy * divide_of(preset, kSkyNow), l.beside_ = !preset.group(kRecord).empty(), l.gathers_ = !preset.group(kGather).empty();
   Casting c = Casting::of(d, U(scene::scene3_steps(*d)), bytes);
   l.all_ = std::move(c.all), l.moving_ = std::move(c.moving), l.still_ = std::move(c.still), l.moved_ = c.moves;
   l.d_ = d;
@@ -693,7 +694,7 @@ std::shared_ptr<const rays::FrameData> rays_of(const std::shared_ptr<const rays:
 }
 }  // namespace
 
-std::shared_ptr<const rays::FrameData> Lit::around(const std::shared_ptr<const view3d::FrameData>& view) const { return record_ ? rays_of(all_, view) : nullptr; }
+std::shared_ptr<const rays::FrameData> Lit::around(const std::shared_ptr<const view3d::FrameData>& view) const { return record_ || gathered_ ? rays_of(all_, view) : nullptr; }
 
 Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
                             const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows,

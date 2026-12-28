@@ -282,9 +282,9 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     }
     footage_moved();
     tier1_opening(sc);
-    if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_, [&](std::uint32_t n) { return view_of(n); });
-    if (e_.finish >= 0) finish_ = eval::finish_at([&](S::PropertyId id, std::size_t x) { return sc.node(std::uint32_t(e_.finish))[id][x]; }, e_.grid.frame_start(ctx_.frame), &finish_fault_);
-    if ((finish_rests_ = !finish_ && finish_fault_.empty() && e_.captions_over() && fixes())) finish_.emplace();
+    if (o_.shaders && !ctx_.light_alone) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_, [&](std::uint32_t n) { return view_of(n); });
+    if (e_.finish >= 0 && !ctx_.light_alone) finish_ = eval::finish_at([&](S::PropertyId id, std::size_t x) { return sc.node(std::uint32_t(e_.finish))[id][x]; }, e_.grid.frame_start(ctx_.frame), &finish_fault_);
+    if ((finish_rests_ = !finish_ && finish_fault_.empty() && !ctx_.light_alone && e_.captions_over() && fixes())) finish_.emplace();
     gather(0, sc);
     ctx_.counts->sections_ns +=
         std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -328,8 +328,9 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       gather(u, *sc);
       if (k == 0) overlay_first_ = incomplete_.size();
       const std::size_t v = unresolved_.size();
-      overlay_at(k);
-      if (k == 0) {
+      if (ctx_.light_alone) steps_.push_back(std::make_shared<const OverlayStep>());
+      else overlay_at(k);
+      if (k == 0 && !ctx_.light_alone) {
         const auto kept = std::pair(camera_steps_, origin_);
         plane_eyes(), world_ = world_layers(*sc), plane_layers(*sc);
         if (planes_.empty()) std::tie(camera_steps_, origin_) = kept;
@@ -3884,9 +3885,7 @@ void Writer::tier1_opening(const Scene& s0) {
   // transforms in it, which `s0` may not have (Varies::opening_steps): it is taken at the first step (tier1_first).
   // Nothing of it changes in the frame.
   scene3_ = std::make_shared<Scene3>();
-  boxes_ = std::ranges::any_of(o_.lights, [&](std::uint32_t i) {
-    return !ir::is_lamp(prep(i).light) || prep(i).stands_in >= 0;
-  }) || !e_.lamp_reach.sort.empty() || e_.sent;  // what surfaces send on is asked all round (worker.cpp lit_around), of a scene without a light too
+  boxes_ = !o_.lights.empty() || !e_.lamp_reach.sort.empty() || e_.sent;  // what surfaces send on and mirror is asked all round (worker.cpp lit_around), of a scene without a light too
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
     if (shares_run3(x)) {
@@ -3915,7 +3914,7 @@ void Writer::tier1_opening(const Scene& s0) {
     }
     if (!draws.empty()) runs3_.push_back({.draws = std::move(draws)});
   }
-  for (std::size_t k = 0; k < o_.card_roots.size(); ++k) {
+  for (std::size_t k = 0; k < o_.card_roots.size() && !ctx_.light_alone; ++k) {
     const std::uint32_t i = o_.card_roots[k];
     if (!node(s0, i).visible) continue;
     if (auto c = card(s0, k)) {
@@ -3923,9 +3922,9 @@ void Writer::tier1_opening(const Scene& s0) {
       t.cards.push_back(std::move(*c));
     }
   }
-  for (const std::uint32_t i : o_.densities)
+  for (const std::uint32_t i : ctx_.light_alone ? std::span<const std::uint32_t>() : std::span<const std::uint32_t>(o_.densities))
     if (auto a = density(s0, i)) airs3_.push_back(i), t.densities.push_back(std::move(*a));
-  for (const std::uint32_t i : o_.lines) {
+  for (const std::uint32_t i : ctx_.light_alone ? std::span<const std::uint32_t>() : std::span<const std::uint32_t>(o_.lines)) {
     auto l = lines(s0, i);
     if (!l) continue;
     if (prep(i).copied >= 0) copied3_.push_back({i, Copied3::kLines, std::uint32_t(t.lines.size()), rows_over(s0, i), {}});
@@ -4375,8 +4374,14 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
       }
     }
   }
-  d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;
+  // With all the light a path asks what lets light through how much of a lamp's it takes (cpp/render/traced).
+  d.casts_shadows = p.casts_shadows && (!p.lets_through || ctx_.all_light) && d.domain == S::RadiometricDomain::SceneReferred;
   d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));
+  if (const auto& c = p.clear) {
+    d.clear = Clear{c->ior, c->depth, c->thin};
+    d.translucent = d.glass = true, d.double_sided = c->thin, d.layers = nullptr;
+    d.material.metalness = 0, d.material.specular = d.material.throws = 1, d.material.emission = {0, 0, 0};
+  }
   return d;
 }
 

@@ -20,6 +20,7 @@
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/eval/watch.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/eval/view_scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
@@ -184,7 +185,13 @@ ir::Hash named(const Shown& own, const Near& near, const std::array<std::uint32_
   return ir::blake3(all);
 }
 
-Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d, const render::source::Blur& blur) {
+std::shared_ptr<const scene::LightScenes> lights_of(const std::shared_ptr<const scene::OpenedScene>& scene, const render::source::Blur& blur) {
+  if (blur.all_light || !blur.arriving_keys) return nullptr;
+  return scene::LightScenes::of(scene, blur.shutter);
+}
+
+Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d, const render::source::Blur& blur, std::int64_t frame,
+               const scene::LightScenes* lights) {
   ir::Hash key = scene::sections_digest(d);
   // What the engine that built the package wrote round its shaders (package.fbs, ShaderBuild): the picture does not say it.
   if (any_of(d, [](const auto& x) { return !x.effects.empty() || (x.scene3 && std::ranges::any_of(x.scene3->runs, [](const auto& p) { return p.run->shaded; })); })) {
@@ -194,6 +201,12 @@ Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d
         const auto* generator = build->generator()->bytes();
         if (both.size() < 64 || !std::equal(generator->begin(), generator->end(), both.end() - 32)) both.insert(both.end(), generator->begin(), generator->end());
       }
+    key = ir::blake3(both);
+  }
+  if (lights && render::source::reads_keys(d, blur)) {
+    const ir::Hash read = lights->name(frame);
+    std::vector<std::uint8_t> both(key.bytes.begin(), key.bytes.end());
+    both.insert(both.end(), read.bytes.begin(), read.bytes.end());
     key = ir::blake3(both);
   }
   return {key, any_of(d, render::source::has_3d), render::source::reads_beside(d, blur)};
@@ -217,6 +230,7 @@ static std::optional<std::vector<Shown>> describe_each(const std::shared_ptr<con
   std::atomic<bool> failed{false};
   // Of frames that need not all be under it, the shutter proves what the frame's start alone would.
   const eval::Shutter shutter = blur.only_3d && !scene->shows_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter;
+  const auto lights = lights_of(scene, blur);
   const auto describe = [&](std::size_t t) {
     try {
       render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20, .all_light = blur.all_light});
@@ -226,7 +240,7 @@ static std::optional<std::vector<Shown>> describe_each(const std::shared_ptr<con
             out[i] = out[i - 1];
             drawn[t].add_as(frames[i], frames[i - 1]);
           } else if (const auto description = worker.describe(frames[i], blur, said[t])) {
-            out[i] = shown_by(*scene, *description, blur);
+            out[i] = shown_by(*scene, *description, blur, frames[i], lights.get());
             add_loose(*description, frames[i], drawn[t]);
           } else {
             failed = true;
@@ -417,6 +431,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (n.kind_as_Density()) return it(i, " is light or mist in the air");
     if (n.kind_as_Lines()) return it(i, " is lines in space");
     if (const auto* s = n.kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu) return it(i, " wears a shader");
+    if (const auto* s = n.kind_as_Surface(); s && s->clear()) return it(i, " is a clear solid");
     if (n.kind_as_Copies()) return it(i, " draws copies");
     if (n.kind_as_ColorScale()) return it(i, " is a scale from value to colour");
     if (const auto* s = n.kind_as_Surface(); s && s->color_by() && s->color_by()->value() > schema::SurfaceValue::Z)
@@ -455,15 +470,16 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
     if (const auto* s = nodes->Get(i)->kind_as_Surface(); s && !ink(*nodes->Get(i))) surface = true, caster = s->casts_shadows();
   if (!surface) return {};
   bool fill = false;
-  for (const schema::Node* n : *nodes)
-    if (const auto* l = n->kind_as_Light()) fill = fill || l->kind() == schema::LightKind::Fill;
+  for (std::uint32_t i = 0; i < nodes->size(); ++i)
+    if (const auto* l = nodes->Get(i)->kind_as_Light()) fill = fill || (l->kind() == schema::LightKind::Fill && !eval::fill_of_none(package, i));
   for (std::uint32_t i = 0; i < nodes->size(); ++i) {
     const schema::Node& n = *nodes->Get(i);
     const schema::Light* l = n.kind_as_Light();
-    if (!l) continue;
+    if (!l || eval::fill_of_none(package, i)) continue;
     const bool sun = l->kind() == schema::LightKind::Directional, lamps = ir::is_lamp(l->kind());
     const char* what = !lamps ? (fill || l->casts_shadows() ? " is light from all round, darker where things stand in its way" : nullptr)
                        : caster && l->casts_shadows() ? " is a lamp that casts shadows"
+                       : sun && l->width() != 0 ? " is a window far away"
                        : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;
     if (what) return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + what;
   }

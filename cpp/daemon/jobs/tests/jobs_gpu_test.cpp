@@ -881,11 +881,15 @@ TEST(JobsGpu, QuickLightMirrorsNoThingsAndSharesNoFrames) {
   EXPECT_NE(quick.key, full.key);
   EXPECT_NE(quick.bytes, full.bytes);
   EXPECT_FALSE(quick.bytes.empty());
+  const Drawn near = draw("near");
+  EXPECT_NE(near.key, full.key);
+  EXPECT_NE(near.bytes, full.bytes);
+  EXPECT_FALSE(near.bytes.empty());
 
   // A finished video's 3D is drawn from two views and its flat frames are not: each by the same light's nodes.
   std::map<std::string, std::string> epochs, chunks;
   for (const auto& [pkg, hash] : {std::pair{lit, lit_hash}, std::pair{flat, flat_hash}})
-    for (const char* light : {"", "full", "quick"}) {
+    for (const char* light : {"", "full", "quick", "near"}) {
       SCOPED_TRACE(pkg.filename().string() + " " + light);
       flatbuffers::FlatBufferBuilder b;
       b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), settings(b, light, "master-1080p"), "readback", "loop"));
@@ -912,6 +916,7 @@ TEST(JobsGpu, QuickLightMirrorsNoThingsAndSharesNoFrames) {
     EXPECT_EQ(chunks[of], chunks[of + "full"]);
     EXPECT_NE(epochs[of], epochs[of + "quick"]);
     EXPECT_NE(chunks[of], chunks[of + "quick"]);
+    EXPECT_NE(chunks[of], chunks[of + "near"]);
   }
 }
 

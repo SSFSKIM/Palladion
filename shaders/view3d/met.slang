@@ -10,7 +10,8 @@
 //                beginning, the Chunk of a copied one is; and where the draws of a structure that begins with it are, the second first
 //   MET_TAKES    with GLASS: from there, view3d::Takes
 //   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows. Then after a copied one's Chunk comes an OwnLook, and a
-//                copy met has its own colour, metalness, roughness and glow; without it all have the draw's
+//                copy met has its own colour, metalness, roughness and glow; without it all have the draw's. What it takes of the light by an
+//                opacity of its own copyTakes says
 #pragma once
 #include "../rays/let_by.slang"
 #include "../sky/leaves.slang"
@@ -24,6 +25,9 @@ struct Hit {
     float2 corner;
     float3x4 placed;     // the thing, from its mesh to the scene
     uint instance;       // of the structure's
+#ifdef SENDS_ONLY
+    float layer;         // how far off the nearest of the layers before it is; 0: none is
+#endif
 };
 #ifdef GLASS
 uint takes(uint draw, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
@@ -70,26 +74,98 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
 #ifdef GLASS
     if (some) {  // what the layers before it take, in whole numbers, whose sums are the same in any order
         uint took = 0u, filled = 0u;
+        float layer = o.far;
         RayQuery<RAY_FLAG_CULL_OPAQUE> l;
         l.TraceRayInline(scene, RAY_FLAG_NONE, moment, rayOf(from, way, min(o.far, 1e6)));
         while (l.Proceed())
             if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < o.far) {
                 const float at = l.CandidateTriangleRayT();
                 const uint take = takes(l.CandidateInstanceID() + l.CandidateGeometryIndex(), l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + l.CandidateTriangleRayT() * l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at);
-                took = min(took + take, kTakesAll);
+                took = min(took + take, kTakesAll), layer = take != 0u ? min(layer, at) : layer;
                 filled += uint(-log2(max(1.0 - (1.0 - lets(take)) * (1.0 - leaves(at, reach)), 1e-6)) * float(kTakes) + .5);
             }
         o.before = lets(took), o.through *= o.before, o.fill *= lets(filled);
+#ifdef SENDS_ONLY
+        o.layer = layer;
+#endif
     }
 #endif
     return o;
+}
+
+// What a way meets that has light of its own, the nearest first: the see-through layers, and what blocks it.
+struct Crossed {
+    uint what;     // whose it is, the copy too; 0: none
+    float3 normal; // its triangle's, to the side that it is seen from
+    float far;
+    float gives;   // so much of what it sends comes past what lies before it
+};
+static const uint kCrossed = 4u;
+float3 sideMet(uint draw, uint triangle, float3x4 placed, float3 way) {
+    uint* things = MET_WORDS + MET_THINGS;
+    const uint id = things[3u * draw];
+    const Chunk chunk = id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[3u * draw + 1u]);
+    const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
+    uint* corners = mesh.indices + chunk.indices + 3u * triangle;
+    const float3 a = words3(mesh.vertices + 6u * corners[0]), b = words3(mesh.vertices + 6u * corners[1]) - a, c = words3(mesh.vertices + 6u * corners[2]) - a;
+    const float3 n = cross(mul(float3x3(placed), b), mul(float3x3(placed), c));
+    return n * ((dot(n, way) > 0.0 ? -1.0 : 1.0) / max(length(n), 1e-20));
+}
+uint nameOf(uint draw, uint instance) { return (draw * 0x9e3779b1u ^ instance * 0x85ebca77u) | 1u; }
+// How many. `o`: what hitOf says of the way; its thing becomes the one that `which` numbers, if any, and `before` 1.
+uint crossedOn(RaytracingAccelerationStructure scene, float reach, float3 from, float3 way, uint moment, float width, uint which, inout Hit o, out Crossed all[kCrossed]) {
+    for (uint k = 0u; k < kCrossed; ++k) all[k] = (Crossed)0;
+    uint count = 0u;
+    const Hit last = o;
+#ifdef GLASS
+    if (last.before < 1.0) {
+        float takesOf[kCrossed];
+        for (uint k = 0u; k < kCrossed; ++k) takesOf[k] = 0.0;
+        RayQuery<RAY_FLAG_CULL_OPAQUE> l;
+        l.TraceRayInline(scene, RAY_FLAG_NONE, moment, rayOf(from, way, min(last.far, 1e6)));
+        while (l.Proceed())
+            if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < last.far) {
+                const float at = l.CandidateTriangleRayT();
+                const uint draw = l.CandidateInstanceID() + l.CandidateGeometryIndex();
+                const uint take = takes(draw, l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + at * l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at);
+                if (take == 0u || take >= kTakesAll) continue;
+                uint to = count;
+                while (to > 0u && all[to - 1u].far > at) --to;
+                if (to >= kCrossed - 1u) continue;  // the last is for what blocks
+                for (uint k = min(count, kCrossed - 2u); k > to; --k) all[k] = all[k - 1u], takesOf[k] = takesOf[k - 1u];
+                all[to].what = nameOf(draw, l.CandidateInstanceIndex()), all[to].far = at, takesOf[to] = 1.0 - lets(take);
+                all[to].normal = sideMet(draw, l.CandidatePrimitiveIndex(), l.CandidateObjectToWorld3x4(), way);
+                count = min(count + 1u, kCrossed - 1u);
+            }
+        float left = 1.0;
+        for (uint k = 0u; k < count; ++k) all[k].gives = left * takesOf[k], left *= 1.0 - takesOf[k];
+        if (which < count) {
+            RayQuery<RAY_FLAG_CULL_OPAQUE> again;
+            again.TraceRayInline(scene, RAY_FLAG_NONE, moment, rayOf(from, way, min(last.far, 1e6)));
+            while (again.Proceed()) {
+                const float at = again.CandidateTriangleRayT();
+                const uint draw = again.CandidateInstanceID() + again.CandidateGeometryIndex();
+                if (again.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE || at != all[which].far || nameOf(draw, again.CandidateInstanceIndex()) != all[which].what) continue;
+                o.far = at, o.draw = draw, o.triangle = again.CandidatePrimitiveIndex(), o.corner = again.CandidateTriangleBarycentrics();
+                o.placed = again.CandidateObjectToWorld3x4(), o.instance = again.CandidateInstanceIndex(), o.fill = leaves(at, reach);
+            }
+        }
+    }
+#endif
+    if (last.far < 1e6) {
+        all[count].what = nameOf(last.draw, last.instance), all[count].far = last.far, all[count].gives = last.before;
+        all[count].normal = sideMet(last.draw, last.triangle, last.placed, way);
+        ++count;
+    }
+    o.before = 1.0;
+    return count;
 }
 
 #ifdef MET_ROWS
 struct OwnLook {
     uint first, rows;   // the first instance of its copies: one for each row, and as many again for each further place in the shutter
     uint work;          // which of the products has the values; ~0: every copy has the draw's look
-    uint own[4];        // of the first row, words in it: colour, metalness, roughness, glow; ~0: it is the draw's
+    uint own[5];        // of the first row, words in it: colour, metalness, roughness, glow, opacity; ~0: it is the draw's
 };
 bool numbers(float3 v) { return all((asuint(v) & 0x7F800000u) != 0x7F800000u); }
 // As copies.slang makes a copy's look for the raster, and lookOf takes it.
@@ -109,6 +185,20 @@ void wearOwn(inout Look d, OwnLook* o, uint instance) {
     if (o->own[1] != ~0u && numbers(values[o->own[1] + row])) d.params.x = values[o->own[1] + row];
     if (o->own[2] != ~0u && numbers(values[o->own[2] + row])) d.emission.w = values[o->own[2] + row];
 }
+#ifdef GLASS
+// What a copy of a draw takes of the light where the draw takes `take`: one may have an opacity of its own, which is of the draw's.
+// `instance`, `first`: the one that was hit, and the first of the draw's copies in that structure; kInSeen: it is the one of all that is seen.
+static const uint kInSeen = ~0u;
+uint copyTakes(uint take, uint draw, uint instance, uint first) {
+    uint* things = MET_WORDS + MET_THINGS;
+    if (take == 0u || things[3u * draw] != 0u) return take;
+    OwnLook* o = (OwnLook*)(things + things[3u * draw + 1u] + 7u);
+    if (o->work == ~0u || o->own[4] == ~0u) return take;
+    const float v = ((float*)MET_ROWS[o->work])[o->own[4] + (instance - (first == kInSeen ? o->first : first)) % o->rows];
+    if (!numbers(v) || v >= 1.0) return take;
+    return uint(-log2(max(1.0 - (1.0 - lets(take)) * max(v, 0.0), 1e-6)) * float(kTakes) + .5);
+}
+#endif
 #endif
 
 // The triangle that a ray met, in the scene.

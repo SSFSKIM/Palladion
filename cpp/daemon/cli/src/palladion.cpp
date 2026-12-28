@@ -31,9 +31,10 @@
 // degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp. --moving-places says
 // where the edges of what moves in 3D are developed place by place (preset.fbs, MovingPlaces).
 //
-// LIGHT is [--light quick|full] or [--light all [--light-grain CODES] [--light-samples N]]. quick leaves out what polished surfaces
+// LIGHT is [--light quick|full|near] or [--light all [--light-grain CODES] [--light-samples N]]. quick leaves out what polished surfaces
 // mirror of the things beside them: metal and gloss then show the sky, the lamps and the light's mean at their place, as on a Mac.
-// It is for looks while working; its frames and chunks are never full's. full is what is drawn where nothing is said.
+// It is for looks while working; its frames and chunks are never full's. full is what is drawn where nothing is said. near finds
+// what surfaces send on to those near them, and how much of the sky comes to a place, by rays from each frame's own places.
 //
 // --light all draws 3D with all of its light: every way that light takes
 // from surface to surface is followed to its end, by samples that go where the picture still has grain, until no place of it but one in a
@@ -182,7 +183,8 @@ const char* kUsageText =
     "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
     "       [--moving-places resting|full|none] whether the pixel at a bright edge in 3D is developed place by place: only where it\n"
     "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n"
-    "LIGHT: [--light quick|full] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
+    "LIGHT: [--light quick|full|near] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
+    "       near: what surfaces send on to those near them, by rays in each frame: slower, on Linux with a GPU that traces rays\n"
     "       [--light all [--light-grain CODES] [--light-samples N]] 3D with every way of its light followed to its end, until no\n"
     "       place is off by more than CODES of 255 (2) or a pixel has N samples: seconds to minutes a picture, on Linux with a GPU that\n"
     "       traces rays; not for encode, lint and pick\n";
@@ -304,7 +306,7 @@ Args parse(int argc, char** argv) {
       if (!palladion::ir::edges_of(a.edges)) throw Usage("--edges takes one of " + std::string(palladion::ir::kEdgesNames) + ", got " + a.edges);
     } else if (s == "--light") {
       const std::string v = value();
-      if (v != "all" && v != "quick" && v != "full") throw Usage("--light takes all, quick or full, got " + v);
+      if (v != "all" && v != "quick" && v != "full" && v != "near" && !v.starts_with("near:")) throw Usage("--light takes all, near, quick or full, got " + v);
       a.all_light = v == "all", a.light.name = a.all_light ? "" : v;
     } else if (s == "--light-samples") a.light.samples = up_to(1 << 16, value(), s);
     else if (s == "--light-grain") {
