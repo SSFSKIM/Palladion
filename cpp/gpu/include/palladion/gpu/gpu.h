@@ -1039,7 +1039,8 @@ struct SurfaceAnswer {
 //    for another the image is made there. A structure is alone at any size, since driver objects stay with its place (Rays),
 //    and under poison every component is.
 //  - Apart, in memory of its own as the driver makes it: a texture that the driver says requires that, one larger than
-//    DeviceLimits::textureBorder, and under DeviceOptions::guard, or without poolProducts, every component, at its exact size.
+//    DeviceLimits::textureBorder, and every component without poolProducts or under DeviceOptions::guard, there at its exact
+//    size.
 //  - What a share costs: a buffer's is a range of the chunk's one buffer, which was made, mapped and given its address with
 //    the chunk, so nothing (Product::location says where it begins). A texture's is its image and that image's views.
 //  - When a place is free again: a buffer's as the product's last holder lets it go, the recordings that bound it among
@@ -1059,12 +1060,12 @@ struct SurfaceAnswer {
 //    the system is short of memory (its warning level, Release above) what is kept goes from the limit on, with nothing more,
 //    on a Mac before a new scene's frames ask for what it had; at its critical level all of it goes. A
 //    shared chunk is made only where it fits there whole, else the component is alone, and where its class doesn't fit
-//    either, alone at its exact size. Chunks thinned out by what was let go can still stand where new products of other
+//    either, alone at its own size. Chunks thinned out by what was let go can still stand where new products of other
 //    sizes don't fit; then the root holds more than that, and Budget::used() of the root says how much more, beside what
 //    is charged. So an owner that makes room by used() lets go of as much more, and one that can let go of nothing is
 //    served all the same, by its bytes: beyond that stands the device's own refusal.
-//  - A refusal by the device: a call refused a larger chunk asks for the component's exact size before it counts as
-//    refused; then it waits as any creation does (Room), and at the next step every kept chunk goes to its free. A place that
+//  - A refusal by the device: a call refused a larger chunk asks for the component's own size before it counts as
+//    refused, and until something was freed no shared chunk as large is asked for; then it waits as any creation does (Room), and at the next step every kept chunk goes to its free. A place that
 //    comes free in a chunk is no memory of the device's: the credit that goes with it calls its root's tickets, and
 //    nothing calls another's. A call that came to nothing gives back the places it took; one that an image of its was in is
 //    speculative memory till the image is gone, as what such a call made is, and calls nobody as a credit does.

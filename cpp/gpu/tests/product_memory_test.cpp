@@ -199,6 +199,37 @@ TEST(ProductMemory, ATexturesPlaceIsFreeOnceNothingSubmittedNamesItsImage) {
     }
 }
 
+// What a submission binds keeps its place until that submission has ended, whoever dropped the product. A backend may hold
+// a submission back before it commits it (Metal, with structure builds), and its images are still to be read then.
+TEST(ProductMemory, WhatASubmissionBindsKeepsItsPlaceUntilItHasEnded) {
+    Fixture f;
+    auto frame = f.busy();
+    auto stays = f.make({image(256, 256), bytes(4 * KiB)});
+    auto p = f.make({image(256, 256), bytes(4 * KiB)});
+    const auto first = f.t->texturePlaces().back();
+    const uint64_t offset = p->location(1).offset;
+    Builder b;
+    const uint32_t t = b.product(true, 4 * KiB), s = b.product(true, 4 * KiB);
+    b.g.slots[t].kind = SlotKind::Texture, b.g.slots[t].bytes = 0, b.g.slots[t].texture = image(256, 256).texture;
+    b.compute({{t, W, kStageCompute}, {s, W, kStageCompute}});
+    auto rec = f.d().record(frame, b.build(), Bindings{{{p, 0, nullptr, 0}, {p, 1, nullptr, 0}}});
+    ASSERT_EQ(rec->refusal(), "");
+    rec->list(0)->compute(0)->end(), rec->list(0)->end();
+    const SegmentRef ref{rec, 0};
+    ASSERT_NE(f.d().submit({&ref, 1}), 0u);
+    rec.reset();
+    p.reset();
+    ASSERT_TRUE(f.d().reclaim());
+    auto q = f.make({image(256, 256), bytes(4 * KiB)});
+    EXPECT_NE(f.t->texturePlaces().back().offset, first.offset);
+    EXPECT_NE(q->location(1).offset, offset);
+    f.t->completeAll();
+    ASSERT_TRUE(f.d().reclaim());
+    q = f.make({image(256, 256), bytes(4 * KiB)});
+    EXPECT_EQ(f.t->texturePlaces().back().offset, first.offset);
+    EXPECT_EQ(q->location(1).offset, offset);
+}
+
 // Who was refused between a texture's credit and its place is called when the place is free.
 TEST(ProductMemory, APlaceThatIsFreeLaterCallsWhoWaitsOnTheDevice) {
     Fixture f;
@@ -338,13 +369,13 @@ TEST(ProductMemory, ARefusedChunkIsAskedForAgainAtTheComponentsOwnSizes) {
     auto frame = f.busy();
     f.t->capMemory(f.t->liveBytes() + 300 * KiB);
     auto p = f.make({bytes(100 * KiB), bytes(130 * KiB), bytes(10 * KiB + 1)});
-    EXPECT_EQ(f.live(), 240 * KiB + 1);
-    EXPECT_EQ(f.mem().held, 240 * KiB + 1);
+    EXPECT_EQ(f.live(), 240 * KiB + 256);
+    EXPECT_EQ(f.mem().held, 240 * KiB + 256);
     EXPECT_NE(p->location(0).buffer, p->location(1).buffer);
     // No pressure: a step frees nothing that is kept.
     p.reset();
     ASSERT_TRUE(f.d().reclaim());
-    EXPECT_EQ(f.live(), 240 * KiB + 1);
+    EXPECT_EQ(f.live(), 240 * KiB + 256);
     // Its own sizes refused too: the call is, and leaves nothing.
     f.t->capMemory(f.t->liveBytes() + 100 * KiB);
     auto q = f.d().product(f.b(), {bytes(90 * KiB), image(300, 300)}, "q");
@@ -354,6 +385,29 @@ TEST(ProductMemory, ARefusedChunkIsAskedForAgainAtTheComponentsOwnSizes) {
     ASSERT_TRUE(f.d().reclaim());
     EXPECT_EQ(f.live(), 0u) << "what it made, and under the pressure all that was kept";
     EXPECT_EQ(f.mem().held, 0u);
+}
+
+// What the device refused is not asked for again by each call that follows: a smaller chunk is, till something was freed.
+TEST(ProductMemory, ARefusedChunkIsNotAskedForByEveryCall) {
+    Fixture f;
+    auto frame = f.busy();
+    f.t->capMemory(f.t->liveBytes() + 7 * MiB);
+    auto p = f.make({bytes(2 * MiB)});  // of 8 MiB, refused
+    EXPECT_EQ(f.live(), 2 * MiB);
+    auto q = f.make({bytes(2 * MiB)}), r = f.make({bytes(2 * MiB)});
+    EXPECT_EQ(f.live(), 6 * MiB);
+    EXPECT_EQ(q->location(0).buffer, r->location(0).buffer);
+}
+
+// A root's ranges and its products share what is kept.
+TEST(ProductMemory, WhatIsKeptOfRangesCountsAgainstTheHold) {
+    Fixture f(64 * MiB);
+    auto frame = f.busy();
+    ASSERT_TRUE(f.d().allocate(f.b(), 40 * MiB, "range"));
+    f.make({bytes(20 * MiB)});
+    EXPECT_EQ(f.mem().kept, 20 * MiB);
+    f.make({bytes(24 * MiB)});
+    EXPECT_EQ(f.mem().kept, 24 * MiB) << "40 of the 80 are the range's";
 }
 
 // A call that throws or is refused gives back the places it took beside others.
@@ -446,6 +500,29 @@ TEST(ProductMemory, MakeAheadMakesWhatTheNextOnesWouldMiss) {
     EXPECT_EQ(f.made(), at + 17);
 }
 
+// It looks at what is kept and leaves it as it was: its images, and its place among what goes first.
+TEST(ProductMemory, MakeAheadTakesNothingOfWhatIsKept) {
+    DeviceOptions o;
+    o.reclaimIdleMs = 0;
+    Fixture f(256 * MiB, o);
+    {
+        auto frame = f.busy();
+        f.make({image(2048, 2048), bytes(9 * MiB)});
+    }
+    const std::vector<ComponentDesc> next{image(4096, 1024), bytes(9 * MiB), bytes(12 * MiB)};
+    const uint64_t images = f.t->textures().live;
+    ASSERT_EQ(f.d().makeAhead(f.b(), next), 12 * MiB);
+    EXPECT_EQ(f.d().makeAhead(f.b(), next), 0u);
+    EXPECT_EQ(f.mem().leaving, 0u);
+    EXPECT_EQ(f.t->textures().live, images);
+    // The pause ends its keeping: 16 MiB of what was used stay, and what was made ahead goes before them.
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.mem().kept, 9 * MiB);
+    const uint64_t at = f.made();
+    f.make({bytes(9 * MiB)});
+    EXPECT_EQ(f.made(), at);
+}
+
 // While the device is short, and on a frame's path, it makes nothing; and its own refusal is nobody's.
 TEST(ProductMemory, MakeAheadStandsBackUnderPressure) {
     Fixture f;
@@ -470,7 +547,7 @@ TEST(ProductMemory, WithoutThePoolEachHasMemoryOfItsOwn) {
     Fixture f(1024 * MiB, o);
     auto frame = f.busy();
     auto p = f.make({bytes(1000), image(16, 16), image(2048, 2048)});
-    EXPECT_EQ(f.live(), 1000 + 1024 + 16 * MiB);
+    EXPECT_EQ(f.live(), 1024 + 1024 + 16 * MiB);
     EXPECT_EQ(f.mem().held, f.live());
     p.reset();
     ASSERT_TRUE(f.d().reclaim());

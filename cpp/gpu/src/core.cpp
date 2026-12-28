@@ -2773,10 +2773,15 @@ public:
             bool undone = false;  // of a call that came to nothing: speculative (gpu.h, "Room")
         };
         std::vector<Pending> pending;
+        // The smallest shared chunk the device refused since the reclaim step `refusedIn` (freesBegun_): none that large is
+        // asked for until another has freed something.
+        uint64_t refused = ~uint64_t(0), refusedIn = 0;
     };
     std::map<BudgetImpl*, ProductChunks> products_;
     uint64_t placeIds_ = 0;
     void place(BudgetImpl* root, Placing& p);
+    void placeAhead(BudgetImpl* root, Placing& p);  // makeAhead's
+    uint64_t sharedChunk(BudgetImpl* root, uint64_t bytes, uint64_t total);
     bool make(Placing& p);  // with no lock held
     void publish(BudgetImpl* root, Placing& p, std::span<const std::shared_ptr<OwnedAlloc>> into);
     uint64_t undo(BudgetImpl* root, Placing& p);
@@ -2788,6 +2793,10 @@ public:
     void clearPending(BudgetImpl* root);
     void placeCleared(BudgetImpl* root, uint64_t place);
     void keepProductChunk(BudgetImpl* root, const Allocation& chunk, uint64_t image, const TextureDesc& desc, bool ahead);
+    uint64_t aloneChunk(uint64_t own, bool texture) const {  // the class of a component's own chunk
+        const uint64_t c = memoryFor(own), border = facts_.limits.textureBorder;
+        return texture && border ? std::min(c, std::max(border, own)) : c;
+    }
     // To its free: its image first, whose object lies in it. Its bytes, for a maker's exit, where a refused call made it.
     // `counts`: what the root counts for it, where that isn't its bytes.
     uint64_t retireProduct(BudgetImpl* root, Allocation chunk, uint64_t image, bool speculative, std::vector<Retired>& to, uint64_t counts = 0);
@@ -3779,7 +3788,7 @@ void BudgetImpl::credit(uint64_t bytes) {
 }
 
 bool BudgetImpl::productsWithin() const {
-    return !products.kept || products.held - products.leaving <= productsHold(dev_->systemLevelLocked() == SystemMemory::Normal);
+    return !products.kept || within(products.held - products.leaving, kept, productsHold(dev_->systemLevelLocked() == SystemMemory::Normal));
 }
 
 void BudgetImpl::boundKept() {
@@ -5130,13 +5139,13 @@ struct DeviceImpl::Placing {
         bool texture = false, structure = false, apart = false;
         TextureDesc desc;
         uint64_t bytes = 0, align = kAlign;  // as it is placed beside others
-        uint64_t own = 0;                    // in memory of its own: what was asked for, where no alignment follows
+        uint64_t own = 0;                    // in memory of its own: the exact size under guard, or where the device has no more
         OwnedAlloc::How how = OwnedAlloc::How::None;
         int fresh = -1;       // of `Placing::fresh`: the memory made for it; else `chunk` is there already
         Allocation chunk;
         uint64_t offset = 0;
         uint64_t image = 0;   // its texture: found with the chunk, or made by this call
-        bool ahead = false;   // `chunk` was kept as made ahead
+        bool ahead = false;   // `chunk` was kept as made ahead (Device::makeAhead)
     };
     struct Fresh {
         Arena arena;  // its kind and bytes, then what was made; of a shared chunk, the shares left
@@ -5147,8 +5156,6 @@ struct DeviceImpl::Placing {
     BudgetImpl* root = nullptr;  // from `place` on
     std::vector<Part> parts;
     std::vector<Fresh> fresh;
-    // Of memory for products to come: nothing goes for it.
-    bool ahead = false;
 
     // `c` as the device places it. With no lock held: the backend may ask the driver.
     void add(DeviceImpl& d, const ComponentDesc& c) {
@@ -5165,7 +5172,9 @@ struct DeviceImpl::Placing {
                 p.apart |= f.apart || !d.borderRefusal(p.bytes).empty();
             }
         } else {
-            p.bytes = alignUp(c.bytes), p.own = c.bytes;
+            p.bytes = alignUp(c.bytes);
+            const uint64_t most = d.facts_.limits.maxSlotBytes;
+            p.own = d.opts_.guard || (most && p.bytes > most) ? c.bytes : p.bytes;
         }
         parts.push_back(p);
     }
@@ -7583,13 +7592,15 @@ Reclaimed DeviceImpl::reclaimStep() {
             uint64_t stays = 0;
             std::vector<KeptMemory::Entry> swept, rest;
             kept_.takeOut([&](const KeptMemory::Entry& e) { return pressure || counted(e.alloc.kind); }, swept);
-            kept_.takeOut(
-                [&](const KeptMemory::Entry& e) {
-                    const bool goes = trim && stays + e.alloc.bytes > floor;
-                    if (!goes) stays += e.alloc.bytes;
-                    return goes;
-                },
-                rest);
+            for (const bool ahead : {false, true})  // what was used stays before what was made ahead
+                kept_.takeOut(
+                    [&](const KeptMemory::Entry& e) {
+                        if (e.ahead != ahead) return false;
+                        const bool goes = trim && stays + e.alloc.bytes > floor;
+                        if (!goes) stays += e.alloc.bytes;
+                        return goes;
+                    },
+                    rest);
             for (const KeptMemory::Entry& e : swept) retireKept(e, true, todo), idleFreed += e.alloc.bytes;
             for (const KeptMemory::Entry& e : rest) retireKept(e, false, todo), idleFreed += e.alloc.bytes;
         }
@@ -10134,16 +10145,11 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
 void DeviceImpl::place(BudgetImpl* root, Placing& p) {
     p.root = root;
     ProductChunks& of = products_[root];
-    ProductsHeld& held = root->products;
-    // For its class: what everything kept leaves room for, or, ahead of any need, beside what is kept.
-    const auto fits = [&](uint64_t bytes) {
-        return p.ahead ? BudgetImpl::within(held.held - held.leaving, bytes, root->productsHold()) : root->productsFit(bytes);
-    };
     const auto make = [&](Placing::Part& x, uint64_t bytes, bool shared) {
         Placing::Fresh f;
         f.arena.alloc.kind = x.kind, f.arena.alloc.bytes = bytes, f.shared = shared, f.apart = x.apart, f.counts = bytes;
         if (shared) f.arena.free[0] = bytes;
-        held.held += bytes;
+        root->products.held += bytes;
         x.fresh = int(p.fresh.size());
         p.fresh.push_back(std::move(f));
     };
@@ -10172,7 +10178,7 @@ void DeviceImpl::place(BudgetImpl* root, Placing& p) {
             if (x.fresh >= 0) continue;
             uint64_t total = 0;
             for (const Arena& c : of.shared) total += c.alloc.kind == x.kind ? c.alloc.bytes : 0;
-            const uint64_t size = products::chunkSize(x.bytes, total), most = facts_.limits.maxSlotBytes;
+            const uint64_t size = products::chunkSize(x.bytes, total);
             // A kept one: of this size, or a larger, or a smaller that holds it.
             KeptMemory::Entry e;
             bool kept = false;
@@ -10189,8 +10195,8 @@ void DeviceImpl::place(BudgetImpl* root, Placing& p) {
                 x.chunk = all[size_t(arena)].alloc;
                 continue;
             }
-            if (fits(size) && (!most || size <= most)) {
-                make(x, size, true);
+            if (const uint64_t c = sharedChunk(root, x.bytes, total); c && root->productsFit(c)) {
+                make(x, c, true);
                 std::vector<Arena> one;
                 one.push_back(std::move(p.fresh.back().arena));
                 (void)takeFit(one, x.kind, x.bytes, x.align, facts_.limits.textureBorder, arena, x.offset);
@@ -10199,8 +10205,7 @@ void DeviceImpl::place(BudgetImpl* root, Placing& p) {
             }
         }
         x.how = OwnedAlloc::How::Alone;
-        uint64_t c = memoryFor(x.own);
-        if (const uint64_t border = facts_.limits.textureBorder; x.texture && border) c = std::min(c, std::max(border, x.own));
+        const uint64_t c = aloneChunk(x.own, x.texture);
         KeptMemory::Entry e;
         const TextureDesc* const same = x.texture ? &x.desc : nullptr;
         if (kept_.take(x.kind, c, same, clear, e) || (c != x.own && kept_.take(x.kind, x.own, same, clear, e))) {
@@ -10209,8 +10214,67 @@ void DeviceImpl::place(BudgetImpl* root, Placing& p) {
             else if (e.image) retire({{}, e.image});
             continue;
         }
-        if (p.ahead && !fits(c)) x.how = OwnedAlloc::How::None;
-        else make(x, fits(c) ? c : x.own, false);
+        make(x, root->productsFit(c) ? c : x.own, false);
+    }
+}
+
+// Under the lock: the size of a new shared chunk for a component of `bytes`, beside `total` in others of its kind: the largest
+// the device is not known to refuse now; 0 for none.
+uint64_t DeviceImpl::sharedChunk(BudgetImpl* root, uint64_t bytes, uint64_t total) {
+    ProductChunks& of = products_[root];
+    if (of.refusedIn != freesBegun_) of.refused = ~uint64_t(0);
+    uint64_t size = products::chunkSize(bytes, total);
+    const uint64_t most = facts_.limits.maxSlotBytes;
+    while (size >= of.refused || (most && size > most)) {
+        size /= 2;
+        if (size < std::max(products::kLeastChunk, bytes)) return 0;
+    }
+    return size;
+}
+
+// Under the lock: what of the chunks for such components is not there, as `p.fresh`, counted at the root. It looks, and takes
+// nothing: what stands is another product's meanwhile. A place not free yet is one here: it is by the time these come.
+void DeviceImpl::placeAhead(BudgetImpl* root, Placing& p) {
+    p.root = root;
+    ProductChunks& of = products_[root];
+    std::vector<Arena> shared = of.shared;
+    for (const ProductChunks::Pending& x : of.pending)
+        if (const auto a = std::ranges::find(shared, x.chunk, [](const Arena& c) { return c.alloc.id; }); a != shared.end())
+            giveRange(*a, x.offset, x.bytes);
+    std::map<std::pair<MemKind, uint64_t>, size_t> spoken;  // of the kept chunks, by this call
+    const auto kept = [&](MemKind k, uint64_t bytes) {
+        size_t& n = spoken[{k, bytes}];
+        return n < kept_.count(k, bytes) && ++n;
+    };
+    const auto make = [&](MemKind k, uint64_t bytes) {  // beside what is kept
+        ProductsHeld& h = root->products;
+        if (!BudgetImpl::within(satAdd(h.held - h.leaving, root->kept), bytes, root->productsHold())) return false;
+        Placing::Fresh f;
+        f.arena.alloc.kind = k, f.arena.alloc.bytes = f.counts = bytes;
+        h.held += bytes;
+        p.fresh.push_back(std::move(f));
+        return true;
+    };
+    for (const Placing::Part& x : p.parts) {
+        if (x.apart) continue;
+        if (x.bytes <= products::kShare && !x.structure && !opts_.poison) {
+            int arena = -1;
+            uint64_t offset = 0, total = 0, size = 0;
+            if (takeFit(shared, x.kind, x.bytes, x.align, facts_.limits.textureBorder, arena, offset)) continue;
+            for (const Arena& c : shared) total += c.alloc.kind == x.kind ? c.alloc.bytes : 0;
+            for (uint64_t c = products::kChunk; !size && c >= std::max(products::kLeastChunk, x.bytes); c /= 2)
+                if (kept(x.kind, c)) size = c;
+            if (!size) size = sharedChunk(root, x.bytes, total), size = size && make(x.kind, size) ? size : 0;
+            if (size) {
+                Arena a;
+                a.alloc.kind = x.kind, a.alloc.bytes = size, a.free[0] = size;
+                shared.push_back(std::move(a));
+                (void)takeFit(shared, x.kind, x.bytes, x.align, facts_.limits.textureBorder, arena, offset);
+                continue;
+            }
+        }
+        const uint64_t c = aloneChunk(x.own, x.texture);
+        if (!kept(x.kind, c) && (c == x.own || !kept(x.kind, x.own))) (void)make(x.kind, c);
     }
 }
 
@@ -10234,6 +10298,7 @@ bool DeviceImpl::make(Placing& p) {
         uint64_t least = 0;
         for (const Placing::Part& x : p.parts) least += x.fresh == int(i) ? x.own : 0;
         if (p.fresh[i].apart || least >= refused) return false;
+        const bool shared = p.fresh[i].shared;
         // Each at its own size instead, the first in this one's place.
         bool first = true;
         for (Placing::Part& x : p.parts) {
@@ -10247,6 +10312,10 @@ bool DeviceImpl::make(Placing& p) {
         {
             DeviceLock l(m_);
             p.root->products.held -= refused - least;
+            if (shared) {
+                ProductChunks& of = products_[p.root];
+                of.refused = of.refusedIn == freesBegun_ ? std::min(of.refused, refused) : refused, of.refusedIn = freesBegun_;
+            }
         }
         if (!ask(i)) return false;
     }
@@ -10488,7 +10557,6 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
 uint64_t DeviceImpl::makeAhead(Budget& budget, std::span<const ComponentDesc> comps) {
     if (framePath(role()) || opts_.guard || !opts_.poolProducts) return 0;
     Placing placing;
-    placing.ahead = true;
     for (const ComponentDesc& c : comps) placing.add(*this, c);
     std::erase_if(placing.parts, [](const Placing::Part& x) { return x.apart || !x.bytes; });
     ProductCall call{this, placing};
@@ -10496,8 +10564,9 @@ uint64_t DeviceImpl::makeAhead(Budget& budget, std::span<const ComponentDesc> co
         DeviceLock l(m_);
         BudgetImpl* const b = ours(budget);
         if (!b || pressureState_.gated || pressure_ || deviceWaitStands() || systemLevelLocked() != SystemMemory::Normal) return 0;
-        place(b->root(), placing);
-        if (placing.fresh.empty()) return undo(b->root(), placing), 0;
+        placeAhead(b->root(), placing);
+        placing.parts.clear();  // what is there stays there
+        if (placing.fresh.empty()) return 0;
         call.b = b, call.entry = enterMaker(b, false), call.active = true;
     }
     for (Placing::Fresh& f : placing.fresh) {
