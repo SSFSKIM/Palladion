@@ -744,6 +744,22 @@ P.run(scene)
 - **It moves what is loose:** a cork, a paper boat, ice in a glass, crates that a wave carries off. `loose = P.Loose(cork, die, touches=[tub, floor], kind={cork: "wood", die: "glass"})` and `P.Liquid(tub, "water", level=.6, touches=[cork, die])`: what is lighter than the liquid floats, what is heavier sinks and lies on the bottom, and both splash. A loose vessel that is knocked over spills what it holds. Name all that is loose in one `P.Loose`, added to the scene itself. With all else that a liquid touches 32 things at most.
 - Two liquids don't mix, and air is nothing to it: a bubble closes, a bottle turned over doesn't glug.
 
+### Sand, snow, mud
+
+`P.Heap` is worked out in the same way, for what keeps its shape until too much is asked of it, and then slides, runs or breaks. A boot in snow, a castle that falls in, a wheel in mud, sand out of a hand:
+
+```python
+layer = P.Box(1.1, .7, .16).shift((0, 0, .08))                      # what is filled as the scene begins; it isn't seen itself
+boot = P.Box(.16, .1, .14, color="#c8442c").shift((-.25, 0, .27))
+scene.add(ground, boot, P.Heap(layer, "snow", whole=True, touches=[ground, boot]))
+scene.play(boot.animate(run_time=.5).shift((0, 0, -.155)))
+scene.play(boot.animate(run_time=.5).shift((0, 0, .3)))             # its print stays
+```
+
+- **Kinds:** "sand" and "gravel" run and lie at their own angle; "wet sand", "earth", "snow" and "packed snow" (a snowball) hold together and break into lumps, and snow stays pressed; "powder snow" is as light as dust; "mud" and "clay" flow slowly and cling. `color=` and `material=` give another look.
+- **How much, what it meets, how fine:** all as for a liquid. `P.Heap(sandbox, "sand", level=.6)` fills a box; `whole=True` is all that lies in a thing, a layer, a ball, a tower; out of a `P.Tap` it is poured and piles up. What it touches presses into it, drags through it and throws it up, and what is loose in a `P.Loose` falls on it, sinks in and is carried off.
+- It stands on what `touches` names: without a ground it falls. A layer needs some 15 times `finest` in depth before a print in it looks soft.
+
 ### Smoke, steam and dust
 
 `P.Smoke((0, 0, 5), radius=.5, kind="wood")` is worked out by the engine as cloth is, but **no frame shows it yet**: a film with one has everything but the smoke, and says so as it is built. Until it is drawn, make smoke with [`P.Cloud`](../python/palladion/three_d/clouds.py) and a function that places its puffs, or with the rows of a simulation of your own, as "A cloud" and "Smoke, a plume" above say.
