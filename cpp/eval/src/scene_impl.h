@@ -313,7 +313,8 @@ std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::spa
 /// The points a parametric surface is drawn by, x, y and z of each: its formula over its grid.
 void surface_points(const Program& surface, const KernelInfo& k, double seconds, std::span<const double> reads, std::vector<double>& out);
 
-class FormulaTable;  // formulas.h
+class Formulas;      // formulas.h
+class FormulaTable;
 
 /// A node with time of its own and all below it (package.fbs Node.shown_frame, Node.own_time), but for what is in a domain
 /// further in; [0] is the scene's own, whose time is a frame's.
@@ -1892,9 +1893,9 @@ struct SceneEvaluator::Impl {
   /// first's; the first alone when no step varies (the others would equal it).
   void evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const;
   /// The scene at each of `times` (ascending, of any frames): the first in full, and each later one with what varies among them run
-  /// again. Of the nodes that `asked` leaves out, and that no other may read, a later one has the first's values. `begin` is told
-  /// before the first which nodes any later one writes.
-  void evaluate_stretch(std::span<const std::int64_t> times, std::span<const char> asked, const std::function<void(std::span<const char> written)>& begin,
+  /// again. Of the steps that `asked`, by step of `order`, leaves out, and that none it asks for may wait for, a later one has the first's values. `begin` is told
+  /// before the first which nodes any later one writes. `formulas`: of the steps asked for, or null.
+  void evaluate_stretch(std::span<const std::int64_t> times, std::span<const char> asked, const std::shared_ptr<const Formulas>& formulas, const std::function<void(std::span<const char> written)>& begin,
                         const std::function<void(std::size_t k, const EvaluatedScene&)>& each) const;
   /// `steps`, evaluated for a frame that opens at `t`, with the opening's values (FrameSteps::opened): a scene of its own
   /// only where a step read there varies between it and the first step's instant.

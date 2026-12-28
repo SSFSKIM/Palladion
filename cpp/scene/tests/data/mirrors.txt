@@ -100,7 +100,8 @@ frame_snapshot.cpp	fdedec93a74bba406e7a5631a88cf76f
 # gradient takes its direct shader numbers at each step (writer.cpp shade_at); no new read channel.
 # C5 (the build's look at a film's frames, evaluate_stretch): varying_steps can be asked over several frames of a film, where each clip
 # that holds within one may change. Within a frame nothing is another, and that is all that varies.cpp mirrors.
-static_path.cpp	df16466941d28b4e073ab48c9a664534
+# C12 (a body's leap): evaluate_stretch leaves out steps where it left out nodes, and writes its frames into one scene; what varies within a frame is as it was.
+static_path.cpp	4214f730a8cdae64cbe5639bc8202200
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a

@@ -443,7 +443,8 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
 }
 
 // A jump is where the whole picture is seen or lit otherwise than in the frame before: a cut of the camera, a lamp that is switched or
-// stands elsewhere. An even way is none, however fast, nor where one begins or ends; nor does a body jump, wherever it goes.
+// stands elsewhere; or where a large body can't have come by moving: it is there at once, or no longer, or stands farther off than it is
+// large. An even way is none, however fast, nor where one begins or ends.
 TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
   using Jumps = std::vector<std::int64_t>;
   struct Case {
@@ -455,11 +456,46 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
   const auto from = [](Package& s, double frame, double before, double after) { return select(lt(s.b.time() * 60.0, s.b.constant(frame - .5)), s.b.constant(before), s.b.constant(after)); };
   const std::vector<Case> cases{
       {"nothing", {}, false, [](Package&, std::uint32_t, std::uint32_t) {}},
-      {"a formula steps", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({from(s, 40, -1, 1).id, s.b.constant(0).id, s.b.constant(1).id})); }},
-      {"on its way", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(from(s, 33, -1, 1) + s.b.time()).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"a formula steps", {40}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({from(s, 40, -1, 1).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"on its way", {33}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(from(s, 33, -1, 1) + s.b.time()).id, s.b.constant(0).id, s.b.constant(1).id})); }},
       {"fast and even", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(s.b.time() * 20.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
       {"it begins to move, and ends", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(min(max(s.b.time(), s.b.constant(.2)), s.b.constant(.7)) * 4.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
-      {"it comes, and goes", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({(from(s, 20, 0, 1) - from(s, 64, 0, 1)).id})); }},
+      {"it comes, and goes", {20, 64}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({(from(s, 20, 0, 1) - from(s, 64, 0, 1)).id})); }},
+      {"a small one steps", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Scale, constant({.02, .02, .02})), s.base(thing, P::Translation, expr({from(s, 40, -1, 1).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"a leaf comes whose box a stray triangle far away makes long", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) {
+         s.pkg->composition->nodes[thing]->kind.AsSurface()->source.AsMeshResource()->data = std::make_unique<S::ResourceRef>(
+             s.ref(mesh_data({0, 0, 0, .2, 0, 0, 0, .2, 0, 0, 0, 90, .01, 0, 90, 0, .01, 90}, {0, 1, 2, 3, 4, 5})));
+         s.base(thing, P::Visible, expr({from(s, 40, 0, 1).id}));
+       }},
+      {"it moves a little at once", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({from(s, 40, 0, .3).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"it is there at its full size at once", {24}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { const auto size = from(s, 24, .001, 1).id; s.base(thing, P::Scale, expr({size, size, size})); }},
+      {"what it hangs on steps", {46}, true, [&](Package& s, std::uint32_t, std::uint32_t) {
+         const auto group = s.group();
+         s.base(group, P::Translation, expr({from(s, 46, -1, 1).id, s.b.constant(0).id, s.b.constant(0).id}));
+         s.base(s.mesh(group), P::Translation, constant({0, 0, 1}));
+       }},
+      {"where it lies goes by how two others lie", {40}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) {
+         const auto one = s.group(), other = s.group();
+         s.base(other, P::Translation, expr({from(s, 40, 0, 2).id, s.b.constant(0).id, s.b.constant(0).id}));
+         auto place = std::make_unique<S::ReadT>();
+         place->node = one, place->channel = S::ReadChannel::PlaceIn, place->property = P::Translation, place->component = 0, place->frame = other;
+         s.pkg->composition->reads.push_back(std::move(place));
+         s.base(thing, P::Translation, expr({s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id, s.b.constant(1).id}));
+       }},
+      {"and one of those is a drawing", {40}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) {
+         const auto one = s.group(), other = s.path(0, unit_square());
+         s.base(other, P::Translation, expr({from(s, 40, 0, 2).id, s.b.constant(0).id, s.b.constant(0).id}));
+         auto place = std::make_unique<S::ReadT>();
+         place->node = one, place->channel = S::ReadChannel::PlaceIn, place->property = P::Translation, place->component = 0, place->frame = other;
+         s.pkg->composition->reads.push_back(std::move(place));
+         s.base(thing, P::Translation, expr({s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id, s.b.constant(1).id}));
+       }},
+      {"what it hangs on is more than all there at once", {30}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) {
+         const auto group = s.group();
+         s.base(group, P::Opacity, expr({from(s, 30, 0, 2).id}));
+         const auto it = s.mesh(group);
+         s.base(it, P::Translation, constant({0, 0, 1})), s.base(it, P::Opacity, constant({.4})), s.base(thing, P::Visible, constant({0}));
+       }},
       {"it fades in", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({min(max(s.b.time() - .3, s.b.constant(0)), s.b.constant(1)).id})); }},
       {"another colour", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::BaseColor, expr({from(s, 65, .1, .8).id, s.b.constant(.2).id, s.b.constant(.2).id})); }},
       {"the camera cuts", {32}, false, [&](Package& s, std::uint32_t, std::uint32_t) { s.base(1, P::Translation, expr({from(s, 32, 0, 2).id, s.b.constant(0).id, s.b.constant(5).id})); }},
@@ -493,6 +529,7 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
     const SceneWatch whole = watch_scene(*b->container, 2, {}, nullptr, nullptr, false, true);
     EXPECT_EQ(by_one.moved, whole.moved);
     EXPECT_EQ(by_one.jumps, whole.jumps);
+    for (const unsigned threads : {1u, 5u}) EXPECT_EQ(watch_scene(*b->container, threads, {}, nullptr, nullptr, true).jumps, whole.jumps) << "by where things stand alone";
     ASSERT_EQ(by_one.moved.size(), 80u);
     EXPECT_EQ(std::ranges::any_of(by_one.moved, [](float x) { return x > 0; }), c.moves);
   }
@@ -701,6 +738,7 @@ TEST(SentLight, WhatIsSentOnJumpsWithTheThing) {
     const auto before = at(0), after = at(e->grid().frame_start(63));
     EXPECT_NE(before, after);
     for (const std::int64_t f : {1, 20, 35, 36}) EXPECT_EQ(at(e->grid().frame_start(f)), before) << f;
+    EXPECT_EQ(at(e->grid().frame_start(37) - 1), before);  // the last step of a shutter that is open all the while
     for (const std::int64_t f : {37, 38, 50, 62}) EXPECT_EQ(at(e->grid().frame_start(f)), after) << f;
   }
   {
