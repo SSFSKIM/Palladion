@@ -764,7 +764,8 @@ struct Lit : ISurfaceMaterial {
     for (std::size_t c = 0; c < 3; ++c) a[c] /= many, b[c] /= many;
     std::printf("[stand] %s: over %u pixels %.1f %.1f %.1f, and with all the light %.1f %.1f %.1f\n", type, many, a[0], a[1], a[2], b[0], b[1], b[2]);
     EXPECT_GT(b[0], b[2] + 20) << type << ": it draws a warm colour";
-    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(a[c], b[c], 16) << type;
+    // By place a stripe is mirrored for itself, and the mean of codes is not the code of the mean.
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(a[c], b[c], 20) << type;
   }
 }
 

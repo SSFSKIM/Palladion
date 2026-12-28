@@ -103,7 +103,7 @@ static const float kPolished = 0.00201;
 void csBodies(uint3 t : SV_DispatchThreadID) {
     if (t.x >= g.frame->count) return;
     const Solid s = ((Solid*)(words() + g.frame->solids))[t.x];
-    const Chunk chunk = chunkOf(SHADED, (words() + g.frame->things)[3u * s.draw]);
+    const Chunk chunk = chunkOf(SHADED, (words() + g.frame->things)[kThing * s.draw]);
     const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
     const Look look = lookOf(chunk);
     Body o;
