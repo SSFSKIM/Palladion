@@ -1,7 +1,6 @@
 # The wide set, second round: twelve films on the way to the fifty-second
 
-**The second round's films aren't measurably better than the first's, and they take ten times as long.** Beside eight seconds of the best free films three judges would rather have made ours in 6 of 11 fields; over the ten fields that both rounds have it is five where it was six. Laid directly beside the first round's film of the same field, the second round's is preferred in six of ten fields.
-Neither tells the two rounds apart. Half of the first videos take longer than 158 s for eight seconds of film; in the first round it was 12 s. One film can't be made at all with the limits as they come.
+**The second round's films aren't measurably better than the first's, and they take ten times as long.** Beside eight seconds of the best free films three judges would rather have made ours in 6 of 11 fields; over the ten fields that both rounds have it is five where it was six. Laid directly beside the first round's film of the same field, the second round's is preferred in six of ten fields. Neither tells the two rounds apart. Half of the first videos take longer than 158 s for eight seconds of film; in the first round it was 12 s. One film can't be made at all with the limits as they come. What did get better is movement: nine of eleven would go out as they move, where it was six of twelve.
 
 [The rules](wide.md) are older than the round. Its authors saw their pictures drawn on a graphics card, as every user does; the first round's worked with a processor's.
 
@@ -45,6 +44,15 @@ The same judges' form, by three others who weren't told what the two sides are (
 Seven of the ten are the same film in both rounds, by another author; animals, astronomy and medicine drew another title. In food, history and medicine the judges praise what the first round's film tells, with weaker tools: tomatoes that redden one after the other, two gold lanterns in an engraved night, an antibody that lands and a colour that runs on from it.
 **Two authors differ more from one another than two rounds of the engine do.** So ten or twelve films can't show a step of the engine's; they show what is missing, and that hasn't changed.
 
+## Whether they move well
+
+A judge who saw neighbouring frames only, as in [the first round](wide-1.md#whether-they-move-well), would let **nine of eleven** go out as they move, where it was six of twelve ([all its words](wide/2/movement.json)). The two that it sends back:
+
+- *History:* the river comes up through the ice floes, which hollow out to a rim within six frames. Its 27,000 floes are copies that bob by a formula of the author's. `float_on(sea)` has one thing ride the waves; **nothing has a field of copies ride them** (P3-simulation).
+- *Letters:* the stylus' mark stands in the clay within two frames, wider than the tool. That is the author's timing.
+
+**Fine things that break up, the first round's most frequent fault (five of twelve), hold back none of these.** One is left to see: a bright rim along a trunk of *chemistry* turns into a ladder while it moves sideways. The judge also named flakes of snow drawn as two strokes; at full size they are flakes of their own, each one smear. These are other films by other authors, and the judge isn't the same agent, so the count alone doesn't prove the mend; the four frames of the first round that are drawn again with each landing do that.
+
 ## How long they take
 
 | The film that it is drawn from | **First video, s** | In the first round, of this field | How people, animals and natural things were made |
@@ -83,6 +91,7 @@ From [their reports](wide/2), each with the message that they met or that the gu
 | What shines lights what is near it: an aurora, a strip of light, a lantern's halo | 3: astronomy, mathematics in space, history | 3d-light, C12-film-light |
 | Copies placed by a table | 3: mathematics in space, animals, history (halos) | C3's data from data |
 | Splashes, a wake; things that give way when something touches them | 2: history, life | P3-simulation |
+| Many things that ride the waves (`float_on` takes one) | 1: history | P3-simulation |
 | Softboxes that mirror in metal; clouds that throw shadows | 1 each: chemistry, astronomy | 3d-light, C5 |
 
 **Every figure, animal and natural thing in the round was built by hand** out of numpy meshes and own shaders. The library has bodies that act by words since the fifty-second, but no body to begin with. That is the shortest way to the largest gap: a few good models with rigs, hair and skin that come with the engine.

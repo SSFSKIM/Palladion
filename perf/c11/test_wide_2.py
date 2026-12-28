@@ -73,5 +73,12 @@ def test_what_the_page_says_of_the_two_rounds_is_so():
     assert f"{statistics.median(seconds):.0f} s" in flat() and f"{statistics.median(old):.0f} s" in flat()
 
 
+def test_how_many_would_go_out_as_they_move():
+    seen = json.loads((AT/"movement.json").read_text())
+    assert {r["shot"] for r in seen} == set(BEST) and sum(r["ship"] for r in seen) == 9 and "nine of eleven" in flat()
+    assert {r["shot"] for r in seen if not r["ship"]} == {"history", "language_and_letters"}
+    assert sum(r["ship"] for r in json.loads((wide.HERE/"1/movement.json").read_text())) == 6 and "six of twelve" in flat()
+
+
 if __name__ == "__main__":
     print(*best_table(), "", *time_table(), sep="\n")
