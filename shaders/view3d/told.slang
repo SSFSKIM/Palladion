@@ -6,7 +6,8 @@
 // The answers are those of the pixels' middles, and an edge that has passed some shows in part of the pixels next to them too, so a tile
 // counts also where one beside it changes at their common border (told_tiles.slang). An edge that goes less than a pixel between the two
 // moments passes the middles of some pixels along it and not of others; where it passes none about a tile, the tile shows it at the
-// first moment's place.
+// first moment's place. So does a tile whose only change is in marks too thin for any middle to meet: what it shows of them is the first
+// moment's too, half a shutter from their mean.
 import palladion.shader;
 import palladion.gpu.push;
 #include "half16.slang"
@@ -58,6 +59,7 @@ bool apart(uint4 a, uint4 b) {
     // A step of what a record keeps is no difference.
     const float3 base = sqrt(p.base);
     if (past(base, sqrt(q.base), max(base * kCode, 1.5 / 1023.0))) return true;
+    if (abs(sqrt(p.open) - sqrt(q.open)) >= kCode) return true;  // where hardly any of the sky's light came, a little more is much
     if (max(abs(p.metal - q.metal), abs(p.roughness - q.roughness)) > 1.5 * kCode) return true;
     const float width = max(p.roughness * p.roughness, sqrt(p.spread));  // how far a highlight reaches, as a normal's change
     return abs(p.spread - q.spread) > max(p.spread, width * width) / 64.0 + 1e-4 || (p.bent && distance(p.normal, q.normal) > width / 128.0);
