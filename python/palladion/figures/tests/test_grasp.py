@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion.figures import grasp, skin, vrm
+from palladion.figures import grasp, record, skin, vrm
 from palladion.figures import turns as T
 from palladion.rig.reads import current_value, now
 
@@ -154,6 +154,14 @@ def claw():
     at = {b: v if not isinstance(v[0], str) else v[1] for b, v in bones.items()}
     parts = {b: rod(at[b], at[c]) for b, c in (("t 1", "t 2"), ("t 2", "t 3"), ("f 1", "f 2"), ("f 2", "f 3"))} | {"t 3": rod(at["t 3"], (.06, -1.06, .8)), "f 3": rod(at["f 3"], (-.035, -1.09, .8)), "claw": P.Sphere(radius=.03).move_to(at["claw"])}
     return P.Figure.made("claw", bones, parts=parts, limbs={"claw": {"bones": ("boom", "stick", "claw"), "to": (0, -1.03, .8), "fingers": {"thumb": ("t 1", "t 2", "t 3"), "index": ("f 1", "f 2", "f 3")}}})
+
+
+def test_a_limbs_hand_is_looked_at_before_its_program_is_recorded():
+    act = claw().plain.act({0: {}, 1.0: {"claw": {"at": (.2, -.7, .6), "palm": "down", "fingers": "forward"}}}, seconds=2)
+    F = act.figure
+    type(F).hand.cache_clear()
+    record.Recording(F, {k: float(np.ravel(v)[0]) for k, v in act.inputs(np.array([1.0])).items()}, lambda told: F.rig(F.said(told, 1), 1), [])
+    assert isinstance(F.hand("claw").frame, np.ndarray)
 
 
 def test_a_claw_takes_a_ring_by_its_side_and_not_by_its_hole():
