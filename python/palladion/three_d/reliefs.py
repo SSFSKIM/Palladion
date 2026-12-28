@@ -14,6 +14,15 @@ class Made(NamedTuple):
     height: Callable  # places and ways out (n x 3) -> metres
     finest: float  # the size of the smallest thing in it that the mesh should show
     form: Form | None = None  # in place of the solid's own
+    deep: float = 0.0  # about how far it goes; 0: not known
+
+
+class Points(NamedTuple):
+    """What a function of an author's is given."""
+
+    place: np.ndarray
+    normal: np.ndarray
+    chance: np.ndarray
 
 
 def smooth(a, b, x):
@@ -23,12 +32,12 @@ def smooth(a, b, x):
 
 def of(kind, form: Form, depth, size, seed: int, along) -> Made:
     if callable(kind):
-        return Made(kind, (size or form.size / 8) / 12)
+        return Made(lambda p, n: kind(Points(p, n, np.random.default_rng(seed).random(len(p)))), (size or form.size / 8) / 12, deep=depth or 0.0)
     if kind not in _KINDS:
-        raise ValueError(f"P.Relief({kind!r}): one of {', '.join(map(repr, _KINDS))}, or a function of the places and the ways out there")
+        raise ValueError(f"P.Relief({kind!r}): one of {', '.join(map(repr, _KINDS))}, or a function of its points")
     wide = form.high - form.low
     s = float(np.prod(np.maximum(wide, .15 * wide.max())) ** (1 / 3))  # as large as a cube of that much room, a plate a little larger
-    for name, v in (("depth", depth), ("size", size)):
+    for name, v in (("height", depth), ("size", size)):
         if v is not None and not v > 0:
             raise ValueError(f"P.Relief({name}={v!r}): metres, above 0")
     grain = np.eye(3)[int(np.argmax(wide))] if along is None else unit(np.asarray(along, float))
@@ -73,7 +82,7 @@ def _rock(form, s, depth, size, seed, grain):
         rough = smooth(-.3, .5, noise(p, .8 * z, octaves=2, seed=seed + 5))  # some faces lie rough and some smooth
         return d * (.55 * large + .75 * (steps - .5) * (.4 + .6 * rough) - .55 * (1 - smooth(0, .07, clefts)) * smooth(-.1, .4, large) + .14 * fine * (.3 + .7 * rough))
 
-    return Made(height, .10 * z / 3, broken)
+    return Made(height, .10 * z / 3, broken, d)
 
 
 def _stone(form, s, depth, size, seed, grain):
@@ -84,7 +93,7 @@ def _stone(form, s, depth, size, seed, grain):
         some = smooth(.05, .5, noise(p, .5 * z, octaves=2, seed=seed + 3))
         return d * (noise(p, z, octaves=3, roughness=.35, seed=seed + 1) - .22 * pits * some + .05 * noise(p, .06 * z, octaves=2, seed=seed + 4))
 
-    return Made(height, .085 * z / 4)
+    return Made(height, .085 * z / 4, deep=d)
 
 
 def _clay(form, s, depth, size, seed, grain):
@@ -94,19 +103,22 @@ def _clay(form, s, depth, size, seed, grain):
         press = noise(_stretched(_bent(p, z, .25 * z, seed + 7), grain, .6), z, "cells", octaves=1, seed=seed + 1)
         return d * (.9 * smooth(0, .85, press) - .5 + .5 * noise(p, 2.6 * z, octaves=2, seed=seed + 2) + .10 * noise(_stretched(p, grain, .15), .12 * z, octaves=2, seed=seed + 3))
 
-    return Made(height, z / 9)
+    return Made(height, z / 9, deep=d)
 
 
 def _plaster(form, s, depth, size, seed, grain):
-    d, z = depth or .006 * s, size or .22 * s
+    d, z = depth or .007 * s, size or .30 * s
 
     def height(p, n):
-        q = _bent(p, z, .5 * z, seed + 7)
-        strokes = noise(_stretched(q, grain, 4), .3 * z, "ridges", octaves=3, roughness=.45, seed=seed + 1)
-        laid = smooth(-.15, .25, noise(q, z, octaves=2, seed=seed + 2))
-        return d * (.8 * noise(p, 2.5 * z, octaves=2, seed=seed + 3) + .5 * laid + .45 * strokes * (1 - .7 * laid) + .12 * noise(p, .08 * z, octaves=2, seed=seed + 4))
+        # Strokes of a trowel, each a little otherwise than the next: a flat with a ridge where it ended.
+        q = _bent(p, 1.4 * z, .35 * z, seed + 7)
+        stroke = noise(_stretched(q, grain, 2.2), z, "cells", octaves=1, seed=seed + 1)
+        lies = noise(_stretched(q, grain, 2.2), z, "pieces", octaves=1, seed=seed + 1)
+        scraped = noise(_stretched(p, grain, 9), .12 * z, octaves=2, seed=seed + 2)
+        grit = smooth(.35, .6, noise(p, .035 * z, octaves=1, seed=seed + 5)) * smooth(0, .4, noise(p, .8 * z, octaves=2, seed=seed + 6))
+        return d * (.7 * noise(p, 2.5 * z, octaves=2, seed=seed + 3) + .30 * (lies - .5) * (1 - smooth(.55, .9, stroke)) + .30 * smooth(.5, .85, stroke) + .10 * scraped - .25 * grit)
 
-    return Made(height, z / 14)
+    return Made(height, z / 32, deep=d)
 
 
 def _hammered(form, s, depth, size, seed, grain):
@@ -116,7 +128,7 @@ def _hammered(form, s, depth, size, seed, grain):
         blows = noise(_bent(p, 2 * z, .2 * z, seed + 7), z, "cells", octaves=1, seed=seed + 1)
         return d * (np.minimum(blows, .8) ** 2 / .64 - .5 + .35 * noise(p, 5 * z, octaves=2, seed=seed + 2))
 
-    return Made(height, z / 9)
+    return Made(height, z / 9, deep=d)
 
 
 def _bark(form, s, depth, size, seed, grain):
@@ -128,7 +140,7 @@ def _bark(form, s, depth, size, seed, grain):
         ridge = noise(_stretched(p, grain, 6), .35 * z, "ridges", octaves=4, roughness=.6, seed=seed + 2)
         return d * (smooth(0, .30, plates) - .6 + .5 * (ridge - .4) * smooth(.03, .25, plates) + .4 * noise(p, 4 * z, octaves=2, seed=seed + 3))
 
-    return Made(height, z / 12)
+    return Made(height, z / 12, deep=d)
 
 
 def _cracked(form, s, depth, size, seed, grain):
@@ -139,9 +151,9 @@ def _cracked(form, s, depth, size, seed, grain):
         large, small = noise(q, z, "cracks", octaves=1, seed=seed + 1), noise(q, .42 * z, "cracks", octaves=1, seed=seed + 2)
         some = smooth(.0, .4, noise(p, 1.5 * z, octaves=1, seed=seed + 3))
         curl = smooth(0, .35, large)  # a flake's rim stands up a little as it dries
-        return d * (-(1 - smooth(.012, .06, large)) - .5 * some * (1 - smooth(.015, .07, small)) + .22 * (1 - curl) + .15 * noise(p, .5 * z, octaves=3, seed=seed + 4))
+        return d * (-(1 - smooth(.0, .10, large)) - .45 * some * (1 - smooth(.0, .13, small)) + .22 * (1 - curl) + .15 * noise(p, .5 * z, octaves=3, seed=seed + 4))
 
-    return Made(height, z / 26)
+    return Made(height, z / 34, deep=.4 * d)
 
 
 def _concrete(form, s, depth, size, seed, grain):
@@ -155,11 +167,11 @@ def _concrete(form, s, depth, size, seed, grain):
 
         return d * (.5 * noise(p, 9 * z, octaves=3, seed=seed + 1) - 1.0 * holes(z, .14, 2) - .55 * holes(.5 * z, .18, 3) + .10 * noise(p, .5 * z, octaves=3, seed=seed + 4))
 
-    return Made(height, .5 * z / 5)
+    return Made(height, .5 * z / 5, deep=d)
 
 
 def _wood(form, s, depth, size, seed, grain):
-    d, z = depth or .008 * s, size or .09 * s
+    d, z = depth or .0045 * s, size or .09 * s
 
     def height(p, n):
         q = _bent(p, 5 * z, .8 * z, seed + 7)
@@ -168,7 +180,7 @@ def _wood(form, s, depth, size, seed, grain):
         pores = noise(_stretched(p, grain, 22), .16 * z, "ridges", octaves=2, seed=seed + 2)
         return d * (.8 * lines ** 1.5 - .5 * smooth(.55, .95, pores) + .5 * noise(p, (6 * z,) * 3, octaves=2, seed=seed + 3))
 
-    return Made(height, .16 * z / 2)
+    return Made(height, .16 * z / 2, deep=d)
 
 
 _KINDS = {"rock": _rock, "stone": _stone, "clay": _clay, "plaster": _plaster, "hammered": _hammered, "bark": _bark, "cracked": _cracked,

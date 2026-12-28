@@ -139,6 +139,56 @@ void noise(const NoiseOf& of, std::span<const double> places, std::span<double> 
   });
 }
 
+void tube(std::span<const double> way, std::span<const double> places, std::span<double> away, std::span<double> out) {
+  const std::size_t n = way.size() / 4, pieces = n - 1;
+  std::vector<Point> at(n), goes(n);  // and how the way goes there, for each piece as long as it
+  std::vector<double> wide(n), grows(n), length(pieces);
+  for (std::size_t k = 0; k < n; ++k) at[k] = {way[4 * k], way[4 * k + 1], way[4 * k + 2]}, wide[k] = way[4 * k + 3];
+  for (std::size_t k = 0; k < pieces; ++k) length[k] = std::max(std::sqrt(dot(at[k + 1] - at[k], at[k + 1] - at[k])), 1e-300);
+  for (std::size_t k = 0; k < n; ++k) {  // of the parabola through a point and the two beside it, by the length
+    const std::size_t a = k ? k - 1 : 0, b = std::min(k, pieces - 1);
+    const double before = length[b], after = length[a], all = before + after;
+    const Point one = (at[a + 1] - at[a]) * (1 / length[a]), two = (at[b + 1] - at[b]) * (1 / length[b]);
+    goes[k] = one * (before / all) + two * (after / all);
+    grows[k] = (wide[a + 1] - wide[a]) / length[a] * before / all + (wide[b + 1] - wide[b]) / length[b] * after / all;
+  }
+  share(places.size() / 3, 2048, [&](std::size_t of, std::size_t end) {
+    for (; of < end; ++of) {
+      const Point p{places[3 * of], places[3 * of + 1], places[3 * of + 2]};
+      double best = std::numeric_limits<double>::infinity(), where = 0;
+      for (std::size_t k = 0; k < pieces; ++k) {
+        const Point ahead = at[k + 1] - at[k], off = p - at[k];
+        const double t = std::clamp(dot(off, ahead) / (length[k] * length[k]), 0.0, 1.0), d = std::sqrt(dot(off - ahead * t, off - ahead * t)) - wide[k] - t * (wide[k + 1] - wide[k]);
+        if (d < best) best = d, where = double(k) + t;
+      }
+      // From the straight pieces to the smooth way that runs through their ends (Hermite's cubics), or each of their joints shows as a ring.
+      Point middle{}, ahead{};
+      double radius = 0, more = 0, far = 0;
+      const auto stand = [&](double s) {
+        const std::size_t k = std::min(std::size_t(s), pieces - 1);
+        const double t = s - double(k), l = length[k], a = (1 + 2 * t) * (1 - t) * (1 - t), b = t * (1 - t) * (1 - t) * l, c = t * t * (3 - 2 * t), e = t * t * (t - 1) * l;
+        const double da = 6 * t * (t - 1), db = (1 - t) * (1 - 3 * t) * l, de = t * (3 * t - 2) * l;
+        middle = at[k] * a + goes[k] * b + at[k + 1] * c + goes[k + 1] * e, ahead = at[k] * da + goes[k] * db + at[k + 1] * -da + goes[k + 1] * de;
+        radius = wide[k] * a + grows[k] * b + wide[k + 1] * c + grows[k + 1] * e, more = wide[k] * da + grows[k] * db - wide[k + 1] * da + grows[k + 1] * de;
+        far = std::sqrt(dot(p - middle, p - middle));
+      };
+      stand(where);
+      for (int turn = 0; turn < 4 && far > 1e-300; ++turn) {
+        const double along = dot(p - middle, ahead) / far, long_ = dot(ahead, ahead);
+        const double next = std::clamp(where + std::clamp((along + more) * far / std::max(long_, 1e-300), -0.5, 0.5), 0.0, double(pieces));
+        if (std::abs(next - where) < 1e-7) break;
+        stand(where = next);
+      }
+      away[of] = far - radius;
+      if (out.empty()) continue;
+      Point way_out = (p - middle) * (1 / std::max(far, 1e-300));
+      if (where > 0 && where < double(pieces)) way_out = way_out - ahead * (more / std::max(dot(ahead, ahead), 1e-300));
+      const double size = std::sqrt(std::max(dot(way_out, way_out), 1e-300));
+      for (std::size_t c = 0; c < 3; ++c) out[3 * of + c] = way_out[c] / size;
+    }
+  });
+}
+
 // -- the skin of a body ----------------------------------------------------------------------------------------------------------
 
 struct Skin::Tree {

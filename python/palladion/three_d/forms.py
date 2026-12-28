@@ -197,12 +197,30 @@ def joined(parts: list[Form], radius: float = 0.0) -> Form:
     if len(parts) == 1:
         return parts[0]
     wide = _WIDE * radius
+    boxes = np.array([(q.low, q.high) for q in parts])
 
     def at(p, way=True):
-        out = parts[0].at(p, way)
-        for part in parts[1:]:
-            out = _melted(out, part.at(p, way), wide)
-        return out
+        # What is far from a part doesn't ask it: it is no nearer than the box about it, and no further than that box's far corner.
+        off = np.stack([np.sqrt((np.maximum(np.maximum(low - p, p - high), 0) ** 2).sum(1)) for low, high in boxes])
+        away, out = (off + np.linalg.norm(boxes[:, 1] - boxes[:, 0], axis=1)[:, None]).min(0) + wide, np.zeros((len(p), 3)) if way else None
+        first = np.ones(len(p), bool)
+        for part, near in zip(parts, off):
+            some = np.flatnonzero(near <= away + wide)
+            if not len(some):
+                continue
+            d, n = part.at(p[some], way)
+            old = ~first[some]
+            if old.any():
+                here = some[old]
+                m, o = _melted((away[here], out[here] if way else None), (d[old], n[old] if way else None), wide)
+                away[here] = m
+                if way:
+                    out[here] = o
+            here = some[~old]
+            away[here], first[here] = d[~old], False
+            if way:
+                out[here] = n[~old]
+        return away, out
 
     more = wide / 6  # a seam may stand out as far
     return Form(at, np.min([p.low for p in parts], 0) - more, np.max([p.high for p in parts], 0) + more, _least([radius, *(p.fine for p in parts)]))
@@ -250,25 +268,15 @@ def through(points: np.ndarray, times: int = 8) -> np.ndarray:
 
 def tube(points: np.ndarray, radii: np.ndarray) -> Form:
     way = through(np.column_stack([points, radii]))
-    c, r = way[:, :3], np.maximum(way[:, 3], .25 * radii.min())
-    ahead, more = np.diff(c, axis=0), np.diff(r)
-    long = np.maximum((ahead * ahead).sum(1), 1e-300)
+    way[:, 3] = np.maximum(way[:, 3], .25 * radii.min())
+    way, ask = np.ascontiguousarray(way), compiled("tube_at")
+    c, r = way[:, :3], way[:, 3:]
 
-    def at(p, way=True):
-        best, which, share = np.full(len(p), np.inf), np.zeros(len(p), np.int64), np.zeros(len(p))
-        for k in range(len(ahead)):
-            t = np.clip((p - c[k]) @ ahead[k] / long[k], 0, 1)
-            off = p - c[k] - t[:, None] * ahead[k]
-            d = np.sqrt((off * off).sum(1)) - r[k] - t * more[k]
-            near = d < best
-            best[near], which[near], share[near] = d[near], k, t[near]
-        if not way:
-            return best, None
-        out = unit(p - c[which] - share[:, None] * ahead[which])
-        lean = np.where((share > 0) & (share < 1), more[which] / long[which], 0)
-        return best, unit(out - lean[:, None] * ahead[which])
+    def at(p, wanted=True):
+        away, out = ask(way, np.ascontiguousarray(p, np.float64), wanted)
+        return np.frombuffer(away), np.frombuffer(out).reshape(-1, 3) if wanted else None
 
-    return Form(at, (c - r[:, None]).min(0), (c + r[:, None]).max(0), float(r.min()))
+    return Form(at, (c - r).min(0), (c + r).max(0), float(r.min()))
 
 
 def grown(form: Form, by: float) -> Form:
@@ -287,17 +295,23 @@ def rounded(form: Form, radius: float, step: float) -> Form:
     return grown(of_triangles(core.points, core.normals, core.triangles, straight=True), radius)._replace(fine=_least([radius, form.fine]))
 
 
+def sharp(form: Form) -> bool:
+    """Whether it has sharp outer edges, as a coarse mesh of it shows."""
+    skin = meshed(form, step_of(form, None, "", form.size / 60))
+    return len(np.unique(skin.same)) < len(skin.same)
+
+
 # -- the mesh of one -------------------------------------------------------------------------------------------------------------
-def step_of(form: Form, detail, what: str, finest: float | None = None) -> float:
-    """How wide the cells of its mesh are: as `detail` says, or as its size and its smallest radius ask for."""
+def step_of(form: Form, finest, what: str, least: float | None = None) -> float:
+    """How wide the cells of its mesh are: as `finest` says, or as its size and its smallest radius ask for."""
     wide = form.high - form.low
     if not (wide > 0).all():
         refuse(f"{what}: nothing is left of it")
-    if detail is not None:
-        if not detail > 0:
-            raise ValueError(f"{what}(detail={detail!r}): a size in metres, above 0")
-        return float(detail)
-    ask = _least([form.size / 160, form.fine and form.fine / 1.6, finest])
+    if finest is not None:
+        if not finest > 0:
+            raise ValueError(f"{what}(finest={finest!r}): a size in metres, above 0")
+        return float(finest)
+    ask = _least([form.size / 160, form.fine and form.fine / 1.6, least])
     x, y, z = wide
     return max(ask, math.sqrt(2 * (x * y + y * z + z * x) / _MOST))
 

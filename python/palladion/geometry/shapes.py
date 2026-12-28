@@ -109,7 +109,7 @@ class Union(_OfSolids, _Made):
     Of solids it is one solid: `P.Union(chest, neck, head, inner_radius=.04)`. `inner_radius=` is then the hollow of the joint, a weld or
     a cast fillet when it is small and one soft mass when it is large, and colours that differ go over into each other there. It is a
     closed `Mesh` that stands where they stood; they are not changed, and need not be shown. A solid here is any closed one, a mesh, a
-    part of a model or a group of them. `detail=` is the size in metres of the finest thing its mesh shows."""
+    part of a model or a group of them. `finest=` is the size in metres of the finest thing its mesh shows."""
 
     def __init__(self, *vmobjects, inner_radius: float = 0, **kwargs):
         if not vmobjects:

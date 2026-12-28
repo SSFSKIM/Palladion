@@ -240,38 +240,76 @@ class Prism(Box):
         super().__init__(*dimensions, **kwargs)
 
 
+def _rounding(bevel, what: str, *size) -> float:
+    b = _number(_size(bevel, what, "bevel", least_open=False), what, "bevel", "a rounded edge changes the shape")
+    if b and is_live(*size):
+        _refuse(f"{what}(bevel={bevel!r}): a size that follows a value would stretch the rounding with it: leave the bevel out, or make the "
+                "sizes numbers and scale the whole")
+    return float(b)
+
+
+def _steps(bevel: float) -> int:
+    """Of a quarter turn of that radius."""
+    return max(2, math.ceil(shapes.sides_for(bevel) / 4))
+
+
 class Cylinder(Solid):
     """`Cylinder(radius=1, height=2, direction=P.OUT)`, about the origin, its axis along `direction`. Closed at its
-    ends."""
+    ends. `bevel=` rounds its two edges by that radius, and its own two are then numbers."""
 
     _HULL = Hull(((-.5, 1., 0.), (.5, 1., 0.)))
 
-    def __init__(self, radius=1, height=2, direction=C.OUT, *, resolution=None, **kwargs):
+    def __init__(self, radius=1, height=2, direction=C.OUT, bevel=0, *, resolution=None, **kwargs):
         what = type(self).__name__
         r, h = _size(radius, what, "radius"), _size(height, what, "height")
+        if (b := _rounding(bevel, what, r, h)):
+            if b > min(r, h / 2) * (1 + 1e-12):
+                _refuse(f"{what}(bevel={bevel!r}): at most its radius and half its height, {min(r, h / 2):g}")
+            super().__init__(shapes.rounded_round(float(r), float(h), b, False, _sides(resolution, r, what), _steps(b)),
+                             turn=_direction(direction, what), **kwargs)
+            self._HULL = Hull(((b - h / 2, r - b, b), (h / 2 - b, r - b, b)))
+            self._edge = float(r), float(h), b
+            return
         super().__init__(shapes.cylinder(_sides(resolution, r, what)), turn=_direction(direction, what), size=(r, r, h),
                          **kwargs)
 
     def _deep(self, x, y, z):
+        if (edge := getattr(self, "_edge", None)) is not None:
+            r, h, b = edge
+            return b + depth.cylinder(x, y, z, r - b, b - h / 2, h / 2 - b)
         r, _, h = self._made[2]
         return depth.cylinder(x, y, z, r, -h / 2, h / 2)
 
 
 class Cone(Solid):
     """`Cone(base_radius=1, height=1, direction=P.OUT)`, its tip towards `direction` and the middle of its height at the
-    origin. Closed at its base; `show_base=False` leaves it open."""
+    origin. Closed at its base; `show_base=False` leaves it open. `bevel=` rounds its rim and its tip by that radius."""
 
     _HULL = Hull(((-.5, 1., 0.), (.5, 0., 0.)))
 
-    def __init__(self, base_radius=1, height=1, direction=C.OUT, show_base: bool = True, *, resolution=None, **kwargs):
+    def __init__(self, base_radius=1, height=1, direction=C.OUT, show_base: bool = True, bevel=0, *, resolution=None, **kwargs):
         what = type(self).__name__
         r, h = _size(base_radius, what, "base_radius"), _size(height, what, "height")
+        if (b := _rounding(bevel, what, r, h)):
+            if not show_base:
+                _refuse(f"{what}(bevel={bevel!r}, show_base=False): an open cone has no rim to round")
+            if b > (most := r * h / (r + math.hypot(r, h))) * (1 + 1e-12):
+                _refuse(f"{what}(bevel={bevel!r}): at most the radius of the ball that fits in it, {most:.3g}")
+            super().__init__(shapes.rounded_round(float(r), float(h), b, True, _sides(resolution, r, what), _steps(b)),
+                             turn=_direction(direction, what), **kwargs)
+            foot, tip = shapes.rounded_foot(r, h, b), h / 2 - b * math.hypot(r, h) / r
+            self._HULL = Hull(((b - h / 2, foot, b), (tip, 0.0, b)))
+            self._edge = float(foot), b - h / 2, float(tip), b
+            return
         super().__init__(shapes.cone(_sides(resolution, r, what), bool(show_base)), turn=_direction(direction, what),
                          size=(r, r, h), **kwargs)
         if not show_base:
             self._show_both_sides()
 
     def _deep(self, x, y, z):
+        if (edge := getattr(self, "_edge", None)) is not None:
+            *cone, b = edge
+            return b + depth.cone(x, y, z, *cone)
         r, _, h = self._made[2]
         return depth.cone(x, y, z, r, -h / 2, h / 2)
 
@@ -536,13 +574,26 @@ def _pieces(found: list, what: str, name: str) -> list:
 class Extrusion(Solid):
     """`Extrusion(outline, depth)`: a flat shape drawn up along z, from its own plane to `depth` above it. `outline` is a
     2D shape, its holes kept and its colour taken unless `color=` says another, or its corners as points. `bevel=` rounds
-    the edges of both ends by that radius. The depth may follow a value where there is no bevel."""
+    the edges of both ends by that radius. The depth may follow a value where there is no bevel.
 
-    def __init__(self, outline, depth=1, bevel=0, *, color=None, **kwargs):
+    `Extrusion(outline, along=way)` carries it along a way instead: a moulding round a room, a picture's frame, a gutter, a road, a ribbon, a horn.
+    `way` is a list of points, run through smoothly where they bend and with its corners mitred (`smooth=False` joins them by straight pieces),
+    or a curve, `P.Curve3D`, `P.Circle`; one that ends where it began is a ring. The origin of the shape's drawing runs on the way, its x to the right of
+    who goes along it and its y up. It turns no more than the way does; `up=P.OUT` keeps its top up all along, as of a road that climbs in
+    bends. `size` and `turn`, a factor and an angle, are each a number, a list of them along the way, `size=(1, .8, 0)`, or a function of how far
+    along it is, from 0 to 1. An image on it, `normal=` or `color=P.ImagePaint(...)`, lies along the way, one to a metre unless its `repeat=` says more."""
+
+    def __init__(self, outline, depth=None, bevel=0, *, along=None, size=1, turn=0, up=None, smooth: bool = True, color=None, **kwargs):
         from . import outlines
 
         what = type(self).__name__
-        d = _size(depth, what, "depth")
+        if along is not None:
+            if depth is not None or bevel:
+                _refuse(f"{what}(along=...): a way in place of a depth, and no bevel; P.Rounded rounds its ends")
+            return self._along(outline, along, size, turn, up, smooth, color, kwargs)
+        if not (isinstance(size, (int, float)) and size == 1 and isinstance(turn, (int, float)) and turn == 0 and up is None):
+            _refuse(f"{what}(size=..., turn=..., up=...) go with along=, the way that it is carried along")
+        d = _size(1 if depth is None else depth, what, "depth")
         r = _number(_size(bevel, what, "bevel", least_open=False), what, "bevel", "a rounded edge changes the shape")
         runs, z, ink = _curves(outline, what, "outline")
         pieces = _pieces(_lines(runs, True), what, "outline")
@@ -566,6 +617,39 @@ class Extrusion(Solid):
             _refuse(f"{what}(outline=...): {e}")
         super().__init__(shape, place=(*middle, z), size=(1.0, 1.0, 1.0 if r else d), color=ink if color is None else color,
                          **kwargs)
+
+    def _along(self, outline, way, size, turn, up, smooth: bool, color, kwargs) -> None:
+        from palladion.mobject.handle import Mobject
+
+        from . import sweeps
+        from .curve import _line_between
+        from .pace import points_of
+
+        what = f"{type(self).__name__}(along=...)"
+        runs, _, ink = _curves(outline, what, "outline")
+        pieces = _pieces(_lines(runs, True), what, "outline")
+        if isinstance(way, Mobject) or callable(way):
+            line = points_of(way, lambda message: _refuse(f"{what}: " + message.partition("this ")[1] + message.partition("this ")[2]))
+        else:
+            way = list(way)
+            ends = [as_point(p, "a point of the way") for p in (way[0], way[-1])] if len(way) > 1 else None
+            closed = ends is not None and not is_live(*ends[0], *ends[1]) and bool(np.linalg.norm((ends[1] - ends[0]).astype(float)) < 1e-9)
+            line = _line_between(way, closed, smooth, what, .5)[0]
+            if closed:
+                line = np.vstack([line, line[:1]])
+        closed = len(line) > 3 and bool(np.linalg.norm(line[-1] - line[0]) <= 1e-6 * np.ptp(line, 0).max())
+        if closed:
+            line = line[:-1]
+        try:
+            shape = sweeps.swept(pieces, line, closed, size=size, turn=turn, up=None if up is None else as_point(up, "up").astype(float))
+        except sweeps.Folds:
+            _refuse(f"{what}: the way bends more sharply somewhere than the shape is wide, so its inner side would fold over. Give it a wider bend, "
+                    "or a smaller shape there")
+        except ValueError as e:
+            _refuse(f"{what}: {e}")
+        middle = (shape[0].min(0) + shape[0].max(0)) / 2
+        shape = shapes.Shape(shape[0] - middle, shape[1], shape[2], shape.uvs.reshape(-1, 2), shape.closes)
+        super().__init__(shape, place=tuple(middle), color=ink if color is None else color, **kwargs)
 
 
 class _Turned(Solid):

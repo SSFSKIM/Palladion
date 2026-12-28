@@ -139,6 +139,36 @@ def cone(n: int, base: bool = True):
 
 
 @functools.lru_cache(64)
+def rounded_round(radius: float, height: float, bevel: float, tip: bool, n: int, steps: int):
+    """A cylinder, or a cone with its `tip` up, whose edges are rounded by `bevel`: an arc from the way out of one side of its profile to that of the
+    next."""
+    low, high = -height / 2, height / 2
+    if tip:
+        side = math.hypot(radius, height)
+        lean = math.atan2(radius, height)  # of the side's way out, above the horizon
+        middles = [(rounded_foot(radius, height, bevel), low + bevel), (0.0, high - bevel * side / radius)]
+        turns = [(-math.pi / 2, lean), (lean, math.pi / 2)]
+    else:
+        middles = [(radius - bevel, low + bevel), (radius - bevel, high - bevel)]
+        turns = [(-math.pi / 2, 0.0), (0.0, math.pi / 2)]
+    rows, normals, wraps = [(0.0, low)], [(0.0, -1.0)], [(0.0, -1)]
+    for (r, z), (a, b) in zip(middles, turns):
+        for t in np.linspace(a, b, max(2, math.ceil(steps * (b - a) / (math.pi / 2))) + 1):
+            c, s = math.cos(t) if abs(abs(t) - math.pi / 2) > 1e-12 else 0.0, math.sin(t)
+            rows.append((r + bevel * c, z + bevel * s)), normals.append((c, s)), wraps.append((z + bevel * s - low) / height)
+    if not tip:
+        rows.append((0.0, high)), normals.append((0.0, 1.0)), wraps.append((0.0, 1))
+        rows.insert(-1, rows[-2]), normals.insert(-1, normals[-2]), wraps.insert(-1, ((radius - bevel) / radius, 1))
+    rows.insert(1, rows[1]), normals.insert(1, normals[1]), wraps.insert(1, (rows[1][0] / radius, -1))
+    return Shape(*turned(rows, normals, n), _wrapped(wraps, n), (True, False))
+
+
+def rounded_foot(radius: float, height: float, bevel: float) -> float:
+    """How far from its axis the middle of the rounding of a cone's rim runs."""
+    return (radius * (height - bevel) - bevel * math.hypot(radius, height)) / height
+
+
+@functools.lru_cache(64)
 def standing(make, n: int):
     """A cylinder's or a cone's mesh whose middle, here its foot, is the origin: a line drawn on from its start."""
     shape = make(n)

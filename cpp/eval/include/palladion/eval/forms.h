@@ -25,6 +25,10 @@ struct NoiseOf {
 /// At `places`, three numbers each, counted in cells of the first octave. On several threads; the same numbers whatever their count.
 void noise(const NoiseOf& of, std::span<const double> places, std::span<double> out);
 
+/// A round body along a smooth way: `way` is points close to each other, four numbers each, the last the radius there. For each place how far
+/// outside of it it is, below 0 inside, and the way out (`out` empty: not asked).
+void tube(std::span<const double> way, std::span<const double> places, std::span<double> away, std::span<double> out);
+
 /// The skin of a body of triangles, corner by corner with the normals that it is drawn with.
 class Skin {
  public:

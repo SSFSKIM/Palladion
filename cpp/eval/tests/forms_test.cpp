@@ -81,5 +81,23 @@ TEST(Skin, ABallOfTriangles) {
   }
 }
 
+TEST(Forms, ATubeAlongAnArcIsOneOfARing) {
+  constexpr int kPieces = 24;
+  std::vector<double> way, places, away, out;
+  for (int k = 0; k <= kPieces; ++k) way.insert(way.end(), {std::cos(k * 0.1), std::sin(k * 0.1), 0, 0.3});
+  for (int k = 5; k < 200; ++k) {
+    const double turn = 0.1 + 0.0105 * k, round = 0.7 * k;
+    places.insert(places.end(), {std::cos(turn) * (1 + 0.35 * std::cos(round)), std::sin(turn) * (1 + 0.35 * std::cos(round)), 0.35 * std::sin(round)});
+  }
+  away.resize(places.size() / 3), out.resize(places.size());
+  tube(way, places, away, out);
+  for (int k = 0; k < int(away.size()); ++k) {
+    const double turn = 0.1 + 0.0105 * (k + 5), round = 0.7 * (k + 5);
+    EXPECT_NEAR(away[std::size_t(k)], 0.05, 1e-4);
+    const double same = out[3 * std::size_t(k)] * std::cos(turn) * std::cos(round) + out[3 * std::size_t(k) + 1] * std::sin(turn) * std::cos(round) + out[3 * std::size_t(k) + 2] * std::sin(round);
+    EXPECT_GT(same, 1 - 1e-4);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval

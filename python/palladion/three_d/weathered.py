@@ -78,19 +78,19 @@ class Weathered(_Modelled):
     Give edges that wear a `bevel=` or `P.Rounded`: none of them is as sharp as a computer's. A form with a relief, `P.Relief(...)`, keeps it."""
 
     def __init__(self, solid, kind: str = "painted metal", *, color=None, wear: float | None = None, dirt: float | None = None, dust: float | None = None,
-                 growth: float | None = None, size: float | None = None, seed: int = 0, detail: float | None = None, under=None, tint=None, rim=None, grime=None,
+                 growth: float | None = None, size: float | None = None, seed: int = 0, finest: float | None = None, under=None, tint=None, rim=None, grime=None,
                  dust_color=None, growth_color=None, roughness: float | None = None, grain=None, **look):
         if kind not in KINDS:
             raise ValueError(f"P.Weathered({kind!r}): one of {', '.join(map(repr, KINDS))}")
         found = _surfaces(solid) if hasattr(solid, "get_family") else []
-        if len(found) == 1 and found[0] is solid and solid.node.mesh is not None and len(solid.node.mesh[1]) // 3 >= _DENSE and detail is None:
+        if len(found) == 1 and found[0] is solid and solid.node.mesh is not None and len(solid.node.mesh[1]) // 3 >= _DENSE and finest is None:
             placed = forms._placed(solid)
             p, n, t = forms._drawn(solid, "P.Weathered(...)")
             points, normals, faces = p @ placed[:3, :3].T + placed[:3, 3], forms.unit(n @ np.linalg.inv(placed[:3, :3])), t
             form = forms.of_triangles(points, normals, faces)
         else:
             form = forms.form_of(solid, "P.Weathered(...)")
-            step = forms.step_of(form, detail, "P.Weathered", form.size / 260)
+            step = forms.step_of(form, finest, "P.Weathered", form.size / 260)
             points, faces, normals, _ = forms.meshed(form, step)
         wide = form.high - form.low
         s = float(np.prod(np.maximum(wide, .15 * wide.max())) ** (1 / 3))
