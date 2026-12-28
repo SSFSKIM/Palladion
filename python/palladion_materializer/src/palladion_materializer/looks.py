@@ -39,12 +39,12 @@ class Look:
     why: str = ""
     lock_dir: Path | None = None  # what an approval is written into
     of: tuple[str, str, str] | None = None  # project, scene and asset
-    note: str = ""  # what its recipe couldn't tell and an eye can
     heard: tuple[tuple[Path, str], ...] = ()  # of a sound, for each of ``blobs``: a file that plays, and how long it is
+    note: str = ""  # what its recipe couldn't tell and an eye can
 
     def as_json(self) -> dict:
-        return {"asset": self.asset, "page": str(self.page) if self.page else None, "blobs": list(self.blobs), **({"why": self.why} if self.why else {}), **({"look_at": self.note} if self.note else {}),
-                **({"files": [str(f) for f, _ in self.heard]} if self.heard else {})}
+        return {"asset": self.asset, "page": str(self.page) if self.page else None, "blobs": list(self.blobs), **({"why": self.why} if self.why else {}),
+                **({"files": [str(f) for f, _ in self.heard]} if self.heard else {}), **({"look_at": self.note} if self.note else {})}
 
     def line(self) -> str:
         if self.heard:
@@ -114,7 +114,7 @@ def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: M
         if sheet is not None:
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(m.store.get(sheet), to)
-        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why, _lock_of(m, r, near), _thing(r), ((r.extra or {}).get("tools") or {}).get("look at", "")))
+        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why, _lock_of(m, r, near), _thing(r), note=((r.extra or {}).get("tools") or {}).get("look at", "")))
     return done
 
 
