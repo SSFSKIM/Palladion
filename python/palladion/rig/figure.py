@@ -36,6 +36,8 @@ from .chain import Chain
 from .contact import at_first, capsules
 from .draped import Drapes
 from .drawn import Drawings
+from .felt import Feels
+from .felt import body as felt_by
 from .gaze import GAZE
 from .hands import DrawnHands
 from .hang import LOW, RISE, SHIN, THICK, Falling, Hang, Hem, Legs as Beneath, Threads
@@ -48,7 +50,7 @@ from .parts import AT, Bent, Carried, Limb, all_along, bend, bent_by, dots, edge
 from .passing import Joined, Mixture
 from .places import is_place
 from .points import Joint, Mark
-from .pose import Controls, Pose
+from .pose import FELT, Controls, Pose
 from .posed import Posed
 from .reads import Pair, by_itself, goes_by, now, write
 from .sees import Sees
@@ -74,7 +76,7 @@ HINGES, NEAR = ("elbow", "knee"), .3
 HANGS, PRESSED = .45, 2.5
 
 
-class Rig(DrawnHands, Drapes, Breathes, Stages, Sees):
+class Rig(DrawnHands, Drapes, Breathes, Stages, Feels, Sees):
     """A figure with joints. `joints`: a place for each name, in the picture. `chains`: each a name and the joints along it, every
     joint hanging from the one before: `{"arm": "chest shoulder elbow hand"}`. `sides`: the chains there are two of; the figure
     faces us, a joint typed at positive x is its left one, and the right one is its mirror picture. `profile="right"`: it is
@@ -451,7 +453,7 @@ class Rig(DrawnHands, Drapes, Breathes, Stages, Sees):
         c.drawings |= own.drawings
         c.pairs |= own.pairs
         c.whole[name], c.parts[name], c.numbers[name], c.sees = own.whole[whole], own.parts[whole], own.numbers[whole], name
-        self._sets |= dict.fromkeys((name, GAZE, *own.drawings), face)
+        self._sets |= dict.fromkeys((name, GAZE, FELT, *own.drawings), face)
         face._among = next(iter(self._places.values()))
         self._drawn[name] = face
         if face._collar is not None and isinstance(on, str) and (up := self.skeleton.parent.get(on)):
@@ -463,11 +465,11 @@ class Rig(DrawnHands, Drapes, Breathes, Stages, Sees):
 
     def _change(self) -> dict:
         them = {n: part._takes_to_change() for n, part in self._sets.items() if isinstance(part, Drawings)}
-        return {n: long for n, long in them.items() if long == 0 or long is not None and self._is_a_figure()}
+        return {n: long for n, long in them.items() if long == 0 or long is not None and self._is_a_figure()} | ({} if (face := self._looks()) is None else face._change())
 
     # The drawings of a part keep their own values.
     def _set_of(self, control) -> tuple:
-        part = self._itself._sets.get(control[0]) if control[0] == GAZE or isinstance(control[1], tuple) and not is_place(control[1]) else None
+        part = self._itself._sets.get(control[0]) if control[0] in (GAZE, FELT) or isinstance(control[1], tuple) and not is_place(control[1]) else None
         return part, None if part is None else (part._calls(control[0]), control[1])
 
     def _has(self, control) -> bool:
@@ -1126,6 +1128,8 @@ class Rig(DrawnHands, Drapes, Breathes, Stages, Sees):
             own = limbs.said(row, alive=clock, much=much)
             if full is not None and limbs.back:
                 own = own + filled(s, full, back=limbs.back, arms=limbs.arm_chains)
+        if (face := self._looks()) is not None and self._stands_alive() and self.limbs.back and (felt := face._felt()):
+            own = own + felt_by(s, felt, back=self.limbs.back, arms=self.limbs.arm_chains)
         if self.alive and self._stands_alive() and self.limbs.back and self.limbs.arm_chains:
             own = own + answer(self.skeleton, (pose + own).turn, back=self.limbs.back, arms=self.limbs.arm_chains, much=self.alive, late=self._after)
         out = pose + own

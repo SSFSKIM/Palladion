@@ -27,7 +27,7 @@ from .parts import as_it_goes
 from .places import GROUND, Follow, is_place
 from .points import Place
 from .pose import Controls, Pose, act
-from .reads import Pair, all_captured, current_value, now, place_of, pose_known, taken
+from .reads import Pair, all_captured, current_value, now, numbers, place_of, pose_known, taken
 from .sheet import Laid, Nets, Sheet
 from .skeleton import _list, _near
 
@@ -201,6 +201,10 @@ class Posable(Mobject):
         stands = self._starts(poses)
         return stands if any(abs(v - start.get(c, self._at_rest(c))) > 1e-9 for c, v in stands.items()) else None
 
+    def _by_where(self, poses) -> bool:
+        """Whether what these come to goes by where it stands when they do, more than by their goals."""
+        return False
+
     def _ways_through(self, keys: Mapping[float, Pose], start: Pose, **how) -> dict:
         """Each control's way through the poses at their seconds (`pose.act`)."""
         return act(keys, start, **how)
@@ -269,6 +273,7 @@ class Posed(Posable, Layer):
 
     _KEPT = (*Posable._KEPT, "_hands", "_places")
     _TYPE = "Posed"
+    _SAYS_ITS_SHAPE = True  # what it draws goes by its own values (`at_line`)
 
     #: Whether a side that was drawn as one curve bends much between its ends: then a script reads where it is by the columns that draw it (`parts.Bent.film`).
     _BENDS_FAR = False
@@ -517,11 +522,11 @@ class Posed(Posable, Layer):
         if not (live or captured):
             from palladion.mobject.membership import scene_affine
 
-            M, t = place_of(self)
+            M, t = place_of(self, "where the figure stands")
             above = scene_affine(self)
             if above is not None:
                 A, b = above
-                M, t = np.asarray(A, float)[:2, :2] @ M, np.asarray(A, float)[:2, :2] @ t + [float(v) for v in b[:2]]
+                M, t = np.asarray(A, float)[:2, :2] @ M, np.asarray(A, float)[:2, :2] @ t + numbers(b[:2], "where the figure stands")
             return tuple(np.linalg.solve(M, np.asarray(p[:2], float) - t))
         a, b, c, d, x, y = (self.node.read_world(i, captured=captured) for i in (0, 1, 4, 5, 12, 13))
         dx, dy, det = p[0] - x, p[1] - y, a * d - b * c

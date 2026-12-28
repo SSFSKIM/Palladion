@@ -55,9 +55,9 @@ def test_what_startles_it_in_a_scene_does_so_as_plainly(file, pld_ir, tmp_path):
     poses = {.3: {"startled": .9}, .75: {"gaze": (-1.5, -1, 1.2)}}
     play = P.Act(girl, poses)
     s.play(play)
-    s.wait(play._whole - play.seconds + .2)  # it comes to rest after its last pose
+    s.wait(play._whole - play.seconds + 2)  # it comes to rest after its last pose, and its head goes on coming round for a while
     rows, act = values(s, tmp_path, pld_ir), girl.act(poses, alive=0)
-    S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS) * play.seconds, play._whole))
+    S = act.state(np.arange(len(rows)) / FPS)
     for name in ("head", "hips", "right hand"):
         bone, M = girl._goes_with(name)
         assert np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max() < 7e-4  # its table is read between its rows

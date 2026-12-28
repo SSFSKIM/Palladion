@@ -29,6 +29,8 @@ _REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0, "x": 0.0, "y": 0.0, "twist":
 #: What a pose says of a hand besides its place and its drawing (`Controls._held`).
 HELD = ("holds", "round", "lies", "with", "aims", "fingers")
 _ANGLES = {("number", "turn"), ("number", "nod"), ("number", "tilt")}  # of a head
+#: What a pose says of a feeling (`feels`), of a figure with a face; and what is added to it for as long as that lasts, by the name of these controls.
+FEELINGS, FELT = ("feels", "hides", "swallows", "trembles"), "felt"
 
 
 class Controls:
@@ -111,14 +113,23 @@ class Controls:
 
         out: dict = {}
         if self.alone in self.whole:
-            mine = {n: v for n, v in says.items() if n != self.alone}
-            says = {n: v for n, v in says.items() if n == self.alone}
+            mine = {n: v for n, v in says.items() if n != self.alone and n not in FEELINGS}
+            says = {n: v for n, v in says.items() if n not in mine}
             if mine:
                 says[self.alone] = {**_told(says.get(self.alone)), **mine}
         elif self.alone:
             mine = {n: v for n, v in says.items() if n in self.drawings[self.alone] or n == self.rows.get(self.alone, ("",))[0]}
             if mine and mine.keys() != {self.alone}:
                 says = {n: v for n, v in says.items() if n not in mine} | {self.alone: mine}
+        if self.sees and any(n in says for n in FEELINGS):  # what it feels is said beside its face too (`feels`)
+            from . import feels
+
+            if "hides" in says and feels.FEELS not in says:
+                raise ValueError("hides: how much of what it feels it keeps to itself is said with that, {'feels': 'sad', 'hides': .7}")
+            for n in FEELINGS:
+                if n in says:
+                    out |= feels.told(n, says[n], self.whole[self.sees], number)
+            says = {n: v for n, v in says.items() if n not in FEELINGS}
         if gaze.GAZE in says and self.sees:  # it is the face's, and said beside it
             says = {**{n: v for n, v in says.items() if n != gaze.GAZE}, self.sees: {**_told(says.get(self.sees)), gaze.GAZE: says[gaze.GAZE]}}
         for name, v in says.items():
@@ -286,14 +297,14 @@ class Controls:
     def names(self) -> list[str]:
         """All that a pose may speak of."""
         s = self.skeleton
-        looks = [gaze.GAZE] * bool(self.sees) + [breath.BREATH] * bool(self._has_breath) + [TURN, *self.turned] * (self.view is not None)
+        looks = [gaze.GAZE, *FEELINGS] * bool(self.sees) + [breath.BREATH] * bool(self._has_breath) + [TURN, *self.turned] * (self.view is not None)
         return [n for n in (*s.rest, *s.chains, *self.marks, *self.whole, *looks, *self.pairs, *self.drawings) if n != "root" or len(s.rest) > 1]
 
     def named(self, name: str) -> tuple[str, ...]:
         """The joints and parts a name stands for, any name a pose may say; for one of a whole's numbers its controls."""
         if name in self.whole:
             return (*self.parts[name], *([name] if name in self.numbers else ()))
-        if name in self.marks or name == gaze.GAZE and self.sees or name == breath.BREATH and self._has_breath or name == TURN and self.view is not None:
+        if name in self.marks or name in (gaze.GAZE, *FEELINGS) and self.sees or name == breath.BREATH and self._has_breath or name == TURN and self.view is not None:
             return (name,)
         if name in self.turned:
             return (self.turned[name], "view"),
@@ -403,7 +414,7 @@ class Controls:
         name, what = control
         if name == breath.BREATH and self._has_breath:
             return breath.REST.get(what, 0.0)
-        if is_place(what) or name in (gaze.GAZE, "holds") or what == "grips" or what[0] in ("holds", "round", "curl", "over"):
+        if is_place(what) or name in (gaze.GAZE, "holds", FEELINGS[0], FELT) or what == "grips" or what[0] in ("holds", "round", "curl", "over"):
             return Reach.soft if what == "soft" else 0.0
         if isinstance(what, str):
             return (self.view if name == TURN else 0.0) if what == "view" else _REST[what]
@@ -439,8 +450,9 @@ class Pose(_Mapping):
         """What `other` says, and this where it says nothing. `other` may be a plain dict, as `pose` takes it."""
         other = other if isinstance(other, Pose) else self.of.pose(other, self.figure)
         self._same(other)
-        placed = {c[0] for c in other._says if c[1] == "reach" or c == gaze.AT}  # where a hand is and what the eyes are on is said as a whole
-        return Pose({**{c: v for c, v in self._says.items() if not (c[0] in placed and (c[0] == gaze.GAZE or is_place(c[1])))}, **other._says}, self.of, self.figure)
+        # Where a hand is, what the eyes are on and what is felt is said as a whole.
+        placed = {c[0] for c in other._says if c[1] == "reach" or c == gaze.AT or c[0] == FEELINGS[0] and c[1][0] == "it"}
+        return Pose({**{c: v for c, v in self._says.items() if not (c[0] in placed and (c[0] in (gaze.GAZE, FEELINGS[0]) or is_place(c[1])))}, **other._says}, self.of, self.figure)
 
     def __ror__(self, other) -> "Pose":
         """A plain dict first, `{"right hand": {"at": cup}} | girl.pose("sit")`: what this says, and that where this says nothing."""
@@ -474,7 +486,7 @@ class Pose(_Mapping):
             to = swapped(name, what)
             if isinstance(what, tuple) and (is_place(what) or name == gaze.GAZE) and isinstance(what[1], str):
                 what = what[0], swapped(what[1], "turn")
-            other_way = what == "x" and (to == name or name in self.of.marks) or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
+            other_way = what == "x" and (to == name or name in self.of.marks) or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x") or name == FELT and what in (("head", "turn"), ("head", "tilt"))
             if what in ("way", "aims") and not self.of.skeleton.profile:
                 v = math.pi - v
             out[to, what] = -v if what == "twist" or what == "view" and name != TURN or other_way and not self.of.skeleton.profile else v

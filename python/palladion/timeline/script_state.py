@@ -1581,6 +1581,15 @@ class ScriptState:
         begins = self._seconds(this, order)[0]
         return [(leaf.item, begins - at) for leaf in acting if leaf is not this and not self._ended(leaf, this, order) and (at := self._seconds(leaf, order)[0]) < begins]
 
+    def together(self, item) -> list:
+        """What of this play begins as one of its animations does, in the order of the play, that one among them."""
+        acting, order = self._acting
+        this = next((leaf for leaf in acting if leaf.item is item), None)
+        if this is None or order is None:
+            return [item]
+        begins = self._seconds(this, order)[0]
+        return [leaf.item for leaf in acting if leaf is this or abs(self._seconds(leaf, order)[0] - begins) < 1e-6]
+
     @contextlib.contextmanager
     def meanwhile(self, seconds: float, nodes: set):
         """While it is asked how things are so many seconds after the play begins, by the frame that then comes, as far as they go by what `nodes` (their ids) hold:
@@ -2810,13 +2819,27 @@ class ScriptState:
         """Each object of `pairs` is from here on as the one beside it, of the family of `target`: what a line drew as
         a new shape (`mobject.at_line`), the object as the line edited it; what a `Transform` changed member by
         member, the target's."""
+        from palladion.animation.follows import From
         from palladion.mobject.copying import copy_placed, shadowing
         from palladion.mobject.plain_reads import Off
 
         made: dict = {}
-        with Off(), shadowing():
-            copy_placed(target, made)
+        placed = {id(h): h for h in getattr(item, "_figures", ())}  # which go on drawing by their own values
+        inside = {id(m) for h in placed.values() for m in h.get_family()}
+        pairs = [(h, now) for h, now in pairs if id(h) in placed or id(h) not in inside]
+        if len(pairs) > len(placed):
+            with Off(), shadowing():
+                copy_placed(target, made)
         for h, now in pairs:
+            if id(h) in placed:
+                for _, node, prop, value, _ in item._sets:
+                    if node is h.node:
+                        setattr(self.touch(h).node, prop, tuple(v.by if isinstance(v, From) else v for v in value))
+                if (mark := self.unknown.get(id(h))) is not None and mark.fields and item._unplaced:
+                    mark.fields["translation"] = set(item._unplaced)
+                elif mark is not None and not (item._unplaced or mark.reads is _POINTS):
+                    self.unknown.pop(id(h))
+                continue
             new = made[id(now)]
             self._inside.pop(id(h), None)
             if not follows:

@@ -301,14 +301,19 @@ class Pair(ValueTracker):
         return self
 
 
-def place_of(handle) -> tuple[np.ndarray, np.ndarray]:
-    """A handle's own transform at this line, in the plane."""
+def place_of(handle, what: str | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """A handle's own transform at this line, in the plane. `what` it is asked for: then of one whose place goes by a value it is where that has it now."""
     from palladion.mobject.frame import Frame
 
     state = _script()
     (a, off), = Frame((handle if state is None else state.state(handle)).node).map_groups([(_PROBE.copy(), NONE3)])
     A, b = _affine(a, off)
-    return np.asarray(A, float)[:2, :2], np.array([float(v) for v in b[:2]])
+    return np.asarray(A, float)[:2, :2], numbers(b[:2], what)
+
+
+def numbers(values, what: str | None) -> np.ndarray:
+    """Coordinates as numbers, those that go by a value as it is at this line if it's said `what` for."""
+    return now([*values], what) if what is not None and any(isinstance(fold(v), X.Expr) for v in values) else np.array([float(v) for v in values])
 
 
 def all_captured(v) -> bool:

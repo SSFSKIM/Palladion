@@ -33,7 +33,7 @@ from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
 
 from .drawn import One
-from .face import ACROSS, AHEAD
+from .face import ACROSS, AHEAD, CORNERS
 from .form import Turn, leaning
 from .head import ASLANT, LAGS, Acting, Does, Face, Spot, held_to
 from .meets import Lies, Painted, Whole, drawn_back, met, out_of_sight, painted, returning, toward
@@ -277,14 +277,14 @@ class Head(Acting):
         return tuple(node.read("value", i) if isinstance(v, X.Expr) else v for i, v in enumerate(values))
 
     def _write_out(self) -> None:
-        turn, look, blink, *_ = self._decide()
+        turn, look, blink, _, opens, _ = self._decide()
         yaw, pitch, roll = turn[:3]
         (yaw, pitch), (roll, blink) = self._kept("turn", yaw, pitch), self._kept("tilt", roll, blink)
         own, from_ = Turn(yaw, pitch, roll), (0.0, 0.0)  # what hangs on it and the body come after its own turn: the camera swings nothing
         if self._seen_from is not None:
             (yaw, pitch, roll, *_), from_ = self._as_seen(own)
             (yaw, pitch), (roll,) = self._kept("seen", yaw, pitch), self._kept("seen tilt", roll)
-        pose = {c: v.node.read("value", 0) for c, v in self._said.items() if c[1][0] == "drawing"}
+        pose = self._shapes()
         round_, = self._kept("round", X.mod(yaw + math.pi, 2 * math.pi) - math.pi if isinstance(yaw, X.Expr) else _round(yaw))
         # The one whose side is nearest, the same for all of a frame's exposure.
         which = self._edges[-1][1] if self._edges else 0.0
@@ -316,10 +316,12 @@ class Head(Acting):
                 return Turn(turn.yaw + s.other_way(aside), turn.pitch + up, turn.roll + s.other_way(tilt), turn.x + x, turn.y + y)
 
             v._unsettled = False
-            does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), self._tall[i],
+            does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), fold(opens * self._tall[i]),
                         (s.other_way(stands[0]), s.other_way(body) - self._stand.turned(v.form.view[0], math) if whole and s.shoulders else s.other_way(stands[1])))
             v._as.seen_from = s.other_way(from_[0]), from_[1]
-            v._as.lay(does, {(s.own(part), what): w for (part, what), w in pose.items()}, later)
+            its = {(s.own(part), s.own_shape(what)): w for (part, what), w in pose.items()}
+            v._choose(its, does.blink)
+            v._as.lay(does, its, later)
             doing.append(does)
         for s, much, does in zip(self._sides, near, doing):
             s.view._as.bend_features()
@@ -445,6 +447,10 @@ class _Seen(NamedTuple):
         """What the view calls a feature: a mirrored one's left eye is the head's right one."""
         side, _, rest = name.partition(" ")
         return f"{SIDES[1 - SIDES.index(side)]} {rest}" if self.way < 0 and side in SIDES else name
+
+    def own_shape(self, what: tuple) -> tuple:
+        """And a shape of one: a mirrored one's left corner of the mouth is the head's right one."""
+        return (what[0], self.own(what[1])) if what[1] in CORNERS else what
 
     @property
     def shoulders(self) -> bool:
@@ -744,7 +750,9 @@ def _check(views, body, back) -> None:
         raise ValueError("back: the same neck and shoulders as `body`, drawn from behind: `P.Head(front, side, behind, body=bust, back=from_behind, collar=...)`")
     if odd := next((v for v in views if not isinstance(v, Face)), None):
         raise TypeError(f"a head is made of `P.Face`s, one for each side it is drawn from, not of {odd!r}")
+    own = {part: tuple(n for n in dict.fromkeys(n for v in views for n in v.features.drawings[part]) if any(n in v._own_marks.get(part, ()) for v in views)) for v in views for part in v._own_marks}
     for i, v in enumerate(views):
+        v.features.wear({part: names for part, names in own.items() if part in v._own_marks}, also=own)
         v._alone()
         if v._body is not None:
             raise ValueError("the body is the head's, the same under every view: `P.Head(front, side, body=bust, collar=...)`")

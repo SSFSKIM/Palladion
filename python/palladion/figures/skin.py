@@ -71,6 +71,29 @@ def _bodies(tris) -> list:
     return out
 
 
+def capped(tris) -> np.ndarray:
+    """What is cut out of a larger skin, a hand of its body, with a lid on each of its openings: so it has an inside, as the whole has."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    if not len(tris):
+        return tris
+    size = max(float(np.ptp(tris.reshape(-1, 3), 0).max()), 1e-12)
+    _, first, one = np.unique(np.round(tris.reshape(-1, 3) / (SAME * size)).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    f, at, n = one.reshape(-1, 3), tris.reshape(-1, 3)[first], len(first)
+    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
+    edges = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    _, which, many = np.unique(np.sort(edges, 1), axis=0, return_inverse=True, return_counts=True)
+    rim = edges[many[which.ravel()] < 2]
+    if not len(rim):
+        return tris
+    _, loop = connected_components(coo_matrix((np.ones(len(rim)), rim.T), (n, n)), directed=False)
+    k = loop[rim[:, 0]]
+    much = np.maximum(np.bincount(k, minlength=loop.max() + 1), 1)[:, None]
+    middle = np.stack([np.bincount(k, at[rim].mean(1)[:, i], loop.max() + 1) for i in range(3)], 1) / much
+    return np.concatenate([tris, np.stack([at[rim[:, 1]], at[rim[:, 0]], middle[k]], 1)])
+
+
 def _round(tris) -> list:
     """The tightest skin without hollows about a body, as the ways out of its sides and how far those are: one, or none about what is flat."""
     from scipy.spatial import ConvexHull, QhullError

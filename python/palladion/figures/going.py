@@ -211,9 +211,9 @@ def _slope(v, t):
 class Way:
     """As `walking.Way`: `times`, and the `rows` of the figure's place and of what moves on it, by their names in `Figure.said`. `points`: the places that what goes along the way
     (`guide`) goes through, in its own space as it stands at the start, from where it is on; a height that nobody said is no number, and is the ground's. `how`: its ways of going, one after the other. `was`: how its wheels and chains
-    are turned by then."""
+    are turned by then. `back`: the way that it goes back along (`walking.Backward`), if that is no straight one."""
 
-    def __init__(self, F, points, by: float | None, how: list, *, ends=None, ground=None, was: dict | None = None, air: bool = False, lands: bool = True):
+    def __init__(self, F, points, by: float | None, how: list, *, ends=None, ground=None, was: dict | None = None, back=None, air: bool = False, lands: bool = True):
         from .walking import NARROWS, Path, _blurred, _under, _wrapped, driven
 
         self.F, self.goes, self.was, self.rows = F, says(F, air), was or {}, {}
@@ -228,7 +228,7 @@ class Way:
         hops = goes["hops"] if goes["hops"] is not None else {} if len(self.legs) == 1 and not self.takes else None
         flies = bool(goes.get("flies"))
         rolls = bool(goes["rolls"] or goes["follows"] or flies)
-        back = by is not None and by < 0
+        bends, back = back, by is not None and by < 0
         P, lead = np.array(points, float), guide(F, goes)
         self.ground, said = None, np.isfinite(P[:, 2])
         if ground is not None:  # how high it is at a place as it stands there
@@ -242,7 +242,7 @@ class Way:
             on += [i] if np.hypot(*(P[i] - P[on[-1]])[:2]) > 1e-6 else []
         axle, along = self._axle(), None
         if back:
-            path = Path([(0, 0), (0, -1.0)])
+            path = bends or Path([(0, 0), (0, -1.0)])
             long = by
         elif len(on) < 2:
             path, long = Path([(0, 0), (0, -1.0)]), 0.0
@@ -261,7 +261,7 @@ class Way:
             long = along.long
         if rolls and not long:
             raise ValueError(f"{F.name} turns as it goes: give the walk a place too, `to=`")
-        begins, last = (0.0, 0.0) if back or len(on) < 2 else (float(path.turn(0.0)), float(path.turn(path.long)))
+        begins, last = (0.0, float(bends.turn(by))) if bends else (0.0, 0.0) if back or len(on) < 2 else (float(path.turn(0.0)), float(path.turn(path.long)))
         ends = last if ends is None else last + _wrapped(ends - last)
         if hops is not None:
             t, s, up, turn, closed = self._hops(hops, long, begins, last, ends, path)
@@ -274,7 +274,7 @@ class Way:
         self.there_ = float(closed) if not self.takes or self.lands else math.inf
         self.now, over_ground = self._at_times(t, s), s if along is None else along(s)[0]
         if hops is None:
-            turn = path.turn(np.clip(over_ground, 0, None)) if len(on) > 1 else 0 * t
+            turn = path.turn(over_ground) if bends else path.turn(np.clip(over_ground, 0, None)) if len(on) > 1 else 0 * t
             if not rolls:  # it turns where it stands before it goes, and once it has come
                 a, b = self._turns
                 turn = np.where(t < a, begins * G._smooth(t / max(a, 1e-9)), turn) + (ends - last) * G._smooth((t - closed + b) / max(b, 1e-9))
@@ -326,6 +326,38 @@ class Way:
         self.rows = {n: np.broadcast_to(np.asarray(v, float), t.shape) for n, v in rows.items() if n[0] in ("place", "bone") or np.ptp(v) > 1e-9 or abs(v[0]) > 1e-9}
         self.left = {n: float(v[-1]) for n, v in self.rows.items() if n[0] == "bone"}
         self.far = np.array([place[-1, 0], place[-1, 1], (high + up)[-1]]), float(turn[-1])
+
+    def in_time(self, far, times) -> None:
+        """Has it be so far along its way, `far`, at the seconds `times`, as one is who goes along with another: what it does by itself goes as fast as that then does. A leap takes as long as it
+        takes, and what waits is on the ground."""
+        s, t = np.abs(self.s) / max(abs(float(self.s[-1])), 1e-9), self.t
+        share, times = np.asarray(far, float) / float(far[-1]), np.asarray(times, float)
+        moving = np.flatnonzero((s > 1e-4) & (s < 1 - 1e-4))
+        if len(moving) < 4:
+            return
+        when = lambda x: np.interp(x, share, times)  # noqa: E731
+        if getattr(self, "leaps", None):
+            goes, comes = [], []
+            for a, b in self.leaps:
+                middle = float(np.interp((a + b) / 2, t, s))
+                if 1e-4 < middle < 1 - 1e-4:
+                    goes.append((a, b)), comes.append(float(when(middle)))
+            room = np.diff(np.r_[comes[0] - 10.0, comes, comes[-1] + 10.0])
+            half = [min((b - a) / 2, .4 * room[i], .4 * room[i + 1]) for i, (a, b) in enumerate(goes)]
+            own, then = np.array(goes).reshape(-1), np.array([v for m, h in zip(comes, half) for v in (m - h, m + h)])
+        else:
+            i, j = moving[0], moving[-1]
+            x = np.linspace(s[i], s[j], 65)
+            up = np.maximum.accumulate(s[i:j + 1]) + 1e-12 * np.arange(j + 1 - i)
+            own, then = np.interp(x, up, t[i:j + 1]), when(x)
+            then = np.maximum.accumulate(then) + 1e-9 * np.arange(len(then))
+        first = min(float(own[0]), float(then[0]))
+        begins, ends = float(then[0]) - first, float(then[-1]) + float(t[-1] - own[-1])
+        now = np.linspace(0.0, ends, max(math.ceil(ends * RATE), 2) + 1)
+        at = np.interp(now, np.r_[begins, then[then > begins + 1e-6], ends], np.r_[0.0, own[then > begins + 1e-6], t[-1]])
+        self.rows = {n: np.interp(at, t, v) for n, v in self.rows.items()}
+        self.there = float(np.interp(self.there, np.r_[0.0, own, t[-1]], np.r_[begins, then, ends]))
+        self.s, self.t, self.times, self.seconds = np.interp(at, t, self.s), now, now, ends
 
     # -- how far it has come by when ---------------------------------------------------------------
     def _rolls(self, long, begins, ends, waits=None):
@@ -446,7 +478,7 @@ class Way:
         each, high, pace = (np.broadcast_to(np.asarray(v, float), whole) for v in (how.each, high * how.high, how.pace))
         fly, down, land = 2 * np.sqrt(2 * high / GRAVITY) / pace ** .5, CROUCHES / pace, LANDS / pace
         falls = np.r_[np.zeros(n0), np.cumsum(each[n0:n0 + n]) / max(each[n0:n0 + n].sum(), 1e-9) * long, np.full(n1, long)]
-        turns = np.r_[begins * np.arange(1, n0 + 1) / max(n0, 1), [float(path.turn(f)) if long > 0 else 0.0 for f in falls[n0:n0 + n]], last + (ends - last) * np.arange(1, n1 + 1) / max(n1, 1)]
+        turns = np.r_[begins * np.arange(1, n0 + 1) / max(n0, 1), [float(path.turn(f)) if long > 0 or type(path).__name__ == "Backward" else 0.0 for f in falls[n0:n0 + n]], last + (ends - last) * np.arange(1, n1 + 1) / max(n1, 1)]
         if not n1 and len(turns):
             turns[-1] = ends
         # Between two leaps it lands and crouches at once: what it gives as it lands is the crouch of the next.

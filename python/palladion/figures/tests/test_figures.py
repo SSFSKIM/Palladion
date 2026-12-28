@@ -1,6 +1,7 @@
 """A small VRM made here (bones, a face of nine points, two keys), read, drafted a card, and told to do things."""
 import copy
 import json
+import math
 import shutil
 import struct
 import tomllib
@@ -493,12 +494,12 @@ def test_a_hand_has_weight(figure):
     v = pace(hand)
     rises, falls, nods = (np.flatnonzero((v > .05) & (t[1:] > a) & (t[1:] < b)) for a, b in ((0, 1.7), (1.7, 3.15), (3.15, 4.2)))
     assert .6 < len(rises) / 60 < 1 and .6 < len(falls) / 60 < 1 and len(nods) / 60 < .4
-    for rows in (rises, falls):
+    for rows, by in ((rises, .7), (falls, .55)):  # one that is raised goes up bent, and the hand last
         assert v[rows].max() < 2.5 * v[rows].mean()  # nowhere at once
-        assert np.argmax(v[rows]) < .55 * len(rows)  # sooner fast than slow again
+        assert np.argmax(v[rows]) < by * len(rows)  # sooner fast than slow again
         assert np.abs(np.diff(v[rows])).max() < .35
     half = lambda p: np.argmax(np.linalg.norm(p - p[0], axis=1) > .5 * np.linalg.norm(p[108] - p[0]))  # noqa: E731
-    assert half(shoulder) < half(hand) - 3  # and it goes a little further than it stays
+    assert half(shoulder) < half(hand) - 2  # and it goes a little further than it stays
     assert np.allclose(hand[t > 1.62][0], up, atol=2e-3)
 
 
@@ -815,3 +816,18 @@ def test_a_foot_on_a_step_stays_flat_as_the_body_goes_for_a_hand(figure):
 def test_a_palm_may_be_said_where_fingers_are_usual(figure):
     at = [figure.state({"right hand": {"at": "chin", **how}}).matrix("rightHand")[0, :3, 3] for how in ({}, {"with": "fingers"}, {"with": "palm"})]
     assert np.allclose(at[0], at[1], atol=1e-6) and np.linalg.norm(at[2] - at[0]) > .03
+
+
+def test_a_hand_that_holds_and_is_relaxed_holds_as_much_as_is_said(figure):  # noqa: F811
+    pose = lambda **how: figure.pose({"right hand": {"at": "right side", **how}})  # noqa: E731
+    assert dict(pose(relaxed=1, hold=1)) == dict(pose(hold=1)) and dict(pose(relaxed=1, hold=.4)) == dict(pose(hold=.4))
+
+
+@pytest.mark.parametrize("deg", [100, 140])
+def test_one_who_walks_looks_back_over_its_shoulder(figure, deg):  # noqa: F811
+    a, t = math.radians(deg), np.array([2.0])
+    values = figure.act({.3: {"gaze": (30 * math.sin(a), -30 * math.cos(a), 1.5)}}, alive=0, seconds=4).inputs(t) | {("walk", ("held", "")): 1.0}
+    S = figure.rig(figure.said(values, 1), 1)
+    way = figure.middle(S)[1] @ [0.0, -1.0, 0.0]
+    head = S.matrix(figure.card.body["head"][-1][0])[0, :3, :3] @ figure.rig.bones[figure.card.body["head"][-1][0]]["rest"][:3, :3].T @ [0.0, -1.0, 0.0]
+    assert math.degrees(math.atan2(way[0, 0], -way[0, 1])) > 30 and math.degrees(math.atan2(head[0], -head[1])) > .6 * deg

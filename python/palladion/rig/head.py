@@ -38,10 +38,14 @@ from palladion.mobject.values import fold
 from palladion.mobject.vmobject import VMobject
 from palladion.timeline.stepped import Stepped
 
+from . import feels
 from .bend import TOLERANCE, Bendable, bendables, cubics
+from .drawings import largest as heaviest
+from .drawn import Drawings, One
 from .expressions import EXPRESSIONS
 from .face import BROWS, EYES, Drawn, Features, Ink, Line, Piece
 from .far import limits
+from .felt import OPENS, SHAKES, Feels, nearest, on_mouth, shown
 from .form import Alike, Form, Turn, leaning
 from .gaze import ABOUT, FOLLOWS, GAZE, LIDS, STEADY, is_share
 from .lining import lining
@@ -49,9 +53,9 @@ from .neck import ALONG, BENDS, LATE, Stand, UnderJaw
 from .parts import Bent, bend, bent_by, map_of, outline_of, outlines
 from .places import Follow
 from .points import Place
-from .pose import Controls, follows
+from .pose import FELT, Controls, follows
 from .posed import Posed
-from .reads import Pair, by_itself, now, place_of, write
+from .reads import Pair, by_itself, held, hold, now, place_of, write
 from .sees import Sees
 from .sheet import Laid, Sheet
 from .skeleton import SIDES, Placed
@@ -109,7 +113,7 @@ class Does(NamedTuple):
     stands: tuple = (0.0, 0.0)
 
 
-class Acting(Sees):
+class Acting(Feels, Sees):
     """A face that is told what to do, of one drawing (`Face`) or of several (`turnaround.Head`)."""
 
     #: A point of the figure it is on.
@@ -129,6 +133,9 @@ class Acting(Sees):
     #: The neck among what it stands on, as somebody last asked (`_find_neck`), and what it then was found by.
     _neck = None
 
+    #: The time, for what of a feeling goes to and fro by itself (`felt.SHAKES`).
+    _clock = None
+
     def _acts(self, features: Features, expressions: Mapping, centre, radii, eyes, alive: float, **rest) -> None:
         """Before the layer is made. `centre`, `radii`: its head's form; `eyes`: the place between its eyes, from which it looks; `rest`: numbers
         of its poses that are other than 0 as it was drawn."""
@@ -137,6 +144,11 @@ class Acting(Sees):
         self._centre, self._radii, self._looks_out = (tuple(map(float, v)) for v in (centre, radii, eyes))
         self._carried_by: tuple | None = None  # what the collar is on, in a figure: that joint, and the one that carries the head
         self._blinks = None if not alive else self._blinking(self.alive)
+
+    @property
+    def _seed(self) -> int:
+        """Which of all faces it is, for what each does in a way of its own."""
+        return zlib.crc32(np.round([*self._centre, *self._radii, *self._eyes_drawn()], 6).tobytes()) % 997
 
     # -- what is said of it ----------------------------------------------------------------
     def set(self, expression: str | Mapping | None = None, **said):
@@ -163,7 +175,31 @@ class Acting(Sees):
     def _looks(self) -> "Acting":
         return self._itself
 
+    def _value(self, control) -> ValueTracker:
+        new = control[0] == FELT and control not in self._itself._said
+        got = super()._value(control)
+        if new and (among := self._itself.__dict__.get("_among")) is not None and (figure := among.rig) is not None:
+            figure._unsettled = True  # its chest and its shoulders do something of it too
+        return got
+
+    def _felt(self) -> dict:
+        """What it does besides for what it feels (`felt.shown`)."""
+        read = lambda t: t.node.read("value", 0)  # noqa: E731
+        its = {c: read(t) for c, t in self._said.items() if c[0] == FELT}
+        if not its:
+            return {}
+        if self._clock is None and any(c[1] in SHAKES for c in its):
+            self._clock = self._own(by_itself(X.time(), 0.0))
+        return shown(its, None if self._clock is None else read(self._clock), self._seed)
+
+    def _shapes(self) -> dict:
+        """How much there is of each shape of its features, `{(part, ("drawing", name)): value}`."""
+        pose, more = {c: v.node.read("value", 0) for c, v in self._said.items() if c[1][0] == "drawing"}, self._felt()
+        return on_mouth(pose, more) if more else pose
+
     def _may_have(self, control) -> None:
+        if control[0] == FELT:
+            return
         if control[0] != GAZE:
             super()._may_have(control)
         elif is_share(control) and isinstance(control[1][1], str):
@@ -248,7 +284,15 @@ class Acting(Sees):
             (turn, nod), eyes = self._toward(turn, nod, shares)
             look = tuple(v + X.tanh(X.lift(w) / far) for v, w, far in zip(look, eyes, (ASIDE, UP)))
         lids = [says["blink"], *(read(t) for t in (self._said.get(LIDS), self._blinks) if t is not None)]
-        return Does(Turn(turn, nod, says["tilt"]), look, functools.reduce(X.maximum, lids))
+        if not (more := self._felt()):
+            return Does(Turn(turn, nod, says["tilt"]), look, functools.reduce(X.maximum, lids))
+        its = lambda part, k: more.get((part, k), 0.0)  # noqa: E731
+        if self._blinks is not None and (t := self._said.get(feels.STARES)) is not None:  # it takes something in, and no lid falls by itself
+            lids[-1] = lids[-1] * (1.0 - read(t))
+        (low, high), (down, up) = self._goes_to()
+        turn, nod = (v if math.isinf(a) else X.clip(X.lift(v), a, b) for v, a, b in ((turn + its("head", "turn"), low, high), (nod + its("head", "nod"), down, up)))
+        return Does(Turn(turn, nod, says["tilt"] + its("head", "tilt")), (look[0] + its("face", "look x"), look[1] + its("face", "look y")),
+                    1.0 - (1.0 - functools.reduce(X.maximum, lids)) * (1.0 - its("face", "blink")), tall=1.0 + OPENS * its("face", "jawOpen"))
 
     def _late(self, loose: Spring) -> dict:
         """The values by which something that hangs comes after."""
@@ -313,7 +357,7 @@ class Acting(Sees):
         """The first shape of a feature has what the others leave, and whether its lids are steady is of one look. It has no joints, of which its `rest` says
         one."""
         name, what = control
-        return control != STEADY if name == GAZE else what[0] == "number" or name in self._controls.drawings and what[1] != self._controls.drawings[name][0]
+        return name == FELT or control != STEADY if name in (GAZE, FELT) else what[0] == "number" or name in self._controls.drawings and what[1] != self._controls.drawings[name][0]
 
     def _whole_pose(self, says: dict) -> dict:
         for n, shapes in self._controls.drawings.items():
@@ -478,7 +522,7 @@ class Acting(Sees):
 
     def _calls(self, name: str) -> str:
         """What a figure's poses call `name` of it, in its own."""
-        return name if name in self._controls.drawings or name == GAZE else ALONE
+        return name if name in self._controls.drawings or name in (GAZE, FELT) else ALONE
 
 
 class Face(Acting):
@@ -491,6 +535,10 @@ class Face(Acting):
     a brow by five places from its outer end; `mouth` by three places or more from the picture's left to its right. Each may be a part of a
     drawing instead. A brow is then that drawing, a shape or a line, bent; an eye and a mouth take its places and give way to ones that open
     and close.
+
+    **A feature of several drawings**, `mouth=P.Drawings({"rest": closed, "smile": smile, "oh": oh})`, or the same for one side's eye or brow, each drawn where it lies on the head: one is
+    seen at a time, which is the one that comes nearest to what a pose, an expression or a feeling says, and no change of it is so short that it flickers. What they are called
+    says when: "smile", "frown", "oh" and the other shapes of a face, `"shut"` of an eye that blinks, and any name of your own, which a pose may say.
 
     `round`: the form the head has, `((x, y), width, height)`; its drawings' box unless given. `view`: how far it is turned in the drawing, one
     angle to positive x or (aside, up); from where its eyes are unless given. That is its `turn` as long as nobody says another: **0 is at us**,
@@ -517,10 +565,14 @@ class Face(Acting):
         art, eyes, brows = [m for m in art if m is not None], eyes or {}, brows or {}
         self._given = {"eyes": eyes, "brows": brows, "mouth": mouth}
         ink = _ink(ink, eyes)
+        self._own_marks = {}  # the features that are several drawings: these by their names
+        eyes, brows = ({s: self._wears(f"{s} {what}", v) for s, v in given.items()} for what, given in (("eye", eyes), ("brow", brows)))
+        mouth = self._wears("mouth", mouth)
         places = {"eyes": {s: _eye(eyes[s], s) for s in eyes}, "brows": {s: _brow(brows[s], s) for s in brows}, "mouth": None if mouth is None else _mouth(mouth)}
         self.form = _form(art, places, round, view, nose, neck)
         own = {f"{s} brow": _drawn(brows[s]) for s in brows if isinstance(brows[s], Mobject)}
         self.features = Features(self.form, **places, ink=ink, shapes=shapes, own=own)
+        self.features.wear({part: tuple(them) for part, them in self._own_marks.items()})
         rx, ry, _ = self.form.radii
         self._mouth_at = None if mouth is None else self._mouth_from(self.form.front(places["mouth"]), eyes)
         self._chin = np.array(tuple(chin)[:2], float) if chin is not None else self.form.seen([(0.0 if mouth is None else self._mouth_at[0], -.88 * ry)])[0]
@@ -559,6 +611,7 @@ class Face(Acting):
         if body is not None:
             self._put_body(body, [(self._under, np.eye(2), np.zeros(2))])
         self._on_skin = self._way(1.0, None, None)  # how a drawing on the head itself is bent, there or not: light on the features goes by it
+        self._ones = {part: self._put_on(them) for part, them in self._own_marks.items()}
         if art:
             self.add(*art)
         self._members_changed()
@@ -569,6 +622,45 @@ class Face(Acting):
 
     def _eyes_drawn(self) -> Sequence[float]:
         return self._eyes_at
+
+    # -- features that are several drawings --------------------------------------------------
+    def _wears(self, part: str, given):
+        """A feature as it is given, or of several drawings the first, by which it has its place."""
+        if not isinstance(given, Drawings):
+            return given
+        if given._row is not None or not all(isinstance(n, str) for n in given.names):
+            raise ValueError(f"{part}: its drawings each have a name that says when it is seen, P.Drawings({{\"rest\": ..., \"smile\": ...}}), and stand in no row")
+        if given.apart is None:  # which have the same points and are one drawing between them
+            given._unpair()
+        self._own_marks[part] = dict(given._given)
+        return given._given[given.names[0]]
+
+    def _put_on(self, them: Mapping[str, Mobject]) -> tuple:
+        """Lays the drawings of a feature on the head: which of them is seen, held for all of a frame, and what that comes to."""
+        shown, comes = self._own(Pair()), self._own(ValueTracker(0.0))
+        for i, d in enumerate(them.values()):
+            _taken_out(d)
+            one = One(d)
+            one.visible = X.eq(held(shown, comes), float(i))
+            self._drawn_on.add(one)
+            self._bend_art([one], self._on_skin)
+        return shown, comes
+
+    def _choose(self, pose: Mapping, blink) -> None:
+        """Has the drawing seen that comes nearest to how much there is of each shape."""
+        for part, (shown, comes) in self._ones.items():
+            much, names = {}, [*self._own_marks[part]]
+            for (p, what), v in pose.items():
+                if p == part and what[0] == "drawing" and (n := nearest(what[1], names)) != names[0]:
+                    much[n] = much.get(n, 0.0) + v
+            if part.endswith("eye") and (n := nearest("shut", names)) != names[0]:
+                much[n] = X.maximum(much.get(n, 0.0), blink)
+            weighs = [1.0 - sum(much.values()), *(much.get(n, 0.0) for n in names[1:])]
+            hold(shown, comes, heaviest([X.lift(v) for v in weighs]))
+
+    def _change(self) -> dict:
+        """One of its drawings takes another's place."""
+        return dict.fromkeys(self._own_marks, 0.0)
 
     def _goes_to(self) -> tuple[tuple[float, float], tuple[float, float]]:
         return limits(self._itself)
@@ -876,9 +968,10 @@ class Face(Acting):
         turned, nods, roll = does.turn[:3]
         # On from where it is drawn.
         turn, stands = self._standing(Turn(*(fold(v - at) if at else v for v, at in ((turned, yaw), (nods, pitch))), roll), turned, nods)
-        does = does._replace(turn=turn, stands=stands, tall=self._as.tall, lean=fold(leaning(turned, nods, roll) - leaning(yaw, pitch, 0.0, math)))
+        does = does._replace(turn=turn, stands=stands, tall=fold(does.tall * self._as.tall), lean=fold(leaning(turned, nods, roll) - leaning(yaw, pitch, 0.0, math)))
         self._turn_body(turn, stands)
-        self._as.lay(does, {c: v.node.read("value", 0) for c, v in self._said.items() if c[1][0] == "drawing"}, lambda late: self._later(does.turn, late))
+        self._choose(pose := self._shapes(), does.blink)
+        self._as.lay(does, pose, lambda late: self._later(does.turn, late))
         self._as.bend_features()
         self._as.swing(does)
         self._as.go((), does.lean)
