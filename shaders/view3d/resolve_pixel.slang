@@ -250,6 +250,13 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
     float3 sm;
     bool differ;
     combineSamples(words[0], words[1], words[2], words[3], ow, sm, differ);
+#if defined(VIEW_IDS) && defined(VIEW_AIR) && defined(VIEW_LIT)
+    // Two things of one colour are two all the same where the air between them is laid over them later.
+    if (gBare) {
+        const float2 ends = float2(max(max(gNear.x, gNear.y), max(gNear.z, gNear.w)), min(min(gNear.x, gNear.y), min(gNear.z, gNear.w)));
+        differ = differ || ends.x - ends.y > 0.05 * ends.x;
+    }
+#endif
     uint edge = 0;
     float bright = brightOf(ow.rgb, sm);
     if (differ) {

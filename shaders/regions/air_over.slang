@@ -86,7 +86,8 @@ void csAirTiles(uint3 id : SV_DispatchThreadID) {
         }
     }
     // Where the air changes within a few px of what goes by it with whatever stands before it, a quarter of the shutter has several states of both.
-    const uint parts = !still && (hides || (apart && shines)) ? (apart && most > 8.0 ? 3u : 2u) : 0u, fars = apart ? 2u : 0u;
+    // And under an overlay that changes, each of its eighths is seen by itself: what goes by while something is before it doesn't show later.
+    const uint parts = g.air->overlays > 1u && most > 1.0 ? 3u : !still && (hides || (apart && shines)) ? (apart && most > 8.0 ? 3u : 2u) : 0u, fars = apart ? 2u : 0u;
     const bool each = parts != 0u || fars != 0u || (word & kSees) != 0u;
     uint often = most <= 1.0 ? 0u : firstbithigh(uint(ceil(min(most, 4096.0))) - 1u) + 1u;  // as a power of two
     often = clamp(often, parts, firstbithigh(g.air->moments));

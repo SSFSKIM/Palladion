@@ -371,6 +371,9 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (!still && scene::comes_or_goes(*two->scene3)) return no("a thing comes or goes while its shutter is open");  // the two don't tell when
   if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
   if (!still && !two->scene3->densities.empty() && view3d::has_lines(*two)) return no("something is in the air before its lines");  // which are laid over the views, and ask nothing of it yet
+  // Nor are cards laid over it that are read as pictures: in the air they are drawn from their paths, which these can't be.
+  if (!still && !two->scene3->densities.empty() && std::ranges::any_of(two->scene3->cards, [](const scene::Card& c) { return view3d::only_as_picture(c.content->draws, c.content->groups); }))
+    return no("something is in the air before cards that are read as pictures");
   // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
   const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; });
   if (copied && !middle) return blur.middle ? no(std::move(pair)) : nullptr;

@@ -169,6 +169,7 @@ void register_lens_mirrors(Registry& r) {
   require(r.add_form({kLensMirrorsForm, std::move(parts), "", false}, &error));
   NodeKind k = glass;
   k.id = kLensMirrors;
+  k.inputs.resize(kNeed + 1);  // what lies in the air is none of its business
   k.inputs.push_back(k.inputs.at(kNeed));  // the light
   k.inputs.at(kNeed).name = "need";
   k.inputs.at(kSeen).list = true;  // none for what lies in the layer
