@@ -118,7 +118,8 @@ struct MirrorFrame {
     float cellLeast;   // and no smaller than so many times what places lie apart where they are seen
     float quiet;       // csEven leaves alone what is off by less than so much of itself
     uint stops;        // of a ray, how many things that it meets one after another mark cells; what it would meet after them sends what things there do
-    uint pad0, pad1;
+    float past;        // what has been measured of the light about a place comes past a thing near by, on a matte thing met, by how far off that stands over `reach`, to this power
+    uint pad0;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -643,7 +644,7 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u, out
     facing += c.fill.rgb, open = met.through;
     // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
     // by many, each time less and more of the things' own colour.
-    float past = met.fill * min(met.far / g.frame->reach, 1.0);
+    float past = met.fill * pow(min(met.far / g.frame->reach, 1.0), g.frame->past);
     float3 comes = skyAlong(c, to) * met.through + facing * past, sends = met.before, at = m.from, along = to;
     for (uint k = step; k < 4u && met.far < g.frame->reach; ++k) {
         const Met next = metAt(met, at, along, met.far * .3);
@@ -662,7 +663,7 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u, out
         const float s = sqrt(b.x), angle = 6.28318531 * b.y;
         at = next.from, along = above(normalize(mul(float3(s * cos(angle), s * sin(angle), sqrt(max(1.0 - b.x, 1e-6))), openFrame(next.s.normal))), next.flat);
         met = hitOf(at, along, moment, .3);
-        past = met.fill * min(met.far / g.frame->reach, 1.0);
+        past = met.fill * pow(min(met.far / g.frame->reach, 1.0), g.frame->past);
         comes += sends * (skyAlong(c, along) * met.through + facing * past);
     }
     return comes;
