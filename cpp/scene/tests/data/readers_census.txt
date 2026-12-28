@@ -13,6 +13,7 @@
 # evaluations of those and of what they wait for; shown.h's one is color_range.cpp's, moved there. on_screen.cpp's two are the frame's camera and the view group, for what of a thing is on the screen.
 # C5 (schema 68): the camera's world and a surface's, as W9 has them, for whether the camera is in what shuts a space in; writer.cpp's
 # two are fields of a Closed3, which keeps one.
+# overlay_motion.cpp's five are OverlayHeader::stroke_scale, a step's and what lies between steps: no node is read.
 cpp/eval/src/bake.cpp 0
 cpp/eval/src/captures.cpp 4
 cpp/eval/src/color_range.cpp 0
@@ -68,6 +69,7 @@ cpp/scene/src/math_identity.cpp 0
 cpp/scene/src/memo.h 0
 cpp/scene/src/moments.cpp 3
 cpp/scene/src/open.cpp 1
+cpp/scene/src/overlay_motion.cpp 5
 cpp/scene/src/program.h 0
 cpp/scene/src/readers.cpp 14
 cpp/scene/src/readers.h 21
