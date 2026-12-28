@@ -422,7 +422,8 @@ class Realizer {
     }
     if (e.camera >= 0) {
       const EvaluatedNode& cam = steps_.scenes[0].nodes[std::size_t(e.camera)];
-      origin_ = counted_from(cam.world, nearest_height(e.nodes[std::size_t(e.camera)].projection, cam));
+      const S::Projection projection = e.nodes[std::size_t(e.camera)].projection;
+      origin_ = counted_from(cam.world, projection, nearest_height(projection, cam), e.seen_by_several);
     }
     // A resource under path operations goes out by its hash only when every step draws it so;
     // with one scene, each draw is that scene's own route, as on a card, drawn at the opening alone.
