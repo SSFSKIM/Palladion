@@ -1179,6 +1179,7 @@ class OnRows(Rows):
     def _attach(self, thing, parts, d, columns, source, unit, *, filled=None, uv=None, direction=None, extra=None):
         """Keep the chosen places with their parts. A line gives its own way across and a few columns more."""
         self.lies_on, self.stood, self._on_part = tuple(p.node for p in parts), d.place, d.part
+        self._triangle, self._shares = d.triangle, d.shares  # for the curvature, only asked for by r.on
         (ours, self._lacks), first = _laid(parts, d), np.cumsum([0] + [len(p.corners) for p in parts])
         # A formula is worked out at the very u and v that are asked for, a mesh has those of the place on its triangle.
         self._images_read, self._uv = {}, _squared(parts, d, np.asarray(uv, float) if uv is not None and parts[0].formula else ours.get("uv"))
