@@ -21,6 +21,7 @@ LARGEST = 3072  # points a side: a larger one could be more than a service takes
 MOST_BYTES = 20_000_000  # and so could one of more bytes than any of them takes (``formats.capabilities.SERVICES``)
 KINDS = {"PNG": ("png", "image/png"), "JPEG": ("jpg", "image/jpeg")}  # that every one of them takes
 LONG = 10  # times half of ``thin`` a hair is long at least
+STRANDS = .3  # of what is hardly another colour than the ground has surely another, where it is hair and no shadow
 DENSE = .5  # of a place may be thin things: whiskers have ground between them, and more is a head of hair
 MOST = .04  # of a picture may be hairs: more is a ground with something in it
 
@@ -84,7 +85,11 @@ def without_hairs(whole: np.ndarray, thin: float = THIN) -> tuple[np.ndarray, fl
     out = np.linalg.norm(c - flat, axis=2)
     on = out > SURELY
     # A large mass of which only strands stand out is of the body too: grey hair before a grey ground.
-    body = _filled(_large(_opened(on, r)) | _large(_opened(~_opened(~on, r), 8 * r)))
+    body = _large(_opened(on, r)) | _large(_opened(~_opened(~on, r), 8 * r))
+    # And so is what is hardly another colour than the ground, as wide as no hair is, and has strands all over: light grey hair at a temple. A soft shadow has none.
+    faint = out > FAINT
+    strands = gaussian_filter(on * 1.0, 4 * r) / np.maximum(gaussian_filter(faint * 1.0, 4 * r), .05)
+    body = _filled(body | _large(_opened(faint, r) & (strands > STRANDS)))
     fine = (out - grey_opening(out, footprint=disc)) * ~body  # what is thin, over a soft shadow too
     dense = gaussian_filter((fine > FAINT / 2) * 1.0, 4 * r) / np.maximum(gaussian_filter(~body * 1.0, 4 * r), .05)
     if (mass := _large(dense * ~body > DENSE, 300 * r * r)).any():
