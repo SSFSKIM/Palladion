@@ -1054,8 +1054,9 @@ struct SurfaceAnswer {
 //    holder lets it go. No refusal and no wait is for more than those bytes against the limits: a chunk or a rounding is
 //    no owner's, and a wait that only a gap's end answered would be one that nothing need end. What the root's products
 //    *hold* is counted at the root alone: every chunk whole, with its gaps, its places not free yet and its class's rounding;
-//    textures at the driver's size, which may be a seventh more than their bytes; what is kept, and what is on its way to its
-//    free. For the derived root that may come to the limit and a quarter, for another to the limit and an eighth: *its hold*.
+//    textures at the driver's size, which may be a seventh more than their bytes; and what is kept. For the derived root that
+//    may come to the limit and a quarter, for another to the limit and an eighth: *its hold*, beside which stands what is on
+//    its way to its free. Ranges kept on the same root count against it too.
 //  - What keeps it there. What is kept goes first, the longest kept before the rest, whatever puts the root past it. While
 //    the system is short of memory (its warning level, Release above) what is kept goes from the limit on, with nothing more,
 //    on a Mac before a new scene's frames ask for what it had; at its critical level all of it goes. A
