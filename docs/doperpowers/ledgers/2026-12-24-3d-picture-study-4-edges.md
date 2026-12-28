@@ -12,7 +12,7 @@ The question, from [the design](../specs/2026-12-24-c12-3d-picture-design.md) (s
 
 ## As built (2026-12-28)
 
-**`--edges areas` and `--edges every` draw the edges of solids by area, in sharp frames on Linux. Nobody has them without asking.** The head is `c12/edges-55`, for the 55th. The build follows the finding above, not its passes: no tile names triangles any more.
+**`--edges areas` and `--edges every` draw the edges of solids by area, in sharp frames on Linux. Nobody has them without asking.** The head is `c12/edges-55`, for the 56th: ready, checked, and to be joined with the 55th first (below). The build follows the finding above, not its passes: no tile names triangles any more.
 
 1. A pixel counts if two of its own four samples show colours that a viewer tells apart (16 OKLab times 100, or 2 for `every`), and with it the eight round it.
 2. It starts from the triangles that its samples and the nearest twelve round it see, and goes on over the mesh across each side that passes through the pixel, until no side is left. So a thing that no sample sees is found from the part of it that one does see, and small triangles need no list. Pixels of more than 32 triangles have a kernel of their own.
@@ -55,9 +55,20 @@ So a film that doesn't ask for it pays nothing that can be measured, blurred one
 
 **Limits.** Films with motion blur are drawn from two views by samples, whatever is asked for. A pixel in which an image cuts holes into a surface, which the near plane cuts, or which a card fills, stays as its samples have it. The two findings that its review left are on issue #2. On a Mac the word changes nothing.
 
+**Next step: join it with the 55th.** It stands on `c1/55-next` at 57bfd4a7d2. What came into the 55th after that (`c1/55-trial` a0e78876c3) meets it in 13 files. Four of the meetings are more than two lists of names, and each side is right about its own part:
+
+- *A mesh's coarser lists* (`coarser_meshes`, `mesh_rings(…, rungs)` with rings behind the mesh's own). Here a frame's rings are found by `Residence` in the meshes' order, and seams lead from a mesh that ends into the next one (`mesh_seams`). A copy drawn by a coarser list needs that list's rings, and a mesh with coarser lists takes no part in a seam unless its finest one is drawn.
+- *Surfaces that the picture cuts into patches* (`edges_patches.slang`, `besideInPatches`). A triangle's neighbours are read in one place now, `TriangleRead` in `edges_plane.slang`, so the patches belong there, and their words behind `EdgeFrame` beside those of the seams (`laid()` in `edge_step.cpp`).
+- *The air over a blurred frame* (`finish_light.slang`, `AIRED`): it goes over each of a pixel's four places there, and here a pixel has up to five lights with shares (`Under`). One loop over the lights with `throughAir` in it serves both.
+- *The C of a pixel's samples in `resolve_pixel.slang`*: the 55th leaves out values below 0, which `areasBehind` of the first build put there. That function is gone here. So the line stays without its `max`, and the air's `sentOfAll` comes in beside it.
+
+Clear solids are in this head already, laid over the areas as glass is, with their own edges by samples; no picture of one beside an edge by area has been looked at.
+
+To be asked again afterwards: the edges suite, `lit`, `glass`, `copies`, `shutter` and `raster` on a card, the frames of films that don't ask for areas against the 55th's own bytes, and the times of `ripple` and `life_and_the_body`.
+
 ## Things thinner than two pixels without being asked: not finished
 
-The aim was a rule that is on in every film, still and preview: areas only where four samples leave gaps. Its bars: `ripple` under .5 ms with no gap in its grid at 480x270 and 1080p and over 12 frames; `life_and_the_body` at most 3 % of the frame; nothing where nothing is thin. **The first is met. The second is missed by more than four times (12 to 16 %), and the third by .2 ms.** So it isn't on, and is no part of the 55th. Branch `c12/edges-thin`, where `--edges thin` asks for it.
+The aim was a rule that is on in every film, still and preview: areas only where four samples leave gaps. Its bars: `ripple` under .5 ms with no gap in its grid at 480x270 and 1080p and over 12 frames; `life_and_the_body` at most 3 % of the frame; nothing where nothing is thin. **The first is met. The second is missed by more than four times (12 to 16 %), and the third by .2 ms.** So it isn't on, and is no part of this head. Branch `c12/edges-thin`, where `--edges thin` asks for it.
 
 *The sign:* one of a pixel's samples shows what no four pixels in a square beside it show as a whole. *And a finer one:* a line narrower than about a third of a pixel passes by the samples of three pixels and more in a row. Round such a line the pixels two on count too. Each looks at every sample up to two pixels on for another thing, and walks over that thing's mesh to itself. By the branch's test (`Edges.AFineLineHasNoGap`) a line of a fifth of a pixel then has between .17 and .27 of a pixel's light in every column, where samples have none to .5. One of an eighth of a pixel that lies nearly along the rows still has gaps.
 
