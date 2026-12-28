@@ -349,6 +349,8 @@ void WorkingRows::take(const eval::RowTables::Instant& at, const ShaderPlan& pla
 eval::RowWork WorkingRows::done() {
   auto w = RowWorking::done();
   if (!textures.empty()) {
+    // A non-finite shader input and a true zero have the same encoded bits. Check before folding equal steps.
+    for (const FrameTexture& t : textures) w.finite &= !t.maker() || t.maker()->finite;
     textures.resize(std::size_t(w.steps) * w.ask->plan.textures);
     w.textures = std::make_shared<const std::vector<FrameTexture>>(std::move(textures));
   }
@@ -568,14 +570,23 @@ class RowValues {
       const S::Copies& c = *e_.pkg->composition()->nodes()->Get(w.copies)->kind_as_Copies();
       const std::uint32_t rows = e_.rows->table(c.table())->rows();
       const auto [time, reads] = e_.taken_by(w.copies, scene);
-      const eval::RowTables::Instant now{time, reads};
-      const auto number = [&](std::uint32_t column, std::uint32_t row, std::span<double> out) { return e_.rows->value(c.table(), column, row, now, out); };
+      auto now = eval::rows_at(time, reads, scene.nodes[w.copies].along);
+      const auto& copies = *e_.nodes[w.copies].copies;
+      const auto known = [&](std::uint32_t column) { return !copies.places->plan.needs_card(c.table(), column); };
+      const auto number = [&](std::uint32_t column, std::uint32_t row, std::span<double> out) {
+        // Try a shader with numbers the field can give it, not a CPU read of a texture that doesn't exist yet.
+        constexpr double samples[] = {.5, 0, 1};
+        now.trial = copies.looks->plan.needs_card(c.table(), column) ? samples[(turn + row) % 3] : -1;
+        return e_.rows->value(c.table(), column, row, now, out);
+      };
       std::set<std::uint32_t> had;
       const auto tried = [&](std::uint32_t row) {
         double one = 0;
         std::array<double, 4> v{};
-        if (!had.insert(row).second || (c.shown() != eval::kNone && !(number(c.shown(), row, {&one, 1}) && one != 0))) return false;
-        if (c.which() != eval::kNone ? !(number(c.which(), row, {&one, 1}) && std::floor(one + 0.5) == w.child) : w.child != 0) return false;
+        // If only the card knows who is shown, any of the children can be. Still respect every known filter.
+        if (!had.insert(row).second) return false;
+        if (c.shown() != eval::kNone && known(c.shown()) && !(number(c.shown(), row, {&one, 1}) && std::isfinite(one) && one != 0)) return false;
+        if (c.which() == eval::kNone ? w.child != 0 : known(c.which()) && !(number(c.which(), row, {&one, 1}) && std::floor(one + 0.5) == w.child)) return false;
         auto o = std::make_shared<ShaderCall>(call);
         for (const auto& [to, word, column] : w.values) {
           if (!number(column, row, std::span(v).first(e_.rows->width(c.table(), column)))) return false;

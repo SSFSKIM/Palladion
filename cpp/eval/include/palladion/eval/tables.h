@@ -259,6 +259,7 @@ struct RowPlan {
       std::uint32_t first = 0;                // texture of this formula in the step
     };
     std::shared_ptr<const Fields> fields;
+    bool made = false;  // this value reads a shader-made field, itself or through another column
     struct Use {
       std::uint32_t value = 0, component = 0;
       bool operator==(const Use&) const = default;
@@ -272,6 +273,7 @@ struct RowPlan {
   std::uint32_t textures = 0;          // per step, in the order of values
   bool made = false;                   // a shader makes at least one
   std::string error;                   // where a field cannot be read by a kernel
+  bool needs_card(std::uint32_t table, std::uint32_t column) const;
 };
 
 /// Where a copy stands and which child it is: values of a RowPlan, kNone for none.
@@ -302,6 +304,7 @@ struct RowWork {
   std::vector<RowTable::Moment> moments;    // step after step, where each of them lies
   std::vector<float> leaves;                // step after step, the leaves of the plan's formulas in their order
   std::shared_ptr<const std::vector<scene::FrameTexture>> textures;  // likewise, kept by the writer; step() keys them by value
+  bool finite = true;                       // every texture maker's inputs, before equal steps were folded
   ir::Hash hash;                            // of all that decides the result, and nothing else
   RowTable::Moment moment(std::uint32_t step, std::uint32_t table) const;
 };
@@ -320,6 +323,7 @@ class RowTables {
     std::int64_t flicks = 0;
     std::span<const double> reads;
     std::span<const double> along;
+    double trial = -1;  // only for trying material shaders: where in [0, 1] to sample a made field's stated range
   };
 
   /// The tables' nodes, ascending.

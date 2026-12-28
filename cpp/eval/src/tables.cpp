@@ -1091,8 +1091,10 @@ bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t ro
   }
   const double params[2] = {double(row), double(t.rows->number(row))};
   const Values values(*this, w, row);
-  t.formulas[column]->program->evaluate(
-      Point{.time = FrameGrid::seconds(w.at.flicks), .params = params, .reads = w.at.reads, .columns = &values}, out);
+  const Point point{.time = FrameGrid::seconds(w.at.flicks), .params = params, .reads = w.at.reads, .columns = &values};
+  const Program& program = *t.formulas[column]->program;
+  if (w.at.trial >= 0) program.trial(point, w.at.trial, out);
+  else program.evaluate(point, out);
   if (t.kinds[column] == S::ColumnKind::Turn) {
     const double l = length({out[0], out[1], out[2], out[3]});
     for (std::uint32_t j = 0; j < 4; ++j) out[j] /= l;  // none of length 0: not a number, as any other that is not finite
@@ -1165,6 +1167,10 @@ std::uint32_t RowTables::own(std::uint32_t node, S::PropertyId property) const {
   return found == own_.end() ? kNone : found->second;
 }
 
+bool RowPlan::needs_card(std::uint32_t table, std::uint32_t column) const {
+  return made && column != kNone && std::ranges::any_of(values, [&](const Value& v) { return v.made && v.table == table && v.column == column; });
+}
+
 RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted, std::uint32_t itself, bool kernel) const {
   using Of = RowPlan::Value::Of;
   RowPlan out;
@@ -1188,6 +1194,7 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
         if (at != v.uses.end()) return std::uint32_t(at - v.uses.begin());
         v.uses.push_back(u);
         const RowPlan::Value& read = out.values[made];
+        v.made |= read.made;
         if (read.of == Of::Formula) v.after = std::max(v.after, read.after + 1);
         return std::uint32_t(v.uses.size() - 1);
       };
@@ -1238,8 +1245,9 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
         }
         for (const KernelField& x : fields->reads) {
           out.textures += x.textures;
-          out.made |= x.field->made(x.column);
+          v.made |= x.field->made(x.column);
         }
+        out.made |= v.made;
         v.fields = std::move(fields);
         *graph = std::move(lowered);
       }
@@ -1324,7 +1332,10 @@ void RowWorking::step(const RowTables::Instant& at, const std::function<ir::Hash
         const auto m = f.moment == kNone ? RowTable::Moment{} : f.field->rows().after(moments[f.moment]);
         if (!bind) throw std::invalid_argument("a row that reads a field needs the frame's textures");
         p.hash(bind(f, m));
-        if (f.share != kNone) made_.leaves.push_back(float(m.share)), p.f64(m.share);
+        if (f.share != kNone) {
+          const double share = std::isnan(moments[f.moment]) ? NAN : f.field->moves(f.column) ? m.share : 0;
+          made_.leaves.push_back(float(share)), p.f64(share);
+        }
       }
       w.keys[{v.table, v.column}] = p.done();
     }

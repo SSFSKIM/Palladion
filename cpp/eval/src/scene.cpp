@@ -1717,8 +1717,12 @@ bool Preparer::rows() {
     return false;
   };
   for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
-    if (const auto& lines = e_.nodes[i].space_lines; lines && boxed(i) && this->made(lines->outputs))
-      return reader(i, "the box of these lines");
+    if (const auto& lines = e_.nodes[i].space_lines; lines && boxed(i)) {
+      const auto& l = *lines->lines;
+      // line_points follows only the geometry, including the groups and distances held with the looks.
+      if (lines->places->plan.made || (lines->looks && (lines->looks->plan.needs_card(l.table(), l.line()) || lines->looks->plan.needs_card(l.table(), l.along()))))
+        return reader(i, "the box of these lines");
+    }
     if (auto& cloud = e_.nodes[i].density.cloud) {
       auto made = std::make_shared<std::remove_cvref_t<decltype(*cloud)>>(*cloud);
       follows(i, *made);
@@ -5163,6 +5167,12 @@ ir::Hash SceneEvaluator::copied_rows(std::uint32_t node, const EvaluatedScene& s
   const RowTables::Instant at{time, reads, along ? std::span<const double>(*along) : std::span<const double>{}};
   take(impl_->rows->rows_key(p.copies->table, at));
   for (const std::uint32_t column : p.copies->columns) take(impl_->rows->key(p.copies->table, column, at));
+  // The processor has no texels for what the card makes. Its inputs can change even when every column key stands still.
+  for (const std::uint32_t v : p.kernel.given) {
+    const auto& values = scene.nodes[v][given_by(impl_->nodes[v].kind)];
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(values.data());
+    all.insert(all.end(), bytes, bytes + sizeof(values));
+  }
   return ir::blake3(all);
 }
 

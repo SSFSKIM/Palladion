@@ -168,7 +168,8 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
       x.node = u.of.node, x.column = u.of.column, x.moment = at, x.first = textures, x.field = u.of.field;
       x.textures = !moves ? 1 : f.flow() != kNone || f.rate(u.of.column) != kNone ? 4 : 2;
       textures += x.textures;
-      if (moves) x.share = std::uint32_t(shares.size()), shares.push_back(kShareLeaf | g->second);
+      // A row also carries validity for a sampled Whole column: no blend, but a NaN moment is no sample.
+      if (moves || (!slopes && at != kNone)) x.share = std::uint32_t(shares.size()), shares.push_back(kShareLeaf | g->second);
     }
     uses.emplace(i, u);
   }
@@ -216,7 +217,7 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
     Reader::Place p;
     for (std::uint32_t a = 0; a < f.axes(); ++a)
       p.q[a] = min(max((E{&b, to[node.args[a]]} - f.axis(a).first) / f.axis(a).step, b.constant(-kMostPlace)), b.constant(f.axis(a).count + kMostPlace));
-    const E* w = x.share == kNone ? nullptr : &share[x.share];
+    const E* w = !f.moves(of.column) ? nullptr : &share[x.share];
     E v;
     const auto told = [&](const std::function<E(std::uint32_t)>& component) {
       const E c = component(of.component);
@@ -249,6 +250,12 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
         const E way = f.kind(of.column) == Kind::Whole ? floor(level - low + 0.5) : level - low;
         v = told([&](std::uint32_t j) { return Reader::mixed(r.at(of.column, j, fine, w, false), r.at(of.column, j, coarse, w, false), way); });
       }
+    }
+    // The safe fetch at a NaN coordinate sees the first texel. With no interpolation there is no weight
+    // to carry the NaN back to the result.
+    if (f.kind(of.column) == Kind::Whole) {
+      for (std::uint32_t a = 0; a < f.axes(); ++a) v = select(eq(p.q[a], p.q[a]), v, p.q[a]);
+      if (x.share != kNone) v = select(eq(share[x.share], share[x.share]), v, share[x.share]);
     }
     to[i] = v.id;
   }

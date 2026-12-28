@@ -4109,7 +4109,10 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     Kernel& to = runs3_[kd.run].draws[kd.draw].kernel;
     const std::size_t reads = to.texture_count;
     for (std::size_t s = 1; s < m && held; ++s)
-      for (std::size_t t = 0; t < reads && held; ++t) held = texture_hash(kd.textures[s * reads + t]) == texture_hash(kd.textures[t]);
+      for (std::size_t t = 0; t < reads && held; ++t) {
+        const FrameTexture& next = kd.textures[s * reads + t];
+        held = (!next.maker() || next.maker()->finite) && texture_hash(next) == texture_hash(kd.textures[t]);
+      }
     if (held) params.resize(leaves), kd.textures.resize(reads);
     to.params = std::move(params), to.textures = std::move(kd.textures);
   }

@@ -514,14 +514,20 @@ TEST_F(RowsOnTheGpu, LinesReadAStoredFieldAtItsOwnMomentWithoutAnyShader) {
   auto& b = s.b;
   const auto g = s.grid({axis(3)}, kStep * 4);
   s.grid_column(g, "z", 1);
-  s.grid_samples(g, 2, {numbers({}, {1, 3, 2, 4, 0, 1})});
+  s.grid_column(g, "label", 1, {}, Kind::Whole);
+  s.grid_samples(g, 2, {numbers({}, {1, 3, 2, 4, 0, 1}), numbers({2, 5, 8, 1, 4, 7})});
   s.base(g, S::PropertyId::SampleTime, eval::test::expr({(.5 * b.time()).id}));
   auto read = std::make_unique<S::ReadT>();
   read->node = g, read->channel = S::ReadChannel::Property, read->property = S::PropertyId::SampleTime;
   s.pkg->composition->reads.push_back(std::move(read));
   const auto t = s.table(5);
   const auto x = b.param(0) * .5;
-  s.formula(t, "place", {x, b.constant(0), b.field(nullptr, s.reads(g, 0), std::array{x, b.read(0)})}, Kind::Place);
+  // The nearest neighbour of no place, or at no moment, is no number, not the first texel or sample.
+  const auto zero = b.constant(0);
+  const auto label = s.reads(g, 1);
+  const auto here = b.field(nullptr, label, std::array{x / x, b.read(0)});
+  const auto then = b.field(nullptr, label, std::array{x, zero / zero});
+  s.formula(t, "place", {here, then, b.field(nullptr, s.reads(g, 0), std::array{x, b.read(0)})}, Kind::Place);
   const auto line = s.lines(t, 0);
   s.base(line, S::PropertyId::Emission, constant({4, 2, 1}));
   s.base(line, S::PropertyId::StrokeWidth, constant({.02}));
@@ -542,7 +548,11 @@ TEST_F(RowsOnTheGpu, LinesReadAStoredFieldAtItsOwnMomentWithoutAnyShader) {
     for (std::uint32_t row = 0; row < 5; ++row) {
       double want[3];
       ASSERT_TRUE(works[0]->tables->value(t, 0, row, {at[j], {&moment, 1}, {}}, want));
-      EXPECT_NEAR(std::bit_cast<float>(got[3 * (j * 5 + row) + 2]), want[2], 1e-5);
+      for (int k = 0; k < 3; ++k) {
+        const auto value = std::bit_cast<float>(got[3 * (j * 5 + row) + k]);
+        if (std::isnan(want[k])) EXPECT_TRUE(std::isnan(value)) << row << " " << k;
+        else EXPECT_NEAR(value, want[k], 1e-5);
+      }
     }
   }
 }
