@@ -33,6 +33,7 @@ class Skin:
     `along` the bones; the points are then those of a `Mesh`, as you gave them.
 
     `shapes`: shape keys, by name; each a function from the points, n x 3, to where they are when it is 1. A line of a card names them, `own={"puffs": ["key:puff 1"]}`.
+    What turns on its way goes round by its middle: `shapes={"shut": (there, halfway)}`, whose second gives how far off the straight way each point is at half, as where it would lie.
     `volume=False` bends it as most engines do, which flattens a joint that turns far."""
 
     def __init__(self, solid, along: Sequence, *, to=None, blend: float = 1.0, weights=None, shapes: Mapping[str, Callable] | None = None, volume: bool = True):
@@ -44,8 +45,8 @@ class Skin:
         if not 0 < blend <= 1:
             raise ValueError(f"P.Skin(blend={blend!r}): above 0 and up to 1, of the shorter bone's length at a joint")
         for name, of in (shapes or {}).items():
-            if not callable(of):
-                raise TypeError(f"P.Skin(shapes={{{name!r}: ...}}): a function that takes the points, n x 3, and gives where they are when it is 1")
+            if not callable(of) and not (isinstance(of, tuple) and len(of) == 2 and all(map(callable, of))):
+                raise TypeError(f"P.Skin(shapes={{{name!r}: ...}}): a function that takes the points, n x 3, and gives where they are when it is 1; or that and one for its middle")
         self.solid, self.chains, self.to, self.blend, self.volume = solid, chains, to, float(blend), bool(volume)
         self.weights, self.shapes = None if weights is None else np.asarray(weights, float), dict(shapes or {})
 
@@ -227,7 +228,7 @@ class Made(files.Record):
         for n, (m, volume) in meshes.items():
             a, meta[n] = files.mesh_data(m, names.__getitem__, "", volume)
             A |= {f"{n}/{k}": v for k, v in a.items()}
-        data = files.rig_data(self.name, [files.bone(b, up, M, long[b]) for b, (up, M) in self.at.items()], {n: [k for k, *_ in of["keys"]] for n, of in meta.items()})
+        data = files.rig_data(self.name, [files.bone(b, up, M, long[b]) for b, (up, M) in self.at.items()], {n: [k for k, *_ in of["keys"]] for n, of in meta.items()}, {n: m.get("halfway", {}) for n, (m, _) in meshes.items()})
         self.says = _plain(says)
         told = json.dumps([data, meta, self.says, self.looks], sort_keys=True).encode()
         self.key = ("made", hashlib.sha256(b"".join([told, *(k.encode() + np.ascontiguousarray(A[k]).tobytes() for k in sorted(A)), *(np.ascontiguousarray(p).tobytes() for p in self.pictures.values())])).hexdigest())
@@ -270,13 +271,16 @@ class Made(files.Record):
                     W[:, of.index(names.index(b))] += w[:, k] * much
         W = np.where(W < 1e-4, 0.0, W)
         W /= np.maximum(W.sum(1, keepdims=True), 1e-12)
-        keys = []
+        keys, middles = [], {}
         for k, f in skin.shapes.items():
+            if isinstance(f, tuple):
+                f, middles[f"{k}, halfway"] = f[0], (k, f[1])
             to = np.asarray(f(P.copy()), float)
             if to.shape != P.shape:
                 raise ValueError(f"P.Skin(shapes={{{k!r}: ...}}): it is given {P.shape} and gives {to.shape}: where each of the points goes")
             keys.append((k, to - P))
-        return _one(P, N, tris, uv, np.repeat(B[None], len(P), 0), W, keys)
+        keys += [(name, np.asarray(f(P.copy()), float) - P) for name, (_, f) in middles.items()]
+        return _one(P, N, tris, uv, np.repeat(B[None], len(P), 0), W, keys) | dict(halfway={name: k for name, (k, _) in middles.items()})
 
     def _look(self, node) -> dict:
         """How rehearsal draws it: its colour, or the picture on it."""

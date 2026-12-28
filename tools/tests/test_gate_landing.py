@@ -290,6 +290,18 @@ while [ ! -e ~/go ]; do sleep .1; done; exit 1'''
                       "FAILED python/t.py::test_a"], "".join(said)
 
 
+@pytest.mark.parametrize("line, is_one", [
+    ("FAILED: [code=1] tests/reference/scene/CMakeFiles/pld_reference_scene.dir/world.cpp.o ", True),
+    ("../../tests/reference/scene/world.cpp:696:24: error: variable has incomplete type 'std::exception_ptr'", True),
+    ("a.cpp:1:10: fatal error: 'b.h' file not found", True),
+    ("../../tests/reference/scene/tree.h:108:130: warning: missing field 'on' initializer", False),
+    ("[1642/2677] Building CXX object cpp/render/loop/CMakeFiles/pld_loop_engine.dir/src/engine.cpp.o", False),
+])
+def test_a_build_s_faults_are_said_as_they_come(line, is_one):
+    """A build goes on past the first, so its end is an hour after it on some machines."""
+    assert bool(gate_lib().FAULT_RE.search(line)) is is_one
+
+
 @pytest.mark.parametrize("workers", [[], ["-n", "2"]])
 def test_pytest_names_a_failure_as_it_comes_in_a_gate_job(tmp_path, workers):
     """The root conftest's line, in a copy of it beside a few tests, is one the gate says at once."""
@@ -317,7 +329,7 @@ def test_the_gate_goes_on_from_a_precheck_of_the_same_commit(cards, tmp_path):
     (bindir / "gh").write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$GH_LOG"\n')
     (bindir / "gh").chmod(0o755)
     gh_log = tmp_path / "gh.log"
-    env = {**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(gh_log)}
+    env = {**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(gh_log), "PALLADION_GATE_RECONNECT_S": "120"}
 
     def go(*args):
         return run_group([str(checkout / "tools/gate"), "run", *args], cwd=checkout, env=env, timeout=300)

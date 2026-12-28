@@ -232,6 +232,23 @@ def test_the_hosted_runner_keeps_its_own_free_space_floor(repo, tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr  # on GitHub's runner, the runner's own floor
 
 
+def test_a_hosted_run_says_what_fills_the_machine(repo, tmp_path):
+    proc = tmp_path / "proc"
+    write(proc, "meminfo", "MemTotal: 16777216 kB\nMemAvailable: 1572864 kB\nSwapTotal: 4194304 kB\nSwapFree: 1048576 kB\nHugePages_Total: 0\n")
+    for pid, name, anon, shared in (1, "init", 9000, 0), (7, "pld_fold", 11534336, 0), (8, "python3", 524288, 0), (9, "python3", 262144, 262144):
+        write(proc, f"{pid}/status", f"Name:\t{name}\nVmRSS:\t9 kB\nRssAnon:\t{anon} kB\nRssShmem:\t{shared} kB\n")
+    write(proc, "11/status", "Name:\tkthread\n")
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as lib
+    assert lib.memory_says(proc) == "14.5 of 16.0 GB in use, 3.0 GB swapped; pld_fold 11.0, python3 1.0"
+    write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["a"]\nrun = "sleep 1"\n')
+    for hosted in (False, True):
+        r = run_group([str(repo / "tools/gate"), "run", "build", "--as", "a", "--no-remote", "--run-dir", str(tmp_path / f"r{hosted}")], cwd=repo,
+                      env={**{k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE") and k != "GITHUB_ACTIONS"},
+                           **({"GITHUB_ACTIONS": "true"} if hosted else {}), "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")})
+        assert r.returncode == 0 and ("gate: memory: " in r.stdout) == (hosted and Path("/proc/meminfo").is_file()), r.stdout + r.stderr
+
+
 def test_a_later_run_in_the_same_directory_leaves_no_earlier_pass_to_resume(repo, tmp_path):
     write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["a"]\nrun = "true"\n')
     r, status, rd = run(repo, tmp_path, "build")
@@ -322,6 +339,36 @@ def test_post_refuses_filters_and_dirty_trees(repo):
     assert r.returncode != 0 and "clean worktree" in r.stderr
 
 
+@pytest.mark.parametrize("ends", ["true", "false"])
+def test_a_job_ahead_of_others_goes_before_them_in_a_run_of_both_and_a_fault_of_it_skips_them(repo, tmp_path, ends):
+    write(repo, "ci/jobs.d/k0.toml", f"""
+        [[job]]
+        name = "draw"
+        hosts = ["a", "b"]
+        run = "date +%s%N > $PALLADION_ARTIFACTS/at"
+        groups = ["premerge"]
+        [[job]]
+        name = "other"
+        hosts = ["a"]
+        run = "true"
+        groups = ["premerge"]
+        [[job]]
+        name = "check"
+        hosts = ["a"]
+        run = "sleep 0.1; date +%s%N > $PALLADION_ARTIFACTS/at; {ends}"
+        groups = ["premerge"]
+        ahead_of = ["draw"]
+    """)
+    r, status, rd = run(repo, tmp_path, "premerge")
+    well = ends == "true"
+    assert status == {("draw", "a"): "pass" if well else "skip", ("draw", "b"): "pass", ("other", "a"): "pass",
+                      ("check", "a"): "pass" if well else "fail"}, r.stdout
+    if well:
+        assert (rd / "a/check/artifacts/at").read_text() < (rd / "a/draw/artifacts/at").read_text()
+    r, status, _ = run(repo, tmp_path / "alone", "draw")
+    assert status == {("draw", "a"): "pass", ("draw", "b"): "pass"}, r.stdout
+
+
 def test_resume_skips_nodes_that_already_passed(repo, tmp_path):
     write(repo, "ci/jobs.d/k0.toml", """
         [[job]]
@@ -344,6 +391,7 @@ def test_resume_skips_nodes_that_already_passed(repo, tmp_path):
     ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\ntimout = 3\n', "unknown keys"),
     ('[[job]]\nname = "x"\nhosts = ["zz"]\nrun = "true"\n', "unknown host"),
     ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\nneeds = ["nope"]\n', "needs unknown job"),
+    ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\nahead_of = ["nope"]\n', "is ahead of 'nope', no job of its hosts"),
     ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\nconsumes = [{job = "x", hosts = ["b"]}]\n', "does not run"),
     ('[[job]]\nname = "premerge"\nhosts = ["a"]\nrun = "true"\ngroups = ["premerge"]\n', "both a group and a job"),
     ('[[job]]\nname = "y"\nhosts = ["b"]\nrun = "true"\n[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\n'
