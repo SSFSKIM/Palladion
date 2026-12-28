@@ -600,6 +600,71 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Clouds that are read from walks which were made at two other moments (scene::Walked) are what a walk of the frame's own shows.
+TEST(AirGpu, ACloudIsReadFromOtherMoments) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  const std::vector<scene::Cloud::Ball> kHeap{{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}, {{.6f, 1.3f, 0}, 1.1f}, {{-.7f, .9f, .8f}, .9f}, {{2.6f, -.5f, -1}, .8f}};
+  const auto heap = [&](float amount, float size = 1) { return cloud(kShown, {.9f, .92f, .95f}, amount, kHeap, size); };
+  const auto even = density(Kind::Haze, true, kShown, {.6f, .62f, .7f}, .05f, {});
+  auto lit = cloud(kShown, {1, 1, 1}, 4, kHeap);
+  lit.lit = true;
+  const auto near = cloud(kShown, {.7f, .8f, .95f}, 9, {{{-.6f, 0, 2.5f}, 1}}), far = cloud(kShown, {.95f, .8f, .7f}, 9, {{{.7f, .1f, -3}, 1.4f}});
+  struct Case {
+    const char* name;
+    AirShot s;
+    double rms = .3, most = 6;
+  };
+  for (auto [name, s, bound, top] : std::vector<Case>{
+           {"it goes by", {.cubes = kSolids, .air = {heap(4)}, .drift = {1.2, .3, 0}}},
+           {"the camera goes past", {.cubes = with_glass(), .air = {heap(4), even}, .dolly = {.5, .1, 0}}},
+           {"the camera turns", {.cubes = with_glass(), .air = {heap(4), even}, .pan = .12}},
+           {"it turns", {.cubes = kSolids, .air = {heap(4)}, .spin = .05}},
+           {"one before another", {.cubes = kSolids, .air = {near, far}, .dolly = {.5, 0, 0}}, .5, 40},
+           {"at half the size", {.cubes = kSolids, .air = {heap(4, 2)}, .dolly = {.5, 0, 0}}},
+           {"a lens that moves", {.cubes = kSolids, .air = {heap(4)}, .shift = {.1f, -.1f}, .slide = {.1, .08}}},
+           {"parallel", {.cubes = kSolids, .air = {heap(4)}, .ortho = true, .drift = {.4, .1, 0}, .shift = {-.15f, .1f}}},
+           {"it leaves the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, {{{0, 0, 0}, 1.5f}}, 4, placed({9.72, 0, 0}, {1, 1, 1}))}, .drift = {.3, 0, 0}}},
+           {"in the sun", {.cubes = kSolids, .air = {lit}, .drift = {.6, .2, 0}, .sun = std::vector<float>(8, 2)}},
+           {"the sun fades", {.cubes = kSolids, .air = {lit}, .sun = {2.4f, 2.3f, 2.2f, 2.1f, 2.0f, 1.9f, 1.8f, 1.7f}}}}) {
+    SCOPED_TRACE(name);
+    s.width = 320, s.height = 180, s.steps = 8;
+    const auto at = [&](int instant) {
+      s.instant = instant;
+      return describe(meshes, s);
+    };
+    const auto own = at(3);
+    auto read = std::make_shared<scene::FrameDescription>(*own);
+    scene::Walked from;
+    from.at = {at(0), at(7)}, from.on = {3.f / 7}, from.hash = scene::walked_hash(from);
+    read->walked = std::make_shared<const scene::Walked>(std::move(from));
+    scene::seal(*read);
+    std::vector<std::uint8_t> mine, theirs;
+    ASSERT_NO_FATAL_FAILURE(draw(own, {.width = s.width, .height = s.height}, theirs));
+    ASSERT_NO_FATAL_FAILURE(draw(read, {.width = s.width, .height = s.height}, mine));
+    double sum = 0, most = 0;
+    std::size_t over = 0, where = 0;
+    for (std::size_t i = 0; i < mine.size(); ++i) {
+      const double by = std::fabs(double(mine[i]) - theirs[i]);
+      sum += by * by, over += by > 2;
+      if (by > most) most = by, where = i / 4;
+    }
+    const double rms = std::sqrt(sum / (.75 * double(mine.size())));
+    std::printf("[air] read from other moments, %-24s of 255: rms %.3f, most %.0f at %zu,%zu, %zu over 2\n", name, rms, most, where % s.width, where / s.width, over);
+    if (const char* to = std::getenv("PLD_AIR_OUT"))
+      if (std::FILE* f = std::fopen((std::string(to) + "/kept-" + std::string(name) + ".ppm").c_str(), "wb")) {
+        std::fprintf(f, "P6 %u %u 255\n", s.width, 2 * s.height);
+        for (const auto* x : {&mine, &theirs})
+          for (std::size_t i = 0; i < x->size(); i += 4) std::fwrite(&(*x)[i], 1, 3, f);
+        std::fclose(f);
+      }
+    EXPECT_LE(rms, bound);
+    EXPECT_LE(most, top);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // What a step reads of a body is written: by a walk that has a line of sight in it, and in every tile where another step's lines
 // may fall. A body that slips out of the picture, or behind the eye, within the shutter is there for one step and not for another.
 TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {

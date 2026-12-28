@@ -29,6 +29,7 @@
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/air_over.h"
 #include "palladion/render/view3d/bodies.h"
+#include "palladion/render/view3d/kept_walks.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -389,6 +390,7 @@ struct Frame {
   Canonical canon;
   Lowered lowered;
   std::shared_ptr<const regions::FrameContext> data;
+  std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>> others;  // of its clouds' other moments, by node
   std::unique_ptr<LocalResolver> resolver;
   LocalCapacityTable capacities;
   std::map<CapacityId, std::uint64_t> demands;  // of this frame, by the attempts before
@@ -498,7 +500,8 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   roots.lit = ask.lit;
   pictures.inputs(roots, kept, drawn);
   if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.at(0));
-  roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
+  KeptWalks walks{ask.width, ask.height, {}};
+  roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step, &walks); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin}, roots.margin = producers.shutter->margin;
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn, {}, nullptr, ask.finish);
@@ -506,6 +509,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   const scene::Scene3* scene = desc->scene3.get();
   if (auto samples = scene ? shapes::Residents::of(store, {&scene, 1}, resources, meshes.blobs, false) : nullptr) producers.shapes = shapes::FrameData::make(*scene, std::move(samples));
+  for (const auto& [node, moment] : walks.nodes) f.others.emplace(f.built.graph->nodes()[f.built.graph->resolved(node)].hash, moment_context(desc->walked->at[moment], *settings, resources, *producers.view));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
   learn_edges(d, ask, *f.preset, f.capacities);
 }
@@ -531,6 +535,10 @@ inline void try_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapsh
   f.ctx.pipelines = pl;
   f.ctx.device = &d;
   f.ctx.frame = f.data->context();
+  f.ctx.node_frame = [&others = f.others](const ir::Hash& node) -> const void* {
+    const auto it = others.find(node);
+    return it == others.end() ? nullptr : it->second->context();
+  };
   f.ctx.count_dispatches = true;
   if (!ask.view.empty()) f.pick.member = ask.view, f.ctx.chooser = &f.pick;
   f.inst = instantiate(f.ctx);

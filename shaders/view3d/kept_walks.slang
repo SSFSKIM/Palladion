@@ -121,22 +121,24 @@ struct Found {
     float s;      // this line's distance there
     float off;    // texels: how far beside that place the distance found there would have it
     bool sees;    // the place is in that picture
+    bool empty;   // and nothing is there
+    bool has() { return sees && !empty; }
 };
+// The first, unless it found nothing, or nothing that is where it was looked for, and the second did.
+Found better(Found a, Found b) { return b.has() && (a.has() ? a.off > 0.5 && b.off < a.off : b.off < 0.5) ? b : a; }
 Found find(Moment m, uint which, float2 q, float s) {
     const bool deep = g.head->perspective != 0u;
     // The distance along that line, for one along this.
     const float side = dot(m.to[2].xy, q), times = m.to[2].z + (deep ? side : 0.0), add = m.to[2].w + (deep ? 0.0 : side);
     Found o;
-    o.s = s, o.off = 0.0, o.sees = false;
+    o.s = s, o.off = 0.0, o.sees = o.empty = false;
     o.at = (goes(m.to, q, s).xy - m.first) / m.scale;
     [loop] for (uint k = 0u; k < 3u; ++k) {
-        if (any(o.at < -0.5) || any(o.at >= float2(m.size) - 0.5)) {
-            o.sees = false;
-            return o;
-        }
-        o.sees = true;
+        o.sees = all(o.at >= -0.5) && all(o.at < float2(m.size) - 0.5);
+        if (!o.sees) return o;
         const float there = farAt(which, int2(floor(o.at + 0.5)));
-        if (!(there > 0.0)) return o;  // nothing was there, as far as this distance goes
+        o.empty = !(there > 0.0);
+        if (o.empty) return o;
         o.s = max((there - add) / times, 1e-20);
         const float2 next = (goes(m.to, q, o.s).xy - m.first) / m.scale;
         o.off = length(next - o.at), o.at = next;
@@ -182,16 +184,22 @@ void csRead(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     const uint own = g.cells[uint(cell.y) * h->cells.x + uint(cell.x)];
     const float2 q = float2(texel) * h->scale + h->first;
     Found found[2];
+    [loop] for (uint k = 0u; k < h->moments; ++k) {
+        found[k] = find(h->moment[k], k, q, asfloat(near));
+        // Where the nearest is not on this line after all, what lies behind it is: found from its own distance, as from the nearer one the
+        // line looks past it.
+        if (own != near && own != kNobody) found[k] = better(found[k], find(h->moment[k], k, q, asfloat(own)));
+    }
+    // And what only one moment has found the other looks for where that one found it.
+    if (h->moments == 2u && found[0].has() != found[1].has()) {
+        const uint k = found[0].has() ? 1u : 0u;
+        found[k] = better(found[k], find(h->moment[k], k, q, found[1u - k].s));
+    }
     float4 seen[2] = {float4(0), float4(0)};
     float counts[2] = {0.0, 0.0};
     [loop] for (uint k = 0u; k < h->moments; ++k) {
-        const Moment m = h->moment[k];
-        found[k] = find(m, k, q, asfloat(near));
-        if (own != near && own != kNobody && found[k].off > 0.5) {
-            const Found other = find(m, k, q, asfloat(own));
-            if (other.sees && other.off < found[k].off) found[k] = other;
-        }
         if (!found[k].sees) continue;
+        const Moment m = h->moment[k];
         seen[k] = sharp(k, found[k].at, float2(m.size));
         seen[k].rgb *= m.gain;
         const float off = found[k].off / 0.35;
