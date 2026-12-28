@@ -19,7 +19,7 @@ A shot is built so that `--light all`, the engine's own path tracer, takes the s
 
 | Fault or gap | Where it was seen | Owner | Stands |
 |---|---|---|---|
-| Her arm jumps on its way to the ear, by some 350 pixels between two neighbouring eighths of one exposure | hands, 4.08 s, on `pc/keeps-clear`; not on `pc/gives` | PC-characters-3d | written to them; to be looked for on `pc/lies-on` |
+| Her arm jumps on its way to the ear, by some 350 pixels between two neighbouring eighths of one exposure | hands, 4.08 s, on `pc/keeps-clear`; not on `pc/gives` | PC-characters-3d | mended on `pc/on-55` a9ba5b62e2 (#1206): the side an elbow goes to was worked out for a straight arm, which has none. Measured 192 times a second, no act of four scenes jumps now |
 | Blur spreads such a jump into a sweep that never happened, cut off in steps of 16 pixels | the same frame | incremental-animation | being mended: the smear is to follow only what the poses pass through. `c12/sleeve-tiles` takes only the steps away and isn't used; for a final film now `--shutter-steps 8`, at 3 to 8 times the time |
 | Pupils, the look that throws the head round, the way to the ear over the eye, elbows before the face | hands | PC-characters-3d | mended on `pc/lies-on` 431c02402b; the film on it is in the line |
 | Seams at the neck and wrists, ragged ends of sleeves and hair | hands, linen | people by words | a second make with one closed skin |
