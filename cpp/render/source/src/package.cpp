@@ -303,7 +303,6 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (std::string refused; !still && (scene::moving_steps(*two) != 2 || !(refused = view3d::shutter_refuses(*two, blur.size[0], blur.size[1])).empty())) return no(std::move(refused));
   if (!still && scene::comes_or_goes(*two->scene3)) return no("a thing comes or goes while its shutter is open");  // the two don't tell when
   if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
-  if (!still && !two->scene3->densities.empty() && view3d::has_lines(*two)) return no("something is in the air before its lines");  // which are laid over the views, and ask nothing of it yet
   // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
   const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; });
   if (copied && !middle) return blur.middle ? no(std::move(pair)) : nullptr;

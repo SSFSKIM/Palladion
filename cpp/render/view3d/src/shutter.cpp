@@ -21,6 +21,7 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/composite_step.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
@@ -1554,6 +1555,8 @@ std::string shutter_refuses(const scene::FrameDescription& d, U width, U height)
   if (!d.scene3 || !d.view || !width || !height) return "it has no 3D";
   if (const std::size_t n = d.scene3->draw_count + d.scene3->cards.size(); n > kCodedDraws)
     return "it has " + std::to_string(n) + " things in 3D, and at most " + std::to_string(kCodedDraws) + " are told apart (copies of one thing count once)";
+  // They are laid over the views, and ask nothing of the air before them yet.
+  if (scene::moving_steps(d) > 1 && !d.scene3->densities.empty() && has_lines(d)) return "something is in the air before its lines";
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
   if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return "the picture is too large under 2D that changes while the shutter is open";
