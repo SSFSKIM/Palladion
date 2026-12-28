@@ -38,7 +38,7 @@ groupshared uint sRounds;
 groupshared uint sNot, sMade, sAt, sRough;  // whether the tile has too many layers; ops | sets << 16; where its program goes, or kNowhere; which sets are of pixels | the first << kSets
 
 struct Joined {
-    uint k, tile, round;  // 0: point `k`; from 1 on pixel 32 (round - 1) + k, of the sets in `rough` alone
+    uint k, tile, round;  // 0: point `k`; from 1 on pixel 32 (round - 1) + k, of the rough sets alone
     uint2 from;            // the entries of the present run
     uint ops, sets, room, images;  // written so far; the images' room, and by op which they are
     uint opaque, masks;    // by level, the present one's the lowest bit: whether all it has is opaque; whether it is a mask
