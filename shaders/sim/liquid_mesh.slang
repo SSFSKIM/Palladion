@@ -126,9 +126,12 @@ void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
 // Water that has been thrown up is clear, and a sea is as dark as it is deep. So it is drawn as two bodies: `work` with what is thin sunk away, crowns, jets,
 // drops, which is as opaque as the sea's sheet; and the surface itself where that has sunk, which is seen through. Where both are one the first is drawn alone, so
 // that a jet rises clear out of dark water and nothing shows where the one ends. Thin is what has little water about it: `push` holds, 64 a brick and twice,
-// what share of all within four cells about each cell is water, 1 all of it.
+// what share of all about each cell is water, 1 all of it: by a bell some six cells wide, so that a sheet five cells thick, a hand's breadth beside a crate,
+// is as clear as its rim.
 
-/// P.a 0: of each cell by itself. 1, 2, 3: with those along x, y, z, out of one half into the other.
+/// P.a 0: of each cell by itself. 1, 2, 3: with those along z, x, y, out of one half into the other, up and down first: there is no room for what a bell brings
+/// into bricks that are not there, and over a level sheet these are at all places the same.
+static const int kAbout = 16;  // cells from its middle to where the bell ends
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqThin(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
@@ -142,14 +145,18 @@ void lqThin(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             v += .125 * (G.solid[k] < 0 ? 1 : saturate(.5 - 2 * G.work[k] / G.h));
         }
     else {
-        for (int d = -4; d <= 4; d++) {
-            int3 o = c;
-            o[min(P.a, 3) - 1] += d;
-            const uint s = beside4(slot, o);
-            const bool deep = (place(bricks(0)[slot]) * 4 + o).z < G.box0[2];
-            v += (1 - float(d * d) / 25) * (s < G.flows ? float(G.push[s * 192 + 64 * ((P.a - 1) & 1) + in4(o)]) / 65536 : deep ? 1 : 0);
+        const uint a = P.a == 1 ? 2 : P.a == 2 ? 0 : 1, half_ = 64 * ((P.a - 1) & 1);
+        const int3 at_ = place(bricks(0)[slot]) * 4 + c;
+        float all = 0;
+        [loop] for (int d = 1 - kAbout; d < kAbout; d++) {
+            int3 o = at_;
+            o[a] += d;
+            if (a < 2) o[a] = clamp(o[a], G.box0[a], max(G.box1[a] - 1, G.box0[a]));  // beside its box the sea goes on as it is at its sides
+            const float r = 1 - float(d * d) / float(kAbout * kAbout), w = r * r * r;
+            const uint s = slotAt(0, 0, o >> 2);
+            v += w * (o.z < G.box0[2] ? 1 : s < G.flows ? float(G.push[s * 192 + half_ + in4(o & 3)]) / 65536 : 0), all += w;
         }
-        v /= 6.6;
+        v /= all;
     }
     G.push[slot * 192 + 64 * (P.a & 1) + li] = int(round(v * 65536));
 }
@@ -163,7 +170,7 @@ float sunkAt(uint slot, int3 c) {
         const uint s = beside4(slot, n + corner(i));
         v += share(corner(i), f) * (s < G.flows ? float(G.push[s * 192 + 64 + in4(n + corner(i))]) / 65536 : 0);
     }
-    return v < .36 ? 3 * G.h * smoothstep(.42, .28, v) : 0;
+    return v < .41 ? 6 * G.h * smoothstep(.47, .3, v) : 0;
 }
 [shader("compute")]
 [numthreads(4, 4, 4)]

@@ -123,7 +123,7 @@ void lqSeaTop(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     // Four of the surface's columns stand in a cell; what is between their middles is their mean.
     [loop] for (int z = 2 * G.box1[2] + 3; z >= 2 * G.box0[2]; z--) {
         float d = 0;
-        for (int k = 0; k < 4; k++) {
+        [ForceUnroll] for (int k = 0; k < 4; k++) {
             const int3 e = int3(2 * c + int2(k & 1, k >> 1), z);
             const uint s = slotAt(0, 0, e >> 3);
             d += .25 * (s < G.flows ? (P.a != 0 ? phi(0)[s * 512 + in8(e)] : G.work[s * 512 + in8(e)]) : G.h);
@@ -180,7 +180,8 @@ void lqFoam(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const float2 from = float2(c) - v.xy * dt / G.h, f = from - floor(from);
     const int2 low = int2(floor(from));
     float2 foam = 0;
-    for (int k = 0; k < 4; k++) {
+    // Written out: of a loop here NVIDIA's compiler makes one that reads sixteen cells on where it should read the next.
+    [ForceUnroll] for (int k = 0; k < 4; k++) {
         const int2 o = int2(k & 1, k >> 1), e = low + o;
         if (any(e < was) || any(e >= was + n)) continue;
         const uint2 m = uint2((e % n + n) % n);

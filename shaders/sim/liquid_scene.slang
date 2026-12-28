@@ -481,7 +481,7 @@ Sea seaAt(float3 x) {
     float top[4];
     Sea s;
     s.v = 0, s.up = 0;
-    for (int i = 0; i < 4; i++) {
+    [ForceUnroll] for (int i = 0; i < 4; i++) {
         float* c = columnOf(i0 + int2(i & 1, i >> 1));
         const float w = ((i & 1) != 0 ? f.x : 1 - f.x) * ((i >> 1) != 0 ? f.y : 1 - f.y);
         top[i] = c[0];

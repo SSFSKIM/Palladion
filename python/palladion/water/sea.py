@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import warnings
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -286,6 +287,9 @@ class Sea(SurfaceHandle):
         found = {k: (how.hull, how.wake) for k, how in riding.goers(self, there).items()}
         found |= {id(thing): (hull, much) for thing, much, hull in self._story.felt if id(thing) in ids}
         largest = sorted(found.items(), key=lambda f: -f[1][1] * math.prod(f[1][0].half) * (f[1][0].high - f[1][0].low))[:wakes.MOST]
+        if len(found) > wakes.MOST and not self._story.__dict__.get("many"):
+            self._story.many = True
+            warnings.warn(f"{self!r}: {len(found)} things go through it, and the {wakes.MOST} largest make waves; float_on(sea, wake=0) and sea.feels say which", stacklevel=2)
         self.__dict__["_splashes"] = splash.of(self, there)
         self.__dict__["_goers"] = {k: self._story.once(("goer", k, *said), lambda: wakes.Goer(*said)) for k, said in largest}
 

@@ -110,9 +110,9 @@ class Vent(Tracker):
     velocity, outward = Prop(P.Velocity, 3), Prop(P.Outward, 1)
     strength, heat = Prop(P.Strength, 1), Prop(P.Heat, 1)
 
-    def __init__(self, *, form: str = "disc", size=(1.0, 1.0, 1.0), unrest: float = .25, of: tuple[Node, ...] | None = None, **kw):
+    def __init__(self, *, form: str = "disc", size=(1.0, 1.0, 1.0), unrest: float = .25, patches: float = 0, of: tuple[Node, ...] | None = None, **kw):
         super().__init__(**kw)
-        self.form, self.size, self.unrest, self.of = self.FORMS[form], tuple(map(float, size)), float(unrest), of
+        self.form, self.size, self.unrest, self.patches, self.of = self.FORMS[form], tuple(map(float, size)), float(unrest), float(patches), of
 
 
 def among(said: Cloth | Smoke | Liquid | Piece, made: dict) -> Cloth | Smoke | Liquid | Piece:
@@ -539,6 +539,7 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
         fb.VentAddForm(b, n.form)
         fb.VentAddSize(b, fb.CreateVec3(b, *n.size))
         fb.VentAddUnrest(b, n.unrest)
+        fb.VentAddPatches(b, n.patches)
         return n.KIND, fb.VentEnd(b)
     if n.things:
         return n.KIND, _stiff(emitter, n)

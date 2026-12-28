@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "../tests/vessel.h"
+#include "palladion/ir/schema.h"
 
 using namespace palladion;
 using V = std::array<double, 3>;
@@ -133,12 +134,42 @@ void picture(bool matte, const std::string& name, const Grid& g, const std::vect
   o << "P6\n" << w << " " << h << "\n255\n", o.write(reinterpret_cast<const char*>(img.data()), std::streamsize(img.size()));
 }
 
+/// Over the box of a sea: how high the water stands, its foam, and how far apart the speeds of what lies at the surface are within a cell.
+void maps(std::string name, sim::Solver& solver, const sim::LiquidSeen& s, const sim::Liquid& l) {
+  const std::vector<sim::Block> m = solver.samples();
+  const auto* top = flatbuffers::GetRoot<schema::ColumnData>(m.back().bytes.data())->singles();
+  const int n = int(std::lround(std::sqrt(top->size() / 3)));
+  std::vector<std::array<double, 5>> of(std::size_t(n) * n);
+  const auto cell = [&](double x, double y) { const auto w = [n](double v, double h) { return ((int(std::floor(v / h)) % n) + n) % n; }; return std::size_t(w(x, l.cell)) + std::size_t(n) * w(y, l.cell); };
+  for (std::size_t i = 0; i < s.particles.size(); ++i) {
+    const auto &x = s.particles[i], &v = s.speeds[i];
+    if (std::abs(x[0]) >= n * l.cell / 2 || std::abs(x[1]) >= n * l.cell / 2) continue;
+    const std::size_t k = cell(x[0], x[1]);
+    if (std::abs(x[2] - top->Get(std::uint32_t(3 * k))) > 2 * l.cell) continue;
+    of[k][0] += 1;
+    for (std::size_t a = 0; a < 3; ++a) of[k][a + 1] += v[a], of[k][4] += double(v[a]) * v[a];
+  }
+  std::ofstream o(name.replace(name.size() - 3, 3, "map.pgm"), std::ios::binary);
+  o << "P5\n" << 3 * n << " " << n << "\n255\n";
+  double most[3]{};
+  for (int y = n - 1; y >= 0; --y)
+    for (int part = 0; part < 3; ++part)
+      for (int x = 0; x < n; ++x) {
+        const std::size_t k = cell((x - n / 2 + .5) * l.cell, (y - n / 2 + .5) * l.cell);
+        const auto& c = of[k];
+        const double apart = c[0] < 3 ? 0 : std::sqrt(std::max(0., c[4] / c[0] - (c[1] * c[1] + c[2] * c[2] + c[3] * c[3]) / (c[0] * c[0])));
+        const double v = part == 0 ? .5 + 2 * top->Get(std::uint32_t(3 * k)) : part == 1 ? top->Get(std::uint32_t(3 * k + 1)) : apart;
+        most[part] = std::max(most[part], v), o.put(char((unsigned char)(255 * std::clamp(v, 0., 1.))));
+      }
+  std::printf("        most foam %.2f, speeds within a cell apart by %.2f m/s at most\n", most[1], most[2]);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) try {
   if (argc < 5) return std::fprintf(stderr, "pld_sim_liquid SCENE CELL SECONDS DIR [key=value ...]\n"), 2;
   const std::string scene = argv[1], dir = argv[4];
-  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}, {"mesh", 0}, {"g", 9.81}, {"R", .02}, {"wets", .7}, {"mu", .6}, {"coh", 0}, {"pull", 0}, {"cap", 0}, {"hard", 0}, {"brittle", 0}, {"lump", 0}, {"rough", .6}, {"clings", 0}, {"a", 1.5}, {"v", 8}, {"thick", 0}, {"weight", 1000}, {"hole", .005}, {"high", .1}, {"z", .3}};
+  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}, {"mesh", 0}, {"g", 9.81}, {"R", .02}, {"wets", .7}, {"mu", .6}, {"coh", 0}, {"pull", 0}, {"cap", 0}, {"hard", 0}, {"brittle", 0}, {"lump", 0}, {"rough", .6}, {"clings", 0}, {"a", 1.5}, {"v", 5}, {"thick", 0}, {"weight", 1000}, {"hole", .005}, {"high", .1}, {"z", .3}};
   if (scene == "jug") o["tip"] = 105, o["tipping"] = 3;
   for (int i = 5; i < argc; ++i) {
     const std::string a = argv[i];
@@ -229,6 +260,12 @@ int main(int argc, char** argv) try {
       l.shapes.push_back(sim::testing::turned({{0, z + r}, {r, z + r}, {R * .97, z + 1.25 * R}, {R * .97, z + 2.6 * R}, {0, z + 2.6 * R}}, 96, float(l.cell / 2))), at(0, 0, 0), l.fills = {{.shape = 2}};
       view = {{0, 0, .3}, 1.8, .4, .15, .6};
     }
+  } else if (scene == "splash") {  // a ball that falls into a calm sea; each picture has beside it over the box, from the left: how high the water stands, its foam, and by how much the speeds of what lies at the surface differ within a cell
+    const double R = o["R"] > .02 ? o["R"] : .15, v = o["v"], w = 6 * R * o["block"] / .25;
+    l.shapes.resize(1), l.shapes[0].kind = sim::GasShape::Kind::Ball, l.shapes[0].size = {float(R), 0, 0}, l.bodies = {0};
+    l.sea = {.level = 0, .high = .01, .wide = {2 * w, 2 * w, w}};
+    way = {[R, v](double t) { const double hit = .05, u = std::max(t - hit, 0.); return tipped(0, 0, 0, t < hit ? R + v * (hit - t) : R - v / 5 * (1 - std::exp(-5 * u))); }};
+    view = {{0, 0, .1}, 14 * R, .5, .4, .7}, floor = -10;
   } else return std::fprintf(stderr, "no scene %s\n", scene.c_str()), 2;
   const auto plan = sim::liquid_plan(l, [&](std::uint32_t n) {
     sim::LiquidGiven q;
@@ -242,6 +279,8 @@ int main(int argc, char** argv) try {
       for (std::size_t i = 0; i < 12; ++i) p.rate0[i] = float((double(a1[i]) - a0[i]) / (2 * e)), p.rate1[i] = float((double(b1[i]) - b0[i]) / (2 * e));
       q.poses.push_back(p);
     }
+    if (l.sea.wide[0] > 0)
+      for (const double s : {(n - 1) / 24., n / 24.}) q.sea.push_back({}), q.sea.back().seconds[0] = s;
     return q;
   });
   std::string why;
@@ -326,7 +365,13 @@ int main(int argc, char** argv) try {
       if (!cups.empty()) cups[0].to = way[0](k / 24.);
       char name[32];
       std::snprintf(name, sizeof name, "/%05u.ppm", k);
+<<<<<<< HEAD
       picture(l.heap.is, dir + name, g, cups, balls, floor, view, int(o["W"]));
+=======
+      if (scene == "splash") balls = {{0, 0, double(way[0](k / 24.)[11]), l.shapes[0].size[0]}};
+      picture(dir + name, g, cups, balls, floor, view, int(o["W"]));
+      if (scene == "splash") maps(dir + name, *solver, s, l);
+>>>>>>> p3/wakes
     }
   }
   std::printf("%s: %.2f s a second of film\n", d->facts().adapter.c_str(), stepped / l.steps * 24);

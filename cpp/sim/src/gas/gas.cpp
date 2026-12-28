@@ -67,7 +67,7 @@ Fixed fixed_of(Gas g) {
   std::vector<Source> sources;
   for (const GasSource& s : g.sources) {
     if (s.shape >= g.shapes.size() || !(s.size > 0)) throw std::runtime_error("the smoke comes out of a thing that there is not, or that has no size");
-    sources.push_back({s.shape, s.grow, s.size, s.unrest});
+    sources.push_back({s.shape, s.grow, s.size, s.unrest, s.patches});
   }
   for (const std::uint32_t b : g.bodies) {
     if (b >= g.shapes.size()) throw std::runtime_error("the smoke goes round a thing that there is not");

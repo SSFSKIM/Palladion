@@ -11595,8 +11595,15 @@ class Vent(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.25
 
+    # Vent
+    def Patches(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def VentStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def VentAddForm(builder, form):
     builder.PrependUint8Slot(0, form, 0)
@@ -11606,6 +11613,9 @@ def VentAddSize(builder, size):
 
 def VentAddUnrest(builder, unrest):
     builder.PrependFloat64Slot(2, unrest, 0.25)
+
+def VentAddPatches(builder, patches):
+    builder.PrependFloat64Slot(3, patches, 0.0)
 
 def VentEnd(builder):
     return builder.EndObject()
