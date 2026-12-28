@@ -184,7 +184,7 @@ bool behind(const Node& n, const void* frame) {
 // two rays, of a half of the shutter each, say too little of where a pane has been.
 bool sheer_moves(const Movers& m, const view3d::Takes& taken) {
   const auto of = [&](U draw) { return draw < taken.words.size() && taken.words[draw] != 0; };
-  return m.copies || std::ranges::any_of(m.draws, of) || std::ranges::any_of(m.shapes, of);
+  return m.copies || m.cuts || std::ranges::any_of(m.draws, of) || std::ranges::any_of(m.shapes, of);
 }
 U variant(const Node& n) { return U(some_glass(n)) + 2 * U(some_moves(n)); }  // of variants()
 std::vector<std::shared_ptr<const gpu::ShaderModule>> variants() { return {shaders::shared_rays(), shaders::shared_rays_glass(), shaders::shared_rays_moves(), shaders::shared_rays_glass_moves()}; }

@@ -15,6 +15,8 @@
 #include "on_processor.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/jobs/schema_id.h"
+#include "palladion/ir/container.h"
+#include "palladion/ir/diagnostics.h"
 #include "palladion/media/store.h"
 
 namespace palladion::daemon::cli {
@@ -114,12 +116,66 @@ void tell_processor(const std::optional<std::vector<Picture>>& pictures) {
   if (const std::string line = processor_line(p.processor_frames, p.rendered, p.processor_draws, p.processor_why); !line.empty()) std::fprintf(stderr, "palladion: %s\n", line.c_str());
 }
 
+// Which of the video's frames took a picture for each step of the shutter, a line for each reason: of those kept from an earlier run too.
+void tell_steps(std::optional<std::vector<Picture>>& pictures, const Film& film) {
+  if (!pictures) return;
+  std::vector<media::BlurSteps> all, made;
+  const std::vector<Film::Part> parts = film.parts();
+  const Picture* first = nullptr;  // that the video has
+  struct Read {
+    std::optional<std::vector<std::uint8_t>> file;
+    std::optional<ir::Container> package;
+  };
+  std::map<std::string, Read> packages;  // by hash, read where something in them is named
+  const auto package = [&](std::size_t shot) -> const schema::ScenePackage* {
+    const Film::Shot& s = film.shots[shot];
+    const auto [at, fresh] = packages.try_emplace(s.package_hash.empty() ? s.package.string() : s.package_hash);
+    if (fresh) {
+      std::string error;
+      ir::Diagnostics d;
+      Read& r = at->second;
+      if ((r.file = ir::read_file(s.package, error))) r.package = ir::parse_container(*r.file, ir::Verify::Structure, d);
+      if (r.package && !s.package_hash.empty() && r.package->package_hash.hex() != s.package_hash) r.package.reset();  // another by now
+    }
+    return at->second.package ? at->second.package->package() : nullptr;
+  };
+  for (std::size_t i = 0; i < pictures->size(); ++i)
+    for (const Picture::Chunk& c : (*pictures)[i].chunks) {
+      if (!first) first = &(*pictures)[i];
+      for (media::BlurSteps s : c.in_steps) {
+        // As its scene has them now: a chunk is kept while its script is edited, and another script may show the same.
+        const Film::Part& part = parts[i];
+        std::vector<const schema::ScenePackage*> shows;
+        if (!part.passage) shows.push_back(package(part.index));
+        else for (const std::int64_t shot : {film.passages[part.index].after, film.passages[part.index].after + 1})
+          if (shot >= 0 && std::size_t(shot) < film.shots.size()) shows.push_back(package(std::size_t(shot)));
+        media::nameThings(s, shows);
+        media::addSteps(all, s, parts[i].at + c.first);
+        if (c.made) media::addSteps(made, s, parts[i].at + c.first);
+      }
+    }
+  std::vector<std::string> said;
+  for (const media::BlurSteps& s : all) {
+    const ir::DiagnosticCode& code = ir::code("BLUR_IN_STEPS");
+    const bool kept = std::ranges::none_of(made, [&](const media::BlurSteps& m) { return m.why == s.why && m.pictures == s.pictures; });
+    said.push_back("{\"code\": " + escape(std::string(code.code)) + ", \"severity\": \"warning\", \"message\": " +
+                   escape(media::stepsTold(s, media::framesTold(s, first->rate), s.count() > 1) + (kept ? " An earlier run drew them, and they are kept." : "")) +
+                   ", \"fix\": " + escape(s.cure.empty() ? std::string(code.fix) : s.cure) + ", \"node_id\": \"0000000000000000\"}");
+  }
+  for (const std::string& line : lines_of(said)) std::fprintf(stderr, "%s\n", line.c_str());
+  for (Picture& p : *pictures)
+    if (p.width) {
+      p.diagnostics.insert(p.diagnostics.end(), said.begin(), said.end());
+      break;
+    }
+}
+
 // Where the chunks are, and how many were there before this run.
 void find_files(Picture& p, const media::EntryDir& mine) {
   for (Picture::Chunk& c : p.chunks) {
     const std::optional<media::Entry> e = mine.find(c.key);
     if (!e) throw DaemonError("chunk " + c.key + " went missing from " + mine.dir().string());
-    c.file = e->file.string(), c.render_epoch = e->fact("render_epoch");
+    c.file = e->file.string(), c.render_epoch = e->fact("render_epoch"), c.in_steps = media::stepsOf(e->facts);
     if (!c.made) p.kept += std::uint64_t(c.count);
   }
 }
@@ -653,7 +709,7 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
   std::string eight, again;
   Picture spent;
   std::optional<std::vector<Picture>> out = pictures_of(client, options, film, renderer, eight, spent);
-  if (eight.empty()) return tell_processor(out), out;
+  if (eight.empty()) return tell_processor(out), tell_steps(out, film), out;
   // One video has one depth. The loop's job is the first, so as a rule no frame was made with 10 bits by then.
   PictureOptions o = options;
   o.bits = 8;
@@ -669,7 +725,7 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
     add_costs(p, spent);
     p.diagnostics.insert(p.diagnostics.begin(), spent.diagnostics.begin(), spent.diagnostics.end());
   }
-  tell_processor(out);
+  tell_processor(out), tell_steps(out, film);
   return out;
 }
 
