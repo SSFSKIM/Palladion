@@ -1216,7 +1216,9 @@ Lights lights_of(const void* frame) {
 }
 bool display_glass(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
-  return display_cards(frame) || std::ranges::any_of(s.runs, [&](const auto& placed) {
+  // What the air shows as it is before a lit pane is part of the pane's (see_through.slang).
+  const bool mist = std::ranges::any_of(s.densities, [](const scene::Density& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; });
+  return mist || display_cards(frame) || std::ranges::any_of(s.runs, [&](const auto& placed) {
     return (placed.run->display || placed.run->shaded) && std::ranges::any_of(placed.run->draws, [&](const scene::Draw3& d) { return d.translucent && shown_as_it_is(d); });
   });
 }

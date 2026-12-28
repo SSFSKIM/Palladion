@@ -255,11 +255,18 @@ static uint2 airPixel = uint2(~0u);
 static uint airWord = 0u, airPart = ~0u;
 static AirHere airHere;
 static float gNear = 0.0;  // how near what was read last is
-static float gMore = 0.0;  // and by how much the cover at which its light was sent, times that light, is more than what it covers times it
+static float gMore = 0.0;  // and by how much the cover at which its light was sent, times that light, is more than what it covers times it, or less (airShows)
 static float gShort = 0.0;  // and by how much that is less than its light at the most, where all of a place had it (sentAllAlong): what is shown as it is before it takes that
 #include "../view3d/its_own.slang"
 static float gSent = 0.0;  // of what is transparent there and all behind it: the cover at which it was sent, times it; 0 where nobody says
-float sentMore(float sent, float4 ow, float3 s) { return sent > 0.0 ? max(sent - ow.w * lightLuminance(s), 0.0) : 0.0; }
+// Light is sent at a cover of no less than what it has, but where the air shows something as it is: a lit pane before that covers more than the mist leaves the
+// light behind it.
+bool airShows() { return (airWord & AIR_WIDE) != 0u; }
+float sentMore(float sent, float4 ow, float3 s) {
+    if (!(sent > 0.0)) return 0.0;
+    const float more = sent - ow.w * lightLuminance(s);
+    return airShows() ? more : max(more, 0.0);
+}
 void airOf(uint2 xy) {
     if (all(airPixel == xy)) return;
     const uint2 out = xy - g.p->margin, across = (g.p->size - 2u * g.p->margin + kTile - 1u) / kTile;
@@ -283,9 +290,20 @@ void airOver(inout float4 a, inout float3 b, float near) {
     const AirKnot k = airHere.at(near);
     airMixed = airMixed || k.mixed > 0.0;
     airOverSum(k, airHere.wide, 1.0, a, s);
-    b = s.xyz, gMore = max(s.w - a.w * lightLuminance(b), 0.0);
+    b = s.xyz, gMore = s.w - a.w * lightLuminance(b);
+    if (!airHere.wide) gMore = max(gMore, 0.0);
     gShort = airHere.wide ? max(lightLuminance(b) - s.w - airKeeps(k) * rest, 0.0) : 0.0;
 }
+// A read's sum of gMore and gShort, kept as its light is (Read) between what the four texels about the place have.
+struct Less {
+    float2 sum, low, high;
+    [mutating] void add(float w, bool about) {
+        const float2 its = float2(gMore, gShort);
+        sum += w * its;
+        if (about) low = min(low, its), high = max(high, its);
+    }
+    void close() { const float2 its = clamp(sum, low, high); gMore = its.x, gShort = its.y; }
+};
 // Whether a texel of a view is the edge of things that stand at distances of their own (its nearness is below 0), each with an air of its own.
 bool airApart(float near) { return near < 0.0 && airFars(airWord) != 1u; }
 // The light of such a texel, over each of its four samples; it has them, or would not say so.
@@ -894,7 +912,7 @@ struct Source {
         }
         if (!covered) return whole;
 #ifdef AIRED
-        if (gMore > 0.0) {  // resolve_pixel.slang's stackOver
+        if (gMore > 0.0 || airShows()) {  // resolve_pixel.slang's stackOver
             const float open = before.through + before.ow.w;
             const float4 now = before.through * a + before.ow;
             float sent = a.w * lightLuminance(b) + gMore;
@@ -933,8 +951,8 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     across = 0.0, down = 0.0, shows = false, bare = true;
     float3 first = float3(0);
 #ifdef AIRED
-    float2 less = float2(0);  // of gMore and gShort
-    uint left = 0u;           // the texels that are left for later
+    Less less = { float2(0), float2(1e30), float2(-1e30) };
+    uint left = 0u;  // the texels that are left for later
     const bool once = !layered && from.over != Over.Whole && airOnce();
     airLater = once;
 #endif
@@ -951,7 +969,7 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
             left |= 1u << j;
             continue;
         }
-        less += weight(q, j) * float2(gMore, gShort);
+        less.add(weight(q, j), innermost(j));
 #endif
         if (half) bare = false;
         add<both>(all, q, j, a, b);
@@ -967,7 +985,7 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
         float4 a;
         float3 b;
         if (from.readApart<layered>(texel(q, j), a, b)) bare = false;
-        less += weight(q, j) * float2(gMore, gShort);
+        less.add(weight(q, j), innermost(j));
         add<both>(all, q, j, a, b);
         if (any(abs(a.xyz - first) > 0.01)) shows = true;
         goesOn(j, lightLuminance(b), across, down);
@@ -975,7 +993,7 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
 #endif
     close<both>(all, c, d);
 #ifdef AIRED
-    gMore = max(less.x, 0.0), gShort = max(less.y, 0.0), airLater = false;
+    less.close(), airLater = false;
     if (once) airOver(c, d, 0.0), across *= airHere.left.x, down *= airHere.left.x;
 #endif
 }
