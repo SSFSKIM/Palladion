@@ -186,7 +186,7 @@ void record_views(RecordContext& c, gpu::PassEncoder& e, const Named& by, bool p
     PosedRef r;
     const Address lists = by.address(moved(0, ViewLists)), all = Address(tiles(size.wide)) * tiles(size.high);
     r.posed = by.address(SlotRef::input(Tiles, 0, SolidMoves)) + places_of(*regions::FrameContext::from(c.frame).producers.shutter).of[0];
-    r.shown = by.handle(moved(0, ViewNear)), r.blocks = lists + 5 * kThings * all;
+    r.shown = by.handle(moved(0, ViewNear));
     if (!regions::FrameContext::from(c.frame).producers.shutter->changing.empty()) r.ways = lists + kAllThings * all;
     put_record(e, c.pipelines[CsRefs], to + kViews * kGivenRef, r);
   }
