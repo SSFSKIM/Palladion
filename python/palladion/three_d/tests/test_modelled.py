@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion.ir import builder
+from palladion.ir import builder, container
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.three_d import forms
 
@@ -134,6 +135,18 @@ def test_wear_reads_edges_and_hollows():
     foot, flat = (np.abs(r - .2) < .01) & (np.abs(p[:, 2] - .16) < .01), (r > .33) & (np.abs(p[:, :2]).max(1) < .4) & (p[:, 2] > .149)
     assert edge[rim].mean() > .25 and hollow[foot].mean() > .4
     assert edge[flat].max() < .05 and hollow[flat].max() < .05 and open_[flat].min() > open_[foot].mean()
+
+
+def test_a_thing_ages_as_the_film_goes():
+    crate = P.Weathered(P.Box(1, 1, 1, bevel=.05), "painted metal", wear=.2, finest=.03)
+    assert crate.set(dirt=.1) is crate
+    scene = P.Scene()
+    scene.add(crate)
+    scene.play(crate.animate.set(wear=.9), run_time=1)
+    scene.wait(.1)
+    said = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir).Composition()
+    moved = [said.Tracks(i) for i in range(said.TracksLength()) if said.Nodes(said.Tracks(i).Node()).KindType() == fb.NodeKind.ShaderValue]
+    assert len(moved) == 1
 
 
 # -- along a way -----------------------------------------------------------------------------------------------------------------

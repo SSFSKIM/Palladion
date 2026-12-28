@@ -18,30 +18,30 @@ from .modelled import _look, _Modelled, _surfaces
 _SHADER = Path(__file__).parents[1] / "shader" / "weathered.slang"
 _DENSE = 20_000  # triangles from which on a mesh is taken as it is
 
-_PLAIN = dict(patchy=.3, metal=0.0, rough=.5, underMetal=0.0, underRough=.6, growthRough=.95, growth="#7a4a2a", relief=0.0, thick=0.0, scratched=0.0,
-              grime="#241d16", dust="#a89a86", rim="#5a3a24", wear=.5, dirt=.4, dusty=.25, grown=0.0)
+_PLAIN = dict(patchy=.3, metal=0.0, rough=.5, underMetal=0.0, underRough=.6, growthRough=.95, growth_color="#7a4a2a", relief=0.0, thick=0.0, scratched=0.0,
+              grime="#241d16", dust_color="#a89a86", rim="#5a3a24", wear=.5, dirt=.4, dust=.25, growth=0.0)
 # What each thing is made of; relief and thickness are shares of the size of its patches.
 KINDS = {
-    "painted metal": dict(color="#3f6f63", tint="#58806f", under="#8c8f92", underMetal=1.0, underRough=.38, rim="#6b3a1f", growth="#7b4322", grown=.18,
+    "painted metal": dict(color="#3f6f63", tint="#58806f", under="#8c8f92", underMetal=1.0, underRough=.38, rim="#6b3a1f", growth_color="#7b4322", growth=.18,
                           rough=.42, relief=.0011, thick=.0016, scratched=.5),
     "painted wood": dict(color="#5d8791", tint="#7ea2a6", under="#8f6f4c", underRough=.8, rim="#cfc6b2", rough=.55, relief=.0022, thick=.0024),
-    "steel": dict(color="#8b9094", tint="#74797e", metal=1.0, rough=.36, under="#c3c7ca", underMetal=1.0, underRough=.22, rim="#9a9ea1", growth="#8a4f2a",
-                  grown=.12, relief=.0008, scratched=1.0),
-    "rusty iron": dict(color="#5b4438", tint="#8a4a26", patchy=.9, rough=.85, under="#77787a", underMetal=.9, underRough=.45, rim="#3a2a22", growth="#a55a2b",
-                       grown=.5, relief=.0050, wear=.3),
-    "bronze": dict(color="#6d4a2a", tint="#4c3722", metal=.95, rough=.42, under="#c08a4a", underMetal=1.0, underRough=.24, rim="#7d5a34", growth="#5a8474",
-                   grown=.36, relief=.0014, dirt=.35, dusty=.1),
-    "copper": dict(color="#9a5a3c", tint="#7a4630", metal=.95, rough=.38, under="#d98d66", underMetal=1.0, underRough=.2, rim="#8a5038", growth="#5f9484",
-                   grown=.55, relief=.0012, dirt=.3, dusty=.1),
-    "stone": dict(color="#8f887b", tint="#a59a86", patchy=.7, rough=.9, under="#a39b8b", underRough=.92, rim="#958d7e", growth="#767a55", grown=.2, relief=.0060,
+    "steel": dict(color="#8b9094", tint="#74797e", metal=1.0, rough=.36, under="#c3c7ca", underMetal=1.0, underRough=.22, rim="#9a9ea1", growth_color="#8a4f2a",
+                  growth=.12, relief=.0008, scratched=1.0),
+    "rusty iron": dict(color="#5b4438", tint="#8a4a26", patchy=.9, rough=.85, under="#77787a", underMetal=.9, underRough=.45, rim="#3a2a22", growth_color="#a55a2b",
+                       growth=.5, relief=.0050, wear=.3),
+    "bronze": dict(color="#6d4a2a", tint="#4c3722", metal=.95, rough=.42, under="#c08a4a", underMetal=1.0, underRough=.24, rim="#7d5a34", growth_color="#5a8474",
+                   growth=.36, relief=.0014, dirt=.35, dust=.1),
+    "copper": dict(color="#9a5a3c", tint="#7a4630", metal=.95, rough=.38, under="#d98d66", underMetal=1.0, underRough=.2, rim="#8a5038", growth_color="#5f9484",
+                   growth=.55, relief=.0012, dirt=.3, dust=.1),
+    "stone": dict(color="#8f887b", tint="#a59a86", patchy=.7, rough=.9, under="#a39b8b", underRough=.92, rim="#958d7e", growth_color="#767a55", growth=.2, relief=.0060,
                   dirt=.5, wear=.35),
     "concrete": dict(color="#9a9791", tint="#86847f", patchy=.6, rough=.86, under="#b2aea6", underRough=.9, rim="#a19d95", relief=.0035, dirt=.55, wear=.25),
-    "terracotta": dict(color="#b0623e", tint="#c47a55", patchy=.6, rough=.8, under="#d08d68", underRough=.88, rim="#bd7550", growth="#d9cbb8", grown=.22,
+    "terracotta": dict(color="#b0623e", tint="#c47a55", patchy=.6, rough=.8, under="#d08d68", underRough=.88, rim="#bd7550", growth_color="#d9cbb8", growth=.22,
                        relief=.0030, dirt=.35, wear=.35),
     "plaster": dict(color="#d8cfbd", tint="#c7b99e", patchy=.5, rough=.9, under="#a38a6c", underRough=.92, rim="#e2dbcd", relief=.0030, thick=.0050, wear=.3, dirt=.4),
     "wood": dict(color="#7a5230", tint="#5f3d22", patchy=.8, rough=.6, under="#a5764a", underRough=.5, rim="#8a5f39", relief=.0030, wear=.45, dirt=.4),
     "leather": dict(color="#6b3f26", tint="#54301c", patchy=.5, rough=.5, under="#a8734a", underRough=.55, rim="#83512f", relief=.0050, scratched=.3, wear=.45, dirt=.3,
-                    dusty=.05),
+                    dust=.05),
     "plastic": dict(color="#c9b98f", tint="#d2bd83", patchy=.3, rough=.38, under="#ddd2b6", underRough=.6, rim="#d2c49f", relief=.0004, scratched=.8, wear=.3, dirt=.3),
 }
 
@@ -72,8 +72,8 @@ class Weathered(_Modelled):
     What it is made of: "painted metal", "painted wood", "steel", "rusty iron", "bronze", "copper", "stone", "concrete", "terracotta", "plaster",
     "wood", "leather" or "plastic". `color` is its own, else one that such a thing has. `wear`, `dirt`, `dust` and `growth` (rust, patina,
     lichen) say how much, from 0, none, to 1; unsaid, as is usual for the kind. `size` is how large the largest patches are, in metres, and
-    `seed` lays them otherwise. `under="#b5794a"` and the other colours of the look, `tint`, `rim`, `grime`, `dust_color`, `growth_color`, replace the kind's. All of
-    them are the fields of its `material`, which are animated: `crate.material.animate.set(wear=.9)`.
+    `seed` lays them otherwise. `under="#b5794a"` and the other colours of the look, `tint`, `rim`, `grime`, `dust_color`, `growth_color`, replace the kind's. It ages
+    as the film goes: `crate.animate.set(wear=.9, dirt=.8)`; the rest of its look are fields of its `material`, `crate.material.animate.set(rim="#8a3b1c")`.
 
     Give edges that wear a `bevel=` or `P.Rounded`: none of them is as sharp as a computer's. A form with a relief, `P.Relief(...)`, keeps it."""
 
@@ -94,11 +94,11 @@ class Weathered(_Modelled):
             points, faces, normals, _ = forms.meshed(form, step)
         wide = form.high - form.low
         s = float(np.prod(np.maximum(wide, .15 * wide.max())) ** (1 / 3))
-        edge, hollow, open_ = masks(form, points, normals, s)
+        edge, hollow, open_ = masks(form, points, normals, min(s, 5 * float(wide.min())))  # of a board its edges, and not all of its front
         values = {**_PLAIN, **KINDS[kind]}
         own = values.pop("color")
-        for name, v in dict(under=under, tint=tint, rim=rim, grime=grime, dust=dust_color, growth=growth_color, wear=wear, dirt=dirt, dusty=dust,
-                            grown=growth, rough=roughness).items():
+        for name, v in dict(under=under, tint=tint, rim=rim, grime=grime, dust_color=dust_color, growth_color=growth_color, wear=wear, dirt=dirt, dust=dust,
+                            growth=growth, rough=roughness).items():
             if v is not None:
                 values[name] = v
         z = float(size or .35 * s)
@@ -117,6 +117,23 @@ class Weathered(_Modelled):
         look = {k: v for k, v in _look(solid, look).items() if k not in ("roughness", "metalness", "specular", "material", "color", "vertex_colors")}
         Mesh.__init__(self, points, faces, normals=normals, closed=True, color=own if color is None else color, material=material,
                       vertex_colors=np.stack([_shown(edge), _shown(hollow), _shown(open_)], 1), **look)
+
+
+def _much(name: str, what: str) -> property:
+    def read(self):
+        return self.material.value(name)
+
+    def write(self, value) -> None:
+        from palladion.mobject.handle import is_view
+
+        (self._vs.view(self.material) if is_view(self) else self.material).set(**{name: value})
+
+    return property(read, write, doc=what)
+
+
+for _name, _what in dict(wear="How far its edges are rubbed bare, 0 to 1.", dirt="How much lies in its hollows, 0 to 1.", dust="How much lies on what faces up, 0 to 1.",
+                         growth="How much rust, patina or lichen it has, 0 to 1.").items():
+    setattr(Weathered, _name, _much(_name, _what))
 
 
 def _shown(v: np.ndarray) -> np.ndarray:

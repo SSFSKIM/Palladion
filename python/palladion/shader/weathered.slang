@@ -9,13 +9,13 @@ struct Look {
     [Color] float3 under;     // what comes out where the skin is worn through
     [Color] float3 rim;       // the border round that: primer, rust that creeps under paint
     [Color] float3 grime;     // what gathers in the hollows and runs down
-    [Color] float3 dust;      // what falls on what faces up
-    [Color] float3 growth;    // what grows or eats in patches: rust, patina, lichen
+    [Color] float3 dust_color;      // what falls on what faces up
+    [Color] float3 growth_color;    // what grows or eats in patches: rust, patina, lichen
     float patchy;             // how much of the tint
     float metal, rough;       // the skin's own
     float underMetal, underRough;
     float growthRough;
-    float wear, dirt, dusty, grown;  // how much of each, 0 to 1
+    float wear, dirt, dust, growth;  // how much of each, 0 to 1
     float size;               // metres: the largest of the patches
     float relief;             // metres: how uneven the skin is
     float thick;              // metres: how thick a skin the wear goes through
@@ -57,11 +57,11 @@ struct Weathered : ISurfaceMaterial {
 
         // Patches that grow, away from where things rub, and more where it stays wet.
         const float far = 0.60 * a + 0.40 * b + 0.18 * (c - 0.5) + 0.22 * hollow + 0.14 * (1.0 - open) - 0.25 * edge;
-        const float there = p.grown > 0.0 ? smoothstep(0.0, 0.13, far - lerp(0.92, 0.30, p.grown)) : 0.0;
+        const float there = p.growth > 0.0 ? smoothstep(0.0, 0.13, far - lerp(0.92, 0.30, p.growth)) : 0.0;
         // It comes as a dull film, long before it is thick, and is not one colour then.
-        const float film = p.grown > 0.0 ? 0.42 * smoothstep(-0.30, 0.05, far - lerp(0.92, 0.30, p.grown)) : 0.0;
-        color = lerp(color, 0.5 * (color + p.growth), film), rough = lerp(rough, p.growthRough, film), metal *= 1.0 - 0.6 * film;
-        color = lerp(color, p.growth * (0.60 + 0.45 * c + 0.35 * b), there);
+        const float film = p.growth > 0.0 ? 0.42 * smoothstep(-0.30, 0.05, far - lerp(0.92, 0.30, p.growth)) : 0.0;
+        color = lerp(color, 0.5 * (color + p.growth_color), film), rough = lerp(rough, p.growthRough, film), metal *= 1.0 - 0.6 * film;
+        color = lerp(color, p.growth_color * (0.60 + 0.45 * c + 0.35 * b), there);
         rough = lerp(rough, p.growthRough + 0.1 * (c - 0.5), there), metal *= 1.0 - there;
 
         // Worn through.
@@ -88,10 +88,10 @@ struct Weathered : ISurfaceMaterial {
             color = lerp(color, p.grime * (0.8 + 0.4 * c), much);
             rough = lerp(rough, 0.92, much), metal *= 1.0 - 0.9 * much;
         }
-        if (p.dusty > 0.0) {
+        if (p.dust > 0.0) {
             const float lies = smoothstep(0.35, 0.95, at.normal.z * (at.front ? 1.0 : -1.0)) * open * (1.0 - 0.7 * edge);
-            const float much = saturate(p.dusty * lies * (0.45 + 1.1 * b));
-            color = lerp(color, p.dust, 0.85 * much);
+            const float much = saturate(p.dust * lies * (0.45 + 1.1 * b));
+            color = lerp(color, p.dust_color, 0.85 * much);
             rough = lerp(rough, 0.95, much), metal *= 1.0 - much;
         }
         return metalRough(color, saturate(metal), clamp(rough, 0.06, 1.0)).withNormal(bent).occluded(lerp(1.0, open, 0.8));

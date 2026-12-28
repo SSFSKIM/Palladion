@@ -77,10 +77,11 @@ def _rock(form, s, depth, size, seed, grain):
         q = _bent(p, z, .22 * z, seed + 11)
         large = noise(q, z, octaves=2, seed=seed + 1)
         steps = noise(q, .45 * z, "ridges", octaves=5, roughness=.55, seed=seed + 2)
-        clefts = noise(_bent(p, .3 * z, .10 * z, seed + 12), (.9 * z, .9 * z, .55 * z), "cracks", octaves=1, seed=seed + 3)
+        clefts = noise(_bent(_bent(p, .3 * z, .09 * z, seed + 12), .07 * z, .015 * z, seed + 13), (.9 * z, .9 * z, .55 * z), "cracks", octaves=1, seed=seed + 3)
+        wide = smooth(-.05, .45, noise(p, .8 * z, octaves=2, seed=seed + 6))  # a cleft narrows to its end
         fine = noise(p, .10 * z, octaves=4, roughness=.6, seed=seed + 4)
         rough = smooth(-.3, .5, noise(p, .8 * z, octaves=2, seed=seed + 5))  # some faces lie rough and some smooth
-        return d * (.55 * large + .75 * (steps - .5) * (.4 + .6 * rough) - .50 * (1 - smooth(0, .06, clefts)) * smooth(.05, .5, noise(p, .7 * z, octaves=2, seed=seed + 6)) + .14 * fine * (.3 + .7 * rough))
+        return d * (.55 * large + .75 * (steps - .5) * (.4 + .6 * rough) - .60 * wide * (1 - smooth(0, .015 + .055 * wide, clefts)) + .14 * fine * (.3 + .7 * rough))
 
     return Made(height, .10 * z / 3, broken, d)
 
