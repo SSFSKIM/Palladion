@@ -65,12 +65,17 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
   if (today.line) return;
   coverage2d::Options n5;
   if (name == coverage2d::kRecords) n5.members = coverage2d::Options::Members::Records;
-  else if (name == coverage2d::kFront) n5.front_from = 0;
+  else if (name == coverage2d::kFront) n5.front_from = 0, n5.steps_everywhere = true;
   else if (name != coverage2d::kGroup) throw std::runtime_error("no 2D function \"" + name + "\"");
   coverage2d::register_coverage2d(r, n5);
   if (layers || cards) coverage2d::register_layer2d(r, n5);
   if (layers) coverage2d::register_parts2d(r, n5);
-  if (soft) coverage2d::register_soft2d(r, n5);
+  if (soft) {
+    // On a Mac the blurred pictures stay the processor's, whoever draws the steps: their passes have not been timed there.
+    coverage2d::Options blurred = n5;
+    blurred.steps_everywhere = false;
+    coverage2d::register_soft2d(r, blurred);
+  }
   if (cards) coverage2d::register_cards2d(r, n5);
   const std::pair<const char*, bool> kinds[] = {{coverage2d::kKind, true}, {coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kSoftKind, soft}, {coverage2d::kCardsKind, cards}};
   for (const auto& [kind, there] : kinds)

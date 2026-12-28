@@ -47,7 +47,8 @@ struct Parts {
   std::function<void(graph::Registry&)> folds, outputs;
   // Who draws the overlay: today's nodes, or N5's 2D function where it is asked for by name, "coverage2d". Then its group
   // is in the registry, and "preview" and the masters of that registry name it. By a member's name, "coverage2d.front" or
-  // "coverage2d.records", that member alone, the first wherever it fits. Any other name throws std::runtime_error.
+  // "coverage2d.records", that member alone, the first wherever it fits, on a Mac too, where "coverage2d" leaves a frame's
+  // own step to the CPU. Any other name throws std::runtime_error.
   std::string overlay = "tier0";
   // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone; add_kept_layers).
   bool layers = false;

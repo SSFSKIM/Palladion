@@ -33,28 +33,18 @@
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/source/package.h"
-#include "palladion/render/view3d/glow.h"
 #include "palladion/render/source/setup.h"
+#include "video_job.h"
 
 namespace {
 using namespace palladion;
 using namespace palladion::render;
 using namespace std::chrono_literals;
 namespace rate = source::rate;
+using rate::first_frame, rate::number, rate::prepare, rate::require, rate::shutter_steps, rate::views;
 using U = std::uint32_t;
 
 constexpr U kRing = 16;  // frames kept
-
-void require(bool ok, const std::string& message) {
-  if (!ok) throw std::runtime_error(message);
-}
-
-U number(std::string_view s) {
-  U n = 0;
-  auto [p, error] = std::from_chars(s.begin(), s.end(), n);
-  require(error == std::errc{} && p == s.end(), "invalid number: " + std::string(s));
-  return n;
-}
 
 // Counts the overlay sections the node built, as each frame is delivered: a frame whose section is already
 // published builds none. Only in the validated run.
@@ -94,39 +84,6 @@ class Counted final : public loop::JobSource {
   std::uint64_t builds_ = 0;
 };
 
-// More than one only by hand: a video here is what every built-in preset draws, one step.
-U shutter_steps() {
-  const char* steps = std::getenv("PLD_SHUTTER_STEPS");
-  return steps ? number(steps) : 1;
-}
-
-// As a film draws its 3D: where that moves, looked up in two views of it. Else each step is drawn.
-bool views() {
-  const char* two = std::getenv("PLD_TWO_VIEWS");
-  return two && number(two);
-}
-
-loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
-                        bool passes, bool finish, const source::SceneWorkers& workers) {
-  source::Parts parts;
-  parts.overlay = overlay;
-  parts.rows = workers.brought.rows;
-  if (views()) parts.two_views = parts.lit = parts.cards = true;
-  if (finish) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r), view3d::register_glow_light(r); };
-  if (const char* layers = std::getenv("PLD_LAYERS")) parts.layers = number(layers) != 0;  // 0: everything drawn in every frame
-  if (const char* soft = std::getenv("PLD_SOFT")) parts.soft = number(soft) != 0;  // 0: the processor draws every blurred picture
-  return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
-    auto& settings = *preset.settings;
-    settings.output_width = format.width;
-    settings.output_height = format.height;
-    settings.shutter_steps = shutter_steps();
-    require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
-            "expected 4x AgX to sRGB");
-    if (const char* output = std::getenv("PLD_OUTPUT")) settings.output_transform = output;  // of a timed run to surfaces: "PQ"
-    if (passes) rate::time_nodes(preset);
-  }, parts);
-}
-
 void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& scene, const media::VideoFormat& format,
          U count, const std::filesystem::path& output, const std::string& asked, const ir::Hash& build, U pool, U window, U queueMs, U ahead,
          const std::string& overlay, source::Positions positions, std::span<const ir::Hash> keys) {
@@ -164,7 +121,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     // The warm-up draws the video's own first frames. Under another epoch, so that it leaves none of their products.
     if (!measured) job.renderEpoch = ir::blake3(base.renderEpoch.bytes);
     std::vector<std::int64_t> frames(n);
-    std::iota(frames.begin(), frames.end(), 0);
+    std::iota(frames.begin(), frames.end(), first_frame());
     // The warm-up draws every frame: its runs could be fewer than a job holds at once.
     const auto packaged = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, engine.residents(),
@@ -233,7 +190,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   require(!after.loadPauses, "load guard interrupted measurement");
 
   std::string extra = ",\"row\":\"core\",\"overlay\":\"" + overlay + "\",\"drawn\":" + std::to_string(drawn) +
-                      ",\"reused\":" + std::to_string(count - drawn) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) +
+                      ",\"first\":" + std::to_string(first_frame()) + ",\"reused\":" + std::to_string(count - drawn) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) +
                       ",\"positions\":\"" + (positions == source::Positions::Runs ? "runs" : "frames") + "\"" + used.json();
   if (facts) extra += facts->json(drawn, 0);
   if (verify) extra += ",\"overlay_builds\":" + std::to_string(builds);
@@ -298,7 +255,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
     const auto surface = format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface;
     const auto source_of = [&](U first, U n) {
       std::vector<std::int64_t> frames(n);
-      std::iota(frames.begin(), frames.end(), first);
+      std::iota(frames.begin(), frames.end(), first_frame() + first);
       return std::make_shared<source::PackageSource>(
           workers, std::move(frames), base.registry, base.preset, engine.residents(),
           graph::TodayRoots{{surface}, false, false, views()}, source::ViewBounds::Whole, positions,
@@ -449,13 +406,13 @@ int main(int argc, char** argv) try {
   const auto& grid = scene->evaluator().grid();
   const media::VideoFormat format{number(argv[4]), number(argv[5]), {U(grid.num()), U(grid.den())}, bits};
   const U count = number(argv[3]);
-  require(media::validate(format).empty() && count <= scene->duration(), "invalid video settings");
+  require(media::validate(format).empty() && std::int64_t(first_frame()) + count <= scene->duration(), "invalid video settings");
   // The frames' keys, as the daemon has them before it draws: from another opened scene, so that the timed one is new to
   // every frame, and before any clock starts.
   std::vector<ir::Hash> keys;
   if (positions == source::Positions::Runs) {
     source::SceneWorkers planning(scene::OpenedScene::open_file(argv[1], diag));
-    keys = source::digests(planning, 0, count, {shutter_steps()});
+    keys = source::digests(planning, first_frame(), count, {shutter_steps()});
   }
   std::string why;
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());

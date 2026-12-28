@@ -157,7 +157,9 @@ std::string lists_error(const TileLists& l) {
   if (l.empty.first == 0 && flat + edged == tiles) return {};
   return "coverage2d: the lists hold " + std::to_string(flat) + " + " + std::to_string(edged) + " of " + std::to_string(tiles) + " tiles";
 }
-std::vector<Count> list_counts(const TileLists& l) {
+}  // namespace
+
+std::vector<Count> parts::list_counts(const TileLists& l) {
   const uint32_t edged = l.stored_tiles(), complex = l.complex.count + l.few_complex.count + l.many_complex.count + l.drawn_complex.count;
   const ListWork &e = l.edged_work, &x = l.complex_work;
   return {{kTiles, tiles_of(l) + edged + complex, 1},
@@ -172,6 +174,7 @@ std::vector<Count> list_counts(const TileLists& l) {
           {kLevelEntries, l.level_entries, l.most_level_entries}};
 }
 
+namespace {
 Sizes sizes_records(const SizeContext& c, const Options& o) {
   return sizes(c, [&](const StepData& step, Sizes& s) {
     const TileLists& l = step.lists;

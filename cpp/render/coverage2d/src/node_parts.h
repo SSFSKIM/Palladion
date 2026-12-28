@@ -113,6 +113,8 @@ graph::Implementation stack_member();
 // dispatch last on apple_tile (front_cost.h).
 std::vector<graph::Count> front_counts(const bin::Upload&);
 const char* too_long(const bin::Upload&);
+// And what the composite of the CPU's records works on (CostRow::compose).
+std::vector<graph::Count> list_counts(const TileLists&);
 // The same of engine.layer2d.
 graph::Implementation layer_member(const Options&, bool folds);
 graph::Implementation packed_layer_member();

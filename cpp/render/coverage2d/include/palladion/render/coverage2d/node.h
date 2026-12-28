@@ -104,7 +104,8 @@ struct Options {
   // Test-only: in place of the row's; 0: whatever they can prove. A Front
   // alone has no other to leave a step to.
   std::optional<uint64_t> front_from;
-  // Test-only: the front passes draw steps on apple_tile too, where the records member has them all.
+  // Tests, and whoever asks for the front passes by name (kFront, source::Parts::overlay): they draw steps on apple_tile too,
+  // where the records member has them all.
   bool steps_everywhere = false;
   // Test-only: in how many dispatches each of their lists is drawn, on any class (front_cost.h).
   std::optional<uint32_t> front_parts;

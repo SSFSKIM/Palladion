@@ -66,6 +66,10 @@ target_link_libraries(pld-source-2d PRIVATE pld_package_source pld_loop_finish p
 # cpp/media comes later, and has an encoder for the loop only where the host's SDK has one.
 target_link_libraries(pld-source-2d PRIVATE $<TARGET_NAME_IF_EXISTS:pld_loop_encoder>)
 target_compile_definitions(pld-source-2d PRIVATE $<$<TARGET_EXISTS:pld_loop_encoder>:PLD_LOOP_ENCODER>)
+add_executable(pld-source-steps tests/steps.cpp)
+target_link_libraries(pld-source-steps PRIVATE pld_package_source pld_loop_finish pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
+  pld_loop_sinks pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d_glow pld_view3d)
+target_include_directories(pld-source-steps PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/coverage2d/src")  # what each executor is priced at
 add_executable(pld-source-runs tests/runs.cpp)
 target_link_libraries(pld-source-runs PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
   pld_loop_sinks pld_overlay2d pld_coverage2d_node pld_view3d)
@@ -110,7 +114,7 @@ add_executable(pld-source-legacy tests/legacy.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-legacy PRIVATE pld_render_delegate pld_media ${CMAKE_DL_LIBS})
 # driver_memory.cpp stands in front of two loader entry points, also for a shared library's calls.
 set_target_properties(pld-first-3d pld-source-2d pld-source-legacy PROPERTIES ENABLE_EXPORTS ON)
-foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-fade pld-source-spare pld-source-cut pld-source-warm pld-source-legacy pld-loop-closedform)
+foreach(target pld-first-3d pld-source-2d pld-source-steps pld-source-runs pld-source-fade pld-source-spare pld-source-cut pld-source-warm pld-source-legacy pld-loop-closedform)
   target_compile_options(${target} PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endforeach()
