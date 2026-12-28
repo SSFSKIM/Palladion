@@ -232,6 +232,7 @@ class Says(Animation):
     `ahead`: how many seconds before the voice it begins, for the breath that is drawn first: .5, in a play in which the voice waits so long."""
 
     _HEARS = False
+    _COMES_BACK = True  # a line after it, and an act beside it, find the figure as if nothing had been said (`ScriptState._decide`)
 
     def __init__(self, figure, line, *, push: float = 1.0, beats: float = 1.0, ahead: float = 0.0, english: bool | None = None, key: str | None = None):
         from palladion.narration.narration import Narration

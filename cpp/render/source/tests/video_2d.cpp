@@ -32,6 +32,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
+#include "palladion/media/pictures.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/source/setup.h"
@@ -114,6 +115,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   if (views()) parts.two_views = parts.lit = parts.cards = true;
   if (finish) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r), view3d::register_glow_light(r); };
   if (const char* layers = std::getenv("PLD_LAYERS")) parts.layers = number(layers) != 0;  // 0: everything drawn in every frame
+  if (const char* soft = std::getenv("PLD_SOFT")) parts.soft = number(soft) != 0;  // 0: the processor draws every blurred picture
   return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;
     settings.output_width = format.width;
@@ -132,7 +134,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
-  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  auto workers = std::make_shared<source::SceneWorkers>(scene, source::Brought{.blobs = media::usualBlobs()});
   const loop::EngineJob base = prepare(device, format, build, overlay, passes, scene->may_finish(), *workers);
 
   loop::EngineOptions options;
@@ -254,7 +256,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
 #ifdef PLD_LOOP_ENCODER
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
   for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
-  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  auto workers = std::make_shared<source::SceneWorkers>(scene, source::Brought{.blobs = media::usualBlobs()});
   const loop::EngineJob base = prepare(device, format, build, overlay, false, scene->may_finish(), *workers);
 
   rate::Encoded clock;

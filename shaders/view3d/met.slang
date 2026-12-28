@@ -13,6 +13,7 @@
 //                copy met has its own colour, metalness, roughness and glow; without it all have the draw's
 #pragma once
 #include "../rays/let_by.slang"
+#include "../sky/leaves.slang"
 
 struct Hit {
     float through;       // of light from beyond all things
@@ -24,7 +25,6 @@ struct Hit {
     float3x4 placed;     // the thing, from its mesh to the scene
     uint instance;       // of the structure's
 };
-float leaves(float t, float reach) { return t < reach ? .5 * t / reach : 1.0; }  // of a fill, what a thing at `t` does
 #ifdef GLASS
 uint takes(uint draw, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
     const uint word = MET_WORDS[MET_TAKES + draw];

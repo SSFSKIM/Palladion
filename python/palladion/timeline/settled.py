@@ -20,15 +20,16 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Tracker
+from palladion.expr import reads_in
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.cuts import counted
 from palladion.mobject.effects import restate
 from palladion.mobject.handle import settling
 from palladion.core.properties import LINEAR, UNPLACED
-from palladion.mobject.form import DEEP, TILTED, stands
+from palladion.mobject.form import DEEP, TILTED, by_hand, stands
 from palladion.mobject.frame import Frame, add, affine_vector, inverse, leans, linear_of, matmul3, mul, numbers
-from palladion.mobject.lowering import _chain, _owner_attr
+from palladion.mobject.lowering import _chain, _owner_attr, hand_of
 from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.turn_to import place_of
@@ -298,10 +299,10 @@ def _put(node, prop, value) -> None:
 
 
 class Cut:
-    """An edit at full progress. Its rate end is proved by ScriptState."""
+    """An edit at full progress, whose rate end is proved by ScriptState, or on its way, `at` a share of its time."""
 
-    def __init__(self, state, leaf, writing):
-        self.writing, self.held = writing, leaf.held
+    def __init__(self, state, leaf, writing, at: float = 1.):
+        self.writing, self.held, self.at = writing, leaf.held, at
         self.state, self.item = state, leaf.item
         play = state._play
         self.first = leaf.place is play or type(play) is Parallel and leaf.place._at is None and any(
@@ -313,6 +314,18 @@ class Cut:
         self.paints = []  # `(handle, change)` of any other property
         with settling(), plain_reads.Off(), plain_reads.at_cut(state, self):
             self.writes = list(self._writes())
+            if (stood := vars(leaf.item).get("_acts_on")) is not None:
+                vars(stood[0])["_paints_as"] = [(h, self._by_the_whole(its)) for h, its in stood[1]]
+
+    def _by_the_whole(self, h) -> list:
+        """For each outline of `h`, `{property: the numbers it is given}` where these go by more than its own paint (a gradient over
+        all that it is drawn as by now, a width that is the whole's): what the film gives it too (`shapes.Shapes.as_the_whole`)."""
+        ends = {}
+        for x, c in self.paints:
+            to = _components(self._end(x, c))
+            if not any(r.node is c.node for r in reads_in([v for v in to if isinstance(v, X.Expr)])):
+                ends.setdefault(id(c.node), {})[c.prop] = tuple(map(self._number, to))
+        return [ends.get(id(m.node), {}) for m in h.family_members_with_points()]
 
     def _capture(self, e):
         from palladion.paint.node import LightPart, light_with
@@ -345,6 +358,8 @@ class Cut:
             owner = getattr(t.node, "_palladion_owner", None)  # of a figure, which its joints read for its place alone
             h = owner if getattr(type(owner), "_SETS_VALUES", False) else self._followed(t)
         if h is None:
+            if t.channel == "world" and t.frame is None and "_moves_with" in t.node.__dict__:
+                return self._lies(t.node)[t.component]  # what a hand has goes with that (`rig.holding`)
             if t.channel == "property" and self.state.of_node(t.node) is None and not (
                     self.state.updated or self.state._updater_seen):  # as it was made
                 return self._as_found(_components(t.node.current(t.node.property_names()[t.property]))[t.component])
@@ -445,7 +460,7 @@ class Cut:
         return v
 
     def _end(self, h, change):
-        if change.destination is not None:
+        if change.destination is not None and self.at == 1.:
             return change.destination
         prop = change.prop
         pose = self.state.state(h)
@@ -457,7 +472,7 @@ class Cut:
         mark = self.state.unknown.get(id(h))
         if mark and prop in mark.fields:
             start = tuple(h.node.read(prop, i) if i in mark.fields[prop] else x for i, x in enumerate(start))
-        return change.value(1., start)
+        return change.value(self.at, start)
 
     def _settle(self, form) -> None:
         """Whether `form` is written at length, as its node and what that is drawn inside stand here."""
@@ -471,8 +486,16 @@ class Cut:
             return stands(self.state.state(h).node)
 
         own, above = stand(form.node), [stand(n) for n in _chain(form.node)]
+        if form.above and (hand := hand_of(form.node)) is not None:
+            above.append(by_hand(self._lies(hand)))
         form.general = not form.short or bool(form.own & own) or any(form.above & x for x in above)
         form.flat = form.flat and not (own | (frozenset() if form.card else frozenset().union(*above))) & {TILTED, DEEP}
+
+    def _lies(self, hand) -> list:
+        """How what a hand has in its group `hand` lies as this starts, which the compile is told too."""
+        with self.state.as_it_begins(self):
+            self.item.__dict__.setdefault("_held_at", {})[id(hand)] = lies = hand._moves_with.matrix_now()
+        return lies
 
     def _base(self, node, prop):
         """What `node`'s `prop` is, or goes by, as the edit finds it: of what it leaves alone too, which a play before may have
@@ -489,7 +512,7 @@ class Cut:
         def value(p, *cur):
             return change.value(p, cur)
 
-        edit, inputs = Move(item, change.chain, self._base).expression(change, value, 1.)
+        edit, inputs = Move(item, change.chain, self._base).expression(change, value, self.at)
 
         def substitute(e):
             if e.op == X.Op.Param:
@@ -532,7 +555,7 @@ class Cut:
             item._prepare()
             if isinstance(item, MoveAlongPath):
                 # A path moving beside its follower fails the apart check.
-                item._path_moves, item._as_built = False, None
+                item._path_moves, item._path_shown, item._as_built = False, True, None
             chain = getattr(item, "target", None)
 
         self.casts = []

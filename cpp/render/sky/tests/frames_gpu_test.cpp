@@ -166,6 +166,25 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
   same("blurred, a shard, poisoned", run_of(17, 43), made);
 }
 
+// Lit from all round, blurred over the shutter, and seen through a pane: nothing of it is what lay in memory that nobody wrote.
+TEST(SkyFrames, ShowNothingThatNobodyWrote) {
+  const auto scene = Film().open();
+  ASSERT_TRUE(scene);
+  const auto workers = std::make_shared<source::SceneWorkers>(scene);
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  const gpu::Fills fills;
+  PLD_GPU_OPEN(dev, fills.on(options));
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "slots are filled on Vulkan alone";
+  for (const bool film : {true, false}) {
+    const gpu::FillsJudged j = judge_frames(fills, *dev, workers, {25, 30}, {.width = 320, .height = 180, .steps = film ? 8u : 1u, .film = film});
+    EXPECT_EQ(j.text(), "") << (film ? "blurred" : "sharp");
+    std::printf("[sky] %s, %zu slots filled three ways\n", film ? "blurred" : "sharp", j.slots);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A half space goes through a box, seen by a camera that goes along, under a casting sun, a sky and a fill: the same bytes
 // whoever draws a frame, and the picture is the one of a box that shrinks, sharp and blurred.
 TEST(SkyFrames, ACutterThatSweepsIsDrawnAndLitAsWhatItLeaves) {
@@ -274,6 +293,36 @@ TEST(SkyFrames, ACutFaceIsAnotherAtEachMoment) {
         f << "P6\n" << kWide << " " << kHigh << "\n255\n";
         for (std::size_t i = 0; i < of->size(); i += 4) f.write(reinterpret_cast<const char*>(&(*of)[i]), 3);
       }
+  }
+}
+
+// A frame may be submitted before the verdict on a key view that it reads and another frame lights (Config::standsAfter).
+// Here every third frame gives what it lights too little room, so what read it so early was drawn from a key view that
+// is then thrown away. Those frames are drawn again, and all are the bytes of a run that waited for each verdict. How many
+// go ahead is the threads' doing and is only printed; that one is lost and made again is in the loop's trace test.
+TEST(SkyFrames, AheadOfAWrongGuessTheSameBytes) {
+  const auto scene = Film().open();
+  ASSERT_TRUE(scene);
+  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  std::vector<ir::Hash> want;
+  for (const bool ahead : {false, true}) {
+    PLD_GPU_OPEN(dev, options);
+    if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+    FramesAsk ask{192, 108};
+    ask.engine = [&](loop::EngineOptions& o) {
+      o.startSmall = [](std::uint32_t pos) { return pos % 3 == 1; };
+      o.core.standsAfter = o.core.standsAfterOverflow = ahead ? 0 : ~0u;
+    };
+    const FramesMade made = make_frames(*dev, workers, run_of(12, 32), ask);
+    ASSERT_EQ(made.failure, "");
+    EXPECT_TRUE(tk::noErrors(*dev));
+    std::printf("[sky] %s: %llu drawn again for their own pools, %llu lost with what they read\n", ahead ? "ahead" : "waiting",
+                (unsigned long long)made.retries, (unsigned long long)made.lost);
+    EXPECT_GE(made.retries, 6u);
+    if (want.empty()) want = made.bytes;
+    EXPECT_EQ(made.bytes, want);
   }
 }
 

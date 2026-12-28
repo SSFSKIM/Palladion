@@ -99,7 +99,8 @@
 #define C_DEEPS (C_ABOVE + 6)     // how many
 #define C_DEEP_BITS (C_ABOVE + 7) // a bit a tile: whether it is one of those
 #define C_UNNAMED (C_ABOVE + 8)   // whether the step folds for this alone: then no tile's record says that all of it is opaque, as the CPU's don't
-#define C_WORDS (C_ABOVE + 9)
+#define C_CELLS (C_ABOVE + 9)     // whether a pixel is a cell of a blurred picture: sixteen bits a channel in place of halves, and no alphas at its points
+#define C_WORDS (C_ABOVE + 10)
 #define G2_RUN_WORDS 4   // x | end << 16, first path tile, draw, row of tiles
 #define G2_DEEP_WORDS 4  // tile, first word in R_ROOM, entries and steps at most
 
@@ -126,8 +127,10 @@
 #define G2_MOST_LEVELS 16         // streams.h's kMostLevels
 #define G2_HELD_WORDS 4   // tile, place in R_STEPS, steps | H_*, layers | clips << 16
 #define H_SAMPLED 0x80000000u
+#define H_LIT 0x08000000u  // a single FORM_SIMPLE or FORM_BRUSH, with no edge
+#define H_BRUSH 0x04000000u
 #define H_VALUE 0x40000000u
-#define H_KIND(word) (((word) >> 28) & 3u)  // without levels, a few, many or with a rare paint, with a drawn one (streams.h)
+#define H_KIND(word) (((word) >> 28) & 3u)  // edged, few, many or drawn (streams.h)
 // In R_STEPS: the record's entries, then for each edged one its own cover and
 // its innermost clip, then for each clip its cover and the next one out. The
 // covers and clips are numbered in R_COVERS and here; G2_NONE is none.
@@ -148,8 +151,11 @@
 // these one a group.
 #define V_KINDS 4
 #define V_VALUES (2 * V_KINDS)
-#define V_ARGS (V_VALUES + 2)
-#define V_FIRST 32      // where the lists begin; the values' count is the word before
+#define V_DRAWN 3
+#define V_LIT (V_VALUES + 2)  // H_LIT tiles, from the far end of V_DRAWN's list
+#define V_BRUSH (V_LIT + 1)  // likewise from the far end of the drawn complex list
+#define V_ARGS (V_BRUSH + 1)
+#define V_FIRST 40      // where the lists begin; the values' count is the word before
 #define V_LISTS 0       // two words a tile, V_VALUES + 1 lists of as many as the frame has
 #define V_RAW 1         // by cover: G2_RAW_WORDS
 #define V_PIXELS 2      // of the covers, three words each: the area and its four points as in a record, the mask
