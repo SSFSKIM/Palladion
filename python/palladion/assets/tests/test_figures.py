@@ -72,7 +72,7 @@ def made(home, scene, body, lacks=(), grown=1.0, still=()):  # noqa: F811
         blob = store.put_bytes(data)
     else:
         kind = form["card"]
-        text = bodies.toml(bodies.card(kind, b.bones, b.spots, standin_figures.SHUT[kind] if "wings" in form else None)).encode()
+        text = bodies.toml(bodies.card(kind, b.bones, b.spots, standin_figures.SHUT[kind] if "wings" in form else None, standin_figures.some(b) if kind == "four-legged" else (), form.get("hooves", False))).encode()
         rows = [{"path": p, "role": r, "media_type": m, "blob": store.put_bytes(d), "size": len(d)}
                 for p, r, m, d in (("figure.glb", "model", "model/gltf-binary", data), ("card.toml", "card", "application/toml", text))]
         blob = store.put_bytes(dump_files(rows, "figure.glb"))
@@ -252,13 +252,78 @@ def test_its_act_is_in_the_package_before_and_after(home, scene, pld_ir, tmp_pat
     assert np.abs(before[-1] - before[0]).max() > .1 and np.allclose(before[-1], after[-1], atol=.02)
 
 
-def test_one_that_sits_has_its_paws_where_they_stood(scene):  # noqa: F811
+def test_one_that_sits_has_its_forepaws_where_they_stood_and_its_hind_ones_under_it(scene):  # noqa: F811
     F = P.Figure(asked(scene, "four-legged")).plain
     S, stood = F.state({"sits": 1}), F.state({})
     hip = [x.matrix("hips")[0, 2, 3] for x in (S, stood)]
     assert hip[0] < .65 * hip[1]
     for name, limb in F.card.limbs.items():
-        assert np.linalg.norm(S.matrix(limb.bones[-1])[0, :3, 3] - stood.matrix(limb.bones[-1])[0, :3, 3]) < .01, name
+        by = S.matrix(limb.bones[-1])[0, :3, 3] - stood.matrix(limb.bones[-1])[0, :3, 3]
+        assert abs(by[2]) < .03 and (np.linalg.norm(by) < .01 if "front" in name else -.4 < by[1] < 0), name
+    assert _lowest(F, S) > -.03
+
+
+def _lowest(F, S):
+    return min(float(F.file.skins.points(n, S, "skin")[0][:, 2].min()) for n in F.file.skins.meshes)
+
+
+@pytest.mark.parametrize("pose", [{"lies": 1}, {"lies": .5}, {"eats": 1}, {"lies": 1, "eats": 1}, {"sits": 1, "eats": 1}, {"lies": 1, "head": {"at": "food", "with": "mouth"}}], ids=str)
+@pytest.mark.parametrize("hooves", [False, True])
+def test_one_that_lies_or_eats_stays_over_the_ground(scene, hooves, pose):  # noqa: F811
+    if hooves and "sits" in pose:
+        return
+    F = P.Figure(asked(scene, "four-legged", hooves=hooves)).plain
+    S, stood = F.state(pose), F.state({})
+    assert _lowest(F, S) > -.03
+    if set(pose) == {"eats"}:  # on its four feet, its mouth where its card has food
+        for name, limb in F.card.limbs.items():
+            assert np.linalg.norm(S.matrix(limb.bones[-1])[0, :3, 3] - stood.matrix(limb.bones[-1])[0, :3, 3]) < .01, name
+        assert np.linalg.norm(F.own_places["mouth"](S)[0] - F.own_places["food"](S)[0]) < .02
+
+
+def test_a_mouth_that_is_put_where_food_is_goes_there_as_the_word_does(scene):  # noqa: F811
+    """`eats` and a place on the ground are one movement; one too far off is not reached by a breast in the ground."""
+    F = P.Figure(asked(scene, "four-legged")).plain
+    x, y, z = F.own_places["food"](F._at_rest)[0]
+    word, put, far = (F.state(p) for p in ({"eats": 1}, {"head": {"at": (x, y, 0), "with": "mouth"}}, {"head": {"at": (x, y - .5, 0), "with": "mouth"}}))
+    assert np.abs(word.matrix("spine 1") - put.matrix("spine 1")).max() < .03
+    assert _lowest(F, far) > -.03
+
+
+def test_one_on_hooves_answers_who_has_it_sit(scene):  # noqa: F811
+    stag = P.Figure(asked(scene, "four-legged", hooves=True))
+    with pytest.raises(KeyError, match="lies down"):
+        stag.act({0: {"sits": 1}})
+
+
+def test_who_names_a_hoofed_one_is_asked_for_its_hooves(scene):  # noqa: F811
+    with pytest.warns(UserWarning, match="hooves=True"):
+        scene.creature("stag", "a red deer stag with moss on its antlers", body="four-legged", height=1.4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        scene.creature("fox", "a red fox", body="four-legged", height=.4)
+        scene.creature("mare", "a horse", body="four-legged", height=1.6, hooves=True)
+
+
+def test_a_large_one_takes_longer_to_lie_down(scene):  # noqa: F811
+    small, large = (P.Figure(asked(scene, "four-legged", n, size=(.2 * h, 1.4 * h, h))) for n, h in (("a", .3), ("b", 1.2)))
+    halfway = [next(t for t in np.arange(0, 6, .05) if f.act({0: {}, 5: {"lies": 1}}, alive=0).values([t])["face", ("number", "lies")][0] > .5) for f in (small, large)]
+    assert 5 - halfway[1] > 1.5 * (5 - halfway[0])
+
+
+def test_its_words_that_go_by_steps_are_the_same_in_the_package(scene, pld_ir, tmp_path):  # noqa: F811
+    act = {.2: {"lies": 1}, .5: {"lies": 0, "eats": 1}, .8: {"eats": 0, "head": {"at": "food", "with": "mouth"}}}
+    beast = P.Figure(asked(scene, "four-legged", hooves=True), alive=0, loose=False)
+    scene.add(beast)
+    parts = ["head", "left front paw", "right hind paw"]
+    for n in parts:
+        beast[n]
+    scene.play(play := P.Act(beast, act))
+    rows = values(scene, tmp_path, pld_ir)
+    S = beast.act(act, alive=0).state(np.arange(len(rows)) / round(play.seconds * scene.fps) * play.seconds)
+    for name in parts:
+        bone, M = beast._goes_with(name)
+        assert np.allclose(spots(rows, beast, name), (S.matrix(bone) @ M)[:, :3, 3], atol=2e-5), name
 
 
 def test_a_persons_stand_in_has_a_whole_face_and_hands(scene):  # noqa: F811
@@ -399,7 +464,7 @@ def test_whoever_is_to_be_approved_has_a_page(scene, tmp_path, body, lands):  # 
     at.mkdir()
     (at / "figure.glb").write_bytes(standin_figures.glb(b, form))
     if body != "person":
-        (at / "card.toml").write_text(bodies.toml(bodies.card(kind, b.bones, b.spots, standin_figures.SHUT[kind] if "wings" in form else None)))
+        (at / "card.toml").write_text(bodies.toml(bodies.card(kind, b.bones, b.spots, standin_figures.SHUT[kind] if "wings" in form else None, standin_figures.some(b) if kind == "four-legged" else (), form.get("hooves", False))))
     page = sheet.scene_of(at if body != "person" else at / "figure.glb", kind)
     acts = [a for play in page._plays for a in (play, *getattr(play, "items", ()))]
     assert {P.Act, W.Walk} <= {type(a) for a in acts}

@@ -37,14 +37,15 @@ class Look:
     why: str = ""
     lock_dir: Path | None = None  # what an approval is written into
     of: tuple[str, str, str] | None = None  # project, scene and asset
+    note: str = ""  # what its recipe couldn't tell and an eye can
 
     def as_json(self) -> dict:
-        return {"asset": self.asset, "page": str(self.page) if self.page else None, "blobs": list(self.blobs), **({"why": self.why} if self.why else {})}
+        return {"asset": self.asset, "page": str(self.page) if self.page else None, "blobs": list(self.blobs), **({"why": self.why} if self.why else {}), **({"look_at": self.note} if self.note else {})}
 
     def line(self) -> str:
         if self.page is None:
             return f"look: {self.asset}: no page of it ({self.why}); `candidates --export` copies it out: {self.blobs[0]}"
-        return f"look: {self.asset}: {self.page}: " + ", ".join(f"{k} {b}" if len(self.blobs) > 1 else b for k, b in enumerate(self.blobs, 1))
+        return f"look: {self.asset}: {self.page}: " + ", ".join(f"{k} {b}" if len(self.blobs) > 1 else b for k, b in enumerate(self.blobs, 1)) + (f"; {self.note}" if self.note else "")
 
     def to_choose(self, command: str) -> list[str]:
         """What is typed to choose it, whole, a line for each that lies on the page."""
@@ -53,7 +54,7 @@ class Look:
         lines = [f"{command} approve {shlex.quote(self.asset)} {b} {where(self.lock_dir)}" for b in self.blobs]
         page = f" ({shown(self.page)})" if self.page is not None else ""
         if len(lines) == 1:
-            return [f"to take {self.asset} as it is{page}:", f"  {lines[0]}"]
+            return [f"to take {self.asset} as it is{page}:" + (f" {self.note}" if self.note else ""), f"  {lines[0]}"]
         return [f"to take one of the {len(lines)} of {self.asset}{page}:", *(f"  {k}: {line}" for k, line in enumerate(lines, 1))]
 
 
@@ -95,7 +96,7 @@ def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: M
         if sheet is not None:
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(m.store.get(sheet), to)
-        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why, _lock_of(m, r, near), _thing(r)))
+        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why, _lock_of(m, r, near), _thing(r), ((r.extra or {}).get("tools") or {}).get("look at", "")))
     return done
 
 

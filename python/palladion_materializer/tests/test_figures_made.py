@@ -561,8 +561,8 @@ def test_a_card_as_large_as_its_figure():
     card = standin_figures.card(form("four-legged"))
     twice = bodies.scaled(card, 2)
     assert twice["places"]["nose"][1:] == pytest.approx([2 * v for v in card["places"]["nose"][1:]], abs=1e-3)
-    much = lambda c, k: float(c["own"]["sits"][k].rsplit(" ", 1)[1])  # noqa: E731
-    assert much(twice, 0) == much(card, 0) and much(twice, 1) == pytest.approx(2 * much(card, 1), abs=1e-3)  # a turn stays, a way grows
+    much = lambda c, what: next(float(row.rsplit(" ", 1)[1]) for row in c["own"]["sits"] if row.startswith(what))  # noqa: E731
+    assert much(twice, "hips turn.x") == much(card, "hips turn.x") and much(twice, "hips move.z") == pytest.approx(2 * much(card, "hips move.z"), abs=1e-3)  # a turn stays, a way grows
     assert bodies.scaled(card, 1) == card and tomllib.loads(bodies.toml(card)) == json.loads(json.dumps(card))
 
 
