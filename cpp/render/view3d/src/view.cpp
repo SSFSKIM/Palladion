@@ -962,6 +962,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
         {own(Step, Read, cs), own(Draws, Read, cs), own(Heads, ReadWrite, cs), own(Nodes, ReadWrite, cs), own(Counters, ReadWrite, cs),
          own(Shaded, Read, cs), own(DrawId, Read, cs), own(Depth, Read, cs), own(runs, Read, cs)}, {}, {}};
       use_surfaces(join, nodes.front(), cs, picture_port(nodes.front()));
+      if (lit) lit_step::sheet_uses(join, nodes.front());
       use_copies(join, view);
       join.cost = shades.cost;
       if (apple) join.cut = shades.cut;
@@ -988,7 +989,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     f.passes.insert(f.passes.begin(), id_step::addresses_pass(nodes.front(), {Step, Draws, Shaded, Meshes, cards}));
     const U sorted = pictures ? 2 : 0;  // the cards' passes before the raster
     const U resolves = lists ? Resolve + 2 + sorted + (pictures ? 1 : 0) + (lines ? kLinePasses : 0) : 2;
-    if (lit) lit_step::uses(f.passes[0], nodes.front()), lit_step::uses(f.passes[resolves], nodes.front());
+    if (lit) lit_step::uses(f.passes[0], nodes.front()), lit_step::sheet_uses(f.passes[0], nodes.front()), lit_step::uses(f.passes[resolves], nodes.front());
     if (airy) {
       for (PassTemplate& p : f.passes) {
         const auto has = [&](Slot s) { return std::ranges::any_of(p.uses, [&](const UseTemplate& u) { return u.slot == SlotRef::own(s); }); };
@@ -1018,6 +1019,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
           {own(Step, Read, cs), own(Draws, Read, cs), own(Heads, Read, cs), own(Counters, ReadWrite, cs), own(Shaded, Read, cs), own(DrawId, Read, cs),
            own(Depth, Read, cs), own(runs, Read, cs), {SlotRef::output(), ReadWrite, cs}}, {}, {}};
         use_surfaces(over, nodes.front(), cs, picture_port(nodes.front()));
+        lit_step::sheet_uses(over, nodes.front());
         if (airy) use_bodies(over, view, cs);
         if (lines) {  // which lie among the cards (put_lines)
           for (U k = 0; k < 4; ++k) over.uses.push_back(own(Slot(line_slot(false, k)), Read, cs));
@@ -1365,7 +1367,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit,
   const U step = c.nodes.front()->params[2].u;
   const auto* cards = f.pictures.at(step);
   if (const U port = picture_port(*c.nodes.front()); port < c.nodes.front()->inputs.size()) {
-    const std::size_t expected = cards ? cards->layers.names.size() + (cards->drawn ? cards->drawn->makers().size() : 0) : 0;
+    const std::size_t expected = cards ? cards->makers() : 0;
     if (c.nodes.front()->inputs[port].size() != expected) {
       s.error = "the view's list of card pictures does not match the prepared step";
       return s;
@@ -1735,8 +1737,8 @@ bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
 }
 
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, ListedResolve, CutMesh, BlendFilms,
-                    SortTiles, CardSurfaces, JoinLists, CardResolve,  // the last with its other, as ResolveLists, ListedResolve; a lit view's the one of CardsOver
-                    OpaqueCutMesh = 3 };
+                    SortTiles, CardSurfaces, JoinLists, CardResolve,  // the last with its other, as ResolveLists, ListedResolve; a lit view's the one of CardsOver, and then its two where some cards stand in light
+                    JoinSheets, SheetsOver, OpaqueCutMesh = 3 };
 // Of a frame whose air holds something, each of its pipelines (images_step::of_frame) is there three times (images_step::with_air):
 // `part` of them that don't ask the air, as many that do, and those that find bodies there as well. `all`: where those begin that
 // know everything that the frame's air holds. The lines' raster stands after all of them.
@@ -1819,7 +1821,7 @@ void join_cards(RecordContext& c, bool lit) {
   abi::Resolve push{};
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
   push.opaque_color = addr(5) + shaded_at(c, lit), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);
-  card_rows(c, *e, in_air(f, c.pipelines).all + JoinLists, push);
+  card_rows(c, *e, in_air(f, c.pipelines).all + (f.sheets() ? JoinSheets : JoinLists), push);
   e->end();
 }
 
@@ -1869,7 +1871,7 @@ void cards_over(RecordContext& c, bool lines) {
   push.opaque_color = addr(4) + shaded_at(c, true), push.opaque_draw = tex(5, 0), push.opaque_depth = tex(6, 0);
   push.ow = tex(8, 0), push.s = tex(8, 1), push.edge = tex(8, 2), push.store = e->address(c.uses[8][3]), push.entity = ~Bytes{0};
   if (lines && !(push.lines = put_lines(c, *e, false, true))) return;
-  card_rows(c, *e, in_air(f, c.pipelines).all + CardResolve, push);
+  card_rows(c, *e, in_air(f, c.pipelines).all + (f.sheets() ? SheetsOver : CardResolve), push);
   e->end();
 }
 
@@ -2750,6 +2752,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
                                                  {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kMirrorForm}});
   if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
   i.forms.inputs.push_back({coverage2d::kLayerForm}), i.forms.inputs.push_back({kBodiesForm});
+  if (lit) i.forms.inputs.push_back({kLightPlacesForm, kPlacedLightForm});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
   x.modules = {shaded ? shaders::view_ids() : shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_see(),
@@ -2800,8 +2803,12 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     q.module = x.modules[first + 1], q.vertex = "vsTiles", q.fragment = "fsTileId";
     x.pipelines.push_back(q);
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], "csJoinCards", "view3d.join_cards"});
-    if (lit) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], "csCardsOver", "view3d.cards_over"});
-    else
+    if (lit) {
+      x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], "csCardsOver", "view3d.cards_over"});
+      if (!metal) x.modules.push_back(shaders::view_lit_sheets());  // where shadows::register_sheets has what they ask
+      if (!metal)
+        for (const char* entry : {"csJoinCards", "csCardsOver"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), entry, std::string("view3d.sheets.") + entry});
+    } else
       for (const char* entry : {"csPixels", "csTilePixels"})
         x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], entry, std::string("view3d.resolve.cards.") + entry});
   }

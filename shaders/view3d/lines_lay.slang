@@ -142,7 +142,7 @@ float cardsLeave(Cards* cards, uint2 pixel, float time, float away, bool paralle
         const uint k = bits.next(), leans = cards->of[k].leans;
         if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
         CardReader card = CardReader(cards, k);
-        left *= 1.0 - card.time(cards, pixel, time, false).a;
+        left *= 1.0 - card.time(cards, pixel, time, false).hides();
     }
     return left;
 }

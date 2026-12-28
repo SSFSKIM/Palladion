@@ -311,9 +311,10 @@ bool hidden(float2 to, float f, float near, bool behindLayer) {
 }
 
 // The cards at a pixel of the frame at a moment of the shutter, 0 to 1, that lie before what is `near` (0: all): their light,
-// and what they let through of what is behind them. Compare depths at the source in the first view, read coverage
-// at the pixel to which the light has moved.
-float4 cardsBefore(Cards* cards, uint2 pixel, float t, float2 source, float near) {
+// and what they let through of what is behind them; of the light the part that is the scene's, by the look above; and `bare`, all of it before
+// the look, as bareOf has it. Compare depths at the source in the first view, read coverage at the pixel to which the light has moved.
+float4 cardsBefore(Cards* cards, uint2 pixel, float t, float2 source, float near, out float3 lit, out float3 bare) {
+    lit = bare = 0.0;
     float4 sum = float4(0, 0, 0, 1);
     if (cards->words == 0u) return sum;
     uint until = cards->count, behind = 0u;
@@ -326,8 +327,16 @@ float4 cardsBefore(Cards* cards, uint2 pixel, float t, float2 source, float near
         const uint k = bits.next(), leans = cards->of[k].leans;
         if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
         CardReader card = CardReader(cards, k);
-        const float4 v = card.time(cards, pixel, t, false);
-        sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
+        const CardShown v = card.time(cards, pixel, t, false);
+        float3 shown = v.ink.xyz, plain = v.ink.xyz;
+#ifdef LIT_CARDS
+        if (v.lit.w > 0.0) {
+            const float3 seen = v.lit.w * toneMap(v.lit.xyz / v.lit.w);
+            lit += sum.w * seen, shown += seen, plain += sceneInSrgb(v.lit.xyz);
+        }
+#endif
+        bare += sum.w * plain;
+        sum = float4(sum.xyz + sum.w * shown, sum.w * (1.0 - v.hides()));
     }
     return sum;
 }
@@ -377,7 +386,8 @@ void spread<let cards : bool>(Glowing it, int2 corner, bool behindLayer, bool ve
         if (length(all) > 4.0 && seen.x > 0.0 && hidden(to, f, after(seen.x, seen.y, f), behindLayer)) continue;
         float2 share = 1.0 / float(n);
         if (cards) {
-            const float open = cardsBefore(gLight.cards, uint2(to), momentOf(f), float2(corner) + 1.5 + centre, seen.x).w;
+            float3 lit, bare;
+            const float open = cardsBefore(gLight.cards, uint2(to), momentOf(f), float2(corner) + 1.5 + centre, seen.x, lit, bare).w;
             if (open < 1.0) share *= dimmed(bright, open, veil);
         }
         const float4 its = sum.sum * float4(share.xxx, share.y);
@@ -413,25 +423,44 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         const int2 xy = corner + int2(at), on = xy + int(gLight.margin);
         if (any(on < 0) || any(on >= view)) continue;
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), leastOf<VEIL>());
+        LinedHere lines = (LinedHere)0;
+        if (gLight.lines != nullptr && all(xy >= 0) && all(xy < extent)) lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
         // Over 200 is brighter than any look is.
         if (cards && all(xy >= 0) && all(xy < extent)) {  // what glows of the cards themselves, under the overlay; the moments' turn goes round the cell
-            // They are shown without a look, as paper is. A veil's light begins at white wherever the bloom's does.
+            // They are shown without a look, as paper is, but for those that stand in the scene's light, which glow as other lit things do. A
+            // veil's light begins at white wherever the bloom's does.
             // Every cell has all sixteen moments, as does every row and column of four cells.
             // A bright edge that goes a pixel a moment cannot stay in step with the samples.
             const uint phase = uint(corner.x + corner.y) >> 2u;
             const uint moment = ((at.x + at.y) & 3u) | (((at.x + 2u * at.y + phase) & 3u) << 2u);
-            const float level = (VEIL ? 1.0 : levelOf(1.0)) / gLight.exposure, t = (float(moment) + 0.5) / 16.0, solidNear = solidAt(float2(on) + 0.5).x;
-            float3 own = cardsBefore(gLight.cards, uint2(xy), t, float2(xy), solidNear).xyz;
+            const float t = (float(moment) + 0.5) / 16.0, solidNear = solidAt(float2(on) + 0.5).x;
+            float3 lit, bare;
+            float3 own = cardsBefore(gLight.cards, uint2(xy), t, float2(xy), solidNear, lit, bare).xyz;
+#ifdef LIT_CARDS
+            const float ink = 1.0 - saturate(most(lit) / max(most(own), 1e-6));
+#else
+            const float ink = 1.0;
+#endif
+            const float level = (VEIL ? min(levelOf(ink), 1.0) : levelOf(ink)) / gLight.exposure;
             const float pane = layered ? layerAt(float2(on) + 0.5).x : 0.0;
             if (pane > solidNear && most(own) > level) {  // the layer dims what lies behind it
-                const float3 before = cardsBefore(gLight.cards, uint2(xy), t, float2(xy), pane).xyz;
-                own = before + max(through(int3(on, 0)), 0.0) * max(own - before, float3(0.0));
+                float3 bareBefore;
+                const float3 before = cardsBefore(gLight.cards, uint2(xy), t, float2(xy), pane, lit, bareBefore).xyz;
+                const float open = max(through(int3(on, 0)), 0.0);
+                own = before + open * max(own - before, float3(0.0)), bare = bareBefore + open * max(bare - bareBefore, float3(0.0));
+            }
+            if (lines.any && most(own) > level) {  // and the lines what lies behind them
+                float3 bareBefore;
+                const float3 before = min(cardsBefore(gLight.cards, uint2(xy), t, float2(xy), 1.0 / awayOf(lines), lit, bareBefore).xyz, own);
+                float open = 1.0;
+                [ForceUnroll] for (uint which = 0; which < kLined; ++which) if (lines.of[which].area > 0.0) open *= 1.0 - lines.of[which].cover;
+                bareBefore = min(bareBefore, bare), own = before + open * (own - before), bare = bareBefore + open * (bare - bareBefore);
             }
             if (most(own) > level) {
                 float left = gLight.exposure;
                 if ((gLight.flags & HAS_OVERLAY) != 0u) left *= 1.0 - unpackOverlay(overlayRecord(gLight.overlay, gLight.overlayTiles, uint2(xy), uint(extent.x))).a;
-                still.add(at, min(glowOf(left * own, levelOf(1.0)), 200.0), float2(0.0), float2(0.0), float3(0.0));
-                if (VEIL) stillVeil.add(at, glareOf(left * own, left * own), float2(0.0), float2(0.0), float3(0.0));
+                still.add(at, min(glowOf(left * own, levelOf(ink), 1.0 - ink), 200.0), float2(0.0), float2(0.0), float3(0.0));
+                if (VEIL) stillVeil.add(at, glareOf(left * own, left * bare), float2(0.0), float2(0.0), float3(0.0));
             }
         }
         float4 glow = min(glowOf(light.all, levelOf(light.ink), 1.0 - light.ink), 200.0);
@@ -439,8 +468,6 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
         // goes on without it. So with what the air makes of the light.
         const bool inFrame = all(xy >= 0) && all(xy < extent);
-        LinedHere lines = (LinedHere)0;
-        if (gLight.lines != nullptr && inFrame) lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
         bool over = lines.any;
 #ifdef AIRED
         over = over || (inFrame && airWordAt(uint2(xy)) != 0u);
@@ -454,7 +481,8 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
                 lines.front = { behind * float4(shown, lit.w), behind * lit.xyz };
             }
             if (lines.any && cards) {
-                const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, float2(xy), 1.0 / awayOf(lines)).w;
+                float3 ofLight, ofAll;
+                const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, float2(xy), 1.0 / awayOf(lines), ofLight, ofAll).w;
                 [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].sent = sent;
             }
             const Light lined = lightAt(uint2(on), uint2(xy), true, leastOf<VEIL>(), lines, 1.0);
