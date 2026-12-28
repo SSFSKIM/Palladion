@@ -199,7 +199,7 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
                     p[near] -= side * over[..., None] * way[near][:, None]
                     held[near] += over > 1e-9 * whole
         if (held > 1).any() or not closed and held[[0, -1]].any():
-            raise Folds  # two corners, or one and an end, are nearer to each other than the shape is wide
+            raise Folds(at[ring[np.nonzero((held > 1).any(1) | held.any(1) & ((ring == 0) | (ring == ring[-1])))[0][0]]])  # two corners, or one and an end, are nearer to each other than the shape is wide
         return p, held > 0
 
     k = len(ring)
@@ -233,8 +233,9 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
             pairs = np.stack([ends, np.append(starts[1:], last)], 1)
             q = one.points[of]
             p, held = placed(q)
-            if ((np.einsum("rmk,rk->rm", p[joins + 1] - p[joins], middle) < -1e-6 * whole) & ~held[joins] & ~held[joins + 1]).any():
-                raise Folds
+            back = ((np.einsum("rmk,rk->rm", p[joins + 1] - p[joins], middle) < -1e-6 * whole) & ~held[joins] & ~held[joins + 1]).any(1)
+            if back.any():
+                raise Folds(at[ring[joins[np.argmax(back)]]])
             # As it grows or turns along the way its skin leans.
             lean = slope[0][ring][:, None, None] * q[None] + (s * slope[1])[ring][:, None, None] * np.stack([-q[:, 1], q[:, 0]], 1)[None]
             n = normal[None, :, :1] * right[:, None] + normal[None, :, 1:] * u[:, None] - (lean * normal[None]).sum(2)[..., None] * way[:, None]

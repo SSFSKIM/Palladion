@@ -609,9 +609,9 @@ class Extrusion(Solid):
         try:
             shape = sweeps.swept(pieces, line, closed, size=size, turn=turn, up=None if up is None else as_point(up, "up").astype(float),
                                  crease=sweeps.CREASE if crease is None else max(float(crease), 1e-3))
-        except sweeps.Folds:
-            _refuse(f"{what}: the way bends more sharply somewhere than the shape is wide, so its inner side would fold over. Give it a wider bend, "
-                    "or a smaller shape there")
+        except sweeps.Folds as e:
+            _refuse(f"{what}: about ({', '.join(f'{v:.3g}' for v in e.args[0])}) the way bends more sharply than the shape is wide, so its inner side would "
+                    "fold over. Give it a wider bend, or a smaller shape there")
         except ValueError as e:
             _refuse(f"{what}: {e}")
         middle = (shape[0].min(0) + shape[0].max(0)) / 2
