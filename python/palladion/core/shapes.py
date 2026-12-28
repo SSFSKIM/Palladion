@@ -291,8 +291,8 @@ def block(c: Constant, place: np.ndarray, speed: np.ndarray | None, normal: np.n
 def moment(sample: Written) -> dict[str, np.ndarray]:
     """What `block` wrote, in the order it keeps the points: `place`, and `speed`, `normal` and `values`, n by how many, where it
     has them."""
-    path = kept.get(sample.digest)
-    data = np.fromfile(path if path is not None else store().get("sha256:" + sample.digest), np.uint8)
+    path = stored.kept.get(sample.digest)
+    data = np.fromfile(path if path is not None else stored.store().get("sha256:" + sample.digest), np.uint8)
     head = data[: HEAD.itemsize].view(HEAD)[0]
     n = int(head["points"])
     part = lambda name, kind, width=1: data[int(head[name]): int(head[name]) + n * width * np.dtype(kind).itemsize].view(kind).reshape(n, -1)  # noqa: E731

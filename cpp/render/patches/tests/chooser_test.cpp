@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/tables.h"
 #include "palladion/render/patches/chooser.h"
 #include "palladion/scene/hashes.h"
 #include "world.h"
