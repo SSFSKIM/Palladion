@@ -2,6 +2,7 @@
 
 Pictures of one asset lie side by side. A mesh or a figure is drawn by the engine, all around, near and in motion (the SDK's ``assets.sheet``, run by
 the scripts' interpreter); that page is kept with the candidate, goes into the lock entry when it is approved, and is no part of what the asset is.
+A sound is heard: its takes are laid there as files that play.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from .codes import MaterializerError
 from .core import Materializer
 from .formats import files
 from .formats.project import project_of_directory
+from .formats.speech import FLICKS_PER_SECOND
 
 SOLID = ("mesh", "skeleton", "made")
 LONGEST_S = 900
@@ -32,17 +34,21 @@ ROW, WIDEST, GAP = 4, 3200, 12  # pictures in a row of a page, and its pixels ac
 @dataclass(frozen=True)
 class Look:
     asset: str
-    page: Path | None  # none: ``why``
+    page: Path | None  # none: ``why``, or ``heard``
     blobs: tuple[str, ...]  # what lies on it, in its order: the hashes that ``approve`` takes
     why: str = ""
     lock_dir: Path | None = None  # what an approval is written into
     of: tuple[str, str, str] | None = None  # project, scene and asset
     note: str = ""  # what its recipe couldn't tell and an eye can
+    heard: tuple[tuple[Path, str], ...] = ()  # of a sound, for each of ``blobs``: a file that plays, and how long it is
 
     def as_json(self) -> dict:
-        return {"asset": self.asset, "page": str(self.page) if self.page else None, "blobs": list(self.blobs), **({"why": self.why} if self.why else {}), **({"look_at": self.note} if self.note else {})}
+        return {"asset": self.asset, "page": str(self.page) if self.page else None, "blobs": list(self.blobs), **({"why": self.why} if self.why else {}), **({"look_at": self.note} if self.note else {}),
+                **({"files": [str(f) for f, _ in self.heard]} if self.heard else {})}
 
     def line(self) -> str:
+        if self.heard:
+            return f"hear: {self.asset}: " + ", ".join(f"{f} ({lasts}) {b}" for (f, lasts), b in zip(self.heard, self.blobs))
         if self.page is None:
             return f"look: {self.asset}: no page of it ({self.why}); `candidates --export` copies it out: {self.blobs[0]}"
         return f"look: {self.asset}: {self.page}: " + ", ".join(f"{k} {b}" if len(self.blobs) > 1 else b for k, b in enumerate(self.blobs, 1)) + (f"; {self.note}" if self.note else "")
@@ -53,6 +59,8 @@ class Look:
             return [f"{self.asset}: choose another piece or mend the source first: {self.why}"]
         lines = [f"{command} approve {shlex.quote(self.asset)} {b} {where(self.lock_dir)}" for b in self.blobs]
         page = f" ({shown(self.page)})" if self.page is not None else ""
+        if self.heard:
+            return [f"to take {self.asset}, by ear:", *(f"  {shown(f)} ({lasts}): {line}" for (f, lasts), line in zip(self.heard, lines))]
         if len(lines) == 1:
             return [f"to take {self.asset} as it is{page}:" + (f" {self.note}" if self.note else ""), f"  {lines[0]}"]
         return [f"to take one of the {len(lines)} of {self.asset}{page}:", *(f"  {k}: {line}" for k, line in enumerate(lines, 1))]
@@ -73,14 +81,24 @@ def where(lock_dir: Path) -> str:
 def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: Mapping[str, str] | None = None, near: Path | None = None) -> list[Look]:
     """A page for each asset of ``rows`` (``Materializer.candidates``) that has anything to see, as files under ``out``.
     ``near``: a folder of the checkout that is worked in, whose lock an approval is for (default: here)."""
-    rows, pictures = list(rows), {}
+    rows, pictures, sounds = list(rows), {}, {}
     made: list[L.Row] = []
     for r in rows:
         if r.kind == "image":
             pictures.setdefault(_thing(r), []).append(r)
+        elif r.kind == "sound":
+            sounds.setdefault(_thing(r), []).append(r)
         elif r.kind in SOLID:
             made.append(r)
     done, pages = [], _pages([*m.candidates(), *rows])
+    for thing, takes in sounds.items():
+        heard = []
+        for r in takes:
+            to = out / f"{pages[thing]}-{r.blob[7:15]}.{r.media['container']}"
+            to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(m.store.get(r.blob), to)
+            heard.append((to, f"{r.media['duration_flicks'] / FLICKS_PER_SECOND:.3g} s of {r.call['spec']['duration_ms'] / 1000:g}"))
+        done.append(Look(thing[2], None, tuple(r.blob for r in takes), lock_dir=_lock_of(m, takes[0], near), of=thing, heard=tuple(heard)))
     for (*_, asset), takes in pictures.items():
         to = out / f"{pages[_thing(takes[0])]}.png"
         _side_by_side([m.store.get(r.blob) for r in takes], to)

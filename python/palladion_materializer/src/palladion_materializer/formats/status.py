@@ -87,7 +87,7 @@ def binding_status(
         return _made_status(request, entry, input_fresh)
     spec = call_spec(request)
     model_caps = capabilities[(spec["provider"], spec["model"])]
-    wanted = request["tier"]
+    wanted = request.get("tier", "final")
     draft_bound = entry["tier"] == "draft" and wanted == "final"
 
     def stale(reason: str) -> BindingStatus:

@@ -10,6 +10,16 @@ severity = "error"
 summary = "A video in the picture is not one that can be shown: it names no file or two, a generated clip that is not there or has no file yet, or a file whose frames, rate, size or colour cannot be. The message names the node and what is wrong."
 fix = "Show a bound generated clip, or a video file with a size, a rate and a colour that is stated; until a clip is bound its placeholder is a still picture."
 
+[SOUND_INVALID]
+severity = "error"
+summary = "How loud a sound is follows a value of the scene, and at some moment that is no number of decibels a mix can take. The message names the sound, the value and when."
+fix = "Give a gain that is a number at every moment the sound is heard, and at most 40; -100 and less is silence, so 20 * log10(x) may reach 0."
+
+[SOUND_LENGTH_OFF]
+severity = "warning"
+summary = "A sound that was made from words is longer or shorter than was asked for, by more than a twentieth of a second. The message has both lengths."
+fix = "Nothing, where silence after it or its longer end does no harm. Else say `until=` or `loop=` where it is played, or take it again."
+
 [SPACE_INVALID]
 severity = "error"
 summary = "A place beside the scene, which only views show (a stage), is not one: it stands under something, holds another or a layer in the world, or states more than that it is hidden. The message names the node and what is wrong."

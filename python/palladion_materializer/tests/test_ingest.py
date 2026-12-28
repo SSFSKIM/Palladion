@@ -29,6 +29,14 @@ def test_a_tagged_file_keeps_its_tags(tmp_path):
                                "chroma_location": "left", "tagged": True}
 
 
+@pytest.mark.parametrize("size,matrix", [("1280x720", "bt709"), ("720x576", "bt601")])
+def test_an_editing_programs_file_in_hd_is_bt709_where_it_does_not_say(tmp_path, size, matrix):
+    media = make(tmp_path / "a.mov", "-c:v", "prores_ks", source=f"testsrc2=s={size}:r=30:d=0.1")
+    assert media["colour"]["matrix"] == matrix
+    media = make(tmp_path / "b.mov", "-vf", "setparams=colorspace=smpte170m", "-c:v", "prores_ks", source=f"testsrc2=s={size}:r=30:d=0.1")
+    assert media["colour"]["matrix"] == "bt601"  # as it says
+
+
 def test_a_tag_is_kept_without_the_others(tmp_path):
     media = make(tmp_path / "a.mkv", "-vf", "setparams=color_trc=smpte2084", "-c:v", "ffv1")
     assert (media["colour"]["transfer"], media["colour"]["matrix"]) == ("smpte2084", "bt601")

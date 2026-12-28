@@ -146,5 +146,8 @@
 #     Light that drawn things give: FormPaint.wide and WideLight, NodeKind 52, for 51 is SurfaceMark's.
 #     And a blur whose width grows over the picture: BlurGrowth, BlurHorizon.
 #     How much stronger a finish's contrast makes strong colours: ContrastColor, FinishSection.contrast_color.
+#     And a sound as a stretch of the timeline: SoundClip.until (SoundEnd), loops, overlap, fade_in, fade_out and gain_of, whose
+#     values the build bakes: Baked.sound_gains (SoundGain).
+#     And what makes way for speech: SoundClip.under_speech, speech.
 version = 87
-fingerprint = "568074ae2182624b84f6c681e6bce4d7d28b47bbcfd86d9399cbdebaf391ba84"
+fingerprint = "d907eb6a3d4288d07c38a003f6f2b95a4696e0666e109b209b857d581711eec2"

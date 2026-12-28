@@ -28,6 +28,7 @@ pld_library(pld_eval
           src/color_range.cpp src/body_places.cpp
           src/upright.cpp
           src/followed.cpp
+          src/sound_gains.cpp
           src/lights.cpp src/sent_light.cpp src/sent_inside.cpp src/sent_light_kept.cpp
           src/names.cpp
           src/sight.cpp

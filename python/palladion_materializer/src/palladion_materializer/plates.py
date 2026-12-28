@@ -17,7 +17,7 @@ from typing import Any, Mapping
 from .blobstore.local import BlobStore
 from .formats import capabilities as caps
 from .formats.manifest import request_hash
-from .formats.speech import FLICKS_PER_SECOND
+from .formats.speech import FLICKS_PER_SECOND, pcm_to_wav
 from .pngio import pattern, png_size
 
 PLATE_SHORT_SIDE = 360
@@ -44,6 +44,14 @@ def declared_size(
     spec = request["spec"]
     model_caps = capabilities[(spec["provider"], spec["model"])]
     return caps.output_size(model_caps, spec, caps.effective_rendition(model_caps, request, "final"))
+
+
+SILENT_RATE = 8000  # samples a second of a sound's stand-in: nothing is in it
+
+
+def silence(request: Mapping[str, Any], store: BlobStore) -> str:
+    """The blob that stands in for a sound that isn't there yet: nothing to hear, for as long as was asked for."""
+    return store.put_bytes(pcm_to_wav(bytes(2 * (request["spec"]["duration_ms"] * SILENT_RATE // 1000)), SILENT_RATE))
 
 
 def plate(

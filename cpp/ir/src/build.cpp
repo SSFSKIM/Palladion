@@ -15,6 +15,7 @@
 #include "palladion/eval/opened_package.h"
 #include "palladion/eval/outline_capture.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/sound_gains.h"
 #include "palladion/eval/watch.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
@@ -143,7 +144,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
                    count(baked->outlines()) || count(baked->trails()) || count(baked->color_ranges()) || count(baked->given()) ||
-                   count(baked->shaders()) || baked->shader_build() || baked->sent_light() || baked->jumps()))) {
+                   count(baked->shaders()) || baked->shader_build() || baked->sent_light() || baked->jumps() || count(baked->sound_gains())))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -332,6 +333,12 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     diagnostics.add(code("PACKAGE_INVALID"), "node " + std::to_string(ranges.empty() ? 0 : ranges.front()) +
                                                  " is coloured over a range that no stage of this build found; the bake stage "
                                                  "(ir::bake_stage) finds every one");
+    return std::nullopt;
+  }
+  if (const auto sounds = eval::plan_sound_gains(view()); sounds.size() != (package_->baked ? package_->baked->sound_gains.size() : 0)) {
+    diagnostics.add(code("PACKAGE_INVALID"), "sound " + std::to_string(sounds.empty() ? 0 : sounds.front()) +
+                                                 " is as loud as a value of the scene that no stage of this build worked out; the bake stage "
+                                                 "(ir::bake_stage) works every one out");
     return std::nullopt;
   }
   if (const auto left = eval::plan_uprights(view()); !left.empty()) {
@@ -696,6 +703,25 @@ bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
+/// How loud each sound is that follows a value of the scene (sound_gains.h), on the package with every bake that moves
+/// anything: writes `baked.sound_gains`, by sound.
+bool sound_gains(PackageBuild& build, Diagnostics& diagnostics) {
+  const std::vector<std::uint32_t> sounds = eval::plan_sound_gains(build.view());
+  if (sounds.empty()) return true;
+  const auto so_far = build.standing(diagnostics);
+  if (!so_far) return false;
+  auto made = eval::bake_sound_gains(so_far->container, sounds, diagnostics);
+  if (!made) return false;
+  auto& out = baked(build).sound_gains;
+  out.clear();
+  for (eval::SoundGainBaked& g : *made) {
+    auto row = std::make_unique<schema::SoundGainT>();
+    row->sound = g.sound, row->first = g.first, row->factors = std::move(g.factors);
+    out.push_back(std::move(row));
+  }
+  return true;
+}
+
 /// Whether every Rectangle light keeps its sides at right angles, every sky's picture is only turned and no more lamps shine at once than are drawn (lights.h), on
 /// the package with every bake.
 bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
@@ -874,6 +900,7 @@ bool moving_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned thread
   if (!gone_over(build, diagnostics, false, /*last=*/true)) return false;
   if (!names_bakes(build, diagnostics, threads)) return false;
   if (!color_ranges(build, diagnostics)) return false;
+  if (!sound_gains(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
