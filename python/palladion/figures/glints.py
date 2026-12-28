@@ -16,7 +16,8 @@ from palladion.core import Surface, lighting
 from palladion.core.nodes import Camera, Light, Node
 from palladion.ir import schema_fb as fb
 
-WITHIN = .235  # the sine of how far from the middle of the iris it goes
+WITHIN = .235  # the sine of how far from the middle of the iris it goes, where a card says nothing of that (`glint_out` of its [eyes])
+SOFT = (.78, 1.0), (.92, .24), (1.07, .09), (1.25, .03)  # it is discs in each other, how large and how solid: a hard edge reads as paint
 STRONG = .45  # how bright it is by itself, for a white thing on which all the lamps shine
 
 
@@ -64,6 +65,7 @@ def settle(core) -> None:
         return
     for f in figures:
         bone, front, size = f.plain.card.eyes["glint"]
+        within = float(f.plain.card.eyes.get("glint_out", WITHIN))
         if (told := f.eye_light.node).parent is None:
             core.enroll(told)
             core.root.add(told)
@@ -81,18 +83,19 @@ def settle(core) -> None:
                     way = [a + E * X.maximum(_dot(to, v) + .25, 0.0) * b for a, b in zip(way, to)]
             half = _unit([a + b for a, b in zip(v, _unit(way))])
             x, z = _dot(half, axes[0]), _dot(half, axes[2])  # what of it lies across the gaze, which goes along -y
-            held = WITHIN / X.sqrt(WITHIN * WITHIN + x * x + z * z)
+            held = within / X.sqrt(within * within + x * x + z * z + 1e-9)
             low = X.minimum(X.maximum(-_dot(_unit(up), axes[1]), -.55), 0.0)  # how far down it looks from its head
             x, z = x * held, z * held * (1 + 1.3 * low) + .32 * low
             y = -X.sqrt(X.maximum(1 - x * x - z * z, .1))
-            spot = Surface(mesh=_disc(), double_sided=True, casts_shadows=False, key="glint")
-            spot.translation = tuple(front * c for c in (x, y, z))
             w = X.sqrt(2 * (1 + z) + 1e-9)  # from +z to where it lies
-            spot.rotation = -y / w, x / w, 0.0, w / 2
-            spot.scale = (size, size, size)
-            spot.base_color, spot.roughness = (X.minimum(told.read("value", 0), 1.0),) * 3, 1.0
-            spot.emission = tuple(STRONG / np.pi * told.read("value", 0) * (.5 * lux + .5 * c) for c in light)  # as warm as they are, by half
-            eye.add(spot)
+            for n, (large, solid) in enumerate(SOFT):
+                spot = Surface(mesh=_disc(), double_sided=True, casts_shadows=False, key="glint" if not n else f"glint/{n}")
+                spot.translation = tuple(front * (1 - .002 * n) * c for c in (x, y, z))
+                spot.rotation = -y / w, x / w, 0.0, w / 2
+                spot.scale, spot.opacity = (size * large,) * 3, solid
+                spot.base_color, spot.roughness = (X.minimum(told.read("value", 0), 1.0),) * 3, 1.0
+                spot.emission = tuple(STRONG / np.pi * told.read("value", 0) * (.5 * lux + .5 * c) for c in light)  # as warm as they are, by half
+                eye.add(spot)
 
 
 __all__ = ["settle"]
