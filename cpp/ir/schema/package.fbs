@@ -1877,7 +1877,8 @@ table Column {
   greatest:[double] (id: 9);      // what is drawn from the field rests on it
   /// Of a SampledField's Number that no shader makes: how it goes from place to place, Straight or Curve. Every other column says
   /// Straight, as nothing: a Whole is the nearest place's by its kind, colours and what a shader makes are mixed straight, and
-  /// between two rows of a Table there is nothing.
+  /// between two rows of a Table there is nothing. A rate and a SampledField's flow are read by their own word, which is that of
+  /// the column they belong to: by another they put folds along the samples' lines between two moments, and none at one.
   between:SamplesBetween (id: 10);
 }
 
