@@ -556,9 +556,9 @@ double stroke_width(const StrokeValues& s);
 /// paragraph above).
 enum class InstantState { LeftLimit, StepsApplied };
 
-/// How SceneEvaluator::create takes a package.
 class SceneEvaluator;
 
+/// How SceneEvaluator::create takes a package.
 /// EvaluatorOptions::placed_bytes' default.
 inline constexpr std::size_t kPlacedBytes = std::size_t(64) << 20;
 
