@@ -10,8 +10,8 @@ This branch is a measurement. Nothing on it is meant for `main`.
 
 ## Verdict: `O` is not built
 
-- **Worded as it is, the gate is passed over in all four films**: the output pass with storing and reading back is 19 to 36 % of a new
-  frame at 4K. But most of that is the output pass's own work, turning colours into the encoder's planes, and `O` would still do it.
+- **The figure as worded is over a tenth in all four films**, which by itself would speak for `O`: the output pass with storing and
+  reading back is 19 to 36 % of a new frame at 4K. But most of that is the output pass's own work, turning colours into the encoder's planes, and `O` would still do it.
 - **What `O` can win is the time without the store and the read.** That is the better figure to decide by, and the arm
   `none+no_read` is its bound: about 6 % of a new frame in painted and illustration, nothing in linearity_native, and about 10 % in raindrop.
 - **raindrop lies at the tenth and not under it**, and it stores its opaque tiles at twice the size they need (below). By the bytes,
