@@ -570,6 +570,7 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
                                                  {"it leaves the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, {{{0, 0, 0}, 1.5f}}, 4, placed({9.72, 0, 0}, {1, 1, 1}))}, .drift = {.1, 0, 0}}, 1},
                                                  {"in the sun, and it goes by", {.cubes = kSolids, .air = {lit}, .drift = {1.2, .3, 0}, .sun = std::vector<float>(kSteps, 2)}, 1},
                                                  {"the sun goes down and fades", {.cubes = kSolids, .air = {lit}, .sun = {2.1f, 2.07f, 2.04f, 2.01f, 1.98f, 1.95f, 1.92f, 1.89f}, .sinks = .06}, 1},
+                                                 {"the sun fades", {.cubes = kSolids, .air = {lit}, .sun = {2.1f, 2.07f, 2.04f, 2.01f, 1.98f, 1.95f, 1.92f, 1.89f}}, 1},
                                                  {"a flash", {.cubes = kSolids, .air = {lit}, .sun = {.2f, .2f, 4, .2f, .2f, .2f, .2f, .2f}}, 4}}) {
     SCOPED_TRACE(name);
     s.width = 320, s.height = 180, s.steps = kSteps;
@@ -579,6 +580,13 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
     EXPECT_LE(read.size(), walks);
     std::vector<std::uint8_t> blurred, one;
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = kSteps}, blurred));
+    if (scene::moving_steps(*desc) == 1) {  // where only the light changes, a job that has two views of what moves has one for all steps: if one walk is their mean
+      std::vector<std::uint8_t> whole;
+      ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = kSteps, .two_views = true}, whole));
+      double sum = 0;
+      for (std::size_t i = 0; i < whole.size(); ++i) sum += std::pow(double(whole[i]) - blurred[i], 2);
+      EXPECT_LE(std::sqrt(sum / (.75 * double(whole.size()))), .42);
+    }
     std::vector<double> light(blurred.size());
     for (U k = 0; k < kSteps; ++k) {
       s.instant = int(k);

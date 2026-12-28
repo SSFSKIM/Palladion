@@ -862,6 +862,11 @@ auto with_frame(const scene::FrameDescription& d, F&& use) {
 U walk_of(const scene::FrameDescription& d, U body, U step) {
   return with_frame(d, [&](const Kept::Frame& f) { return f.steps.at(body).at(std::min<std::size_t>(step, f.steps[body].size() - 1)).step; });
 }
+bool one_walk(const scene::FrameDescription& d) {
+  return !d.scene3 || with_frame(d, [](const Kept::Frame& f) {
+    return std::ranges::all_of(f.steps, [](const auto& of) { return std::ranges::all_of(of, [&](const Served& k) { return k.step == of.front().step; }); });
+  });
+}
 std::shared_ptr<const std::vector<BodyArea>> body_areas(const scene::FrameDescription& d, const AirPicture& p, U step) {
   if (!d.scene3) return nullptr;
   const std::array<U, 4> which{p.width, p.height, p.margin, step};

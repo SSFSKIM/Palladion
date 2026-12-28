@@ -93,6 +93,8 @@ struct BodyArea {
 std::uint32_t body_count(const scene::Scene3&);
 /// Of a body, by its place among them: the step whose walk this one reads.
 std::uint32_t walk_of(const scene::FrameDescription&, std::uint32_t body, std::uint32_t step);
+/// Whether one walk of each serves all steps: of what is lit, by light that is the mean of theirs.
+bool one_walk(const scene::FrameDescription&);
 /// Null in a frame without a 3D scene. It is asked for many times a frame, and a sky takes a while to go through: what the last few
 /// frames got is kept, by their view's and their scene's hashes.
 std::shared_ptr<const std::vector<BodyArea>> body_areas(const scene::FrameDescription&, const AirPicture&, std::uint32_t step);
