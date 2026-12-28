@@ -132,4 +132,4 @@
 # 87: light that drawn things give: FormPaint.wide and WideLight.
 #     And a blur whose width grows over the picture: BlurGrowth, BlurHorizon.
 version = 87
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+fingerprint = "e007bb0e2215e163918f203786886bd4c08d2f81bfca87a3b591210c242e9329"
