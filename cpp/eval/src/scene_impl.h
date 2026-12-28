@@ -302,6 +302,8 @@ struct KernelInfo {
   /// Whether a shader makes part of what it reads: no processor knows where its points are, only what holds them.
   bool made() const;
   std::uint32_t u_samples = 0, v_samples = 0;
+  std::array<std::uint32_t, 2> patches{};  // of one that asks for triangles by the picture: the coarsest ones, along u and v
+  bool wide_cells = false;                 // and whether for the faster form
   std::uint32_t folds = 0;         // fold_axes
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
@@ -638,6 +640,7 @@ struct NodePrep : SourcePrep {
     bool flat = false;
     bool marks = false;  // of SurfaceMarks alone (copies.h mark_copies): it has `rows` too, and what each mark has by the row in `own`
     bool moves = false;  // where they are, how large and which show may change
+    bool thins = false;  // far ones may be fewer and larger
     std::shared_ptr<const RowColumns> rows;
     std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
     struct Own {

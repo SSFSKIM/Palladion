@@ -29,6 +29,8 @@ void register_kind(Registry& r) {
   k.reuse = Reuse::Shared;
   k.stochastic = false;
   k.frame_cache = false;
+  NodeKind patches = k;
+  patches.id = kPatchesKind, patches.params.resize(1), patches.inputs.clear();  // it reads no pictures
   NodeKind bend = k;
   bend.id = kBend;
   PortDecl points;
@@ -37,8 +39,8 @@ void register_kind(Registry& r) {
   bend.inputs = {points};
   bend.params.resize(1);  // it reads no pictures
   bend.params[0].name = "shapes";
-  std::string error;
-  if (!r.add_kind(std::move(k), &error) || !r.add_kind(std::move(bend), &error)) throw std::logic_error("exprnodes: " + error);
+  for (NodeKind* kind : {&k, &patches, &bend})
+    if (std::string error; !r.add_kind(std::move(*kind), &error)) throw std::logic_error("exprnodes: " + error);
 }
 
 }  // namespace palladion::render::exprnodes

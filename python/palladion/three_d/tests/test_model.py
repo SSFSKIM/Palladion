@@ -1,6 +1,7 @@
 """A model as an author uses it: found beside the script, its parts by name, moved, coloured, read and copied."""
 
 import json
+import os
 
 import numpy as np
 import pytest
@@ -76,6 +77,7 @@ def test_it_stands_as_in_the_file_z_up_and_as_large_as_said(robot):
     assert np.allclose([r["head"].get_critical_point(d) @ d for d in map(np.array, (P.OUT, P.LEFT, P.DOWN))], [2.5, -.5, 1.5])
     assert np.allclose(r["left arm"].get_center(), (3, -3, 2))  # one towards +z in the file, so at the front
     big = robot(height=5)
+    assert big.height == pytest.approx(5) and robot(depth=3).depth == pytest.approx(3)
     assert np.allclose(big.get_critical_point(P.OUT)[2] - big.get_critical_point(P.IN)[2], big.get_critical_point(P.OUT)[2]) \
         and np.allclose(big.get_critical_point(P.OUT)[2], 5)
     assert np.allclose(big["head"].get_center(), np.array(r["head"].get_center()) * 5 / r.get_critical_point(P.OUT)[2])
@@ -144,3 +146,18 @@ def test_a_file_that_is_not_there_or_no_model_is_said_at_the_authors_line(robot,
         with pytest.raises(DiagnosticError, match=says) as e:
             P.Model(name)
         assert e.value.code == "MODEL_INVALID" and e.value.file == __file__
+
+
+def test_what_goes_along_with_a_model_goes_along_with_what_takes_its_place(robot, tmp_path) -> None:
+    from palladion.animation.tests.golden import Evaluated
+
+    s, r, flag, ball = P.Scene(fps=10), robot(), P.Square(.1, key="flag").shift((0, 2, 0)), P.Sphere(radius=.2).shift((1, 0, 2))
+    s.add(r, flag)
+    flag.attach_to(r)
+    s.wait(.1)
+    here = np.array(r.get_center(), float)
+    s.play(P.FadeTransform(r, ball), run_time=.4)
+    s.wait(.1)
+    ev = Evaluated(os.environ.get("PALLADION_PLD_IR") or pytest.skip("no pld-ir"), s, tmp_path)
+    p = ev.points("flag", len(ev.frames) - 1)
+    assert np.allclose((p.min(0) + p.max(0)) / 2, (0, 2, 0) + np.array((1, 0, 2)) - here, atol=1e-5)

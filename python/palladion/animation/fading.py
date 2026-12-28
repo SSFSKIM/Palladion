@@ -87,11 +87,27 @@ class _Fade(Recorded):
         the letters of one text, a text in a collection whole), never the node of an owner that carries
         others, whose opacity would multiply theirs (`_painted`)."""
         super()._set_up()
+        self._paint_fade = None
         if (staged := self.__dict__.get("_staged")) is not None:
             last = 1 + max(at for _, _, at in staged)
             return [(n, at, last) for m, _, at in staged for n in family_nodes([m], "FadeIn")]
         if not self.lag_ratio:
-            return [(n, 0, 1) for n in self.outermost_subjects()]
+            subjects = [(n, 0, 1) for n in self.outermost_subjects()]
+            if len(subjects) > 1:
+                from palladion.core import Tracker
+                from palladion.core.nodes import SurfaceMark
+
+                # A painted pane or copied mark may need the fade separately from its own opacity (three_d/laid.py).
+                # Put it on the same clock, including any enclosing AnimationGroup.
+                stack = [n for n, _, _ in subjects]
+                while stack:
+                    node = stack.pop()
+                    if isinstance(node, SurfaceMark):
+                        self._paint_fade = Tracker()
+                        self._paint_fade.value = (1., 0.)
+                        break
+                    stack.extend(node.children)
+            return subjects
         members = _painted(lag_units(self.mobjects[0]), type(self).__name__)
         return [(m.node, i, len(members)) for i, m in enumerate(members)]
 
@@ -109,6 +125,8 @@ class _Fade(Recorded):
                 live = n.base("opacity") if is_expr(n.base("opacity")) else None
                 out.append(Change(n, "opacity", lambda p, cur, live=live, i=i, count=count:
                                   ((cur[0] if live is None else live) * (1.0 - self.alpha(p, i, count)),)))
+        if self._paint_fade is not None:
+            out.append(Change(self._paint_fade, "value", lambda p, cur: (self.alpha(p) if self.fade_in else 1 - self.alpha(p), 0.)))
         follows = {id(n) for n, _, _ in faded if is_expr(n.base("opacity"))}
         out.extend(super().changes())
         if not self.fade_in:  # off screen, as `interpolate(0)` leaves it

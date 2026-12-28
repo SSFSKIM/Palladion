@@ -110,6 +110,7 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
     ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
     ASSERT_TRUE(record(inst, n, *rec, d, ctx, &error)) << error;
     rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
+      if (event.completion().outcome != gpu::Outcome::Completed) return;  // there is nothing to read then, and the wait says why
       for (const auto& j : unit.judged)
         if (j.segment == event.segment()) {
           const auto v = judge(inst, n, event.segment(), *raw);
@@ -133,7 +134,8 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
     for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
     const auto serial = d.submit(segs);
     ASSERT_NE(serial, 0u) << rec->refusal();
-    ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
+    const gpu::Completion done = d.wait(serial);
+    ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what << "; " << rec->refusal();
     std::optional<U> open;
     std::string name;
     A begun = ~A(0), ended = 0;

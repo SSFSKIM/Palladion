@@ -18,6 +18,7 @@ from palladion.mobject import RecordedBoxes, Typeset, VGroup, VMobject, set_meas
 from palladion.tex import MathTex
 from palladion.text import Text
 from palladion.theme import DOWN, LEFT, ORIGIN, PI, RIGHT, UP
+from palladion.three_d import Box
 from palladion.timeline import Scene
 
 GOLDEN = json.loads((Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens"
@@ -344,6 +345,11 @@ def test_an_upright_labels_font_size_needs_no_provider() -> None:
             t.font_size
     finally:
         set_measure_provider(previous)
+
+
+def test_the_height_over_the_ink_is_along_y_even_with_a_solid_member(boxes) -> None:
+    label = Text("label", font_size=48).add(Box(.01, .01, 8))
+    assert label.font_size == pytest.approx(48)
 
 
 def test_font_size_with_members_is_the_familys_height_over_the_ink_height() -> None:

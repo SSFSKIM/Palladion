@@ -152,11 +152,11 @@ _KEPT: list = []  # the last few asked for, `(key, the arrays that its ids name,
 
 
 def _by_triangles(surfaces: list, places: np.ndarray) -> np.ndarray:
-    make, ask = (builder.compiled(name) for name in ("body_depth", "depths"))
-    if make is None:
-        raise RuntimeError("depth_at(...) of a shape given by triangles is worked out by the SDK's compiled part, and this tree has none that "
-                           "fits: build the release preset")
     made = [(*_mesh(m), _at_rest(m), turned) for m, turned in surfaces]
+    make, ask = (builder.compiled(name) for name in ("body_depth", "depths"))
+    if make is None or ask is None:
+        _refuse("depth_at(...) of a shape given by triangles is worked out by the SDK's compiled part, and this tree has none that "
+                "fits: build the release preset")
     key = [(id(p), id(t), at.tobytes(), turned) for p, t, at, turned in made]
     k = next((k for k, kept in enumerate(_KEPT) if kept[0] == key), None)
     if k is None:

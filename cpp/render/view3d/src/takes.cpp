@@ -18,10 +18,6 @@ namespace {
 using U = std::uint32_t;
 constexpr U kImaged = 1u << 31, kOpened = 1u << 30, kAll = 1u << 30;  // kOpened beside kImaged alone
 constexpr std::size_t aligned(std::size_t bytes) { return (bytes + 15) / 16 * 16; }
-// Whether light goes through a surface by what this image says.
-bool lets(const scene::Draw3& d, const scene::SurfaceMap& m) {
-  return m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha && d.translucent);
-}
 // What of what is painted onto a pane stops light: paint, not what is sheer or multiplies. What only fades takes its paint along.
 std::vector<const scene::DrawMark*> stops(const scene::Draw3& d) {
   std::vector<const scene::DrawMark*> out;
@@ -52,7 +48,7 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
     U first = out.images;
     if (open(d))
       for (const scene::SurfaceMap& m : d.maps) {
-        if (!lets(d, m)) continue;
+        if (!scene::lets_light(d, m)) continue;
         ++out.images;
         images.hash(m.image).u32(U(m.kind)).raw(m.to_image.data(), sizeof m.to_image).u32(U(m.wrap_u)).u32(U(m.wrap_v));
         images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1).f32(d.shape ? d.shape->uv_area : 0);
@@ -171,7 +167,7 @@ void FrameData::put_ray_images(U draw, std::byte* to) const {
   };
   for (std::size_t k = 0; k < d.maps.size(); ++k) {
     const scene::SurfaceMap& m = d.maps[k];
-    if (!lets(d, m)) continue;
+    if (!scene::lets_light(d, m)) continue;
     if (some) write(1);
     const U entry = on->first + 1 + U(k);
     const auto image = std::ranges::lower_bound(images_, entry, {}, &Image::entry);

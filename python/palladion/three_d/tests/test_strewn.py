@@ -9,9 +9,12 @@ from palladion.core import Group as GroupNode
 from palladion.core.bodies import Skin
 from palladion.core.lighting import _Start
 from palladion.expr import Op
+from palladion.ir import builder
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import bending
 from palladion.mobject.owner import Owner
+
+compiled_depth = pytest.mark.skipif(builder.compiled("body_depth") is None, reason="no compiled depth queries built")
 
 
 class _Now(_Start):
@@ -177,6 +180,7 @@ def test_none_grows_within_another_of_the_things():
         assert sure.sum() > 300 and (within == inside)[sure].all()
 
 
+@compiled_depth
 def test_how_far_within_another_one_begins():
     a, b = P.Sphere(), P.Sphere((1.5, 0, 0))
     shallow = P.Rows.on(P.Group(a, b), 4000, where=lambda r: (r.inside_by > 0) & (r.inside_by < .1))
@@ -186,6 +190,7 @@ def test_how_far_within_another_one_begins():
     assert (P.Rows.on(P.Group(a, b), 400, where=lambda r: ~(r.inside_by > 0)).stood == P.Rows.on(P.Group(a, b), 400, where=lambda r: ~r.inside).stood).all()
 
 
+@compiled_depth
 def test_how_deep_is_said_of_a_skin_that_faces_inwards_or_has_a_hole():
     ball = P.Sphere().node.mesh
     v, f = ball[0].reshape(-1, 3) + (1.5, 0, 0), ball[1].reshape(-1, 3)
@@ -533,6 +538,7 @@ def test_what_has_no_inside_is_refused(ask, says):
         ask()
 
 
+@compiled_depth
 def test_how_deep_each_is():
     ball = P.Sphere(radius=2)
     rows = P.Rows.inside(ball, 300, where=lambda r: r.depth > .5)
@@ -621,6 +627,7 @@ def test_a_hollow_in_a_mesh_stays_empty_and_a_solid_in_a_solid_is_one_more():
     assert middle(P.Rows.inside(P.Group(P.Mesh(*_cube(size=3)), P.Mesh(*_cube((1, 1, 1)))), 6000)) == pytest.approx(1 / 27, abs=.01)
 
 
+@compiled_depth
 def test_how_deep_each_is_in_the_body_that_holds_it():
     pair = P.Group(P.Group(P.Box(2, 2, 2), P.Box(2, 2, 2).shift(P.RIGHT)))
     rows = P.Rows.inside(pair, at=[(.9, 0, 0), (1.3, 0, 0)])
@@ -770,3 +777,39 @@ def test_an_open_sheet_holds_nothing_that_is_far_from_it():
     ball = P.Sphere(radius=.3).shift(-6 * np.array(_WAYS[0]))
     rows = P.Rows.on(P.Group(sheet, ball), 2000, where=lambda r: ~r.inside)
     assert (abs(rows.stood[:, 2]) > 1).sum() > 40
+
+
+@pytest.mark.parametrize("name", ["depth", "inside_by"])
+def test_depth_without_the_compiled_part_names_the_question_and_the_remedy(monkeypatch, name):
+    from palladion.three_d import strewn
+
+    monkeypatch.setattr(strewn.builder, "compiled", lambda _: None)
+    with pytest.raises(DiagnosticError, match=rf"r\.{name}.*release preset"):
+        if name == "depth":
+            P.Rows.inside(P.Sphere(), 5, where=lambda r: r.depth > .1)
+        else:
+            P.Rows.on(P.Group(P.Sphere(), P.Sphere((1, 0, 0))), 50, where=lambda r: r.inside_by > .1)
+
+
+def test_a_second_deal_keeps_clear_as_the_first_stands_now():
+    hill = P.Mesh([(0, 0, 0), (4, 0, 0), (4, 3, 0), (0, 3, 0)], [(0, 1, 2), (0, 2, 3)])
+    big = P.Rows.on(hill, 16, gap=.35)
+    hill.shift(6 * P.RIGHT)
+    few, many = (P.Rows.on(hill, n, gap=.26, clear_of=big) for n in (12, 48))
+    np.testing.assert_array_equal(few.stood, many.stood[:12])
+    assert np.linalg.norm(many.stood[:, None] - (big.stood + 6 * P.RIGHT), axis=2).min() >= .26
+    spots = P.Rows(place=np.array([[7., 1., 0.], [8., 1., 0.]]))
+    other = P.Rows.on(hill, gap=.4, clear_of=spots)
+    assert np.linalg.norm(other.stood[:, None] - [[7, 1, 0], [8, 1, 0]], axis=2).min() >= .4
+    with pytest.raises(DiagnosticError, match="gap="):
+        P.Rows.on(hill, 5, clear_of=big)
+    with pytest.raises(DiagnosticError, match="place"):
+        P.Rows.on(hill, 5, gap=.1, clear_of=P.Rows(size=[1., 1.]))
+
+
+def test_a_second_deal_keeps_clear_between_samples(tmp_path, monkeypatch):
+    sheet = samples(tmp_path, monkeypatch, time=.5)
+    big = P.Rows.on(sheet, 10)
+    sheet.node.sample_time = 1.5
+    small = P.Rows.on(sheet, 20, gap=.2, clear_of=big)
+    assert np.linalg.norm(small.stood[:, None] - (big.stood + P.RIGHT), axis=2).min() >= .2

@@ -165,7 +165,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
 }
 
 // One that a flat grid's structure is worth keeping for.
-bool large(std::span<const Sheet> s) { return s.size() == 1 && std::uint64_t(s[0].u - 1) * (s[0].v - 1) >= kSheetFrom; }
+bool large(std::span<const Sheet> s) { return s.size() == 1 && (s[0].patches ? 256ull * s[0].patches : std::uint64_t(s[0].u - 1) * (s[0].v - 1)) >= kSheetFrom; }
 // Or so large that it is a node by itself, its shape at rest too.
 bool large(std::span<const Posed> p) { return p.size() == 1 && p[0].corners / 3 >= shapes::kRestFrom; }
 bool large(const Casters::Part& p) { return large(p.sheets) || large(p.posed); }
@@ -281,9 +281,11 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         scene::Encoder e("palladion.rays.sheets.v1");
         part.evaluated = streams.at(i).node;
         for (std::uint32_t k = i; k != Alike::kNone; k = same.next[k]) {
-          const Sheet& s = part.sheets.emplace_back(draws[k]->kernel.u_samples, draws[k]->kernel.v_samples, streams.at(k).offset, draws[k]->kernel.folds);
+          const scene::Kernel& of = draws[k]->kernel;
+          const Sheet& s = part.sheets.emplace_back(of.u_samples, of.v_samples, of.patches ? of.patches->count : 0, of.patches ? of.patches->edges : 0, streams.at(k).offset, of.folds);
           if (k != i) part.more.push_back(k);
           e.u32(s.u).u32(s.v).u64(s.offset);
+          if (s.patches) e.u32(s.patches).u32(s.edges);
           if (s.folds) e.u32(~0u).u32(s.folds);
         }
         part.meshes = e.done();
@@ -455,6 +457,7 @@ void register_kinds(Registry& r) {
   add(std::move(surface));
   NodeKind sheet;
   sheet.id = kSheetRays;
+  // Of so many points each way; or v = 0, and u says how many patches.
   sheet.params = {param("u", ParamType::U32), param("v", ParamType::U32), param("opaque", ParamType::Bool)};
   add(std::move(sheet));
   NodeKind posed;
@@ -501,7 +504,10 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
       std::uint32_t count = 0;
       for (const std::uint32_t k : n.parts) count += std::uint32_t(c.parts[k].sheets.size());
       std::vector<Input> sheet;
-      if (large(p.sheets)) sheet.push_back(Input::of(b.add(kSheetRays, {Value::u32(p.sheets[0].u), Value::u32(p.sheets[0].v), Value::boolean(p.opaque)})));
+      if (large(p.sheets)) {
+        const Sheet& s = p.sheets[0];
+        sheet.push_back(Input::of(b.add(kSheetRays, {Value::u32(s.patches ? s.room() : s.u), Value::u32(s.patches ? 0 : s.v), Value::boolean(p.opaque)})));
+      }
       parts.push_back(Input::of(b.add(kSurfaceRays,
                                       {Value::of(n.hash), Value::u32(std::max(1u, leaf_steps(c.description->scene3->draw(p.draw).kernel))), Value::u32(c.moments), Value::boolean(p.opaque),
                                        Value::u32(count)},

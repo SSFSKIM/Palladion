@@ -222,6 +222,24 @@ class OpenedScene {
   /// is out of range or the shutter is at fault.
   bool holds_between(std::int64_t a, std::int64_t b, const eval::Shutter& shutter) const;
 
+  /// Where the scene's camera stands as a frame's shutter opens.
+  struct Standpoint {
+    std::array<double, 3> at{}, ahead{0, 0, -1};  // in the world; the second of length 1
+    double lens = 0;  // the tangent of half its angle from the picture's bottom to its top; without perspective how high a picture it takes
+    bool perspective = true;
+    bool operator==(const Standpoint&) const = default;
+  };
+  /// That of every frame, by its number; none in a scene without a camera. Found when first asked for: a run of what moves the
+  /// camera for each frame.
+  std::span<const Standpoint> standpoints() const;
+  /// The frames about `frame`, of [first, end), over which surface `node` keeps its place, its shape and its opacity and stays
+  /// shown; none where it changes in `frame` itself.
+  struct Frames {
+    std::int64_t first = 0, end = 0;
+    bool operator==(const Frames&) const = default;
+  };
+  Frames rests(std::uint32_t node, std::int64_t frame, std::int64_t first, std::int64_t end) const;
+
   /// Frames [first, end) as the longest runs holds_between proves, in order and without a gap (a frame that
   /// equals neither neighbour is a run of one). One pass over the frames and over what changes in the scene.
   struct Run {

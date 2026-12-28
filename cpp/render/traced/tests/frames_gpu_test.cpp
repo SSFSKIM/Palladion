@@ -77,21 +77,29 @@ struct Film : eval::test::Rows {
     tween(mover, P::Translation, slide, constant({-1, .4, .7}), constant({.6, .2, .7}));
     return done();
   }
-  /// Rough white things under light that is the same from every side; `many`: which light each other.
-  /// `sheets`: light goes through the things, by half and by all of it.
-  std::shared_ptr<const scene::OpenedScene> even(bool many, bool sheets = false) {
+  /// Rough white things under light that is the same from every side: one, many that light each other, or a room about the eye, which
+  /// lets that light in by a twentieth of what bounds it.
+  /// Sheets: many, and light goes through them, by half and by all of it.
+  enum class Even { One, Many, Sheets, Room };
+  std::shared_ptr<const scene::OpenedScene> even(Even what) {
     const auto eye = camera();
-    base(eye, P::Translation, constant({0, 0, 9}));
+    base(eye, P::Translation, constant({0, 0, what == Even::Room ? 2.9 : 9.}));
     base(eye, P::ExposureEv100, constant({0}));
     const auto sky = light(0, S::LightKind::Sky);
     for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, p, constant({.2, .3, .4}));
     base(sky, P::Illuminance, constant({1}));
     std::vector<U> things{block({0, 0, -.5}, {12, 9, .5}, {1, 1, 1})};
-    if (many)
+    if (what == Even::Room)
+      for (const double side : {-1., 1.})
+        for (const auto& [at, half] : {std::pair<std::array<double, 3>, std::array<double, 3>>{{2.1 * side, 0, 1.5}, {.1, 2.2, 1.6}}, {{0, 2.1 * side, 1.5}, {2.2, .1, 1.6}}, {{1.35 * side, 0, 3.1}, {.85, 2.2, .1}}})
+          things.push_back(block(at, half, {1, 1, 1}));
+    if (what == Even::Many || what == Even::Sheets)
       for (int k = 0; k < 6; ++k) things.push_back(block({-3.5 + 1.4 * k, .4 * (k % 3) - .4, .5 + .1 * k}, {.45, .6, .5 + .1 * k}, {1, 1, 1}));
     for (const U n : things) base(n, P::Roughness, constant({1}));
-    if (sheets)
+    if (what == Even::Sheets)
       for (std::size_t k = 0; k < things.size(); ++k) base(things[k], P::Translucency, constant({k % 2 ? 1. : .5}));
+    if (what == Even::Room)  // gloss gives back a thousandth more than all, and twenty times that here
+      for (const U n : things) base(n, P::Specular, constant({0}));
     t().root = par({frames(2)});
     return done();
   }
@@ -221,48 +229,55 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
   const auto workers = std::make_shared<source::SceneWorkers>(scene);
   const std::vector<std::int64_t> two{3, 9};
   FramesAsk ask;
-  ask.samples = 512, ask.steps = 2;
-  const auto parts = parts_of(ask.width, ask.height, ask.samples);
-  const U each = parts.back(), twice = parts[0];  // two positions that begin at once may both make the first of theirs
-  ASSERT_GE(parts.size(), 4u);
+  ask.enough = {0, 512}, ask.steps = 2;
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
   std::vector<ir::Hash> want, longer;
+  std::vector<U> each;  // how many sums a frame took
   FramesMade made;
   FramesAsk more = ask;  // for what has to last a while
-  more.samples = 4 * ask.samples;
+  more.enough.samples *= 4;
   {
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
     if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
     {
       Frames engine(*dev, workers);
-      FramesAsk whole = ask;
-      whole.in_parts = false;
-      made = engine.draw(1, two, whole);
-      ASSERT_EQ(made.failure, "");
-      EXPECT_EQ(engine.sums(1), 2 * each);
-      want = made.bytes;
-      EXPECT_NE(want[0], want[1]);
-    }
-    {
-      Frames engine(*dev, workers);
       made = engine.draw(1, two, ask);
       ASSERT_EQ(made.failure, "");
-      EXPECT_EQ(made.bytes, want) << "in parts";
-      EXPECT_LE(engine.sums(1), 2 * each + twice) << "a part did not go on from the one before";
+      want = made.bytes;
+      EXPECT_NE(want[0], want[1]);
+      ASSERT_EQ(made.states.size(), 2u);
+      for (const State& s : made.states) {
+        each.push_back(s.parts);
+        EXPECT_GE(s.samples, 512);
+      }
+      ASSERT_GE(each[0], 5u);
+      EXPECT_LE(engine.sums(1), each[0] + each[1] + 2) << "a sum did not go on from the one before";  // two that begin at once may both make the first
       made = engine.draw(2, two, ask);
       EXPECT_EQ(made.bytes, want) << "again";
       EXPECT_EQ(engine.sums(2), 0u);
       made = engine.draw(3, two, more);
       EXPECT_EQ(made.failure, "");
-      EXPECT_LE(engine.sums(3), 2 * 3 * each + twice) << "a picture of more samples did not go on from the one of fewer";
       longer = made.bytes;
+      ASSERT_EQ(made.states.size(), 2u);
+      EXPECT_LE(engine.sums(3), made.states[0].parts - each[0] + made.states[1].parts - each[1]) << "a better picture did not go on from the good one";
+      made = engine.draw(4, two, ask);
+      EXPECT_EQ(made.bytes, want) << "after a better one, whose sums are what the store has";
+    }
+    for (U k = 0; k < 2; ++k) {
+      Frames engine(*dev, workers);
+      FramesAsk whole = ask;
+      whole.at_once = each[k];
+      made = engine.draw(1, {two[k]}, whole);
+      ASSERT_EQ(made.failure, "");
+      EXPECT_EQ(engine.sums(1), each[k]);
+      EXPECT_EQ(made.bytes[0], want[k]) << "as one work";
     }
     // Something else asked for while a sum is on its way.
     {
       FramesAsk plain = ask;
-      plain.samples = 0, plain.cls = loop::Class::Edit;
+      plain.enough = {}, plain.cls = loop::Class::Edit;
       const auto alone = make_frames(*dev, workers, {5}, plain);
       ASSERT_EQ(alone.failure, "");
       Frames engine(*dev, workers);
@@ -276,37 +291,37 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
       engine.end(1, made);
       EXPECT_EQ(edit.bytes, alone.bytes) << "drawn beside a sum";
       EXPECT_EQ(made.bytes, longer) << "with something drawn in between, and from the beginning";
-      EXPECT_LT(at, 2 * 4 * each) << "the edit waited for the whole of both frames";
+      EXPECT_LT(at, engine.sums(1)) << "the edit waited for the whole of both frames";
     }
     // Stopped, and asked for again.
     {
       Frames engine(*dev, workers);
       engine.on_sums = [&](loop::JobId job, U at) {
-        if (job == 1 && at == 2) engine.engine().cancel(1);
+        if (job == 1 && at == 3) engine.engine().cancel(1);
       };
       engine.begin(1, {two[0]}, ask, made), engine.end(1, made);
       EXPECT_NE(made.failure, "");
       made = engine.draw(2, {two[0]}, ask);
       EXPECT_EQ(made.bytes[0], want[0]) << "stopped and asked for again";
-      EXPECT_LE(engine.sums(2), each - parts[0]) << "it did not go on from where it was";
+      EXPECT_LE(engine.sums(2), each[0] - 2) << "it did not go on from where it was";
     }
     EXPECT_TRUE(tk::noErrors(*dev));
   }
   // With room for two sums and little else: older ones go, and a stopped one still goes on from the last.
   {
     gpu::DeviceOptions small = options;
-    small.budgets.derived = std::uint64_t(ask.width) * ask.height * 144 * 11 / 4;
-    ASSERT_EQ(at_once(ask.width, ask.height, small.budgets.derived), 1u);
+    small.budgets.derived = std::uint64_t(ask.width) * ask.height * 144;
+    while (at_once(ask.width, ask.height, small.budgets.derived) == 0) small.budgets.derived += small.budgets.derived / 32;
     PLD_GPU_OPEN(dev, small);
     Frames engine(*dev, workers);
     engine.on_sums = [&](loop::JobId job, U at) {
-      if (job == 1 && at == 2) engine.engine().cancel(1);
+      if (job == 1 && at == 3) engine.engine().cancel(1);
     };
     engine.begin(1, {two[0]}, ask, made), engine.end(1, made);
     EXPECT_NE(made.failure, "");
     made = engine.draw(2, two, ask);
     EXPECT_EQ(made.bytes, want) << "with room for two sums";
-    EXPECT_LE(engine.sums(2), 2 * each - parts[0]) << "it did not go on from where it was";
+    EXPECT_LE(engine.sums(2), each[0] + each[1] - 2) << "it did not go on from where it was";
     EXPECT_TRUE(tk::noErrors(*dev));
   }
   // Whatever the memory held before.
@@ -319,8 +334,55 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
   }
 }
 
+// A picture says by how much it may be off, and is off by about that much: held against one of far more samples, place by place.
+TEST(TracedFrames, APictureIsOffByWhatItSays) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  const auto scene = Film().room();
+  ASSERT_TRUE(scene);
+  Frames engine(*dev, std::make_shared<source::SceneWorkers>(scene));
+  FramesAsk ask;
+  ask.enough = {4, 0}, ask.steps = 2;
+  Pixels seen;
+  seen.keep(ask);
+  const auto made = engine.draw(1, {3}, ask);
+  ASSERT_EQ(made.failure, "");
+  ASSERT_EQ(made.states.size(), 1u);
+  const State says = made.states[0];
+  EXPECT_LE(says.worst, 4);
+  const std::vector<std::uint8_t> picture = seen.bytes;
+  ask.enough = {.4f, 0};
+  const auto exact = engine.draw(2, {3}, ask);
+  ASSERT_EQ(exact.failure, "");
+  ASSERT_EQ(picture.size(), seen.bytes.size());
+  double all = 0;
+  U places = 0, beyond = 0;
+  for (U y = 0; y < ask.height; y += 8)
+    for (U x = 0; x < ask.width; x += 8) {
+      double sum = 0;
+      U n = 0;
+      for (U j = y; j < std::min(y + 8, ask.height); ++j)
+        for (U i = x; i < std::min(x + 8, ask.width); ++i, ++n) {
+          const std::size_t at = 4 * (std::size_t(j) * ask.width + i);
+          double by = 0;
+          for (const auto& [c, part] : {std::pair{0, .2126}, std::pair{1, .7152}, std::pair{2, .0722}}) by += part * (picture[at + c] - double(seen.bytes[at + c]));
+          sum += by * by;
+        }
+      const double off = sum / n;
+      all += off, ++places, beyond += off > 1.25 * 1.25 * 16;
+    }
+  const double whole = std::sqrt(all / says.places);
+  std::printf("[traced] %.1f samples a pixel: it says %.2f at worst and %.2f in all, and is off by %.2f in all, by more than 5 at %u of %u places; the exact one had %.0f samples\n",
+              says.samples, says.worst, says.whole, whole, beyond, places, exact.states.at(0).samples);
+  EXPECT_NEAR(whole / says.whole, 1, .25);
+  EXPECT_LE(beyond, places / 200);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A white thing gives back all that comes to it, what it doesn't mirror it scatters, and that is the same from every side however
-// often it goes from one to another, or through its walls where they are sheets: the light of the sky, which the look's page (2026-12-25-c4-film-look.md) makes these codes of.
+// often it goes from one to another, and by whichever ways it is looked for, or through its walls where they are sheets: the light of the sky, which the look's page (2026-12-25-c4-film-look.md) makes these codes of.
 TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
@@ -328,11 +390,12 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   constexpr std::array<double, 3> kSky{120.81, 144.03, 161.44};  // tests/reference/film_look.py, of (.2, .3, .4) at EV100 0
-  for (const auto [many, sheets] : {std::pair{false, false}, {true, false}, {true, true}}) {
-    const auto scene = Film().even(many, sheets);
+  for (const Film::Even what : {Film::Even::One, Film::Even::Many, Film::Even::Sheets, Film::Even::Room}) {
+    const auto scene = Film().even(what);
     ASSERT_TRUE(scene);
     FramesAsk ask;
-    ask.width = 160, ask.height = 90, ask.samples = 1024;
+    ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
+    if (what == Film::Even::Room) ask.width = 320, ask.height = 180, ask.enough = {0, 4096};
     Pixels seen;
     seen.keep(ask);
     const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
@@ -346,12 +409,14 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
         sum[c] += v, least[c] = std::min(least[c], v), most[c] = std::max(most[c], v);
       }
     const double pixels = ask.width * ask.height;
-    std::printf("[traced] %s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", sheets ? "seven of paper" : many ? "seven" : "one", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
+    std::printf("[traced] %s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : what == Film::Even::Sheets ? "seven of paper" : "a room", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
                 sum[2] / pixels, least[2], most[2]);
     for (int c = 0; c < 3; ++c) {
       const double mean = sum[c] / pixels;
-      EXPECT_NEAR(mean, kSky[c], .25) << "channel " << c;  // light off by one in two hundred
-      EXPECT_LE(most[c] - least[c], many ? 12 : 6) << "channel " << c;
+      // Light off by one in two hundred; in the room by one in a hundred: after so few samples it lacks what few paths bring, half of that since
+      // places that seem to be good enough, as they have met none of it, get fewer samples.
+      EXPECT_NEAR(mean, kSky[c], what == Film::Even::Room ? .6 : .25) << "channel " << c;
+      EXPECT_LE(most[c] - least[c], what == Film::Even::One ? 6 : what == Film::Even::Many ? 12 : 48) << "channel " << c;  // a path in the room goes twenty times from wall to wall
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -365,7 +430,7 @@ TEST(TracedFrames, ALampIsForSomeThingsAlone) {
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   FramesAsk ask;
-  ask.width = 160, ask.height = 90, ask.samples = 256;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 256};
   Pixels seen;
   seen.keep(ask);
   const auto draw = [&](const std::shared_ptr<const scene::OpenedScene>& scene) {
@@ -409,7 +474,7 @@ TEST(TracedFrames, EachPartOfALightHasItsOwnShare) {
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   FramesAsk ask;
-  ask.width = 160, ask.height = 90, ask.samples = 1024;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
   Pixels seen;
   seen.keep(ask);
   for (const bool sky : {false, true}) {
@@ -447,7 +512,7 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   const auto workers = std::make_shared<source::SceneWorkers>(scene);
   for (const U steps : {2u, 3u, 5u}) {
     FramesAsk ask;
-    ask.width = 160, ask.height = 90, ask.samples = 1024, ask.steps = steps;
+    ask.width = 160, ask.height = 90, ask.enough = {0, 1024}, ask.steps = steps;
     Pixels seen;
     seen.keep(ask);
     const auto made = make_frames(*dev, workers, {0}, ask);
@@ -475,7 +540,7 @@ TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   FramesAsk ask;
-  ask.width = 160, ask.height = 90, ask.samples = 256;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 256};
   Pixels seen;
   seen.keep(ask);
   std::array<std::vector<std::uint8_t>, 2> pictures;

@@ -176,6 +176,45 @@ TEST_F(Edges, AreAsExactAsManySamples) {
   EXPECT_EQ(worse, 0u);
 }
 
+// The same of surfaces whose triangles are cut by the picture: round ones, closed the one way round, and thin ones, narrower than a pixel.
+// What is beside a triangle lies in another patch every sixteen cells.
+TEST_F(Edges, AreAsExactWhereTrianglesAreByThePicture) {
+  Things t;
+  t.eye();
+  const double px = 9. * 2 * std::tan(.5 * 50 * M_PI / 180) / kHeight;
+  t.sheet({-12, -8, -1}, {24, 0, 0}, {0, 16, 0}, {.9, .88, .8});
+  const auto n = [&](double x) { return t.b.constant(x); };
+  // Its sides are straight lines and its ends out of the picture, which is so the same from few triangles as from many: u starts where the
+  // eye sees one of the two sides. They lie on borders of patches, or on lines of cells within one.
+  const auto cone = [&](Three at, double lean, double length, double from, double to, U patches, bool within, Three color) {
+    const double start = std::atan((at[1] * std::cos(lean) - at[0] * std::sin(lean)) / (9 - at[2])) + (within ? M_PI / 2 : 0);
+    const auto u = t.b.param(0), v = t.b.param(1);
+    const auto r = n((from + to) / 2) + n((to - from) / 2) * v, side = r * cos(u);
+    S::ParametricSurfaceT p;
+    p.x = (n(at[0]) + n(length * std::cos(lean)) * v - n(std::sin(lean)) * side).id, p.y = (n(at[1]) + n(length * std::sin(lean)) * v + n(std::cos(lean)) * side).id, p.z = (n(at[2]) + r * sin(u)).id;
+    p.u_min = start, p.u_max = start + 2 * M_PI, p.v_min = -1, p.v_max = 1, p.u_samples = p.v_samples = 129, p.u_patches = patches, p.v_patches = 1;
+    S::SurfaceT s;
+    s.source.Set(std::move(p));
+    s.double_sided = true;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    t.base(t.add(std::move(k), 0, "Surface", S::Embedding::Inherit, t.domain), P::BaseColor, constant({color[0], color[1], color[2]}));
+  };
+  cone({-4.4, 0, 0}, 1.3, 7, .5, 1.1, 2, false, {.1, .12, .3});
+  cone({-1.6, 0, 0}, 1.75, 7, .7, .2, 1, false, {.7, .1, .2});
+  cone({0, 2, 2}, .08, 9, .3, .5, 2, true, {.1, .4, .2});
+  cone({0, -2, 2}, -.06, 9, .45, .25, 1, true, {.5, .3, .1});
+  for (int k = 0; k < 8; ++k) cone({1.2 + .7 * k, 0, .1 * k}, 1.5 - .02 * k, 6, (.2 + .25 * k) * px, (.2 + .25 * k) * px, 1 + k % 2, k % 4 > 1, {.1, .3 + .1 * k, .2});
+  t.t().root = t.frames(1);
+  const auto scene = t.open();
+  ASSERT_TRUE(scene);
+  std::vector<Error> got;
+  ASSERT_NO_FATAL_FAILURE(errors(scene, got));
+  if (IsSkipped()) return;
+  EXPECT_LT(got[1].rms, .4 * got[0].rms);
+  EXPECT_LT(got[2].rms, .33 * got[0].rms);
+}
+
 // A round thing whose triangles are each of one of many meshes, as one is that has a mesh for each of its colours: at its rim a pixel's
 // samples miss most of the pieces, and none leads to another. Then the pixels are about what the samples made of them, and what lies behind
 // doesn't show through.
@@ -319,6 +358,7 @@ TEST_F(Edges, ACardTakesNoLightFromWhatItHides) {
     ASSERT_TRUE(scene);
     std::vector<Picture> now;
     ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth, .height = kHeight, .edges = contrast, .pictures = true}, {0}, now, true));
+    if (IsSkipped()) return;
     out = std::move(now[0]);
     keep(out, (with ? "card." : "none.") + edge_group(contrast));
   };

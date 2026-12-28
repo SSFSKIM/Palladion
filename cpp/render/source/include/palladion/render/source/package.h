@@ -75,6 +75,8 @@ Brought join(std::span<const Brought> all);
 // `size`: the picture's, where engine.shutter may draw it: then a frame that it draws, and one whose 3D stands still, are
 // described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
 // needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
+// `height`: the picture's, by which a surface that asks for it is cut into triangles no smaller than `cell` pixels
+// (render/patches); 0: it keeps an even grid.
 // `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there.
 // `cards`: the preset has what reads cards as pictures, so a card says whether it stands still (scene::Card::still).
 enum class Kept : std::uint8_t {
@@ -89,6 +91,8 @@ struct Blur {
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
   bool middle = false;
+  std::uint32_t height = 0;
+  double cell = 4;
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
   bool all_light = false;  // scene::WorkerOptions'
@@ -122,6 +126,7 @@ class Describer {
   // Null where the frame has to be described at every step.
   std::shared_ptr<const scene::FrameDescription> at_two(std::int64_t frame, const Blur&);
   std::shared_ptr<const scene::FrameDescription> blurred(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  std::shared_ptr<const scene::FrameDescription> cut(std::shared_ptr<const scene::FrameDescription>, const Blur&, std::int64_t frame) const;
   bool keeps(const Blur& b) const { return b.kept == Kept::All || (b.kept == Kept::Worlds && scene_->has_world()); }
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
@@ -187,6 +192,9 @@ class InSteps final {
   void add(const std::string& why, std::size_t steps, const std::string& frame);
   // The views of a scene that may hold more than an sRGB screen shows, in a video that goes brighter than its white.
   void white(const scene::OpenedScene& scene);
+  // The things of a frame that traced::held names, and the scene that they are of.
+  void held(std::span<const std::uint32_t> entities);
+  void scene(std::shared_ptr<const scene::OpenedScene>);
   // A warning for each reason and each such view, once.
   void tell(ir::Diagnostics&);
 
@@ -197,11 +205,15 @@ class InSteps final {
   };
   void add(const std::string& why, std::size_t steps, const std::string& shot, const std::string& frame);
   void white(const scene::OpenedScene& scene, const std::string& shot);
+  void held(std::span<const std::uint32_t> entities, const std::string& shot);
+  void scene(std::shared_ptr<const scene::OpenedScene>, const std::string& shot);
   const std::shared_ptr<InSteps> of_;
   const std::string shot_;
   std::mutex mutex_;
   std::map<std::string, Frames> why_;
   std::map<std::tuple<std::string, std::string, std::uint32_t, std::uint64_t>, std::string> white_;  // shot, file, line and entity: the node's name
+  std::set<std::pair<std::string, std::uint32_t>> held_;  // by shot
+  std::map<std::string, std::shared_ptr<const scene::OpenedScene>> scenes_;
 };
 
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
@@ -226,7 +238,7 @@ class FrameMaker final {
       regions::ResourceFn resources, const Brought& brought, bool alone = false, std::uint32_t beside = 1) const;
 
   // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
-  void tell_white(const scene::OpenedScene& scene) const;
+  void tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const;
   // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null where frames_beside has none.
   std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const;
 
@@ -234,8 +246,8 @@ class FrameMaker final {
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
   // How a frame that it makes is described.
   Blur blur() const {
-    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.samples);
-    if (roots_.samples) out.all_light = true, out.beside = false;
+    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.sums);
+    if (roots_.sums) out.all_light = true, out.beside = false;
     return out;
   }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }

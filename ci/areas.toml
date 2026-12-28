@@ -52,6 +52,7 @@ mac-hosted = ["exact", "exact-reads"]
 "examples/tools/replay_check.py" = ["replay", "xbackend-carrier", "examples-xbackend", "encode-check", "unit"]
 "examples/tools/examples_xbackend.py" = ["examples-xbackend", "unit"]
 "examples/tools/encode_check.py" = ["encode-check", "unit"]
+"examples/tools/reference_check.py" = ["c9-geometry", "c9-geometry-loop", "c9-geometry-xbackend", "reference", "frame-xbackend", "unit", "unit-sanitize"]
 "films/check.py" = ["films", "unit@linux"]
 "tests/reference/portability/portability.py" = ["portability-order", "unit@linux"]
 "cpp/daemon/lint/tests/corpus.py" = ["lint-corpus", "unit"]
@@ -61,6 +62,16 @@ mac-hosted = ["exact", "exact-reads"]
 "tests/reference/paint/" = ["unit", "unit-sanitize"]
 "tests/reference/paint/tools/pld_exact_flat.cpp" = ["unit", "unit-sanitize", "first-pictures"]
 "tests/reference/standard/" = ["unit"]
+# Metal's backend, which no Linux build has: all that a Mac runs, and what takes a Mac's artifacts.
+"cpp/gpu/metal/" = [
+  "c3-sdk@mac", "c9-geometry-loop@mac", "c9-geometry-xbackend@cross", "c9-geometry@mac", "card-coverage@mac", "card-xbackend@cross",
+  "chunk-check-present@mac", "chunk-check@mac", "encode-check@mac", "examples-xbackend@cross", "examples@mac", "expr-gpu@mac",
+  "film-check@mac", "films@mac", "first-pictures@mac", "footage-check@mac", "frame-xbackend@cross", "gate-blobs-selftest@mac",
+  "gpu-smoke@mac", "loop-check@mac", "loop-closedform-xbackend@cross", "loop-closedform@mac", "master-check@mac", "materializer-engine@mac",
+  "materializer@mac", "output-check@mac", "pipelines@mac", "portability-order@mac", "reference@mac", "replay@mac", "rhi-battery@mac", "rhi-xbackend@cross",
+  "scene-values@cross", "tier0-gpu@mac", "tier0-strip-hashes@mac", "tier0-strip-identity@cross", "tier0-xbackend@cross",
+  "typeset-corpus-tex-identity@cross", "typeset-corpus@mac", "unit-sanitize@mac", "unit@linux", "unit@mac", "worker-check@mac",
+  "xbackend-carrier@mac"]
 # Documents that tests read. What the guide's code gives is the same on every machine, so one role is enough.
 "docs/authoring.md" = ["unit@linux"]
 "docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/" = ["unit@linux"]
