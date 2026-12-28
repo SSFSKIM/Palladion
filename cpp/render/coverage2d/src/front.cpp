@@ -293,7 +293,7 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
 U made_room(const Sizes& s, const Upload& u) { return u.folds && s.slots[Made] > kNothingMade ? u.bounds.made : 0; }
 // How many of its tiles have room to have what is even in them joined: all, or none.
 constexpr U kMostJoined = 1u << 17;
-uint64_t joined_bytes(U tiles) { return tiles && tiles <= kMostJoined ? 4ull * (J_LISTS + uint64_t(J_LISTED + JOINED_WORDS) * tiles + uint64_t(MADE_WORDS) * J_MOST_ROUGH(tiles)) : kNothingMade; }
+uint64_t joined_bytes(U tiles) { return tiles && tiles <= kMostJoined ? 4ull * (J_LISTS + uint64_t(J_LISTED) * tiles + J_PROGRAMS(uint64_t(tiles)) + uint64_t(MADE_WORDS) * J_MOST_ROUGH(tiles)) : kNothingMade; }
 U joined_room(const Sizes& s, const Upload& u) { return u.folds && s.slots[Joined] > kNothingMade ? u.bounds.held : 0; }
 // For a node without those passes. (`folds`: one that doesn't has another slot in that place.)
 void make_nothing(const SizeContext& c, Sizes& s, bool folds) {
@@ -857,9 +857,9 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
     const U base = p.base;
     p.base &= ~(1u << 31);
     const bool flat = u.constants[C_BASE + 3];
-    const auto listed = [&](Kernel k, U args, U list) { p.tiles = at[Joined], p.list = J_LISTS + 2 * list * even, e.dispatchIndirect(c.pipelines[of(k)], &p, sizeof p, use[Joined], of_joined + 12ull * args); };
-    joins(), listed(flat ? JoinedFlat : Joined_, 0, 0), listed(flat ? JoinedComplexFlat : JoinedComplex, 2, 2);
-    as_before(), listed(flat ? FewFlat : Few, 1, 1), listed(MadeComplex, 3, 1);
+    const auto listed = [&](Kernel k, U args, U first) { p.tiles = at[Joined], p.list = J_LISTS + first * even, e.dispatchIndirect(c.pipelines[of(k)], &p, sizeof p, use[Joined], of_joined + 12ull * args); };
+    joins(), listed(flat ? JoinedFlat : Joined_, 0, 0), listed(flat ? JoinedComplexFlat : JoinedComplex, 2, 5);
+    as_before(), listed(flat ? FewFlat : Few, 1, 2), listed(MadeComplex, 3, 2);
     p.tiles = at[Cover], p.base = base;
     if (ids) {  // whose the pixels are, which nothing joined says
       p.base |= COMPOSE_NAMES;
