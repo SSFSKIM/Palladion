@@ -24,6 +24,7 @@
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/light_scene.h"
 
 namespace palladion::render::coverage2d {
 class CpuReuse;
@@ -92,12 +93,16 @@ struct Blur {
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
   bool all_light = false;  // scene::WorkerOptions'
+  bool arriving_keys = false;  // the light that comes to its places other than from their lamps is read from key instants (render/kept/arrived.h)
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
 // Whether the frame's picture is made from those at graph::kRecordOffsets too. By its description alone, since a frame that
 // is, is named by what those show as well: where one is outside the scene, by itself in its place.
 bool reads_beside(const scene::FrameDescription&, const Blur&);
+// Whether it has such light: with Blur::arriving_keys the frame is named by the key instants that tell it too
+// (scene::LightScenes::name).
+bool reads_keys(const scene::FrameDescription&, const Blur&);
 // Which those are, of frame `frame` of the scene (graph::frames_beside).
 std::array<std::int64_t, graph::kRecordOffsets.size()> frames_beside(const scene::OpenedScene&, std::int64_t frame);
 // Whether a preset's frames read kept pictures of what stands still on the overlay, wherever a scene has it; and whether it
@@ -153,9 +158,12 @@ class SceneWorkers final {
   // brought_by(scene), once.
   const Brought brought;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn = {});
+  // What its light is found from at other instants, one for all jobs under that shutter.
+  std::shared_ptr<const scene::LightScenes> lights(const eval::Shutter& shutter);
 
  private:
   const Ahead ahead_;
+  std::vector<std::pair<eval::Shutter, std::shared_ptr<const scene::LightScenes>>> lights_;
   std::mutex mutex_;
   std::vector<Describer> idle_;
 };
@@ -211,6 +219,13 @@ class InSteps final {
   std::map<std::string, std::shared_ptr<const scene::OpenedScene>> scenes_;
 };
 
+// Where a frame's place among its scene's key instants is (scene/light_keys.h).
+struct KeySource {
+  std::shared_ptr<const scene::LightScenes> scenes;
+  std::int64_t frame = 0;  // of frames that are one picture the first
+};
+class LitScenes;
+
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
 // CPU. The one way there, for a package's frames (PackageSource) and for a description that no package gave, such as a
 // closed-form fixture's (tests/closedform.cpp). Any thread.
@@ -228,9 +243,11 @@ class FrameMaker final {
   // `resources`: the content that the description names by hash. `brought`: the code of its own that it is drawn by.
   // `alone`: the job draws nothing else, so the frame makes what it reads of kept layers for itself (coverage2d/frame_parts.h).
   // `beside`: how many frames share what the device holds for this one, a view and the frame that shows it among them.
+  // `keys`: where the instants are found that its light is read from; null, or a registry without render/kept's kinds: it finds all of
+  // its light itself.
   std::shared_ptr<loop::Described> make(
       std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&, std::span<const ir::Hash> drawn)>& describe,
-      regions::ResourceFn resources, const Brought& brought, bool alone = false, std::uint32_t beside = 1) const;
+      regions::ResourceFn resources, const Brought& brought, bool alone = false, std::uint32_t beside = 1, const KeySource* keys = nullptr) const;
 
   // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
   void tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const;
@@ -246,6 +263,8 @@ class FrameMaker final {
     return out;
   }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
+  // The key instants of `frame` that it reads some of a frame's light from; none where it finds all of it in the frame.
+  std::optional<KeySource> keys_of(SceneWorkers&, std::int64_t frame) const;
 
  private:
   const std::shared_ptr<const graph::RegistrySnapshot> registry_;
@@ -268,6 +287,7 @@ class FrameMaker final {
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
   std::shared_ptr<view3d::DrawSets> draw_sets_;
   std::shared_ptr<cuts::Faced> cuts_;
+  std::shared_ptr<const LitScenes> lit_;  // the instants that its light is read from; null: none is
   std::shared_ptr<MeshSpreads> spreads_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures

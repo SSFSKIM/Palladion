@@ -669,6 +669,10 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u, out
     return comes;
 }
 
+#ifdef SENDS_ONLY
+#include "leaving.slang"
+#endif
+
 // What a neighbour needs to know of the light that a thing sends, to take it for its own.
 struct Lights {
     float3 tint;  // the thing's own colour
@@ -980,6 +984,7 @@ Kept keptOf(Heard h, float times) {
     o.off = packHalf2(sqrt(differs / max(count, 1.0)) * by, count), o.near = packHalf2(h.close / max(h.weight, 1e-9), h.sendsClose / max(h.sends, 1e-9));
     return o;
 }
+#ifndef SENDS_ONLY  // gather.slang takes what stands above: how a way is taken, and what comes along it
 groupshared uint groupRest, groupAsked;
 void begin(uint2 p) {
     if (all(p == 0u)) g.own[1] = g.own[2] = g.tiles[kLit + 1u] = g.tiles[kLit + 2u] = 1u, g.own[kPiecesGiven] = g.frame->pieces, g.own[kCellsGiven] = g.frame->cells, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
@@ -1906,3 +1911,4 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (at == 0u && groupRest != 0u) InterlockedMax(g.own[kRest], groupRest);
 }
+#endif  // SENDS_ONLY

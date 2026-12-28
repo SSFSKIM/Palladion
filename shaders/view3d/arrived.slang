@@ -18,9 +18,11 @@
 // All of it is about `axis`, the place's SMOOTH normal, in openFrame(axis): never a normal that an image leans, or neighbours could
 // not stand for each other. A way under the plane of the triangle itself is no way for light: whoever finds it bends such a
 // one up to the plane.
-//
-// The includer has half16.slang, surfaces.slang and sky/parts.slang.
 #pragma once
+#include "half16.slang"
+#include "surfaces.slang"
+#include "palladion/radiance_word.slang"
+#include "sky/parts.slang"
 
 static const uint kArrivedSide = 4u, kArrivedWays = kArrivedSide * kArrivedSide, kArrivedWords = 12u;
 static const float kArrivedGlossy = .25;
@@ -131,16 +133,6 @@ float standsFor(Arrived a, float3 apart, float3 axis, float3 other, float off) {
 //   3  the lobe's way: nine bits an axis; then seven bits of `top`, the cells' brightest number, by halves of a stop from 2^-32 up; and
 //      seven for who keeps it: which pixel of its own the place is, 1 and on, or 0: there is none
 //   4  the cells, two in a word: the square root over `top`'s, 5, 6 and 5 bits
-uint packRadiance(float3 c) {
-    c = clamp(c, 0.0, 65408.0);
-    const float top = max(max(c.r, c.g), c.b);
-    int e = top > 0.0 ? max(int(asuint(top) >> 23) - 127, -16) + 1 : -15;
-    if (uint(top * asfloat(uint(9 - e + 127) << 23) + .5) == 512u) ++e;
-    const uint3 m = uint3(c * asfloat(uint(9 - e + 127) << 23) + .5);
-    return m.x | m.y << 9 | m.z << 18 | uint(e + 15) << 27;
-}
-float3 radianceOf(uint w) { return float3(uint3(w, w >> 9, w >> 18) & 511u) * asfloat(uint(int(w >> 27) - 24 + 127) << 23); }
-
 void packArrived(Arrived a, uint pixel, out uint w[kArrivedWords]) {
     float top = 0.0;
     for (uint c = 0u; c < kArrivedWays; ++c) top = max(top, max(max(a.way[c].r, a.way[c].g), a.way[c].b));
@@ -155,6 +147,16 @@ void packArrived(Arrived a, uint pixel, out uint w[kArrivedWords]) {
     }
 }
 uint arrivedPixel(uint fourth) { return fourth >> 25; }
+// Which pixel of a cell of n x n its place is: the middle one if that has a surface that is lit, else the first of the others; by rows
+// from 1, or 0: the cell has none.
+uint arrivedPlace(DescriptorHandle<Texture2D<uint2>> k, DescriptorHandle<Texture2D<uint2>> s, uint2 size, uint n, uint2 cell) {
+    for (uint i = 0u; i <= n * n; ++i) {
+        const uint at = i == 0u ? n / 2u * n + n / 2u : i - 1u;
+        const uint2 p = cell * n + uint2(at % n, at / n);
+        if (all(p < size) && k.Load(int3(p, 0)).y >> 28 != 0u && isLit(s.Load(int3(p, 0)))) return at + 1u;
+    }
+    return 0u;
+}
 Arrived unpackArrived(uint w[kArrivedWords]) {
     Arrived o;
     o.matte = radianceOf(w[0]), o.gloss = radianceOf(w[1]);
