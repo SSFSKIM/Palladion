@@ -180,11 +180,12 @@ class _Moves:
         self.act, self.figure, self.hand, self.own, self.words, self.free = act, figure, hand, own, words, free and figure._views is None
         for whose in (figure, *(c[1][1].of.rig._itself for c in figure._said if c[0] == hand and c[1][0] == "round" and isinstance(getattr(c[1][1], "of", None), Joint))):
             whose._settle()  # and of one whose hand or wrist it has hold of, what a play before this one did
-        s, self.ways = figure.skeleton, {**act._stay, **act._ways}
+        from .hands import _Ahead
+
+        s, self.ways, self.ahead = figure.skeleton, {**act._stay, **act._ways}, _Ahead.of(act, SAYS)
         middle, part = s.parent[hand], figure._reaching(hand).get("part", (0.0, 0.0))
         stretch = [figure._said[j, "stretch"].node.read("value", 0) if (j, "stretch") in figure._said else 1.0 for j in (middle, hand)]
         self.goes = [*figure._goes_from(hand), *part, *stretch]  # as it is seen, which is how it is of one who is posed as he is seen: only his moves are looked at (`free`)
-        self.says = [(figure._said[c].node.read("value", 0).owner, w) for c, w in self.ways.items() if c in figure._said and c[1] not in SAYS]
         self.bones = s.bone(middle), s.bone(hand)
         self.rest = [0.0, 0.0]  # the angles at which the two were drawn, the lower one's to what of the hand is at places
         self.reach = self.ways.get((hand, "reach"))
@@ -194,7 +195,7 @@ class _Moves:
         return float(self.reach(np.array([t]))[0]) > .5 if self.reach is not None else self.began
 
     def _now(self, t: float) -> list:
-        return now(self.goes, "where a hand goes", instead={o: float(w(np.array([t]))[0]) for o, w in self.says}).tolist()
+        return self.ahead.now(self.goes, "where a hand goes", t).tolist()
 
     def _side(self, word: float, t: float) -> float:
         return toward(word, *self._now(t)[:4])

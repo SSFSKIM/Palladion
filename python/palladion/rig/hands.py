@@ -793,13 +793,50 @@ class _Ahead:
         instead = {read(it._value(c)): float(w(np.array([s]))[0]) for c, w in ways.items() if it._has(c)}
         for (of, hand), grip in self.grips.items():
             n = of.number(it, hand)
-            instead |= {read(of.kept[KEEP, n, i]): v for i, v in enumerate(grip)}
+            instead |= {read(of.kept[KEEP, n, i]): float(v(np.array([s]))[0]) if callable(v) else v for i, v in enumerate(grip)}
         for (hand, on), pair in it._on_held.items():
             if (of := holding.of_point(on.point)) is None:
                 continue
             how = lies.get((of, hand)) or (lies.get(of) if any(f() is it and h == hand for f, h in of.hands) else None) or of.aside_now(it, hand)
             instead |= dict(zip((read(pair, 0), read(pair, 1)), it._beside_now(of, hand, on, how, instead)))
         return _Stands(self, instead)
+
+    @classmethod
+    def of(cls, act, without=()) -> "_Ahead":
+        """The same of an act that has been worked out. `without`: controls that are left as they are at this line."""
+        ways = {c: w for c, w in {**act._stay, **act._ways}.items() if c[1] not in without}
+        it = cls(act._rig._itself, None, act._start, lambda plain: ways)
+        it.when, it.ways = act._how.get("when"), ways
+        for c, w in ways.items():
+            if c[0] == "holds" and c[1][2] == holding.GRIP and c[1][3] < 3:
+                of, n, _, i = c[1]
+                if of.hands[n - 1][0]() is it.figure:
+                    it.grips.setdefault((of, of.hands[n - 1][1]), [0.0, 0.0, 0.0, 1e12 + n])[i] = w
+        return it
+
+    when = None
+
+    def lies(self, s: float) -> dict:
+        """Where the things are at a second that its figure's hands are ever on, for each of these, by all that is known of the hands that have them in this play."""
+        out, when, it = {}, self.when, self.figure
+        for hand, of in {(hand, of) for hand, on in it._on_held if (of := holding.of_point(on.point)) is not None} if when is not None and when.play is not None else ():
+            plans = [(when.own(w.seconds(t)), w, n, where) for w, rows in of.plans.items() if w is when or when.beside(w) for n, t, where in rows]
+            for t, w, n, where in sorted(plans, key=lambda e: -e[0]):
+                f, its = of.hands[n - 1]
+                if t > s + 1e-6:
+                    continue
+                if w is when and f() is it and its == hand:  # that has it from where it was
+                    got = holding.pose([float(self.ways[c](np.array([s]))[0]) if (c := ("holds", (of, n, holding.AT, i))) in self.ways else r for i, r in enumerate(holding.REST[holding.AT])])
+                else:
+                    got = where(s if w is when else w.own(when.seconds(s)))
+                if got is not None:
+                    out[of, hand] = got
+                    break
+        return out
+
+    def now(self, values, what: str, s: float) -> np.ndarray:
+        """What values are at a second of the act."""
+        return now(values, what, instead=self.then(s, self.lies(s)).instead)
 
     def at(self, hand: str, stands: _Stands) -> tuple:
         """Where a hand then is in the scene, and how it is turned."""
