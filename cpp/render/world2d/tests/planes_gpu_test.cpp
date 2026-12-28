@@ -370,7 +370,7 @@ TEST_F(PlanesGpu, ABlurAlongOneAxisGoesAlongThatAxisOnAWall) {
                              if (tinted) t.s.base(shows, P::FillColor, kit::constant({kBlue[0], kBlue[1], kBlue[2]}));
                              const std::array<double, 2> sigma = over ? std::array{across, along} : std::array{along, across};
                              t.s.paint_with(shows, true, t.s.soft_picture(in, sigma, tinted), S::PaintUnit::User,
-                                            over ? std::array<double, 6>{0, 1, -1, 0, 0, 0} : std::array<double, 6>{1, 0, 0, 1, 0, 0});
+                                            over ? std::array<double, 6>{0, 1, -1, 0, 0, -900} : std::array<double, 6>{1, 0, 0, 1, -900, 0});
                            }});
         const Frame d = film.described();
         if (!d) throw std::runtime_error("nothing described");
@@ -381,6 +381,7 @@ TEST_F(PlanesGpu, ABlurAlongOneAxisGoesAlongThatAxisOnAWall) {
       };
       const Off o = apart(shown(false), shown(true));
       std::printf("blurred %.2f by %.2f%s: mean %.3f  99.9%% %.2f  most %.1f  contrast %.3f\n", along, across, tinted ? ", tinted" : "", o.mean, o.high, o.most, o.contrast);
+      EXPECT_GT(o.contrast, .95);  // of two that show nothing it is 0
       EXPECT_LE(o.mean, .2);
       EXPECT_LE(o.high, 4);
     }

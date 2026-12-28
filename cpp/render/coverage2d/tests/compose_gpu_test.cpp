@@ -857,7 +857,9 @@ TEST(CoverageCompose, ChunksOfAnyLengthGiveTheSameBytes) {
   Bench bench(*d, arm);
   Differences diff;
   uint64_t uneven = 0;  // works whose chunks have three lengths and more
-  for (const Input& in : made())
+  for (const Input& in : made()) {
+    // The light a room gives is cut between its probes, and one of them alone is longer than so short a dispatch.
+    bench.tuning = in.name.starts_with("forms wide") ? Tuning{{"dispatch_ns", 160'000}} : arm.tuning;
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& instance, const Pixels& got) {
       compare(in.name, got, finished(f), diff);
       for (const graph::Work& w : instance.works)
@@ -867,6 +869,7 @@ TEST(CoverageCompose, ChunksOfAnyLengthGiveTheSameBytes) {
           uneven += lengths.size() > 2;
         }
     });
+  }
   EXPECT_GT(uneven, 5u);
   EXPECT_EQ(diff.all(), 0u) << diff.first;
   EXPECT_TRUE(tk::noErrors(*d));
