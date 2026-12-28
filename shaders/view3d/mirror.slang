@@ -1196,17 +1196,18 @@ float3 placeOf(SurfaceCamera v, int2 p, float depth) {
     const float2 at = float2(p) + .5;
     return v.origin + v.ahead * depth + (v.across * at.x + v.down * at.y) * (v.perspective != 0.0 ? depth : 1.0);
 }
-// What few rays of a pixel have heard, held between what the same side's places about it have, which have shared theirs: a dot is chance.
+// What few rays of a pixel have heard, held between what the same side's places next to it have, which have shared theirs: a dot is chance.
 float4 amidst(uint2 p, Surface f, float4 heard) {
     Kept* from = g.kept + places().x * places().y;
     const SurfaceCamera v = *camera();
     const uint draw = drawOf(SHADED, f.triangle) + 1u;
     const float3 at = surfacePoint(camera(), int2(p), f);
     const float near = 4.0 * float(g.frame->grid) * surfacePixel(camera(), f);
-    float4 least = 1e9, most = -1e9;
+    float4 least[2] = { 1e9, 1e9 }, most[2] = { -1e9, -1e9 };  // of those next to it, and where there are none of those further off
     for (int y = -2; y <= 2; ++y)
         for (int x = -2; x <= 2; ++x) {
             const int2 q = int2(p / g.frame->grid) + int2(x, y);
+            const uint ring = max(abs(x), abs(y)) == 2 ? 1u : 0u;
             if (any(q < 0) || any(q >= int2(places()))) continue;
             const uint j = uint(q.y) * places().x + uint(q.x);
             const Side s = g.sides[j];
@@ -1214,9 +1215,10 @@ float4 amidst(uint2 p, Surface f, float4 heard) {
             const float3 lean = fromOctahedral(s.normal, 16) - f.normal;
             if (dot(lean, lean) > .25 || abs(dot(placeOf(v, pixelOf(q), s.depth) - at, f.normal)) > near) continue;
             const float4 has = brightOf(from[j]);
-            least = min(least, has), most = max(most, has);
+            least[ring] = min(least[ring], has), most[ring] = max(most[ring], has);
         }
-    return all(least <= most) ? clamp(heard, least, most) : heard;
+    const uint by = all(least[0] <= most[0]) ? 0u : 1u;
+    return all(least[by] <= most[by]) ? clamp(heard, least[by], most[by]) : heard;
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
