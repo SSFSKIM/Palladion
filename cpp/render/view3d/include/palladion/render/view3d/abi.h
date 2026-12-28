@@ -236,7 +236,7 @@ struct EdgeFrame {
   float apart;
   std::uint32_t look, pixels, together, tables, shades;
   float depth[2], pixel, perspective, exposure, peak;
-  std::uint32_t width, pad;
+  std::uint32_t width, thin;
 };
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {
@@ -259,6 +259,19 @@ struct Edges {
   std::uint64_t films, store, ow, s, edge, ids;
 };
 static_assert(sizeof(Edges) == 128);
+// The same of the passes that take what the samples see from a view's surfaces (kNamedForm); and of the last of them, which lends light.
+struct EdgesSeen {
+  std::uint64_t shaded, frame, rest, read, write, kept, borrows, counts, report;
+  std::uint32_t from, to;
+  std::uint64_t store, k, s, more;
+};
+static_assert(sizeof(EdgesSeen) == 112);
+struct EdgesLend {
+  std::uint64_t shaded, frame, rest, read, counts;
+  std::uint32_t from, to;
+  std::uint64_t films, store, ow, s, edge, seen_k, seen_s, seen_more;
+};
+static_assert(sizeof(EdgesLend) == 112);
 struct EdgesKeep {
   std::uint64_t frame, kept, store, ow, s, edge;
 };

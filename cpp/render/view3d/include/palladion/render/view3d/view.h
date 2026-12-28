@@ -242,9 +242,10 @@ inline constexpr char kClean[] = "engine.view3d.clean";
 void register_clean_kind(graph::Registry&);
 /// From how much on a difference counts, in OKLab times 100, where 2 can just be seen: the preset's choice, by the group that
 /// it names for the kind. The first where it names none; 2 cleans every edge there is to see, and 0 none: such a frame is
-/// better asked of the plain kinds.
-inline constexpr float kEdgeContrasts[] = {16, 8, 32, 2, 0};
-std::string edge_group(float contrast);  // "areas.16", and "samples" for 0
+/// better asked of the plain kinds. kThinEdges stands for the first, at things thinner than about two pixels alone and at what is seen between
+/// two that lie so near each other: there four samples leave gaps, and elsewhere they are only less even.
+inline constexpr float kThinEdges = 1, kEdgeContrasts[] = {16, 8, 32, 2, kThinEdges, 0};
+std::string edge_group(float contrast);  // "areas.16", "areas.thin", and "samples" for 0
 float edge_contrast(const graph::ResolvedPreset&, bool lit);  // 0 too where the class has no such kind
 /// What such a view reads beside the scene's own: a table, and which triangles lie beside each in its mesh. For FrameData's
 /// `also`, after all else in it. The second names no meshes: Residence gives it the frame's.

@@ -17,6 +17,7 @@ struct Find {
     uint2 origin, end;    // px: a multiple of eight, and where the picture or the chunk ends
     uint from, copies;    // the first triangle's number that it looks for, of the scene's own and of the copies' after them: what a
                           // sample sees before that is none
+    uint names, pad;      // 1: after a pixel's other surfaces its samples' triangles
     DescriptorHandle<Texture2DMS<uint>> ids;
     DescriptorHandle<WTexture2D<uint2>> k;
     DescriptorHandle<WTexture2D<uint2>> s;
@@ -142,9 +143,12 @@ void find(int2 p) {
 
     uint rest = 0;
     if (count > 1u) {
-        const uint words = bumpTakeGuarded(g.pool, 4u * (count - 1u));
+        const uint words = bumpTakeGuarded(g.pool, 4u * (count - 1u + g.names));
         if (bumpRefused(words)) count = 1u;  // the frame is drawn again
-        else rest = words / 4u, g.more.Store(p, rest);
+        else {
+            rest = words / 4u, g.more.Store(p, rest);
+            if (g.names != 0u) g.rest[rest + count - 1u] = uint4(id[0], id[1], id[2], id[3]);
+        }
     }
     for (uint k = 0; k < count; ++k) {
         const Found f = found[k];

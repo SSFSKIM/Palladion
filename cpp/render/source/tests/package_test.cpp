@@ -726,15 +726,15 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   p.light(0, schema::LightKind::Directional);
   const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
   EXPECT_EQ(with, "");
-  for (const char* kind : {"engine.surfaces.drawn", "engine.scene_rays", "engine.lamp_shares", view3d::kLitClean}) EXPECT_TRUE(nodes.contains(kind)) << kind;
+  for (const char* kind : {"engine.surfaces.named", "engine.scene_rays", "engine.lamp_shares", view3d::kLitClean}) EXPECT_TRUE(nodes.contains(kind)) << kind;
   EXPECT_FALSE(nodes.contains("engine.sky_light") || nodes.contains("engine.key_light") || nodes.contains("engine.surfaces.front"));
   const auto [without, unasked] = graph_of(p, gpu::DeviceClass::VulkanCore, false);
   EXPECT_EQ(without, "");
   EXPECT_FALSE(unasked.contains("engine.scene_rays") || unasked.contains("engine.lamp_shares"));
-  const auto [too, on_a_mac] = graph_of(p, gpu::DeviceClass::AppleTile, true);  // whose lit view cleans no edges yet, so its raster is of the surfaces alone
+  const auto [too, on_a_mac] = graph_of(p, gpu::DeviceClass::AppleTile, true);  // whose lit view cleans no edges yet, so nobody asks what each sample sees
   EXPECT_EQ(too, "");
   auto same = nodes;
-  same.erase(view3d::kLitClean), same.insert(view3d::kLit), same.erase("engine.surfaces.drawn"), same.insert("engine.surfaces");
+  same.erase(view3d::kLitClean), same.insert(view3d::kLit), same.erase("engine.surfaces.named"), same.insert("engine.surfaces");
   EXPECT_EQ(on_a_mac, same);
   const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
   EXPECT_EQ(mac, "");

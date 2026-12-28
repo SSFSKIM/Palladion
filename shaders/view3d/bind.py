@@ -465,11 +465,14 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("sample_layout", pattern + "".join(f"static const uint2 kPlaceQuarter{q} = uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u);\n" for q, m in enumerate(quarters)) + "".join(
         f"static const uint2 kPlace{axis}[7] = {{{', '.join(f'uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u)' for m in (sum(1 << k for k in range(64) if at[k] >> b & 1) for b in range(7)))}}};  // whose position there has bit b\n"
         for axis, at in (("X", xs), ("Y", ys))) + f"static const uint kPlaceAt[64] = {{{', '.join(f'{alone[c]}u' for c in range(64))}}};  // the place in each of a pixel's 64 squares, row after row\n")
-    for name in ("pick", "lend", "keep"):
+    for name in ("pick", "find", "keep"):
         emit(f"edges_{name}", (here / f"edges_{name}.slang").read_text())
     emit("edges_lend_shades", "#define EDGES_SHADES\n" + (here / "edges_lend.slang").read_text())
+    emit("edges_lend_seen", "#define EDGES_SEEN\n#define EDGES_LENDS\n" + (here / "edges_lend.slang").read_text())
+    emit("edges_find_seen", "#define EDGES_SEEN\n" + (here / "edges_find.slang").read_text())
     for name, crowded in (("each", ""), ("crowded", "#define EDGES_CROWDED\n")):
         emit(f"edges_{name}", crowded + (here / "edges_pixel.slang").read_text())
+        emit(f"edges_{name}_seen", "#define EDGES_SEEN\n" + crowded + (here / "edges_pixel.slang").read_text())
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)

@@ -409,9 +409,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
         v3[k] = b.add(kind, drawn_by, {surfaces, cards, bodies(what[2].u)});
         continue;
       }
-      // What lies over the opaque things is held against their raster, and an edge is cleaned from it.
+      // What lies over the opaque things is held against their raster, and an edge is cleaned by what each of its samples sees.
       const bool over = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
-      const NodeRef seen = b.add(over || clean ? "engine.surfaces.drawn" : "engine.surfaces", what, {surfaces});
+      const NodeRef seen = b.add(over ? "engine.surfaces.drawn" : clean ? "engine.surfaces.named" : "engine.surfaces", what, {surfaces});
       const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
       auto [shares, around] = arriving(seen, step, lamps_alone);
       std::array<std::vector<Input>, 3> front;

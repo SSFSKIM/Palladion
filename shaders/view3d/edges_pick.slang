@@ -27,6 +27,27 @@ void keepGap(uint edge, float3 gap) {
     w[0] = with.x, w[4] = with.y, w[8] = with.z, w[12] = with.w;
 }
 
+// Whether one of a pixel's samples shows what none of the pixels round it shows as a whole: a thing thinner than about two pixels, or what is
+// seen between two others. Alike are two lights that differ by less of the pixel's own range than one more sample of another thing makes.
+static const float kWhole = 0.2;
+bool thin(int2 p, uint edge) {
+    float3 its[4], low = 1e9, high = -1e9;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        const Parts a = partsOfWords(recordWords(edge, s));
+        its[s] = a.ow.rgb + a.s.rgb, low = min(low, its[s]), high = max(high, its[s]);
+    }
+    const float3 range = high - low;
+    const float most = kWhole * max(max(range.x, range.y), range.z);
+    uint alone = 15u;
+    [ForceUnroll] for (int k = 0; k < 9; ++k) {
+        if (k == 4) continue;
+        const int3 q = int3(inView(p + int2(k % 3 - 1, k / 3 - 1)), 0);
+        const float3 round = g.ow.Load(q).rgb + g.s.Load(q).rgb;
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) if (all(abs(its[s] - round) <= most)) alone &= ~(1u << s);
+    }
+    return alone != 0u;
+}
+
 // A pixel whose samples differ at all has a record of them. Those that ask for the look, at each of their places and as one light, are few
 // in a tile, and near each other: the group's threads share out what they ask, so many at a time.
 static const uint kRound = 64u;
@@ -78,7 +99,7 @@ void apart(uint lane, int2 p, uint edge) {
         }
         GroupMemoryBarrierWithGroupSync();
     }
-    if (apart && distance(lo, hi) > g.frame->apart) {
+    if (apart && distance(lo, hi) > g.frame->apart && (g.frame->thin == 0u || thin(p, edge))) {
         const uint bit = 8u * (uint(p.y) & 7u) + (uint(p.x) & 7u);
         uint* tile = (uint*)(g.tiles + (uint(p.y) >> 3u) * tilesOf().x + (uint(p.x) >> 3u));
         InterlockedOr(tile[bit >> 5u], 1u << (bit & 31u));
@@ -121,31 +142,4 @@ void csOpen(uint3 t : SV_DispatchThreadID) {
     const uint2 most = ~0x80808080u, least = ~0x01010101u;  // all but the last pixel of each row, and all but the first
     const uint2 open = column[1] | (column[1] & most) << 1u | (column[1] & least) >> 1u | (column[0] & ~most) >> 7u | (column[2] & ~least) << 7u;
     if (any(open != 0u)) ((EdgeTile*)(g.write + 1))[listed(g.write, 1u, 1u)] = {t.x, 0u, open};
-}
-// Of those pixels the ones whose samples and the nearest round them see more than one triangle: a tile's lie together in the list.
-groupshared uint groupMore[2], groupFrom;
-static const uint kEach = 32u;  // csEach's threads
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csPick(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    const uint entry = gid.y * kEdgeRow + gid.x;
-    EdgeTile tile = {};
-    if (entry < g.read->count) tile = ((EdgeTile*)(g.read + 1))[entry];
-    const int2 p = cornerOf(tile.tile) + int2(lane & 7u, lane >> 3u);
-    if (lane < 2u) groupMore[lane] = 0u;
-    GroupMemoryBarrierWithGroupSync();
-    if (has2(tile.open, lane) && has(p)) {
-        uint id[16];
-        [ForceUnroll] for (uint k = 0; k < 16; ++k) id[k] = has(p + kNear[k].xy) ? loadMS(g.ids, p + kNear[k].xy, kNear[k].z) : ~0u;
-        bool more = false;
-        [ForceUnroll] for (uint k = 1; k < 16; ++k) more = more || (id[k] != id[0] && id[k] != ~0u);
-        if (more) InterlockedOr(groupMore[lane >> 5u], 1u << (lane & 31u));
-    }
-    GroupMemoryBarrierWithGroupSync();
-    const uint2 more = uint2(groupMore[0], groupMore[1]);
-    if (all(more == 0u)) return;
-    if (lane == 0u) groupFrom = listed(g.write, count2(more), kEach);
-    GroupMemoryBarrierWithGroupSync();
-    const uint to = groupFrom + rank2(more, lane);
-    if (has2(more, lane) && to < g.frame->pixels) pixelsOf(g.write)[to] = uint(p.x) | uint(p.y) << 16u;
 }

@@ -32,13 +32,20 @@ inline constexpr char kSurfaces[] = "engine.surfaces";
 inline constexpr char kSurfacesForm[] = "surfaces.v1";
 enum SurfacesComponent : std::uint32_t { SurfacesK, SurfacesS, SurfacesMore, SurfacesRest, SurfacesMoved };
 
+/// The same nodes for who needs every sample's own triangle, not one for each surface (the edges of a sharp picture, edge_step.h), kept from
+/// frame to frame as those are: where a pixel has more than one surface, one more record of `rest` follows them, whose words are the four
+/// samples' triangles, 0 for none. For who reads surfaces alone it is kSurfacesForm.
+inline constexpr char kNamedSurfaces[] = "engine.surfaces.named", kNamedForm[] = "surfaces.named.v1";
+
 /// The same nodes, which give their raster too, for engine.lit3d where something transparent lies over the view: what is
 /// drawn there is held against the opaque things' depth, and nobody draws them again. For who reads surfaces alone it is
-/// kSurfacesForm, whose components come first. Never kept for another frame: the raster is as large as four pictures.
+/// kNamedForm, whose components come first. Never kept for another frame: the raster is as large as four pictures.
 /// ids    R32Uint at 4 samples       the triangle that a sample sees (ids.slang), 0 for none
 /// depth  Depth32Float at 4 samples  its depth, reversed
 inline constexpr char kDrawnSurfaces[] = "engine.surfaces.drawn", kDrawnForm[] = "surfaces.drawn.v1";
 enum DrawnComponent : std::uint32_t { DrawnIds = SurfacesMoved + 1, DrawnDepth };
+/// All that is kSurfacesForm for who reads surfaces alone.
+inline std::vector<std::string> surfaces_forms() { return {kSurfacesForm, kNamedForm, kDrawnForm}; }
 
 // surfaces.slang's.
 struct Surfaces {

@@ -229,12 +229,12 @@ Whose whose(int2 p, inout Laid a, Own own) {
     }
     if (best == 0u) return to;
     if (any(none != 0u)) {
+        int2 at[9];
+        [ForceUnroll] for (int q = 0; q < 9; ++q) at[q] = inView(p + int2(q % 3 - 1, q / 3 - 1));
+        uint id[36];
+        seenAt<9>(at, id);
         bool sky = false;
-        [ForceUnroll] for (int y = -1; y < 2; ++y) [ForceUnroll] for (int x = -1; x < 2; ++x) {
-            uint id[4];
-            seenAt(inView(p + int2(x, y)), id);
-            sky = sky || any(uint4(id[0], id[1], id[2], id[3]) == 0u);
-        }
+        [ForceUnroll] for (uint k = 0; k < 36; ++k) sky = sky || id[k] == 0u;
         if (sky) to.behind = none;
         else [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == big) a.e[j].places |= none;
     }
@@ -317,7 +317,7 @@ void csEach(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         const uint where = pixelsOf(g.read)[entry];
         p = int2(where & 0xffffu, where >> 16u);
         uint ids[16];
-        [ForceUnroll] for (uint k = 0; k < 16; ++k) ids[k] = loadMS(g.ids, inView(p + kNear[k].xy), kNear[k].z);
+        seenNear(p, ids);
         const uint first[4] = { ids[0], ids[1], ids[2], ids[3] };
         own = ownOf(first);
         uint n = 0u;
@@ -440,7 +440,7 @@ void csCrowded(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane < 2u) groupBeside[lane] = 0u;
     if (lane < 4u) groupDepths[lane] = 0.0;
     if (lane == 0u) groupCount = 0u, groupLasts = 0u, groupLeave = 0u;
-    const uint near = lane & 15u, id = loadMS(g.ids, inView(p + kNear[near].xy), kNear[near].z);
+    const uint near = lane & 15u, id = seenBy(inView(p + kNear[near].xy), uint(kNear[near].z));
     if (lane < 16u) groupIds[lane] = id;
     GroupMemoryBarrierWithGroupSync();
     if (lane < 16u && id != 0u) name(id, kFront | kBack);

@@ -209,7 +209,7 @@ void add_kind(Registry& r) {
   i.kind = kind, i.id = "clouds", i.classes = {gpu::DeviceClass::VulkanCore};
   if (!Many) i.classes.push_back(gpu::DeviceClass::AppleTile);  // as many.cpp's product
   const auto classes = i.classes;
-  i.forms = {form, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {form}, {view3d::kCloudShadeForm}}};
+  i.forms = {form, "", {view3d::surfaces_forms(), {form}, {view3d::kCloudShadeForm}}};
   i.exec.modules = {shaders::clouds()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{shaders::clouds(), Many ? "csCloudsMany" : "csClouds", Many ? "many_lamps.clouds" : "shadows.clouds"}};
   i.exec.plan = plan<Many>, i.exec.sizes = sizes<Many>, i.exec.cpu = cpu<Many>, i.exec.record = record<Many>, i.exec.judge = judge<Many>;

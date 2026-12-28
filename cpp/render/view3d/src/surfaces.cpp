@@ -27,13 +27,15 @@ using enum gpu::Access;
 struct Find {
   Bytes shaded, pool, rest, left;
   U origin[2], end[2];
-  U from, copies;
+  U from, copies, names, pad;
   Bytes ids, k, s, more;
 };
 static_assert(sizeof(Find) == shaders::push::find_surfaces::g::size && sizeof(Find) <= gpu::kPushBytes);
 constexpr U kRecordWords = 4;
 
-enum class Of { View, Drawn, Front, Under };  // which surfaces: engine.surfaces', the same with their raster, engine.surfaces.front's, engine.surfaces.under's
+enum class Of { View, Named, Drawn, Front, Under };  // which surfaces: engine.surfaces', the same with each sample's triangle, with their raster too, engine.surfaces.front's, engine.surfaces.under's
+constexpr bool names(Of of) { return of == Of::Named || of == Of::Drawn; }
+constexpr U records(Of of) { return names(of) ? 4 : 3; }  // of `rest`, that a pixel may take
 enum Slot : U { Initial = id_step::kSlots, Pool, Report, Left };
 constexpr U kOpen = 1, kNear = 2;  // a wide view's ports after engine.view3d's
 template <class N>
@@ -98,10 +100,10 @@ bool glass_of(const Context& c) { return c.nodes.front()->params.back().u != 0; 
 template <class Context>
 ChunkRange front_of(const Context& c) { return data_of(c.frame).front(glass_of(c)); }
 
-// The records of the pixels' other surfaces: three a pixel at most.
-Bytes rest_records(const SizeContext& c) {
+// The records of the pixels' other surfaces.
+Bytes rest_records(const SizeContext& c, Of of) {
   const Bytes pixels = Bytes(c.width) * c.height;
-  return std::min(3 * pixels, c.learned[0].value_or(first_rest(pixels)));
+  return std::min(records(of) * pixels, c.learned[0].value_or(first_rest(pixels)));
 }
 
 Sizes sizes(const SizeContext& c, Of of, const FormulaHits* formulas) {
@@ -117,9 +119,9 @@ Sizes sizes(const SizeContext& c, Of of, const FormulaHits* formulas) {
   }
   s.counts.push_back({"rows", c.height, 1});
   if (moves(*c.nodes.front(), formulas)) formulas->sizes(c, s, FormulaSlots);
-  if (rest_records(c) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * 3 * kRecordWords) / kRecordWords)
+  if (rest_records(c, of) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * records(of) * kRecordWords) / kRecordWords)
     s.error = "a view's surfaces exceed guarded pool addressing";
-  if (c.slot_bytes_limit && rest_records(c) * kRecordWords * 4 > c.slot_bytes_limit)
+  if (c.slot_bytes_limit && rest_records(c, of) * kRecordWords * 4 > c.slot_bytes_limit)
     s.error = "a view's surfaces need banding: a slot exceeds the contiguous byte limit";
   return s;
 }
@@ -162,7 +164,7 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
   const bool left = c.template_index == FindLeft;
   const bool whole = left && !c.tmpl.cut;  // by one indirect dispatch
   const U begin = whole ? 0 : U(c.chunk.begin), end = whole ? c.height : U(c.chunk.end), pool = c.uses.back()[0];
-  if (left) e->bump({pool, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
+  if (left) e->bump({pool, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), records(of) * kRecordWords, 0, gpu::BumpForm::Guarded});
   U from = 1;  // the first number that it looks for
   U copies = 1;  // and of the copies' numbers
   if (of == Of::Front) {
@@ -172,7 +174,7 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
     using Kind = DrawList::Copied::Kind;
     copies = f.front_copies(glass_of(c)) ? ((f.chunk_count() + Copies::of_frame(c.frame, f).head.first_chunk[U(glass_of(c) ? Kind::Glass : Kind::Fading)]) << bits) + 1 : UINT32_MAX;
   }
-  const Find push{e->address(c.uses[kFound + 4][0]), left ? e->address(pool) : 0, e->address(out(SurfacesRest)), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, copies,
+  const Find push{e->address(c.uses[kFound + 4][0]), left ? e->address(pool) : 0, e->address(out(SurfacesRest)), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, copies, names(of), 0,
                   e->handle(c.uses[0][0]), e->handle(out(SurfacesK)), e->handle(out(SurfacesS)), e->handle(out(SurfacesMore))};
   if (whole) e->dispatchIndirect(c.pipelines[own - 1], &push, sizeof push, c.uses[1][0], 0);
   else if (left) e->dispatch(c.pipelines[own - 1], &push, sizeof push, (c.width + 63) / 64, end - begin);
@@ -267,6 +269,8 @@ void register_surfaces_kind(Registry& r) {
     c.samples = 4;
     found.components.push_back(std::move(c));
   };
+  found.id = kNamedForm;
+  require(r.add_form(found, &error));
   found.id = kDrawnForm;
   target("ids", gpu::Format::R32Uint, gpu::kTexColorTarget), target("depth", gpu::Format::Depth32Float, gpu::kTexDepthTarget);
   require(r.add_form(std::move(found), &error));
@@ -278,6 +282,7 @@ void register_surfaces_kind(Registry& r) {
   require(r.add_form({kShutterForm, {words("tiles", 4), cleared("near", gpu::Format::RG32Uint), cleared("motion", gpu::Format::RG16Float), cleared("glass", gpu::Format::RG16Float),
                                      words("lists", 40), words("kinds", 4), words("queue", 4)}, "", false}, &error));
   add_kind(r, kSurfaces, Grid::frame(), Reuse::Shared);
+  add_kind(r, kNamedSurfaces, Grid::frame(), Reuse::Shared);
   add_kind(r, kDrawnSurfaces, Grid::frame(), Reuse::Frame);
   add_kind(r, kWideSurfaces, Grid::frame(), Reuse::Frame, true);
   add_kind(r, kWideDrawnSurfaces, Grid::frame(), Reuse::Frame, true);
@@ -303,7 +308,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {of == Of::Drawn ? kDrawnForm : kSurfacesForm, "", {surface_forms()}};
+  i.forms = {of == Of::Drawn ? kDrawnForm : of == Of::Named ? kNamedForm : kSurfacesForm, "", {surface_forms()}};
   auto& x = i.exec;
   x.modules = {shaders::addresses(), shaders::view_ids(), shaders::find_surfaces()};
   x.pipelines = {id_step::addresses_pipeline(), id_step::pipeline("surfaces.view"),
@@ -329,7 +334,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
     for (auto& p : formulas->pipelines()) x.pipelines.push_back(std::move(p));
   }
   x.outputs = [of, formulas](const SizeContext& c) {
-    return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16, moves(*c.nodes.front(), formulas.get()) ? formulas->moved_bytes(c, rest_records(c)) : sizeof(U)}};
+    return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c, of) * 16, moves(*c.nodes.front(), formulas.get()) ? formulas->moved_bytes(c, rest_records(c, of)) : sizeof(U)}};
   };
   x.sizes = [of, formulas](const SizeContext& c) { return sizes(c, of, formulas.get()); };
   x.cpu = [of, formulas](const CpuContext& c) { upload(c, of, formulas.get()); };
@@ -344,7 +349,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
 }  // namespace
 
 void register_surfaces(Registry& r) {
-  implement(r, kSurfaces), implement(r, kDrawnSurfaces, Of::Drawn), implement(r, kWideSurfaces, Of::View, true), implement(r, kWideDrawnSurfaces, Of::Drawn, true);
+  implement(r, kSurfaces), implement(r, kNamedSurfaces, Of::Named), implement(r, kDrawnSurfaces, Of::Drawn), implement(r, kWideSurfaces, Of::View, true), implement(r, kWideDrawnSurfaces, Of::Drawn, true);
   implement(r, kFrontSurfaces, Of::Front), implement(r, kWideFrontSurfaces, Of::Front, true);
 }
 
@@ -353,7 +358,7 @@ void register_surfaces_kernels(Registry& r, const exprnodes::Package& package) {
   const auto add = [&](const std::string& kind, Of of, bool wide) {
     if (r.kind(kind)) implement(r, kind, of, wide, kernels);
   };
-  add(kSurfaces, Of::View, false), add(kDrawnSurfaces, Of::Drawn, false), add(kWideSurfaces, Of::View, true), add(kWideDrawnSurfaces, Of::Drawn, true);
+  add(kSurfaces, Of::View, false), add(kNamedSurfaces, Of::Named, false), add(kDrawnSurfaces, Of::Drawn, false), add(kWideSurfaces, Of::View, true), add(kWideDrawnSurfaces, Of::Drawn, true);
   add(kWideUnderSurfaces, Of::Under, true);
   for (U k = 1; k <= kMostDivide; ++k) add(key_surfaces(k), Of::View, false);
 }

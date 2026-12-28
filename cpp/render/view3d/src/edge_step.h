@@ -20,6 +20,7 @@
 // A frame that differs nowhere pays the first two alone. The pools are sized as a view's others are: a frame that needs more is
 // drawn again, and never drawn otherwise. What a pixel gets follows from the frame alone, whatever order the threads work in.
 #pragma once
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -46,7 +47,9 @@ inline constexpr U kCapacities = 1;
 /// is sent to the GPU and read back with them; `report`: how many of them lie before the shaders' report.
 struct Own {
   U first, step, records, shaded, counters, counts, report;
-  graph::SlotRef ids{};  // the triangle that each sample sees
+  // Which triangle each sample sees: of a lit view its surfaces' k, s, more and rest (surfaces.h, kNamedForm), of another its raster.
+  std::optional<std::array<graph::SlotRef, 4>> seen{};
+  graph::SlotRef ids{};
   std::optional<graph::SlotRef> left{};   // of a lit view, which pixels its resolve has left to a second kernel (left_over.slang)
   std::optional<graph::SlotRef> films{};  // what is blended over each (see_through.slang), in a view that has room for films
   bool lit = false;
@@ -68,9 +71,9 @@ void put_frame(const graph::CpuContext&, const FrameData&, float contrast, bool 
 void put_counts(const graph::Sizes&, std::byte* to);
 void judge(graph::Judgement&, std::span<const std::byte> counts, U first);
 
-/// The pipelines, one after another in the executable. The modules are of a library of their own. `shades`: as put_frame's.
+/// The pipelines, one after another in the executable. The modules are of a library of their own. `lit`: with Own::seen.
 inline constexpr U kPipelines = 8;
-void add_pipelines(graph::Executable&, bool shades);
+void add_pipelines(graph::Executable&, bool lit);
 /// Of a frame: the bytes of the records before abi::EdgeFrame; whether it has films, and whether its resolve leaves pixels to Own::left.
 struct Now { std::uint64_t frame; bool films, left; };
 /// The pipelines are kPipelines of them.

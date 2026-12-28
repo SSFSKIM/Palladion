@@ -76,6 +76,12 @@ static_assert(sizeof(abi::EdgeCounts) == kCountsBytes);
 using Block = shaders::push::edges_each::g;
 static_assert(sizeof(abi::Edges) == Block::size && offsetof(abi::Edges, read) == Block::offset::read && offsetof(abi::Edges, kept) == Block::offset::kept && offsetof(abi::Edges, counts) == Block::offset::counts &&
               offsetof(abi::Edges, from) == Block::offset::from && offsetof(abi::Edges, films) == Block::offset::films && offsetof(abi::Edges, store) == Block::offset::store && offsetof(abi::Edges, ids) == Block::offset::ids);
+using SeenBlock = shaders::push::edges_each_seen::g;
+static_assert(sizeof(abi::EdgesSeen) == SeenBlock::size && offsetof(abi::EdgesSeen, read) == SeenBlock::offset::read && offsetof(abi::EdgesSeen, report) == SeenBlock::offset::report && offsetof(abi::EdgesSeen, from) == SeenBlock::offset::from &&
+              offsetof(abi::EdgesSeen, store) == SeenBlock::offset::store && offsetof(abi::EdgesSeen, k) == SeenBlock::offset::seenK && offsetof(abi::EdgesSeen, more) == SeenBlock::offset::seenMore);
+using LendBlock = shaders::push::edges_lend_seen::g;
+static_assert(sizeof(abi::EdgesLend) == LendBlock::size && offsetof(abi::EdgesLend, counts) == LendBlock::offset::counts && offsetof(abi::EdgesLend, films) == LendBlock::offset::films && offsetof(abi::EdgesLend, store) == LendBlock::offset::store &&
+              offsetof(abi::EdgesLend, edge) == LendBlock::offset::edge && offsetof(abi::EdgesLend, seen_k) == LendBlock::offset::seenK && offsetof(abi::EdgesLend, seen_more) == LendBlock::offset::seenMore);
 using KeepBlock = shaders::push::edges_keep::g;
 static_assert(sizeof(abi::EdgesKeep) == KeepBlock::size && offsetof(abi::EdgesKeep, store) == KeepBlock::offset::store && offsetof(abi::EdgesKeep, edge) == KeepBlock::offset::edge);
 
@@ -111,15 +117,18 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   all.push_back(compute("edges apart", {own(Tiles, ReadWrite, cs), out("ow", Read), out("s", Read), out("edge", Read), out("store", ReadWrite)}));
   if (o.left) all.back().uses.push_back({*o.left, Read, cs | ind});
   all.push_back(compute("edges open", {own(Tiles, Read, cs), own(Open, ReadWrite, cs)}));
-  all.push_back(compute("edges pick", {own(Open, Read, cs | ind), own(Pixels, ReadWrite, cs), {o.ids, Read, cs}}));
+  all.push_back(compute("edges pick", {own(Open, Read, cs | ind), own(Pixels, ReadWrite, cs)}));
   all.push_back(compute("edges each", {own(Pixels, Read, cs | ind), own(Crowded, ReadWrite, cs)}));
   all.push_back(compute("edges crowded", {own(Crowded, Read, cs | ind)}));
   all.push_back(compute("edges lend", {own(Borrows, Read, cs | ind), out("ow", Read), out("s", Read), out("edge", Read)}));
   if (o.films) all.back().uses.push_back({*o.films, Read, cs});
   for (const Pass k : {Each, EachCrowded}) all[k].uses.insert(all[k].uses.end(), {own(Kept, ReadWrite, cs), own(Borrows, ReadWrite, cs)});
-  for (const Pass k : {Each, EachCrowded, Lend}) {
+  for (const Pass k : {Pick, Each, EachCrowded, Lend}) {
     PassTemplate* p = &all[k];
-    p->uses.insert(p->uses.end(), {{o.ids, Read, cs}, node(o.counters, ReadWrite), out("store", ReadWrite)});
+    if (o.seen) for (const SlotRef& of : *o.seen) p->uses.push_back({of, Read, cs});
+    else p->uses.push_back({o.ids, Read, cs});
+    if (k == Pick) continue;
+    p->uses.insert(p->uses.end(), {node(o.counters, ReadWrite), out("store", ReadWrite)});
     for (U e = 0; e < view.inputs.at(0).size(); ++e)  // the surfaces given as a formula, whose triangles it reads too
       if (view.inputs[0][e].first_same == e) p->uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, cs});
   }
@@ -183,8 +192,9 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   const Residence& at = *f.residence;
   if (at.half == Residence::kNowhere || at.rings.size() != f.set->meshes.size() || at.piece_of.size() != at.rings.size()) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
   const Laid there = laid(f);
-  const abi::EdgeFrame frame{residents.address(at.half), contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes)), U(there.together / 4), U(there.tables / 4),
-                             shades && !asks_air(*f.source), {depth[0], depth[1]}, camera.pixel, camera.perspective, graph::look_exposure(c.nodes.front()->params.back().u), peak, c.width, 0};
+  const bool thin = contrast == kThinEdges;
+  const abi::EdgeFrame frame{residents.address(at.half), thin ? kEdgeContrasts[0] : contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes)), U(there.together / 4), U(there.tables / 4),
+                             shades && !asks_air(*f.source), {depth[0], depth[1]}, camera.pixel, camera.perspective, graph::look_exposure(c.nodes.front()->params.back().u), peak, c.width, thin};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const auto& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (std::size_t m = 0; m < at.rings.size(); ++m) put(abi::EdgeRing{residents.address(at.rings[m]), at.piece_of[m][0], at.piece_of[m][1]});
@@ -218,11 +228,12 @@ void judge(Judgement& j, std::span<const std::byte> bytes, U first) {
   else j.needed(first, counts.asked);
 }
 
-void add_pipelines(Executable& x, bool shades) {
+void add_pipelines(Executable& x, bool lit) {
   using Module = std::shared_ptr<const gpu::ShaderModule>;
-  const Module pick = shaders::edges_pick(), each = shaders::edges_each(), crowded = shaders::edges_crowded(), lend = shades ? shaders::edges_lend_shades() : shaders::edges_lend(), keep = shaders::edges_keep();
-  x.modules.insert(x.modules.end(), {pick, each, crowded, lend, keep});
-  const std::array<std::pair<Module, const char*>, kPipelines> all{{{pick, "csApart"}, {pick, "csApartLeft"}, {pick, "csOpen"}, {pick, "csPick"}, {each, "csEach"}, {crowded, "csCrowded"}, {lend, "csLend"}, {keep, "csKeep"}}};
+  const Module pick = shaders::edges_pick(), find = lit ? shaders::edges_find_seen() : shaders::edges_find(), each = lit ? shaders::edges_each_seen() : shaders::edges_each(),
+               crowded = lit ? shaders::edges_crowded_seen() : shaders::edges_crowded(), lend = lit ? shaders::edges_lend_seen() : shaders::edges_lend_shades(), keep = shaders::edges_keep();
+  x.modules.insert(x.modules.end(), {pick, find, each, crowded, lend, keep});
+  const std::array<std::pair<Module, const char*>, kPipelines> all{{{pick, "csApart"}, {pick, "csApartLeft"}, {pick, "csOpen"}, {find, "csPick"}, {each, "csEach"}, {crowded, "csCrowded"}, {lend, "csLend"}, {keep, "csKeep"}}};
   for (const auto& [module, entry] : all) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.edges.") + entry});
 }
 
@@ -258,20 +269,29 @@ void record(RecordContext& c, U pass, const Own& o, const Now& now, std::span<gp
   // The list that the pass goes over, and the one that it makes.
   const Bytes read = pass == Apart ? (now.left ? address(*o.left) : 0) : pass == Pick ? own(Open) : pass == Each ? own(Pixels) : pass == EachCrowded ? own(Crowded) : pass == Lend ? own(Borrows) : 0;
   const Bytes write = pass == FindOpen ? own(Open) : pass == Pick ? own(Pixels) : pass == Each ? own(Crowded) : 0;
-  const abi::Edges push{shaded, records, own(Tiles), read, write, own(Kept), pass == Lend ? 0 : own(Borrows), counters ? counters + o.counts : 0, counters ? counters + o.report : 0,
-                        need.x | need.y << 16, (need.x + need.width) | (need.y + need.height) << 16,
-                        now.films ? handle(*o.films) : ~Bytes{0}, address(out("store")), handle(out("ow")), handle(out("s")), handle(out("edge")), handle(o.ids)};
-  switch (pass) {
-    case Apart:
-      if (now.left) indirect(ApartLeft, push, *o.left);
-      else e->dispatch(pipelines[ApartAll], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
-      break;
-    case FindOpen: e->dispatch(pipelines[OpenTiles], &push, sizeof push, U((tiles(c.width, c.height) + 63) / 64)); break;
-    case Pick: indirect(PickPixels, push, SlotRef::own(o.first + Open)); break;
-    case Lend: indirect(LendAll, push, SlotRef::own(o.first + Borrows)); break;
-    default:
-      e->bump({U(find(SlotRef::own(o.counters))), o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), pass == Each ? 255 / kRecord * kRecord : kRecord, 0, gpu::BumpForm::Guarded});
-      indirect(pass == Each ? OnePixel : OneCrowded, push, SlotRef::own(o.first + (pass == Each ? Pixels : Crowded)));
+  const Bytes counts = counters ? counters + o.counts : 0, report = counters ? counters + o.report : 0, films = now.films ? handle(*o.films) : ~Bytes{0};
+  const U from = need.x | need.y << 16, to = (need.x + need.width) | (need.y + need.height) << 16;
+  const auto go = [&](const auto& push) {
+    switch (pass) {
+      case Apart:
+        if (now.left) indirect(ApartLeft, push, *o.left);
+        else e->dispatch(pipelines[ApartAll], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+        break;
+      case FindOpen: e->dispatch(pipelines[OpenTiles], &push, sizeof push, U((tiles(c.width, c.height) + 63) / 64)); break;
+      case Pick: indirect(PickPixels, push, SlotRef::own(o.first + Open)); break;
+      case Lend: indirect(LendAll, push, SlotRef::own(o.first + Borrows)); break;
+      default:
+        e->bump({U(find(SlotRef::own(o.counters))), o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), pass == Each ? 255 / kRecord * kRecord : kRecord, 0, gpu::BumpForm::Guarded});
+        indirect(pass == Each ? OnePixel : OneCrowded, push, SlotRef::own(o.first + (pass == Each ? Pixels : Crowded)));
+    }
+  };
+  const Bytes store = address(out("store")), ow = handle(out("ow")), light = handle(out("s")), edge = handle(out("edge")), lent = pass == Lend ? 0 : own(Borrows);
+  if (pass < Pick || !o.seen) {
+    go(abi::Edges{shaded, records, own(Tiles), read, write, own(Kept), lent, counts, report, from, to, films, store, ow, light, edge, handle(o.ids)});
+  } else {
+    const Bytes k = handle((*o.seen)[0]), s = handle((*o.seen)[1]), more = handle((*o.seen)[2]), rest = address((*o.seen)[3]);
+    if (pass == Lend) go(abi::EdgesLend{shaded, records, rest, read, counts, from, to, films, store, ow, light, edge, k, s, more});
+    else go(abi::EdgesSeen{shaded, records, rest, read, write, own(Kept), lent, counts, report, from, to, store, k, s, more});
   }
   e->end();
 }

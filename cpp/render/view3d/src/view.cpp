@@ -531,7 +531,7 @@ void FrameData::put_images(std::span<std::byte> records, std::span<const std::ui
 }
 
 bool reads_view(std::string_view kind) {
-  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
+  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kNamedSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
          kind == kLitMaterials || kind == kWideLitMaterials || kind == kThroughMaterials || kind == kWideThroughMaterials ||
          kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kSolidTiles || kind == kSolids || kind == kShutterGlass || kind == kShutterMaterialGlass ||
@@ -832,7 +832,8 @@ edge_step::Own edges_own(bool lists, bool lit, bool pictures, bool lines) {
   edge_step::Own o{.first = lists ? U(Runs) + pictures + lit + (lines ? 4 : 0) : lit ? U(LeftOverOpaque) + 1 : U(RasterExtent), .step = Step, .records = Draws, .shaded = Shaded, .counters = Counters,
                    .counts = edge_counts(lists), .report = lists ? U(offsetof(Report, samples)) : 0};
   o.lit = lit;
-  o.ids = lit ? SlotRef::input(lit_step::Seen, 0, DrawnIds) : SlotRef::own(DrawId);
+  if (lit) o.seen = {SlotRef::input(lit_step::Seen, 0, SurfacesK), SlotRef::input(lit_step::Seen, 0, SurfacesS), SlotRef::input(lit_step::Seen, 0, SurfacesMore), SlotRef::input(lit_step::Seen, 0, SurfacesRest)};
+  else o.ids = SlotRef::own(DrawId);
   if (lit) o.left = SlotRef::own(lists ? LeftOver : LeftOverOpaque);
   if (lists) o.films = SlotRef::own(FilmLight);
   return o;
@@ -2741,7 +2742,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   i.forms = {graph::kStoredView, graph::kIds, {surface_forms()}};
   coverage2d::ensure_layer_form(r), ensure_bodies_form(r);
   if (lit)
-    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
+    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kNamedForm, kDrawnForm} : surfaces_forms(), {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
                                                  {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}});
   if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
   i.forms.inputs.push_back({coverage2d::kLayerForm}), i.forms.inputs.push_back({kBodiesForm});
@@ -2813,7 +2814,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       to.modules.push_back(module), to.pipelines.push_back(gpu::ComputePipelineDesc{module, "csLeftPixels", name + ".left"});
   };
   const U cleaning = clean ? U(x.pipelines.size()) : 0;
-  if (clean) edge_step::add_pipelines(x, !lit);
+  if (clean) edge_step::add_pipelines(x, lit);
   if (lit) add_lit(x, materials ? LitModules{nullptr, shaders::view_lit_materials_around(), nullptr}
                                 : LitModules{shaders::view_lit_suns(), shaders::view_lit_around(), shaders::view_lit_around_suns()}, "view3d.resolve");
   if (shaded) {
@@ -2853,7 +2854,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       exec.pipelines = {x.pipelines[OpaqueMesh],
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
-      if (clean) edge_step::add_pipelines(exec, !lit);
+      if (clean) edge_step::add_pipelines(exec, lit);
       if (lit) add_lit(exec, materials ? LitModules{nullptr, shaders::view_opaque_lit_materials_around(), nullptr}
                                        : LitModules{shaders::view_opaque_lit_suns(), shaders::view_opaque_lit_around(), shaders::view_opaque_lit_around_suns()}, "view3d.resolve.opaque");
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
@@ -2892,7 +2893,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   if ((!clean || *edges == kEdgeContrasts[0]) && !r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
 }
 
-std::string edge_group(float contrast) { return contrast > 0 ? "areas." + std::to_string(int(contrast)) : "samples"; }
+std::string edge_group(float contrast) { return contrast == kThinEdges ? "areas.thin" : contrast > 0 ? "areas." + std::to_string(int(contrast)) : "samples"; }
 float edge_contrast(const graph::ResolvedPreset& p, bool lit) {
   const auto group = p.group(lit ? kLitClean : kClean);
   const auto it = std::ranges::find(kEdgeContrasts, group, edge_group);

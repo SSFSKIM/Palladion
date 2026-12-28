@@ -330,7 +330,7 @@ void register_solids(Registry& r, std::vector<std::string> readers) {
     Implementation i;
     i.kind = i.id = i.group = id;
     i.classes = {gpu::DeviceClass::VulkanCore};
-    i.forms = {pixels ? kSolidsForm : kSolidTilesForm, "", {{kShutterForm}, {kSurfacesForm, kDrawnForm}}};
+    i.forms = {pixels ? kSolidsForm : kSolidTilesForm, "", {{kShutterForm}, surfaces_forms()}};
     if (pixels) i.forms.inputs.insert(i.forms.inputs.end(), {{kSolidTilesForm}, {kGlassForm}, readers});
     i.exec.modules = {module};
     for (const char* entry : pixels ? std::vector{"csRefs", "csGather", "csSolids"} : std::vector{"csRefs", "csSpans", "csReach"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("solids.") + entry});

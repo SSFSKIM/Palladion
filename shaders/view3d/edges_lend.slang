@@ -32,7 +32,9 @@ uint among<let FIRST : uint, let N : uint>(int2 p, EdgeBorrow its, bool sky, flo
     uint best = ~0u;
     float least = 1e9;
     uint id[4 * N];
-    [ForceUnroll] for (uint i = 0; i < 4u * N; ++i) id[i] = loadMS(g.ids, inView(p + ringed(FIRST + i / 4u)), int(i % 4u));
+    int2 from[N];
+    [ForceUnroll] for (uint q = 0; q < N; ++q) from[q] = inView(p + ringed(FIRST + q));
+    seenAt<N>(from, id);
     [ForceUnroll] for (uint i = 0; i < 4u * N; ++i) {
         const int2 q = ringed(FIRST + i / 4u);
         if (!has(p + q) || (id[i] == 0u) != sky) continue;
@@ -56,7 +58,7 @@ uint among<let FIRST : uint, let N : uint>(int2 p, EdgeBorrow its, bool sky, flo
         if (at == ~0u) break;
         rest[at >> 5u] &= ~(1u << (at & 31u));
         const int2 q = ringed(FIRST + at / 4u);
-        const uint other = loadMS(g.ids, p + q, int(at % 4u));
+        const uint other = seenBy(p + q, at % 4u);
         if (any(past == other)) continue;
         past = uint2(other, past.x);
         const TriangleRead r = readOf(other);

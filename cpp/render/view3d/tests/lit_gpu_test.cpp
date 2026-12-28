@@ -57,7 +57,7 @@ void register_ends(Registry& r) {
     Implementation i;
     i.kind = kShares, i.id = "shares";
     i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-    i.forms = {kLampSharesForm, "", {{kSurfacesForm, kDrawnForm}}};
+    i.forms = {kLampSharesForm, "", {surfaces_forms()}};
     i.exec.modules = {check::control()};
     i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csShares", "check.shares"},
                         gpu::ComputePipelineDesc{i.exec.modules[0], "csSharesRest", "check.shares.rest"}};
@@ -103,7 +103,7 @@ void register_ends(Registry& r) {
   Implementation i;
   i.id = "read";
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-  i.forms = {kWords, "", {{kStoredView}, {kSurfacesForm, kDrawnForm}}};
+  i.forms = {kWords, "", {{kStoredView}, surfaces_forms()}};
   i.exec.modules = {check::control()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csView", "check.view"}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
