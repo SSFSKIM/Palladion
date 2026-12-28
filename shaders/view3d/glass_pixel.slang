@@ -18,6 +18,7 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
 #ifdef GLASS_AIR
 #include "air.slang"
 #include "air_knots.slang"
+#include "its_own.slang"
 AirHead* viewAir() { return (AirHead*)(gRes.step + 1); }
 BodyAt* viewBodies() { return gRes.layer->bodies; }
 // The view has its solid things' light as it leaves them, and how near they are (AirHead::bare): here is the air before them at the view's instant, for which what is
@@ -64,7 +65,7 @@ void storePixel(uint4 words[4], int2 p, uint front) {
         solidOW = those.ow, solidS = those.s;
     }
 #endif
-    float depth = 0.0;
+    float depth = 0.0, sentC = 0.0;
     uint4 whole[4];
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         depth = max(depth, loadMS(g.depth, p, int(s)));
@@ -72,8 +73,20 @@ void storePixel(uint4 words[4], int2 p, uint front) {
         display += 0.25 * o;
         light += 0.25 * l;
         const float4 a = float4(o.xyz, l.w) + (1.0 - o.w) * solidOW[s];
-        const float3 b = l.xyz + (1.0 - o.w) * solidS[s].xyz;
-        whole[s] = uint4(packHalf2(a.x, a.y), packHalf2(a.z, a.w), packHalf2(b.x, b.y), packHalf2(b.z, 0.0));
+        float3 behind = solidS[s].xyz;
+        float sent = 0.0;
+#ifdef GLASS_AIR
+        // As stackOver has it (resolve_pixel.slang), with the light's cover at which it was sent (root I4's C): light in the air behind the pane covers less than it sends.
+        if (air->layers != 0u) {
+            const float open = 1.0 - o.w + l.w;
+            float its = solidS[s].w;
+            if (open < 1.0) overItsOwn(behind, its, solidOW[s], a);
+            sent = its > 0.0 ? a.w * lightLuminance(l.xyz) + open * (1.0 - o.w) * its : 0.0;
+        }
+        sentC += 0.25 * sent;
+#endif
+        const float3 b = l.xyz + (1.0 - o.w) * behind;
+        whole[s] = uint4(packHalf2(a.x, a.y), packHalf2(a.z, a.w), packHalf2(b.x, b.y), packHalf2(b.z, sent));
     }
     float4 ow;
     float3 sm;
@@ -90,7 +103,7 @@ void storePixel(uint4 words[4], int2 p, uint front) {
     }
     raiseLight(g.store, uint2(p), gScene.step[0].size.x, brightOf(whole, ow.rgb, sm));
     g.outOW.Store(p, ow);
-    g.outS.Store(p, float4(sm, ow.w));
+    g.outS.Store(p, float4(sm, sentC > 0.0 ? -sentC : ow.w));  // as every stored view has it
     g.outEdge.Store(p, own);
     const float near = h2f(front >> 16), code = h2f(front & 0xffffu);
     if (depth > 0.0 && roundHalf(keptDepth(depth, g.range)) > near) {

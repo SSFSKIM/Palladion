@@ -4,14 +4,14 @@
 #pragma once
 #include "../common/palladion/looks.slang"
 static const uint DEVELOP_VIVID = 1u, DEVELOP_SOFT = 2u, DEVELOP_FILM = 3u, DEVELOP_ON_PQ = 3u;  // air.cpp's air_look; the last is added to the others
+// Each look stands here once: a kernel that lays the air over something at many places holds as many copies of all this.
 float3 developedAs(uint by, float3 light) {
-    switch (by) {
-    case DEVELOP_VIVID: return vividLook(light, 1.0);
-    case DEVELOP_SOFT: return softLook(light, 1.0);
-    case DEVELOP_FILM: return filmLook(light, 1.0, false);
-    case DEVELOP_VIVID + DEVELOP_ON_PQ: return vividLook(light, PEAK_PQ);
-    case DEVELOP_SOFT + DEVELOP_ON_PQ: return softLook(light, PEAK_PQ);
-    default: return filmLook(light, PEAK_PQ, true);
+    const bool pq = by > DEVELOP_ON_PQ;
+    const float peak = pq ? PEAK_PQ : 1.0;
+    switch (pq ? by - DEVELOP_ON_PQ : by) {
+    case DEVELOP_VIVID: return vividLook(light, peak);
+    case DEVELOP_SOFT: return softLook(light, peak);
+    default: return filmLook(light, peak, pq);
     }
 }
 float3 developed(uint by, float3 light) {  // `by`: AirHead::look, with the exposure in its upper half where there is one

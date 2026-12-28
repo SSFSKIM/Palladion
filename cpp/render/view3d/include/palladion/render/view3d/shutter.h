@@ -127,7 +127,8 @@ enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear
 enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, ViewGlass, ViewLists, ViewKinds, ViewQueue };  // kShutterForm's
 
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
-/// one dispatch takes, and under overlays that differ one of at most about 8,000 px a side.
+/// one dispatch takes, under overlays that differ one of at most about 8,000 px a side, and nothing in the air of a frame that moves
+/// before lines, or before a card that can only be read as a picture.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 /// What of it the node does not draw, to a person; empty where it does.
 std::string shutter_refuses(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);

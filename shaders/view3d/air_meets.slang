@@ -13,9 +13,13 @@ struct AirMeets {
 AirMeets airMeets(uint look, float3 S, float W, float o) {
     AirMeets m;
     m.black = m.white = float3(0), m.open = 1.0 / max(1.0 - W, 1e-6);
-    if (any(S > 0.0)) {
-        m.black = o * developed(look, S / max(o, 1e-6));
-        if (W > 1e-4) m.white = abs(o - W) < 1e-4 ? m.black : W * developed(look, S / W);
+    if (!any(S > 0.0)) return m;
+    const uint times = W > 1e-4 && abs(o - W) >= 1e-4 ? 2u : 1u;
+    [loop] for (uint i = 0; i < times; ++i) {  // by one copy of the looks
+        const float by = i == 0u ? max(o, 1e-6) : W;
+        const float3 c = by * developed(look, S / by);
+        if (i == 0u) m.black = c;
+        if (W > 1e-4) m.white = c;
     }
     return m;
 }

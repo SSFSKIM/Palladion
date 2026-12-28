@@ -70,6 +70,7 @@ static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHO
 static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u, AIR_BODY = 5u;  // a cone and a shaft: light alone
 // Of a body the layer's numbers are others: `colour` the least distance, its range's step and where all of it ends, `gain` the
 // texels a pixel, and as words `a` which of the view's bodies it is and from bit 12 on how many of its tiles were walked, `b` its tiles in a row and in all, `start` its last texel.
+// The walk is as large as the picture: `kind` >> 16 is how many px more than that the view has on each side.
 BodyTexels airBody(AirLayer l) {
     const uint b = asuint(l.b), last = asuint(l.start);
     BodyTexels o;
@@ -178,7 +179,8 @@ static const uint kMostSlabs = 8u;
 // it where there are none, is read at the place that the line passes at its middle.
 BodySeen bodySeenFrom<let open : bool>(AirHead* air, AirLayer l, AirRow r, AirRay<open> line) {
     BodySeen o;
-    o.body = airBody(l), o.place = line.place, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
+    const float2 more = float2(float(l.kind >> 16));
+    o.body = airBody(l), o.place = line.place - more, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
     o.deep = o.one = false, o.by = 0.0, o.ends = 0.0, o.per = o.rest = 0.0, o.first = o.inScale = 0.0;
     const BodyWay way = BodyWay(r);
     const bool own = !(way.middle > 0.0);
@@ -198,7 +200,7 @@ BodySeen bodySeenFrom<let open : bool>(AirHead* air, AirLayer l, AirRow r, AirRa
     if (!own) {
         // The line of sight goes over so many of the walk's texels, from the nearest place where the body may be to the farthest. What is seen in their tiles
         // tells where along it there is something: most of a wide box is empty, and what lies at one distance goes one way.
-        o.deep = deep, o.per = per, o.rest = rest, o.first = air->first, o.inScale = 1.0 / air->scale;
+        o.deep = deep, o.per = per, o.rest = rest, o.first = air->first + more * air->scale, o.inScale = 1.0 / air->scale;
         const float2 begins = o.placeOf(way.near) * o.body.scale, ends = o.placeOf(way.far) * o.body.scale, over = abs(ends - begins);
         const float tiles = max(over.x, over.y) * (2.0 / float(BODY_SIDE));
         float2 lies = float2(way.near, way.far);
@@ -223,7 +225,7 @@ BodySeen bodySeenFrom<let open : bool>(AirHead* air, AirLayer l, AirRow r, AirRa
     for (uint k = 0u; k < 2u; ++k) {  // where most of it is seen, once that is known
         const float3 h = rest + s * per;
         const float2 to = deep ? h.xy / max(h.z, 1e-20) : h.xy;
-        o.place = (to - air->first) / air->scale;
+        o.place = (to - air->first) / air->scale - more;
         if (k == 0u) {
             const float2 all = o.body.around(o.place, float2(0.5 * o.body.seen(o.place)));
             if (all.x < o.body.far) s = max(o.back(all.x), 1e-3 * middle);

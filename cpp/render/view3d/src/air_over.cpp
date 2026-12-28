@@ -182,7 +182,7 @@ void record_tiles(RecordContext& c) {
 
 // ---- The pixels' knots
 // For how many places of 256 records there is room: as many as earlier frames asked for, or at first one for each tile and a half more.
-U room_of(const SizeContext& c) { return U(std::clamp<Address>(c.learned[0].value_or(Size(c.frame).tiles * 3 / 2 + 16), 1, (1u << 25) - 1)); }
+U room_of(const SizeContext& c) { return U(std::clamp<Address>(c.learned[0].value_or(Size(c.frame).tiles * 3 / 2 + 16), 1, (1u << 24) - 1)); }  // the word of a tile has 24 bits for it
 Fragment plan(const NodeShape& n) {
   Fragment f;
   f.slots = {{"views"}, {"queue"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};

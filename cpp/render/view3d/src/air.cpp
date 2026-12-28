@@ -954,7 +954,13 @@ void put_instant(const scene::FrameDescription& d, const AirPicture& p, const In
   const U steps = U(scene::scene3_steps(d));
   const auto way_of = [&](const BodyArea& a) {  // air.slang, BodyWay
     abi::AirRow r{};
-    const auto put = [&](float (&to)[3], float& with, std::size_t k) { std::ranges::transform(a.way[k], a.way[k] + 3, to, [](double x) { return float(x); }), with = float(a.way[k][3]); };
+    // From -1 to 1 over a view with a margin is farther than over the picture that was walked.
+    const double more[] = {p.width / (p.width - 2. * p.margin), p.height / (p.height - 2. * p.margin), 1, 1};
+    const auto put = [&](float (&to)[3], float& with, std::size_t k) {
+      double row[4];
+      for (std::size_t i = 0; i < 4; ++i) row[i] = a.way[k][i] * more[i] / more[k];
+      std::copy_n(row, 3, to), with = float(row[3]);
+    };
     put(r.p, r.at, 0), put(r.px, r.inv, 1), put(r.py, r.pad0, 2);
     r.d[0] = float(a.middle), r.d[1] = float(a.from), r.d[2] = float(a.to), r.pad1 = float(a.slabs + 16 * (steps >= kManySteps ? at.step + 1 : 0));
     return r;
@@ -962,7 +968,7 @@ void put_instant(const scene::FrameDescription& d, const AirPicture& p, const In
   for (U i = 0; i < bodies.size(); ++i) {  // air.slang, airBody
     const BodyArea& a = bodies[i];
     const auto word = [](U v) { return std::bit_cast<float>(v); };
-    put_layer({{a.near, a.octaves(), a.far}, 5u | (a.covers ? 1u << 8 : 0u) | (a.domain == schema::RadiometricDomain::DisplayReferred ? 1u << 9 : 0u),
+    put_layer({{a.near, a.octaves(), a.far}, 5u | (a.covers ? 1u << 8 : 0u) | (a.domain == schema::RadiometricDomain::DisplayReferred ? 1u << 9 : 0u) | p.margin << 16,
                1.f / float(a.divide), word(first_body + i | a.walked << 12), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
   }
   for (std::size_t i = 0; i < order.size(); ++i) {
@@ -1001,10 +1007,25 @@ void mark(std::vector<U>& bits, U words, U across, U layer, const Tiles& t) {
   for (U y = t.y0; y < t.y1; ++y)
     for (U x = t.x0; x < t.x1; ++x) bits[std::size_t(words) * (y * across + x) + layer / 32] |= 1u << (layer % 32);
 }
-void mark(std::vector<U>& bits, U words, const std::vector<BodyArea>& bodies) {
-  for (U i = 0; i < bodies.size(); ++i)
-    for (std::size_t t = 0; t < bodies[i].shows.size(); ++t)
-      if (bodies[i].shows[t]) bits[words * t + i / 32] |= 1u << (i % 32);
+// The walks that a view reads are those of the picture. One that sees more than that (its margin) has beyond the picture's edge what their last places say.
+std::shared_ptr<const std::vector<BodyArea>> walks_of(const scene::FrameDescription& d, const AirPicture& p, U step) { return body_areas(d, {p.width - 2 * p.margin, p.height - 2 * p.margin}, step); }
+// Of each of the view's tiles whether it shows some of that.
+std::vector<bool> shown_in(const BodyArea& a, const AirPicture& p) {
+  if (!p.margin) return a.shows;
+  const U across = tiles(p.width - 2 * p.margin), down = tiles(p.height - 2 * p.margin);
+  const auto inner = [&](U tile, U all) { return std::min((std::max(tile * abi::kAirTile, p.margin) - p.margin) / abi::kAirTile, all - 1); };
+  std::vector<bool> out;
+  out.reserve(std::size_t(tiles(p.width)) * tiles(p.height));
+  for (U y = 0; y < tiles(p.height); ++y)
+    for (U x = 0; x < tiles(p.width); ++x) out.push_back(a.shows[std::size_t(inner(y, down)) * across + inner(x, across)]);
+  return out;
+}
+void mark(std::vector<U>& bits, U words, const std::vector<BodyArea>& bodies, const AirPicture& p) {
+  for (U i = 0; i < bodies.size(); ++i) {
+    const auto shows = shown_in(bodies[i], p);
+    for (std::size_t t = 0; t < shows.size(); ++t)
+      if (shows[t]) bits[words * t + i / 32] |= 1u << (i % 32);
+  }
 }
 }  // namespace
 
@@ -1013,12 +1034,12 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
   const scene::Scene3& s = *d.scene3;
   if (to.size() < air_bytes(d, p)) throw std::invalid_argument("view3d: no room for the air");
   const auto order = in_order(s);
-  const auto areas = body_areas(d, p, step);
+  const auto areas = walks_of(d, p, step);
   const U n = U(areas->size() + order.size()), across = tiles(p.width), words = (n + 31) / 32;
   const scene::CameraStep& camera = at_step(d.view->steps, step);
   const Instant at{camera, sight(camera, p), step};
   std::vector<U> bits(std::size_t(words) * across * tiles(p.height));
-  mark(bits, words, *areas);
+  mark(bits, words, *areas, p);
   put_instant(d, p, at, order, *areas, own, look, table, 0, U(row_bytes(n) / sizeof(U)), to.data(), [&](std::size_t i) {
     const Map m = placed(*order[i], s.origin, step);
     Map drawn = m;
@@ -1179,7 +1200,7 @@ void AirShutter::put(U own, U look, U bodies, std::span<std::byte> to, const Air
     put_instant(d, p, at, order, *areas[walked ? at.step : 0], own, look, bodies, walked * at.step, U((table - begins) / sizeof(U)), to.data() + begins, [&](std::size_t i) { return all.place(*order[i], i, t); });
   }
   std::vector<U> bits(std::size_t(words) * across * tiles(p.height));
-  for (const auto& of : areas) mark(bits, words, *of);
+  for (const auto& of : areas) mark(bits, words, *of, p);
   std::vector<Instant> ends;
   const bool camera = d.view->steps.size() > 1;
   for (U k = 0; k <= (camera || all.steps > 1 ? kParts : 0); ++k) ends.push_back(all.at(double(k) / kParts));
@@ -1219,8 +1240,10 @@ AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step
   const U across = tiles(p.width), columns = (p.width + 7) / 8, rows = (p.height + 7) / 8;
   std::vector<bool> has(std::size_t(across) * tiles(p.height)), walked(has.size());
   const Sight e = sight(at_step(d.view->steps, step), p);
-  for (const auto areas = body_areas(d, p, step); const BodyArea& a : *areas)
-    for (std::size_t t = 0; t < walked.size(); ++t) walked[t] = walked[t] || a.shows[t];
+  for (const auto areas = walks_of(d, p, step); const BodyArea& a : *areas) {
+    const auto shows = shown_in(a, p);
+    for (std::size_t t = 0; t < walked.size(); ++t) walked[t] = walked[t] || shows[t];
+  }
   for (const Density& a : d.scene3->densities) {
     if (is_walked(a)) continue;
     Map m = placed(a, d.scene3->origin, step);
