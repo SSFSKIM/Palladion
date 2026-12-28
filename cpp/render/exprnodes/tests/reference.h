@@ -419,12 +419,18 @@ class Reference {
     // The triangles, from the flags that the streams hold.
     const bool flip = (domain_[1] < domain_[0]) != (domain_[3] < domain_[2]);
     const std::uint32_t* index = &got[l.index_offset(s) / 4];
+    const auto left_out = [&](std::uint32_t corner) {  // by one list for all steps, where it has no place at one of them
+      if (l.index_streams() == l.steps) return w.out(corner);
+      for (std::uint32_t k = 0; k < l.steps; ++k)
+        if (Words{got, l.draw_offset(k) / 4, l.flags_offset(k) / 4}.out(corner)) return true;
+      return false;
+    };
     for (std::uint32_t c = 0; c < l.cells; ++c) {
       const std::uint32_t i00 = c / (gu_ - 1) * gu_ + c % (gu_ - 1), i10 = i00 + 1, i01 = i00 + gu_, i11 = i01 + 1;
       std::array<std::uint32_t, 6> want{i00, i10, i11, i00, i11, i01};
       if (flip) std::swap(want[1], want[2]), std::swap(want[4], want[5]);
       for (std::uint32_t t : {0u, 3u})
-        if (w.out(want[t]) || w.out(want[t + 1]) || w.out(want[t + 2])) want[t + 1] = want[t + 2] = i00;
+        if (left_out(want[t]) || left_out(want[t + 1]) || left_out(want[t + 2])) want[t + 1] = want[t + 2] = i00;
         else
           for (std::uint32_t n = t; n < t + 3; ++n) want[n] += side_of(s, want[n], c % (gu_ - 1), c / (gu_ - 1)) * l.side_corners();
       if (std::equal(want.begin(), want.end(), index + std::size_t(c) * 6)) continue;

@@ -2,9 +2,12 @@
 // the numbers behind cost() in ../src/node.cpp and Work in palladion/shaderc/spirv.h. By hand, in no gate:
 //   shader-cost write <file>   compiles the shaders below, where the compiler is
 //   shader-cost time <file>    times them, on a quiet GPU under tools/measure (--hold-clocks on NVIDIA)
+//   shader-cost make <spv> ... how long the driver takes to make a pipeline of each kernel, and then of the same again (it knows it by then); with PALLADION_GPU_FIGURES=1
+//                              the registers and the instructions of what it made too (docs/gpu-figures.md), and __GL_SHADER_DISK_CACHE=0
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -198,6 +201,35 @@ int time(const char* path) {
   return testkit::noErrors(*d) ? 0 : 1;
 }
 
+int make(int count, char** paths) {
+  std::string why;
+  auto d = testkit::open(testkit::options(), &why);
+  if (!d || !testkit::unvalidated(*d)) return std::printf("no device without validation: %s\n", why.c_str()), 1;
+  for (int k = 0; k < count; ++k) {
+    std::ifstream in(paths[k], std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), {});
+    if (bytes.size() < 20) return std::printf("%s is no kernel\n", paths[k]), 1;
+    std::vector<double> took;
+    for (int n = 0; n < 5; ++n) {
+      auto m = std::make_shared<gpu::ShaderModule>();
+      m->spirv.assign(bytes.begin(), bytes.end());
+      m->id = std::string(paths[k]) + "." + std::to_string(n), m->noContract = true;
+      gpu::ShaderEntry e;
+      e.name = "csPackage", e.threads[0] = e.threads[1] = 8;
+      m->entries = {e};
+      const auto began = std::chrono::steady_clock::now();
+      const auto made = d->computePipeline({m, e.name, m->id.c_str()});
+      took.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+      if (!made) return std::printf("no pipeline of %s\n", paths[k]), 1;
+    }
+    const double first = took[0];
+    std::sort(took.begin(), took.end());
+    std::printf("%-60s %8zu bytes %9.1f ms, and %.1f again\n", paths[k], bytes.size(), first, took[2]);
+    std::fflush(stdout);
+  }
+  return 0;
+}
+
 }  // namespace
 }  // namespace palladion::graph::check
 
@@ -205,5 +237,6 @@ int main(int argc, char** argv) {
   using namespace palladion::graph::check;
   if (argc == 3 && std::string(argv[1]) == "write") return write(argv[2]);
   if (argc == 3 && std::string(argv[1]) == "time") return time(argv[2]);
-  return std::printf("shader-cost write|time <file>\n"), 2;
+  if (argc >= 3 && std::string(argv[1]) == "make") return make(argc - 2, argv + 2);
+  return std::printf("shader-cost write|time <file>, make <spv> ...\n"), 2;
 }

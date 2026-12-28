@@ -347,7 +347,18 @@ LaidPlane laid_plane(const LaidOut& l, const WorldPlane& plane, const Homography
     out.origin[k] = plane.origin[k] + plane.u[k] * on[0] + plane.v[k] * on[1] - out.u[k] * at[0] - out.v[k] * at[1];
     out.toward[k] = plan ? plane.u[(k + 1) % 3] * plane.v[(k + 2) % 3] - plane.u[(k + 2) % 3] * plane.v[(k + 1) % 3] : -l.camera.ahead[k];
   }
+  if (!plan) return out;
+  const Eyepoint eye = eye_of(l.camera);
+  double before = 0;
+  for (std::size_t k = 0; k < 3; ++k) before += (eye.at[k] - plane.origin[k]) * out.toward[k];
+  if (before < 0)  // it shows that eye its back, a ceiling or a door that has opened past its edge
+    for (double& v : out.toward) v = -v;
   return out;
+}
+
+LaidPlane picture_of(const LaidOut& l) {
+  const Eyepoint eye = eye_of(l.camera);
+  return {{}, eye.right, eye.up, {-eye.ahead[0], -eye.ahead[1], -eye.ahead[2]}};
 }
 
 namespace {
@@ -380,6 +391,16 @@ Vec3d place_between(const LaidPlane& lamp, const Vec2d& at, double height, const
 double size_between(const LaidPlane& lamp, const std::array<double, 6>& of, const LaidPlane& part, const std::array<double, 6>& own) {
   const auto a = sides_of(lamp, of), b = sides_of(part, own);
   return size_of(a[0], a[1]) / size_of(b[0], b[1]);
+}
+
+std::array<Vec3d, 4> space_between(const LaidPlane& part, const std::array<double, 6>& own, const LaidPlane& sheet, const std::array<double, 6>& its) {
+  const double high = std::sqrt(std::fabs(own[0] * own[3] - own[1] * own[2]));
+  const Vec3d zero = place_between(part, {own[4], own[5]}, 0, sheet, its);
+  std::array<Vec3d, 4> out{place_between(part, {own[0] + own[4], own[1] + own[5]}, 0, sheet, its), place_between(part, {own[2] + own[4], own[3] + own[5]}, 0, sheet, its),
+                           place_between(part, {own[4], own[5]}, high, sheet, its), zero};
+  for (std::size_t j = 0; j < 3; ++j)
+    for (std::size_t k = 0; k < 3; ++k) out[j][k] -= zero[k];
+  return out;
 }
 
 Vec3d direction_between(const LaidPlane& lamp, const std::array<double, 6>& of, const Vec3d& step, const LaidPlane& part, const std::array<double, 6>& own) {

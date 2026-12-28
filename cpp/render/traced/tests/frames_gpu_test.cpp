@@ -5,6 +5,7 @@
 #include <set>
 #include <thread>
 
+#include "blades.h"
 #include "frames.h"
 #include "palladion/gpu/testkit.h"
 #include "table_build.h"
@@ -78,14 +79,20 @@ struct Film : eval::test::Rows {
     return done();
   }
   /// Rough white things under light that is the same from every side: one, many that light each other, or a room about the eye, which
-  /// lets that light in by a twentieth of what bounds it.
+  /// lets that light in by a twentieth of what bounds it. `pictured`: of a picture that isn't seen.
   enum class Even { One, Many, Room };
-  std::shared_ptr<const scene::OpenedScene> even(Even what) {
+  std::shared_ptr<const scene::OpenedScene> even(Even what, bool pictured = false) {
     const auto eye = camera();
     base(eye, P::Translation, constant({0, 0, what == Even::Room ? 2.9 : 9.}));
     base(eye, P::ExposureEv100, constant({0}));
-    const auto sky = light(0, S::LightKind::Sky);
-    for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, p, constant({.2, .3, .4}));
+    const auto sky = light(0, pictured ? S::LightKind::Environment : S::LightKind::Sky);
+    if (pictured) {
+      auto& of = *pkg->composition->nodes[sky]->kind.AsLight();
+      of.picture = std::make_unique<S::ResourceRef>(ref(eval::test::half_data(8, 4, std::vector<std::uint16_t>(8 * 4 * 3, 0x3C00)))), of.unseen = true;
+      base(sky, P::LightColor, constant({.2, .3, .4}));
+    } else {
+      for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, p, constant({.2, .3, .4}));
+    }
     base(sky, P::Illuminance, constant({1}));
     std::vector<U> things{block({0, 0, -.5}, {12, 9, .5}, {1, 1, 1})};
     if (what == Even::Room)
@@ -129,14 +136,29 @@ struct Film : eval::test::Rows {
     t().root = par({frames(2)});
     return done();
   }
-  /// A thing that glows in the dark and goes from left to right by six metres while half a frame is open.
-  std::shared_ptr<const scene::OpenedScene> glides() {
+  /// Before a black wall a thing that glows and goes from left to right by six metres while half a frame is open.
+  std::shared_ptr<const scene::OpenedScene> glides(double light = .8) {
     eye_above();
+    base(block({0, 0, -1.5}, {12, 9, .5}, {0, 0, 0}), P::Specular, constant({0}));
     const U glows = block({-6, 0, 0}, {.5, 2, .1}, {0, 0, 0});
-    base(glows, P::Emission, constant({.8, .8, .8}));
+    base(glows, P::Emission, constant({light, light, light}));
     const auto way = frames(1);
     t().root = par({way, frames(2)});
     tween(glows, P::Translation, way, constant({-6, 0, 0}), constant({6, 0, 0}));
+    return done();
+  }
+  /// A sheet over a floor that turns while the shutter is open, as a thing does or by its own formula, under a sun that it turns to.
+  std::shared_ptr<const scene::OpenedScene> turns(bool formula) {
+    eye_above();
+    const auto sun = light();
+    base(sun, P::Illuminance, constant({4})), base(sun, P::Rotation, constant({0, std::sin(.7), 0, std::cos(.7)}));
+    block({0, 0, -4.5}, {12, 9, .5}, {.7, .7, .7});
+    const auto x = b.param(0) * 6.0 - 3.0, y = b.param(1) * 2.0 - 2.0, angle = b.time() * 100.0;
+    const U sheet = formula ? surface(0, x * eval::cos(angle), y, x * eval::sin(angle) * -1.0, 2) : surface(0, x, y, b.constant(0), 2);
+    pkg->composition->nodes[sheet]->kind.AsSurface()->double_sided = true;
+    base(sheet, P::BaseColor, constant({.8, .5, .3}));
+    if (!formula) base(sheet, P::Rotation, scene_expr({b.constant(0).id, eval::sin(angle * .5).id, b.constant(0).id, eval::cos(angle * .5).id}));
+    t().root = par({frames(2)});
     return done();
   }
   /// A lamp within a closed box over a floor, which it stands in or not.
@@ -147,6 +169,51 @@ struct Film : eval::test::Rows {
     block({0, 0, -.5}, {12, 9, .5}, {.7, .7, .7});
     const U box = block({0, 0, 1}, {.3, .3, .3}, {.7, .7, .7});
     if (stands) pkg->composition->nodes[bulb]->kind.AsLight()->stands_in = box;
+    t().root = par({frames(2)});
+    return done();
+  }
+  /// A lamp to the left of a wall that a higher one faces: the floor between them has light from that one alone. `sends`: what a scene says of
+  /// how much surfaces send on (Scene.fill_light), below 0 nothing.
+  std::shared_ptr<const scene::OpenedScene> between(double sends, double power) {
+    eye_above();
+    const auto lamp = light(0, S::LightKind::Ball);
+    base(lamp, P::Translation, constant({-3, 0, 2.5})), base(lamp, P::LampRadius, constant({.05})), base(lamp, P::Power, constant({power}));
+    if (sends >= 0) {
+      const auto fill = light(0, S::LightKind::Fill);
+      auto& of = *pkg->composition->nodes[fill]->kind.AsLight();
+      of.automatic = true, of.mean_color = std::make_unique<S::Vec3>(.5, .5, .5), of.area = 200, of.middle = std::make_unique<S::Vec3>(0, 0, 0), of.reach = 15;
+      base(fill, P::Illuminance, constant({sends}));
+    }
+    // Without gloss: what is mirrored counts as it is.
+    for (const U n : {block({0, 0, -.5}, {12, 9, .5}, {.8, .8, .8}), block({0, 0, .6}, {.1, 4, .6}, {.8, .8, .8}), block({4, 0, 1.5}, {.1, 4, 1.5}, {.8, .8, .8})}) base(n, P::Specular, constant({0}));
+    t().root = par({frames(2)});
+    return done();
+  }
+  /// A plate that glows over a floor in the dark, and lights that by so many times what is seen of it.
+  std::shared_ptr<const scene::OpenedScene> glowing(double light, double others) {
+    eye_above();
+    base(block({0, 0, -.5}, {12, 9, .5}, {.8, .8, .8}), P::Specular, constant({0}));
+    const U plate = block({0, 0, 1}, {1, 1, .1}, {0, 0, 0});
+    base(plate, P::Emission, constant({light, light, light}));
+    pkg->composition->nodes[plate]->kind.AsSurface()->lights_others = others;
+    t().root = par({frames(2)});
+    return done();
+  }
+  /// A floor under a sky, and between them a black plate that keeps light out, one that doesn't, a white one that keeps its own colour, or none.
+  enum class Plate { None, Casts, Doesnt, Shown };
+  std::shared_ptr<const scene::OpenedScene> under(Plate what) {
+    eye_above();
+    const auto sky = light(0, S::LightKind::Sky);
+    for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, p, constant({.3, .3, .3}));
+    base(sky, P::Illuminance, constant({1}));
+    base(block({0, 0, -.5}, {12, 9, .5}, {.8, .8, .8}), P::Specular, constant({0}));
+    if (what != Plate::None) {
+      const double paint = what == Plate::Shown ? .9 : 0;
+      const U plate = block({0, 0, 1}, {2, 2, .05}, {paint, paint, paint});
+      base(plate, P::Specular, constant({0})), base(plate, P::Roughness, constant({1}));
+      pkg->composition->nodes[plate]->kind.AsSurface()->casts_shadows = what == Plate::Casts;
+      if (what == Plate::Shown) pkg->composition->nodes[plate]->domain = S::RadiometricDomain::DisplayReferred;
+    }
     t().root = par({frames(2)});
     return done();
   }
@@ -164,6 +231,18 @@ struct Film : eval::test::Rows {
     const U metal = block({-2, 0, 0}, {1.2, 1.2, .1}, {.7, .7, .7}), chalk = block({2, 0, 0}, {1.2, 1.2, .1}, {.7, .7, .7});
     base(metal, P::Metalness, constant({1})), base(metal, P::Roughness, constant({.6}));
     base(chalk, P::Roughness, constant({.6})), base(chalk, P::Specular, constant({0}));
+    t().root = par({frames(2)});
+    return done();
+  }
+  /// Before a black wall a pane that glows, of which an eighth is met, a plate that glows as much as is seen of the pane, and a line that glows, a fifth of a
+  /// pixel wide where a metre is ten.
+  std::shared_ptr<const scene::OpenedScene> bright() {
+    eye_above();
+    const auto glows = [&](U n, double light) { base(n, P::Specular, constant({0})), base(n, P::Emission, constant({light, light, light})); };
+    glows(block({0, 0, -1.5}, {12, 9, .5}, {0, 0, 0}), 0);
+    glows(block({-3, 0, 0}, {1, 1, .01}, {0, 0, 0}, .125), 6.4);
+    glows(block({3, 0, 0}, {1, 1, .01}, {0, 0, 0}), .125 * 6.4 * (1 + .875));  // the pane has two sides
+    glows(block({.05, 0, -.01}, {.01, 2, .01}, {0, 0, 0}), 50);
     t().root = par({frames(2)});
     return done();
   }
@@ -337,6 +416,7 @@ TEST(TracedFrames, APictureIsOffByWhatItSays) {
   options.rays = true;
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   const auto scene = Film().room();
   ASSERT_TRUE(scene);
   Frames engine(*dev, std::make_shared<source::SceneWorkers>(scene));
@@ -387,8 +467,8 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   constexpr std::array<double, 3> kSky{120.81, 144.03, 161.44};  // tests/reference/film_look.py, of (.2, .3, .4) at EV100 0
-  for (const Film::Even what : {Film::Even::One, Film::Even::Many, Film::Even::Room}) {
-    const auto scene = Film().even(what);
+  for (const auto [what, pictured] : {std::pair{Film::Even::One, false}, {Film::Even::Many, false}, {Film::Even::Many, true}, {Film::Even::Room, false}}) {
+    const auto scene = Film().even(what, pictured);
     ASSERT_TRUE(scene);
     FramesAsk ask;
     ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
@@ -406,7 +486,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
         sum[c] += v, least[c] = std::min(least[c], v), most[c] = std::max(most[c], v);
       }
     const double pixels = ask.width * ask.height;
-    std::printf("[traced] %s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : "a room", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
+    std::printf("[traced] %s%s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : "a room", pictured ? " under a picture" : "", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
                 sum[2] / pixels, least[2], most[2]);
     for (int c = 0; c < 3; ++c) {
       const double mean = sum[c] / pixels;
@@ -463,6 +543,67 @@ TEST(TracedFrames, ALampIsForSomeThingsAlone) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// What a scene's author takes out of the light, or adds to it, all the light has too: how much of what surfaces send on counts, how much of
+// a glow lights others, and that a thing without a shadow keeps no light out, the sky's either.
+TEST(TracedFrames, AnAuthorsWordsHoldInAllTheLight) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 2048};
+  Pixels seen;
+  seen.keep(ask);
+  // The mean green about two places of planes at heights of their own.
+  using Spot = std::array<double, 3>;
+  const auto draw = [&](const std::shared_ptr<const scene::OpenedScene>& scene, const char* what, Spot a, Spot b) {
+    std::array<double, 2> out{};
+    EXPECT_TRUE(scene);
+    if (!scene) return out;
+    EXPECT_EQ(make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask).failure, "");
+    for (int k = 0; k < 2; ++k) {
+      const auto [x, y, z] = k ? b : a;
+      const double metre = 90. / (9 - z);
+      for (int j = -2; j <= 2; ++j)
+        for (int i = -2; i <= 2; ++i) out[std::size_t(k)] += seen.bytes.at(std::size_t((int(45 - y * metre) + j) * 160 + int(80 + x * metre) + i) * 4 + 1) / 25.;
+    }
+    std::printf("[traced] %s: %.2f, %.2f\n", what, out[0], out[1]);
+    return out;
+  };
+  const Spot shade{1.4, 0, 0}, lit{-1.5, 0, 0};
+  const auto all = draw(Film().between(-1, 800), "between two walls and before them", shade, lit), one = draw(Film().between(1, 800), "said as it is", shade, lit);
+  const auto half = draw(Film().between(.5, 800), "half of what is sent on", shade, lit), weak = draw(Film().between(1, 400), "half the lamp", shade, lit);
+  const auto none = draw(Film().between(0, 800), "nothing sent on", shade, lit);
+  EXPECT_GT(all[0], 40);
+  EXPECT_NEAR(one[0], all[0], 1.5);
+  EXPECT_NEAR(half[0], weak[0], 1.5);
+  EXPECT_LT(half[0], all[0] - 10);
+  EXPECT_LT(none[0], 1);
+  EXPECT_GT(none[1], 40);
+  EXPECT_LT(none[1], all[1]);
+
+  const Spot floor{1.6, 0, 0}, plate{0, 0, 1.1};
+  const auto seen_alone = draw(Film().glowing(1, 0), "a glow that lights nothing", floor, plate), twice = draw(Film().glowing(1, 2), "one that lights twice as much", floor, plate);
+  const auto strong = draw(Film().glowing(2, 1), "twice the glow", floor, plate);
+  EXPECT_LT(seen_alone[0], 1);
+  EXPECT_GT(twice[0], 30);
+  EXPECT_NEAR(twice[0], strong[0], 1.5);
+  EXPECT_NEAR(twice[1], seen_alone[1], .5);
+  EXPECT_GT(strong[1], twice[1] + 5);
+
+  using Plate = Film::Plate;
+  const Spot beside{2.6, 0, 0}, far{6, 0, 0};
+  const auto open = draw(Film().under(Plate::None), "under a sky", beside, far), shut = draw(Film().under(Plate::Casts), "beside a plate", beside, far);
+  const auto past = draw(Film().under(Plate::Doesnt), "beside one without a shadow", beside, far);
+  const auto shown = draw(Film().under(Plate::Shown), "beside one that keeps its own colour", beside, far);
+  EXPECT_LT(shut[0], open[0] - 5);
+  EXPECT_NEAR(shown[0], open[0], 1.5);
+  EXPECT_NEAR(past[0], open[0], 1.5);
+  EXPECT_NEAR(past[1], open[1], 1.5);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // What is scattered of a light and what is mirrored are its author's to say apart, and a surface may mirror nothing.
 TEST(TracedFrames, EachPartOfALightHasItsOwnShare) {
   gpu::DeviceOptions options = tk::options();
@@ -497,6 +638,37 @@ TEST(TracedFrames, EachPartOfALightHasItsOwnShare) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// What is seen of a place goes through the look before it is averaged with the places beside it: a line thinner than a pixel is no brighter than
+// white for its share of that, whatever it sends. But a see-through thing is at the same places as what is behind it, however bright it is
+// where a sample happens to meet it.
+TEST(TracedFrames, ALineIsHeldToWhiteAndAPaneIsNot) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  const auto scene = Film().bright();
+  ASSERT_TRUE(scene);
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
+  Pixels seen;
+  seen.keep(ask);
+  const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
+  ASSERT_EQ(made.failure, "");
+  const auto mean = [&](int left, int right) {
+    double sum = 0;
+    for (int y = 40; y < 50; ++y)
+      for (int x = left; x < right; ++x) sum += seen.bytes.at(std::size_t(y * 160 + x) * 4 + 1);
+    return sum / (10 * (right - left));
+  };
+  const double pane = mean(45, 55), plate = mean(105, 115), line = mean(80, 81);
+  std::printf("[traced] a pane %.2f, a plate as bright %.2f, a line of white a fifth of a pixel wide %.2f\n", pane, plate, line);
+  EXPECT_GT(plate, 150);
+  EXPECT_NEAR(pane, plate, 1.5);
+  EXPECT_NEAR(line, 121, 2);  // a fifth of what the look makes of that light, .95, as sRGB encodes it
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // However many steps the shutter has, each is open as long as the others.
 TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   gpu::DeviceOptions options = tk::options();
@@ -504,25 +676,76 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
-  const auto scene = Film().glides();
-  ASSERT_TRUE(scene);
-  const auto workers = std::make_shared<source::SceneWorkers>(scene);
-  for (const U steps : {2u, 3u, 5u}) {
+  // Along the middle row, where a step's thing lies over no other step's.
+  std::vector<double> bright;
+  const auto draw = [&](double light, U steps) {
+    const auto scene = Film().glides(light);
+    ASSERT_TRUE(scene);
     FramesAsk ask;
     ask.width = 160, ask.height = 90, ask.enough = {0, 1024}, ask.steps = steps;
     Pixels seen;
     seen.keep(ask);
-    const auto made = make_frames(*dev, workers, {0}, ask);
+    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
     ASSERT_EQ(made.failure, "");
-    // Along the middle row, where a step's thing lies over no other step's.
-    std::vector<double> bright;
+    bright.clear();
     for (U k = 0; k < steps; ++k) {
-      const double x = -6 + 6 * (k + .5) / steps;
+      const double x = steps == 1 ? -6 : -6 + 6 * (k + .5) / steps;  // with one step it stands where it is as the shutter opens
       bright.push_back(seen.bytes.at(std::size_t(45 * 160 + int(80 + 10 * x)) * 4 + 1));
     }
+  };
+  for (const U steps : {2u, 3u, 5u}) {
+    ASSERT_NO_FATAL_FAILURE(draw(.8, steps));
     const auto [least, most] = std::ranges::minmax(bright);
     EXPECT_GT(least, 20) << steps;
     EXPECT_LE(most - least, 4) << steps;
+  }
+  // What reaches a place is averaged as light before the look: five times as bright for a fifth of the time is as bright, however far over white it is.
+  ASSERT_NO_FATAL_FAILURE(draw(.8, 1));
+  const double still = bright.at(0);
+  ASSERT_NO_FATAL_FAILURE(draw(4, 5));
+  for (const double one : bright) EXPECT_NEAR(one, still, 5);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// How far two pictures of the same places are apart. The numbers of a path are its pixel's, so it goes the same way in both but where a rounding
+// turns it: noise, and a small one.
+void alike(const std::vector<std::uint8_t>& one, const std::vector<std::uint8_t>& other, const char* which) {
+  ASSERT_EQ(one.size(), other.size());
+  std::size_t off = 0;
+  double apart = 0, more = 0;
+  for (std::size_t at = 0; at < one.size(); ++at) {
+    const int by = int(other[at]) - int(one[at]);
+    apart += std::abs(by), more += by, off += std::abs(by) > 8;
+  }
+  const double codes = double(one.size());
+  std::printf("[traced] %s: %.4f codes apart, %.4f in the mean, %zu of %.0f by more than 8\n", which, apart / codes, more / codes, off, codes);
+  EXPECT_LT(apart / codes, .4);
+  EXPECT_LT(std::abs(more / codes), .05);
+  EXPECT_LT(off, one.size() / 300);
+}
+
+// A surface whose formula turns it is seen at each moment in the shape that it has there, as a thing that turns is seen where it stands.
+TEST(TracedFrames, AShapeThatChangesIsMetAsItIsAtEachMoment) {
+  const std::array scenes{Film().turns(false), Film().turns(true)};
+  ASSERT_TRUE(scenes[0] && scenes[1]);
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 256};
+  Pixels seen;
+  seen.keep(ask);
+  for (const U steps : {1u, 5u, 8u}) {
+    ask.steps = steps;
+    std::array<std::vector<std::uint8_t>, 2> pictures;
+    for (const bool formula : {false, true}) {
+      const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scenes[formula]), {0}, ask);
+      ASSERT_EQ(made.failure, "");
+      pictures[formula] = seen.bytes;
+    }
+    ASSERT_NO_FATAL_FAILURE(alike(pictures[0], pictures[1], ("a formula's turn beside a thing's, steps " + std::to_string(steps)).c_str()));
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -547,19 +770,35 @@ TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
     pictures[copies] = seen.bytes;
   }
   ASSERT_EQ(pictures[0].size(), std::size_t(ask.width) * ask.height * 4);
-  ASSERT_EQ(pictures[1].size(), pictures[0].size());
-  // The numbers of a path are its pixel's, so it goes the same way in both but where a rounding turns it: noise, and a small one.
-  std::size_t off = 0;
-  double apart = 0, more = 0;
-  for (std::size_t at = 0; at < pictures[0].size(); ++at) {
-    const int by = int(pictures[1][at]) - int(pictures[0][at]);
-    apart += std::abs(by), more += by, off += std::abs(by) > 8;
+  ASSERT_NO_FATAL_FAILURE(alike(pictures[0], pictures[1], "copies beside things"));
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Copies that are each bent by their row are met where the row bends them, and send light on from there.
+TEST(TracedFrames, EachCopyIsMetInItsOwnForm) {
+  namespace blades = shapes::testing::blades;
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  FramesAsk ask;
+  ask.width = 240, ask.height = 135, ask.enough = {0, 256};
+  Pixels seen;
+  seen.keep(ask);
+  std::array<std::vector<std::uint8_t>, 2> pictures;
+  for (const bool copies : {false, true}) {
+    blades::Film film;
+    const auto scene = film.open({.copies = copies, .fill = false});
+    ASSERT_TRUE(scene);
+    source::Brought brought = source::brought_by(scene);
+    brought.blobs = film.blobs;
+    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene, brought), {1}, ask);
+    ASSERT_EQ(made.failure, "");
+    pictures[copies] = seen.bytes;
   }
-  const double codes = double(pictures[0].size());
-  std::printf("[traced] copies beside things: %.4f codes apart, %.4f in the mean, %zu of %.0f by more than 8\n", apart / codes, more / codes, off, codes);
-  EXPECT_LT(apart / codes, .4);
-  EXPECT_LT(std::abs(more / codes), .05);
-  EXPECT_LT(off, pictures[0].size() / 300);
+  ASSERT_EQ(pictures[0].size(), std::size_t(ask.width) * ask.height * 4);
+  ASSERT_NO_FATAL_FAILURE(alike(pictures[0], pictures[1], "copies of a form of their own beside things"));
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

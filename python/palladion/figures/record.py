@@ -204,6 +204,8 @@ class Recording:
         for hand in figure._controls.hands:  # looked at in the skin, which is no part of the program
             figure.hand(hand.split(" ")[0])
             figure._thigh(hand.split(" ")[0])
+        for limb in figure.wrists:
+            figure.hand(limb)
         figure._room  # noqa: B018
         with Tape() as tape:
             told = {k: tape.input(repr(k), v) for k, v in inputs.items()}

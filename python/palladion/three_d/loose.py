@@ -170,6 +170,9 @@ class Loose(Group):
         self._run.joints += _glued({id(m.node): (m.node, HOLDS[by_kind.get(id(m), kind)]) for m in members if isinstance(m, Shard)})
         self._run.joints += [q._joint(a, b) for q, a, b in joints]
         state = at_line.script()
+        for m in members:
+            if not any(m is k for k in keep):
+                self._let_go(m)
         later = state is not None and any(state.holds(m) is not None for m in members)
         for m in members:
             if later or any(m is k for k in keep):
@@ -178,6 +181,11 @@ class Loose(Group):
                 m.node.loose.pin = hold.node
         if later and (now := [m for m in members if not any(m is k for k in keep)]):
             self.release(*now)
+
+    @staticmethod
+    def _let_go(m) -> None:
+        state = at_line.script()
+        m._goes_loose = 0 if state is None else state.plays, "is loose from there on: where it falls is worked out as the film is built"
 
     @staticmethod
     def _holds_what(q, ropes: list, named: dict, made: dict, members: list, around: list) -> tuple[Mobject, Mobject | None]:
@@ -226,6 +234,7 @@ class Loose(Group):
                 _refuse(f"Loose.release({m!r}): it isn't held. Name it in held= where the things are made loose")
             if not at_line.plays(hold, lambda hold=hold: hold.animate(run_time=0).set(strength=0)):
                 hold.strength = 0
+            self._let_go(m)
         return self
 
     release.plain_read = True

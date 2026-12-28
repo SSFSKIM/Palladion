@@ -84,7 +84,7 @@ shadow = P.CastShadow(boy, ground=-2.93, lean=-.55, length=-.2, blur=.1, color="
 scene.add(sky, stars, sun, far, houses, street, kerb, shadow, boy)
 UP = boy.pose({"right shoulder": 106 * D, "right elbow": 46 * D, "right hand": {"turn": 14 * D, "drawing": "open"}, "head": 8 * D})
 OUT = UP | {"right shoulder": 100 * D, "right elbow": 2 * D, "right hand": -18 * D, "head": 11 * D}
-scene.play(P.Walk(boy, by=4.2, run_time=5), P.Succession(P.Wait(.6), scene.animate(run_time=2.2, rate_func=P.smooth).set_theme(DUSK), P.Wait(.4), scene.animate(run_time=1.8).set_theme(NIGHT)))
+scene.play(P.Walk(boy, by=4.2, run_time=3.7), P.Succession(P.Wait(.6), scene.animate(run_time=2.2, rate_func=P.smooth).set_theme(DUSK), P.Wait(.4), scene.animate(run_time=1.8).set_theme(NIGHT)))
 scene.play(P.Act(boy, {.4: UP, .65: OUT, .9: UP, 1.15: OUT, 1.4: UP, 1.9: boy.rest}))
 scene.wait(.4)
 

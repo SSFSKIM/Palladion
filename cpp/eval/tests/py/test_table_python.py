@@ -200,9 +200,14 @@ def test_constant_evaluation_agrees_with_the_cpp_evaluator(tmp_path: Path) -> No
                       E.where(ca == b, 1.0, 0.0), E.where(ca != b, 1.0, 0.0), E.where(ca == ca, 1.0, 0.0),
                       ca % b, ca // b]
     exprs.append(E.loop(5, (1.0, 0.0), lambda k, p, s: (p * 0.5, s + p * k))[1])
+    # On both sides of a turn and of the limit of the polynomial reduction, as
+    # individual constants and inside a loop (also evaluated with Python nodes).
+    angles = [*SPECIALS, 0.48, *(k * 0.171 for k in range(-64, 64)), 2.0**20, math.nextafter(2.0**20, math.inf)]
+    exprs.extend(f(x) for x in angles for f in (E.sin, E.cos))
+    exprs.append(E.summation(259, lambda k: E.sin(k * 0.171) * E.cos(2.0 * k)))
     got = evaluate(exprs, [()], tmp_path)[0]
     want = np.array([float(e) for e in exprs])
-    for i, e in enumerate(exprs):  # both call the same libm: bit for bit
+    for i, e in enumerate(exprs):
         agree(got[i:i + 1], want[i:i + 1], True, repr(e))
 
 

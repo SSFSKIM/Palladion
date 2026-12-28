@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 #include <stdexcept>
 #include <variant>
 
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/exprnodes/package.h"
 
 namespace palladion::render::rows {
@@ -12,26 +14,11 @@ namespace palladion::render::rows {
 using eval::kNone;
 using Of = eval::RowPlan::Value::Of;
 
-Layout layout_of(const eval::RowWork& w) {
-  Layout l;
-  const eval::RowPlan& plan = w.ask->plan;
-  l.steps = w.steps;
-  l.rows = w.tables->table(w.ask->table)->rows();
-  const std::uint64_t each = std::uint64_t(l.steps) * l.rows;
-  if (w.ask->placing) {
-    l.which = each * kMatrixWords;
-    l.words = l.which + each;
-    return l;
-  }
-  for (const std::uint32_t v : plan.wanted) {
-    l.kept.push_back(l.words);
-    l.words += each * plan.values[v].width;
-  }
-  return l;
-}
-
 std::vector<std::shared_ptr<const eval::RowWork>> works_of(const scene::Scene3& s) {
   auto out = copies_works_of(s);
+  for (const auto& placed : s.runs)  // what the forms of copies go by
+    for (std::size_t i = 0; placed.run->sampled && placed.run->copied && i < placed.run->draws.size(); ++i)
+      if (const auto& d = placed.run->draws[i]; d.shape && d.shape->told && std::ranges::none_of(out, [&](const auto& x) { return x->hash == d.shape->told->hash; })) out.push_back(d.shape->told);
   for (const scene::Lines& l : s.lines)
     for (const auto& w : {l.places, l.looks, l.copied ? l.copied->places : nullptr})
       if (w && std::ranges::none_of(out, [&](const auto& x) { return x->hash == w->hash; })) out.push_back(w);
@@ -50,6 +37,7 @@ std::vector<std::shared_ptr<const eval::RowWork>> copies_works_of(const scene::S
 
 std::shared_ptr<const Package> Package::open(std::span<const std::shared_ptr<const eval::RowAsk>> asks) {
   auto p = std::make_shared<Package>();
+  std::map<std::pair<const eval::SampledTable*, std::uint32_t>, std::shared_ptr<const std::vector<std::uint32_t>>> functions;
   for (const auto& ask : asks)
     for (const eval::RowPlan::Value& v : ask->plan.values) {
       if (v.of != Of::Formula) continue;
@@ -63,6 +51,12 @@ std::shared_ptr<const Package> Package::open(std::span<const std::shared_ptr<con
         continue;
       }
       k.operations = exprnodes::operations_of(*l);
+      k.constants = expr::constant_words(*l), k.headers = std::uint32_t(l->constants.size());
+      for (const expr::Column& c : l->columns) {
+        auto& samples = functions[{c.table.get(), c.component}];
+        if (!samples) samples = std::make_shared<const std::vector<std::uint32_t>>(expr::samples_of(c));
+        k.functions.push_back(samples);
+      }
       k.lowered = std::make_shared<const expr::Lowered>(std::move(*l));
       const auto [place, made] = p->places_.try_emplace(k.lowered->structure, std::uint32_t(p->structures_.size()));
       if (made) p->structures_.push_back(k.lowered);

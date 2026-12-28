@@ -21,10 +21,12 @@ import warnings
 from palladion import expr as X
 from palladion.core import Footage
 from palladion.core.timing import FLICKS_PER_SECOND
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.membership import everything
 
 from .moments import _Moments, _When
+from .trails import _frame
 
 # Gauss-Legendre on 0 to 1: places and weights.
 _NODES = [(0.5 * (1 + s * x), 0.5 * w) for x, w in ((0.1834346424956498, 0.362683783378362), (0.5255324099163290, 0.3137066458778873),
@@ -86,7 +88,8 @@ def emit(compiler) -> None:
         return
     solved, moments = compiler.require_solve(), _Moments(compiler)
     for n in videos:
-        handle = handles.get(id(n))
+        original, _ = vars(n).get("_movie_origin", (id(n), None))
+        handle = handles.get(original)
         clock = _Clock(compiler, moments, solved, n, (n.parent.parent or n.parent) if isinstance(n, Footage) else handle.node, handle)  # one that a shader reads lies on the scene itself
         clock.write()
         if clock.handle is not None and getattr(clock.handle, "_heard", None) is not None and compiler.only is None:
@@ -130,7 +133,10 @@ class _Clock:
         if got is None:  # never on screen
             self._show(p.first)
             return
-        self.begins = got[1] * self.c.core.frame
+        first_frame = got[1]
+        if origin := vars(self.footage).get("_movie_origin"):
+            first_frame = max(first_frame, self.c._interval_frames(origin[1], self.solved)[0])
+        self.begins = first_frame * self.c.core.frame
         # In a layer with time of its own (`mobject/own_time.py`) it goes by that, from the moment of it at which it is first seen.
         first = own_time.first_seen(self.c, self.wearer, self.solved)
         if first is not None:
@@ -351,7 +357,8 @@ class _Sound:
             if all(v < 1e-4 for _, v in own):
                 continue
             core.sound(p.file.digest, core.timeline, size=p.file.size, offset_flicks=start, gain_db=self.gain, name=p.file.name,
-                       from_flicks=passed, duration_flicks=lasts, levels=() if all(v > 1 - 1e-4 for _, v in own) else own, with_picture=True)
+                       from_flicks=passed, duration_flicks=lasts, levels=() if all(v > 1 - 1e-4 for _, v in own) else own, with_picture=True,
+                       **self.clock.handle._mixed)
 
     def _pieces(self, end: int) -> list:
         """The stretches at its own speed until the scene's end, those that go on from one another as one."""
@@ -382,9 +389,16 @@ class _Sound:
         from .trails import showings
 
         shown = [(frame * self.c.core.frame, on) for _, frame, on in showings(self.c, self.clock.wearer, self.solved)]
-        moving, still, times = [], 1.0, {0, end, *(t for t, _ in shown)}
+        seen, moving, still, times = [], [], 1.0, {0, end, *(t for t, _ in shown)}
         n = self.clock.wearer
         while n is not self.c.core.root:
+            if getattr(n, "group_part", None) in (fb.Part.Clip, fb.Part.Mask):  # what it is there for is its outline or its light, and no picture of it is seen
+                return [(0, 0.0), (end, 0.0)]
+            changes = self._visible(n)
+            seen.append(changes)
+            times |= {t for t, _ in changes if t > 0}
+            if any(isinstance(v, X.Expr) for _, v in changes):
+                times.update(self._steps(0, end))
             for name in ("opacity", "layer_opacity", *(("fill_opacity",) if n is self.clock.wearer else ())):
                 if name not in n.property_names().values():
                     continue
@@ -406,7 +420,7 @@ class _Sound:
             n = n.parent
 
         def level(t: int) -> float:
-            on = next((on for at, on in reversed(shown) if at <= t), False)
+            on = next((on for at, on in reversed(shown) if at <= t), False) and all(self._is_on(changes, t) for changes in seen)
             return min(max(still * math.prod(self._value(n, name, t) for n, name in moving), 0.0), 1.0) if on else 0.0
 
         out: list[tuple[int, float]] = []
@@ -418,6 +432,21 @@ class _Sound:
             if abs(now - before) > 1e-4:
                 out.append((t + min(_RAMP, (then - t) // 2), now))
         return out
+
+    def _visible(self, n) -> list[tuple[int, object]]:
+        """What an author says of `n.visible`, from the scene's start and from each moment at which it is said anew."""
+        base, later = self.c.__dict__.get("_visible_said", {}).get(id(n)) or (n.base("visible"), [])
+        at = ((_frame(self.c, self.solved, ev.interval, ev.which), v) for ev, _, v in later)
+        return [(0, base), *((frame * self.c.core.frame, v) for frame, v in at)]
+
+    def _is_on(self, changes: list, t: int) -> bool:
+        said = next((v for at, v in reversed(changes) if at <= t), changes[0][1])
+        if isinstance(said, X.Expr):
+            try:
+                said = self.moments.at(said, _When(_seconds(t), t))
+            except DiagnosticError:  # a function run at every frame: as if it were seen
+                return True
+        return not _Clock._is_number(said) or bool(float(said))
 
     @staticmethod
     def _steps(start: int, stop: int) -> list[int]:

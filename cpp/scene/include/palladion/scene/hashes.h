@@ -53,7 +53,7 @@ inline constexpr std::string_view kDrawLampsDomain = "palladion.scene.draw-lamps
 inline constexpr std::string_view kDensitiesDomain = "palladion.scene.densities.v1";
 inline constexpr std::string_view kCloudDomain = "palladion.scene.cloud.v1";
 inline constexpr std::string_view kCloudsDomain = "palladion.scene.clouds.v1";
-inline constexpr std::string_view kCloudsLightDomain = "palladion.scene.clouds-light.v1";
+inline constexpr std::string_view kCloudsLightDomain = "palladion.scene.clouds-light.v2";
 inline constexpr std::string_view kDensityDomain = "palladion.scene.density.v1";
 inline constexpr std::string_view kCloudShapesDomain = "palladion.scene.cloud-shapes.v1";
 inline constexpr std::string_view kLinesDomain = "palladion.scene.lines.v1";
@@ -71,7 +71,7 @@ inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-se
 inline constexpr std::string_view kFieldSampleDomain = "palladion.scene.field-sample.v1";
 inline constexpr std::string_view kMadeFieldDomain = "palladion.scene.made-field.v1";
 inline constexpr std::string_view kShaderCallDomain = "palladion.scene.shader-call.v1";
-inline constexpr std::string_view kFinishDomain = "palladion.scene.finish.v2";
+inline constexpr std::string_view kFinishDomain = "palladion.scene.finish.v3";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
 inline constexpr std::string_view kLeafPieceDomain = "palladion.scene.leaf-piece.v1";
 
@@ -161,15 +161,16 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.draw3.v2", u8 kind, then the mesh's hash, or the kernel's hash,
 ///   vec(u32 output), u32 leaf_count, vec(f32 param), u32 u_samples, u32 v_samples,
-///   f32x4 domain, or of a shape its mesh's hash, vec(its samples' SHA-256), vec(u32 from, u32 to, f32 share), those of its
+///   f32x4 domain and, where it asked for triangles by the picture, u32x2 bases and their hash (zeros until they are made), or of a shape its mesh's hash, vec(its samples' SHA-256), vec(u32 from, u32 to, f32 share), those of its
 ///   middle, f32 step, u8 carried, f32 uv_area (not `rest`, which no pixel tells, or a new first sample would make all frames new); then vec(f32x16 turn, f64x3 at), f32x4 base_color, f32 metalness, f32 roughness,
-///   f32x3 emission, u8 translucent, u8 domain, u8 (1 double_sided, 2 casts_shadows, 4 a colour by value, 8 images on
+///   f32x3 emission, u8 translucent, u8 domain (128 beside it: a clear solid), u8 (1 double_sided, 2 casts_shadows, 4 a colour by value, 8 images on
 ///   it, 16 glass, 32 lines, 64 colours at its vertices, 128 copies); of a colour by value, u8 value, f32 low, f32 high, its stops'
 ///   hash, f32 share and, by a formula or a shape's value, the u32 output that it is; of images, their u64 count, f32 cut and, of each, u8
 ///   kind, the image's hash, u8 wrap_u, u8 wrap_v, u8 uv_set, u8 pixelated, u8 alpha, f32 strength, f32x6 to_image; of
 ///   lines, u32 u, u32 v, f32x4 color, f32 width, f32x2 part; of a shader, its hash (u8 domain has then 2 added); where it isn't 1,
 ///   f32 specular (u8 domain has then 4 added), and f32 throws (8); of layers, the f32x8 of SurfaceLayers (16); of copies, their places' hash (eval RowWork), u32 child,
-///   vec(f32x16 below), u8 whether they have looks and, if so, those' hash and u32x4 own; then zeros until the domain and
+///   vec(f32x16 below), u8 whether they have looks and, if so, those' hash and u32x4 own; of a clear solid, f32 ior, f32
+///   depth, u8 thin; then zeros until the domain and
 ///   all of this fill whole 64-byte blocks, which lets many be hashed
 ///   side by side). A mesh contributes its hash alone; the kernel's fields follow only a kernel's hash.
 Hash draw3_hash(const Draw3& d, Bytes* preimage = nullptr);
@@ -210,7 +211,8 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 Hash cloud_hash(const Cloud&, Bytes* preimage = nullptr);
 /// Of the frame's clouds: all that a walk through them reads but the camera.
 Hash clouds_hash(const Scene3&);
-/// Of the light in those that are lit, at a step of the shutter: from the same clouds under the same lamps, wherever the camera is.
+/// Of the light in those that are lit, at a step of the shutter: from the same clouds under the same lamps, wherever the camera
+/// is; and where suns alone light them, wherever they are.
 Hash clouds_light_hash(const Scene3&, std::size_t step);
 /// Of one of the frame's densities, as a view sees it.
 Hash density_hash(const Scene3&, const Density&);
@@ -220,7 +222,8 @@ Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* prei
 
 /// H("palladion.scene.lines.v1", u8 Scene3::air_look, vec(hash32 places, u8 whether it has looks, if so their hash32, u32x9 values,
 ///   f64x3 origin, u8 color_width, u8 color_encoded, u32 rows, u8 dots, u8 closed, u8 covers, u8 in_space, u8 cap, u8 domain, f32x3 color,
-///   f32 opacity, f32 width, f32 most_smear, f32 blur, vec(f32x16 turn, f64x3 at), vec(f32x2 part), u8 whether it is copied, if so
+///   f32 opacity, f32 width, f32 most_smear, f32 blur, u8 glow, unless that is None f32x3 glow_color, f32 glow_size, f32 glow_strength,
+///   vec(f32x16 turn, f64x3 at), vec(f32x2 part), u8 whether it is copied, if so
 ///   hash32 its places, u32 child, vec(f32x16 below))): lines in space, in the scene's order.
 Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage = nullptr);
 
@@ -270,7 +273,7 @@ std::uint32_t shader_seed(std::string_view type_name, Bytes* preimage = nullptr)
 inline Hash texture_hash(const FrameTexture& t) { return t.made ? t.made->hash : t.field ? t.field->hash : t.sample ? t.sample->hash : t.image; }
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.finish.v2", f32 bloom, f32 bloom_from, f32 halation, f32 contrast, f32 contrast_around, f32 saturation,
+/// H("palladion.scene.finish.v3", f32 bloom, f32 bloom_from, f32 halation, f32 contrast, f32 contrast_around, f32 saturation, f32 contrast_color,
 ///   f32x3 tint_darks, f32x3 tint_lights, f32 grain, f32 exposure, f32 glare, f32 vignette, u64 time, u8 0, or u8 1 and the step of what lies over it).
 Hash finish_hash(const Finish& f, Bytes* preimage = nullptr);
 

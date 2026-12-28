@@ -230,6 +230,16 @@ struct Shape {
   std::vector<V3> colors;                               // per corner, linear, or empty
   std::array<std::vector<std::array<float, 2>>, 2> uvs;  // per corner, or empty
   std::vector<float> values;                            // likewise, a posed one's that a shader is told
+  std::vector<V3> rests;                                // where a bend found each corner, which a shader's `own` is; empty: there
+  const std::vector<V3>& own() const { return rests.empty() ? points : rests; }
+  Extent own_box() const {
+    if (rests.empty()) return box;
+    Extent of;
+    for (const auto& t : triangles)
+      if (std::ranges::all_of(t, [&](std::uint32_t k) { return finite(points[k]) && finite(rests[k]); }))
+        for (const std::uint32_t k : t) of.grow(rests[k]);
+    return of;
+  }
 
   struct Side {
     V3 a, ab, ac;

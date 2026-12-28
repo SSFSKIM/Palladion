@@ -40,7 +40,8 @@
 // object on standard output. With PATHS in the environment the cards are drawn from their paths, and not read as pictures
 // (view3d/card_pictures.h); with TAPE the preset is `preview`, whose formulas the interpreter works out and not kernels of
 // their own; with TIER0 the 2D is drawn by today's function; DUMP names a file that gets the frames' RGBA; EDGES is from how much
-// on a sharp frame's edges are cleaned (view3d's kEdgeContrasts, 0 none, as a video has them; else the engine's).
+// on a sharp frame's edges are cleaned (view3d's kEdgeContrasts, 0 none, as a video has them; else the engine's). A package's blobs
+// (meshes given over time, pictures) are read from the store PALLADION_BLOB_ROOT names, else from the user's own.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -75,6 +76,7 @@
 #include "palladion/ir/look.h"
 #include "palladion/ir/self_check.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/media/pictures.h"
 #include "palladion/render/source/film.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/regions/context.h"
@@ -125,6 +127,14 @@ struct Row {
   void add(const std::string& name, const std::string& v) { out << comma << '"' << name << "\":\"" << v << '"', comma = ","; }
   void print() { std::cout << out.str() << "}" << std::endl; }
 };
+
+// The store of what a package keeps beside it, as meshes whose points are given over time: with every blob's bytes, which the
+// usual one leaves out for who doesn't ask for the whole of it.
+struct Blobs final : ir::Blobs {
+  Held open(const ir::Hash& id, bool) const override { return from->open(id, true); }
+  std::shared_ptr<const ir::Blobs> from = media::usualBlobs();
+};
+std::shared_ptr<const ir::Blobs> blobs() { return std::make_shared<const Blobs>(); }
 
 bool cards_read() { return std::getenv("PATHS") == nullptr; }
 struct Given {
@@ -215,7 +225,7 @@ void holds(const scene::FrameDescription& d, Row& row) {
 void frames_made(const Given& g, const Scene& scene, Row& row) {
   auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
   Jobs jobs(*device);
-  const source::SceneWorkers workers(scene);
+  const source::SceneWorkers workers(scene, source::Brought{.blobs = blobs()});
   const auto made = jobs.of(g, workers.brought, false, false);
   loop::Engine engine(*device, {});
   const source::FrameMaker maker(made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Surface),
@@ -349,7 +359,7 @@ void described(const Given& g, gpu::Device& device, Jobs& jobs, const Scene& sce
 void cpu(const Given& g, const Scene& scene, Row& row) {
   auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
   Jobs jobs(*device);
-  const loop::EngineJob job = jobs.of(g, source::SceneWorkers(scene).brought, false, false).job;
+  const loop::EngineJob job = jobs.of(g, source::SceneWorkers(scene, source::Brought{.blobs = blobs()}).brought, false, false).job;
   const auto& registry = job.registry;
   const auto& preset = job.preset;
   loop::Engine engine(*device, {});
@@ -500,7 +510,7 @@ class Held final : public loop::JobSource {
 // Draws the package's frames in an engine of its own, and says what they took. `mode`: rate, held or passes.
 void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& jobs, const Scene& scene, Row& row, const std::string& prefix = "") {
   const bool passes = mode == "passes";
-  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  auto workers = std::make_shared<source::SceneWorkers>(scene, source::Brought{.blobs = blobs()});
   const auto made = jobs.of(g, workers->brought, passes, true);
   const loop::EngineJob& base = made.job;
   const auto add = [&](const std::string& name, const auto& v) { row.add(prefix + name, v); };

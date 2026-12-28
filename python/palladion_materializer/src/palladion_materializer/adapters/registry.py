@@ -1,4 +1,5 @@
-"""The adapters a configuration provides: the mock always, a real provider when its key file is configured."""
+"""The adapters a configuration provides: the mock always, a real provider when its key file is configured. The services that make meshes are there
+without their keys, too, so that what is asked of one can be said to lack them by name; a scene asks for them only where its author said so."""
 
 from __future__ import annotations
 
@@ -34,7 +35,10 @@ def default_adapters(config: Config, store: BlobStore, remote: Any) -> list[Adap
         out.append(OpenRouterImage(store, key, label, remote=remote))
     key = config.key_file("elevenlabs")
     if key is not None:
-        from .elevenlabs import ElevenLabsSpeech
+        from .elevenlabs import ElevenLabsSound, ElevenLabsSpeech
 
-        out.append(ElevenLabsSpeech(store, key, config.account_label("elevenlabs")))
+        out += [of(store, key, config.account_label("elevenlabs")) for of in (ElevenLabsSpeech, ElevenLabsSound)]
+    from .services import Hi3D, Tripo
+
+    out += [of(store, config.secret, config.account_label(of.provider)) for of in (Hi3D, Tripo)]
     return out

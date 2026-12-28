@@ -38,7 +38,7 @@ struct Parts {
   // refuses a frame with one, by name.
   bool rays = false;
   // And whether polished surfaces mirror what stands about them (sky::kSkyMirror, Vulkan alone). Without, they show the
-  // sky, the lamps and the mean of the measured light at their place, as on a Mac.
+  // sky, the lamps and the mean of the measured light at their place, as on a Mac; and through clear solids half as many rays go.
   bool mirrors = true;
   // And those that one with TodayRoots::cards asks for (with "coverage2d").
   bool cards = true;
@@ -94,8 +94,9 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kept_layers(const graph::Regi
 // The registry with the nodes that draw layers in the world (cpp/render/world2d), for a scene that may have some
 // (Brought::world), and with Parts::layers' own: those are read from kept pictures. All of them are Vulkan's.
 std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot&);
-// That registry with what draws those of them that lie on planes, for a scene that may have some (Brought::planes).
-std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot&);
+// That registry with what draws those of them that lie on planes, for a scene that may have some (Brought::planes). `quick`: a
+// pixel in which planes meet out of focus takes fewer looks at them (world2d::Options::quick), for pictures while one works.
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot&, bool quick = false);
 
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.

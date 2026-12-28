@@ -1,0 +1,14 @@
+## n_wake | n_sit | keepn
+Edit this picture: only the girl's face changes: her eyes are open now, she looks at the glowing bar, quiet and content.
+
+## n_take | n_sit | keepn
+Edit this picture: only the man changes, and what he holds: he has taken the tongs in his hand at the right (his left hand) and grips the end of the dull red bar with them, the bar still lying on the anvil; his other hand rests on the hammer end of the anvil. Head bowed, he looks at the bar.
+
+## n_look | n_sit | keepn
+Edit this picture: only the man changes, and what he holds: he has lifted the dull red bar from the anvil with the tongs and holds it up in front of his chest, horizontally, a hand's width before his face's height; he looks at it closely with a quiet, knowing face, head tipped, the way one looks at something one has known for thirty years. The bar's dull red light now falls on his face, beard and chest from near. The anvil top is empty but for the hammer.
+
+## n_over | n_sit | keepn
+Edit this picture: only the man changes, and what he holds: he stands bent forward to the right, his arm with the tongs stretched out over the zinc pail; the dull red bar hangs from the tongs almost upright, just above the water in the pail; its light lies red on the water, the pail's rim and inside, his forearm and the girl's face and cloth. The anvil top is empty but for the hammer. He looks down at the pail.
+
+## n_dip | n_over n_sit | keepn
+Edit the first picture: the man has lowered his arm: the bar is in the water of the pail, only a finger's length of it and the tongs show above the rim; under the water it still glows dull red and lights the pail from inside and the first white steam that wells up around the tongs, red from below. Everything else in the room has become much darker, almost black.

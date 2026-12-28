@@ -1,7 +1,7 @@
 // The finish over a composed light from a file, by hand: its picture, and what each of its passes takes on the GPU.
 //
 //   pld-finish-run LIGHT WIDTH HEIGHT [out=FILE] [light=FILE] [laps=N] [scale=K] [output=NAME] [exposure=1] [bloom=.28] [from=1.35] [halation=.16] [glare=1] [vignette=.724] [contrast=1.22] [pivot=.92]
-//                  [saturation=1.05] [shadows=r,g,b] [lights=r,g,b] [grain=.007] [frame=N] [half_height=.2] [bits=8] [look=1, of 3D light]
+//                  [saturation=1.05] [contrast_color=1] [shadows=r,g,b] [lights=r,g,b] [grain=.007] [frame=N] [half_height=.2] [bits=8] [look=1, of 3D light]
 //
 // LIGHT: WIDTH x HEIGHT pixels of four halves (display-linear, white 1, exposure in it), row by row; `scale` makes a picture K
 // times as large of it. `out`: 8-bit RGBA. `light`: the finished picture before its codes, display-linear, four floats a pixel
@@ -27,7 +27,7 @@ int main(int argc, char** argv) try {
   int laps = 0, bits = 0;
   for (int i = 4; i < argc; ++i) {
     const std::string arg = argv[i], name = arg.substr(0, arg.find('=')), value = arg.substr(arg.find('=') + 1);
-    const std::map<std::string, float*> numbers{{"exposure", &f.exposure}, {"bloom", &f.bloom}, {"from", &f.bloom_from}, {"halation", &f.halation}, {"glare", &f.glare}, {"vignette", &f.vignette}, {"contrast", &f.contrast}, {"pivot", &f.pivot}, {"saturation", &f.saturation}, {"grain", &f.grain}};
+    const std::map<std::string, float*> numbers{{"exposure", &f.exposure}, {"bloom", &f.bloom}, {"from", &f.bloom_from}, {"halation", &f.halation}, {"glare", &f.glare}, {"vignette", &f.vignette}, {"contrast", &f.contrast}, {"pivot", &f.pivot}, {"saturation", &f.saturation}, {"contrast_color", &f.contrast_color}, {"grain", &f.grain}};
     const auto three = [&](std::array<float, 3>& to) {
       if (std::sscanf(value.c_str(), "%f,%f,%f", &to[0], &to[1], &to[2]) != 3) throw std::invalid_argument(arg);
     };

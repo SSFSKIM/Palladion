@@ -1,0 +1,5 @@
+#!/bin/bash
+# tools/at <script> <scene> <t> ... : full-size pictures at these seconds, to /tmp/lil/<scene>_<t>.png, and one sheet of them /tmp/lil/<scene>.png
+cd "$(dirname "$0")/.."; S=$1; C=$2; shift 2; L=()
+for t in "$@"; do ../run preview $S.py --rehearse --scene $C --at $t --no-sheet > /tmp/lil/at.log 2>&1 && cp out/$S.$C.frame.png /tmp/lil/${C}_$t.png && L+=(/tmp/lil/${C}_$t.png) || { [ -e out/$S.frame.png ] && cp out/$S.frame.png /tmp/lil/${C}_$t.png && L+=(/tmp/lil/${C}_$t.png) || { tail -6 /tmp/lil/at.log; break; }; }; done; [ ${#L[@]} = 0 ] && exit 1
+tools/look ${COLS:-2} ${W:-960} "${L[@]}"; cp /tmp/lil/k.png /tmp/lil/$C.png

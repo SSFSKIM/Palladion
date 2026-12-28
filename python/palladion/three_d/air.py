@@ -15,6 +15,7 @@ from palladion.core import Density, Table, Tracker
 from palladion.core.nodes import CloudLook
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.ir import schema_fb as fb
+from palladion.mobject.collection import Group
 from palladion.mobject.frame import Hull, is_live, map_points, matrix_quaternion, mul, numbers
 from palladion.mobject.values import as_middle, as_point, fold, is_expr
 from palladion.rows import Rows
@@ -23,7 +24,7 @@ from palladion.theme.colors import WHITE
 from palladion.theme.colors import color as _color
 
 from . import shapes
-from .clouds import KINDS, Puffs, named
+from .clouds import KINDS, Puffs, _Lot, bank, named
 from .coloring import SpaceHandle
 from .solids import _between, _refuse, _size
 
@@ -380,6 +381,115 @@ class Cloud(InTheAir):
         return np.array(self.node.cloud.reach)
 
 
+class Clouds(Group):
+    """A sky of fair-weather clouds: few large ones and many small, in loose rows along the wind with blue between them, all with their base
+    at one height. They hide `cover` of the sky for one who looks straight up. `at` is the middle of them, 1,000 metres above the ground
+    unless it is stated; `width` how wide the largest is, and all else goes by that; and `reach` how far they stand from the middle,
+    seven times as far unless stated; beyond it whole rows of them go on to the horizon. Another `seed` is another sky.
+
+        s = P.Scene(sky="clear")
+        s.add(P.Clouds())
+        sky = P.Clouds(cover=.1, seed=4, wind=P.RIGHT)
+        s.play(sky.animate(run_time=8, rate_func=P.linear).shift(P.RIGHT*300))
+
+    It is a group: `sky[0]` is the largest of its clouds, each a `P.Cloud` that may be moved, coloured or taken out."""
+
+    def __init__(self, cover: float = .2, at=(0, 0, 1000), width: float = 1500, reach: float | None = None, *, seed: int = 1, wind=None, color=WHITE,
+                 detail: float = .5, opacity=None, unlit: bool = False):
+        what = type(self).__name__
+        for name, v, low, high in (("cover", cover, 0, .8), ("width", width, 0, math.inf), ("reach", 1 if reach is None else reach, 0, math.inf)):
+            if isinstance(v, bool) or not isinstance(v, (int, float, np.number)) or not low < v <= high or not math.isfinite(v):
+                _refuse(f"{what}({name}={v!r}): " + ("a share of the sky, from above 0 to .8" if name == "cover" else "a number above 0"))
+        middle, wide, far = as_point(at, "at"), float(width), float(7 * width if reach is None else reach)
+        way = as_point(C.RIGHT if wind is None else wind, "wind")
+        if is_live(*way) or not np.any(way.astype(float)[:2]):
+            _refuse(f"{what}(wind={wind!r}): the level direction that the wind blows to, a number each, as P.RIGHT")
+        blows = math.atan2(float(way[1]), float(way[0]))
+        made = []
+        for x, y, w, shape, (high, turn, thin) in _sky_of(float(cover), far / wide, int(seed)):
+            along, across = x * math.cos(blows) - y * math.sin(blows), x * math.sin(blows) + y * math.cos(blows)
+            one = Cloud("cumulus", at=middle + np.array([along * wide, across * wide, 0]), width=w * wide, height=high * w * wide, color=color,
+                        seed=seed * 101 + shape, wind=way, density=thin, detail=detail, opacity=opacity, unlit=unlit)
+            one.rotate(turn, about_point=one.node.translation)
+            made.append(one)
+        # And beyond them, where one sees rows of clouds and no single one, whole rows: so the sky has clouds down to its rim.
+        for x, y, long, shape, turn in _rim_of(float(cover), far / wide, int(seed)):
+            one = Cloud(bank, at=middle + np.array([x * wide, y * wide, 0]), width=long * wide, color=color, seed=seed * 101 + 50 + shape, detail=detail, opacity=opacity, unlit=unlit)
+            one.rotate(turn, about_point=one.node.translation)
+            made.append(one)
+        super().__init__(*made)
+
+
+_MANY, _MOST = 240, 1350  # clouds of one sky: up to so many it is few large ones and many small, then all get larger; and all that it is made of
+
+
+def _sky_of(cover: float, reach: float, seed: int) -> list[tuple]:
+    """Where the clouds of a sky stand, in widths of the largest: along the wind and across it, how wide, which shape, and what goes with
+    that: how high it is of its width, how it is turned, and how dense. What is of one shape is alike in all of these, large or small, so
+    the engine works out its form and its light once."""
+    lot = _Lot(seed * 16 + 9)
+    sorts = [(.5, 1.0, 8), (.25, .55, 8), (0, .22, 6)]  # those wider than this: how dense, what is small lets more light through; and how many shapes
+    shapes = [[(round(lot(.3, .5), 2), lot(-.5, .5), thin) for _ in range(many)] for _, thin, many in sorts]
+    # How many there are of a width falls with its 1.8th power, and each hides about .47 of its square. Beside them bits, a few to each.
+    least, sizes, need = .3, [], cover * math.pi * reach * reach
+    # Where they get dense they hide each other, so it takes more of them; and where that would be very many, they are larger ones.
+    need *= 1 + .8 * max(cover - .47, 0)
+    mean = lambda low: (1 - low ** 1.2) / 1.2 * .8 / (low ** -.8 - 1)  # of the squares, of those from there to 1
+    while .47 * _MANY * mean(least) < need and least < .8:
+        least += .01
+    whole = 1.25 * need / (.47 * mean(least)) + _rows_beyond(cover)
+    if whole > _MOST:
+        _refuse(f"Clouds: a cover of {cover:g} out to {reach:g} times the width of the largest takes about {round(whole)} clouds, and {_MOST} is the most. Make them wider, or let them end nearer; "
+                "beyond that whole rows go on to the horizon by themselves")
+    while need > 0:
+        sizes.append(1.0 if not sizes else (least ** -.8 + lot(0, 1) * (1 - least ** -.8)) ** (-1 / .8))
+        need -= .47 * sizes[-1] ** 2
+    sizes += [lot(.1, .22) for _ in range(len(sizes) // 4)]
+    sizes.sort(reverse=True)
+    rows, sway, phase = lot(3.2, 4.2), lot(.6, 1.2), lot(0, 1)
+    out: list[tuple] = []
+    used = [0] * len(sorts)
+    for w in sizes:
+        best = None
+        for _ in range(40):
+            if w < .5 and out and lot(0, 1) < .45:  # a small one that belongs to a large one
+                x0, y0, w0, *_ = out[int(lot(0, 1) ** 2 * len(out))]
+                angle, d = lot(0, 2 * math.pi), (w + w0) * lot(.45, .8)
+                x, y = x0 + math.cos(angle) * d, y0 + math.sin(angle) * d
+            else:
+                angle, d = lot(0, 2 * math.pi), reach * math.sqrt(lot(0, 1))
+                x, y = math.cos(angle) * d, math.sin(angle) * d
+            if x * x + y * y > reach * reach:
+                continue
+            room = min((math.hypot(x - a, (y - b) * 1.3) - .46 * (w + v) for a, b, v, *_ in out), default=1.0)
+            row = .5 + .5 * math.cos(2 * math.pi * (y / rows + phase + sway * .3 * math.sin(x / (2.3 * rows) + 5 * phase)))
+            here = min(room, 0) * 6 + row * lot(0, 1)
+            if best is None or here > best[0]:
+                best = here, x, y
+            if room >= 0 and row > lot(-.5, 1):
+                break
+        if best is not None:
+            sort = next(i for i, (least_, *_) in enumerate(sorts) if w >= least_)
+            nth = used[sort] % len(shapes[sort])
+            used[sort] += 1
+            out.append((best[1], best[2], w, 10 * sort + nth, shapes[sort][nth]))
+    return out
+
+
+def _rows_beyond(cover: float) -> int:
+    return int(150 * cover) + 6
+
+
+def _rim_of(cover: float, reach: float, seed: int) -> list[tuple]:
+    """Rows of clouds round such a sky, out to four times as far: where, how long, which shape and how turned."""
+    lot, out = _Lot(seed * 16 + 11), []
+    many, turns = _rows_beyond(cover), [lot(0, math.pi) for _ in range(6)]
+    for k in range(many):
+        angle, far = 2.39996 * k + lot(-.4, .4), reach * (1.12 + 2.9 * ((k + lot(0, 1)) / many) ** 1.3)
+        out.append((math.cos(angle) * far, math.sin(angle) * far, lot(5, 8), k % 6, turns[k % 6]))
+    return out
+
+
 def _table(columns: dict) -> Table:
     out = Table(len(columns["place"]), type_name="Puffs")
     for name, values in columns.items():
@@ -503,15 +613,21 @@ def half_sizes(h) -> tuple:
     return tuple(v * (1.0 if is_live(s) else abs(float(s))) for v, s in zip(_box(h)[1], size))
 
 
+def wide(h) -> float:
+    """How wide a solid's glow is by itself: as the solid is; of a rod as it is across, and wide enough to be seen along it."""
+    _, across, along = sorted(half_sizes(h))
+    return max(2 * across, .3 * along)
+
+
 def refuse_glow(h) -> None:
     from .curve import Curve3D
 
     if h._is_line():
-        raise NotImplementedError(f"{h!r} has no glow of its own: give it light, emission=P.YELLOW with emission_strength=4, and what is "
-                                  "above 1 blooms, where the frame has a bloom; or lay a P.Halo(center, radius) where it should shine")
+        return
     if isinstance(h, Curve3D):
-        raise NotImplementedError(f"{h!r} has no glow yet, which would follow it along its length: lay a P.Halo(center, radius) where "
-                                  "it should shine")
+        raise NotImplementedError(f"{h!r} is a round tube, which has no glow of its own along its length: lay the same curve drawn as a "
+                                  "line along it, P.Curve3D(f, stroke_width=4, glow=True); or give it light, emission=P.YELLOW with "
+                                  "emission_strength=4, and what is above 1 blooms, where the frame has a bloom")
     h._points()  # what changes shape says so
 
 

@@ -1,6 +1,9 @@
 #include "palladion/media/clip.h"
 
+#include "spare.h"
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -89,11 +92,29 @@ std::optional<ClipFile> openClip(const std::string& file, std::string* error, co
     return c;
 }
 
-ClipCursor::ClipCursor(ClipFile clip, std::string ffmpeg) : clip_(std::move(clip)), ffmpeg_(std::move(ffmpeg)) {}
+namespace {
+std::atomic<bool> g_noDevice{false};  // the device's decoder gave not even the first frame of a file that the processor's reads: it isn't tried again
+}
+ClipCursor::Decoder ClipCursor::decoderOf(const ClipFile& c) {
+    // Their standards say every sample. A decoder of ProRes may give others.
+    static constexpr const char* kExact[] = {"h264", "hevc", "vp9", "av1"};
+    const bool exact = std::find(std::begin(kExact), std::end(kExact), c.codec) != std::end(kExact);
+    return exact && c.halfDown && !c.alpha && uint64_t(c.width) * c.height > 1920 * 1088 ? Decoder::Device : Decoder::Processor;
+}
+ClipCursor::ClipCursor(ClipFile clip, std::string ffmpeg) : ClipCursor(clip, std::move(ffmpeg), g_noDevice ? Decoder::Processor : decoderOf(clip)) {}
+ClipCursor::ClipCursor(ClipFile clip, std::string ffmpeg, Decoder decoder)
+    : clip_(std::move(clip)), ffmpeg_(std::move(ffmpeg)), decoder_(decoder), spare_(std::make_shared<Spare>(2)) {}
 
 bool ClipCursor::seek(int64_t n, std::string* error) {
     child_.reset();
     std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-noautorotate"};
+    // Its frames come back to the processor by themselves. Its first error ends it (-xerror): a frame that it left out would
+    // give the next one that frame's place, and the processor's decoder may have it.
+#if defined(__APPLE__)
+    if (decoder_ == Decoder::Device) args.insert(args.end(), {"-xerror", "-hwaccel", "videotoolbox"});
+#else
+    if (decoder_ == Decoder::Device) args.insert(args.end(), {"-xerror", "-hwaccel", "cuda"});
+#endif
     if (n > 0) {
         // Its own time, less what ffprobe's six decimals may have added: the decoder starts at the key frame before and
         // drops what is earlier. ffmpeg rounds this to the stream's clock, which may tick only once a frame, so a time
@@ -123,14 +144,27 @@ bool ClipCursor::read(int64_t n, ClipFrame* out, std::string* error) {
                      std::to_string(clip_.frames) + ")";
         return false;
     }
+    if (decoder_ == Decoder::Processor) return readOn(n, out, error);
+    if (readOn(n, out, error)) return gave_ = true;
+    // No such device, no room on it, or a file that no decoder gets through.
+    decoder_ = Decoder::Processor;
+    child_.reset();
+    if (!readOn(n, out, error)) return false;
+    if (error) error->clear();
+    if (!gave_) g_noDevice = true;
+    return true;
+}
+
+bool ClipCursor::readOn(int64_t n, ClipFrame* out, std::string* error) {
     if ((!child_ || n < next_ || n - next_ > kReadOn) && !seek(n, error)) return false;
     const uint64_t size = clip_.frameBytes();
     for (; next_ < n; ++next_) {
         scratch_.resize(size);
         if (!child_->read(scratch_)) return failed(n, error);
     }
-    const std::shared_ptr<uint8_t[]> bytes(new uint8_t[size]);
-    if (!child_->read({bytes.get(), size})) return failed(n, error);
+    const std::shared_ptr<Spare::Bytes> held = spare_->take(size);
+    const std::shared_ptr<const uint8_t[]> bytes(held, held->data());
+    if (!child_->read({held->data(), size})) return failed(n, error);
     ++next_;
     const size_t row = rowBytes(clip_), colour = colourRowBytes(clip_), rows = colourRows(clip_);
     const uint8_t *luma = bytes.get(), *cb = luma + row * clip_.height, *cr = cb + colour * rows, *alpha = cr + colour * rows;

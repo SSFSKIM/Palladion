@@ -71,6 +71,16 @@ def test_a_sheet_under_a_sun(tmp_path):
     assert record["left_out"] == {"gloss": 0} and record["pixels_above_tolerance"] == 0
 
 
+def test_a_surface_that_is_hidden(tmp_path):
+    # As if it weren't there, neither before the eye nor in the sun's way.
+    lid = sheet("lid", positions=[(-9, -9, 1), (9, -9, 1), (9, 9, 1), (-9, 9, 1)])
+    lid.base_color = (0.1, 0.1, 0.1)
+    _, picture, record = draw(tmp_path, sheet(), lid, sun(), camera(), options=("--hide", "lid"))
+    assert np.allclose(picture, encoded(0.5 * 2 / math.pi), atol=1e-4) and record["hidden"] == "lid 1"
+    run, picture, _ = draw(tmp_path, sheet(), sun(), camera(), options=("--hide", "lid"))
+    assert picture is None and "--hide lid" in run.stderr
+
+
 def test_a_formula_and_its_grid(tmp_path):
     def flat():
         s = Surface(lambda u, v: (u, v, 0 * u), u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula")
@@ -140,11 +150,65 @@ def test_a_mesh_by_samples(tmp_path, monkeypatch):
     assert picture is None and "--blobs" in run.stderr
 
 
+def test_a_formula_over_samples_in_time(tmp_path):
+    # Samples a quarter of a frame apart. Each of four steps lies half way between two of them, and each has its own.
+    from palladion.core.fields import Axis, SampledField
+    from palladion.core.timing import FLICKS_PER_SECOND
+    steep = SampledField(Axis(2, -9, 18), step=FLICKS_PER_SECOND // 240)
+    steep.sampled("h")
+    for h in (0, 0, 0, 2, 2):
+        steep.sample({"h": np.full(2, float(h))})
+    s = Surface(lambda u, v: (u, v, u * steep.column("h").at(u)), u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula")
+    s.base_color, s.roughness = (0.5, 0.5, 0.5), 1.0
+    _, picture, _ = draw(tmp_path, steep, s, sun(), camera(), options=("--shutter", "4", "--unchecked"))
+    middle = picture[1:3, 3:5]  # farther out the steepest ends in the picture
+    assert np.allclose(middle, encoded((1 + 1 + 1 / math.sqrt(2) + 1 / math.sqrt(5)) / 4 / math.pi), atol=2e-3), middle
+
+
+def test_a_flip_book(tmp_path, monkeypatch):
+    # Samples a tenth of a second apart, each with faces of its own: a small square that slides along x, a larger one along y, nothing.
+    import palladion as P
+    if not hasattr(P.Mesh, "flip_book"):
+        pytest.skip("no samples with faces of their own in this schema")
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    corners = np.array([(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0.0)])
+    ways = [[(1.0, 0, 0)] * 4, [(0, 1.0, 0)] * 5, [(0.0, 0, 0)] * 4]
+
+    def content():
+        book = P.Mesh.flip_book(10, [(dict(place=corners * .3, velocity=np.array(ways[0])), [(0, 1, 2), (0, 2, 3)]),
+                                     (dict(place=np.vstack([corners * .5, (0, 0, 0)]), velocity=np.array(ways[1])), [(4, 0, 1), (4, 1, 2), (4, 2, 3), (4, 3, 0)]),
+                                     (dict(place=corners, velocity=np.array(ways[2])), [])], exact=True, color="#ffffff", roughness=1.0)
+        c = camera()
+        c.vertical_fov = 2 * math.atan(1 / 3)
+        return book, sun(), c
+
+    def where(frame, *options):
+        _, picture, _ = draw(tmp_path, *content(), size=(40, 40), options=("--frame", str(frame), *options))
+        light = np.where(picture <= 0.04045, picture / 12.92, ((picture + 0.055) / 1.055) ** 2.4)[:, :, 0] / (2 / math.pi)
+        middle = (np.arange(40) + .5) / 20 - 1
+        much = light.sum()
+        return math.sqrt(much) / 20, *((light @ middle).sum() / max(much, 1e-9), -(middle @ light).sum() / max(much, 1e-9))
+
+    # Between two samples the nearer, the earlier where both are as near, as far along its way as the time is from it.
+    for frame, (side, x, y) in {0: (.6, 0, 0), 2: (.6, 2 / 60, 0), 3: (.6, .05, 0), 4: (1, 0, -2 / 60), 6: (1, 0, 0), 8: (1, 0, 2 / 60)}.items():
+        assert where(frame) == pytest.approx((side, x, y), abs=2e-3), frame
+    assert where(10)[0] < 1e-6 and where(40)[0] < 1e-6
+    # One sample for all of a shutter, by its middle.
+    assert where(2, "--shutter", "exact", "--unchecked") == pytest.approx((.6, 2.5 / 60, 0), abs=2e-3)
+    assert where(3, "--shutter", "exact", "--unchecked") == pytest.approx((1, 0, -2.5 / 60), abs=2e-3)
+
+
 def square(color=(1.0, 0.0, 0.0), opacity=1.0, key="square"):
     s = Square(side_length=2.0, key=key)
     s.set_fill(color, opacity=opacity)
     s.set_stroke(width=0)
     return s
+
+
+def test_a_drawing_alone_by_all_the_light(tmp_path):
+    # Without 3D no light is there, and the word changes nothing.
+    pictures = [draw(tmp_path, square(), size=WIDE, options=o)[1] for o in ((), ("--light", "all"))]
+    assert np.array_equal(*pictures)
 
 
 def test_an_overlay(tmp_path):
@@ -411,6 +475,30 @@ def test_a_lid_under_a_sky(tmp_path):
     assert picture.max() < encoded(0.01) and record["fill_rule"] == "measured-3" and "sky_sent_on" not in record
 
 
+def test_a_window_far_away(tmp_path):
+    # Its lux on the sheet that faces it, as a sun's; and under a plate's edge, which the camera stands below, what of its width
+    # is past that edge, or of its height where the edge runs the other way.
+    wide, high = .3, .9
+    def window():
+        s = Light(kind="directional", key="window", angular_size=(wide, high), casts_shadows=True)
+        s.color, s.illuminance = (1.0, 1.0, 1.0), 2.0
+        return s
+
+    _, picture, _ = draw(tmp_path, sheet(), window(), camera())
+    assert np.allclose(picture, encoded(1 / math.pi), atol=2e-3)
+    for corners, across in (([(0, -9, .5), (9, -9, .5), (9, 9, .5), (0, 9, .5)], wide), ([(-9, -9, .5), (9, -9, .5), (9, 0, .5), (-9, 0, .5)], high)):
+        c = camera()
+        c.translation, c.vertical_fov = (0, 0, .25), 2 * math.atan(1)  # a pixel in 8 is .0625 of the sheet
+        plate = sheet("plate", positions=corners)
+        _, picture, _ = draw(tmp_path, sheet(), plate, window(), c, size=(8, 8), options=("--tolerance", ".1"))
+        row = picture[4, :, 0] if across == wide else picture[:, 4, 0]
+        ends = np.tan(np.array([wide, high]) / 2)[:: 1 if across == wide else -1]
+        x, y = np.meshgrid(*[(np.arange(400) + .5) / 200 * e - e for e in ends])  # places on it as if it stood a metre off
+        much = 1 / (1 + x * x + y * y) ** 2
+        want = np.array([np.mean([much[x < (1 - (k + part) / 4) * .25 / .5].sum() for part in (np.arange(16) + .5) / 16]) / much.sum() for k in range(8)]) / math.pi
+        assert np.allclose(row, np.where(want > .0031308, encoded(np.maximum(want, 1e-9)), 12.92 * want), atol=.02), (across, row)
+
+
 def test_the_daylight_of_an_automatic_fill(tmp_path):
     # In the open an even surface has it whole beside its sun: an eighth of what that gives, from all round, in a sky's colour.
     far = 2.0 / np.pi / 8 * np.array([.70, 1.036, 1.53])
@@ -505,16 +593,31 @@ def test_all_the_light(tmp_path):
         fill.color, fill.illuminance = (1.0, 1.0, 1.0), 3.0
         return sheet(positions=[(300 * x, 300 * y, 0) for x, y, _ in SHEET["positions"]]), ceiling(), fill, camera()
 
-    _, picture, record = draw(tmp_path, *content(), options=("--light", "all", "--tolerance", "0.5"))
-    assert np.allclose(picture, encoded(0.5 * 0.25 / 0.75), atol=0.012)
+    # Of light that surfaces sent on the author wants so much, as the caller says or as the strength of an automatic fill; the glow
+    # that comes straight stays. A package that says nothing of it is refused.
+    whole, once = 0.5 * 0.25 / 0.75, 0.5 * 0.25
+    for k in (0, 0.5):
+        _, picture, record = draw(tmp_path, *content(), options=("--light", "all", "--tolerance", "0.5", "--fill-light", str(k)))
+        assert np.allclose(picture, encoded(once + k * (whole - once)), atol=0.012) and (record["fill_light"], record["fill_light_said_by"]) == (k, "the caller")
+    by_itself = Light(kind="fill", key="fill")
+    by_itself.illuminance = 0.5
+    _, picture, record = draw(tmp_path, content()[0], ceiling(), by_itself, camera(), options=("--light", "all", "--tolerance", "0.5"))
+    assert np.allclose(picture, encoded(once + 0.5 * (whole - once)), atol=0.012) and (record["fill_light"], record["fill_light_said_by"]) == (0.5, "the package")
+    run, _, _ = draw(tmp_path, *content(), options=("--light", "all"))
+    assert run.returncode == 3 and "--fill-light" in run.stderr
+    said = ("--light", "all", "--fill-light", "1")
+    _, picture, record = draw(tmp_path, *content(), options=(*said, "--tolerance", "0.5"))
+    assert np.allclose(picture, encoded(whole), atol=0.012)
+    _, dark, _ = draw(tmp_path, *content(), options=(*said, "--without", "glow"))
+    assert np.allclose(dark, 0, atol=1e-6)
     assert record["light"] == record["mirror"] == "all" and record["stated_fills_left_out"] == 1 and "fill_reach" not in record
     _, _, record = draw(tmp_path, *content())
     assert record["light"] == "page"
     run, _, _ = draw(tmp_path, *content(), options=("--light", "all", "--mirror", "neighbours"))
     assert run.returncode == 2
-    run, _, _ = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all"))
+    run, _, _ = draw(tmp_path, *content(), InWorld(square(), key="card"), options=said)
     assert run.returncode == 3 and "mirrored-card" in run.stderr
-    _, _, record = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all", "--cards-mirror", "--unchecked"))
+    _, _, record = draw(tmp_path, *content(), InWorld(square(), key="card"), options=(*said, "--cards-mirror", "--unchecked"))
     assert record["cards"] == 1 and record["cards_mirror"]
 
 
@@ -953,7 +1056,7 @@ P.run(scene)
     assert np.allclose(picture[1], encoded(np.array(want)), atol=2e-3), picture[1]
     assert record["shaders"]["types"] == "Stripes" and record["shaders"]["compiler"].startswith("slangc ") and len(record["shaders"]["module"]) == 64
     assert record["shaders"]["shared"] == ""
-    _, all_, _ = drawn("--light", "all", "--tolerance", "0.3")  # nothing stands beside it that could light it
+    _, all_, _ = drawn("--light", "all", "--fill-light", "1", "--tolerance", "0.3")  # nothing stands beside it that could light it
     assert np.allclose(all_, picture, atol=6e-3)
 
 
@@ -1491,7 +1594,7 @@ def test_the_finish(tmp_path):
     a, z = encoded(2 * light), encoded(.18)
     odds = (a / (1 - a)) ** 1.3 * (z / (1 - z)) ** -.3
     assert np.allclose(seen, odds / (1 + odds), atol=1e-4)
-    assert record["finish"]["is"] == "finish-2" and record["finish"]["exposure"] == 2 and "finish" not in record["left_out"]
+    assert record["finish"]["is"] == "finish-3" and record["finish"]["exposure"] == 2 and "finish" not in record["left_out"]
     given, record, _ = drawn(saturation=0, options=("--finish", "exposure=2,contrast=1.3"))  # in place of the scene's own
     assert np.array_equal(given, seen) and record["finish"]["given"] == "--finish"
     seen, record, _ = drawn(exposure=1, contrast=1.3, options=("--leave-out", "finish"))
@@ -1499,7 +1602,7 @@ def test_the_finish(tmp_path):
     assert drawn()[1]["finish"]["is"] == "none"
     # One that begins within the shutter: this frame has it at rest.
     seen, record, _ = drawn(options=("--shutter", "4"), comes={"exposure": 3})
-    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "finish-2" and record["finish"]["exposure"] == 1
+    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "finish-3" and record["finish"]["exposure"] == 1
     # On PQ what is above white bends by the page's numbers, and where no finish is said it is cut off at the peak.
     pq = ("--output", "pq")
     seen, record, out = drawn(exposure=math.log2(3 / light), options=pq)
@@ -1659,7 +1762,7 @@ def test_the_finish_of_a_frame_without_3d(tmp_path):
         seen, record, error = drawn(content(), **words)
         off = 255 * np.abs(seen - finished(lights, words, size))
         assert off.max() < .2, (words, off.max(), np.unravel_index(off.argmax(), off.shape))
-        assert record["finish"]["is"] == "finish-2" and record["flat"] and error.max() < .5, (words, error.max())
+        assert record["finish"]["is"] == "finish-3" and record["flat"] and error.max() < .5, (words, error.max())
     # A caption lies over it as it is, in a frame of several instants too.
     caption = lambda: square((0.2, 0.6, 0.4), key="caption").move_to((-4.2, .3, 0)).fix_in_frame()
     seen = drawn([*content(), caption()], bloom=1, bloom_from=.6, options=("--shutter", "4"))[0]

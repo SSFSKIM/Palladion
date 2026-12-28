@@ -395,10 +395,16 @@ TEST(Storyboard, ASoundIsARowAtItsEvent) {
     p.pkg->composition->sounds.push_back(std::move(c));
   };
   sound("rise.wav", 0, -s / 4), sound("tap.wav", -s / 2, 0), sound("late.wav", 5 * s, 0);
+  sound("rain.wav", -s, 0), p.pkg->composition->sounds.back()->loops = true;
+  sound("song.wav", -s, 0), p.pkg->composition->sounds.back()->under_speech = 12;
+  sound("wind.wav", -s, 0), p.pkg->composition->sounds.back()->until = std::make_unique<S::SoundEnd>(rest, true, -s / 2);
   const std::string md = markdown(p);
   const std::size_t grows = md.find("| grow |"), tap = md.find("| 30 | 0:00.5 |  | sound |  | tap.wav |"),
                     rise = md.find("| 60 | 0:01.0 |  | sound |  | rise.wav (begins 0.2 s before) |"),
                     late = md.find("| 119 | 0:01.9 |  | sound |  | late.wav (begins after the last frame: not heard) |");
+  EXPECT_TRUE(has(md, "| song.wav (stays 12.0 LU under speech) |")) << md;
+  EXPECT_TRUE(has(md, "| rain.wav (round and round to the scene's end, for 2.0 s) |")) << md;
+  EXPECT_TRUE(has(md, "| wind.wav (for up to 1.5 s) |")) << md;
   EXPECT_TRUE(grows < tap && tap < rise && rise < late && late != std::string::npos) << md;
 }
 
