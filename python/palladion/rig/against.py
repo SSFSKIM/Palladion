@@ -433,13 +433,18 @@ class Rests:
         return Skin(tuple(out), float(np.ptp(np.concatenate([p for them in found.values() for p in them]), axis=0).max())) if out else None
 
     def _drawn_round(self, mark: str) -> list[tuple]:
-        """What is drawn round a loose mark, farthest from it each way: how far from there, and how much each of these places goes with this mark and the loose ones beside it."""
+        """What is drawn round a loose mark or a joint of a loose chain, farthest from it each way: how far from there, and how much each of these places goes with this mark and the loose ones beside it."""
         if self._skins[0] is not self._build or self._build is None:
             self._skins = self._build, {}
         if (got := self._skins[1].get(("tips", mark))) is not None:
             return got
-        out, at = [], np.array(self._marks[mark].at)
+        out, at = [], np.array(self._rest(mark))
+        way = lambda u=np.linspace(0, 2 * math.pi, TIPS, endpoint=False): np.stack([np.cos(u), np.sin(u)])  # noqa: E731
         for (on, *_), laid in self._laid.items():
+            if mark in self._loose and isinstance(on, str) and laid.elsewhere is None and mark in (names := self._moved_by[laid.how][0]) and (drawn := laid.drawn(self)):
+                points = np.concatenate([d.along if d.edge is None else d.edge for d in drawn])
+                off = points[np.stack([np.linalg.norm(points - self._rest(j), axis=1) for j in names]).argmin(0) == list(names).index(mark)] - at
+                out += [(*off[i].tolist(), 1.0) for i in dict.fromkeys((off @ way()).argmax(0).tolist())] if len(off) else []
             if isinstance(on, str) or mark not in on or laid.elsewhere is not None or not (drawn := laid.drawn(self)):
                 continue
             points = np.concatenate([d.along if d.edge is None else d.edge for d in drawn])
@@ -447,13 +452,13 @@ class Rests:
             names = list(self._moved_by[laid.how][0])
             if (mine := weights.argmax(1) == names.index(mark)).any():
                 loose = [n in self._marks and self._marks[n].loose is not None for n in names]
-                off, much, u = points[mine] - at, weights[mine][:, loose].sum(1), np.linspace(0, 2 * math.pi, TIPS, endpoint=False)
-                out += [(*off[i].tolist(), float(much[i])) for i in dict.fromkeys((off @ np.stack([np.cos(u), np.sin(u)])).argmax(0).tolist())]
+                off, much = points[mine] - at, weights[mine][:, loose].sum(1)
+                out += [(*off[i].tolist(), float(much[i])) for i in dict.fromkeys((off @ way()).argmax(0).tolist())]
         self._skins[1]["tips", mark] = out
         return out
 
     def _gives(self, mark: str, at: tuple, turn) -> tuple:
-        """Where a loose mark is with what the figure rests on beside it: the tips of hair and a hem lie down along that, for what hangs loose holds nobody off it."""
+        """Where a loose mark or joint is with what the figure rests on beside it: the tips of hair, a hem and a sash lie down along that, for what hangs loose holds nobody off it."""
         x, y = at
         if self._on and (tips := self._drawn_round(mark)):
             c, k = X.cos(X.lift(turn)), X.sin(X.lift(turn))

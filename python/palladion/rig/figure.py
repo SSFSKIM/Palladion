@@ -943,6 +943,8 @@ class Rig(DrawnHands, Breathes, Stages, Sees, Rests):
                     write(self._aims[name].node, "value", (v[0], 0.0))
                 return v
             if kind == "place":
+                if name in self._loose:
+                    v = self._gives(name, v, node.read("angle"))
                 write(node, "translation", (*v, 0.0))
                 return node.read("translation", 0), node.read("translation", 1)
             write(node, "angle", v[0])
