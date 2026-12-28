@@ -35,7 +35,7 @@ def make(job: Job) -> dict:
             raise Unread("draws nothing")
         said = thing.within(g, LIMITS, thing.asked({}))  # first: a speck that hangs loose, far off, would be of its size and its middle
         said |= _turned(g, job.input("picture").read_bytes(), front, upright)
-        g.compact()
+        g.compact(job.signs)
     except Unread as e:
         raise NotMade(f"the mesh {e}") from None
     (job.out / "posed.glb").write_bytes(g.bytes())

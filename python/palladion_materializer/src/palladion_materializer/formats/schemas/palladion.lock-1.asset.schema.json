@@ -548,6 +548,13 @@
           "items": {"minLength": 1, "type": "string"},
           "type": "array"
         },
+        "signs": {
+          "items": {
+            "additionalProperties": {"minLength": 1, "type": "string"},
+            "type": "object"
+          },
+          "type": "array"
+        },
         "triangles": {
           "oneOf": [
             {"type": "null"},

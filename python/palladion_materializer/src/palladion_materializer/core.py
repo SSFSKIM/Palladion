@@ -51,6 +51,7 @@ from .codes import (
     UNKNOWN_PENDING_RECONCILE,
     MaterializerError,
 )
+from . import signs
 from .conditioning import ON_DELIVERY, Conditioner, ConditioningUnavailable, FrameSource
 from .config import ConfigError, load_config
 from .durable import fsync_dir, write_atomic
@@ -623,6 +624,8 @@ class Materializer:
             return False, _Note(f"the delivery cannot be used ({e}); resolve --charged-lost --cost with what was charged",
                                 UNKNOWN_PENDING_RECONCILE)
         blob, media = self._put(d)
+        if view.call.signs:
+            media["signs"] = signs.merge(media.get("signs", []), view.call.signs)
         extra = {k: v for k, v in (("tools", d.tools), ("machine", d.machine)) if v}
         if d.sheet is not None:
             extra["sheet"] = self.store.put_file(d.sheet)
@@ -1024,7 +1027,8 @@ class Materializer:
         if (why := self._unready(request, lock, fetch=persist)) is not None:
             return Outcome(rid, "waiting", message=why, tier=tier)
         try:
-            pins = self.conditioner.freeze(request, model_caps, lock, persist=persist)
+            marks = []
+            pins = self.conditioner.freeze(request, model_caps, lock, persist=persist, collect=marks if persist else None)
         except ConditioningUnavailable as e:
             return Outcome(rid, "waiting", message=str(e), tier=tier)
         if persist and pins and self.remote is not None:
@@ -1043,7 +1047,7 @@ class Materializer:
         rhash = request_hash(request)
         entry = st.entry if kind != made.KIND else None
         extra = {k: request[k] for k in ("asked", "approve") if k in request}
-        call = Call("", kind, tier, spec, rendition, tuple(inputs))
+        call = Call("", kind, tier, spec, rendition, tuple(inputs), tuple(marks))
         est = adapter.reserve_estimate(call)
         call_json = call.as_json()
         del call_json["client_request_id"]

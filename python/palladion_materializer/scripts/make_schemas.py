@@ -232,6 +232,7 @@ MADE = {
             "container": LINE, "gives": {"const": "solid"}, "extent": {"oneOf": [_NULL, TRIPLE]},
             "triangles": {"oneOf": [_NULL, COUNT]}, "joints": {"oneOf": [_NULL, COUNT]}, "unread": {"oneOf": [_NULL, LINE]},
             "shapes": {"type": "array", "items": LINE},
+            "signs": {"type": "array", "items": {"type": "object", "additionalProperties": LINE}},
             "parts": {"type": "array", "items": {
                 "type": "object", "additionalProperties": False, "required": ["name", "triangles", "closed", "crosses_itself"],
                 "properties": {"name": LINE, "triangles": COUNT, "closed": _OUTCOME, "crosses_itself": _OUTCOME}}},
