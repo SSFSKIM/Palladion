@@ -64,7 +64,7 @@ set(_poison_shade "${_gen}/view_poison_shade.slang")
 set(_shared "")
 foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade triangles shading half16 surfaces lit lamps_of sent_light arriving lit_through corners corner_values images cutter surface_image turning places painted_points through surface_place formula_table formula_place moved_place shares
              air air_knots air_meets around_light asked body card_cells card_picture copy_finish copy_values coverage2d_layer crowd_tiles.h developed distinct draw_code edge_types edges edges_plane
-             finished flat_walk found_point fours_order fragments glass_pixel glass_samples its_own layer_cell layer_layout left_over lines_laid lines_over lists moment_cards moves overlay_record painted_asks
+             finished flat_walk found_point fours_order fragments glass_pixel glass_samples its_own layer_cell layer_layout left_over lines_halo.h lines_laid lines_over lists moment_cards moves overlay_record painted_asks
              palladion/msaa palladion/tile_list pixels place_build raster request_count resolve resolve_pixel resolve_store row_stands.h sample_layout samples seen tail_enqueue tail_order tail_route through_surface
              tier1_abuf tier1_card tier1_card_map tier1_depth tier1_geometry tier1_list tier1_scene tile_draws way_of whole_lamps)
   list(APPEND _shared "${_gen}/${name}.slang")
