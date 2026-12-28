@@ -27,7 +27,8 @@ constexpr bool kLit = false;  // panels, and a blurred frame from two views, are
 constexpr bool kLit = true;
 #endif
 
-// Black, and so are the sheets that say it themselves: what they send on is not what is looked at here.
+// Black, and so are the sheets that say it themselves and the bar over them: what they send on, which goes past what a shader fades,
+// is not what is looked at here.
 const std::string kLook = R"(import palladion.shader;
 struct Halves : ISurfaceMaterial {
     struct Params { float left, right; };
@@ -114,7 +115,7 @@ struct Film : eval::test::Rows {
     const auto flies = group();
     base(flies, P::Translation, expr({(b.time() * 4. - .5).id, b.constant(0).id, b.constant(0).id}));
     halves(how, flies, {0, 2.05, .5}, .6, .7, .4);
-    sheet(0, {.2, 1.65, 1.2}, {2, .2, 1});
+    base(sheet(0, {.2, 1.65, 1.2}, {2, .2, 1}), P::BaseColor, constant({0, 0, 0}));
     const auto rows = table(kRows);
     const E k = b.param(0);
     formula(rows, "place", {1.1 * cos(k * 2.4 + b.time() * 3.0), -1.95 + 0.2 * sin(k * 1.7), 0.3 + 0.005 * k}, Kind::Place), formula(rows, "share", {0.2 + 0.06 * k});
