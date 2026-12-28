@@ -24,6 +24,7 @@ from palladion.mobject.frame import Frame
 from palladion.mobject.membership import _PROBE, _affine, alone, to_scene
 
 from .chain import Chain
+from .head import ALONE, Acting
 from .parts import Carried, all_along, edge_of, map_of, outlines
 from .passing import Joined
 from .places import GROUND, Follow
@@ -41,6 +42,8 @@ PRESS = .3
 RUBS, SLOWER = .4, 2.5
 #: How many places a skin has for each drawing at the most, one that a joint carries whole and one that bends; and by how much of its size they may fall short of the outline.
 PLACES, NEAR = (24, 28), .003
+#: From how many sides the outline of a head is looked at that can turn, all round.
+SEEN_FROM = 49
 #: Those that are less deep than the deepest by up to so much of the part's size count for where it touches.
 ABOUT_IT = .05
 #: How near to a shoulder or a hip something is that belongs to it, against how near to the elbow or the knee: the ball of the joint alone, for the limb turns about that.
@@ -115,11 +118,35 @@ def told(name: str, says: Mapping, number: Callable) -> dict:
 
 # -- skins -----------------------------------------------------------------------------------------------------------------
 class Patch(NamedTuple):
-    """Places of one drawing at a part: on which joint, or on which way of bending and by which weights of its values."""
+    """Places of one drawing at a part: on which joint, or on which way of bending and by which weights of its values; or of a head on a joint, which has another outline from each side."""
 
     on: str | tuple
     points: np.ndarray
     weights: np.ndarray | None
+    round: "Round | None" = None
+
+
+class Round(NamedTuple):
+    """The places of a head that are farthest each way from its joint, at the turns from which it is seen: `table` has x and y of each, a row for a turn. `turn`, `tilt`: how it is at a frame.
+    They go by what its poses say of it and not by what it turns besides to look at something: where that is seen goes by where the head is."""
+
+    table: X.SampledTable
+    turn: object
+    tilt: object
+
+    @staticmethod
+    def of(head: Acting, holder) -> "Round":
+        back, (M, t), u = np.linalg.inv(holder._Mi), map_of(head, holder), np.linspace(0, 2 * math.pi, PLACES[0], endpoint=False)
+        turn, tilt = (head._value((ALONE, ("number", n))).node.read("value", 0) for n in ("turn", "tilt"))
+        (least, most), rows = head._goes_to()[0], []
+        for yaw in np.linspace(-math.pi, math.pi, SEEN_FROM):
+            p = (head._around(min(max(yaw, least), most)) @ M.T + t) @ back.T
+            rows.append(p[(p @ np.stack([np.cos(u), np.sin(u)])).argmax(0)].ravel())
+        all_round = math.isinf(least) or math.isinf(most)
+        return Round(X.SampledTable(-math.pi, math.pi, np.array(rows)), X.mod(turn + math.pi, 2 * math.pi) - math.pi if all_round else X.clip(turn, least, most), tilt)
+
+    def now(self) -> list[tuple]:
+        return [tuple(X.sampled(self.table, self.turn, 2 * i + k) for k in (0, 1)) for i in range(self.table.dims // 2)]
 
 
 class Skin(NamedTuple):
@@ -390,7 +417,7 @@ class Rests:
     def _skin_of(self, joint: str) -> Skin | None:
         """The places round what is drawn at a joint: of each drawing those nearer to it than to any other joint that the drawing goes with. What lies on the body belongs to
         the joints of the back, and at a shoulder to the shoulder too."""
-        s, loose, found = self.skeleton, {*self._loose}, {}
+        s, loose, found, heads = self.skeleton, {*self._loose}, {}, []
         limbs = s.limbs()
         firsts = {next((j for j in s.own[c] if s.parent[j] is not None), None) for c in s.chains if c.startswith(SIDES)}
         tops = lambda on: [j for c in s.carries.values() if c.on in on for j in c.tops] if joint in limbs else []  # noqa: E731
@@ -423,10 +450,12 @@ class Rests:
                     keep(laid.how, points, among + [j for j in tops(among) if j not in among])
         for h in self.get_family():
             if isinstance(h, Carried) and h._joint.rig is self and h._joint.name == joint:
-                keep(joint, _carried(h, s.rest[joint]), [joint])
-        if not found:
+                for head in (them := [m for m in h.get_family() if isinstance(m, Acting) and getattr(m, "_head", None) is None]):
+                    heads.append(Round.of(head, h))
+                keep(joint, _carried(h, s.rest[joint], them), [joint])
+        if not found and not heads:
             return None
-        out = []
+        out = [Patch(joint, s.rest[joint] + one.table.values.reshape(-1, 2), None, one) for one in heads]
         for on, them in found.items():
             points = np.concatenate(them)
             points = points[::max(1, len(points) // 800)]
@@ -442,7 +471,7 @@ class Rests:
             poses = way.poses((.7, 1.9) if self._moved_by[on][0][-1] in limbs else (.4, .9)) if isinstance(way, Chain) else in_reach(way)
             these = farthest(points, [weights @ np.asarray(m, float) for m in poses])
             out.append(Patch(on, points[these], weights[these]))
-        return Skin(tuple(out), float(np.ptp(np.concatenate([p for them in found.values() for p in them]), axis=0).max())) if out else None
+        return Skin(tuple(out), float(np.ptp(np.concatenate([*(p for them in found.values() for p in them), *(p.points for p in out if p.round is not None)]), axis=0).max())) if out else None
 
     def _drawn_round(self, mark: str) -> list[tuple]:
         """What is drawn round a loose mark or a joint of a loose chain, farthest from it each way: how far from there, and how much each of these places goes with this mark and the loose ones beside it."""
@@ -494,7 +523,13 @@ class Rests:
     def _skin_at(self, skin: Skin, placed: Mapping[str, Placed]) -> list[tuple]:
         """Where the places of a skin are in a pose, `placed` its joints."""
         out = []
-        for on, points, weights in skin.patches:
+        for on, points, weights, round_ in skin.patches:
+            if round_ is not None:  # as it is seen in the picture, and from there in the plane in which the figure is posed
+                j, wide = placed[on], 1.0 if self._views is None else 1.0 / self._foreshortens()
+                turned = j.turn + round_.tilt * (1.0 if self._views is None else X.where(wide < 0, -1.0, 1.0))
+                c, k = X.cos(X.lift(turned)), X.sin(X.lift(turned))
+                out += [(j.x + c * wide * dx - k * dy, j.y + k * wide * dx + c * dy) for dx, dy in round_.now()]
+                continue
             if weights is None:
                 j, c, k = placed[on], X.cos(X.lift(placed[on].turn)), X.sin(X.lift(placed[on].turn))
                 out += [(j.x + c * dx - k * dy, j.y + k * dx + c * dy) for dx, dy in (points - self.skeleton.rest[on]).tolist()]
@@ -531,13 +566,18 @@ class Rests:
         acts in the plane of its side and is seen from there turned (`staging.Stages._seen_from`)."""
         if self._views is None:
             return face
-        s, sine = self.skeleton, self._facing.node.read("value", 0)
+        s = self.skeleton
         gone = tuple(at) if (went := self._gone_as_seen()) is None else (went[0].node.read("value", 0), at[1] + went[0].node.read("value", 1))
-        k, root = s.profile * X.where(sine < 0, X.minimum(sine, -SIDEWAYS), X.maximum(sine, SIDEWAYS)), s.rest[s.root][0]
+        k, root = self._foreshortens(), s.rest[s.root][0]
         there = root + at[0] + (face.at[0] - root - gone[0]) / k, face.at[1] - gone[1] + at[1]
         x, y = face.out[0] * k, face.out[1]  # a normal goes the other way than the places
         long = X.sqrt(x * x + y * y + 1e-18)
         return Plane(there, (x / long, y / long), (face.along[0] / k, face.along[1]))
+
+    def _foreshortens(self):
+        """How wide what goes along the plane in which a figure of several sides is posed is seen in the picture, below 0 where that is seen from behind."""
+        sine = self._facing.node.read("value", 0)
+        return self.skeleton.profile * X.where(sine < 0, X.minimum(sine, -SIDEWAYS), X.maximum(sine, SIDEWAYS))
 
     def _sideways(self):
         """By how much a figure that turns is seen from the side in which it acts, and so lies on anything: not at all as it faces us."""
@@ -812,11 +852,13 @@ def least(rows: Sequence[Sequence], costs: Sequence[float], short: Sequence, fir
     return [sum((r[k] * v for r, v in zip(rows, out)), 0.0) / c for k, c in enumerate(costs)]
 
 
-def _carried(holder, rest: Sequence[float]) -> np.ndarray:
-    """All along the outlines of what a joint carries whole, in the figure's coordinates as it was drawn. They are read and stay as they are: a part that bends has its own cut for that,
-    one that doesn't may be lit by the outline it has."""
-    turn, out = np.linalg.inv(holder._Mi), []
+def _carried(holder, rest: Sequence[float], but: Sequence = ()) -> np.ndarray:
+    """All along the outlines of what a joint carries whole, in the figure's coordinates as it was drawn, `but` the heads there. They are read and stay as they are: a part that bends has
+    its own cut for that, one that doesn't may be lit by the outline it has."""
+    turn, out, those = np.linalg.inv(holder._Mi), [], {id(h) for m in but for h in outlines(m)}
     for h in outlines(holder):
+        if id(h) in those:
+            continue
         node, bent = h.node, getattr(h, "_bent", None) is not None
         if not bent and (type(node) is not Path or getattr(h, "_expression_path", False)):
             continue

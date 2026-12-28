@@ -648,6 +648,26 @@ class Face(Acting):
         p = (points - self.form.centre) / self.form.radii[:2]
         return (points[:, 1] > self.form.neck[1]) | (p[:, 0] ** 2 + p[:, 1] ** 4 < 1)
 
+    def _around(self, yaw: float, by: Sequence[float] = (0.0, 0.0)) -> np.ndarray:
+        """What is firm of the head, all along its outlines, as one sees it with the head turned to `yaw` and moved `by` so much; in its own coordinates."""
+        turn, out = Turn((yaw - self.form.view[0] + math.pi) % (2 * math.pi) - math.pi, 0.0, 0.0, *by), []
+        ways, art = (self._ways, self._art) if self._as is None else (self._as.ways, self._as.art)
+        for how, them in art.items():
+            way, _, late = ways[how]
+            if late is not None or how[2] == "body":
+                continue
+            pose = turn, (0.0, 0.0)
+            if isinstance(way, UnderJaw):
+                _, upper, round_ = self._stand.poses(0.0, 0.0, 0.0)
+                pose = pose, (upper, (self._collar_now(np), round_))
+            moved = way.moved(*pose)
+            for h, shape, *_ in them:
+                p = np.asarray(shape.points, float)
+                p = p[self._is_head(p)] if self._stand is not None else p
+                if len(p) and not self._inside(h):
+                    out.append(p + way.weights(p) @ moved)
+        return np.concatenate(out)
+
     def _is_body(self, points: np.ndarray) -> bool:
         """Whether a drawing is of a neck and shoulders alone."""
         return points[:, 1].max() < self.form.centre[1] - .25 * self.form.radii[1] and points[:, 1].min() < self._stand.collar[1]
