@@ -514,6 +514,8 @@ class Materializer:
             if isinstance(res, Ambiguous):  # a stored job no longer answers as one: leave it for recovery
                 self.ledger.transition(row.id, L.SUBMITTED, L.UNKNOWN, note=res.reason)
                 return True, ""
+            if row.id in self._waits:  # tens of MB are read through, stored and pushed: minutes on a busy machine
+                self._still(row, "is done; its files are fetched, checked and stored")
             return self._fetch(row, adapter, res.provider_ids)
         if s == L.UNKNOWN:
             if UNUSABLE in row.provider_ids:  # a charged delivery ruled unusable: only a person closes it
@@ -1110,7 +1112,7 @@ class Materializer:
         order = self.chain = topo_order(manifest, shows)
         self.chain_of = project, scene
         deps = depends_on(manifest, shows)
-        renewed = {x for i in ids or () for x in (i, *(s for s in under(i, deps) if _step_of(manifest, s) == i))} if renew else set()
+        renewed = self._renewed(manifest, ids or (), deps) if renew else set()
         standing = {} if renew else self._standing(order, lock, project, scene, report, ids, kinds, regenerate)
         open_: set[str] = set()  # of what is renewed: not bound anew yet
 
@@ -1286,6 +1288,11 @@ class Materializer:
                 st = replace(st, newer=True)
         return st
 
+    @staticmethod
+    def _renewed(manifest: Mapping[str, Any], ids: Iterable[str], deps: Mapping[str, list[str]]) -> set[str]:
+        """The things that are named and the steps of each."""
+        return {x for i in ids for x in (i, *(s for s in under(i, deps) if _step_of(manifest, s) == i))}
+
     def _materialize_one(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, renew: bool = False,
                          shows: Iterable[tuple[str, str]] = (), bound_before: Mapping[str, str] = {}) -> Outcome:
         o = self._take_one(request, lock, project, scene, regenerate=regenerate, renew=renew, shows=shows, bound_before=bound_before)
@@ -1448,8 +1455,9 @@ class Materializer:
         total = format(sum(Decimal(c) for _, c in steps), "f")
         return f"from the one you take {' and '.join(dict.fromkeys(r['spec']['provider'] for r, _ in steps))} makes {' and '.join(r['id'] for r, _ in steps)}, for {total} USD in all" + "".join(f"; but {why}" for why in lacks)
 
-    def plan(self, manifest: Mapping[str, Any], lock_dir: str | os.PathLike[str]) -> list[dict]:
-        """Status of each request and what a run would do, with no side effect."""
+    def plan(self, manifest: Mapping[str, Any], lock_dir: str | os.PathLike[str], renew: Iterable[str] = ()) -> list[dict]:
+        """Status of each request and what a run would do, with no side effect. ``renew``: the things that a renewal is asked for; what waits
+        for a step that is taken again first says what it will cost then."""
         manifest = self._validate(manifest)
         self.scope(manifest["project"], manifest["scene"], lock_dir, record=False)
         lock = LockDirectory(lock_dir)
@@ -1463,10 +1471,14 @@ class Materializer:
         order = self.chain = topo_order(manifest, {} if ring else shows)
         self.chain_of = manifest["project"], manifest["scene"]
         standing = self._standing_ids(order, lock, manifest["project"], manifest["scene"]) if exists or self.ledger.find() else set()
+        deps = depends_on(manifest, shows)
+        if unknown := sorted(set(renew) - set(kinds)):
+            raise UsageError(f"no such asset(s) in the manifest: {', '.join(unknown)}")
+        renewed, open_ = self._renewed(manifest, renew, deps), set()
         lent = self._lent(order, lock, lambda r: r["id"] not in standing and r.get("for") not in standing)
         for request in order:
             rid = request["id"]
-            if request.get("for") in standing and rid not in lent:
+            if request.get("for") in standing and rid not in lent and rid not in renewed:
                 out.append({"id": rid, "kind": request["kind"], "status": "STEP", "would": "nothing"})  # its thing stands
                 continue
             st = self.status(request, lock, hydrate_missing=False, remember=False) if exists else binding_status(request, None, self.store, self.capabilities)
@@ -1479,8 +1491,9 @@ class Materializer:
                 out.append(dict(item, would="refused", code=CONDITIONING_CYCLE))
                 continue
             try:
-                prepared = self._prepare(request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False,
-                                         shows=[(b, kinds[b]) for b in shows.get(rid, ())], bound_before=bound_now)
+                prepared = Outcome(rid, "waiting") if rid in renewed and open_ & set(deps[rid]) else self._prepare(
+                    request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False, renew=rid in renewed,
+                    shows=[(b, kinds[b]) for b in shows.get(rid, ())], bound_before=bound_now)
             except MaterializerError as e:  # a fresh clone: what it is made from is in the remote, which a plan doesn't fetch from
                 if e.code != LOCK_BLOB_MISSING:
                     raise
@@ -1505,6 +1518,8 @@ class Materializer:
                     item.update(would="refused", code=res.code, tier=r.tier)
                 else:
                     item.update(would=type(res).__name__.lower(), tier=r.tier)
+            if rid in renewed and item["would"] not in ("locked", "adopted"):
+                open_.add(rid)
             out.append(item)
         return out
 

@@ -6,6 +6,7 @@ import base64
 import dataclasses
 import json
 import shutil
+from decimal import Decimal
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -540,6 +541,11 @@ def test_whoever_has_a_thing_remade_by_a_service_is_told_the_price_and_what_to_t
     m.write_bytes(dump_bytes(chain(own)))
     got = outcomes(env.materialize(m, lock))["a"]
     assert got["outcome"] == "stale" and "for 0.90 USD" in got["message"] and "--renew a." in got["message"] and not shop.jobs, got
+    plan = lambda *more: {i["id"]: i for i in json.loads(env.cli("plan", "--manifest", m, "--lock-dir", lock, *more).stdout)}  # noqa: E731
+    assert "estimate" not in plan()["a/mesh"]
+    its = plan("--renew", "a")
+    assert its["a/mesh"]["would"] == "call" and Decimal(its["a/mesh"]["estimate"]["amount"]) == Decimal("0.90") and its["a"]["would"] == "waiting"
+    assert not shop.jobs and "a/mesh" not in {r["asset"] for r in env.rows() if r["provider"] == "hi3d"}
 
 
 def test_the_chain_that_the_sdk_writes_buys_nothing_before_the_picture_is_picked(tmp_path, shop):

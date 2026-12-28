@@ -18,6 +18,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -81,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("plan", help="statuses and what a run would spend; no side effect")
     _scene_args(s, manifest=True)
+    s.add_argument("--renew", nargs="+", metavar="ID", default=(), help="what `materialize --renew` of these would do and cost")
     s = sub.add_parser("materialize", help="make what the manifest needs")
     _scene_args(s, manifest=True)
     s.add_argument("ids", nargs="*")
@@ -262,13 +264,14 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         return _run(args, m)
     if args.cmd == "plan":
         manifest = load_manifest(args.manifest, m.capabilities)
-        items = m.plan(manifest, _lock_dir(args, manifest))
+        items = m.plan(manifest, _lock_dir(args, manifest), args.renew)
+        costs = sum(Decimal(i["estimate"]["amount"]) for i in items if "estimate" in i and i["estimate"]["unit"] == "USD")
         _out(args, items, "\n".join(
             f"{i['id']:32} {i['status']:20} would {i['would']}"
             + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" + (f" for {i['calls']}" if "calls" in i else "") if i["would"] == "call" else f", then {i['estimate']['amount']} {i['estimate']['unit']}" if "estimate" in i else "")
             + (f" ({i['code']})" if "code" in i else "")
             for i in items
-        ))
+        ) + (f"\nin all at most {costs:f} USD" if costs else ""))
         return 0
     if args.cmd == "materialize":
         from .looks import show_unfit
