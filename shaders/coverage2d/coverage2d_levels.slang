@@ -374,10 +374,6 @@ void coverage_values(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     g.records[pair[0]] = recordOf(at.top.color, at.top.at.keep);
 }
 
-[shader("compute")]
-[numthreads(32, 1, 1)]
-void coverage_read_complex(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { levelsComplexTile<kMostBelow, false, false, true>(group, lane); }
-
 // Makes one paint all over one tile, whose kernel then reads it: `madeOf`'s with the number that the list has at `group`.
 void makePaint<let CLASS : uint>(uint3 group, uint q) {
     if (elsewhere(group)) return;
