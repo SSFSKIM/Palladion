@@ -26,7 +26,7 @@ from .points import Joint, Place
 from .reads import Pair, write
 from .skeleton import _list
 from .spring import Spring
-from .strand import AWAKE, JOINT, ON, REST, S, Ribbon, Ridge, Rope, lies, shown, step
+from .strand import AWAKE, GRASP, JOINT, ON, REST, S, Ribbon, Ridge, Rope, lies, shown, step
 
 #: The spring that says how fast a strand falls that hangs on none: one of its length swings to and fro in a second or so.
 FALLS = Spring(1.5, .4)
@@ -42,6 +42,8 @@ OUT, THICK = .1, .012
 RISEN = .1
 #: How light its back is against its face.
 BACK = .55
+#: How much of its wrist's width a hand has room for in it.
+ROOM = .6
 #: How dark the shadow is that its hanging side throws on the other one, and how soft and how far down that lies, of its length.
 SHADE, SOFT = .5, .012
 
@@ -124,7 +126,7 @@ class Drapes:
             n = len(names)
             rest = Ribbon([s.rest[j] for j in names]).rest
             pairs = lambda v: tuple(self._own(Pair(*p)) for p in v)  # noqa: E731
-            self._strands[name] = Draped(names, held, tuple(self._ridge(k, v, side, out, thick, at) for k, v in over.items()), float(rub), falls, ground, pairs([(0.0, 0.0)] * ((JOINT * n + REST) // 2)),
+            self._strands[name] = Draped(names, held, tuple(self._ridge(k, v, side, out, thick, at) for k, v in over.items()), float(rub), falls, ground, pairs([(0.0, 0.0)] * ((JOINT * n + REST + GRASP * n + 1) // 2)),
                                          pairs([s.rest[j] for j in names]), tuple(self._own(ValueTracker(0.0)) for _ in names), pairs(rest), pairs(rest), self._own(ValueTracker(0.0)), pairs([*(s.rest[j] for j in names), *[(0.0, 0.0)] * n]), None if before is None else before if isinstance(before, str) else Named(before), {}, [])
             self._controls.strands[name] = names, tuple(over)
             self._relaid(name)
@@ -303,9 +305,9 @@ class Drapes:
         ridges = [(*self._crest(stage, size, o, sum(long)), self._said[c].node.read("value", 0) if (c := (name, ("over", o.name))) in self._said else 0.0, o.at) for o in d.over]
         now = [Ridge((e, e), (says, says), out, thick, at) for e, out, thick, says, at in ridges]
         base = lies(rope, loose[0], loose, now)
-        for t, p in zip(d.state, zip(base[::2], base[1::2])):
+        for t, p in zip(d.state, zip(base[::2], [*base[1::2], 0.0])):
             write(t.node, "value", p)
-        hands = [(d.joints.index(j), self._hand_at(stage, of, hand), X.where(abs(of._itself._value((hand, "grips")).node.read("value", 0) - code) < .5, 1.0, 0.0)) for of, hand, j, code in self._gripping(name)]
+        hands = [(d.joints.index(j), self._hand_at(stage, of, hand), X.where(abs(of._itself._value((hand, "grips")).node.read("value", 0) - code) < .5, 1.0, 0.0)) for of, hand, j, code, _ in self._gripping(name)]
         # What is seen of it.
         state = [v for t in d.state for v in read(t)]
         flip = X.where(det < 0, -1.0, 1.0)
@@ -319,7 +321,7 @@ class Drapes:
         for k, (e, *_, says, _) in enumerate(ridges):
             mine = X.eq(on, k + 1.0) | ((on <= 0) & (says > 0))
             point = X.where(mine, X.clip(1.4 - X.sqrt((e[2] - e[0]) ** 2 + (e[3] - e[1]) ** 2 + 1e-18) / rope.wide, 0.0, 1.0), point)
-        layers = shown(state, rope, loose, ways, point, face=flip, held=[(j, much > .5) for j, _, much in hands])
+        layers = shown(state, rope, loose, ways, point, face=flip, held=[(h[0], h[2] > .5, small / rope.wide) for h, (*_, small) in zip(hands, self._gripping(name))])
         x, y = self.node.read_world(12), self.node.read_world(13)
         inwards = lambda p, q: ((d_ * p - c_ * q) / det, (a * q - b * p) / det)  # noqa: E731
         write(d.crest.node, "value", (layers[2] / size, 0.0))
@@ -398,13 +400,13 @@ class Drapes:
             for e, out, thick, says, at in ridges:
                 k = kept([*e, says])
                 all_.append(Ridge((tuple(k[:4]), e), (k[4], says), out, thick, at))
-            held = [(j, tuple(kept(at)), at, much) for j, at, much in hands]
+            held = [(j, (k := kept([*at, much]))[:2], at, k[2], much) for j, at, much in hands]
             state = [v for t in d.state for v in (t.node.read("value", 0), t.node.read("value", 1))]
             after: list = []
 
             def now(k: int) -> tuple:
                 if not after:
-                    after.extend(step(state, rope, (was[0], loose[0]), (was, loose), all_, held, dt))
+                    after.extend((*step(state, rope, (was[0], loose[0]), (was, loose), all_, held, dt), 0.0))
                 return after[2 * k], after[2 * k + 1]
 
             return [(t.node, lambda _, k=k: now(k)) for k, t in enumerate(d.state)] + steps
@@ -413,8 +415,8 @@ class Drapes:
 
     # -- the hands that have hold of it ------------------------------------------------------
     def _gripping(self, name: str) -> list[tuple]:
-        """The hands that some pose has had take hold of a joint of a strand: whose, which, which joint, and the number that says so."""
-        return [(of.it, hand, j, code) for of, hand, j, code in self._strands[name].hands]
+        """The hands that some pose has had take hold of a joint of a strand: whose, which, which joint, the number that says so, and how much room there is in it for cloth, in the scene."""
+        return [(of.it, hand, j, code, _room(of.it, hand)) for of, hand, j, code in self._strands[name].hands]
 
     def _was_at(self, name: str) -> tuple | None:
         """Where a joint of a strand was in the frame before, and how far it was turned."""
@@ -446,6 +448,19 @@ class Drapes:
             return self._place_in_scene(stage, there)
         x, y, _ = of._places[there].live.get_center()
         return x, y
+
+
+def _room(figure, hand: str):
+    """How wide in the scene what a hand has in it is at the most: a hand is about as wide as the wrist that is drawn there, and what it closes on goes into some of that."""
+    s, wide = figure.skeleton, 0.0
+    for (on, *_), laid in figure._laid.items():
+        if hand in (names := s.along(on)):
+            across = np.atleast_1d(laid.takes.across)
+            wide = max(wide, 2 * float(across[min(max(names.index(hand) - 1, 0), len(across) - 1)]))
+    if not wide:
+        return math.inf
+    a, b, c, d = (figure.node.read_world(i) for i in (0, 1, 4, 5))
+    return ROOM * wide * X.sqrt(abs(a * d - b * c) + 1e-18)
 
 
 def grip(figure, hand: str, joint: Joint) -> float:

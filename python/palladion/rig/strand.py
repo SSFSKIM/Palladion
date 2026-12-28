@@ -50,6 +50,12 @@ TURNS, STRAIGHT, SLUMPS = .08, .15, .2
 #: lay before the crest when it was thrown; and which way it is wide, as an angle.
 JOINT, REST = 6, 16
 S, ON, AWAKE, LEAN = 6, 10, 11, 14
+#: And then for each joint how far a hand has gathered it, 0 to 1, and how far from the hand it still is.
+GRASP = 3
+#: How soon a hand has gathered what it takes, how soon that is spread again once it is let go of, and how soon a joint is in the hand that takes it from some way off, in seconds.
+GATHERS, SPREADS, COMES = .05, .12, .07
+#: What is less far from a hand than this share of its length is in it.
+NEAR = .002
 
 
 class Rope(NamedTuple):
@@ -124,7 +130,7 @@ def lies(rope: Rope, root: tuple, loose: Sequence, ridges: Sequence, m=X) -> tup
         out = [m.where(there, a, b) for a, b in zip(place, out)]
         c, s, on = _pick(there, top, c, m), m.where(there, much, s), m.where(there, k + 1.0, on)
         lean = m.where(there, _lean(r.ends[1], m), lean)
-    return (*out, *c, 0.0, 0.0, 0.0, s, 0.0, .5, 0.0, on, m.where(on > 0, 1.0, 0.0), 0.0, 0.0, lean, 0.0)
+    return (*out, *c, 0.0, 0.0, 0.0, s, 0.0, .5, 0.0, on, m.where(on > 0, 1.0, 0.0), 0.0, 0.0, lean, 0.0, *(0.0,) * (GRASP * len(starts)))
 
 
 def _lean(ends, m):
@@ -164,14 +170,15 @@ def _enough(rope, r, root, top, m):
 
 def step(state: Sequence, rope: Rope, root: tuple, loose: tuple, ridges: Sequence[Ridge], hands: Sequence, dt: float, m=X) -> tuple:
     """What a frame of `dt` seconds does to a strand. `root`: where its first joint is held, x and y, before and now; `loose`: where its joints would hang by its springs, before and now;
-    `hands`: those that may hold a joint of it, each `(which joint, its place before, its place now, how much it holds)`."""
+    `hands`: those that may hold a joint of it, each `(which joint, its place before, its place now, whether it held it before, and does now)`."""
     n, whole, starts = len(rope.long), sum(rope.long), _starts(rope.long)
     many = max(1, round(RATE * dt))
-    h, grips = dt / many, [w > .5 for *_, w in hands]
+    h = dt / many
     pos = [tuple(state[JOINT * j:JOINT * j + 3]) for j in range(n + 1)]
     vel = [tuple(state[JOINT * j + 3:JOINT * j + 6]) for j in range(n + 1)]
     k = JOINT * (n + 1)
     c, vc, (s, vs, q, vq, on, awake, since, fs, lean) = tuple(state[k:k + 3]), tuple(state[k + 3:k + 6]), state[k + 6:k + 15]
+    hands, grips, grasped = _taken(hands, pos, state[k + REST:], NEAR * whole, dt, m)
     # What a pose has begun or ended since the frame before.
     to, flies, put, comes, stays, ends = 0.0, False, False, False, False, ((0.0,) * 4, (1.0, 0.0, 1.0, 0.0))
     out_by = thick = goal = was_u = now_u = 0.0
@@ -304,8 +311,9 @@ def step(state: Sequence, rope: Rope, root: tuple, loose: tuple, ridges: Sequenc
                 a2, b2 = _on(a, da, ka * share), _on(b, db, -kb * share)
                 c = _pick(spans & _no(firm), _on(_on(c, da, -.5 * ka), db, .5 * kb), c, m)
                 new[i], new[i + 1] = _pick(spans, a2, a1, m), _pick(spans, b2, b1, m)
-            for i in range(n - 1):  # it isn't folded back on itself within one side
-                a, b, l = new[i], new[i + 2], FOLDS * (rope.long[i] + rope.long[i + 1])
+            for i in range(n - 1):  # it isn't folded back on itself within one side, but over a hand as over a ridge
+                firm_ = (1 - grasped[GRASP * (i + 1)]) ** 3  # which opens slowly when that lets go
+                a, b, l = new[i], new[i + 2], FOLDS * (rope.long[i] + rope.long[i + 1]) * firm_
                 if floors is not None:
                     l = l * m.where((a[1] <= floors[i] + 1e-6) | (b[1] <= floors[i + 2] + 1e-6), HEAPS, 1.0)
                 one = m.eq(m.where(inside[i], 1.0, 0.0), m.where(inside[i + 2], 1.0, 0.0))
@@ -314,7 +322,7 @@ def step(state: Sequence, rope: Rope, root: tuple, loose: tuple, ridges: Sequenc
                 by = m.where(one, .25 * m.minimum(size - l, 0.0) / size, 0.0)
                 new[i], new[i + 2] = _on(a, d, by), _on(b, d, -by)
                 x, y, _ = new[i + 1]  # nor bent in the plane in which it is wide
-                aside = m.where(one, STIFF * ((.5 * (new[i][0] + new[i + 2][0]) - x) * ex + (.5 * (new[i][1] + new[i + 2][1]) - y) * ey), 0.0)
+                aside = m.where(one, STIFF * firm_ * ((.5 * (new[i][0] + new[i + 2][0]) - x) * ex + (.5 * (new[i][1] + new[i + 2][1]) - y) * ey), 0.0)
                 new[i + 1] = x + .5 * aside * ex, y + .5 * aside * ey, new[i + 1][2]
                 new[i], new[i + 2] = _on(new[i], (ex, ey, 0.0), -.25 * aside), _on(new[i + 2], (ex, ey, 0.0), -.25 * aside)
             if floors is not None:
@@ -370,7 +378,23 @@ def step(state: Sequence, rope: Rope, root: tuple, loose: tuple, ridges: Sequenc
             after[i], after[i + 1] = c[0] + co * x - si * y, c[1] + si * x + co * y
     out = [*after[:k], *c, *vc, s, vs, q, vq, on, awake, since, fs, lean, 0.0]
     laid = lies(rope, root[1], loose[1], ridges, m)
-    return tuple(m.where(put, a, b) for a, b in zip(laid, out))
+    return (*(m.where(put, a, b) for a, b in zip(laid, out)), *grasped)
+
+
+def _taken(hands: Sequence, pos: Sequence, was: Sequence, near, dt: float, m) -> tuple[list, list, list]:
+    """The hands as they pull, whether each does, and what each joint keeps of that (`GRASP`). What a hand takes from some way off, as one does that doesn't quite reach it, comes into it and isn't there at once. `near`: from how near on it is."""
+    new, grips, keeps = [], [], [0.0] * (GRASP * len(pos))
+    for j, a, b, before, now in hands:
+        grip, i = now > .5, GRASP * j
+        much, off = was[i], _pick(before > .5, tuple(was[i + 1:i + 3]), _less(pos[j], a), m)
+        left = tuple(m.where(abs(off[0]) + abs(off[1]) > near, v * math.exp(-dt / COMES), 0.0) for v in off)
+        new.append((j, _on(a, off, 1.0), _on(b, left, 1.0), now))
+        grips.append(grip)
+        much = m.where(grip, 1 - (1 - much) * math.exp(-dt / GATHERS), much * math.exp(-dt / SPREADS))
+        much = m.where(much > .999, 1.0, m.where(much < .001, 0.0, much))
+        # Of several hands that may take the same joint the one that has it says so.
+        keeps[i:i + 3] = [m.where(grip, x, y) for x, y in zip((much, *left), keeps[i:i + 3])] if any(k[0] == j for k in new[:-1]) else [much, *(m.where(grip, v, 0.0) for v in left)]
+    return new, grips, keeps
 
 
 # -- what is seen of it ---------------------------------------------------------------------------------------------------
@@ -378,6 +402,8 @@ def step(state: Sequence, rope: Rope, root: tuple, loose: tuple, ridges: Sequenc
 NARROW = 4.0
 #: How much narrower a strand is where it is folded over something that is no longer than it is wide, and how far its sides hang down there, of half its width.
 PINCHED, DROOPS = .86, .3
+#: Over how much of its width a strand is spread again on either side of a hand that has gathered it.
+SPREAD = 1.2
 #: How much of the way down between two joints either of its sides may lose by the strip's turning.
 SIDES = .85
 
@@ -386,7 +412,7 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
     """The two layers of a strand as they are seen, the one that comes up to its crest and the one that hangs from there, each a list of three vectors for each joint (`Ribbon`): where its
     middle is, which way it is wide, and how far its sides hang from that. `loose`, `ways`: where the joints would hang by their springs and which way it would be wide there;
     `point`: how much the ridge is a point more than a line, 0 to 1; `face`: -1 for a figure that is mirrored, whose cloth is wide the other way round; `held`: which joint each hand
-    may hold, and whether it does: then it is drawn where that has it.
+    may hold, whether it does, and what share of the width it has in it then: it is drawn where that has it, and gathered there.
     And how much of the strand lies before its crest."""
     n, whole, starts = len(rope.long), sum(rope.long), _starts(rope.long)
     pos = [tuple(state[JOINT * j:JOINT * j + 3]) for j in range(n + 1)]
@@ -401,18 +427,21 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
     for j, p in enumerate(pos):
         more = high(p) > best + 1e-6 * whole
         top, best, which, much = _pick(more, p, top, m), m.where(more, high(p), best), m.where(more, float(j), which), m.where(more, starts[j], much)
-    gives = 1.0
-    for _, h in held:
-        gives = m.where(h, 0.0, gives)
+    gathered, sags = _gathered(state, rope, [(j, small) for j, _, small in held], pos, starts, which, m)
     turned = m.clip((whole / rope.wide - 1) / (NARROW - 1), 0.0, 1.0)
     out = []
     for up in (True, False):
         mine = [m.where(which < 0, S <= s if up else S > s, float(j) <= which if up else float(j) >= which) for j, S in enumerate(starts)]
         at = [_pick(i, p, top, m) for i, p in zip(mine, pos)]
-        # Each goes one way, up or down, and what of it turns back on the way points at us.
-        for j in range(1, n + 1):
-            back = m.where(m.eq(which, float(j)), 0.0, m.maximum(high(at[j - 1]) - high(at[j]), 0.0) if up else m.minimum(high(at[j - 1]) - high(at[j]), 0.0))
-            at[j] = _on(at[j], (-e[1], e[0], 0.0), gives * back)
+        # Each goes one way, up or down, and what of it turns back on the way points at us; all as seen from what a hand has, which stays there.
+        there = at
+        for h, grip in ((0, True), *((h, g) for h, g, _ in held)):
+            one = [*there]
+            for j, i in (*((j, j - 1) for j in range(h + 1, n + 1)), *((j, j + 1) for j in range(h - 1, -1, -1))):
+                back = high(one[i]) - high(one[j])
+                back = m.where(m.eq(which, float(j)), 0.0, m.maximum(back, 0.0) if up == (j > i) else m.minimum(back, 0.0))
+                one[j] = _on(one[j], (-e[1], e[0], 0.0), back)
+            at = [_pick(grip, a, b, m) for a, b in zip(one, at)]
         # Which way each joint is wide, along the fold and up from it: as the strip goes on there, and all that is laid together on the fold as that.
         own_ways, half, ends = [], .5 * rope.wide, m.eq(which, 0.0) | m.eq(which, float(n))  # an end is uppermost: there is no fold
         for j in range(n + 1):
@@ -428,7 +457,9 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
         order, wides, drops = (range(n, -1, -1) if up else range(n + 1)), [None] * (n + 1), [0.0] * (n + 1)
         before, lower = None, 0.0
         for j in order:
-            here = m.eq(which, float(j))
+            here, gives = m.eq(which, float(j)), 1.0
+            for h, grip, _ in held:  # what a hand has isn't drawn anywhere else
+                gives = m.where(grip, 0.0, gives) if (h <= j if up else h >= j) else gives
             across, rise = own_ways[j]
             if before is not None:
                 last, j_, flat = before
@@ -451,7 +482,7 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
             fold_wide = _pick(m.eq(which, float(j)), wides[j], fold_wide, m)
         turn = lambda v: (v[0] * e[0] - v[1] * e[1], v[0] * e[1] + v[1] * e[0])  # noqa: E731
         wides, fold_wide = [turn(v) for v in wides], turn(fold_wide)
-        for j, h in held:  # what goes smoothly from joint to joint cuts a corner, and goes through a hand
+        for j, h, _ in held:  # what goes smoothly from joint to joint cuts a corner, and goes through a hand
             if 0 < j < n:
                 p, q, r = at[j - 1:j + 2]
                 at[j] = _pick(h & mine[j], tuple(1.5 * b - .25 * (a + c_) for a, b, c_ in zip(p, q, r)), q, m)
@@ -459,8 +490,8 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
         layer = []
         for j, (p, i, own, way, wide) in enumerate(zip(at, mine, loose, ways, wides)):
             fold = m.where(i & _no(m.eq(which, float(j))) | ends, 0.0, point)
-            nx, ny = (face * shows * (1 - (1 - PINCHED) * fold) * m.where(i, v, o) for v, o in zip(wide, fold_wide))
-            hangs = e[1] * DROOPS * fold * shows, -e[0] * DROOPS * fold * shows
+            nx, ny = (face * shows * (1 - (1 - PINCHED) * fold) * m.where(i, gathered[j] * v, gathered[-1] * o) for v, o in zip(wide, fold_wide))
+            hangs = tuple(shows * (DROOPS * fold * d + m.where(i, a, b)) for d, a, b in zip((e[1], -e[0]), sags[j], sags[-1]))
             if up:  # which is nowhere as long as it goes by its springs
                 there = m.where(awake > 0, 1.0, 0.0)
                 layer.append((tuple(a + there * (b - a) for a, b in zip(loose[0], p)), (there * nx, there * ny), tuple(there * v for v in hangs)))
@@ -468,6 +499,39 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
             layer.append((tuple(a + awake * (b - a) for a, b in zip(own, p)), tuple(a + awake * (b - a) for a, b in zip(way, (nx, ny))), tuple(awake * v for v in hangs)))
         out.append(layer)
     return (*out, much)
+
+
+def _gathered(state: Sequence, rope: Rope, held: Sequence, pos: Sequence, starts: Sequence, which, m) -> tuple[list, list]:
+    """What hands do to a strand that they have hold of: how wide it is at each joint and, last, at its crest, of its width; and how far its sides hang from its middle there, as `sides` of a `Ribbon`.
+    A hand has it all together, and it is spread again some way on. No thread of it is longer for that: what lies aside of the hand goes away from it, along the strand on that side,
+    so the corners of an end that is held hang down beside the hand."""
+    n, half, k = len(rope.long), .5 * rope.wide, JOINT * (len(rope.long) + 1) + REST
+    wide, sags = [1.0] * (n + 2), [(0.0, 0.0)] * (n + 2)
+    done: set = set()
+    for h, small in held:
+        if h in done:
+            continue
+        done.add(h)
+        much, small = state[k + GRASP * h], m.minimum(small, 1.0)
+        share = lambda x: 1 - (1 - small) * m.maximum(1 - x / (SPREAD * rope.wide), 0.0) ** 2  # noqa: B023, E731
+        goes = [tuple((a - b) / m.maximum(abs(starts[j] - starts[h]), 1e-9) for a, b in zip(pos[j][:2], pos[h][:2])) for j in range(n + 1)]
+        beside = [goes[j] for j in (h - 1, h + 1) if 0 <= j <= n]
+        goes[h] = tuple(sum(v) / len(beside) for v in zip(*beside))
+        for j in range(n + 1):
+            x = abs(starts[j] - starts[h])
+            of = share(x)
+            if j == h:  # what goes smoothly from joint to joint is as narrow there as the hand has it
+                by = [share(abs(starts[i] - starts[h])) for i in (j - 1, j + 1) if 0 <= i <= n]
+                of = m.maximum(m.where(m.eq(which, float(h)) | (len(by) < 2), 1.2 * small - .2 * by[0], 1.5 * small - .25 * sum(by)), .1 * small)
+            hangs = (1 - small) * (m.sqrt(x * x + half * half) - x) / half * m.maximum(1 - x / (2 * SPREAD * rope.wide), 0.0)
+            wide[j] = wide[j] * (1 - much * (1 - of))
+            sags[j] = _on(sags[j], goes[j], much * hangs)
+        wide[-1] = wide[-1] * (1 - much * (1 - share(abs(state[JOINT * (n + 1) + S] - starts[h]))))
+    if done:
+        for j in range(n + 1):
+            here = m.eq(which, float(j))
+            wide[-1], sags[-1] = m.where(here, wide[j], wide[-1]), _pick(here, sags[j], sags[-1], m)
+    return wide, sags
 
 
 class Ribbon:

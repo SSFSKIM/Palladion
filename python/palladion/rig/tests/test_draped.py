@@ -40,18 +40,18 @@ def film(r: S.Rope, root, ridge, hands=(), seconds=3.0, fps=24) -> list:
     out = [S.lies(r, root(0), loose(0), pairs(0, 0), M)]
     for k in range(1, round(seconds * fps) + 1):
         a, b = (k - 1) / fps, k / fps
-        out.append(S.step(out[-1], r, (root(a), root(b)), (loose(a), loose(b)), pairs(a, b), [(j, at(a), at(b), float(when(b))) for j, at, when in hands], 1 / fps, M))
+        out.append(S.step(out[-1], r, (root(a), root(b)), (loose(a), loose(b)), pairs(a, b), [(j, at(a), at(b), float(when(a)), float(when(b))) for j, at, when in hands], 1 / fps, M))
     return out
 
 
 def joints(state) -> np.ndarray:
     """Where they are, and the crest under them."""
-    n = (len(state) - S.REST) // S.JOINT
+    n = (len(state) - S.REST) // (S.JOINT + S.GRASP)
     return np.array(state[:S.JOINT * n]).reshape(n, S.JOINT)[:, :3]
 
 
 def of(state, what: int) -> float:
-    return state[len(state) - S.REST + what]
+    return state[S.JOINT * ((len(state) - S.REST) // (S.JOINT + S.GRASP)) + what]
 
 
 RAIL = (-1.0, .5, 1.0, .5)
@@ -148,6 +148,24 @@ def test_a_pose_that_says_again_what_it_said_throws_nothing():
 def test_a_hand_that_comes_no_farther_leaves_it_where_it_lies():
     a = film(rope(), **lying(hands=[(8, lambda t: (.3 * ease(t, .4, .4), -.5), lambda t: .3 < t)]))
     assert of(a[-1], S.ON) == 1 and np.allclose(joints(a[-1])[8, :2], (.3, -.5))
+
+
+def test_a_hand_gathers_what_it_has_and_its_corners_hang_down():
+    r, at = rope(), lambda t: (0.0, -.6 + .9 * ease(t, .5, 1.2))
+    a = film(r, **lying(ridge=lambda t: (RAIL, 1.0 - ease(t, .5, .2), .15, .05), hands=[(7, at, lambda t: .3 < t < 3)]), seconds=5)
+    layer = lambda state, held: S.shown(state, r, [(0.0, 0.0)] * 9, [(1.0, 0.0)] * 9, 0.0, M, held=[(7, held, .2)])[0]  # noqa: E731
+    up = layer(a[24 * 3 - 6], True)  # all but a short end of it hangs from the hand, on that side
+    wide = lambda j: sum(k * abs(up[min(j + i, 8)][1][0]) for i, k in ((-1, 1), (0, 4), (1, 1))) / 6  # noqa: E731
+    assert .15 < wide(7) < .25 and .3 < wide(6) < .8 and wide(2) == pytest.approx(1, abs=.02), [wide(j) for j in range(9)]
+    assert up[7][2][1] < -.3 and up[6][2][1] < -.15 and abs(up[1][2][1]) < .02, [w[2] for w in up]
+    assert not any(a[-1][S.JOINT * 9 + S.REST:])  # and nothing is left of that once it is let go of
+
+
+def test_what_a_hand_lets_go_of_opens_out_and_isnt_kicked():
+    """Folded back over the hand that had it, a short end lies against the rest of it."""
+    a = film(rope(long=4.2, wide=1.7, n=9), **lying(ridge=lambda t: (RAIL, float(t < .3), .15, .05), hands=[(8, lambda t: (0.0, 1.5), lambda t: .2 < t < 3)]), seconds=3.6)
+    speed = np.linalg.norm(np.diff(np.array([joints(f)[:-1] for f in a[70:]]), axis=0), axis=2).max(1)
+    assert speed[0] < .02 and np.all(speed[1:6] < .06 + .08 * np.arange(1, 6)), speed  # in a frame: it falls, and that gives it .11 more each
 
 
 def scarf(ridge, hands=(), root=lambda t: (0.0, 0.0), **more):
@@ -399,8 +417,8 @@ def test_a_hand_that_holds_an_end_has_it(tmp_path, pld_ir):  # noqa: F811
     s.play(P.Act(h, {.4: {"hand": {"at": end, "holds": end}}, 1.2: {"hand": {"at": (1.8, -1.9)}}, 1.6: {"hand": {"at": (2.2, -1.2), "holds": None}}}))
     s.wait(.7)
     a = np.array([[place(f, k) for k in names] for f in values(s, tmp_path, pld_ir)])
-    held = slice(10, 38)
-    assert np.abs(a[held, 0] - a[held, 1]).max() < 1e-6
+    far = np.linalg.norm(a[9:38, 0] - a[9:38, 1], axis=1)  # it stops short of the end, which comes into it from there and isn't there at once
+    assert .4 < far[1] < .7 and np.all(np.diff(far[1:9]) <= 1e-9) and far[11:].max() < 1e-6
     assert a[36, 2, 0] > 1 and a[-1, 0, 1] < -3  # it came off after the hand, and fell
 
 
@@ -413,7 +431,7 @@ def test_the_strip_goes_through_the_hand_that_holds_it(joint, tmp_path, pld_ir):
            P.Act(w, {1.2: {"left hand": {"at": joint, "holds": joint}}, 1.6: {"left hand": {"at": (1.3, 1.6)}}, 2.0: {"left hand": {"at": (1.3, 1.4)}}, 2.2: {"left hand": {"holds": None}}}))
     s.wait(1.5)
     a = np.array([[place(f, k) for k in names] for f in values(s, tmp_path, pld_ir)])
-    assert np.abs(a[30:50, 0] - a[30:50, 1]).max() < 1e-6
+    assert np.abs(a[30:50, 0] - a[30:50, 1]).max() < 6e-3 and np.abs(a[36:50, 0] - a[36:50, 1]).max() < 1e-6
     assert a[-1, 2, 1] < 1.1  # off her nose, it hangs from her neck again
 
 
