@@ -230,7 +230,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                                            : SlotRef::output(Port::Ids),
                         x.access, x.stages});
     }
-    if (s.kernel == Edged && !layer) read_shaded(p, shapes.front());
+    if (std::ranges::any_of(s.operands, [](const Operand& x) { return x.role == Places && x.access == gpu::Access::Read; })) read_placed(p, shapes.front());
     if (s.kernel == Edged && (layers || views)) read_products(f, p, 0, layers, views, view_port(shapes.front().kind));
     f.passes.push_back(std::move(p));
   }

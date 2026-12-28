@@ -42,6 +42,9 @@ inline constexpr char kRingLayout[] = "view3d.mesh.ring";
 inline constexpr std::uint32_t kRingEnd = 1u << 31;
 loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources);
 std::vector<std::uint32_t> rings_of(std::span<const double> positions, std::span<const std::uint32_t> indices);
+/// And those of the triangles that a posed mesh keeps (schema::ShapeMesh), which says itself which corners share a place.
+inline constexpr char kShapeRingLayout[] = "view3d.shape.ring";
+loop::ResidentRequest shape_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources);
 
 /// Meshes that stand in one place are often the pieces of one surface, a land by its colours, a board by its fields: which
 /// triangle of another piece lies across each side where a mesh ends. First a number for each piece, where its sides begin; then of each

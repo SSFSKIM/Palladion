@@ -196,6 +196,8 @@ Metadata metadata(const loop::ResidentLayout& layout) {
   return out;
 }
 
+std::uint64_t hash(std::uint64_t h) { return h ^= h >> 32, h *= 0x9e3779b97f4a7c15u, h ^ h >> 29; }
+
 class Loader final : public loop::ResidentLoader {
  public:
   explicit Loader(ResourceFn resources) : resources_(std::move(resources)) {}
@@ -238,6 +240,32 @@ class RingLoader final : public loop::ResidentLoader {
   const ResourceFn resources_;
 };
 
+// Sides between the same two places lead round: each to the one before it, the first to the last.
+std::vector<uint32_t> rings_by(std::span<const uint32_t> place, std::span<const uint32_t> indices) {
+  std::size_t room = 16;
+  while (room < 2 * indices.size()) room *= 2;
+  std::vector<uint32_t> table(room, UINT32_MAX);
+  std::vector<uint32_t> out(indices.size());
+  const auto ends = [&](uint32_t side) {
+    const uint32_t first = side / 3 * 3;
+    const auto a = place[indices[side]], b = place[indices[first + (side + 1) % 3]];
+    return std::pair{std::min(a, b), std::max(a, b)};
+  };
+  for (uint32_t side = 0; side < indices.size(); ++side) {
+    const auto e = ends(side);
+    out[side] = side;
+    for (std::size_t h = hash(e.first | std::uint64_t(e.second) << 32) & (room - 1);; h = (h + 1) & (room - 1)) {
+      if (table[h] == UINT32_MAX) table[h] = side;
+      else if (ends(table[h]) != e) continue;
+      else std::swap(out[side], out[table[h]]);
+      break;
+    }
+  }
+  uint32_t end = 0;
+  for (uint32_t side = 0; side < out.size(); ++side) out[side] = out[side] == side ? kRingEnd | end++ : out[side] / 3;
+  return out;
+}
+
 class SeamLoader final : public loop::ResidentLoader {
  public:
   SeamLoader(ResourceFn resources, std::vector<Pieces> pieces) : resources_(std::move(resources)) {
@@ -278,32 +306,54 @@ std::array<uint32_t, 3> corner_bits(std::span<const double> positions, uint32_t 
   for (int k = 0; k < 3; ++k) p[size_t(k)] = std::bit_cast<uint32_t>(float(positions[3 * std::size_t(i) + size_t(k)]) + 0.f);
   return p;
 }
-std::uint64_t mixed(std::uint64_t h) { return h ^= h >> 32, h *= 0x9e3779b97f4a7c15u, h ^ h >> 29; }
 // Whether the mesh ends somewhere, or may: the sum over its sides of a number that turns its sign with the side is zero where each meets
 // one that runs the other way.
 bool may_end(const MeshCorners& m) {
   std::vector<std::uint64_t> of(m.positions.size() / 3);
   for (uint32_t i = 0; i < of.size(); ++i) {
     const auto p = corner_bits(m.positions, i);
-    of[i] = mixed(mixed(p[0] | std::uint64_t(p[1]) << 32) ^ p[2]);
+    of[i] = hash(hash(p[0] | std::uint64_t(p[1]) << 32) ^ p[2]);
   }
   std::uint64_t sum = 0;
   for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3)
     for (int k = 0; k < 3; ++k) {
       const std::uint64_t a = of[m.indices[t + size_t(k)]], b = of[m.indices[t + size_t((k + 1) % 3)]];
-      sum += mixed(a ^ std::rotl(b, 21)) - mixed(b ^ std::rotl(a, 21));
+      sum += hash(a ^ std::rotl(b, 21)) - hash(b ^ std::rotl(a, 21));
     }
   return sum != 0;
 }
+
+class ShapeRingLoader final : public loop::ResidentLoader {
+ public:
+  explicit ShapeRingLoader(ResourceFn resources) : resources_(std::move(resources)) {}
+  loop::ResidentLayout measure(const ir::Hash& id) const override {
+    const auto of = bytes_of(resources_, id);
+    if (const std::string why = of.empty() ? "is missing" : eval::shape_mesh_problem(of); !why.empty()) throw std::runtime_error("SHAPE_INVALID: view3d.shape " + id.hex() + " " + why);
+    loop::ResidentLayout out;
+    out.bytes = std::uint64_t(flatbuffers::GetRoot<schema::ShapeMesh>(of.data())->indices()->size()) * sizeof(uint32_t);
+    return out;
+  }
+  void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> dst) const override {
+    const auto& mesh = *flatbuffers::GetRoot<schema::ShapeMesh>(bytes_of(resources_, id).data());
+    const bool same = !mesh.vertices() || !mesh.vertices()->size();  // a corner is a point
+    std::vector<uint32_t> place(same ? mesh.points() : mesh.vertices()->size());
+    for (uint32_t i = 0; i < place.size(); ++i) place[i] = same ? i : mesh.vertices()->Get(i);
+    const auto rings = rings_by(place, {mesh.indices()->data(), mesh.indices()->size()});
+    if (dst.size() != layout.bytes || dst.size() != std::as_bytes(std::span(rings)).size()) throw std::invalid_argument("view3d.shape " + id.hex() + ": invalid destination");
+    std::memcpy(dst.data(), rings.data(), dst.size());
+  }
+
+ private:
+  const ResourceFn resources_;
+};
 
 }  // namespace
 
 std::vector<uint32_t> rings_of(std::span<const double> positions, std::span<const uint32_t> indices) {
   // The corners by place.
   const std::size_t corners = positions.size() / 3;
-  const auto hash = mixed;
   std::size_t room = 16;
-  while (room < 2 * std::max(corners, indices.size())) room *= 2;
+  while (room < 2 * corners) room *= 2;
   std::vector<uint32_t> table(room, UINT32_MAX), place(corners);
   const auto at = [&](uint32_t i) { return corner_bits(positions, i); };
   for (uint32_t i = 0; i < corners; ++i) {
@@ -315,27 +365,7 @@ std::vector<uint32_t> rings_of(std::span<const double> positions, std::span<cons
       break;
     }
   }
-  // Sides between the same two places lead round: each to the one before it, the first to the last.
-  std::ranges::fill(table, UINT32_MAX);
-  std::vector<uint32_t> out(indices.size());
-  const auto ends = [&](uint32_t side) {
-    const uint32_t first = side / 3 * 3;
-    const auto a = place[indices[side]], b = place[indices[first + (side + 1) % 3]];
-    return std::pair{std::min(a, b), std::max(a, b)};
-  };
-  for (uint32_t side = 0; side < indices.size(); ++side) {
-    const auto e = ends(side);
-    out[side] = side;
-    for (std::size_t h = hash(e.first | std::uint64_t(e.second) << 32) & (room - 1);; h = (h + 1) & (room - 1)) {
-      if (table[h] == UINT32_MAX) table[h] = side;
-      else if (ends(table[h]) != e) continue;
-      else std::swap(out[side], out[table[h]]);
-      break;
-    }
-  }
-  uint32_t end = 0;
-  for (uint32_t side = 0; side < out.size(); ++side) out[side] = out[side] == side ? kRingEnd | end++ : out[side] / 3;
-  return out;
+  return rings_by(place, indices);
 }
 
 std::vector<uint32_t> seams_of(std::span<const MeshCorners> pieces) {
@@ -379,6 +409,9 @@ loop::ResidentRequest seams_of(const loop::ResidentRequest& r, std::vector<Piece
 
 loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
   return {kRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<RingLoader>(resources)};
+}
+loop::ResidentRequest shape_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
+  return {kShapeRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<ShapeRingLoader>(resources)};
 }
 
 PackedMesh packed_mesh(const loop::ResidentLayout& layout) {

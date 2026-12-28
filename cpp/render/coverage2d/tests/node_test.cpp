@@ -520,6 +520,58 @@ TEST(CoverageNode, SeveralUploadsLastAsLongAsTheLongest) {
     }
 }
 
+// A pass that reads the places reads the pictures too, at the addresses in them, so it names them as the places pass does: the
+// memory of a picture is given on after the last pass that names it, and one that is not named is drawn as what lies there since.
+TEST(CoverageNode, WhatReadsThePlacesNamesThePictures) {
+  graph::Registry all(*registry(fronted()));
+  register_layers2d(all, fronted());
+  std::string error;
+  const auto reg = all.freeze(&error);
+  ASSERT_TRUE(reg) << error;
+  const auto pictures = [](const graph::PassTemplate& p) {
+    std::set<std::pair<uint32_t, int32_t>> out;  // by port and element
+    for (const graph::UseTemplate& u : p.uses)
+      if (u.slot.space == graph::SlotRef::Space::Input) out.insert({u.slot.index, u.slot.element});
+    return out;
+  };
+  const std::tuple<std::string, size_t, std::set<std::string>> kinds[] = {
+      {kKind, 5, {kRecords, kFrontGroups}}, {kLayersKind, 4, {"coverage2d.layers.records", "coverage2d.layers.groups"}}, {kSoftKind, 1, {"coverage2d.soft"}}};
+  for (const auto& [kind, ports, expected] : kinds) {
+    std::set<std::string> seen;
+    for (const graph::Implementation* m : reg->members(kind, kGroup)) {
+      graph::InputShape made;
+      made.from = graph::InputShape::From::Node;
+      graph::NodeShape shape;
+      shape.kind = kind;
+      shape.shape = {{"room", graph::Value::u32(2)}};
+      shape.inputs.assign(ports, {made, made});
+      graph::PlanContext pc;
+      for (const DeviceClass c : kClasses) {
+        if (!m->runs_on(c)) continue;
+        pc.device_class = c;
+        const graph::Fragment f = m->exec.plan(std::span(&shape, 1), pc);
+        const auto places = std::ranges::find(f.slots, "places", &graph::SlotTemplate::role);
+        const auto writes = std::ranges::find(f.passes, kPlacesPass, &graph::PassTemplate::name);
+        EXPECT_EQ(places == f.slots.end(), writes == f.passes.end()) << m->id;
+        if (places == f.slots.end() || writes == f.passes.end()) continue;
+        const auto named = pictures(*writes);
+        EXPECT_EQ(named.size(), kind == kSoftKind ? 2u : 4u) << m->id;
+        size_t readers = 0;
+        for (const graph::PassTemplate& p : f.passes) {
+          const auto reads = [&](const graph::UseTemplate& u) { return u.access == gpu::Access::Read && u.slot == graph::SlotRef::own(uint32_t(places - f.slots.begin())); };
+          if (std::ranges::none_of(p.uses, reads)) continue;
+          ++readers;
+          const auto own = pictures(p);
+          for (const auto& [port, element] : named) EXPECT_TRUE(own.contains({port, element})) << m->id << ": " << p.name << " says nothing of element " << element << " of port " << port;
+        }
+        EXPECT_GT(readers, 0u) << m->id;
+        seen.insert(m->id);
+      }
+    }
+    EXPECT_EQ(seen, expected);
+  }
+}
+
 // A step with kept layers is one pass that lays them and what its runs show, each a node of its own; what shows nothing is
 // in neither. A draw that blends by what lies below it is one run with all of that.
 TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {

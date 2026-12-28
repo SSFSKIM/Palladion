@@ -12,6 +12,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/sample_layout.h"
 #include "palladion/render/regions/composite_step.h"
+#include "palladion/render/shapes/faces.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -59,6 +60,7 @@ std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3& s, const R
   out.push_back({edge_step::kHalfLayout, 1, gpu::ResidentUsage::Bytes, {ir::blake3({reinterpret_cast<const std::uint8_t*>(edge_step::kHalfLayout), sizeof edge_step::kHalfLayout - 1})},
                  std::make_shared<HalfPlanes>()});
   if (std::ranges::any_of(s.runs, [](const auto& placed) { return !placed.run->meshes.empty(); })) out.push_back(mesh_rings({}, resources)), out.push_back(mesh_seams({}, resources));
+  if (auto posed = shapes::faces_named(s); !posed.empty()) out.push_back(shape_rings(std::move(posed), resources));
   return out;
 }
 
@@ -175,6 +177,9 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   const SurfaceCamera camera = surface_camera(eye, f.width, f.height, (c.width - f.width) / 2);
   const auto depth = raster_depth(eye);
   const auto& residents = *f.residents();
+  std::map<ir::Hash, std::uint64_t> posed;
+  for (std::size_t i = f.first_also(); i < f.first_also() + f.residence->also; ++i)
+    if (const U p = residents.place(i); residents.key(p).layout == kShapeRingLayout) posed.emplace(residents.key(p).content, residents.address(p));
   const Residence& at = *f.residence;
   if (at.half == Residence::kNowhere || at.rings.size() != f.set->meshes.size() || at.piece_of.size() != at.rings.size()) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
   const Laid there = laid(f);
@@ -184,7 +189,12 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   const auto put = [&](const auto& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (std::size_t m = 0; m < at.rings.size(); ++m) put(abi::EdgeRing{residents.address(at.rings[m]), at.piece_of[m][0], at.piece_of[m][1]});
   for (const auto& s : f.view3d.list->surfaces) {
-    const scene::Kernel& k = f.source->scene3->draw(s.draw).kernel;
+    const scene::Draw3& draw = f.source->scene3->draw(s.draw);
+    if (draw.kind == scene::Draw3::Kind::Shape) {
+      put(abi::EdgeRing{posed.at(draw.shape->mesh), 0, 0});
+      continue;
+    }
+    const scene::Kernel& k = draw.kernel;
     put(abi::EdgeRing{0, k.u_samples - 1, 2 * s.layout.cells + ((k.domain[1] < k.domain[0]) != (k.domain[3] < k.domain[2]))});
   }
   U first = U(there.first / 4);
