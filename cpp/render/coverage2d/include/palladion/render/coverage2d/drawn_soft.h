@@ -39,7 +39,7 @@ class DrawnSoft {
     ir::Hash hash;
   };
   static constexpr uint32_t kMostSoftTiles = 1 << 15;  // 128 MB of pixels
-  static constexpr uint64_t kMostSoftSlot = 1 << 27;   // the bytes of a buffer of its lists
+  static constexpr uint64_t kMostSoftSlot = 1 << 28;   // the bytes of a buffer of its lists: a picture of 2^24 cells, a hard light's that fills a frame at 4K
   // Those of `pictures`, each named once, that the passes can draw; null: none. `soft`: for what their contents read.
   // `most`: the bytes of a buffer that the device binds at once.
   static std::shared_ptr<const DrawnSoft> make(const std::vector<std::shared_ptr<const PictureWords>>& pictures, const CpuResources& resources,

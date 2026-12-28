@@ -543,7 +543,9 @@ class PaintScenes {
       out.push_back(PaintScenes(700 + i).scene("edges " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 6 == 5, i % 4 == 2, false, i % 2, i % 5 == 4, true));
     // A screen seen from either side, over a receding floor or turned wall. One light
     // comes from behind, one is near. A shadow shares its lamp with the round limb.
-    for (int i = 0; i < 4; ++i) {
+    // The last three have a hard edge: a sheet's, one that lies over the page, and a colour's.
+    for (int i = 0; i < 7; ++i) {
+      const bool hard = i >= 4, page = i == 5;
       scene::Draw2 d;
       d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-105, -65}, {105, -65}, {105, 65}, {-105, 65}}));
       d.transform = {1, 0, 0, 1, 0, 0};
@@ -559,14 +561,16 @@ class PaintScenes {
         return p;
       };
       scene::FormCaster c;
-      c.picture = blurred(.5), c.softer = {blurred(1), blurred(2), blurred(4), blurred(8)};
+      if (hard) c.picture = blurred(0), c.softer = {blurred(.02), blurred(.05)};
+      else c.picture = blurred(.5), c.softer = {blurred(1), blurred(2), blurred(4), blurred(8)};
       c.stands = std::make_shared<const std::array<double, 20>>(std::array<double, 20>{
           .6, 0, .8, -5, 1, 0, 0, 0, 0, 1, -.2, 0, 0, 0, -.005, 1, .9, .5, .04, .7});
-      c.lamp = 0, c.shadow = tinted, c.inverse = i == 3, c.over_all = i == 3;
+      c.lamp = 0, c.shadow = tinted, c.inverse = i == 3 || page, c.over_all = i == 3;
+      if (page) c.stands = nullptr, c.softer.clear(), c.shadow = false, c.rise = 20;
       scene::FormUse f;
       scene::FormPiece surface, ball;
       surface.shape = scene::FormPiece::Shape::Plane;
-      surface.from = i < 2 ? std::array{0., 1., 0., 33.} : std::array{.6, 0., .8, 25.};
+      surface.from = page ? std::array{0., 0., 1., 0.} : i < 2 ? std::array{0., 1., 0., 33.} : std::array{.6, 0., .8, 25.};
       surface.to = {0, 40, .005, 0};
       f.form = scene::make_form(0, {surface}), f.base = {.1f, .2f, .3f, 1};
       ball.from = {30, 0, 10, 10}, ball.to = {-5, 5, 15, 4};
