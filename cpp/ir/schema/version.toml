@@ -129,8 +129,8 @@
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
-#     Clear solids: Surface.clear (ClearBody).
-# 87 (the number is given at the merge): liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh
+# 87: clear solids: Surface.clear (ClearBody).
+#     Liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh
 #     without a mesh, ShapeSample.mesh, count and triangles, and ShapeMesh.bare.
 version = 87
-fingerprint = "8cac9fc8b40e26eb3943a733ecd745f56b346c61538e13c59b19ad6ce55665b0"
+fingerprint = "0"

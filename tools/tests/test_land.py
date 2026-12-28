@@ -121,17 +121,97 @@ def test_lands_a_green_head_with_a_merge_commit_and_levels_local_main(world):
     assert sh("git", "rev-parse", "main", cwd=world.main).stdout.strip() == merged
 
 
-def test_refuses_without_every_context_green_and_owe_excuses_only_the_l4(world):
+def test_refuses_without_every_context_green_and_owe_excuses_only_the_l4s(world):
     wt, head = world.branch("a")
     world.green(head, statuses={"premerge (mac)": "success"})
     r = world.land(wt, "a")
     assert r.returncode != 0 and "premerge (l4) (status absent)" in r.stderr
     r = world.land(wt, "a", "--owe", "mac")
-    assert r.returncode != 0 and "only l4 may be owed" in r.stderr
+    assert r.returncode != 0 and "premerge (l4) (status absent)" in r.stderr
     r = world.land(wt, "a", "--owe", "l4")  # the L4's machine also runs the cross jobs
     assert r.returncode == 0, r.stderr
     assert "Owed: premerge (l4), premerge (cross)" in r.stdout
     assert world.gh_state()["comments"][0][1].startswith("Owed: premerge (l4)")
+
+
+def gate_run(world, head, records, name="run1"):
+    """The records of a gate's run: "host/job" -> its status, its commit and its log."""
+    d = world.tmp / name
+    write(d, "tested", f"{head} clean\n")
+    for at, (status, commit, log) in records.items():
+        write(d, f"{at}/status.json", json.dumps({"status": status, "commit": commit, "reason": "remote exit 1" if status == "fail" else ""}))
+        write(d, f"{at}/log.txt", log)
+    return d
+
+
+MAC_JOBS = "".join(f"""[[job]]
+name = "{n}"
+hosts = ["mac"]
+run = "true"
+groups = {g}
+""" for n, g in (("build", '["premerge"]'), ("unit", '["premerge"]'), ("films", '["premerge"]'), ("replay", '["premerge"]'),
+                 ("examples", '["premerge"]'), ("by-hand", "[]")))
+UNIT_LOG = """FAILED tools/tests/test_a.py::test_it[of two] - AssertionError: it
+220/297 Test #272: pld_x_test .......................***Failed   52.28 sec
+The following tests FAILED:
+\t272 - pld_x_test (Failed)
+\t273 - pld_y_test (Timeout)
+FAILED tools/tests/test_a.py::test_it[of two] - AssertionError: it
+[  FAILED  ] Suite.Third (12 ms)
+"""
+
+
+def test_the_mac_may_be_owed_and_what_is_owed_is_named_job_by_job(world):
+    wt, _ = world.branch("a", "ci/jobs.d/k0.toml", MAC_JOBS)
+    head = sh("git", "rev-parse", "HEAD", cwd=wt).stdout.strip()
+    world.green(head, statuses={**GREEN, "premerge (mac)": "failure"})
+    run = gate_run(world, head, {"mac/build": ("pass", head, ""), "mac/unit": ("fail", head, UNIT_LOG), "mac/replay": ("fail", head, "cut\n"),
+                                 "mac/films": ("pass", "b" * 40, ""), "mac/by-hand": ("pass", head, "")})
+    said = "Words of the landing.\n\nSession: s"
+    r = world.land(wt, "a", "--owe", "mac", "--run-dir", str(run), "--message", said)
+    assert r.returncode == 0, r.stderr
+    note = world.gh_state()["comments"][0][1]
+    first, rest = note.split("\n\n")
+    assert first.startswith("Owed: premerge (mac) (landed without it). To be paid by 20") and "UTC: by the next landing's gate" in first
+    assert rest.splitlines() == [
+        f"By the gate's run run1 at {head[:12]}:",
+        "- red: replay: remote exit 1",
+        "- red: unit: tools/tests/test_a.py::test_it[of two], pld_x_test, pld_y_test, Suite.Third",
+        "- hadn't run: examples, films (passed at bbbbbbbbbbbb)",
+        "- passed: build"]
+    assert world.gh_state()["bodies"] == [f"Words of the landing.\n\n{note}\n\nSession: s"]
+
+
+def test_one_machine_is_owed_at_a_time_and_nothing_else_is(world):
+    wt, head = world.branch("a")
+    world.green(head, statuses={"premerge (cross)": "success"})
+    r = world.land(wt, "a", "--owe", "mac", "--owe", "l4")
+    assert r.returncode != 0 and "one machine at a time" in r.stderr
+    r = world.land(wt, "a", "--owe", "linux")
+    assert r.returncode != 0 and "only l4 or mac may be owed" in r.stderr
+    world.green(head, statuses={"premerge (l4)": "success"})
+    r = world.land(wt, "a", "--owe", "mac")  # the comparisons of the two aren't the Mac's alone
+    assert r.returncode != 0 and "premerge (cross) (status absent)" in r.stderr and "premerge (mac)" not in r.stderr
+    world.green(head, statuses={**GREEN, "premerge (mac)": "failure"}, checks={})
+    r = world.land(wt, "a", "--owe", "mac")
+    assert r.returncode != 0 and "premerge (linux) (check run absent)" in r.stderr
+
+
+def test_a_run_of_another_commit_says_nothing_of_a_debt(world):
+    wt, head = world.branch("a")
+    world.green(head, statuses={**GREEN, "premerge (mac)": "failure"})
+    r = world.land(wt, "a", "--owe", "mac", "--run-dir", str(gate_run(world, "b" * 40, {})))
+    assert r.returncode != 0 and f"not of {head[:12]}" in r.stderr
+    r = world.land(wt, "a", "--owe", "mac", "--run-dir", str(world.tmp / "none"))
+    assert r.returncode != 0 and "no run of the gate is there" in r.stderr
+    assert world.gh_state()["comments"] == []
+
+
+def test_a_context_that_is_green_is_not_owed(world):
+    wt, head = world.branch("a")
+    world.green(head)
+    r = world.land(wt, "a", "--owe", "mac")
+    assert r.returncode == 0 and "Owed" not in r.stdout and world.gh_state()["comments"] == []
 
 
 def test_a_status_cannot_stand_in_for_the_hosted_check(world):
