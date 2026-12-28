@@ -4,7 +4,10 @@ set -euo pipefail
 
 case "$(uname -s)" in
   # Macs already have Xcode and Rust. Keep their usual Homebrew and lock setup.
-  Darwin) exec tools/bootstrap ;;
+  Darwin)
+    if [[ -d /opt/homebrew/bin ]]; then export PATH="$PATH:/opt/homebrew/bin"; fi
+    exec tools/bootstrap
+    ;;
   Linux) ;;
   *) echo "Palladion needs macOS or Linux" >&2; exit 1 ;;
 esac
