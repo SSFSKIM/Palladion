@@ -119,8 +119,8 @@ TEST(SceneWalked, NearerMomentsWhereTheCameraIsNear) {
     return std::round((x(*d->walked->at[1]) - x(*d->walked->at[0])) / metres_a_frame);
   };
   EXPECT_EQ(apart(.1), 16);
-  EXPECT_EQ(apart(1.1), 8);
-  EXPECT_EQ(apart(2.2), 4);
+  EXPECT_EQ(apart(1.2), 8);
+  EXPECT_EQ(apart(2.4), 4);
   EXPECT_EQ(apart(4), 0) << "it is walked through as it is";
 }
 
@@ -142,7 +142,7 @@ TEST(SceneWalked, WhatIsOutOfSightIsNotNear) {
 
 // A quick turn while the lens draws in: at some frames the two moments see all of the picture, at others they don't.
 TEST(SceneWalked, TwoMomentsServeAllFramesBetweenThemOrNone) {
-  for (const double degrees : {2., 4., 6., 9., 12., 16., 24., 40.}) {
+  for (const double degrees : {2., 4., 8., 16., 24., 28., 32., 36., 40.}) {
     Sky s;
     const auto turned = [](double degrees) { return constant({std::cos(degrees / 360 * std::numbers::pi), 0, 0, std::sin(degrees / 360 * std::numbers::pi)}); };
     s.tween(s.eye, P::Rotation, s.span(0, 32), turned(90), turned(90 + degrees));

@@ -437,7 +437,8 @@ std::shared_ptr<const Walked> walked_of(const FrameDescription& d, std::int64_t 
       InSight first = seen.front();
       first.eye = eye_of(*out.at[0], 0);
       const Apart whole = apart(clouds[0], first, 0, *out.at[1], clouds[1], r);
-      good = whole.by <= 1 && goes_between(*first.eye, *eye_of(*out.at[1], 0), whole, first, r);
+      const double between = double(which[1] - which[0]);  // and no frame is farther from either than half a frame less
+      good = whole.by * (between - .5) <= between && goes_between(*first.eye, *eye_of(*out.at[1], 0), whole, first, r);
     }
     if (good) {
       for (const double t : times)
