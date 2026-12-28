@@ -452,8 +452,22 @@ bool take<let shown : bool, let rest : bool>(uint3 i) {
     const float all = weight[0] + weight[1];
     // Two things close together before one that lies far behind both, a hair beside a hair before a face: they are the near part, or the face had a hole there.
     if (widest < 2.0 && !mixed) {
-        const Part near = { (part[0] + part[1]) / all, (drawn[0] + drawn[1]) / all, (discs.x * weight[0] + discs.y * weight[1]) / all, weight[1] > weight[0] ? sets.y : sets.x }, far = behindIt<shown>(at, near, nothing, open);
-        if (far.set != kNothing && near.disc - far.disc > 4.0 * widest) {
+        const Part near = { (part[0] + part[1]) / all, (drawn[0] + drawn[1]) / all, (discs.x * weight[0] + discs.y * weight[1]) / all, weight[1] > weight[0] ? sets.y : sets.x };
+        Part far = behindIt<shown>(at, near, nothing, open);
+        const float clear = near.disc - 4.0 * widest;
+        if (far.set == kNothing || far.disc >= clear) {  // a third one is behind both: what the pixels about show then
+            float best = -1e9;
+            int3 whom = at;
+            for (int j = 0; j < 9; ++j) {
+                const int3 q = at + int3(j % 3 - 1, j / 3 - 1, 0);
+                if (any(q.xy < 0) || any(q.xy >= int2(lens()->size)) || r->edge.Load(q) != 0u) continue;
+                const uint2 of = r->k.Load(q);
+                const float disc = discAt(asfloat(of.x));
+                if (of.y >> 28u == 1u && disc < clear && disc > best) { best = disc; whom = q; }
+            }
+            if (best > -1e8) { const float4 its_ = r->light.Load(whom); far = { float4(its_.rgb / max(its_.a, 1e-3), 1.0), shown ? drawnOf(r->lightOw.Load(whom)) : float4(0), best, setOf(r->s.Load(whom).y) }; }
+        }
+        if (far.set != kNothing && far.disc < clear) {
             put(int2(i.xy), near.light, far.light, float2(near.disc, far.disc), uint2(near.set, far.set), near.drawn, far.drawn);
             return true;
         }
@@ -1389,19 +1403,31 @@ float4 lightOf<let step : uint, let shown : bool>(bool near, float c, float2 at,
     if (draws_) drawn = r->near.Load(q + below()) / max(n.a, 1e-3);
     return float4(n.rgb / max(n.a, 1e-3), 1.0);
 }
-// What bends, met on its group's way at `at`: where the line meets it on its own, or false: it isn't there.
-bool bent<let step : uint>(uint set, float2 px, float2 o, float moment, uint layer, DescriptorHandle<Texture2D<uint2>> sets, In4 discs, inout Met m, inout float2 at, float slack) {
+// How much of a pixel is covered by what is nearer than that.
+bool coverAt(In4 discs, int3 at, float nearer, out float much) {
+    const float4 d = discs.Load(at);
+    much = d.x <= nearer ? 0.0 : d.w < 0.0 && d.y > nearer ? 1.0 : d.z;
+    return much > kNone;
+}
+// What bends, met on its group's way at `at`: where the line meets it on its own, or false: it isn't there. `covers`: asked is only whether anything as near
+// is before the line, whichever thing it is: a lid beside its eye, which go nearly alike. Else one would look between the two.
+bool bent<let step : uint>(uint set, float2 px, float2 o, float moment, uint layer, DescriptorHandle<Texture2D<uint2>> sets, In4 discs, inout Met m, inout float2 at, float slack, bool covers) {
     const float2 size = float2(lens()->size);
     for (uint turn = 0; turn < 3u; ++turn) {
         const float2 q = clamp(at, 0.01, size - 0.01);
         const int3 on = int3(int2(q), 0);
-        if (sets.Load(on).x != set) return m.l > 0u && turn == 0u;  // a smaller copy's cell may hold it beside the pixel
+        if (sets.Load(on).x != set) {
+            float much;
+            if (covers && coverAt(discs, on, m.hit - slack, much)) { m.a = much; return true; }
+            return m.l > 0u && turn == 0u;  // a smaller copy's cell may hold it beside the pixel
+        }
         const float4 way = wayAt(uint2(on.xy), set, layer);
         const float2 to = px + o * lensOf<step>(m.hit) - onWay(way.xy, way.zw, 2.0 * moment - 1.0);
         if (all(abs(to - q) < 0.5)) {
             if (turn > 0u) {
                 const int3 cell = int3(levelAt(m.l) + (int2(q) >> m.l), 0);
                 const float4 d = discs.Load(cell);
+                if (covers) return coverAt(discs, on, m.hit - slack, m.a);
                 if (d.z < kNone || abs(d.x - m.hit) > slack || sets.Load(cell).x != set) return false;
                 m.at = int2(q) >> m.l; m.hit = d.x; m.a = d.z;
             }
@@ -1410,7 +1436,7 @@ bool bent<let step : uint>(uint set, float2 px, float2 o, float moment, uint lay
         }
         at = to;
     }
-    return false;
+    return covers && coverAt(discs, int3(int2(clamp(at, 0.01, size - 0.01)), 0), m.hit - slack, m.a);
 }
 // How a surface that mirrors lamps or a sky looks different at `at` from the k-th place's part of the lens, and at its moment, than from all of both.
 float3 turned<let pane : bool>(float2 at, uint k, float moment) {
@@ -1539,7 +1565,7 @@ Seen first<let step : uint>(Come* come, uint groups, bool several, float4 place,
                 there = has(its.marks, set);
                 if (there && set != its.set && !bends(set)) there = byItsOwn<step>(set, px, place, about, m, on);
             }
-            if (there && bends(set) && m.near) there = bent<step>(set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3);
+            if (there && bends(set) && m.near) there = bent<step>(set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3, spread <= kFine);
             if (there && m.hit < best.c) break;  // behind what another way has met
             if (there) {
                 best.c = m.hit; best.moves = its.moves; best.a = m.a > 0.98 ? 1.0 : m.a; best.cell = m.at; best.l = m.l; best.near = m.near; best.set = set; best.whose = its.whose; best.steep = length(w.o); best.some = true;
@@ -2335,7 +2361,8 @@ float3 gapAt(uint2 at, bool moves) {
     if ((edge & kByArea) == 0u) { if (!gapOf(record, gap)) return 0.0; }
     else if ((record[kAreaGap].w & kHasGap) == 0u) return 0.0;
     else gap = asfloat(record[kAreaGap].xyz);
-    const float spread = max(abs(r->discs.Load(q).x), moves ? length(r->motion.Load(q)) : 0.0);
+    const float4 d = r->discs.Load(q);
+    const float spread = max(max(abs(d.x), d.w < 0.0 && d.z < 0.996 ? abs(d.y) : 0.0), moves ? length(r->motion.Load(q)) : 0.0);  // of either part
     return gap * saturate((1.0 - spread) / 0.7);
 }
 KERNEL
