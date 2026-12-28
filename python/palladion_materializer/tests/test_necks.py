@@ -281,6 +281,22 @@ def test_skin_ends_at_a_collar_where_the_neck_waits_for_it_and_in_a_hood_a_littl
     assert least < left.points[:, 2].min() - edge < most
 
 
+def test_a_bald_skull_that_is_half_taken_for_a_cap_stays_whole():
+    z, n = np.linspace(-.5, .9, 141), 120
+    s = round_(np.stack([np.full(141, .3), z], 1), np.tile(SKIN, (141, 1)), np.zeros(3), 1.0, n)
+    what = np.zeros((len(s.points), 3))
+    some = (np.repeat(z, n) > .1) & (np.arange(len(s.points)) % n < 20)
+    what[:, stuffs.CLOTH] = np.where(some, .45, 0)
+    what[:, stuffs.SKIN] = 1 - what[:, stuffs.CLOTH]
+    way, high, grid = np.linspace(-np.pi, np.pi, neck.AROUND + 1)[:-1], np.linspace(-.6, 1, 80), np.full((neck.AROUND, 80), .3)
+    its = neck.Neck(neck.Fan(np.zeros(3), np.eye(3), 1.0), way, high, grid, grid > 0, np.full(neck.AROUND, 0.0), grid * np.nan, np.full(neck.AROUND, -.2), grid * 0, np.zeros(neck.AROUND))
+    left, _ = neck.of_head(s, what, its, SimpleNamespace(far=grid), 1.0)
+    skull = s.points[s.faces][..., 2].min(1) > .02
+    assert (left.points[left.faces][..., 2].min(1) > .02).sum() == skull.sum()
+    cap = np.where(some[:, None], np.eye(3)[stuffs.CLOTH], np.eye(3)[stuffs.SKIN])  # and a cap goes where a cap is seen
+    assert (neck.of_head(s, cap, its, SimpleNamespace(far=grid), 1.0)[0].points[:, 2] > .02).sum() < .9 * (left.points[:, 2] > .02).sum()
+
+
 def test_a_button_stays_and_a_scrap_that_the_cut_left_goes():
     n, edge, grid = 120, .1, np.full((neck.AROUND, 80), .3)
     z = np.linspace(-1.9, .9, 281)

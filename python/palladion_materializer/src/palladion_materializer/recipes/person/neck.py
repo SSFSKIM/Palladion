@@ -464,8 +464,11 @@ def of_head(rest: Surface, what: np.ndarray, neck: Neck, seen: Hit, wide: float)
     ``seen``: the head from within the neck. Also how much each point is hair."""
     way, high, far = neck.fan.of(rest.points)
     mean = mean_of(rest.faces, len(rest.points))
-    cloth = smoothed(np.minimum(what[:, CLOTH] - .4, 1.5 * (what[:, CLOTH] - what[:, HAIR])), mean, 2)
     over = high - neck.at(neck.line, way, high)
+    cloth = np.minimum(what[:, CLOTH] - .4, 1.5 * (what[:, CLOTH] - what[:, HAIR]))
+    # Over the neck's end nothing lies under what is cut away: a bald skull that is half taken for a cap stays, and in a hood goes what may be of that.
+    bare = (over > 0) & ((neck.at(neck.hood, way, high) < .5) if neck.hood is not None else True)
+    cloth = smoothed(np.where(bare, np.minimum(cloth, 1.5 * (what[:, CLOTH] - what[:, SKIN])), cloth), mean, 2)
     even = (cloth > 0) * 1.0
     for _ in range(2):
         even = smoothed((even > .5) * 1.0, mean, 30)
