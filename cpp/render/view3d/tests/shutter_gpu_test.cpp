@@ -42,7 +42,7 @@ struct Drawer {
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, width, height), meshes, store, ask, f));
       if (wide) {
-        ASSERT_EQ(f.ran().contains(s.shapes || s.covered_shape ? "shutter.given" : "shutter.given.rigid"), two_views && !s.dims);
+        ASSERT_EQ(f.ran().contains(s.shapes || s.covered_shape || s.ring_veil ? "shutter.given" : "shutter.given.rigid"), two_views && !s.dims);
       } else ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();

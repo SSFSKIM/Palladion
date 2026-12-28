@@ -314,9 +314,9 @@ void record(RecordContext& c) {
     default: break;
   }
   const ShutterData& data = shutter_of(c.frame);
-  if ((c.template_index == Parting || c.template_index == Keep) && !data.parts) return;
   auto* e = c.open();
   if (!e) return;
+  if ((c.template_index == Parting || c.template_index == Keep) && !data.parts) return e->end();
   const Named by{c, e};
   if (c.template_index == Parting || c.template_index == Keep) {
     const U view = view_of(c.frame, step);
