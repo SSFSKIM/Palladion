@@ -45,8 +45,11 @@ pld_test(pld_sim_stiff_test SOURCES tests/stiff_test.cpp DEPS pld_sim)
 pld_test(pld_sim_stiff_gpu_test SOURCES tests/stiff_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 pld_test(pld_sim_together_gpu_test SOURCES tests/together_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_sim_cloth_gpu_test pld_sim_gas_gpu_test pld_sim_liquid_gpu_test pld_sim_liquid_sea_gpu_test pld_sim_stiff_gpu_test pld_sim_together_gpu_test pld_sim_afloat_gpu_test PROPERTIES ENVIRONMENT
+  set_tests_properties(pld_sim_liquid_gpu_test pld_sim_liquid_sea_gpu_test pld_sim_stiff_gpu_test pld_sim_afloat_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+  # The API's checks alone: beside the shader checks they allow a kernel half its group memory, and clothFind and gasFlow take more.
+  set_tests_properties(pld_sim_cloth_gpu_test pld_sim_gas_gpu_test pld_sim_together_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0;MTL_DEBUG_LAYER_ERROR_MODE=assert;PALLADION_GPU_API_VALIDATION_ONLY=1")
 endif()
 # A cloth from a file of numbers, for measuring and for looking at it beside the study's (docs/doperpowers/ledgers/2026-12-25-cloth-study).
 add_executable(pld_sim_cloth EXCLUDE_FROM_ALL tools/pld_sim_cloth.cpp)
