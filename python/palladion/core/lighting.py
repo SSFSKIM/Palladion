@@ -119,40 +119,61 @@ LAMPS = frozenset((fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKin
 
 
 def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, frames=None, named: str | None = None,
-                  film: str | None = None, clean: bool = False) -> list[N.Node]:
+                  film: str | None = None, clean: bool = False, reflections=True, background=(0.0, 0.0, 0.0),
+                  any_lamps: bool = True) -> list[N.Node]:
     """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root; none where
     it holds nothing that light falls on. Those of the set `named` (`default_light.SETS`), whatever lamps are stated beside
-    them, but nothing from all round where that is stated. With none named, and no lamp of any kind stated, shown or not,
-    those of `film`, else `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones, and where a figure acts
-    `default_light.FIGURE`'s; beside a stated one an automatic fill at the
-    most (DEFAULT_FILL, or where every one is a `P.Lamp`, or where `fill` asks for it). `fill` is how many times as strong what comes from all round is, None as it is. `frames()`: where the intervals of the timeline lie and how long it is, in seconds."""
+    them, but nothing from all round where that is stated. With none named, and no lamp of any kind stated, shown or not, those
+    of `film`, else `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones, and with a figure in it
+    `default_light.WITH_A_FIGURE`'s; beside a stated one an automatic fill at the most (DEFAULT_FILL, or where every one is a
+    `P.Lamp`, or where `fill` asks for it). `fill` is how many times as strong what comes from all round is, None as it is;
+    beside a stated sky, environment or fill, which stay as they are, how much of their light and the lamps' surfaces send on.
+    `reflections`: what polished things mirror where nothing stands (`reflections.SAID`, or a light of its own), True for what the
+    scene has by itself, before its `background`; with `any_lamps` False these alone. `frames()`: where the intervals of the
+    timeline lie and how long it is, in seconds."""
     from palladion.core import default_light
 
+    def mirrored(what=None) -> list[N.Node]:
+        said = reflections
+        if isinstance(said, N.Light):
+            return [said] if first_lit(order) is not None else []
+        if said is None or said is True and (what is None or stated or not what.room):
+            return []
+        return default_light.mirrored(order, what or default_light.SETS[default_light.DEFAULT], None if said is True else said, frames, background)
+
     stated = {n.light_kind for n, _ in order if isinstance(n, N.Light)}
+    if not any_lamps:
+        return mirrored()
+    lit = first_lit(order)
+    sent = []  # what surfaces send on, by as much as is said for it
+    if stated - LAMPS and fill is not None and lit is not None:
+        sent = [N.Light(kind="fill", key=KEY + "fill")]
+        sent[0].illuminance, sent[0].site = fill, lit.site
     if named is not None or not stated:
         what = _set_of(order, named, film, clean)
         out = default_light.lamps(order, what, frames, around=not stated - LAMPS)
-        if fill is None:
+        out += [*sent, *mirrored(what)]
+        if fill is None or sent:
             return out
+        around = (fb.LightKind.Fill, fb.LightKind.Sky)  # a set's own sky is light from all round as well
         for n in out:
-            if n.light_kind == fb.LightKind.Fill:
+            if n.light_kind in around:
                 n.illuminance = n.illuminance * fill
-        return out if fill != 0 else [n for n in out if n.light_kind != fb.LightKind.Fill]
-    if not _fills(order, fill) or stated - LAMPS or (lit := first_lit(order)) is None:
-        return []
+        return out if fill != 0 else [n for n in out if n.light_kind not in around]
+    if not _fills(order, fill) or stated - LAMPS or lit is None:
+        return [*sent, *mirrored()]
     automatic = N.Light(kind="fill", key=KEY + "fill")
     if fill is not None:
         automatic.illuminance = fill
     automatic.site = lit.site
-    return [automatic]
+    return [automatic, *mirrored()]
 
 
 def _set_of(order: list[tuple[N.Node, int]], named: str | None, film: str | None, clean: bool):
     from palladion.core import default_light
 
-    if not (named or film or clean) and any(n.KIND == fb.NodeKind.Rig for n, _ in order):
-        return default_light.FIGURE
-    return default_light.SETS[named or film or ("clean" if clean else default_light.DEFAULT)]
+    figure = any(n.KIND == fb.NodeKind.Rig for n, _ in order)
+    return default_light.SETS[named or film or ("clean" if clean else default_light.WITH_A_FIGURE if figure else default_light.DEFAULT)]
 
 
 def _fills(order: list[tuple[N.Node, int]], fill: float | None) -> bool:
@@ -177,6 +198,8 @@ def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: 
         return True
     if not defaults:
         return False
+    if stated - LAMPS and fill is not None:
+        return True
     if named is None and stated:
         return not stated - LAMPS and _fills(order, fill)
     what = _set_of(order, named, film, clean)

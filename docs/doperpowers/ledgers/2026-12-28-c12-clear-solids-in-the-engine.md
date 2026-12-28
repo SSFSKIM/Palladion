@@ -26,7 +26,7 @@ Against 1,024 ways a pixel, each followed to its end, in codes of 255, from `pld
 
 ## Open
 
-1. **Vulkan only.** On a Mac the kinds that bend light aren't there. Nobody has run the head on one, nor looked at what a film with a clear solid shows there.
+1. **Vulkan only.** On a Mac the kernels that bend light aren't there: a clear solid is a thin film, what lies behind it is seen straight, and the reply says so (`CLEAR_SOLIDS_NOT_BENT`). Nobody has run the head on one yet.
 2. **Time in motion.** What a step of the shutter follows anew is most of it: `clear.csFollow` runs for each of the shutter's places. `engine.shutter.lookup` is another 5 to 9 ms in the two films where all moves.
 3. **Rows of different days don't compare.** `clear.csFollow` takes 4.4 ms in `clear_tumbler` here, and took 1.9 in a row of 2026-12-27 from another L4. The view's own raster, which isn't this work's, was three times faster in that row too (1.5 against 4.7), so the row says little of the program; the older program run on this L4 didn't finish within its six minutes. Three programs of 2026-12-28 are equal here.
 4. **Faults:** those of the light definition, and whisky's grain.

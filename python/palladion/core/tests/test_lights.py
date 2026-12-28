@@ -202,7 +202,8 @@ def test_a_lamp_and_its_copy_have_a_strength_each_and_an_aimed_one_keeps_its_lux
     (dict(kind="lamp"), "'directional', 'environment', 'rectangle', 'sky', 'fill', 'ball'"), (dict(radius=1), "of a ball light"),
     (dict(kind="rectangle"), "size="), (dict(kind="rectangle", size=(1, 0)), "above 0"),
     (dict(kind="rectangle", size=3), "size="), (dict(size=(1, 1)), "of a rectangle light"),
-    (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"),
+    (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"), (dict(angular_size=(.3, 0)), "window far away"), (dict(angular_size=(1, 2, 3)), "window far away"),
+   
     (dict(kind="fill", angular_size=0.1), "of a directional light"), (dict(horizon=(1, 1, 1)), "of a sky light"),
     (dict(kind="environment", ground=(1, 1, 1)), "of a sky light"),
     (dict(kind="fill", casts_shadows=True), "of a directional or rectangle or sky or environment or ball light")])
@@ -557,6 +558,20 @@ def test_a_scene_says_how_strong_the_light_from_all_round_is():
     whole = fills()
     assert len(whole) == 2 and fills(fill_light=.5) == [.5 * v for v in whole] and fills(fill_light=0) == []
     assert fills(Light(), fill_light=.5) == [.5] and fills(Light()) == []  # beside a lamp of one's own it is asked for
+    # Beside a sky or an environment it is what surfaces send on, which is there without a word where that one casts: 0 has to be written.
+    for kind in ("sky", "environment"):
+        assert [fills(Light(kind=kind), fill_light=k) for k in (None, 0, .5)] == [[], [0], [.5]]
+        assert fills(Light(kind=kind), fill_light=0, light="evening") == [0]
+    # The sky that a named light has is the scene's own and goes with it; what is only mirrored doesn't.
+    def polished() -> Surface:
+        s = surface()
+        s.roughness = .1
+        return s
+
+    kinds = lambda **kw: {t.Kind(): constants(n).get(Light.illuminance.pid, (1.0,))[0] for t, n in written(polished(), light="evening", reflections="room", **kw)}
+    whole, half, none = (kinds(fill_light=k) for k in (None, .5, 0))
+    assert half[fb.LightKind.Sky] == .5 * whole[fb.LightKind.Sky] and half[fb.LightKind.Environment] == whole[fb.LightKind.Environment]
+    assert fb.LightKind.Sky not in none and fb.LightKind.Environment in none
 
 
 def test_with_a_fill_by_default_a_scene_of_suns_and_panels_gets_one(monkeypatch):
