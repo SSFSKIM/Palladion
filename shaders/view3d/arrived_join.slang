@@ -42,7 +42,7 @@ static const int kJoinStrides[kJoins] = { 1, 3, 9 };
 static const float kFarApart = .4;  // kArrivedApart of the passes after the first: their places lie to one side at a wall's end
 // Two places that things stand equally close to are lit alike though they are apart, as all along a frame; nearer to it or farther from it
 // they are not. So a step tells the less by itself, kAlong of what it would, and what `close` differs by the more: kUnlike a doubling.
-static const float kAlong = .25, kUnlike = .7;
+static const float kAlong = .1, kUnlike = .7;
 static const float kMeans = 2.0;   // so many doublings from its own, and what another has for `close` is no other view of the same: a shore, before and under the water
 static const float kFarOff = .02;  // one over so many cells' widths: whether a thing is farther off than that says nothing here
 static const float kStepsOut = 6.0 / kAlong;  // so many times more than along it a step out of the plane tells: a board before a wall, a seat over a floor
