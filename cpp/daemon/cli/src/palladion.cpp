@@ -182,7 +182,7 @@ const char* kUsageText =
     "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
     "       [--moving-places resting|full|none] whether the pixel at a bright edge in 3D is developed place by place: only where it\n"
     "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n"
-    "LIGHT: [--light quick|full] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
+    "LIGHT: [--light quick|full] quick: metal and gloss mirror none of the things beside them, and what glows lights without sharp shadows, for looks while working (default: full)\n"
     "       [--light all [--light-grain CODES] [--light-samples N]] 3D with every way of its light followed to its end, until no\n"
     "       place is off by more than CODES of 255 (2) or a pixel has N samples: seconds to minutes a picture, on Linux with a GPU that\n"
     "       traces rays; not for encode, lint and pick\n";

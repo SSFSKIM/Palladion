@@ -311,8 +311,12 @@ void spreads(Lit q, Part p, inout float3 way, inout float3 w0, inout float3 w1) 
     way += p.to * p.c, w0 += p.to * p.to * p.c + float3(x, y.x) * f, w1 += p.to.xxy * p.to.yzz * p.c + float3(y.y, z) * f;
 }
 // Whether a surface leans no further than those that a tile's far cells were found for: one that lies between the tile's samples, as a thin wall in a floor's
-// crack, may; then every cell counts as near.
-bool leansSo(Field* f, float3 n) { const float c = dot(n, f->z) * length(f->z) / dot(f->z, f->z); return c > 0 && 1 - c * c <= f->leans * f->leans; }
+// crack, may; and whether it lies among them, as what stands far behind the tile's nearest may not. Else every cell counts as near.
+bool liesSo(Field* f, float3 at, float3 n) {
+    const float c = dot(n, f->z) * length(f->z) / dot(f->z, f->z);
+    const float3 off = at - f->mid;
+    return c > 0 && 1 - c * c <= f->leans * f->leans && dot(off, off) <= 4 * f->reach * f->reach;
+}
 // What the far cells give at a place.
 float3 fieldAt(Field* f, float3 at, float3 n) {
     const float3 p = at - f->mid, u = clamp(float3(dot(p, f->x), dot(p, f->y), dot(p, f->z)), -1.5, 1.5) * .5 + .5;
@@ -366,8 +370,9 @@ uint2 pixelOf(uint2 place, float which) { const uint k = uint(which + .5) - 1; r
 
 static const uint kMost = 384, kQueue = 2048, kMostGlints = 96, kUnder = 0x80000000u;
 static const float kOpenGlints = .2;  // a gloss sees cells of this part of how far off they are as balls
+static const uint kTurns = 8;
 static const uint kRounds = 1024;  // more than any tree takes; a broken one must not hold the card
-groupshared uint gQueue[kQueue], gTo[64], gOut[kMost], gGlints[kMostGlints], gHead, gTail, gMany, gShown;
+groupshared uint gQueue[kQueue], gTo[64], gCost[64], gOut[kMost], gGlints[kMostGlints], gHead, gTail, gMany, gShown, gBare;
 groupshared float gTotal[64], gNear[64];
 groupshared float3 gLow[64], gHigh[64], gTurn[64];
 
@@ -384,9 +389,14 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     const uint2 p = t + uint2(lane & 7, lane >> 3) * 2 + ((lane * 5 + (lane >> 3)) & 1);
     float z = 0;
     float3 at = 0, turn = 0;
-    if (all(p < size()) && countAt(int2(p)) != 0) {
-        const Surface s = surfaceOf(int2(p), 0);
-        if (s.lit) z = s.depth, at = surfacePoint(eye(), int2(p), s), turn = s.normal;
+    // Or, where that sees nothing that is lit, whatever is about it: a tile with one lit surface anywhere has its list.
+    [loop] for (uint k = 0; k < 4 && z == 0; ++k) {
+        const uint2 q = t + uint2(lane & 7, lane >> 3) * 2 + ((p + uint2(k & 1, k >> 1)) & 1);
+        const uint many = all(q < size()) ? countAt(int2(q)) : 0;
+        for (uint j = 0; j < many && z == 0; ++j) {
+            const Surface s = surfaceOf(int2(q), j);
+            if (s.lit) z = s.depth, at = surfacePoint(eye(), int2(q), s), turn = s.normal;
+        }
     }
     // Two lists where a tile holds things at two depths, or that face two ways: one cut would be too coarse for either.
     gTotal[lane] = z;
@@ -452,22 +462,23 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
         Field* f = g.view->fields + me;
         f->mid = mid, f->leans = leans + .1, f->x = ax / far.x, f->y = ay / far.y, f->z = n / far.z, f->reach = length(far), f->half_ = reach;
     }
-    // About how much light there is in all, by a coarse cut; then the cut itself, coarser until it fits.
+    // About how much light there is in all, by a coarse cut; then the cut itself, coarser until it fits. The last one always does: it opens a cell only
+    // while there is room for all that would then be listed, and so it holds all the light, too.
     float total = 0, open = kOpen, openGlints = kOpenGlints;
-    [loop] for (uint turnOf = 0; turnOf < 8; ++turnOf) {
+    [loop] for (uint turnOf = 0; turnOf < kTurns; ++turnOf) {
         GroupMemoryBarrierWithGroupSync();
-        if (lane == 0) gQueue[0] = v.head->root, gHead = 0, gTail = 1, gMany = 0, gShown = 0;
+        if (lane == 0) gQueue[0] = v.head->root, gHead = 0, gTail = 1, gMany = 0, gShown = 0, gBare = 1;
         gTotal[lane] = 0;
         GroupMemoryBarrierWithGroupSync();
         [loop] for (uint rounds = 0; rounds < kRounds; ++rounds) {
-            const uint from = gHead, to = gTail, many = gMany, shown = gShown;
+            const uint from = gHead, to = gTail, many = gMany, shown = gShown, bare = gBare;  // `bare`: how many that wait lie under no glint
             GroupMemoryBarrierWithGroupSync();
             if (from >= to || many > kMost) break;
             uint what = 0, i = 0, below = 0, under = 0;  // `what`, 1: taken whole, 2: what is below it; `under`: one above it is a glint
-            bool glint = false;
+            bool glint = false, wasBare = false;
             Walk k = {};
             if (from + lane < to) {
-                i = gQueue[(from + lane) % kQueue], under = i & kUnder, i &= ~kUnder, k = v.walk[i];
+                i = gQueue[(from + lane) % kQueue], under = i & kUnder, i &= ~kUnder, k = v.walk[i], wasBare = under == 0;
                 const bool leaf = isLeaf(i);
                 const float3 d = midOf(k) - mid;
                 if (turnOf == 0) {
@@ -493,6 +504,16 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
                 }
                 if (what == 2) below = isPair(i) ? 2 : k.many;
             }
+            if (turnOf + 1 == kTurns) {
+                gCost[lane] = what == 2 ? (below - 1) | (under == 0 ? (below - 1) << 16 : 0u) : 0u;
+                GroupMemoryBarrierWithGroupSync();
+                uint cost = 0;
+                for (uint j = 0; j < lane; ++j) cost += gCost[j];
+                if (what == 2 && many + (to - from) + (cost & 0xffff) + below - 1 > kMost) what = 1, below = 0;
+                if (what != 0 && under == 0 && (what == 1 || shown + bare + (cost >> 16) + below - 1 > kMostGlints)) glint = true, under = kUnder;
+                GroupMemoryBarrierWithGroupSync();
+            }
+            gCost[lane] = (what == 2 && under == 0 ? below : 0) | (wasBare ? 1u << 16 : 0u);
             gTo[lane] = (what == 1 ? 1 : below << 1) | (glint ? 1u << 16 : 0u);
             GroupMemoryBarrierWithGroupSync();
             uint pushed = 0, whole = 0, seen = 0;
@@ -502,6 +523,7 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
             if (what == 1 && many + whole < kMost) gOut[many + whole] = i;
             GroupMemoryBarrierWithGroupSync();
             if (lane == 63) gHead = min(from + 64, to), gTail = to + pushed + (what == 2 ? below : 0), gMany = many + whole + (what == 1 ? 1 : 0), gShown = shown + seen + (glint ? 1 : 0);
+            if (lane == 63) for (uint j = 0; j < 64; ++j) gBare += (gCost[j] & 0xffff) - (gCost[j] >> 16);
             GroupMemoryBarrierWithGroupSync();
             if (gTail - gHead > kQueue - 512) {
                 GroupMemoryBarrierWithGroupSync();
@@ -761,7 +783,7 @@ Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first, bool
     const uint2 l = uint2(v.tiles[list_].x, min(v.tiles[list_].y, kMost));
     if (l.y == 0) return o;
     Field* f = v.fields + list_;
-    const bool so = leansSo(f, s.normal);
+    const bool so = liesSo(f, s.at, s.normal);
     o.m = so ? fieldAt(f, s.at, s.normal) : 0;
     // The near ones, each as it is from here.
     float c[kMost];
@@ -1007,7 +1029,7 @@ float readAt(int2 px, Spot s, out float3 light_, out float3 whole, out float let
     const uint list_ = listOf(uint2(px), s.depth, s.normal);
     if (g.view->tiles[list_].y == 0) return 1;
     Field* f = g.view->fields + list_;
-    const bool so = leansSo(f, s.normal), some = f->near > 0 || !so;
+    const bool so = liesSo(f, s.at, s.normal), some = f->near > 0 || !so;
     const float3 far = so ? fieldAt(f, s.at, s.normal) * g.view->scale : 0;
     const float tol = stepOf(s);
     float sum = 0;
@@ -1087,7 +1109,7 @@ void csRead(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
 void csAll() {  // the dispatches over the list
     uint* c = g.view->counts;
     const uint many = min(c[9], g.view->listRoom);
-    c[0] = (many + 63) / 64, c[1] = 1, c[2] = 1, c[3] = many;
+    c[0] = min((many + 63) / 64, 1024), c[1] = (many + 0xffff) >> 16, c[2] = 1, c[3] = many;  // rows of 1,024 groups: a card may take no more than 65,535 one way
     c[12] = g.view->listedRoom, c[13] = g.view->listRoom, c[14] = g.view->restRoom, c[15] = g.view->glintRoom;
 }
 // `whole`: what is heard here with the places' part in it.
@@ -1105,19 +1127,20 @@ bool listedAt(uint i, out int2 p, out uint k) {
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csOwn(uint3 id: SV_DispatchThreadID) {
+void csOwn(uint3 at: SV_DispatchThreadID) {
+    const uint id = at.y << 16 | at.x;
     int2 p;
     uint k;
-    if (!listedAt(id.x, p, k)) return;
+    if (!listedAt(id, p, k)) return;
     const Surface f = surfaceOf(p, k);
-    const Asker asker = g.view->list[id.x];
+    const Asker asker = g.view->list[id];
     const bool told = wholes(asker.whole[1]).y > 0;
     const Heard h = look(uint2(p), spotOf(p, f, true), lotsOf(uint2(p)), asker.what >> 16, 0x9e37u + k, false, !told);
     Own o;
     o.whole = told ? float3(wholes(asker.whole[0]), wholes(asker.whole[1]).x) : h.m * g.view->scale;
     o.asked[0] = halves(h.asked.x, h.asked.y), o.asked[1] = halves(h.asked.z, h.count), o.seen[0] = halves(h.seen.x, h.seen.y), o.seen[1] = halves(h.seen.z, h.stopped);
-    if (k == 0) g.view->own[id.x] = o;
-    else keep(p, f.index, mixed(id.x, o.whole, h.asked, h.seen));  // no neighbour is known for these
+    if (k == 0) g.view->own[id] = o;
+    else keep(p, f.index, mixed(id, o.whole, h.asked, h.seen));  // no neighbour is known for these
 }
 // Among the listed: rows, then columns. As wide as the places about say, at most 12.
 float2 widthsAt(int2 px, Spot s, out float tol) {
@@ -1155,23 +1178,25 @@ Sum mineAlong(int2 px, Spot s, int2 by, float width, float tol, bool rows) {
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csOwnAcross(uint3 id: SV_DispatchThreadID) {
+void csOwnAcross(uint3 at: SV_DispatchThreadID) {
+    const uint id = at.y << 16 | at.x;
     int2 p;
     uint k;
-    if (!listedAt(id.x, p, k) || k != 0) return;
+    if (!listedAt(id, p, k) || k != 0) return;
     const Spot s = spotOf(p, surfaceOf(p, 0), false);
     float tol;
     const Sum o = mineAlong(p, s, int2(1, 0), widthsAt(p, s, tol).x, tol, true);
-    g.view->sums[id.x] = uint4(halves(o.asked.x, o.asked.y), halves(o.asked.z, o.seen.x), halves(o.seen.y, o.seen.z), 0);
+    g.view->sums[id] = uint4(halves(o.asked.x, o.asked.y), halves(o.asked.z, o.seen.x), halves(o.seen.y, o.seen.z), 0);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csOwnDown(uint3 id: SV_DispatchThreadID) {
+void csOwnDown(uint3 at: SV_DispatchThreadID) {
+    const uint id = at.y << 16 | at.x;
     int2 p;
     uint k;
-    if (!listedAt(id.x, p, k) || k != 0) return;
+    if (!listedAt(id, p, k) || k != 0) return;
     const Spot s = spotOf(p, surfaceOf(p, 0), false);
     float tol;
     const Sum o = mineAlong(p, s, int2(0, 1), widthsAt(p, s, tol).y, tol, false);
-    keep(p, kFirstSurface, mixed(id.x, g.view->own[id.x].whole, o.asked, o.seen));
+    keep(p, kFirstSurface, mixed(id, g.view->own[id].whole, o.asked, o.seen));
 }

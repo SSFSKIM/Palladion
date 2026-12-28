@@ -183,7 +183,7 @@ bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
 // `world`: which layers in the world its nodes draw. `all_light`: with those of all the light, and none of the other two.
 // `layers`: with those of the kept pictures of what stands still (keeps_layers).
-// `quick`: without those of what polished surfaces mirror (quick_light). Every drawing of a request has the same one.
+// `quick`: without those of what polished surfaces mirror and of what glows (quick_light). Every drawing of a request has the same one.
 Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool layers, bool two_views, World world, bool all_light, bool quick) {
   if (all_light && g.device->deviceClass() != gpu::DeviceClass::VulkanCore)
     throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan alone, by a device that traces rays; this Mac draws the picture without --light all");
@@ -216,7 +216,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool layers, bool tw
                    render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
   source::Parts parts;
   parts.overlay = overlay;
-  parts.rays = g.device->facts().rays.enabled, parts.mirrors = !quick;
+  parts.rays = g.device->facts().rays.enabled, parts.mirrors = parts.glows = !quick;
   if (loop_parts_edit()) loop_parts_edit()(parts);
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);

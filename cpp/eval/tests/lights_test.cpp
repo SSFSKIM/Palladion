@@ -1448,16 +1448,22 @@ TEST(SentLight, WhatIsStatedForAnInsideIsNoPartOfAGlowThatChanges) {
   };
   const auto stands = sent(false), changes = sent(true);
   ASSERT_TRUE(stands && changes);
-  ASSERT_EQ(changes->lights.size(), stands->lights.size() + 1) << "the skin's glow by itself";
-  const auto glow = std::size_t(std::ranges::find(stands->lights, SentLight::Of::Glow, &SentLight::Light::of) - stands->lights.begin());
+  using Of = SentLight::Of;
+  EXPECT_EQ(std::ranges::count(changes->lights, Of::Shine, &SentLight::Light::of), 1) << "the skin's glow by itself";
+  const auto all = [](const SentLight& of, std::initializer_list<Of> which, std::size_t c) {  // what comes straight is apart
+    double sum = 0;
+    for (std::size_t l = 0; l < of.lights.size(); ++l)
+      if (std::ranges::find(which, of.lights[l].of) != which.end()) sum += of.numbers.at(l)[c][0];
+    return sum;
+  };
   std::array<double, 3> skin{};
   for (std::size_t c = 0; c < 3; ++c) {
-    const double both = stands->numbers.at(glow)[c][0], inside = changes->numbers.at(glow)[c][0];
-    skin[c] = changes->numbers.back()[c][0];
+    const double both = all(*stands, {Of::Glow, Of::GlowStraight}, c), inside = all(*changes, {Of::Glow, Of::GlowStraight}, c);
+    skin[c] = all(*changes, {Of::Shine, Of::ShineStraight}, c);
     EXPECT_NEAR(inside + skin[c], both, .02 * both) << c;
     EXPECT_GT(inside, 0) << c;
   }
-  EXPECT_GT(changes->numbers.at(glow)[1][0], 2 * changes->numbers.at(glow)[0][0]) << "green, as it is stated";
+  EXPECT_GT(all(*changes, {Of::Glow, Of::GlowStraight}, 1), 2 * all(*changes, {Of::Glow, Of::GlowStraight}, 0)) << "green, as it is stated";
   EXPECT_NEAR(skin[0], skin[1], .05 * skin[1]) << "and the skin's is none of it";
 }
 

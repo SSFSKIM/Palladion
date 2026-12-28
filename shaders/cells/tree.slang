@@ -65,13 +65,15 @@ void csRoom(uint lane: SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     uint growth = 0;
     while (growth + 1 < kGrowths && (gHeads[growth] > w->leafRoom || gHeads[growth + 1] > w->room)) ++growth;
-    const uint leaves = min(gHeads[growth], w->leafRoom), cells = min(gHeads[growth + 1], w->room);
+    // Where no size holds them all, each cell is one leaf, and the last that there is room for has all the items after it.
+    const bool fits = gHeads[growth] <= w->leafRoom && gHeads[growth + 1] <= w->room;
+    const uint cells = min(gHeads[growth + 1], min(w->room, w->leafRoom)), leaves = fits ? gHeads[growth] : cells;
     for (uint k = 0; k < 2; ++k) {
         uint own = 0;
-        for (uint b = first; b < end; ++b) own += w->runs[b * kRuns + growth + k];
+        for (uint b = first; b < end; ++b) own += w->runs[b * kRuns + growth + (fits ? k : 1)];
         uint sum = before(lane, own);
         for (uint b = first; b < end; ++b) {
-            const uint of = w->runs[b * kRuns + growth + k];
+            const uint of = w->runs[b * kRuns + growth + (fits ? k : 1)];
             // Its own two numbers come last, and are read no more as counts: `growth + k` is below them.
             w->runs[b * kRuns + kGrowths + 1 + k] = sum;
             sum += of;
@@ -90,12 +92,13 @@ void csRoom(uint lane: SV_GroupIndex) {
 [numthreads(256, 1, 1)]
 void csLeaves(uint3 group: SV_GroupID, uint lane: SV_GroupIndex) {
     Work* w = g.work;
-    const uint many = w->head->items, growth = w->head->growth;
+    const uint many = w->head->items, growth = w->head->growth, leaves = w->head->leaves;
+    const bool one = leaves == w->head->cells;  // each cell is one leaf
     uint begins[4], own = 0;  // leaves, and cells from bit 16 on
     for (uint k = 0; k < 4; ++k) {
         const uint i = group.x * kBlock + 4 * lane + k;
         const uint s = i < many ? beginsAt(i) : ~0u;
-        begins[k] = s == ~0u || s < growth ? 0 : s > growth ? 0x10001u : 1u;
+        begins[k] = s == ~0u || s < growth || (one && s == growth) ? 0 : s > growth ? 0x10001u : 1u;
         own += begins[k];
     }
     uint had = before(lane, own);
@@ -105,7 +108,7 @@ void csLeaves(uint3 group: SV_GroupID, uint lane: SV_GroupIndex) {
         const uint i = group.x * kBlock + 4 * lane + k, leaf = leaf0 + (had & 0xffff);
         had += begins[k];
         const uint cell = cell0 + (had >> 16) - 1;
-        if (leaf >= w->leafRoom || cell >= w->room) continue;  // no size held them all, which none of a film does
+        if (leaf >= leaves) continue;  // no size held them all
         w->leaves[leaf].first = i, w->leaves[leaf].cell = cell;
         if (begins[k] > 1) w->cells[cell].first = leaf, w->cellKeys[cell] = keysOf()[i] >> (3 * growth + 3);
     }

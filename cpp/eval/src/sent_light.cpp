@@ -269,7 +269,7 @@ struct Instant {
   bool filled = false;   // the last of them is Around
   std::uint32_t on = 0;  // how far after Glow lies GlowOn, which the ShineOn follow; or 0
   std::uint32_t straight = 0;  // and GlowStraight, which the ShineStraight follow; or 0
-  std::vector<char> listed;    // by body, whether what it gives straight is counted there
+  std::vector<char> listed;    // by body, whether what it gives straight is counted there: its skin (1), and its cut faces (2: render/cuts Faced::with)
   std::vector<std::pair<double, std::uint32_t>> shining;  // the chances up to each body that shines and its own
   Eye eye;
   std::size_t stamp = 0;                                  // of all that the numbers follow
@@ -457,6 +457,7 @@ class Gatherer {
       to.put(look), to.put(place(node)), to.put(to_world.m), to.put(to_own.m), to.put(cuts), to.put(whole), to.put(std::uint8_t(inwards));
       to.put(hashed(*shape));
     }
+    to.all(in.listed);
     to.put(in.cutters.size());
     for (const Cut& c : in.cutters) {
       const auto& [shape, to_own] = c;
@@ -525,7 +526,10 @@ class Gatherer {
     if (filled_) out.much.push_back(around);
     out.filled = filled_;
     bodies(now, out);
-    for (const Body& b : out.bodies) out.listed.push_back(e_.glows && e_.glows->of(b.node));
+    for (const Body& b : out.bodies) {
+      const NodePrep& p = e_.nodes[b.node];
+      out.listed.push_back(!e_.glows || !e_.glows->of(b.node) ? 0 : p.shader < 0 && p.matter < 0 ? 3 : 1);
+    }
     for (const Lamp& l : out.lamps) out.stamp = stir(stir(stir(stir(stir(out.stamp, l.at), l.x), l.y), l.way), std::size_t(l.lit)), out.stamp = stir(out.stamp, V3{l.radius, l.angle, l.softness});
     for (const Look& l : out.looks)
       out.stamp = stir(stir(stir(stir(stir(stir(stir(stir(out.stamp, l.color), l.glow), l.inner), l.inner_glow), l.inner_light), V3{l.metal, l.opacity, l.share}), V3{l.cut, l.rough, l.gloss}), std::size_t(l.unlit) | std::size_t(l.shades) << 1);
@@ -2211,7 +2215,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           const auto shone = [&](const Hit& hit, V3 along, V3 x, V3 light) {
             const Matter m = tracer.matter(hit, along, x);
             const float throws = tracer.throws(hit, mirrored ? dull : 1);
-            const std::uint32_t past = bounce ? in.on : in.listed[hit.body] ? in.straight : 0;
+            const std::uint32_t past = bounce ? in.on : in.listed[hit.body] & (hit.cut ? 2 : 1) ? in.straight : 0;
             const std::size_t glows = L + 3 + past, shines = past ? glows + 1 : L + 5;
             V3& to = e[tracer.shine(hit) < 0 ? glows : shines + std::size_t(tracer.shine(hit))];
             to = to + light * m.glow * throws;

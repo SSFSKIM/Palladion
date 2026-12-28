@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <queue>
 
 #include "palladion/eval/property_set.h"
 #include "palladion/eval/sent_light.h"
@@ -180,6 +181,7 @@ class Finder {
     Bounds box{}, world{}, world_first{};  // in its frame, over the film; in the world, too, and there at the first moment
     std::vector<Held> held{};  // by moment
     double light = 0, eye = std::numeric_limits<double>::infinity();  // how near the camera comes
+    double about = 0;  // what it would give as bright as a thing that is seen to glow
   };
 
   bool shines(std::uint32_t i) const {
@@ -285,7 +287,7 @@ class Finder {
       if (moment == 1) t.world_first = t.world;
       Mat4 back = kIdentity4;
       if (t.frame != kWorldFrame) back = inverse(resting(now.nodes[t.frame].world));
-      double light = 0;
+      double light = 0, about = 0;
       for (const std::uint32_t i : t.surfaces) {
         const NodePrep& p = e_.nodes[i];
         const EvaluatedNode& n = now.nodes[i];
@@ -297,13 +299,13 @@ class Finder {
         // What a shader gives is not known here. It is about as bright as a thing that is seen to glow, which decides only whose rays are told apart.
         const double own = p.shader >= 0 ? bright(std::array{kSaid, kSaid, kSaid}) : bright(n[P::Emission]);
         if (p.copied < 0) {
-          light += own * f->area * spread(n.world);
+          light += own * f->area * spread(n.world), about += p.lights_others * kSaid * f->area * spread(n.world);
           put(t, held, f, n.world, multiply(back, n.world), eye);
         } else {
           light += copies(t, held, i, f, now, back, eye, own, bright);
         }
       }
-      t.light = std::max(t.light, light);
+      t.light = std::max(t.light, light), t.about = std::max(t.about, about);
     }
   }
 
@@ -346,6 +348,8 @@ class Finder {
   }
 
   Glows join(std::size_t moments) {
+    for (Thing& t : things_)
+      if (!(t.light > 0)) t.light = t.about;  // it flashes between the moments that were looked at
     std::erase_if(things_, [](const Thing& t) { return t.box.empty() || !(t.light > 0); });
     if (things_.empty()) return {};
     // Those of one frame that stand near each other are one: no further apart than half of the larger's width.
@@ -392,7 +396,9 @@ class Finder {
         }
         most.cells = std::max(most.cells, all.cells), most.pieces = std::max(most.pieces, all.pieces);
       }
-      return Counted{most.cells * j.more, most.pieces * j.more};
+      double held = 1;  // no more than there are in its box: many copies share one
+      for (std::size_t k = 0; k < 3; ++k) held *= std::floor((j.box.max[k] - j.box.min[k]) / std::ldexp(1., power)) + 2;
+      return Counted{std::min(most.cells, held) * j.more, most.pieces * j.more};
     };
     // The finest that is seen of each, and then the largest ones coarser until all of them fit.
     std::vector<Counted> count;
@@ -402,13 +408,20 @@ class Finder {
       count.push_back(counted(j, j.power));
     }
     const auto total = [&](double Counted::*what) { return std::accumulate(count.begin(), count.end(), 0., [&](double s, const Counted& c) { return s + c.*what; }); };
-    for (int turn = 0; turn < 4096 && (total(&Counted::cells) > ir::kMostGlowCells || total(&Counted::pieces) > ir::kMostGlowPieces); ++turn) {
-      const bool cells = total(&Counted::cells) > ir::kMostGlowCells;
-      std::size_t most = 0;
-      for (std::size_t k = 1; k < count.size(); ++k)
-        if (cells ? count[k].cells > count[most].cells : count[k].pieces > count[most].pieces) most = k;
-      if (count[most].cells <= 1.01) break;  // no larger cell holds less
-      count[most] = counted(bodies[most], ++bodies[most].power);
+    for (double Counted::*what : {&Counted::cells, &Counted::pieces}) {
+      const double most = what == &Counted::cells ? ir::kMostGlowCells : ir::kMostGlowPieces;
+      double all = total(what);
+      std::priority_queue<std::pair<double, std::size_t>> next;
+      const auto wait = [&](std::size_t k) {  // a cell as large as all of it is the last
+        if (std::ldexp(1., bodies[k].power) < widest(bodies[k].box)) next.push({count[k].*what, k});
+      };
+      for (std::size_t k = 0; k < count.size(); ++k) wait(k);
+      while (all > most && !next.empty()) {
+        const std::size_t k = next.top().second;
+        next.pop(), all -= count[k].*what;
+        count[k] = counted(bodies[k], ++bodies[k].power), all += count[k].*what;
+        wait(k);
+      }
     }
 
     // Near ones beside each other: along a curve through the box round all of them.

@@ -77,7 +77,8 @@ struct Shining {
     std::int32_t surface = -1;                       // of `surfaces`: where its points are made for the frame
     std::uint64_t vertices = 0, indices = 0;         // in that product
     std::int32_t places = -1, looks = -1;            // of `works`
-    std::uint64_t matrices = 0, which = 0, own_light = 0;  // words in those
+    std::int32_t fades = -1;                         // likewise
+    std::uint64_t matrices = 0, which = 0, own_light = 0, own_fade = 0;  // words in those
     std::uint32_t child = 0;
     std::int32_t code = -1;  // of `codes`: whose light an author's shader says
   };

@@ -26,12 +26,12 @@ constexpr U kTriangles = 256, kSizes = 6;  // pieces.slang's
 constexpr U kRun = 128;                    // maps.slang's
 
 struct ShineRecord {
-  Bytes vertices, indices, image, light, takes, rows, which;
+  Bytes vertices, indices, image, light, fade, takes, rows, which;
   float own[12], below[12], glow[3], part;
   U first, triangles, body, child, draw, flags, every;
   U worn;  // 1 + its WornRecord
 };
-static_assert(sizeof(ShineRecord) == 200);
+static_assert(sizeof(ShineRecord) == 208);
 struct WornRecord {
   Bytes skin;
   U uv[2], color, value, across, down;
@@ -343,6 +343,7 @@ void record(RecordContext& c, const Worn* by) {
           r.rows = work + 4 * x.matrices, r.which = work + 4 * x.which;
         }
         if (x.looks >= 0) r.light = address(*e, first_work + U(x.looks)) + 4 * x.own_light;
+        if (x.fades >= 0) r.fade = address(*e, first_work + U(x.fades)) + 4 * x.own_fade;
         std::ranges::copy(x.own, r.own), std::ranges::copy(x.below, r.below), std::ranges::copy(x.light, r.glow);
         r.part = x.part, r.first = x.first, r.triangles = x.triangles, r.body = x.body, r.child = x.child, r.draw = x.draw, r.flags = x.flags, r.every = x.every;
         r.worn = x.code >= 0 ? 1 + U(&x - g.shines.data()) : 0;

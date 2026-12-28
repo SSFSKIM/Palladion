@@ -160,7 +160,7 @@ std::shared_ptr<const Shining> Shining::of(std::shared_ptr<const scene::FrameDes
   }
   e.count(out->bodies).raw(out->bodies.data(), out->bodies.size() * sizeof(abi::Body));
 
-  const auto gives = [](const Draw3& w) { return w.material.throws > 0 && (w.material.emission != scene::Vec3{} || (w.copied && w.copied->own[3] != eval::kNone)); };
+  const auto gives = [](const Draw3& w) { return w.material.throws > 0 && (w.shader || w.material.emission != scene::Vec3{} || (w.copied && w.copied->own[3] != eval::kNone)); };
   out->takes = view3d::takes_of(s, gives);
   const auto of_shader = [&](const Draw3& w) -> std::int32_t {  // or -1
     if (!w.shader) return -1;
@@ -217,6 +217,7 @@ std::shared_ptr<const Shining> Shining::of(std::shared_ptr<const scene::FrameDes
       x.rows = l.rows, x.child = c.child;
       x.below = rows_of(c.below.at(step(c.below.size())));
       if (c.own[3] != eval::kNone) x.looks = work_of(c.looks), x.own_light = rows::layout_of(*c.looks).kept.at(c.own[3]);
+      if (c.own[4] != eval::kNone) x.fades = work_of(c.looks), x.own_fade = rows::layout_of(*c.looks).kept.at(c.own[4]);
     }
     for (std::size_t k = 0; k < w.maps.size(); ++k)
       if (w.maps[k].kind == schema::SurfaceMapKind::Emission) x.image = std::int32_t(k);
@@ -247,7 +248,7 @@ std::shared_ptr<const Shining> Shining::of(std::shared_ptr<const scene::FrameDes
     }
     first += some, least += some * (x.flags & kBothSides ? 2 : 1);
   }
-  if (least >> 24) throw std::length_error("glow: " + std::to_string(least) + " triangles that give off light in one frame, over the 16,777,216 that are summed up");
+  if (least + 256 > 1u << 24) throw std::length_error("glow: " + std::to_string(least) + " triangles that give off light in one frame, over the 16,776,960 that are summed up");
   out->triangles = U(first);
   out->room.items = U(least + s.glow.pieces);
   out->room.cells = std::clamp(s.glow.cells, 64u, ir::kMostGlowCells), out->room.leaves = 5 * out->room.cells;
@@ -276,7 +277,7 @@ std::shared_ptr<const Shining> Shining::of(std::shared_ptr<const scene::FrameDes
       const Draw3& w = s.draw(x.draw);
       e.hash(w.shader->hash).raw(w.material.base_color.data(), sizeof w.material.base_color).f32(w.material.metalness).f32(w.material.roughness);
     }
-    e.u32(U(x.surface)).u64(x.vertices).u64(x.indices).u32(U(x.places)).u32(U(x.looks)).u64(x.matrices).u64(x.which).u64(x.own_light).u32(x.child);
+    e.u32(U(x.surface)).u64(x.vertices).u64(x.indices).u32(U(x.places)).u32(U(x.looks)).u64(x.matrices).u64(x.which).u64(x.own_light).u32(x.child).u32(U(x.fades)).u64(x.own_fade);
     e.present(x.image >= 0);
     if (x.image < 0) continue;
     const scene::SurfaceMap& m = s.draw(x.draw).maps[std::size_t(x.image)];

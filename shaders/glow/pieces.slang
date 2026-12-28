@@ -13,6 +13,7 @@ struct Shine {              // a draw that gives off light; cpp/render/glow's
     uint* indices;
     uint64_t image;         // of a RayImage: what its light is multiplied by, or 0 (Metal allows no pointer to textures here)
     float* light;           // of copies that have their own: three a row, or null
+    float* fade;            // likewise how opaque each is
     uint* takes;            // what draws let by (view3d/takes.h), a word each, which name images and cutters from there on
     float* rows;            // of copies: twelve a row, or null
     uint* which;            // and which child each row shows
@@ -145,6 +146,8 @@ Face faceOf(Shine* s, uint triangle) {
     o.there = o.there && twice > 0 && twice < 1e30;  // no number is not
     return o;
 }
+// Dispatches over pieces go in rows of 1,024 groups, as a card may take no more than 65,535 one way: which piece a lane has.
+uint nth(uint3 id) { return id.y << 16 | id.x; }
 // How large a cut's side is at a size, in cells; the last cuts nothing.
 float sideAt(uint size) { return size + 1 < kSizes ? float(1u << size) : 1e30; }
 uint countOf(Build* b, uint triangle, uint size) {
@@ -167,7 +170,7 @@ void csTry(uint3 group: SV_GroupID, uint lane: SV_GroupIndex) {
         const Face f = faceOf(s, t);
         if (f.there)
             for (uint k = 0; k < kSizes; ++k)
-                InterlockedAdd(gTried[k], piecesOf(cutOf(f.corner[0], f.corner[1], f.corner[2], b->bodies[s->body].side * sideAt(k))) * ((s->flags & kBothSides) != 0 ? 2 : 1));
+                InterlockedAdd(gTried[k], min(piecesOf(cutOf(f.corner[0], f.corner[1], f.corner[2], b->bodies[s->body].side * sideAt(k))) * ((s->flags & kBothSides) != 0 ? 2 : 1), 0xffffffu));  // so that a block's sum doesn't go round
     }
     GroupMemoryBarrierWithGroupSync();
     if (lane < kSizes) b->tried[group.x * (kSizes + 1) + lane] = gTried[lane];
@@ -187,22 +190,25 @@ uint before(uint lane, uint own) {
     return gSum[half_ + lane] - own;
 }
 
+// Of the blocks' sums, which may be more in all than a word holds: the halves apart.
+groupshared uint gTriedHigh[kSizes];
+uint triedAt(uint size) { const uint high = gTriedHigh[size] + (gTried[size] >> 16); return high > 0xffff ? ~0u : high << 16 | (gTried[size] & 0xffff); }
 // The smallest size at which all pieces have room, and where each block's begin.
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csChoose(uint lane: SV_GroupIndex) {
     Build* b = g.build;
     const uint blocks = (b->triangles + kTriangles - 1) / kTriangles, each = (blocks + 255) / 256, first = lane * each, end = min(first + each, blocks);
-    if (lane < kSizes) gTried[lane] = 0;
+    if (lane < kSizes) gTried[lane] = 0, gTriedHigh[lane] = 0;
     GroupMemoryBarrierWithGroupSync();
     for (uint k = 0; k < kSizes; ++k) {
         uint own = 0;
-        for (uint j = first; j < end; ++j) own += b->tried[j * (kSizes + 1) + k];
-        InterlockedAdd(gTried[k], own);
+        for (uint j = first; j < end; ++j) own = min(own + min(b->tried[j * (kSizes + 1) + k], 1u << 30), 1u << 30);
+        InterlockedAdd(gTried[k], own & 0xffff), InterlockedAdd(gTriedHigh[k], own >> 16);
     }
     GroupMemoryBarrierWithGroupSync();
     uint size = 0;
-    while (size + 1 < kSizes && gTried[size] > b->room) ++size;
+    while (size + 1 < kSizes && triedAt(size) > b->room) ++size;
     uint own = 0;
     for (uint j = first; j < end; ++j) own += b->tried[j * (kSizes + 1) + size];
     uint sum = before(lane, own);
@@ -212,9 +218,9 @@ void csChoose(uint lane: SV_GroupIndex) {
         sum += of;
     }
     if (lane != 0) return;
-    const uint all = min(gTried[size], b->room);
+    const uint all = min(triedAt(size), b->room);
     b->starts[b->triangles] = all, b->starts[b->triangles + 1] = size;
-    b->args[0] = (all + 63) / 64, b->args[1] = 1, b->args[2] = 1, b->args[3] = 0;
+    b->args[0] = min((all + 63) / 64, 1024), b->args[1] = (all + 0xffff) >> 16, b->args[2] = 1, b->args[3] = 0;
 }
 
 [shader("compute")]
@@ -252,8 +258,9 @@ float3 lightOf(Shine* s, Face f, float3 by, float wide) {
     float3 light = float3(s->glow[0], s->glow[1], s->glow[2]);
     if (s->light != nullptr) {
         const float3 v = float3(s->light[3 * f.row], s->light[3 * f.row + 1], s->light[3 * f.row + 2]);
-        if (all((asuint(v) & 0x7F800000u) != 0x7F800000u)) light = (s->flags & kTurns) != 0 ? v : toLight(v);
+        light = any((asuint(v) & 0x7F800000u) == 0x7F800000u) ? 0 : (s->flags & kTurns) != 0 ? v : toLight(v);  // one without a number isn't drawn
     }
+    if (s->fade != nullptr) light *= (asuint(s->fade[f.row]) & 0x7F800000u) == 0x7F800000u ? 0 : saturate(s->fade[f.row]);
     if (s->image != 0) light *= pictured((RayImage*)s->image, f, by.yz, length(cross(f.corner[1] - f.corner[0], f.corner[2] - f.corner[0])) / 2, wide);
     if ((s->flags & kTurns) != 0) light = toLight(light);
     light *= s->part;
@@ -277,7 +284,7 @@ void csRuns() {
         const Code c = b->codes[k];
         const uint first = min(b->starts[c.from], all), count = min(b->starts[c.to], all) - first;
         b->runs[k].first = first, b->runs[k].count = count, b->runs[k].words = c.words, b->runs[k].at = at;
-        b->wornArgs[4 * k] = (count + 63) / 64, b->wornArgs[4 * k + 1] = 1, b->wornArgs[4 * k + 2] = 1, b->wornArgs[4 * k + 3] = 0;
+        b->wornArgs[4 * k] = min((count + 63) / 64, 1024), b->wornArgs[4 * k + 1] = (count + 0xffff) >> 16, b->wornArgs[4 * k + 2] = 1, b->wornArgs[4 * k + 3] = 0;
         at += count * c.words;
     }
 }
@@ -347,20 +354,21 @@ void writePoint(Build* b, Shine* s, Face f, Body body, Piece p, float3 by[3], bo
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csPieces(uint3 id: SV_DispatchThreadID) {
+void csPieces(uint3 at_: SV_DispatchThreadID) {
+    const uint id = nth(at_);
     Build* b = g.build;
-    if (id.x >= b->starts[b->triangles]) return;
+    if (id >= b->starts[b->triangles]) return;
     uint lo = 0, hi = b->triangles;
     while (hi - lo > 1) {  // the last that begins there or before: those without a piece begin where the next does
         const uint m = (lo + hi) / 2;
-        if (b->starts[m] <= id.x) lo = m; else hi = m;
+        if (b->starts[m] <= id) lo = m; else hi = m;
     }
     const uint triangle = lo;
     Shine* s = b->shines + shineOf(b, triangle);
     const Face f = faceOf(s, triangle);
     const Body body = b->bodies[s->body];
     const Cut cut = cutOf(f.corner[0], f.corner[1], f.corner[2], body.side * sideAt(b->starts[b->triangles + 1]));
-    uint k = id.x - b->starts[triangle];
+    uint k = id - b->starts[triangle];
     const bool both = (s->flags & kBothSides) != 0, back = both && (k & 1) != 0;
     if (both) k >>= 1;
     uint row = 0;
@@ -389,7 +397,7 @@ void csPieces(uint3 id: SV_DispatchThreadID) {
     Piece p;
     for (uint c = 0; c < 3; ++c) { const float3 v = pointBy(body.place, q[c]); p.corner[3 * c] = v.x, p.corner[3 * c + 1] = v.y, p.corner[3 * c + 2] = v.z; }
     p.light[0] = light.x, p.light[1] = light.y, p.light[2] = light.z;
-    b->pieces[id.x] = p;
+    b->pieces[id] = p;
     if (s->worn != 0) {
         float3 each[3];
         for (uint c = 0; c < 3; ++c) {
@@ -400,17 +408,18 @@ void csPieces(uint3 id: SV_DispatchThreadID) {
         }
         if (back) { const float3 o = each[1]; each[1] = each[2], each[2] = o; }
         PieceRun* run = b->runs + b->worn[s->worn - 1].code;
-        writePoint(b, s, f, body, p, each, back, b->points + (run->at + (id.x - run->first) * run->words));
+        writePoint(b, s, f, body, p, each, back, b->points + (run->at + (id - run->first) * run->words));
     }
     const uint3 where = uint3(clamp(floor(mid * body.perHalf), 0.0, float((1u << body.bits) - 1)));
     uint64_t key = uint64_t(s->body);
     for (uint bit = b->bits; bit-- > 0;) key = key << 3 | uint64_t((where.z >> bit & 1) << 2 | (where.y >> bit & 1) << 1 | (where.x >> bit & 1));
-    b->keys[id.x] = grey(light) > 0 ? key : ~uint64_t(0);
+    b->keys[id] = grey(light) > 0 ? key : ~uint64_t(0);
 }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csSorted(uint3 id: SV_DispatchThreadID) {
+void csSorted(uint3 at_: SV_DispatchThreadID) {
+    const uint id = nth(at_);
     Build* b = g.build;
-    if (id.x < b->starts[b->triangles]) b->sorted[id.x] = b->pieces[b->order[id.x]];
+    if (id < b->starts[b->triangles]) b->sorted[id] = b->pieces[b->order[id]];
 }

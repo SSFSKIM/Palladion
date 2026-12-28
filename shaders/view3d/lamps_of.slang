@@ -467,6 +467,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     }
 #ifdef VIEW_LAYERS
     light += shines * over.under;
+    if (lies) light += over.fibres.reflected * glows.rgb;  // as the matte surface under them gets it
     if (over.coated > 0.0 && (lit->kinds & kShaped) != 0u && glows.w > 0.0)
         light += over.coatLobe.reflected * over.coatLobe.bounces * arriving.glints(lit, over.coat, over.coatLobe) * (glows.w * (1.0 - asked.w) * over.coated * over.between);
 #else

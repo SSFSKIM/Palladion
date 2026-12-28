@@ -798,7 +798,7 @@ std::string shining_wrapper(const Kernel& k, const std::vector<std::unique_ptr<w
          "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
          "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n"
          "    const PieceRun pldRun = pldPush.run[0];\n"
-         "    const uint pldNth = 64u * g.x + i;\n"
+         "    const uint pldNth = (g.y << 16) + 64u * g.x + i;\n"
          "    if (pldNth >= pldRun.count) return;\n"
          "    uint* pldFrom = pldPush.points + (pldRun.at + pldNth * pldRun.words);\n"
          "    const MaterialLook look = pldPush.looks[pldFrom[0] & 0x7fffffffu];\n"
