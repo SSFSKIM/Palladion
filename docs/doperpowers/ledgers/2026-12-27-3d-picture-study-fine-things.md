@@ -3,6 +3,9 @@
 26 to 28 December 2026. Hair, fur, grass, a fir twig, the barbs of a feather, moss and the pile of a carpet are cases of one primitive, which is in the engine as `P.Strands` and
 `P.Fur` ([the guide's section](../../authoring.md#hair-fur-grass-a-carpet)). This page says what it is, what was measured and against what, what it opens, and where it ends.
 
+**Before you use it:** strands are drawn on Vulkan with rays alone, so on Linux. On a Mac a film that has some stops at the first frame with them and says `STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn on Vulkan with rays
+alone`. And a body keeps its shape: it moves, turns and is scaled with what it is on, but does not follow a skin that bends.
+
 ![A rabbit's coat of 300,044 strands on study 17's stage: without it, with it, and its face](2026-12-27-3d-picture-study-fine-things/stage.jpg)
 
 ![Moss on a stone, three heads of hair, a rug, a feather, a meadow and a fir twig, none of them tuned](2026-12-27-3d-picture-study-fine-things/places.jpg)
@@ -89,7 +92,26 @@ What these leave: white hair is about 13 % too bright, black hair in a lamp 7 to
 
 ## What it costs
 
-@@TIMES
+The rabbit's 300,044 strands on study 17's stage, 1920 x 1080, eight steps of the shutter, on one L4 with nothing else on its machine: 1,200 MHz asked for, 1,125 the lowest it fell to. What the strands'
+own passes take together, in milliseconds, the mean of frames 20 to 31, measured twice and alike to .03. The bars were set before the work began, to find where the time goes.
+
+| | the strands | the bar | the whole frame |
+|---|---|---|---|
+| far, the rabbit about 50 pixels high | **3.2, misses it** | 2 | 36.6 |
+| middle distance, 200 pixels | **4.9, meets it** | 5 | 43.2 |
+| close, 1,000 pixels | **10.2, misses it** | 8 | 65.1 (53.5 without the coat) |
+| the face fills the picture | 7.4 | | 57.5 |
+| close, one step | 8.8 | | 58.2 |
+| close, with an undercoat, 599,044 strands | 16.9 | | 71.8 |
+| middle distance, with an undercoat | 6.4 | | 44.7 |
+
+Study 17's own strands, the same coat as meshes, took 673 ms close, 36 at middle distance and 24 far away.
+
+Where it goes, close, at middle distance and far away: laying the pieces in their tiles 3.7, 1.2, 1.1; the points' light 1.7, 1.1, .3; sorting the pieces 1.5, .3, 0; the coat's shade on what stands beside it 1.35, .7, .65, and the
+sky's .44, .36, .34, of which the copying of whole pictures is .85 at any distance; choosing strands and cells .6, .5, .4; the cells' own light .4, .4, .5.
+
+These are by `052ec106e4`. What came after it changes two numbers in the kernels of such a frame, not their work. A lamp's picture of the coat, which is drawn only in frames where the lamp or the coat moves, now looks at each cell
+where it looked at every second one. It took .4 ms before that and hasn't been timed since. An L40S took 2.6 ms close, 1.75 at middle distance and 1.3 far away.
 
 Making a body: the rabbit (350,044 strands of 7 points) 3.10 s alone on palladion-l4, .82 s of it the rays; a head (100,000 strands of 20 points) 4.05 s. It is made once and kept for as long as the
 strands and their look are the same, whatever moves. It takes 136 MB of the card for the rabbit, 166 MB for the head, and up to 1.5 GB while it is made.

@@ -366,7 +366,7 @@ class Strands(Lines):
     base_color = Prop(P.BaseColor, 3)
     roughness = Prop(P.Roughness, 1)
     specular = Prop(P.Specular, 1)
-    shader = color_by = color_scale = None  # what a surface may have in place of its base_color
+    shader = clear = color_by = color_scale = None  # what a surface may have in place of its base_color
     maps = ()
 
     def __init__(self, table: Table, *children: Node, strand: int, place: str, width: str | None = None, color: str | None = None,

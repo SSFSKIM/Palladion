@@ -165,7 +165,7 @@ Pre lines_pre(const Lines& l, std::uint8_t kind) {
   for (const std::uint32_t v : {0u, none, none, none, none, none, 0u, none, none}) p.u32(v);
   for (const double v : l.origin) p.f64(v);
   p.u8(3).u8(1).u32(6).u8(kind).u8(0).u8(1).u8(1).u8(std::uint8_t(S::LineCap::Square)).u8(std::uint8_t(S::RadiometricDomain::SceneReferred));
-  p.f32s(l.color).f32(.25f).f32(.01f).f32(3).f32(.5f).u64(2);
+  p.f32s(l.color).f32(.25f).f32(.01f).f32(3).f32(.5f).u8(0).u64(2);  // 0: it does not glow
   for (const Pose& x : l.pose) {
     p.f32s(x.turn);
     for (const double v : x.at) p.f64(v);

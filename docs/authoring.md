@@ -651,7 +651,7 @@ P.run(scene)
 
 ### Hair, fur, grass, a carpet
 
-What is made of very many thin strands is one object, `P.Fur` where it grows on something and `P.Strands` where you have the strands themselves. Light goes round each and from one to the next, so a white coat is white to its depth and a black one shines in lines:
+What is made of very many thin strands is one object, `P.Fur` where it grows on something and `P.Strands` where you have the strands themselves. Light goes round each and from one to the next, so a white coat is white to its depth and a black one shines in lines. Two things to know before you plan a film on it. **They keep their shape:** a coat moves and turns with what it is on, but does not follow a skin that bends, so a figure that acts can't wear one yet. And **they are drawn on Linux alone**, by a card that traces rays; a Mac stops at the first frame that has some and says `STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn on Vulkan with rays alone`.
 
 ```python
 import palladion as P
@@ -672,7 +672,7 @@ P.run(scene)
 - **The colour** is that of the whole coat in even light and not that of one hair, which alone is paler. What they grow on shows where they stand thin: give it about their own colour, or a coat looks slit.
 - **`P.Strands(points, radius=...)`** takes strands by points, n by k by 3, each from its root: a groom from another tool (`P.Strands.load("coat.npz")`), fibres, wires, the barbs of a feather, a fir twig's needles. `ground=` is what they grow out of, so that no light comes from below.
 - **What a strand is not:** a leaf, a ribbon, a blade of grass near enough to show its face. Those are `P.Copies` of a mesh; from about two pixels in width down nobody tells them from strands.
-- So far they keep their shape as they move and turn with what they are a part of: what bends its skin, as a figure that acts, or blows in the wind, does not take them along. Two of them do not shade each other, so what grows together is one object. They cannot be copied by `P.Copies`, throw no shadow by light that a transparent thing stands in, and are drawn on Linux alone, with 1, 2, 4 or 8 `--shutter-steps` or `--shutter-angle`. Not beside mist (`P.Haze`, `P.Halo`, a cloud), and not with `--light all`.
+- So far no wind moves them either, and two bodies of them do not shade each other, so what grows together is one object. They cannot be copied by `P.Copies`, throw no shadow by light that a transparent thing stands in, and are drawn with 1, 2, 4 or 8 `--shutter-steps` or `--shutter-angle`. Not beside mist (`P.Haze`, `P.Halo`, a cloud), and not with `--light all`.
 
 ### Cloth and wind
 
