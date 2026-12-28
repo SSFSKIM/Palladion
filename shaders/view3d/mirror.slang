@@ -1014,6 +1014,19 @@ bool wayAt(Asking v, Mirrors m, float2 place, float2 u, out float3 way, out floa
     if (all > 0.0) density = all;
     return true;
 }
+// What a ray meets that leaves the surface at a place of its pixel. Where two sides of a thing meet in one pixel that place, on the
+// plane of the one, may lie under the other: what is met nearer than the place is from the surface's own point is asked for from that
+// point instead. (One call in a loop: each more is seconds of a pipeline's making.)
+Hit fromPixel(Asking v, float2 place, float3 way, uint moment, out float3 from) {
+    const float3 aside = v.begins.place(place) - v.begins.at;
+    Hit hit = {};
+    from = v.begins.at;
+    for (uint n = 0u; n < 2u; ++n) {
+        from = n == 0u ? v.begins.start(place) : v.begins.at + v.begins.lift, hit = hitOf(from, way, moment, v.s.width);
+        if (hit.far * hit.far >= dot(aside, aside)) break;
+    }
+    return hit;
+}
 // The `i`th ray of a surface of pixel `p`. It marks the cells of what it meets, by its tickets, `stops` of them; or `kReads` them.
 Ray rayFor<let kReads : bool>(Asking v, Mirrors m, uint2 p, uint i, uint ticket, uint stops) {
     Ray o = (Ray)0;
@@ -1028,8 +1041,8 @@ Ray rayFor<let kReads : bool>(Asking v, Mirrors m, uint2 p, uint i, uint ticket,
         o.density = 0.0;
         return o;
     }
-    const float3 from = v.begins.start(place);
-    Hit hit = hitOf(from, way, moment, v.s.width);
+    float3 from;
+    Hit hit = fromPixel(v, place, way, moment, from);
 #ifdef GLASS
     if (hit.before < 1.0) {  // a see-through thing on the way sends light of its own: one of them all is lit, by how much of it is seen
         Crossed all[kCrossed];
@@ -1390,8 +1403,7 @@ bool sendOwn(Asking v, Mirrors m, uint2 p, uint k, uint which, out Sent o, out C
     float density;
     const float2 place = float2(kPlaces[k & 7u]) / 16.0;
     if (!wayAt(v, m, place, u.next(), o.way, o.share, density)) return false;
-    o.from = v.begins.start(place);
-    o.hit = hitOf(o.from, o.way, o.moment, v.s.width);
+    o.hit = fromPixel(v, place, o.way, o.moment, o.from);
     count = crossedOn(table()->scene, g.frame->reach, o.from, o.way, o.moment, v.s.width, which, o.hit, all);
     return true;
 }
