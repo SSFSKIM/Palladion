@@ -1098,3 +1098,14 @@ def test_a_hand_that_stops_short_says_so(file, far, says):
         s.to_wire()
     told = [str(w.message) for w in told if issubclass(w.category, ReachWarning)]
     assert bool(told) == says and all("'right hand' at 0.8 s stops" in m for m in told)
+
+
+def test_one_place_of_a_body_is_not_taken_for_another(file):
+    """How it stands is kept by numbers, and a place of its own is told by its name alone."""
+    girl = P.Figure(file)
+    hands = []
+    for place in ("chin", "left side"):
+        says = girl.pose({"right hand": {"at": place}})
+        ahead = stage._Ahead(girl, {0.0: dict(says)}, girl._starts([says]), lambda keys: {c: lambda t, v=v: np.full(np.shape(t), float(v)) for c, v in keys[0.0].items()})
+        hands.append(ahead.then(0.0)[1].matrix(girl.plain.hand("right").bones["index"][0])[0, :3, 3])
+    assert np.linalg.norm(hands[0] - hands[1]) > .1

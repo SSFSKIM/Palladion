@@ -850,19 +850,19 @@ class Figure(Hands, Posable, SpaceHandle):
             its = [(t, g) for t in moments if (g := goal_of(act._poses[t])) is not None and not isinstance(g.at, (str, Meets)) and not g.passes]
             if not its or hand in F.chains and F.chains[hand].limb.stands:
                 continue
-            long = self._arm_reach(hand)
+            long, size = self._arm_reach(hand), float(np.linalg.norm(self._stands_at()[0][:, 0]))
             for t, g in its:
                 if only is not None and (hand, t) not in only:
                     continue
                 until = next((u for u in moments if u > t and any(c[0] == hand for c in act._poses[u])), math.inf)
                 offs = []
                 for u in dict.fromkeys((late(hand, t), min(late(hand, t) + LATER, .5 * (late(hand, t) + until)))):
-                    _, S, wants = stands = ahead.then(u)
+                    _, S, wants = ahead.then(u)
                     if hand in wants:
                         at = F._goes(S, F.chains[hand].limb.bones[-1], F.chains[hand].end)[0] if hand in F.chains else S.matrix(F.card.side(F.card.body["hand"], hand.split(" ")[0]))[0, :3, 3]
-                        offs.append(float(np.linalg.norm(at - np.asarray(wants[hand], float)[0]) * np.linalg.norm(stands.at[0][:, 0])))
+                        offs.append(float(np.linalg.norm(at - np.asarray(wants[hand], float)[0])))
                 if offs and min(offs) > SEEN * long:
-                    out[hand, t] = min(offs), long
+                    out[hand, t] = min(offs) * size, long * size
         return out
 
     def _hand_in(self, S, hand: str) -> np.ndarray:
@@ -2810,7 +2810,7 @@ class _Ahead:
             with f._as_at(s):
                 values, _ = f._numbered(told, lies=lies)
                 at, nth = f._stands_at(), {}
-            as_ = lambda x: ("goal", nth.setdefault(x, len(nth)), x.point, x.own) if isinstance(x, Goal) else tuple(map(as_, x)) if isinstance(x, tuple) else x  # noqa: B023, E731
+            as_ = lambda x: ("goal", x.at if isinstance(x.at, str) else nth.setdefault(x, len(nth)), x.point, x.own) if isinstance(x, Goal) else tuple(map(as_, x)) if isinstance(x, tuple) else x  # noqa: B023, E731
             out.append(((*(np.asarray(v, float).tobytes() for v in at), tuple((n, as_(w)) for n, w in values), tuple(values.values())), values, at))
         return out
 

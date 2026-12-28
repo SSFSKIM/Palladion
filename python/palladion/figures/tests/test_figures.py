@@ -320,6 +320,19 @@ def test_a_limb_of_any_number_of_joints_gets_there(joints):
     assert all(np.isfinite(M).all() for M in far)
 
 
+@pytest.mark.parametrize("ways", [(1.4, 1.0, 0.0, -1.0, -1.4), (0.0, .79, 0.0, -.79, 0.0), (.6, .5, -.2, -.3, -.4, -.2)])
+def test_a_long_limb_curls_up_from_however_it_is_built(ways):
+    """At rest as it was, curled or wound as it may be, and from there down to a fifth of its length."""
+    points = np.cumsum(np.array([(0, 0, 1)] + [(0, -np.sin(w) * .2, -np.cos(w) * .2) for w in ways]), 0)
+    bones = {f"b{i}": {"rest": np.block([[np.eye(3), p[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]]), "parent": f"b{i - 1}" if i else None} for i, p in enumerate(points)}
+    chain = limbs.Chain(limbs.read({"trunk": {"bones": list(bones)}}, bones, None)["trunk"], bones)
+    long, d = chain.long, np.linalg.norm(points[-1] - points[0])
+    to = points[0] + (points[-1] - points[0]) / d * np.concatenate([[d], np.linspace(.2 * long, .999 * long, 60)])[:, None]
+    R = chain.bent(np.repeat(points[:1], len(to), 0), to, np.repeat(np.eye(3)[None], len(to), 0), np.zeros((len(to), 3)))
+    assert np.allclose(points[0] + sum(M @ (b - a) for M, a, b in zip(R, points, points[1:])), to, atol=2e-3 * long)
+    assert np.allclose([M[0] for M in R], np.eye(3), atol=1e-6)
+
+
 def _leg(knee: float, bends) -> limbs.Chain:
     at = [(0, 0, 1), (0, -knee, .5), (0, 0, 0)]
     bones = {f"b{i}": {"rest": np.block([[np.eye(3), np.array(p, float)[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]]), "parent": f"b{i - 1}" if i else None} for i, p in enumerate(at)}

@@ -10,8 +10,8 @@ from . import turns as T
 from .tape import np
 
 SIDES = ("left", "right")
-#: A limb of so many segments and more, a trunk, a tail, a neck, curls up: as its ends come nearer than so much of its length, it goes over from how it is built to one even round, at most so much of the one that closes.
-CURLS, FROM, ROUND = 5, (.66, .50), .92
+#: A limb of so many segments and more, a trunk, a tail, a neck, curls up: as its ends come nearer than so much of its length, or than they do as it is built if that is less, it goes over from how it is built to one even round, at most so much of the one that closes.
+CURLS, FROM, ROUND = 5, (.66, .76), .92
 
 
 @dataclass(frozen=True)
@@ -142,13 +142,15 @@ class Chain:
             self.even = None
             if m >= CURLS:
                 self.round = 2 * ROUND * (m - 1) / m
-                self.even = numpy.sign(angles[0] - angles[-1]) * wide / 2 * (1 - 2 * numpy.arange(m) / (m - 1))
+                on = 1 - 2 * numpy.arange(m) / (m - 1)  # out to where its joints go, and back
+                self.even = (-1.0 if on @ angles < -1e-9 else 1.0) * wide / 2 * on
+                self.curls_from = min(FROM[0], long / float(self.longs.sum()))
                 self.near = float(abs((self.longs * numpy.exp(1j * numpy.sqrt(self.most) * self.round * self.even)).sum()))
         self.angles, self.long = angles, float(self.longs.sum())
 
     def _curls(self, far):
         """How far it has gone over into one even round, with its ends so far apart."""
-        u = np.clip((FROM[0] - far / self.long) / (FROM[0] - FROM[1]), 0.0, 1.0)
+        u = np.clip((1.0 - far / (self.curls_from * self.long)) / (1.0 - FROM[1]), 0.0, 1.0)
         return u * u * (3.0 - 2.0 * u)
 
     def shape(self, far) -> list:

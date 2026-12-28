@@ -69,7 +69,7 @@ else:
     places = who.plain.own_places
     mouth = next((n for n in ("mouth", "bill", "beak", "muzzle", "nose") if n in places), None)
     takes = next((n for n, limb in who.plain.card.limbs.items() if limb.fingers), None)  # a trunk, a claw
-    ahead = 2.2 * long - float(low[1])
+    ahead = 1.95 * long - float(low[1])
     if takes is not None:  # as far as it comes with ease
         limb = who.plain.chains[takes]
         _, y, z = who.plain.rig.bones[limb.limb.bones[0]]["rest"][:3, 3]
