@@ -2784,6 +2784,15 @@ class ScriptState:
         self.in_layers.update((id(h), (h, item)) for h in hs if any(hasattr(o, "_say_time") for o in _owners_of_all(h)))
 
     def _edited(self, item, target, pairs) -> None:
+        from palladion.mobject.copying import KEEPS_POINTS
+
+        KEEPS_POINTS[0] += (follows := type(item).__name__ == "Follows")
+        try:
+            self._take_as(item, target, pairs, follows)
+        finally:
+            KEEPS_POINTS[0] -= follows
+
+    def _take_as(self, item, target, pairs, follows: bool) -> None:
         """Each object of `pairs` is from here on as the one beside it, of the family of `target`: what a line drew as
         a new shape (`mobject.at_line`), the object as the line edited it; what a `Transform` changed member by
         member, the target's."""
@@ -2793,7 +2802,6 @@ class ScriptState:
         made: dict = {}
         with Off(), shadowing():
             copy_placed(target, made)
-        follows = type(item).__name__ == "Follows"
         for h, now in pairs:
             new = made[id(now)]
             self._inside.pop(id(h), None)
@@ -3331,10 +3339,14 @@ class ScriptState:
         """`h.copy()` for `edit` to work on. `placing`: for its place alone, which is `h`'s at this line but on the
         axes `unplaced` tells; what a `Transform` drew, whose own points are not known here, then has the points
         of the target it wears."""
+        from palladion.mobject.copying import KEEPS_POINTS
+
         self._copying = edit, placing
+        KEEPS_POINTS[0] += 1
         try:
             return h.copy()
         finally:
+            KEEPS_POINTS[0] -= 1
             self._copying = "", False
 
     def unplaced(self, h):
