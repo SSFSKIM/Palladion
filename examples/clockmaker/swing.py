@@ -108,7 +108,7 @@ def main():
         a = layers[names[i]]["alpha"]
         h, w = a.shape[0] // 2, a.shape[1] // 2
         whole, apart = np.empty((h, w), np.float32), np.empty((h, w), np.float32)
-        lib.shares(array, len(pics), i, C.byref(lamp), w, h, ptr(whole), ptr(apart))
+        lib.shares(array, len(pics), i, C.byref(lamp), w, h, ptr(whole), ptr(apart), 1)
         return larger(whole, *a.shape)
 
     def face(L, at):

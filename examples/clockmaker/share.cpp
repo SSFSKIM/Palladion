@@ -44,8 +44,9 @@ static double alphaAt(const Pic& p, double u, double v) {
     return (at(i, j) * (1 - f) + at(i + 1, j) * f) * (1 - g) + (at(i, j + 1) * (1 - f) + at(i + 1, j + 1) * f) * g;
 }
 
-// `whole`: the mean over the lamp of what all casters let through. `apart`: the product of what each lets through on the mean.
-extern "C" void shares(const Pic* pics, int n, int self, const Lamp* lamp, int w, int h, float* whole, float* apart) {
+// `whole`: the mean over the lamp of what all casters let through. `apart`: the lamp taken in so many `parts`, in each the product of what each caster
+// lets through there on the mean, and the mean of that over the parts. One part: the product of what each lets through of the lamp.
+extern "C" void shares(const Pic* pics, int n, int self, const Lamp* lamp, int w, int h, float* whole, float* apart, int parts) {
     const Pic& me = pics[self];
     std::atomic<int> next{0};
     const int N = lamp->samples;
@@ -54,8 +55,18 @@ extern "C" void shares(const Pic* pics, int n, int self, const Lamp* lamp, int w
         const double r = std::sqrt((i + .5) / N), a = i * 2.399963229728653;
         dx[i] = r * std::cos(a), dy[i] = r * std::sin(a);
     }
+    std::vector<int> part(N);
+    std::vector<double> of(parts);
+    for (int i = 0; i < N; ++i) {
+        double best = 1e9;
+        for (int k = 0; k < parts; ++k) {
+            const double r = std::sqrt((k + .5) / parts), a = k * 2.399963229728653, x = r * std::cos(a) - dx[i], y = r * std::sin(a) - dy[i];
+            if (x * x + y * y < best) best = x * x + y * y, part[i] = k;
+        }
+        of[part[i]] += 1;
+    }
     const auto work = [&] {
-        std::vector<double> took(n);
+        std::vector<double> took(size_t(n) * parts);
         for (int y; (y = next++) < h;)
             for (int x = 0; x < w; ++x) {
                 const double u = me.l + (x + .5) / w * (me.r - me.l), v = me.top - (y + .5) / h * (me.top - me.bot);
@@ -72,12 +83,16 @@ extern "C" void shares(const Pic* pics, int n, int self, const Lamp* lamp, int w
                         double t, cu, cv;
                         if (k == self || !pics[k].alpha || !meets(pics[k], o, d, t, cu, cv)) continue;
                         const double al = alphaAt(pics[k], cu, cv);
-                        took[k] += al, through *= 1 - al;
+                        took[size_t(part[i]) * n + k] += al, through *= 1 - al;
                     }
                     sum += through;
                 }
-                double p = 1;
-                for (int k = 0; k < n; ++k) p *= 1 - took[k] / N;
+                double p = 0;
+                for (int j = 0; j < parts; ++j) {
+                    double q = of[j] / N;
+                    for (int k = 0; k < n; ++k) q *= 1 - took[size_t(j) * n + k] / std::max(of[j], 1.);
+                    p += q;
+                }
                 whole[size_t(y) * w + x] = float(sum / N), apart[size_t(y) * w + x] = float(p);
             }
     };

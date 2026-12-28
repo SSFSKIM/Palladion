@@ -56,7 +56,7 @@ def main():
     ap.add_argument("--rest", type=float, default=1.0), ap.add_argument("--apart", action="store_true"), ap.add_argument("--no-shadows", action="store_true")
     ap.add_argument("--at", type=float, default=4), ap.add_argument("--radius", type=float, default=.03), ap.add_argument("--samples", type=int, default=128)
     ap.add_argument("--halo", action="store_true"), ap.add_argument("--day", action="store_true")
-    ap.add_argument("--directed", action="store_true")
+    ap.add_argument("--directed", action="store_true"), ap.add_argument("--parts-of-lamp", type=int, default=1)
     o = ap.parse_args()
     lib = Path(o.out) / "share.so"
     lib.parent.mkdir(parents=True, exist_ok=True)
@@ -133,12 +133,12 @@ def main():
                 continue
             at, whole = lamp["at"], np.ones((h, w), np.float32)
             if lamp.get("shadows", True) and not o.no_shadows:
-                kept = Path(o.parts) / f"share {n} {lamp['name']} {at.radius}{' directed' if o.directed else ''}.npy"
+                kept = Path(o.parts) / f"share {n} {lamp['name']} {at.radius}{' directed' if o.directed else ''}{f' {o.parts_of_lamp}' if o.parts_of_lamp > 1 else ''}.npy"
                 if kept.exists():
                     both = np.load(kept)
                 else:
                     both = np.ones((2, h, w), np.float32)
-                    lib.shares(array, len(pics), i, C.byref(at), w, h, both[0].ctypes.data_as(C.c_void_p), both[1].ctypes.data_as(C.c_void_p))
+                    lib.shares(array, len(pics), i, C.byref(at), w, h, both[0].ctypes.data_as(C.c_void_p), both[1].ctypes.data_as(C.c_void_p), o.parts_of_lamp)
                     np.save(kept, both)
                 whole = both[1 if o.apart else 0]
             if at.far:
