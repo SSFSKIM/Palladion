@@ -13,6 +13,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import nodes as N
 from palladion.core.fields import Axis, SampledField
+from palladion.core.lighting import _Start, _Unknown
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.mobject.values import is_expr
 from palladion.shader import ShaderField, ShaderTexture
@@ -51,6 +52,16 @@ class Goer:
         self.says(*[0.0] * 5)
 
 
+def at_start(v) -> float | None:
+    """A number as it is when the film begins, None where that isn't known."""
+    if is_expr(v):
+        try:
+            v = _Start().at_start(v)
+        except _Unknown:
+            return None
+    return float(v) if math.isfinite(v) else None
+
+
 def hull_of(parts: list, extent) -> Hull | None:
     """The hull among the `parts` of a thing, the one that lies widest on the water; `extent(part)`: its least and greatest places."""
     known = [(m, low, high) for m in parts for low, high in [extent(m)] if None not in (*low, *high)]
@@ -65,9 +76,10 @@ def _ahead(node) -> tuple[float, float, float]:
     turned = np.eye(3)
     while node is not None:
         q = node.base("rotation") if "rotation" in type(node).property_names().values() else (0.0, 0.0, 0.0, 1.0)
-        if any(is_expr(v) for v in q):
+        q = [at_start(v) for v in q]
+        if None in q:
             return 1.0, 0.0, 0.0
-        x, y, z, w = map(float, q)
+        x, y, z, w = q
         turned = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
                            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
                            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]]) @ turned

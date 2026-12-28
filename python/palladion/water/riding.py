@@ -49,9 +49,10 @@ def _parts(thing) -> list:
 
 
 def _extent(m) -> tuple:
-    """Of one part the least and the greatest of x, y and z, None where that follows a value."""
+    """Of one part the least and the greatest of x, y and z: of what follows a value as it is when the film begins, None where that
+    isn't known."""
     low, high = m.get_critical_point((-1.0, -1.0, -1.0)), m.get_critical_point((1.0, 1.0, 1.0))
-    return [[None if is_expr(v) or not math.isfinite(v) else float(v) for v in p] for p in (low, high)]
+    return [[wakes.at_start(v) for v in p] for p in (low, high)]
 
 
 def body_of(thing, draught: float | None) -> Body:
@@ -147,7 +148,7 @@ def _tops(thing) -> list:
 
 
 def _across(m) -> float:
-    """How much of the water one part covers, -1 where that follows a value."""
+    """How much of the water one part covers, -1 where that isn't known."""
     a, b = _extent(m)
     return -1.0 if None in (*a[:2], *b[:2]) else (b[0] - a[0]) * (b[1] - a[1])
 
