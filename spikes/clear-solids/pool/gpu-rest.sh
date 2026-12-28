@@ -1,0 +1,4 @@
+mkdir -p cs-gpu run; O=$(find $HOME/.local/share/palladion-deps /home/*/.local/share/palladion-deps -name "libOpenColorIO.so.2.6" 2>/dev/null | head -1); export LD_LIBRARY_PATH=$(dirname "$O"):$LD_LIBRARY_PATH; export LD_LIBRARY_PATH=$PWD/cs-out/bin:$LD_LIBRARY_PATH; export PALLADION_RUNTIME_DIR=$PWD/run PALLADION_REQUIRE_GPU=1 PALLADION_GPU_SHARE_MEMORY=0; bad=0
+for t in pld_materials_gpu_test pld_view3d_painted_gpu_test pld_light_gpu_test pld_view3d_arrived_gpu_test pld_render_copies_frames_gpu_test pld_lines_gpu_test; do
+ s=$(date +%s); timeout --foreground 1500 tools/env cs-out/bin/$t > cs-gpu/$t.log 2>&1; r=$?; [ $r = 0 ] || bad=1; echo "$t: exit $r, $(($(date +%s)-s)) s, $(grep -c '       OK \]' cs-gpu/$t.log) ok"; grep -E "^\[  FAILED|SKIPPED \]" cs-gpu/$t.log | sort -u | head -8 | cut -c1-200
+done; exit $bad
