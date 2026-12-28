@@ -30,9 +30,9 @@ AT_ONCE = 1e-4
 ALONE, OF = ("reach", "at x", "at y", "soft", "has", "tip x", "tip y", "level", "points", "way", "aims", "lies"), ("on", "by x", "by y", "has", "with", "tip", "round")
 #: Those that say by how much something else counts.
 AMOUNTS = ("reach", "has", "tip x", "tip y", "level", "points", "lies", "on", "with", "tip", "round")
-#: The controls of a part that rests on something (`against`), all of them by how much something counts: how much it does, how hard it is pressed, how much it works and how much it rubs; and
+#: The controls of a part that rests on something (`against`), all of them by how much something counts: how much it does, how hard it is pressed, how much it works, how much it rubs and whether that goes along with it; and
 #: `("against", thing)`, on which.
-RESTS = ("rests", "press", "pushes", "rubs")
+RESTS = ("rests", "press", "pushes", "rubs", "moves")
 #: How long what changes at once takes to: it is there at its moment.
 STEP = 1e-3
 
@@ -146,6 +146,9 @@ def through(keys: Mapping[float, Mapping], start: Mapping) -> tuple[dict, dict, 
     for name in dict.fromkeys(c[0] for p in keys.values() for c in p if is_rest(c[1])):
         on = dict.fromkeys(c[1] for p in (start, *keys.values()) for c in p if c[0] == name and isinstance(c[1], tuple) and c[1][0] == "against")
         whats, rests = [*on, *RESTS[1:]], start.get((name, "rests"), 0.0)
+        for p in keys.values():  # what goes along is said with what the part is against
+            if any((name, w) in p for w in on) and any((name, "moves") in q for q in (start, *keys.values())):
+                p.setdefault((name, "moves"), 0.0)
         for p in keys.values():  # one that says only how hard it is pressed leaves it where it is
             if any((name, w) in p for w in whats):
                 p.setdefault((name, "rests"), rests)

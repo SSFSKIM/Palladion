@@ -336,6 +336,10 @@ class Act(Animation):
             from .misses import misses, warn
 
             warn(self, misses(self, short))
+        if getattr(self._rig, "_shoves", None):
+            from .shoved import comes_past
+
+            comes_past(self)
 
     def _second(self, share):
         """The second of its ways at a share of a play that all of it has to come to rest in: it goes through the last of them faster, from the last

@@ -240,7 +240,9 @@ def _whose(target):
     h = getattr(target, "group", None)
     if h is not None and h.node is None:
         h = next((m for m in h.get_family() if m.node is target.node), None)
-    return h or getattr(target.node, "_palladion_owner", None) or _KNOWN.get(id(target.node))
+    if h is None:
+        h = getattr(target.node, "_palladion_owner", None)
+    return _KNOWN.get(id(target.node)) if h is None else h  # one with nothing in it is as good as false
 
 
 #: Objects that a formula of a figure reads the place of, by their nodes, which don't name them.

@@ -271,6 +271,8 @@ def test_the_side_of_a_thing_that_is_towards_it() -> None:
     left = face_of(w, (0, 0), .5, "it")
     assert left.a[0] == left.b[0] == -.5 or abs(left.a[0] - left.b[0]) < 1e-12
     assert left.out[0] < left.a[0]
+    box = P.Rectangle(width=4, height=2).move_to((3, -1, 0))
+    assert face_of(box, (-.5, .5), .5, "it").out[0] < -2 and face_of(box, (.5, 1.5), .5, "it").out[1] > 1  # of the two that meet at a corner the one it is before
     line = P.Line((1, -3, 0), (1, 3, 0))
     assert face_of(line, (0, 0), .5, "it").out[0] < 1 < face_of(line, (2, 0), .5, "it").out[0]
     with pytest.raises(NotImplementedError, match="no side"):
@@ -291,3 +293,35 @@ def test_the_least_that_does_it() -> None:
     x = np.array(least(rows, costs, short))
     a, w = np.array(rows), np.diag(1 / np.array(costs))
     assert np.allclose(a @ x, short, atol=1e-6) and np.allclose(x, w @ a.T @ np.linalg.solve(a @ w @ a.T, short), atol=1e-6)
+
+
+# -- what goes along ---------------------------------------------------------------------------------------------------
+def test_a_crate_goes_before_him_and_stays_where_he_leaves_it(pld_ir, tmp_path) -> None:  # noqa: F811
+    g, crate, s = girl(), wall(1.4), P.Scene(fps=10)
+    s.add(crate, g)
+    s.play(P.Act(g, {.6: {"left shoulder": {"against": crate, "pushes": .7, "moves": True}}}))
+    first = crate.get_center()[0]
+    assert first == pytest.approx(1.9, abs=1e-6)  # it goes with what he does from there
+    s.play(g.animate(run_time=1).shift((.8, 0, 0)))
+    assert crate.get_center()[0] == pytest.approx(2.7, abs=1e-6)
+    s.play(P.Act(g, {.4: {"left shoulder": {"against": None}}}))
+    s.play(g.animate(run_time=.5).shift((-.5, 0, 0)))
+    assert crate.get_center()[0] == pytest.approx(2.7, abs=1e-6)
+    dot = P.Dot(key="there").move_to(crate.live.get_center())
+    s.add(dot)
+    film = [place(f, "there")[0] for f in values(s, tmp_path, pld_ir) if "there" in f]
+    assert film[-1] == pytest.approx(2.7, abs=1e-6)
+
+
+def test_he_who_pushes_keeps_his_lean(pld_ir, tmp_path) -> None:  # noqa: F811
+    g, crate, s = girl(), wall(1.4), P.Scene(fps=10)
+    s.add(crate, g)
+    there, edge = watched(s, g["left shoulder"]), P.Dot(key="edge").move_to(crate.live.get_left())
+    s.add(edge)
+    s.play(P.Act(g, {.5: {"left shoulder": {"against": crate, "moves": True}}}))
+    s.play(g.animate(run_time=1).shift((.8, 0, 0)))
+    film = values(s, tmp_path, pld_ir)
+    apart = [place(f, "edge")[0] - place(f, there[0])[0] for f in film]
+    went = [place(f, "edge")[0] for f in film]
+    assert went[-1] == pytest.approx(2.2, abs=1e-5) and all(b >= a - 1e-9 for a, b in zip(went, went[1:]))
+    assert np.ptp(apart[7:]) < 1e-4  # from where he has come to it

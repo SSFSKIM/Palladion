@@ -175,11 +175,15 @@ class Posable(Mobject):
     def _tell(self, says: Mapping):
         """Sets some of its controls, each to a number or to a value that it follows from here on."""
         self._before_edit(self)
-        said = self._all_said()
+        said, shoves = self._all_said(), tuple(getattr(self._itself, "_shoves", {}).values())
+        for of in shoves:  # what goes along with a part of it has gone so far until now
+            of.passes(())
         says = self._placed_whole(says)
         for c, v in says.items():
             if self._has(c) and (c in said or isinstance(v, X.Expr) or v != self._at_rest(c)):
                 self._edit(self, c, lambda _, v=v: v)
+        for of in shoves:
+            of.passes(())
         return self
 
     def _placed_whole(self, pose: Pose) -> Mapping:
@@ -376,7 +380,7 @@ class Posed(Posable, Layer):
         """The pose with all that says where its hands are: on none of the points they have been on and it doesn't name."""
         hands = {c[0] for c, v in pose.items() if c[1] == "reach" and v}
         rests = {c[0] for c, v in pose.items() if c[1] == "rests" and v}
-        return {**{c: 0.0 for c in self._all_said() if c[0] in hands and c[1][0] == "on" or c[0] in rests and c[1][0] == "against"}, **pose}
+        return {**{c: 0.0 for c in self._all_said() if c[0] in hands and c[1][0] == "on" or c[0] in rests and (c[1][0] == "against" or c[1] == "moves")}, **pose}
 
     def _placing(self, name: str) -> tuple | None:
         """Where poses have a hand or a mark, in its own coordinates, and how much; None where none has said."""
