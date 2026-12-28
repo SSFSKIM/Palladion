@@ -117,6 +117,50 @@ Hollow hollow_of(const Walls& walls, std::span<const std::uint32_t> of) {
 
 }  // namespace
 
+Dry dry_in(const Liquid& l, const gas::Shapes& shapes, std::span<const gas::Where> at, double sheet, const Place& low, const Place& high) {
+  const double e = l.cell / 2;
+  const Walls walls{l, shapes, at, sheet, e};
+  Dry out;
+  Place lo{INT32_MAX, INT32_MAX, INT32_MAX}, hi{INT32_MIN, INT32_MIN, INT32_MIN};
+  for (const std::uint32_t k : l.bodies)
+    for (std::size_t c = 0; c < 8 && at[k].scale > 0; ++c) {
+      const auto& b = shapes.boxes[k];
+      const D3 x = gas::rows(at[k].to, {b[c & 1][0], b[c >> 1 & 1][1], b[c >> 2 & 1][2]});
+      for (std::size_t a = 0; a < 3; ++a) lo[a] = std::min(lo[a], std::int32_t(std::floor(x[a] / e)) - 2), hi[a] = std::max(hi[a], std::int32_t(std::floor(x[a] / e)) + 3);
+    }
+  for (std::size_t a = 0; a < 3; ++a) lo[a] = std::max(lo[a], low[a]), hi[a] = std::min(hi[a], high[a]);
+  if (lo[0] >= hi[0] || lo[1] >= hi[1] || lo[2] >= hi[2]) return out;
+  for (std::size_t a = 0; a < 3; ++a) out.wide[a] = hi[a] - lo[a];
+  out.low = lo;
+  const std::size_t all = std::size_t(out.wide[0]) * std::size_t(out.wide[1]) * std::size_t(out.wide[2]);
+  out.dry.assign(all, 1);
+  const auto middle = [&](const Place& p) { return D3{(p[0] + .5) * e, (p[1] + .5) * e, (p[2] + .5) * e}; };
+  const auto of = [&](const Place& p) { return std::size_t(p[0] - lo[0]) + std::size_t(out.wide[0]) * (std::size_t(p[1] - lo[1]) + std::size_t(out.wide[1]) * std::size_t(p[2] - lo[2])); };
+  const std::int32_t top = std::min(hi[2] - 1, std::int32_t(std::floor(l.sea.level / e)) - 1);  // in what lies no higher than the level it goes from the box's sides inwards
+  std::vector<Place> next;
+  Place p;
+  for (p[2] = lo[2]; p[2] <= top; ++p[2])
+    for (p[1] = lo[1]; p[1] < hi[1]; ++p[1])
+      for (p[0] = lo[0]; p[0] < hi[0]; ++p[0])
+        if ((p[0] == lo[0] || p[1] == lo[1] || p[2] == lo[2] || p[0] == hi[0] - 1 || p[1] == hi[1] - 1) && walls.far(middle(p)) > 0) out.dry[of(p)] = 0, next.push_back(p);
+  while (!next.empty()) {
+    const Place q = next.back();
+    next.pop_back();
+    for (std::size_t a = 0; a < 3; ++a)
+      for (const std::int32_t by : {-1, 1}) {
+        Place r = q;
+        r[a] += by;
+        if (r[a] < lo[a] || r[a] >= hi[a] || r[2] > top || !out.dry[of(r)] || walls.far(middle(r)) <= 0 || walls.parted(middle(q), middle(r))) continue;
+        out.dry[of(r)] = 0, next.push_back(r);
+      }
+  }
+  // A crest above the level stands where there is water beneath it, or where nothing lies below.
+  for (p[2] = std::max(top + 1, lo[2]); p[2] < hi[2]; ++p[2])
+    for (p[1] = lo[1]; p[1] < hi[1]; ++p[1])
+      for (p[0] = lo[0]; p[0] < hi[0]; ++p[0]) out.dry[of(p)] = top < lo[2] ? 0 : out.dry[of({p[0], p[1], top})];
+  return out;
+}
+
 Start start_of(const Liquid& l, const gas::Shapes& shapes, std::span<const gas::Where> at, double sheet) {
   Start out;
   const double e = l.cell / 2, none = 3 * l.cell;

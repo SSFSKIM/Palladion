@@ -38,13 +38,14 @@ pld_test(pld_sim_cloth_test SOURCES tests/cloth_test.cpp DEPS pld_sim)
 pld_test(pld_sim_gas_test SOURCES tests/gas_test.cpp DEPS pld_sim)
 pld_test(pld_sim_gas_gpu_test SOURCES tests/gas_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 pld_test(pld_sim_liquid_test SOURCES tests/liquid_test.cpp DEPS pld_sim)
+pld_test(pld_sim_liquid_sea_gpu_test SOURCES tests/liquid_sea_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 pld_test(pld_sim_liquid_gpu_test SOURCES tests/liquid_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 pld_test(pld_sim_afloat_gpu_test SOURCES tests/afloat_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 pld_test(pld_sim_stiff_test SOURCES tests/stiff_test.cpp DEPS pld_sim)
 pld_test(pld_sim_stiff_gpu_test SOURCES tests/stiff_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 pld_test(pld_sim_together_gpu_test SOURCES tests/together_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_sim_cloth_gpu_test pld_sim_gas_gpu_test pld_sim_liquid_gpu_test pld_sim_stiff_gpu_test pld_sim_together_gpu_test pld_sim_afloat_gpu_test PROPERTIES ENVIRONMENT
+  set_tests_properties(pld_sim_cloth_gpu_test pld_sim_gas_gpu_test pld_sim_liquid_gpu_test pld_sim_liquid_sea_gpu_test pld_sim_stiff_gpu_test pld_sim_together_gpu_test pld_sim_afloat_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 # A cloth from a file of numbers, for measuring and for looking at it beside the study's (docs/doperpowers/ledgers/2026-12-25-cloth-study).

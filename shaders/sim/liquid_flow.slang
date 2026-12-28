@@ -219,8 +219,10 @@ void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const float own = G.own[me];
     float diag = 0, rhs = 0;
     float3 next = 0;
-    if (own < 0) {
+    const int3 first = place(bricks(0)[slot]) * 4;
+    if (own < 0 && !beyond(first + c)) {
         const Brick b = bricks(0)[slot];
+        bool sea = false;
         bool rim = own > -1.1 * G.h;
         [loop] for (int s = 0; s < 6; s++) {
             const int a = s / 2, up = s & 1;
@@ -236,7 +238,13 @@ void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             if (P.a == 0) rhs -= (up != 0 ? 1 : -1) * (open * v + (1 - open) * wall);
             if (open <= 0) continue;
             const float e = ownAt(slot, other);
-            if (e < 0) {
+            if (e < 0 && beyond(first + other)) {
+                sea = true;
+                if (P.a != 0) { diag += open; continue; }
+                const float3 x = placeOf(4, first + c);
+                const float y = yields(a);
+                diag += open * y, rhs += open * pressBeyond(0, placeOf(4, first + other), x, a);
+            } else if (e < 0) {
                 diag += open;
                 if (up != 0) next[a] = open;
             } else if (P.a == 0) {
@@ -277,7 +285,7 @@ void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             // Beside the surface it is to be as full as the surface says, or liquid without a particle would stand there still, as if frozen. A
             // sheet that is drawn out is no fuller for that.
             if (rim) off = max(off, 0) + clamp(there - in_, -.5, 0);
-            rhs = off;
+            rhs = sea ? 0 : off;  // beside the sea's water nobody has counted what is beyond
         }
         if (P.a != 0 || G.shut[slot] != 0) diag *= 1.001;  // a pool that has no surface may be pressed a hair together: else it has no answer
     }
@@ -296,7 +304,17 @@ void lqProject(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint k = indexOf(a, slot, c), ls = beside4(slot, c - one);
     const uint hi = slot * 64 + li, lo = min(ls, G.flows - 1) * 64 + in4(c - one);
     const float e = G.own[hi], d = ls < G.flows ? G.own[lo] : G.h, open = G.open[k];
-    const float pe = e < 0 ? G.x[hi] : 0, pd = ls < G.flows && d < 0 ? G.x[lo] : 0;
+    float pe = e < 0 ? G.x[hi] : 0, pd = ls < G.flows && d < 0 ? G.x[lo] : 0;
+    const int3 at_ = place(bricks(0)[slot]) * 4 + c;
+    const bool be = beyond(at_), bd = beyond(at_ - one);
+    if (be || bd) {
+        if (be && bd) { if (P.a != 0) G.u0[k] = 0; return; }  // it goes as the sea does
+        if (P.a == 0) {
+            if ((be ? d : e) >= 0) return;
+            const float3 xe = placeOf(4, at_), xd = placeOf(4, at_ - one);
+            if (be && e < 0) pe = pressBeyond(pd, xe, xd, int(a)); else if (bd && d < 0) pd = pressBeyond(pe, xd, xe, int(a));
+        }
+    }
     if (P.a != 0) {
         G.u0[k] = open > 0 && (d < 0 || e < 0) ? -(pe - pd) * G.h : 0;
         return;
@@ -414,7 +432,13 @@ void lqMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         for (uint k = 0; k < 9; k++) p.c[k] = 0;
         if (!(dot(v, v) < 1e8)) { InterlockedAdd(G.count[WRONG], 1); v = 0, p.free = 3; }
     }
-    const bool lost = any(x < of(G.low)) || any(x > of(G.high));
+    bool lost = any(x < of(G.low)) || any(x > of(G.high));
+    if (G.seas != 0) {
+        // The rim is filled anew in every step; and what flew out over the sea is the sea's when it falls into it.
+        const int3 c = int3(floor(x / G.h));
+        const bool rim = any(c.xy < int2(G.box0[0], G.box0[1]) + int(G.ring)) || any(c.xy >= int2(G.box1[0], G.box1[1]) - int(G.ring)) || c.z < G.box0[2] + int(G.ringLow);
+        if (rim) lost = lost || p.free < 1 || seaAt(x).far < 0;
+    }
     p.x = to(x), p.v = to(v);
     if (lost) p.free = 2, InterlockedAdd(G.count[GONE], 1);
     parts(0)[i] = p;

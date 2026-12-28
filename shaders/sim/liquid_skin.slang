@@ -124,7 +124,7 @@ void bring(uint slot, Brick b, float3 y, float3 u, float3 from, float3 way, int 
 float mended(uint slot, Brick b, int3 l, bool some) {
     const uint li = in8(l), k = slot * 512 + li, how = fars(0)[k];
     const float a = phi(0)[k], R = 1.5 * G.h;
-    if ((how & ALL_WALL) != 0) return a;
+    if ((how & ALL_WALL) != 0 || beyondAt(3, place(b) * 8 + l)) return a;
     if (some && gHow[li] != 0 && gMass[li] > 0) {
         const float m = float(gMany[li]), r0 = G.h * pow(.2387324 / G.ppc, 1. / 3), r1 = P.b != 0 && ropes() ? max(r0, .4 * G.h) : r0;  // no thread is thinner than the places can show
         // A thread is as thick as so many in a length of it make it.
@@ -212,6 +212,7 @@ void lqSaid(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_Gro
     GroupMemoryBarrierWithGroupSync();
     for (uint k = slot * 512 + li; k < slot * 512 + 512; k += 256) {
         const float e = .5 * G.h, a = phi(0)[k];
+        if (beyondAt(3, place(bricks(0)[slot]) * 8 + un8(k % 512))) continue;
         if (G.solid[k] > 0) InterlockedAdd(gFull, int(round(saturate(.5 - a / e) * 512))), InterlockedAdd(gRim, abs(a) < .5 * e ? 1 : 0);
     }
     if (li < 192) {  // the faces below its cells, where they are its own lowest

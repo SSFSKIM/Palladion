@@ -28,6 +28,26 @@ struct LiquidTap {
   double unrest = 0;     // how much of its speed comes and goes, across its way
 };
 
+/// The open sea that it is a part of: a box of it is worked out, whose sides and bottom are the sea's, that goes as its waves go.
+struct LiquidWave {
+  float kx = 0, ky = 0;  // one by metres
+  float turns = 0;       // radians a second
+  float chop = 1;        // how much further to and fro than up and down it takes the water at the surface
+  float re = 0, im = 0;  // metres: its height is re cos(p) - im sin(p), p = kx x + ky y - turns t, x being where the water is at rest
+  std::uint32_t lot = 0;
+};
+struct LiquidSea {
+  double level = 0, depth = 1e5;     // metres: where it stands at rest, and how deep it is
+  double high = 0;                   // how far its waves go above that at most
+  std::array<double, 3> wide{};      // of the box: along x and y, and from the level downwards; 0, 0, 0: there is no sea
+  std::vector<LiquidWave> waves;     // in lots, 12 at most
+};
+struct LiquidSeaAt {                 // at a moment
+  std::array<double, 2> at{};        // the box's middle
+  std::array<double, 2> drift{}, drift_by{};  // how far the sea has gone as a whole, and how fast it does
+  std::array<double, 12> amount{}, seconds{};  // of each lot how much there is of it, and its own time
+};
+
 struct Liquid {
   double cell = .005;    // metres: of the flow. The surface is kept twice as fine
   double tension = 0;    // newtons a metre
@@ -41,6 +61,7 @@ struct Liquid {
   std::vector<std::uint32_t> floats;  // of these the ones that it moves too: the last of all shapes, whose poses its partner knows (afloat.h)
   std::vector<LiquidFill> fills;  // none, where all of it comes out of taps
   std::vector<LiquidTap> taps;
+  LiquidSea sea;
   double step = 1. / 24;  // seconds
   std::uint32_t steps = 1, settle = 0;
 };
@@ -54,8 +75,11 @@ struct LiquidGiven {
   double gravity = 9.81;        // downwards
   std::vector<GasPose> poses;   // of each shape
   std::vector<LiquidFlow> flows;  // of each tap
+  std::vector<LiquidSeaAt> sea;   // at both ends of the step, or none
 };
 
+/// What is drawn of a part of a sea are its points and faces as below, but open where the sea's own sheet is to go on, and a third block: a ColumnData whose
+/// singles say how high above the level the water stands over each cell of the box, as `lqSeaTop` has it.
 /// What is drawn of it at a moment is a closed mesh, by two blocks: its points (ir/shape_block.h) and its faces (resources.fbs ShapeMesh). Here as
 /// numbers, for tests and tools.
 struct LiquidPoint {

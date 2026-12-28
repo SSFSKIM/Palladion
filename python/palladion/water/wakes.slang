@@ -24,12 +24,40 @@ float2 turnedBy(float phase) { return float2(cos(phase), sin(phase)); }
 
 // ---- The way of each thing --------------------------------------------------------------------------------------------
 
+// How far back its way is one.
+struct Begun : IDataTexel {
+    struct Params {
+        Field2<float3> place;
+        float4 bodies[kMost];
+        float seconds;
+    };
+    typealias Texel = float;
+    static const int kSteps = 4096;
+
+    // Of each thing the moment from which on its way is one: the film's start, or the last time that it was put elsewhere at once.
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) {
+        const int b = min(int(xy.x), kMost - 1);
+        const float step = p.place.step.x, reach = max(max(p.bodies[b].x, p.bodies[b].y), 0.01);
+        const int last = int(ceil(p.seconds / step));
+        const float most = min(20.0 * sqrt(kG * reach), 100.0) * step;  // further in one step no such thing goes
+        float3 here = p.place.sample(int2(last, b));
+        for (int i = 0; i < kSteps; ++i) {
+            if (last - i <= 0) break;
+            const float3 before = p.place.sample(int2(last - i - 1, b));
+            if (length(here.xy - before.xy) > most) return min(float(last - i) * step, p.seconds);
+            here = before;
+        }
+        return 0.0;
+    }
+};
+
 // Two rows for each tile of each thing: what the tile is, in front, and the moments of the way that it is summed over, the
 // newest first. In front: (middle of the tile, its side in metres or 0 for none, how far back it goes in seconds), (where the thing is, how fast
 // it goes, seconds between two moments). A moment: (where it was from the tile's middle, how deep its lower end lay, how long ago), and below (which way it
 // was turned, how much of it counts, 0).
 struct Way : IDataTexel {
     struct Params {
+        Tex2D begun;
         Field2<float3> place;   // over the film's seconds, from thing to thing: x, y, how deep its lower end lies
         Field2<float2> facing;  // which way its length runs
         float4 bodies[kMost];   // half its length and its breadth, how high it is, how much it makes (1: as much as it weighs)
@@ -40,26 +68,12 @@ struct Way : IDataTexel {
 
     static float3 placeAt(Params p, float s, int b) { return p.place.at(float2(max(s, 0.0), float(b))); }
 
-    // The moment from which on the way is one: the film's start, or the last time that the thing was put elsewhere at once.
-    static float begun(Params p, float now, float back, int b, float reach) {
-        const float step = p.place.step.x;
-        const int last = int(ceil(now / step)), first = max(int((now - back) / step), 0);
-        const float most = min(20.0 * sqrt(kG * reach), 100.0) * step;  // further in one step no such thing goes
-        float3 here = p.place.sample(int2(last, b));
-        for (int i = last; i > first && i > last - 4096; --i) {
-            const float3 before = p.place.sample(int2(i - 1, b));
-            if (length(here.xy - before.xy) > most) return min(float(i) * step, now);
-            here = before;
-        }
-        return 0.0;
-    }
-
     static float4 eval(Params p, uint2 xy, uint2 extent, uint seed) {
         const int row = int(xy.y), b = row / (2 * kScales), scale = (row / 2) % kScales, below = row & 1;
         const float4 body = p.bodies[b];
         if (body.w <= 0.0) return 0.0;
         const float now = p.seconds, reach = max(max(body.x, body.y), 0.01);
-        const float from = begun(p, now, 180.0, b, reach);
+        const float from = p.begun.Load(int3(b, 0, 0)).x;
         // Before that it came along as it went then.
         const float step = p.place.step.x;
         const float3 first = placeAt(p, from, b);

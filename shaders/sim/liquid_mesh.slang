@@ -152,7 +152,13 @@ void readIn(uint slot, uint li) {
     for (uint i = li; i < 729; i += 256) if (shapeAt(slot, int3(i % 9, i / 9 % 9, i / 81)) < 0) InterlockedOr(gIn[i >> 5], 1u << (i & 31));
     GroupMemoryBarrierWithGroupSync();
 }
-int quadsAt(int3 c) {
+bool drawnAt(uint slot, int3 c) {  // a part of a sea ends where the sea's own sheet goes on
+    if (G.seas == 0) return true;
+    const int3 n = (place(bricks(0)[slot]) * 8 + c) >> 1;
+    return all(n.xy >= int2(G.seen0[0], G.seen0[1])) && all(n.xy < int2(G.seen1[0], G.seen1[1])) && n.z >= G.box0[2];
+}
+int quadsAt(uint slot, int3 c) {
+    if (!drawnAt(slot, c)) return 0;
     const bool me = isIn(c);
     int n = 0;
     for (int a = 0; a < 3; a++) { int3 e = c; e[a]++; n += isIn(e) != me ? 1 : 0; }
@@ -172,7 +178,7 @@ void lqCount(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_Gr
         int in_ = 0;
         for (int i = 0; i < 8; i++) in_ += isIn(c + corner(i)) ? 1 : 0;
         if (in_ != 0 && in_ != 8) InterlockedOr(gMask[in8(c) >> 5], 1u << (in8(c) & 31));
-        const int q = quadsAt(c);
+        const int q = quadsAt(slot, c);
         if (q != 0) InterlockedAdd(gQuads, uint(q));
     }
     GroupMemoryBarrierWithGroupSync();
@@ -297,7 +303,7 @@ void lqSides(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_Gr
     const uint slot = inRows(gid.xy);
     if (slot >= G.flows) return;
     readIn(slot, li);
-    for (int half = 0; half < 2; half++) gOf[li + 256 * half] = quadsAt(int3(l) + int3(0, 0, 4 * half));
+    for (int half = 0; half < 2; half++) gOf[li + 256 * half] = quadsAt(slot, int3(l) + int3(0, 0, 4 * half));
     GroupMemoryBarrierWithGroupSync();
     for (uint w = 1; w < 512; w *= 2) {  // of each its own and all before it
         uint got[2];
@@ -310,10 +316,11 @@ void lqSides(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_Gr
         const int a = j % 3;
         const int3 c = int3(l) + int3(0, 0, 4 * (j / 3));
         const bool me = isIn(c);
+        if (!drawnAt(slot, c)) continue;
         int3 e = c;
         e[a]++;
         if (isIn(e) == me) continue;
-        uint at_ = counts()[slot * 4 + 1] + gOf[in8(c)] - quadsAt(c);
+        uint at_ = counts()[slot * 4 + 1] + gOf[in8(c)] - quadsAt(slot, c);
         for (int i = 0; i < a; i++) { int3 o = c; o[i]++; at_ += isIn(o) != me ? 1 : 0; }
         uint q[4];
         for (int i = 0; i < 4; i++) {

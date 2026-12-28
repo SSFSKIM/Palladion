@@ -24,6 +24,7 @@ struct Point { V3 x, n, v; };
 /// round of the solve would add. share and turns: what one unit of the solve's pushes does to these, as light as it is. own: from its shape's space to
 /// the scene, from its middle. rest: what the solve says where the surface about it lies.
 struct Afloat { V3 at, v, w, dv, dw; float share, rest, turns[9], own[9]; V3 mid; };
+struct Wave { float kx, ky, turns, chop, re, im; uint lot; };  // of a sea: by metres; radians a second; how much further to and fro than up; how high
 struct Skin { V3 x, n; uint whose; };  // of its skin, in its shape's space: a place, and outwards, as long as it is large
 
 struct Scene {
@@ -67,10 +68,12 @@ struct Scene {
     uint* turns;                     // how many of these, as a dispatch wants it
     // What each step is given.
     Pose* poses;
+    float* sea;                      // of an open sea about it: how its columns stand, see `Sea`
     // What never changes.
     Shape* shapes;
     float* grids;
     Skin* skin;
+    Wave* waves;
     uint* out;
     int org0[3], org1[3];            // the region's first brick, in its two halves
     uint dims[36];                   // of each level how many bricks along each axis
@@ -91,7 +94,19 @@ struct Scene {
     V3 low, high;                    // what goes beyond these is let go
     uint floatN, floating, skinN;    // things that it moves; a bit for each shape that is one; the places on their skins
     uint which[32];                  // of each shape, the which of them it is
-    uint none;
+    // Where it is a part of an open sea (liquid_sea.slang): cells from box0 to before box1 are worked out, those beside and beneath are the sea's.
+    uint seas;                       // 0: it lies in vessels
+    int box0[3], box1[3];
+    int seen0[2], seen1[2];          // of these the ones that are drawn
+    int seaOrg[2];                   // the first column, by twos of cells
+    uint seaWide[2];
+    uint waveN, ring, ringLow;       // waves; cells at the sides and at the bottom that are the sea's as every step ends
+    float stands, seaDeep, reachDown; // how high the sea stands at rest; how deep it is; and how deep what is asked of it goes
+    float ease, easeLow, back;       // how wide its rim is, metres, at the sides and at the bottom; how fast what is there becomes the sea's, one by seconds
+    float amount[12], seconds[12];   // of each lot of waves
+    float drift[2];                  // how far it has gone as a whole, metres
+    float driftBy[2];                // and how fast
+    float none;
 };
 struct Push {
     Scene* scene;
@@ -423,3 +438,53 @@ bool ropes() { return G.drag > G.h; }
 static const uint kEdges = 64, kFaces = 256, kSoFar = 448;
 int3 along(int a) { int3 e = 0; e[a] = 1; return e; }
 float workAt(uint slot, uint from, int3 c) { const uint s = beside4(slot, c); return s < G.flows ? G.work[s * 512 + from + in4(c)] : 0; }
+
+// ---- An open sea about it (liquid_sea.slang) --------------------------------------------------------------------------------
+static const uint kDepths = 8;  // at which each column says what the sea does there
+/// Of the sea at a place: how far above its surface it is, along what is steepest; how fast it goes there; how much higher than at rest the water stands that
+/// presses there.
+struct Sea { float far; float3 v; float up; };
+bool beyond(int3 c) { return G.seas != 0 && (any(c.xy < int2(G.box0[0], G.box0[1])) || any(c.xy >= int2(G.box1[0], G.box1[1])) || c.z < G.box0[2]); }
+bool beyondAt(uint g, int3 n) { return beyond(g == 3 || g == 5 ? n >> 1 : n); }  // of a surface's or a cell's place
+float* columnOf(int2 i) {
+    const int2 e = clamp(i, 0, int2(G.seaWide[0], G.seaWide[1]) - 1);
+    return G.sea + 5 * kDepths * (uint(e.x) + G.seaWide[0] * uint(e.y));
+}
+Sea seaAt(float3 x) {
+    const float2 q = x.xy / (2 * G.h) - float2(G.seaOrg[0], G.seaOrg[1]), f = q - floor(q);
+    const int2 i0 = int2(floor(q));
+    float top[4];
+    Sea s;
+    s.v = 0, s.up = 0;
+    for (int i = 0; i < 4; i++) {
+        float* c = columnOf(i0 + int2(i & 1, i >> 1));
+        const float w = ((i & 1) != 0 ? f.x : 1 - f.x) * ((i >> 1) != 0 ? f.y : 1 - f.y);
+        top[i] = c[0];
+        uint j = 0;
+        while (j + 2 < kDepths && x.z < c[5 * (j + 1)]) j++;
+        float* a = c + 5 * j; float* b = a + 5;
+        const float t = saturate((a[0] - x.z) / max(a[0] - b[0], 1e-9));
+        s.v += w * lerp(float3(a[1], a[2], a[3]), float3(b[1], b[2], b[3]), t), s.up += w * lerp(a[4], b[4], t);
+    }
+    const float2 lean = float2(lerp(top[1] - top[0], top[3] - top[2], f.y), lerp(top[2] - top[0], top[3] - top[1], f.x)) / (2 * G.h);
+    s.far = (x.z - lerp(lerp(top[0], top[1], f.x), lerp(top[2], top[3], f.x), f.y)) / sqrt(1 + dot(lean, lean));
+    return s;
+}
+/// How much a place of its rim is the sea's: 1 at its outside and in what every step leaves to the sea, 0 where the rim begins.
+float rimAt(float3 x) {
+    const float2 lo = (x.xy / G.h - float2(G.box0[0], G.box0[1])) - G.ring, hi = (float2(G.box1[0], G.box1[1]) - x.xy / G.h) - G.ring;
+    const float side = min(min(lo.x, lo.y), min(hi.x, hi.y)) * G.h, low = (x.z / G.h - float(G.box0[2]) - G.ringLow) * G.h;
+    return saturate(max(1 - side / G.ease, 1 - low / G.easeLow));
+}
+/// What part of the way to the sea's a place of the rim goes in a step.
+float easedAt(float3 x) { const float w = rimAt(x); return w >= 1 ? 1 : 1 - exp(-G.dt * G.back * w * w); }
+/// The pressure that the sea has at a place, as `atSurface` counts it.
+float seaPress(Sea s) { return G.dt / G.h * G.gravity * (G.stands + s.up - G.middle); }
+/// Of the pressure beyond the box what isn't the sea's own: what is pressed inside dies away outside, by the square of how far it is and more, as there is
+/// nothing there to press against but water without an end and a surface above it. Across a face along `a`.
+float yields(int a) {
+    const float far = a == 2 ? G.stands / G.h - G.box0[2] : .5 * (G.box1[a] - G.box0[a]), b = 2.5 / max(far, 1);
+    return b / (1 + b);
+}
+/// The pressure of a cell beyond, `x`, next to one inside, `y`, that has p.
+float pressBeyond(float p, float3 x, float3 y, int a) { return seaPress(seaAt(x)) + (1 - yields(a)) * (p - seaPress(seaAt(y))); }
