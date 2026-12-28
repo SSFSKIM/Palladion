@@ -540,8 +540,7 @@ TEST_F(CopiesOnTheGpu, SmallOnesAreDrawnByCoarserListsOfTheirMesh) {
   check({.rows = 20000, .wide = 60, .width = 640, .height = 360, .steps = 1, .margin = 24, .dispatch_ns = 100'000, .coarser = true});
   check({.rows = 20000, .wide = 120, .coarser = true, .hard = true});
   check({.rows = 20000, .wide = 60, .coarser = true, .sees = .25f});
-  check({.rows = 20000, .wide = 250, .coarser = true});
-  check({.rows = 20000, .wide = 500, .coarser = true});
+  check({.rows = 4000, .wide = 9, .width = 960, .height = 540, .coarser = true, .hard = true});
   for (const std::size_t n : drawn_by) EXPECT_GT(n, 3u) << drawn_by[0] << " " << drawn_by[1] << " " << drawn_by[2] << " " << drawn_by[3];
   check({.rows = 20000, .wide = 600, .thins = true, .coarser = true});  // some of those drawn larger
 }
