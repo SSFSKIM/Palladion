@@ -25,7 +25,7 @@ constexpr uint32_t kWarm = 3;      // laps that aren't read
 constexpr L kCeilingNs = 150'000'000;  // the hard ceiling on a dispatch by its price, as decided for the pull request with the prices
 
 // {"fixed": NS, "units": NS, "edged_tiles": NS, ...}, a flat object of numbers.
-graph::Cost read_prices(const std::string& path, graph::Cost cost) {
+std::pair<graph::Cost, graph::Cost::Fs> read_prices(const std::string& path, graph::Cost cost) {
   std::ifstream in(path);
   std::stringstream all;
   all << in.rdbuf();
@@ -39,7 +39,7 @@ graph::Cost read_prices(const std::string& path, graph::Cost cost) {
   };
   cost.fixed = of("fixed"), cost.unit = of("units");
   for (auto& n : cost.counts) n.price = of(n.name);
-  return cost;
+  return {cost, of("ids")};
 }
 
 struct Out {
@@ -64,11 +64,12 @@ int run(int argc, char** argv) {
   if (m.cpu) m.pause = std::chrono::milliseconds(20);
   const uint32_t warm = m.cpu ? 0 : kWarm;
   Out out{std::ofstream(argv[2], std::ios::app), m.device->facts().adapter};
-  m.price(mode == "engine" ? read_prices(prices, m.mac()) : m.mac());
+  const auto [cost, ids] = mode == "engine" ? read_prices(prices, m.mac()) : std::pair{m.mac(), m.row().ids};
+  m.price(cost, ids);
   const graph::Cost row = m.mac();
   {
     std::ostringstream o;
-    o << "\"mode\":\"" << mode << "\",\"kind\":\"prices\",\"prices\":{\"fixed\":" << double(row.fixed.value()) / 1e6 << ",\"units\":" << double(row.unit.value()) / 1e6;
+    o << "\"mode\":\"" << mode << "\",\"kind\":\"prices\",\"prices\":{\"fixed\":" << double(row.fixed.value()) / 1e6 << ",\"units\":" << double(row.unit.value()) / 1e6 << ",\"ids\":" << double(ids.value()) / 1e6;
     for (const auto& n : row.counts) o << ",\"" << n.name << "\":" << double(n.price.value()) / 1e6;
     out.line(o.str() + "}", "\"laps\":" + std::to_string(laps));
   }

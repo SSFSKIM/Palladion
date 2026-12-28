@@ -26,7 +26,7 @@
 #include "video_frames.h"
 
 namespace palladion::render::coverage2d {
-void probe_cost(gpu::DeviceClass c, const graph::Cost& cost);  // node_cost.cpp
+void probe_cost(gpu::DeviceClass c, const graph::Cost& cost, graph::Cost::Fs ids);  // node_cost.cpp
 }
 
 namespace palladion::render::coverage2d::probe {
@@ -58,6 +58,7 @@ struct Scene {
   test::Frame frame;
   test::Size size;
   regions::ResourceFn resources;
+  bool ids = false;  // the form that writes the picture of ids too
 };
 inline regions::ResourceFn nothing() {
   return [](const ir::Hash&) { return std::span<const uint8_t>{}; };
@@ -110,8 +111,13 @@ inline test::Frame layers(const Layers& m) {
 }
 
 // "FILE.pldn@FRAME" (1080p and 4K), "stack:KIND", "heap:DEPTHxPOINTSxTILES[:held]", or
-// "layers:ENTRIES,EDGED,COMPLEX,BATCHES,HELD[,WIDTH,HEIGHT[,DENSE]]". `small`: a dry run's pictures.
+// "layers:ENTRIES,EDGED,COMPLEX,BATCHES,HELD[,WIDTH,HEIGHT[,DENSE]]"; any with "+ids" behind it. `small`: a dry run's pictures.
 inline std::vector<Scene> scenes_of(const std::string& what, bool small) {
+  if (what.ends_with("+ids")) {
+    auto out = scenes_of(what.substr(0, what.size() - 4), small);
+    for (Scene& s : out) s.name += "+ids", s.ids = true;
+    return out;
+  }
   if (const auto at = what.find(".pldn@"); at != std::string::npos) {
     const auto from = what.rfind('/') + 1;
     testing::Video video(from ? what.substr(0, from - 1) : ".", what.substr(from, at - from));
@@ -161,14 +167,15 @@ struct Machine {
   }
   How kept() const { return awake ? How::Awake : How::Plain; }
   // The Mac's row on whatever device this is, so that a dry run goes the same way.
-  graph::Cost mac() const {
+  CostRow row() const {
     for (const CostRow& r : cost_rows())
-      if (r.device_class == gpu::DeviceClass::AppleTile) return r.compose;
+      if (r.device_class == gpu::DeviceClass::AppleTile) return r;
     throw std::logic_error("no row");
   }
+  graph::Cost mac() const { return row().compose; }
   // From here on; the registry and the pipelines are made anew.
-  void price(const graph::Cost& cost) {
-    probe_cost(gpu::DeviceClass::AppleTile, cost), probe_cost(device->deviceClass(), cost);
+  void price(const graph::Cost& cost, graph::Cost::Fs ids) {
+    probe_cost(gpu::DeviceClass::AppleTile, cost, ids), probe_cost(device->deviceClass(), cost, ids);
     std::string why;
     registry = test::registry(test::records());
     pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why);
@@ -190,9 +197,10 @@ struct Drawn {
   const StepData* step = nullptr;
   test::AxisWork axis;
   L tiles = 0, edged = 0;  // units of the axis: the records, then the edged half; the rest are complex
+  bool ids = false;
 
   Drawn(Machine& machine, const Scene& s)
-      : m(machine), node(*m.device, m.registry, s.frame, s.resources, s.size, 1, {}, nullptr, m.pipelines, false, LightSteps::Cpu, &*m.resident) {
+      : m(machine), node(*m.device, m.registry, s.frame, s.resources, s.size, 1, {}, nullptr, m.pipelines, s.ids, LightSteps::Cpu, &*m.resident), ids(s.ids) {
     if (!node.error.empty()) throw std::runtime_error(s.name + ": " + node.error);
     step = node.data->build(node.d->overlay.at(0)->hash, *node.context);
     if (!step || !step->error.empty()) throw std::runtime_error(s.name + ": the overlay could not be drawn");
@@ -269,7 +277,7 @@ struct Drawn {
   }
   // What units begin to end hold, a chunk's.
   std::string holds(L begin, L end) const {
-    std::string o = "{\"units\":" + std::to_string(end - begin);
+    std::string o = "{\"units\":" + std::to_string(end - begin) + ",\"ids\":" + std::to_string(ids ? end - begin : 0);
     for (const auto& [name, of] : axis.of) {
       L n = 0;
       const bool depth = name == kEdgedDepth || name == kComplexDepth;

@@ -52,9 +52,9 @@ std::span<const CostRow> cost_rows() {
   return rows;
 }
 // THROWAWAY: the price of a class from here on, before any registry is made.
-void probe_cost(gpu::DeviceClass c, const graph::Cost& cost) {
+void probe_cost(gpu::DeviceClass c, const graph::Cost& cost, graph::Cost::Fs ids) {
   for (const CostRow& r : cost_rows())
-    if (r.device_class == c) const_cast<CostRow&>(r).compose = cost;
+    if (r.device_class == c) const_cast<CostRow&>(r).compose = cost, const_cast<CostRow&>(r).ids = ids;
 }
 
 }  // namespace palladion::render::coverage2d

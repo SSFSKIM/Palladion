@@ -49,6 +49,7 @@ MADE=(layers:1,0,0,1,0 layers:1,0,0,1,0,3840,2160                               
       layers:2,0,2,1,0,1920,1080,1 layers:2,0,2,1,0,3840,2160 layers:2,0,2,1,0,3840,2160,1   # one dense tile beside many sparse ones, and without it
       layers:16,0,2,1,0 layers:16,0,16,1,0                                             # masks
       layers:33,1,0,1,1 layers:33,1,0,1,3 layers:33,1,0,1,8 layers:34,0,2,8,3)         # levels
+IDS=(layers:1,0,0,1,0+ids layers:1,0,0,1,0,3840,2160+ids layers:9,1,0,1,0+ids layers:34,0,2,8,0+ids)  # the form that writes ids, beside its twins above
 DEEP=(); HELD=()  # one tile alone, so one walk and no throughput
 for n in 125 250 500 1000 2000 4000; do DEEP+=("layers:$n,0,2,8,0,16,16"); HELD+=("layers:$n,0,2,8,2,16,16"); done
 
@@ -62,13 +63,13 @@ trial)  # once after the build, beside other jobs: every mode under validation, 
   rm -rf "$D/trial" "$D/tried"; mkdir -p "$D/trial"; T=$D/trial/prices.part E=$D/trial/engine.part
   tool first "$T" - stack:0 heap:1000x3x1
   tool deep "$T" - "${DEEP[0]}" "${HELD[0]}"
-  tool chunks "$T" - layers:2,0,2,1,0,640,360 layers:9,1,0,1,0,640,360 layers:33,1,0,1,3,640,360
+  tool chunks "$T" - layers:2,0,2,1,0,640,360 layers:9,1,0,1,0,640,360 layers:33,1,0,1,3,640,360 layers:9,1,0,1,0,640,360+ids
   tools/env python3 $FIT check $LAPS "$T"
   tools/env python3 $FIT fit "$D/trial/prices.json" "$D/trial/report.txt" "$T"
-  tool engine "$E" "$D/trial/prices.json" heap:1000x3x1 layers:33,1,0,1,3,640,360
+  tool engine "$E" "$D/trial/prices.json" heap:1000x3x1 layers:33,1,0,1,3,640,360 layers:9,1,0,1,0,640,360+ids
   tools/env python3 $FIT check $LAPS "$E"
   tools/env python3 $FIT judge "$D/trial/prices.json" "$D/trial/report.txt" "$E"; cp "$D/commit" "$D/tried"; echo "trial: every mode ran under validation";;
-times) placed; cmp -s "$D/tried" "$D/commit" || die "run the trial first (try)"; [[ -e $D/build.out && ! -e $D/prices.out ]] || die "queue the build first, and the times once"; line_up prices 30 --alone; line_up engine 20 --alone;;
+times) placed; cmp -s "$D/tried" "$D/commit" || die "run the trial first (try)"; [[ -e $D/build.out && ! -e $D/prices.out ]] || die "queue the build first, and the times once"; line_up prices 35 --alone; line_up engine 20 --alone;;
 build)
   placed; rm -f "$D/built"
   tools/env bash -c 'cmake --preset release > /dev/null && nice cmake --build --preset release --target pld-n5-chunk-times -- -j 6' > "$D/build.log" 2>&1 || die "not built: $(tail -5 "$D/build.log")"
@@ -79,14 +80,14 @@ prices)
   tool first "$T" - stack:0 stack:1 stack:2 stack:3 heap:1000x3x1
   tool deep "$T" - "${DEEP[@]}"
   tool deep "$T" - "${HELD[@]}"
-  tool chunks "$T" - $(scenes) "${MADE[@]}"
+  tool chunks "$T" - $(scenes) "${MADE[@]}" "${IDS[@]}" "$D/packages/illustration.pldn@90+ids"
   tools/env python3 $FIT check $LAPS "$T"
   tools/env python3 $FIT fit "$D/prices.json" "$D/report.txt" "$T"
   mv "$T" "$D/prices.jsonl"; echo "prices: whole";;
 engine)
   timed; [[ -s $D/prices.jsonl && -s $D/prices.json ]] || die "the prices are not there"
   rm -f "$D"/engine.{part,jsonl}; T=$D/engine.part
-  tool engine "$T" "$D/prices.json" $(scenes) stack:0 stack:1 stack:2 stack:3 heap:1000x3x1 layers:33,1,0,1,0,3840,2160 layers:34,0,2,8,0,3840,2160
+  tool engine "$T" "$D/prices.json" $(scenes) stack:0 stack:1 stack:2 stack:3 heap:1000x3x1 layers:33,1,0,1,0,3840,2160 layers:34,0,2,8,0,3840,2160 "$D/packages/illustration.pldn@90+ids"
   tools/env python3 $FIT check $LAPS "$T"
   tools/env python3 $FIT judge "$D/prices.json" "$D/report.txt" "$T"
   mv "$T" "$D/engine.jsonl"; echo "engine: whole";;

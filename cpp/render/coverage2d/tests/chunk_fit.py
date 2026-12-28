@@ -11,7 +11,7 @@ where that is more than three of its standard errors; else the scenes don't sepa
 """
 import json, statistics as st, sys
 
-KEYS = "fixed units edged_tiles edged_entries edged_payload edged_depth complex_tiles complex_entries complex_masks complex_depth level_entries".split()
+KEYS = "fixed units ids edged_tiles edged_entries edged_payload edged_depth complex_tiles complex_entries complex_masks complex_depth level_entries".split()
 BOUND, CEILING, REAL = 8e6, 150e6, 75e6  # ns: the cut's bound; the ceiling on a price; and on the real time behind it
 FULL = 1e6
 
