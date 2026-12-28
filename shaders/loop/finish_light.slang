@@ -274,7 +274,7 @@ float layerPart(uint2 at) {
     const OverlayRec none = unpackOverlay(uint4(0u));
     StoredPlaces stored;
     const Mean mean = stepMean(solidView(), at, none, stored, false);
-    const float2 bright = Under(stored, none, mean.p, false, (LineSpot)0, (LineSpot)0).most();
+    const float2 bright = Under(stored, none, mean.p, (LinedHere)0).most();
     const float behind = max(through(on), 0.0) * (bright.x + bright.y);
     return own > 0.0 ? own / (own + behind) : 0.0;
 }
