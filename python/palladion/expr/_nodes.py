@@ -180,7 +180,7 @@ def lift(v):
 def f64(x):
     e = lift(x)
     if e.type != Type.F64:
-        raise TypeError(f"{e!r} is a boolean; arithmetic needs a number (use where())")
+        raise TypeError(f"{e!r} is a condition, not a number: both of two is `a & b`, either `a | b`, not one `~a`, and a number by it `where(a, 1, 0)`")
     return e
 
 

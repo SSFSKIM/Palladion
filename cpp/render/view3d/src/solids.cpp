@@ -34,7 +34,7 @@ struct SolidsPush {  // shutter.slang's, with SOLIDS
   Address spans = 0, tiles = 0, asked = 0, reader = 0, queue = 0, solid = 0, veil = 0;
 };
 static_assert(sizeof(SolidsPush) == regions::shaders::push::shutter_solids::g::size && sizeof(SolidsPush) <= gpu::kPushBytes);
-struct SolidTile { float least, most, farthest; U veiled; float lean; };
+struct SolidTile { float least, most, farthest; U veiled; float lean, jump; };
 constexpr Address kPixels = Address(kSolidTile) * kSolidTile, kAskedBytes = 12, kSolidBytes = 32, kVeilBytes = 16;  // SolidAsked, SolidPixel, VeilPixel
 constexpr U kRoomAt = 12;  // of the flags, from there on for how many tiles there is room
 // A view's surfaces, behind the GivenRefs.

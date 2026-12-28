@@ -1,0 +1,59 @@
+{
+  "approval": {"at": "2026-12-26T05:35:46Z", "blob": "sha256:aaa6e849b92c10f23a600a7e7b823bb5052485f798549d1efce21a6255b6c09f", "by": "policy:speech-auto"},
+  "blob": "sha256:aaa6e849b92c10f23a600a7e7b823bb5052485f798549d1efce21a6255b6c09f",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4521984600, "sample_rate": 24000, "samples": 153809},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-26527d38e2a7d3d59247b733e9dc66e1",
+    "cost": {"amount": "47", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:45Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:e2c9c84c9f8f67cd62be5289d7a1571da563e2de0a08831f34dc94430c141bd1",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "4MbRMviFQ8LbvpYuvyI1", "request-id": "mFGwmSPrxfaZjJFuMf9v"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "He was a year from showing that light is an electric wave, and had just met the first sign that it is not only a wave.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:e2c9c84c9f8f67cd62be5289d7a1571da563e2de0a08831f34dc94430c141bd1",
+  "size": 307662,
+  "speech": {
+    "alignment_blob": "sha256:77065a77eff586dfc9eeef04aa24f1ed28b85761f6b42b7192e409e0a915fdc8",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 106545600, "w": "He"},
+      {"c0": 3, "c1": 6, "t0": 139003200, "t1": 213091200, "w": "was"},
+      {"c0": 7, "c1": 8, "t0": 245548800, "t1": 270244800, "w": "a"},
+      {"c0": 9, "c1": 13, "t0": 319636800, "t1": 483336000, "w": "year"},
+      {"c0": 14, "c1": 18, "t0": 524260800, "t1": 622339200, "w": "from"},
+      {"c0": 19, "c1": 26, "t0": 671731200, "t1": 876355200, "w": "showing"},
+      {"c0": 27, "c1": 31, "t0": 909518400, "t1": 991368000, "w": "that"},
+      {"c0": 32, "c1": 37, "t0": 1040054400, "t1": 1212220800, "w": "light"},
+      {"c0": 38, "c1": 40, "t0": 1245384000, "t1": 1311004800, "w": "is"},
+      {"c0": 41, "c1": 43, "t0": 1334995200, "t1": 1375920000, "w": "an"},
+      {"c0": 44, "c1": 52, "t0": 1409083200, "t1": 1687795200, "w": "electric"},
+      {"c0": 53, "c1": 58, "t0": 1736481600, "t1": 2015193600, "w": "wave,"},
+      {"c0": 59, "c1": 62, "t0": 2130206400, "t1": 2219817600, "w": "and"},
+      {"c0": 63, "c1": 66, "t0": 2260742400, "t1": 2318601600, "w": "had"},
+      {"c0": 67, "c1": 71, "t0": 2359526400, "t1": 2498529600, "w": "just"},
+      {"c0": 72, "c1": 75, "t0": 2539454400, "t1": 2662228800, "w": "met"},
+      {"c0": 76, "c1": 79, "t0": 2686924800, "t1": 2736316800, "w": "the"},
+      {"c0": 80, "c1": 85, "t0": 2785003200, "t1": 2973398400, "w": "first"},
+      {"c0": 86, "c1": 90, "t0": 3006561600, "t1": 3244348800, "w": "sign"},
+      {"c0": 91, "c1": 95, "t0": 3301502400, "t1": 3424276800, "w": "that"},
+      {"c0": 96, "c1": 98, "t0": 3456734400, "t1": 3497659200, "w": "it"},
+      {"c0": 99, "c1": 101, "t0": 3530822400, "t1": 3587976000, "w": "is"},
+      {"c0": 102, "c1": 105, "t0": 3628900800, "t1": 3719217600, "w": "not"},
+      {"c0": 106, "c1": 110, "t0": 3760142400, "t1": 3899145600, "w": "only"},
+      {"c0": 111, "c1": 112, "t0": 3940070400, "t1": 3957004800, "w": "a"},
+      {"c0": 113, "c1": 118, "t0": 3997929600, "t1": 4309099200, "w": "wave."}
+    ]
+  },
+  "tier": "final"
+}

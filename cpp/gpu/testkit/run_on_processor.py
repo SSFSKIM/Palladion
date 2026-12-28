@@ -28,8 +28,6 @@ THREADS = 4  # the driver's, for each case
 # Cases that fail here and pass on cards, by a regular expression over their names, and why. Dying is never known.
 KNOWN = {
     r"ShutterGpu\.(WiresThatCrossThePictureLeaveNoComb|WhatAppearsDoesNotGrowOutOfAPoint|AFenceKeepsItsBars|WhatComesOutFromUnderAThingIsNotThatThing)/Given": "a store of more than the 2 GB that the driver gives as one",
-    r"ShutterGpu\.WhatComesOutFromBehindAPaneLeavesItsColour/Given": "a bound that was taken on cards",
-    r"ShutterCodesGpu\.AreTheSamplesOfThePassesTheyReplace/": "two kernels round apart by more than one code",
     r"FormulaPlaceGpu\.BothEvaluatorsAnswerWithTheFormulasPlaceAndSlopes": "the driver's own arcsine",
 }
 

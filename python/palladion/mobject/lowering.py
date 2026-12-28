@@ -11,6 +11,7 @@ value toward their targets.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import NamedTuple
 
 import numpy as np
@@ -25,7 +26,7 @@ from .form import DEEP, LEANED, TILTED, TURNED, UNEVEN, Form, about_out, around,
 from .frame import add, affine_vector, hand, is_live, matmul3, mul, own_linear
 from .values import fold, is_expr
 from palladion.core import FROM_CURRENT
-from .membership import in_hand, owner_of
+from .membership import HELD, in_hand, owner_of
 
 _TOL = 1e-12
 
@@ -345,8 +346,8 @@ def _placement_changes(v, node, r_of) -> list[Change]:
         at, (short, own, above) = _turn_at(m, r_of), _turn_short(node, m, _local(m, read), r_of, chain, read)
     if read is not None:
         _on_plane("`.animate`", v._real, node, m.A, m.b, at, call=_baked_call(v), captured=captured)
-    if own is None:
-        return short  # a move, or a size, that is itself however the node stands
+    if own is None:  # a move, or a size, that is itself however the node stands
+        return [replace(c, scene=at) for c in short] if HELD[0] else short  # which a thing in a hand asks (`rig.together`)
     return Form(node, at, short, own=own, above=above, plane=m.plane, captured=captured, chain=chain).changes()
 
 

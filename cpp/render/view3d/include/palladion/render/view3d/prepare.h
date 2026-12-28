@@ -104,7 +104,12 @@ struct AroundLight {
 // what the surfaces send on, for who darkens nothing (ir::OpenLight).
 struct GlintLight {
   float overhead[4], horizon[4], ground[4], fill[4], sent[4], along[3][4];
+  struct Picture {  // a sky's that is one (pictures.h, sky): SkyPicture there
+    std::uint64_t image, sampler;  // handles, which lit_step::put writes
+    float color[4], turn[3][4];
+  } picture;
 };
+static_assert(sizeof(GlintLight) == 208);
 static_assert(sizeof(AroundLight) == 128);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
@@ -210,6 +215,8 @@ inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
 /// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
 bool lit_apart(const scene::Scene3&);
+/// Whether a picture is its sky that polished things mirror.
+bool mirrors_picture(const scene::Scene3&);
 /// Whether a surface has something over it or its gloss drawn out; and whether one has the latter.
 bool has_layers(const scene::Scene3&);
 bool drawn_out(const scene::Scene3&);
@@ -295,6 +302,9 @@ struct ViewPart {
 std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                      std::span<const ViewPart> views);
 
+// Of a cut moving through a surface: where its edge runs on the surface (moved.slang).
+std::vector<std::uint32_t> prepare_rims(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, ViewPart);
+
 // The poses of a frame described at two instants (scene/moments.h), for one view in the middle of its shutter: where a draw
 // has what that view shows of it, at instants evenly spaced over the shutter from its opening to its close, the middle among
 // them. Between two neighbours the rows go straight. A draw that turns, or whose camera does, has as many as keep each step
@@ -354,6 +364,7 @@ using Pictured = std::function<CardRead(std::uint32_t card, std::uint32_t step)>
 // Whether a card's drawing has anything that its paths don't: a gradient, an image or another paint, a soft edge, a blend
 // mode, or a group that shows as one.
 bool only_as_picture(std::span<const scene::Draw2>, std::span<const scene::DrawGroup>);
+bool card_as_picture(const scene::Card&);
 // `kept`: for each of the scene's runs, kKeptPlaces and kKeptLooks; none: neither of any.
 PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&,
                           std::shared_ptr<const DrawList> list = nullptr, const Pictured& = {}, std::span<const std::uint8_t> kept = {});

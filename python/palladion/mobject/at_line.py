@@ -41,7 +41,8 @@ _MEMBER_ITEMS = {"__setitem__", "__delitem__"}
 _SIZES = {"width", "height", "depth", "set_width", "set_height", "set_depth", "rescale_to_fit", "scale_to_fit_width",
           "scale_to_fit_height", "scale_to_fit_depth", "match_dim_size", "match_width", "match_height", "match_depth",
           "replace", "surround", "set"}
-_NO_EDITS = {"copy", "split", "length_over_dim", "point_from_proportion", "proportion_from_point"}  # which change nothing
+_NO_EDITS = {"copy", "split", "length_over_dim", "point_from_proportion", "proportion_from_point",  # which change nothing,
+             "attach_to", "detach"}  # or something else, by a line of their own (`rig.attached`)
 _READS = ("_", "get_", "has_", "is_", "throw_")
 IN_PLACE = {"__iadd__", "__isub__", "__imul__", "__itruediv__", "__ifloordiv__", "__imod__", "__ipow__"}
 _INSTALLED: weakref.WeakSet = weakref.WeakSet()  # the classes `install` has been through
@@ -264,6 +265,9 @@ def item_of(fn, args, kwargs):
             made = h._list_item(name, args)
         elif isinstance(h, CameraFrame) and callable(getattr(type(cut := h.animate(run_time=0)), name, None)):
             made = getattr(cut, name)(*args, **kwargs)
+        elif isinstance(h, Mobject) and name in ("attach_to", "detach"):
+            raise NotImplementedError(f"Do({name}) would have {h!r} go along with something, or not, inside a play, which begins only between plays: write "
+                                      f"`x.{name}(...)` on a line of its own, and what is to go on after it in the next play")
         elif isinstance(h, Mobject) and name == "cut_by":
             from .cuts import line
 
@@ -620,6 +624,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion.animation.follows import Follows, From
     from palladion.core.nodes import ReadTarget
     from palladion.core.properties import PLACING
+    from palladion.mobject import membership
     from palladion.paint.node import Part, alike, parts_below
     from palladion.tex.changing import ChangeDecimalToValue
     from palladion.tex.numbers import DecimalNumber
@@ -627,6 +632,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion.timeline.presence import _subtree
     from palladion.timeline.view import replace_reads
 
+    from .animate import NODE_ONLY
     from .inside import placed, reading
     from .spin import lie_flat
 
@@ -696,12 +702,18 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
             setattr(x, name, args[0])
         else:
             getattr(x.always if always else x, name)(*args, **kwargs)
+    # What a figure draws goes by values of its own, which each copy has again: placed as a whole, it is its own node that goes by the value.
+    figures = [x for x in families[0] if getattr(x, "_SAYS_ITS_SHAPE", False)] if name in NODE_ONLY else []
+    drawn = {id(m) for x in figures for m in x.get_family()} - {*map(id, figures)}
     for a, b in zip(*families[1:], strict=True) if holders else ():
         if a.node is not None:
             _hold_points(a, b, h, name)
     pairs, seen = [], set()
     for real, a, b in zip(*inside, strict=True):
-        if real.node is None:
+        if real.node is None or id(real) in drawn:
+            continue
+        if any(real is x for x in figures):
+            pairs.append((real, real.node, a.node, b.node))
             continue
         trees = [_subtree(x.node) for x in (real, a, b)]
         if len({len(t) for t in trees}) > 1:
@@ -759,7 +771,9 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
                                           else v for i, v in enumerate(value)), had) for owner, real, prop, value, had in sets]
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
-    item._unknown, item._unplaced = unknown, kept
+    item._unknown, item._unplaced, item._figures = unknown, kept, figures
+    if membership.HELD[0]:
+        item._held = {id(m.node): so for m in families[0] if m.node is not None and (so := membership.lies_in_hand(m)) is not None}
     if holders:
         in_it = {id(m): reading(n, maps, lambda n: ours.get(id(n), n)) for now_, there in zip(families[2], inside[2], strict=True)
                  if now_.node is not None for m, n in zip(_subtree(now_.node), _subtree(there.node), strict=True)}
@@ -1102,7 +1116,10 @@ def _updaters(name: str):
 
 def _attached(h, other=None):
     from palladion.animation.attach import attached
+    from palladion.rig.attached import by_hands
 
+    if by_hands(h, other):
+        raise NotImplementedError("attach_to and detach of what hands have to do with, or of a part of a figure, hold from a line of the script on: write `x.attach_to(...)` on a line of its own")
     return attached(h, other)
 
 

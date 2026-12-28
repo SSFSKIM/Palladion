@@ -295,10 +295,10 @@ std::string slurp(const std::string& path) {
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-// How long a child may take that the watchdog must end: its bound on this executor, and 40 s to start and to end.
-std::chrono::seconds stallChildLimit() {
-    return (testkit::executor() == "lavapipe" ? detail::kProcessorStallBound : detail::kStallBound) + std::chrono::seconds(40);
-}
+// A child that the watchdog must end has a GPU's bound on the CPU driver too, and may take what a stall is given on a host that
+// starves it (watchdog.h), and 40 s to start and to end.
+const std::vector<std::string> kStallChild = {"PALLADION_MARKS=1", "PALLADION_GPU_PROCESSOR_STALL_S=" + std::to_string(detail::kStallBound.count())};
+constexpr std::chrono::seconds kStallChildLimit = detail::kStarvedBoundFactor * detail::kStallBound + std::chrono::seconds(40);
 
 TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
     if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
@@ -306,10 +306,10 @@ TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
         GTEST_SKIP() << "the guard mode's bound is ten times as long";
     const std::string log = scratchDir() + "/watchdog-child.log";
     const auto t0 = Clock::now();
-    const int status = runChild("Child.LoseCompletionSignal", "lose", log, stallChildLimit(), {"PALLADION_MARKS=1"});
+    const int status = runChild("Child.LoseCompletionSignal", "lose", log, kStallChildLimit, kStallChild);
     const double seconds = std::chrono::duration<double>(Clock::now() - t0).count();
     const std::string out = slurp(log);
-    ASSERT_NE(status, -1) << "the watchdog did not end the child within its bound and 40 s\n" << out;
+    ASSERT_NE(status, -1) << "the watchdog did not end the child within what a starved stall is given and 40 s\n" << out;
     EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << "\n" << out;
     EXPECT_NE(out.find("watchdog"), std::string::npos) << out;
     EXPECT_GE(seconds, 19.0);
@@ -327,7 +327,7 @@ TEST(Hooks, AStallEndsAtItsBoundWhetherOrNotTheDriverGivesTheMarks) {
     if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
     if (testkit::executor() != "lavapipe") GTEST_SKIP() << "a stall is made on the CPU driver alone";
     const std::string log = scratchDir() + "/marks-child.log";
-    const int status = runChild("Child.StallsInADispatch", "stall", log, stallChildLimit(), {"PALLADION_MARKS=1"});
+    const int status = runChild("Child.StallsInADispatch", "stall", log, kStallChildLimit, kStallChild);
     const std::string out = slurp(log);
     EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << "\n" << out;
     const size_t marks = std::min(out.find("] marks: not read within 2 s"),
@@ -833,6 +833,9 @@ TEST(PipelineCache, WhatProcessesKeptTheNextTakes) {
         std::vector<std::string> env{"PALLADION_GPU_CACHE_DIR=" + (in.empty() ? dir : in), "PALLADION_GPU_MANY_FROM=" + std::to_string(from),
                                      "PALLADION_GPU_MANY_TO=" + std::to_string(to)};
         if (!other.empty()) env.push_back("PALLADION_GPU_OTHER_DIR=" + other);
+        // The driver keeps a store of its own on the disk, and a process begins with the dictionary that it finds there: then no two
+        // have different ones. Without it each draws its own.
+        env.push_back("__GL_SHADER_DISK_CACHE=0");
         const int status = runChild("Child.MakeManyPipelines", "many", log, std::chrono::seconds(300), env);
         const std::string out = slurp(log);
         EXPECT_TRUE(status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) << out;
@@ -918,10 +921,12 @@ TEST(PipelineCache, KeptByAnOpenDeviceAndMadeAnewWhereAFileIsDamaged) {
     made(*first);
     if (!testkit::pipelineCacheStats(*first).initialReported)
         GTEST_SKIP() << testkit::executor() << ": its cache is written only at the close";
+    // The pipelines'. Beside them lies the driver's dictionary where it has one by now: from this process's earlier cases, or from its own
+    // store on the disk.
     const auto files = [&] {
         std::map<fs::path, std::string> out;
         for (const auto& e : fs::recursive_directory_iterator(dir))
-            if (e.is_regular_file()) out[e.path()] = slurp(e.path().string());
+            if (e.is_regular_file() && e.path().extension() != ".seed") out[e.path()] = slurp(e.path().string());
         return out;
     };
     const auto whole = files();

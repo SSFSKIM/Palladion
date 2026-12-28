@@ -96,8 +96,8 @@ ALERT = {"back": 5 * D, "neck": 14 * D, "head": -8 * D, "tail": 24 * D}
 CROUCH = {"hips": {"shift": (-.35, -.55)}, "back": -7 * D, "neck": -26 * D, "head": 18 * D, "tail": 10 * D}
 act = P.Succession(
     P.AnimationGroup(P.Walk(f, by=9.6, mood=["trot", "natural"]), P.Act(f, {.5: f.rest, 2.6: NOSE})),
-    P.Act(f, {.45: SNIFF, .75: f.pose(SNIFF) | {"neck": -40 * D}, 1.0: SNIFF, 1.6: f.pose(SNIFF) | {"neck": -42 * D, "head": 8 * D}}),
-    P.Act(f, {.16: f.rest | f.pose(ALERT)}), P.Wait(.5),
+    P.Act(f, {.45: SNIFF, .75: f.pose(SNIFF) | {"neck": -40 * D}, 1.0: SNIFF, 1.6: f.pose(SNIFF) | {"neck": -42 * D, "head": 8 * D}}), P.Wait(.55),
+    P.Act(f, {.16: f.rest | f.pose(ALERT)}), P.Wait(1.1),
     P.Act(f, {.38: f.rest | f.pose(CROUCH)}))
 scene.play(act, fall)
 scene.play(P.Walk(f, by=38, mood="gallop"), P.Act(f, {.3: f.rest}), look.animate(run_time=3.4).set_value(26))

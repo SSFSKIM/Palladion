@@ -408,8 +408,9 @@ struct Checker {
     } else {
       if (ball && !zero_bits(l.angular_size())) fail(at(".angular_size"), other);
       if (!(l.angular_size() >= 0) || !std::isfinite(l.angular_size())) fail(at(".angular_size"), "not finite and at least 0");
-      if (!zero_bits(l.width())) fail(at(".width"), other);
-      if (!zero_bits(l.height())) fail(at(".height"), other);
+      const bool window = !ball && l.width() >= float(kLeastWindow) && l.width() <= float(kMostWindow) && l.height() >= float(kLeastWindow) && l.height() <= float(kMostWindow);
+      if (!window && !zero_bits(l.width())) fail(at(".width"), other);
+      if (!window && !zero_bits(l.height())) fail(at(".height"), other);
       if (l.two_sided()) fail(at(".two_sided"), other);
     }
     Within<LampValue> w;

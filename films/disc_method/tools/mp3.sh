@@ -1,0 +1,3 @@
+# in the sound folder on the build machine: raw recordings as MP3 at an even level, for a listener
+mkdir -p back/raw; rm -f back/raw/*; cd sounds/rec
+for n in "$@"; do L=$(ffmpeg -hide_banner -i $n.wav -af loudnorm=print_format=json -f null - 2>&1 | grep '"input_i"' | tr -dc '0-9.-'); g=$(../../bin/py -c "print(min(-24-float('$L'),30))"); echo "$n $L gain $g"; ffmpeg -v error -y -i $n.wav -af "volume=${g}dB,alimiter=limit=0.9:level=false" -b:a 192k ../../back/raw/$n.mp3; ffmpeg -v error -y -i $n.wav -af "aformat=channel_layouts=mono" -lavfi "showspectrumpic=s=1000x220:legend=1:mode=combined:scale=log:stop=5000:drange=80" ../../back/sp_$n.png; done

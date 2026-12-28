@@ -172,6 +172,7 @@ std::string preset_name(const W::RenderSettings* s) {
   return s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
 }
 bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
+bool blurred_unasked(const W::RenderSettings* s) { return finished(s) && !all_light(s) && !(s && (s->shutter_steps() || s->shutter_angle())); }
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
 render::traced::Enough all_light(const W::RenderSettings* s) { return s ? render::traced::Enough{s->light_grain(), s->light_samples()} : render::traced::Enough{}; }
@@ -412,8 +413,11 @@ void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, 
 }
 
 void tell_looks(const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
-  if (f.wears.empty() || !by_the_loop || loop_draws_materials()) return;
-  d.add(ir::code("SHADER_LOOKS_NOT_DRAWN"), f.wears + ", which this device does not run on a surface yet: it has one plain colour here");
+  if (!by_the_loop) return;
+  if (!f.wears.empty() && !loop_draws_materials())
+    d.add(ir::code("SHADER_LOOKS_NOT_DRAWN"), f.wears + ", which this device does not run on a surface yet: it has one plain colour here");
+  if (!f.bends.empty() && !loop_bends_light())
+    d.add(ir::code("CLEAR_SOLIDS_NOT_BENT"), f.bends + ", and this device doesn't follow light through it yet: what lies behind it is seen unbent here, as through a thin film");
 }
 
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
@@ -775,7 +779,7 @@ JobReply build_job(const JobRequest& q) {
   o.threads = r.threads();
   o.blob_root = q.roots.blobs, o.kept_light = &kept_sent_light();
   std::vector<std::pair<std::string, double>> stage_seconds;
-  o.stage_seconds = &stage_seconds;
+  o.stage_seconds = &stage_seconds, o.drawn_here = r.drawn_here();
   std::vector<BakeState> bakes;
   o.bakes = &bakes;
   const detail::HangReport hang(q.hung);
@@ -935,7 +939,7 @@ JobReply render_job(const JobRequest& q) {
   tell_shadows(q, known_facts(*pkg), by == Painter::Loop, d), tell_looks(known_facts(*pkg), by == Painter::Loop, d);
   // What the scene has and these frames don't show: a host that draws it makes other ones.
   std::string undrawn;
-  for (const char* const code : {"LAMP_SHADOWS_NOT_DRAWN", "SHADER_LOOKS_NOT_DRAWN"})
+  for (const char* const code : {"LAMP_SHADOWS_NOT_DRAWN", "SHADER_LOOKS_NOT_DRAWN", "CLEAR_SOLIDS_NOT_BENT"})
     if (std::ranges::any_of(d.items(), [&](const ir::Diagnostic& i) { return i.code->code == std::string_view(code); }))
       undrawn += (undrawn.empty() ? "\"" : ", \"") + std::string(code) + "\"";
   write(out / "frames.json", "{\n  \"format\": \"palladion.raw-frames/0\",\n  \"layout\": \"rgba8\",\n  \"width\": " +
@@ -1705,7 +1709,10 @@ JobReply blobs_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
-void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
+void register_k9_jobs(JobRegistry& registry) {
+  register_jobs(registry);
+  detail::keep_answers();  // the daemon's alone: a test's builds ask the compiler
+}
 
 }  // namespace
 

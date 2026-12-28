@@ -131,7 +131,8 @@ class Lamp(Dot):
       headlight, a torch. `soft`, from 0 to 1, is the share of the cone over which it falls off to its rim, .2 unless stated. Without
       a `radius` it is .05 large.
     - `P.Lamp(direction=(-.8, -.5, .6))` is far away on that side, as the sun is; `angular_size` is how wide it looks, in
-      radians, .53 degrees unless stated.
+      radians, .53 degrees unless stated; `angular_size=(17 * P.DEGREES, 25 * P.DEGREES)` is a window far away, as wide and high,
+      whose shape is seen in what is polished.
     - `P.Lamp(candle, front=1.5)` lights drawings alone, `front` before the picture; at `reach` from it its light is half as
       strong (None: as strong everywhere).
 
@@ -315,7 +316,7 @@ class Lamp(Dot):
     diffuse = _word("diffuse", "How much of its light falls on the matte part of solids: 1 what there is, 0 none, a tracker.")
     only = _word("only", "The solids that it lights, over the whole film, all that is in them too; None: every one.")
     exclude = _word("exclude", "The solids that it doesn't light, over the whole film; None.")
-    angular_size = _word("angular_size", "How wide a lamp far away looks, in radians, over the whole film.")
+    angular_size = _word("angular_size", "How wide a lamp far away looks, in radians, over the whole film; (wide, high) of a window.")
     casts_shadows = _word("casts_shadows", "Whether what it lights casts shadows, over the whole film: yes unless it says not to, or was put in place by "
                                            "`mirror_in`.")
 
@@ -543,7 +544,9 @@ class Lamp(Dot):
             raise FilmHolds(f"a lamp's {name} holds for the whole film: say {name}= where it is made")
         if name == "angular_size" and value is not None:
             value = fold(value)
-            if is_expr(value) or isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= math.pi:
+            if isinstance(value, (tuple, list)):
+                value = N.window_size(value, "P.Lamp")
+            elif is_expr(value) or isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= math.pi:
                 raise ValueError(f"angular_size={value!r}: how wide the lamp looks, a number in radians, `2 * P.DEGREES`")
         if name == "casts_shadows" and value is not None and not isinstance(value, (bool, np.bool_)):
             raise ValueError(f"casts_shadows={value!r}: whether what the lamp lights casts shadows, True or False")

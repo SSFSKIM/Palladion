@@ -226,6 +226,8 @@ class SolidControls(Controls):
         self.drawings |= held
         if held:
             self.pairs["hands"] = self.hands
+        self.grounds: frozenset = frozenset()  # those of its own places that go with no bone, as where it takes its food from the ground
+        self.never: Mapping[str, str] = {}  # words that others of its body have and that mean nothing on this one, each with what it says to that
         self.sees = sees  # whether it has eyes and a head to look with
         self.aloft = aloft  # what is answered to who seats one that never lands
         self.heads = tuple(heads)  # the places that go with its head, which that puts on things
@@ -252,7 +254,14 @@ class SolidControls(Controls):
         return (name,) if name in BODY or name in self.limbs or name in self.rests or name.split(" ")[-1] in ("shoulder", "elbow", "knee") or name in self.own else self._none(name)
 
     def _none(self, name):
+        if name in self.never:
+            raise KeyError(f"a pose of this figure can't speak of {name!r}: {self.never[name]}")
         raise KeyError(f"a pose of this figure can't speak of {name!r}: {_near(name, (*self.names(), *self.own))}")
+
+    @property
+    def has_face(self) -> bool:
+        """Whether a control moves something of its face: words of its own may be of its body, and tears run down one that is still."""
+        return self.has is None or bool(self.has - self.words - {"tearsLeft", "tearsRight"})
 
     def lacks(self, name: str, shape: str | None = None) -> bool:
         """Whether nothing of a word shows on this figure: of a face control, or of a feature's shape."""
@@ -277,9 +286,13 @@ class SolidControls(Controls):
         if name in self.words:
             if self.lacks(name) and not (isinstance(v, (int, float)) and v == 0):
                 self._nothing(repr(name))
-        elif self.has is not None and not self.has - self.words:
-            part = name.split(" ")[-1].rstrip("s") + "s"
-            if name == "face" and v or name in _FACE or name in SIDED or v != "rest" and (name == "mouth" or part in ("eyes", "brows")):
+        elif not self.has_face:
+            part = name if name == "mouth" else name.split(" ")[-1].rstrip("s") + "s"
+            if part in ("eyes", "brows", "mouth"):
+                asks = v != "rest" and not any(n != "rest" and n in self.shapes[part] and not self.lacks(part, n) for n in ([v] if isinstance(v, str) else v if isinstance(v, Mapping) else ()))  # a shape of tears shows
+            else:
+                asks = name == "face" and v or (name in _FACE or name in SIDED) and self.lacks(name)
+            if asks:
                 warnings.warn_explicit(f"this figure has no face that acts, and nothing shows of {name!r}: it speaks by its head, its body and its own words", UserWarning, *call_site(), registry=_SAID)
         elif name in _FACE or name in SIDED:
             if self.lacks(name):
@@ -413,7 +426,7 @@ class SolidControls(Controls):
         part = v.get("with", "mouth" if "mouth" in self.heads or not self.heads else self.heads[0] if len(self.heads) == 1 else None)
         if part not in self.heads:
             raise ValueError(f"head: what of it is put there is said `with` one of its places, {', '.join(self.heads) or 'and the card of this figure has none on its head ([places])'}" + (f", not {part!r}" if part else ""))
-        if isinstance(v["at"], str):
+        if isinstance(v["at"], str) and v["at"] not in self.grounds:
             raise ValueError(f"head: it goes to a thing of the scene or to a point, not to {v['at']!r}, a place of its own; have the hand come to the head: {{\"right hand\": {{\"at\": {part!r}}}}}")
         return {(n, (*w, part) if w[0] == "on" else w): x for (n, w), x in self._put("head", v["at"], v.get("by"), number).items()}
 

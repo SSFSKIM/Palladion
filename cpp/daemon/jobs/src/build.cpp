@@ -881,7 +881,7 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   std::optional<ir::PackageBuild> build = timed("from_wire", [&] { return ir::PackageBuild::from_wire(wire, d); });
   if (!build) return std::nullopt;
   if (!timed("validate", [&] { return ir::validate_stage(*build, d); })) return std::nullopt;
-  detail::ShaderStage shaders(*build);  // compiled beside the stages below, which read nothing of it but for the light
+  detail::ShaderStage shaders(*build, options.drawn_here);  // compiled beside the stages below, which read nothing of it but for the light
   if (!timed("typeset", [&] { return typeset_stage(*build, d, options.blob_root); })) return std::nullopt;
   if (!timed("glyph", [&] { return glyph_stage(*build, d); })) return std::nullopt;
   if (!timed("solve", [&] { return ir::solve_stage(*build, d); })) return std::nullopt;

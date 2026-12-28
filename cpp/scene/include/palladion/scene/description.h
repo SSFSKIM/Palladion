@@ -731,6 +731,10 @@ struct Draw3 {
   Hash skin{};
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;
+  /// A generated cap: the cutter whose motion carries it, even where its mesh is flattened to hide it in favour
+  /// of another section. Derived from the cutters and bodies of the scene, never from a package or snapshot.
+  struct Cap { std::uint32_t cutter, body; };
+  std::optional<Cap> cap_on{};
   std::optional<Clear> clear;  // no FrameSnapshot holds one
   std::uint32_t entity = 0;
 };
@@ -894,6 +898,13 @@ struct Cloud {
   /// they reach, so that the cells it is worked out in stay where they are.
   bool ages = false;
   std::array<float, 3> low{}, high{};
+  /// Boxes that hold its balls with what they reach, where those are many: who asks in which part of a picture it shows goes by
+  /// them. None: by the balls. They follow from the rest, and no hash has them.
+  struct Box {
+    std::array<float, 3> low, high;
+    bool operator==(const Box&) const = default;
+  };
+  std::vector<Box> boxes;
   Hash hash;  // cloud_hash's
   /// How far heads stand out from the balls' common surface, and that from the balls where they run into each other, in lumps: a
   /// head, its half and its quarter come to .95 where all three are at their highest.
@@ -1008,8 +1019,10 @@ using ir::Within;
 struct Lamp {
   schema::LightKind kind = schema::LightKind::Directional;
   float angular_size = float(ir::kSunAngularSize);  // a Directional's; else zero, as a field that is another kind's always is
-  float width = 0, height = 0;
+  float width = 0, height = 0;  // a Rectangle's, or how wide and high a window far away looks, in radians
   bool two_sided = false, casts_shadows = true;
+  /// A Directional lamp that is no disc.
+  bool window() const { return kind == schema::LightKind::Directional && width > 0; }
   Within<LampValue> value;
   std::vector<std::uint32_t> stands_in{};  // a Ball's: the numbers of the draws that are not in its light's way, ascending
   std::uint32_t named = 0;  // 1 + its place among the scene's lamps where a painted surface names it (ShaderCall::lamps), else 0
@@ -1060,6 +1073,9 @@ struct Scene3 {
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
   std::vector<Cutter> cutters;  // the scene's, in node order: all of them in every frame that has a draw
+  // Derived from the geometry by cuts::Faced, never in the package. A pair of views cannot show these cuts.
+  enum class CutSteps : std::uint8_t { None, Transient, Layered, Deforming, Unbounded };
+  CutSteps cut_steps = CutSteps::None;
   /// Which lamps have to do with a thing, where not every one of them lights every thing and is in the way of none but by its
   /// shape (snapshot.fbs Tier1Section.draw_lamps): the rows, and for each draw and then each card 0, all the lamps, or 1 + its
   /// row. Both empty in any other frame.

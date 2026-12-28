@@ -3695,6 +3695,12 @@ SentLight::Between SentLight::between(const FrameGrid& grid, std::int64_t time) 
   return {one, next, share};
 }
 
+bool SceneEvaluator::Impl::sent_changes(std::int64_t from, std::int64_t to) const {
+  if (!sent || from == to) return false;
+  const auto a = sent->between(grid, grid.frame_start(grid.frame_at(from))), b = sent->between(grid, to);  // the first step is later than the opening
+  return a.one != b.one || a.next != b.next || a.share != b.share;
+}
+
 std::shared_ptr<const SentLight> held_sent_light(const ir::Container& package, std::string& error) {
   const auto* baked = package.package()->baked();
   const S::SentLight* s = baked ? baked->sent_light() : nullptr;

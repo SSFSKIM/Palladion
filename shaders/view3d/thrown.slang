@@ -140,6 +140,11 @@ void csThrow(uint3 t : SV_DispatchThreadID) {
         }
         const float3 a[4] = { b[0] * wide, b[1] * wide, x / float(parts), y / float(parts) };
         [ForceUnroll] for (uint d = 0; d < 4u; ++d) { const float3 side = a[d] - way * dot(a[d], way); c[d].p = d < 2u ? float3(0.0) : a[d], c[d].d = side * (d < 2u ? 1.0 : -1.0) / far; }
+        if (far > 1e4) {  // a window far away (cpp/render/light, kFarOff), from where a single doesn't hold a place on the solid: it sets out near by, as a sun's
+            const float back = 4.0 * pair.radius;
+            from = target - way * back;
+            [ForceUnroll] for (uint d = 0; d < 4u; ++d) c[d].p = d < 2u ? a[d] : -c[d].d * back;
+        }
     }
     if (!any(flux > 0.0)) return;
     Held in = { kNone };

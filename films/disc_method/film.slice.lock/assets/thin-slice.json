@@ -1,0 +1,53 @@
+{
+  "approval": {"at": "2026-12-26T19:19:17Z", "blob": "sha256:47bcd80af48f2dd6d600785ff619a362d3d32b7d41be0c32b5923ace5d79690b", "by": "policy:speech-auto"},
+  "blob": "sha256:47bcd80af48f2dd6d600785ff619a362d3d32b7d41be0c32b5923ace5d79690b",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4128759600, "sample_rate": 24000, "samples": 140434},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-8906caaf9f66495a8654c0dae4d67c06",
+    "cost": {"amount": "39", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:19:17Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:0af7c8cd5182b1b2fa223ab9be39a0a134e693b73bfaa94df441a51e0d456241",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "bq6o59lvOdm4GCmAHYoK", "request-id": "CzqlbWYhnoSGuuyJAIku"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "So don't measure the pot. Measure a slice of it, so thin that the width hardly has time to change.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:0af7c8cd5182b1b2fa223ab9be39a0a134e693b73bfaa94df441a51e0d456241",
+  "size": 280912,
+  "speech": {
+    "alignment_blob": "sha256:de44a71df73c2a7bc4cfa6741fbbdb97f0280d0e157736f6f69ad740a14483d7",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 115012800, "w": "So"},
+      {"c0": 3, "c1": 8, "t0": 155937600, "t1": 278712000, "w": "don't"},
+      {"c0": 9, "c1": 16, "t0": 303408000, "t1": 491803200, "w": "measure"},
+      {"c0": 17, "c1": 20, "t0": 515793600, "t1": 565185600, "w": "the"},
+      {"c0": 21, "c1": 25, "t0": 598348800, "t1": 827668800, "w": "pot."},
+      {"c0": 26, "c1": 33, "t0": 1270080000, "t1": 1507161600, "w": "Measure"},
+      {"c0": 34, "c1": 35, "t0": 1531857600, "t1": 1548086400, "w": "a"},
+      {"c0": 36, "c1": 41, "t0": 1589011200, "t1": 1810569600, "w": "slice"},
+      {"c0": 42, "c1": 44, "t0": 1835265600, "t1": 1876190400, "w": "of"},
+      {"c0": 45, "c1": 48, "t0": 1917115200, "t1": 2006726400, "w": "it,"},
+      {"c0": 49, "c1": 51, "t0": 2178892800, "t1": 2285438400, "w": "so"},
+      {"c0": 52, "c1": 56, "t0": 2334830400, "t1": 2482300800, "w": "thin"},
+      {"c0": 57, "c1": 61, "t0": 2530987200, "t1": 2613542400, "w": "that"},
+      {"c0": 62, "c1": 65, "t0": 2637532800, "t1": 2686924800, "w": "the"},
+      {"c0": 66, "c1": 71, "t0": 2727849600, "t1": 2891548800, "w": "width"},
+      {"c0": 72, "c1": 78, "t0": 2940940800, "t1": 3154032000, "w": "hardly"},
+      {"c0": 79, "c1": 82, "t0": 3186489600, "t1": 3268339200, "w": "has"},
+      {"c0": 83, "c1": 87, "t0": 3309264000, "t1": 3465201600, "w": "time"},
+      {"c0": 88, "c1": 90, "t0": 3489897600, "t1": 3530822400, "w": "to"},
+      {"c0": 91, "c1": 98, "t0": 3580214400, "t1": 3899145600, "w": "change."}
+    ]
+  },
+  "tier": "final"
+}
