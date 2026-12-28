@@ -70,6 +70,22 @@ TEST(Casters, AreTheLitDrawsThatCastByTheirIndex) {
   EXPECT_FALSE(Casters::of(frame({ink, none}), 1));
 }
 
+// A key view keeps of a clear solid what its faces send back, as an opacity, and what holds it as it is finds the same in the way.
+TEST(Casters, AClearSolidIsInTheWayOfLightFromAllRoundByWhatItsFacesSendBack) {
+  auto glass = draw(1, {at(0)});
+  glass.translucent = true, glass.clear = scene::Clear{.ior = 1.5f}, glass.material.base_color = {1, 1, 1, 1};
+  auto faint = glass, air = glass;
+  faint.material.base_color[3] = .05f, air.clear->ior = 1;
+  for (const auto& [w, veil] : {std::pair{glass, true}, {faint, false}, {air, false}}) {
+    EXPECT_TRUE(Casters::blocks(w));
+    EXPECT_EQ(Casters::veils(w), veil);
+    EXPECT_EQ(bool(Casters::of(frame({w}), 1, kMoments, {.veils = true})), veil);
+    auto kept = w;
+    kept.material.base_color[3] = scene::clear_takes(w), kept.clear.reset();
+    EXPECT_EQ(Casters::blocks(kept), veil);
+  }
+}
+
 TEST(Casters, WhatMovesIsThereOncePerPlaceItTakes) {
   std::vector<scene::Mat4> moving, stepping;
   for (U s = 0; s < 8; ++s) moving.push_back(at(float(s))), stepping.push_back(at(s < 5 ? 0.f : 1.f));
