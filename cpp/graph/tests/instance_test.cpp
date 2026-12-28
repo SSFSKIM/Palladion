@@ -3602,7 +3602,10 @@ TEST(MemoryOrder, WideTablesLastOnlyUntilTheirDraw) {
       for (int k = 0; k < 5; ++k) {
         std::vector<Input> tables{Input::of(b.add("t.rec.make", {Value::u32(rows++)}))};
         if (pair && k == 2) tables.push_back(Input::of(b.add("t.rec.make", {Value::u32(rows++)})));
-        layers.push_back(Input::of(b.add("t.rec.draw", {}, {{Input::of(fill)}, tables})));
+        // When there's also a separate judged picture per draw, delaying the tables behind every
+        // ready pass would simply make all five pictures live side by side instead.
+        const NodeRef picture = pair ? b.add("t.pool", seed(k + 1), {{Input::of(fill)}}) : fill;
+        layers.push_back(Input::of(b.add("t.rec.draw", {}, {{Input::of(picture)}, tables})));
       }
       const NodeRef picture = b.add("t.stack", {}, {layers});
       b.picture(picture);
@@ -3637,6 +3640,16 @@ TEST(MemoryOrder, WideTablesLastOnlyUntilTheirDraw) {
       // The device packs by barrier step, not by pass: a draw's report is a separate step and gives
       // the next table its predecessor's space, with a little room for alignment and unequal sizes.
       EXPECT_LT(u.reservation.scratch, (pair ? 129ull : 65ull) << 20) << in.instance->print();
+
+      if (pair) {
+        int live_pictures = 0;
+        for (const auto& label : u.labels.passes) {
+          if (label.starts_with("t.pool#") && label.ends_with(".consume")) ++live_pictures;
+          if (label.starts_with("t.rec.draw#") && label.ends_with(".main")) --live_pictures;
+          ASSERT_LE(live_pictures, 1) << in.instance->print();
+        }
+        EXPECT_EQ(live_pictures, 0);
+      }
 
       // With carry enabled, a refusal of the third draw keeps only the first two tables and draws.
       // A write delayed past the second verdict must run again, not be read as if already accepted.

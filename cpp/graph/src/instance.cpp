@@ -3521,7 +3521,15 @@ class Build {
           if (large_slot[s] && I_.works[work_of_pass[j]].fragment->abreast) large[work_of_pass[j]].insert(s);
         }
       }
-      if (starts_large.size() < 2) large.clear();
+      // Give the opening writes the same precedence as the judged passes, not lower: otherwise
+      // independent pictures that a reader also needs would all be made ahead of the first write.
+      // Within that class program order lets the reader and its dependants run (the device packs by
+      // barrier step, not by pass). There is no new edge: a reader may need several products at once.
+      if (starts_large.size() > 1) {
+        for (std::size_t i : starts_large) late[i] = 1;
+      } else {
+        large.clear();
+      }
       abreast = set_abreast(u, a, work_of_pass, large, succ, indeg);
       // A pass's place in program order, where works abreast stand at the first one's: the first pass of each, then the
       // second of each.
@@ -3551,11 +3559,6 @@ class Build {
           late[i] = 2 * late[i] + !fold;
         }
       }
-      // Open a large slot only when no other eligible pass is ready. This also lets a consumer's
-      // dependants run after its last read: the GPU packs by barrier step, not by pass. A preference,
-      // not an edge: a reader may need several at once. Keep the usual order where there is only one.
-      if (starts_large.size() > 1)
-        for (std::size_t i : starts_large) late[i] = 4;  // after both verdict classes and their Step folds
       const auto encoder = [&](std::size_t i) -> int { return int(encoder_kind(prog[i].decl)); };
       const bool apple = cls_ == gpu::DeviceClass::AppleTile;
       // A judged work, once started, finishes writing its judged readbacks before another judged work's pass is taken,
