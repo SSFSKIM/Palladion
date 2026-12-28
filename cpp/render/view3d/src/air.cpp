@@ -622,7 +622,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
     }
   if (a.nothing = a.list.empty(); a.nothing) a.list.push_back(0);  // a pass has to write something
   a.walked = U(a.list.size());
-  const bool shared = step && served(d, of, step - 1).step == step;  // the middle of several has one of them before it
+  const bool shared = a.shared = step && served(d, of, step - 1).step == step;  // the middle of several has one of them before it
   for (U y = 0; y < down && !a.nothing; ++y)
     for (U x = 0; x < a.across; ++x) {
       if (walked[std::size_t(y) * a.across + x]) continue;
@@ -657,7 +657,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
   }
   const Across way(own, e, relative(*marks.front().of, d.scene3->origin, read, step), 1);
   a.middle = middle_of(marks, d, own, read);
-  if (by.slabs > 1) {
+  {
     Slabs all{.deep = own.perspective, .least = least_of(of)};
     bool inside = false;
     for (const Marks& one : marks) {
@@ -732,7 +732,9 @@ std::vector<BodyArea> body_areas(const scene::FrameDescription& d, const AirPict
 U air_look(const scene::FrameDescription& d, const schema::PresetSettingsT& s) {
   if (!d.scene3->develops()) return 0;
   const auto look = ir::shown_by(s.view_transform, d.scene3->air_look);
-  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0);
+  const float much = std::clamp(d.scene3->air_exposure, 0x1p-24F, 65504.F);
+  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0) +
+         (much == 1 ? 0 : U(std::bit_cast<std::uint16_t>(_Float16(much))) << 16);
 }
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
@@ -777,7 +779,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
     const BodyArea& a = bodies[i];
     const auto word = [](U v) { return std::bit_cast<float>(v); };
     put_layer({{a.near, a.octaves(), a.far}, 5u | (a.covers ? 1u << 8 : 0u) | (a.domain == schema::RadiometricDomain::DisplayReferred ? 1u << 9 : 0u),
-               1.f / float(a.divide), word(i), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
+               1.f / float(a.divide), word(i | a.walked << 12), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
     for (std::size_t t = 0; t < a.shows.size(); ++t)
       if (a.shows[t]) bits[words * t + i / 32] |= 1u << (i % 32);
   }

@@ -356,7 +356,7 @@ void write_surfaces(PreparedView& p, const scene::Scene3& s, std::span<const uin
   for (size_t r = 0; r < s.runs.size(); ++r) {
     const scene::Run3& run = *s.runs[r].run;
     const uint8_t have = kept.empty() ? 0 : kept[r];
-    if (!(have & kKeptPlaces)) p.runs[r].places = p.step_places, p.step_places += uint32_t(run.draws.size()), steps = std::max(steps, run.steps);
+    if (!(have & kKeptPlaces)) p.runs[r].places = p.step_places, p.step_places += uint32_t(run.draws.size()), steps = std::max(steps, run.places);
     if (!(have & kKeptLooks)) p.runs[r].looks = looks, looks += uint32_t(run.draws.size());
   }
   p.places.resize(size_t(steps) * p.step_places), p.looks.resize(looks);

@@ -39,7 +39,7 @@ Spot spotAt(ShadowFrame* f, LightPlace p) {
     Spot o = {};
     o.at = p.at, o.flat = o.normal = normalOf(p.normal);
     const float3 large = max(abs(p.at), abs(f->camera.origin));
-    o.off = kBits * max(large.x, max(large.y, large.z));
+    o.off = kPlaceBits * max(large.x, max(large.y, large.z));
     const bool wide = gPlaced.group == 0u && any(p.sides != 0u);
     o.lift = o.normal * ((wide ? 0.0 : asfloat(p.clear)) + o.off);
     o.both = true;
