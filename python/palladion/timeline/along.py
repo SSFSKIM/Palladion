@@ -11,7 +11,7 @@ from palladion.animation.attach import FIRST, from_the_start, goes_by_itself
 from palladion.mobject.membership import reachable
 
 from . import led
-from .holding import after
+from .holding import after, in_space
 from .animation import TRANSFORM
 from .lens import _operands
 from .members import each, swaps
@@ -26,7 +26,7 @@ class _Held:
     at: object  # how that stood last: three rows of a matrix, or None where that is not known
     up: dict  # id of each of `what` -> how what draws it stood last (`_up`)
     its: list  # what was named to go along with, as handles that draw; `to` is the first
-    turn: tuple | None = None  # (a leaf that changes the shape of `to`, the middle of that before, what draws it after)
+    turn: tuple | None = None  # (a leaf that changes the shape of `to`, the middle of that before, what draws it after, whether that had a depth)
 
 
 class Along:
@@ -187,10 +187,10 @@ class Along:
             now, was = self.where(h.to), h.at
             turned = h.turn is not None and any(leaf is h.turn[0] for leaf in unit)
             if turned:  # it goes the way of the change, whatever that did besides to what draws it
-                (leaf, first, its), h.turn = h.turn, None
+                (leaf, first, its, deep), h.turn = h.turn, None
                 alone = not any(ids & self._chain(h.to) for x, ids in zip(unit, moved, strict=True) if x is not leaf)
                 then = self._middle(its) if alone and first is not None and now is not None else None
-                was = None if then is None else np.c_[now[:, :3], now[:, 3] - [*(then - first), 0.0]]
+                was = None if then is None else np.c_[now[:, :3], now[:, 3] - (then - first) * (1, 1, deep or self._deep(its))]
             h.at, chain = now, self._chain(h.to)
             for ids in took:
                 ids.update(id(x) for x in h.what if chain & ids)
@@ -278,7 +278,7 @@ class Along:
             then = next(t for (o, _), t in zip(held, got, strict=True) if o is h)
             if id(h.to) in ids:  # another shape
                 went = come = [x for x in h.its if id(x) in ids]
-                h.turn = leaf, self._middle(went), come
+                h.turn = leaf, self._middle(went), come, False
             if then.now is not h.to:
                 by = next(x for x in self._leaves if x.item is then.by_what)
                 change = next(c for c in changes if c.item is then.by_what and c.instead(h.to) is not None)
@@ -288,7 +288,7 @@ class Along:
                 else:
                     target = change.instead(h.to)
                     went, come = [next(s for s, t in change.went if t is target)], each(target)
-                h.turn = by, self._middle(went, itself=True), come
+                h.turn = by, self._middle(went, itself=True), come, self._deep(went)
                 h.to, h.at = then.now, self.where(then.now)
             h.its = then.its
 
@@ -318,11 +318,17 @@ class Along:
         return True if order._least_after((one, "start"), (other, "end"), 1) and order._least_after(
             (other, "start"), (one, "end"), 1) else None
 
+    def _deep(self, handles: list) -> bool:
+        """Whether the depth of one of `handles` is seen (`holding.in_space`)."""
+        return in_space(self.state.state(x).node for h in handles for x in _draws(h) if self.state.state(x).node is not None)
+
     def _middle(self, handles: list, itself: bool = False):
-        """The middle of the box of `handles` in the plane; None where that is not known here. `itself`: of what gives its place
+        """The middle of the box of `handles`; None where that is not known here. `itself`: of what gives its place
         away, as it stood."""
+        from palladion import expr as X
         from palladion.ir.diagnostics import DiagnosticError
         from palladion.mobject.plain_reads import Off
+        from palladion.mobject.values import fold, is_expr
 
         ends = []
         for h in handles:
@@ -334,7 +340,12 @@ class Along:
                 else:
                     its = self.state.answer(h, "get_corner") or h
                 with Off():
-                    ends.append([its.get_corner(d)[:2] for d in ((-1., -1., 0.), (1., 1., 0.))])
+                    got = [x for d in ((-1., -1., -1.), (1., 1., 1.)) for x in its.get_corner(d)]
+                if any(map(is_expr, got)):  # by a value, whose number the script may have
+                    got = list(map(fold, self.state.resolve_controls(tuple(map(X.lift, got)))))
+                if any(map(is_expr, got)):
+                    return None
+                ends.append([got[:3], got[3:]])
             except DiagnosticError:
                 return None
         got = np.array(ends, float)
@@ -400,7 +411,9 @@ class Along:
         chain = [h, *_owners_above(h)]
         if any(getattr(type(x), "PLACES_ITSELF", False) or hasattr(x, "_world_now") for x in chain):
             return self._in_a_figure(chain)
-        its = [_world(state.state(h), 4 * col + row) for row in range(3) for col in range(4)]
+        if (now := state.state(h)).node is None:  # a change made parts of it that no node draws together
+            return None
+        its = [_world(now, 4 * col + row) for row in range(3) for col in range(4)]
         if any(map(is_expr, its)):
             its = list(map(fold, state.resolve_controls(tuple(its))))
         return None if any(map(is_expr, its)) else np.array(its, float).reshape(3, 4)
