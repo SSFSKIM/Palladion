@@ -2056,6 +2056,7 @@ table Vent {
   form:VentForm (id: 0);
   size:Vec3 (id: 1);              // a Ball's radius; a Disc's, and half its height along z; half a Box's edges
   unrest:double = 0.25 (id: 2);   // how much of its speed comes and goes
+  patches:double = 0 (id: 3);     // 0: it comes out of all of it alike; 1: in patches that wander over it, with nothing between them
 }
 
 union BakeSolver { ClothSolver, GasSolver, StiffSolver, LiquidSolver }

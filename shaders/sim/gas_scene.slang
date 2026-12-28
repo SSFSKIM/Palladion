@@ -12,7 +12,7 @@ V3 to(float3 v) { V3 o; o.x = v.x, o.y = v.y, o.z = v.z; return o; }
 
 struct Brick { int at[3]; uint level, up, near, nb[27]; };  // near: a bit for each shape that comes near it before bricks are looked at again
 struct Shape { uint kind, open; V3 size; float cell; V3 low; uint across[3]; uint coarse, table, fine; };  // of a mesh: where in `grids` its distances are
-struct Source { uint shape; float grow, size, unrest; };
+struct Source { uint shape; float grow, size, unrest, patches; };
 struct Pose { float own[12], rate[12]; float scale, none; };  // takes the scene to the shape's space; from a place in the scene its point's speed there, cells a step; metres in one of its lengths
 struct Flow { V3 v; float out_, amount, heat, way, none; };   // cells a step
 struct Gust { V3 way; float far; float size; uint number; };  // metres a second at the most

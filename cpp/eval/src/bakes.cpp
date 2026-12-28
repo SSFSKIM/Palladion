@@ -67,6 +67,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       if (v->form() > S::VentForm::MAX) wrong("has no form that there is");
       if (!number(s) || !(s->x() > 0) || (v->form() != S::VentForm::Ball && !(s->y() > 0)) || (v->form() == S::VentForm::Box && !(s->z() > 0))) wrong("has no size");
       if (!not_below(v->unrest())) wrong("has an unrest that is not a finite number of at least 0");
+      if (!not_below(v->patches()) || v->patches() > 1) wrong("has patches that are not a number from 0 to 1");
     }
     const S::Bake* b = n.kind_as_Bake();
     if (!b) continue;

@@ -1622,7 +1622,10 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
     if (things[k].body) gas.bodies.push_back(std::uint32_t(k));
   }
   for (const Out& o : outs)
-    for (const std::size_t k : o.of) gas.sources.push_back({std::uint32_t(k), things[k].vent ? 0.f : float(2 * gas.cell), float(size[k]), float(u.comp.nodes()->Get(o.vent)->kind_as_Vent()->unrest())});
+    for (const std::size_t k : o.of) {
+      const auto* vent = u.comp.nodes()->Get(o.vent)->kind_as_Vent();
+      gas.sources.push_back({std::uint32_t(k), things[k].vent ? 0.f : float(2 * gas.cell), float(size[k]), float(vent->unrest()), float(vent->patches())});
+    }
 
   // What comes out: along the vent's own axes, and nothing of a vent that is hidden.
   const auto value = [&](std::size_t o, std::size_t k, std::int64_t t) -> const std::array<double, 4>& { return see[t].values[first_vent + 4 * o + k]; };
