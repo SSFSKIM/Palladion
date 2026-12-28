@@ -828,7 +828,19 @@ def between(values, says, x):
         return np.where(f < .5, a, b)
     if says == "straight":
         return a + f * (b - a)
-    slopes = np.array([v[1] - v[0], *(v[2:] - v[:-2]) / 2, v[-1] - v[-2]])
+    d = np.diff(v)
+
+    def slope(i):
+        """Half of the two steps beside it, held to three times the flatter side's. A level step is a round top only if the numbers
+        turn back after it, and else a hold. A step that isn't there doesn't count."""
+        if i in (0, len(d)):
+            return d[min(i, len(d) - 1)]
+        left, right = d[i - 1], d[i]
+        before, after = d[i - 2] if i > 1 else 0, d[i + 1] if i + 1 < len(d) else 0
+        most = 3 * min(max(abs(left), abs(before) if before * right < 0 else 0), max(abs(right), abs(after) if after * left < 0 else 0))
+        return np.clip((left + right) / 2, -most, most)
+
+    slopes = np.array([slope(i) for i in range(len(v))])
     m, n = slopes[k], slopes[k + 1]
     # Hermite's four, which are the page's cubic otherwise written.
     return (2 * f**3 - 3 * f**2 + 1) * a + (f**3 - 2 * f**2 + f) * m + (3 * f**2 - 2 * f**3) * b + (f**3 - f**2) * n
@@ -837,7 +849,8 @@ def between(values, says, x):
 @pytest.mark.parametrize("says", ("curve", "straight", "nearest"))
 @pytest.mark.parametrize("held_in", ("table", "grid"))
 def test_a_drawing_over_samples_is_between_them_as_the_package_says(tmp_path, says, held_in):
-    heights, shades, left = [0, 3, .5, 2, 2.5, 0], [.1, .9, .3, .4], -2.53
+    # A slope that is held, a round top of two samples, a hold of two, and a valley.
+    heights, shades, left = [0, .2, 3, 3, 1, 1, .5, 2, 0], [.1, .9, .3, .4], -2.53
 
     def read(values):
         if held_in == "table":
@@ -853,7 +866,7 @@ def test_a_drawing_over_samples_is_between_them_as_the_package_says(tmp_path, sa
     by = 10 if held_in == "grid" and says == "nearest" else 1
     grids = []
     height, shade = read([by * v for v in heights]), read([by * v for v in shades])
-    area = N.ParametricCurve(lambda t: (t + left, height(t) / by), (0., 5.))
+    area = N.ParametricCurve(lambda t: (t + left, height(t) / by), (0., float(len(heights) - 1)))
     if says == "nearest":
         area.stroke_color, area.stroke_opacity, area.stroke_width, area.fill_opacity = (1., 1., 1.), 1., .2, 0.
     else:
@@ -864,7 +877,7 @@ def test_a_drawing_over_samples_is_between_them_as_the_package_says(tmp_path, sa
 
     close(at(image, -6, -3.5), over((1, 1, 1), between(shades, says, 1.6)))
     x = (np.arange(W * 500) + .5) / 500 / U - W / 2 / U
-    inside, graph = (x > left) & (x < left + 5), between(heights, says, x - left)
+    inside, graph = (x > left) & (x < left + len(heights) - 1), between(heights, says, x - left)
     covered = ((image - GROUND) / (1 - np.asarray(GROUND)))[: H // 2 + 1]
     if says == "nearest":
         y = (H / 2 - np.arange(H // 2 + 1) - .5) / U
