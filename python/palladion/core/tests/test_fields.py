@@ -121,3 +121,20 @@ def test_what_a_shader_makes_no_script_reads_and_a_wrong_size_or_bound_is_refuse
     for least, greatest in (((1, 0), (0, 1)), (0, (1, 2)), (0, float("inf"))):
         with pytest.raises(ValueError, match="its least and greatest are finite numbers"):
             f.made("b", maker, least, greatest)
+
+
+@pytest.mark.parametrize("past", ["edge", "repeat", "mirror"])
+def test_a_curve_is_the_same_by_the_samples_round_a_place_and_by_all_there_are(past, monkeypatch) -> None:
+    from palladion.core import fields
+
+    rng = np.random.default_rng(4)
+    for counts in ((7,), (1,), (2, 5), (4, 3, 6)):
+        f = SampledField(*(Axis(n, .5, -.25, past) for n in counts))
+        f.constant("v", rng.integers(0, 4, (*f.shape, 2)).astype(float), between="curve")
+        places = np.concatenate([rng.uniform(-4, 4, (400, len(counts))), .5 - .25 * rng.integers(-9, 15, (40, len(counts)))])
+        both = []
+        for least in (1e9, 0):  # until so much is read never all, or all at once
+            monkeypatch.setattr(fields, "_kept", fields._Kept())
+            monkeypatch.setattr(fields._kept, "of", lambda v, moment, work, _, make, least=least: None if work <= least else make())
+            both.append(f.values(0, list(places.T)))
+        np.testing.assert_array_equal(*both)
