@@ -275,7 +275,7 @@ class Rows(AlongSamples):
         return self
 
     @staticmethod
-    def on(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None,
+    def on(thing, count=None, *, gap=None, clear_of=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None,
            unit=None, **columns) -> Rows:
         """Rows that lie on a thing, strewn over it by its area, and stay on it as it moves, turns, grows and bends:
 
@@ -285,7 +285,8 @@ class Rows(AlongSamples):
             trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                        # upright on a slope
 
         `thing` is a solid, a mesh, a model or a part of it, a formula's surface, or a group of them, as it stands at this line.
-        `gap`: how near two may come; without a count as many as fit. `where`: a condition, or a share from 0 to 1.
+        `gap`: how near two may come; without a count as many as fit. With `clear_of=other_rows` they keep that gap from
+        the other rows too, as they stand at this line. `where`: a condition, or a share from 0 to 1.
         Places that you have take the count's place: `at=points`, the nearest on the thing to points of the scene, or `uv=pairs`,
         by the surface's own u and v, as `r.uv` has them.
         By itself each stands along the normal, turned at random about it. `up=` is another way to stand, a direction of the scene:
@@ -305,7 +306,7 @@ class Rows(AlongSamples):
         `place=lambda r: r.place + r.chance * r.normal`."""
         from palladion.three_d.strewn import on
 
-        return on(thing, count, gap=gap, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=seed, source=source, unit=unit, **columns)
+        return on(thing, count, gap=gap, clear_of=clear_of, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=seed, source=source, unit=unit, **columns)
 
     @staticmethod
     def inside(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, seed: int = 0, source=None, unit=None, **columns) -> Rows:

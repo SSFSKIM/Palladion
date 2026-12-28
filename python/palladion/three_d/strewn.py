@@ -638,6 +638,24 @@ class _Apart:
     def __init__(self, gap: float):
         self.gap, self.place, self.normal = gap, np.zeros((0, 3)), np.zeros((0, 3))
 
+    def clear_of(self, rows):
+        """Let an earlier table have first pick. Read its places now, even if the thing has moved since that deal."""
+        from palladion.flow.start import Begins
+
+        if not isinstance(rows, Rows) or "place" not in rows.columns():
+            _refuse("ROWS_ON_INVALID", "Rows.on(clear_of=...): a table of rows with a place for each, as in Rows.on(hill, 20).")
+        now, names = Begins(rows.table), rows.columns()
+        for name in ("place", "normal"):
+            if name == "normal" and name not in names:
+                self.normal = np.zeros_like(self.place)
+                break
+            index = next(i for i, c in enumerate(rows.table.columns) if c.name == name)
+            values = [now.of(index, j) for j in range(rows.table.columns[index].width)]
+            if len(values) != 3 or any(v is None or not np.isfinite(v).all() for v in values):
+                _refuse("ROWS_ON_INVALID", f"Rows.on(clear_of=...): the other rows' {name} must be three numbers known at this line.",
+                        "Give their places as Rows(place=points).")
+            setattr(self, name, np.stack(values, 1))
+
     def _cell(self, p: np.ndarray, by=(0, 0, 0)) -> np.ndarray:
         c = (np.floor(p / self.gap).astype(np.int64) + np.array(by) + (1 << 20)).astype(np.uint64) & np.uint64((1 << 21) - 1)
         return c[:, 0] << np.uint64(42) | c[:, 1] << np.uint64(21) | c[:, 2]
@@ -680,11 +698,13 @@ class _Apart:
         return free
 
 
-def _dealt(thing, parts: list[_Part], count: int | None, gap: float | None, where, deal: _Deal | _Fill) -> _Dealt:
+def _dealt(thing, parts: list[_Part], count: int | None, gap: float | None, where, deal: _Deal | _Fill, clear_of=None) -> _Dealt:
     who, filled = ("Rows.on", None) if isinstance(deal, _Deal) else ("Rows.inside", deal)
     if not deal.area > 0:
         _refuse("ROWS_ON_INVALID", f"{who}({thing!r}): it has no {'area' if filled is None else 'inside'} as it stands at this line.")
     apart, got, tried = None if gap is None else _Apart(gap), [], 0
+    if clear_of is not None:
+        apart.clear_of(clear_of)
     have = 0
     while count is None or have < count:
         n = 4096 if count is None else max(1024, 2 * (count - have)) if filled is None or where or gap else count - have
@@ -1106,7 +1126,7 @@ class OnRows(Rows):
     _rates = {"its speed": "its place"}
     _straight: tuple = ()  # the parts by samples that go straight from one moment to the next, beside others that don't
 
-    def __init__(self, thing, count, *, gap, where, at, up, along, offset, side, seed, source, unit, columns: dict, within: bool = False):
+    def __init__(self, thing, count, *, gap, where, at, up, along, offset, side, seed, source, unit, columns: dict, within: bool = False, clear_of=None):
         self._thing, self._seed, self._who = repr(thing), seed, "Rows.inside" if within else "Rows.on"
         uv = columns.pop("uv") if not within and "uv" in columns and not callable(columns["uv"]) else None
         self._up, self._along, self._offset, self._side, self._stated = up, along, offset, _seen_from(side), set(columns)
@@ -1121,7 +1141,7 @@ class OnRows(Rows):
                         f"{'at=' if at is not None and uv is not None else 'gap=' if gap is not None else 'where='}.")
             d = _stated(thing, parts, count, at, uv, seed) if filled is None else filled.stated(count, at)
         else:
-            d = _dealt(thing, parts, count, gap, where, filled or _Deal(parts, seed))
+            d = _dealt(thing, parts, count, gap, where, filled or _Deal(parts, seed), clear_of)
             for name, v in columns.items() if count is None else ():
                 if not callable(v) and np.ndim(v) and len(v) > 4 and len(v) != len(d.part):
                     _refuse("ROWS_ON_INVALID", f"{self._who}({thing!r}, gap={gap:g}, {name}=...): {name}= has {len(v)} values, and a gap alone gives as "
@@ -1479,11 +1499,13 @@ def _undo(node) -> None:
     node.translation = tuple(mul(-1.0, _dot(r, [up.read_world(12 + k, frame=frame) for k in range(3)])) for r in back)
 
 
-def on(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
+def on(thing, count=None, *, gap=None, clear_of=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
     if columns.get("uv", 0) is None:
         del columns["uv"]
+    if clear_of is not None and gap is None:
+        _refuse("ROWS_ON_INVALID", "Rows.on(clear_of=...): say how far the others have to stay away, gap=.1.")
     count, gap = _asked("on", thing, count, gap, where, at if callable(columns.get("uv", len)) else 0)
-    return OnRows(thing, count, gap=gap, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=int(seed), source=source, unit=unit, columns=columns)
+    return OnRows(thing, count, gap=gap, clear_of=clear_of, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=int(seed), source=source, unit=unit, columns=columns)
 
 
 def inside(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
