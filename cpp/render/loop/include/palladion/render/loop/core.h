@@ -952,8 +952,10 @@ struct Config {
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
   // Retries of one frame for sizes it had already asked for. It goes as far as the first of its stages that ran out of room,
   // so each retry may find the next stage's size too small, as many as its picture has: one that finds a size for the first
-  // time isn't counted (Event::anew), and a frame has only so many sizes. What is counted is a size that grows and grows. A
-  // frame that shows others, as insets or in a passage, has the sizes of each: so many for every one of them (Event::pictures).
+  // time isn't counted (Event::anew), and a frame has only so many sizes. What is counted is a size that grows and grows. An
+  // attempt made again counts from none, as ever: it starts at what the last one's retries learned (Capacities), and what
+  // sends a frame cold has bounds of its own. A frame that shows others, as insets or in a passage, has the sizes of each:
+  // so many for every one of them (Event::pictures).
   std::uint32_t retryLimit = 8;
   bool transferQueue = false;       // a committed copy goes at once in a submission of its own
   // keep_clean_pack_segments (S7): a serial that is not Completed and has no counted incident (a pack's rejection)
