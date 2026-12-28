@@ -145,7 +145,8 @@ TEST(SceneAround, WhatIsOnlyMirroredHasNoSayInWhatSurfacesSendOn) {
   EXPECT_TRUE(mirrored->scene3->sent.places.empty());
   ASSERT_FALSE(alone->scene3->sent.places.empty());
   const ir::SentValue &one = alone->scene3->sent.light.at(0), &other = beside->scene3->sent.light.at(0);
-  for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(other.at[0][c][0], one.at[0][c][0], 1e-4 * one.at[0][c][0]);
+  // The daylight is most of what is there; what the floor sends on of the sun is told by chance rays, not the same ones in both.
+  for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(other.at[0][c][0], one.at[0][c][0], .02);
 }
 
 // What a light's own factors make of it: of a lamp the two stand beside its light, and its matte part is what an automatic fill
