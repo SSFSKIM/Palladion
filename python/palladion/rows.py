@@ -98,6 +98,8 @@ def _told(table: Table, column: int, component: int, at) -> Expr | float:
             return float(c.values[at, component])
         return float(c.values[0, component]) if table.rows == 1 else X.sampled(SampledTable(0, table.rows - 1, c.values), at, component)
     if c.formula is None:
+        if not table.samples and c.maker is None:  # the solver gives these as the package is made (a loose rope's rods)
+            return table.cell(c.name, component, row=at)
         return _over_time(table, c, component, at)
     return _without_columns(X.substitute((c.formula[component],), {0: at, 1: _told(table, 0, NUMBER, at)})[0], table, at)
 
@@ -275,7 +277,7 @@ class Rows(AlongSamples):
         return self
 
     @staticmethod
-    def on(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None,
+    def on(thing, count=None, *, gap=None, clear_of=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None,
            unit=None, **columns) -> Rows:
         """Rows that lie on a thing, strewn over it by its area, and stay on it as it moves, turns, grows and bends:
 
@@ -285,7 +287,8 @@ class Rows(AlongSamples):
             trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                        # upright on a slope
 
         `thing` is a solid, a mesh, a model or a part of it, a formula's surface, or a group of them, as it stands at this line.
-        `gap`: how near two may come; without a count as many as fit. `where`: a condition, or a share from 0 to 1.
+        `gap`: how near two may come; without a count as many as fit. With `clear_of=other_rows` they keep that gap from
+        the other rows too, as they stand at this line. `where`: a condition, or a share from 0 to 1.
         Places that you have take the count's place: `at=points`, the nearest on the thing to points of the scene, or `uv=pairs`,
         by the surface's own u and v, as `r.uv` has them.
         By itself each stands along the normal, turned at random about it. `up=` is another way to stand, a direction of the scene:
@@ -305,7 +308,35 @@ class Rows(AlongSamples):
         `place=lambda r: r.place + r.chance * r.normal`."""
         from palladion.three_d.strewn import on
 
-        return on(thing, count, gap=gap, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=seed, source=source, unit=unit, **columns)
+        return on(thing, count, gap=gap, clear_of=clear_of, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=seed, source=source, unit=unit, **columns)
+
+    @staticmethod
+    def along(thing, count=None, *, gap=None, edges=None, corners=False, inset=0., where=None, up=None, along=None, offset=0., seed: int = 0,
+              source=None, unit=None, **columns) -> Rows:
+        """Evenly spaced along a line, staying there as it moves or bends:
+
+            bulbs = P.Rows.along(cable, 15, up=P.OUT)
+            rivets = P.Rows.along(sheet, gap=.12, inset=.04, corners=True)
+            beads = P.Rows.along(box, gap=.1, edges=45 * P.DEGREES)
+
+        A Curve3D, Line3D or Rope gives its centre line, a drawing its outline. A mesh, solid, model or group gives its open
+        rims and edges sharper than 30 degrees. Say `edges="rim"` for just the rims, an angle in radians for just the sharp
+        edges, or `edges=lambda e: e.place[2] > 2`: e has its middle, direction, length, angle and normals (one or two).
+        Edges run on into one line until a fork. `inset=` moves a rim in onto the sheet, in metres. A drawing may move and
+        turn; to change its outline under the rows use a Curve3D of a function that follows a value.
+
+        Give a total count, or `gap=` for as many as fit. Steps go by length at this line of the script, adjusted equally to
+        meet the ends or come round to the start. An open line with one row gets it in the middle. `corners=True` meets turns
+        of 30 degrees or more too. A junction gets just one row. `where=` leaves holes rather than moving the neighbours.
+
+        Each x lies along the line and z along the face normal (between the two on a ridge), or carried without twist along a
+        free line. `up=`, `along=`, `offset=`, `size=`, `seed=` and further columns are as in Rows.on. A row has `r.line`
+        (from zero), `r.length` (the length of that line), `r.along` (how far along it from 0 to 1), and what Rows.on gives.
+        A free line's u and v are that share and zero. A different count spaces the rows anew, with the same first chances."""
+        from palladion.three_d.along import along as lay
+
+        return lay(thing, count, gap=gap, edges=edges, corners=corners, inset=inset, where=where, up=up, along=along, offset=offset,
+                   seed=seed, source=source, unit=unit, columns=columns)
 
     @staticmethod
     def inside(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, seed: int = 0, source=None, unit=None, **columns) -> Rows:

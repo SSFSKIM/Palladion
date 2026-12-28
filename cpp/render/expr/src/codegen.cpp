@@ -555,7 +555,7 @@ Answer walk_place(const Lowered& L, const EmitOptions& o, Target& T, V u, V v) {
   for (std::uint32_t k = 0; k < 3; ++k) {
     const Dual one = w.operand(0, kNone, k, L.outputs[k]);
     out.at[k] = one.v;
-    for (std::uint32_t t = 0; t < 2; ++t) out.slope[t][k] = t < L.params ? w.or_zero(one.t[t]) : w.zero();
+    for (std::uint32_t t = 0; t < 2; ++t) out.slope[t][k] = t < L.tangents() ? w.or_zero(one.t[t]) : w.zero();
   }
   return out;
 }

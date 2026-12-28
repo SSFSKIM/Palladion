@@ -21,6 +21,7 @@ from palladion.theme.colors import PURE_YELLOW
 
 from . import lines, shapes, tubes
 from .coloring import surface_look
+from .images import OVER
 from .lines import PIECES, LineHandle, fine, refuse_of_a_line, refuse_two_widths, table_of
 from .roundness import remeshed, rounded
 from .solids import _number, _refuse, _size
@@ -158,7 +159,7 @@ class Curve3D(LineHandle):
     - With `emission=P.YELLOW` it is light of its own, `emission_strength=` how much: at 1 as bright as white paper in full light,
       and what is above it blooms, where the frame has a bloom. The film's look develops it as it develops all light.
     - With `thickness=.02`, a radius in the units of the scene, and as it stands, it is a thing: a round tube that is lit and throws
-      a shadow, with `roughness=` and `metalness=`.
+      a shadow, with `roughness=`, `metalness=` and what else lies over a solid: `sheen=` for a scarf or wool, `coat=`, `anisotropy=`.
 
     Solids hide each of the three. The two lines are drawn on Linux, not on a Mac yet. Of a line, and asking for one:
     `blend="plus"` or `"screen"` has it add to what is behind it, `motion_blur=` is the share of the shutter it is seen for (1 as
@@ -181,8 +182,10 @@ class Curve3D(LineHandle):
     def __init__(self, curve, t_range=(0, 1), thickness=None, color=None, *, stroke_width=None, closed: bool = False, smooth: bool = True,
                  samples: int | None = None, metalness=None, roughness=None, specular=None, emission=None, emission_strength=1, unlit: bool | None = None,
                  blend: str | None = None, motion_blur=None, smears: bool | None = None, cap_style=None, casts_shadows: bool | None = None,
-                 lights_others: float | None = None, material=None, inside=None, key: str | None = None):
+                 lights_others: float | None = None, material=None, inside=None, key: str | None = None, **over):
         what = type(self).__name__
+        if wrong := [k for k in over if k not in OVER]:
+            raise TypeError(f"{what}() got an unexpected keyword argument {wrong[0]!r}")
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
             _refuse(f"{what}(samples={samples!r}): how many pieces it is drawn in, a whole number of at least 1")
         if callable(curve) and closed:
@@ -190,7 +193,7 @@ class Curve3D(LineHandle):
         if not callable(curve) and (np.shape(t_range) != (2,) or tuple(t_range) != (0, 1)):
             _refuse(f"{what}(points, {t_range!r}): t_range is for a function; how thick it is goes by its name, thickness=.1")
         self._formula = self._line = None
-        if thickness is None and (material is not None or isinstance(color, ImagePaint)):
+        if thickness is None and (material is not None or over or isinstance(color, ImagePaint)):
             thickness = _TUBE  # a line has one colour
         of_a_line = stroke_width, emission, blend, motion_blur, smears, cap_style
         if thickness is None and not lines.DRAWN and all(word is None for word in of_a_line):
@@ -212,7 +215,7 @@ class Curve3D(LineHandle):
         closes = (closed, True)
         surface_look(node, what, material=material, color=color, default=PURE_YELLOW, metalness=0.0 if metalness is None else metalness,
                      roughness=0.5 if roughness is None else roughness, specular=1.0 if specular is None else specular, emission=emission,
-                     emission_strength=emission_strength, unlit=bool(unlit), closes=closes)
+                     emission_strength=emission_strength, unlit=bool(unlit), closes=closes, **over)
         node.mathematics = "formula" if callable(curve) else "body"
         super().__init__(node)
         self._closes = closes
@@ -334,14 +337,19 @@ class Curve3D(LineHandle):
         node = self.node
         self._all_points = self._points()
         start, rest, pieces = tubes.stretches(*line)
-        whole = {name: tuple(node.read(name, i) for i in range(n)) for name, n in
-                 (("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1), ("specular", 1))}
+        reads = [("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1), ("specular", 1)]
+        if node.shader is None:  # even a plain tube may be varnished later; a shader supplies its own finish
+            reads.extend((("coat", 1), ("coat_roughness", 1), ("sheen", 3), ("sheen_roughness", 1)))
+            # Stating anisotropy asks for mesh tangents, even when it is zero.
+            said = node.base("anisotropy")
+            if is_expr(said) or np.any(said):
+                reads.extend((("anisotropy", 1), ("anisotropy_turn", 1)))
+        whole = {name: tuple(node.read(name, i) for i in range(n)) for name, n in reads}
 
         def below(shape, key):
             part = Surface(mesh=shape.mesh, uvs=shape.uvs, shuts=True, casts_shadows=node.casts_shadows, lights_others=node.lights_others, key=key, type_name="Stretch")
-            part.base_color, part.emission = whole["base_color"], whole["emission"]
-            for name in ("metalness", "roughness", "specular"):
-                setattr(part, name, whole[name][0])
+            for name, value in whole.items():
+                setattr(part, name, value if len(value) == 3 else value[0])
             part.shader, part.maps, part.cut, part.mathematics = node.shader, node.maps, node.cut, node.mathematics
             node.add(part)
             return part

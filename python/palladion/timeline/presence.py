@@ -26,6 +26,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import cached_property, cmp_to_key
+from itertools import islice
 
 from palladion.core import Camera, Density, Node, Shader, Surface, object_of
 from palladion.core import rigs
@@ -38,6 +39,7 @@ from palladion.mobject.membership import SEAT
 
 from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _called, _written
+from .in_time import InTime
 from .members import WhichOne, which
 from palladion.expr import Expr, reads_in
 from .named_order import NamedOrder, is_flat, pairs_of, things_of
@@ -253,6 +255,7 @@ class _Placement:
     family: tuple = ()  # the ids of what it comes in the place of, where that is several of the scene's
     over: bool = True  # whether it lies over all of those
     until: _Event | None = None  # when it goes by its own `z_index` again: the end of a replacement
+    piece: int | None = None  # of what comes out of several objects, each piece out of its own: that one's number among them
 
     @property
     def order(self) -> int:
@@ -704,6 +707,7 @@ class PresenceMixin:
                 if top.parent is None or top.parent is self.core.root:
                     if slot is not None or not on_screen(top, ("in", *instant)):
                         placements.append(p := _Placement(top, _Event(0.0, iv, which, item, order), slot, inner))
+                        p.piece = None if its is None else next((k for k, n in enumerate(src) if n is slot), None)
                         p.family, p.over = tuple(of_several) if len(of_several) > 1 and (stays or its is None) else (), stays
                         if slots and slot is not None and which == "start":
                             p.until = _Event(0.0, ends_at[id(item)], "end", item, order + 1)
@@ -1305,6 +1309,10 @@ class PresenceMixin:
                 out[key] = verdict(c, [], range(len(changes)))
         return out
 
+    @cached_property
+    def _changes_in_time(self) -> InTime:
+        return InTime(lambda e, f: self._instant_order(e, f) < 0)
+
     def _verdict_at(self, present: bool, changes: list, c: tuple) -> bool:
         """`_on_screen`'s verdict for one introduction `c` that is not among `changes`,
         weighed against every change once: whether the latest changes the tree proves
@@ -1312,6 +1320,13 @@ class PresenceMixin:
         unordered against it."""
         order = self._instant_order
         latest: list = []
+        if self.__dict__.get("_solved") and (n := self._changes_in_time.count(changes, lambda e: order(e, c) < 0)) is not None:
+            for e in islice(changes, n, None):
+                if (r := order(e, c)) > 0:
+                    break
+                if r == 0 and e[0] == "out":
+                    return False
+            return changes[n - 1][0] == "in" if n else present
         for e in changes:
             r = order(e, c)
             if r == 0 and e[0] == "out":
@@ -1359,7 +1374,7 @@ class PresenceMixin:
         again = {nid for nid, seq in places.items() if nid in sent or any(p.move is not None for p in seq)
                  or len(seq) > 1 and any(p.source is None and p.edge is not None for p in seq)}
         events += [(p.until, "own z", p.node) for p in placements if p.until is not None]
-        if again or fronts or named is not None or any(p.family for p in placements):
+        if again or fronts or named is not None or any(p.family or p.piece is not None for p in placements):
             for nid, of in (changes or {}).items():
                 events += [(_Event(0.0, self.intervals[id(item)], edge, item, order), kind, nid)
                            for kind, item, edge, order in of]
@@ -1461,6 +1476,17 @@ class PresenceMixin:
                 inherited.append((edge, n, v))
                 if said:
                     lent_z[id(n)] = own
+
+        def in_their_order(its: list) -> None:
+            """What came at once out of several objects, each piece over the one it comes out of, lies in its own order where those
+            lay in theirs and nothing else lies among them."""
+            if any(p.owner is not None or by_name(p.node) for p in its):
+                return
+            at, of = sorted(map(stack.index, its)), {id(p.source): p.piece for p in its}
+            lay = [of[id(q.node)] for q in stack if id(q.node) in of and writes[id(q.node)][-1] is q]
+            if lay == sorted(lay) and all(q in its or id(q.node) in of or id(q.node) not in here or writes[id(q.node)][-1] is not q for q in stack[at[0]:at[-1]]):
+                for k, p in zip(at, its, strict=True):
+                    stack[k] = p
 
         lent_z: dict = {}  # node id -> its own z_index, while it has another's
         batch = None  # the last move to the back: its item's others go above it
@@ -1594,6 +1620,12 @@ class PresenceMixin:
                             x for t in under for x in stands.get(id(t), {id(t)}))
                     if len(writes[id(n)]) > 1:
                         carried(p)
+            pieces: dict = {}
+            for edge, p, _ in group:
+                if isinstance(p, _Placement) and p.piece is not None:
+                    pieces.setdefault(id(edge.item), []).append(p)
+            for its in pieces.values():
+                in_their_order(its)
             settle(group[-1][0])
 
         self._warn_parts([x for x in z if not by_name(x[1])], [(p.node, *level(p)) for p in stack if writes[
@@ -2696,7 +2728,7 @@ def _bring_tables(root: Node, extra, of: Node | None = None) -> tuple[list[Node]
     exprs, tables, brought = list(extra), [], []
     for n in _subtree(root if of is None else of):
         exprs.extend(_exprs_of(n))
-        if isinstance(n, (row_tables.Copies, row_tables.Lines)) or isinstance(n, Density) and n.table is not None:
+        if isinstance(n, (row_tables.Copies, row_tables.Lines, Density)) and n.table is not None:
             tables.append(n.table)
     seen: dict = {}
     while exprs or tables:

@@ -69,15 +69,18 @@ struct CopyDraw {
   std::uint32_t own[5];  // words in `values` of the first row's colour, metalness, roughness, emission and opacity; UINT32_MAX: `look`'s
   std::uint32_t params, param_count;  // among the CopyParams after the steps
   Look look;             // which every copy has but for these
+  std::uint32_t thins, pad;  // far copies may be fewer and larger
 };
-static_assert(sizeof(CopyDraw) == 184);
+static_assert(sizeof(CopyDraw) == 192);
 struct CopyStep {
   float clip[4][4];  // by columns
   float box[3][4];
   Place place;
   float below[3][4];
+  float whole[3], focal;  // the middle of the box about all that is copied together, in the copied thing's space; pixels a unit has one unit away
+  float half[3], pad;     // and half its size
 };
-static_assert(sizeof(CopyStep) == 224);
+static_assert(sizeof(CopyStep) == 256);
 struct CopyHead {
   std::uint32_t draws, steps, units, bits;
   std::uint32_t places, looks_at;
@@ -94,6 +97,9 @@ struct CopyParam {
 };
 inline constexpr std::uint32_t kBareParam = 1u << 31;
 inline constexpr std::uint32_t kCopiesShown = 16;  // the word of the product that says how many places there are
+// The words that the arguments of a kind's draw begin at, four a kind: all its copies; and the same in one of two places, by whether no
+// copy of the kind mirrors or some do, with nothing to draw in the other.
+inline constexpr std::uint32_t kCopiesFacing = 20, kCopiesAsking = 36, kCopiesChunks = 52;  // and then the chunks
 // copied.slang: where to read where copies stand at some steps.
 struct CopiedPlaces {
   std::uint32_t first, bits, chunks, now, then[8];
@@ -139,9 +145,11 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold,
 // then its images in the order of their kinds, then its lines.
+inline constexpr std::uint32_t kInPatches = 4;
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from `skin`; of a formula's surface `uv` is instead how many corners
-                                 // it has from side to side of a fold, and the ways across which it is folded (exprnodes/layout.h)
+  std::uint32_t uv[2], tangent;  // in words from `skin`; of a formula's surface `uv` is instead how many corners it has from side to
+                                 // side of a fold, and the ways across which it is folded (exprnodes/layout.h); or of one that is cut by
+                                 // the picture where its shares begin, from the draw's vertices, and kInPatches
   std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
   std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows
@@ -282,6 +290,10 @@ struct EdgeRing {
   std::uint32_t across, cells;  // twice the cells, and one more where exactly one of the domain's ranges runs backwards
 };
 static_assert(sizeof(EdgeRing) == 16);
+struct EdgePatches {
+  std::uint32_t count, closed, bases[2];
+};
+static_assert(sizeof(EdgePatches) == 16);
 struct EdgeCounts {
   std::uint32_t asked[3], cut, room[4];  // of triangles, pixels and shares
 };

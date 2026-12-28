@@ -1392,6 +1392,13 @@ table ParametricSurface {
   v_max:double (id: 6);
   u_samples:uint (id: 7);   // grid vertices along u
   v_samples:uint (id: 8);
+  /// Of a surface that asks for triangles by the picture, how many of the coarsest patches it has along u and along v: powers
+  /// of two, at most 64, about as the sides of the surface are long, so that a patch is about square; else noughts. Each frame
+  /// then has as many triangles as its picture shows of the surface, and the samples are an even grid's, for who can't cut it so.
+  u_patches:uint (id: 9);
+  v_patches:uint (id: 10);
+  /// Of such a surface: its smallest triangles are twice as wide as a best picture's, for a faster frame.
+  wide_cells:bool (id: 11);
 }
 
 /// A triangle mesh: a MeshData resource.
@@ -2023,6 +2030,9 @@ table Copies {
   /// A Whole or a Number 1 wide: which child that is content, from 0, a Number to the nearest; one that is none of them,
   /// no copy. None: the first, which is then the only one.
   which:uint = 4294967295 (id: 5);
+  /// Its rows lie so close together that, seen from afar, an even part of them shows the same, each as much larger: a picture
+  /// may draw no copy narrower than about a pixel and the fewer of them for it. Never of what stands apart, as stars do.
+  thins:bool (id: 6);
 }
 
 enum LineWidth : ubyte {
@@ -3328,7 +3338,7 @@ struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's, the Shine's; 
 /// A / o (a + b . n), what it gets with nothing near it; and a mirror's, a + b . the way it sees, times min(o / .4, 1) and as much of its
 /// lobe as is open, not over 2 - alpha times a + b . n.
 table SentLight {
-  places:[Vec3] (id: 0);         // in the world, at most 64
+  places:[Vec3] (id: 0);         // in the world, at most 64, and 16 for sheets' other sides (`beyond`)
   reaches:[float] (id: 1);       // of each, above 0
   lights:[SentLightKey] (id: 2);
   frames:[long] (id: 3);         // the moments, ascending. Of two that are neighbours the first holds until the second

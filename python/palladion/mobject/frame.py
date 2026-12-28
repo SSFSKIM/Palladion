@@ -554,9 +554,9 @@ def _set_linear(node, q, angle, skew, size) -> None:
 
 
 # -- standing as something else does ----------------------------------------------------------
-def world_linear(node) -> np.ndarray:
-    """The linear map `node` lies in the scene by, live."""
-    return np.array([[node.read_world(4 * j + i) for j in range(3)] for i in range(3)], dtype=object)
+def world_linear(node, *, frame=None) -> np.ndarray:
+    """How `node` is turned and stretched in the scene, or in `frame`, live."""
+    return np.array([[node.read_world(4 * j + i, frame=frame) for j in range(3)] for i in range(3)], dtype=object)
 
 
 def standing(M) -> tuple:

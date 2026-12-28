@@ -59,7 +59,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                "rest"}},  // of a bake that brings a figure from its rest alone; in a picture that input is as `values` says
       {"SkinData", {"rest", "stages", "boxes", "margin"}},
       {"SkinStage", {"keys", "joints", "lattice", "smooth", "thickness", "shares", "divide"}},
-      {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
+      {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples",
+                             "u_patches", "v_patches", "wide_cells"}},  // how an engine cuts what is here cut as finely as its picture needs
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
                     "uvs", "uvs2", "tangents"}},  // of Surface.maps

@@ -64,6 +64,8 @@ class Mark(SpaceHandle):
     It sticks: from the line that made it, or put it somewhere, it goes along with whatever it lies on. With `sticks=False` it stays
     where it is and things pass under it, as they do under light. It is moved, turned, faded and coloured as any object is.
 
+    Fade a group and each thing in it fades with its paint as one. Fade the mark alone and the surface beneath shows through.
+
     It is paint, and hides what is below: `roughness`, `metalness`, `coat`, `coat_roughness` and `emission` say of what it is made.
     `sheer=True` changes only what it states and lets the rest show: `Mark(P.WHITE, on=wall, at=q, width=2, sheer=True, coat=1)` is varnish
     where it lies if its colour is left out, `Mark(None, ...)`. `blend="multiply"` darkens what is below, as a stain or a drawn shadow does.
