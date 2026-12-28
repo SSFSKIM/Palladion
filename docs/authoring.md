@@ -759,6 +759,7 @@ scene.play(boot.animate(run_time=.5).shift((0, 0, .3)))             # its print 
 
 - **Kinds:** "sand" and "gravel" run and lie at their own angle; "wet sand", "earth", "snow" and "packed snow" (a snowball) hold together and break into lumps, and snow stays pressed; "powder snow" is as light as dust; "mud" and "clay" flow slowly and cling. `color=` and `material=` give another look.
 - **How much, what it meets, how fine:** all as for a liquid. `P.Heap(sandbox, "sand", level=.6)` fills a box; `whole=True` is all that lies in a thing, a layer, a ball, a tower; out of a `P.Tap` it is poured and piles up. What it touches presses into it, drags through it and throws it up, and what is loose in a `P.Loose` falls on it, sinks in and is carried off.
+- **A look of your own** that has a pattern goes along with what slides if it says so: `static const uint reads = kReadsCarried;` in a `ShaderMaterial`; without that it stays where it is while the sand runs through it.
 - It stands on what `touches` names: without a ground it falls. A layer needs some 15 times `finest` in depth before a print in it looks soft.
 
 ### Smoke, steam and dust
