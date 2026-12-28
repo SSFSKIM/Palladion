@@ -771,7 +771,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     tell.cost = Cost{Cost::Fs::fs(5'000'000), {}, {{"pixels", Cost::Fs::fs(200'000)}}};
   }
   // The answers beside each other; and those that bend are worked out again.
-  PassTemplate bend{"where answers bend", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}, {own(Again), ReadWrite, cs}, {SlotRef::output(), Read, cs}}, {}, {}};
+  PassTemplate bend{"where answers bend", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}, {own(Again), ReadWrite, cs}, {SlotRef::output(graph::Port::Main, view3d::MaterialsRest), Read, cs}}, {}, {}};
   for (const U k : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) bend.uses.push_back({SlotRef::input(Seen, 0, k), Read, cs});
   for (const UseTemplate& use : view)
     if (std::ranges::find(bend.uses, use.slot, &UseTemplate::slot) == bend.uses.end()) bend.uses.push_back(use);
@@ -1194,7 +1194,7 @@ void record(RecordContext& c, const Impl& im) {
     const auto of_slot = [&](const SlotRef& slot) { return c.uses[std::size_t(std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot) - c.tmpl.uses.begin())][0]; };
     const auto seen = [&](U component) { return of_slot(SlotRef::input(Seen, 0, component)); };
     const BendPush push{e->address(of_slot(SlotRef::own(Addresses))) + (lit(node) ? lit_step::head_words(node) * sizeof(Bytes) : 0), work + l.points, reported() + l.view, work + l.looks, e->address(seen(view3d::SurfacesRest)),
-                        e->address(c.uses[2][view3d::MaterialsRest]), e->address(of_slot(SlotRef::own(Asked))), work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {c.width << 16, U(c.chunk.begin) | c.height << 16}, im.asking, 0,
+                        e->address(c.uses[2][0]), e->address(of_slot(SlotRef::own(Asked))), work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {c.width << 16, U(c.chunk.begin) | c.height << 16}, im.asking, 0,
                         e->handle(seen(view3d::SurfacesK)), e->handle(seen(view3d::SurfacesS)), e->handle(seen(view3d::SurfacesMore))};
     e->dispatch(c.pipelines[CsBends], &push, sizeof push, (c.width + 7) / 8, U(c.chunk.end - c.chunk.begin + 7) / 8);
   } else {
