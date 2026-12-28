@@ -282,7 +282,7 @@ def land(a) -> int:
     if not want_checks or not want_statuses:
         raise Refused("no premerge contexts are defined (ci/hosts.toml)")
     statuses, checks = commit_states(head, main_co)
-    owed = [c for c in owed if statuses.get(c) != "success"]
+    owed = [c for c in dict.fromkeys(owed) if statuses.get(c) != "success"]  # once each: two hosts may share one
     missing = [f"{c} (check run {checks.get(c, 'absent')})" for c in want_checks if checks.get(c) != "success"]
     missing += [f"{c} (status {statuses.get(c, 'absent')})" for c in want_statuses
                 if c not in owed and statuses.get(c) != "success"]
