@@ -82,7 +82,7 @@ const std::vector<Step>& steps() {
         {"own_through", "csOwn", kList + kOwnThrough, own, true, true, Seen},
         {"across", "csAcross", kList + 8, with(keys, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Between, Write}, {Light, Read}, {Rest, Read}}), false, false, Seen},
         {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen},
-        {"less_across", "csAcrossLess", kList + 8, with(keys, {{Tiles, Read, true}, {Less, Read}, {LessAcross, Write}}), false, false, Seen},
+        {"less_across", "csAcrossLess", kList + 8, with(keys, {{Tiles, Read, true}, {Outlines, Read}, {Less, Read}, {LessAcross, Write}}), false, false, Seen},
         {"less_down", "csDownLess", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Outlines, Read}, {LessAcross, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen}};
   }();
   return all;

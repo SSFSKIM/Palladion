@@ -190,7 +190,7 @@ void csTold(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const uint2 tile = tileAt(kNear, group.x, apart), id = tile * 8u + lane.xy;
     [ForceUnroll] for (uint k = 0; k < 4; ++k) claimed |= g.own[claimAt(knotOf(tile, apart, k))];
     if ((claimed & 7u) == 0u) return;
-    if (all(lane.xy == 0u)) g.own[toldOf(tile)] = 1u;
+    if (all(lane.xy == 0u)) g.own[toldOf(tile)] = claimed & 7u;
     if (any(id >= size())) return;
     const int2 p = int2(id);
     ShadowFrame* f = g.frame;
@@ -210,8 +210,8 @@ void csTold(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         uint is[kEach];
         float most = 0.0;
         for (uint t = 0; t < f->rays; ++t) {
-            is[t] = kAway;
-            if (!here) continue;
+            is[t] = here ? kUntold : kAway;
+            if (!here || (claimed >> j & 1u) == 0u) continue;
             // Of a pixel that was asked no more than its first, that is each of them.
             if (again || t == 0u) is[t] = toldBy(id, j, t, marks, light[j], again, spot, s.place, rays[t]);
             else is[t] = is[0], rays[t] = rays[0];
@@ -294,7 +294,7 @@ static const float kLast = 20.0, kSharp[kSteps] = { 1.5, 2.5, 4.0, 7.0, 12.0, kL
 static const float kHopeless = .8;  // none is trusted that misses half as much
 static const float kBend = .05;  // against a curve that a line would do for
 
-static const uint kSetsRare = 4u;
+static const uint kSetsRare = 2u;
 static const float kSays = 4.0;  // how near the outline's sum is to 0 for a ray that says where it runs
 
 // Where a knot's rays are looked for: `row` x `row` places of a window about its pixel, `reach` pixels to each side.
@@ -320,7 +320,7 @@ uint rayAt(Window v, Plane m, uint lamp, uint set, uint n, out Ray o) {
     const uint2 of = g.k.Load(int3(q, 0));
     if (!onPlane(m, q, of)) return kUntold;
     Told t;
-    if (g.own[toldOf(uint2(q) / 8u)] != 0u) {
+    if ((g.own[toldOf(uint2(q) / 8u)] >> lamp & 1u) != 0u) {
         const uint told = unpackTold(g.own[toldAt(uint2(q), lamp, turn)], uint2(q), lamp, turn, t);
         if (told != kTold) return told == kVeiled ? kVeiled : kUntold;
         o.at = float4((t.at - (float2(v.p) + .5)) / v.reach, t.on), o.moment = t.moment, o.given = true, o.lit = t.lit;
@@ -703,12 +703,13 @@ float3 gatherLess<let down : bool>(int2 p, Plane m, float3 reach, bool mine, out
 [numthreads(8, 8, 1)]
 void csAcrossLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {  // `light` is what csLess wrote
     if (!inList(group.x, kNear, g.seen)) return;
-    const uint2 id = tileAt(kNear, group.x) * 8u + lane.xy;
+    uint apart;
+    const uint2 id = tileAt(kNear, group.x, apart) * 8u + lane.xy;
     if (any(id >= size())) return;
     const int2 p = int2(id);
     const uint2 key = g.k.Load(int3(p, 0));
     uint result = 0u;
-    if (key.y >> 28 != 0u) {
+    if (key.y >> 28 != 0u && drawnIn(id / 8u, apart)) {
         float2 side;
         float3 along[2], known;
         const Plane m = planeOf(id, key, side, along);
