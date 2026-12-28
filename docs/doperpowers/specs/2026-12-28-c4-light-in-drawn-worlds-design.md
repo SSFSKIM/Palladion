@@ -1,6 +1,6 @@
 # A lamp in a drawn world: light on everything that stands there
 
-> **Parent:** [one camera for everything](2026-12-23-c4-one-camera-design.md) (`C4`). It joins three pieces: [layers](2026-12-24-c4-world-layers-engine-design.md) and [planes](2026-12-24-c4-leaning-layers-design.md) in the world (`C4`), [light between drawings that stand apart](2026-12-28-c2-plane-light.md) (`C2`, on `c2/plane-light`) and [drawings in the light](2026-12-26-c12-drawings-in-the-light.md) (`C12-cards`). Status: a proposal with stills, 2026-12-28. No engine code is written. Binding once agreed: the meaning, the question and its answer, the order. The passes are provisional.
+> **Parent:** [one camera for everything](2026-12-23-c4-one-camera-design.md) (`C4`). It joins three pieces: [layers](2026-12-24-c4-world-layers-engine-design.md) and [planes](2026-12-24-c4-leaning-layers-design.md) in the world (`C4`), [light between drawings that stand apart](2026-12-28-c2-plane-light.md) (`C2`, on `c2/plane-light`) and [drawings in the light](2026-12-26-c12-drawings-in-the-light.md) (`C12-cards`). Status, 2026-12-28: stills and a clip are made, an independent architectural read is in and has changed the design (what it changed stands at the end), and step 1 is being built. Binding: the meaning, the question and its answer, what must belong together. The passes are provisional.
 
 ## What it is for
 
@@ -11,6 +11,8 @@ With this an author adds a lamp, and it lights what stands round it: near things
 **The primitive: how much of this lamp reaches this place of the world,** one function, asked by whatever is drawn there. A floor, a wall, a figure, a sheet of a 3D scene and a painter's lit face ask it alike, and each makes its own of the answer.
 
 What it opens: day, dusk and night on one drawn set, by its lamps alone; a lantern through a market, a torch through a forest of thirty layers, a campfire with people round it; a stage with its spots, a theatre of paper, a comic's hard black shadows; headlights over a street; a door that opens and lets a bar of light in; the sun wandering over a room in a time lapse; a paper, a map or a chart that lies under a desk lamp, with its curves and letters standing off it; a sundial. Animated drawings are lit as drawings at rest are.
+
+**What caps it:** a drawing is thin and has one light over all of its body until its author gives it a form; light goes one way, from a lamp to what it meets. [More on both](#where-its-structure-caps-a-film).
 
 ## The stills
 
@@ -26,13 +28,13 @@ The clockmaker's room at 4 s, drawn by the engine with the film's camera, lens, 
 
 ![The same room, directed](../ledgers/c4-light-in-drawn-worlds/directed.jpg)
 
-*Directed: the lamp and the moon, and three helpers that only name what they light.*
+*Directed: the lamp and the moon, and three helpers that only name what they light. Four things here are in the trial alone and in a later step of the engine or none: the forms of cat, cup and clock, the stand-in under the lamp, a little sheen of the moon on the boards, and the glow in the air, which is a drawing.*
 
 ![The directed room with a faint and with a strong flame](../ledgers/c4-light-in-drawn-worlds/faint-strong.jpg)
 
-*One number apart: the flame's `strength`.*
+*One number apart: the flame's `strength`, .23 and 3.*
 
-In motion (`examples/clockmaker/swing.py`, 6 s): the lamp hangs from a beam and swings, its flame burns up from an ember and goes three times as strong at the end. The bench's shadow slides over the boards, the walls take turns, the lamp's own shadow runs over the plan on the bench, and nobody drew any of it.
+In motion (`examples/clockmaker/swing.py`, 6 s, by the first draft's law, which holds each lamp's light below white): the lamp hangs from a beam and swings, its flame burns up from an ember and goes three times as strong at the end. The bench's shadow slides over the boards, the walls take turns, the lamp's own shadow runs over the plan on the bench, and nobody drew any of it.
 
 The words that the directed one uses, all of them the 3D scene's:
 
@@ -44,7 +46,7 @@ scene.add(key, moon,
           P.Lamp((-1.5, 1.35, 5.9), color="#ffbf7c", reach=.95, only=[back, left], casts_shadows=False),   # warmth on the wall behind
           P.Lamp(direction=(-.35, 1, -1.5), color="#89bcff", strength=1.9, only=cat, casts_shadows=False))   # the rim on its back
 scene.light["fill"].set(color="#26345f", strength=1)
-key.animate.set(strength=.23)                                                          # the faint one; 3.3 the strong
+key.animate.set(strength=.23)                                                          # the faint one; 3 the strong
 ```
 
 ## What is there already, and serves as it is
@@ -64,68 +66,102 @@ key.animate.set(strength=.23)                                                   
 2. **Where it stands is said by the drawn world's words:** `lamp.stand_on(ground, at=, above=)`, `lamp.at_distance(4)`, or `P.Lamp(bulb)` for a bulb that stands there. A far one needs none. A lamp at a place without a distance, added where there is a drawn world and given to nobody, is refused with these words.
 3. **What no lamp reaches is the scene's `fill_light`,** 1 for as painted, 0 for black; its colour is `scene.light["fill"]`'s. What it is when nobody says one is chosen by looking at a room, a street at night and a day scene: about a quarter to a third.
 4. **`strength=1` is a well exposed picture:** where the lamp lights fully, a drawing looks as it is painted.
-5. **`only=`, `exclude=`, `casts_shadows=False`, `diffuse=`** as in 3D. For what gives light itself, a flame, a screen, a window's view, `unlit=True`.
+5. **`only=`, `exclude=`, `casts_shadows=False`, `diffuse=`** as in 3D. A lamp at a place without a size refuses these four today, since it lit only what it was given to; a lamp that is added takes them. For what gives light itself, a flame, a screen, a window's view, `unlit=True`.
 6. What is flat, a title, a caption, is no part of the world and is never lit.
+
+Open with `C3`, each with what is built until it is said:
+
+- *`reach` of an added lamp when nobody says it.* Without a reach a lamp for drawings is as strong everywhere, which is right for one figure and wrong for a room. Proposed: the way from the lamp to the middle of what the camera sees as the lamp comes on, measured once, as a solid scene measures its lamps.
+- *How large it is,* which says how soft its shadows are: `soft=` as today, and else the size of the drawing that it was made from.
+- *A surface or a picture of a body* (below): `form=P.Flat()` says it of a lit drawing today; what stands upright and is a wall needs that word without `set_light`.
 
 ## What the light is (binding)
 
 At a place `P` of a drawing whose plane has the normal `n` on the side that is seen:
 
-    seen = c · (fill + Σ lamps  E · face · through)  +  sheen · Σ lamps E · through
+    seen = c · (fill + Σ lamps  E · face · share)
 
 - `c` is the drawing's own colour there in linear light, its layer finished: text, pictures, blends and groups are mixed first, as they are flat, and lit once. **Paths never multiply the work of light** (`C12-cards`' rule 2).
-- A near lamp: with `x = strength · (reach / |L − P|)² · face`, `E · face = colour · x / (1 + x)`. That is the law of a lamp on a drawing as it is (`C2`: half as strong at `reach`), read as light that falls off with the square of the distance and an eye that holds the bright parts. So what is next to the lamp comes near its painted colour and never clips (without the hold the bench's top would be fifteen times white), and a stronger flame reaches farther through the room: the two last stills are `strength` .23 and 3.3. A far lamp has no nearer places: `E = colour · strength`.
-- `face`: **a surface and a picture of a body are not the same.** A floor, a wall, a table top, a turned door has its plane's normal, `max(n · l, 0)`. What stands upright in the world is a picture of something round, and takes `(1 + n · l) / 2`, which is what a round thing shows of such a lamp on the average: a lamp beside it lights it by half, one straight behind it not at all. By the plane's normal alone everything beside a lamp is black, and a figure goes out as it walks past one. **Nobody has a form without being given one**: this average is all that a plain drawing gets, and walls and floors never more than their plane.
-- `through` is the share of the lamp that is seen from `P` past the other drawings: of the disc of a near lamp, or the angle of a far one. A drawing takes what its cover takes, and by channel where it is glass.
-- `sheen`, 0 unless said: a lacquered floor takes a little of the lamp in the lamp's own colour. Without it moonlight on red boards is grey, as in the first still, since those reflect no blue.
+- **`E` is `C2`'s lamp,** `colour · strength / (1 + (|L − P| / reach)²)`, of a far lamp `colour · strength`. A plain wall and a figure with a form of its own (`fox.set_light(lamp)`) so have the same light from one lamp side by side. It has an end at the lamp itself (the reach is how wide the bright place about it is), falls off with the square of the distance from there, and lamps add up. A lamp that burns twice as strong gives twice the light everywhere, so its share is kept while it flickers.
+- **There is no exposure for drawings.** What comes out brighter than white goes the way that every bright drawing goes: into the finish's glow and its bend towards the screen's peak ([the camera page](2026-12-23-c4-one-camera-design.md), "How light above white reaches a screen"). The first stills held each lamp's light below white by itself. That made two lamps at one place weaker than one of twice the strength, and a drawing darker than a solid beside it. Drawn again by the law above, the room is as good at strength 1, and at 3 nothing burns out.
+- *In a scene with solids* a drawing that is lit is paper among them: the solids' lamps in their units, one exposure and one look, which is `C12-cards`' rule and stays theirs.
+- **`face`: a surface and a picture of a body are not the same.** A surface has its plane's normal, `max(n · l, 0)`. A drawing that stands upright is a picture of something round and takes `(1 + n · l) / 2`, which is what a round thing shows of such a lamp on the average: a lamp beside it lights it by half, one straight behind it not at all. By the plane's normal alone everything beside a lamp is black, and a figure goes out as it walks past one. **Nobody has a form without being given one:** this average is all that a plain drawing gets.
+- **Which of the two it is, is said or follows from the words by which it was placed, once for the whole film,** and never from how it stands at a moment: what is laid on a plane (`lay_flat`, `lay_on`, a leaning or turned plane) is a surface, what faces the camera is a body, and `form=P.Flat()` makes a surface of an upright one. So a door that opens, and a card that begins to turn, don't change what they are made of.
+- *The plane and the side.* What faces the camera keeps for light, and for the shadow that it throws, the plane it was laid down on, on the side that its layout's camera saw (`C2`'s `laid_plane`): a camera that goes round it turns the picture and moves no light. What lies on a plane has that plane, and is lit on the side that is seen now, so a door that has swung round is lit on its back.
+- `share` is how much of the lamp is seen from `P` past the other drawings: of the disc of a near lamp, or the angle of a far one. One number for all colours; coloured glass waits for an answer of three, on this way and on `C12-cards`' alike.
 - The primaries are those of 3D light (Rec. 2020), so that a lamp looks the same in both kinds of scene.
+- *Later, a sheen:* a lacquered floor that takes a little of the lamp in the lamp's own colour, `+ a · sheen · Σ E · share` with `a` the drawing's cover. Without it moonlight on red boards is grey, as in the first still. The light picture below then holds a second colour.
 
-**The order.** A drawing's picture is kept *without* the lamps' light, for layers, planes and planes kept from a key eye alike. The frame multiplies: picture, light, then the layer's own brightness and opacity, then what lies over it. So a lamp that flickers, a caster that walks and a sun that wanders cost the light and no drawing. The light is never in a content's name.
+**One drawing, one light.** What is lit is a run of the picture with one answer to three questions: is it lit, by which lamps, and is it a surface or a body. A layer in which these differ (a lamp post with an `unlit` bulb, a figure that has a light of its own among plain things) is so many runs, laid on one another at one distance in the order they are painted. What can't be taken apart, since a blend, a clip or a fade makes one picture of it, has one answer, and naming a part of it is refused by name.
+
+**The order.** A drawing's picture is kept *without* the lamps' light, for layers, planes and planes kept from a key eye alike. The frame multiplies: picture, light, **then the lens**, then the layer's own brightness and opacity, then what lies over it. So a lamp that flickers, a caster that walks and a sun that wanders cost the light, and of plain drawings no path is drawn again. (A drawing with a form of its own has its lamp in its paint, and is drawn again as today.) The light is never in a content's name.
+
+**What belongs together** (`C12-cards`' rule 8, and the lens's): the drawing's place, the light there and what stands before the lamp are of one place in the world and one instant. A pixel is the mean of their product over the lens and the shutter, and never the product of their means, but where one of them is even.
 
 ## The question and its answer (binding, with `C12-cards` and `C2`)
 
 *Asked:* a list of places, each with its position, its two sides (the piece of the plane that it stands for), the thing's number and the moment (`light_places.v1`). *Answered:* each lamp's share, and the width of the narrowest shadow's edge that was met (`placed_light.v1`). Who asked doesn't know who answered.
 
-**The second way to answer: flat casters, without rays.** From `P`, a lamp's disc covers on a caster's plane a disc of the lamp's radius times the share of the way at which that plane lies. The caster takes the mean of its cover over that disc. It is read from the caster's map: a few filtered reads from the copy whose texels fit, laid along the disc's longer side where the plane is met at a slant. The place's own two sides widen the disc, so a corner asks for its whole tile.
+**The share is the mean over the lamp of what all casters together let through.** Not the product of what each lets through: two edges that hide the same half of a lamp leave a half, two that hide one half each leave nothing, and a product says a quarter to both. It would let light in through a closed shutter whose two leaves overlap.
 
-- It has no grain, needs no structure to be built, and runs on a Mac without rays.
-- The narrowest edge's width is known and not found: it is the disc's width, carried back to the place. It is said only where a caster takes a part of the lamp, and is 0 where it takes all or none, or tiles far from any edge would send their pixels to ask.
-- **Several casters:** the shares are multiplied. That is right where their edges have nothing to do with each other, and too dark where one's edge lies along another's: a figure of two layers with one outline doubles its half shadow. So the parts of one thing (a group that stands as one, a table's top and its front) are one map where they share a plane, and casters whose planes lie closer together than the disc is wide there are laid over one another first, each at its own place in the disc (`1 − (1 − a)(1 − b)` read by read, not map on map: under a near lamp two planes 20 cm apart are met at different places). Without that, the room's floor is off by .004 of the lamp on average, and by up to a quarter over 2 % of it: where the shadow's edge of the bench's top and that of its front fall together.
-- **It doesn't shade itself**, nor what lies in its own plane. What stands on a plane begins its shadow at its foot. What the lamp stands in lets it by (`C2`'s `free`): the glass, the hand that holds it.
-- **A card is thin from the side.** A lamp straight above a figure, or beside it in its own plane, sees an edge and gives no shadow. A figure that is drawn round throws one all the same, by a stand-in that no camera sees (`C12-cards`' step 4 has built that kind of thing for rays: it casts and isn't drawn): `C2`'s few round limbs, or one disc for a jar. The dark under the lamp's own belly in the directed still is such a disc, at half cover. Until there is a word for it, an author paints a contact shadow as today, a soft shape by `lay_on(bench)`, and it stays under whatever lamp.
+**Two ways to answer:**
 
-Solids in the same scene (step 2 of the camera's order) answer by rays, and the two shares are multiplied.
+1. **By rays** (`C12-cards`, `engine.placed_light`; step 4 of [their page](2026-12-26-c12-drawings-in-the-light.md)): every drawing that casts is a quad that no camera sees, with the drawing's map on it. All casters are met by the same ray, solids too, so the mean is the joint one by itself. It has grain, 32 rays a corner and 16 a pixel. It is the way for scenes with solids, and what the other is judged by.
+2. **By means of a drawing's cover** (`C4`), without rays and without grain. From `P`, a piece of the lamp covers a piece of a caster's plane. What that lets through is a filtered read of the caster's cover, from the copy whose blur is as wide as the piece. The copies are the ones by which `C2` throws a figure's shadow (six for each drawing, on `c2/plane-light`). *The joint mean:*
+   - One read of each caster for the whole lamp comes first. Where none takes a part of it, or one alone does while the others take nothing or everything, that is the exact answer. It is nearly all of a picture.
+   - Where two or more take a part, the lamp is taken in `N` pieces of equal area. In each the casters' shares are multiplied, and the mean over the pieces is the answer. In the room against rays through everything at once, by the room's floor, with 1, 4, 8 and 16 pieces: .0039, .0020, .0015 and .0011 of the lamp off on average, and .25, .15, .10 and .06 at the 99.9th percentile. How many are taken, 8 or 16, the time decides; a contact of two edges is where it shows.
+   - A caster's plane can cut the way to the lamp: a lamp that hangs in a card's own plane has half of itself behind the card. So whether the plane lies between is asked of each piece, by its middle, and of the place's own middle, and never once for the lamp.
+
+**For both:**
+
+- *The narrowest edge* is said only where a caster takes a part of the lamp. "No edge was met" and "an edge as sharp as a knife" are two answers.
+- *A drawing doesn't shade itself*, nor what lies in its own plane. What stands on a plane begins its shadow at its foot (`C2`'s `_sunk`: its cover is held on a little below its lowest row).
+- *What holds the lamp* lets it by: the glass, the hand, the post that the bulb belongs to. That is said by `P.Lamp(bulb)` and is no matter of where planes lie.
+- *A card is thin from the side.* A lamp straight above a figure, or beside it in its own plane, sees an edge and gives no shadow. A figure that is drawn round throws one all the same, by a stand-in that no camera sees: `C2`'s few round limbs, or one disc for a jar. The dark under the lamp's own belly in the directed still is such a disc. Until there is a word for it, an author paints a contact shadow as today, a soft shape by `lay_on(bench)`, and it stays under whatever lamp.
 
 ## How the frame does it (provisional)
 
-One node, `engine.world_light`, between the descriptions and the laying, and one line in each of the two that lay (`engine.world2d`, `engine.planes2d`).
+One node, `engine.world_light`, makes **a light picture for each lit run**, on the frame's pixels as the middle of the shutter shows them, as far around the frame as the lens and the shutter look. It is read by one function, `lightAt(run, q)`, for any place `q`, also between pixels. How it is stored is the node's own affair.
 
-1. **Corners.** For each layer that is lit, the corners of the frame's tiles of 8 x 8 under which it has cover, at the middle of the shutter. Each takes `E · face` for every lamp in closed form and asks for the shares.
-2. **Pixels.** Tiles whose corners differ by a quarter, or that met an edge narrower than twice the tile, ask at each pixel (`C12-cards`' rule; their trial had no pixel off by more than 5 codes in 17 scenes).
-3. **The light picture** of a layer: three numbers a corner in a texture that the device filters, and the pixels that asked beside it.
-4. **Laying:** the layer's colour at a read, times the light at the same coordinate of the frame.
+1. **Corners** of tiles of 8 x 8 pixels in which the run has cover, margins included. Each takes `E · face` in closed form, asks for the shares, and keeps `fill + Σ E · face · share`: three numbers, however many lamps there are.
+2. **Pixels** of a tile ask for themselves where its corners can't answer: they differ by a quarter in a share, or met an edge narrower than twice the tile (`C12-cards`' rule; their trial had no pixel off by more than 5 codes in 17 scenes); or a lamp is so near the tile's plane that its light bends within a tile, which is known from `reach`, the lamp's height over the plane and the tile's size. That last test asks no corner: a bright pool can lie between four dark ones.
+3. **The light joins where a picture becomes light,** at three places and one line in each:
 
-- **The lens.** A soft layer is laid from a copy that is blurred before it is lit. So its places ask over the disc of the lens too: the light is softened by the same lens, and the product stands for the blur of the product. On the room's floor, where the moon's bars, the bench's edge and the boards' own seams lie over one another, that is off by .06 codes of 255 on average and 8 at the 99.9th percentile for a disc of 34 cells, 4 for one of 17. With light that isn't softened, 52 and 37.
-- **The shutter.** A layer that moves is read where the middle of the shutter shows it, plus its way (`world_lay.slang`'s own coordinate). The light picture is read at that coordinate too, so light and shadow move with the layer that they lie on. That is right for a camera that travels past a lit world. Where a *lamp or a caster* moves during the exposure, a layer's places ask at up to eight moments and keep the mean, as light: a shadow that sweeps over a wall is smeared along its way, and a flicker is averaged. Left out: a shadow that sweeps over a layer that itself is smeared differently; both means are taken by themselves.
-- **Which side:** of an upright layer the one that faces the camera; of a plane the one that is seen now, so that a door that has swung round is lit on its back.
+| what | where | |
+|---|---|---|
+| a sharp layer | where the laying reads it (`world_read.slang`, `throughLens`) | |
+| a layer that the lens blurs | as its copy is made, before the gather (`lens2d.slang`, `lensLight`) | the copy belongs to the light then |
+| a sheet on a plane | as the sheets are laid on one another, before the plane is blurred (`planes2d.slang`, `plane`) | each sheet has its own light |
+
+- **So the lens is exact:** the mean over its disc is of what is lit. In the first draft light was blurred by itself and multiplied in after the lens; a disc half black and half white, lit on the black half alone, came out a quarter bright instead of black, and the room's floor was off by up to 8 codes at the 99.9th percentile. The price is that a blurred layer's copy is made again in frames in which its light changes on it, which costs what a changing figure's copy costs today and draws no path.
+- *Later gain:* a light picture on the layer's own coordinates instead of the frame's, and the copy with it, holds while the camera travels and lamps and casters rest. It is behind `lightAt`. Drawings on planes need a level for each distance then, which is why the frame's pixels come first.
+- **The shutter.** What is sharp stands still for a frame, in the middle of the shutter: a drawn figure that walks, by the default, and so its shadow too, which keeps them together. Three things are left to move:
+  - *the camera:* light, lamps and casters rest in the world, and the light picture is read where the picture is, along its way. Exact.
+  - *a lamp, or a caster with `motion_blur=True`:* the light is asked at 2, 4 or 8 moments, as many as keep a shadow's way between two under a quarter of its edge's width. On what rests in the picture their mean is exact.
+  - *a run that itself is smeared over the world, or by the camera while a lamp moves:* it needs the light of each instant at each read. The shared sums along the way (`world_shutter.slang`) know no time, so such a run is read by the pixels' own reads, each with its moment's light. Until step 4 it takes the middle's, and that is said here as a miss.
 - **Nothing is made where nothing is said:** a scene without an added lamp has no such node, and its bytes and time.
 
 ## What it costs
 
 *Counted in the room,* on the exact shares: its 15 lit layers cover 1.34 screens. At 1080p that is 46,000 corners, and 128,000 pixels ask for the lamp and 74,000 for the moon; at 4K 180,000 corners, 302,000 and 185,000 pixels.
 
-*Not measured yet, only worked out:* `C12-cards`' rays ask 483,000 pairs of place and lamp, the hardest of a view, in 2.5 ms on an L4, 16 rays each. A disc past three casters is about a dozen filtered reads; I take a third of that time. For the landscape of 18 layers whose times are known (1080p: 1.7 ms on an average frame with 2.8 screens laid, 5.9 on the busiest with 7; 4K 21.8 and 58):
+*Measured, of others' work that this rests on, both on an L4:*
 
-| on an L4, one lamp | places that ask | to ask | to read while laying | together |
+- `C2`'s light between planes, which asks at every pixel of what is lit, one read for each caster ([its page](2026-12-28-c2-plane-light.md)): for a frame filled once, a near lamp .4 ms at 1080p and 1.6 at 4K, the first caster .6 and 1.9, each one more .1 to .3. A caster's row of blurred copies, made anew as its drawing changes: about 1.5 ms at 1080p, processor and card together.
+- `C12-cards`' rays: 483,000 pairs of place and lamp, the hardest of a view, in 2.5 ms, 16 rays each.
+
+*Not measured, only worked out from those two* (for each pair a third of a ray place's time). The landscape of 18 layers takes, without light, 1.7 ms on an average frame at 1080p with 2.8 screens laid and 5.9 on the busiest with 7; at 4K 21.8 and 58:
+
+| on an L4, one lamp | pairs that ask | to ask | to read while laying | together |
 |---|---:|---:|---:|---:|
-| the room, two lamps, 1080p | 290,000 pairs | .5 ms | .1 | **.6 ms** |
+| the room, two lamps, 1080p | 290,000 | .5 ms | .1 | **.6 ms** |
 | the room, two lamps, 4K | 850,000 | 1.5 | .4 | **1.9** |
 | landscape, average frame, 1080p | 370,000 | .6 | .1 | **.7** |
 | landscape, busiest, 1080p | 930,000 | 1.6 | .4 | **2.0** |
 | landscape, average frame, 4K | 1,000,000 | 1.8 | .5 | **2.3** |
 | landscape, busiest, 4K | 2,600,000 | 4.5 | 1.5 | **6** |
 
-None of these times is measured. Per lamp, the first column of time again; a layer out of a lamp's reach isn't asked. A caster's map is made when its drawing changes and not when it moves: 1.3 MB of cover with its copies at 1024 x 1024. The first step of the building order replaces this table.
+Not in it: the copies of blurred layers that are made again as light changes on them, and the lamp in pieces where two shadows' edges meet. Asked at every pixel instead, the busiest frame at 1080p would take about 7 screens times 1 ms and .2 for each caster more, some 15 ms: that is what corners are for. Steps 1 and 2 below replace this table by the engine's own times.
 
 **Why not a light in each drawing's paint** (`C2`'s way, which needs no new node: every plain drawing gets a `FormPaint` with the plane's form). It is the right thing for a figure, and the wrong one for a whole scene: each shape carries its light, so a street of 1,700 stones under two lamps and four casters goes past the 16,384 pictures a pass takes; the light is in the content, so a flickering lamp draws every wall again; and text and pictures have no such paint.
 
@@ -133,6 +169,7 @@ None of these times is measured. Per lamp, the first column of time again; a lay
 
 - *Flat things have flat light.* A figure has no lit and dark side unless its author asks for a form. That is the same slot as `C12-cards`' step 5 (a normal in the picture) and `C2`'s form: `cat.set_light(...)` is there today, and gives the rims in the painted room. **A form for what is lit plainly, swelled from its outline, is wanted next,** by a word of the author's: in the directed still the cat, the jar, the cup and the clock have one and the bench's front has rounded edges, and that is a good part of why it looks better than the plain one.
 - *Light goes one way.* A bright floor gives nothing back to who stands on it, and a wall nothing to the next: `C2`'s given light is that, for lit drawings. The second lamps of a film's lighting artist stand in for it, as in the script above.
+- *No sheen yet,* and so no gloss of a lamp on a drawn floor (above).
 - *No light in the air.* The glow round the flame is a drawing (`glow=True`). A shaft of light through a window needs the lamp's share along the camera's ray, which this question answers for a place in the air as well; not planned here.
 - *A shadow is as sharp as the caster's map,* 1024 cells along its longer side to begin with. So the edge of a wall 16 wide is soft by 5 cm, and light would come through as a line along its foot: what stands on a ground has its cover held on below its lowest row (`C2`'s `_sunk`).
 - *Cards have no thickness.* Light from straight beside or above, and contact, come from a form or a stand-in that somebody gives, or from nothing.
@@ -148,12 +185,28 @@ None of these times is measured. Per lamp, the first column of time again; a lay
 | the moon's rim on the cat's back, the light on the bench's edge | a form on a flat drawing | `set_light`'s for one figure; for the plain light open, above |
 | the dark under the lamp's foot | rays give it for a round belly, none for the flat card | a stand-in: open |
 
-## Order
+## Order, and who builds what
 
-1. **The answer by discs** as a kernel of its own over given places and maps, against `share.cpp`'s rays on the room and on a figure of two layers; its time on an L4. The table above is replaced, and the rule for several casters settled.
-2. **The node, the light picture and the line in the two that lay,** sharp frames, layers and planes; the SDK's word.
-3. **The shutter and the lens,** with the room's film: the camera's travel, the moth's shadow, a figure that walks past the lamp.
-4. **The plain form:** normals swelled from an outline, with `C12-cards`' step 5.
-5. Solids beside drawings: shares multiplied, one lamp for both.
+1. **The frame's factor, without shadows** (`C4`). The lamps, the fill and each run's answers in the frame's description; `engine.world_light`; the three places where light joins; `scene.add(lamp)` in a drawn scene. Judged against the same sum worked out at every pixel, sharp, blurred by the lens and on planes; timed on an L4 with the landscape of 18 layers. The room without shadows is its first picture.
+2. **Shadows by means of cover** (`C4`, on `C2`'s blurred copies from `c2/plane-light`), first with one read for each caster, then with the lamp in pieces. Judged against `share.cpp`'s rays in the room, at a shutter of two leaves that opens, and beside a lamp in a card's own plane. The first engine frame is laid beside the directed still, and three beside the clip.
+3. **Shadows by rays** (`C12-cards`, with step 4 of their page: a drawing's map, the quad that no camera sees, for a layer of a drawn world as for a card). `engine.world_light` then writes its places as `light_places.v1` and reads `placed_light.v1`; `C4` builds that reader. A preset fixes which way a render takes. This is also where solids and drawings stand in one scene.
+4. **Moments** (`C4`): a lamp that moves, a caster that is smeared, and what is smeared in light that moves.
+5. **Forms** (`C12-cards`' step 5 with `C2`): normals swelled from an outline, by an author's word, taken into `face` at the pixel; the stand-ins that throw a round thing's shadow.
 
-**What must be true at the end.** A scene without an added lamp has its bytes and its time. Against rays through the same planes a still is within 2 codes of 255 on average and 6 at the 99.9th percentile, softened layers included. Nothing jumps as a figure passes a lamp, as the camera passes a layer, or where a tile's corners hand over to its pixels, looked at in motion. A shadow begins at the feet and has no step where floor meets wall. The lamp's flicker redraws no kept picture.
+1 begins now and waits for nobody. 2 waits for `c2/plane-light` to be on the line. 3 can go on beside both.
+
+**What must be true at the end.** A scene without an added lamp has its bytes and its time. Against rays through the same planes a still is within 2 codes of 255 on average and 6 at the 99.9th percentile, softened layers included. Nothing jumps as a figure passes a lamp, as the camera passes a layer, as a shutter closes, or where a tile's corners hand over to its pixels, looked at in motion. A shadow begins at the feet and has no step where floor meets wall. The lamp's flicker redraws no kept picture.
+
+## What the architectural read changed (2026-12-28)
+
+| the draft | now | because |
+|---|---|---|
+| each lamp's light held below white by itself | `C2`'s law, lamps add up, the finish bends what is too bright | one lamp meant two things: beside a lit figure, beside a second lamp, beside a solid |
+| light blurred by itself, multiplied in after the lens | light multiplied in before the lens | the product of two means is not the mean of the product |
+| casters' shares multiplied, near ones joined first | the mean over the lamp of what all let through, by pieces of the lamp or by rays | light leaked through overlapping edges, and the joining switched as two planes drew apart |
+| a caster is asked once whether it is between | asked of each piece of the lamp | a lamp in a card's plane has half of itself behind it |
+| one light for a finished layer | one for each run with one answer | an `unlit` bulb in a post, a rug that is excluded |
+| "upright" by how it stands | said, or by the words that placed it, for the film | a door would change its stuff as it starts to move |
+| corners on the frame alone, tested by their shares | margins too, and a test of how near the lamp is | an entering trail had no light, a pool between four corners none |
+| a smeared run reads the middle's light | sharp things and their shadows stand together in the middle; what is smeared in moving light is a step of its own | a fixed shadow would have travelled with the figure that crosses it |
+| glass by channel | left for an answer of three numbers, on both ways | `placed_light.v1` holds one |

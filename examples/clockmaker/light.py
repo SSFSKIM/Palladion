@@ -57,6 +57,7 @@ def main():
     ap.add_argument("--at", type=float, default=4), ap.add_argument("--radius", type=float, default=.03), ap.add_argument("--samples", type=int, default=128)
     ap.add_argument("--halo", action="store_true"), ap.add_argument("--day", action="store_true")
     ap.add_argument("--directed", action="store_true"), ap.add_argument("--parts-of-lamp", type=int, default=1)
+    ap.add_argument("--flame", type=float, default=0)  # above 0: light adds up as light, and this is how strong the lamp is at its brightest (C2's law)
     o = ap.parse_args()
     lib = Path(o.out) / "share.so"
     lib.parent.mkdir(parents=True, exist_ok=True)
@@ -150,7 +151,10 @@ def main():
                 cos, fall = (normal * to).sum(2) / np.sqrt(d2), 1 / d2
             face = np.maximum(cos, 0) if not body or o.facing == "cos" or at.far else np.maximum(.35 + .65 * cos, 0) if form else .5 + .5 * cos
             x = lamp["strength"] * face * fall  # near: the square of the distance at which it is half as strong
-            arrives = (lamp["colour"] * ((x if at.far else x / (1 + x)) * whole)[..., None]).astype(np.float32)
+            held = x if at.far else x / (1 + x)
+            if o.flame and not at.far:
+                held = o.flame * face / (1 + 1 / (lamp["strength"] * fall))
+            arrives = (lamp["colour"] * (held * whole)[..., None]).astype(np.float32)
             light += arrives
             coat += lamp.get("sheen", 0) * arrives
         if o.day:
