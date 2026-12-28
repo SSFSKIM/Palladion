@@ -309,6 +309,7 @@ struct Carried {
   V3 mid;
   std::array<V3, 3> half{};  // from the middle to a face, along each of its own axes
   float shows = 1;           // what its opacity is times that of what carries it
+  std::uint32_t node = 0;
   static Carried of(const Bounds& box, const Mat4& to, float shows) {
     Carried out{.shows = shows};
     std::array<double, 3> mid{to[12], to[13], to[14]};
@@ -598,7 +599,7 @@ class Gatherer {
       for (std::int32_t n = std::int32_t(i); n >= 0; n = e_.nodes[std::size_t(n)].parent) {
         const NodePrep& p = e_.nodes[std::size_t(n)];
         if (goes[std::size_t(n)] || p.ordered || p.glyph || !p.layout.empty() || !p.travels.empty() || !takes_room(p.part)) {
-          carries(std::uint32_t(n)).push_back(Carried::of(box, to, shows));
+          carries(std::uint32_t(n)).push_back(Carried::of(box, to, shows)), leads_[at.at(std::uint32_t(n))].bodies.back().node = i;
           break;
         }
         to = multiply(now.nodes[std::size_t(n)].local, to);
@@ -791,11 +792,32 @@ class Gatherer {
       out.leads.push_back(one);
     }
   }
-  static constexpr float kLarge = .2f;  // of the picture's height, as a body would be seen that is as far from the eye
-  /// Whether a large body can't have come from where it stood at `a` to where it stands at `b` by moving: more than half of it comes or goes
-  /// at once, or its way is longer than half its box's diagonal, and either is far more than beside. What begins to move goes on as fast, so
-  /// it is none. A small one's leap is none either: a mirror shows it wrongly for three frames on
-  /// each side, but over few pixels, and a film may turn pages or work a machine all the while, each time at the whole picture's cost.
+  /// How much of its box a mesh is, 1 at most: the side of a square that has its area, by the box's diagonal. A leaf has little, and one whose
+  /// box a stray point far away makes long has next to none. Worked out for what leaps alone. 1 for what isn't a mesh as it stands.
+  float filled(std::uint32_t node) const {
+    const auto [found, first] = filled_.try_emplace(node, 1.f);
+    const S::MeshData* m = e_.nodes[node].mesh;
+    if (!first || !m || !m->positions() || !m->indices()) return found->second;
+    const auto& at = *m->positions();
+    const auto& of = *m->indices();
+    Extent box;
+    const auto point = [&](std::uint32_t k) { return V3{float(at[3 * k]), float(at[3 * k + 1]), float(at[3 * k + 2])}; };
+    for (std::uint32_t k = 0; 3 * k + 2 < at.size(); ++k) box.grow(point(k));
+    double area = 0;
+    for (std::uint32_t t = 0; t + 2 < of.size(); t += 3)
+      if (3 * std::size_t(std::max({of[t], of[t + 1], of[t + 2]})) + 2 < at.size()) {
+        const V3 a = point(of[t]), n = cross(point(of[t + 1]) - a, point(of[t + 2]) - a);
+        area += std::sqrt(double(dot(n, n))) / 2;
+      }
+    const V3 wide = box.any() ? box.hi - box.lo : V3{};
+    const double share = std::sqrt(area / std::max(double(dot(wide, wide)), 1e-30));
+    return found->second = std::isfinite(share) ? float(std::min(share, 1.)) : 1.f;
+  }
+  static constexpr float kLarge = .15f;  // of the picture's height: the side of a square as large and as far from the eye
+  /// Whether what is large can't have come from where it stood at `a` to where it stands at `b` by moving: more than half of a body comes or
+  /// goes at once, or its way is longer than half its box's diagonal, and either is far more than beside. What begins to move goes on as
+  /// fast, so it is none. The bodies that leap with one node count together. What is small is none: a mirror shows it wrongly for three
+  /// frames on each side, but over few pixels, and a film may turn pages or work a machine all the while, each time at the whole picture's cost.
   bool leaps(const Stood* before, const Stood& a, const Stood& b, const Stood* after) const {
     struct Seen {
       V3 at;           // the middle of its box
@@ -817,19 +839,23 @@ class Gatherer {
     };
     const auto way = [&](const Seen& x, const Seen& y) { return x.shows > 0 && y.shows > 0 ? size(y.at - x.at) + std::fabs(y.size - x.size) : 0; };
     const auto comes = [](const Seen& x, const Seen& y) { return std::fabs(y.shows - x.shows); };
-    const auto large = [&](const Stood& in, const Seen& x) { return x.shows > 0 && x.size >= kLarge * in.tall * (in.lens ? std::max(size(x.at - in.eye), 1e-3f) : 1); };
+    const auto seen = [&](const Stood& in, const Seen& x) { return x.shows > 0 ? x.size / (in.tall * (in.lens ? std::max(size(x.at - in.eye), 1e-3f) : 1)) : 0; };
     for (std::size_t l = 0; l < leads_.size(); ++l) {
       if (a.leads[l] == b.leads[l]) continue;
+      float together = 0;  // what of the picture leaps with it, a square's share
       for (std::size_t k = 0; k < (leads_[l].bones ? 1 : leads_[l].bodies.size()); ++k) {
         const Seen x = body(a, l, k), y = body(b, l, k);
         const float gone = way(x, y), there = comes(x, y);
         const bool far = gone > .5f * std::max(x.size, y.size), other = there > .5f;
-        if ((!far && !other) || (!large(a, x) && !large(b, y))) continue;
+        if (!far && !other) continue;
         float moved = 0, came = 0;
         if (before) { const Seen p = body(*before, l, k); moved = way(p, x), came = comes(p, x); }
         if (after) { const Seen q = body(*after, l, k); moved = std::max(moved, way(y, q)), came = std::max(came, comes(y, q)); }
-        if ((far && gone > Change::kJump * moved) || (other && there > Change::kJump * came)) return true;
+        if (!(far && gone > Change::kJump * moved) && !(other && there > Change::kJump * came)) continue;
+        const float share = std::max(seen(a, x), seen(b, y)) * (leads_[l].bones ? 1 : filled(leads_[l].bodies[k].node));
+        together += share * share;
       }
+      if (together >= kLarge * kLarge) return true;
     }
     return false;
   }
@@ -1656,6 +1682,7 @@ class Gatherer {
   std::map<std::uint32_t, std::size_t> bounding_;  // by the first Surface of a body that is cut: how many bound it
   std::vector<V3> stands_;  // while frames are only watched: where the surfaces are at the first
   std::vector<Lead> leads_;  // and what carries them
+  mutable std::map<std::uint32_t, float> filled_;  // of those that leapt
   std::vector<std::unique_ptr<Shape>> shapes_;  // all of them stay: an instant's bodies name them
   std::vector<Shape*> fresh_;
   std::map<std::pair<std::uint32_t, ir::Hash>, Shape*> posed_;  // by the node, and what its pose follows

@@ -462,6 +462,11 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
       {"it begins to move, and ends", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(min(max(s.b.time(), s.b.constant(.2)), s.b.constant(.7)) * 4.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
       {"it comes, and goes", {20, 64}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({(from(s, 20, 0, 1) - from(s, 64, 0, 1)).id})); }},
       {"a small one steps", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Scale, constant({.02, .02, .02})), s.base(thing, P::Translation, expr({from(s, 40, -1, 1).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"a leaf comes whose box a stray triangle far away makes long", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) {
+         s.pkg->composition->nodes[thing]->kind.AsSurface()->source.AsMeshResource()->data = std::make_unique<S::ResourceRef>(
+             s.ref(mesh_data({0, 0, 0, .2, 0, 0, 0, .2, 0, 0, 0, 90, .01, 0, 90, 0, .01, 90}, {0, 1, 2, 3, 4, 5})));
+         s.base(thing, P::Visible, expr({from(s, 40, 0, 1).id}));
+       }},
       {"it moves a little at once", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({from(s, 40, 0, .3).id, s.b.constant(0).id, s.b.constant(1).id})); }},
       {"it is there at its full size at once", {24}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { const auto size = from(s, 24, .001, 1).id; s.base(thing, P::Scale, expr({size, size, size})); }},
       {"what it hangs on steps", {46}, true, [&](Package& s, std::uint32_t, std::uint32_t) {
