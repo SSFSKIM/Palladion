@@ -952,7 +952,10 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   EXPECT_EQ(c.point, 3);
   EXPECT_EQ(c.reads, 3u | 1u << 28);  // and it draws by its place
   EXPECT_EQ(c.kernel, surface_kernel());
-  ASSERT_EQ(c.codes.size(), 2u);
+  ASSERT_EQ(c.codes.size(), 4u);  // for both targets the kernel of all places, and after it the one for first answers
+  EXPECT_EQ(c.codes[0]->kernel, "");
+  EXPECT_EQ(c.codes[2]->kernel, std::string(surface_kernel()) + kFirst);
+  EXPECT_LT(c.codes[2]->code.size(), c.codes[0]->code.size());
   EXPECT_GT(c.operations, 100u);
   EXPECT_GE(c.texture_reads, 21u);
   const std::string path = ::testing::TempDir() + "pld_material_" + std::to_string(::getpid()) + ".spv";
@@ -1036,7 +1039,8 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   EXPECT_EQ(c.lamps, 1);
   EXPECT_EQ(c.reads, kUv | kOpen | kRest | kBase | 1u << 28);  // and what of the light it looks at, by itself, and whether at its surface's colour
   EXPECT_EQ(c.kernel, painted_kernel());
-  EXPECT_EQ(c.codes.size(), 2u);
+  EXPECT_EQ(c.codes.size(), 4u);
+  EXPECT_EQ(surface(painted("return shown(1.0);", "0", "float x;", "kAskedOnce"))->compiled->codes.size(), 1u) << "asked once, it has the first alone";
   EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
   EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
@@ -1162,6 +1166,21 @@ TEST(ShadercSpace, WhatOneAskingCannotSayIsPricedByHowOftenItIsAsked) {
   EXPECT_GT(one, 1000u);
   EXPECT_LT(line, 3 * one);
   EXPECT_GT(through, 30 * one);
+}
+
+TEST(ShadercSpace, WhatSaysNothingOfWhereItLiesIsToldToItsAuthor) {
+  constexpr std::uint32_t kWithoutPlace = 1u << 26;
+  const auto sky = space(in_space("        return Along(p.x * max(ray.towards.z, 0.0), 1.0);"));
+  EXPECT_TRUE(said(sky->compiled->messages).starts_with("look.slang:2: looks at neither `ray.near` nor `ray.far`, so all of its light lies before every solid")) << said(sky->compiled->messages);
+  ASSERT_EQ(sky->compiled->messages.size(), 1u);
+  EXPECT_FALSE(sky->compiled->messages[0]->error);
+  EXPECT_EQ(sky->compiled->codes.size(), 1u);
+  EXPECT_EQ(sky->compiled->reads, kWithoutPlace);
+  // It is asked three times and not twenty-one.
+  const auto far = space(in_space("        return Along(ray.far > 1e29 ? p.x * max(ray.towards.z, 0.0) : 0.0, 1.0);"));
+  EXPECT_EQ(said(far->compiled->messages), "");
+  EXPECT_LT(4 * sky->compiled->operations, far->compiled->operations);
+  for (const char* body : {kSmoke, kBall}) EXPECT_EQ(space(in_space(body))->compiled->reads, 0u);
 }
 
 TEST(ShadercSpace, ItIsTriedAlongRays) {
@@ -1346,7 +1365,7 @@ TEST(Shaderc, EveryShaderMayAskAFormula) {
       {"a surface with a table", material("return metalRough(p.rows[int(at.own.x) & 127], 0.0, saturate(p.way.at(at.own.xy) * p.x));", way + rows), surface_of},
       {"a painted surface", painted("return shown(p.way.at(at.own.xy) * light.lamps[0].lit.value * p.x);", "1", way), surface_of},
       {"marks that say their light's place", strokes_by_it, surface_of},
-      {"in space", in_space("return Along(p.way.at(ray.at(1.0).xy) * p.x, 0.5);", way), [](wire::CompileT& q) { q.space = true; }},
+      {"in space", in_space("return Along(p.way.at(ray.at(ray.near).xy) * p.x, 0.5);", way), [](wire::CompileT& q) { q.space = true; }},
       {"a body", made_of("return Matter(p.way.at(at.place.xy) * p.x);", way), [](wire::CompileT& q) { q.matter = true; }},
   };
   for (const Case& c : cases) {
