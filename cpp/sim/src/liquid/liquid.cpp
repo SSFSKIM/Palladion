@@ -573,11 +573,11 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
       return out;
     }
     const std::uint32_t f = lay_.flows;
-    Bytes top = tops();
     for (std::uint32_t a = 0; a < 4; ++a) run(k_.thin, {.a = a}, f);
     std::vector<Block> thin;
     meshed(thin, true);
     run(k_.sink, {}, f * 8ull);
+    Bytes top = tops();  // of what is dark: the sea's own sheet goes over into that
     meshed(out, false);
     for (Block& b : thin) out.push_back(std::move(b));
     out.emplace_back().bytes = std::move(top);

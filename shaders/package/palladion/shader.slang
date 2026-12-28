@@ -677,7 +677,9 @@ public static const uint kAskedOnce = 16u;
 public static const uint kReadsCarried = 64u;
 
 // A normal, and how much the ones it stands for differ inside the pixel: the mean square of their angle to it, over all
-// directions. A polished surface whose spread is left out sparkles.
+// directions. A polished surface whose spread is left out sparkles. What tangentNormal, uneven and raised give, and withNormal takes it as it is.
+// It is no float3, and does not turn into one by itself, as its spread would be lost without a word: for sums of your own take its direction,
+// normalize(at.tangentNormal(n).direction).
 public struct SpreadNormal {
     public float3 direction;  // in the scene; its length does not matter
     public float spread;
@@ -753,7 +755,7 @@ public struct MaterialPoint {
     }
 
     // The normal a normal map gives: `n` is its texel times 2 minus 1, x along rising u and y along rising v, upwards in the picture, `scale`
-    // its strength. The map belongs to the front: from behind, what rises there sinks.
+    // its strength. The map belongs to the front: from behind, what rises there sinks. withNormal takes it as it is; its `direction` is a float3.
     public SpreadNormal tangentNormal(float3 n, float scale = 1.0) {
         const float side = front ? 1.0 : -1.0;
         const float3 t = tangent.xyz, b = cross(normal * side, t) * tangent.w;

@@ -261,6 +261,18 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   std::vector<std::uint8_t> apart(draws.size());
   for (const scene::Lamp& l : d->scene3->lamps)
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
+  // And what a ray that leaves it passes over.
+  if (choice.reach) {
+    std::unordered_map<ir::Hash, double, HashOfHash> reach;
+    double most = 0;
+    for (const auto& placed : d->scene3->runs)
+      for (const ir::Hash& mesh : placed.run->meshes)
+        if (const auto [at, is_new] = reach.try_emplace(mesh); is_new) most = std::max(most, at->second = choice.reach(mesh));
+    constexpr double kLess = .9;  // the bounds that it is asked by later are of floats
+    for (std::uint32_t i = 0; most > 0 && i < draws.size(); ++i)
+      if (const double at_most = view3d::reaches(*draws[i], most); at_most >= kLess * view3d::kFarReaching)
+        if (view3d::reaches(*draws[i], reach.at(draws[i]->mesh)) >= kLess * view3d::kFarReaching) apart[i] = 1;
+  }
   const Alike same = alike(draws, streams, choice.bytes, solid, [&](std::uint32_t i) { return takes(i) && !apart[i] && (choice.drawn.empty() || choice.drawn[i].plain()); });
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;

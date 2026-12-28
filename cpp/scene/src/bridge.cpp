@@ -615,16 +615,16 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       s.tier1->lamps.push_back(std::move(lamp));
     }
     for (const ir::DrawLamps& r : t->draw_lamps) s.tier1->draw_lamps.push_back(S::DrawLamps(r.lights, r.casts));
-    if (!t->sky.dark()) {
+    if (const auto sky = ir::matte_part(t->sky); !sky.dark()) {
       s.tier1->sky = std::make_unique<S::SkyLightT>();
-      for (const SkyValue& v : t->sky.values)
+      for (const SkyValue& v : sky.values)
         s.tier1->sky->values.push_back(S::SkyValue(*vec3f(v.overhead), *vec3f(v.horizon), *vec3f(v.ground)));
-      s.tier1->sky->steps = t->sky.steps;
+      s.tier1->sky->steps = sky.steps;
     }
-    if (!t->fill.dark()) {
+    if (const auto fill = ir::matte_part(t->fill); !fill.dark()) {
       s.tier1->fill = std::make_unique<S::FillLightT>();
-      for (const FillValue& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v.color));
-      s.tier1->fill->steps = t->fill.steps;
+      for (const FillValue& v : fill.values) s.tier1->fill->values.push_back(*vec3f(v.color));
+      s.tier1->fill->steps = fill.steps;
     }
     if (!t->sent.places.empty()) s.tier1->sent = ir::sent_table(t->sent);
     t->each_draw([&](std::uint32_t number, const Draw3& r) {

@@ -120,11 +120,12 @@ hull that lay still made waves.
 
 ## Left, in this order
 
-1. Finer spray: drops smaller than a cell that are born where the surface is torn, as points of their own; and of one cell only a narrow band by particles, the deep by the grid alone.
-2. A hull that is open above takes in water at high speed; what lies dry in it is known as it begins.
-3. The wakes of `P.Copies` of a thing that floats haven't been looked at. More than eight things: a field that adds sources in place.
-4. A part of a sea that fades, and one under a sea with `shape_by=`.
-5. A camera that is led by a loose thing and looks straight down has its picture's upright from where that began (`Upright` is made before the runs, as `Followed` was).
+1. **What is seen through clear water loses the sea's own look:** a crown or a sheet of spray in front of the sea is nearly black, where the sea beside it mirrors the sky. It isn't the splash's: a pane or a ball of `clear=` before any `P.Sea` shows it, and with the sea's shader taken off it is gone. Clear solids know of a surface that wears a package's shader only its plain colour (`shaders/view3d/met.slang`); of a place that the view shows they could take what it shows there. C12's, found on 2026-12-28.
+2. Finer spray: drops smaller than a cell that are born where the surface is torn, as points of their own; and of one cell only a narrow band by particles, the deep by the grid alone.
+3. A hull that is open above takes in water at high speed; what lies dry in it is known as it begins.
+4. The wakes of `P.Copies` of a thing that floats haven't been looked at. More than eight things: a field that adds sources in place.
+5. A part of a sea that fades, and one under a sea with `shape_by=`.
+6. A camera that is led by a loose thing and looks straight down has its picture's upright from where that began (`Upright` is made before the runs, as `Followed` was).
 
 ## Judged by
 
