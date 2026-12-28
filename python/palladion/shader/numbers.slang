@@ -84,8 +84,9 @@ struct NumberColours {
         return n.one() ? a : lerp(a, lerp(weighed(n, i + int2(0, 1), holes), weighed(n, i + int2(1, 1), holes), t.x), t.y);
     }
 
-    // So many looks along a side of a pixel that is `long` cells: one a cell, and two for how the numbers change.
-    static float looks(float long_) { return max(ceil(long_), 2.0); }
+    // A look per cell, and at least three along either side. At the end of the fade (two cells)
+    // going from two looks to three would itself be a jump, especially on alternating rows.
+    static float looks(float long_) { return max(ceil(long_), 3.0); }
 
     // `n`: the grid, and copies of it with fewer samples, each the mean of several (coarser.py), the finest first. `q`: where a
     // pixel's middle lies, in cells from the first sample; `x`, `y`: from there to the next pixels; `there`: how much of the
