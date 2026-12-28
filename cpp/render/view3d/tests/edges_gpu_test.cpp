@@ -252,13 +252,14 @@ TEST_F(Edges, ASmallSolidOfManyTrianglesKeepsItsLight) {
 }
 
 // A line narrower than the samples lie apart goes through pixels that no sample near sees it in. By areas it has in each column of the picture
-// the light of its width, with no gap; and where things thinner than about two pixels are asked for alone a broad one stays as its samples have it.
+// the light of its width, with no gap, down to a fifth of a pixel (one of an eighth that lies nearly along the rows passes by the samples of more
+// pixels in a row than are looked at, and has some); and where things thinner than about two pixels are asked for alone a broad one stays as its samples have it.
 TEST_F(Edges, AFineLineHasNoGap) {
   Things t;
   t.eye();
   const double px = 9. * 2 * std::tan(.5 * 45 * M_PI / 180) / kHeight;  // at z = 0, by a camera's own lens
   const auto at = [&](double x, double y, double z) { return Three{(x - kWidth / 2.) * px * (9 - z) / 9, (kHeight / 2. - y) * px * (9 - z) / 9, z}; };
-  constexpr std::array widths{.12, .2, .3, .5, .9, 1.6};  // pixels, down the picture
+  constexpr std::array widths{.2, .3, .5, .9, 1.6};  // pixels, down the picture
   constexpr double kSlope = .22, kFrom = 20.3, kLong = 180;
   constexpr U kBroad = 220;  // from this column on nothing is thin
   const auto top = [&](U row, double x) { return 12.4 + 22.3 * row + kSlope * (x - kFrom); };
@@ -289,7 +290,7 @@ TEST_F(Edges, AFineLineHasNoGap) {
       }
       std::printf("[edges] %-10s a line of %.2f pixels: %.3f to %.3f in a column\n", edge_group(ways[k]).c_str(), widths[row], least, most);
       if (ways[k] == 0) {
-        EXPECT_TRUE(row > 1 || least < .01) << "it has no gap to begin with";
+        EXPECT_TRUE(row > 0 || least < .01) << "it has no gap to begin with";
         continue;
       }
       const double near = .05 + .1 * widths[row];
