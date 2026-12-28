@@ -93,7 +93,8 @@ void csRound(uint3 t3 : SV_DispatchThreadID) {
         g.to[lightTexel(cell, volume + 1u)] = ways[j] / max(sum[j], 1e-20);
     }
     if (!sky) return;
-    const uint volume = b->volumes + 2u * countbits(b->lamps);
-    g.to[lightTexel(cell, volume)] = float4(min(round, 65024.0), 0.0), g.to[lightTexel(cell, volume + 1u)] = float4(roundWays.xyz / max(roundWays.w, 1e-20), 0.0);
+    const uint volume = b->volumes + 2u * countbits(b->lamps), of = seenIn(w, bitOf(cell));
+    const float comes = of == 0u && cellAt(c, float3(cell) + 0.5, 0u).all <= 1e-5 ? 1.0 : float(of) / 255.0;  // to the eye; an empty cell hides nothing
+    g.to[lightTexel(cell, volume)] = float4(min(round, 65024.0), comes), g.to[lightTexel(cell, volume + 1u)] = float4(roundWays.xyz / max(roundWays.w, 1e-20), 0.0);
     g.to[lightTexel(cell, volume + 2u)] = float4(min(beyond, 65024.0), 0.0), g.to[lightTexel(cell, volume + 3u)] = float4(farWays.xyz / max(farWays.w, 1e-20), 0.0);
 }

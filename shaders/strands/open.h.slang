@@ -16,6 +16,8 @@ float throughStrands(BodyOf b, float3 at, float3 d) {
     }
     return exp(-sum);
 }
+// What of the light on a surface that faces `n` comes through, by its cosine.
+float openTo(float4 open, float3 n) { return saturate(open.x + 0.6667 * dot(open.yzw, n)); }
 // The mean of what comes through, and how much more of it by each way; 1 and nothing far off.
 float4 opennessAt(uint2* open, float3 least, float3 most, float3 cell) {
     const float3 size = most - least, in = (cell - least) / size;

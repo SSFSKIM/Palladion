@@ -7,6 +7,7 @@ import palladion.gpu.push;
 #include "../view3d/surfaces.slang"
 #include "shade.h.slang"
 #include "sent.h.slang"
+#include "open.h.slang"
 
 struct ShareBody {                // of a body that throws shade, as it stands in this view
     float4 own[3];                // from the scene to its rows
@@ -14,7 +15,7 @@ struct ShareBody {                // of a body that throws shade, as it stands i
     uint which[3];                // and its part of the picture
     uint body;
     uint light[3];                // and its light's volumes in the cells
-    uint pad[2];
+    uint2* open;                  // engine.strands.open's
 };
 struct SharesHead {
     SurfaceCamera camera;
@@ -73,15 +74,17 @@ uint amongStrands(int2 p, Surface s, uint word) {
         const float3 row = mapped(b->own, place);
         [ForceUnroll] for (uint j = 0; j < 3u; ++j)
             if (b->lamp[j] != 0u && share[j] > 0.0) share[j] *= shadeAt(g.shades[b->body * kStrandLamps + b->lamp[j] - 1u], g.shade, g.smooth, h->perTexel, b->which[j], row);
-        float3 cell;
-        if (!sentAt(g.work + b->body, row, cell)) continue;
-        const LightAt in = lightAt(cell);
+        StrandsWork* w = g.work + b->body;
         const float3 n = normalize(turned3(b->own, s.normal));
+        float3 cell;
+        const float sent = sentAt(w, row, openTo(opennessAt(b->open, w->least, w->most, (row - w->from) / w->cell * w->per), n), cell);
+        if (!(sent > 0.0)) continue;
+        const LightAt in = lightAt(cell);
         [ForceUnroll] for (uint j = 0; j < 3u; ++j) {
             if (b->lamp[j] == 0u) continue;
             const LampSeen l = lampSeen(h->lamp[j], place);
             const float faces = dot(l.way, s.normal);
-            if (faces > 0.02) more[j] += sentOn(g.sent, g.smooth, h->perLight, in, b->light[j], n) / max(skyLuma(l.light) * max(faces, 0.15), 1e-9);
+            if (faces > 0.02) more[j] += sent * sentOn(g.sent, g.smooth, h->perLight, in, b->light[j], n) / max(skyLuma(l.light) * max(faces, 0.15), 1e-9);
         }
     }
     const uint3 u = uint3(min(share + 1023.0 * more, 1023.0) + 0.5);

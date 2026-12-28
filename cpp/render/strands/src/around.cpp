@@ -141,15 +141,16 @@ NodeRef add_around(GraphBuilder& b, const scene::FrameDescription& d, U width, U
   if (all)
     for (const auto* body : casting(*all, *d.scene3)) {
       const NodeRef of = add_body(b, d.scene3->lines[body->line]);
-      bodies.push_back(graph::Input::of(of)), open.push_back(graph::Input::of(b.add(kStrandsOpen, {}, {{graph::Input::of(of)}})));
+      bodies.push_back(graph::Input::of(of)), open.push_back(graph::Input::of(add_open(b, of)));
     }
   if (bodies.empty()) return round;
   return b.add(kStrandsAround, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(step)}, {{graph::Input::of(surfaces)}, {graph::Input::of(round)}, bodies, open, {graph::Input::of(strands)}});
 }
 
-void register_strands_around(Registry& r) {
+NodeRef add_open(GraphBuilder& b, NodeRef body) { return b.add(kStrandsOpen, {}, {{graph::Input::of(body)}}); }
+void register_open(Registry& r) {
   std::string error;
-  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_strands_around: " + error); };
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_open: " + error); };
   require(r.add_form({kStrandsOpenForm, {Component{"open", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 8}}, ""}, &error));
   const auto port = [](const char* name, Structure of, bool list) {
     PortDecl p;
@@ -159,14 +160,9 @@ void register_strands_around(Registry& r) {
   NodeKind open = frame_kind(kStrandsOpen, {port("body", Structure::PerPixel, false)}, {});
   open.reuse = Reuse::Shared, open.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   require(r.add_kind(std::move(open), &error));
-  NodeKind around = frame_kind(kStrandsAround, {port("surfaces", Structure::PerPixel, false), port("round", Structure::PerPixel, false), port("bodies", Structure::PerPixel, true), port("open", Structure::Records, true), port("strands", Structure::PerPixel, false)},
-                               {{"view", ParamType::Hash}, {"scene3", ParamType::Hash}, {"step", ParamType::U32}});
-  around.output = as_port(Surfaces);
-  require(r.add_kind(std::move(around), &error));
-
   Implementation o;
   o.kind = o.id = o.group = kStrandsOpen, o.classes = {gpu::DeviceClass::VulkanCore}, o.forms = {kStrandsOpenForm, "", {{kBodyForm}}};
-  const auto opens = shaders::open(), mixes = shaders::around();
+  const auto opens = shaders::open();
   o.exec.modules = {opens}, o.exec.pipelines = {gpu::ComputePipelineDesc{opens, "csOpenness", "strands.open"}};
   o.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
@@ -185,6 +181,22 @@ void register_strands_around(Registry& r) {
     e->end();
   };
   require(r.add_implementation(std::move(o), &error) && r.prefer(kStrandsOpen, gpu::DeviceClass::VulkanCore, {kStrandsOpen}, &error));
+}
+
+void register_strands_around(Registry& r) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_strands_around: " + error); };
+  const auto port = [](const char* name, Structure of, bool list) {
+    PortDecl p;
+    p.name = name, p.structure = of, p.list = list;
+    return p;
+  };
+  NodeKind around = frame_kind(kStrandsAround, {port("surfaces", Structure::PerPixel, false), port("round", Structure::PerPixel, false), port("bodies", Structure::PerPixel, true), port("open", Structure::Records, true), port("strands", Structure::PerPixel, false)},
+                               {{"view", ParamType::Hash}, {"scene3", ParamType::Hash}, {"step", ParamType::U32}});
+  around.output = as_port(Surfaces);
+  require(r.add_kind(std::move(around), &error));
+
+  const auto mixes = shaders::around();
   for (const bool knotted : {false, true}) {
     Implementation i;
     i.kind = kStrandsAround, i.id = i.group = knotted ? "strands.around.knots" : "strands.around", i.classes = {gpu::DeviceClass::VulkanCore};

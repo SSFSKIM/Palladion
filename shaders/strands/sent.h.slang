@@ -3,11 +3,19 @@
 #pragma once
 #include "frame.h.slang"
 
-// Where a place of the rows' space lies among the cells; and whether light is known there: those that somebody sees have it, and all beside them.
-bool sentAt(StrandsWork* w, float3 row, out float3 at) {
+// Where a place of the rows' space lies among the cells; and how much of the light in them is for a surface there, whose half sphere the strands leave so open: the
+// other part of that is theirs. Light is known in the cells that somebody sees and in all beside them: between those and the rest it goes to nothing.
+float sentAt(StrandsWork* w, float3 row, float open, out float3 at) {
     at = (row - w->from) / w->cell * w->per;
-    if (any(at < w->least) || any(at > w->most)) return false;
-    return seenAt(w, at);
+    if (open > 0.999 || any(at < w->least - 0.5) || any(at > w->most + 0.5)) return 0.0;
+    const float3 x = clamp(at - 0.5, 0.0, float(kGrid) - 1.001), low = floor(x), f = x - low;
+    float sum = 0.0;
+    [ForceUnroll] for (uint j = 0; j < 8u; ++j) {
+        const uint3 up = uint3(j, j >> 1, j >> 2) & 1u;
+        const float3 r = select(up != 0u, f, 1.0 - f);
+        sum += seenIn(w, bitOf(uint3(low) + up)) != 0u ? r.x * r.y * r.z : 0.0;
+    }
+    return sum * (1.0 - open);
 }
 // How bright what has come round, of the volume and the one after it, makes a surface that faces `n`: by how much light there is and the mean of its ways.
 float sentOn(DescriptorHandle<Texture2D<float4>> t, DescriptorHandle<SamplerState> s, float2 perTexel, LightAt at, uint volume, float3 n) {

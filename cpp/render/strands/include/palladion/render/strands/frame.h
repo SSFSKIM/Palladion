@@ -39,7 +39,7 @@ inline constexpr std::uint32_t kLamps = 8, kProbes = 8, kCells = kGrid * kGrid *
 struct StrandsHead {
   std::uint32_t bodies, lamps, width, height;
   float perspective;
-  float try_seen, try_bow, try_hide;  // TRIAL
+  float try_knee, try_bow, try_floor;  // TRIAL
   light::LampRecord lamp[kLamps];
   float ways[kWays][4];
 };
@@ -65,7 +65,7 @@ struct StrandsBody {
 static_assert(sizeof(StrandsBody) == 504);
 struct StrandsWork {
   std::uint32_t wanted, pad, groups[3], pad1;
-  std::uint32_t seen[kCells / 32], beside[kCells / 32];
+  std::uint32_t seen[kCells / 4], beside[kCells / 32];
   std::uint32_t open[kProbes * kProbes * kProbes][2];
   std::uint32_t pad2[2];
   float body[16];
@@ -82,7 +82,8 @@ inline constexpr std::uint32_t kShadeSide = 128, kShadeIn = 48, kShadeDeep = 56,
 inline constexpr std::uint32_t kShadeWidth = kShadeSide * 8, kShadeHeight = kShadeSide * (kShadeDeep / 8);
 struct ShareBody {
   float own[3][4];
-  std::uint32_t lamp[3], which[3], body, light[3], pad[2];
+  std::uint32_t lamp[3], which[3], body, light[3];
+  std::uint64_t open;
 };
 static_assert(sizeof(ShareBody) == 96);
 }  // namespace abi

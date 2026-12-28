@@ -87,7 +87,7 @@ void record_shade(RecordContext& c) {
 }
 
 // ---- in a view's shares of its lamps
-enum SharePort : U { Surfaces, Shares, Shade, Strands };
+enum SharePort : U { Surfaces, Shares, Shade, Strands, Opens };
 enum ShareParam : U { ShareView, ShareSection, ShareNode, ShareStep };
 enum ShareSlot : U { Values, Most, Report };
 enum SharePass : U { Clear, Mix, Among, Say };
@@ -111,14 +111,15 @@ static_assert(sizeof(SharesPush) == shaders::push::shares::g::size);
 Fragment plan_shares(const NodeShape& node) {
   constexpr U copy = gpu::kStageCopy;
   Fragment f;
-  f.cpu = true;
   f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"most"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
   std::vector<UseTemplate> uses{use(SlotRef::own(Values), Read), use(SlotRef::own(Most), ReadWrite), use(out(Light), Write), use(out(Rest), Write), use(SlotRef::input(Shade, 0, StrandShadePicture), Read), use(SlotRef::input(Shade, 0, StrandShades), Read),
                                 use(SlotRef::input(Strands, 0, StrandsLight), Read), use(SlotRef::input(Strands, 0, StrandsWorkOf), Read)};
   for (const U k : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) uses.push_back(use(SlotRef::input(Surfaces, 0, k), Read));
   if (!node.inputs[Shares].empty())
     for (const U k : {Light, Rest}) uses.push_back(use(SlotRef::input(Shares, 0, k), Read));
+  for (U b = 0; b < node.inputs[Opens].size(); ++b) uses.push_back(use(SlotRef::input(Opens, std::int32_t(b)), Read));
   PassTemplate mix{"strands.shares", gpu::PassKind::Compute, 0, Axis::None, std::move(uses), {}, {}};
+  mix.table = Values;
   mix.cost = Cost{Cost::Fs::fs(150'000'000'000), {}, {}};  // guessed
   PassTemplate among = mix;
   among.name = "strands.shares.among";
@@ -132,13 +133,15 @@ Fragment plan_shares(const NodeShape& node) {
 Sizes sizes_shares(const SizeContext& c) {
   Sizes s;
   try {
+    if (c.nodes.front()->inputs[Opens].size() != strands_of(c.frame).bodies.size()) s.error = "engine.strands.shares: the frame's strands are not the node's inputs";
     s.slots = {sizeof(SharesHead) + strands_of(c.frame).bodies.size() * sizeof(abi::ShareBody), kListHead + 4 * Address(over(c.width, 8)) * over(c.height, 8), 8};
   } catch (const std::exception& e) {
     s.error = e.what();
   }
   return s;
 }
-void upload_shares(const CpuContext& c) {
+// The table of a pass: the head, then the bodies.
+void put_shares(RecordContext& c, gpu::PassEncoder& e, const TableRow& row) {
   const auto& context = regions::FrameContext::from(c.frame);
   const auto& d = *context.description;
   const FrameStrands& all = strands_of(c.frame);
@@ -148,12 +151,12 @@ void upload_shares(const CpuContext& c) {
   SharesHead h;
   h.pad[0] = U(tried("PLD_MODE", 0));  // TRIAL
   h.camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)], width, context.height(), (c.width - width) / 2);
-  h.room = U(c.sizes.output_bytes[0][Rest] / 4);
+  h.room = records_of(c, out(Rest), 4);
   const auto extent = shade_extent(all.shades);
   h.per_texel[0] = 1.f / float(extent[0]), h.per_texel[1] = 1.f / float(extent[1]);
   const auto light = light_extent(all.volumes);
   h.per_light[0] = 1.f / float(light[0]), h.per_light[1] = 1.f / float(light[1]);
-  std::byte* to = c.stream[Values].data();
+  std::byte* to = row.bytes.data();
   for (U b = 0; b < all.bodies.size(); ++b) {
     const auto& from = all.bodies[b];
     abi::ShareBody body{};
@@ -166,7 +169,7 @@ void upload_shares(const CpuContext& c) {
       const U k = U(at - all.lamps.begin());
       if (at != all.lamps.end() && from.shade[k]) body.lamp[j] = 1 + k, body.which[j] = from.shade[k] - 1, body.light[j] = from.body.volumes + 2 * U(std::popcount(from.body.lamps & ((1u << k) - 1))), h.lamp[j] = all.head.lamp[k], any = true;
     }
-    body.body = b;
+    body.body = b, body.open = c.address(e, SlotRef::input(Opens, std::int32_t(b)));
     if (any) std::memcpy(to + sizeof h + h.bodies++ * sizeof body, &body, sizeof body);
   }
   std::memcpy(to, &h, sizeof h);
@@ -176,11 +179,14 @@ void record_shares(RecordContext& c) {
   if (c.template_index == Say) return void(c.list.copy(c.pass, 0, 0, 8));
   auto* e = c.open();
   if (!e) return;
+  const TableRow row = c.table(*e);
+  if (row.bytes.empty()) return;  // the recording is refused
+  put_shares(c, *e, row);
   const auto address = [&](SlotRef s) { return c.names(s) ? c.address(*e, s) : 0; };
   const auto handle = [&](SlotRef s) { return c.names(s) ? c.handle(*e, s) : 0; };
   const auto seen = [&](U k) { return SlotRef::input(Surfaces, 0, k); };
   SharesPush p;
-  p.head = address(SlotRef::own(Values)), p.shades = address(SlotRef::input(Shade, 0, StrandShades)), p.others = address(seen(view3d::SurfacesRest)), p.rest = address(out(Rest));
+  p.head = row.address, p.shades = address(SlotRef::input(Shade, 0, StrandShades)), p.others = address(seen(view3d::SurfacesRest)), p.rest = address(out(Rest));
   p.shares = address(SlotRef::input(Shares, 0, Rest)), p.most = address(SlotRef::own(Most)), p.light = handle(out(Light)), p.first = handle(SlotRef::input(Shares, 0, Light));
   p.k = handle(seen(view3d::SurfacesK)), p.s = handle(seen(view3d::SurfacesS)), p.more = handle(seen(view3d::SurfacesMore));
   p.shade = handle(SlotRef::input(Shade, 0, StrandShadePicture)), p.smooth = c.device.samplerHandle({});
@@ -218,11 +224,13 @@ NodeRef add_shade(GraphBuilder& b, const scene::FrameDescription& d, U width, U 
 std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> shares, NodeRef shade, NodeRef strands, U step) {
   std::vector<NodeRef> out;
   const std::size_t nodes = view3d::share_nodes(*d.scene3).size();
+  std::vector<graph::Input> open;
+  for (const auto& body : FrameStrands::of(d, 16, 16)->bodies) open.push_back(graph::Input::of(add_open(b, add_body(b, d.scene3->lines[body.line]))));
   if (!shares.empty() && shares.size() != nodes) throw std::invalid_argument("strands: the shares of other lamps than the frame's");
   for (std::size_t k = 0; k < nodes; ++k) {
     std::vector<graph::Input> others;
     if (!shares.empty()) others.push_back(graph::Input::of(shares[k]));
-    out.push_back(b.add(kStrandShares, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(U(k)), Value::u32(step)}, {{graph::Input::of(surfaces)}, others, {graph::Input::of(shade)}, {graph::Input::of(strands)}}));
+    out.push_back(b.add(kStrandShares, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(U(k)), Value::u32(step)}, {{graph::Input::of(surfaces)}, others, {graph::Input::of(shade)}, {graph::Input::of(strands)}, open}));
   }
   return out;
 }
@@ -230,9 +238,10 @@ std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& 
 void register_strands_shade(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_strands_shade: " + error); };
-  PortDecl bodies, surfaces, shares, shade, strands;
+  register_open(r);
+  PortDecl bodies, surfaces, shares, shade, strands, opens;
   bodies.name = "bodies", bodies.list = true;
-  surfaces.name = "surfaces", shares.name = "shares", shares.list = true, shade.name = "shade", strands.name = "strands";
+  surfaces.name = "surfaces", shares.name = "shares", shares.list = true, shade.name = "shade", strands.name = "strands", opens.name = "open", opens.list = true, opens.structure = Structure::Records;
   NodeKind of = frame_kind(kStrandShade, {bodies}, {{"lamps", ParamType::Hash}, {"width", ParamType::U32}, {"height", ParamType::U32}});
   of.reuse = Reuse::Shared;
   of.output = [](const TypeArgs& a) {
@@ -241,13 +250,13 @@ void register_strands_shade(Registry& r) {
     return t;
   };
   require(r.add_kind(std::move(of), &error));
-  NodeKind in = frame_kind(kStrandShares, {surfaces, shares, shade, strands}, {{"view", ParamType::Hash}, {"scene3", ParamType::Hash}, {"node", ParamType::U32}, {"step", ParamType::U32}});
+  NodeKind in = frame_kind(kStrandShares, {surfaces, shares, shade, strands, opens}, {{"view", ParamType::Hash}, {"scene3", ParamType::Hash}, {"node", ParamType::U32}, {"step", ParamType::U32}});
   in.output = as_port(Surfaces);
   require(r.add_kind(std::move(in), &error));
   Implementation s, m;
   s.kind = s.id = s.group = kStrandShade, m.kind = m.id = m.group = kStrandShares;
   s.classes = m.classes = {gpu::DeviceClass::VulkanCore};
-  s.forms = {kStrandShadeForm, "", {{kBodyForm}}}, m.forms = {view3d::kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {kStrandShadeForm}, {kStrandsForm}}};
+  s.forms = {kStrandShadeForm, "", {{kBodyForm}}}, m.forms = {view3d::kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {kStrandShadeForm}, {kStrandsForm}, {kStrandsOpenForm}}};
   const auto makes = shaders::shade(), mixes = shaders::shares();
   s.exec.modules = {makes}, m.exec.modules = {mixes};
   s.exec.pipelines = {gpu::ComputePipelineDesc{makes, "csAim", "strands.shade.aim"}, gpu::ComputePipelineDesc{makes, "csShade", "strands.shade"}}, m.exec.pipelines = {gpu::ComputePipelineDesc{mixes, "csShares", "strands.shares"}, gpu::ComputePipelineDesc{mixes, "csAmong", "strands.shares.among"}};
@@ -261,7 +270,7 @@ void register_strands_shade(Registry& r) {
     std::ranges::copy(all.still, h.lamp);
     std::memcpy(c.stream[Input].data(), &h, sizeof h);
   };
-  m.exec.sizes = sizes_shares, m.exec.record = record_shares, m.exec.cpu = upload_shares, m.exec.judge = judge_rest;
+  m.exec.sizes = sizes_shares, m.exec.record = record_shares, m.exec.judge = judge_rest;
   m.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Address>>{{0, rest_room(c) * 4}}; };
   require(r.add_implementation(std::move(s), &error) && r.add_implementation(std::move(m), &error));
   for (const char* id : {kStrandShade, kStrandShares}) require(r.prefer(id, gpu::DeviceClass::VulkanCore, {id}, &error));

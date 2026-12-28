@@ -217,7 +217,7 @@ Sizes sizes(const SizeContext& c) {
     if (!s.error.empty()) return s;
     if (light[0] != n.params[LightWidth].u || light[1] != n.params[LightHeight].u) s.error = "engine.strands: the frame's light is not of the node's size";
     s.slots = {sizeof(abi::StrandsHead) + sizeof(abi::StrandsDrawn), all.bodies.size() * sizeof(abi::StrandsBody),
-               Address(all.bodies.size()) * abi::kCells * 8, 4 * Address(all.strands), 4 * Address(all.groups), points * abi::kPointOfBytes, sizeof(abi::StrandsDrawn)};
+               Address(all.bodies.size()) * abi::kCells * 8, 8 * Address(all.strands), 4 * Address(all.groups), points * abi::kPointOfBytes, sizeof(abi::StrandsDrawn)};
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -334,7 +334,7 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
   const double exposure = light::exposure(d.view->exposure_ev100);
   const U step = steps / 2;  // whose light it is, as of the surfaces beside them
   abi::StrandsHead& h = out->head;
-  h.try_seen = tried("PLD_SEEN", .004f), h.try_bow = tried("PLD_BOW", .2f), h.try_hide = tried("PLD_HIDE", 0);  // TRIAL
+  h.try_knee = tried("PLD_KNEE", .2f), h.try_bow = tried("PLD_BOW", .2f), h.try_floor = tried("PLD_FLOOR", .15f);  // TRIAL
   h.width = width, h.height = height, h.perspective = eyes.front().perspective;
   for (U k = 0; k < abi::kWays; ++k) {  // strands.h.slang's wayOf
     const double z = 1 - (2. * k + 1) / abi::kWays, a = 2.399963230 * k, r = std::sqrt(std::max(1 - z * z, 0.));

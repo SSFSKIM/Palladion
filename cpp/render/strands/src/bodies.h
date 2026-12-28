@@ -49,6 +49,10 @@ inline graph::Judgement judge_rest(std::uint32_t, std::span<const std::span<cons
 /// How many records the buffer that a pass uses has room for; 0 where it names none.
 inline std::uint32_t records_of(graph::RecordContext& c, graph::SlotRef s, std::uint32_t each) { return c.names(s) ? std::uint32_t(c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.use(s)].slot].bytes / each) : 0; }
 
+/// engine.strands.open of a body's product; and its kind, form and maker (around.cpp).
+graph::NodeRef add_open(graph::GraphBuilder&, graph::NodeRef body);
+void register_open(graph::Registry&);
+
 /// Of the picture with so many volumes of light (frame.h.slang's lightTexel).
 inline constexpr std::uint32_t kVolumesDown = 16384 / abi::kVolumeHeight;
 inline std::array<std::uint32_t, 2> light_extent(std::uint32_t volumes) { return {abi::kVolumeWidth * ((volumes + kVolumesDown - 1) / kVolumesDown), abi::kVolumeHeight * std::min(volumes, kVolumesDown)}; }

@@ -57,17 +57,19 @@ void amongStrands(int2 p, Surface s, inout float4 part, inout Opens opens) {
         AroundBody* b = g.bodies + i;
         const float3 row = float3(dot(b->own[0], float4(place, 1.0)), dot(b->own[1], float4(place, 1.0)), dot(b->own[2], float4(place, 1.0)));
         const float4 open = opennessAt(b->open, b->head->least, b->head->most, (row - b->head->from) / b->head->cell * b->head->per);
+        if (open.x >= 0.9999) continue;
+        const float3 up = normalize(turned3(b->own, s.normal));
         float3 cell;
-        if (sentAt(b->work, row, cell)) {
+        const float sent = sentAt(b->work, row, openTo(open, up), cell);
+        if (sent > 0.0) {
             const float4 all_ = float4(openSky(s.normal.z), 1.0);
             const float whole = kStrandPi * dot(all_, h->bright);
-            if (whole > 0.0) more += all_ * (sentOn(b->sent, b->smooth, b->perLight, lightAt(cell), b->volume, normalize(turned3(b->own, s.normal))) / whole);
+            if (whole > 0.0) more += all_ * (sent * sentOn(b->sent, b->smooth, b->perLight, lightAt(cell), b->volume, up) / whole);
         }
-        if (open.x >= 0.9999) continue;
         float4 share;
         [ForceUnroll] for (uint j = 0; j < 4u; ++j) {
             const float3 way = float3(dot(b->own[0].xyz, ways[j]), dot(b->own[1].xyz, ways[j]), dot(b->own[2].xyz, ways[j]));
-            share[j] = saturate(open.x + 0.6667 * dot(open.yzw, normalize(way)));  // over a half sphere by the cosine
+            share[j] = openTo(open, normalize(way));
         }
         part *= share, opens.a *= share.w, opens.b *= share.w;
     }
