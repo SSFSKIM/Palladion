@@ -10,7 +10,7 @@ thing (F, a) and the rest give C again, whatever was found for a and F (`taken`)
 
 **Nothing is worked out as the author says it.** A `Painting` stays the picture that it was given. `cut` and `take_out` write down what was said, `behind=` who
 is behind whom, and a part has its place and its shape from its outline alone. Which colours a thing has, how much of each pixel, and what is left, is found
-once for all that was said (`_solved`), from the nearest painting to the farthest, so that no order of the script's lines says another film. A look before the
+once for all that was said (`_solve`), from the nearest painting to the farthest, so that no order of the script's lines says another film. A look before the
 end, for a colour that is faded, finds the same for what was said so far.
 
 **A painting and those behind it are one stack**, the nearest first, and what shows is the nearest. `rest` begins as that. A thing of the first level is
@@ -239,7 +239,7 @@ class Painting:
         #: The picture as it was given.
         self.picture = np.array(self.paint.pixels)
         self.picture.flags.writeable = False
-        self._known = None  # what `_solved` found last, and for what
+        self._known = None  # what `_solve` found last, and for what
         self._shows = Later(self.picture.shape, lambda: self.rest, self._refuse_unsolved, self.picture[::8, ::8])
         if behind is not None:
             behind = behind if isinstance(behind, Painting) else Painting(behind)

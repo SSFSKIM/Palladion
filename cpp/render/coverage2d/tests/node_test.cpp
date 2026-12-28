@@ -8,6 +8,8 @@
 
 #include "../../view3d/tests/store.h"
 #include "../src/front_cost.h"
+#include "palladion/render/coverage2d/drawn_cards.h"
+#include "palladion/render/coverage2d/frame_data.h"
 #include "groups_fixture.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
