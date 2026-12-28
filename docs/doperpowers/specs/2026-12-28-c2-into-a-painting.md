@@ -99,19 +99,17 @@ Any painting as a set: a street, a hall, a valley; a generated picture as the fi
 
 ## The next gain: several paintings of one place, from several eyes
 
-What ends a travel today is the painting: a wall that it saw as a sliver is a streak when we face it. An author who has a second painting of the same street, made from ten units farther in (or a generator that is given our own frame from there to paint over), should be able to say so, and the travel goes on for as long as there are paintings. A sketch, none of whose new words exist:
+What ends a travel today is the painting: a wall that it saw as a sliver is a streak when we face it. With a second painting of the same place, made from farther in, the travel should go on, for as long as there are paintings. **Not begun.**
 
-```python
-near = P.Painting("street.png", horizon=..., below=1.6, eye=9, behind=...)
-far  = P.Painting("street_from_the_lamp.png", horizon=..., below=1.6, eye=9, stands=near.ground.at(.4, 10))
-left = P.surface(near.cut(...), far.cut(...)).at_distance(on=near.ground.wall(...))
-```
-
-**The primitive:** a surface has a list of paintings, each with the eye that saw it, and every pixel takes the one that saw this place best, with a soft change between them. Best is the painting whose own pixel is smallest there, as seen from the camera now, among those that saw the place at all. It also gives a picture that hangs in a room and is then entered, more detail for one spot, and a thing painted from two sides.
+A surface has a list of paintings, each with the eye that saw it, and every pixel takes the one that saw this place best, with a soft change between them. Best is the painting whose own pixel is smallest there, as seen from the camera now, among those that saw the place at all. It also gives a picture that hangs in a room and is then entered, more detail for one spot, and a thing painted from two sides.
 
 **What the record needs.** Today a layer in the world is laid out by the camera of one moment (`WorldLayer.laid_out_at` and `as_seen`), so all its drawing comes from the one eye at which that camera stands. A painting of its own eye needs that eye said: *nine numbers*, its place (three), where it looks (three angles), its lens and the shift of its picture (three), optional beside `laid_out_at`; and a surface a *list* of (drawing, eye) in place of one drawing. Those who read where a layer's drawing lies follow: the engine's layout of a layer, the pictures that shadows are read from (`captures.cpp`) and `light/depth.py`.
 
 **What the shader needs.** For each painting of a surface its own projective map from the frame to the picture (a 3 × 3 for each plane, eye and frame, as `C4`'s planes have now, once for each entry). `imageLean` already finds the ellipse of a pixel there, whose larger axis is how coarse that painting is at this place: the weight is a smooth step of the ratio of the two smallest of these, 0 where the place lies outside the painting or was hidden from its eye. Hidden is what the outlines say, for each painting is cut by its own; on 3D geometry it is a depth map from each eye. The cost is a second read in the band where two are mixed and one elsewhere. The colours of two paintings never agree quite, so the band is to be wide and to lie where the camera moves (a tenth to a third of the ratio), and a gain for each painting and surface, found once where both see it, takes the difference in tone out before.
+
+## Done, and next
+
+**Done:** the words above, their tests, five films judged in motion (a street by day and by night, a valley, a hall, the same hall with a living picture, a rug and someone who walks), and one street drawn in code. **Next, in this order, none of it begun:** several paintings from several eyes; the mean in light for flat pictures; a painting as the paint of 3D geometry.
 
 ## What holds
 
