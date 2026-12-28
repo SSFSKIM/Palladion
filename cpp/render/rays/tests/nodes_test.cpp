@@ -59,6 +59,36 @@ TEST_F(Traced, WhatIsKeptIsBuiltInTheFramesOwnGraphAndIsNeverMeasured) {
   EXPECT_EQ(w->judged, 0u);
 }
 
+// A device builds several structures in about the time of one where none of them waits on another.
+TEST_F(Traced, WhatAFrameBuildsForItselfIsBuiltTogether) {
+  open(8);
+  ASSERT_NO_FATAL_FAILURE(w->open());
+  w->resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
+  w->apart = true;
+  std::vector<scene::Mat4> moving;
+  for (U s = 0; s < 8; ++s) moving.push_back(at(.1f * float(s)));
+  ASSERT_NO_FATAL_FAILURE(ask(frame({draw(meshes().cube, moving), draw(meshes().hills, {at(1)}, true), draw(meshes().fan, {at(2)}), ring(8)})));
+  const Unit& u = w->attempts.back().units.back();
+  std::map<std::string, std::vector<std::size_t>> at_pass;  // where a kind's pass of each number is
+  std::map<std::string, std::size_t> works;
+  std::set<U> had;
+  for (std::size_t p = 0; p < u.passes.size(); ++p) {
+    if (u.passes[p].kind != PassSite::Kind::Work) continue;
+    const std::string& of = w->attempts.back().works[u.passes[p].work].implementation;
+    at_pass[of + std::to_string(u.passes[p].tmpl)].push_back(p);
+    if (had.insert(u.passes[p].work).second) ++works[of];
+  }
+  EXPECT_EQ(works["scene_rays"], 2u);
+  EXPECT_EQ(works["mesh_rays"], 3u);
+  const auto together = [&](const std::string& pass, std::size_t many) {
+    const auto& all = at_pass[pass];
+    ASSERT_EQ(all.size(), many) << pass;
+    EXPECT_EQ(all.back() - all.front() + 1, many) << pass << ": others lie between";
+  };
+  for (const char* pass : {"scene_rays0", "scene_rays1", "scene_rays2"}) together(pass, works["scene_rays"]);
+  together("mesh_rays0", works["mesh_rays"]);
+}
+
 /// The structures that the pass which asks reads: one use of the scene is all its fragment names.
 std::set<std::string> asked(const World& w) {
   std::set<std::string> out;
@@ -220,7 +250,7 @@ void register_looked(Registry& r) {
   Implementation i;
   i.kind = "check.looked", i.id = "looked";
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {"check.hits", "check.ids", {{kSceneForm}, {exprnodes::kForm}}};
+  i.forms = {"check.hits", "check.ids", {{kSceneForm}, {exprnodes::kForm}, {kSceneForm}}};
   i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
     using enum gpu::Access;
     Fragment f;
@@ -335,7 +365,7 @@ ir::Hash key(const World& w, const std::shared_ptr<const scene::FrameDescription
   GraphBuilder b(*w.registry);
   const auto c = Casters::of(d, w.steps);
   if (!c) return {};
-  b.picture(b.add(kCast, {Value::u32(camera)}, {{Input::of(add_scene(b, *c))}, {}}));
+  b.picture(b.add(kCast, {Value::u32(camera)}, {{Input::of(add_scene(b, *c))}, {}, {}}));
   const auto g = b.build();
   EXPECT_TRUE(g.graph);
   for (const Node& n : g.graph->nodes())

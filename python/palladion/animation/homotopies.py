@@ -146,6 +146,11 @@ class ApplyWave(Homotopy):
 
         return homotopy
 
+    def _passes(self) -> bool:
+        """Whether the wave has passed over all of its subject at its end, or not come to it: how each member's clock ends."""
+        last = {float(self.rate_func(1.0 + k * self.lag_ratio)) for k in range(max(len(self.mobject.family_members_with_points()), 1))}
+        return isinstance(self.time_width, (int, float)) and self.time_width > 0 and not any(1e-9 < t < 1 - 1e-9 for t in last)
+
     def _set_up(self):
         from palladion.mobject import at_start
 

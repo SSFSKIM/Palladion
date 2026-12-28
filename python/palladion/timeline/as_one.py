@@ -170,6 +170,8 @@ class One(Shape):
         self.tops = tuple(tuple(m.node for m in c.lens.at(item, h).tree._carriers()) for h in (self.by.mobject, self.by.target_mobject))
         self.leaves = tuple(_draws(t) for t in self.tops)
         mine = 0 if self.drawer == "source" else 1
+        for h in (self.by.mobject, self.by.target_mobject):
+            self._refuse_part_of_one(h)
         for n in {id(n): n for n in (*self.leaves[0], *self.leaves[1])}.values():
             self._refuse_amid(n)
         self.amid = self._before()
@@ -204,6 +206,13 @@ class One(Shape):
         if its is None or S.over(its.item, self.item) and (not its.stays or its.last(0) in (0.0, 1.0) and its.amid is None or its.lands):
             return None
         return its
+
+    def _refuse_part_of_one(self, h) -> None:
+        """Refuses `h`, an end of this, where it is a part of what an earlier change took over as one shape."""
+        S, its = self.shapes, {id(x) for x in h.get_family()}
+        for s in S.all:
+            if s.one and s.stays and id(s.handle) not in its and S.began(s.item, self.item) and any(id(x) in its for x in s.handle.get_family()):
+                raise s.refuse_part(self.item)
 
     def _refuse_amid(self, leaf) -> None:
         """What is on its way part by part has no outline before the build."""
@@ -267,13 +276,8 @@ class One(Shape):
         if not shown:
             raise self._refusal(1, f"it draws nothing. {_FADE}")
         self.instead = shown[0].node
-        S._versions.setdefault(id(self.handle), []).append(self._version(projection(VGroup(), shown)))
-
-    def _version(self, landed):
-        from .shapes import _Version
-
-        held = self.shapes.compiler.owners.held(self.item, self.handle)
-        return _Version(self, (False, False), ((landed, True),), len(held.edges) if held is not None else 0)
+        landed = projection(VGroup(), shown)
+        S.makeup.take_over(self.handle, self, (landed,), S._members(self.item, self.handle)[1], S.compiler.lens.changes(self.item, self.handle))
 
     # -- in numbers --------------------------------------------------------------------------------------
     def number(self, node, prop: str) -> tuple:
@@ -557,8 +561,11 @@ class One(Shape):
                 "the whole meanwhile, or on the part before or after", *w.site[:2])
 
     def _partly(self) -> list:
-        """The animations that write on some of the object's nodes and are not of the whole of it."""
-        c, tops, out = self.shapes.compiler, set(map(id, self.nodes)), {}
+        """The animations that write on some of the object's nodes, bring them on or take them off, and are not of the whole of it."""
+        from palladion.animation.add import Add
+        from palladion.animation.remove import Remove
+
+        c, out = self.shapes.compiler, {}
         its = [n for t in self.nodes for n in _subtree(t) if n not in self.nodes or len(self.nodes) > 1]
         inside = {id(n) for n in _subtree(self.room)}
         for n in its:
@@ -567,8 +574,14 @@ class One(Shape):
             for prop in n.property_names().values():
                 for w in c.writers(n, prop):
                     out.setdefault(id(w), w)
-        return [w for w in out.values() if getattr(w, "mobjects", ()) and not tops <= {
-            id(m.node) for h in w.mobjects for m in h.get_family()}]
+        partly = [w for w in out.values() if getattr(w, "mobjects", ()) and all(m is not self.handle for h in w.mobjects for m in h.get_family())]
+        return partly + [w for w in c.items if isinstance(w, (Add, Remove)) and id(w) not in out and self._takes_a_part(w)]
+
+    def _takes_a_part(self, w) -> bool:
+        """Whether some of what the object was drawn by, and not all of it, comes on or goes by `w`."""
+        those = {id(m.node) for h in w.mobjects for m in h.get_family() if m.node is not None}
+        met = [any(id(x) in those for x in _above(n)) for n in self.leaves[0 if self.drawer == "source" else 1]]
+        return any(met) and not all(met)
 
     def build(self) -> None:
         """Lays the two on each other and draws what is under way."""
@@ -663,7 +676,7 @@ class One(Shape):
             _lay_out(outer, np.reshape(m[:4], (2, 2)), inner)
             self.copies[id(top)].translation = (0.0, 0.0, 0.0)
 
-    def way(self, lay: bool) -> tuple:
+    def far(self, lay: bool) -> tuple:
         """`Shapes._apart`, of the middles the two drawings are told by."""
         if not lay:
             return (math.inf, math.inf), False
@@ -672,7 +685,7 @@ class One(Shape):
         if all(known):
             apart = tuple(b - a for a, b in zip(*ends))
             return (None if max(map(abs, apart)) < 1e-9 else apart), True
-        S, held = self.shapes, self.went or _held_way(self)
+        S, held = self.shapes, self.went or _held_way(self.item)
         S.ways[id(held)] = held
         S.compiler.change(Change(held, "value", lambda p, cur: tuple(b - a for a, b in zip(*ends, strict=True))), S._instant(self))
         return tuple(held.read("value", i) for i in range(2)), known[1]

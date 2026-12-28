@@ -12,6 +12,7 @@
 
 #include "effects.h"
 #include "frame.h"
+#include "sparing.h"
 #include "world.h"
 
 namespace palladion::reference::scene {
@@ -472,6 +473,9 @@ TEST(ExactScene, TheFillBesideAWall) {
   const auto off = [](const Vec& l) { return l.x > 0 ? 0.5 / l.x : 1e300; };
   const Vec sky = p.under(v, [&](const Vec& l) { return off(l) < 1e299 ? Vec{} : Vec{0.1, 0.2, 0.3}; });
   expect_everywhere(w, sky + of_fill(p, v, w.fill.radiance, [&](const Vec& l) { return off(l) < 1.2 ? off(l) / 2.4 : 1; }), "beside a wall", 0.05);
+  // And without a step at the reach: from .7 of it on evenly up to all, 1.23 of it away.
+  w.fill.rule = Fill::Rule::Third;
+  expect_everywhere(w, sky + of_fill(p, v, w.fill.radiance, [&](const Vec& l) { return std::clamp(0.35 + 0.65 * (off(l) / 1.2 - 0.7) / 0.5307688, std::min(off(l) / 2.4, 0.35), 1.0); }), "beside a wall, evenly", 0.05);
 }
 
 TEST(ExactScene, ALitSphere) {
@@ -546,6 +550,13 @@ Body pane(double z, const Vec& emission, double opacity) {
   return b;
 }
 
+/// One paint on each side of x = 0.
+struct Halves : Sheet {
+  Paint left, right;
+  Halves(Paint l, Paint r) : left(l), right(r) {}
+  Paint at(double x, double) const override { return x < 0 ? left : right; }
+};
+
 TEST(ExactScene, AStackOfGlass) {
   // Lit by nothing but themselves, given in no order: S and W by hand, tone-mapped once, over a display-referred ground.
   World w;
@@ -587,6 +598,14 @@ TEST(ExactScene, AStackOfGlass) {
     expect_code(one_code(w), part < 1 ? over : under, "at a slant, " + std::to_string(part) + " of the bound");
   }
   w.camera = looking({0, 0, 1}, 1e-6);
+  // A card lies before the solid that it touches, whichever came first; and behind it where they are further apart.
+  for (const std::uint32_t card : {0u, 2u})
+    for (const double deeper : {1.4e-7, 1.65e-7}) {
+      w.bodies = {pane(0.01, under, 1)}, w.bodies[0].node = 1;
+      w.cards = {{.name = "card", .node = card, .sheet = std::make_shared<Halves>(Paint{over, 1}, Paint{over, 1}), .box = {-9, -9, 9, 9}, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0.01 - deeper}}, .display_referred = true}};
+      expect_code(one_code(w), deeper < 1.5e-7 ? decode(over) : under, "a card a hair deeper, " + std::to_string(card));
+    }
+  w.cards.clear();
   // One-sided, seen from behind: not there.
   w.bodies = {pane(0.01, a, 1)};
   w.bodies[0].double_sided = false;
@@ -595,13 +614,6 @@ TEST(ExactScene, AStackOfGlass) {
   w.bodies[0].shape = turned;
   expect_code(one_code(w), w.background, "from behind");
 }
-
-/// One paint on each side of x = 0.
-struct Halves : Sheet {
-  Paint left, right;
-  Halves(Paint l, Paint r) : left(l), right(r) {}
-  Paint at(double x, double) const override { return x < 0 ? left : right; }
-};
 
 TEST(ExactScene, TheGlowOfWhatALampStandsIn) {
   // A square that glows about a ball in it: by eye it is as bright as it is, a matte floor has nothing of it, and a surface
@@ -2305,6 +2317,25 @@ TEST(ExactScene, APaintByAShader) {
   const auto v = paint->at({.at = {1, 2}, .at_x = {1e-3, 0}, .at_y = {0, -1e-3}, .box = {0.75, 0.5}, .box_x = {1e-4, 0}, .box_y = {0, -1e-4}});
   EXPECT_EQ(v, (std::array{0.25, 0.5, 0.75, 0.25}));
   EXPECT_EQ(paint->at({.at = {9, -2}, .at_x = {1e-3, 0}, .at_y = {0, -1e-3}, .box = {2, 0}, .box_x = {}, .box_y = {}}), (std::array{1.0, 0.0, 1.0, 0.25}));  // held to 0 to 1
+  // The change that it is told of is a 1024th of a pixel, and `pixel` the whole one: by a module whose point counts them.
+  std::string module = shader_module();
+  if (module.find("float pixel { get { return steps * step; } }", module.find("public struct PaintPoint {")) == std::string::npos) {
+    const std::string after = "    public float2 alongStep, acrossStep;\n";
+    const std::size_t at = module.find(after, module.find("public struct PaintPoint {"));
+    ASSERT_NE(at, std::string::npos);
+    module.insert(at + after.size(), "    public float steps;\n    public property float pixel { get { return steps * step; } }\n");
+  }
+  const std::string wide = "import palladion.shader;\nstruct Wide : IPaint { struct Params { float a; }; static const uint reads = 0; static float4 eval(Params p, PaintPoint at, uint seed) "
+                           "{ return float4(at.step, at.pixel, 0.0, 1.0); } };";
+  EXPECT_EQ(Code(module, {{"p.slang", wide}}, "Wide", {{Type::Float, "a", 1, 1}}, Code::Kind::Paint).painter({{0}, {}, {}, {}}, 0)->at({.at = {1, 2}, .at_x = {0x1p-12, 0}, .at_y = {0, -0x1p-12}}),
+            (std::array{0x1p-12, 0.25, 0.0, 1.0}));
+  // Whether a field's colours find the ground flat goes by the whole pixel's change, not by the 1024th that they are told of.
+  const std::string field = "import palladion.shader;\nstruct NumberColours { static float line(float change, float lines) { return smoothstep(1e-5, 1e-4, change / lines); } };\n"
+                            "struct Lined : IPaint { struct Params { float lines; }; static const uint reads = 0; static float4 eval(Params p, PaintPoint at, uint seed) { return float4(NumberColours.line(at.step, p.lines), 0.0, 0.0, 1.0); } };";
+  const auto lined = Code(shader_module(), {{"p.slang", field}}, "Lined", {{Type::Float, "lines", 1, 1}}, Code::Kind::Paint).painter({{1}, {}, {}, {}}, 0);
+  const auto line = [&](double pixel) { return lined->at({.at = {1, 2}, .at_x = {pixel / 1024, 0}, .at_y = {0, -pixel / 1024}})[0]; };
+  EXPECT_EQ((std::array{line(0x1p-7), line(0x1p-20)}), (std::array{1.0, 0.0}));
+  EXPECT_NEAR(line(5.5e-5), 0.5, 1e-5);
 }
 
 TEST(ExactScene, ATextureThatAShaderMakes) {
@@ -3388,7 +3419,7 @@ TEST(ExactScene, SolidsCutOpen) {
         return false;
       };
       int wrong = 0, faces = 0, rings[3] = {0, 0, 0};
-      constexpr std::uint32_t kViews = 12, kRays = 250;
+      constexpr std::uint32_t kViews = 12, kRays = kSanitized ? 12 : 250;
       constexpr int kSteps = 6000;
       std::optional<Stage> stage;
       Frame of({0, 0, 1});
