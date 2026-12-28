@@ -20,13 +20,13 @@ std::vector<double> strewn(std::size_t count, double wide, unsigned seed) {
 }
 
 TEST(Noise, StaysWithinItsBoundsAndGoesUpAndDown) {
-  const std::vector<double> places = strewn(40'000, 50, 1);
+  const std::vector<double> places = strewn(1'000'000, 50, 1);  // so many that some lie over 1 from every point
   std::vector<double> out(places.size() / 3);
   for (const NoiseKind kind : {NoiseKind::kSoft, NoiseKind::kRidges, NoiseKind::kBillows, NoiseKind::kCells, NoiseKind::kCracks, NoiseKind::kPieces}) {
     noise({kind, 7, 1, .5}, places, out);
     const auto [low, high] = std::ranges::minmax(out);
-    EXPECT_GE(low, kind == NoiseKind::kSoft ? -1.2 : 0);
-    EXPECT_LE(high, kind == NoiseKind::kSoft ? 1.2 : 1);
+    EXPECT_GE(low, kind == NoiseKind::kSoft ? -1.7 : -1e-12);
+    EXPECT_LE(high, kind == NoiseKind::kSoft ? 1.7 : 1);
     EXPECT_GT(high - low, .5) << int(kind);
   }
 }

@@ -96,13 +96,15 @@ Strewn strewn(std::uint32_t seed, std::uint32_t number, const Point& p, bool bor
     if (named) *named = h.x * 0x9e3779b9u ^ h.y;
     return Point{i + unit(h.x) - t[0], j + unit(h.y) - t[1], l + unit(h.z) - t[2]};
   };
-  for (int l = -1; l <= 1; ++l)
-    for (int j = -1; j <= 1; ++j)
-      for (int i = -1; i <= 1; ++i) {
-        std::uint32_t named;
-        const Point r = way(i, j, l, &named);
-        if (const double d = dot(r, r); d < best) best = d, to = r, name = named, of = {i, j, l};
-      }
+  // The next cells round hold the nearest point, unless it is over 1 away: then one of the cells round those may.
+  for (int far = 1; far <= 2 && best > 1; ++far)
+    for (int l = -far; l <= far; ++l)
+      for (int j = -far; j <= far; ++j)
+        for (int i = -far; i <= far; ++i) {
+          std::uint32_t named;
+          const Point r = way(i, j, l, &named);
+          if (const double d = dot(r, r); d < best) best = d, to = r, name = named, of = {i, j, l};
+        }
   double edge = std::numeric_limits<double>::infinity();
   if (border)
     for (int l = -2; l <= 2; ++l)
