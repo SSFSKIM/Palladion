@@ -427,9 +427,10 @@ class _Asked:
         frame, (own, x, y) = self.frame, (state.get((ANSWERS, (hand, w)), 0.0) for w in WORKS)
         out = np.array(frame.along(x, y))
         if own:
-            # Away from the body, or towards it: level, but for what is over his head or at his feet, which goes up and down.
+            # Away from the body, or towards it: level all the way from his hips to his shoulders, for a rope that is pulled in to the belly comes from where it came from; what is over his head or at his feet goes up and down.
             d = at - shoulder
             d[1 - frame.axis] = 0.0
+            d[2] = max(d[2], 0.0) + min(at[2] - frame.body.hips[2], 0.0)
             level = math.copysign(1.0, d[frame.axis] or 1.0)
             steep = _smooth((math.atan2(abs(d[2]), abs(d[frame.axis])) - .75) / .45)
             way = np.zeros(3)

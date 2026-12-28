@@ -2,28 +2,35 @@
 
 A drawn figure's hands and feet do what a pose says, and between them it stands as a plank: chest, shoulders and hips go as one piece, no force goes from the feet to the hands, it turns round as a whole. An author leaves the body out and always will. So the figure works out what nobody said.
 
+**Where this stands (28 December 2026).** Built on branch `c2/answers`, which stands by itself: it holds `c2/figures-55` as of 83f19b8df4 and is in no landing. Push, pull and lift with the way between the poses are done, and with them what gives way, a throw, a back or a shoulder against a thing, feet that step, standing. What is written down only, each with its first step, is at the end ("What comes next").
+
 ## The words
 
 ```python
-porter = P.Rig(..., answers=1)                                                    # how much of it there is; 0, as today, unless said (see "Until it is on by itself")
-P.Act(porter, {1.0: {"hands": {"at": crate, "pushes": .3}},                       # a polite push
-               2.2: {"hands": {"at": crate, "pushes": 1}},                        # all he has: a foot goes far back, hips low, one line from the foot to the shoulders
-               3.4: {"right hand": {"at": shelf}, "left hand": None},             # up to it, with that side of him
-               4.4: {"turn": -1.57},                                              # head, chest, hips, and the feet step round
-               5.6: {"left foot": {"at": (2, 0)}, "answers": .4},                 # the weight goes to the other one, then this one is lifted and set down
-               6.8: {"stands": "tired"}})
+porter = P.Rig(..., answers=1)                                            # how much of it there is; 0 unless said, and then no film is other than it was
+hands = lambda **k: {f"{s} hand": {"at": (x.value, 2.7), **k} for s in ("left", "right")}
+P.Act(porter, {1.0: hands(pushes=.3),                                     # a polite push
+               2.2: hands(pushes=1),                                      # all he has: a foot goes far back, hips low, one line from the foot to the shoulders
+               3.4: hands(pushes=1, gives=1),                             # and here it gives way: he falls after it, and a foot catches him
+               (4.0, 4.6): {"left hand": {"at": None}, "right hand": {"at": None}},
+               5.6: {"right hand": {"at": shelf}},                        # up to it, with that side of him
+               6.4: {"turn": -1.57},                                      # head, chest, hips, and the feet step round
+               7.6: {"body": {"against": wall, "pushes": 1}},             # with his back against it: the feet go away from it
+               9.0: {"body": {"against": None}, "stands": "tired"}})
 ```
 
-- **`pushes`, `pulls`, `lifts`** beside a hand's `at`: how hard it works there, 1 as hard as somebody can; or a way, `{"pushes": "up"}`, `{"pushes": {"forward": .6, "up": .3}}`. The first two are a solid figure's words with its meanings. `lifts` is `pulls` up.
+- **`pushes`, `pulls`, `lifts`** beside a hand's `at`: how hard it works there, 1 as hard as somebody can; or a way, `{"pushes": "up"}`, `{"pushes": {"forward": .6, "up": .3}}`, or `(x, y)`. Two hands that work at one moment share it: 1 and 1 is one push. `pushes` stands beside `against` too, for what of the body lies on a thing.
+- **`gives`**, 0 to 1: what that hand (or that part) works against gives way at this pose, by so much. Nothing works against it any more until a pose says so again.
 - **`answers`** is the one number: of a figure (`P.Rig(answers=)`), of an act (`P.Act(..., answers=)`), of a pose. Above 1 is louder than life.
 - **`stands`**: a way of standing by name or some of several, `"easy"`, `"stiff"`, `"tired"`, `"eager"`, `"proud"`, `"shy"`, as a walk has moods.
+- **`None`** for a part, `{"hips": None}`, leaves it to the body again, which a pose before had said something of.
 - Everything else is said as before, and **what is said of a part stays as it is said**: hips that a pose shifts are shifted by that, and only what isn't said is worked out round it.
 
 ## What it is made of
 
 **1. A body in space that is in balance** (`rig/balance.py`). Seventeen numbers say how a body stands: hips (place and three turns), chest on hips (three turns), each shoulder (forward, up), each foot (over the ground). Of all that bring hands and feet to their places the least troublesome is taken, by least squares. What makes it act is that **what hands push against pushes back, and all of it comes down to the ground under the feet**: who pushes hard needs a foot far behind and leans, who pulls hangs back in the rope, who lifts gets his hips over his heels. Beside that: arms and legs stay out of their last tenth; the back stays out of the way of the force; the shares of arm, chest and hips in a reach, and of neck, chest and hips in a look, are people's (`rig/people.py`). It knows some lengths and nothing of drawings or bones, so solid figures can ask it too.
 
-**2. Asked at the poses, while the script is built.** The drawn joints and, of a figure of several sides, their place across (`Views.forward`, `Views.across`) give the body its measures. At each pose of an act it is told where hands and feet are, with what force, where the figure looks and what is said of the body; feet that nobody put anywhere may step if the pose asks for it. Seen from the figure's side the result is hips' shift, turns of hips and back, twist, shoulders, feet: **values of their own, added to the pose's as a walk's are**. So a pose is still what the author said and can be named, saved and blended; a frame reads values and nothing is solved in it.
+**2. Worked out while the script is built** (`rig/answering.py`, `rig/moving.py`). The drawn joints and, of a figure of several sides, their place across (`Views.forward`, `Views.across`) give the body its measures. At each pose of an act it is told where hands and feet are, with what force, what of the body lies on something, and what is said of the body: from that come the places of the feet. Then the body goes through the whole stretch at once, sixteen moments a second, balance and bends and all, with what it weighs in motion: what gathers speed is held by the ground too, so nobody is flung about. Seen from the figure's side the result is hips' shift, turns of hips and back, twist, shoulders, feet: **values of their own, added to the pose's as a walk's are**. So a pose is still what the author said and can be named, saved and blended; a frame reads values and nothing is solved in it.
 
 **3. In the order of its cause.** Between two poses each part has its own time. What works goes from the ground up: foot, hips, chest, shoulder, hand, the more so the harder it is; a light reach, a point and a look go from the eyes and the hand down; a turn goes head, chest, hips, feet. An act's anticipation and its settling hold for these ways too.
 
@@ -36,9 +43,11 @@ P.Act(porter, {1.0: {"hands": {"at": crate, "pushes": .3}},                     
 - *A load is taken* in this order: hands close, arms go straight, hips and back take it, the thing leaves the ground, the later the heavier. A hoist: the knees dip, the body drives, the arms finish.
 - *A heel* is up on the frame as far as the leg needs it, so that a leg that drives stays straight.
 
-**4. Feet** that stand elsewhere at the next pose go there one after the other, each lifted when the hips are over the other one. A turn has them step round as far as the hips are ahead of them.
+**4. Feet** that stand elsewhere at the next pose go there one after the other, each lifted when the hips are over the other one. They stay as long as one stands well where they are. What he goes to finds them on the ground: before a push has all its force, before he is down at what he lifts; and they, the knees and the heels keep out of what he works against. A turn has them step round as far as the hips are ahead of them.
 
-**5. Standing.** Who has nothing to do has its weight on one leg, hip up there, shoulders against it, now and then goes over to the other, and is never quite still, by people's own numbers for that.
+**5. A head that looks round takes chest and hips along** as far as people do (`people.LOOKS`), also where only the head has an act; and eyes that are on something keep the head up while the back goes down.
+
+**6. Standing** (`rig/waiting.py`). Who has nothing to do has his weight on one leg, hip up there, shoulders against it, now and then goes over to the other, and is never quite still, by people's own numbers for that.
 
 ## Why not the two ways first thought of
 
@@ -48,21 +57,35 @@ P.Act(porter, {1.0: {"hands": {"at": crate, "pushes": .3}},                     
 
 ## With what is there
 
-- **Contact** (`against`): this gives the pose at the build, contact's own small answer is the frame's last word for what can't be avoided. What `_pushing` does there (hips down and ahead, a foot back) comes here: a shoulder against a door is one more place where a force is.
+- **Contact** (`against`): this gives the pose at the build, contact's own small answer is the frame's last word for what can't be avoided. What `_pushing` does there (hips down and ahead, a foot back) comes from here where the figure answers: a shoulder against a door is one more place where a force is.
 - **Views** (`heads-next`): turns of one part are `chest turn` and `hips turn`, radians more than the figure's `turn`; this writes them.
 - **A walk** has the legs and hips while it walks; what the chest does for a hand or a look goes on over it.
 - `answer` in `stance.py` (a raised arm's lean) is this, smaller: with `answers` it is left out.
 
 ## Where it ends
 
-- It is for what stands on two legs and has a back. On four legs nothing answers yet (a body between two pairs of legs is another body); no figure that isn't on its feet is balanced (it falls, sits, lies as posed), its back still goes with its hands.
-- It doesn't plan: it keeps off no furniture, walks no farther than some steps, and a fall is a pose.
-- What is told by values that change during an act is taken as it is at the pose's line of the script.
+- It is for what stands on two legs and has a back; of any other figure nothing answers, and nothing is harmed. Who isn't on his feet (he falls, sits, lies as posed) isn't balanced; his back still goes with his hands.
+- It doesn't plan: it keeps off no furniture, walks no farther than some steps, and a fall that no foot catches is a pose.
+- What is told by values that change goes with them where it is a hand's or a foot's place, or something played beside the act; all else is taken as it is at the act's line of the script.
+- A figure of several sides is worked out in the plane of its side view and seen turned. Depth is seen by the hips' way aside, the contrapposto and the turns, not by hands that work to its side.
+- It costs a build .7 to 1.3 s for an act, 1.6 to 4 s where a part of the body lies on something, and a frame nothing.
 
-## Until it is on by itself
+## How it was judged
 
-`answers` is 0 and a film without the word has the bytes it had. Films of the older scenes before and after decide whether it becomes 1.
+Films of a drawn figure that only says hands (`one.py` of the porter: push, pull, lift, what gives way), looked at frame by frame, and stick figures for the rest. `rig/tests/test_answering.py` holds what they taught: weight and work over the feet for long legs and short ones, a push from the ground up, no foot that slides, one foot set before going down, one step that catches him, what a pose says stays, the engine's film as the script reads it and a walk after it. Twelve films without the word (faces, heads, looks, walks, turns, contact, life) have the bytes they had on 83f19b8df4.
 
-## Order
+## What comes next
 
-1. Balance at the poses, the words of force, timing, the way between under load, what gives way: *the porter pushes, pulls, lifts*. 2. Feet: *a foot set back, two steps, back again*. 3. The turn: *he turns round, talking*. 4. Standing and its ways: *five who wait*. 5. Two acts at once, hand over hand, a throw: *Hedda and the boy*. 6. The porter's moments again; the older scenes before and after.
+Nothing here is begun unless it says so. Each has what is known and the first step.
+
+- **Standing on one leg and its manners** are built and on with `answers`. Open: feelings. Agreed with their author (`2026-12-28-c2-feelings-in-the-body-design.md` on `c2/feels-body`): a feeling is an offset to a `Manner`, and the order is pose, this, how he stands with what he feels, breath. Known limit: what a part rests on goes by the turn of the whole figure and not of a chest turned by itself. *First step:* `stands()` takes a sum of such offsets. Whether a figure with `alive` stands so without `answers` is the owner of the rigs' to say.
+- **Later `c2/figures-55` and `c2/holds-next`.** Merged is 83f19b8df4. A later head has `{"hips": {"at": (x, y)}}`: this must be scaled by one less that reach at the root, or the two add. After holds-next hands of a figure that faces us are told in the picture, so it needs the frontal frame (`_Frame` has one for a figure drawn only from the front; one of several sides that is turned to us uses the side's). *First step:* merge, run `test_answering.py`, then a stick figure of two sides at turn 0 with a hand put to the side.
+- **A turn.** It is thought to become a module of its own, also for figures that don't answer, with `_turns`, `_Turned`, `_Sways`, `_Less` and the hips' `aside` from here. What is wrong in it: feet pivot more than they step, the head's and chest's lead is the same for a slow turn and a quick one, no dip and no push off, arms hang on as if fixed, half a turn passes the front evenly instead of quickly, a hand at work doesn't hold the shoulder back, and from .45 radians on there is a step at once where there was none. *First step:* the plan of a turn (who leads by how much, how many steps, the dip) as one function of angle and time, looked at in sticks. The guide's "A body turns one part after another" changes with it.
+- **Hedda** (rope good, throw modest). The throw's keys let go too early and too slowly. *First step:* let go farther on, where the hand is fastest, and a key for the follow-through, before anything in the code; then look whether the wind-up is large enough.
+- **The boy at the root.** When it gives he should sit down; the body can't sit on the ground. *First step:* the seat as one more place that bears weight in `balance.edges`, and a fall that no step catches ends there.
+- **The porter's moments** by ends only: a draft of the whole shot is `films-src/porter/night.py` in the notes' folder of this work. Never built to the end: it takes more than 8 minutes, two thirds of them for making the figure, near a third in `against._face_to` at its first read. *First step:* that first read, then one moment at a time beside the old film.
+- **Older scenes before and after, and the default of `answers`.** Untouched. *First step:* `answers=1` in the examples that have figures, two films side by side each; the default follows from what they show.
+- **An error where a word does nothing:** `stands` with `answers=0`, or of a figure without two legs, says nothing now. *First step:* a warning where the act is made.
+- **Arms** that are free don't help him balance, and a thing gives way only where a pose says so, not by itself when it runs from the hands.
+- **Four legs**: another body between two pairs of legs. *First step:* a `Body` with two pairs of sockets; `balance` counts feet already by how much they bear.
+- **The guide** has nothing on it yet; it comes with the landing that brings this.
