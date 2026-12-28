@@ -3316,9 +3316,25 @@ public:
         DeviceLock l(m_);
         criticalDue_ = level == SystemMemory::Critical && (criticalDue_ || systemMemory_ != level);
         systemMemory_ = level;
+        memLog("level", std::to_string(int(level)));
         reclaimCv_.notify_all();
     }
+    void bookLog(const char* what, const std::string& more = {}) {  // measurement only, under the lock
+        if (!std::getenv("PLD_MEMLOG")) return;
+        uint64_t kept[4] = {}, idle[4] = {};
+        BudgetImpl* const roots[] = {resident_.get(), derived_.get(), frame_.get(), surface_.get()};
+        for (int i = 0; i < 4; ++i) idle[i] = roots[i]->pool.idle.bytes();
+        kept[0] = kept_.bytesOf(1u << int(MemKind::Resident)), kept[1] = kept_.bytesOf(1u << int(MemKind::Product)), kept[2] = kept_.bytesOf(1u << int(MemKind::Staging));
+        uint64_t retired = 0;
+        for (const Retired& r : retired_) retired += r.alloc.bytes;
+        std::string t = "used";
+        for (BudgetImpl* b : roots) t += " " + std::string(b->name()) + " " + std::to_string(b->used() >> 20) + "/" + std::to_string(b->limit() >> 20);
+        t += " pool held " + std::to_string(frame_->pool.held >> 20) + " idle " + std::to_string(idle[2] >> 20) + " kept resident " + std::to_string(kept[0] >> 20) + " product " + std::to_string(kept[1] >> 20) + " staging " + std::to_string(kept[2] >> 20) +
+             " staging held " + std::to_string(stagingHeld_ >> 20) + " retired " + std::to_string(retired >> 20) + " level " + std::to_string(int(systemLevelLocked())) + " flight " + std::to_string(framesInFlight_) + more;
+        memLog(what, t);
+    }
     void becameIdle() {
+        bookLog("idle");
         idleSince_ = std::chrono::steady_clock::now();
         idleStepDone_ = false;
         reclaimCv_.notify_all();
@@ -7481,6 +7497,10 @@ Reclaimed DeviceImpl::reclaimStep() {
         noteReleases();
     }
     runAll(d);
+    if (idleFreed) {
+        DeviceLock l(m_);
+        bookLog("reclaim", " gave " + std::to_string(idleFreed >> 20) + (trim ? " trim" : "") + (pressureStep ? " pressure" : "") + (forSystem ? " system" : ""));
+    }
     // So that a slow first frame after a pause can be explained: its memory is made again. The bytes are those this step
     // sent to their free; the backend may hold some until the work in flight ends.
     if (forSystem && idleFreed && level != heard)
