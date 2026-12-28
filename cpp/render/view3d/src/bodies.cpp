@@ -448,7 +448,7 @@ struct WalkPush {
 };
 static_assert(sizeof(WalkPush) == shaders::push::bodies::g::size);
 
-enum Param : U { View, Clouds, Step, Set, Divide, Light };
+enum Param : U { View, Clouds, Step, Set, Divide, Light, Reads };
 enum WalkPort : U { Shapes, Noise, Sent, InClouds };
 AirPicture picture_of(const FrameData& f) { return {f.width, f.height, 0}; }
 template <class Context>
@@ -557,6 +557,10 @@ Sizes walk_sizes(const SizeContext& c) {
   }
   const auto area = area_of(c);
   const BodyArea& a = *area;
+  if (n.params[Reads].u != a.reads()) {
+    s.error = "the bodies' walk is read by other steps than the frame's";
+    return s;
+  }
   if (a.width != c.width || a.height != c.height) {
     s.error = "the bodies' picture is " + std::to_string(c.width) + " by " + std::to_string(c.height) + ", and the view's asks for " + std::to_string(a.width) + " by " + std::to_string(a.height);
     return s;
@@ -826,7 +830,7 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
   };
   for (U k = 0; k < areas.size() && !areas[k].drawn(); ++k) {
     const auto [hash, light] = light_at(areas[k].step);
-    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(areas[k].step), Value::u32(k), Value::u32(areas[k].divide), Value::of(hash)}, {{shapes}, {noise}, {sent}, {light}}));
+    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(areas[k].step), Value::u32(k), Value::u32(areas[k].divide), Value::of(hash), Value::u32(areas[k].reads())}, {{shapes}, {noise}, {sent}, {light}}));
   }
   return out;
 }
@@ -989,7 +993,7 @@ void register_bodies(Registry& r) {
   PortDecl sent_port, light_port;
   sent_port.name = "sent", light_port.name = "light", light_port.optional = true;
   walk.inputs = {shape_port, noise_port, sent_port, light_port};
-  walk.params = {param("view", ParamType::Hash), param("clouds", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true), param("light", ParamType::Hash)};
+  walk.params = {param("view", ParamType::Hash), param("clouds", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true), param("light", ParamType::Hash), param("reads", ParamType::U32)};
   walk.output = [data](const TypeArgs& a) { return data(Grid::frame(1, a.params[Divide].u)); };
   Implementation w;
   w.id = "clouds.walk";
