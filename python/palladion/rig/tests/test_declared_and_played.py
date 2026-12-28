@@ -520,7 +520,8 @@ s.play(P.Act(g, {.5: g.rest}))
 s.play(P.Walk(g, by=1))
 wire = s.to_wire()
 """
-#: Taken of the same as before figures were drawn in more than one stance (f89c9b0649): how many bytes, and all numbers of the film (`as_it_was.sums`).
+#: Of the same: how many bytes, and all numbers of the film (`as_it_was.sums`). First taken before figures were drawn in more than one stance (f89c9b0649), and anew for the 55th: its walk is over as both
+#: feet stand, 3 frames of 85 sooner, and the right elbow comes to the button evenly. All that the figure had it has, and one value more.
 BEFORE = 598800, (567493, (-1012.464891, -1483.943247, 588.602842, -550.762, 615.9458, 340.075733))
 
 
