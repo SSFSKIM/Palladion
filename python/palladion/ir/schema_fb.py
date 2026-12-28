@@ -44,6 +44,22 @@ class Spread(object):
     Repeat = 2
 
 
+# What numbers given at even places are between two of them: a grid's column (package.fbs Column) or a table
+# (SampledFunction). It belongs to the samples: every formula that reads them, whatever for, gets the same value. With `a` and
+# `b` the samples on the two sides of a place and `f` how far it is from a to b, 0 to 1:
+class SamplesBetween(object):
+    # a + f (b - a). The samples are folds, or steps that nothing may pass, and a surface over them is lit so.
+    Straight = 0
+    # a + f (m + f (3 d - 2 m - n + f (m + n - 2 d))), d = b - a: the cubic through both with the slopes m and n that the samples
+    # have there, per step. A sample's slope is half the difference between those on its two sides, which past an end are
+    # those that stand there (Spread); at an end that is held it is the difference to its one neighbour, and past that end the value
+    # is the end's. So of two samples on a held axis it is the straight line. It passes the samples beside a sudden step, by at
+    # most .074 of it for one step between two levels.
+    Curve = 1
+    # a, or b from f = 1/2 on: a class, a step without a slope.
+    Nearest = 2
+
+
 # The space in which a gradient's colours are interpolated between two stops: the sRGB-encoded values, the linear
 # light they stand for, or OKLab.
 class Interpolation(object):
@@ -5501,6 +5517,74 @@ def ShaderSamplerEnd(builder):
 
 
 
+# A field of a shader's Params that is a formula of the shader's own arguments (palladion.shader's Formula1 to Formula4): the rule by
+# which the scene's things go too, so that it is said once. `formula` gives 1 to 4 numbers, of Param 0 to `takes` - 1, which are what the
+# shader asks it at, in order. It reads nothing of the scene: what of it changes with time or with other nodes are its Params from
+# `takes` on, values of the shader as any other, which ShaderValue children give by the name `<field>.given`, element by element. So
+# they are worked out once a frame, in 64 bits, and the formula is one text whatever they do.
+class ShaderFormula(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderFormula()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderFormula(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderFormulaBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderFormula
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderFormula
+    def Field(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ShaderFormula
+    def Takes(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ShaderFormula
+    def Formula(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def ShaderFormulaStart(builder):
+    builder.StartObject(3)
+
+def ShaderFormulaAddField(builder, field):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(field), 0)
+
+def ShaderFormulaAddTakes(builder, takes):
+    builder.PrependUint8Slot(1, takes, 0)
+
+def ShaderFormulaAddFormula(builder, formula):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(formula), 0)
+
+def ShaderFormulaEnd(builder):
+    return builder.EndObject()
+
+
+
 # A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
 # definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
 # another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers; and of a Matter
@@ -5665,8 +5749,42 @@ class Shader(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
         return o == 0
 
+    # Shader
+    def Formulas(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ShaderFormula()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Shader
+    def FormulasLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Shader
+    def FormulasIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        return o == 0
+
+    # Shader
+    def FormulaKey(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Hash256()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def ShaderStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(12)
 
 def ShaderAddPoint(builder, point):
     builder.PrependUint8Slot(0, point, 0)
@@ -5706,6 +5824,15 @@ def ShaderAddLamps(builder, lamps):
 
 def ShaderStartLampsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def ShaderAddFormulas(builder, formulas):
+    builder.PrependUOffsetTRelativeSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(formulas), 0)
+
+def ShaderStartFormulasVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ShaderAddFormulaKey(builder, formulaKey):
+    builder.PrependStructSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(formulaKey), 0)
 
 def ShaderEnd(builder):
     return builder.EndObject()
@@ -10296,8 +10423,18 @@ class Column(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
         return o == 0
 
+    # Of a SampledField's Number that no shader makes: how it goes from place to place, Straight or Curve. Every other column says
+    # Straight, as nothing: a Whole is the nearest place's by its kind, colours and what a shader makes are mixed straight, and
+    # between two rows of a Table there is nothing.
+    # Column
+    def Between(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ColumnStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def ColumnAddName(builder, name):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
@@ -10334,6 +10471,9 @@ def ColumnAddGreatest(builder, greatest):
 
 def ColumnStartGreatestVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def ColumnAddBetween(builder, between):
+    builder.PrependUint8Slot(10, between, 0)
 
 def ColumnEnd(builder):
     return builder.EndObject()
@@ -10630,8 +10770,10 @@ def FieldAxisEnd(builder):
 # Table is, and says nothing of what its numbers are for or where it lies: its coordinates are its own, and whoever reads
 # it works out the place it asks for.
 #
-# Between places the samples round one are mixed along the first axis, then the second, then the third, by the column's
-# kind as two samples in time are; a Whole is the nearest place's, and of a Light whose mixed alpha is 0 the colour is 0. Between two moments a column is mixed as a Table's is.
+# Between places the samples round one are taken along the first axis, then the second, then the third: a Number's as its
+# `between` says, colours mixed as two samples in time are; a Whole is the nearest place's, and of a Light whose mixed alpha is 0
+# the colour is 0. What a shader takes of a grid (ShaderTexture.column) is mixed straight whatever `between` says. Each moment is
+# read so, and between two a column is mixed as a Table's is.
 # With a `flow` it is followed: the value at x, a share w of the way through a step of h seconds, is the mix by w of
 # sample k at x - v w h and of sample k + 1 at x + v' (1 - w) h, v and v' the flow at x in k and in k + 1.
 class SampledField(object):
@@ -17533,7 +17675,7 @@ def ResourceEntryEnd(builder):
 
 
 
-# An external blob the package reads (narration audio, generated media), by its
+# An external blob the package reads (narration audio, generated media, a picture's file), by its
 # blob-store digest. The table is sorted by digest and unique.
 class Blob(object):
     __slots__ = ['_tab']
@@ -17581,8 +17723,15 @@ class Blob(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # Blob
+    def Name(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def BlobStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def BlobAddDigest(builder, digest):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(digest), 0)
@@ -17592,6 +17741,9 @@ def BlobAddSize(builder, size):
 
 def BlobAddRole(builder, role):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(role), 0)
+
+def BlobAddName(builder, name):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
 
 def BlobEnd(builder):
     return builder.EndObject()
@@ -18891,8 +19043,8 @@ def ShaderCodeEnd(builder):
 
 
 
-# What the build makes of a shader's source, one for each source and type the scene's Shader nodes name, in the order
-# of the first node that names it.
+# What the build makes of a shader's source, one for each source, type and formulas the scene's Shader nodes name, in the order
+# of the first node that names it. A formula is compiled into the code that asks it.
 class BakedShader(object):
     __slots__ = ['_tab']
 
@@ -18940,7 +19092,7 @@ class BakedShader(object):
         return 0
 
     # As Params declares them. After them, of a Matter, what its code looks at of what isn't in Params, by names with a dot:
-    # `at.seconds`, a ShaderValue's; `inside.way` and `inside.light`, which whoever asks gives as the body states them.
+    # `at.seconds`, a ShaderValue's; and before those of any shader what its formulas are given, `<field>.given`. `inside.way` and `inside.light`, which whoever asks gives as the body states them.
     # BakedShader
     def Fields(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
@@ -19033,8 +19185,18 @@ class BakedShader(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # BakedShader
+    def FormulaKey(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Hash256()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def BakedShaderStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def BakedShaderAddSource(builder, source):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
@@ -19071,6 +19233,9 @@ def BakedShaderAddPasses(builder, passes):
 
 def BakedShaderAddLamps(builder, lamps):
     builder.PrependUint8Slot(9, lamps, 0)
+
+def BakedShaderAddFormulaKey(builder, formulaKey):
+    builder.PrependStructSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(formulaKey), 0)
 
 def BakedShaderEnd(builder):
     return builder.EndObject()
@@ -20216,6 +20381,8 @@ class SampledFunction(object):
 
     # Its segments are straight and meet in corners (a folded strip, steps), and a surface over them is lit so. Without it
     # they stand for a smooth curve, and the surface is lit as one. The values are the same.
+    # It goes, as the last step of the landing that brings `between`, once every reader follows that and the SDK writes it:
+    # Straight then says it alone. Until then it stands beside Straight only, and Straight without it is lit as above.
     # SampledFunction
     def Corners(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
@@ -20223,8 +20390,15 @@ class SampledFunction(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # SampledFunction
+    def Between(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def SampledFunctionStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def SampledFunctionAddDomainMin(builder, domainMin):
     builder.PrependFloat64Slot(0, domainMin, 0.0)
@@ -20243,6 +20417,9 @@ def SampledFunctionStartValuesVector(builder, numElems):
 
 def SampledFunctionAddCorners(builder, corners):
     builder.PrependBoolSlot(4, corners, 0)
+
+def SampledFunctionAddBetween(builder, between):
+    builder.PrependUint8Slot(5, between, 0)
 
 def SampledFunctionEnd(builder):
     return builder.EndObject()
@@ -22804,7 +22981,10 @@ def SkinDivideEnd(builder):
 # rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
 # Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel in the same order, a number n
 # being n / 65535. Or linear light, as 16-bit floats, `channels` a pixel in the same order, each finite and not below 0:
-# what a picture of the world around a scene is (package.fbs, Light.picture). One of the three is there.
+# what a picture of the world around a scene is (package.fbs, Light.picture). Or a file, by its digest, which is one of
+# ScenePackage.blobs: a PNG, JPEG, WebP or GIF file, whose pixels are those that the library of vectors reads
+# (palladion_vector.h) and are read when they are drawn: `width` by `height` of them, from `left` and `top` on, with `opaque`
+# as they are. An ImagePaint alone has one, and none that a SurfaceMap uses. One of the four is there.
 class ImageData(object):
     __slots__ = ['_tab']
 
@@ -22929,8 +23109,39 @@ class ImageData(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # ImageData
+    def File(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = BlobDigest()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ImageData
+    def Opaque(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # ImageData
+    def Left(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ImageData
+    def Top(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def ImageDataStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(10)
 
 def ImageDataAddWidth(builder, width):
     builder.PrependUint32Slot(0, width, 0)
@@ -22958,6 +23169,18 @@ def ImageDataAddHalves(builder, halves):
 
 def ImageDataStartHalvesVector(builder, numElems):
     return builder.StartVector(2, numElems, 2)
+
+def ImageDataAddFile(builder, file):
+    builder.PrependStructSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(file), 0)
+
+def ImageDataAddOpaque(builder, opaque):
+    builder.PrependBoolSlot(7, opaque, 0)
+
+def ImageDataAddLeft(builder, left):
+    builder.PrependUint32Slot(8, left, 0)
+
+def ImageDataAddTop(builder, top):
+    builder.PrependUint32Slot(9, top, 0)
 
 def ImageDataEnd(builder):
     return builder.EndObject()

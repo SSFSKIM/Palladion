@@ -26,7 +26,7 @@ std::string shape_mesh_problem(std::span<const std::uint8_t> bytes);
 /// A figure's rig and what bends a mesh (resources.fbs RigProgram, SkinData): that every step, operand and stage names what is there.
 std::string rig_program_problem(std::span<const std::uint8_t> bytes);
 std::string skin_data_problem(std::span<const std::uint8_t> bytes);
-/// An image: at least a pixel, and four bytes for each.
+/// An image: at least a pixel, and four bytes for each, or a file of them, which is not opened.
 std::string image_data_problem(std::span<const std::uint8_t> bytes);
 /// The same of an ImageData of numbers, and of one as the picture of a FieldSet.
 std::string number_data_problem(std::span<const std::uint8_t> bytes);

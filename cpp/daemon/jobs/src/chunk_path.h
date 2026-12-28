@@ -16,6 +16,7 @@
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/hash.h"
+#include "palladion/media/small.h"
 #include "palladion/media/video.h"
 #include "render_job.h"
 
@@ -38,6 +39,8 @@ struct ChunkFile {
   std::uint32_t package = 0;          // of the request's
   // Where not empty, `count` frames each made of two pictures (mixed.h), and `first` and `package` say nothing.
   std::span<const W::MixedFrame> mixed;
+  // Its frames made small, where the pass that coded them said so: whoever keeps the file keeps them beside it.
+  media::SmallFrames small{};
 };
 
 struct ChunkCounts {

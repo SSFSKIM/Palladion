@@ -398,3 +398,51 @@ def test_a_second_run_on_the_same_output_directory_is_refused(tmp_path):
                             "--remote", "none", "run", str(tmp_path / "scene.py"), "--out", str(out)],
                            capture_output=True, text=True)
     assert p.returncode == 2 and "another palladion-materializer run" in p.stderr
+
+
+def test_a_fresh_clone_fetches_what_its_lock_names_and_builds_again(tmp_path):
+    lock, script = tmp_path / "riemann.lock", lambda bound: ([speech()], True)
+    with _materializer(tmp_path / "first") as m:
+        assert run(FakeBuilder(script, lock), m, lock).ok
+    (blob,) = {e["blob"] for e in read_lock(lock).assets.values()}
+
+    class Clone(FakeBuilder):
+        def build(self):  # as the runner: a blob that isn't here ends the build, and the manifest says what was asked for
+            b = super().build()
+            if m.store.has(blob):
+                return b
+            return Build(1, b.manifest, {**b.report, "diagnostic": {"code": "LOCK_BLOB_MISSING"}}, output="narr/intro: not in the store")
+
+    store = BlobStore(tmp_path / "clone" / "blobs")
+    for remote, ok in ((DirectoryRemote(tmp_path / "nothing"), False), (DirectoryRemote(tmp_path / "first" / "remote"), True)):
+        with Materializer(home=tmp_path / "clone" / "home", store=store, remote=remote, adapters=[MockAdapter(store, tmp_path / "clone" / "mock")],
+                          frame_source=FakeFrameSource()) as m:
+            log = run(Clone(script, lock), m, lock)
+            assert log.ok is ok and _calls(m) == []
+            assert [s["step"] for s in log.steps][:3] == (["build", "restore", "build"] if ok else ["build", "stop"])
+            assert ("  narr/intro: not in the store" in log.lines()) is not ok  # why it stopped, in the script's own words
+
+
+def test_the_times_of_letters_are_there_before_the_build_that_moves_lips_by_them(tmp_path):
+    """A build without them fails not at all, and lips go by the words alone: also where the sound is here and they aren't."""
+    lock, script = tmp_path / "riemann.lock", lambda bound: ([speech()], True)
+    with _materializer(tmp_path / "first") as m:
+        assert run(FakeBuilder(script, lock), m, lock).ok
+        entry = read_lock(lock).assets["narr/intro"]
+        sound = m.store.get(entry["blob"]).read_bytes()
+    seen = []
+
+    class Clone(FakeBuilder):
+        def build(self):
+            seen.append(m.store.has(entry["speech"]["alignment_blob"]))
+            return super().build()
+
+    remote = DirectoryRemote(tmp_path / "first" / "remote")
+    for here in (True, False):
+        store = BlobStore(tmp_path / f"clone-{here}" / "blobs")
+        with Materializer(home=tmp_path / f"clone-{here}" / "home", store=store, remote=remote, adapters=[MockAdapter(store, tmp_path / "mock")]) as m:
+            if here:
+                store.put_bytes(sound)
+                assert run(Clone(script, lock), m, lock).ok and seen == [True]
+            else:
+                assert m.restore(lock) == ["narr/intro"] and store.has(entry["speech"]["alignment_blob"])

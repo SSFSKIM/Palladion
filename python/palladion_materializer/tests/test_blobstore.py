@@ -121,3 +121,20 @@ def test_a_file_that_is_here_and_whole_is_not_written_again(tmp_path, monkeypatc
     writer.start()
     assert store.put_file(pipe) == blob_id
     writer.join()
+
+
+def test_a_blob_made_like_a_file_shares_nothing_that_is_written_later(tmp_path):
+    """Whether the disk gives it the file's blocks or not."""
+    store, src, data = BlobStore(tmp_path / "store"), tmp_path / "it", bytes(range(256)) * 9000  # more than one read
+    for held in (data, data[:-1] + b"x", data + b"more", data[:5], b"", None):  # as it was, or changed since `data` was read of it
+        src.unlink(missing_ok=True)
+        if held is not None:
+            src.write_bytes(held)
+        blob_id = store.put_bytes(data, like=src)
+        path = store.path(blob_id)
+        assert path.read_bytes() == data and stat.S_IMODE(path.stat().st_mode) == 0o444
+        if held:
+            with open(src, "r+b") as f:
+                f.write(b"written in place")
+            assert store.verify(blob_id)
+    assert not list((tmp_path / "store" / "tmp").iterdir())

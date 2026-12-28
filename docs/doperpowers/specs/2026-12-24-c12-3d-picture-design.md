@@ -29,6 +29,7 @@ Asked for by the owner on 2026-12-24 ([below-package design](2026-12-11-below-pa
 - [x] (2026-12-27, evening) Study 18's first answer: the plain tiles don't come down by three (section 9). What a thin sheet lets through, as a design to try (section 3).
 - [x] (2026-12-27, night) The engine's own path tracer agrees with the exact renderer, so a reference takes seconds; what the lit picture still gets wrong, scene by scene (section 5). Mirrored light counted by roughness and step (section 9, row 18). A crowd of people as the next cost to understand.
 - [x] (2026-12-28) Direct light through keys is dropped, with the counts that say why; keys are for the light that arrives from surfaces (section 1). Light only as fine as the eye can see it begun as the next way to cheaper lamps and sky (section 9, row 10). Five films by fresh authors: an open lens on solids is the one wish of all five.
+- [x] (2026-12-28, night) What the dots and dashes on thin metal are: light narrower than a pixel, not edges (section 6). The look at each place of a pixel, settled by exact pictures (section 6). Why one view costs more on turning machines (section 4).
 - [ ] The other studies of section 9.
 
 ## 1. What it is for
@@ -345,6 +346,8 @@ A list entry per pixel and surface is the last resort, not the first form.
 
 ## 4. Blur
 
+**One view isn't offered for speed yet** (2026-12-28). On `hub_gear`, whose copies it can draw since `c12/one-view-54`, it costs 33.6 ms at 1080p where two views take 16.9, and 86.2 against 59.5 at 4K (frame 2000, an L4 at 1200 MHz, C4's look-order). All of it is the pass that goes place by place: two views look eight times at a pixel's middle where things move 2 px or more, one view still looks 16 to 64 times and works out a pose at each look. First the same rule for both, then each thing's way worked out once a tile. *What two views' first pass waits for at 4K* is memory: 28 bytes a place, 16 places a moment; with both lights at a shared exponent and a shorter depth 16 bytes would do (being built).
+
 - **Layers need no second view.** They are asked at as many moments as their motion in the tile needs. A card whose *drawing* changes has one drawing for the shutter, as today; only its place is exact.
 - **Solids and fragments are drawn once, in the middle of the shutter** ([study 9](../ledgers/2026-12-24-3d-picture-study-9-rays.md)). No second view, no layer under the first surface, no second slab.
   - *In tiles with several motions* each moment finds what a pixel shows by each thing's own pose at that moment, exactly, also where it turns fast; the depth is found by secant steps. A surface that changes its shape has a motion for each pixel instead.
@@ -418,6 +421,10 @@ From `C4`'s [one camera](2026-12-23-c4-one-camera-design.md): the shutter first,
 - A shot without a finish, an effect or a lens takes the one-step fold and pays nothing.
 
 ## 6. Edges
+
+**The look at each place of a pixel, then the mean** (C9 with the exact renderer, 2026-12-28; root `I4` as it stands). Held against the look of the whole pixel's light, of each continuous piece of surface, and of pieces told apart by their light, it alone gives the same picture at every size, flickers least (a glint under a slow camera .4 to 1.7 % against 2 to 5 %) and needs the fewest samples. It gives up the sparkle of glints under a pixel, which bloom gives back. So a form that parts a pixel into pieces is an approximation of it and is judged against it.
+
+**The dots and dashes on thin metal are light and not edges** (aa84's count, 2026-12-28; four samples a pixel and every edge by area against the same frame at 4K). At none of three bad places does a thing stand that no sample meets, so a raster of ids has nothing to mend. `hub_gear` 2000's two spokes have 423 and 425 pixels over 16 levels off with four samples and 400 and 411 with every edge by area: the spokes are whole, a mirrored highlight narrower than a pixel is asked at one point, and one pixel is white and the next dark. In lit frames full of metal the edges are no longer the larger part of the error (whole frame 8.08 → 7.89, `animals_and_people` 2.81 → 2.36). *What is tried next:* on narrow and strongly bent surfaces the lamps' gloss and the mirrored light are asked at a few places spread over what the pixel sees, by the surface's own curve and width, with the look at each; a wider lobe only where the spread is small against the lobe. It serves spokes, wires, chains, wet twigs and glints, at rest and in motion.
 
 **First the order of look and mean** (section 2): today's engine averages a pixel's places as light, so part of what four places seemed to lack is that. The figures below were taken against a truth averaged the same way and are being taken anew.
 

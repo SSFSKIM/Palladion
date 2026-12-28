@@ -60,8 +60,9 @@ enum ExprOp : ushort {
   // A sampled function (C3 B2).
   Sampled = 40,      // component `index` of the SampledFunction `resource` at `a`: NaN at a NaN or infinite a;
                      // the first sample at a <= domain_min, the last at a >= domain_max; else t = ((a - min) / (max - min))
-                     // * (count - 1), i = min(floor(t), count - 2), f = t - i, and v[i] + f * (v[i+1] - v[i])
-                     // clamped between v[i] and v[i+1], each step rounded in that order.
+                     // * (count - 1), i = min(floor(t), count - 2), f = t - i, and between v[i] and v[i+1] what the table's
+                     // `between` says (common.fbs SamplesBetween, its ends held), each step rounded in the order written
+                     // there; Straight is clamped between the two.
   // A value of a table of rows (package.fbs Table).
   Column = 41,       // `index`: an entry of Composition.column_reads. Without `a`, of the row that is being worked out (a
                      // Column's formula) or that is copied. With `a`, of the row floor(a + 0.5): NaN where there is no such

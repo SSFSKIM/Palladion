@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <bit>
+#include <exception>
 #include <map>
 #include <mutex>
 #include <optional>
