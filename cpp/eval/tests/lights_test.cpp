@@ -27,6 +27,7 @@
 #include "palladion/ir/snapshot.h"
 #include "rig_build.h"
 #include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::eval::test {
 namespace {
@@ -1135,6 +1136,187 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   const auto blue = sent(S::CutterShape::HalfSpace, 1, {0, 0, 1});
   EXPECT_GT(apart(blue, made), .01) << "the face is in the colour that the body has inside";
   EXPECT_LT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}, true), blue), 1e-6);
+}
+
+// Copies that shine by their rows send that light on, each its own, as so many things that shine alike do; and as open as its row has it, so
+// that one which doesn't show sends none.
+TEST(SentLight, EachCopyShinesOnByItsOwnRow) {
+  const auto sent = [](bool copies, std::vector<float> opacity = {}) {
+    Rows s;
+    s.t().root = s.frames(1);
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    const auto sheet = [&](std::uint32_t parent, std::vector<double> p, std::vector<double> color) {
+      const auto n = s.mesh(parent);
+      s.resources.back() = mesh_data(p, {0, 1, 2, 0, 2, 3});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+      s.base(n, P::BaseColor, constant(color));
+      return n;
+    };
+    sheet(0, {-5, -4, 0, 5, -4, 0, 5, 4, 0, -5, 4, 0}, {.7, .7, .7});
+    const std::vector<double> small{-.5, -.5, 0, .5, -.5, 0, .5, .5, 0, -.5, .5, 0};
+    const std::vector<float> at{-2, 0, 1, 2, 0, 1}, glow{30, 3, 0, 0, 3, 30};
+    if (copies) {
+      const auto rows = s.table(2);
+      s.constants(rows, "at", Kind::Place, 3, at), s.constants(rows, "glow", Kind::Light, 3, glow);
+      if (!opacity.empty()) s.constants(rows, "opacity", Kind::Number, 1, opacity);
+      S::CopiesT c;
+      c.table = rows, c.place = 0;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      const auto one = sheet(s.add(std::move(k), 0, "Copies"), small, {.2, .2, .2});
+      s.base(one, P::Emission, expr({s.b.column(s.reads(rows, 1, 0)).id, s.b.column(s.reads(rows, 1, 1)).id, s.b.column(s.reads(rows, 1, 2)).id}));
+      if (!opacity.empty()) s.base(one, P::Opacity, expr({s.b.column(s.reads(rows, 2, 0)).id}));
+    } else {
+      for (std::size_t k = 0; k < 2; ++k) {
+        const auto one = sheet(0, small, {.2, .2, .2});
+        s.base(one, P::Translation, constant({at[3 * k], at[3 * k + 1], at[3 * k + 2]})), s.base(one, P::Emission, constant({glow[3 * k], glow[3 * k + 1], glow[3 * k + 2]}));
+        if (!opacity.empty()) s.base(one, P::Opacity, constant({opacity[k]}));
+      }
+    }
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out) << messages(d);
+    return out;
+  };
+  for (const std::vector<float>& opacity : {std::vector<float>{}, {1, 0}, {1, .5f}}) {
+    SCOPED_TRACE(opacity.empty() ? 1 : opacity[1]);
+    const auto own = sent(false, opacity), rows = sent(true, opacity);
+    ASSERT_TRUE(own && rows);
+    ASSERT_EQ(rows->lights.size(), own->lights.size());
+    ASSERT_EQ(rows->places.size(), 1u);
+    const auto glow = std::size_t(std::ranges::find(own->lights, SentLight::Of::Glow, &SentLight::Light::of) - own->lights.begin());
+    double most = 0;
+    for (const auto& c : own->numbers.at(glow)) most = std::max(most, double(c[0]));
+    ASSERT_GT(most, 0);
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(rows->numbers.at(glow)[c][0], own->numbers.at(glow)[c][0], .02 * most) << c;
+  }
+}
+
+// A copy that stands and only grows duller is another at every moment, and its light is measured again.
+TEST(SentLight, ACopysRoughnessIsAPartOfWhatItsLightFollows) {
+  const auto made = [](bool dulls) {
+    Rows s;
+    s.t().root = s.frames(60);
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    const auto sheet = [&](std::uint32_t parent, std::vector<double> p) {
+      const auto n = s.mesh(parent);
+      s.resources.back() = mesh_data(p, {0, 1, 2, 0, 2, 3});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+      s.base(n, P::BaseColor, constant({.8, .8, .8}));
+      return n;
+    };
+    sheet(0, {-5, -4, 0, 5, -4, 0, 5, 4, 0, -5, 4, 0});
+    const auto rows = s.table(1);
+    s.constants(rows, "at", Kind::Place, 3, std::vector<float>{0, 0, 1}), s.constants(rows, "rough", Kind::Number, 1, std::vector<float>{.05f});
+    S::CopiesT c;
+    c.table = rows, c.place = 0;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    const auto one = sheet(s.add(std::move(k), 0, "Copies"), {-1, 0, 0, 1, 0, 0, 1, 0, 2, -1, 0, 2});
+    const E rough = s.b.column(s.reads(rows, 1, 0));
+    s.base(one, P::Metalness, constant({1})), s.base(one, P::Roughness, expr({(dulls ? rough + s.b.time() * .9 : rough).id}));
+    return build(s);
+  };
+  for (const bool dulls : {false, true}) {
+    const auto b = made(dulls);
+    ASSERT_TRUE(b);
+    const auto moved = watch_scene(*b->container).moved;
+    ir::Diagnostics d;
+    const auto out = bake_sent_light(*b->container, d, {.threads = 4, .most_places = 4});
+    ASSERT_TRUE(out) << messages(d);
+    if (dulls) EXPECT_GT(*std::ranges::max_element(moved), .001f);
+    else EXPECT_EQ(*std::ranges::max_element(moved), 0);
+    EXPECT_EQ(out->frames.size() > 1, dulls);
+  }
+}
+
+// The light that is stated for a body's inside is sent from where it is cut open whatever its skin does: beside a glow of the skin that changes
+// it is counted as beside one that keeps still.
+TEST(SentLight, WhatIsStatedForAnInsideIsNoPartOfAGlowThatChanges) {
+  const auto sent = [](bool changes) {
+    Package s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    const auto block = [&](std::array<double, 3> low, std::array<double, 3> high) {
+      std::vector<double> p;
+      for (int k = 0; k < 8; ++k)
+        for (std::size_t a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? high[a] : low[a]);
+      const auto n = s.mesh(0);
+      s.resources.back() = mesh_data(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, constant({.7, .7, .7}));
+      return n;
+    };
+    block({-6, -4, -1}, {6, 4, 0});
+    block({1.4, -1.5, 0}, {1.6, 1.5, 2.5});  // which the cut faces
+    const auto solid = block({-1, -1, 0}, {1, 1, 2});
+    S::NodeKindUnion by, in;
+    by.Set(S::CutterT{}), in.Set(S::InsideT{});
+    const auto cutter = s.add(std::move(by), 0, "Cutter"), inside = s.add(std::move(in), 0, "Inside");
+    s.base(cutter, P::Rotation, constant({.5, .5, .5, .5})), s.base(cutter, P::Translation, constant({.2, 0, 0}));  // its z along x
+    s.pkg->composition->nodes[solid]->cut_by = {cutter};
+    auto& of = *s.pkg->composition->nodes[solid]->kind.AsSurface();
+    of.body = true, of.inside = inside;
+    s.shader_value(inside, "light", {2, 30, 6});
+    const E on = s.b.time() * 1e-9 + 1.0;
+    s.base(solid, P::Emission, changes ? expr({on.id, on.id, on.id}) : constant({1, 1, 1}));
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto out = b ? bake_sent_light(*b->container, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out && out->places.size() == 1) << messages(d);
+    return out;
+  };
+  const auto stands = sent(false), changes = sent(true);
+  ASSERT_TRUE(stands && changes);
+  ASSERT_EQ(changes->lights.size(), stands->lights.size() + 1) << "the skin's glow by itself";
+  const auto glow = std::size_t(std::ranges::find(stands->lights, SentLight::Of::Glow, &SentLight::Light::of) - stands->lights.begin());
+  std::array<double, 3> skin{};
+  for (std::size_t c = 0; c < 3; ++c) {
+    const double both = stands->numbers.at(glow)[c][0], inside = changes->numbers.at(glow)[c][0];
+    skin[c] = changes->numbers.back()[c][0];
+    EXPECT_NEAR(inside + skin[c], both, .02 * both) << c;
+    EXPECT_GT(inside, 0) << c;
+  }
+  EXPECT_GT(changes->numbers.at(glow)[1][0], 3 * changes->numbers.at(glow)[0][0]) << "green, as it is stated";
+  EXPECT_NEAR(skin[0], skin[1], .05 * skin[1]) << "and the skin's is none of it";
+}
+
+// The light inside a body is asked for as a glow of its skin is, whatever the skin wears: where something cuts the body, or what it stands
+// in, for nobody sees it else.
+TEST(SentLight, WhatShinesInsideABodyThatIsCutHasTheLightMeasured) {
+  const auto wanted = [](bool shines, bool cut, float lights = 1) {
+    Package s;
+    s.camera();
+    const auto group = s.group(), body = s.mesh(group);
+    s.resources.back() = mesh_data({0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}, {0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3});
+    auto& of = *s.pkg->composition->nodes[body]->kind.AsSurface();
+    of.body = true, of.lights_others = lights;
+    S::NodeKindUnion in, by;
+    in.Set(S::InsideT{}), by.Set(S::CutterT{});
+    of.inside = s.add(std::move(in), 0, "Inside");
+    const auto cutter = s.add(std::move(by), 0, "Cutter");
+    s.shader_value(of.inside, shines ? "light" : "color", {.2, .6, .1});
+    if (cut) s.pkg->composition->nodes[group]->cut_by = {cutter};
+    const auto lamp = s.light(0, K::Directional);
+    s.pkg->composition->nodes[lamp]->kind.AsLight()->casts_shadows = true;
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    EXPECT_TRUE(open) << messages(d);
+    return open && wants_sent_light(*open->package());
+  };
+  EXPECT_TRUE(wanted(true, true));
+  EXPECT_FALSE(wanted(false, true));
+  EXPECT_FALSE(wanted(true, false));
+  EXPECT_FALSE(wanted(true, true, 0));
 }
 
 // A body whose points are data over time sends light on, and is in its way, as the plain mesh that has the same points then; where it
