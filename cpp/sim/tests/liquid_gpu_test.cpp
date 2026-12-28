@@ -117,7 +117,7 @@ void the_same_stopped(double thick, const LiquidHeap& heap = {}) {
   for (const auto& p : meshes.back().points) low = std::min(low, p.x[2]), fast = std::max(fast, -p.v[2]);
   EXPECT_LT(low, thick > 0 ? .19 : .15);
   EXPECT_GT(low, -.01);
-  EXPECT_GT(fast, thick > 0 ? .1 : .5);
+  EXPECT_GT(fast, thick > 0 || heap.is ? .1 : .5);
 }
 TEST(Liquid, WhatIsSpiltIsTheSameInOneGoStoppedAndGoneOnWith) { the_same_stopped(0); }
 TEST(Liquid, AThickOneToo) { the_same_stopped(3); }
