@@ -7,6 +7,7 @@ made by a model fails: hands that close, knees that bend, lids that shut."""
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import tomllib
 from pathlib import Path
@@ -81,7 +82,8 @@ def _thing(scene, it) -> None:
     middle = tuple((a + b) / 2 for a, b in zip(low, high))
     size = max(float(b - a) for a, b in zip(low, high))
     _lamps(scene, 1.6 * size, middle)
-    whole = dict(look_at=middle, distance=3.3 * size, fov=20 * D, elevation=12 * D)
+    across = max(size, .82 * math.dist(low, high))  # a crate reaches further at its corners than along any edge
+    whole = dict(look_at=middle, distance=3.3 * across, fov=20 * D, elevation=12 * D)
     near = whole | dict(distance=2.0 * size)
     shots = [whole | dict(azimuth=a * D) for a in AROUND] + [
         whole | dict(azimuth=-90 * D, elevation=80 * D), whole | dict(azimuth=-90 * D, elevation=-60 * D),
