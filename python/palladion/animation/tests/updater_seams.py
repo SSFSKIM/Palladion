@@ -1,14 +1,12 @@
 """The updater emitter's tests on V3's compile (C3 AD7, AD13; V5): the marker of a test
 that waits on a seam of `palladion.animation.updaters` (`pending`), and the fixtures the
 tests name. The seams call V3's landed reads (`Compiler.suspenders`, `suspension_spans`,
-`suspended`, `live`, `on_lists`, and `brief`, the ids of intervals of a fixed length that
+`suspended`, `live`, and `brief`, the ids of intervals of a fixed length that
 round to no frames, which `suspension_spans` leaves out), and the emitter fills the
 compile's two hooks on import.
 
 - `hooks`, `classing`, `suspending`: name what a test reads; they install nothing.
-- `emitting`: names V3's `Compiler.on_lists`, which `schedule.on_lists` reads.
-- `entering`: a test's own `on_lists` answers by handle (`entering[h] = OnLists(...)`),
-  given before V3's read."""
+- `emitting`: names `Compiler.on_screen`, which `schedule` reads."""
 
 from __future__ import annotations
 
@@ -30,31 +28,7 @@ def hooks():
 
 @pytest.fixture
 def emitting(hooks):
-    """V3's `Compiler.on_lists`, read by `schedule.on_lists`."""
-
-
-@pytest.fixture
-def entering(monkeypatch, emitting):
-    """A test's own answers of `on_lists`, by handle: `entering[h] = OnLists(...)`, given
-    before V3's read."""
-    from palladion.timeline import compile as K
-
-    answers: dict = {}
-    real = K.Compiler.__init__
-
-    def init(self, *a, **kw):
-        real(self, *a, **kw)
-        self.__dict__["_on_lists_answers"] = {id(h): v for h, v in answers.items()}
-
-    monkeypatch.setattr(K.Compiler, "__init__", init)
-    read = getattr(K.Compiler, "on_lists", None)
-    if read is not None:
-        def on_lists(self, handle):
-            got = self.__dict__.get("_on_lists_answers", {}).get(id(handle))
-            return got if got is not None else read(self, handle)
-
-        monkeypatch.setattr(K.Compiler, "on_lists", on_lists)
-    return answers
+    """`Compiler.on_screen`, read by `schedule`."""
 
 
 @pytest.fixture
