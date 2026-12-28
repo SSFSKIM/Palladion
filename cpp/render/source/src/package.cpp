@@ -1078,7 +1078,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
   const bool apple = preset.table.device_class == schema::DeviceClass::apple_tile;  // where engine.lit3d alone asks what lies in the air
-  if (!roots.sums && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies || (apple && view3d::asks_air(*description)))) {
+  if (!roots.sums && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || view3d::sky_by_side(*description->scene3) || copies || (apple && view3d::asks_air(*description)))) {
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;

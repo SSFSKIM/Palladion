@@ -215,6 +215,9 @@ inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
 /// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
 bool lit_apart(const scene::Scene3&);
+/// Whether the sky's light is another from above, from the horizon and from the ground. engine.lit3d has such a sky by each surface's normal, and engine.view3d a
+/// straight line between what faces up and what faces down (ir::OpenLight), which gives a wall less of the horizon.
+bool sky_by_side(const scene::Scene3&);
 /// Whether a picture is its sky that polished things mirror.
 bool mirrors_picture(const scene::Scene3&);
 /// Whether a surface has something over it or its gloss drawn out; and whether one has the latter.

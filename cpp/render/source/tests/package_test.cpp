@@ -841,6 +841,28 @@ TEST_F(PackageTest, ASharpFramesEdgesAreCleanedOnVulkan) {
   EXPECT_EQ(view3d::edge_contrast(*make_preset("preview", *registry, *device, left_out), false), 0);
 }
 
+// A sky of one colour that casts nothing is no more than a level, which engine.view3d has. One that differs by side is the lit view's, which has it by each
+// surface's normal: a frame whose shutter is open is drawn by that, and the same things standing still are to have the same colours.
+TEST_F(PackageTest, ASkyThatDiffersBySideIsTheLitViews) {
+  for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
+    for (const bool differs : {false, true}) {
+      eval::test::Package p;
+      p.camera();
+      p.mesh(0);
+      const auto sky = p.light(0, schema::LightKind::Sky);
+      p.pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = false;
+      p.base(sky, schema::PropertyId::LightColor, eval::test::constant({.3, .4, .8}));
+      p.base(sky, schema::PropertyId::HorizonColor, eval::test::constant(differs ? std::vector<double>{.7, .7, .8} : std::vector<double>{.3, .4, .8}));
+      p.base(sky, schema::PropertyId::GroundColor, eval::test::constant(differs ? std::vector<double>{.2, .2, .2} : std::vector<double>{.3, .4, .8}));
+      p.base(sky, schema::PropertyId::Illuminance, eval::test::constant({1}));
+      const auto [refusal, nodes] = graph_of(p, c, true);
+      EXPECT_EQ(refusal, "");
+      EXPECT_EQ(nodes.contains(view3d::kLit) || nodes.contains(view3d::kLitClean), differs);
+      EXPECT_EQ(nodes.contains("engine.view3d") || nodes.contains(view3d::kClean), !differs);
+      EXPECT_FALSE(nodes.contains("engine.sky_light")) << "no ray is asked";
+    }
+}
+
 // So does the light from all round, which no device refuses, and what is seen through is asked for apart.
 TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
   for (const auto kind : {schema::LightKind::Sky, schema::LightKind::Environment, schema::LightKind::Fill}) {
