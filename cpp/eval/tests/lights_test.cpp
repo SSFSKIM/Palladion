@@ -1328,9 +1328,13 @@ TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
     body({-6, -4, -1, 6, -4, -1, -6, 4, -1, 6, 4, -1, -6, -4, 0, 6, -4, 0, -6, 4, 0, 6, 4, 0}, {.7, .7, .7});
     std::uint32_t copies = 0, rows = 0;
     if (as == As::Copied) {
-      rows = s.table(3);
-      s.constants(rows, "at", Kind::Place, 3, {0, 0, 0, 0, 0, 0, 0, 0, 0}), s.constants(rows, "shown", Kind::Number, 1, {0, 0, 1});
-      s.constants(rows, "far", Kind::Number, 1, {1, 3, along ? float(8 * *along) : 8});
+      // More than there are forms for one by one: those of the rows that show nothing stand for no other.
+      constexpr std::uint32_t kRows = 130;
+      std::vector<float> shown(kRows), far(kRows);
+      for (std::uint32_t i = 0; i < kRows; ++i) far[i] = float(i) / 16;
+      shown.back() = 1, far.back() = along ? float(8 * *along) : 8;
+      rows = s.table(kRows);
+      s.constants(rows, "at", Kind::Place, 3, std::vector<float>(3 * kRows)), s.constants(rows, "shown", Kind::Number, 1, shown), s.constants(rows, "far", Kind::Number, 1, far);
       S::CopiesT c;
       c.table = rows, c.place = 0, c.shown = 1;
       S::NodeKindUnion k;
