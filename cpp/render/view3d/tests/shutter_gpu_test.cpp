@@ -559,7 +559,10 @@ TEST_P(GivenViewsGpu, OfOtherNodesGiveTheSamePicture) {
     }
     std::printf("[shutter] given views: %zu values differ by more than one code, at most by %d, rms %.3f; from 64 steps %.3f, own views %.3f\n", differ, most, rms(a, b),
                 rms(b, lit), rms(a, exposure));
-    EXPECT_LT(rms(b, lit), rms(a, exposure) + .15);
+    // Of what is transparent, or a card, behind something solid, other nodes' one view knows nothing (view3d/shutter.h, its limits); no film
+    // has cards there, nor what is transparent in this node's own.
+    const bool unknown = GetParam() && (s.beside || (s.moving_overlay && s.glass && s.cards));
+    EXPECT_LT(rms(b, lit), rms(a, exposure) + (unknown ? .35 : .15));
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

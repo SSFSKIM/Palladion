@@ -44,6 +44,8 @@
 //   - What the view hides is taken from beside the thing that hides it, also a pane that something solid passes. Where a solid thing
 //     passes before the edge of a pane that stands still while something else goes behind the pane, that edge is smeared by a few px
 //     (3.8 of 255 beside the edge, as at eight steps; .4 from two views; the shutter's suite, WhatComesOutFromBehindAPaneLeavesItsColour).
+//     Under the thing itself the pane is missing in the same way: bars that pass before one leave faint lines in it, a pixel wide, and
+//     its edge is off by a bar's width where one hides it.
 //   - What is 1 to 3 px thick and goes fast has the four samples of one moment and not eight of two: drops of rain or spray are rougher
 //     (in animals_and_people, frame 279, .22 of 255 over the whole frame).
 //   - Light that is another one from moment to moment on a surface, as a gleam while the camera turns or the glints of moving water,
