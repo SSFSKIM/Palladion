@@ -29,8 +29,10 @@ pld_rust_staticlib(t_rs MANIFEST "${{CMAKE_SOURCE_DIR}}/crate/Cargo.toml" CRATE 
 add_executable(t main.cpp)
 target_include_directories(t PRIVATE "${{CMAKE_SOURCE_DIR}}")
 target_link_libraries(t PRIVATE t_rs)
+"""
+TEST_TOO = """
 add_executable(t_test main.cpp)  # as the tests link it: from the shared library
-target_include_directories(t_test PRIVATE "${{CMAKE_SOURCE_DIR}}")
+target_include_directories(t_test PRIVATE "${CMAKE_SOURCE_DIR}")
 target_link_libraries(t_test PRIVATE t_rs)
 set_target_properties(t_test PROPERTIES PLD_SHARED_RUST ON)
 """
@@ -104,6 +106,8 @@ def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path, shared):
 def test_a_library_from_the_store_older_than_the_last_link_is_linked_again(tmp_path):
     """One build directory used for one head after another, the library placed by a run of ninja before its users'."""
     a, b = checkout(tmp_path / "a"), checkout(tmp_path / "b")
+    with (b / "CMakeLists.txt").open("a") as f:
+        f.write(TEST_TOO)
     build(a)  # stores the library that says 1
     (b / "crate/src/value.rs").write_text("pub const V: i32 = 2;\n")
     assert build(b) == "1 2"
