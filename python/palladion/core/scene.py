@@ -1847,6 +1847,8 @@ class _Emitter:
         their digests, that it names for them: those that are smaller than the pixels of all that is shown from them. The pixels of the
         others are read, several at once."""
         pictures = list({id(n.unread): n.unread for n in paints}.values())
+        for p in pictures:
+            p.final()
 
         def smaller(shown: Iterable[Unread]) -> dict[str, File]:
             parts: dict[str, set] = {}

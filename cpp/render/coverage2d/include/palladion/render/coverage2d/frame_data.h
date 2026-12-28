@@ -116,12 +116,12 @@ class FrameData {
   // The same in two parts, for whoever makes the frame's graph between them: engine.overlay2d and engine.layers2d then read
   // the nodes of soft(). `keep`: what is known of a frame's pictures by its store alone is asked for by `settle`. `device`:
   // those that change are drawn there, not by the CPU, and of its buffers it binds `most` bytes at once. `planes`: the layers that lie on
-  // planes in the world (engine.cards2d), whose paints then read what is kept and drawn here as a step's do.
+  // planes in the world (engine.cards2d): what paints them and changes is among soft() too (DrawnCards::keep has the rest).
   static std::shared_ptr<FrameData> open(std::shared_ptr<const scene::FrameDescription> frame, std::shared_ptr<OutlineStore> outlines,
                                          std::shared_ptr<CpuReuse> reuse, std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft,
                                          const KeepPictures* keep, std::shared_ptr<const FrameLayers> layers,
                                          std::shared_ptr<const DrawnLayers> pictures, bool device, uint64_t most = UINT64_MAX,
-                                         std::shared_ptr<const FieldInputs> fields = nullptr, std::shared_ptr<DrawnCards> planes = nullptr);
+                                         std::shared_ptr<const FieldInputs> fields = nullptr, const DrawnCards* planes = nullptr);
   void settle(LightSteps light, const KeepPictures* keep);
   ~FrameData();
 
@@ -195,7 +195,6 @@ class FrameData {
   std::vector<std::unique_ptr<Slot>> slots_;
   std::shared_ptr<const DrawnLayers> pictures_;
   std::shared_ptr<const FieldInputs> fields_;
-  std::shared_ptr<DrawnCards> planes_;
   std::vector<std::unique_ptr<Slot>> picture_slots_;
 };
 

@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -15,12 +16,16 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/plane_draw.h"
 #include "palladion/render/coverage2d/soft.h"
+#include "palladion/render/loop/residency.h"
 
 namespace palladion::render::coverage2d {
 
 inline constexpr char kCardsKind[] = "engine.cards2d";
 // Its parameter that the plan reads: how many cards each pass has dispatches for at most, a power of two.
 inline constexpr char kCardsRoom[] = "room";
+
+struct KeepPictures;
+class DrawnSoft;
 
 struct DrawnCard {
   std::shared_ptr<const scene::PictureContent> content;
@@ -69,15 +74,16 @@ class DrawnCards {
   const std::vector<Maker>& makers() const { return makers_; }
   const Maker* find(const ir::Hash& hash) const;
   std::vector<graph::Params> params() const;  // by maker
-  // The pictures that their paints read, by drawing: a card's, then those of its strips.
-  std::vector<std::vector<std::shared_ptr<const PictureWords>>> pictures() const;
-  // Once it is known which of them lie in the device's memory (FrameData::settle), before a node is sized: those aren't uploaded with
-  // the frame. Of a set that one frame has.
-  void reside(const ResidentPlaces& resident);
+  // Has the pictures that paint a frame's cards lie in the device's resident memory, all in one set: as those of an overlay, each that
+  // stands is written once and not with every frame. `drawn`: of cards whose nodes read the blurred pictures that the frame draws, those.
+  static void keep(std::span<std::shared_ptr<const DrawnCards>> of, const KeepPictures& with, const DrawnSoft* drawn = nullptr);
+  const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }  // null: none
+
  private:
   std::vector<DrawnCard> cards_;
   std::vector<Input> laid_;
   std::vector<Maker> makers_;
+  std::shared_ptr<const loop::ResidentSet> residents_;
 };
 
 void register_cards2d(graph::Registry& r, const Options& options = {});

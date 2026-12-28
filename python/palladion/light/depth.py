@@ -96,6 +96,10 @@ def _plain() -> dict:
 
 
 def _said(ground) -> str:
+    from palladion.ground import Ground
+
+    if not isinstance(ground, Ground):
+        return repr(ground)
     return f"P.Ground({'below' if ground.ground.below > 0 else 'above'}={abs(ground.ground.below):g})"
 
 
@@ -103,7 +107,11 @@ def _is(h, ground: Level) -> bool:
     """Whether what lies there is as high as a ground."""
     from palladion.mobject import planes
 
+    from palladion.ground import Ground
+
     said = planes.of(planes._root(h))
+    if not isinstance(ground, Ground):
+        return said.surface is ground
     return said.height is not None and abs(said.height + ground.ground.below) < 1e-9
 
 
@@ -166,6 +174,16 @@ def _named(lit) -> list[tuple]:
             some.setdefault(id(layer), (layer, []))[1].append(m)
         out += [(layer, tuple(them)) for layer, them in some.values()]
     return out
+
+
+def throwers(compiler) -> set:
+    """The ids of all that `casts=` names in the film."""
+    from . import _under
+
+    if (known := compiler.__dict__.get("_throwers")) is None:
+        lit = (n.__dict__.get("lit") for n in _under(compiler.core.root))
+        known = compiler.__dict__["_throwers"] = {id(m.node) for one in lit if one is not None for shapes in one.named for m in shapes}
+    return known
 
 
 def apart(way: _Way, node) -> list[tuple]:
@@ -322,9 +340,6 @@ class _Thrower:
             crisp = CRISP * self.standing.size * _size(inner)
             numbers = much, crisp, lamp.spreads_there, 0.0 if clear is None else clear
             if self.layer.world[0].plane == "as_seen":
-                if _moves(self.layer):
-                    raise SceneInvalid(f"{_paint._named(self.standing.nodes[0])} throws its shadow from where it was painted in perspective, and moves as a whole: draw it from above, "
-                                       "`x.lay_flat(below=1.6)`, and it may move", self.layer.site)
                 row, painter = _painted(self.way, self.layer)
                 self.forms[key] = _sheet(self.layer, inner, row, painter.rows, numbers)
             else:  # whatever moves the layer's own drawing leaves this as it is

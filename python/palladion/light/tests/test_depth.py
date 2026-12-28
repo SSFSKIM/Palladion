@@ -6,6 +6,7 @@ import pytest
 
 import palladion as P
 from palladion import light as module
+from palladion.core import Group
 from palladion.core.scene import SceneInvalid
 from palladion.light.depth import SINKS, OnPlane
 from palladion.light.ground import CRISP
@@ -84,6 +85,7 @@ def test_a_thing_throws_its_shadow_by_its_own_plane_whatever_it_falls_on(made) -
     assert isinstance(floor.said.form, OnPlane) and floor.form[0] == (0, 0, 1, 0)  # level, with nothing said of a form
     assert wall.form[0][:3] == (0, 0, 1)
     assert {id(layer) for _, layer, _ in floor.sheets} == {id(girl), id(boy)}  # each in the layer of its own thing
+    assert type(girl) is type(boy) is Group  # which holds it, though it is one shape: no picture can be of a layer
     of_boy = {id(form) for form, layer, _ in floor.sheets if layer is boy}
     assert of_boy == {id(form) for form, _, _ in wall.sheets}  # one of it, for the floor and the wall
     n, across, up, under, (much, crisp, gains, clear) = wall.sheets[0][2]
@@ -257,7 +259,9 @@ def test_what_cannot_be_is_said_at_its_line() -> None:
         s.scene.wait()
 
     refused("its light goes by where it was drawn", follows)
-    refused("moves as a whole", slides)
+    s = stage()  # what throws its shadow may move in its plane: the light goes by where the picture has it
+    slides(s)
+    assert s.scene.to_wire()
     refused("doesn't stay in the world", leaves)
 
     def room_and_lamp(s) -> None:

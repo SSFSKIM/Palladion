@@ -796,6 +796,27 @@ class Camera(FrameCamera, Mobject):
             self._to_go = None
         return self
 
+    def stand_where_painted(self, picture=None, *, horizon=None, eye=None) -> Camera:
+        """Has the camera first stand where a painter did, so that a painting is seen from there as it is painted, and then goes into its space:
+        `scene.camera.stand_where_painted(street)`, a `P.Painting` or a `P.Ground(below=1.6, horizon=.8)`, or by numbers, `horizon=.8, eye=10`. It is the
+        lens's shift and its angle: the camera looks level, and what is upright stays so."""
+        from palladion.ground import Ground, _painter
+        from palladion.timeline.view import frame_height
+
+        ground = picture if isinstance(picture, Ground) else getattr(picture, "ground", None)
+        if picture is not None and (horizon is not None or eye is not None):
+            raise TypeError("stand_where_painted(...): the painting, or its horizon= and eye=, not both")
+        if ground is not None and ground.is_painted:
+            painter = ground.space().eye
+        elif picture is None and horizon is not None:
+            painter = _painter(horizon, eye, -1.0).eye
+        else:
+            raise ValueError("stand_where_painted(...): where its painter stood, by a `P.Painting(..., horizon=.8, below=1.6)`, a `P.Ground(below=1.6, horizon=.8)`, or in numbers, "
+                             f"`horizon=.8, eye=10`{'' if picture is None else f'; {picture!r} does not say it'}")
+        if not painter.k:
+            raise ValueError("stand_where_painted(...): a ground seen from above at an angle, tilt=, is seen from infinitely far, and no camera stands there")
+        return self.set(fov=2 * math.atan(.5 * frame_height(self._scene) * painter.k), lens_shift=(-painter.x, -painter.y))
+
     def travel(self, forward=0.0, aside=0.0, up=0.0) -> Camera:
         """Moves the camera through the world by so many units, the way it looks, to its right and upwards, and what it
         looks at with it. `scene.camera.animate.travel(12)` goes there; after a play, a line of its own jumps."""

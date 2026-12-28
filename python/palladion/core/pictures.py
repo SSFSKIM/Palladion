@@ -67,11 +67,70 @@ class Unread:
     def file(self) -> File | None:
         return self._given.file
 
+    def final(self) -> None:
+        """The script has said all that it will, and the package is written: refuses what no picture can be made of (`Later`)."""
+
     def part(self, left: int, top: int, right: int, bottom: int) -> Unread:
         pixels = None if self._pixels is None else _kept(self._pixels[top:bottom, left:right].copy())
         return Unread((bottom - top, right - left, 4), self._given.part(left, top, right, bottom), pixels)
 
 
+class Later(Unread):
+    """Pixels that follow from what a script says until its end, as a painting's do from all that is taken out of it: `made()` gives them by what it has
+    said so far, the same array as long as nothing new was, and `final` refuses, once that is all. `like`: pixels that are known now and are about of its
+    colours, for what is written of them at once."""
+
+    __slots__ = ("_made", "_final", "_seen", "like")
+
+    def __init__(self, shape: tuple[int, int, int], made: Callable[[], np.ndarray], final: Callable[[], None], like: np.ndarray):
+        self._made, self._final, self._seen, self.like = made, final, None, like
+        super().__init__(shape, _NONE)
+
+    @property
+    def _pixels(self) -> np.ndarray:
+        return self._made()
+
+    @_pixels.setter
+    def _pixels(self, pixels) -> None:
+        pass  # it is never made for good
+
+    @property
+    def _look(self) -> Look:
+        if self._seen is None or self._seen[0] is not (now := self._made()):
+            self._seen = (now := self._made()), look(now)
+        return self._seen[1]
+
+    @_look.setter
+    def _look(self, seen) -> None:
+        pass
+
+    def final(self) -> None:
+        self._final()
+
+    def through(self, of: Callable[[np.ndarray], np.ndarray]) -> Later:
+        """These pixels after `of`."""
+        known: list = [None, None]
+
+        def made() -> np.ndarray:
+            if known[0] is not (now := self._made()):
+                known[:] = now, _kept(of(now))
+            return known[1]
+
+        return Later(self.shape, made, self._final, of(self.like))
+
+    def part(self, left: int, top: int, right: int, bottom: int) -> Later:
+        out = self.through(lambda v: np.ascontiguousarray(v[top:bottom, left:right].copy()) if v is not self.like else v)
+        out.shape = bottom - top, right - left, 4
+        return out
+
+
+class _Nowhere:
+    """What pixels are made from that no file has."""
+
+    file = None
+
+
+_NONE = _Nowhere()
 _READING = threading.RLock()  # a copy shares its original's, and any thread may ask for either
 
 

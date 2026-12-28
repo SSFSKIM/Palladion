@@ -686,7 +686,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
     if (reads_layers(*preset_) && !roots_.ids)  // a kept picture has the ids of nothing in it
       layers_ = kept.layers ? std::move(kept.layers) : std::make_shared<coverage2d::LayerStore>();
     if (const auto c = graph::gpu_class(preset_->table.device_class); c && layers_) layers_->draw_on(*c);
-    pictures_ = std::make_shared<coverage2d::PictureHistory>();
+    pictures_ = std::make_shared<coverage2d::PictureHistory>(), card_pictures_ = std::make_shared<coverage2d::PictureHistory>();
     refused_ = std::move(kept.refused);
   }
 }
@@ -1025,7 +1025,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     const auto keep = keep_with(0);
     const std::uint64_t slot = preset.tuning("slot_bytes_limit").value_or(0);  // 0: no limit
     coverage = coverage2d::FrameData::open(description, outlines_, reuse_, paths_, soft_, &keep, kept.layers, world.world ? world.world->drawn : nullptr, device,
-                                             slot ? slot : UINT64_MAX, receivers, world.world ? world.world->planes.cards : nullptr);
+                                             slot ? slot : UINT64_MAX, receivers, world.world ? world.world->planes.cards.get() : nullptr);
   };
   try {
     if (layers_only || !description->world.empty()) {
@@ -1193,7 +1193,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.context != 0) continue;
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
-      const bool on_plane = node.kind->id == coverage2d::kCardsKind && world.world && outlines_;
+      const bool on_plane = node.kind->id == coverage2d::kCardsKind && coverage && coverage->soft();  // it reads what this draws
       if ((node.kind->id == "engine.overlay2d" || node.kind->id == coverage2d::kLayersKind || on_plane) && !data.overlay && !data.coverage) {
         if (outlines_) {
           if (!coverage) open_coverage(false);
@@ -1219,12 +1219,20 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == shapes::kKind && !data.shapes) data.shapes = shapes::FrameData::make(*description->scene3, samples);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
+    std::shared_ptr<const loop::ResidentSet> of_cards;  // what paints the cards that this frame draws
+    if (data.drawn || !data.drawn_steps.empty()) {
+      const coverage2d::KeepPictures keep{*store_, *card_pictures_, int(settings.output_width), int(settings.output_height), resources,
+                                          room_beside({first.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside)};
+      const auto cards = data.drawn ? std::span(&data.drawn, 1) : std::span(data.drawn_steps);
+      coverage2d::DrawnCards::keep(cards, keep, world.world && data.coverage ? data.coverage->soft().get() : nullptr);
+      of_cards = cards.front()->residents();
+    }
     if (!parts.empty()) {
       auto all = pictures.contents();
       if (world.world) all.insert(all.end(), world.world->contents.begin(), world.world->contents.end());
       if (kept.layers) all.insert(all.end(), kept.layers->contents.begin(), kept.layers->contents.end());
       const std::shared_ptr<const coverage2d::LayerData> laid_out[] = {world.data, kept.data};
-      const coverage2d::LayerResidents lie{*store_, room_beside({first.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside), parts};
+      const coverage2d::LayerResidents lie{*store_, room_beside({first.get(), of_cards.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside), parts};
       data.layers = coverage2d::LayerData::make(std::move(all), layers_, paths_, soft_, laid_out, &lie);
     }
     if (things || !casters.empty()) {
@@ -1243,7 +1251,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders, before_skins);
-    const std::array read_by{first, data.coverage ? data.coverage->residents() : nullptr, data.layers ? data.layers->residents() : nullptr, samples ? samples->set() : nullptr};
+    const std::array read_by{first, of_cards, data.coverage ? data.coverage->residents() : nullptr, data.layers ? data.layers->residents() : nullptr, samples ? samples->set() : nullptr};
     result->residents = store_->join(read_by);
     if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, data.shaders, samples, *key_views_);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.

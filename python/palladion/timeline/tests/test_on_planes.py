@@ -489,7 +489,7 @@ def test_a_painted_ground_is_for_flat_pictures() -> None:
     painted, x, y = P.Ground(-2.6, horizon=.9), card(), card()
     for wrong, says in ((lambda: x.lay_on(painted), "painter's eye"), (lambda: x.at_distance(on=painted), "painter's eye"), (lambda: painted.point_at((1, 2)), "painter's eye"),
                         (lambda: x.stand_on(painted, above=1), "no above="), (lambda: x.animate.stand_on(painted), "no above="),
-                        (lambda: x.stand_on(P.Ground(below=1).wall(-1)), "on a wall")):
+                        (lambda: P.Ground(below=1).wall(-1), "is no picture"), (lambda: x.stand_on(P.Ground(below=1, horizon=1).wall(-1)), "on a wall")):
         with pytest.raises((ValueError, NotImplementedError), match=says):
             wrong()
     x.stand_on(painted)

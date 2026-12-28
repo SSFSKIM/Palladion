@@ -115,7 +115,7 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
 std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDescription> frame, std::shared_ptr<OutlineStore> outlines,
                                            std::shared_ptr<CpuReuse> reuse, std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft,
                                            const KeepPictures* keep, std::shared_ptr<const FrameLayers> layers, std::shared_ptr<const DrawnLayers> pictures,
-                                           bool device, uint64_t most, std::shared_ptr<const FieldInputs> fields, std::shared_ptr<DrawnCards> planes) {
+                                           bool device, uint64_t most, std::shared_ptr<const FieldInputs> fields, const DrawnCards* planes) {
   if (!frame) throw std::invalid_argument("coverage2d: missing frame");
   if (layers && layers->steps.size() != frame->overlay.size()) throw std::invalid_argument("coverage2d: another frame's layers");
   std::shared_ptr<FrameData> out(new FrameData);
@@ -147,7 +147,6 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
     }
   out->pictures_ = std::move(pictures);
   out->fields_ = std::move(fields);
-  out->planes_ = std::move(planes);
   out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
   if (keep) {
     std::vector<std::pair<PictureHistory::Draw, ir::Hash>> names;
@@ -168,20 +167,16 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
       const DrawnLayers::Picture& p = *out->picture_slots_[i]->picture;
       look(1u << 31 | i, pictures_of(*p.frame, 0, int(p.width), int(p.height), keep->resources, *out->soft_, p.read()));
     }
-    if (out->planes_) {
-      const auto drawings = out->planes_->pictures();
-      for (uint32_t i = 0; i < drawings.size(); ++i)
-        for (uint32_t k = 0; k < drawings[i].size(); ++k)
-          names.push_back({{1u << 30 | i, 0, 0, k}, drawings[i][k]->name}), words.push_back({drawings[i][k], 0});
-    }
+    const size_t own = words.size();
+    if (planes && device) add_pictures(*planes, 1u << 30, names, words);
     const auto stands = keep->history.standing(names);
     std::unordered_set<ir::Hash, NameHash> known;
-    for (size_t i = 0; i < words.size(); ++i)
+    for (size_t i = 0; i < own; ++i)
       if (stands[i] && known.insert(words[i].words->name).second) out->standing_.push_back(words[i]);
     if (device) {
       std::vector<std::shared_ptr<const PictureWords>> changing;
       for (size_t i = 0; i < words.size(); ++i)
-        if (known.insert(words[i].words->name).second) changing.push_back(words[i].words);
+        if (!(i >= own && stands[i]) && known.insert(words[i].words->name).second) changing.push_back(words[i].words);
       out->drawn_soft_ = DrawnSoft::make(changing, keep->resources, *out->soft_, paths.get(), most);
       if (out->drawn_soft_) {  // one that stands may lie in the content of another that doesn't
         ResidentPlaces drawn;
@@ -189,6 +184,7 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
         std::erase_if(out->standing_, [&](const auto& p) { return drawn.contains(p.words->name); });
       }
     }
+    words.resize(own);
     out->going_ = std::move(words);
   }
   out->outlines_ = std::move(outlines);
@@ -205,7 +201,6 @@ void FrameData::settle(LightSteps light, const KeepPictures* keep) {
   }
   standing_.clear();
   if (drawn_soft_) drawn_soft_->places(residents_ ? uint32_t(residents_->size()) : 0, resident_);
-  if (planes_) planes_->reside(resident_);
   // The others go with the frame. Blurred ones are drawn here, and the store has them for the one thread that writes all
   // frames, which would draw them else; where the frames under way together take little of what it holds (soft.h).
   std::map<ir::Hash, const PictureWords*> blurred;
