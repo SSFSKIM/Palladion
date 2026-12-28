@@ -1102,7 +1102,7 @@ void gather<let down : bool>(uint group, uint2 lane) {
                     }
                 }
                 result = 0u;
-                [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j < slots.many) result |= packShare(sum[j] / all[j], j);
+                [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j < slots.many) result |= tenBits(kept, j) == kNotAskedShare ? inTen(kNotAskedShare, j) : packShare(sum[j] / all[j], j);
             }
         }
         if (down) keepLight(p, index, result);
