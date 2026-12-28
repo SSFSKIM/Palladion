@@ -246,17 +246,18 @@ def _wider(size: list):
 
 class _Ask:
     """Where one copy is that would stand at `at` on still water, `across` wide in the scene: worked out on the processor when the
-    whole script has said what the water is. `about`: how wide it is as a number, which the waves of a sea are chosen by."""
+    whole script has said what the water is. `about`: how wide it is as a number, under the scales of `node` and what holds it, which
+    the waves of a sea are chosen by."""
 
-    def __init__(self, how: Ride, at: list, across, about: float):
-        self.how, self.at, self.across, self.about, self.answer = how, at, across, about, None
+    def __init__(self, how: Ride, at: list, across, about: float, node):
+        self.how, self.at, self.across, self.about, self.node, self.answer = how, at, across, about, node, None
 
     def answered(self) -> tuple:
         if self.answer is None:
             how, (x, y, z) = self.how, self.at
             seconds = X.time() if how.since is None else X.maximum(X.time(since=how.since), 0.0)
             if hasattr(type(how.water), "_bears"):
-                got = how.water._bears(x, y, Body((.5 * self.about,) * 2), how.drifts, seconds)
+                got = how.water._bears(x, y, Body((.5 * self.about * _scaled(self.node),) * 2), how.drifts, seconds)
             else:
                 got = _Formula(how.water)._bears_rows(x, y, self.across, how.drifts, seconds)
             dx, dy, up, *lean = _begun(how, seconds, got)
@@ -267,13 +268,23 @@ class _Ask:
         return self.answer
 
 
+def _scaled(node) -> float:
+    """How much larger a node is in the scene, as far as its own scale and those above it are numbers."""
+    out = 1.0
+    while node is not None:
+        given = [s for s in getattr(node, "scale", ()) if not is_expr(s)]
+        out *= abs(math.prod(map(float, given))) ** (1 / len(given)) if given else 1.0
+        node = node.parent
+    return max(round(out, 3), 1e-3)
+
+
 def carried(copies, how: Ride, at: list, world: list, size) -> list:
     """Where the copy is that would stand at `at` on still water, for who reads one of them."""
     from palladion.mobject import ValueTracker
 
     size = [1.0] if size is None else list(size) if isinstance(size, (tuple, list, np.ndarray)) else [size]
     wide = _wider(size)
-    ask = _Ask(how, at, copies._across() * _size_of(world) * wide, 2 * max(how.body.half) * (1.0 if is_expr(wide) else float(wide)))
+    ask = _Ask(how, at, copies._across() * _size_of(world) * wide, 2 * max(how.body.half) * (1.0 if is_expr(wide) else float(wide)), copies.node)
     moved = [ValueTracker(0.0) for _ in range(3)]
     for k, t in enumerate(moved):
         _told[t.node] = ask, k

@@ -13,9 +13,9 @@ from palladion import expr as X
 
 from . import spectrum as W
 
-MOST = 1600  # of the waves, how many are summed at the most
-LEFT = .012  # what share of the height's variance may be left out: a tenth of the height that a small thing sees
-FOLLOWED = 260  # of them, how many carry the water to and fro: the long ones
+MOST = 24000  # of the waves, how many are summed at the most, some 6 ns each (the processor adds up many terms of a loop at once)
+LEFT = .003  # what share of the height's variance may be left out: a twentieth of the height that a small thing sees
+FOLLOWED = 3000  # of them, how many carry the water to and fro: the long ones
 DAMPED = .5  # how much the water about a body holds back what it does against it, 1 being where it no longer overshoots
 ROUNDS = 5  # by which the water that has come to a place is found
 
