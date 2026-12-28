@@ -387,23 +387,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         self._set_members(_without(self._submobjects, mobjects))
         return self
 
-    def attach_to(self, other, *, upright: bool = False) -> Mobject:
-        """Goes along with another thing from this line on, and turns as that turns, lying to it as it does now: `cup.attach_to(tray)`,
-        `hat.attach_to(girl["head"])`. It is no member of it: it keeps its size, its colour and its place in the painting order, the
-        script moves it like any other, a figure's hand may take it from there, and put back it goes along again.
-
-        `upright=True`: it doesn't turn. What of it touches the other stays at its place there, a bird's feet on a branch, a lamp's
-        hook on a ship's ceiling. The place alone, and nothing of a turn, follows `tray.live.get_center()`."""
-        from palladion.rig.attached import attach
-
-        return attach(self, other, upright)
-
-    def detach(self) -> Mobject:
-        """The undoing of `attach_to()`: from this line on it stays where it is."""
-        from palladion.rig.attached import detach
-
-        return detach(self)
-
     def fix_in_frame(self) -> Mobject:
         """Holds the object where it stands on screen while the camera moves and zooms (a title, a counter in a
         corner), over the picture: `title.to_corner(UL).fix_in_frame()`. After a play it is held from that line on, where
@@ -712,15 +695,25 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
 
         return Always(self)
 
-    def attach_to(self, other):
-        """Goes along with `other` from here on, as if held by it: it keeps how it lies there while `other` moves, turns, grows
+    def attach_to(self, other, *, upright: bool = False):
+        """Goes along with `other` from this line on, as if held by it: it keeps how it lies there while `other` moves, turns, grows
         or leans, also in depth, until `detach()`. What is done to it meanwhile is done there. It joins no group and keeps its
-        place in the order. Of a group it goes along with the first that draws. Returns this handle."""
-        return self._attached(other)
+        place in the order. Of a group it goes along with the first that draws. Returns this handle.
+
+        A part of a figure carries it too, `hat.attach_to(girl["head"])`; a figure's hand may take it from there, and put back it
+        goes along again. What hands have to do with keeps its size.
+
+        `upright=True`: it doesn't turn. What of it touches `other` stays at its place there, a bird's feet on a branch, a lamp's
+        hook on a ship's ceiling. The place alone, and nothing of a turn, follows `tray.live.get_center()`."""
+        from palladion.rig import attached
+
+        return attached.attach(self, other, upright) if upright or attached.by_hands(self, other) else self._attached(other)
 
     def detach(self):
         """Goes along with nothing any more (`attach_to`), and stays where it is. Returns this handle."""
-        return self._attached(None)
+        from palladion.rig import attached
+
+        return attached.detach(self) if attached.by_hands(self) else self._attached(None)
 
     def _attached(self, other):
         from palladion.animation import attach

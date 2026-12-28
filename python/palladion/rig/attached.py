@@ -212,6 +212,45 @@ class Carrier:
         return self._away(np.array(holding.moved(there, tuple(map(float, middle))))) <= self.far + self.held().size + 1e-9
 
 
+def by_hands(thing, to=None) -> bool:
+    """Whether what goes along with what is told here: of a part of a figure and of what hands ever have, or of what that is on. All else the film's own nodes carry
+    (`animation.attach`), and a hand that then comes for one of the two has it told here from there on (`takes_over`)."""
+    return any(x is not None and holding.held(x.__dict__.get("_real", x)) is not None for x in (thing, to) if isinstance(x, Mobject)) or getattr(to, "rig", None) is not None or getattr(to, "figure", None) is not None
+
+
+def _carried(thing) -> list:
+    """What goes along with something by the film's own nodes that is `thing` or goes along with that, `[(what, whether that is all of the thing, with what)]`."""
+    from palladion.animation.attach import FIRST
+    from palladion.mobject.at_line import script
+
+    its, state = {id(h) for h in thing.get_family()}, script()
+    pairs = [([x], to) for x, (_, to, *_) in FIRST.items() if state is None or x not in state.along.begun] + [(list(h.what), h.to) for h in (() if state is None else state.along.all)]
+    return [(what, mine, to) for what, to in pairs if (mine := all(id(x) in its for x in what)) or any(id(h) in its for h in to.get_family())]
+
+
+def comes_for(thing) -> None:
+    """A pose has a hand take a thing: what goes along with it, or it with another, is told here from this line on, before any play."""
+    thing = thing.__dict__.get("_real", thing)
+    if hasattr(thing, "get_family") and _carried(thing):
+        holding.holding(thing)
+
+
+def takes_over(of) -> None:
+    """The same as such a thing is first known to hands (`holding.holding`)."""
+    from palladion.animation.attach import FIRST, tops
+    from palladion.mobject.at_line import script
+
+    begun = () if (state := script()) is None else state.along.begun
+    for what, mine, to in _carried(of.thing()):
+        for x in [of.thing()] if mine else what:
+            for one in tops(x):
+                if one in FIRST and one not in begun:
+                    del FIRST[one]
+                else:
+                    one._attached(None)
+            attach(x, to)
+
+
 def attach(thing, to, upright: bool = False):
     """`thing.attach_to(to)`."""
     thing, to = _plain(thing, "attach_to"), _plain(to, "attach_to", "what it is attached to")

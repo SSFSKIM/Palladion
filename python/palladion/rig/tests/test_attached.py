@@ -10,6 +10,7 @@ import pytest
 
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.rig.holding import holding
 from palladion.timeline.later import Ends
 
 from ..reads import now
@@ -66,11 +67,14 @@ def told(says, x, at) -> None:
         assert np.allclose(x[min(k, len(x) - 1)], said, atol=NEAR), (k, x[min(k, len(x) - 1)].tolist(), said.tolist())
 
 
-def scene(at=(-1.2, 2.3), **how):
+def scene(at=(-1.2, 2.3), known=True, **how):
+    """A cup on a tray, two figures; `known`: hands have had to do with the cup before."""
     s, g, h = P.Scene(fps=FPS), girl(), girl().shift((-2.6, 0, 0))
     tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((*at, 0))
     cup = P.Rectangle(width=.1, height=.16, key="cup").move_to((at[0] + .2, at[1] + .11, 0))
     s.add(g, h, tray, cup)
+    if known:
+        holding(cup)
     assert cup.attach_to(tray, **how) is cup
     return s, g, h, tray, cup
 
@@ -92,7 +96,7 @@ GOES = {
 @pytest.mark.parametrize("goes", GOES)
 def test_it_lies_to_what_it_is_attached_to_as_it_did(goes, upright, pld_ir, tmp_path) -> None:  # noqa: F811
     """At every frame of the film and at every line of the script. Upright, its foot stays where it stands."""
-    s, g, _, tray, cup = scene(**({"upright": True} if upright else {}))
+    s, g, _, tray, cup = scene(known="a hand" not in goes, **({"upright": True} if upright else {}))
     was, says, at = {"tray": lies(tray), "cup": lies(cup)}, [], []
     if "as the film begins" not in goes:
         s.wait(.1)
@@ -120,7 +124,7 @@ def test_it_lies_to_what_it_is_attached_to_as_it_did(goes, upright, pld_ir, tmp_
 def test_a_hand_takes_it_off_and_puts_it_back(who, pld_ir, tmp_path) -> None:  # noqa: F811
     """In the hand it goes with that, whatever the tray does, and put back on the tray it goes along and tips again."""
     own = who == "one's own other hand"
-    s, g, h, tray, cup = scene((-.6, 2.3) if own else (-1.2, 2.3))
+    s, g, h, tray, cup = scene((-.6, 2.3) if own else (-1.2, 2.3), known=False)
     taker = g if own else h
     was, says, at = {"tray": lies(tray), "cup": lies(cup)}, [], []
 
@@ -146,7 +150,7 @@ def test_a_hand_takes_it_off_and_puts_it_back(who, pld_ir, tmp_path) -> None:  #
 
 
 def test_it_is_taken_off_and_put_back_within_one_play(pld_ir, tmp_path) -> None:  # noqa: F811
-    s, g, h, tray, cup = scene()
+    s, g, h, tray, cup = scene(known=False)
     was = {"tray": lies(tray), "cup": lies(cup)}
     s.play(P.Act(g, {.5: {R: {"at": tray, "holds": tray}}, 1.0: {R: {"at": (-1.2, 2.6)}}, 3.6: {R: {"at": (-1.2, 2.6)}}, 4.2: {R: {"at": (-1.2, 2.4), "turn": .3}}}),
            P.Act(h, {1.8: {L: {"at": cup, "holds": cup}}, 2.4: {L: {"at": (-1.4, 2.95)}}, 3.2: {L: {"at": (-1.0, 2.71), "holds": None}}, 3.8: {L: {"at": None}}}))
@@ -349,6 +353,7 @@ def test_what_it_is_attached_to_is_edited_before_the_film_begins(does, what, pld
             "a solid": lambda: P.Box(.7, .3, .06)}[what]().move_to((-1.2, 2.3, 0))
     cup = P.Rectangle(width=.1, height=.16, key="cup").move_to((-1, 2.41, 0))
     s.add(tray, cup)
+    holding(cup)
     cup.attach_to(tray)
     was = lies(cup)
     EDITS[does](tray)
@@ -403,7 +408,7 @@ PUT = {"move_to": lambda c, t, d: c.move_to(t.live.get_center() + (.2, .4, 0)), 
 @pytest.mark.parametrize("goes", PUT)
 def test_let_go_it_goes_by_a_value_from_where_it_lies(goes, moved, pld_ir, tmp_path) -> None:  # noqa: F811
     """What a line gives it to go by is of the scene, however a hand or the tray had turned it."""
-    s, g, _, tray, cup = scene()
+    s, g, _, tray, cup = scene(known=moved != "by a hand")
     was, d = lies(cup), P.ValueTracker(.5)
     if moved == "by a hand":
         s.play(P.Act(g, {.8: {R: {"at": cup, "holds": cup}}, 1.6: {R: {"at": (-1, 2.6), "turn": .3, "holds": None}}}))
@@ -433,7 +438,7 @@ def test_what_cannot_be_attached_so_says_why() -> None:
     s, g, _, tray, cup = scene()
     with pytest.raises(ValueError, match="goes along with .* already"):
         tray.attach_to(cup)
-    with pytest.raises(ValueError, match="itself or a part of it"):
+    with pytest.raises(NotImplementedError, match="one of the two is a part of the other"):
         both = P.VGroup(P.Square(.1), P.Square(.2))
         both.attach_to(both[0])
     with pytest.raises(TypeError, match="takes no time"):
@@ -461,3 +466,27 @@ def test_a_plain_move_is_written_the_same_once_something_is_held(monkeypatch) ->
             P.Scene().add(dot := P.Dot())
             out.append([(c.prop, c.form is None, c.silent) for c in of(dot.animate).changes()])
     assert out[:2] == out[2:] and out[2] == [("translation", True, False)]
+
+
+@pytest.mark.parametrize("goes", ["before the film", "since a line"])
+def test_what_goes_along_is_taken_by_a_hand_that_comes_later(goes, pld_ir, tmp_path) -> None:  # noqa: F811
+    """Until then the film's own nodes carry it, and nothing jumps as hands have to do with it."""
+    s, g, h, tray, cup = scene(known=False)
+    top = P.Square(.08, key="top").move_to(cup.get_top() + .04 * P.UP).attach_to(cup)
+    s.add(top)
+    if goes == "since a line":
+        cup.detach()
+        s.wait(.1)
+        cup.attach_to(tray)
+    was, says, at = {"tray": lies(tray), "cup": lies(cup), "top": lies(top)}, [], []
+    for do in (lambda: P.Rotate(tray, .3, run_time=.4), lambda: P.Act(g, {.6: {R: {"at": tray, "holds": tray}}, 1.2: {R: {"at": (-1.2, 2.5), "turn": -.1}}}),
+               lambda: P.Act(h, {.6: {L: {"at": cup, "holds": cup}}, 1.2: {L: {"at": (-1.4, 2.8)}}})):
+        s.play(do())
+        s.wait(.6)
+        says.append({n: lies(x) for n, x in (("tray", tray), ("cup", cup), ("top", top))})
+        at.append(frame(s))
+    x = film(s, tmp_path, pld_ir, **was)
+    for name in was:
+        told([w[name] for w in says], x[name], at)
+        assert np.linalg.norm(np.diff(x[name], axis=0), axis=2).max() < .12, name
+    assert all(np.allclose(to(w["cup"], w["top"]), to(was["cup"], was["top"]), atol=NEAR) for w in says) and np.allclose(says[-1]["cup"][-1], (-1.4, 2.8), atol=NEAR)

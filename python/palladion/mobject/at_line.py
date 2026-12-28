@@ -1041,7 +1041,10 @@ def _updaters(name: str):
 
 def _attached(h, other=None):
     from palladion.animation.attach import attached
+    from palladion.rig.attached import by_hands
 
+    if by_hands(h, other):
+        raise NotImplementedError("attach_to and detach of what hands have to do with, or of a part of a figure, hold from a line of the script on: write `x.attach_to(...)` on a line of its own")
     return attached(h, other)
 
 

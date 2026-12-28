@@ -941,6 +941,10 @@ class Hands:
         goes_by = lambda c: c[1] == "aims" or isinstance(c[1], tuple) and c[1][0] in self._BY_WHO_HAS  # noqa: E731
         if not any(goes_by(c) for p in keys.values() for c in p):
             return keys
+        from .attached import comes_for
+
+        for of in {c[1][1] for p in keys.values() for c in p if c[1][0] == "holds" and c[1][1] is not None}:
+            comes_for(of.of)
         return {t: Pose({c: v for c, v in p.items() if not goes_by(c)}, p.of, p.figure) for t, p in keys.items()}
 
     def _means(self, keys, when: When, how: Mapping) -> None:
@@ -1350,6 +1354,9 @@ def holding(thing) -> Held:
             for n in both(h.node) if h.node is not None else ():
                 setattr(n, "_lent", got)
     _ANY[0] = membership.HELD[0] = True
+    from .attached import takes_over
+
+    takes_over(got)
     return got
 
 
@@ -1487,12 +1494,18 @@ def _above(node) -> list:
 
 
 def _nodes_of(thing) -> list:
-    """The nodes that a hand has when it has a thing, each under what isn't of it."""
+    """The nodes that a hand has when it has a thing, each under what isn't of it, with those by which it went along with another before (`timeline.carried`)."""
     from palladion.mobject.handle import family_nodes
 
     nodes = [n for n in family_nodes([thing], "holds") if not isinstance(n, Tracker)]
     ids = set(map(id, nodes))
-    return [n for n in nodes if n.parent is not None and id(n.parent) not in ids]
+    return [_with_its_way(n) for n in nodes if n.parent is not None and id(n.parent) not in ids]
+
+
+def _with_its_way(node):
+    while hasattr(node.parent, membership.CARRIER):
+        node = node.parent
+    return node
 
 
 def place(compiler) -> None:
