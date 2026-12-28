@@ -352,7 +352,8 @@ def test_a_hand_is_drawn_back_beside_its_shoulder_for_a_blow(file):
     top = lambda **how: where(F.act({1.0: {R: {**down, **how}}, 1.8: {R: {**down, **how}}}, alive=0), [.72, 1.52])  # noqa: E731
     full, tap, none = top(hits=1), top(hits=.3), top()
     assert (full[:, 2] > shoulder[2]).all() and (np.linalg.norm(full - shoulder, axis=1) < 1.05 * long).all() and (full[:, 0] < -.1).all()
-    assert .15 * long < tap[1, 2] - none[1, 2] < .6 * (full[1, 2] - none[1, 2])
+    knock = where(F.act({1.0: {R: {**down, "hits": .3}}, 1.8: {R: {**down, "hits": .3}}}, alive=0), np.linspace(1.3, 1.8, 26))  # and that out of the elbow alone: back by the way it came
+    assert .08 * long < np.ptp(knock[:, 2]) < .5 * (full[1, 2] - none[1, 2]) and np.ptp(knock[:, 0]) < .35 * np.ptp(knock[:, 2]) + .01
     own = {.7: {R: {"at": (-.3, -.3, 1.25)}}, 1.0: {R: {**down, "hits": 1}}}  # as the author has it raised
     assert set(F._raised_for({t: F._controls.pose(p) for t, p in own.items()}, {}, F._place_now, F._to_scene)) == set(own)
     clap = {1.0: {h: {"at": (0, -.35, 1.2), "hits": 1} for h in (R, "left hand")}}

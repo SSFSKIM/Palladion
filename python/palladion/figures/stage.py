@@ -170,6 +170,8 @@ WINDS = 1.2
 LIFTED, SPRUNG = .8, .25
 #: The texts that what is known of a hand and of how it has a thing comes from.
 GRIPS = ("grasp", "usual", "arms", "skin", "turns", "words", "figure", "limbs", "card", "bones", "files")
+#: Of two who look at each other before a camera: how far from it a face may look aside that is still seen, and how far past the other one it looks at most for that, in radians.
+SEEN_BY = 58 * math.pi / 180, 21 * math.pi / 180
 #: What it costs that the part of a thing that is left to who is given it is on the other side.
 TO_WHOM = .6
 #: What a part's twins are called (`Figure._part`).
@@ -409,6 +411,20 @@ class Figure(Hands, Posable, SpaceHandle):
         is a light like any other, and goes with nothing. `away` is how far it is, as far as the figure is tall unless stated, and `size` its
         width and height, or one number for both: larger is softer. `of`: another part of it whose front counts."""
         return lamps.lamp(self._itself, view, illuminance, side, above, away, size, color, looks_at, of, casts_shadows)
+
+    def eye_to_eye(self, other, view, head: float = .7) -> dict:
+        """What a `gaze` says of one that looks into another's eyes so that `view`, a camera or a place, sees both faces: `{.5: {"gaze": girl.eye_to_eye(boy, view)}}`, and the same of him to her. As actors do before a camera, each looks a little past the
+        other on our side, as far as a face needs to be seen, `SEEN_BY`, and no farther than one still takes it for a look at the other. `other`: a figure, or one of its parts."""
+        to = other["head"] if isinstance(other, Figure) else other
+        at = [np.asarray(goal_now(Goal(v)), float) for v in (self["head"], to, view)]
+        along, seen = ((v - at[0])[:2] for v in at[1:])
+        far = float(np.linalg.norm(along))
+        if far < 1e-6 or not np.linalg.norm(seen) > 1e-6:
+            return {"at": to, "head": head}
+        off = math.atan2(float(along[0] * seen[1] - along[1] * seen[0]), float(along @ seen))
+        turn = math.copysign(min(max(abs(off) - SEEN_BY[0], 0.0), SEEN_BY[1]), off)
+        by = np.array([[math.cos(turn) - 1, -math.sin(turn)], [math.sin(turn), math.cos(turn) - 1]]) @ along
+        return {"at": to, "by": (round(float(by[0]), 4), round(float(by[1]), 4), 0.0), "head": head}
 
     # -- where it is -----------------------------------------------------------------------
     def _points(self):
@@ -677,6 +693,7 @@ class Figure(Hands, Posable, SpaceHandle):
         plain = {t: dict(says) for t, says in plain.items()}  # an act may ask twice
         self._goes_with_seats(plain)
         self._holds_out(plain, takes, start, when)
+        self._sets_down(plain, takes, start, when)
         self._uses(plain, takes)
         takes = self._all_takes = self._together(plain, takes, start, when)
         self._poses = plain
@@ -1186,6 +1203,10 @@ class Figure(Hands, Posable, SpaceHandle):
             before = before - before @ way * way  # before the two of them, as much as they stand side by side
             much = min(float(np.linalg.norm(before)) / 2, 1.0)
             along = float(np.clip(max(.5 * far, far - .8 * reach), .3 * min(long, far), 1.12 * long))  # an arm and its palm, and the other's bent and with its own
+            if (short := far - 1.12 * long - .95 * reach) > 0 and reach:  # further apart than two arms are long: each of them comes half of the rest
+                along += short / 2
+                if short > .3 * long:
+                    warnings.warn(ReachWarning(f"{self._itself!r} holds something out at {t:g} s to one who stands {short:.2g} further off than both their arms reach, so both bend far for it: have them stand that much nearer"), stacklevel=2)
             p = mine + along * way + .42 * min(long, reach) * much * before / max(float(np.linalg.norm(before)), 1e-9)
             p[2] = .35 * (mine[2] - .30 * long) + .65 * (theirs[2] - .30 * reach) if hand not in self.plain.chains else theirs[2] - .30 * reach
         tris = skin.of(of.thing())
@@ -1214,6 +1235,47 @@ class Figure(Hands, Posable, SpaceHandle):
             return None if got is None else np.asarray(holding.moved(holding.back(of.now()), tuple((weight[0] + size * got).tolist())), float) - of.middle()
 
         return once((id(of), "left to", id(who)), there)
+
+    def _sets_down(self, plain, takes, start, when) -> None:
+        """What a hand lets go of stands on what is there: a place that is a little too high or too low for it to stand is mended, as `by` of the pose that brings it there. It stands as it stood where it was taken from, so far under its
+        middle (`Held.under`); on a thing, a table or a saucer, that is on top of it. One that is let go in the air higher than that stays there: it is to fall."""
+        has, on_ = dict(self._in_hands(start, when)), lambda says, hand: next((c[1][1] for c, v in says.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > .5), None)  # noqa: E731
+        A, b = self._stands_at()
+        size = float(np.linalg.norm(A[:, 0]))
+        for t, hand, what in takes:
+            of, has[hand] = has.get(hand), None if what is None else holding.holding(what.of)
+            if what is not None:
+                if of is not has[hand] and not any(o is has[hand] for h, o in has.items() if h != hand) and not (has[hand].hands and has[hand].who_now()) and (tris := skin.of(what.of)) is not None:
+                    has[hand].under = tris.reshape(-1, 3) - np.asarray(has[hand].middle(), float)
+                continue
+            brings = next((u for u in sorted(plain, reverse=True) if u <= t and any(c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("on", "tip", "aims") for c in plain[u])), None)
+            if of is None or (under := getattr(of, "under", None)) is None or hand not in self._controls.limbs or brings is None or (hand, t) in self._out_to:
+                continue
+            says = plain[brings]
+            goal = on_(says, hand)
+            if goal is None or isinstance(goal.at, str) or any(c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("tip", "aims") for c in says) or isinstance(goal.at, Follows) and (isinstance(goal.at.of, tuple | Part) or holding.held(goal.at.of) is of):
+                continue
+            said = [says.get((hand, ("by", goal, i))) for i in range(3)]
+            at = np.asarray(goal_now(goal), float) + A @ [v or 0.0 for v in said]
+            half, arm = -float(under[:, 2].min()), size * self._arm_reach(hand)
+            top = at[2] - half + max(half, .12 * arm)
+            on = skin.of(goal.at.of) if isinstance(goal.at, Follows) and hasattr(goal.at.of, "get_center") else None
+            if on is not None and said[2] is None:
+                top = float(on[..., 2].max())
+            foot = under[under[:, 2] < -half + .1 * (float(np.ptp(under[:, 2])) + 1e-9)][:, :2]
+            foot = foot[:: max(1, len(foot) // 48)]
+            below = [z for _, tris in self._others(of.thing()) if (z := skin.top_under(tris, at[:2] + np.concatenate([foot, .7 * foot]), top + 1e-6)) is not None]
+            if below and (gap := at[2] - half - max(below)) < .15 * arm or below and on is not None and said[2] is None:
+                says |= {(hand, ("by", goal, i)): (v or 0.0) - (gap / size if i == 2 else 0.0) for i, v in enumerate(said)}
+                says |= {c: 0.0 for c in says if c[0] == hand and isinstance(c[1], tuple) and c[1][:2] == ("half", goal)}
+
+    def _arm_reach(self, hand) -> float:
+        """How long an arm or another limb is, in the figure's own space."""
+        F = self.plain
+        if hand in F.chains:
+            return float(F.chains[hand].long)
+        top, end = (F.rig.bones[F.card.side(F.card.body[k], hand.split(" ")[0])]["rest"][:3, 3] for k in ("arm", "hand"))
+        return float(np.linalg.norm(end - top))
 
     def _uses(self, plain, takes) -> None:
         """Takes out of poses what of a thing that a hand has is put at places, and which way that then looks: `_tips`, `{(the hand, the second): (a place on it or None, the way or
@@ -1565,7 +1627,8 @@ class Figure(Hands, Posable, SpaceHandle):
             return on.at.joined.held(self._itself, hand) if says.get((hand, ("fitted",))) else None
         if of("curl") or says.get((hand, ("with", "wrist"))) or again and not told and not of("with"):  # it goes on having it as it did
             return None
-        thing = takes.of if takes is not None else on.at.of if on is not None and isinstance(on.at, Follows) else None
+        of_one = on is not None and isinstance(on.at, Follows) and hasattr(on.at.of, "get_center")  # and not at a point whose numbers go by values
+        thing = takes.of if takes is not None else on.at.of if of_one else None
         pinches = says.get((hand, ("with", "pinch")), 0.0) > .5 or "pinch" in told
         lies = bool(told) and told <= {"flat", "open"} and not pinches and not says.get((hand, ("with", "fingers")))  # on a hand that is held so whatever is in it
         if thing is None or pinches and "thumb" not in shape.bones or not (lies or (told <= {"pinch"} if pinches else told <= {"hold"} and (got or told))):
@@ -1573,7 +1636,7 @@ class Figure(Hands, Posable, SpaceHandle):
         A, b = self._stands_at()
         long = float(np.linalg.norm(shape.knuckles - shape.wrist))
         chain, was, ahead = F.chains.get(hand), None, self._foresees(plain, start, through)
-        clings = takes is None and "hold" in told and on is not None and isinstance(on.at, Follows)  # it has hold of what it doesn't carry
+        clings = takes is None and "hold" in told and of_one  # it has hold of what it doesn't carry
         limb = None
         if clings and hand in c.hands and isinstance(thing, Part) and thing.figure._itself.plain.limb_round(thing.name) is not None:  # round somebody's wrist, or its own
             who_, S = thing.figure._itself, None
@@ -2539,6 +2602,20 @@ class Part(Owner):
 
     def __repr__(self) -> str:
         return f"<{self.figure!r}[{self.name!r}]>"
+
+    def skin(self, way, by=(0.0, 0.0, 0.0)) -> tuple:
+        """Where its skin is, as what is added to it is placed: from its own middle, `by` beside that, as far as the skin goes that `way`, to the figure's left, back and up as it stands at rest: `girl["head"].skin((1, 0, 0), by=(0, 0, .1))`. So a scarf,
+        a badge or a plaster lies on it: `girl["head"].add(plaster.move_to(girl["head"].skin((.5, -1, 0), by=(0, 0, .08))))`."""
+        f, way, by = self.figure._itself, np.asarray(way, float), np.asarray(by, float)
+        if way.shape != (3,) or not np.linalg.norm(way) > 1e-9:
+            raise ValueError(f"skin: a way is three numbers, to the figure's left, back and up, not all of them 0, and not {way.tolist()!r}")
+        way, M = way / np.linalg.norm(way), np.asarray(f._bone_now(self.name, self.still)[0], float)
+        low, high = f.plain.size
+        tris = f._skin_near(f._state_now(self.still != "built" and self.still), M[:3, 3], .25 * float(max(high - low)) + float(np.linalg.norm(by)))
+        far = None if tris is None else skin.farthest((tris - M[:3, 3]) @ np.linalg.inv(M[:3, :3]).T, by, way)
+        if far is None:
+            raise ValueError(f"skin: that way from {self!r}{'' if not by.any() else ' and so far beside it'} there is no skin")
+        return tuple(round(float(v), 5) for v in by + far * way)
 
     def _wears(self, got=None) -> tuple | None:
         """Whose part it is, how that is called, and how large the figure is, for a thing on it that a hand takes; what is then known of that (`got`) is the figure's to go by."""

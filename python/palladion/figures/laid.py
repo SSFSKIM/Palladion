@@ -26,6 +26,9 @@ AROUND, NEAR, MEETS, GIVES, OFF = .45, 2.6, 1.3, .22, .45
 #: by hands' lengths; and how much counts, against all of that way round: an eye that is hidden, a mouth, and an elbow that is an arm's length over its shoulder.
 ROUND, REACHES_BACK, CLEAR, OVER_EYE, OVER_MOUTH, RAISED = 1.9, .6, (.32, .75), 1.5, .7, .8
 
+#: How near a wrist comes to its shoulder, by the arm's length, and what it costs to be all that nearer.
+FOLDS = .5, 5.0
+
 
 def skin_there(figure, bone: str, at, reach: float) -> numpy.ndarray | None:
     """The skin of the body at rest about a place, without that of its arms and of what hangs from it: triangles."""
@@ -103,7 +106,7 @@ def _found(figure, side, place, drawing):
         way = way / numpy.linalg.norm(way)
     at[2] = 0.0
     if place not in STAND_OUT and drawing != "point":
-        way = _leaves_free(_face(figure, place), p, palm, way, at, float(of(hand.flesh[middle][0])[0]), long, (p[2] - shoulder[2]) / arm)
+        way = _leaves_free(_face(figure, place), p, palm, way, at, float(of(hand.flesh[middle][0])[0]), long, (p[2] - shoulder[2]) / arm, shoulder - p, arm)
     F = numpy.stack([way, numpy.cross(palm, way), palm], 1)
     task = grasp.Task(_field((tris - p) @ F, NEAR * long, .04 * long), at, at, numpy.array([0.0, 0.0, -1.0]) @ F)
     held = {f: grasp.row("flat" if drawing == "relaxed" and f != "thumb" else drawing, f, hand) for f in hand.bones}
@@ -129,16 +132,16 @@ def _face(figure, place) -> list:
     return out + ([(numpy.asarray(figure.own_places["mouth"](figure._at_rest), float)[0], OVER_MOUTH)] if mouth and place != "mouth" else [])
 
 
-def _leaves_free(face, p, palm, way, at, tip: float, long: float, high: float) -> numpy.ndarray:
+def _leaves_free(face, p, palm, way, at, tip: float, long: float, high: float, shoulder, arm: float) -> numpy.ndarray:
     """Which way the fingers go so that the hand is over as little of a face as may be, about as they come by themselves: it goes round about the place. `at`: where that is in the hand, `tip`: how far its longest finger
-    goes, `high`: how far over the shoulder the place is, by the arm's length."""
+    goes, `high`: how far over the shoulder the place is, by the arm's length, `shoulder`: where that is from the place. A wrist isn't nearer to its shoulder than an arm folds, `FOLDS`."""
     round_ = numpy.linspace(-ROUND, ROUND, 41)
     side = numpy.cross(palm, way)
     best, out = numpy.inf, way
     for by in round_:
         f = numpy.cos(by) * way + numpy.sin(by) * side
         a = numpy.cross(palm, f)
-        cost = (by / ROUND) ** 2 + RAISED * max(high - .5 * f[2], 0.0)
+        cost = (by / ROUND) ** 2 + RAISED * max(high - .5 * f[2], 0.0) + FOLDS[1] * max(FOLDS[0] - float(numpy.linalg.norm(at[0] * f + at[1] * a + shoulder)) / arm, 0.0)
         for e, much in face:
             x, y = (e - p) @ f + at[0], (e - p) @ a + at[1]
             off = numpy.hypot(x - numpy.clip(x, -REACHES_BACK * long, tip), y) / long  # from a line along the hand and what is next to it of the arm

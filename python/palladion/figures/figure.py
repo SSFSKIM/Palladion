@@ -23,7 +23,7 @@ from . import arms, draft, files, laid, leaning, limbs, riding, sheet, standing,
 from . import turns as T
 from .card import Card, add
 from .tape import np
-from .words import BODY, CURLS, HANDS, HANGING, RAISED, SIDED, WHOLE, Goal, SolidControls, face_of, look_anew
+from .words import BODY, CURLS, HANDS, HANGING, RAISED, SIDED, WHOLE, Follows, Goal, SolidControls, face_of, look_anew
 
 _D = math.pi / 180
 #: How far an eye goes from straight ahead, in degrees, before the head has to help: aside, up, down. A card may say its own.
@@ -145,6 +145,8 @@ STRIKES = .20
 DRAWN_BACK, DRAWN_FOR, IS_BACK = (.66, .46, .46), .24, .12
 #: As it is drawn back it goes out to its side first, for a blow harder than this, if there is as much time, so much of its way up with it, and as long before it is there of all that time.
 OUT_FIRST = .6, .3, .35, .62
+#: A bare hand knocks at a door, taps on a table or pats a back out of its elbow: up to the first of these hardnesses it goes back by the way it came, so many arms far, and from the second on the blow is the whole arm's.
+KNOCKS = (.35, .7, .18)
 #: How far behind the neck a place of the head is that a hand comes to past the shoulder, and how long before it is there; and where that is, by the arm's length from the shoulder: out, back and up.
 AT_NAPE, PAST_IT = (.02, .34), (.34, -.30, .12)
 #: And one that goes past its face, from over the head or up there: from how long a way on; within how much of the arm beside the head; and where it passes, as `PAST_IT`.
@@ -2217,6 +2219,8 @@ class Figure:
                     usual = [*(c for c in hold if c[0] == h), *((h, k) for k in ("turn", "nod", "tilt") if h in self._controls.hands and any((h, k) in q for q in (first, *keys.values())))] if any(isinstance(c[1][1].at, str) and p[c] for c in mine) else []
                     if h in self._controls.hands and not usual and any(p[c] for c in mine) and any((h, (k, 0)) in p for k in ("fingers", "palm")):  # how it is held there is said: no turn of before is on top
                         usual = [(h, k) for k in ("turn", "nod", "tilt") if any((h, k) in q for q in (first, *keys.values()))]
+                    if h in self._controls.hands and not any(c[0] == h and isinstance(c[1], tuple) and c[1][0] == "with" for c in p) and not (laden is not None and laden(h, t) and laden(h, t - 1e-3)) and self._at_other_work(was.get(h), next((c for c in mine if p[c]), None)):
+                        usual += [c for c in hold if c[0] == h and c[1][0] == "with" and c not in usual]  # what of it was put there is over with that place
                     shape = {}
                     to = next((c for c in mine if p[c] and isinstance(c[1][1].at, str) and c[1][1].at in self.card.places), None)
                     if h in self._controls.hands and to is not None and was.get(h) != to and not (laden is not None and laden(h, t)):  # and its fingers, as it comes there from elsewhere
@@ -2224,6 +2228,16 @@ class Figure:
                         shape = {c: self.stands.get(c, self._controls.value_at_rest(c)) for q in (first, *keys.values()) for c in q if c[0] == h and isinstance(c[1], tuple) and c[1][0] in kinds}
                     keys[t] = Pose({**{c: 0.0 for c in [*(g for g in goals if g not in mine), *usual]}, **shape, **p._says}, p.of)
                     was[h] = next((c for c in mine if p[c]), None)
+
+    def _at_other_work(self, was, now) -> bool:
+        """Whether a hand that was on the one goal is elsewhere on the other: at another thing or place, or at a point that is further off than one works about."""
+        if was is None or now is None or was == now:
+            return was != now
+        a, b = was[1][1].at, now[1][1].at
+        if not all(isinstance(p, tuple) for p in (a, b)):
+            return not any(isinstance(p, Follows) and isinstance(p.of, tuple) for p in (a, b))  # a point that goes by values may be anywhere
+        arm, hand = (self.rig.bones[self.card.side(self.card.body[n], now[0].split(" ")[0])]["rest"][:3, 3] for n in ("arm", "hand"))
+        return float(numpy.linalg.norm(numpy.subtract(a, b))) > .4 * float(numpy.linalg.norm(hand - arm)) * numpy.linalg.det(self._to_own[0]) ** (-1 / 3)
 
     # -- acting ----------------------------------------------------------------------------
     def feels(self, plain: Mapping, begins: Mapping, start, *, within=None, overlap=None, push: float = 0.0) -> dict:
@@ -2302,7 +2316,8 @@ class Figure:
             row = [u for h, u in sorted(hits) if h == hand]
             nth = 1.0 + BLOWS_FROM[0] * (_nth_blow(row.index(t), len(row)) - 1.0) if len(row) > 1 else 1.0
             to[0] += (nth != 1.0) * BLOWS_FROM[1][row.index(t) % 3] * long * x
-            to = p + min(hard, 1.0) * nth * (to - p)
+            wide = 1.0 if laden is not None and laden(hand, t) else min(max((hard - KNOCKS[0]) / (KNOCKS[1] - KNOCKS[0]), 0.0), 1.0)
+            to = p + wide * min(hard, 1.0) * nth * (to - p) - (1.0 - wide) * KNOCKS[2] * min(hard / KNOCKS[0], 1.0) * long * way
             after = min((u for u in keys if u > t and any(c[0] == hand and (c[1] == ("off",) or isinstance(c[1], tuple) and c[1][0] in ("on", "holds")) for c in keys[u])), default=math.inf)
             if laden is not None and laden(hand, t) and after - t > SPRINGS[1] + .1:
                 off = Goal(tuple(float(v) for v in there(p - SPRINGS[0] * long * min(hard, 1.0) * way, t)), hand)
@@ -2310,7 +2325,7 @@ class Figure:
                 out[t + SPRINGS[1]] = Pose({**(out[t + SPRINGS[1]]._says if t + SPRINGS[1] in out else {}), (hand, ("on", off)): 1.0}, keys[t].of)
             was = is_at(hand, before[-1] if before else None)
             gap = t - (before[-1] if before else 0.0)
-            if gap < .16 or was is not None and was is not False and not (hand, before[-1] if before else None) in hits and (was - p) @ -way > IS_BACK * long:
+            if gap < .16 or was is not None and was is not False and not (hand, before[-1] if before else None) in hits and (was - p) @ -way > IS_BACK * long * max(wide, .5):
                 continue
             goal = Goal(tuple(float(v) for v in there(to, t)), hand)
             at = t - min(DRAWN_FOR * nth * (.5 + .5 * min(hard, 1.0)), .42 * gap)
@@ -2756,6 +2771,15 @@ class Figure:
         c = self._controls
         if says is None:
             says = {n: {n: 1} for n in c.whole["face"]} | {f"{p}: {s}": {p: s} for p in ("eyes", "brows", "mouth") for s in list(c.shapes[p])[1:] if not c.lacks(p, s)} | {w: {w: 1} for w in c.words}
+        S = self.posed(says)
+        page = sheet.page(sheet.shots(self.file, S, self.view(S, of, wide, aside, turns=True), size, size, hidden=self.card.hidden), list(says), columns)
+        if path:
+            draft.write_png(path, page)
+        return page
+
+    def posed(self, says: Mapping):
+        """The rig in each of these poses, `{"her words": pose}`, a row for each: each as the whole of what is said of it, and who looks at nothing looks ahead."""
+        c = self._controls
         poses = {n: Pose(feels.stood(v if isinstance(v, Pose) else self.pose(v), c.face_says), c) for n, v in says.items()}
         looks = {n: p.get(("gaze", "at")) for n, p in poses.items()}
         poses = {n: Pose({k: v for k, v in p.items() if k[0] != "gaze"} | ({("gaze", ("eyes", g[0])): 1.0} | {("gaze", (part, g[0], share)): 1.0 for part, share in (("head", g[1]), ("body", g[3])) if share is not None} if (g := looks[n]) is not None and g[0] is not None else {}), c) for n, p in poses.items()}
@@ -2767,11 +2791,7 @@ class Figure:
             shares = [v for k, v in values.items() if k[0] == "gaze" and k[1][0] == which]
             if shares or which == "body" and any(k[0] == "gaze" and k[1][0] == "head" for k in values):
                 values["gaze", ahead] = 1.0 - sum(shares)
-        S = self.rig(self.said(values, len(poses)), len(poses))
-        page = sheet.page(sheet.shots(self.file, S, self.view(S, of, wide, aside, turns=True), size, size, hidden=self.card.hidden), list(says), columns)
-        if path:
-            draft.write_png(path, page)
-        return page
+        return self.rig(self.said(values, len(poses)), len(poses))
 
 
 def _by_part(usual, told):

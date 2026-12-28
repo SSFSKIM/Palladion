@@ -296,6 +296,40 @@ def _middle_of(q, w, at) -> np.ndarray | None:
     return c if abs(np.linalg.norm(at - c) / r - 1) < .15 else None
 
 
+def top_under(tris, places, under: float) -> float | None:
+    """How high the highest of what lies below `under` is, at any of these places, `(x, y)`; None where nothing is there."""
+    places = np.asarray(places, float)
+    low, high = places.min(0), places.max(0)
+    T = tris[(tris[..., :2].max(1) >= low).all(1) & (tris[..., :2].min(1) <= high).all(1) & (tris[..., 2].min(1) <= under)]
+    a, u, v = T[:, 0], T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]
+    det = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+    flat = np.abs(det) > 1e-14
+    a, u, v, det = a[flat], u[flat], v[flat], det[flat]
+    best = None
+    for p in places:
+        q = p - a[:, :2]
+        s, r = (q[:, 0] * v[:, 1] - q[:, 1] * v[:, 0]) / det, (u[:, 0] * q[:, 1] - u[:, 1] * q[:, 0]) / det
+        z = (a[:, 2] + s * u[:, 2] + r * v[:, 2])[(s >= -1e-9) & (r >= -1e-9) & (s + r <= 1 + 1e-9)]
+        z = z[z <= under]
+        if len(z) and (best is None or z.max() > best):
+            best = float(z.max())
+    return best
+
+
+def farthest(tris, at, way) -> float | None:
+    """How far from a place, that way, the last of some triangles is on the line through it, None where none is; less than 0 is on the other side."""
+    a, u, v = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+    p = np.cross(way, v)
+    det = (u * p).sum(1)
+    on = np.abs(det) > 1e-14
+    a, u, v, p, det = a[on], u[on], v[on], p[on], det[on]
+    s = np.asarray(at, float) - a
+    x, q = (s * p).sum(1) / det, np.cross(s, u)
+    y, far = q @ way / det, (v * q).sum(1) / det
+    far = far[(x >= -1e-3) & (y >= -1e-3) & (x + y <= 1 + 1e-3)]  # a seam has no gap
+    return float(far.max()) if len(far) else None
+
+
 def of_bones(chains) -> np.ndarray:
     """The triangles of tubes round chains of places, `[(k x 3, how thick)]`, closed at their ends: a hand by its bones."""
     out, a = [], np.linspace(0, 2 * np.pi, 9)

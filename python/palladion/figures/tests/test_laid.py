@@ -76,9 +76,9 @@ def test_a_face_is_left_free():
     """Of all ways round, the hand takes one that is over neither eye, though it comes by itself across one."""
     palm, way, p = np.array([0.0, 1, 0]), np.array([.7, 0, .714]), np.array([0.0, -.1, 1.6])
     eyes = [(np.array([x, -.1, 1.52]), laid.OVER_EYE) for x in (.03, -.03)]
-    f = laid._leaves_free(eyes, p, palm, way, np.array([.1, 0, 0]), .18, .09, .5)
+    f = laid._leaves_free(eyes, p, palm, way, np.array([.1, 0, 0]), .18, .09, .5, np.array([0.0, 0, -.6]), .5)
     assert abs(f[2]) < .5 and f[0] > .8  # level over the brow
-    assert np.allclose(laid._leaves_free([], p, palm, way, np.array([.1, 0, 0]), .18, .09, -1.0), way, atol=.06)
+    assert np.allclose(laid._leaves_free([], p, palm, way, np.array([.1, 0, 0]), .18, .09, -1.0, np.array([0.0, 0, -.6]), .5), way, atol=.06)
 
 
 def test_a_hand_comes_on_until_its_first_spot_meets_what_is_seen_from_there():
