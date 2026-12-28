@@ -27,11 +27,12 @@ constexpr bool kLit = false;  // panels, and a blurred frame from two views, are
 constexpr bool kLit = true;
 #endif
 
+// Black, and so are the sheets that say it themselves: what they send on is not what is looked at here.
 const std::string kLook = R"(import palladion.shader;
 struct Halves : ISurfaceMaterial {
     struct Params { float left, right; };
     static const uint reads = 0u;
-    static Material eval(Params p, MaterialPoint at) { return metalRough(0.5, 0.0, 0.5).withOpacity(at.own.x < 0.0 ? p.left : p.right); }
+    static Material eval(Params p, MaterialPoint at) { return metalRough(0.0, 0.0, 0.5).withOpacity(at.own.x < 0.0 ? p.left : p.right); }
 };
 )";
 
@@ -53,7 +54,7 @@ struct Film : eval::test::Rows {
   // A sheet of two halves, each of a share of its own. `own`: what a copy's row says, by which they are multiplied.
   void halves(How how, std::uint32_t parent, std::vector<double> at, double half, double left, double right, std::optional<E> own = {}) {
     if (how == How::None) return;
-    const auto faint = [&](std::uint32_t n, double by) { base(n, P::BaseColor, constant({.5, .5, .5})), base(n, P::Opacity, own ? expr({(*own * by).id}) : constant({by})); };
+    const auto faint = [&](std::uint32_t n, double by) { base(n, P::BaseColor, constant({0, 0, 0})), base(n, P::Opacity, own ? expr({(*own * by).id}) : constant({by})); };
     if (how == How::Said) {
       faint(sheet(parent, {at[0] - half / 2, at[1], at[2]}, {half / 2, half, 1}), left);
       faint(sheet(parent, {at[0] + half / 2, at[1], at[2]}, {half / 2, half, 1}), right);
