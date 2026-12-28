@@ -147,14 +147,14 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
       case Pass::Take:
       case Pass::TakeRest:
         if (step.pass == Pass::Take) writes(p, {own(State)}, ReadWrite); else reads(p, {own(State)}, indirect);
-        reads(p, {own(Posed_), own(Chunks), in(Seen, SurfacesK), in(Seen, SurfacesS), in(Seen, SurfacesMore), in(Seen, SurfacesRest), in(Light, Ow), in(Light, S), in(Light, Edge), in(Light, Store)});
+        reads(p, {own(Posed_), own(Chunks), in(Seen, SurfacesK), in(Seen, SurfacesS), in(Seen, SurfacesMore), in(Seen, SurfacesRest), in(Light, Ow), in(Light, S), in(Light, Edge), in(Light, Store), in(Need, ViewMotion)});
         if (behind) reads(p, {in(Behind, SurfacesK), in(Behind, SurfacesS), in(BehindLight, Ow), in(BehindLight, S)});
         if (panes) reads(p, {in(Glass, GlassNear), in(Glass, GlassOw), in(Glass, GlassS)});
         writes(p, {own(Near), own(Far), own(Disc), own(Sets)});
         if (mirrors) reads(p, {in(Mirrored, MirrorsTint), in(Mirrored, MirrorsTurn0), in(Mirrored, MirrorsTurn1), in(Mirrored, MirrorsWhen), in(Mirrored, MirrorsTiles)});
         pixel = 100'000;
         break;
-      case Pass::Shine: reads(p, {own(Near), own(Far)}), writes(p, {own(Shine)}), pixel = 30'000; break;
+      case Pass::Shine: reads(p, {own(Near), own(Far), own(Disc)}), writes(p, {own(Shine)}), pixel = 30'000; break;
       case Pass::Lamps: reads(p, {own(Posed_), own(Disc), own(Sets), in(Need, ViewLists), in(Need, ViewNear)}), writes(p, {own(Near), own(Far), own(Shine), own(Lamps)}, ReadWrite), pixel = 40'000; break;
       case Pass::Lead:
       case Pass::Join: writes(p, {own(Lamps)}, ReadWrite), reads(p, {own(Shine)}, indirect); break;
