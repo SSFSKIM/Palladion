@@ -68,6 +68,7 @@ constexpr std::uint32_t kUsesFrom = 16;
 /// And past room for more of those: set where the code can give an opacity.
 constexpr std::uint32_t kStatesPlace = 1u << 23;  // where it states where its light is asked (material_points.slang)
 constexpr std::uint32_t kLetsThrough = 1u << 24;
+constexpr std::uint32_t kAffineShares = 1u << 29;  // eval::kAffineShares
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
 enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRayFar, kRayWidth, kRaySpread, kRayOpening, kRaySharp, kRayFirst, kRaySeed, kRayAsks, kRayWords };  // kRayAsks: 1 where the kernel is to say whether it is asked once
 /// Of a shape's paint: the place, its share of the box, and what each changes by to the next pixel in x and y; then these.
@@ -76,6 +77,8 @@ enum PaintWord : std::uint32_t { kPaintSeed = 12, kPaintAsks = 13, kPaintWords =
 /// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, it can leave its colour unsaid (and of a surface's: it looks at the
 /// surface's own), it can say a way, and it draws by where a point lies.
 constexpr std::uint32_t kAskedOnce = 1u << 4, kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
+/// Of what is drawn along a ray: its code looks neither at where the ray begins nor at where it ends (eval/shaders.h).
+constexpr std::uint32_t kWithoutPlace = 1u << 26;
 /// What of it the kernels that are shipped are given with the values of Params, as fields after them, each only where the type looks at it.
 /// No field of Params has a dot. The colour comes with the look of the surface that asks.
 constexpr struct {
@@ -129,6 +132,7 @@ struct Kernel {
   bool placed = false;                  // an ILitAtPlace
   std::uint32_t seed = 0, reads = 0;    // its random numbers' source; and of one that is shipped what it reads, kAskedOnce and a Matter's kReadsDepth among it
   std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
+  bool before_packing = false;
   std::string formulas, asked;          // the code of its formulas, and the statements that give its Params theirs; or nothing (formula_code)
 };
 /// A field of Params that is a formula (palladion.shader's Formula1 to Formula4): which of the request's it is, or below 0 where none is given:

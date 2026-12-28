@@ -148,17 +148,21 @@ _AT_ONCE = {X.Op.Add: np.add, X.Op.Sub: np.subtract, X.Op.Mul: np.multiply, X.Op
 
 
 def _apart(a, b) -> np.ndarray:
-    """Where two results differ beyond rounding."""
-    return ~np.isclose(a, b, rtol=1e-7, atol=1e-7, equal_nan=True)
+    """Where two results differ beyond rounding: `np.isclose` within 1e-7, its NaN equal, written out as this is asked of each
+    member of a group."""
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    with np.errstate(all="ignore"):
+        return ~(np.isfinite(b) & (np.abs(a - b) <= 1e-7 + 1e-7 * np.abs(b)) | (a == b) | (a != a) & (b != b))
 
 
 class _Some:
     """An arbitrary number for each thing asked about, the same each time."""
 
     def __init__(self, seed: int):
-        self.rng, self.held = np.random.default_rng(seed), {}
+        self.rng, self.held, self.asked = np.random.default_rng(seed), {}, 0  # (how often it was)
 
     def __call__(self, key) -> float:
+        self.asked += 1
         if key not in self.held:
             self.held[key] = float(self.rng.uniform(.5, 2.))
         return self.held[key]
@@ -841,9 +845,20 @@ class Move:
             return out
         if self.tries is None:
             self.tries = [_Moved(self.moves, self.base, self.clocks, seed) for seed in range(4)]
-        for t in self.tries:
-            out |= _apart(*t.both(base, but=node))
-        return out
+            self.together, self.read = _Tries(self._before_and_after), set()
+        got = np.array(np.broadcast_arrays(*self.together(base), np.zeros(2 * len(self.tries)))[:-1])
+        if id(node) in self.read:  # some of what these read is `node` itself, which stays as it was
+            for t in self.tries:
+                out |= _apart(*t.both(base, but=node))
+            return out
+        return _apart(got[:, ::2], got[:, 1::2]).any(axis=1)
+
+    def _before_and_after(self, e) -> list:
+        """What `e` gives before and after the move, in one try after another."""
+        if e.op != X.Op.Read or e.owner.captured:
+            return [v for t in self.tries for v in (t.some.leaf(e),) * 2]
+        self.read.add(id(e.owner.node))
+        return [v for t in self.tries for v in t.read(e.owner)]
 
     def _check_apart(self, c, out, already, inputs) -> None:
         """Refuses a map that takes a free coordinate from one that follows something: that one has
@@ -1036,7 +1051,7 @@ class Move:
         if not nodes or not (shared := frozenset.intersection(*notes.values()) - {0}):
             return self.led
         still = {k: (v, by) for sources, by in self.held for k, v in sources.items()}
-        some, sums = _Some(7), _Sum()
+        some, sums, left = _Some(7), _Sum(), {}
 
         def ended(e):  # as the moves before this one have left it
             if e.op != X.Op.Read or e.owner.captured:
@@ -1050,7 +1065,7 @@ class Move:
 
         def goes_by(v) -> tuple:
             """`v`, and what it follows."""
-            v = sums.left(fold(X.replace_leaves((X.lift(v),), ended)[0]))
+            v = sums.left(fold(X.replace_leaves((X.lift(v),), ended, done=left, fold=True)[0]))
             return v, {e.owner._key() if e.op == X.Op.Read else e.op for e in X.leaves(v) if _is_live(e)} if isinstance(
                 v, X.Expr) else set()
 
@@ -1195,9 +1210,15 @@ class Move:
                     i = (e.index - 1) % 3
                     start, since = ("start" if driven is None or e is driven[i] else "part", i), ("since", i)
                 return [v for _, some in tries for at in (0. if start is None else some(start),) for v in (at, at + some(since))]
-            i = starts.get(e.owner._key()) if e.op == X.Op.Read else None
-            return [v for _, some in tries for v in (self._stood(e, self.writer, some) if e.op == X.Op.Read and i is None else some(
-                ("start", i)) if i is not None else some.leaf(e),) * 2]
+            if e.op != X.Op.Read:
+                return [v for _, some in tries for v in (some.leaf(e),) * 2]
+            if (i := starts.get(e.owner._key())) is not None:
+                return [v for _, some in tries for v in (some(("start", i)),) * 2]
+            (_, one), *others = tries
+            asked, stood = one.asked, self._stood(e, self.writer, one)
+            if one.asked == asked:  # it is known where that stood, and no number was made up
+                return [stood] * (2 * len(tries))
+            return [v for v in (stood, *(self._stood(e, self.writer, some) for _, some in others)) for _ in range(2)]
 
         return np.array([p for p, _ in tries for _ in range(2)]), _Tries(leaf)
 
@@ -1407,6 +1428,12 @@ def _compose(node, clip, cuts) -> None:
         node.drop_clip(first)
 
 
+def _captures(clip) -> list:
+    """What a clip takes as it starts."""
+    exprs = [e for v in (clip.start, clip.end, clip.expr) for e in (v if isinstance(v, tuple) else (v,)) if isinstance(e, X.Expr)]
+    return [r for r in _read_targets(exprs) if r.captured]
+
+
 class _Before:
     """What an instant finds. A clip's captures at an instant are taken with every step of that
     instant applied but its own, so a scale would leave its own translation the box it has already
@@ -1418,6 +1445,10 @@ class _Before:
         self.lent = lent  # the things in figures' hands that take another shape (`shapes.Shapes.lent`)
         self.live = live  # {(id(node), property)}: the live places this instant edits, or a later one of its frame
         self.copies, self.earlier = {}, False  # whether it is what played before that reads the copies
+        # What the instant's edits share is asked and written once, by `earlier`: what was asked and written, by id, and the reads
+        # that each clip was found to move.
+        self._live = {}  # id of an expression -> (it, whether it reads anything as it is at each moment)
+        self._shared, self._why = {}, []  # (the clips found as a read was asked about last)
         self._clear: dict[int, set] = {}  # id(clip or None) -> what no step of the instant but that clip reaches
         self._solved = compiler.__dict__.get("_solved")
         self._at = self._solved and (f := compiler._interval_frames(interval, self._solved)) and f[0]  # its frame
@@ -1433,7 +1464,18 @@ class _Before:
 
     def expr(self, exprs, but=None) -> tuple:
         """`exprs`, what `but` (a clip, or None) is computed from."""
-        return self._read_before(exprs, lambda r: r.captured, but)
+        asked, written, moved_by = self._shared.setdefault(self.earlier, ({}, {}, {}))
+        if but is not None:  # what `exprs` share with others is written once, unless a read is moved by `but` alone
+            def ask(e) -> None:
+                self._why = []
+                if e.op == X.Op.Read and e.owner.captured and self._moved(e.owner, None):
+                    for clip in self._why:
+                        moved_by.setdefault(id(clip), {})[id(e)] = e
+
+            X.replace_leaves(exprs, ask, done=asked)
+            if not all(self._moved(e.owner, but) for e in moved_by.get(id(but), {}).values()):
+                return self._read_before(exprs, lambda r: r.captured, but)
+        return self._read_before(exprs, lambda r: r.captured, None, written)
 
     def capture(self, node, d) -> None:
         """The same of `d`, an outline `node` takes at this instant: where `node` stands, and what its ends draw."""
@@ -1449,14 +1491,11 @@ class _Before:
             setattr(d, role, replace(end, node=end.node and found(end.node, "anchor_box"),
                                      move=self._read_before(move, lambda r: True) if move else ()))
 
-    def _read_before(self, exprs, which, but=None) -> tuple:
+    def _read_before(self, exprs, which, but=None, done=None) -> tuple:
         shapes = self.compiler.__dict__.get("shapes")
         ways = () if shapes is None else shapes.ways  # what holds one is written at this instant, from what it finds
 
-        def moved(r) -> bool:
-            """Whether a step of the instant moves what `r` reads, or that by which a part of it stands that has become nothing."""
-            return self._reached(r, but) or shapes is not None and bool(shapes._gone) and r.channel.endswith("_box") and r.drawing is None and any(
-                self._stands_by(n, but) is not None for n in _subtree(r.node))
+        moved = partial(self._moved, but=but)
 
         def before(r):
             return X.read(replace(r, node=self._copy(r), frame=r.frame and self.copies[id(r.frame)])) if moved(r) else X.read(r)
@@ -1468,7 +1507,14 @@ class _Before:
                 return before(e.owner) if moved(e.owner) else None
             return reduce(X.minimum if e.owner.component < 3 else X.maximum, map(before, its)) if any(map(moved, its)) else None
 
-        return X.replace_leaves(exprs, leaf)
+        return X.replace_leaves(exprs, leaf, done=done)
+
+    def _moved(self, r, but) -> bool:
+        """Whether a step of the instant other than `but` moves what `r` reads, or that by which a part of it stands that has
+        become nothing."""
+        shapes = self.compiler.__dict__.get("shapes")
+        return self._reached(r, but) or shapes is not None and bool(shapes._gone) and r.channel.endswith("_box") and r.drawing is None and any(
+            self._stands_by(n, but) is not None for n in _subtree(r.node))
 
     def _stands_by(self, node, but=None):
         """The leaf by which `node`, which has become nothing, stands then, where a step of the instant other than `but` moves
@@ -1499,7 +1545,8 @@ class _Before:
         if self.earlier or (id(node), prop) in self.live:
             return (id(node), prop) in self.live
         clips = self.cuts.about(node, prop, self.interval)
-        if any(c is not but and self._here(c.interval) and self._late(c.interval) for c in clips):
+        if (c := next((c for c in clips if c is not but and self._here(c.interval) and self._late(c.interval)), None)) is not None:
+            self._why.append(c)
             return True
         # An earlier step of the frame gives way to this instant's own (`_compose`): the copy keeps it.
         return any(c.interval is self.interval for c in clips) and any(
@@ -1566,18 +1613,33 @@ class _Before:
                 seen.add(key)
                 if self._changed(node, prop, but):
                     return True
-                if any(not x.captured and self._reaches(y, but, clear, seen) for x in self._sources(node, prop, key[2]) for y in self._stand_ins(x)):
+                if any(self._reaches(y, but, clear, seen) for x in self._sources(node, prop, key[2]) for y in self._stand_ins(x)):
                     return True
         return False
 
     def _sources(self, node, prop, drawing=None) -> list:
+        """What `node`'s `prop` is computed from as that is at each moment."""
         values = [] if prop == "geometry" else [*_components(self._base(node, prop))]
         if prop in ("geometry", "choice"):  # a glyph has the second alone
             values += N.outline_exprs(node, drawing)
         for c in node.clips(prop) if self.earlier else self.cuts.about(node, prop, self.interval):
             for v in () if self._elsewhere(c.interval) else (c.start, c.end, c.expr):
                 values += v if isinstance(v, tuple) else (v,)
-        return _read_targets([v for v in values if isinstance(v, X.Expr)])
+        return [r for r in _read_targets([v for v in values if isinstance(v, X.Expr) and self._any_live(v)]) if not r.captured]
+
+    def _any_live(self, e) -> bool:
+        """Whether `e` reads anything as it is at each moment. What many share is asked once."""
+        known, stack = self._live, [e]
+        while stack:
+            if id(x := stack[-1]) in known:
+                stack.pop()
+            elif not x.args or not x.has_time:
+                known[id(x)] = x, x.op == X.Op.Read and not x.owner.captured
+            elif todo := [a for a in x.args if id(a) not in known]:
+                stack.extend(todo)
+            else:
+                known[id(x)] = x, any(known[id(a)][1] for a in x.args)
+        return known[id(e)][1]
 
     def _base(self, node, prop):
         return self.now[id(node), prop][1] if (id(node), prop) in self.now else node.base(prop)
@@ -1966,7 +2028,7 @@ class Maps:
                 for node, clip in clips:
                     _compose(node, clip, cuts)
             if sets := {(id(node), prop) for node, prop, _, _, mode, _ in made if mode == "SET"}:
-                self._keep_earlier(_Before(compiler, cuts, now, iv, sets), held)
+                self._keep_earlier(compiler, cuts, now, iv, sets, held)
             if edits:
                 inputs = _Inputs(compiler, iv, edits[0][0].site)
                 clocks.add(id(inputs.clock))
@@ -1989,16 +2051,28 @@ class Maps:
             if (id(node), "translation") in now:
                 clip.expr = tuple(b + d for b, d in zip(node.base("translation"), delta, strict=True))
 
-    def _keep_earlier(self, before, held) -> None:
+    def _keep_earlier(self, c, cuts, now, interval, sets, held) -> None:
         """What follows something from here on did not before, and may have had a part in what moved that one: what
-        played before reads it as it was."""
-        c, before.earlier = before.compiler, True
-        here = c.item_of[id(before.interval)]
+        played before reads it as it was. An instant that moves what it reads (a layer by its own middle) reads it as that
+        instant found it: a copy that takes the same step with it would have taken it already."""
+        def found(iv, moved) -> _Before:
+            out = _Before(c, cuts, now, iv, moved)
+            out.earlier = bool(moved)
+            return out
+
+        before, own = found(interval, sets), {}
+        here = c.item_of[id(interval)]
         for node in [*_subtree(c.core.root), *(n for nodes in held for n in nodes)]:
             for clip in node.clips():
                 by = c.item_of.get(id(clip.interval))
-                if by is not None and id(by) in c.places and c.before(by, here):
-                    before.take(clip)
+                if by is None or id(by) not in c.places or not c.before(by, here):
+                    continue
+                its = before
+                if cuts.instant(clip.interval):
+                    steps, finds = own.setdefault(id(clip.interval), (found(clip.interval, {}), found(clip.interval, sets)))
+                    if any(before._moved(r, None) and steps._moved(r, None) for r in _captures(clip)):
+                        its = finds
+                its.take(clip)
 
     def _in_order(self, compiler, cuts, around=()) -> list:
         """`(interval, edits, clips)` in time: the live places edited over each interval, and the

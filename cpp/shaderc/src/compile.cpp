@@ -27,8 +27,8 @@ using slang::TypeReflection;
 
 constexpr const char* kWrapperFile = "pld_wrapper.slang";
 /// How often a line of sight asks something in space that is no march: for whole, halves of it 14 times, and 6 more where it has no
-/// end (palladion.space, drawAlong).
-constexpr std::uint64_t kAskedRay = 21;
+/// end (palladion.space, drawAlong). One whose answer is the same for every part of the ray only once more for each of two.
+constexpr std::uint64_t kAskedRay = 21, kAskedWithoutPlace = 3;
 
 std::string blob_text(slang::IBlob* b) { return b ? std::string(static_cast<const char*>(b->getBufferPointer()), b->getBufferSize()) : std::string(); }
 
@@ -377,13 +377,13 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, First };
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, First, BeforePacking };
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
     const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker || of == Of::First, in_place = far && !in_place_.empty();
-    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, {}, {}};
+    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, of == Of::BeforePacking, {}, {}};
     formula_code(kernel, formulas_, q_.formulas, marked);
     const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::First ? first_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "first"};
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "first", "before_packing"};
     const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "") + (marked ? "_marked" : "");
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
@@ -679,6 +679,13 @@ class Job {
       for (const Fault& f : faults) fault(f);
       if (faults.empty() && (block.surface || block.paint) && !reads(*m, with, block)) return;
       if (faults.empty() && later) {
+        // This is an optional proof, not another test an author's shader has to pass.
+        if (!placed_ && !(out_->reads & kLetsThrough)) {
+          auto messages = std::exchange(out_->messages, {});
+          if (const auto before = linked(Of::BeforePacking))
+            if (const auto raw = parse(words_of(emit(before, kShipped)), why); raw && scan(*raw, with).empty() && affine_shares(*raw, with)) out_->reads |= kAffineShares;
+          out_->messages = std::move(messages);
+        }
         if (!(shipping = linked_far())) return;
         if (q_.metal) metal.emplace(*this, shipping, kMetal);
       }
@@ -688,7 +695,8 @@ class Job {
         const Work all = work(*loops, with);
         for (const Fault& f : all.faults) fault(f);
         for (const Fault& f : all.advice) fault(f, false);
-        const std::uint64_t asked = block.space && !asked_once(*m, with, block) ? kAskedRay : 1;
+        if (block.space && without_place(*m, with)) out_->reads |= kWithoutPlace;
+        const std::uint64_t asked = out_->reads & kWithoutPlace ? kAskedWithoutPlace : block.space && !asked_once(*m, with, block) ? kAskedRay : 1;
         out_->operations = asked * all.operations, out_->texture_reads = asked * all.reads;
       } else if (faults.empty()) {
         fault(why);
@@ -864,6 +872,16 @@ class Job {
     for (const Part& p : parts)
       if (!(out_->reads & p.flag) && std::any_of(used.begin() + p.from, used.begin() + p.to, [](bool b) { return b; }))
         return say(std::string("reads the point's ") + p.called + (in.empty() ? "" : " in `" + in + "`") + ", and its `reads` is without " + p.name + ": it would be 0");
+    return true;
+  }
+
+  /// Whether something in space is drawn by the direction alone: then it has no place among the solids, and the author is told.
+  bool without_place(const Module& m, const Given& with) {
+    const std::vector<bool> used = pushed_leaves_read(m, with);
+    if (used[kRayNear] || used[kRayFar]) return false;
+    say("looks at neither `ray.near` nor `ray.far`, so all of its light lies before every solid, and motion blur works it out anew at each step of the shutter: what is met at a "
+        "distance `s` counts where `s >= ray.near && s < ray.far`",
+        {}, 0, false);
     return true;
   }
 

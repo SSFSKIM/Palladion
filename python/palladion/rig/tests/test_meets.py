@@ -147,6 +147,7 @@ def test_a_head_that_stands_shows_one_view(changed) -> None:
         assert len(there) == 1 and there[0][1] == 1 and (there[0][0] == near[0] or min(abs(turn - at) for at, *_ in changed._met) < 1e-6), turn
 
 
+@pytest.mark.memory
 @pytest.mark.parametrize("fps", [24, 60])
 def test_the_one_goes_over_into_the_other_and_nothing_is_ever_seen_through(fps, pld_ir, tmp_path) -> None:  # noqa: F811
     """Slowly, at once, to and fro, and with a stop in the middle of a change."""

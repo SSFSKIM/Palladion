@@ -22,11 +22,15 @@
 //    reference in an instance record and in a pushed block is its gpuResourceID. Queries run on the Metal 4 queue like any kernel. Builds cannot below Apple9 ("Metal Feature Set
 //    Tables", address-driven acceleration structure builds), so on every family what a Build pass records goes into a
 //    command buffer of a second queue of Metal's older kind, which ends the list's own as a Timestamp pass does
-//    (Piece::built); consecutive Build passes share one, and one that records nothing for the GPU takes none. Two values
-//    of an event put it in its place among the commits (Turn): the Metal 4 queue signals before it and waits after it,
-//    so nothing overlaps it and no barrier crosses it. A queued wait runs out after some seconds (src/brackets.h), so a
-//    submission with builds is not queued behind long ones (keepsBack); and since one that ran out would let work past a
-//    build without a word, each submission's GPU times are held to that order (brackets::Turns) and one that broke it fails.
+//    (Piece::built); consecutive Build passes share one, and one that records nothing for the GPU takes none. The CPU
+//    puts it in its place among the commits: a submission with builds is committed by the completion thread once all
+//    before it have ended (keepsBack), part by part, the builds' command buffer only when the Metal 4 queue's work
+//    before it has ended and what follows only when the builds have completed (commit). So nothing overlaps it and no
+//    barrier crosses it, however late the device is. No wait is queued on either queue for it: Metal lets a queued
+//    wait go after 4 to 5 s by its own clock, counted from when it was queued (src/brackets.h), and a device that did
+//    not serve the process for that long (5.7 to 6.3 s measured on the mini's M2 Pro, at a still drawn after other
+//    scenes in one daemon) let the builds and the work after them run together. Each submission's GPU times are still
+//    held to the order (brackets::Turns), and one that broke it fails.
 //  * Binding. A pushed block is copied into shared memory the list holds and its address set in the list's
 //    MTL4ArgumentTable at every buffer index its entry point takes (ShaderEntry::pushMask: Slang gives an entry every
 //    pushed block of its module). Metal snapshots the table at each dispatch and draw (MTL4ArgumentTable.h), so one
@@ -210,7 +214,7 @@ constexpr MTLStages kWriterStages = MTLStageVertex | MTLStageFragment | MTLStage
 constexpr MTLStages kComputeStages = MTLStageDispatch | MTLStageBlit;
 constexpr MTLStages kRenderStages = MTLStageVertex | MTLStageFragment | MTLStageTile;
 
-// kStageStructure has none here: no build runs on this queue, and the turn it takes orders it (Turn).
+// kStageStructure has none here: no build runs on this queue, and its place among the commits orders it (commit).
 MTLStages mtlStages(uint32_t s) {
     MTLStages m = 0;
     if (s & kStageCompute) m |= MTLStageDispatch;
@@ -347,20 +351,12 @@ public:
     uint32_t slots = 0;  // the buffer indices its entry points take
 };
 
-// An event and the last value given of it: a command buffer of builds waits for the next and signals the one after
-// (its queue's own order says nothing of the Metal 4 queue's).
-struct Turn {
-    id<MTLEvent> event;
-    uint64_t at = 0;
-};
-
 struct Piece {
     id<MTL4CommandBuffer> cmd;  // nil for one of builds
     bool timestamp = false;  // a Timestamp pass ended it: later work waits for it (the file's header comment)
     bool empty = false;      // nothing encoded in it: not committed (a commit's GPU times are of work it holds)
     bool committed = false;  // submit committed it: only then is it reused (an empty one never is)
     id<MTLCommandBuffer> built = nil;  // what Build passes recorded, in place of `cmd` (the file's header comment, Rays)
-    Turn turn = {};
 };
 
 class MtlList final : public NativeList {
@@ -422,7 +418,6 @@ public:
     id<MTLAccelerationStructureCommandEncoder> building;    // a Build pass's
     id<MTLFence> buildsFence;                               // what each of those leaves for the next; the list's own, for
                                                             // `built` holds nothing that it names
-    Turn turn;
 };
 
 class MtlBackend final : public BackendImpl {
@@ -537,11 +532,10 @@ public:
     id<MTLDevice> device;
     id<MTL4CommandQueue> queue;
     id<MTLCommandQueue> builds;  // of a device opened for rays (the file's header comment)
-    Turn takeTurn();
-    void giveBack(const Turn& t) {
-        std::lock_guard<std::mutex> l(m);
-        freeTurns.push_back(t);
-    }
+    // What the Metal 4 queue signals when its work before a command buffer of builds has ended, and the last value
+    // asked of it (commit).
+    id<MTLSharedEvent> stepEvent;
+    std::atomic<uint64_t> stepAt{0};
     id<MTL4Compiler> compiler;
     id<MTLComputePipelineState> fill32, tsWait;
     id<MTL4CounterHeap> tsHeaps[kTimestampHeaps];
@@ -608,6 +602,7 @@ private:
         };
         std::map<Serial, Commits> pending;
         uint64_t commitsIn = 0;
+        std::atomic<uint64_t> ended{0};  // commits: how a long submission gets on (watch)
     };
     std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
 
@@ -816,18 +811,17 @@ private:
     Objects<id<MTL4ArgumentTable>> freeTables[2] = {Objects<id<MTL4ArgumentTable>>("metal argument tables"),
                                                     Objects<id<MTL4ArgumentTable>>("metal render argument tables")};
     Objects<id<MTLBuffer>> freeChunks{"metal push chunks"};
-    std::vector<Turn> freeTurns;  // under m
     uint32_t tsCurrent = 0, tsUsed[kTimestampHeaps] = {}, tsLive[kTimestampHeaps] = {};
     uint64_t tsEventValue = 0;
     // Command buffers committed at once: a run of them, ending at a piece a timestamp ended or before one of builds.
     struct Commit {
         std::vector<id<MTL4CommandBuffer>> cmds;
         bool timestamp = false;  // ends at one
-        id<MTLCommandBuffer> built;  // or a command buffer of builds, alone, and its turn
-        Turn turn;
+        id<MTLCommandBuffer> built;  // or a command buffer of builds, alone
     };
     struct Flight {
-        // A submission kept back (keepsBack): the completion thread commits these once all before it have ended.
+        // A submission kept back (keepsBack): the completion thread commits these once all before it have ended, a
+        // command buffer of builds in its place among them (commit).
         bool kept = false;       // under m; false again once they are committed
         std::vector<Commit> commits;
         bool lose = false;       // testing: its completion signal (armNext)
@@ -840,6 +834,7 @@ private:
         bool allocatorFirst = false;   // testing: its gives in the order before the allocator's rule (armNext)
     };
     void commit(Serial, const std::vector<Commit>&, bool lose);
+    std::atomic<SystemMemory> systemLevel{SystemMemory::Normal};  // as last heard (watchSystemMemory)
     bool keepsBack(const std::vector<Commit>&) const;  // under m
     void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
@@ -854,6 +849,7 @@ private:
     };
     std::map<Serial, Tracked> tracked;
     std::map<Serial, std::vector<std::pair<double, double>>> recentTimes;  // the last 64 completed (testkit's hook)
+    double longestPart = 0, longestSubmission = 0;  // under m: a commit's time on the GPU, and a submission's (the periodic lines)
     void settleBrackets();  // under m
     brackets::Turns turns;  // the completion thread's: whether builds ran in their place, by the commits' GPU times
     bool armFail = false, armLose = false, armDrop = false, armLoseDevice = false;
@@ -1059,6 +1055,8 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
         // A list not yet submitted holds its command buffers of builds: far more of them than Metal's default of 64.
         builds = [device newCommandQueueWithMaxCommandBufferCount:4096];
         if (!builds) return fail("no command queue for acceleration structure builds");
+        stepEvent = [device newSharedEvent];
+        if (!stepEvent) return fail("no event for acceleration structure builds");
         [builds addResidencySet:residency];
         F.rays.enabled = true;
         F.rays.structureAlign = uint32_t(std::max<NSUInteger>(256, [device heapAccelerationStructureSizeAndAlignWithSize:1].align));
@@ -1152,7 +1150,7 @@ MtlBackend::~MtlBackend() {
         archive = nil, serializer = nil, taskOptions = nil;
         fill32 = nil, tsWait = nil, tsEvent = nil, event = nil, resourceTable = nil;
         for (size_t k = 0; k < std::size(samplers); ++k) samplers[k] = nil;
-        freeTurns.clear(), builds = nil;
+        stepEvent = nil, builds = nil;
         residency = nil, compiler = nil, queue = nil, device = nil;
     }
 }
@@ -1195,9 +1193,10 @@ void MtlBackend::watchSystemMemory() {
         DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, q);
     if (!s) return;
     const auto report = [this](unsigned long level) {
-        core->systemMemory(level & DISPATCH_MEMORYPRESSURE_CRITICAL ? SystemMemory::Critical
-                           : level & DISPATCH_MEMORYPRESSURE_WARN   ? SystemMemory::Warning
-                                                                    : SystemMemory::Normal);
+        const SystemMemory now = level & DISPATCH_MEMORYPRESSURE_CRITICAL ? SystemMemory::Critical
+                                 : level & DISPATCH_MEMORYPRESSURE_WARN   ? SystemMemory::Warning
+                                                                          : SystemMemory::Normal;
+        systemLevel.store(now), core->systemMemory(now);
     };
     memorySourceEnded = dispatch_semaphore_create(0);
     dispatch_semaphore_t ended = memorySourceEnded;
@@ -1830,17 +1829,6 @@ void MtlBackend::settleAllocators() {
         settling.erase(settling.begin() + ptrdiff_t(i));
     }
 }
-Turn MtlBackend::takeTurn() {
-    {
-        std::lock_guard<std::mutex> l(m);
-        if (!freeTurns.empty()) {
-            const Turn t = freeTurns.back();
-            freeTurns.pop_back();
-            return t;
-        }
-    }
-    return {[device newEvent], 0};
-}
 id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
     if (!apiValidation) {
         std::lock_guard<std::mutex> l(m);
@@ -1876,10 +1864,7 @@ void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces
         std::lock_guard<std::mutex> l(m);
         if (a && allocatorFirst) poolAllocator(a, true);  // testing: the order before the allocator's rule
         for (Piece& p : pieces) {
-            if (p.built) {
-                freeTurns.push_back(p.turn);
-                continue;
-            }
+            if (p.built) continue;
             recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
             if (!freeCommandBuffers.give(p.cmd)) countDriver(DriverOp::Released, DriverClass::ValidationCommandBuffer);
             if (holding) held.push_back(p.cmd);  // testing (testkit::holdCommandBuffers): as Metal may keep one
@@ -1936,8 +1921,6 @@ MtlList::MtlList(MtlBackend& backend) : b(backend) {
 }
 
 void MtlList::dropUncommitted() {
-    for (const Piece& p : pieces)
-        if (!p.committed && p.built) b.giveBack(p.turn);  // nothing waited for it: as good as before
     std::erase_if(pieces, [](const Piece& p) { return !p.committed; });
 }
 
@@ -2148,14 +2131,14 @@ void MtlList::open(const PassOpen& po) {
     endBuildEncoder();
     if (po.kind != PassKind::BuildStructures) endBuilds();
     // After another Build pass, which the encoder's own barrier orders (buildEncoder), there is no encoder of the
-    // Metal 4 queue to say it in; what follows the builds begins one anew, after their turn.
+    // Metal 4 queue to say it in; what follows the builds begins one anew, committed once they have completed.
     for (const Command& c : po.lowered) {
         if (built) break;
         if (c.kind == Command::BeginEncoder) beginEncoder(c.encoder, po);
         else if (c.kind == Command::Barrier) barrier(c.barrier);
     }
-    // Builds take a turn that everything before them has ended by, so barriers alone ahead of it are not committed: such
-    // a commit's GPU times are of nothing, and were seen past the start of what came after it.
+    // Builds are committed once everything before them has ended, so barriers alone ahead of them are not committed:
+    // such a commit's GPU times are of nothing, and were seen past the start of what came after it.
     if (po.kind != PassKind::BuildStructures && encoder) encoded = true;
     switch (po.kind) {
         case PassKind::Compute:
@@ -2400,9 +2383,7 @@ id<MTLAccelerationStructureCommandEncoder> MtlList::buildEncoder() {
         [cmd endCommandBuffer];
         pieces.push_back({cmd, false, !encoded});
         cmd = nil, encoded = false;
-        turn = b.takeTurn();
         built = [b.builds commandBufferWithUnretainedReferences];  // the list and its frame hold what it names
-        [built encodeWaitForEvent:turn.event value:turn.at + 1];
     }
     countEncoder();
     building = [built accelerationStructureCommandEncoder];
@@ -2421,11 +2402,10 @@ void MtlList::endBuildEncoder() {
 void MtlList::endBuilds() {
     if (!built) return;
     endBuildEncoder();
-    [built encodeSignalEvent:turn.event value:turn.at + 2];
     Piece p;
-    p.built = built, p.turn = turn;
+    p.built = built;
     pieces.push_back(p);
-    built = nil, turn = {};
+    built = nil;
     cmd = b.beginCommandBuffer(allocator);
 }
 
@@ -2651,8 +2631,8 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             for (Piece& p : list.pieces) {
                 if (p.built) {
                     if (commits.back().cmds.empty()) commits.pop_back();
-                    commits.push_back({.built = p.built, .turn = p.turn});
-                    p.turn.at += 2, p.committed = true;  // the values it takes, for the event's next user
+                    commits.push_back({.built = p.built});
+                    p.committed = true;
                     commits.emplace_back();
                     continue;
                 }
@@ -2736,23 +2716,14 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     cv.notify_all();
 }
 
-// A queued wait runs out 4 s after it is queued on the Metal 4 queue, a command buffer of builds that waits 5 s after
-// its commit (the mini's M2 Pro, macOS 27.0), however long the work before them takes. So where a submission with
-// builds would wait near that, it is not queued behind the others: it is committed when they have ended, and so is
-// whatever comes after it meanwhile. By then the queue's idle moment is nothing beside its work.
+// A submission with builds is not queued behind the others: the completion thread commits it when they have ended
+// (commit puts its builds in their place by the CPU, which takes a thread that may wait), and so is whatever comes after
+// it meanwhile, in its order. The price is the queue's idle moment between two such submissions and two hand-overs to
+// the CPU a command buffer of builds; an order that rests on a queued wait is not had for less, since Metal lets such a
+// wait go by its own clock (the file's header comment, Rays).
 bool MtlBackend::keepsBack(const std::vector<Commit>& commits) const {
-    if (flights.empty()) return false;
-    if (flights.back().kept) return true;
-    if (std::none_of(commits.begin(), commits.end(), [](const Commit& c) { return c.built != nil; })) return false;
-    double longest = 0;  // of the last eight submissions
-    int seen = 0;
-    for (auto it = recentTimes.rbegin(); it != recentTimes.rend() && seen < 8; ++it, ++seen) {
-        double from = 0, to = 0;
-        for (const auto& [start, end] : it->second)
-            if (start > 0) from = from > 0 ? std::min(from, start) : start, to = std::max(to, end);
-        longest = std::max(longest, to - from);
-    }
-    return !seen || longest * double(flights.size() + 1) > 2.0;
+    if (!flights.empty() && flights.back().kept) return true;
+    return std::any_of(commits.begin(), commits.end(), [](const Commit& c) { return c.built != nil; });
 }
 
 void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool lose) {
@@ -2791,22 +2762,33 @@ void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool 
             it->second.end = std::max(it->second.end, end);
         }
         if (it->second.left) --it->second.left;
-        ++fb->commitsIn;
+        ++fb->commitsIn, fb->ended.fetch_add(1, std::memory_order_relaxed);
         fb->cv.notify_all();
     };
+    // Whether work of the Metal 4 queue may still run: what was committed before this submission, where the caller is
+    // not the completion thread with all of it ended, and this submission's own commits there.
+    bool working = true;
     for (size_t i = 0; i < commits.size(); ++i) {
         if (id<MTLCommandBuffer> built = commits[i].built) {
+            // In its place by the CPU (the file's header comment, Rays): the queue's work before it has ended when the
+            // event has the value asked here, and what follows is committed only once it has completed. Both waits are
+            // this thread's, and neither runs out. A device that ends nothing is the watchdog's.
+            if (working) {
+                const uint64_t at = ++stepAt;
+                [queue signalEvent:stepEvent value:at];
+                while (![stepEvent waitUntilSignaledValue:at timeoutMS:100]) {}
+                working = false;
+            }
             [built addCompletedHandler:^(id<MTLCommandBuffer> r) {
               @autoreleasepool {
                   ended(i, r.error, r.GPUStartTime, r.GPUEndTime);
               }
             }];
-            const Turn& turn = commits[i].turn;
-            [queue signalEvent:turn.event value:turn.at + 1];
             [built commit];
-            [queue waitForEvent:turn.event value:turn.at + 2];
+            [built waitUntilCompleted];
             continue;
         }
+        working = true;
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
         [opts addFeedbackHandler:^(id<MTL4CommitFeedback> r) {
           @autoreleasepool {  // on Metal's thread, which has none: r.error is autoreleased
@@ -2962,8 +2944,8 @@ void MtlBackend::complete() {
             x.source = IncidentSource::Backend, x.domain = IncidentDomain::Layer;
             x.code = int64_t(LayerRule::TurnLost), x.codeName = layerRuleName(LayerRule::TurnLost);
             x.text = "submission " + std::to_string(serial) +
-                     ": its acceleration structure builds did not run in their place among its other work (a wait between "
-                     "Metal's two queues ran out)";
+                     ": its acceleration structure builds did not run in their place among its other work (by the GPU's "
+                     "times of its commits)";
             errs.push_back(std::move(x));
         }
         const bool failed = !errs.empty();
@@ -3006,6 +2988,10 @@ void MtlBackend::complete() {
             t.sub.times = c.times, t.sub.built = c.built;
             t.sub.complete = true;
             recentTimes[serial] = c.times;
+            double from = 0, to = 0;
+            for (const auto& [start, end] : c.times)
+                if (start > 0) from = from > 0 ? std::min(from, start) : start, to = std::max(to, end), longestPart = std::max(longestPart, end - start);
+            longestSubmission = std::max(longestSubmission, to - from);
             while (recentTimes.size() > 64) recentTimes.erase(recentTimes.begin());
             if (failed) t.stamps.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
             settleBrackets();
@@ -3086,8 +3072,23 @@ void MtlBackend::watch() {
         }
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();
-        if (watch.observe(delivery, ended, now, line, sizeof line, "metal")) stallAbort("%s", line);
-        if (lines && watch.periodic(delivery, now, line, sizeof line, "metal")) watchdogWrite(line, std::strlen(line));
+        if (watch.observe(delivery, ended, now, line, sizeof line, "metal", kStallBound, processCpuNs(),
+                          feedback->ended.load(std::memory_order_relaxed)))
+            stallAbort("%s%s", systemLevel.load() == SystemMemory::Normal
+                                   ? ""
+                                   : "[gpu][metal] the machine is short of memory: what a frame reads is on its disk part of the time. A smaller "
+                                     "picture or fewer steps of a shutter need less, and so does a machine with less else open\n",
+                       line);
+        if (lines && watch.periodic(delivery, now, line, sizeof line, "metal")) {
+            watchdogWrite(line, std::strlen(line));
+            double part, whole;
+            {
+                std::lock_guard<std::mutex> lm(m);
+                part = longestPart, whole = longestSubmission;
+            }
+            const int n = std::snprintf(line, sizeof line, "[gpu][metal] so far the longest submission took %.2f s, the longest commit %.2f s\n", whole, part);
+            watchdogWrite(line, size_t(n));
+        }
     }
 }
 

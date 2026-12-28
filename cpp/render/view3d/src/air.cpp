@@ -434,9 +434,12 @@ bool lit_evenly(const scene::Scene3& s, std::span<const Density* const> of, U fi
   return true;
 }
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
-  // A change of coordinates can carry a walk to another view, not to another shader input.
+  // Of a formula that doesn't say where along a ray its light lies nobody knows how far that goes in the picture.
+  if (first < last && std::ranges::any_of(of, [](const Density* a) { return a->shader && a->shader->without_place; })) return {};
+  // A change of coordinates can carry a walk to another view, not to another shader input. Half the shutter has one walk all the
+  // same, by its middle's inputs, a fourth of the shutter off at the most: a volume that time drives would be walked at every step.
   for (const Density* a : of)
-    if (a->shader && a->shader->moments() > 1)
+    if (a->shader && a->shader->moments() > 1 && 2 * (last - first + 1) > scene::scene3_steps(d))
       for (U k = first + 1; k <= last; ++k)
         if (a->shader->values_at(k) != a->shader->values_at(first)) return {};
   // Whatever the picture's size, since the graph asks before that is known.
@@ -619,7 +622,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
     }
   if (a.nothing = a.list.empty(); a.nothing) a.list.push_back(0);  // a pass has to write something
   a.walked = U(a.list.size());
-  const bool shared = step && served(d, of, step - 1).step == step;  // the middle of several has one of them before it
+  const bool shared = a.shared = step && served(d, of, step - 1).step == step;  // the middle of several has one of them before it
   for (U y = 0; y < down && !a.nothing; ++y)
     for (U x = 0; x < a.across; ++x) {
       if (walked[std::size_t(y) * a.across + x]) continue;
@@ -654,7 +657,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
   }
   const Across way(own, e, relative(*marks.front().of, d.scene3->origin, read, step), 1);
   a.middle = middle_of(marks, d, own, read);
-  if (by.slabs > 1) {
+  {
     Slabs all{.deep = own.perspective, .least = least_of(of)};
     bool inside = false;
     for (const Marks& one : marks) {
@@ -729,7 +732,9 @@ std::vector<BodyArea> body_areas(const scene::FrameDescription& d, const AirPict
 U air_look(const scene::FrameDescription& d, const schema::PresetSettingsT& s) {
   if (!d.scene3->develops()) return 0;
   const auto look = ir::shown_by(s.view_transform, d.scene3->air_look);
-  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0);
+  const float much = std::clamp(d.scene3->air_exposure, 0x1p-24F, 65504.F);
+  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0) +
+         (much == 1 ? 0 : U(std::bit_cast<std::uint16_t>(_Float16(much))) << 16);
 }
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
@@ -774,7 +779,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
     const BodyArea& a = bodies[i];
     const auto word = [](U v) { return std::bit_cast<float>(v); };
     put_layer({{a.near, a.octaves(), a.far}, 5u | (a.covers ? 1u << 8 : 0u) | (a.domain == schema::RadiometricDomain::DisplayReferred ? 1u << 9 : 0u),
-               1.f / float(a.divide), word(i), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
+               1.f / float(a.divide), word(i | a.walked << 12), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
     for (std::size_t t = 0; t < a.shows.size(); ++t)
       if (a.shows[t]) bits[words * t + i / 32] |= 1u << (i % 32);
   }
