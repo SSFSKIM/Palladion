@@ -21,7 +21,7 @@ using enum gpu::Access;
 constexpr U cs = gpu::kStageCompute;
 constexpr U kPerRow = 64;  // kept_walks.slang's
 constexpr float kThrown = .84087f;  // cloud.slang's
-enum Param : U { View, Clouds, Step, Set, Divide, From, Margin };  // bodies.cpp's; From of a frame's alone
+enum Param : U { View, Clouds, Step, Set, Divide, From, Margin, Shared = Margin, Wide };  // bodies.cpp's; From, Shared and Wide of a frame's alone
 
 struct FarPush {
   Bytes places;
@@ -101,6 +101,10 @@ Sizes read_sizes(const SizeContext& c) {
     return s;
   }
   const Area a = read_area(f, n);
+  if (n.params[Shared].u != U(a->shared) || n.params[Wide].u != widened_by(*a)) {
+    s.error = "other steps read the clouds than the frame's";
+    return s;
+  }
   if (a->width != c.width || a->height != c.height) {
     s.error = "the bodies' picture is " + std::to_string(c.width) + " by " + std::to_string(c.height) + ", and the view's asks for " + std::to_string(a->width) + " by " + std::to_string(a->height);
     return s;
@@ -142,7 +146,8 @@ void read_cpu(const CpuContext& c) {
     grid(wide, of->divide, air_sight(at, wide, 0), m.scale, m.first);
     m.size[0] = of->width, m.size[1] = of->height, m.across = of->across, m.tiles = of->tiles, m.least = of->near, m.per = of->octaves();
     m.on = h.moments < 2 ? 1 : k ? on : 1 - on;
-    m.gain = float(std::exp2(double(at.view->exposure_ev100) - double(d.view->exposure_ev100)));  // a walk's light is exposed as at its moment
+    // A walk's light is exposed as at its moment, and what is shown as it is isn't.
+    m.gain = a->domain == schema::RadiometricDomain::DisplayReferred ? 1 : float(std::exp2(double(at.view->exposure_ev100) - double(d.view->exposure_ev100)));
   }
   std::byte* to = c.stream[Head].data();
   std::memcpy(to, &h, sizeof h), to += sizeof h;
@@ -253,7 +258,7 @@ void register_kept_walks(Registry& r) {
   PortDecl walks = walk, fars;
   walks.name = "walks", walks.list = true, fars.name = "fars", fars.list = true;
   read.inputs = {walks, fars};
-  read.params = {param("view", ParamType::Hash), param("clouds", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true), param("from", ParamType::Hash)};
+  read.params = {param("view", ParamType::Hash), param("clouds", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true), param("from", ParamType::Hash), param("shared", ParamType::U32), param("wide", ParamType::U32)};
   read.output = [data](const TypeArgs& a) { return data(Grid::frame(1, a.params[Divide].u)); };
   Implementation w;
   w.id = "clouds.read";

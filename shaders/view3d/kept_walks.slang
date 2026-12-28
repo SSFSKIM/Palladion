@@ -263,7 +263,7 @@ void csRead(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     }
     const uint own = g.cells[uint(cell.y) * h->cells.x + uint(cell.x)];
     const float2 q = float2(texel) * h->scale + h->first;
-    Found found[2];
+    Found found[2] = {};
     [loop] for (uint k = 0u; k < h->moments; ++k) {
         found[k] = find(h->moment[k], k, q, asfloat(near));
         // Where the nearest is not on this line after all, what lies behind it is: found from its own distance, as from the nearer one the
@@ -291,7 +291,7 @@ void csRead(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     float4 grown = float4(0);
     if (apart > kApart) {
         const float split = sqrt(first * second);
-        float2 places[2][2];
+        float2 places[2][2] = {};
         float4 light[2] = {float4(0), float4(0)};
         float much[2][2] = {{0.0, 0.0}, {0.0, 0.0}}, all_[2] = {0.0, 0.0};
         float4 left = float4(0);

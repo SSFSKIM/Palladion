@@ -843,7 +843,9 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
     for (U n = 0; n < all_of->size() && !(*all_of)[n].drawn(); ++n) {
       std::vector<Input> walks, fars;
       for (const Moment& m : moments) walks.push_back(Input::of(m.walks[n])), fars.push_back(Input::of(m.fars[n]));
-      out.push_back(b.add(kBodiesRead, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32((*all_of)[n].step), Value::u32(n), Value::u32((*all_of)[n].divide), Value::of(d.walked->hash)}, {walks, fars}));
+      // Which steps share it follows from all the light of the frame, which these hashes don't have.
+      const BodyArea& a = (*all_of)[n];
+      out.push_back(b.add(kBodiesRead, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(a.step), Value::u32(n), Value::u32(a.divide), Value::of(d.walked->hash), Value::u32(a.shared), Value::u32(widened_by(a))}, {walks, fars}));
     }
     return out;
   }

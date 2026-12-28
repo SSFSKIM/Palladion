@@ -6,6 +6,7 @@
 //   engine.bodies.far    of that, how far away what a line of sight sees lies
 //   engine.bodies.read   a step's picture from one or two of them, of the same form as a walk of its own (kBodiesForm)
 #pragma once
+#include <bit>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -13,6 +14,7 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/description.h"
 
@@ -27,6 +29,8 @@ struct KeptWalks {
   /// What add_bodies made for a moment, by its place in scene::Walked::at: these nodes' data is that moment's frame.
   std::vector<std::pair<graph::NodeRef, std::uint32_t>> nodes;
 };
+/// How much wider than the view the picture is that a step's lines of sight are read into, for others that read it too: what a node says of it.
+inline std::uint32_t widened_by(const BodyArea& a) { return std::bit_cast<std::uint32_t>(float(a.wide)); }
 /// Such a moment's frame, `at`: one of the scene::Walked of what `view` shows, by which its nodes are made.
 std::shared_ptr<const regions::FrameContext> moment_context(std::shared_ptr<const scene::FrameDescription> at, const schema::PresetSettingsT&, const regions::ResourceFn&, const FrameData& view);
 void register_kept_walks(graph::Registry&);  // register_bodies' part

@@ -669,6 +669,12 @@ TEST(AirGpu, ACloudIsReadFromOtherMoments) {
       }
     EXPECT_LE(rms, bound);
     EXPECT_LE(most, top);
+    s.air.clear();  // and there is something to read
+    std::vector<std::uint8_t> bare;
+    ASSERT_NO_FATAL_FAILURE(draw(at(open ? -1 : 3), {.width = s.width, .height = s.height, .steps = open ? s.steps : 1}, bare));
+    std::size_t shown = 0;
+    for (std::size_t i = 0; i < bare.size(); ++i) shown += std::abs(int(bare[i]) - int(theirs[i])) > 2;
+    EXPECT_GT(shown, bare.size() / 200);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

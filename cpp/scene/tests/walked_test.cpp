@@ -19,8 +19,8 @@ struct Sky : Rows {
   Spans span{*this, {}};
   std::uint32_t eye, table;
   std::array<std::uint32_t, 2> clouds{};
-  explicit Sky(double far = 1000) {
-    eye = camera();
+  explicit Sky(double far = 1000, S::Projection projection = S::Projection::Perspective) {
+    eye = camera(0, projection);
     base(eye, P::Rotation, constant({std::sqrt(.5), 0, 0, std::sqrt(.5)}));
     table = this->Rows::table(4);
     std::vector<float> place, radius;
@@ -174,6 +174,75 @@ TEST(SceneWalked, AFlashBetweenTwoMomentsIsTheFramesOwn) {
   ASSERT_TRUE(a.scene);
   EXPECT_FALSE(described(a.scene, 11)->walked);
   EXPECT_TRUE(described(a.scene, 20)->walked);
+}
+
+TEST(SceneWalked, WhatIsOutOfSightAndPartsMayStandBeforeTheRest) {
+  Sky s(100);
+  s.tween(s.clouds[0], P::Translation, s.span(0, 32), constant({-70, 60, 0}), constant({-390, 60, 0}));  // it leaves the picture early
+  const auto a = s.open(32);
+  ASSERT_TRUE(a.scene);
+  EXPECT_FALSE(described(a.scene, 1)->walked) << "a moment that sees both has them in one walk";
+}
+
+// Clouds that show by different shares are walks of their own, which go their own ways.
+TEST(SceneWalked, EachWalkIsSeenByAMoment) {
+  const auto moments = [](double metres_a_frame) {
+    Sky s(1000, S::Projection::Orthographic);
+    s.base(s.eye, P::OrthoHeight, constant({100}));
+    s.base(s.clouds[1], P::Opacity, constant({.5}));
+    s.tween(s.eye, P::Translation, s.span(0, 48), constant({0, 0, 0}), constant({.48, 0, 0}));
+    s.tween(s.clouds[1], P::Translation, s.span(0, 48), constant({-24 * metres_a_frame, 1000, 0}), constant({24 * metres_a_frame, 1000, 0}));
+    const auto a = s.open(48);
+    const auto d = a.scene ? described(a.scene, 24) : nullptr;
+    return d && d->walked ? d->walked->at.size() : 0;
+  };
+  EXPECT_EQ(moments(.05), 2u);
+  EXPECT_EQ(moments(150), 0u) << "it is before neither the one moment's camera nor the other's";
+}
+
+/// A scene's frame as its shutter's steps see it, and what walked_of says of it with `change` made to it.
+template <class F>
+std::shared_ptr<const Walked> walked_with(const std::shared_ptr<const OpenedScene>& o, std::int64_t frame, std::uint32_t steps, F&& change) {
+  auto d = std::make_shared<FrameDescription>(*without_walked(described(o, frame, {steps, 360})));
+  auto s = std::make_shared<Scene3>(*d->scene3);
+  change(*s), d->scene3 = std::move(s);
+  std::vector<double> times;
+  for (std::uint32_t k = 0; k < steps; ++k) times.push_back(double(frame) + (k + .5) / steps);
+  return detail::walked_of(*d, frame, 32, times, [&](std::int64_t k) { return detail::only_clouds(*described(o, k)); });
+}
+void flashes(Scene3& s, std::size_t steps, std::size_t at) {
+  auto& v = s.lamps.at(0).value;
+  v.values.resize(1), v.values.push_back(v.values[0]), v.values[1].strength *= 40, v.steps.assign(steps, 0), v.steps[at] = 1;
+}
+
+TEST(SceneWalked, AFlashWithinTheShutterIsTheFramesOwn) {
+  Sky s;
+  const auto sun = s.light(0, S::LightKind::Directional);
+  s.base(sun, P::Illuminance, constant({1000}));
+  s.tween(s.eye, P::Translation, s.span(0, 32), constant({0, 0, 0}), constant({3.2, 0, 0}));
+  const auto a = s.open(32);
+  ASSERT_TRUE(a.scene);
+  const auto calm = walked_with(a.scene, 12, 8, [](Scene3&) {});
+  ASSERT_TRUE(calm);
+  EXPECT_EQ(calm->on.size(), 8u);
+  EXPECT_FALSE(walked_with(a.scene, 12, 8, [](Scene3& x) { flashes(x, 8, 4); }));
+}
+
+TEST(SceneWalked, ALampIsAsNearAsItWasAndTurnedAlike) {
+  const auto moments = [](auto&& of_lamp) {
+    Sky s;
+    const auto lamp = s.light(0, S::LightKind::Ball);
+    s.base(lamp, P::Power, constant({1e6})), s.base(lamp, P::LampRadius, constant({.5})), s.base(lamp, P::ConeAngle, constant({1}));
+    s.base(lamp, P::Rotation, constant({std::sqrt(.5), std::sqrt(.5), 0, 0})), s.base(lamp, P::Translation, constant({0, 900, 0}));
+    s.tween(s.eye, P::Translation, s.span(0, 32), constant({0, 0, 0}), constant({3.2, 0, 0}));
+    of_lamp(s, lamp);
+    const auto a = s.open(32);
+    const auto d = a.scene ? described(a.scene, 12) : nullptr;
+    return d && d->walked ? d->walked->at.size() : 0;
+  };
+  EXPECT_EQ(moments([](Sky&, std::uint32_t) {}), 2u);
+  EXPECT_EQ(moments([](Sky& s, std::uint32_t lamp) { s.tween(lamp, P::Translation, s.span(0, 32), constant({0, 700, 0}), constant({0, 980, 0})); }), 0u) << "it comes nearer";
+  EXPECT_EQ(moments([](Sky& s, std::uint32_t lamp) { s.tween(lamp, P::Rotation, s.span(0, 32), constant({std::sqrt(.5), std::sqrt(.5), 0, 0}), constant({std::sqrt(.5), 0, std::sqrt(.5), 0})); }), 0u) << "it turns";
 }
 
 }  // namespace

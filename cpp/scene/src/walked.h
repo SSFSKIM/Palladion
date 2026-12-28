@@ -36,7 +36,7 @@ struct WalkRules {
   double beside = 7e-4;     // of the picture's height: how far what goes another way than the rest may lie from where it is read
   double rim = .012;        // likewise: how far past the picture's edges a walk of a moment surely sees (view3d's walk_margin)
   double uneven = .01;      // of all the light there is
-  double sun = 3;           // degrees that a sun may go from one moment to the next
+  double sun = 3;           // degrees that a sun, or another lamp as the nearest of a cloud sees it, may go from one moment to the next
 };
 
 /// A frame that has only what a walk through its clouds follows from: the view, the clouds and what lights them.

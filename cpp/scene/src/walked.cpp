@@ -21,6 +21,7 @@ double dot(const D3& a, const D3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] *
 D3 cross(const D3& a, const D3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 double length(const D3& a) { return std::sqrt(dot(a, a)); }
 constexpr double kInfinity = std::numeric_limits<double>::infinity(), kDegree = std::numbers::pi / 180;
+double degrees(const D3& u, const D3& v) { return std::acos(std::clamp(dot(u, v) / std::max(length(u) * length(v), 1e-300), -1., 1.)) / kDegree; }
 
 /// x column[0] + y column[1] + z column[2] + at.
 struct Map {
@@ -87,6 +88,8 @@ struct Extent {
   D3 lo{kInfinity, kInfinity, kInfinity}, hi{-kInfinity, -kInfinity, -kInfinity};
   D3 corner(int k) const { return {k & 1 ? hi[0] : lo[0], k & 2 ? hi[1] : lo[1], k & 4 ? hi[2] : lo[2]}; }
 };
+/// The nearest that there may be of something to a place.
+D3 nearest(const Extent& e, const D3& p) { return {std::clamp(p[0], e.lo[0], e.hi[0]), std::clamp(p[1], e.lo[1], e.hi[1]), std::clamp(p[2], e.lo[2], e.hi[2])}; }
 /// What there may be of a cloud for a ball's sake, which ends where the cloud does below.
 Extent extent_of(const Cloud& c, const Cloud::Ball& b) {
   const auto [wide, high] = c.reach(b);
@@ -116,23 +119,31 @@ struct Clouds {
   }
 };
 
+/// What is walked together: by its light, and by how much of it shows.
+using Group = std::pair<schema::RadiometricDomain, float>;
+Group group_of(const Density& d) { return {d.domain, d.shape[1]}; }
+
 /// Whether these are the same clouds, walked together in the same groups: those of one domain that show as much as each other.
 bool alike(const Clouds& a, const Clouds& b) {
   if (a.all.size() != b.all.size()) return false;
-  std::map<std::pair<schema::RadiometricDomain, float>, float> there, back;
+  std::map<Group, float> there, back;
   for (std::size_t k = 0; k < a.all.size(); ++k) {
     const Density &x = *a.all[k], &y = *b.all[k];
     if (x.entity != y.entity || x.cloud->hash != y.cloud->hash || x.domain != y.domain || x.lit != y.lit || x.lamps != y.lamps || x.shape[0] != y.shape[0] || x.covers != y.covers) return false;
-    if (there.try_emplace({x.domain, x.shape[1]}, y.shape[1]).first->second != y.shape[1] || back.try_emplace({x.domain, y.shape[1]}, x.shape[1]).first->second != x.shape[1]) return false;
+    if (there.try_emplace(group_of(x), y.shape[1]).first->second != y.shape[1] || back.try_emplace({x.domain, y.shape[1]}, x.shape[1]).first->second != x.shape[1]) return false;
   }
   return true;
 }
 
-/// How near what a step sees of each cloud comes to its eye, infinity if it sees none of it; and of all of them, how near and how far it is.
+/// How near what a step sees of each cloud comes to its eye, infinity if it sees none of it; and of each group that it sees something of, how
+/// near and how far that is.
 struct InSight {
+  struct Between {
+    double near = kInfinity, far = 0;
+  };
   std::optional<Eye> eye;
   std::vector<double> nearest;
-  double near = kInfinity, far = 0;
+  std::map<Group, Between> groups;
 };
 InSight in_sight(const FrameDescription& d, const Clouds& own, std::size_t step) {
   constexpr double kBeside = 1.1;  // of the picture
@@ -154,6 +165,7 @@ InSight in_sight(const FrameDescription& d, const Clouds& own, std::size_t step)
     if (!in) continue;
     const D3 at = (*in)(e.at);
     const double wide = std::max({length(m.column[0]), length(m.column[1]), length(m.column[2])});
+    double far = 0;
     for (const Cloud::Ball& b : c.balls) {
       const auto [level, up] = c.reach(b);
       const double reach = wide * std::max(level, up);
@@ -164,19 +176,31 @@ InSight in_sight(const FrameDescription& d, const Clouds& own, std::size_t step)
       for (std::size_t j = 0; j < 4; ++j) beside = beside || dot(sides[j], to) - off[j] > reach;
       if (beside) continue;
       const Extent x = extent_of(c, b);
-      const D3 nearest{std::clamp(at[0], x.lo[0], x.hi[0]), std::clamp(at[1], x.lo[1], x.hi[1]), std::clamp(at[2], x.lo[2], x.hi[2])};
-      out.nearest[k] = std::min(out.nearest[k], length(m.turned(nearest - at))), out.far = std::max(out.far, s + reach);
+      out.nearest[k] = std::min(out.nearest[k], length(m.turned(nearest(x, at) - at))), far = std::max(far, s + reach);
     }
-    out.near = std::min(out.near, out.nearest[k]);
+    if (out.nearest[k] == kInfinity) continue;
+    auto& group = out.groups[group_of(*own.all[k])];
+    group.near = std::min(group.near, out.nearest[k]), group.far = std::max(group.far, far);
+  }
+  return out;
+}
+/// Of a step between two others: what either of them sees, from where its own eye is.
+InSight between(const FrameDescription& d, std::size_t step, const InSight& a, const InSight& b) {
+  InSight out = a;
+  out.eye = eye_of(d, step);
+  for (std::size_t k = 0; k < out.nearest.size(); ++k) out.nearest[k] = std::min(out.nearest[k], b.nearest[k]);
+  for (const auto& [group, range] : b.groups) {
+    auto& to = out.groups[group];
+    to.near = std::min(to.near, range.near), to.far = std::max(to.far, range.far);
   }
   return out;
 }
 
-/// How far a frame's step is from a moment, of as far as it may be: up to 1. And which places along the picture's edges the moment's walk
-/// sees, sixteen as near as anything in sight comes and sixteen as far as it goes.
+/// How far a frame's step is from a moment, of as far as it may be: up to 1. And of each group in sight, which places along the picture's edges
+/// the moment's walk sees, sixteen as near as anything of it comes and sixteen as far as it goes.
 struct Apart {
   double by = 0;
-  std::array<bool, 32> sees{};
+  std::map<Group, std::array<bool, 32>> sees;
 };
 Apart apart(const Clouds& own, const InSight& seen, std::size_t step, const FrameDescription& key, const Clouds& others, const WalkRules& r) {
   Apart out;
@@ -184,38 +208,38 @@ Apart apart(const Clouds& own, const InSight& seen, std::size_t step, const Fram
   const Apart never{kInfinity, {}};
   if (!a || !b || a->perspective != b->perspective || !(a->half > 0) || !(b->half > 0)) return never;
   out.by = std::fabs(std::log(a->half / b->half)) / std::log(r.lens);
-  std::map<std::pair<schema::RadiometricDomain, float>, Map> ways;  // of each group's first cloud, which the walk is read by
-  std::optional<Map> back;
+  std::map<Group, Map> ways;  // of each group's first cloud, which the walk is read by
   for (std::size_t k = 0; k < own.all.size(); ++k) {
     const Density &x = *own.all[k], &y = *others.all[k];
+    if (!seen.groups.contains(group_of(x))) continue;
     const Map now = map_of(at_step(x.pose, step)), then = map_of(at_step(y.pose, 0));
     const auto in = inverse(now), out_of = inverse(then);
     if (!in || !out_of) return never;
     const Map way = after(then, *in);  // of what is there now, to where it is then
-    const auto [group, alone] = ways.try_emplace({x.domain, x.shape[1]}, way);
+    // One that is out of sight now may stand before another in the moment's picture.
     const double distance = seen.nearest[k];
+    if (const auto [group, alone] = ways.try_emplace(group_of(x), way); !alone)
+      for (int c = 0; c < 8; ++c) {
+        const D3 p = now(own.extents[k]->corner(c));
+        const double w = a->perspective ? std::max(length(p - a->at), distance < kInfinity ? distance : 1e-6) : 1;
+        out.by = std::max(out.by, length(way(p) - group->second(p)) / (2 * a->half * w * r.beside));
+      }
     if (distance == kInfinity) continue;
     const D3 there = after(now, *out_of)(b->at);  // where the moment's eye is for the cloud as it stands now
     if (a->perspective) out.by = std::max(out.by, distance > 0 ? length(there - a->at) / (distance * r.way) : kInfinity);
     // How it is turned toward the two: the clouds' own turn counts as the camera's.
     const D3 looks = way.turned(a->ahead), rises = way.turned(a->up);
-    const auto angle = [](const D3& u, const D3& v) { return std::acos(std::clamp(dot(u, v) / std::max(length(u) * length(v), 1e-300), -1., 1.)) / kDegree; };
-    out.by = std::max(out.by, std::max(angle(looks, b->ahead), angle(rises, b->up)) / r.turn);
-    if (!alone)
-      for (int c = 0; c < 8; ++c) {
-        const D3 p = now(own.extents[k]->corner(c));
-        const double w = a->perspective ? std::max(length(p - a->at), distance) : 1;
-        out.by = std::max(out.by, length(way(p) - group->second(p)) / (2 * a->half * w * r.beside));
-      }
-    if (!back) back = way;
+    out.by = std::max(out.by, std::max(degrees(looks, b->ahead), degrees(rises, b->up)) / r.turn);
   }
-  if (!back) return out;  // nothing is in sight, and a walk of its own costs nothing
-  for (std::size_t n = 0; n < out.sees.size(); ++n) {
-    const std::size_t e = n % 16;
-    const double t = double(e % 4) / 4, x = e < 4 ? -1 + 2 * t : e < 8 ? 1 : e < 12 ? 1 - 2 * t : -1, y = e < 4 ? -1 : e < 8 ? -1 + 2 * t : e < 12 ? 1 : 1 - 2 * t;
-    const double deep = a->perspective ? 1 / length(a->place(x, y, 1) - a->at) : 1;  // how far along the view something at the distance 1 is there
-    const D3 q = b->shows((*back)(a->place(x, y, std::max(n < 16 ? seen.near * deep : seen.far, 1e-6))));
-    out.sees[n] = q[2] > 0 && std::fabs(q[0]) <= 1 + 2 * r.rim / b->wide && std::fabs(q[1]) <= 1 + 2 * r.rim;
+  for (const auto& [group, range] : seen.groups) {
+    auto& sees = out.sees[group];
+    for (std::size_t n = 0; n < sees.size(); ++n) {
+      const std::size_t e = n % 16;
+      const double t = double(e % 4) / 4, x = e < 4 ? -1 + 2 * t : e < 8 ? 1 : e < 12 ? 1 - 2 * t : -1, y = e < 4 ? -1 : e < 8 ? -1 + 2 * t : e < 12 ? 1 : 1 - 2 * t;
+      const double deep = a->perspective ? 1 / length(a->place(x, y, 1) - a->at) : 1;  // how far along the view something at the distance 1 is there
+      const D3 q = b->shows(ways.at(group)(a->place(x, y, std::max(n < 16 ? range.near * deep : range.far, 1e-6))));
+      sees[n] = q[2] > 0 && std::fabs(q[0]) <= 1 + 2 * r.rim / b->wide && std::fabs(q[1]) <= 1 + 2 * r.rim;
+    }
   }
   return out;
 }
@@ -225,6 +249,9 @@ struct Numbers {
   std::vector<double> all;
   std::size_t lights = 0;  // the first so many; and then five of each cloud, how thick, how much of it shows, and its colour
 };
+template <class V>
+D3 in(const V& v) { return {double(v[0]), double(v[1]), double(v[2])}; }
+D3 stands_at(const Scene3& s, const Lamp& l, const LampValue& v) { return in(lamp_place(s, l.kind == schema::LightKind::Ball ? v.at.data() : v.place.data() + 12)); }
 Numbers numbers_of(const Scene3& s, const Clouds& c, std::size_t step) {
   Numbers out;
   std::uint64_t lamps = 0;
@@ -237,16 +264,28 @@ Numbers numbers_of(const Scene3& s, const Clouds& c, std::size_t step) {
       if (!(lamps >> k & 1)) continue;
       const Lamp& l = s.lamps[k];
       const LampValue& v = l.value.at(step);
-      double much = 0;
-      for (std::size_t j = 0; j < 3; ++j) out.all.push_back(double(v.color[j]) * v.strength), much = std::max(much, std::fabs(out.all.back()));
-      D3 way{v.direction[0], v.direction[1], v.direction[2]};
-      if (l.kind != schema::LightKind::Directional) {  // where it stands, for the first of them, in how far that is
-        const Vec3d at = lamp_place(s, l.kind == schema::LightKind::Ball ? v.at.data() : v.place.data() + 12);
-        const Vec3d& stands = at_step(c.all.front()->pose, c.all.front()->pose.size() == 1 ? 0 : step).at;
-        way = D3{at[0] - stands[0], at[1] - stands[1], at[2] - stands[2]};
-        way = 1 / std::max(length(way), 1e-9) * way;
+      D3 way = in(v.direction), axis{};
+      double by = 1;
+      if (l.kind != schema::LightKind::Directional) {  // how much of it comes to the nearest that it lights, from where, and how it is turned
+        const D3 stands = stands_at(s, l, v);
+        D3 off{kInfinity, 0, 0};
+        for (std::size_t n = 0; n < c.all.size(); ++n) {
+          if (!c.all[n]->lit || !(c.all[n]->lamps >> k & 1)) continue;
+          const Map m = map_of(at_step(c.all[n]->pose, step));
+          if (const auto back = inverse(m)) {
+            const D3 p = (*back)(stands), to = m.turned(p - nearest(*c.extents[n], p));
+            if (length(to) < length(off)) off = to;
+          }
+        }
+        if (off[0] == kInfinity) off = {1, 0, 0}, by = 0;  // all of them are flat
+        const bool ball = l.kind == schema::LightKind::Ball;
+        const double far = std::max(length(off), 1e-3), size = ball ? v.radius : std::hypot(l.width, l.height);
+        axis = ball ? (1 + v.angle + v.softness) * way : D3{v.place[8], v.place[9], v.place[10]};
+        way = 1 / far * off, by /= far * far + size * size;
       }
-      for (std::size_t j = 0; j < 3; ++j) out.all.push_back(much * way[j]);
+      double much = 0;
+      for (std::size_t j = 0; j < 3; ++j) out.all.push_back(by * v.color[j] * v.strength), much = std::max(much, std::fabs(out.all.back()));
+      for (const D3& u : {way, axis}) for (const double x : u) out.all.push_back(much * x);
     }
   }
   out.lights = out.all.size();
@@ -267,15 +306,35 @@ bool evenly(const Numbers& now, const Numbers& a, const Numbers& b, double on, c
   }
   return true;
 }
-/// Whether no sun goes farther than it may.
-bool suns_near(const Scene3& a, const Scene3& b, const WalkRules& r) {
+/// Whether no lamp goes farther about any of the clouds that it lights than it may, as the cloud sees it: a sun by its way, what stands somewhere by
+/// the angle between its ways from the nearest of the cloud, and by how it is turned. One that changes its size or its cone does.
+bool lamps_near(const Scene3& a, const Clouds& x, const Scene3& b, const Clouds& y, const WalkRules& r) {
   if (a.lamps.size() != b.lamps.size()) return false;
-  for (std::size_t k = 0; k < a.lamps.size(); ++k) {
-    if (a.lamps[k].kind != b.lamps[k].kind) return false;
-    if (a.lamps[k].kind != schema::LightKind::Directional) continue;
-    const auto &u = a.lamps[k].value.at(0).direction, &v = b.lamps[k].value.at(0).direction;
-    const D3 x{u[0], u[1], u[2]}, y{v[0], v[1], v[2]};
-    if (length(x) > 0 && length(y) > 0 && dot(x, y) < std::cos(r.sun * kDegree) * length(x) * length(y)) return false;
+  const double most = std::sin(r.sun * kDegree);
+  for (std::size_t n = 0; n < a.lamps.size(); ++n) {
+    const Lamp &p = a.lamps[n], &q = b.lamps[n];
+    if (p.kind != q.kind) return false;
+    const LampValue &u = p.value.at(0), &v = q.value.at(0);
+    const bool sun = p.kind == schema::LightKind::Directional, ball = p.kind == schema::LightKind::Ball;
+    bool asked = false;
+    for (std::size_t k = 0; k < x.all.size(); ++k) {
+      if (!x.all[k]->lit || !(x.all[k]->lamps >> n & 1)) continue;
+      if (!asked && !sun && (ball ? u.radius != v.radius || u.angle != v.angle || u.softness != v.softness : p.width != q.width || p.height != q.height || p.two_sided != q.two_sided)) return false;
+      asked = true;
+      const auto now = inverse(map_of(at_step(x.all[k]->pose, 0))), then = inverse(map_of(at_step(y.all[k]->pose, 0)));
+      if (!now || !then) return false;
+      const auto turned = [&](const D3& one, const D3& other) {
+        const D3 f = now->turned(one), t = then->turned(other);
+        return length(f - t) > most * std::max(length(f), length(t));
+      };
+      if ((sun || ball) && turned(in(u.direction), in(v.direction))) return false;
+      if (sun) continue;
+      for (std::size_t c = 0; !ball && c < 12; c += 4)
+        if (turned({u.place[c], u.place[c + 1], u.place[c + 2]}, {v.place[c], v.place[c + 1], v.place[c + 2]})) return false;
+      const D3 from = (*now)(stands_at(a, p, u)), to = (*then)(stands_at(b, q, v));
+      const Extent& e = *x.extents[k];
+      if (length(from - to) > most * length(from - nearest(e, from)) + 1e-4 * length(e.hi - e.lo)) return false;  // which is about what a place is rounded by
+    }
   }
   return true;
 }
@@ -297,16 +356,24 @@ std::shared_ptr<const Walked> walked_of(const FrameDescription& d, std::int64_t 
                                         const std::function<std::shared_ptr<const FrameDescription>(std::int64_t)>& at, const WalkRules& r) {
   const Clouds own(*d.scene3);
   if (own.all.empty() || times.empty()) return nullptr;
-  const std::size_t steps = std::max({d.view->steps.size(), std::ranges::max(own.all, {}, [](const Density* c) { return c->pose.size(); })->pose.size(), std::size_t(1)});
-  if (steps != 1 && steps != times.size()) return nullptr;  // described at other instants than its shutter's
+  // Of how many steps the camera and the clouds have a place of their own, and of how many those or the light.
+  const std::size_t places = std::max(d.view->steps.size(), std::ranges::max(own.all, {}, [](const Density* c) { return c->pose.size(); })->pose.size());
+  const std::size_t lights = light_steps(*d.scene3).value_or(1), steps = std::max(places, lights);
+  if (steps != 1 && (steps != times.size() || (places != 1 && places != steps) || (lights != 1 && lights != steps))) return nullptr;  // described at other instants than its shutter's
   const auto rests = [&](const FrameDescription& k) {
     return steps == 1 && k.view->hash == d.view->hash && clouds_hash(*k.scene3) == clouds_hash(*d.scene3) && clouds_light_hash(*k.scene3, 0) == clouds_light_hash(*d.scene3, 0) &&
            d.scene3->lamps.size() == k.scene3->lamps.size();
   };
-  const std::vector<std::size_t> ends = steps == 1 ? std::vector<std::size_t>{0} : std::vector<std::size_t>{0, steps - 1};
-  const Numbers now[2] = {numbers_of(*d.scene3, own, ends.front()), numbers_of(*d.scene3, own, ends.back())};
-  std::vector<InSight> seen;
-  for (const std::size_t step : ends) seen.push_back(in_sight(d, own, step));
+  std::vector<Numbers> now;
+  for (std::size_t k = 0; k < steps; ++k) now.push_back(numbers_of(*d.scene3, own, k));
+  std::vector<InSight> seen;  // of each step that has a place of its own
+  seen.push_back(in_sight(d, own, 0));
+  if (places > 1) {
+    const InSight last = in_sight(d, own, places - 1);
+    for (std::size_t k = 1; k + 1 < places; ++k) seen.push_back(between(d, k, seen.front(), last));
+    seen.push_back(last);
+  }
+  if (std::ranges::all_of(seen, [](const InSight& e) { return e.groups.empty(); })) return nullptr;  // a walk through nothing costs nothing
   for (std::int64_t apart_by = r.apart; apart_by >= r.least; apart_by /= 2) {
     // The middles of the frames `apart_by` k, from the last at or before the frame's opening on.
     const std::int64_t before = frame > 0 ? (frame - 1) / apart_by * apart_by : -1, last = std::max<std::int64_t>(frames - 1, 0);
@@ -324,25 +391,24 @@ std::shared_ptr<const Walked> walked_of(const FrameDescription& d, std::int64_t 
     }
     // Those that it can be read from.
     double most = 0;
-    std::array<bool, 32> sees{};
-    std::vector<std::vector<Apart>> how;
+    std::vector<std::map<Group, std::array<bool, 32>>> sees(seen.size());  // from any of them
     for (std::size_t k = 0; k < out.at.size(); ++k) {
       if (!alike(own, clouds[k])) return nullptr;
-      how.emplace_back();
-      for (std::size_t e = 0; e < ends.size(); ++e) how.back().push_back(apart(own, seen[e], ends[e], *out.at[k], clouds[k], r)), most = std::max(most, how.back().back().by);
+      for (std::size_t e = 0; e < seen.size(); ++e) {
+        const Apart how = apart(own, seen[e], e, *out.at[k], clouds[k], r);
+        most = std::max(most, how.by);
+        for (const auto& [group, there] : how.sees)
+          for (std::size_t n = 0; n < there.size(); ++n) sees[e][group][n] |= there[n];
+      }
     }
-    bool good = most <= 1 && (out.at.size() < 2 || suns_near(*out.at[0]->scene3, *out.at[1]->scene3, r));
-    for (std::size_t e = 0; good && e < ends.size(); ++e) {
-      sees.fill(false);
-      for (const auto& h : how)
-        for (std::size_t n = 0; n < sees.size(); ++n) sees[n] = sees[n] || h[e].sees[n];
-      good = std::ranges::all_of(sees, [](bool x) { return x; });
-    }
+    bool good = most <= 1 && (out.at.size() < 2 || lamps_near(*out.at[0]->scene3, clouds[0], *out.at[1]->scene3, clouds[1], r));
+    for (const auto& step : sees)
+      for (const auto& [group, there] : step) good = good && std::ranges::all_of(there, [](bool x) { return x; });
     if (good) {
       for (const double t : times)
         out.on.push_back(out.at.size() < 2 ? 0.f : float(std::clamp((t - (double(which[0]) + .5)) / double(which[1] - which[0]), 0., 1.)));
       const Numbers a = numbers_of(*out.at.front()->scene3, clouds.front(), 0), b = numbers_of(*out.at.back()->scene3, clouds.back(), 0);
-      for (std::size_t e = 0; good && e < ends.size(); ++e) good = evenly(now[e], a, b, out.on[steps == 1 ? 0 : ends[e]], r);
+      for (std::size_t e = 0; good && e < steps; ++e) good = evenly(now[e], a, b, out.on[e], r);
     }
     if (good) {
       if (steps == 1) out.on.resize(1);
