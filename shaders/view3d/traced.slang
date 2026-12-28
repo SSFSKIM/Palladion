@@ -289,25 +289,25 @@ struct Offered {
         else pick = (pick - share) / (1.0 - share);
     }
     // All that a lamp could send, times `by`.
-    [mutating] void lampOf(Ways ways, Lamp l, uint which, float3 at, float2 place, float lobe, float by) {
+    [mutating] void lampOf(Ways ways, Lamp l, uint which, float3 at, float2 place, float lobe, float by, uint count) {
         if (l.kind == kLampDirectional) {
             const LampWay way = lampWay(l, at, place);
             offer(sendsAlong(ways, way.way).of(l) * way.radiance * by, which, way);
             return;
         }
-        for (uint k = 0u; k < kOffers; ++k) {
-            const float2 of = frac(place + float2(k, 5u * k % kOffers) / float(kOffers));  // Fibonacci's lattice
+        for (uint k = 0u; k < count; ++k) {
+            const float2 of = frac(place + float2(k, 5u * k % count) / float(count));  // Fibonacci's lattice
             const LampWay way = lampWay(l, at, of);
             const Sends sends = sendsAlong(ways, way.way);
-            if (sends.density > 0.0) offer(sends.of(l) * way.radiance * (by / (float(kOffers) * (way.density + sends.density))), which, way);
+            if (sends.density > 0.0) offer(sends.of(l) * way.radiance * (by / (float(count) * (way.density + sends.density))), which, way);
         }
-        for (uint k = 0u; k < kOffers; ++k) {
-            const float2 of = frac(place.yx + float2(k, 5u * k % kOffers) / float(kOffers));
+        for (uint k = 0u; k < count; ++k) {
+            const float2 of = frac(place.yx + float2(k, 5u * k % count) / float(count));
             float3 along;
             LampWay way;
-            if (!taken(ways, float3(of, (float(k * 3u % kOffers) + lobe) / float(kOffers)), along) || !lampAlong(l, at, along, way)) continue;
+            if (!taken(ways, float3(of, (float(k * 3u % count) + lobe) / float(count)), along) || !lampAlong(l, at, along, way)) continue;
             const Sends sends = sendsAlong(ways, along);
-            if (sends.density > 0.0) offer(sends.of(l) * way.radiance * (by / (float(kOffers) * (way.density + sends.density))), which, way);
+            if (sends.density > 0.0) offer(sends.of(l) * way.radiance * (by / (float(count) * (way.density + sends.density))), which, way);
         }
     }
 };
@@ -476,7 +476,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     const float2 of = w.path.numbers.pair(at), chance = w.path.numbers.pair(at + 1u);
 
     Offered o = {};
-    if (f->lamps != 0u) {
+    if (f->lamps != 0u && (f->has & 32u) == 0u) {
         const float2 place = w.path.numbers.pair(at + 2u), picks = w.path.numbers.pair(at + 3u);
         const bool few = f->lamps <= kWeighed;
         uint which = 0u;
@@ -503,17 +503,18 @@ bool sendOn(inout Walk w, Hit h, Met m) {
             for (uint k = few ? 0u : which; k < (few ? f->lamps : which + 1u); ++k) {
                 if (k < 64u && !hasLamp(mine, k)) continue;
                 const Shape as = shapeFor(m.s, lobe, lamps[k], least, table);
-                o.lampOf(waysOf(as.s, as.lobe), lamps[k], k, m.from, place, chance.x, by);
+                o.lampOf(waysOf(as.s, as.lobe), lamps[k], k, m.from, place, chance.x, by, (f->has & (w.step == 0u ? 128u : 64u)) != 0u ? 2u : kOffers);
             }
     }
     // With nothing in the lamps' way.
     if (w.step == 0u && w.path.veiled == 0u && lightLuminance(m.s.emitted) + lightLuminance(o.light) * o.all > kGlint) w.found.marks |= kGlints;
     if (looks) return false;
     if (o.all > 0.0) {
-        const float3 light = o.light * (o.all * arriving(lamps[o.lamp], o.lamp, m, o.to, w.path));
+        const float3 light = o.light * (o.all * ((f->has & 256u) != 0u ? 1.0 : arriving(lamps[o.lamp], o.lamp, m, o.to, w.path)));
         w.found.light += w.part * light, sentOn += lightLuminance(light);
     }
 
+    if ((f->has & 16u) != 0u) { tell(w, sentOn); return false; }
     // And a way on, whose light is what things and the sky send: that of lamps is all counted above.
     tell(w, sentOn);
     // Whether it goes on at all, before a way is chosen: a way that is taken often because much light comes along it carries as much less, and

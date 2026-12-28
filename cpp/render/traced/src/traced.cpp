@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <map>
 #include <stdexcept>
 
@@ -314,7 +315,7 @@ void put(const CpuContext& c, const materials::Asked* asked) {
   Frame f{};
   f.lamps = view.view3d.lights;
   std::memcpy(&f.seed, n.params[kViewHash].hash.bytes.data(), sizeof f.seed);
-  f.has = (n.inputs[Casters].empty() ? 0 : 1) | (n.inputs[Veils].empty() ? 0 : 2) | (n.params[kShown].u ? 4 : 0);
+  f.has = (n.inputs[Casters].empty() ? 0 : 1) | (n.inputs[Veils].empty() ? 0 : 2) | (n.params[kShown].u ? 4 : 0) | (std::getenv("PALLADION_TRY") != nullptr ? U(std::atoi(std::getenv("PALLADION_TRY"))) & ~15u : 0u);
   std::ranges::copy(background_of(*d.view), f.background);
   f.cell = float(c.height) / 6;
 
