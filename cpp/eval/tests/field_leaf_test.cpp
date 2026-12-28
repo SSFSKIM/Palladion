@@ -2,6 +2,7 @@
 // places, against GridField's values.
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -79,6 +80,37 @@ struct Grids {
   }
 };
 
+TEST(FieldLeaf, LocalCornersAndUploadsAgreeToTheBit) {
+  const Grids grids(19, true);
+  ASSERT_FALSE(grids.all.empty());
+  for (const auto& r : grids.all) {
+    if (!r.field->curved(r.column)) continue;
+    const auto& f = *r.field;
+    const U k = f.rows().sampled(r.column) ? 2 : 0;
+    const auto read = [&](int i) {
+      std::array<Dual, 4> q{};
+      for (U a = 0; a < f.axes(); ++a) {
+        const auto& x = f.axis(a);
+        const double t = i == 0 ? 0 : i == 1 ? x.count - 1 : i == 2 ? -.625 : i == 3 ? x.count + .25 : i * .435;
+        q[a].v = x.first + x.step * t, q[a].d[a] = 1;
+      }
+      q[f.axes()].v = k * f.rows().seconds();
+      return r.value(q.data());
+    };
+    std::array<Dual, 10> sparse;
+    for (int i = 0; i < 10; ++i) sparse[i] = read(i);
+    ASSERT_FALSE(f.curve(r.column, k, GridField::Use::Cell));  // not a whole relief for ten places
+    const auto all = f.curve(r.column, k);
+    ASSERT_TRUE(all);
+    for (int i = 0; i < 10; ++i) {
+      const auto v = read(i);
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(sparse[i].v), std::bit_cast<std::uint64_t>(v.v));
+      for (U j = 0; j < f.axes(); ++j)
+        EXPECT_EQ(std::bit_cast<std::uint64_t>(sparse[i].d[j]), std::bit_cast<std::uint64_t>(v.d[j]));
+    }
+  }
+}
+
 TEST(FieldLeaf, BetweenTheSamples) {
   Package s;
   s.t().root = s.frames(60);
@@ -138,6 +170,8 @@ TEST(FieldLeaf, TheSamePatchAlongEveryAxis) {
       for (U x = 0; x < 6; ++x)
         a[x + y * 6 + z * 36] = b[z + x * 6 + y * 36] = double((x * y + z * z + x) % 13) + 4 * (x / 2);
   const U xyz = add({line, line, line}, a), zxy = add({line, line, line}, b);
+  const U orders = add({axis(3), axis(3), axis(2)}, {0, 0, 0, 0, 0, 0, 0, 1, 1,
+                                                     0, 0, 0, 0, 1, 2, 0, 2, 4});
   const auto built = build(s);
   ASSERT_TRUE(built);
   const auto& c = *built->container;
@@ -149,6 +183,9 @@ TEST(FieldLeaf, TheSamePatchAlongEveryAxis) {
     const Dual q[]{{x, {1, 0}}, {y, {0, 1}}, {z, {}}, {}};
     return f.value(q);
   };
+  // At (1,1,0) the six orders xyz, xzy, yxz, yzx, zxy, zyx give 1, 1, 1, 1, 3/4 and 0.
+  // Applying the last axis to the averaged pair instead fails: X of the averaged yz is 7/8, not 1/2.
+  EXPECT_DOUBLE_EQ(get(orders).field->curve(0, 0)->at(7, 4), 19. / 24);
   EXPECT_EQ(at(get(hold), 2.25).v, 1);
   EXPECT_EQ(at(get(hold), 2.25).d[0], 0);
   EXPECT_EQ(at(get(top), 2.5).v, 1.125);

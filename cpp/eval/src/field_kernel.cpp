@@ -21,7 +21,7 @@ constexpr double kMostPlace = 1e6;  // steps past an end: a whole number and its
 struct Reader {
   Builder& b;
   const GridField& f;
-  std::uint32_t first;  // of its textures, kFieldTextures' order
+  std::uint32_t first, main;  // of its textures and its values column
 
   /// A place in steps from the first sample of each axis, and a level of the copies: the size of its cells in samples.
   struct Place {
@@ -51,7 +51,9 @@ struct Reader {
   }
 
   /// Component `j` of texture `t` at the sample of whole numbers `at`.
-  E texel(std::uint32_t t, std::uint32_t j, const Place& p, const std::array<E, 3>& at) const {
+  E texel(std::uint32_t t, std::uint32_t j, const Place& p, const std::array<E, 3>& at,
+          std::optional<std::array<E, 2>>* coords = nullptr) const {
+    if (coords && *coords) return b.texel(4 * (first + t) + j, (**coords)[0], (**coords)[1]);
     const std::uint32_t x = f.axis(0).count, y = f.axes() > 1 ? f.axis(1).count : 1, z = f.axes() > 2 ? f.axis(2).count : 1;
     E u = at[0], v = f.axes() > 1 ? at[1] : n(0);
     constexpr std::uint32_t kMost = GridTexture::kMost;
@@ -69,6 +71,7 @@ struct Reader {
       const E along = p.after * (whole - 2 * whole / p.size), beside = p.after * double(x >= y ? y : x);
       u = u + (x >= y ? along : beside), v = v + (x >= y ? beside : along);
     }
+    if (coords) *coords = std::array{u, v};
     return b.texel(4 * (first + t) + j, u, v);
   }
   static E mixed(E x, E y, E w) { return x + (y - x) * w; }
@@ -79,6 +82,7 @@ struct Reader {
   E value(std::uint32_t t, std::uint32_t of, std::uint32_t j, const Place& p, bool lit) const {
     const std::uint32_t axes = f.axes();
     const bool curve = f.curved(of), folded = f.folded(of), smooth = lit && !folded;
+    t = t < 2 ? t * f.textures(main) : 2 * f.textures(main) + (t - 2) * f.textures(of);
     const bool whole = f.kind(of) == Kind::Whole, light = f.kind(of) == Kind::Light && f.width(of) == 4 && j < 3;
     std::array<std::array<E, 4>, 3> at;  // the samples before, at, after and past the cell's low end
     std::array<E, 3> w, end;
@@ -86,10 +90,11 @@ struct Reader {
       end[a] = last(p, a);
       E low = floor(whole ? p.q[a] + 0.5 : p.q[a]);
       // At an end that is held the slope is still that of the cell inside.
-      if (folded && !p.level && f.axis(a).past == schema::Spread::Pad && f.axis(a).count > 1) low = select(eq(p.q[a], end[a]), end[a] - 1.0, low);
+      if (((folded && !p.level) || (!curve && f.curved(main))) && f.axis(a).past == schema::Spread::Pad && f.axis(a).count > 1)
+        low = select(eq(p.q[a], end[a]), end[a] - 1.0, low);
       w[a] = p.q[a] - low;
       for (int k = 0; k < 4; ++k)
-        if (curve || smooth || k == 1 || k == 2) at[a][std::size_t(k)] = within(low + double(k - 1), end[a], a);
+        if ((!curve && smooth) || k == 1 || k == 2) at[a][std::size_t(k)] = within(low + double(k - 1), end[a], a);
     }
     const auto number = [&](const std::array<int, 3>& k) {
       std::array<E, 3> i;
@@ -99,22 +104,33 @@ struct Reader {
     };
     if (whole) return number({1, 1, 1});
     if (curve) {
-      // The tensor product needs all sixteen samples in 2D (including the mixed derivative). Each is fetched
-      // once. The graph differentiates the five cubics, with the same intermediates for the value and both slopes.
-      const auto mix = [&](std::uint32_t a, const std::array<E, 4>& v) {
-        const E d = v[2] - v[1];
-        E m = (v[2] - v[0]) * .5, next = (v[3] - v[1]) * .5;
-        const bool pad = f.axis(a).past == schema::Spread::Pad;
-        if (pad) {
-          m = select(eq(at[a][0], at[a][1]), d, m);
-          next = select(eq(at[a][2], at[a][3]), d, next);
+      // Each corner has the value and every derivative. Keep its texel coordinates common across
+      // components so codegen emits one fetch per four numbers, including for the normal.
+      std::array<E, 3> direction;
+      for (std::uint32_t a = 0; a < axes; ++a) {
+        direction[a] = f.axis(a).past == schema::Spread::Reflect ? select(lt(at[a][2], at[a][1]), n(-1), n(1)) : n(1);
+        if (f.axis(a).past == schema::Spread::Pad) {
+          // A held sample is read at f=0, with a tangent only at the actual endpoint.
+          w[a] = select(lt(p.q[a], n(0)), n(0), select(lt(end[a], p.q[a]), n(0), w[a]));
         }
-        const E r = SampleCurve<E>(v[1], v[2], m, next).value(w[a]);
-        if (!pad) return r;
-        const E edge = select(eq(p.q[a], end[a]), v[1] + w[a] * (v[1] - v[0]), v[1]);
-        return select(eq(at[a][1], at[a][2]), edge, r);
+      }
+      std::array<std::optional<std::array<E, 2>>, 8> coords{};
+      const auto sample = [&](const auto& k) {
+        std::array<E, 3> i;
+        std::uint32_t mask = 0, corner = 0;
+        for (std::uint32_t a = 0; a < axes; ++a) {
+          i[a] = at[a][1 + (k[a] >> 1)];
+          mask |= (k[a] & 1) << a, corner |= (k[a] >> 1) << a;
+        }
+        return texel(t + j * (axes == 3 ? 2 : 1) + (mask >> 2), mask & 3, p, i, &coords[corner]);
       };
-      return across_axes<E>(axes, [&](const auto& k) { return number({int(k[0]), int(k[1]), int(k[2])}); }, mix);
+      const auto mix = [&](std::uint32_t a, const std::array<E, 4>& v) {
+        const bool mirror = f.axis(a).past == schema::Spread::Reflect;
+        const E m = mirror ? v[1] * direction[a] : v[1], next = mirror ? v[3] * direction[a] : v[3];
+        const E r = SampleCurve<E>(v[0], v[2], m, next).value(w[a]);
+        return select(eq(w[a], n(0)), v[0] + w[a] * m, r);
+      };
+      return across_axes<E>(axes, sample, mix);
     }
     const auto cell = [&](const std::function<E(std::array<int, 3>)>& corner, bool still) {
       std::array<E, 8> r;
@@ -189,7 +205,9 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
     if (fresh) {
       KernelInfo::Field& x = fields.emplace_back();
       x.node = u.of.node, x.column = u.of.column, x.moment = at, x.first = textures, x.field = u.of.field;
-      x.textures = !moves ? 1 : f.flow() != kNone || f.rate(u.of.column) != kNone ? 4 : 2;
+      x.textures = f.textures(x.column) * (moves ? 2 : 1);
+      const auto beside = f.flow() != kNone ? f.flow() : f.rate(x.column);
+      if (moves && beside != kNone) x.textures += 2 * f.textures(beside);
       textures += x.textures;
       if (moves) x.share = std::uint32_t(shares.size()), shares.push_back(kShareLeaf | g->second);
     }
@@ -236,7 +254,7 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
     const KernelReading& of = use->second.of;
     const KernelInfo::Field& x = fields[use->second.field];
     const GridField& f = *of.field;
-    const Reader r{b, f, x.first};
+    const Reader r{b, f, x.first, x.column};
     Reader::Place p;
     for (std::uint32_t a = 0; a < f.axes(); ++a)
       p.q[a] = min(max((E{&b, to[node.args[a]]} - f.axis(a).first) / f.axis(a).step, b.constant(-kMostPlace)), b.constant(f.axis(a).count + kMostPlace));
@@ -253,7 +271,9 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
       return c / select(eq(alpha, b.constant(0)), b.constant(1), alpha);
     };
     if (node.args.size() <= (f.axes() + 1)) {
-      v = told([&](std::uint32_t j) { return r.at(of.column, j, p, w, f.kind(of.column) != Kind::Whole); });
+      const auto beside = f.flow() != kNone ? f.flow() : f.rate(of.column);
+      const bool smooth = f.kind(of.column) != Kind::Whole && !f.curved(of.column) && (!w || beside == kNone || !f.curved(beside));
+      v = told([&](std::uint32_t j) { return r.at(of.column, j, p, w, smooth); });
     } else {
       // The mean over a cell: of the two levels of copies about its size, as FieldGrid.mean has it.
       const E width = E{&b, to[node.args.back()]};

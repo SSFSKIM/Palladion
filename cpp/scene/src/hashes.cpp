@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "palladion/eval/tables.h"
+#include "palladion/eval/fields.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/leaf4.h"
 
@@ -556,6 +557,11 @@ std::uint32_t shader_seed(std::string_view type_name, Bytes* preimage) {
 Hash field_sample_hash(const FieldSample& s, const Hash& values, Bytes* preimage) {
   Encoder e(kFieldSampleDomain, preimage);
   e.hash(values).u8(s.bits).u8(s.width).u32(s.count[0]).u32(s.count[1]).u32(s.count[2]).u32(s.across);
+  if (s.curve) {
+    e.u32(2).u32(s.plane).u32(s.curve->width(s.column)).u32(s.curve->axes());
+    for (std::uint32_t a = 0; a < s.curve->axes(); ++a)
+      e.u32(s.curve->axis(a).count).u8(std::uint8_t(s.curve->axis(a).past));
+  }
   return e.done();
 }
 

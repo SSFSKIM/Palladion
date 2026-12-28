@@ -6,6 +6,7 @@
 //   T held(const T&)                           within kFar of 0, where a cell has a whole number
 //   std::optional<T> over(const T&, const T&)  the quotient, or none where the divisor may be 0 and is not
 #pragma once
+#include <algorithm>
 #include <array>
 #include <optional>
 
@@ -50,10 +51,49 @@ struct CurveCell {
   const GridField& field;
   std::shared_ptr<const GridField::Curve> plane;
   std::uint32_t width;
+  RowTable::Numbers original;
   std::array<CurveAxis, 3> axis{};
+  // Per corner, the offsets of the five neighbours in each axis. Missing steps past a held edge have no offset.
+  static constexpr std::size_t absent = SIZE_MAX;
+  std::size_t offsets[3][2][5];
   CurveCell(const GridField& f, std::uint32_t column, std::uint32_t k, const std::array<double, 3>& low)
-      : field(f), plane(f.curve(column, k)), width(f.width(column)) {
-    for (std::uint32_t a = 0; a < f.axes(); ++a) axis[a].set(f.axis(a), low[a]);
+      : field(f), plane(f.curve(column, k, GridField::Use::Cell)), width(f.width(column)) {
+    if (!plane) original = f.rows().sample(column, k);
+    std::size_t stride = width;
+    for (std::uint32_t a = 0; a < f.axes(); ++a) {
+      const auto& x = f.axis(a);
+      axis[a].set(x, low[a]);
+      if (!plane)
+        for (int k = 0; k < 2; ++k)
+          for (int i = 0; i < 5; ++i) {
+            const double p = double(axis[a].index[k]) + i - 2;
+            offsets[a][k][i] = x.past == schema::Spread::Pad && (p < 0 || p >= x.count) ? absent : x.within(p) * stride;
+          }
+      stride *= x.count;
+    }
+  }
+  // One corner's derivative, in the exact operation order of the plane passes. Only the requested axes
+  // vary, so even in a volume there are at most 5 x 5 x 5 different source values for this corner.
+  double local(const std::array<std::uint32_t, 3>& at, std::uint32_t mask, std::size_t j) const {
+    std::array<std::uint32_t, 3> order{};
+    int count = 0;
+    for (std::uint32_t a = 0; a < field.axes(); ++a) {
+      if (mask & (1u << a)) order[count++] = a;
+      else j += offsets[a][at[a] >> 1][2];
+    }
+    const auto apply = [&](auto&& self, int n, std::size_t i) -> double {
+      if (!n) return original[i];
+      const auto a = order[n - 1];
+      const auto one = [&](int k) {
+        const auto delta = offsets[a][at[a] >> 1][k];
+        return delta == absent ? double(NAN) : self(self, n - 1, i + delta);
+      };
+      return sample_slope(one(0), one(1), one(2), one(3), one(4));
+    };
+    double sum = apply(apply, count, j);
+    if (count < 2) return sum;
+    while (std::next_permutation(order.begin(), order.begin() + count)) sum += apply(apply, count, j);
+    return sum / (count == 2 ? 2 : 6);
   }
   double get(const std::array<std::uint32_t, 3>& at, std::uint32_t j) const {
     std::size_t row = 0;
@@ -63,7 +103,7 @@ struct CurveCell {
       row = row * field.axis(a).count + axis[a].index[at[a] >> 1];
       if (at[a] & 1) mask |= 1u << a, reverse ^= axis[a].reverse;
     }
-    const double v = plane->at(mask, row * width + j);
+    const double v = plane ? plane->at(mask, row * width + j) : local(at, mask, j);
     return reverse ? -v : v;
   }
 };
@@ -77,7 +117,7 @@ struct FieldRule {
   /// x to y, a share w of the way.
   static T between(const T& x, const T& y, const T& w) { return x + (y - x) * w; }
 
-  std::optional<Values> mixed(std::uint32_t column, std::uint32_t k, const Place& q) const {
+  std::optional<Values> mixed(std::uint32_t column, std::uint32_t k, const Place& q, bool inward = false) const {
     const std::uint32_t axes = f.axes(), width = f.width(column);
     const bool whole = f.kind(column) == schema::ColumnKind::Whole;
     std::array<double, 3> low{};
@@ -86,12 +126,18 @@ struct FieldRule {
       const auto at = cell(whole ? q[a] + 0.5 : q[a]);
       if (!at) return {};
       low[a] = *at;
+      // A straight auxiliary of a curved column has the inward slope at a held endpoint too.
+      if (inward && !f.curved(column) && f.axis(a).past == schema::Spread::Pad && f.axis(a).count > 1 &&
+          low[a] == f.axis(a).count - 1 && at_start(q[a] - low[a])) --low[a];
       if (!whole) way[a] = q[a] - low[a];
     }
     if (f.curved(column)) {
       CurveCell patch(f, column, k, low);
       for (std::uint32_t a = 0; a < axes; ++a)
-        if (at_start(way[a])) patch.axis[a].index[1] = patch.axis[a].index[0];
+        if (at_start(way[a])) {
+          patch.axis[a].index[1] = patch.axis[a].index[0];
+          if (!patch.plane) std::copy_n(patch.offsets[a][0], 5, patch.offsets[a][1]);
+        }
       Values result{};
       for (std::uint32_t j = 0; j < width; ++j) {
         const auto sample = [&](const auto& at) { return T::of(patch.get(at, j)); };
@@ -132,7 +178,7 @@ struct FieldRule {
       v = mixed(column, k, q);
       if (!v) return v;
     } else if (f.flow() != kNone) {
-      const auto was = mixed(f.flow(), k, q), is = mixed(f.flow(), k + 1, q);
+      const auto was = mixed(f.flow(), k, q, f.curved(column)), is = mixed(f.flow(), k + 1, q, f.curved(column));
       if (!was || !is) return {};
       Place x = q, y = q;
       const T left = T::of(1) - *w;
@@ -151,7 +197,7 @@ struct FieldRule {
       if (f.rate(column) == kNone) {
         for (std::uint32_t j = 0; j < width; ++j) (*v)[j] = between((*v)[j], (*to)[j], *w);
       } else {
-        const auto a = mixed(f.rate(column), k, q), b = mixed(f.rate(column), k + 1, q);
+        const auto a = mixed(f.rate(column), k, q, f.curved(column)), b = mixed(f.rate(column), k + 1, q, f.curved(column));
         if (!a || !b) return {};
         const T left = T::of(1) - *w, ease = *w * *w * (T::of(3) - *w * 2);
         for (std::uint32_t j = 0; j < width; ++j)

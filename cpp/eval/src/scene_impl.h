@@ -290,7 +290,7 @@ struct KernelInfo {
   struct Field {
     std::uint32_t node = kNone, column = kNone;
     std::uint32_t moment = kNone;               // the output of `values` that is the moment, of a Sampled column
-    std::uint32_t first = 0, textures = 1;      // of the kernel's: the first, as many or all of scene::kFieldTextures
+    std::uint32_t first = 0, textures = 1;      // of the kernel's: the first and the count, including all derivative planes
     std::uint32_t share = kNone;                // which leaf is the share of the way between its two samples
     std::shared_ptr<const GridField> field;
   };

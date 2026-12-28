@@ -22,7 +22,11 @@ struct Numbers2 : INumbers {
         const int2 i = around > 0 ? int2(at.x - around * int(floor(float(at.x) / float(around))), at.y) : at;
         return float2(numbers.sample(i), holes ? shown.sample(i) : 1.0);
     }
-    float3 read(float2 q, bool mask) { return mask ? shown.reading(q, around) : numbers.reading(q, around); }
+    float3 read(float2 q, bool mask) {
+        Field2<float> f = numbers;
+        if (mask) f = shown;
+        return f.reading(q, around);
+    }
     bool one() { return false; }
     float2 size() { return float2(numbers.count); }
     bool summed() { return less; }
@@ -35,7 +39,11 @@ struct Numbers1 : INumbers {
     Field1<float> numbers, shown;
     bool end, less;
     float2 sample(int2 at, bool holes) { return float2(numbers.sample(at.x), holes ? shown.sample(at.x) : 1.0); }
-    float3 read(float2 q, bool mask) { return float3(mask ? shown.reading(q.x) : numbers.reading(q.x), 0.0); }
+    float3 read(float2 q, bool mask) {
+        Field1<float> f = numbers;
+        if (mask) f = shown;
+        return float3(f.reading(q.x), 0.0);
+    }
     bool one() { return true; }
     float2 size() { return float2(float(numbers.count), 1.0); }
     bool summed() { return less; }
@@ -64,15 +72,21 @@ struct NumberColours {
     // Beside what lies where there is no number.
     float4 beside(float4 c, float there) { return c * there + float4(missing.rgb * missing.a, missing.a) * (1.0 - there); }
 
-    // Coarser copies already carry the product. At full size form it only after reading both curves.
-    static float2 mixed<N : INumbers>(N n, float2 q, bool holes) {
-        const float v = n.read(q, false).x;
-        const float there = holes ? n.read(q, true).x : 1.0;
-        return float2(n.summed() ? v : v * there, there);
+    // Between four samples: the number by how much of it is there, and that; one that isn't there counts for nothing, whatever stands in its place.
+    static float2 weighed<N : INumbers>(N n, int2 at, bool holes) {
+        const float2 v = n.sample(at, holes);
+        return n.summed() ? v : float2(v.y > 0.0 ? v.x * v.y : 0.0, v.y);
+    }
+    static float2 mixed<N : INumbers>(N n, float2 at, bool holes) {
+        const float2 low = floor(at), t = at - low;
+        const int2 i = int2(low);
+        const float2 a = lerp(weighed(n, i, holes), weighed(n, i + int2(1, 0), holes), t.x);
+        return n.one() ? a : lerp(a, lerp(weighed(n, i + int2(0, 1), holes), weighed(n, i + int2(1, 1), holes), t.x), t.y);
     }
 
-    // So many looks along a side of a pixel that is `long` cells: one a cell, and two for how the numbers change.
-    static float looks(float long_) { return max(ceil(long_), 2.0); }
+    // A look per cell, and at least three along either side. At the end of the fade (two cells)
+    // going from two looks to three would itself be a jump, especially on alternating rows.
+    static float looks(float long_) { return max(ceil(long_), 3.0); }
 
     // `n`: the grid, and copies of it with fewer samples, each the mean of several (coarser.py), the finest first. `q`: where a
     // pixel's middle lies, in cells from the first sample; `x`, `y`: from there to the next pixels; `there`: how much of the
@@ -98,12 +112,22 @@ struct NumberColours {
             return sum / float(kx * ky) * there;
         }
         float2 v, dx, dy;  // how it changes to the next pixel
-        if (far < 1.0) {
-            const float3 a = n.read(q, false), b = gaps ? n.read(q, true) : float3(1.0, 0.0, 0.0);
+        // One footprint straddles the two reconstructions. Fade their values and gradients over one
+        // octave: switching straight to the mean would pop a contour as the camera goes in.
+        if (far < 2.0) {
+            float3 a = 0.0, b = float3(1.0, 0.0, 0.0);
+            for (int k = 0; k < 2; ++k) {
+                if (k != 0 && !gaps) break;
+                const float3 got = n.read(q, k != 0);
+                if (k == 0) a = got;
+                else b = got;
+            }
             v = float2(a.x, b.x);
             dx = float2(dot(a.yz, x), dot(b.yz, x));
             dy = float2(dot(a.yz, y), dot(b.yz, y));
-        } else {
+        } else v = dx = dy = 0.0;
+        if (far >= 1.0) {
+            const float2 nearV = v, nearX = dx, nearY = dy;
             // The finest of the grids in which as many looks as it covers cells are not too many, that none is passed over.
             N of = n;
             float2 by = 1.0;
@@ -134,6 +158,10 @@ struct NumberColours {
                 dy.x = (dy.x - v.x / w * dy.y) / w;
                 v.x /= w;
             }
+            const float weight = smoothstep(1.0, 2.0, far);
+            v = lerp(nearV, v, weight);
+            dx = lerp(nearX, dx, weight);
+            dy = lerp(nearY, dy, weight);
         }
         const float there_ = gaps ? saturate((v.y - 0.5) / max(length(float2(dx.y, dy.y)), 1e-4) + 0.5) : 1.0;
         const float change = length(float2(dx.x, dy.x)), wide = span.y - span.x;
