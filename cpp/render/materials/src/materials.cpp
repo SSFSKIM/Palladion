@@ -1137,7 +1137,7 @@ void record(RecordContext& c, const Impl& im) {
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   std::vector<U> told(words.empty() ? 0 : words[0].size() / sizeof(U));
-  if (told.size() < kHead / sizeof(U) + kTold + 3) {
+  if (told.size() < kHead / sizeof(U) + kTold + kEachCode) {
     j.exceeded("invalid report of a view's materials", 0, 1);
     return j;
   }
