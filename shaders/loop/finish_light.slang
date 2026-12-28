@@ -423,8 +423,7 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         const int2 xy = corner + int2(at), on = xy + int(gLight.margin);
         if (any(on < 0) || any(on >= view)) continue;
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), leastOf<VEIL>());
-        LinedHere lines;
-        lines.any = false;
+        LinedHere lines = (LinedHere)0;
         if (gLight.lines != nullptr && all(xy >= 0) && all(xy < extent)) lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
         // Over 200 is brighter than any look is.
         if (cards && all(xy >= 0) && all(xy < extent)) {  // what glows of the cards themselves, under the overlay; the moments' turn goes round the cell
@@ -469,8 +468,6 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
         // goes on without it. So with what the air makes of the light.
         const bool inFrame = all(xy >= 0) && all(xy < extent);
-        LinedHere lines = (LinedHere)0;
-        if (gLight.lines != nullptr && inFrame) lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
         bool over = lines.any;
 #ifdef AIRED
         over = over || (inFrame && airWordAt(uint2(xy)) != 0u);
