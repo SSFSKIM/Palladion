@@ -130,10 +130,10 @@ struct Film : eval::test::Rows {
     return done();
   }
   /// A thing that glows in the dark and goes from left to right by six metres while half a frame is open.
-  std::shared_ptr<const scene::OpenedScene> glides() {
+  std::shared_ptr<const scene::OpenedScene> glides(double light = .8) {
     eye_above();
     const U glows = block({-6, 0, 0}, {.5, 2, .1}, {0, 0, 0});
-    base(glows, P::Emission, constant({.8, .8, .8}));
+    base(glows, P::Emission, constant({light, light, light}));
     const auto way = frames(1);
     t().root = par({way, frames(2)});
     tween(glows, P::Translation, way, constant({-6, 0, 0}), constant({6, 0, 0}));
@@ -666,26 +666,34 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
-  const auto scene = Film().glides();
-  ASSERT_TRUE(scene);
-  const auto workers = std::make_shared<source::SceneWorkers>(scene);
-  for (const U steps : {2u, 3u, 5u}) {
+  // Along the middle row, where a step's thing lies over no other step's.
+  std::vector<double> bright;
+  const auto draw = [&](double light, U steps) {
+    const auto scene = Film().glides(light);
+    ASSERT_TRUE(scene);
     FramesAsk ask;
     ask.width = 160, ask.height = 90, ask.enough = {0, 1024}, ask.steps = steps;
     Pixels seen;
     seen.keep(ask);
-    const auto made = make_frames(*dev, workers, {0}, ask);
+    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
     ASSERT_EQ(made.failure, "");
-    // Along the middle row, where a step's thing lies over no other step's.
-    std::vector<double> bright;
+    bright.clear();
     for (U k = 0; k < steps; ++k) {
       const double x = -6 + 6 * (k + .5) / steps;
       bright.push_back(seen.bytes.at(std::size_t(45 * 160 + int(80 + 10 * x)) * 4 + 1));
     }
+  };
+  for (const U steps : {2u, 3u, 5u}) {
+    ASSERT_NO_FATAL_FAILURE(draw(.8, steps));
     const auto [least, most] = std::ranges::minmax(bright);
     EXPECT_GT(least, 20) << steps;
     EXPECT_LE(most - least, 4) << steps;
   }
+  // What reaches a place is averaged as light before the look: five times as bright for a fifth of the time is as bright, however far over white it is.
+  ASSERT_NO_FATAL_FAILURE(draw(.8, 1));
+  const double still = bright.at(0);
+  ASSERT_NO_FATAL_FAILURE(draw(4, 5));
+  for (const double one : bright) EXPECT_NEAR(one, still, 5);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
