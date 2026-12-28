@@ -424,10 +424,13 @@ void lqApart(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     [loop] for (uint g = 0; g < 3; g++) by[g] = at(0, g, x, mask, w, 0);
     const float l = length(by);
     if (l > .4 * G.h) by *= .4 * G.h / l;
-    if (ropes()) {  // what is out of it but still beside it is drawn back in: honey sprays no drops
+    // What is out of it but still beside it is drawn back in: honey sprays no drops; and of others what has come to the surface goes into it, or it
+    // would lie there as a bead for ever, held by what is still about it and too far out to be a part of it.
+    const float fr = parts(0)[i].free;
+    if (ropes() || (fr > 0 && fr < 1)) {
         float3 up;
         const float d = mixed(about(0, 3, x + by, mask, w), 3, up, 3 * G.h), s = length(up);
-        if (d > 0 && d < 1.5 * G.h && s > .3) by -= up / s * min(d + .15 * G.h, .8 * G.h);
+        if (d > 0 && d < (ropes() ? 1.5 : .5) * G.h && s > .3) by -= up / s * min(d + .15 * G.h, .8 * G.h);
     }
     float3 y = x + by;
     if (mask != 0) {

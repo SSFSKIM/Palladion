@@ -337,7 +337,7 @@ TEST(Liquid, AThreadOfHoneyIsOneHoweverThin) {  // as wide as a cell where it be
     LiquidFlow f;
     f.pose.at0 = f.pose.at1 = tipped(0, 0, 0, .4), f.v0 = f.v1 = {0, 0, -.8f}, f.open0 = f.open1 = 1;
     return f;
-  }, .005, 20);
+  }, .01, 20);
   for (const LiquidMesh& m : meshes) {
     std::printf("[liquid] a thread of honey: %.4f litres drawn; from down to:", held(m));
     for (const auto& [from, to] : pieces(m)) std::printf(" %.3f %.3f,", from, to);

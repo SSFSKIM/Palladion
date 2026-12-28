@@ -74,6 +74,7 @@ def test_it_comes_out_of_a_tap_that_is_opened_moved_and_turned():
     v = p.table(fb.Vent, k.Kind())
     assert v.Form() == fb.VentForm.Disc and v.Size().X() == pytest.approx(.004) and v.Size().Y() > 0 and p.nodes[k.Parent()].TypeName() == b"Tap"
     assert water.get_center()[2] == pytest.approx(.3)
+    assert water.clear.after == pytest.approx(.06) and P.Liquid(tap).clear.after == pytest.approx(.0048)  # as dark as a basin of it is, not as its stream
     both = P.Liquid([basin, tap], level=.3)
     assert len(both.node.liquid.fills) == len(both.node.liquid.taps) == 1 and both.node.liquid.cell == pytest.approx(.1 / 40)
     none = P.Liquid([basin, tap], level=0, touches=(floor := P.Box(1, 1, .1)))  # a vessel that is empty at first is one that it meets

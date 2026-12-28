@@ -99,8 +99,9 @@ class Liquid(SurfaceHandle):
             clear = Clear(ior=k.clear[0], tint=k.clear[1])
         deep = clear is not None and clear.after is None and not clear.thin
         size = _size(what, things) if finest is None or deep else 0.
-        if deep:
-            clear = Clear(clear, after=.6 * size)
+        if deep:  # of a tap by what it runs into, or a basin of it would be as dark as if its stream were one
+            into = [d for t in (touches if isinstance(touches, (list, tuple)) else [touches]) if (d := _side(t))] if all(isinstance(t, Tap) for t in things) else []
+            clear = Clear(clear, after=.6 * max(size, min(into, default=0)))
         first, taps, fine = things[0], [t for t in things if isinstance(t, Tap)], _FINE
         if len(taps) == len(things):
             if whole or level is not None or litres is not None:
@@ -164,15 +165,21 @@ class _Stuff:
 whole_scene.MAKERS.append(_Stuff)
 
 
+def _side(thing) -> float | None:
+    """The side between the longest and the shortest, or None where that follows a value."""
+    if not isinstance(thing, Mobject):
+        return None
+    sides = [fold(v) for v in (thing.width, thing.depth, thing.height)]
+    return None if is_live(*sides) else sorted(map(float, sides))[1]
+
+
 def _size(what: str, things) -> float:
-    """The side between the longest and the shortest of the first thing, or how wide a tap is where there is nothing else."""
+    """That side of the first thing, or how wide a tap is where there is nothing else."""
     first = next((t for t in things if not isinstance(t, Tap)), things[0])
     if isinstance(first, Tap):
         return 2 * first._radius
-    if isinstance(first, Mobject):
-        sides = [fold(v) for v in (first.width, first.depth, first.height)]
-        if not is_live(*sides):
-            if (d := sorted(map(float, sides))[1]) > 0:
-                return d
-            _refuse(f"P.{what}({first!r}): it has no size")
+    if (d := _side(first)) is not None:
+        if d > 0:
+            return d
+        _refuse(f"P.{what}({first!r}): it has no size")
     _refuse(f"P.{what}({first!r}): how large that is follows a value, so say how small the smallest is that the liquid shows, finest=, in metres, and clear=P.Clear(\"water\", after=...)")
