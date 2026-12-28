@@ -1321,13 +1321,14 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
 }
 
 // The lights at every step, worked out without the things that they shine on: a lamp that something carries and that changes, one that
-// flashes between the two moments, a sky that dims and a fill. What a frame keeps of them is what the whole description at every step gives.
+// flashes between the two moments, a sky that dims and a fill, a picture all round that turns, a lantern whose changing glow the things
+// about it send on. What a frame keeps of them is what the whole description at every step gives.
 TEST_F(PackageTest, TheLightsAloneAreThoseOfTheWholeFrame) {
   using schema::LightKind;
   using schema::PropertyId;
   using eval::test::constant;
-  enum class Case { None, Steady, Flash, Broken };
-  for (const Case of : {Case::None, Case::Steady, Case::Flash, Case::Broken}) {
+  enum class Case { None, Steady, Flash, Broken, Picture, Lantern };
+  for (const Case of : {Case::None, Case::Steady, Case::Flash, Case::Broken, Case::Picture, Case::Lantern}) {
     SCOPED_TRACE(int(of));
     const bool flash = of == Case::Flash;
     eval::test::Package p;
@@ -1343,7 +1344,19 @@ TEST_F(PackageTest, TheLightsAloneAreThoseOfTheWholeFrame) {
       p.tween(carried, PropertyId::LightColor, p.t().root, constant({1, .5, .2}), constant({.1, .9, 1}));
       const auto sun = p.light(0, LightKind::Directional);
       p.base(sun, PropertyId::Illuminance, flash ? eval::test::expr({(1000 * eval::max(p.b.constant(0), 1 - eval::abs(late - 3.25) * 10)).id}) : constant({100}));
-      p.tween(p.light(0, LightKind::Sky), PropertyId::Illuminance, p.t().root, constant({500}), constant({0}));
+      if (of == Case::Picture) {
+        const auto sky = p.light(0, LightKind::Environment);
+        p.pkg->composition->nodes[sky]->kind.AsLight()->picture = std::make_unique<schema::ResourceRef>(p.ref(eval::test::half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00))));
+        p.tween(sky, PropertyId::Rotation, p.t().root, constant({0, 0, 0, 1}), constant({0, 0, std::sqrt(.5), std::sqrt(.5)}));
+        p.tween(sky, PropertyId::Illuminance, p.t().root, constant({2}), constant({.5}));
+      } else {
+        p.tween(p.light(0, LightKind::Sky), PropertyId::Illuminance, p.t().root, constant({500}), constant({0}));
+      }
+      if (of == Case::Lantern) {
+        const auto lantern = p.mesh(held);
+        p.pkg->composition->nodes[lantern]->kind.AsSurface()->lights_others = 1;
+        p.tween(lantern, PropertyId::Emission, p.t().root, constant({5, 4, 3}), constant({50, 10, 3}));
+      }
       p.base(p.light(0, LightKind::Fill), PropertyId::Illuminance, constant({3}));
       if (of == Case::Broken)  // no number at one step alone, which neither of the two moments is
         p.base(p.light(0, LightKind::Ball), PropertyId::Power, eval::test::expr({(100 * sqrt(eval::abs(late - 3.125) - .01)).id}));
@@ -1365,6 +1378,8 @@ TEST_F(PackageTest, TheLightsAloneAreThoseOfTheWholeFrame) {
       const auto every = scene::Worker(scene).describe(frame, {8, 180}, diag);
       ASSERT_TRUE(alone && every) << eval::test::messages(diag);
       if (of != Case::None) EXPECT_GE(scene::light_steps(*alone->scene3).value_or(0), 8u);
+      EXPECT_EQ(!!alone->scene3->picture, of == Case::Picture);
+      if (of == Case::Lantern) EXPECT_EQ(alone->scene3->sent.light.values.size(), 8u);
       ASSERT_EQ(scene::same_lights(*two, *alone), scene::same_lights(*two, *every)) << frame;
       EXPECT_EQ(scene::same_lights(*two, *alone), !(flash && frame == 3)) << frame;
       if (scene::same_lights(*two, *alone)) EXPECT_EQ(scene::with_still_light(*two, *alone)->digest, scene::with_still_light(*two, *every)->digest) << frame;
