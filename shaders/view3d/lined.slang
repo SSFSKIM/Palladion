@@ -88,7 +88,8 @@ float linesLaid(LinedHere all_, inout float3 O, inout float W, inout float3 S, i
     [ForceUnroll] for (uint which = 0; which < 2u; ++which) {
         if (all(all_.glow[which] <= 0.0)) continue;
         LineSpot l = (LineSpot)0;
-        l.light = all_.glow[which], l.sent = max(1.0 - front.w, 0.0), l.area = l.much = l.high = l.away = 1.0;
+        // What is shown as it is is white at the most, and lies over the rest as `screen` does.
+        l.light = which == 1u ? saturate(all_.glow[which]) : all_.glow[which], l.sent = max(1.0 - front.w, 0.0), l.area = l.much = l.high = l.away = 1.0;
         lineLaid(which, l, 1.0, { float3(0), 0.0, 0.0, l.light }, O, W, S, C);
     }
     [loop] for (uint k = 0; k < kLined; ++k) {

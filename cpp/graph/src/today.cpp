@@ -373,12 +373,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   };
   // What is walked through, as a step sees it: for the last port of its view.
   // And behind all that the light round its lines, which every step has of the whole shutter.
+  std::optional<std::vector<Input>> glows;
   const auto bodies = [&](std::uint32_t step) {
     std::vector<Input> out;
     const auto halos = [&] {
-      if (roots.halo && !pair)
-        for (const bool shown : {false, true})
-          if (const auto n = roots.halo(b, shown)) out.push_back(Input::of(*n));
+      if (!glows) {
+        glows.emplace();
+        if (roots.halo && !pair)
+          for (const bool shown : {false, true})
+            if (const auto n = roots.halo(b, shown)) glows->push_back(Input::of(*n));
+      }
+      out.insert(out.end(), glows->begin(), glows->end());
       return out;
     };
     if (!s3.bodies()) return halos();

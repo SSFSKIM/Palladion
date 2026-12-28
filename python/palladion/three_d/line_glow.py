@@ -17,9 +17,10 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.colors import LiveColor, srgb_to_linear
 
-from .emission import _SHOWN, light
+from .emission import _SHOWN, _of_a_row, apart, light
 
 _FOLLOWS = "stroke_width", "trim_start", "trim_end", "motion_blur"
+_GLOWS = "glow_size", "glow_strength", "glow_color"
 
 
 def glow_of(source, spec, share: int, fixed: tuple):
@@ -47,7 +48,9 @@ def _said(node, cast) -> tuple:
     enc = LiveColor((*(cast.draws[0].read("value", k) for k in range(2)), cast.offset.read("value", 0)))
     if node.domain == _SHOWN:
         return tuple(enc)
-    strength = light(node)[1]
+    colour, strength = light(node)
+    if not _of_a_row(*colour, strength):  # a value of its own, which a play may change
+        strength = apart(node, "glow=")[2].read("value")
     return tuple(c * strength for c in srgb_to_linear(enc))
 
 
@@ -69,13 +72,20 @@ def _shine(node, cast, colour) -> None:
     node.glow_size, node.glow_strength = cast.lengths.read("value", 0), cast.lengths.read("value", 1)
 
 
+def _dark(node) -> None:
+    """Takes what a glow has written: what it read may be gone."""
+    node.glow = fb.LineGlow.None_
+    if stated := {k: v for k, v in node.stated_properties().items() if k in _GLOWS}:
+        node.replace_stated_properties({k: v for k, v in node.stated_properties().items() if k not in stated})
+
+
 def tie_glow(h, casts) -> None:
     """Writes how the glow of `h` follows from its numbers and from the line."""
     from palladion.mobject.effects import _WHITE
 
     node, white = h.node, next((c for c in casts if c.share == _WHITE), None)
     first, *more = sorted((c for c in casts if c.share != _WHITE), key=lambda c: c.fixed[0]) or [None]  # one in its own colour first
-    node.glow = fb.LineGlow.None_
+    _dark(node)
     if first is not None:
         _shine(node, first, _said(node, first) if first.fixed[0] else None)
     beside = [n for n in node.children if isinstance(n, Lines) and n.casts == "glow"]
@@ -89,11 +99,12 @@ def tie_glow(h, casts) -> None:
         node.add(beside[-1])
     for n, cast in zip(beside, more, strict=False):
         _like(node, n, covers=False)
+        _dark(n)
         _shine(n, cast, _said(node, cast) if cast.fixed[0] else _own(node))
     if white is None:
         return
     over, much = beside[count - 1], X.minimum(X.maximum(white.lengths.read("value", 1), 0.0), 1.0)
-    over.glow = fb.LineGlow.None_
+    _dark(over)
     if node.domain == _SHOWN:
         _like(node, over, covers=node.covers)
         over.stroke_color, over.stroke_opacity = (1.0, 1.0, 1.0), node.read("stroke_opacity") * much

@@ -154,6 +154,54 @@ TEST_F(LinesGlow, IsTheSameEachTime) {
   }
 }
 
+/// Of a line that is drawn on within the shutter the glow comes as the line does.
+TEST_F(LinesGlow, OfALineThatIsDrawnOn) {
+  constexpr double first = .3, more = .25;
+  const auto shot = [&](double to, double grows) {
+    Shot s = black();
+    Strand l = glowing({seen_at(kWide, 30, 60, 9), seen_at(kWide, 110, 77, 9), seen_at(kWide, 290, 120, 9)}, 2, 20, 1.2, {0, 0, 0});
+    l.covers = false, l.glow = S::LineGlow::Stated, l.glow_colour = {.9, .5, .15};
+    l.part = {0, to}, l.grows = grows;
+    if (grows > 0) s.steps = 8;
+    s.strands = {l};
+    return s;
+  };
+  Picture want;
+  constexpr int many = 40;
+  for (int k = 0; k < many; ++k) {
+    const Picture one = picture(shot(first + more * (k + .5) / many, 0), "drawn-on-still");
+    ASSERT_FALSE(HasFatalFailure());
+    want.resize(one.size());
+    for (std::size_t i = 0; i < one.size(); ++i) want[i] += one[i] / many;
+  }
+  for (const How how : {How::Steps, How::Views}) {
+    const Shot s = shot(first, more);
+    const double off = apart(s, picture(s, "drawn-on", how), want);
+    std::printf("drawn on: off by %.3f at the most\n", off);
+    EXPECT_LT(off, .03);
+  }
+}
+
+/// One that thins out at one end and fades at the other glows in between by what it is there, of however many rows it is made.
+TEST_F(LinesGlow, OfALineThatThinsOut) {
+  const auto shot = [](U rows) {
+    Shot s = black();
+    Strand l = glowing({}, 6, 24, 1);
+    for (U k = 0; k < rows; ++k) {
+      const double t = double(k) / (rows - 1);
+      l.from.push_back(seen_at(kWide, 30 + 260 * t, 60 + 60 * t, 9)), l.widths.push_back(t), l.alphas.push_back(1 - t), l.colours.push_back({1, 1, 1});
+    }
+    s.strands = {l};
+    return s;
+  };
+  const Picture few = picture(shot(2), "thins-2"), many = picture(shot(65), "thins-65");
+  ASSERT_FALSE(HasFatalFailure());
+  const double off = apart(shot(2), few, many);
+  std::printf("a line that thins out: off by %.3f at the most, %.3f in its middle\n", off, srgb(at(shot(2), many, 160, 100)[1]));
+  EXPECT_LT(off, .03);
+  EXPECT_GT(srgb(at(shot(2), many, 160, 100)[1]), .05);
+}
+
 /// A straight line seen from its end glows as a dot does, of however many rows it is made.
 TEST_F(LinesGlow, OfALineSeenFromItsEnd) {
   const auto light = [&](U rows) {

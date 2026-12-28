@@ -26,6 +26,7 @@ A blurred object is not drawn itself (its node is a source, `Part.Source`): its 
 
 from __future__ import annotations
 
+import itertools
 import math
 import weakref
 from dataclasses import dataclass, fields, replace
@@ -595,9 +596,9 @@ def _as_item(src, up) -> None:
 
 
 # -- what an author says of them ---------------------------------------------------------------------------------------------
-def _specs(kind: str, given, changes: dict, now: tuple, like: tuple) -> tuple:
+def _specs(kind: str, given, changes: dict, now: tuple, like: tuple, size=None) -> tuple:
     """What an object has once an author says `given` and `changes` of it, which has `now`, and what its shadows are in
-    proportion to: `like`, as they were first given."""
+    proportion to: `like`, as they were first given. `size`: how large a glow is that says nothing of it."""
     one = Shadow if kind == "shadow" else Glow
     if given is True and has(kind) or isinstance(given, str) and has(given):  # the theme's own, or one it names
         name = kind if given is True else given
@@ -630,6 +631,8 @@ def _specs(kind: str, given, changes: dict, now: tuple, like: tuple) -> tuple:
     else:
         color = _one_color(f"a {kind}", given)
         given = tuple(replace(s, color=color) for s in (SHADOWS if kind == "shadow" else (Glow(),)))
+    if kind == "glow":
+        given = tuple(replace(s, size=size) if s.size is None else s for s in given)
     return _specs(kind, None, changes, given, given) if changes and given else (given, given)
 
 
@@ -953,10 +956,13 @@ def say(h, kind: str, given, changes: dict, later: bool, whole: bool = False) ->
     else:
         now, like_these = said.get(kind, ((), ()))
         solid, space = h.node.KIND == fb.NodeKind.Surface, h.node.KIND in _IN_SPACE
-        specs, like_these = _specs(kind, given, changes, now, like_these)
-        if kind == "glow":
-            specs = tuple(replace(s, size=_own_size(h) if solid else _SIZE) if s.size is None else s for s in specs)
+        specs, like_these = _specs(kind, given, changes, now, like_these, (_own_size(h) if solid else _SIZE) if kind == "glow" else None)
         have, new = list(casts.get(kind, ())), []
+        # The size that each has: of those that are alike in what can't change, the first was given first.
+        sizes = {}
+        for k, cast in enumerate(have):
+            nth = sum(c.fixed == cast.fixed and c.share == cast.share for c in have[:k])
+            sizes[id(cast)] = 0.0 if cast.share == _WHITE else next(itertools.islice((s.size for s in now if _fixed(s) == cast.fixed), nth, None), None)
         whole = whole or given is not None or not now or not changes  # else what is not said stays as an animation left it
         white = next((s for s in specs if kind == "glow" and (is_expr(s.white) or s.white)), specs[0] if specs else None)
         for spec in specs:
@@ -981,7 +987,7 @@ def say(h, kind: str, given, changes: dict, later: bool, whole: bool = False) ->
             if kind == "shadow":
                 out.append((old.draws[0], "fill_opacity", (0.0,)))
                 continue
-            size = 0.0 if old.share == _WHITE else next((s.size for s in now if _fixed(s) == old.fixed), None)
+            size = sizes[id(old)]
             if size is not None:  # else it went before
                 out.append((old.lengths, "value", (size, 0.0)))
         new.sort(key=lambda c: (1, 0, 2)[c.share])  # the wide light first

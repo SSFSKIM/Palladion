@@ -4517,7 +4517,7 @@ std::shared_ptr<const CardContent> Writer::card_content(const Scene& s0, std::ui
 std::shared_ptr<const View> Writer::view(const Scene3& scene3) const {
   const bool tier1_empty = !scene3.shows();
   auto v = std::make_shared<View>();
-  if (shows_light(scene3)) v->look = e_.look;
+  if (shows_light(scene3) || scene3.develops()) v->look = e_.look;
   v->background = background_;
   v->frame_size = {f32(e_.frame_size[0]), f32(e_.frame_size[1])};
   if (tier1_empty) {

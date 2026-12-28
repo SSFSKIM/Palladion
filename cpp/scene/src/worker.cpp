@@ -1292,7 +1292,8 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
       }
       for (const Lines& l : d->scene3->lines) {
-        ok = ok && std::isfinite(l.width) && std::ranges::all_of(l.color, [](float v) { return std::isfinite(v); });
+        ok = ok && std::isfinite(l.width) && std::isfinite(l.glow_size) && std::isfinite(l.glow_strength);
+        ok = ok && std::ranges::all_of(l.color, [](float v) { return std::isfinite(v); }) && std::ranges::all_of(l.glow_color, [](float v) { return std::isfinite(v); });
         for (const Pose& place : l.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
         for (std::size_t k = 0; l.copied && k < l.copied->below.size(); ++k) ok = ok && finite(l.copied->below[k]);
       }

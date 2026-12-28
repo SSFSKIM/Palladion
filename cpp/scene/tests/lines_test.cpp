@@ -187,6 +187,36 @@ TEST(SceneLines, AGlowIsSaidWhereItGivesSomething) {
   EXPECT_EQ(shown([&](Thread& s) { state(s), s.now(P::StrokeWidth, {0}); }).size(), 0u);
 }
 
+TEST(SceneLines, AGlowRoundADrawingHasTheScenesLook) {
+  Thread s;
+  s.pkg->composition->nodes[s.line]->domain = S::RadiometricDomain::DisplayReferred;
+  s.pkg->composition->look = S::Look::Vivid;
+  s.of().glow = S::LineGlow::Own;
+  s.base(s.line, P::StrokeColor, constant({1, .5, 0}));
+  s.base(s.line, P::GlowSize, constant({.5})), s.base(s.line, P::GlowStrength, constant({2}));
+  Worker w(open(build(s)));
+  const auto d = described(w, 0);
+  ASSERT_TRUE(d);
+  ASSERT_EQ(d->scene3->lines.size(), 1u);
+  EXPECT_EQ(d->scene3->air_look, S::Look::Vivid);
+  EXPECT_EQ(d->view->look, S::Look::Vivid);
+  EXPECT_FALSE(validate_description(*d, 1).has_errors());
+}
+
+TEST(SceneLines, AGlowPastAllNumbersIsRefused) {
+  for (const P of : {P::GlowSize, P::GlowStrength}) {
+    Thread s;
+    s.of().glow = S::LineGlow::Own;
+    s.base(s.line, P::GlowSize, constant({.5})), s.base(s.line, P::GlowStrength, constant({2}));
+    s.now(of, {1e50});
+    Worker w(open(build(s)));
+    ir::Diagnostics d;
+    EXPECT_FALSE(w.describe(0, {1}, d));
+    ASSERT_FALSE(d.items().empty());
+    EXPECT_EQ(d.items()[0].code->code, "SNAPSHOT_INVALID");
+  }
+}
+
 TEST(SceneLines, AWidthIsScaledByAllAboveIt) {
   Thread s;
   const auto g = s.group();

@@ -38,7 +38,7 @@ struct HaloSplat {
 struct Push {
     LinesHead* head;
     HaloGrid* grid;
-    HaloSplat* splats;
+    [MayBeNullIn("csSplats")] HaloSplat* splats;  // it counts without them
     HaloArgs* args;
     uint* begins;     // of each block of points where its splats begin, and behind those of each point, in its block; first how many each has
     uint along, pad;  // csBlur: 0 across the picture, 1 down; csSplats: 1 to write what it counted before
@@ -107,6 +107,14 @@ float4 endsAt(Stand s, float t) {
     return t < 0.5 ? lerp(float4(s.B0, s.C0), float4(s.Bm, s.Cm), 2.0 * t) : lerp(float4(s.Bm, s.Cm), float4(s.B1, s.C1), 2.0 * t - 1.0);
 }
 
+// Of a part of a piece that is so long at that time, what lies so many px within its line's ends; of a short line less.
+float pulledAt(Piece i, float within, float time) { return min(within, 0.45 * lerp(i.ends.x, i.ends.y, time)); }
+float2 keptAt(Piece i, float2 part, float own, float within, float time) {
+    if (!(within > 0.0) || !(own > 0.0)) return part;
+    // A piece counts for no more of its line than that (pieceLength).
+    const float pulled = pulledAt(i, within, time), before = lerp(i.ends.z, i.ends.w, time), after = lerp(i.ends.x, i.ends.y, time) - before - min(own, 65536.0);
+    return float2(max(part.x, (pulled - before) / own), min(part.y, 1.0 + (after - pulled) / own));
+}
 // Point k's, from the n-th on where they are written; returns how far they go.
 uint splatsOf(uint k, uint n) {
     LinesHead* h = g.head;
@@ -120,9 +128,12 @@ uint splatsOf(uint k, uint n) {
     const bool deep = h->perspective != 0u, space = (d.flags & LINE_SPACE) != 0u;
     const float unitB = first.unit, unitC = linePoints(h)[s.c].unit;
     const float pieces = float(max(first.last - first.first + (lineRound(lineSlid(h)[s.b]) ? 1u : 0u), 1u));  // of its line
-    // One that goes into the depth is cut where it grows: its light is as wide as it is near.
+    // One that goes into the depth is cut where it grows: its light is as wide as it is near. And one that is wider or brighter at one end: how bright it glows
+    // goes by both together, and not evenly.
     const float grows = max(i.z.x, i.z.y) / max(min(i.z.x, i.z.y), 1e-20);
-    const uint parts = grows > 1.2 ? uint(clamp(ceil(4.0 * log2(grows)), 1.0, 16.0)) : 1u;
+    const float4 oneEnd = float4(shownAt(i, i.light.z)), other = shownAt(i, i.light.w), change = abs(oneEnd - other) / max(max(abs(oneEnd), abs(other)), 1e-6);
+    const float uneven = max(max(max(change.r, change.g), max(change.b, change.a)), abs(i.z.z - i.z.w) / max(max(i.z.z, i.z.w), 1e-6));
+    const uint parts = max(grows > 1.2 ? uint(clamp(ceil(4.0 * log2(grows)), 1.0, 16.0)) : 1u, uneven > 0.05 ? uint(ceil(1.0 + 7.0 * uneven)) : 1u);
     // How long the piece and its line are, half-way between the ends of the time; and in the mean of all of it, by how the piece is.
     const float long = 0.5 * (i.ends.x + i.ends.y), own = 0.5 * (distance(s.B0, s.C0) + distance(s.B1, s.C1)), middling = long < kEndless ? long * (own > 1e-3 ? 0.5 + 0.5 * min(i.ja.w / own, 4.0) : 1.0) : long;
     float2 times[4];
@@ -162,15 +173,7 @@ uint splatsOf(uint k, uint n) {
             const HaloLevel of = grid->of[level];
             const float perPixel = 1.0 / of.cell, spread = max(whole * perPixel, 1.25);
             // Light that shows half as bright is less than half: so that it seems to end where 2D's does, it begins a little within its line's ends.
-            const float within = straight * saturate(2.0 * bright) * whole * (which == 0u ? max(0.8 - 2.0 * width / middle, 0.2) : 0.4);
-            const float pulled = long < kEndless ? min(within, 0.45 * long) : 0.0;
-            float2 kept = from_to;
-            if (pulled > 0.0 && own > 0.0) {
-                const float begins = 0.5 * (i.ends.z + i.ends.w);
-                kept = clamp(from_to, (pulled - begins) / own, (long - pulled - begins) / own);
-                if (kept.y <= kept.x) continue;
-            }
-            const float2 of_part = saturate((kept - from_to.x) * float(parts));
+            const float within = long < kEndless ? straight * saturate(2.0 * bright) * whole * (which == 0u ? max(0.8 - 2.0 * width / middle, 0.2) : 0.4) : 0.0;
             const float2 seen_to = near * (1.0 + deeper);
             const float2 soft = 0.3 * deeper * near;
             const bool bends = max(distance(s.Bm, 0.5 * (s.B0 + s.B1)), distance(s.Cm, 0.5 * (s.C0 + s.C1))) * perPixel > 0.3;
@@ -184,9 +187,18 @@ uint splatsOf(uint k, uint n) {
                     // One that turns goes by in parts, over none of which it turns by much.
                     const float2 w0 = opens.zw - opens.xy, w1 = shuts.zw - shuts.xy;
                     const float turns = abs(atan2(w0.x * w1.y - w0.y * w1.x, dot(w0, w1)));
-                    const uint moments = min(length(w0), length(w1)) * turns * perPixel > 2.0 ? uint(clamp(ceil(turns / 0.4), 1.0, 8.0)) : 1u;
+                    uint moments = min(length(w0), length(w1)) * turns * perPixel > 2.0 ? uint(clamp(ceil(turns / 0.4), 1.0, 8.0)) : 1u;
+                    // And one that is drawn on meanwhile, by how much of it is there.
+                    if (within > 0.0) {
+                        const float2 goes = abs(keptAt(i, from_to, length(w0), within, when.x) - keptAt(i, from_to, length(w1), within, when.y)) * max(length(w0), length(w1)) * perPixel;
+                        moments = max(moments, uint(clamp(ceil(max(goes.x, goes.y) / 1.5), 1.0, 8.0)));
+                    }
                     [loop] for (uint m = 0; m < moments; ++m) {
                         const float4 p = lerp(opens, shuts, float(m) / float(moments)), q = lerp(opens, shuts, float(m + 1u) / float(moments)), at = 0.5 * (p + q), by = q - p;
+                        const float then = lerp(when.x, when.y, (float(m) + 0.5) / float(moments)), its = distance(at.xy, at.zw), line = lerp(i.ends.x, i.ends.y, then);
+                        const float2 kept = keptAt(i, from_to, its, within, then);
+                        if (kept.y <= kept.x) continue;
+                        const float2 of_part = saturate((kept - from_to.x) * float(parts));
                         const float2 a = lerp(at.xy, at.zw, kept.x), b = lerp(at.xy, at.zw, kept.y);
                         float2 goesA = lerp(by.xy, by.zw, kept.x), goesB = lerp(by.xy, by.zw, kept.y);
                         if (max(length(goesA), length(goesB)) * perPixel < kStill) goesA = goesB = float2(0.0);
@@ -195,8 +207,8 @@ uint splatsOf(uint k, uint n) {
                         if (any(max(a, b) + reach < low) || any(min(a, b) - reach > high)) continue;
                         // All that the part sends: a piece of a line without ends as much as its length, and all of one that is a dot as much as that is round. Of
                         // a line that is no longer than nothing each piece has the same share.
-                        const float least = 1e-4 * whole, so = (distance(at.xy, at.zw) + least) / (own + least);  // how long it is then, over what it is half-way
-                        const float mass = kRootPi2 * whole * (own + least) * (kept.y - kept.x) * so / erfOf((long + pieces * least - 2.0 * pulled) * so / (kRoot8 * whole));
+                        const float least = 1e-4 * whole;
+                        const float mass = kRootPi2 * whole * (its + least) * (kept.y - kept.x) / erfOf(max(line - 2.0 * pulledAt(i, within, then) + pieces * least, least) / (kRoot8 * whole));
                         const float much = mass * perPixel * perPixel * (when.y - when.x) / float(moments);
                         if (much <= 0.0) continue;
                         if (g.along == 0u || n >= grid->room) {

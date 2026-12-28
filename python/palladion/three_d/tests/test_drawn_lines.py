@@ -639,6 +639,40 @@ def test_a_glow_goes_from_the_lines_own_colour_to_another_and_a_line_may_have_tw
     assert Glowing(two.copy().set_glow(True)).kinds == [(fb.LineGlow.Own, True)]
 
 
+def test_a_glow_of_its_own_colour_goes_as_bright_as_the_light_of_its_line(film):
+    lamp = P.Curve3D(helix, (0, 6), stroke_width=3, emission=P.YELLOW, emission_strength=4, glow="#ff0000", key="lamp")
+    s = film.scene
+    s.add(lamp)
+    s.play(lamp.animate.set(emission_strength=0), run_time=1)
+    s.play(lamp.animate.set(emission_strength=2), run_time=1)
+    seen = film.look("lamp", "glow_color")
+    assert seen[0] == pytest.approx((4, 0, 0)) and seen[-1] == pytest.approx((2, 0, 0)) and seen[:, 0].min() == pytest.approx(0, abs=.05)
+
+
+def test_a_line_whose_glow_is_gone_reads_nothing_of_it():
+    line = P.Line3D(stroke_width=2, glow=P.RED)
+    assert {"glow_size", "glow_strength", "glow_color"} <= line.node.stated_properties().keys()
+    line.set_glow(True)
+    assert "glow_color" not in line.node.stated_properties(), "of its own colour now"
+    line.set_glow(False)
+    assert not {"glow_size", "glow_strength", "glow_color"} & line.node.stated_properties().keys()
+
+
+def test_glows_of_several_sizes_keep_their_proportion_and_each_goes_as_wide_as_it_is():
+    from palladion.mobject.effects import say
+
+    def sizes(line, given=None, **changes):
+        return [v[0] for _, name, v in say(line, "glow", given, changes, later=True) if name == "value" and v[1] == (0 if given is False else 1)]
+
+    assert sizes(P.Line3D(stroke_width=2, glow=[P.Glow(), P.Glow(size=.5)]), size=.296) == pytest.approx([.296, 1]), "one that said nothing of it is .148 wide"
+    assert sizes(P.Line3D(stroke_width=2, glow=[P.Glow(size=.1), P.Glow(size=1)]), False) == pytest.approx([.1, 1])
+
+
+def test_a_curve_takes_a_glow_of_three_numbers():
+    c = P.Curve3D(helix, (0, 6), stroke_width=2, glow=np.array([1.0, 0, 0]))
+    assert c.node.glow == fb.LineGlow.Stated
+
+
 def test_a_white_glow_lays_white_over_the_line_and_keeps_its_colour():
     drawn = P.Line3D(stroke_width=2, color=P.BLUE, glow=P.Glow(white=1))
     lamp = P.Line3D(emission=P.BLUE, stroke_width=2, glow=P.Glow(white=.5))

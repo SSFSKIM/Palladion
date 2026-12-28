@@ -177,7 +177,7 @@ class Curve3D(LineHandle):
         if callable(curve) and closed:
             _refuse(f"{what}(closed=True) is for a list of points: a function is closed where it comes back to its start")
         self._formula = self._line = None
-        of_a_line = stroke_width, emission, blend, motion_blur, smears, cap_style, glow or None
+        of_a_line = stroke_width, emission, blend, motion_blur, smears, cap_style, None if glow is False else glow
         if thickness is None and not lines.DRAWN and all(word is None for word in of_a_line):
             thickness = _TUBE
         if thickness is None:
