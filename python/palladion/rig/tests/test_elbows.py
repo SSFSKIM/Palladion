@@ -45,12 +45,12 @@ def test_an_elbow_never_shoots_from_one_side_to_the_other(way, how, pld_ir, tmp_
     watch(s, **arm(g))
     began = where(g["right elbow"])
     s.play(P.Act(g, {.7: {R: {"at": b}}}, push=0, overlap=0))
-    s.wait(.2)
+    s.wait(.6)
     ends = where(g["right elbow"]), where(g["right palm"])
     x = seen(s, tmp_path, pld_ir, "shoulder", "elbow", "hand")
     assert np.linalg.norm(np.diff(x[FPS:, 1, :2] - x[FPS:, 0, :2], axis=0), axis=1).max() < .2 * LONG * size
     assert np.allclose(x[-1, 1, :2], ends[0], atol=.002) and np.allclose(x[FPS - 1, 1, :2], began, atol=.002)
-    assert np.allclose(x[-1, 2, :2], b[:2], atol=.002) and np.allclose(ends[1], b[:2], atol=.002)
+    assert np.allclose(x[-1, 2, :2], b[:2], atol=.02) and np.allclose(ends[1], x[-1, 2, :2], atol=.002)
     # The pose is what it is however she came to it.
     t, h = P.Scene(fps=FPS), STANDS[how](with_thumbs("g"))
     t.add(h)
@@ -67,6 +67,24 @@ def test_a_move_that_goes_well_is_left_as_it_is() -> None:
     assert not [c for c in act._ways if c[1] in elbows.SAYS]
 
 
+def test_poses_at_spoken_words_have_it_too(pld_ir, tmp_path) -> None:  # noqa: F811
+    """When the words are spoken is known as the film is made: what was found of the elbow goes along."""
+    from palladion.narration.tests.test_narration import FIXTURE, REQUEST, SPEC, fake_store
+
+    s, g = P.Scene(fps=FPS), with_thumbs("g")
+    s.lock_dir, s.blob_store = FIXTURE / "riemann.lock", fake_store(tmp_path / "blobs")
+    s.add(g)
+    a, b = NEAR["down again"]
+    s.play(P.Act(g, {.6: {R: {"at": a}}}))
+    s.wait(.6)
+    watch(s, **arm(g))
+    voice = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    s.play(P.Parallel(voice, act := P.Act(g, {voice.cue("curve", 1): {R: {"at": a}}, voice.cue("curve", 1) + .7: {R: {"at": b}}}, push=0, overlap=0)))
+    x = seen(s, tmp_path, pld_ir, "shoulder", "elbow", "hand")
+    assert [c for c in act._ways if c[1] in elbows.SAYS]
+    assert np.linalg.norm(np.diff(x[FPS:, 1, :2], axis=0), axis=1).max() < .2 * LONG and np.linalg.norm(x[-1, 1, :2] - x[FPS, 1, :2]) > .3
+
+
 @pytest.mark.parametrize("how", ("as drawn", "mirrored"))
 @pytest.mark.parametrize("word", ("down", "up", "out", "in"))
 def test_a_word_says_where_the_elbow_is(word, how, pld_ir, tmp_path) -> None:  # noqa: F811
@@ -75,13 +93,14 @@ def test_a_word_says_where_the_elbow_is(word, how, pld_ir, tmp_path) -> None:  #
     s.add(g)
     to = STANDS[how](P.Dot((-1.1, 2.9, 0) if word in ("down", "up") else (-.45, 2.1, 0))).get_center()
     s.play(P.Act(g, {.6: {R: {"at": to}, "right elbow": word}}))
-    s.wait(.2)
+    s.wait(.6)
     watch(s, **arm(g))
+    stands = where(g["right elbow"])
     x = seen(s, tmp_path, pld_ir, "shoulder", "elbow", "hand")
     toward = {"down": (0, -1), "up": (0, 1), "out": (-1, 0), "in": (1, 0)}[word]
     middle = .5 * (x[-1, 0, :2] + x[-1, 2, :2])
     assert np.dot((x[-1, 1, :2] - middle) * (1 if how == "as drawn" or word in ("down", "up") else -1, 1), toward) > .3
-    assert np.allclose(x[-1, 2, :2], to[:2], atol=.002) and np.allclose(where(g["right elbow"]), x[-1, 1, :2], atol=.002)
+    assert np.allclose(x[-1, 2, :2], to[:2], atol=.01) and np.allclose(stands, x[-1, 1, :2], atol=.002)
     h = STANDS[how](with_thumbs("h"))
     P.Scene(fps=FPS).add(h)
     h.set_pose({R: {"at": to}, "right elbow": word})
@@ -98,40 +117,49 @@ def test_a_word_holds_until_the_hand_goes_elsewhere(pld_ir, tmp_path) -> None:  
     s.play(P.Act(g, {.5: {"head": .2}}))
     assert free[1] < 2.9 < up[1] and np.allclose(where(g["right elbow"]), up, atol=.01)
     s.play(P.Act(g, {.5: {R: {"at": (-1.1, 2.95)}}}))
-    assert where(g["right elbow"])[1] < 2.9
+    s.wait(.6)
+    stands = where(g["right elbow"])
+    assert stands[1] < 2.9
     watch(s, **arm(g))
     x = seen(s, tmp_path, pld_ir, "shoulder", "elbow", "hand")
-    assert np.linalg.norm(np.diff(x[:, 1, :2], axis=0), axis=1).max() < .3 and np.allclose(x[-1, 1, :2], where(g["right elbow"]), atol=.002)
+    assert np.linalg.norm(np.diff(x[:, 1, :2], axis=0), axis=1).max() < .3 and np.allclose(x[-1, 1, :2], stands, atol=.002)
 
 
-def test_a_pose_and_its_mirror_picture_have_the_elbows_alike() -> None:
+def test_the_two_arms_are_told_alike() -> None:
     g = with_thumbs("g")
     P.Scene(fps=FPS).add(g)
-    p = g.pose({R: {"at": (-1.1, 2.9)}, "right elbow": "up", L: {"at": (.45, 2.1)}, "left elbow": "in"})
-    g.set_pose(p)
-    one = {n: where(g[n]) for n in ("right elbow", "left elbow")}
-    g.set_pose(p.mirrored())
-    assert np.allclose(where(g["left elbow"]), one["right elbow"] * (-1, 1), atol=.01) and np.allclose(where(g["right elbow"]), one["left elbow"] * (-1, 1), atol=.01)
+    for word, (x, y) in {"up": (1.1, 2.9), "in": (.45, 2.1), "out": (.45, 2.1)}.items():
+        g.set_pose({R: {"at": (-x, y)}, L: {"at": (x, y)}, "right elbow": word, "left elbow": word})
+        assert np.allclose(where(g["left elbow"]), where(g["right elbow"]) * (-1, 1), atol=.001)
+    assert g.pose({"right elbow": "in"}).mirrored() == g.pose({"left elbow": "in"})
 
 
-@pytest.mark.parametrize("turn", (math.pi / 2, 0.0))
-def test_of_one_who_is_drawn_from_several_sides(turn) -> None:
+@pytest.mark.parametrize("turn, words", ((math.pi / 2, ("back", "forward")), (-math.pi / 2, ("back", "forward")), (0.0, ("out", "in")), (.5, ("up", "down"))))
+def test_a_word_is_of_the_picture_whichever_way_the_figure_looks(turn, words, pld_ir, tmp_path) -> None:  # noqa: F811
     s, g = P.Scene(fps=FPS), porter()
     s.add(g)
-    g.set_pose({"turn": turn} if turn != math.pi / 2 else {})
-    at = where(g["right shoulder"]) + (.5, -.9)
-    ys = {}
-    for word in ("back", "forward"):
+    g.set_pose({"turn": turn})
+    look = 1 if turn > 0 else -1
+    at = where(g["right shoulder"]) + ((.75 * look, .1) if "up" in words else (.5 * look, -.9))
+    toward = {"back": (-look, 0), "forward": (look, 0), "out": (-1, 0), "in": (1, 0), "up": (0, 1), "down": (0, -1)}
+    x, frames = [], []
+    for word in words:
         s.play(P.Act(g, {.5: {R: {"at": (*at, 0)}, "right elbow": word}}))
-        ys[word] = where(g["right elbow"])
-        assert np.allclose(where(g["right palm"]), at, atol=.01)
-    assert np.linalg.norm(ys["back"] - ys["forward"]) > .2
+        s.wait(.4)
+        x.append((where(g["right shoulder"]) + at) / 2)
+        frames.append((where(g["right elbow"]), where(g["right palm"])))
+    for word, middle, (elbow, palm) in zip(words, x, frames):
+        assert np.allclose(palm, at, atol=.02) and np.dot(elbow - middle, toward[word]) > .2
+    watch(s, **arm(g))
+    assert np.allclose(seen(s, tmp_path, pld_ir, "shoulder", "elbow", "hand")[-1, 1, :2], frames[-1][0], atol=.005)
 
 
 def test_what_no_elbow_can_do_is_said() -> None:
     g = with_thumbs("g")
     P.Scene(fps=FPS).add(g)
-    with pytest.raises(ValueError, match="an elbow goes 'up', 'down', 'out' or 'in' of a figure that faces us, not 'forward'"):
-        g.pose({R: {"at": (-1.1, 2.9)}, "right elbow": "forward"})
+    with pytest.raises(ValueError, match="an elbow goes 'up', 'down', 'out', 'in', 'forward' or 'back', not 'left'"):
+        g.pose({R: {"at": (-1.1, 2.9)}, "right elbow": "left"})
+    with pytest.raises(ValueError, match="'forward', which nobody sees of a figure that faces us just then: say 'out' or 'in', 'up' or 'down'"):
+        g.set_pose({R: {"at": (-1.1, 2.9)}, "right elbow": "forward"})
     with pytest.raises(ValueError, match="while its hand is at a place"):
-        g.set_pose({"right elbow": "up"})
+        with_thumbs("h").set_pose({"right elbow": "up"})

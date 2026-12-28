@@ -460,7 +460,7 @@ class Rig(Elbows, DrawnHands, Breathes, InPicture, Stages, Sees):
 
     def _has(self, control) -> bool:
         part, own = self._set_of(control)
-        return part is None or part._has(own)
+        return part is None and control[1] != "elbow" or part is not None and part._has(own)  # the word for it is a side for as long as the hand is there (`elbows`)
 
     def _value(self, control) -> ValueTracker:
         part, own = self._set_of(control)

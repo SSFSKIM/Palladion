@@ -108,6 +108,7 @@ class InPicture:
             own = moves.turn.get(end, 0.0) * s.side[end]
             side = s.drawn_side(end) if r.bend is None else r.bend
             faces = hanging(s.side[end]) if end not in {leg[-1] for leg in self._legs()} else lambda x, y, m, side=s.side[end]: .3 * side
+            faces = self._kept_side(end, faces, True)
 
             def bend(x, y, m, side=side, faces=faces, way=way):
                 return abs(k) * (side(x, y, m) if callable(side) else side) + (1 - abs(k)) * way * faces(way * x, y, m)

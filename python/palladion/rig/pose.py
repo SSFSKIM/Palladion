@@ -133,9 +133,9 @@ class Controls:
                     out.update(self._drawing(part, v, number))
                 continue
             if isinstance(v, str) and name in self.skeleton.rest and name not in self.drawings and (hand := self._hand_on(name)) is not None:
-                from .elbows import way_of
+                from .elbows import number_of
 
-                out[hand, "elbow"] = way_of(self.skeleton, hand, v)
+                out[hand, "elbow"] = number_of(name, v)
                 continue
             if name in self.skeleton.rest and isinstance(v, _Mapping) and "joins" in v:
                 from .clasp import joined
@@ -474,7 +474,7 @@ class Pose(_Mapping):
             if isinstance(what, tuple) and (is_place(what) or name == gaze.GAZE) and isinstance(what[1], str):
                 what = what[0], swapped(what[1], "turn")
             other_way = what == "x" and (to == name or name in self.of.marks) or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
-            if what in ("way", "aims", "elbow") and not self.of.skeleton.profile:
+            if what in ("way", "aims") and not self.of.skeleton.profile:
                 v = math.pi - v
             out[to, what] = -v if what == "twist" or what == "side" and not self.of.skeleton.profile or other_way and not self.of.skeleton.profile else v
         return Pose(out, self.of, self.figure)

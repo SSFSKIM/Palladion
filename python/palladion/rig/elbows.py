@@ -40,29 +40,32 @@ PRESSED, FREE, BESIDE = .2, .1, .2
 SHORT = .35
 #: How far its two bones are turned from their rest where a move goes by them, and by how much it does, beside its other controls.
 BENT = "bent up", "bent on", "bent long", "bent"
+#: How far to the side a way has to be seen for a word to say it, of 1.
+SEEN = .25
 #: How long a move takes to go so, and to be again as it is by itself, as a share of it and in seconds at most.
 EDGE = .3, .25
 #: The controls of it, beside those of the hand's place: which side, 1 left of the way from the shoulder to the hand and -1 right; and how much.
 SIDE, SIDED = "side", "sided"
 #: What an act finds out and no pose says.
 SAYS = SIDE, SIDED, *BENT
-#: What a pose may call the side: of any figure, of one who faces us and of one seen from the side.
-WORDS = ("up", "down"), ("out", "in"), ("forward", "back")
+#: What a pose may call the side: of any figure, of one who faces us and of one seen from the side. A pose holds the word's number here.
+WORDS = "up", "down", "out", "in", "forward", "back"
 
 
-def way_of(skeleton, hand: str, word: str) -> float:
-    """The angle, in the figure's own coordinates, of a word for where an elbow is to be."""
-    ways = {"up": (0.0, 1.0), "down": (0.0, -1.0)}
-    ways |= {"forward": (float(skeleton.profile), 0.0), "back": (-float(skeleton.profile), 0.0)} if skeleton.profile else {"out": (float(skeleton.side[hand]), 0.0), "in": (-float(skeleton.side[hand]), 0.0)}
-    if word not in ways:
-        raise ValueError(f"an elbow goes {', '.join(map(repr, list(ways)[:-1]))} or {list(ways)[-1]!r} of a figure that {'is seen from the side' if skeleton.profile else 'faces us'}, not {word!r}")
-    x, y = ways[word]
-    return math.atan2(y, x)
+def number_of(name: str, word: str) -> float:
+    """What a pose holds for a word."""
+    if word not in WORDS:
+        raise ValueError(f"{name!r}: an elbow goes {', '.join(map(repr, WORDS[:-1]))} or {WORDS[-1]!r}, not {word!r}")
+    return float(WORDS.index(word))
 
 
-def toward(angle: float, x: float, y: float) -> float:
-    """On which side of the way (x, y) an elbow lies nearer to `angle`."""
-    return 1.0 if -y * math.cos(angle) + x * math.sin(angle) >= 0 else -1.0
+def toward(word: float, x: float, y: float, out: float, ahead: float) -> float:
+    """On which side of the way (x, y) an elbow lies that goes where a word says; `out`, `ahead`: how far to the right these two are seen."""
+    name = WORDS[int(word)]
+    u, v = {"up": (0.0, 1.0), "down": (0.0, -1.0), "out": (out, 0.0), "in": (-out, 0.0), "forward": (ahead, 0.0), "back": (-ahead, 0.0)}[name]
+    if abs(u) + abs(v) < SEEN:
+        raise ValueError(f"an elbow is told to go {name!r}, which nobody sees of a figure that {'faces us' if name in ('forward', 'back') else 'is seen from the side'} just then: say {' or '.join(map(repr, WORDS[2:4] if name in WORDS[4:] else WORDS[4:]))}, 'up' or 'down'")
+    return 1.0 if x * v - y * u >= 0 else -1.0
 
 
 def keeping(own, side, sided):
@@ -77,38 +80,43 @@ def keeping(own, side, sided):
 class Elbows:
     """What a figure does about the sides of its elbows; a part of `figure.Rig`."""
 
-    def _has(self, control) -> bool:
-        return control[1] != "elbow" and super()._has(control)
-
-    def _kept_side(self, end: str, own):
-        """The side that an elbow goes to by itself, with the one that it is told or that an act has found for a move."""
+    def _kept_side(self, end: str, own, in_picture=False):
+        """The side that an elbow goes to by itself, with the one that it is told or that an act has found for a move, which is as it is seen: in the figure's own plane, or the picture's."""
         said = self._said
         if (end, SIDED) not in said:
             return own
         side, sided = (said[end, k].node.read("value", 0) for k in (SIDE, SIDED))
+        if self._views is not None and not in_picture:
+            side = side * X.where(self._aspect() < 0, -1.0, 1.0)
         return keeping(self.skeleton.drawn_side(end) if own is None else own, side, sided)
 
     def _goes_from(self, hand: str) -> list:
-        """The way from its shoulder to where a hand is told to be, in the figure's own plane."""
-        s, (to, much) = self.skeleton, self._placing(hand)
-        node = self._places[s.parent[s.parent[hand]]].node if self._views is None else None
-        x, y = (node.read("translation", 0), node.read("translation", 1)) if node is not None else (self._flat[s.parent[s.parent[hand]]][0].node.read("value", i) for i in (0, 1))
-        return [to[0] - x, to[1] - y, much]
+        """The way from its shoulder to where a hand is told to be, as it is seen, and how far to the right are the outside of that shoulder and what lies before the figure."""
+        s, (to, _), v = self.skeleton, self._placing(hand), self._views
+        shoulder = s.parent[s.parent[hand]]
+        x, y = (self._places[shoulder].node.read("translation", i) for i in (0, 1))
+        sine, cosine = (self._facing.node.read("value", i) for i in (0, 1)) if v is not None else (float(s.profile), 0.0 if s.profile else 1.0)
+        return [to[-2] - x, to[-1] - y, (s.side[hand] if v is None else math.copysign(1.0, v.across[shoulder])) * cosine, sine]
 
     def _placed_whole(self, pose: Pose) -> Mapping:
-        words = {c[0]: v for c, v in pose.items() if c[1] == "elbow"}
-        if not words:
-            return super()._placed_whole(pose)
-        whole = {**super()._placed_whole(Pose({c: v for c, v in pose.items() if c[1] != "elbow"}, pose.of, pose.figure))}
-        for hand, angle in words.items():
+        """An elbow that is told a side in words has the side that this is now."""
+        words, whole = {c[0]: v for c, v in pose.items() if c[1] == "elbow"}, super()._placed_whole(pose)
+        if words:
+            whole = {c: v for c, v in whole.items() if c[1] != "elbow"}
+        for hand, word in words.items():
             for c in whole:
                 if c[0] == hand:
                     self._value(c)
+            _is_at_a_place(self, hand)
             self._settle()
             instead = {self._said[c].node.read("value", 0).owner: float(v) for c, v in whole.items() if c in self._said}
-            x, y, _ = now(self._goes_from(hand), "where an elbow goes", instead=instead).tolist()
-            whole |= {(hand, SIDE): toward(angle, x, y), (hand, SIDED): 1.0}
+            whole |= {(hand, SIDE): toward(word, *now(self._goes_from(hand), "where an elbow goes", instead=instead).tolist()), (hand, SIDED): 1.0}
         return whole
+
+
+def _is_at_a_place(figure, hand: str) -> None:
+    if (hand, "reach") not in figure._said:
+        raise ValueError(f"{figure.skeleton.parent[hand]!r}: a word says where it is while its hand is at a place, `{{{hand!r}: {{\"at\": ...}}}}`; it bends by angles alone here")
 
 
 def sides(act) -> dict:
@@ -120,8 +128,8 @@ def sides(act) -> dict:
     s, moments = figure.skeleton, sorted(act._poses)
     for hand in dict.fromkeys(c[0] for p in act._poses.values() for c, v in p.items() if (c[1] == "reach" and v or c[1] == "elbow") and c[0] in s.rest):
         own, words = figure._side(hand), {t: act._poses[t][hand, "elbow"] for t in moments if (hand, "elbow") in act._poses[t]}
-        if words and (hand, "reach") not in figure._said:
-            raise ValueError(f"{s.parent[hand]!r}: a word says where it is while its hand is at a place, `{{{hand!r}: {{\"at\": ...}}}}`; it bends by angles alone here")
+        if words:
+            _is_at_a_place(figure, hand)
         if s.parent[hand] is None or not callable(own) and not words and (hand, SIDED) not in figure._said:
             continue
         its = [t for t in moments if (hand, "reach") in act._poses[t] or t in words]
@@ -175,18 +183,25 @@ class _Moves:
         s, self.ways = figure.skeleton, {**act._stay, **act._ways}
         middle, part = s.parent[hand], figure._reaching(hand).get("part", (0.0, 0.0))
         stretch = [figure._said[j, "stretch"].node.read("value", 0) if (j, "stretch") in figure._said else 1.0 for j in (middle, hand)]
-        self.goes = [*figure._goes_from(hand), *part, *stretch]
+        self.goes = [*figure._goes_from(hand), *part, *stretch]  # as it is seen, which is how it is of one who is posed as he is seen: only his moves are looked at (`free`)
         self.says = [(figure._said[c].node.read("value", 0).owner, w) for c, w in self.ways.items() if c in figure._said and c[1] not in SAYS]
         self.bones = s.bone(middle), s.bone(hand)
         self.rest = [0.0, 0.0]  # the angles at which the two were drawn, the lower one's to what of the hand is at places
         self.reach = self.ways.get((hand, "reach"))
+        self.began = float(now([figure._said[hand, "reach"].node.read("value", 0)], "whether a hand is at a place")[0]) > .5
 
     def _there(self, t: float) -> bool:
-        return (float(self.reach(np.array([t]))[0]) if self.reach is not None else self.act._start.get((self.hand, "reach"), 0.0)) > .5
+        return float(self.reach(np.array([t]))[0]) > .5 if self.reach is not None else self.began
+
+    def _now(self, t: float) -> list:
+        return now(self.goes, "where a hand goes", instead={o: float(w(np.array([t]))[0]) for o, w in self.says}).tolist()
+
+    def _side(self, word: float, t: float) -> float:
+        return toward(word, *self._now(t)[:4])
 
     def _look(self, t: float) -> np.ndarray:
         """Where the hand is told to be from its shoulder, and how long the two bones are."""
-        x, y, _, px, py, a, b = now(self.goes, "where a hand goes", instead={o: float(w(np.array([t]))[0]) for o, w in self.says}).tolist()
+        x, y, *_, px, py, a, b = self._now(t)
         (ax, ay), (bx, by) = self.bones
         self.rest = [math.atan2(ay, ax), math.atan2(by * b + py, bx * b + px)]
         return np.array([x, y, math.hypot(ax, ay) * a, math.hypot(bx * b + px, by * b + py)])
@@ -207,14 +222,14 @@ class _Moves:
         said, hand = self.figure._said, self.hand
         had = tuple(now([said[hand, k].node.read("value", 0) for k in (SIDE, SIDED)], "the side of an elbow").tolist()) if (hand, SIDED) in said else (0.0, 0.0)
         side = had[0] if had[1] > .5 else None  # None: it goes where it goes by itself
-        there, last = self.act._start.get((hand, "reach"), 0.0) > .5, 0.0
+        there, last = self.began, 0.0
         rows, bent = [], []  # (when, what its side is from then on, None as it goes by itself, and how long it takes to); and (when, how the two bones are turned, how much it goes by that)
         for t in its:
             is_there, word = self._there(t), self.words.get(t)
             if is_there and there and t - last > .02 and self.free:
                 side = self._move(last, t, side, word, rows, bent)
             elif is_there and word is not None:
-                side = toward(word, *self._look(t)[:2])
+                side = self._side(word, t)
                 rows.append((max(t - TURNS, last), side, TURNS))
             elif side is not None and (not is_there or (hand, "reach") in self.act._poses[t]):  # as it hangs its angles say it
                 side = rows.append((last, None, TURNS))
@@ -239,7 +254,7 @@ class _Moves:
             return None
         has = (1 - begins * (1 - _even(fine, a, a + edge))) * (1 - ends * _even(fine, b - edge, b))
         first = math.copysign(1.0, n[0] if side is None else side)
-        lasts = [toward(word, *v[-1])] if word is not None else [s for s in (1.0, -1.0) if s * n[-1] > -OVER]
+        lasts = [self._side(word, b)] if word is not None else [s for s in (1.0, -1.0) if s * n[-1] > -OVER]
         best = (well if begins and ends else math.inf), None
         for last in lasts:
             for how in self._ways_to(fine, v, lambda s: n + has * (s - n), long, first, last):
@@ -332,4 +347,4 @@ def _way(times, values, flat=False) -> Way:
     return Way(times, values, np.zeros(len(times)) if flat or len(times) < 2 else np.gradient(values, times))
 
 
-__all__ = ["Elbows", "SIDE", "SIDED", "keeping", "sides", "timed", "toward", "way_of"]
+__all__ = ["Elbows", "SAYS", "keeping", "number_of", "sides", "timed", "toward"]
