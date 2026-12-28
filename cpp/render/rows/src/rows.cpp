@@ -96,8 +96,9 @@ namespace {
 struct Source {
   std::shared_ptr<const eval::RowTables> tables;
   const eval::RowTable* table = nullptr;
-  enum class What : std::uint8_t { Part, Places, Numbers } what = What::Part;
+  enum class What : std::uint8_t { Part, Places, Numbers, Selection } what = What::Part;
   std::uint32_t column = 0, k = 0;
+  std::shared_ptr<const eval::RowAsk> ask{};  // of a selection: keep its lists alive
 };
 
 struct Loader final : loop::ResidentLoader {
@@ -107,7 +108,8 @@ struct Loader final : loop::ResidentLoader {
   loop::ResidentLayout measure(const ir::Hash& content) const override {
     const Source& s = sources.at(content);
     loop::ResidentLayout out;
-    out.bytes = 4 * std::uint64_t(s.what == Source::What::Part     ? s.table->part_size(s.column, s.k)
+    out.bytes = 4 * std::uint64_t(s.what == Source::What::Selection ? s.ask->placing->selected[s.k].rows.size()
+                                  : s.what == Source::What::Part   ? s.table->part_size(s.column, s.k)
                                   : s.what == Source::What::Places ? s.table->places_size()
                                                                    : s.table->numbers().size());
     out.bytes = std::max<std::uint64_t>(out.bytes, 4);  // a sample in which no row is there
@@ -117,6 +119,7 @@ struct Loader final : loop::ResidentLoader {
     const Source& s = sources.at(content);
     const auto words = [&]<class T>(T) { return std::vector<T>(layout.bytes / 4); };
     if (s.what == Source::What::Numbers) return void(std::memcpy(to.data(), s.table->numbers().data(), to.size()));
+    if (s.what == Source::What::Selection) return void(std::memcpy(to.data(), s.ask->placing->selected[s.k].rows.data(), to.size()));
     if (s.what == Source::What::Places) {
       auto w = words(std::uint32_t());
       s.table->places(s.k, w);
@@ -141,7 +144,10 @@ Residents::Residents(std::span<const std::shared_ptr<const eval::RowWork>> works
     request.contents.push_back(content);
     loader->sources.emplace(content, std::move(source));
   };
-  for (const auto& w : works)
+  for (const auto& w : works) {
+    if (const auto& p = w->ask->placing)
+      for (std::uint32_t k = 0; k < p->selected.size(); ++k)
+        if (!p->selected[k].rows.empty()) need(p->selected[k].hash, {w->tables, nullptr, Source::What::Selection, 0, k, w->ask});
     for (const eval::RowPlan::Value& v : w->ask->plan.values) {
       if (v.of == Of::Formula) continue;
       const eval::RowTable& t = *w->tables->table(v.table);
@@ -159,6 +165,7 @@ Residents::Residents(std::span<const std::shared_ptr<const eval::RowWork>> works
         }
       }
     }
+  }
   request.loader = std::move(loader);
   if (!request.contents.empty()) requests_.push_back(std::move(request));
 }

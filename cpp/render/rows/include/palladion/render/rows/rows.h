@@ -80,6 +80,7 @@ class Residents {
   std::uint32_t part(const eval::RowTable&, std::uint32_t column, std::uint32_t k) const;
   std::uint32_t places(const eval::RowTable&, std::uint32_t k) const;
   std::uint32_t numbers(const eval::RowTable&) const;
+  std::uint32_t selected(const ir::Hash& key) const { return at(key); }
 
  private:
   std::uint32_t at(const ir::Hash& content) const { return set_->place(first_ + index_.at(content)); }

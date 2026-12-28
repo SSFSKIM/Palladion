@@ -1311,6 +1311,17 @@ RowAsk RowTables::placing(const S::Copies& c, std::uint32_t children) const {
   out.plan = plan(wanted, absent ? c.table() : kNone);
   for (std::size_t k = 0; k < to.size(); ++k) *to[k] = out.plan.wanted[k];
   if (p.place != kNone && out.plan.values[p.place].of == RowPlan::Value::Of::Stored) p.origin = rows.origin(c.place());
+  if (children > 1 && p.which != kNone && out.plan.values[p.which].of == RowPlan::Value::Of::Stored && !rows.sampled(c.which())) {
+    // Partition once, at open. Use the same single-precision choice as rowsPlace, not the author's double.
+    const auto which = rows.sample(c.which(), 0);
+    p.selected.resize(children);
+    for (std::uint32_t r = 0; r < rows.rows(); ++r) {
+      const float near = std::floor(float(which[r]) + .5f);
+      if (near >= 0 && near < float(children)) p.selected[std::uint32_t(near)].rows.push_back(r);
+    }
+    const auto key = rows.part_key(c.which(), 0);
+    for (std::uint32_t i = 0; i < children; ++i) p.selected[i].hash = Preimage("palladion.table.selected").hash(key).u32(i).done();
+  }
   return out;
 }
 

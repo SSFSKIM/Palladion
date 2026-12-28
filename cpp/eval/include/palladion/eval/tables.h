@@ -260,6 +260,13 @@ struct Placing {
   std::uint32_t itself = kNone;     // not a number where the row is not there; none: every row always is
   std::uint32_t children = 1;
   std::array<double, 3> origin{};   // what a stored place is counted from in 32 bits: a formula's from 0
+  // When a stored column assigns a fixed child to each row: in each child's order, which rows those
+  // are in the table. A row may still be hidden at any step. Empty for the identity or a changing choice.
+  struct Selection {
+    std::vector<std::uint32_t> rows;
+    ir::Hash hash;
+  };
+  std::vector<Selection> selected;
 };
 /// What copies need worked out for every row of their table, the same all through the scene (package.fbs Copies).
 struct RowAsk {
