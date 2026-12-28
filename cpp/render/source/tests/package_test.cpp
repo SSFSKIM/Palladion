@@ -895,7 +895,8 @@ TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
   for (const bool sends : {false, true}) {
     Leaves p(true, false, false, schema::Projection::Perspective, 0);
     for (auto& n : p.pkg->composition->nodes) n->domain = schema::RadiometricDomain::SceneReferred;
-    p.light(0, schema::LightKind::Directional);
+    p.base(1, schema::PropertyId::Translation, eval::test::constant({0, 0, 5}));  // the camera sees what is lit
+    p.base(p.light(0, schema::LightKind::Directional), schema::PropertyId::Illuminance, eval::test::constant({8}));
     if (sends) {
       auto& fill = *p.pkg->composition->nodes[p.light(0, schema::LightKind::Fill)]->kind.AsLight();
       fill.automatic = true, fill.mean_color = std::make_unique<schema::Vec3>(.5, .5, .5), fill.area = 20, fill.middle = std::make_unique<schema::Vec3>(0, 0, 0), fill.reach = 3;
