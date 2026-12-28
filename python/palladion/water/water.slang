@@ -566,7 +566,7 @@ struct Water : ISurfaceMaterial {
 // before the light, and the last for foam.
 struct PaintedWater : IPaintedSurface {
     typealias Params = Water.Params;
-    static const uint reads = kReadsUv;
+    static const uint reads = kReadsUv | kAskedOnce;
     static const uint lamps = 0u;
     static float3 mixed(float3 a, float3 b, float t) { return linear(lerp(encoded(max(a, 0.0)), encoded(max(b, 0.0)), t)); }
     static Answer eval(Params p, MaterialPoint at, Arriving light) {
