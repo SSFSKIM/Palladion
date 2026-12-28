@@ -17,7 +17,7 @@ from .test_gaze import Seen, subject
 from .test_head import face
 
 FPS = 24
-REST = 1.25  # what comes after an act: time for all of it to have come, a head that sets out after the eyes last
+REST = 2.75  # what comes after an act: time for all of it to have come, a head that goes on coming round to what it looks at last
 
 
 class Case:
@@ -164,6 +164,7 @@ def test_an_act_timed_by_other_things_ends_on_its_last_pose(kind, ends, pld_ir, 
         assert np.allclose(c.film(at, pld_ir)[-1], ends[-1], atol=1e-5), (near, apart)
 
 
+@pytest.mark.memory
 @pytest.mark.parametrize("by", ["words", "one edge", "two edges"])
 def test_an_act_on_words_is_over_at_the_last_and_all_that_has_begun_comes(by, pld_ir, tmp_path) -> None:  # noqa: F811
     """A look at one word takes longer than a mouth at the next, and is not cut off by the end of that; what is played after the act begins with it."""
