@@ -577,7 +577,8 @@ TEST(Slots, CardPassesReadWhatTheirAddressesPointTo) {
     const auto pass = std::ranges::find(plan.passes, name, &PassTemplate::name);
     ASSERT_NE(pass, plan.passes.end()) << name;
     const auto want = name == "sort cards" ? SlotRef::own(U(step - plan.slots.begin())) : SlotRef::input(0);
-    EXPECT_TRUE(std::ranges::any_of(pass->uses, [&](const UseTemplate& u) { return u.slot == want && u.access == gpu::Access::Read && (u.stages & gpu::kStageCompute); })) << name;
+    const auto reads = [&](const UseTemplate& u) { return u.slot == want && u.access == gpu::Access::Read && (u.stages & gpu::kStageCompute); };
+    EXPECT_TRUE(std::ranges::any_of(pass->uses, reads) || std::ranges::contains(through(plan, pass->uses, gpu::kStageCompute), want, &PassTemplate::Through::slot)) << name;
   }
 }
 

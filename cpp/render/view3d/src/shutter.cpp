@@ -434,11 +434,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   const tile_sort::Has has = tile_sort::with_overlays({glassy, !pictures.empty()}, overlays);
   const std::optional<SlotRef> tile_words = pictures.empty() ? std::nullopt : std::optional(SlotRef::own(cards + moment_step::Tiles));
   if (!pictures.empty()) std::ranges::copy(moment_step::slots(), std::back_inserter(f.slots));
-  // What a kernel reads the cards themselves by.
+  // What a kernel reads the cards themselves by, the bins and the pictures through the second.
   const auto card_uses = [&](Uses& uses) {
-    for (U s : {moment_step::Stream, moment_step::Ref, moment_step::Bins}) uses.push_back(own(cards + s, Read, cs));
-    for (U e = 0; e < pictures.size(); ++e)
-      if (pictures[e].first_same == e) uses.push_back({SlotRef::input(Pictures, std::int32_t(e)), Read, cs});
+    for (U s : {moment_step::Stream, moment_step::Ref}) uses.push_back(own(cards + s, Read, cs));
   };
   const auto overlay_uses = [&](PassTemplate& p) {
     for (U k = 0; k < overlays.size(); ++k) {
@@ -462,20 +460,15 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
     if (v) return;
     if (glassy) for (GlassShared s : {SharpOw, SharpS, Samples}) uses.push_back(own(glass.shared(s), Read, cs));
   };
-  const auto with = [&](Uses uses, bool views) {
+  const auto with = [&](Uses uses) {
     uses.push_back(own(Values, Read, cs));
     uses.push_back(own(Refs, Read, cs));
-    for (U v = 0; views && v < kViews; ++v) seen(uses, v);
     return uses;
   };
   const auto picture = [&](U shades, gpu::Access to) {
     auto p = compute(with({own(Tables, Read, cs), own(Lists, Read, cs), own(Kinds, Read, cs), own(Queue, Read, indirect),
-                           {drawn, to, cs}}, true), shades, 1'000'000);
-    overlay_uses(p);
-    if (!pictures.empty()) {
-      card_uses(p.uses);
-      for (U s : {cards + moment_step::Tiles, cards + moment_step::Light, slot(0, Depth)}) p.uses.push_back(own(s, Read, cs));
-    }
+                           {drawn, to, cs}}), shades, 1'000'000);
+    if (!pictures.empty()) card_uses(p.uses);
     return p;
   };
   const auto draw = [&](U v) {
@@ -563,6 +556,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         seen(p.uses, v);
         if (!pictures.empty() && !v) p.uses.push_back(own(cards + moment_step::Ref, Read, cs)), p.uses.push_back(own(slot(v, Depth), Read, cs));
         if (!v) overlay_uses(p);
+        p.uses.front().unfollowed = true;  // it writes its part and reads none
         return p;
       }
       case CardAddresses: {
@@ -580,7 +574,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       case CardBins: {
         Uses uses;
         card_uses(uses);
-        uses[2].access = ReadWrite;
+        uses.push_back(own(cards + moment_step::Bins, ReadWrite, cs));
         auto p = compute(std::move(uses), moment_step::kMostSorts, 0);
         p.cost->counts = {{"card tiles", Cost::Fs::fs(400'000)}};
         return p;
@@ -602,7 +596,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
                         own(Opened, Read, indirect), own(cards + moment_step::RanksUnder, Write, cs), own(cards + moment_step::BehindUnder, Write, cs)}, 1, 10'000);
       case ClearCards: return fill(cards + moment_step::Tiles);
       case CardTiles: {
-        auto p = compute(with({own(Lists, Read, cs), own(Kinds, Read, cs), own(cards + moment_step::Tiles, ReadWrite, cs), own(cards + moment_step::Spans, Read, cs)}, false), 1, 10'000);
+        auto p = compute(with({own(Lists, Read, cs), own(Kinds, Read, cs), own(cards + moment_step::Tiles, ReadWrite, cs), own(cards + moment_step::Spans, Read, cs)}), 1, 10'000);
         card_uses(p.uses);
         return p;
       }
@@ -632,9 +626,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       case Distinct:
       case Need:
       case Sort: {
-        auto p = tile_sort::uses(tiles_of(which), tiles_at(member, tile_words), layers, v > 0);
-        if (which == Sort) overlay_uses(p);
-        return p;
+        return tile_sort::uses(tiles_of(which), tiles_at(member, tile_words), layers, v > 0);
       }
       case Shade: {
         auto p = picture(tile_sort::lists(has), Write);
@@ -674,9 +666,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         p.uses.insert(p.uses.end(), layer.begin(), layer.end());
         p.uses.push_back(own(slot(0, Color), Read, cs));
         if (!pictures.empty()) for (U s : {moment_step::RanksUnder, moment_step::BehindUnder}) p.uses.push_back(own(cards + s, Read, cs));
+        p.uses.front().unfollowed = true;  // as the others' places are written
         return p;
       }
       case ShadeHidden: {
+        // It alone reads this layer. Its slots aren't said to be the views' targets: they are filled after others have read those.
         auto p = picture(1, ReadWrite);
         p.uses.insert(p.uses.end(), layer.begin(), layer.end());
         if (!pictures.empty()) for (U s : {moment_step::RanksUnder, moment_step::BehindUnder}) p.uses.push_back(own(cards + s, Read, cs));
@@ -690,6 +684,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   for (const auto& [which, v] : order(member, !pictures.empty())) {
     auto p = pass(which, v);
     p.name = name_of(which, v);
+    if (which == Views) hold(f, SlotRef::own(Refs), p);
+    if (which == CardAddresses) hold(f, SlotRef::own(cards + moment_step::Ref), p);
     f.passes.push_back(std::move(p));
   }
   return f;

@@ -141,7 +141,6 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
       }
       case Search: {
         auto p = lists({product(ViewLists, Read, cs), product(ViewKinds, ReadWrite, cs), product(ViewQueue, Read, indirect)}, a.layers(), 1'000'000);
-        for (U k : {ViewNear, ViewMotion}) p.uses.push_back(product(k, Read, cs)), p.uses.push_back({first(k), Read, cs});
         return p;
       }
       case Count: return lists({product(ViewKinds, Read, cs), own(Counts, Write, cs)}, 1, 1'000);
@@ -152,6 +151,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
   for (const Pass which : a.order()) {
     f.passes.push_back(pass(which));
     f.passes.back().name = "shutter." + std::string(kNames[which]) + (a.later ? "1" : "0");
+    if (which == Views) hold(f, SlotRef::own(Refs), f.passes.back());
   }
   return f;
 }

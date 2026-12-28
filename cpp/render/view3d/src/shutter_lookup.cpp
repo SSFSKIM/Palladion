@@ -122,16 +122,11 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
   const U cards = member.cards_slots();
   if (asked.cards) std::ranges::copy(moment_step::slots(), std::back_inserter(f.slots)), f.slots.push_back({"kinds"});
   const auto& pictures = nodes.front().inputs[Pictures];
-  const auto each_picture = [&](PassTemplate& p) {
-    for (U e = 0; e < pictures.size(); ++e)
-      if (pictures[e].first_same == e) p.uses.push_back({SlotRef::input(Pictures, std::int32_t(e)), Read, cs});
-  };
   const auto card = [&](U s, gpu::Access a, U stage = cs) { return UseTemplate{SlotRef::own(cards + s), a, stage}; };
   const auto fill_card = [&](U s) { return PassTemplate{"", gpu::PassKind::Fill, 0, Axis::None, {card(s, Write, copy)}, {}, {}}; };
-  // What a kernel reads the cards themselves by.
+  // What a kernel reads the cards themselves by, the bins and the pictures through the second.
   const auto card_uses = [&](PassTemplate& p) {
-    for (U s : {moment_step::Stream, moment_step::Ref, moment_step::Bins}) p.uses.push_back(card(s, Read));
-    each_picture(p);
+    for (U s : {moment_step::Stream, moment_step::Ref}) p.uses.push_back(card(s, Read));
   };
   const SlotRef drawn = member.bits ? SlotRef::own(codes + codes_step::kPicture) : SlotRef::output();
   const auto own = [](U s, gpu::Access a, U stage) { return UseTemplate{SlotRef::own(s), a, stage}; };
@@ -170,8 +165,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
   };
   const auto picture = [&](U shades, gpu::Access to) {
     auto p = compute({own(Tables, Read, cs), own(Values, Read, cs), own(Refs, Read, cs), {motion(ViewLists), Read, cs}, {kinds_of(member, asked.cards), Read, cs}, own(Queue, Read, indirect), {drawn, to, cs}}, shades, 1'000'000);
-    seen(p);
-    if (asked.cards) card_uses(p), p.uses.push_back(card(moment_step::Tiles, Read)), p.uses.push_back(card(moment_step::Light, Read));
+    if (asked.cards) card_uses(p);
     return p;
   };
   const auto ranks = [&](U v) {
@@ -219,9 +213,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       case ClearVaried: return fill(Varied);
       case ClearQueue: return fill(Queue);
       case File: {
-        auto p = tile_sort::uses(tile_sort::Pass::File, tiles_at(member, asked.cards), 1, false);
-        over(p);
-        return p;
+        return tile_sort::uses(tile_sort::Pass::File, tiles_at(member, asked.cards), 1, false);
       }
       case Shade: {
         auto p = picture(tile_sort::lists(tile_sort::with_overlays({asked.glass, asked.cards}, overlays)), Write);
@@ -239,7 +231,8 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
         // Those that later passes fill are written as far as the graph is told: from here on they have to stay where they are.
         auto p = compute({card(moment_step::Stream, Read)}, 1, 0);
         for (U s : {moment_step::Ref, moment_step::Bins, moment_step::Tiles, moment_step::Light, moment_step::Spans}) p.uses.push_back(card(s, Write));
-        each_picture(p);
+        for (U e = 0; e < pictures.size(); ++e)
+          if (pictures[e].first_same == e) p.uses.push_back({SlotRef::input(Pictures, std::int32_t(e)), Read, cs});
         p.uses.push_back(card(moment_step::Table, Read));
         p.table = cards + moment_step::Table;
         return p;
@@ -247,7 +240,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       case ClearBins: return fill_card(moment_step::Bins);
       case CardBins: {
         auto p = compute({}, moment_step::kMostSorts, 0);
-        card_uses(p), p.uses[2].access = ReadWrite;
+        card_uses(p), p.uses.push_back(card(moment_step::Bins, ReadWrite));
         p.cost->counts = {{"card tiles", Cost::Fs::fs(400'000)}};
         return p;
       }
@@ -278,6 +271,8 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
   for (const Pass which : order(asked)) {
     f.passes.push_back(pass(which));
     f.passes.back().name = "shutter." + std::string(kNames[which]);
+    if (which == Views) hold(f, SlotRef::own(Refs), f.passes.back());
+    if (which == CardAddresses) hold(f, SlotRef::own(cards + moment_step::Ref), f.passes.back());
   }
   return f;
 }
