@@ -24,7 +24,7 @@ struct RayAsks {
   Bytes values, lists, words;
   U phase, keys, room, pad, instances[kMostScenes];
 };
-constexpr U kHead = 4, kThreads = 64;
+constexpr U kHead = 4, kThreads = 64, kMostWords = 0x7fffffff;  // the highest bit is ray_asks.slang's kNoRoom
 struct HeadsPush {
   Bytes writes, reads, values, lists, words;
   U keys, room, across, first, instances[kMostScenes];
@@ -123,7 +123,7 @@ struct Shaded {
     const Bytes words = std::max<Bytes>(c.learned[rounds.capacities + 1].value_or(std::max<Bytes>(askers, 1u << 16)), 2), all = kHead + askers + words;
     with(*c.nodes.front(), c.frame, entries, [&](Asked::Room r) { asked->sizes(c, r, s); });
     if (!s.error.empty()) return s;
-    if (all > UINT32_MAX || (c.slot_bytes_limit && 4 * all > c.slot_bytes_limit)) {
+    if (all > kMostWords || (c.slot_bytes_limit && 4 * all > c.slot_bytes_limit)) {
       s.error = "the rays that go through surfaces that shaders make see-through need more words than a buffer of this machine holds";
       return s;
     }

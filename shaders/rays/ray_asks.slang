@@ -14,3 +14,4 @@ struct RayAsks {
 };
 static const uint kAsksWrite = 1u, kAsksRead = 2u, kNotAsked = ~0u;
 static const uint kAsksHead = 4u, kAsksNobody = 3u;
+static const uint kNoRoom = 1u << 31;  // in place of where words begin: there was no room for them; below it, by an asker's part, that its own were counted

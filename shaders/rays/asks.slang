@@ -26,23 +26,33 @@ uint moreWords(uint many) {
     return at + many > sAsks->room ? 0u : at;  // cpp/render/opacity/rounds.cpp's judge sees it by the count
 }
 // Where the ray's two words are: what it loses, and how far off the last thing lies that it met, or that it wasn't asked. 0: nowhere.
+// Where the room ends an asker's words are counted all the same, each once, so that the frame drawn again has room for all.
 uint wordsOfRay(bool make) {
     if (sAsker >= sAsks->keys || sRay >= sRays) return 0u;
     uint named = kAsksHead + sAsker, at = sAsks->words[named];
     if (sParts > 1u) {
         if (at == 0u) {
-            if (!make || (at = moreWords(sParts)) == 0u) return 0u;
-            for (uint k = 0u; k < sParts; ++k) sAsks->words[at + k] = 0u;
+            if (!make) return 0u;
+            at = moreWords(sParts);
+            if (at == 0u) at = kNoRoom;
+            else for (uint k = 0u; k < sParts; ++k) sAsks->words[at + k] = 0u;
             sAsks->words[named] = at;
+        }
+        if ((at & kNoRoom) != 0u) {
+            const uint part = 1u << min(sPart, 30u);
+            if (make && (at & part) == 0u) sAsks->words[named] = at | part, moreWords(2u * sRays);
+            return 0u;
         }
         named = at + sPart, at = sAsks->words[named];
     }
     if (at == 0u) {
-        if (!make || (at = moreWords(2u * sRays)) == 0u) return 0u;
-        for (uint k = 0u; k < sRays; ++k) sAsks->words[at + 2u * k] = 0u, sAsks->words[at + 2u * k + 1u] = kNotAsked;
+        if (!make) return 0u;
+        at = moreWords(2u * sRays);
+        if (at == 0u) at = kNoRoom;
+        else for (uint k = 0u; k < sRays; ++k) sAsks->words[at + 2u * k] = 0u, sAsks->words[at + 2u * k + 1u] = kNotAsked;
         sAsks->words[named] = at;
     }
-    return at + 2u * sRay;
+    return at == kNoRoom ? 0u : at + 2u * sRay;
 }
 
 // What a ray has met so far while it writes.
