@@ -74,6 +74,26 @@ struct Town : kit::World {
     s.base(n, P::StrokeOpacity, kit::constant({0}));
     return n;
   }
+  /// A box of `paint`, whose own place is the box's: (-1, -1) to (1, 1), or an image's (0, 0) to (1, 1).
+  std::uint32_t painted(std::uint32_t in, double x, double y, double wide, double high, std::uint32_t paint, bool image = false, double opacity = 1) {
+    const auto n = box(in, x, y, wide, high, {1, 1, 1}, opacity);
+    s.paint_with(n, true, paint, S::PaintUnit::User, image ? std::optional(std::array<double, 6>{2, 0, 0, 2, -1, -1}) : std::nullopt);
+    return n;
+  }
+  /// A picture of tiles, each with a mark in it, over a slow change of light: what is laid the wrong way round or beside its place shows.
+  std::uint32_t tiles(std::uint32_t side = 256, std::uint32_t across = 8) {
+    std::vector<std::uint8_t> at;
+    const std::uint32_t one = side / across;
+    for (std::uint32_t y = 0; y < side; ++y)
+      for (std::uint32_t x = 0; x < side; ++x) {
+        const bool dark = (x / one + y / one) % 2, mark = x % one < one / 3 && y % one < one / 2;
+        const double light = .55 + .45 * double(x + y) / (2 * side);
+        const Rgb c = mark ? Rgb{.85, .25, .15} : dark ? Rgb{.25, .3, .4} : Rgb{.85, .8, .7};
+        for (const double v : c) at.push_back(std::uint8_t(std::lround(255 * v * light)));
+        at.push_back(255);
+      }
+    return s.image_paint(eval::test::image_data(side, side, at));
+  }
   /// Flags of two colours over all of [x0, x1] x [y0, y1], `size` wide.
   void flags(std::uint32_t in, double x0, double y0, double x1, double y1, double size, Rgb a, Rgb b) {
     box(in, (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0, a);

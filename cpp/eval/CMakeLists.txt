@@ -12,7 +12,7 @@ pld_library(pld_eval
           src/line_lanes.cpp src/line_table.cpp
           src/formula_lanes.cpp src/formula_program.cpp src/formulas.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
-          src/scene.cpp src/opened_package.cpp src/frame_layers.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
+          src/scene.cpp src/surface_points.cpp src/opened_package.cpp src/frame_layers.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
           src/loose_curves.cpp src/path_ops.cpp src/outline_capture.cpp src/glyph_nodes.cpp src/reads.cpp src/rig.cpp src/rigs.cpp src/divide.cpp src/skin.cpp src/captures.cpp src/equal_steps.cpp
           src/expr_path.cpp src/linear_path.cpp src/mapped_path.cpp
           src/static_path.cpp
@@ -26,14 +26,14 @@ pld_library(pld_eval
           src/path_place.cpp
           src/color_range.cpp src/body_places.cpp
           src/upright.cpp
-          src/lights.cpp src/sent_light.cpp src/sent_light_kept.cpp
+          src/lights.cpp src/sent_light.cpp src/sent_inside.cpp src/sent_light_kept.cpp
           src/names.cpp
           src/sight.cpp
           src/on_screen.cpp
           src/inside.cpp
           src/paint_order.cpp
           src/shaders.cpp
-          src/finish.cpp
+          src/finish.cpp src/bakes.cpp
           src/world_layers.cpp src/view_scene.cpp
           src/tables.cpp src/row_columns.cpp src/row_checks.cpp src/copies.cpp src/lines.cpp src/fields.cpp src/field_kernel.cpp src/scales.cpp
           src/time_changes.cpp
@@ -104,6 +104,7 @@ if(PALLADION_SANITIZE)
 else()
   set_tests_properties(pld_eval_lattice_lines_test PROPERTIES TIMEOUT 600)
 endif()
+pld_test_memory(pld_eval_lattice_lines_test 3 3)
 
 # C3 V7's moving regions drawn through the CPU mirror against their constant, polygon-clipped form.
 pld_test(pld_eval_region_render_test SOURCES tests/plot_region_render_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)

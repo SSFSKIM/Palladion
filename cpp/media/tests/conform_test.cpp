@@ -19,16 +19,15 @@ std::vector<int64_t> shown(ClipTiming c) {
 
 // One colour everywhere, 4:2:0.
 std::vector<float> flat(int y, int cb, int cr, const ClipColour& c, int bits = 8) {
-    const int shift = bits == 10 ? 6 : 0;
-    std::vector<uint8_t> luma, chroma;
+    std::vector<uint8_t> luma, blue, red;
     const auto put = [&](std::vector<uint8_t>& v, int s) {
-        v.push_back(uint8_t(s << shift));
-        if (bits == 10) v.push_back(uint8_t(s << shift >> 8));
+        v.push_back(uint8_t(s));
+        if (bits == 10) v.push_back(uint8_t(s >> 8));
     };
     for (int i = 0; i < 4; ++i) put(luma, y);
-    put(chroma, cb), put(chroma, cr);
-    const size_t pitch = bits == 10 ? 4 : 2;
-    return toRgb({2, 2, bits, luma.data(), pitch, chroma.data(), pitch}, c);
+    put(blue, cb), put(red, cr);
+    const size_t each = bits == 10 ? 2 : 1;
+    return toRgb({2, 2, bits, {luma.data(), 2 * each}, {blue.data(), each}, {red.data(), each}}, c);
 }
 
 }  // namespace
@@ -95,15 +94,15 @@ TEST(Conform, CodeValuesAreWhatTheTagsSay) {
 
 // A ramp in chroma: what a sample's place is decides the value beside it.
 TEST(Conform, ChromaIsReadWhereItSits) {
-    const std::vector<uint8_t> luma(8 * 2, 128), chroma = {88, 128, 108, 128, 128, 128, 148, 128};
+    const std::vector<uint8_t> luma(8 * 2, 128), cb = {88, 108, 128, 148}, cr(4, 128);
     ClipColour c;
     c.fullRange = true, c.matrix = 1;
     const auto blue = [&](uint8_t location) {
         c.chromaLocation = location;
-        const std::vector<float> rgb = toRgb({8, 2, 8, luma.data(), 8, chroma.data(), 8}, c);
-        std::vector<double> cb;
-        for (size_t x = 0; x < 8; ++x) cb.push_back((rgb[x * 3 + 2] - 128 / 255.0) / (2 * (1 - 0.0722)) * 255);
-        return cb;
+        const std::vector<float> rgb = toRgb({8, 2, 8, {luma.data(), 8}, {cb.data(), 4}, {cr.data(), 4}}, c);
+        std::vector<double> out;
+        for (size_t x = 0; x < 8; ++x) out.push_back((rgb[x * 3 + 2] - 128 / 255.0) / (2 * (1 - 0.0722)) * 255);
+        return out;
     };
     const std::vector<double> left = {-40, -30, -20, -10, 0, 10, 20, 20}, centre = {-40, -35, -25, -15, -5, 5, 15, 20};
     for (size_t x = 0; x < 8; ++x) {
@@ -112,23 +111,26 @@ TEST(Conform, ChromaIsReadWhereItSits) {
     }
 }
 
-// The renderer's bytes against the definition, on noise: every tag that takes the short way, odd sizes, both depths, and colour as fine as the
-// picture across, down, or not.
+// The renderer's bytes against the definition, on noise: every tag that takes the short way, odd sizes, both depths, colour as fine as the
+// picture across, down, or not, RGB, and an alpha: the file's own or a matte's, its colours multiplied by it or not.
 TEST(Conform, ThePicturesBytesAreTheDefinitions) {
     std::mt19937 r(5);
     constexpr uint32_t kW = 37, kH = 21;
     const ColourMatch match = {0.95f, 0.02f, 0, 0.01f, 0.01f, 1.03f, -0.02f, 0, 0, 0, 0.9f, 0.05f};
     for (const int bits : {8, 10})
-        for (const uint8_t matrix : {1, 6, 9})
+        for (const uint8_t matrix : {0, 1, 6, 9})
             for (const uint8_t location : {0, 1, 2})
                 for (const auto& [primaries, transfer] : {std::pair<uint8_t, uint8_t>(1, 13), {12, 13}, {9, 18}, {9, 16}})
                     for (const auto& [full, across, down] : {std::array{false, true, true}, {true, true, true}, {false, true, false}, {true, false, false}}) {
+                        if (matrix == 0 && (across || location)) continue;
+                        const int cut = int(r() % 5);  // 0: opaque; else its alpha's
                         const uint32_t kCw = across ? 19 : kW, kCh = down ? 11 : kH;
                         const size_t each = bits == 10 ? 2 : 1;
-                        std::vector<uint8_t> luma(kW * kH * each), chroma(2 * kCw * kCh * each);
-                        for (auto* plane : {&luma, &chroma})
-                            for (uint8_t& v : *plane) v = uint8_t(r());
-                        const ClipPlanes p{kW, kH, bits, luma.data(), kW * each, chroma.data(), 2 * kCw * each, across, down};
+                        std::vector<uint8_t> luma(kW * kH * each), cb(kCw * kCh * each), cr(kCw * kCh * each), alpha(kW * kH * each);
+                        for (auto* plane : {&luma, &cb, &cr, &alpha})
+                            for (size_t i = 0; i < plane->size(); ++i) (*plane)[i] = uint8_t(bits == 10 && i % 2 ? r() & 3 : r());
+                        ClipPlanes p{kW, kH, bits, {luma.data(), kW * each}, {cb.data(), kCw * each}, {cr.data(), kCw * each}, across, down};
+                        if (cut) p.alpha = {alpha.data(), kW * each}, p.alphaBits = bits, p.alphaFull = cut & 1, p.premultiplied = cut > 2;
                         const ClipColour c{primaries, transfer, matrix, full, location};
                         const std::vector<float> want = toRgb(p, c, match);
                         std::vector<uint8_t> got(kW * kH * 4);
@@ -136,19 +138,38 @@ TEST(Conform, ThePicturesBytesAreTheDefinitions) {
                         for (size_t i = 0; i < kW * kH; ++i) {
                             // A byte is the nearest, or of a deeper file one of the two around it; the curves cost a little.
                             const double off = (bits == 10 ? 1 : 0.5) + (primaries == 1 && transfer == 13 ? 0.002 : 0.06);
+                            const double there = alphaAt(p, uint32_t(i % kW), uint32_t(i / kW));
                             for (size_t k = 0; k < 3; ++k) ASSERT_NEAR(got[4 * i + k], want[3 * i + k] * 255, off) << int(transfer) << " " << i << " " << bits << " " << int(matrix) << " " << int(location);
-                            ASSERT_EQ(got[4 * i + 3], 255);
+                            ASSERT_NEAR(got[4 * i + 3], there * 255, 0.502);
+                            if (!cut) ASSERT_EQ(got[4 * i + 3], 255);
                         }
                     }
 }
 
 // Grey of a 10-bit file, over the 8 by 8 pixels of the pattern.
 std::vector<uint8_t> grey(uint32_t code, const ClipColour& c) {
-    std::vector<uint8_t> luma(128), chroma(64), out(256);
-    for (size_t i = 0; i < 64; ++i) luma[2 * i] = uint8_t(code << 6), luma[2 * i + 1] = uint8_t(code >> 2);
-    for (size_t i = 0; i < 32; ++i) chroma[2 * i] = 0, chroma[2 * i + 1] = 128;
-    toRgba({8, 8, 10, luma.data(), 16, chroma.data(), 16}, c, kNoMatch, out.data());
+    std::vector<uint8_t> luma(128), chroma(32), out(256);
+    for (size_t i = 0; i < 64; ++i) luma[2 * i] = uint8_t(code), luma[2 * i + 1] = uint8_t(code >> 8);
+    for (size_t i = 0; i < 16; ++i) chroma[2 * i] = 0, chroma[2 * i + 1] = 2;
+    toRgba({8, 8, 10, {luma.data(), 16}, {chroma.data(), 8}, {chroma.data(), 8}}, c, kNoMatch, out.data());
     return out;
+}
+
+// Half of a colour over black is that colour at half, and nothing where it isn't.
+TEST(Conform, PremultipliedColoursAreDividedByTheirAlpha) {
+    const std::vector<uint8_t> green = {45, 45, 0, 90}, blue = {15, 15, 0, 30}, red = {100, 100, 0, 200}, alpha = {128, 128, 0, 255};
+    ClipPlanes p{2, 2, 8, {green.data(), 2}, {blue.data(), 2}, {red.data(), 2}, false, false, {alpha.data(), 2}, 8, true, true};
+    const ClipColour rgb{1, 13, 0, true, 0};
+    std::vector<uint8_t> out(16);
+    toRgba(p, rgb, kNoMatch, out.data());
+    EXPECT_NEAR(out[0], 199, 1);
+    EXPECT_NEAR(out[1], 90, 1);
+    EXPECT_NEAR(out[2], 30, 1);
+    EXPECT_EQ(out[3], 128);
+    EXPECT_EQ((std::vector<uint8_t>(out.begin() + 8, out.end())), (std::vector<uint8_t>{0, 0, 0, 0, 200, 90, 30, 255}));
+    p.premultiplied = false;
+    toRgba(p, rgb, kNoMatch, out.data());
+    EXPECT_EQ(out[0], 100);
 }
 
 TEST(Conform, ADeeperFilesStepsAreKeptInTheMean) {

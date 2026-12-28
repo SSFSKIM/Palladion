@@ -65,6 +65,7 @@ class DomainViews {
   /// Where it is there: whether a read that says a domain's time has its value yet (step_bake.cpp). A time said by one that
   /// has none is not known.
   std::function<bool(std::uint32_t d, const DomainState& at, std::uint32_t r)> has;
+  double told = 1;  // EvaluatedScene::told of all of them
 
  private:
   struct View {
