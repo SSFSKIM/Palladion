@@ -18,6 +18,7 @@
 //    saturates at one. `plus` adds light and leaves the alpha.
 #pragma once
 #include <array>
+#include <bit>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -179,6 +180,28 @@ struct PlacedNet {
   uint32_t within = 0;          // of a plane: 1 + the place among the nets of the draw's own, which is laid out in it
   bool leans = false;           // the drawing is on a plane, and what a pixel covers of it differs from place to place
   double fine = 1, covers = 1;  // of a plane: scene::OnPlane's, the latter of the output's pixels
+  uint32_t creases = 0;         // the word of its map of the tiles whose pixels may show more than one place (CREASES_*); 0: none do
+  uint32_t tile = 16;           // how wide those are: of a net in a plane no narrower than its cells, for that frame can be very large
+  // `f(x, y)` of each that the map names itself; and whether pixels may in any from x0, y0 to x1, y1, both included.
+  void each_crease(auto&& f) const {
+    if (!creases) return;
+    const uint32_t* w = words.begin() + creases;
+    const uint32_t pitch = ((w[CREASES_SIZE] & 0xffff) + 31) / 32;
+    for (uint32_t k = 0; k < pitch * (w[CREASES_SIZE] >> 16); ++k)
+      for (uint32_t left = w[CREASES_BITS + k]; left; left &= left - 1)
+        f((w[CREASES_FROM] & 0xffff) + 32 * (k % pitch) + uint32_t(std::countr_zero(left)), (w[CREASES_FROM] >> 16) + k / pitch);
+  }
+  bool creased_in(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) const {
+    if (!creases) return false;
+    const uint32_t* w = words.begin() + creases;
+    const uint32_t across = w[CREASES_SIZE] & 0xffff, down = w[CREASES_SIZE] >> 16;
+    const auto in = [](uint32_t at, uint32_t from, uint32_t many) { return at < from ? 0 : std::min(at - from, many - 1); };
+    const uint32_t left = in(x0, w[CREASES_FROM] & 0xffff, across), right = in(x1, w[CREASES_FROM] & 0xffff, across);
+    for (uint32_t y = in(y0, w[CREASES_FROM] >> 16, down); y <= in(y1, w[CREASES_FROM] >> 16, down); ++y)
+      for (uint32_t k = left / 32; k <= right / 32; ++k)
+        if (w[CREASES_BITS + y * ((across + 31) / 32) + k] & (k == left / 32 ? ~0u << left % 32 : ~0u) & (k == right / 32 ? ~0u >> (31 - right % 32) : ~0u)) return true;
+    return false;
+  }
 };
 // The place at rest of a pixel's centre, less half a pixel as pixels' numbers are, and what it gains by a pixel along x,
 // then along y.
@@ -186,13 +209,45 @@ struct RestPlace {
   float x, y;
   std::array<float, 4> turn{1, 0, 0, 1};
 };
-RestPlace rest_at(std::span<const uint32_t> net, float x, float y);
+RestPlace plane_at(std::span<const uint32_t> net, float x, float y);  // on a plane (PLANE_*), of a pixel's number
 // Where a pixel of the output lies: in the frame that the draw is laid out in, which is the output's or on a plane; and in
 // its paint, through its own net. `bent`: what that net alone gives.
 struct PixelPlace {
   RestPlace on, at;
   std::array<float, 4> bent{1, 0, 0, 1};
   bool leans = false;
+};
+// Where a pixel lies at rest: in one part of the drawing, or, where that has folded over itself, in two, the one on top first. What lights a
+// part is found at its middle; its paint is read at so many places as it is squeezed there, of which each counts for some of 64. On a plane
+// it is read at one, since each reader there takes in all that a pixel covers.
+class RestPlaces {
+ public:
+  // Of a pixel that lies at `on` where the net is laid out; without a net, that place alone.
+  RestPlaces(const RestPlace& on, bool leans, std::span<const uint32_t> net);
+  bool bent() const { return net_; }
+  uint32_t parts() const { return shared_ ? 2 : 1; }
+  uint32_t share(uint32_t part) const { return parts_[part].counts; }  // of the pixel, of 64
+  uint32_t size(uint32_t part) const { return parts_[part].along * parts_[part].across; }
+  PixelPlace middle(uint32_t part) const { return place(parts_[part]); }
+  PixelPlace at(uint32_t part, uint32_t i, uint32_t& counts) const;
+
+ private:
+  struct Part {
+    const uint32_t* triangle = nullptr;
+    float l1 = 0, l2 = 0;            // the shares of its second and third corner
+    std::array<float, 4> gain{};     // what each gains by a pixel along x, then along y
+    uint32_t counts = 64, along = 1, across = 1;
+    std::array<float, 4> steps{};  // from place to place, in pixels: along the way it is squeezed most, and across
+    float real(size_t i) const { return std::bit_cast<float>(triangle[i]); }
+    float place(size_t i) const;
+    void spread();
+  };
+  PixelPlace place(const Part& p) const;
+  RestPlace on_;
+  bool leans_;
+  const uint32_t* net_;
+  std::array<Part, 2> parts_;
+  bool shared_ = false;
 };
 // Nets kept across a frame's readers and across frames, by all that they are made from, so that keeping one changes no byte.
 // Bounded: what was used longest ago goes first. A copy is the same store.
@@ -216,8 +271,8 @@ class Nets {
  public:
   // 1 + its place in `placed`; 0: it paints nothing. `smooth`, `pixels`: as place_net's. `kept`: where it is looked for before it is made.
   uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth = false, NetStore* kept = nullptr, size_t pixels = 0);
-  // A plane, `px` taking the picture's places to pixels; `within`: the draw's own net.
-  uint32_t lean(const scene::OnPlane& plane, const scene::Affine2d& px, uint32_t within);
+  // A plane, `px` taking the picture's places to pixels, of which it has `width` by `height`; `within`: the draw's own net.
+  uint32_t lean(const scene::OnPlane& plane, const scene::Affine2d& px, int width, int height, uint32_t within);
   std::vector<PlacedNet> placed;
 
  private:

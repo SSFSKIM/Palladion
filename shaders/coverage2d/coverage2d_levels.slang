@@ -138,11 +138,14 @@ void coverage_lit(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FO
 [numthreads(256, 1, 1)]
 void coverage_brush(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FORM_BRUSH>(group, q); }
 
-void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint q) {
+// Where a list has its tile of a slot: the front passes put creased tiles in from the far end too.
+uint pairOf<let CREASED : bool>(uint slot) { return CREASED && g.edged == 0u ? g.list - 2u * slot : g.list + 2u * (g.begin + slot); }
+
+void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool, let CREASED : bool>(uint3 group, uint q) {
     if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
-    let pair = g.tiles + g.list + 2u * (g.begin + slot);
+    let pair = g.tiles + pairOf<CREASED>(slot);
     const uint tile = pair[0];
     const uint2 p = pixelOf(tile, q);
     Walk w = Walk(pair[1], q);
@@ -176,7 +179,7 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
                 if (hit != 1u) ++read;
 #endif
                 let row = rowOf(entry);
-                const Drawn d = drawnAt<RARE, DRAWN, DRAWN>(row, p);
+                const Drawn d = drawnAt<RARE, DRAWN, DRAWN, CREASED>(row, p);
                 if (unseen(row, d)) continue;
                 uint bits = 15u;
                 if (hit != 1u) {
@@ -215,11 +218,11 @@ struct Complex {
     bool mask;
 };
 
-void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool, let MADE : bool>(uint3 group, uint lane) {
+void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool, let MADE : bool, let CREASED : bool>(uint3 group, uint lane) {
     if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
-    let pair = g.tiles + g.list + 2u * (g.begin + slot);
+    let pair = g.tiles + pairOf<CREASED>(slot);
     const uint tile = pair[0];
     let record = g.words + pair[1];
     const ComplexPixels pixels = ComplexPixels(record);
@@ -290,7 +293,7 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool, let MADE
                 const bool made = MADE && isMade(entry);
                 let row = made ? madeRow(entry) : rowOf(entry);
                 if (made) d[5] = madeDrawn(entry, q, row);
-                else d[5] = drawnAt<RARE, DRAWN, RARE>(row, p);
+                else d[5] = drawnAt<RARE, DRAWN, RARE, CREASED>(row, p);
                 if (unseen(row, d[5])) continue;
                 m[5] = uint2(0xFFFFFFFFu);
                 if (hit != 1u) m[5] = uint2(w.record[hit], w.record[hit + 1u]);
@@ -324,11 +327,13 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool, let MADE
     [shader("compute")] [numthreads(THREADS, 1, 1)] \
     void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<kMostBelow, __VA_ARGS__>(group, lane); }
 
-COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, true, false)
-COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, true, false, false)
-COVERAGE2D_LEVELS(coverage_drawn, 256, levelsTile, true, true)
-COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, true, true, false)
-COVERAGE2D_LEVELS(coverage_made_complex, 32, levelsComplexTile, false, false, true)
+COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, true, false, false)
+COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, true, false, false, false)
+COVERAGE2D_LEVELS(coverage_drawn, 256, levelsTile, true, true, false)
+COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, true, true, false, false)
+COVERAGE2D_LEVELS(coverage_creased, 256, levelsTile, true, true, true)
+COVERAGE2D_LEVELS(coverage_creased_complex, 32, levelsComplexTile, true, true, false, true)
+COVERAGE2D_LEVELS(coverage_made_complex, 32, levelsComplexTile, false, false, true, false)
 
 // The tiles that have one value each (H_VALUE): their draws are of one colour (EVEN_PAINT), and all cover. A lane a tile, whose
 // record it writes.
@@ -385,7 +390,7 @@ void makePaint<let CLASS : uint>(uint3 group, uint q) {
     if (CLASS == MADE_FORM) c = formAt<FORM_SIMPLE>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, PAINT_FORM, p, false), uint4(0u));
     else if (CLASS == MADE_BRUSH) c = formAt<FORM_BRUSH>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, PAINT_FORM, p, bent), uint4(0u));
     else if (CLASS == MADE_IMAGE) c = imageOn(g.places + row.at(), asfloat(row.color), pixelPlace(g.paints, g.places, row, PAINT_IMAGE, p, bent));
-    else c = drawnAt<true, true, true>(row, p).color;
+    else c = drawnAt<true, true, true, false>(row, p).color;
     // What is there at all stays, however faint: it has an id.
     const uint4 v = max(uint4(float4(c) * (65535.0f / 16777216.0f) + 0.5f), select(c != 0u, uint4(1u), uint4(0u)));
     ((uint2*)g.found)[256u * number + q] = uint2(v.x | v.y << 16, v.z | v.w << 16);

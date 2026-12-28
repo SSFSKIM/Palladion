@@ -80,7 +80,7 @@ struct Operand {
   U stages = gpu::kStageCompute;
 };
 // Of the cards' nodes, after those of their passes: the pack pass, that of a drawing in strips, and for drawings on planes P6's
-// three and, where they fold, the levels' ten.
+// three and, where they fold, the levels' twelve.
 enum CardKernel : U { CardPack, CardStrips, CardLight, CardLevels = CardLight + 3, kCardKernels = CardLevels + (Values - Edged + 1) };
 constexpr U card_kernel(U k, bool folds) { return (folds ? U(kAllKernels) : U(kKernels)) + k; }
 struct Stage {
@@ -833,6 +833,8 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
     for (U k = 0; k < MADE_CLASSES && room; ++k) p.list = u.constants[C_COVER + V_JOBS] + (2 + k) * room, dispatch(of(Kernel(MakeForm + k)), V_MAKE + k);
     return;
   }
+  // First those of which one takes as long as many of the others, which then run beside it.
+  if (u.creased) from_the_end(of(CreasedComplex), V_CREASED + 1, V_MANY + V_KINDS), from_the_end(of(Creased), V_CREASED, V_MANY);
   const Kernel few = exact ? DrawnPaint : !ids && u.constants[C_BASE + 3] ? FewFlat : Few;
   const Kernel kinds[2 * V_KINDS] = {Edged, few, Many, DrawnPaint, few, EdgedComplex, ManyComplex, ManyComplex, DrawnComplex, MadeComplex};
   for (U k = 0; k < 2 * V_KINDS; ++k)
@@ -1102,8 +1104,8 @@ uint64_t front_from(const Options& o) {
 
 namespace {
 constexpr const char* kLevels[] = {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_flat", "coverage_many", "coverage_many_complex",
-                                    "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_made_complex", "coverage_make_form", "coverage_make_brush", "coverage_make_paint", "coverage_make_image", "coverage_values"};
-static_assert(std::size(kLevels) == Values - Edged + 1);
+                                    "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_creased", "coverage_creased_complex", "coverage_made_complex", "coverage_make_form", "coverage_make_brush", "coverage_make_paint", "coverage_make_image", "coverage_values"};
+static_assert(std::size(kLevels) == Values - Edged + 1 && 3 * V_ARGS <= V_MADE_COUNT);
 // The kernels that steps that fold have more.
 void add_folds(Implementation& i, const Options& o) {
   using namespace bin::shaders;

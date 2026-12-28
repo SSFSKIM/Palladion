@@ -581,7 +581,7 @@ struct Summary {
 
   // What folding and the coverage of what it leaves can take (bin_layout.h), of draws whose extents are given. Only tiles
   // that are left with a level, a clip's edge or a painted draw take any of it. `paints` has the further ones behind.
-  void grouped(const GroupTable& t, std::span<const Paint> paints, std::span<const Extent> of, std::vector<uint8_t>& deep_tiles) {
+  void grouped(const GroupTable& t, std::span<const Paint> paints, std::span<const PlacedNet> nets, std::span<const Extent> of, std::vector<uint8_t>& deep_tiles) {
     // By group: how deep it lies, the levels open in it and in its mask, the tiles that its clips leave it, and over the
     // clips around its draws their sums.
     struct In {
@@ -635,6 +635,11 @@ struct Summary {
       if (painted && seen) each_run(d,[&](const Seen::Run& run) { std::fill_n(shown.begin()+ptrdiff_t(run.y*U(frame.r)+run.x),run.end-run.x,uint8_t(1)); });
       if (!seen) steps_of.insert(of[d].box,weight);
       else each_run(d,[&](const Seen::Run& run) { for (U x=run.x; x<run.end; ++x) seen_weight[size_t(run.y)*size_t(frame.r)+x] += weight; });
+      if (!paints[d].net) continue;
+      const PlacedNet& net = nets[paints[d].net-1];
+      const Rect& r = of[d].box;
+      if (!seen) net.each_crease([&](U x, U y) { if (int(x) >= r.x && int(x) < r.r && int(y) >= r.y && int(y) < r.b) steps_of.insert({int(x),int(y),int(x)+1,int(y)+1},kCreasedWeight); });
+      else if (net.creases) each_run(d,[&](const Seen::Run& run) { for (U x=run.x; x<run.end; ++x) if (net.creased_in(x,run.y,x,run.y)) seen_weight[size_t(run.y)*size_t(frame.r)+x] += kCreasedWeight; });
     }
     for (Difference* d : {&borders,&levels,&clips,&steps_of}) d->sum();
     // The tiles that can be held, summed from the frame's corner.
@@ -753,7 +758,7 @@ struct Summary {
   }
 
   // The entries of a tile stay in `draws` once this has run.
-  void finish(const GroupTable& table, std::span<const Paint> paints, std::span<const Extent> extents) {
+  void finish(const GroupTable& table, std::span<const Paint> paints, std::span<const PlacedNet> nets, std::span<const Extent> extents) {
     auto& c = out.constants;
     U nd = c[C_ND] = U(out.draws.size()), nt = frame.size();
     draws.sum();
@@ -777,7 +782,7 @@ struct Summary {
     }
     b.max_path_segments = std::min(b.max_path_segments,b.max_tile_segments);
     varied(paints,extents);
-    if (out.folds) grouped(table,paints,extents,deep_tiles);
+    if (out.folds) grouped(table,paints,nets,extents,deep_tiles);
     // One group per scan, at most G2_MAX_BLOCKS steps.
     b.scan_blocks[0] = (nd+G2_BLOCK-1)/G2_BLOCK;
     b.scan_blocks[1] = (nt+G2_BLOCK-1)/G2_BLOCK;
@@ -920,7 +925,16 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
     to.insert(to.end(),told->words.begin(),told->words.end());
   }
   while (word()%4) to.push_back(0);
+  for (U i=0; i<u.rows; ++i) {
+    if (!(paints[i].what&PAINT_BENT)) continue;
+    const PlacedNet& net = placed.nets[paints[i].net-1];
+    const U at = net.creases ? table.nets[paints[i].net-1]+net.creases : 0;
+    if (i < nd) u.draws[i].paint.color[3] = std::bit_cast<float>(at);
+    else to[size_t(i-nd)*G2_DRAW_WORDS+G2_CREASES] = at;
+    u.creased |= at != 0;
+  }
 }
+static_assert(offsetof(Draw,paint) == 4*(G2_CREASES-3));
 const scene::Path32& square() {
   static const scene::Path32 unit{{0,1,1,1,4},{{0,0},{1,0},{1,1},{0,1}}};
   return unit;
@@ -1271,7 +1285,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   u.paints = std::move(table);
   Summary& bounds = anew ? *anew : summary;
   bounds.rough = rough;
-  bounds.finish(groups,paints,extents);
+  bounds.finish(groups,paints,drawn.nets.placed,extents);
   if (seen) put_seen(u,*seen,bounds.deep);
   return u;
 } catch (Refused failure) {

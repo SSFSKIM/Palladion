@@ -38,7 +38,7 @@ static_assert(kMostLevels == 16);  // coverage2d_levels.slang's kMostBelow
 
 constexpr uint32_t kPipelines = 6;       // of plain steps
 constexpr uint32_t kPaintPipelines = 4;  // of the others: they write the ids or not as `base` says
-constexpr uint32_t kLevelPipelines = 8;  // more of the others'
+constexpr uint32_t kLevelPipelines = 10;  // more of the others'
 constexpr char kPrefillPass[] = "coverage2d.prefill";
 static_assert(sizeof(Y5) == 16 && regions::kOverlayTile == kTile);
 
@@ -153,12 +153,12 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
 uint64_t tiles_of(const TileLists& l) { return uint64_t(l.tiles_x) * ((l.height + kTile - 1) / kTile); }
 // Each tile is in one list of those that write its record, by whose counts the passes go on: empty if so.
 std::string lists_error(const TileLists& l) {
-  const uint64_t tiles = tiles_of(l), flat = uint64_t(l.empty.count) + l.flat.count, edged = uint64_t(l.edged.count) + l.few.count + l.many.count + l.drawn.count + l.lit.count + l.brush.count;
+  const uint64_t tiles = tiles_of(l), flat = uint64_t(l.empty.count) + l.flat.count, edged = uint64_t(l.edged.count) + l.few.count + l.many.count + l.drawn.count + l.lit.count + l.brush.count + l.creased.count;
   if (l.empty.first == 0 && flat + edged == tiles) return {};
   return "coverage2d: the lists hold " + std::to_string(flat) + " + " + std::to_string(edged) + " of " + std::to_string(tiles) + " tiles";
 }
 std::vector<Count> list_counts(const TileLists& l) {
-  const uint32_t edged = l.stored_tiles(), complex = l.complex.count + l.few_complex.count + l.many_complex.count + l.drawn_complex.count;
+  const uint32_t edged = l.stored_tiles(), complex = l.complex.count + l.few_complex.count + l.many_complex.count + l.drawn_complex.count + l.creased_complex.count;
   const ListWork &e = l.edged_work, &x = l.complex_work;
   return {{kTiles, tiles_of(l) + edged + complex, 1},
           {kEdgedTiles, edged, std::min(edged, 1u)},
@@ -184,14 +184,17 @@ struct AxisList {
 };
 struct ListAxis {
   uint64_t records;  // units, one a tile
-  std::array<AxisList, 10> lists;
+  std::array<AxisList, 12> lists;
   uint64_t end;
 };
 // `base`: the first unit of these lists, where another picture's lie before them. `ids`, `exact`: which kernels draw them, for those who dispatch.
 ListAxis list_axis(const TileLists& l, uint64_t base, bool ids = false, bool exact = false) {
   const uint32_t levels = kPipelines + kPaintPipelines, deep = l.complex_work.worst.batches;
   ListAxis a{tiles_of(l),
-             {{{"edged", l.plain ? 2 + ids : kPipelines + 2, l.edged, false, false},
+             // First those of which one takes as long as many of the others, which then run beside it.
+             {{{"creased complex", levels + 9, l.creased_complex, true, true, deep},
+               {"creased", levels + 8, l.creased, false, true},
+               {"edged", l.plain ? 2 + ids : kPipelines + 2, l.edged, false, false},
                {"few", exact ? levels + 3 : !ids && l.base ? levels + 7 : levels, l.few, false, true},
                {"many", levels + 1, l.many, false, true},
                {"drawn", levels + 3, l.drawn, false, true},
@@ -625,7 +628,7 @@ static void add_records(Implementation& i, const Options& o) {
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
   for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged_ids", "coverage_complex_ids"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e) + ".paint"});
-  for (const char* e : {"coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_few_flat"})
+  for (const char* e : {"coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_few_flat", "coverage_creased", "coverage_creased_complex"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e)});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
 }

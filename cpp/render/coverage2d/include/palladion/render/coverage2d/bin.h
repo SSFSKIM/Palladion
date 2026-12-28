@@ -116,8 +116,8 @@ struct Push {
 };
 
 // How many times as long as a solid or a gradient a picture or a paint with PAINT_RARE is composited (Bounds::steps_weight), and
-// one of PAINT_DRAWN.
-inline constexpr uint32_t kRareWeight = 2, kDrawnWeight = 4;
+// one of PAINT_DRAWN; and what one counts for more in a tile that it is creased in (CREASES_*).
+inline constexpr uint32_t kRareWeight = 2, kDrawnWeight = 4, kCreasedWeight = 16;
 
 // All units of work are before the opaque cut. The groups, padding included,
 // are of P0, P1, P2's two halves (a lane a verb, then a chord), P3, P4 and P5
@@ -160,6 +160,7 @@ struct Upload {
   bool folds = false;  // groups that clip or set draws apart, a draw that isn't solid and normal, or a base
   uint32_t lit = 0;  // which DIRECT_FORM kinds can cover a tile by themselves
   bool further = false;  // a blend that only the kernels of drawn paints know (BLEND_FURTHER)
+  bool creased = false;  // a bent draw may show more than one place at rest in a pixel (CREASES_*)
   uint32_t rows = 0;   // paints, the further ones included
   std::vector<Path> paths;  // those a draw names, by offset
   std::vector<std::shared_ptr<const void>> held;  // what the paths lie in

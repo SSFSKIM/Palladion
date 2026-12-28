@@ -74,8 +74,8 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
 
   require(out.ends % kEndWords == 0, "coverage2d: the ends lie across the table's words");
   std::vector<uint32_t> flat;
-  std::array<std::vector<uint32_t>, 6> with_edges;
-  std::array<std::vector<uint32_t>, 4> with_complex;  // edged, few, many, drawn
+  std::array<std::vector<uint32_t>, 7> with_edges;
+  std::array<std::vector<uint32_t>, 5> with_complex;  // edged, few, many, drawn, creased
   std::vector<FlatValue> values;
   Record last;  // the entries behind the last value
   const auto kind_of = [&](uint32_t entry, size_t tile) -> size_t {
@@ -90,6 +90,7 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
   };
   const bool some = std::ranges::any_of(paints.draws, [](const Paint& p) { return p.what & PAINT_RARE || PAINT_DRAWN(p.what); }) ||
                     (paints.groups && std::ranges::any_of(paints.groups->ends, [](const LevelEnd& e) { return BLEND_FURTHER(e.blend); }));
+  const bool creases = std::ranges::any_of(paints.nets, [](const PlacedNet& n) { return n.creases != 0; });
   out.tiles.reserve(v.index.size() + 64);
   for (size_t t = 0; t < v.index.size(); ++t) {
     const Index& ix = v.index[t];
@@ -112,16 +113,22 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
                                   std::to_string(kMostLevels) + " can be drawn");
     const Record r = v.tile(t);
     size_t kind = paints.above ? 3 : c.levels > 1;
+    const Record entries = r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]);
     bool grows = false;
     if (some)
-      for (const uint32_t entry : r.subspan(r[1] & kHasComplex ? 10 : 2, r[0])) kind = std::max(kind, kind_of(entry, t)), grows |= entry < kBorder && PAINT_GROWS(paints[entry & kIndexMask].what);
+      for (const uint32_t entry : entries) kind = std::max(kind, kind_of(entry, t)), grows |= entry < kBorder && PAINT_GROWS(paints[entry & kIndexMask].what);
     if (kind == 2 && grows) kind = 3;
-    const uint32_t lit = kind == 3 && c.entries == 1 && !c.edged && r[2] < kBorder ? DIRECT_FORM(paints[r[2] & kIndexMask].what) : 0;
-    auto& list = with_edges[lit == FORM_SIMPLE ? 4 : lit == FORM_BRUSH ? 5 : kind];
+    const bool creased = creases && std::ranges::any_of(entries, [&](uint32_t e) {
+      const uint32_t net = e < kBorder ? paints[e & kIndexMask].net : 0, x = uint32_t(t) % out.tiles_x, y = uint32_t(t) / out.tiles_x;
+      return net && paints.nets[net - 1].creased_in(x, y, x, y);
+    });
+    const uint32_t lit = !creased && kind == 3 && c.entries == 1 && !c.edged && r[2] < kBorder ? DIRECT_FORM(paints[r[2] & kIndexMask].what) : 0;
+    auto& list = with_edges[creased ? 6 : lit == FORM_SIMPLE ? 4 : lit == FORM_BRUSH ? 5 : kind];
     list.insert(list.end(), {uint32_t(t), ix.offset});
     add(out.edged_work, edged(c));
     if (c.complex) {
-      with_complex[kind].insert(with_complex[kind].end(), {uint32_t(t), ix.offset});
+      auto& also = with_complex[creased ? 4 : kind];
+      also.insert(also.end(), {uint32_t(t), ix.offset});
       add(out.complex_work, complex(c));
     }
     if (kind) {
@@ -145,8 +152,8 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
   for (size_t k = 2; k < stored.size(); k += 2) stored[k + 1] = stored[k - 1] + uint32_t(std::popcount(stored[k - 2]));
   out.stored = append(stored, 2);
   out.edged = append(with_edges[0], 2), out.few = append(with_edges[1], 2), out.many = append(with_edges[2], 2), out.drawn = append(with_edges[3], 2);
-  out.lit = append(with_edges[4], 2), out.brush = append(with_edges[5], 2);
-  out.complex = append(with_complex[0], 2), out.few_complex = append(with_complex[1], 2), out.many_complex = append(with_complex[2], 2), out.drawn_complex = append(with_complex[3], 2);
+  out.lit = append(with_edges[4], 2), out.brush = append(with_edges[5], 2), out.creased = append(with_edges[6], 2);
+  out.complex = append(with_complex[0], 2), out.few_complex = append(with_complex[1], 2), out.many_complex = append(with_complex[2], 2), out.drawn_complex = append(with_complex[3], 2), out.creased_complex = append(with_complex[4], 2);
   return out;
 }
 

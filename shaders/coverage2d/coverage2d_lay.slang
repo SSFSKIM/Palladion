@@ -182,13 +182,14 @@ void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     InterlockedAdd(g.cover[V_FIRST-1u],1u);
     return;
   }
+  const bool creased = (what&H_CREASED) != 0u;  // from the far end of lists that it can't be in, as whole forms above
   [unroll] for (uint k=0u; k<2u; ++k) {
     if (k == 1u && pixels == 0u) break;
-    const uint list = kind+k*V_KINDS;
+    const uint list = (creased ? V_MANY : kind)+k*V_KINDS, args = 3u*(creased ? V_CREASED+k : list);
     uint slot;
-    InterlockedAdd(g.cover[3u*list],1u,slot);
-    if (k == 1u) InterlockedMax(g.cover[3u*list+2u],(pixels+31u)/32u);  // a group for each 32 of its complex pixels
-    const uint w = cover_at(V_LISTS)+2u*(list*nt+slot);
+    InterlockedAdd(g.cover[args],1u,slot);
+    if (k == 1u) InterlockedMax(g.cover[args+2u],(pixels+31u)/32u);  // a group for each 32 of its complex pixels
+    const uint w = cover_at(V_LISTS)+2u*(creased ? (list+1u)*nt-1u-slot : list*nt+slot);
     g.cover[w] = tile;
     g.cover[w+1u] = sHead;
   }

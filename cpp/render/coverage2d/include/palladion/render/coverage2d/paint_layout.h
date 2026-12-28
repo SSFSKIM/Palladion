@@ -165,7 +165,7 @@
 
 // A net: what its pixels' places at rest are found from, in a frame at rest whose pixels are about as large as the
 // output's. The header; for each square cell of pixels where its triangles begin in the list and how many they are, one at
-// least; the list, whose later ones lie above; and the triangles. Words from the net's start.
+// least, with NET_LAPS and NET_SQUEEZES; the list, whose later ones lie above; and the triangles. Words from the net's start.
 #define NET_HEADER 8
 #define NET_CORNER 0     // int: the first cell's first pixel
 #define NET_COLUMNS 2
@@ -177,6 +177,20 @@
 #define NET_FOLDS_BACK 1u  // the determinant of their shares is below 0
 #define NET_FOLDS_ON 2u
 #define NET_FOLDS 3u
+// Of a cell's count: parts of the drawing may lie over one another in it, and its pixels are shared between two of them; and it has a
+// triangle that is squeezed to less than 1 / NET_SQUEEZED of the whole's size, whose pixels are read at more than one place.
+#define NET_LAPS 0x80000000u
+#define NET_SQUEEZES 0x40000000u
+#define NET_COUNT 0x3fffffffu
+#define NET_SQUEEZED 1.5f
+#define NET_ALONG 8   // at so many places at most the way it is squeezed most,
+#define NET_ACROSS 4  // and across that
+// Behind a net's words, or a plane's, where one of its cells has either: a map of the tiles that such a cell's pixels lie in, or may; they
+// are drawn by kernels of their own. The first tile's x | y << 16; the tiles across | down << 16; and a bit for each, a row beginning a
+// word. A tile past the map's is as the nearest of it, as pixels past the net's cells are.
+#define CREASES_FROM 0
+#define CREASES_SIZE 1
+#define CREASES_BITS 2
 // How places at rest go by a pixel changes from corner to corner, and not at once from triangle to triangle: before the triangles, the last
 // one's first, lies for each corner of one that change by a pixel along x, then along y, the mean of what the triangles about it have.
 #define NET_SMOOTH 4u
@@ -185,7 +199,8 @@
 #define TRIANGLE_WORDS 12
 #define NET_SLACK 0.000244140625f  // 2^-12: a share that is this far below 0 is still inside
 #define NET_BESIDE 0.75f    // so many pixels beside a triangle a border may still be of what it shows
-#define NET_ANOTHER 2.0f    // and this far from one another at rest, in pixels, are places of two limbs
+#define NET_ANOTHER 2.0f    // so far from one another at rest, in pixels, are places of two parts that lie over one another in a pixel,
+#define NET_CREASE 0.25f    // and so far where a net has folded over: at a crease they come together, and a line painted there jumps
 #define NET_FAR 1048576.0f         // 2^20: places at rest end here
 
 // One that has no columns is no net but a plane seen at an angle (scene::OnPlane), whose drawing's frame at rest is laid out

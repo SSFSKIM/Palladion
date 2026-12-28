@@ -108,8 +108,10 @@ scene.add(dusk, shine, motes, far, head, evening, before, fly)
 scene.wait(.6)
 scene.play(head.animate(run_time=.2).look_at(fly, head=0), P.Act(head, {.2: {"surprised": .6}, .62: {"turn": 1.42, "surprised": 1, "nod": 2 * D}, 1.3: {"turn": 1.5, "surprised": .8, "nod": 0}, 1.7: {"turn": 1.5, "happy": 1, "nod": 1 * D},
                                                                     2.1: {"turn": 1.42, "happy": 1, "nod": 5 * D}, 2.55: {"turn": .95, "amazed": 1, "nod": 15 * D, "tilt": -2 * D}}))
+scene.wait(.375)  # the light keeps its own time (FLIGHT)
 scene.play(head.animate(run_time=.15).look_at(None), P.Act(head, {.35: {"turn": .3, "confused": 1, "nod": 6 * D, "look": (.5, .5)}, .7: {"turn": .08, "confused": 1, "nod": 2 * D, "tilt": 4 * D, "look": (.7, 0)},
                                                                   1.0: {"turn": 0, "confused": 1, "nod": 1 * D, "tilt": 5 * D, "look": (-.7, 0)}, 1.25: {"turn": -.1, "surprised": .8, "tilt": 2 * D, "look": (-1, 0)}}))
+scene.wait(.375)
 scene.play(head.animate(run_time=.1).look_at(fly, head=0), P.Act(head, {.4: {"turn": -1.4, "surprised": 1, "nod": -1 * D, "tilt": 0}, 1.0: {"turn": -1.5, "amazed": 1, "nod": -2 * D}, 1.45: {"turn": -1.5, "happy": 1, "nod": 0},
                                                                         1.75: {"turn": -1.5, "brows": "up", "eyes": "shut", "mouth": "press", "nod": 5 * D}, 2.05: {"turn": -1.42, "laughing": 1, "nod": 8 * D},
                                                                         2.75: {"turn": -1.3, "laughing": 1, "nod": 3 * D}, 3.3: {"turn": -.8, "happy": 1, "nod": -8 * D}, 4.0: {"turn": .1, "happy": 1, "nod": -9 * D},
