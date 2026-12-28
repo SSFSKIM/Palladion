@@ -81,6 +81,7 @@ A layered film without light costs what it did: 1.21 ms before and after at 1080
 - The edge of a shadow is at least .3% of its thing's size soft: 5 cm for a wall that is 16 wide. A door that just fills its opening so lets a faint seam of light through at its sides; let it overlap by that much.
 - A crisp shadow of what is round-limbed swells a little over its limbs, for these have a thickness, as on a painted ground.
 - A frame of `coverage2d` holds 16384 pictures, and each lit shape counts its casters' for itself: a floor of about a thousand separate stones in one lamp with two casters is refused by the frame loop. One shape for each colour of stone is drawn, and faster.
+- What several things let through is multiplied. Where the soft edges of two of them fall on one another that is too dark, in `C4`'s room by up to a quarter of the lamp; its [light over a whole scene](https://github.com/SSFSKIM/Palladion/blob/c4/world-light/docs/doperpowers/specs/2026-12-28-c4-light-in-drawn-worlds-design.md) asks a lamp in pieces there, and the same cure would do here.
 - One light is read for a pixel: where the foot of a wall covers half of one, the other half is the floor's light in its middle.
 - What moves in a floor painted as seen is refused: its light goes by where it was drawn.
 - `through=` and `behind=` of a lamp are of the picture, and refused where it lights a plane, what stands on a ground of the world or what takes a shadow from another layer: cut the opening into the wall.
