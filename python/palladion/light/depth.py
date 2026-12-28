@@ -185,7 +185,10 @@ def apart(way: _Way, node) -> list[tuple]:
 
 def burns_in(lamp):
     """The layer that a lamp stands in, or what it burns at; None for one that is flat."""
-    return lamp.node.__dict__.get("in_world") or _layer(lamp.node)
+    if (own := lamp.node.__dict__.get("in_world") or _layer(lamp.node)) is not None:
+        return own
+    layers = list(_bulbs(lamp).values())
+    return layers[0] if len(layers) == 1 else None
 
 
 def _bulbs(lamp) -> dict:
