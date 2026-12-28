@@ -96,7 +96,7 @@ def sways(x, y, own, often):
 
 def leaning(r, much, often):
     """The turn of a copy that stands upright and is turned round by its own number: it leans by the wind at its foot."""
-    a = much * sways(r.x, r.y, r.own, often)
+    a = 0. if CALM else much * sways(r.x, r.y, r.own, often)
     z = (BLOWS[0] * a + r.lx, BLOWS[1] * a + r.ly, 1.)
     return P.turn(x=(X.cos(r.round), X.sin(r.round), 0.), z=z)
 

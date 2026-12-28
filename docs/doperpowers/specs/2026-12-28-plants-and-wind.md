@@ -59,7 +59,23 @@ And it needs a **gust as a thing that is directed**: one that begins at the lens
 
 The wood has 44 birches within 44 m and 110 beyond, each a copy of one of four trees of about 500,000 triangles; 620 ferns of 33,000; 2,600 tufts, 2,400 herbs, 34 saplings; some 25,000 fallen leaves, pebbles and twigs; and 4 ferns of 400,000 near the lens that bend. Its package takes 34 to 50 s to build and is 280 MB.
 
-One frame of 1920x1080 by itself, everything made from nothing, took 6.7 to 18.6 s on an L4 that others used too. What a frame of a film costs, with blur, by pass and in memory, is being measured by the film-speed work on the 54th's line and the 55th, with haze, without it, and with the wind stopped; the numbers go here.
+One frame of 1920x1080 by itself, everything made from nothing, took 6.7 to 18.6 s on an L4 that others used too.
+
+**In a film**, measured by the film-speed work: 24 frames a second, blur of eight steps, the camera still and the gust going by, on an L4 alone, by the 55th's landing d88adff3c8 and by `c12/air-blur-54` ae964370fc. The package is the 54th's, so its leaves let no light through and the four near ferns are left out. Milliseconds of the card a frame; repeats lie within 5 %.
+
+| | 55th's landing | with `c12/air-blur-54` | most memory of the card |
+|---|---|---|---|
+| mist and wind | 2,692 | 634 | 15.3 GB, 8.4 GB |
+| wind, no mist | 611 | 609 | 8.0 GB, 8.1 GB |
+| mist, everything held still | 14.8 | 14.8 | 4.6 GB, 4.5 GB |
+| mist and wind, without blur | 277 | | |
+| mist and wind, without light | 209 | | |
+
+- **The mist's price is gone with `c12/air-blur-54`.** Before it, a frame with haze under an open shutter is eight whole pictures, each with its own light. With it the haze costs 24 ms.
+- **The wood's own 609 ms:** the sky's light on the leaves 332 (`sky_light` 146, `sky_mirror` 101, `sky_now` 70); drawing the leaves 198, five times a frame, since the blur wants the opening and the closing of the shutter and what lies under each; the sun's shadows 51; all the rest 28.
+- **Nearly all of it is paid because something moves.** A frame in which nothing does is shown again. What the camera alone costs, without wind, isn't measured yet.
+
+So what would help any planted ground most is the sky's light on leaves: they are small, thousands of them share a pixel's neighbourhood, and each asks for its own. After it comes drawing them fewer times for the blur.
 
 ## Questions to others
 
