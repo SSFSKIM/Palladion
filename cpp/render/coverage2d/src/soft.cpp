@@ -892,7 +892,7 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
   constexpr double kMost = 1024;  // cells a side: one whose own are no finer is laid in those, whoever reads it
   const double least = std::max(size[0], size[1]) / kMost;
   if (!(least > 0) || !std::isfinite(least)) return std::nullopt;
-  bool linear = !use.tinted && soft.light == schema::Interpolation::Linear;
+  const bool linear = !use.tinted && soft.light == schema::Interpolation::Linear;
   constexpr double kAround = ir::kSoftTaps + kEmptyAround;
   std::array<double, 2> cell, wide;  // how large one is, and how wide the blur then is
   for (size_t k = 0; k < 2; ++k) cell[k] = std::max(soft.sigma[k] / ir::kSoftCells, least), wide[k] = ir::kSoftCells * cell[k];
@@ -902,34 +902,39 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
   // many frames of a camera that comes nearer; and larger ones where a frame full of them were more than `most`.
   const double most = use.tinted ? 0x1.8p23 : 0x1.8p22;
   std::optional<Seen> by;
-  if (std::min(soft.sigma[0], soft.sigma[1]) / ir::kSoftCells < least && seen && (by = seen(read, *box))) {
-    const std::array<double, 2> shows{std::min(size[0], by->box[2] - by->box[0]), std::min(size[1], by->box[3] - by->box[1])};
-    const double crowd = std::sqrt(shows[0] * shows[1] / (by->pixel[0] * by->pixel[1]) / most);
-    for (size_t k = 0; k < 2; ++k) {
-      const double pixel = by->pixel[k], fits = std::max({crowd * pixel, shows[k] / (.75 * kGridLimit), 0x1p-60});
-      const double fine = std::max(std::exp2(.25 * std::floor(4 * std::log2(pixel) - 1)), std::exp2(.25 * std::ceil(4 * std::log2(fits))));
-      cell[k] = std::max(fine, soft.sigma[k] / 2);
-      // A cell is the mean over itself, and the spline that reads it adds a quarter of its square.
-      constexpr double kOwn = 1. / 12 + 1. / 4;
-      const double s = soft.sigma[k] / cell[k];
-      wide[k] = cell[k] * std::sqrt(std::max(s * s, kOwn));
-      (k ? job.across : job.along) = bell_pass(std::max(0., s * s - kOwn), k);
+  if (std::min(soft.sigma[0], soft.sigma[1]) / ir::kSoftCells < least && seen) by = seen(read, *box);
+  double u = 0, v = 0;
+  Box cells;
+  for (double larger = 1;; larger *= std::exp2(.25)) {
+    if (by) {
+      const std::array<double, 2> shows{std::min(size[0], by->box[2] - by->box[0]), std::min(size[1], by->box[3] - by->box[1])};
+      const double crowd = std::sqrt(shows[0] * shows[1] / (by->pixel[0] * by->pixel[1]) / most);
+      for (size_t k = 0; k < 2; ++k) {
+        const double pixel = by->pixel[k], fits = std::max({crowd * pixel, shows[k] / (.75 * kGridLimit), 0x1p-60});
+        const double fine = std::max(std::exp2(.25 * std::floor(4 * std::log2(pixel) - 1)), std::exp2(.25 * std::ceil(4 * std::log2(fits))));
+        cell[k] = larger * std::max(fine, soft.sigma[k] / 2);
+        // A cell is the mean over itself, and the spline that reads it adds a quarter of its square.
+        constexpr double kOwn = 1. / 12 + 1. / 4;
+        const double s = soft.sigma[k] / cell[k];
+        wide[k] = cell[k] * std::sqrt(std::max(s * s, kOwn));
+        (k ? job.across : job.along) = bell_pass(std::max(0., s * s - kOwn), k);
+      }
+      const double s = std::min(1., std::max(soft.sigma[0] / cell[0], soft.sigma[1] / cell[1]));
+      job.mean.linear = linear && s > 0, job.kept = !job.mean.linear;  // else sharpened for the spline, which an edge would ring with
+      if (job.mean.linear) job.mean.encoded = 65536 - whole(s * s * (3 - 2 * s));
     }
-    const double s = std::min(1., std::max(soft.sigma[0] / cell[0], soft.sigma[1] / cell[1]));
-    linear = linear && s > 0;
-    job.mean.linear = linear, job.kept = !linear;  // else sharpened for the spline, which an edge would ring with
-    if (linear) job.mean.encoded = 65536 - whole(s * s * (3 - 2 * s));
-  }
-  const double u = coarser * cell[0], v = coarser * cell[1];
-  const Box all{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
-  Box cells = all;
-  if (by && ((all[2] - all[0]) * (all[3] - all[1]) > 4. / 3 * most || std::max(all[2] - all[0], all[3] - all[1]) > kGridLimit)) {
-    // Of a very large one what this frame reads, in steps, and some more: what is as high as relief is not told by its pixels' places.
+    u = coarser * cell[0], v = coarser * cell[1];
+    cells = {std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
+    const auto many = [&] { return (cells[2] - cells[0]) * (cells[3] - cells[1]) > 4. / 3 * most || std::max(cells[2] - cells[0], cells[3] - cells[1]) > kGridLimit; };
+    if (!by || !many()) break;
+    // Of a very large one what this frame reads, in steps, and some more.
     constexpr double kBlock = 256;
+    const Box all = cells;
     const Box& b = by->box;
-    const Box in = widened({b[0] / u, -b[3] / v, b[2] / u, -b[1] / v}, kAround + (b[2] - b[0]) / u / 16, kAround + (b[3] - b[1]) / v / 16);
+    const Box in = widened({b[0] / u, -b[3] / v, b[2] / u, -b[1] / v}, kAround + (b[2] - b[0]) / u / 32, kAround + (b[3] - b[1]) / v / 32);
     for (size_t k = 0; k < 2; ++k) cells[k] = std::max(all[k], std::floor(in[k] / kBlock) * kBlock), cells[k + 2] = std::min(all[k + 2], std::ceil(in[k + 2] / kBlock) * kBlock);
     if (!(cells[2] - cells[0] >= kEmptyAround && cells[3] - cells[1] >= kEmptyAround)) cells = {all[0], all[1], all[0] + kEmptyAround, all[1] + kEmptyAround};  // of its empty margin
+    if (!many()) break;  // else in larger ones, that it stays within what one may take
   }
   job.to = {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, job.width = uint32_t(cells[2] - cells[0]), job.height = uint32_t(cells[3] - cells[1]);
   PlacedCoverage out;

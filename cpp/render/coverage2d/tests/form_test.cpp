@@ -430,6 +430,21 @@ TEST(Form, LightThroughAWindowIsAsSoftAsWasSaid) {
   std::cout << "a hard edge is as wide as a Gaussian of " << hard << " px at the most\n";
 }
 
+// Of a very large picture what the frame reads is made, and towards the horizon of its sheet that is any way off.
+TEST(Form, AHardSheetIsThereUpToItsHorizon) {
+  scene::Draw2 box = bare();
+  box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{4650, -40000}, {90000, -40000}, {90000, 40000}, {4650, 40000}}));
+  auto pic = std::make_shared<scene::PictureUse>();
+  pic->soft = scene::make_soft_picture(scene::make_picture_content({box}), {0, 0}, schema::Interpolation::Encoded, true).picture, pic->tinted = true;
+  scene::FormCaster c;
+  c.picture = pic, c.lamp = 0, c.inverse = true;
+  c.stands = std::make_shared<const std::array<double, 20>>(std::array<double, 20>{0, 0, 1, -50, 1, 0, 0, 0, 0, 1, 0, -60, -1. / 155, 0, 0, 1, 1, 0, 0, 1});
+  const auto shot = shoot(lit(shaded({FormPiece{.shape = Shape::Plane, .from = {0, 0, 1, 0}}}, {0, 0, 1}, true, {c})));
+  for (int x = 0; x < W; ++x)
+    if (x < 148 || x > 156) EXPECT_NEAR(red(shot, x, 60), 0, .01) << x;
+    else if (x > 151 && x < 154) EXPECT_NEAR(red(shot, x, 60), 1, .01) << x;  // it is seen from 150 on
+}
+
 // What is as narrow as a pixel gives as much light wherever it lies between two, and what moves is made once.
 TEST(Form, ASlatsLightHoldsStillAsItMoves) {
   for (const double wide : {.5, 1., 1.7, 3.}) {
