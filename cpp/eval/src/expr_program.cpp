@@ -6,6 +6,7 @@
 #include <map>
 #include <utility>
 
+#include "line_lanes.h"
 #include "node_marks.h"
 #include "palladion/eval/fields.h"
 
@@ -186,15 +187,144 @@ struct Program::Laid {
     std::uint32_t node, out;
     std::uint32_t x[kMostOperands];
   };
+  // A column is the values of one place for a block of consecutive iterations.
+  // Only the additions into the states run in iteration order, with no regrouping.
+  struct Sums {
+    struct Term {
+      std::uint32_t column;
+      bool first;  // term + state, rather than state + term
+    };
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> fixed;  // column, place outside the loop
+    std::vector<Op> ops;
+    std::vector<std::vector<Term>> terms;
+    std::vector<std::pair<std::uint32_t, std::shared_ptr<const std::vector<double>>>> samples;
+    std::uint32_t columns = 1;  // column zero is the index
+
+    void run(const Program& p, std::uint32_t count, double* state, const double* v) const {
+      constexpr std::uint32_t width = line::kLanes;
+      struct alignas(64) Column {
+        double lane[width];
+      };
+      thread_local std::vector<Column> space;
+      if (space.size() < columns) space.resize(columns);
+      Column* const r = space.data();
+      for (const auto& [col, place] : fixed) std::fill_n(r[col].lane, width, v[place]);
+      const auto& k = line::kernels();
+      for (std::uint32_t start = 0; start < count; start += width) {
+        const std::uint32_t n = std::min(width, count - start);
+        for (std::uint32_t i = 0; i < width; ++i) r[0].lane[i] = double(start + i);
+        for (const auto& [col, values] : samples) std::copy_n(values->data() + start, n, r[col].lane);
+        for (const Op& o : ops) {
+          double* const out = r[o.out].lane;
+          const double *a = r[o.x[0]].lane, *b = r[o.x[1]].lane;
+          switch (o.op) {
+            case ExprOp::Add: k.add_points(out, a, b, false, n); break;
+            case ExprOp::Sub: k.subtract_points(out, a, b, false, n); break;
+            case ExprOp::Mul: k.multiply_points(out, a, b, false, n); break;
+            case ExprOp::Div: k.divide_points(out, a, b, false, n); break;
+            case ExprOp::Neg:
+              for (std::uint32_t i = 0; i < n; ++i) out[i] = -a[i];
+              break;
+            case ExprOp::Sin:
+            case ExprOp::Cos:
+              if (k.sine_points) {
+                k.sine_points(out, a, o.op == ExprOp::Sin, false, n);
+                break;
+              }
+              [[fallthrough]];
+            default: {
+              const Node& node = p.nodes_[o.node];
+              const auto rule = op_row(o.op).value;
+              const auto ctx = node.context();
+              if (node.count == 1 && !(op_row(o.op).flags & kOptional)) {
+                for (std::uint32_t i = 0; i < n; ++i) out[i] = rule(a + i, ctx);
+              } else {
+                for (std::uint32_t i = 0; i < n; ++i) {
+                  double x[kMostOperands]{};
+                  for (std::uint32_t j = 0; j < node.count; ++j) x[j] = r[o.x[j]].lane[i];
+                  out[i] = rule(x, ctx);
+                }
+              }
+            }
+          }
+        }
+        for (std::size_t j = 0; j < terms.size(); ++j) {
+          const auto& chain = terms[j];
+          double sum = state[j];
+          if (chain.size() == 1) {
+            const double* add = r[chain[0].column].lane;
+            if (chain[0].first) {
+              for (std::uint32_t i = 0; i < n; ++i) sum = add[i] + sum;
+            } else {
+              for (std::uint32_t i = 0; i < n; ++i) sum += add[i];
+            }
+          } else {
+            for (std::uint32_t i = 0; i < n; ++i)
+              for (const auto& [col, first] : chain) sum = first ? r[col].lane[i] + sum : sum + r[col].lane[i];
+          }
+          state[j] = sum;
+        }
+      }
+    }
+  };
   struct Loop {
     std::uint32_t count = 0, index = 0, states = 0, many = 0;     // the times it runs; the places of its index and first state; how many states
     std::vector<std::uint32_t> from;                             // where each state begins
     std::vector<std::pair<std::uint32_t, std::uint32_t>> becomes; // of the states that change, which, and where its next value is
     std::vector<Op> body;
+    std::unique_ptr<Sums> sums;
   };
   std::vector<Op> top;
   std::vector<Loop> loops;
   std::uint32_t places = 0;
+
+  // Track each place as either a column or a partial sum of one state. A partial
+  // sum may feed only another addition of an independent term, and must come
+  // back to that same state. Every operation here reaches at least one update.
+  static void collect(const Program& p, Loop& l) {
+    // Don't inflate a very large straight-line body into megabytes of per-thread scratch.
+    if (l.count < 16 || l.becomes.empty() || l.body.size() > 1024) return;
+    Sums s;
+    s.terms.resize(l.many);
+    std::map<std::uint32_t, std::uint32_t> column{{l.index, 0}}, carried;
+    for (std::uint32_t j = 0; j < l.many; ++j) carried.emplace(l.states + j, j);
+    for (const Op& o : l.body) {
+      if (o.op == ExprOp::Loop || o.op == ExprOp::LoopResult) return;
+      const Node& node = p.nodes_[o.node];
+      Op wide{o.op, o.node, 0, {}};
+      std::uint32_t sum = kNone, side = 0;
+      for (std::uint32_t k = 0; k < node.count; ++k) {
+        if (const auto it = carried.find(o.x[k]); it != carried.end()) {
+          if (o.op != ExprOp::Add || sum != kNone) return;
+          sum = it->second, side = k;
+        } else {
+          const auto [at, fresh] = column.try_emplace(o.x[k], s.columns);
+          if (fresh) s.fixed.emplace_back(s.columns++, o.x[k]);
+          wide.x[k] = at->second;
+        }
+      }
+      if (sum != kNone) {
+        carried.emplace(o.out, sum);
+        s.terms[sum].push_back({wide.x[1 - side], side == 1});
+      } else {
+        wide.out = s.columns++;
+        column.emplace(o.out, wide.out);
+        s.ops.push_back(wide);
+      }
+    }
+    for (const auto& [j, place] : l.becomes) {
+      const auto it = carried.find(place);
+      if (it == carried.end() || it->second != j) return;
+    }
+    std::erase_if(s.ops, [&](const Op& o) {
+      if (o.op != ExprOp::Sampled || o.x[0] != 0) return false;
+      const Node& node = p.nodes_[o.node];
+      if (l.count > node.table->count() || node.index >= node.table->dims) return false;
+      s.samples.emplace_back(o.out, node.table->at_integers(node.index, l.count));
+      return true;
+    });
+    l.sums = std::make_unique<Sums>(std::move(s));
+  }
 
   void run(const Program& p, const Point& pt, std::span<const Op> ops, double* v) const {
     for (const Op& o : ops) {
@@ -222,7 +352,8 @@ struct Program::Laid {
         case ExprOp::Loop: loop(p, pt, loops[x[0]], v); break;
         default: {
           const Node& n = p.nodes_[o.node];
-          const double a[kMostOperands] = {v[x[0]], v[x[1]], v[x[2]], v[x[3]]};
+          // An omitted operand (Random) is zero, not the value in place zero.
+          const double a[kMostOperands] = {v[x[0]], n.count > 1 ? v[x[1]] : 0, n.count > 2 ? v[x[2]] : 0, n.count > 3 ? v[x[3]] : 0};
           out = op_row(o.op).value(a, n.context());
         }
       }
@@ -235,6 +366,7 @@ struct Program::Laid {
     // Its states begin from places that may be its own, of the time it ran before.
     for (std::uint32_t j = 0; j < l.many; ++j) next[j] = v[l.from[j]];
     std::copy(next, next + l.many, state);
+    if (l.sums) return l.sums->run(p, l.count, state, v);
     for (std::uint32_t k = 0; k < l.count; ++k) {
       v[l.index] = double(k);
       run(p, pt, l.body, v);
@@ -298,6 +430,7 @@ void Program::lay_out() {
   // A loop that two bodies hold, which would begin from the places of both: as Run goes.
   for (const Laid::Loop& l : laid->loops)
     if (l.from.size() != l.many) return;
+  for (Laid::Loop& l : laid->loops) Laid::collect(*this, l);
   laid->places = places;
   laid_ = std::move(laid);
 }

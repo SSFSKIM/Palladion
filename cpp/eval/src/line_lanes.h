@@ -103,7 +103,4 @@ class Instead {
 /// number itself: always, but under an Instead that says no.
 bool short_cuts();
 
-/// The library's sine or cosine: of a number too large for the kernels' reduction, and of one that is none.
-double library_sine(bool is_sin, double x);
-
 }  // namespace palladion::eval::line

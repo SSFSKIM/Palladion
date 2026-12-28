@@ -3,8 +3,11 @@
 // several states of either type, and is validated.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/testing/reference_exprs.h"
@@ -147,6 +150,131 @@ TEST(Loops, ProgramsThatShareLoopsJoinedGiveEachItsOwn) {
         EXPECT_EQ(bits(d[k++].v), bits(o)) << " at " << xv;
       }
     }
+  }
+}
+
+TEST(Loops, MissingRandomOperandsAreZeroEvenWhenTheFirstPlaceIsNot) {
+  Builder b;
+  const E seed = b.constant(17.0);
+  for (std::uint32_t count : {3u, 259u}) {
+    const auto sums = b.loop(count, {seed, seed}, [&](E i, std::span<const E> s) -> std::vector<E> {
+      const E one[] = {i}, two[] = {i, i + 1.0};
+      return {s[0] + b.random(23, one), s[1] + b.random(37, two)};
+    });
+    const std::uint32_t outputs[] = {sums[0].id, sums[1].id};
+    const Program p = compile(b.graph, outputs, 0);
+    double values[2];
+    Dual duals[2];
+    p.evaluate(Point{}, values);
+    p.evaluate(Point{}, duals);
+    for (int j = 0; j < 2; ++j) EXPECT_EQ(bits(values[j]), bits(duals[j].v)) << j << " after " << count;
+  }
+}
+
+// A dual's value goes through the table, one iteration at a time. In particular even
+// on [0, count - 1], k / (count - 1) * (count - 1) can land either side of k.
+void check_sums(const Program& p) {
+  std::vector<double> values(p.output_count());
+  std::vector<Dual> duals(p.output_count());
+  for (double x : {-0.0, 0.19, -44.51, 0x1p42}) {
+    const double params[] = {x};
+    const Point pt{x * 2.71, params, {}};
+    p.evaluate(pt, values);
+    p.evaluate(pt, duals);
+    for (std::size_t j = 0; j < values.size(); ++j) EXPECT_EQ(bits(values[j]), bits(duals[j].v)) << j << " at " << x;
+  }
+}
+
+TEST(Loops, SumsKeepEveryAdditionAndTheRoundedPlacesOfSamples) {
+  auto t = std::make_shared<SampledTable>();
+  t->domain_max = 1199;
+  t->dims = 2;
+  for (int k = 0; k < 1200; ++k) {
+    t->values.push_back(std::sin(k * 0.61));
+    t->values.push_back(k % 2 ? 1e12 : -1e12);
+  }
+  for (std::uint32_t n : {0u, 1u, 259u, 1200u, 1235u}) {
+    SCOPED_TRACE(n);
+    Builder b;
+    const E x = b.param(0), zero = b.constant(-0.0);
+    const auto sums = b.loop(n, {x, zero, zero, zero, zero}, [&](E i, std::span<const E> s) -> std::vector<E> {
+      const E a = b.sampled(t, 0, i), d = b.sampled(t, 0, i, 1);
+      const E phase = a * x - i * b.time();
+      return {s[0] + sin(phase) * a, cos(phase) + s[1], d + (s[2] + a) + x, s[3] + b.sampled(t, 0, i / 2.0), s[4]};
+    });
+    const std::uint32_t left[] = {sums[0].id, sums[2].id}, right[] = {sums[1].id, sums[3].id, sums[4].id};
+    const Program a = compile(b.graph, left, 1), d = compile(b.graph, right, 1);
+    const Program* both[] = {&a, &d};
+    check_sums(Program::joined(both));
+  }
+}
+
+TEST(Loops, SumsInsideALoopBeginAgainFromItsStates) {
+  Builder b;
+  const E x = b.param(0);
+  const auto outer = b.loop(4, {x}, [&](E i, std::span<const E> s) -> std::vector<E> {
+    return b.loop(321, {s[0] - i}, [&](E j, std::span<const E> t) -> std::vector<E> {
+      return {t[0] + 1.0 / (j + 1.0) + x};
+    });
+  });
+  const std::uint32_t out[] = {outer[0].id};
+  check_sums(compile(b.graph, out, 1));
+}
+
+TEST(Loops, AnAddMayDependOnAnotherStateOrAPartialSum) {
+  Builder b;
+  const E x = b.param(0);
+  const auto sums = b.loop(259, {x, x, x}, [&](E i, std::span<const E> s) -> std::vector<E> {
+    const E next = s[0] + i;
+    return {next, s[1] + sin(next), s[2] + (i + s[1])};
+  });
+  const std::uint32_t out[] = {sums[0].id, sums[1].id, sums[2].id};
+  check_sums(compile(b.graph, out, 1));
+}
+
+// Waves.summed, one set, synthetic six-column spectrum.
+TEST(Loops, DISABLED_TimeSums) {
+  for (std::uint32_t n : {260u, 1200u, 6400u, 12800u}) {
+    auto t = std::make_shared<SampledTable>();
+    t->domain_max = n - 1;
+    t->dims = 6;
+    for (unsigned i = 0; i < n; ++i) {
+      const double k = (i + 1) * .00024 + .02;
+      t->values.insert(t->values.end(), {k * std::cos(i * 2.23), k * std::sin(i * 2.23), std::sqrt(k * 9.8),
+                                         std::cos(i * 3.75) * .003, std::sin(i * 3.75) * .003, .82 / k});
+    }
+    Builder b;
+    const E x = b.param(0), y = b.param(1), time = b.time(), zero = b.constant(0.0);
+    const auto results = b.loop(n, std::vector<E>(n == 260 ? 3 : 5, zero), [&](E i, std::span<const E> s) {
+      const auto col = [&](unsigned c) { return b.sampled(t, 0, i, c); };
+      const E kx = col(0), ky = col(1), w = col(2), chop = col(5), a = col(3), d = col(4);
+      const E phase = kx * x + ky * y - w * time;
+      const E c = cos(phase), sn = sin(phase);
+      const E re = 0.0 + (a * c - d * sn) * 1.0, im = 0.0 + (a * sn + d * c) * 1.0;
+      const E terms[] = {-im * chop * kx, -im * chop * ky, re, -im * kx, -im * ky};
+      std::vector<E> out;
+      for (std::size_t j = 0; j < s.size(); ++j) out.push_back(s[j] + terms[j]);
+      return out;
+    });
+    std::vector<std::uint32_t> ids;
+    for (auto e : results) ids.push_back(e.id);
+    auto p = compile(b.graph, ids, 2);
+    const double params[] = {7.55, -16.03};
+    double out[5];
+    std::vector<double> times;
+    const int reps = 600000 / n;
+    double sum = 0;
+    for (int pass = 0; pass < 8; ++pass) {
+      const auto start = std::chrono::steady_clock::now();
+      for (int j = 0; j < reps; ++j) {
+        p.evaluate(Point{27.1 + j / 240., params, {}}, out);
+        sum += out[0] + out[1] + out[2];
+      }
+      const double elapsed = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+      if (pass) times.push_back(elapsed / reps);
+    }
+    std::sort(times.begin(), times.end());
+    std::printf("WAVES %u: %.3f us, %.2f ns/term, check %a\n", n, times[3], 1000 * times[3] / n, sum);
   }
 }
 

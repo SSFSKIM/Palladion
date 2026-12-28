@@ -3,9 +3,9 @@
 #include <cmath>
 #include <cstring>
 
-namespace palladion::eval::line {
+#include "palladion/eval/trig.h"
 
-double library_sine(bool is_sin, double x) { return is_sin ? std::sin(x) : std::cos(x); }
+namespace palladion::eval::line {
 
 namespace base {
 #include "line_lanes.inc"
