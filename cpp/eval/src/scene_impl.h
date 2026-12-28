@@ -1632,10 +1632,14 @@ struct SceneEvaluator::Impl {
     std::array<double, 6> own{};
     std::uint32_t space = kWorldFrame;  // whose space the layout is
     std::int32_t layer = -1;            // the node
+    /// Of a part on a plan in the world: the picture of its layout's eye, and `plane` (world_layers.h picture_of).
+    std::optional<std::array<LaidPlane, 2>> on_plan;
   };
   /// Of the two, each on its own plane, or both on one where one stands in the world and the other doesn't; nullopt where
-  /// either's layer is laid out nowhere.
-  std::optional<std::array<Lying, 2>> lying(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation) const;
+  /// either's layer is laid out nowhere. `sheet`: `lamp` is what a drawing stands in, and has the axes of a part.
+  std::optional<std::array<Lying, 2>> lying(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation, bool sheet = false) const;
+  /// The space of `part` in that of the node `sheet`, which lies on a plane of its own (world_layers.h space_between).
+  std::optional<std::array<Vec3d, 4>> room_in(std::uint32_t part, std::uint32_t sheet, const StepScene& scene) const;
   /// The place of `lamp`'s origin, by how the two lie.
   std::array<double, 3> place_by(const std::array<Lying, 2>& two, std::uint32_t lamp, const StepScene& scene, const Activation& activation) const;
   /// A FormLamp in the space of `part`: a near one's place, and what a unit of its own is there; a far one's direction, as

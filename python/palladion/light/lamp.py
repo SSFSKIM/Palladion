@@ -50,6 +50,8 @@ _PLACING = ("translation", "rotation", "angle", "scale", "skew")
 
 #: How much wider the edge of a shadow on a ground is for each unit it has come, a Gaussian's width.
 SPREADS = .04
+#: The same in the world, where a shadow falls on a wall many times as far off as a painter puts one: at .04 a man three metres before it was a cloud there.
+SPREADS_THERE = .015
 
 _UNTURNED = {"rotation": (0.0, 0.0, 0.0, 1.0), "angle": 0.0}
 
@@ -115,6 +117,10 @@ class Lamp(Dot):
     what it shines through is drawn where its light falls on the floor or the wall that is there, `away=ground.wall(-1)` has that
     stand in the wall, a window that is in the picture, and `soft` of a lamp without one is how much wider the edges of shadows get
     for each unit they come.
+
+    Among drawings that stand in the world it is where it burns: at a bulb that stands there, `P.Lamp(post["bulb"])`, or by
+    `lamp.stand_on(ground, at=(3, 12), above=2.4)` and `lamp.at_distance(12)`, `front` 0 unless said. It then lights the front of who is
+    behind it and the back of who is before it, and what `casts=` names throws its shadow over the floor and the walls that are there.
 
     `scene.add(lamp)` lights the solids, in the place of the lamps a scene has by itself; `fox.set_light(lamp)` lights a
     drawing. In a scene of both, a lamp that is added as well lights the drawing from where the camera sees it; one that is not
@@ -192,7 +198,7 @@ class Lamp(Dot):
             self._diffuse, self._specular = (ValueTracker(_number(f"a lamp's {word}", said.get(word, 1.0))) for word in _SHARES)
             values += [self._diffuse, self._specular]
         if kind == "near":
-            self._front = Front(0.0)
+            self._front, self._front_said = Front(0.0), front is not None
             self._hang(1.5 if front is None else front)
             self._reach = ValueTracker(0.0 if reach is None else _number("a lamp's reach", reach))
             lamp.translation, lamp.reach = (0.0, 0.0, self._front.value), self._reach.value
@@ -414,6 +420,11 @@ class Lamp(Dot):
     def spreads(self):
         """What the edge of a shadow in a space gains for each unit it comes (`ground.Sheet`)."""
         return SPREADS if self._screens or self._soft is None else self._soft.value
+
+    @property
+    def spreads_there(self):
+        """The same for a shadow that goes from one layer of the world to another."""
+        return SPREADS_THERE if self._screens or self._soft is None else self._soft.value
 
     def spreads_most(self, number) -> float:
         """The most of that in the film, as far as numbers say, `number` what a value is as the film begins: of a play the end, and of what goes otherwise
