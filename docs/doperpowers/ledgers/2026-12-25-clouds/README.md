@@ -211,6 +211,22 @@ The first and the last three are the scene's, and an author can mend them; the o
 
 Light in cells four wide takes 2.0 to 4.2 ms where the gas's own took 7.5 to 42, and moves the picture by .02 to .06 rms. Light looked up at every other step instead of each saves nothing.
 
+Whole frames in motion, each with a form and light of its own, 1080p, on an L4 alone, in ms of the card (frames 2 to 22 of each):
+
+| | shutter closed | of it smoke | open, 180 degrees | of it smoke |
+|---|---|---|---|---|
+| wood smoke on a table | 12.7 | 9.0 | 16.6 | 13.2 |
+| steam off a cup | 8.6 | 4.7 | 15.2 | 9.8 |
+| a column with a ball in it | 18.0 | 15.3 | 20.0 | 18.1 |
+| a stack's wood smoke | 7.2 | 4.4 | 10.9 | 6.5 |
+| oil from a stack in wind, 17,700 bricks | 13.6 | 10.8 | 19.6 | 16.4 |
+| dust in the open | 8.1 | 4.9 | 9.6 | 7.9 |
+| a chimney in wind, with haze, glass and a mirror | 15.7 | 13.1 | 36.3 | 32.8 |
+
+The walk is the most of it, 1.8 to 11 ms; with the shutter open the form is, where the wind is fast: 19.5 of the chimney's 32.8 ms, for each cell is looked up in both samples at up to 32 instants. Since then the two take turns from six instants on.
+
+The processor held these frames up, not the card: they came every 12 to 50 ms, in step with their samples' size, because each sample's SHA-256 was worked out as a frame first read it (7 to 9 ms for 11 MB where the processor has an instruction for it; by these frames' times about 2.5 ms a megabyte where it has none). A film reads another sample for each frame. A sample's head and its whole table are looked at anyway, which is all that the card goes by, so the digest is left out.
+
 Against the sample itself, a mean over the shutter in many small steps (`air_gpu_test`): what the smoke covers is off by .0012 to .0036 rms and .022 at most, sharp and with the shutter open; what flies farther than its own size between two samples keeps 1.002 to 1.009 of its mass, in the right place; white smoke in an even sky hides in it to .45 of a code. Its shadow (`clouds_gpu_test`), as the share of a lamp's light that is let through, is off by .0001 in the mean and .007 at most, by itself and beside a ball.
 
 What the pictures showed that no number had, and what it was:
