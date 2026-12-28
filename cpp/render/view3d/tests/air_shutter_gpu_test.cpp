@@ -271,6 +271,7 @@ TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
   const Shot ordinary{"posts go 20 px before a wall", all({kFar}, posts(20 / 62., 3, {.3f, .3f, .35f})), {}};
   const char* only = std::getenv("PLD_AIR_SHOT");
   const char* to = std::getenv("PLD_AIR_OUT");
+  const double from = std::getenv("PLD_AIR_FROM") ? std::atof(std::getenv("PLD_AIR_FROM")) : 0;  // frames
   U nth = 0;
   for (const Shot& shot : shots()) {
     const U number = nth++;
@@ -284,11 +285,11 @@ TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
     for (const bool air : {false, true}) {
       const Shot& s = !air && !goes(shot) ? ordinary : shot;
       std::vector<std::uint8_t> ours, long_, later, longer, steps;
-      ASSERT_NO_FATAL_FAILURE(draw(s, moments, 0, air, true, ours));
-      ASSERT_NO_FATAL_FAILURE(draw.exposed(s, 0, air, long_));
-      ASSERT_NO_FATAL_FAILURE(draw(s, moments, 1, air, true, later));
-      ASSERT_NO_FATAL_FAILURE(draw.exposed(s, 1, air, longer));
-      ASSERT_NO_FATAL_FAILURE(draw(s, 8, 0, air, false, steps));
+      ASSERT_NO_FATAL_FAILURE(draw(s, moments, from, air, true, ours));
+      ASSERT_NO_FATAL_FAILURE(draw.exposed(s, from, air, long_));
+      ASSERT_NO_FATAL_FAILURE(draw(s, moments, from + 1, air, true, later));
+      ASSERT_NO_FATAL_FAILURE(draw.exposed(s, from + 1, air, longer));
+      ASSERT_NO_FATAL_FAILURE(draw(s, 8, from, air, false, steps));
       two[air] = off([&](std::size_t i) { return double(ours[i]) - long_[i]; });
       eight[air] = off([&](std::size_t i) { return double(steps[i]) - long_[i]; });
       change[air] = off([&](std::size_t i) { return (double(later[i]) - longer[i]) - (double(ours[i]) - long_[i]); });
