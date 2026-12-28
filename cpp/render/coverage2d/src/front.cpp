@@ -290,9 +290,9 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
 
 // How many of an upload's paints its node makes before the tiles are laid.
 U made_room(const Sizes& s, const Upload& u) { return u.folds && s.slots[Made] > kNothingMade ? u.bounds.made : 0; }
-// For a node without that pass.
-void make_nothing(const SizeContext& c, Sizes& s) {
-  if (s.slots.size() > Made && std::ranges::none_of(c.fragment.passes, [](const PassTemplate& p) { return p.name == kMakePass; })) s.slots[Made] = kNothingMade;
+// For a node without that pass. (`folds`: one that doesn't has another slot in that place.)
+void make_nothing(const SizeContext& c, Sizes& s, bool folds) {
+  if (folds && std::ranges::none_of(c.fragment.passes, [](const PassTemplate& p) { return p.name == kMakePass; })) s.slots[Made] = kNothingMade;
 }
 void front_sizes(const Upload& u, Sizes& s) {
   s.slots = {4 * kConstantWords, std::max<uint64_t>(u.draws.size() * sizeof(bin::Draw) + 4 * u.table_words(), 4), std::max<uint64_t>(4ull * u.path_words, 4),
@@ -340,7 +340,7 @@ Sizes layer_sizes(const SizeContext& c) {
     if (!s.error.empty()) return s;
     const LayerPlace& place = in->facts->place;
     front_sizes(in->upload, s);
-    make_nothing(c, s);
+    make_nothing(c, s, in->upload.folds);
     const U width = LAYER_TILE * place.drawn_across, height = LAYER_TILE * place.drawn_down;
     s.slots.insert(s.slots.end(), {regions::overlay_pixel_bytes(width, height), regions::overlay_tile_bytes(width, height),
                                    4 * LAYER_REPORT_WORDS, 4 * LAYER_REPORT_WORDS, 4 * LAYER_REPORT_WORDS});
@@ -468,7 +468,7 @@ Sizes card_sizes(const SizeContext& c) {
     const Several of = several_of(c.frame, c.nodes);
     const auto all = card_places(of).back();
     s.slots.assign(all.begin(), all.begin() + layer_slot(LayerPixels, of.folds) + kLayerSlots);
-    make_nothing(c, s);
+    make_nothing(c, s, of.folds);
     uint64_t places = 0;
     for (const auto& one : of.all) places += one.upload->paints.places.size();
     s.counts = several_counts(of);
@@ -549,7 +549,7 @@ Sizes sizes_pictures(const SizeContext& c) {
     if (!s.error.empty()) return s;
     const auto of = picture_places(data).back();
     s.slots.assign(of.begin(), of.begin() + (all.folds() ? kOwn : U(Cover)));
-    make_nothing(c, s);
+    make_nothing(c, s, all.folds());
     for (uint64_t& n : s.slots) n = std::max<uint64_t>(n, 16);
     if (const size_t views = view_count(c.nodes); all.folds() && (views || !all.names().empty())) s.slots.push_back(picture_table_bytes(all, views));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
@@ -601,7 +601,7 @@ Sizes soft_sizes(const SizeContext& c) {
     const SoftOf of = soft_pictures(c.frame, c.nodes);
     const auto all = soft_places(of).back();
     s.slots.assign(all.begin(), all.begin() + layer_slot(HalfBlurred, true) + 1);
-    make_nothing(c, s);
+    make_nothing(c, s, true);
     for (uint64_t& n : s.slots) n = std::max<uint64_t>(n, 16);
     for (const auto* p : of.all) {
       join_counts(s.counts, front_counts(p->upload));
@@ -713,7 +713,7 @@ Sizes sizes(const SizeContext& c) {
     if (!s.error.empty()) return s;
     const Upload& u = front->upload;
     front_sizes(u, s);
-    make_nothing(c, s);
+    make_nothing(c, s, u.folds);
     if (u.rough) {  // room for what was asked, else for what steps before took and some more, else for what such steps take
       const auto room = [&](U capacity, U most, U first) {
         const uint64_t learned = capacity < c.learned.size() ? c.learned[capacity].value_or(first) : first;
