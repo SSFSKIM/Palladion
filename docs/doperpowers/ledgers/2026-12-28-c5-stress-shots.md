@@ -8,7 +8,7 @@ A shot is built so that `--light all`, the engine's own path tracer, takes the s
 
 | Shot | Script | Asks for | Stands |
 |---|---|---|---|
-| **Hands that hold**, 7 s: a watch goes from hand to hand, she holds it to her ear | [hands.py](2026-12-28-stress-shots/hands.py) | fingers on a small thing and on each other, polished metal, a face that listens | film drawn three times on heads of `C2`; the best is on `pc/gives` |
+| **Hands that hold**, 7 s: a watch goes from hand to hand, she holds it to her ear | [hands.py](2026-12-28-stress-shots/hands.py) | fingers on a small thing and on each other, polished metal, a face that listens | film drawn four times on heads of `C2`; the best is the newest, `pc/lies-on` 431c02402b with the code of 15a114186c and a9ba5b62e2 |
 | **Night at a ship's rail**, 5 s: the focus goes from her to him | [night.py](2026-12-28-stress-shots/night.py) | a lens: discs of far lamps, glints on water, hair against them | stills at 1.0, 2.4 and 4.2 s beside `--light all`; the film waits for a clean head of the lens |
 | **A linen sheet lit from behind**, 6 s: a boy's hand meets his mother's shadow | [linen.py](2026-12-28-stress-shots/linen.py) | light through a thin sheet, a shadow on it sharp where it touches, cloth in wind | stills at 1.6, 4.8 and 5.8 s; the film waits for the sheet's branch |
 | **A wood after rain**: 154 birches, 620 ferns, a puddle, mist, a gust | [wood.py](2026-12-28-stress-shots/wood.py), [plants.py](2026-12-28-stress-shots/plants.py) | thousands of thin leaves that glow, all of them moving; far ones finer than a pixel | stills are good; one second of wind with a still camera is in the line |
@@ -21,7 +21,8 @@ A shot is built so that `--light all`, the engine's own path tracer, takes the s
 |---|---|---|---|
 | Her arm jumps on its way to the ear, by some 350 pixels between two neighbouring eighths of one exposure | hands, 4.08 s, on `pc/keeps-clear`; not on `pc/gives` | PC-characters-3d | mended on `pc/on-55` a9ba5b62e2 (#1206): the side an elbow goes to was worked out for a straight arm, which has none. Measured 192 times a second, no act of four scenes jumps now |
 | Blur spreads such a jump into a sweep that never happened, cut off in steps of 16 pixels | the same frame | incremental-animation | mended on `c12/for-55` 4154457fde, for the 55th: the wash over the shelf is gone (14.51 there, 14.53 in 64 moments drawn one by one, 55.3 before) |
-| Pupils, the look that throws the head round, the way to the ear over the eye, elbows before the face | hands | PC-characters-3d | mended on `pc/lies-on` 431c02402b; the film on it is in the line |
+| Pupils, the look that throws the head round, the way to the ear over the eye, elbows before the face | hands | PC-characters-3d | mended and seen in the film: the dial is free from 0 to 2.3 s and she takes the watch from below on her open hand, her eyes let go before the hand sets out, the hand goes up outside the cheek |
+| The watch isn't at the ear: it stops some 4 cm behind and below it, on the fingertips of an open hand | hands, from 4.4 s to the end, on every head so far | PC-characters-3d | written to them, for after the pause |
 | Seams at the neck and wrists, ragged ends of sleeves and hair | hands, linen | people by words | a second make with one closed skin |
 | The camera's finish oversaturates warm skin by lamp light | hands | `C4` | the owner chose .35 for the finish's `contrast_color`; when a head has it, `finish` goes on again in such shots |
 | Discs with holes and dark lines, a line on a forehead, dots round eyes, glints on water | night | C12-lens-3d | open |
@@ -38,7 +39,7 @@ A shot is built so that `--light all`, the engine's own path tracer, takes the s
 
 ## How to go on
 
-1. Judge the two films of the hands on 431c02402b against `pc/gives` in four points: both arms hang at 2.6 s of the scene of three; the dial is free from 0 to 2.3 s; the eyes let go as the hand sets out at 3.65 and the head is still by 4.05; the hand comes up outside the cheek. Write to PC-characters-3d.
+1. The scene of three people (`three` on the same head of `C2`) waits for a card; look whether both arms hang at 2.6 s, and write to PC-characters-3d.
 2. Judge the second of wind: flicker of far leaves and of the small sun spots on the path. Then the whole move of the camera, crowns that flutter, someone who walks towards us and brushes a fern, drops that fall from it.
 3. Put linen and night on their owners' next heads: same moments, same path-traced pictures.
 4. Build a tree of `p3/liquids` and run the table.
