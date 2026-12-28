@@ -131,4 +131,4 @@
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: how much stronger a finish's contrast makes strong colours: ContrastColor, FinishSection.contrast_color.
 version = 87
-fingerprint = "a955c68e89f4f076536cb230b8768b604769210570ffda19d4035e7d455b9954"
+fingerprint = "91094256ead0f9803563443ab21a410178aa62936c550c6a057c4b4ac6f1bfee"
