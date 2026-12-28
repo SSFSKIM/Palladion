@@ -98,6 +98,8 @@ def _told(table: Table, column: int, component: int, at) -> Expr | float:
             return float(c.values[at, component])
         return float(c.values[0, component]) if table.rows == 1 else X.sampled(SampledTable(0, table.rows - 1, c.values), at, component)
     if c.formula is None:
+        if not table.samples and c.maker is None:  # the solver gives these as the package is made (a loose rope's rods)
+            return table.cell(c.name, component, row=at)
         return _over_time(table, c, component, at)
     return _without_columns(X.substitute((c.formula[component],), {0: at, 1: _told(table, 0, NUMBER, at)})[0], table, at)
 
@@ -320,7 +322,8 @@ class Rows(AlongSamples):
         A Curve3D, Line3D or Rope gives its centre line, a drawing its outline. A mesh, solid, model or group gives its open
         rims and edges sharper than 30 degrees. Say `edges="rim"` for just the rims, an angle in radians for just the sharp
         edges, or `edges=lambda e: e.place[2] > 2`: e has its middle, direction, length, angle and normals (one or two).
-        Edges run on into one line until a fork. `inset=` moves a rim in onto the sheet, in metres.
+        Edges run on into one line until a fork. `inset=` moves a rim in onto the sheet, in metres. A drawing may move and
+        turn; to change its outline under the rows use a Curve3D of a function that follows a value.
 
         Give a total count, or `gap=` for as many as fit. Steps go by length at this line of the script, adjusted equally to
         meet the ends or come round to the start. An open line with one row gets it in the middle. `corners=True` meets turns

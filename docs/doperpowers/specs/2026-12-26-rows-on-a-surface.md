@@ -42,7 +42,7 @@ What a row knows of the thing beyond its surface: `r.inside`, whether it lies wi
 
 Measure each line once where the script asks, by length in the scene. Split a count among the spans by length, or fit as many intervals of at least the gap as possible. Meet the two ends, or meet the start again without doubling it. `corners=True` meets turns from 30 degrees too. A change of count here **moves** the places, not their first random numbers. `where=` leaves holes: taking out a light leaves its neighbours where they were. A row knows its `line`, that line’s `length` and its share `along`.
 
-An edge gives a triangle and two shares; an inset gives a place on the sheet, the joins mitred at its corners. The x axis goes along the line, z between the two face normals or out of the one. A free line carries its up by the shortest turn from step to step, giving back any drift evenly round a loop. A changing formula keeps the parameter, not the distance; a rope reads the same rods as the skin. A rig's skin in general, cloth solved after the script and an inset from a ridge with two faces to choose from are not done yet.
+An edge gives a triangle and two shares; an inset gives a place on the sheet, the joins mitred at its corners. The x axis goes along the line, z between the two face normals or out of the one. A free line carries its up by the shortest turn from step to step, giving back any drift evenly round a loop. A changing formula keeps the parameter, not the distance; a rope reads the same rods as the skin. A drawing may move, not exchange its outline under the copies. A rig's skin in general, cloth solved after the script and an inset from a ridge with two faces to choose from are not done yet.
 
 `P.Rows.on(hill, gap=.2, clear_of=trees)` puts the trees' places and normals, as they stand at this line, in the gap test first. Like the spacing of the trees themselves this is not a constraint on where they go later.
 
@@ -64,7 +64,7 @@ An edge gives a triangle and two shares; an inset gives a place on the sheet, th
 |---|---|
 | a mesh that keeps its shape | the part's world matrix, read live, times the constants |
 | a formula's | its own formula at the row's u and v, and the cross product of its slopes there |
-| data by samples (`P.Mesh.from_samples`) | sampled columns: the three corners' places mixed by the shares, at the same steps |
+| data by samples (`P.Mesh.from_samples`) | sampled columns: the three corners' places mixed by the shares, at the same steps. On an edge the sides and their speeds are mixed first, so that even between samples the normal is square to the face |
 | bent (`bent_by`) | the copies take the bends of the thing, as copies in a bent group do |
 
 - **A group's parts** move each by itself: the matrix is chosen by the row's part. Up to 64 parts; more are refused until parts that stand still to one another are taken together as the scene is compiled.

@@ -167,6 +167,7 @@ def test_making_a_rope_loose_after_the_rows_takes_them_with_it(tmp_path, monkeyp
     beads = P.Copies(P.Sphere(radius=.03), rows)
     rope.scale(2, about_point=P.ORIGIN)
     P.Loose(rope)
+    assert numbers([rows[3].grown], beads) == pytest.approx([2])
     # The two moments a solver gives the rods. Every point goes a metre down.
     rods = rope.rods.node
     at = rods.loose.copied.starts
@@ -199,3 +200,82 @@ def test_cloth_that_has_not_been_solved_has_no_known_edges(tmp_path, monkeypatch
     monkeypatch.setattr(bakes, "made", False)
     with pytest.raises(DiagnosticError, match="Rows.along"):
         P.Rows.along(P.Cloth(width=1, height=1, spacing=.2), 8)
+
+
+def test_a_row_on_a_rope_already_stretched_knows_the_rod_it_is_on():
+    rope = P.Rope((0, 0, 0), (2, 0, 0), length=3).stretch(4, 0)
+    rows = P.Rows.along(rope, 9)
+    beads = P.Copies(P.Sphere(radius=.03), rows)
+    for i in (1, 2, 3):
+        np.testing.assert_allclose(numbers(rows[i].place, beads), rows.stood[i], atol=2e-6)
+
+
+@pytest.mark.parametrize("sliding", [True, False])
+def test_a_sampled_edge_stands_by_the_face_between_moments(sliding, tmp_path, monkeypatch):
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path))
+    places = np.array([[(0, 0, 0), (1, 0, 0), (-1, 1, 0)], [(0, 0, 0), (0, 3, 0), (-1, 1, 2)]], float)
+    mesh = P.Mesh.from_samples(1, places, [(0, 1, 2)], sliding=sliding, exact=True)
+    rows = P.Rows.along(mesh, 3, edges=lambda e: e.place[1] == 0)
+    beads = P.Copies(P.Sphere(radius=.05), rows)
+    for t in (.25, .5, .75):
+        a = np.array([1-t, 3*t, 0])
+        n = np.cross(a, (-1, 1, 2*t))
+        axes = turn(numbers(rows[1].turn, beads, t))
+        np.testing.assert_allclose(axes[:, 0], a / np.linalg.norm(a), atol=1e-6)
+        np.testing.assert_allclose(axes[:, 2], n / np.linalg.norm(n), atol=1e-6)
+
+
+def test_stretching_a_sampled_ridge_keeps_the_bisector(tmp_path, monkeypatch):
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path))
+    q = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+    fold = P.Mesh.from_samples(1, np.array([q, q], float), [(0, 1, 2), (1, 0, 3)], exact=True)
+    rows = P.Rows.along(fold, 3, edges=.8)
+    fold.stretch(3, 2)
+    beads = P.Copies(P.Sphere(radius=.05), rows)
+    np.testing.assert_allclose(numbers(rows[1].normal, beads, .5), (0, np.sqrt(.5), np.sqrt(.5)), atol=1e-6)
+
+
+def test_a_fork_where_a_loop_meets_a_straight_line_has_one_row():
+    for corners in (False, True):
+        rows = P.Rows.along(P.Box(2, 2, 2), gap=.9, corners=corners,
+                            edges=lambda e: e.angle > 1 and (e.place[2] > .9 or min(e.place[:2]) > .9))
+        assert len(np.unique(rows.stood, axis=0)) == len(rows) == 10
+
+
+def test_a_light_can_follow_one_row_on_a_loose_rope(tmp_path, monkeypatch):
+    from palladion.core import bakes
+
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path))
+    monkeypatch.setattr(bakes, "made", False)
+    s = P.Scene()
+    rope = P.Rope((0, 0, 2), (1, 0, 2), radius=.025)
+    loose = P.Loose(rope)
+    rows = P.Rows.along(rope, 5)
+    s.add(loose, P.Copies(P.Sphere(radius=.03), rows), P.Sphere(rows[3].place, radius=.05))
+    s.wait(1)
+    s.to_wire()
+
+
+def test_closed_loop_too_small_for_two_gets_a_single_row():
+    loop = P.Curve3D([(0, 0, 0), (1, 0, 0), (0, 1, 0)], closed=True)
+    assert len(P.Rows.along(loop, gap=4)) == 1
+
+
+def test_closed_curve_fits_a_whole_number_of_gaps():
+    ring = P.Curve3D(lambda t: (X.cos(t), X.sin(t), 0), (0, 2*np.pi))
+    assert len(P.Rows.along(ring, gap=np.pi/4)) == 8
+
+
+def test_bad_station_questions_name_the_line_words():
+    for ask in ({}, {"count": 4, "where": lambda r: r.missing}, {"count": 4, "where": lambda r: r.place}):
+        with pytest.raises(DiagnosticError, match="Rows.along"):
+            P.Rows.along(P.Line3D(), **ask)
+
+
+def test_a_formulas_rim_uses_its_length_not_the_pace_of_its_u():
+    hill = P.ParametricSurface(lambda u, v: (.1*u + .9*u**3, v, P.time()*u), u_range=(0, 1), v_range=(0, 1), resolution=2)
+    rows = P.Rows.along(hill, 5, edges=lambda e: len(e.normals) == 1 and e.place[1] == 0)
+    for i in range(5):
+        np.testing.assert_allclose(of(rows, "place", i), (i/4, 0, 0), atol=1e-6)
+        u = of(rows, "uv", i)[0]
+        np.testing.assert_allclose(of(rows, "place", i, 2), (i/4, 0, 2*u), atol=1e-6)
