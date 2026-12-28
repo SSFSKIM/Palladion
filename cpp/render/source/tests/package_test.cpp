@@ -1339,6 +1339,31 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
     }
 }
 
+// Under a sky that casts nothing no ray asks, so a small one is at two moments as under a plain sun, whatever the sky's horizon is; where
+// engine.lit3d lights no film's views it is at every step.
+TEST_F(PackageTest, ASkyThatCastsNothingAsksForNoMoreMoments) {
+  for (const bool lit : {true, false}) {
+    eval::test::Package p;
+    p.t().root = p.frames(10);
+    p.camera();
+    const auto sky = p.light(0, schema::LightKind::Sky);
+    p.pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = false;
+    p.base(sky, schema::PropertyId::Illuminance, eval::test::constant({1}));
+    p.base(sky, schema::PropertyId::HorizonColor, eval::test::constant({.1, .2, .3}));
+    const auto u = p.b.param(0), v = p.b.param(1);
+    p.surface(0, u, v, u * v * p.b.time(), 64);
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = lit}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    EXPECT_TRUE(view3d::needs_lit(*d->scene3));
+    EXPECT_EQ(scene::scene3_steps(*d), lit ? 2u : 8u);
+  }
+}
+
 // Light that shines between the two moments alone is in neither of their descriptions, nor what stands in its way: a frame that has
 // some is described at every step, as dense as it may be.
 TEST_F(PackageTest, ADenseSurfaceUnderAFlashIsDescribedAtEveryStep) {

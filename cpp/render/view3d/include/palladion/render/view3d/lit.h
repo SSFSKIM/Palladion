@@ -123,6 +123,8 @@ std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
 /// engine.lit3d, so whatever engine.view3d would light otherwise has to be named here, or a still differs from its film.
 bool has_panel(const scene::Scene3&);
 bool needs_lit(const scene::Scene3&);
+/// The same without the sky: what engine.view3d draws by whole_lamps.slang on a Mac that has no engine.lit3d.
+bool needs_whole(const scene::Scene3&);
 /// Those lamps by the nodes that make their shares, kNodeLamps at most each: a node's rays meet one scene, so its lamps have
 /// the same things in their way, but for what one stands in (scene::Lamp::stands_in). All of them in order where every
 /// lamp has everything in its way.
