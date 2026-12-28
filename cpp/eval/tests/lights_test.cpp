@@ -522,6 +522,93 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
   EXPECT_FALSE(jumps_between(at, 9, 12));
 }
 
+// Keep all non-row shader arguments constant. The watcher asks for no shading, only a call's identity.
+struct Fixed : SurfaceAnswers {
+  struct Same : Call {
+    void at(std::span<const SurfacePoint>, std::span<SurfaceAnswer>) const override { ADD_FAILURE(); }
+    std::shared_ptr<const Call> with(std::span<const Own>) const override { ADD_FAILURE(); return {}; }
+  };
+  std::shared_ptr<const Call> call(std::uint32_t, const EvaluatedScene&) override { return std::make_shared<Same>(); }
+};
+
+// Two copies in the same place take turns being the one of nonzero size. Neither tint changes
+// in its own row. Only the shader arguments of the body that is there tell the frames apart.
+TEST(SceneWatch, TheCopyOfNonzeroSizeGivesItsShaderArguments) {
+  for (const bool formula : {false, true}) {
+    SCOPED_TRACE(formula);
+    Rows s;
+    s.t().root = s.frames(4);
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    const auto table = s.table(2);
+    s.constants(table, "tint", Kind::Number, 1, {.25f, .75f});
+    const auto first = select(lt(s.b.time() * 60.0, s.b.constant(1.5)), s.b.constant(1), s.b.constant(0));
+    s.formula(table, "size", {select(lt(s.b.param(0), s.b.constant(.5)), first, s.b.constant(1) - first)});
+    if (formula) s.formula(table, "mixed", {s.b.column(s.reads(table, 0)) * .5});
+    S::CopiesT c;
+    c.table = table, c.size = 1;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    const auto tile = s.mesh(s.add(std::move(k), 0, "Copies"));
+    const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Tile", "tile");
+    s.pkg->composition->nodes[tile]->kind.AsSurface()->shader = shader;
+    const auto tint = s.shader_value(shader, "tint", {0});
+    s.pkg->composition->nodes[tint]->properties.clear();
+    const auto zero = s.b.constant(0).id;
+    s.base(tint, P::ShaderElement, expr({s.b.column(s.reads(table, formula ? 2 : 0)).id, zero, zero, zero}));
+    const auto b = build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Tile", {shader_field("tint", S::ShaderFieldType::Float)}}}); });
+    ASSERT_TRUE(b) << refusal(s);
+    const auto watched = watch_scene(*b->container, 1, [](const auto&, const auto&) { return std::make_unique<Fixed>(); });
+    EXPECT_EQ(watched.moved, (std::vector<float>{0, 0, 1e-6f, 0}));
+  }
+}
+
+// A colour changes at a different instant for each copy, including the last one of a short group of rows.
+// Even at a boundary between stretches of frames the change belongs to just that row and frame.
+void watch_property(P property) {
+  SCOPED_TRACE(S::EnumNamePropertyId(property));
+  Rows s;
+  s.t().root = s.frames(70);
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  constexpr std::uint32_t n = 131;
+  const auto table = s.table(n);
+  std::vector<float> when(n, 100);
+  when.front() = 7, when[65] = 32, when.back() = 65;
+  s.constants(table, "when", Kind::Number, 1, when);
+  s.formula(table, "place", {s.b.param(0), s.b.constant(0), s.b.constant(0)}, Kind::Place);
+  S::CopiesT c;
+  c.table = table, c.place = 1;
+  S::NodeKindUnion k;
+  k.Set(std::move(c));
+  const auto tile = s.mesh(s.add(std::move(k), 0, "Copies"));
+  const E at = s.b.column(s.reads(table, 0));
+  const E red = select(lt(s.b.time() * 60.0 + .5, at), s.b.constant(.25), s.b.constant(.75));
+  s.pkg->composition->nodes[tile]->domain = S::RadiometricDomain::SceneReferred;
+  const auto zero = s.b.constant(0).id;
+  if (property == P::ShaderElement) {
+    const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone"), v = s.shader_value(shader, "rough", {0});
+    s.pkg->composition->nodes[tile]->kind.AsSurface()->shader = shader;
+    s.pkg->composition->nodes[v]->properties.clear();
+    s.base(v, property, expr({red.id, zero, zero, zero}));
+  } else if (property == P::Emission || property == P::BaseColor) s.base(tile, property, expr({red.id, zero, zero}));
+  else s.base(tile, property, expr({red.id}));
+  const auto b = build(s, [&](ir::PackageBuild& pb) {
+    if (property == P::ShaderElement) add_shaders(pb, {{"Stone", {shader_field("rough", S::ShaderFieldType::Float)}}});
+  });
+  ASSERT_TRUE(b) << refusal(s);
+  const bool shader = property == P::ShaderElement;
+  std::vector<float> changes(70);
+  changes[7] = changes[32] = changes[65] = shader ? 1e-6f : property == P::Emission ? 2.f / 3 : .5f;
+  for (const unsigned workers : {1, 4}) {
+    const auto watched = watch_scene(*b->container, workers, [](const auto&, const auto&) { return std::make_unique<Fixed>(); });
+    EXPECT_TRUE(watched.jumps.empty());  // a jump is the camera's or a light's
+    EXPECT_EQ(watched.moved, changes);
+  }
+}
+
+TEST(SceneWatch, EachCopyChangesWhenItsOwnColumnSays) {
+  for (const auto p : {P::BaseColor, P::Roughness, P::Opacity, P::Emission, P::ShaderElement}) watch_property(p);
+}
+
 // A scene in which only what stands still for the whole film is another finds the watch of the one before; one that moves otherwise doesn't.
 TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
   struct Of {

@@ -1,0 +1,102 @@
+[
+  {
+    "shot": "animals_and_people",
+    "ship": true,
+    "first": "Minor, would not hold the shot: the fur changes colour while the lid is still travelling. Strip 1, frames 5-8, gold spreads over the upper lid and out past the right corner; strip 2, frames 4-8, black floods the lids and the ring round the eye. It creeps across hairs that hardly move, so it reads as a dye spreading and not as part of the blink. If the change of animal is meant, leave it.",
+    "others": [
+      "Strip 1, frames 1-2: the wet glint along the lower lid is broken into separate dashes, and joins into one line only from frame 3.",
+      "Both strips: the brow and cheek fur beyond the lids shifts only a few pixels while the lid travels up to about 20 a frame, so the opening looks a little detached from the face."
+    ],
+    "good": "The lid goes fast, then eases to rest, with its fur smeared at speed and sharp again by frame 8, and the reflection is uncovered by the lid instead of switching on."
+  },
+  {
+    "shot": "astronomy",
+    "ship": true,
+    "first": "",
+    "others": [
+      "The stars' brightest pixel wobbles from frame to frame in both strips, but their total light holds steady, so I put it down to the half-size picture; I can't tell from eight frames whether they twinkle at full size."
+    ],
+    "good": "The globe turns slowly and evenly, the city lights stay put on it, and the sun's glow and the aurora's rays change by small even amounts with no pop."
+  },
+  {
+    "shot": "buildings_and_cities",
+    "ship": true,
+    "first": "",
+    "others": [
+      "The tiny lit windows of the skyline at right (strip 1, about x 690-800, y 375-445 of 960x540) do not show the same dots in every frame; at half size I can't tell whether they really flicker, so look at that once at full size."
+    ],
+    "good": "The skin panels come away from the top down and drift out about a pixel a frame with no jump, and the skyline slides evenly behind the statue."
+  },
+  {
+    "shot": "chemistry",
+    "ship": true,
+    "first": "Minor, would not hold the shot: in strip 2, frames 3-8, the right-hand rim of the upright trunk (about x 130-185, y 90-150 of 960x540) breaks into a comb of fine steps where the sideways smear should be smooth.",
+    "others": [],
+    "good": "The camera's arc is even, with the near trunk sweeping about 10 pixels a frame and the crystal tips almost still, and the fine crystals hold together without boiling."
+  },
+  {
+    "shot": "food",
+    "ship": true,
+    "first": "Minor if this is meant as a time-lapse: the upright window-bar shadow on the tiles strides about 90 pixels of 960 a frame (strip 1, frames 1-2; strip 2, frames 1-5), more than its own width, so it lands as separate bars and not as one travelling sweep.",
+    "others": [
+      "The strawberry goes from full shade to full sun within two frames (strip 1, frames 3-5; strip 2, frames 5-7), which will read as a flash on the hero of the shot."
+    ],
+    "good": "Wall, table and every fruit are swept by the same light in the right order, with soft edges, and the strawberry's shadow arrives with its sunlight."
+  },
+  {
+    "shot": "history",
+    "ship": false,
+    "first": "Strip 2, lower left between the first two oars (about x 200-265, y 470-490 of 960x540): two ice floes are eaten away as the water passes through them. They are mostly solid in frames 1-2, holes open in frames 3-4, and by frames 6-8 only thin wire outlines are left. Ice should ride the wave, not dissolve into it.",
+    "others": [
+      "Strip 2, frames 7-8, at the bottom edge just right of those (about x 250-310, y 490-505): two more floes start to hollow out into outlines in the same way.",
+      "Strip 1, all eight frames: snowflakes in front of the officer's coat and face are drawn as two or three small separate strokes side by side, where one smear should be.",
+      "Strip 1, all eight frames: the candle flame in the lantern keeps the same shape in the driving snow, and the officer holds one exact pose, so only the camera seems alive there."
+    ],
+    "good": "The oars swing together with a proper smear, the flag moves, and the snow streaks in one believable wind."
+  },
+  {
+    "shot": "language_and_letters",
+    "ship": false,
+    "first": "Strip 2, centre, under the stylus tip (about x 390-500, y 350-370 of 960x540): the wedge pops into the clay. There is nothing in frame 3, a dark half-formed slit in frame 4 and a complete triangle in frame 5, already well wider than the stylus on both sides, while the tip itself goes down only a few pixels. The mark should open as the tool sinks and be no wider than what presses it.",
+    "others": [
+      "Strip 1, upper left: the palm-leaf shadow is in another place and another shape in every frame from 1 to 6 and is gone by 7, so it blinks through and can't be followed as a sweep.",
+      "Strip 1, frames 4-8: the light falls from day to brown dusk in about five frames, which will read as a dip in exposure unless a very fast time-lapse is meant."
+    ],
+    "good": "The rising stone at upper left of the crater turns and smears as it moves, its shadow travels with it, and the stylus comes down with a clean lengthwise smear."
+  },
+  {
+    "shot": "life_and_the_body",
+    "ship": true,
+    "first": "",
+    "others": [
+      "Strip 2, lower right of the blue fuzz (about x 680-750, y 360-450 of 960x540): the pin-point glints on the hair tips change from frame to frame; it is faint, and I can't tell at half size whether it sparkles in the finished picture."
+    ],
+    "good": "The red virus slides steadily across the blue shell with convincing depth between them, and in strip 2 the shell's leaves open and the light spreads out evenly."
+  },
+  {
+    "shot": "mathematics_in_space",
+    "ship": true,
+    "first": "",
+    "others": [],
+    "good": "The bright rim swings evenly and leaves each new contour line behind it cleanly, while the thin lines already drawn stay still and unbroken."
+  },
+  {
+    "shot": "medicine",
+    "ship": true,
+    "first": "Minor, would not hold the shot: in strip 2, on the bare left wall (about x 270 going to 150, y 340 of 960x540), a single white fleck flies left in frames 1-3 and fades to nothing in the open by frame 4, instead of leaving the frame or passing behind something.",
+    "others": [
+      "Strip 2, frame 6, on the dark vessel at left (about x 205-230, y 225): one fleck's streak breaks into a row of dots.",
+      "Strip 2, all eight frames: the hairs round the bright opening do not stir although flecks are streaming out past them."
+    ],
+    "good": "The glide forward is even, with the walls smearing more towards the edges and the flecks streaking outwards, and in strip 1 the red glow swells through the fold without a flicker."
+  },
+  {
+    "shot": "music",
+    "ship": true,
+    "first": "",
+    "others": [
+      "Strip 2: the walker's body is nearly rigid while the front leg swings through; it suits a cut-out figure, and I can't judge the whole stride from eight frames."
+    ],
+    "good": "The planted foot stays put on the sand while the camera glides, and the staff lines slide over the dunes without crawling or breaking."
+  }
+]
