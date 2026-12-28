@@ -771,7 +771,8 @@ struct Plain : ISurfaceMaterial {
     const auto frame = source.describe(0, 0);
     ASSERT_EQ(frame->refusal, "");
     std::map<std::string, int> kinds;
-    for (const auto& node : frame->graph->nodes()) ++kinds[node.kind->id];
+    for (const auto& node : frame->graph->nodes())
+      if (!node.frame) ++kinds[node.kind->id];  // the frames beside it bring what their mirrors are kept from
     EXPECT_EQ(scene::placing_steps(*frame->contexts[0]->description), ask.moves ? 8u : 1u);
     EXPECT_EQ(kinds["engine.surfaces"] + kinds["engine.surfaces.drawn"], ask.seen);
     EXPECT_EQ(kinds["engine.lamp_shares"], ask.shares);
