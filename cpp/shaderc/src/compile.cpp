@@ -60,6 +60,8 @@ std::string code_of(const std::string& s) {
 
 std::uint32_t line_at(const std::string& s, std::size_t at) { return 1 + std::uint32_t(std::count(s.begin(), s.begin() + std::ptrdiff_t(at), '\n')); }
 
+int answers_to = -1;  // where this process's answer is written
+
 double seconds_of(clockid_t clock) {
   timespec t{};
   ::clock_gettime(clock, &t);
@@ -670,6 +672,8 @@ class Job {
       child_ = ::fork();
       if (child_ == 0) {
         ::close(fd[0]);
+        if (answers_to >= 0) ::close(answers_to);  // or who waits for the end of that answer waits for this process too
+        answers_to = fd[1];
         job_.out_->stages.clear();
         wire::CompiledT mine;
         const std::string text = quietly();
@@ -688,7 +692,9 @@ class Job {
       else from_ = fd[0];
     }
     ~Beside() {
-      if (!done_ && child_ > 0) ::kill(child_, SIGKILL), take();
+      if (done_ || child_ <= 0) return;
+      ::kill(child_, SIGKILL), ::close(from_);
+      ::waitpid(child_, nullptr, 0);
     }
     Beside(const Beside&) = delete;
 
@@ -959,7 +965,11 @@ class Job {
     for (const Fault& f : all.advice) fault(f, false);
     out_->operations = all.operations, out_->texture_reads = all.reads;
     if (!all.faults.empty()) return;
+    const std::size_t own = out_->fields.size();
     looks_at(*m, with);
+    // What the engine tells of lies behind the author's numbers and before the numbers of grids and the handles: those it moved.
+    if (part && out_->fields.size() > own && std::any_of(out_->fields.begin(), out_->fields.begin() + std::ptrdiff_t(own), [](const auto& f) { return f->type > kBool; }))
+      part.emplace(*this, makes(Of::Part, kShipped));
     if (draws_by_place(*loops, with)) out_->reads |= kDrawsByPlace;
     out_->examined.assign(spirv.begin(), spirv.end());
     out_->kernel = kAskers[0].kernel();
@@ -1296,5 +1306,7 @@ std::unique_ptr<wire::CompiledT> Compiler::compile(const wire::CompileT& q) {
   for (const auto& f : q.files) files_->all.emplace(f->path, f->text);  // the engine's own stay
   return Job(*global_, *session_, files_->all, *shells_, q).run();
 }
+
+void answer_goes_to(int fd) { answers_to = fd; }
 
 }  // namespace palladion::shaderc

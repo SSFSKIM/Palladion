@@ -27,4 +27,7 @@ class Compiler {
   Slang::ComPtr<slang::ISession> session_;
 };
 
+/// What this process, made for one request, writes its answer to: those that it makes in turn let go of it.
+void answer_goes_to(int fd);
+
 }  // namespace palladion::shaderc

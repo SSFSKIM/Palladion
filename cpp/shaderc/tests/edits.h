@@ -61,7 +61,7 @@ struct E : ISurfaceMaterial {
         return metalRough(c, 0.0, 0.35 + 0.3 * veins);
     }
 };
-)", &wire::CompileT::material, 16600, 63000},
+)", &wire::CompileT::material, 16600, 51800},
       {"painted marks", R"(import palladion.shader;
 struct E : ILitAtPlace {
     struct Params { float x; [Color] float3 ink, shade; };
@@ -75,7 +75,7 @@ struct E : ILitAtPlace {
         return shown(tones(s, 0.1, p.shade, p.ink, 0.8, 1.2, float4(0.1, 0.4, 0.6, 0.9), 0.5) * in_mark + light.rest * 0.1);
     }
 };
-)", &wire::CompileT::material, 18300, 42100},
+)", &wire::CompileT::material, 18300, 42500},
       {"a matter", R"(import palladion.shader;
 struct E : IMatter {
     struct Params { float x; [Color] float3 iron, rust; };
@@ -84,7 +84,7 @@ struct E : IMatter {
         return Matter(lerp(p.rust, p.iron, smoothstep(0.8 * edge, 1.2 * edge, at.depth)));
     }
 };
-)", &wire::CompileT::matter, 12750, 59000},
+)", &wire::CompileT::matter, 12750, 48200},
       {"a formula along a ray", R"(import palladion.space;
 struct E : IAlongRay {
     struct Params { float x; [Color] float3 ink; };
@@ -95,7 +95,7 @@ struct E : IAlongRay {
         return Along(p.ink * (1.0 - left), left);
     }
 };
-)", &wire::CompileT::space, 7600, 87200},
+)", &wire::CompileT::space, 7600, 95700},
       {"a march of noise", R"(import palladion.space;
 struct E : IAlongRay {
     struct Params { float x; [Color] float3 ink; };

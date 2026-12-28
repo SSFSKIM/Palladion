@@ -116,9 +116,22 @@ class Splice {
       if (x.size() != 1 || y.size() != 1) return refuse("\"" + std::string(name) + "\" of the engine's is there " + std::to_string(x.size()) + " and " + std::to_string(y.size()) + " times");
       map_[y[0]] = x[0], kept_.insert(y[0]);
     }
+    // A module's own variables are the shell's only where the author's code works on what the engine's does (a gas that tells of its march):
+    // elsewhere one of the same name is the author's. And there, of two of a name one is.
+    const bool shares = std::ranges::any_of(engines, [&](std::string_view name) { return !called(a_, of_a, name).empty(); });
+    const auto own = [](const Module& m, const Instruction& i) { return i.op == spv::OpVariable && m.operands(i)[0] == spv::StorageClassPrivate; };
+    if (shares) {
+      std::set<std::string> had;
+      for (const Instruction& i : b_.instructions) {
+        if (!own(b_, i)) continue;
+        std::string name = b_.names[i.result];
+        if (const std::size_t tail = name.find_last_not_of("0123456789"); tail != name.npos && tail > 0 && tail + 1 < name.size() && name[tail] == '_') name.resize(tail);  // as Slang tells two apart
+        if (!had.insert(name).second) return refuse("two variables are called \"" + name + "\"");
+      }
+    }
     for (const Instruction& i : a_.instructions) {
       if (i.op == spv::OpFunction) break;
-      if (!global(i.op) || !i.result) continue;
+      if (!global(i.op) || !i.result || (!shares && own(a_, i))) continue;
       const auto o = a_.operands(i);
       known_.try_emplace(key(a_, i, i.type, Words(o.begin(), o.end()), a_notes_.of[i.result]), i.result);
     }
@@ -146,21 +159,9 @@ class Splice {
     for (const Function& f : taken)
       for (std::size_t k = f.from; k < f.end; ++k)
         if (const Instruction& i = b_.instructions[k]; i.result && !map_[i.result]) map_[i.result] = bound_++, noted(i.result);
-    for (const Function& f : taken) {
-      bool begun = false, variables = false;
-      for (std::size_t k = f.from; k < f.end; ++k) {
-        const Instruction& i = b_.instructions[k];
-        if (i.op == spv::OpLine || i.op == spv::OpNoLine) continue;
-        if (begun && !variables && i.op != spv::OpVariable) {
-          variables = true;
-          if (&f == &taken[0] || std::ranges::find(names, b_.names[b_.instructions[f.from].result]) != names.end())
-            for (const auto& [variable, value] : first_) code_.insert(code_.end(), {3u << 16 | spv::OpStore, variable, value});
-        }
-        begun |= i.op == spv::OpLabel;
-        put(code_, i, *mapped(i));
-        if (i.op == spv::OpFunction) code_[code_.size() - 2] &= ~std::uint32_t(spv::FunctionControlDontInlineMask);
-      }
-    }
+    for (const Function& f : taken)
+      for (std::size_t k = f.from; k < f.end; ++k)
+        if (const Instruction& i = b_.instructions[k]; i.op != spv::OpLine && i.op != spv::OpNoLine) put(code_, i, *mapped(i));
     return whole(of_a, replaced);
   }
 
@@ -225,7 +226,8 @@ class Splice {
       notes_.insert(notes_.end(), w.begin() + member, w.end());
     }
   }
-  /// The numbers that the module's own variables begin with, which Slang gives them in the entry point: the entry is left behind.
+  /// The numbers that the module's own variables begin with, which Slang gives them in the entry point, once for each thread: the entry is left
+  /// behind, and the shell's gives them.
   bool starts(const std::vector<Function>& all, const std::set<std::uint32_t>& taken) {
     for (const Function& f : all) {
       if (taken.contains(b_.instructions[f.from].result)) continue;
@@ -266,15 +268,21 @@ class Splice {
     for (std::size_t k = 0; k < gone.size(); ++k)
       if (gone[k]) lost[a_.instructions[k].result] = !replaced.contains(a_.instructions[k].result);
     bool noted = false, imported = false, begun = false;
+    int entry = 0;  // 1: in the entry point's function, 2: behind its label, 3: past where its variables begin
     for (std::size_t k = 0; k < a_.instructions.size(); ++k) {
       const Instruction& i = a_.instructions[k];
       if (gone[k] || ((i.op == OpDecorate || i.op == OpName) && lost[a_.operands(i)[0]])) continue;
       if (!imported && i.op == OpMemoryModel) out.insert(out.end(), imports_.begin(), imports_.end()), imported = true;
       if (!noted && (global(i.op) && i.op != OpExtInstImport)) out.insert(out.end(), notes_.begin(), notes_.end()), noted = true;
       if (!begun && i.op == OpFunction) out.insert(out.end(), globals_.begin(), globals_.end()), begun = true;
+      if (entry == 2 && i.op != OpVariable && i.op != OpLine && i.op != OpNoLine) {
+        for (const auto& [variable, value] : first_) out.insert(out.end(), {3u << 16 | OpStore, variable, value});
+        entry = 3;
+      }
+      if (!entry && i.op == OpFunction && i.result == a_.entry) entry = 1;
+      if (entry == 1 && i.op == OpLabel) entry = 2;
       const std::uint32_t from = i.at - (i.result ? 1 : 0) - (i.type ? 1 : 0) - 1;
       out.insert(out.end(), a_.words.begin() + from, a_.words.begin() + i.at + i.count);
-      if (i.op == OpFunction) out[out.size() - 2] &= ~std::uint32_t(FunctionControlDontInlineMask);
       if (i.op == OpEntryPoint) {
         const std::size_t head = out.size() - (i.at + i.count - from);
         out.insert(out.end(), variables_.begin(), variables_.end());

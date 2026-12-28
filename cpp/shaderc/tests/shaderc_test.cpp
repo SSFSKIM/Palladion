@@ -1658,6 +1658,114 @@ TEST(ShadercEdits, WhatIsShippedDoesNotHangOnWhatWasKept) {
   EXPECT_EQ(codes(x.own, paint, 3), codes(y.own, paint, 3));
 }
 
+/// The first kernel that is shipped of a type E, whether it was put together from two, and how many words of numbers it is given.
+std::optional<Module> shipped_of(Client& c, const char* text, bool wire::CompileT::*kind, bool& together, std::uint32_t* words = nullptr) {
+  const auto r = c.ask(edits::edited({"", text, kind, 0, 0}, 0, false));
+  EXPECT_EQ(said(r->compiled->messages), "");
+  if (r->compiled->codes.empty()) return std::nullopt;
+  together = std::ranges::none_of(r->compiled->stages, [](const auto& x) { return x->name.starts_with("far") || x->name.starts_with("asker"); });
+  if (words)
+    for (const auto& f : r->compiled->fields)
+      if (f->type <= 3) *words += f->size * f->elements;
+  const std::vector<std::uint8_t>& code = r->compiled->codes[0]->code;
+  const std::string path = ::testing::TempDir() + "pld_joined_" + std::to_string(::getpid()) + ".spv";
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(code.data()), std::streamsize(code.size()));
+  EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 --scalar-block-layout " + path).c_str()), 0);
+  std::remove(path.c_str());
+  std::vector<std::uint32_t> w(code.size() / 4);
+  std::memcpy(w.data(), code.data(), w.size() * 4);
+  Fault why;
+  auto m = parse(w, why, true);
+  EXPECT_TRUE(m) << why.what;
+  return m;
+}
+
+TEST(ShadercEdits, WhatTheEngineTellsAMatterMovesItsTextures) {
+  // The body's place lies between the author's numbers and the handles, which each lie on 8 bytes.
+  bool together = false;
+  std::uint32_t words = 0;
+  const auto m = shipped_of(client(), R"(import palladion.shader;
+struct E : IMatter {
+    struct Params { float many[137]; Tex2D one, two; int2 to; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        const float3 a = p.one.Load(int3(p.to, 0)).rgb, b = p.two.Load(int3(p.to, 0)).rgb;
+        return Matter(lerp(a, b, frac(at.place.x)) * p.many[EDIT > 1.0 ? 136 : 0]);
+    }
+};
+)", &wire::CompileT::matter, together, &words);
+  ASSERT_TRUE(m);
+  EXPECT_TRUE(together);
+  std::map<std::uint32_t, std::set<std::uint32_t>> lie;
+  for (const Instruction& i : m->instructions)
+    if (const auto o = m->operands(i); i.op == 72 && o[2] == 35) lie[o[0]].insert(o[3]);  // OpMemberDecorate, Offset
+  std::string far;  // where the last two of a struct that reaches so far lie
+  for (const auto& [_, at] : lie)
+    if (*at.rbegin() > 500) far += std::to_string(*std::next(at.rbegin())) + " " + std::to_string(*at.rbegin()) + "\n";
+  EXPECT_GE(words, 139u + 12u);
+  const std::uint32_t handles = 4 * (words + words % 2);
+  EXPECT_EQ(far, std::to_string(handles) + " " + std::to_string(handles + 8) + "\n");
+}
+
+TEST(ShadercEdits, AShadersOwnVariableBeginsOnceForAThread) {
+  // What the type leaves in one is there when it is asked again, in a kernel put together as in one compiled whole.
+  bool together = false;
+  const auto m = shipped_of(client(), R"(import palladion.shader;
+static uint count = 4242u;
+struct E : IPaint {
+    struct Params { float x; };
+    static const uint reads = 0;
+    static float4 eval(Params p, PaintPoint at, uint seed) { count += 3u; return float4(float3(frac(float(count) * 0.1 * EDIT)), 1.0) * p.x; }
+};
+)", &wire::CompileT::paint, together);
+  ASSERT_TRUE(m);
+  EXPECT_TRUE(together);
+  std::uint32_t function = 0, begins = 0;
+  for (const Instruction& i : m->instructions) {
+    if (i.op == 54) function = i.result;
+    if (i.op != 62 || m->constants[m->operands(i)[1]] != std::vector<std::uint32_t>{4242}) continue;  // OpStore
+    ++begins;
+    EXPECT_EQ(function, m->entry);
+  }
+  EXPECT_EQ(begins, 1u);
+}
+
+TEST(ShadercEdits, AVariableCalledAsOneOfTheEnginesIsAnother) {
+  // palladion.space keeps what a march has told in one of this name.
+  bool together = true;
+  const auto m = shipped_of(client(), R"(import palladion.space;
+static uint gTold = 4242u;
+struct E : IAlongRay {
+    struct Params { float3 ink; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        March m = march(ray.inBall(0.0, 1.0), 16);
+        for (int i = 0; i < 16 && m.goes; ++i) {
+            gTold += 1u;
+            m.add(p.ink * float(gTold & 7u), EDIT);
+        }
+        return m.along;
+    }
+};
+)", &wire::CompileT::space, together);
+  ASSERT_TRUE(m);
+  EXPECT_FALSE(together) << "and the kernel is compiled whole";
+}
+
+TEST(ShadercEdits, WhatIsWrongInALongFileIsToldAtOnce) {
+  // The work begun on the short text is given up with all that it began, and the answer doesn't wait for its end.
+  std::string others;
+  for (int k = 0; k < 60; ++k) others += "float other" + std::to_string(k) + "(float a, float b) { return lerp(a, b, 0.5) * smoothstep(0.1, 0.9, a); }\n";
+  const std::string slow = "float slow(float x) { [ForceUnroll] for (int k = 0; k < 400; ++k) x = x * x + frac(sin(x * float(k)) * 43758.5); return x; }\n";
+  const auto took = [&](const std::string& text) {
+    const auto from = std::chrono::steady_clock::now();
+    const std::string says = compiled_says(text);
+    return std::pair(std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(), says);
+  };
+  const auto [well, none] = took(effect("return c * slow(p.x);", "float x;", others + slow));
+  const auto [wrong, says] = took(effect("return c * slow(p.x);", "float x;", others + "float bad(float a) { return a * q; }\n" + slow));
+  EXPECT_EQ(says, "look.slang:62: undefined identifier 'q'\n");
+  EXPECT_LT(wrong, 0.5 * well) << well;
+}
+
 TEST(ShadercEdits, MetalsTextAskedForAloneIsTheSame) {
   const auto metal = [](const wire::CompiledT& c) {
     std::vector<std::tuple<std::string, bool, std::vector<std::uint8_t>>> all;

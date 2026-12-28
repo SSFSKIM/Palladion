@@ -12,7 +12,7 @@
 namespace palladion::shaderc {
 
 /// `shell` with the functions called `names` taken from `part`, with all that they need, and those called `engines`, which `part` calls,
-/// its own; none of either is asked for by the driver to be kept apart. Null, with why, where the two do not fit: the caller then compiles
+/// its own. Null, with why, where the two do not fit: the caller then compiles
 /// the kernel whole. Reads the modules as SPIRV-Tools leaves them, with their names.
 std::optional<std::vector<std::uint32_t>> spliced(const Module& shell, const Module& part, const std::vector<std::string_view>& names, const std::vector<std::string_view>& engines, std::string& why);
 

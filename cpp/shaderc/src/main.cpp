@@ -94,6 +94,7 @@ Child start(Compiler& compiler, std::uint32_t id, std::string body, int tries) {
     ::setpgid(0, 0);  // with the child it makes for Metal
     ::close(fd[0]);
     ::close(kSocket);
+    answer_goes_to(fd[1]);
     const rlimit most = {rlim_t(seconds_allowed()), rlim_t(seconds_allowed()) + 2};
     ::setrlimit(RLIMIT_CPU, &most);
     const rlimit no_core = {0, 0};
