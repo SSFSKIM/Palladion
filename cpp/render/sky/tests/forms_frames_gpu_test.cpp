@@ -70,7 +70,7 @@ void same_film(Way way, std::vector<How> hows) {
     ASSERT_NO_FATAL_FAILURE(draw("a node each", of_nodes, plain, all, h, other, &one));
     if (const char* to = std::getenv("PLD_PICTURES"))
       for (const auto& [name, pictures] : {std::pair{"copies", &of}, std::pair{"nodes", &one}}) {
-        const std::string path = std::string(to) + "/" + name + (way.sways ? "_sways" : "_leans") + (way.mirror ? "_mirror" : "") + std::to_string(h.steps) + (h.film ? "film" : "") + ".ppm";
+        const std::string path = std::string(to) + "/" + name + (way.sways ? "_sways" : "_leans") + (way.mirror ? "_mirror" : "") + (way.alike ? "_alike" : "") + std::to_string(h.steps) + (h.film ? "film" : "") + ".ppm";
         if (std::FILE* out = std::fopen(path.c_str(), "wb")) {
           std::fprintf(out, "P6\n640 360\n255\n");
           for (std::size_t i = 0; i < pictures->at(1).size(); i += 4) std::fwrite(pictures->at(1).data() + i, 1, 3, out);
@@ -97,6 +97,7 @@ void same_film(Way way, std::vector<How> hows) {
 
 TEST(FormsFrames, BladesThatShareAFewForms) { same_film({.sways = false}, {{1, false}, {8, true}}); }
 TEST(FormsFrames, BladesThatEachHaveTheirOwn) { same_film({}, {{1, false}}); }
+TEST(FormsFrames, BladesThatAllBendAsOne) { same_film({.alike = true}, {{1, false}, {8, true}}); }
 TEST(FormsFrames, TheyBlurAsTheySway) { same_film({}, {{8, false}, {8, true}}); }
 TEST(FormsFrames, AMirrorShowsThem) { same_film({.mirror = true}, {{1, false}, {8, true}}); }
 

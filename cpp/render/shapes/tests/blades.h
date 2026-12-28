@@ -37,6 +37,7 @@ struct Row {
 struct Way {
   bool copies = true;   // or a node for each
   bool sways = true;    // each has a phase of its own, and goes with the time; else a few leans say all of it
+  bool alike = false;   // all lean and sway as one, and the bend of what is copied reads no row
   bool mirror = false;  // the floor is a polished one
   double fast = 5;      // how fast they sway
 };
@@ -110,7 +111,7 @@ struct Film : eval::test::Rows {
     way = w;
     const float leans[] = {-.375f, 0, .25f, .5f};
     for (std::uint32_t i = 0; i < kRows; ++i)
-      rows.push_back({{-2.75f + .75f * float(i % 8), -1.5f + .75f * float(i / 8) + .125f * float(i % 3), 0}, .375f * float(i), 1 + .0625f * float(i % 5), leans[i * 7 % 4], .4375f * float(i), i % 3 == 2});
+      rows.push_back({{-2.75f + .75f * float(i % 8), -1.5f + .75f * float(i / 8) + .125f * float(i % 3), 0}, .375f * float(i), 1 + .0625f * float(i % 5), w.alike ? .25f : leans[i * 7 % 4], w.alike ? 0 : .4375f * float(i), i % 3 == 2});
     const auto eye = camera();
     // From above and before them, so that they stand before the floor and their shadows lie on it.
     base(eye, P::Translation, constant({0, -6.5, 5})), base(eye, P::Rotation, constant({std::sin(.46), 0, 0, std::cos(.46)}));
@@ -140,7 +141,10 @@ struct Film : eval::test::Rows {
       S::NodeKindUnion u;
       u.Set(std::move(c));
       const auto n = add(std::move(u), 0, "Copies");
-      for (const std::uint32_t k : {0u, 1u}) thing(n, k, b.column(reads(of, 3)), way.sways ? b.column(reads(of, 4)) : b.constant(0));
+      for (const std::uint32_t k : {0u, 1u}) {
+        const auto says = [&](std::uint32_t column, float all) { return way.alike ? b.constant(all) : b.column(reads(of, column)); };
+        thing(n, k, says(3, rows[0].lean), way.sways ? says(4, rows[0].phase) : b.constant(0));
+      }
     } else {
       for (const Row& r : rows) {
         const auto n = group();
