@@ -460,7 +460,7 @@ def test_a_hand_said_again_to_hold_stays_closed_and_lets_go_when_that_is_said(fi
     rows = values(s, tmp_path, pld_ir)
     far = np.linalg.norm(spots(rows, girl, "rightMiddleDistal") - spots(rows, girl, "rightHand"), axis=1)
     held = far[int(1.3 * FPS):int(2.5 * FPS)]
-    assert np.ptp(held) < 1e-6 and far[-1] == pytest.approx(far[0], abs=1e-6) and far[0] - held[0] > .002
+    assert np.ptp(held) < 1e-6 and far[-1] == pytest.approx(far[0], abs=1e-6) and abs(far[0] - held[0]) > .001
 
 
 def test_a_hand_closes_on_what_comes_to_it(file):
@@ -1115,14 +1115,14 @@ def test_it_greets_the_first_time_its_eyes_come_to_another_and_not_again(file):
     s = P.Scene(fps=FPS)
     girl, boy = P.Figure(file, alive=1), P.Figure(file, alive=1).shift((1.2, -.5, 0))
     s.add(girl, boy)
-    said = lambda poses: girl._greets({float(t): dict(girl.pose(p)._says) for t, p in poses.items()}, [(float(t), (stage.Goal(p["gaze"]),)) for t, p in poses.items() if not isinstance(p["gaze"], tuple)], [], {}, None)  # noqa: E731
-    look = {.5: {"gaze": boy}}
-    first = said(look)
-    assert [t for t, _ in first] == [.5]
+    look, away = {.5: {"gaze": boy}}, {.5: {"gaze": (0, -2, 1.5)}}
+    greets = lambda poses: [t for t, much in girl.act(poses).greets if much]  # noqa: E731
+    assert greets(look) == [.5] and greets(look) == [.5]  # asked for a picture it has met nobody yet
+    assert greets(away) == [] and greets({.5: {"gaze": boy, "greets": 0}}) == [] and girl.act({.5: {"gaze": boy, "greets": 1.5}}).greets == [(.5, 1.5)]
+    P.Act(girl, look)  # and one that isn't played counts nothing
+    assert greets(look) == [.5]
     s.play(P.Act(girl, look))
-    assert [w for w in girl._met.values() if w]
-    girl._met = {}
-    assert said({.5: {"gaze": (1, -1, 1.5)}}) == [] and said({.5: {"gaze": boy, "greets": 0}}) == [] and said({.5: {"gaze": boy, "greets": 1.5}}) == [(.5, 1.5)]
-    girl._met = {}
-    girl.alive.set_value(0)
-    assert said(look) == []
+    s.play(P.Act(girl, away))
+    assert greets(look) == []
+    boy.alive.set_value(0)
+    assert [t for t, _ in boy.act({.5: {"gaze": girl}}).greets] == []

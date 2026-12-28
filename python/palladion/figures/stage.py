@@ -22,7 +22,8 @@ from palladion.core.nodes import P, ReadTarget
 from palladion.expr import read
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.handle import is_view
-from palladion.mobject.membership import register_owner
+from palladion.mobject.frame import frame_of, parts
+from palladion.mobject.membership import owner_of, to_scene
 from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, point
@@ -274,7 +275,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 self._drawn.append(s)
                 node.add(s)
         super().__init__(node)
-        register_owner(self)  # so what is on a part of it is read where the figure stands
+        node._acts = weakref.ref(self)
         self.rig._figure = weakref.ref(self)
         self._me = _Me(self)  # one for the figure and what stands for it in the script's own account of the film
         holding._FIGURES.add(self)
@@ -285,7 +286,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self._looking: list = []  # the last acts of it that the script has come to, for what they are still about as the next begins
         self._tracks = {False: 0, True: 0}  # how many lines it says and hears
         self._clock = None  # of its breath, once that is told to go faster or slower
-        self._met = {}  # whom its eyes have come to, by the play in which they did
+        self._met = {}  # whom its eyes have come to, by the acts in which they do (`holding.When`)
         self._steps, self._walks = {}, []  # what its walks say of its body, by its name, and they (`walking.py`)
         self.loose = {n: how for n, (_, _, how) in F.swinging.items()} | self._springs(loose)
         self._swings = {(n, i, k): self._own(ValueTracker(0.0)) for n, how in self.loose.items() if how is not None for i in range(F.swinging[n][0]) for k in range(4)}
@@ -367,6 +368,11 @@ class Figure(Hands, Posable, SpaceHandle):
             flat = self._rests(plain, start, lambda keys: self.plain.ways(keys, start), alone=True)
             poses = {at: Pose({c: v for c, v in plain[float(at[1] if isinstance(at, tuple) else at)].items() if c not in flat}, p.of) for at, p in poses.items()}
             here.stands = Pose({**here.stands._says, **{c: float(w.values[0]) for c, w in flat.items()}}, here.stands.of)
+        plain = {at: dict(p) for at, p in poses.items()}
+        last = lambda at: float(at[1] if isinstance(at, tuple) else at)  # noqa: E731
+        greets = dict(self._greets({last(at): dict(p) for at, p in plain.items()}, [(last(at), (p["gaze", "at"][0],)) for at, p in plain.items() if ("gaze", "at") in p],
+                                   [(last(at), p["gaze", "startled"]) for at, p in plain.items() if ("gaze", "startled") in p], self._starts([]), None))
+        poses = {at: Pose({**p, ("gaze", "greets"): greets[last(at)]}, poses[at].of) if last(at) in greets else poses[at] for at, p in plain.items()}  # as the film has it
         for value in ("alive", "blinking"):
             how.setdefault(value, float(now([current_value(getattr(self, value))], f"{value} of a figure")[0]))
         return here.act(poses, **how)
@@ -460,7 +466,7 @@ class Figure(Hands, Posable, SpaceHandle):
 
     def _copied(self) -> None:
         super()._copied()
-        register_owner(self)
+        self.node._acts = weakref.ref(self)
         self._met = {}
         self._walks = []  # those that are made and not played are the original's
         self._joined = {}
@@ -776,9 +782,11 @@ class Figure(Hands, Posable, SpaceHandle):
             says = {**start, **says}
             return any(v > .25 and isinstance(c[1], tuple) and c[1][-1] in GRIM for c, v in says.items() if c[0] in ("feels", feels.FELT, "left brow", "right brow"))
 
-        play = None if when is None else when.play
-        met = {who(w[1][1]) for w, v in start.items() if w[0] == "gaze" and isinstance(w[1], tuple) and w[1][0] == "eyes" and v > .5} | {w for p, them in it._met.items() if p != play for w in them}
-        now_ = it._met[play] = set()
+        earlier = lambda w: w is not when and w.begun and (when is None or when.play is None or w.play < when.play or w in when.over)  # noqa: E731  acts that were played before it
+        met = {who(w[1][1]) for w, v in start.items() if w[0] == "gaze" and isinstance(w[1], tuple) and w[1][0] == "eyes" and v > .5} | {w for p, them in it._met.items() if earlier(p) for w in them}
+        now_ = set()
+        if when is not None:
+            it._met[when] = now_
         for t, (goal, *_) in sorted(seen, key=lambda g: g[0]):
             if (one := who(goal)) is None or one in met | now_:
                 continue
@@ -2688,13 +2696,14 @@ def _apart_by(far: float, a: float, b: float, low: float) -> tuple[float, float]
         return a, 0.0
     along = (far * far + a * a - b * b) / (2 * max(far, 1e-9))
     off = math.sqrt(max(a * a - along * along, 0.0)) if along < a else math.inf
-    if off <= low:
-        return along, off
+    between = lambda x: min(max(x, .2 * far), .8 * far)  # noqa: E731  of two so near that the one reaches past the other no place is so far from both
+    if off <= low and abs(a - b) < far:
+        return between(along), off
     k = (a / b) ** 2  # along ** 2 + low ** 2 = k * ((far - along) ** 2 + low ** 2)
     if abs(k - 1) < 1e-6:
         return far / 2, low
     root = max((k * far) ** 2 - (k - 1) * (k * far * far + (k - 1) * low * low), 0.0)
-    return (k * far - math.sqrt(root)) / (k - 1), low
+    return between((k * far - math.sqrt(root)) / (k - 1)), low
 
 
 #: How far in to its body the fingers point of a hand that goes round a limb, for one length straight on from its shoulder.
@@ -2717,6 +2726,23 @@ class Part(Owner):
 
     def __repr__(self) -> str:
         return f"<{self.figure!r}[{self.name!r}]>"
+
+    def _of(self) -> Figure | None:
+        """The figure whose node holds it, that of a copy for a copy's."""
+        of = getattr(self.node.parent, "_acts", None)
+        return None if of is None else of()
+
+    def _member_groups(self, member, groups: list) -> list:
+        """What is added to it stands where the figure does, whose node holds the part and is no owner of it."""
+        groups = super()._member_groups(member, groups)
+        return groups if (f := self._of()) is None else to_scene(f, frame_of(f).map_groups(groups))
+
+    def _member_edits(self, member, edits: list, own: list) -> list:
+        above, f = [], self._of()
+        while f is not None:
+            above += [(L, [0.0, 0.0, 0.0]) for L in parts(f.node)]
+            f = owner_of(f)
+        return edits + own + above
 
     def skin(self, way, by=(0.0, 0.0, 0.0)) -> tuple:
         """Where its skin is, as what is added to it is placed: from its own middle, `by` beside that, as far as the skin goes that `way`, to the figure's left, back and up as it stands at rest: `girl["head"].skin((1, 0, 0), by=(0, 0, .1))`. So a scarf,

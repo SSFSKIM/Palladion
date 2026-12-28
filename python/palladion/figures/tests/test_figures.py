@@ -938,9 +938,14 @@ def test_a_hand_told_a_place_in_the_scene_does_not_go_into_the_body_that_leans_t
     assert np.allclose(figure.state({"right hand": {"at": at, "with": "wrist"}}).matrix("rightHand")[0, :3, 3], at, atol=.01)  # where nothing is in its way it is there
     deep, y = off({"right hand": {"at": at, "with": "wrist"}, "left hand": {"at": (.2, -.85, 1.4), "with": "wrist"}})
     assert deep > .85 and y < .4 * there[1]
-    for into in (-.8, -.5, -.1):  # a place that is in it from the first
+    for into in (-.8, -.5, -.1, 0, .3):  # a place that is in it from the first
         deep, y = off({"right hand": {"at": tuple(middle + (-.1 * there[0], there[2] + into * there[1], 0.0)), "with": "wrist"}})
         assert deep > .8 and y < 0
+    S = figure.state({})
+    for v in np.linspace(-1.2, 1.2, 49):  # on its very middle line too
+        to = (S.matrix("chest")[0] @ back @ np.r_[middle + (0, there[2] + v * there[1], 0), 1])[None, :3]
+        by = figure._before_its_trunk(to, "right", S)[0]
+        assert np.isfinite(by).all() and (abs(v) > .999) == (np.linalg.norm(by) < 1e-6) and np.linalg.norm(by) < 2.1 * there[1]
 
 
 def test_who_greets_somebody_raises_the_brows_and_then_smiles(figure):

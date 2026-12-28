@@ -1179,7 +1179,8 @@ class Figure:
                 more = free * (np.sqrt(np.sqrt(np.sqrt(1.0 + out_ ** -8.0))) - 1.0) * np.clip((1.6 - deep) / .4, 0.0, 1.0)
                 to = to + more[:, None] * np.einsum("nij,nj->ni", H, off)
             if kind == "hand" and self._girth is not None:  # nor is a place of the scene in its body, which came there since: the hand comes before that
-                free = sum((share for (g, _), (share, _, _) in zip(goals, places) if not isinstance(g.at, str) and not g.own), 0.0 * np.ones(n))
+                on_it = lambda g: np.clip(sum((np.asarray(values.get(("place", (g, part, "has")), 0.0), float) for part in g.own), 0.0), 0.0, 1.0)  # noqa: E731  what it has on then
+                free = sum((share * (1.0 - on_it(g)) for (g, _), (share, _, _) in zip(goals, places) if not isinstance(g.at, str)), 0.0 * np.ones(n))
                 to = to + free[:, None] * self._before_its_trunk(to, side, S)
             trails = None
             if kind == "hand" and any((limb, ("rate", g)) in values for g, _ in goals):
@@ -1499,17 +1500,15 @@ class Figure:
         z, x, y = p[:, 2], p[:, 0], p[:, 1]
         wide, deep, behind = (there[k] + more[k] * np.clip(z, *span) for k in range(3))
         within = np.clip((span[1] - z) / (.3 * L1) + .5, 0.0, 1.0) * np.clip((z - span[0]) / (.3 * L1) + .5, 0.0, 1.0)
-        ahead = -np.clip(6.0 - 8.0 * (y - behind) / deep, -1.0, 1.0)  # but for one at its very back
-        for _ in range(4):
-            u, v = x / wide, (y - behind) / deep
-            q = np.sqrt(u * u + v * v + 1e-6)
-            into = np.maximum(1.0 - q, 0.0)
-            nx, ny = u / q / wide, v / q / deep  # the nearest way out, and before it
-            size = np.sqrt(nx * nx + ny * ny)
-            wx, wy = nx / size, ny / size + (1.5 - q) * ahead
-            size = into / np.maximum(np.maximum(wx * nx + wy * ny, 0.0), .35 * np.sqrt(nx * nx + ny * ny))
-            x, y = x + size * wx, y + size * wy
-        by = np.stack([(x - p[:, 0]) * within, (y - p[:, 1]) * within, 0.0 * x], 1)
+        u, v = x / wide, (y - behind) / deep
+        q = np.sqrt(u * u + v * v + 1e-6)
+        # Straight out from its middle and before it, but for a place at its very back; how far that is to its skin.
+        wx, wy = u / q, v / q - np.clip(6.0 - 8.0 * v, -1.0, 1.0) * (2.2 - 1.2 * np.minimum(q, 1.0))
+        size = np.sqrt(wx * wx + wy * wy + 1e-4)
+        wx, wy = wx / size, wy / size
+        on = u * wx + v * wy
+        far = np.where(q < 1.0, np.sqrt(on * on + np.maximum(1.0 - q * q, 0.0)) - on, 0.0) * within
+        by = np.stack([far * wx * wide, far * wy * deep, 0.0 * x], 1)
         return np.einsum("nij,nj->ni", M[:, :3, :3], by)
 
     def _by_turns(self, values) -> list:

@@ -410,7 +410,11 @@ class Placed:
             away = self._apart() - (self.points.min(0) + self.points.max(0)) / 2
             near = 1e-9 * max(1.0, float(np.abs(self.points).max()))
             away[np.abs(away) <= near] = 0.0
-            even = np.abs(np.sort(away, axis=0) + np.sort(away, axis=0)[::-1]).max() <= near and all(np.abs(away + p).max(1).min() <= near for p in away)
+            if len(away) <= _MOST:
+                even = all(np.abs(away + p).max(1).min() <= near for p in away)
+            else:  # the same points on the other side, told by sorting: of a large solid every point against every other is too many
+                there, back = (np.unique(np.round(v / (1e3 * near)) + 0.0, axis=0) for v in (away, -away))
+                even = there.shape == back.shape and bool((there == back).all())
             if even:
                 away = away[[not p.any() or p[p != 0][0] > 0 for p in away]]
             self._away = away, even
@@ -447,8 +451,8 @@ class Placed:
             return _as_lin(add(still, mul((lo - hi) / 2 if take_min else (hi - lo) / 2, abs(m))))
         away, even = self._reaches()
         if len(away) > _MOST:
-            away, even, moving = self.corners(), False, self._parts(dim)[1]
-            far = away.points[:, [j for j, _ in moving]] @ np.array([away.M[dim, j] for j, _ in moving], float)
+            away = self.corners()
+            far = away.points @ np.asarray(away.M, float)[dim]
             return _as_lin(add(self.c[dim], float(far.min() if take_min else far.max()) + 0.0))
         far = [_sum(mul(m, float(p[j])) for j, m in moving) for p in away]
         if even:  # as far one way as the other
