@@ -22,15 +22,17 @@ def bone(name, parent, rest, length, **more) -> dict:
                 mode="QUATERNION", location=[0, 0, 0], quaternion=[1, 0, 0, 0], euler=[0, 0, 0], scale=[1, 1, 1], constraints=[], props={}) | more
 
 
-def rig_data(name, bones, keys, **more) -> dict:
+def rig_data(name, bones, keys, halfway=None, **more) -> dict:
     """The rig of bones alone. `keys`: the shape keys of each mesh by its name; each is a number of a bone of their own, that drives it in all that have it: "keys", or with
-    a number after that where a bone of the figure is called so."""
+    a number after that where a bone of the figure is called so. `halfway`: of a mesh, keys that are the middle of another, {"shut.mid": "shut"}: a lid turns about its ball,
+    so at half it is off the straight way by so much. Such a key has no number of its own; which is one its file says, or the script, and never its name."""
     there, holds = {b["name"] for b in bones}, "keys"
     while holds in there:
         holds = f"keys {int(holds[5:] or 1) + 1}"
-    props = {k: 0.0 for of in keys.values() for k in of}
-    drivers = [dict(owner="keys:" + n, path=f'key_blocks["{k}"].value', index=0, type="SCRIPTED", expr="x", mute=False, mods=[], keys=dict(extend="CONSTANT", k=[]),
-                    vars=[dict(name="x", type="SINGLE_PROP", targets=[dict(id=None, path=f'pose.bones["{holds}"]["{k}"]', bone=holds, channel=None, space=None, mode=None)])]) for n, of in keys.items() for k in of]
+    whole = {(n, k): (halfway or {}).get(n, {}).get(k) for n, of in keys.items() for k in of}
+    props = {whole[n, k] or k: 0.0 for n, of in keys.items() for k in of}
+    drivers = [dict(owner="keys:" + n, path=f'key_blocks["{k}"].value', index=0, type="SCRIPTED", expr="x * (1 - x) * 4" if whole[n, k] else "x", mute=False, mods=[], keys=dict(extend="CONSTANT", k=[]),
+                    vars=[dict(name="x", type="SINGLE_PROP", targets=[dict(id=None, path=f'pose.bones["{holds}"]["{whole[n, k] or k}"]', bone=holds, channel=None, space=None, mode=None)])]) for n, of in keys.items() for k in of]
     return dict(name=name, world=AT_REST, bones=[*bones, bone(holds, None, AT_REST, bones[0]["length"], deform=False, props=props, holds_keys=True)], actions={}, drivers=drivers, shapes={}, **more)
 
 
@@ -161,9 +163,17 @@ class FigureFile(Record):
         return tuple((f.name, f.stat().st_size, f.stat().st_mtime_ns) for f in sorted({*self.folder.iterdir(), self.card}) if f.is_file())
 
 
-@functools.lru_cache(4)
 def opened(name):
-    """A figure by name: a folder, or one of `PALLADION_FIGURES`."""
+    """A figure by name, a folder or one of `PALLADION_FIGURES`; or an asset, a person or a creature that was asked for by words."""
+    if hasattr(name, "asset_id"):
+        from palladion.assets.figures import folder
+
+        name = folder(name)
+    return _opened(name)
+
+
+@functools.lru_cache(4)
+def _opened(name):
     among = [Path(d).expanduser() for d in os.environ.get("PALLADION_FIGURES", "~/.local/share/palladion/figures").split(os.pathsep)]
     for p in (Path(name).expanduser(), *(d / name for d in among)):
         if (p / f"{p.name}.rig.json").exists():

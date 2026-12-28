@@ -45,8 +45,8 @@ struct Stretch {
 
 /// Where nothing on screen changes in the frames `within`, but for what the scene's own shaders draw:
 /// the whole picture, not one element, and nothing flat outside the frame. To the frame, and every one of `least` seconds or longer; some
-/// shorter ones come along.
+/// shorter ones come along. `told`: nor is any of those shaders told something else.
 std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Stretch& within,
-                            double least);
+                            double least, bool told = false);
 
 }  // namespace palladion::daemon::lint

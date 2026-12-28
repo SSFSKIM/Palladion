@@ -122,11 +122,13 @@ class Outline:
 
 @dataclass(slots=True)
 class SvgImage:
-    """Red, green, blue and straight alpha, one byte each, rows from the top."""
+    """Red, green, blue and straight alpha, one byte each, rows from the top; and the PNG, JPEG, GIF or WebP file
+    in the drawing that they are from."""
 
     width: int
     height: int
     pixels: bytes
+    file: bytes
 
 
 @dataclass(slots=True)
@@ -242,8 +244,10 @@ def decode_import(resources: Sequence[bytes]) -> SvgPicture:
 
 
 def _picture(resources: Sequence[bytes]) -> SvgPicture:
-    told, verbs, points, *pixels = resources
+    told, verbs, points, *pictures = resources
     told = json.loads(told)
+    many = len(told["images"])
+    pixels, files = pictures[:many], pictures[many:]
     every = _outline(verbs, points)
     outlines, v, p = [], 0, 0
     for verb_count, point_count in told["outlines"]:
@@ -256,7 +260,7 @@ def _picture(resources: Sequence[bytes]) -> SvgPicture:
     for n in nodes:
         if n.element is not None:
             n.element = elements[n.element]
-    images = [SvgImage(*size, data) for size, data in zip(told["images"], pixels, strict=True)]
+    images = [SvgImage(*size, data, file) for size, data, file in zip(told["images"], pixels, files, strict=True)]
     remarks = [SvgRemark(**r) for r in told["remarks"]]
     return SvgPicture(nodes, outlines, images, tuple(told["drawing"]), tuple(told["page"]), remarks)
 
