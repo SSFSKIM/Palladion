@@ -830,6 +830,19 @@ def test_a_lit_figure_goes_by_its_parts_and_keeps_its_light(where, art, tmp_path
     assert np.array_equal(looks[2], lit.picture(14, 960)[..., :3])
 
 
+def test_a_limb_drawn_as_a_line_is_one_limb_all_the_way_with_a_soft_edge_too(art, tmp_path):
+    def film(soft: float):
+        a, b = art(boy((262, 195))), art(boy((300, 60), 18))
+        for h in (a, b) if soft else ():
+            h.set_edge(soft=soft)
+        s = scene_of(a)
+        s.play(P.Transform(a, b, as_one=True), run_time=1, rate_func=P.linear)
+        return Film(s, tmp_path, pictures_only=True).picture(10, 640)[..., :3]
+
+    sharp = film(0)
+    assert np.abs(film(.02) - sharp).sum() < .06 * sharp.sum()
+
+
 def test_a_landed_light_survives_the_next_change(tmp_path):
     s = scene_of(a := disc())
     s.play(P.Transform(a, disc(1).set_light(P.Lamp(direction=(-1, 1, .5))), as_one=True), run_time=.5)

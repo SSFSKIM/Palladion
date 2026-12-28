@@ -443,6 +443,8 @@ class Figure:
         low, high = q.min(0) - margin, q.max(0) + margin
         near = np.concatenate([even(x, closed, 48) for x, closed in p.lines[:3]])
         near = np.stack([near.real, near.imag], 1)
+        if half := max((x.wide for x in p.leaves), default=0.0) / 2:  # one map takes any two pieces of a line to any two, but not what is beside them
+            near = np.concatenate([near + half * np.array(d) for d in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))])
         w = way(near)
         ones = np.column_stack([near, np.ones(len(near))])
         fit, *_ = np.linalg.lstsq(ones, w.reshape(len(w), -1), rcond=None)
