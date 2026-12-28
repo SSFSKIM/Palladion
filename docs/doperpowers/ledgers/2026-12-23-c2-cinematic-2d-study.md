@@ -207,4 +207,23 @@ An agent that had built none of the tools made an 18-second shot of a new charac
 
 **Now or later** (this study's recommendation, told to the owner): the body now, since every film with a character meets it and rigs, light and themes stand on it. Cloth in two halves: what hangs can land and stay, now; a wide cloth with folds comes from `P3`'s solver, for which nothing is to be built twice, if its run may take a drawn figure's form as the body in the way and be drawn in its paint.
 
-**Made again, and what comes next (2026-12-27).** `C2-rigs` made the shot again with the body that has a drawing for each pose, the coat that hangs from the hips and a scarf that lands. The owner judged that film, and by `C2-rigs`' report acting and cloth both hold. The same agents built the rigs and made this film, on the shot they had been given as a sample, so it doesn't yet say that the rigs carry another figure. The next shot asks that: another character, in a bold graphic look. By the owner's ruling of the same day (Phase 1's rulings, "Defer authoring-guide work and limit blind-author trials") its maker is no newcomer who knows only the guide: this study makes it, with everything open to it. Eight more briefs stay unread by the builders, for the audit at a major milestone.
+**Made again, and what comes next (2026-12-27).** `C2-rigs` made the shot again with the body that has a drawing for each pose, the coat that hangs from the hips and a scarf that lands. The owner judged that film on 2026-12-27: asked whether acting and cloth hold, they picked "Both hold" of three offered answers and wrote nothing beside it (`docs/doperpowers/plans/2026-12-24-p1-c2-rigs-themes.md`). The same agents built the rigs and made this film, on the shot they had been given as a sample, so it doesn't yet say that the rigs carry another figure. The next shot asks that: another character, in a bold graphic look. By the owner's ruling of the same day (Phase 1's rulings, "Defer authoring-guide work and limit blind-author trials") its maker is no newcomer who knows only the guide: this study makes it, with everything open to it. Eight more briefs stay unread by the builders, for the audit at a major milestone.
+
+## Another character in another look (2026-12-28)
+
+"The night porter", 18 seconds: a very tall, thin young man in flat shapes and hard slabs of moonlight has to move a crate, politely, desperately and cleverly, and finds a claw in it. This study made it, with the engine's code open to it ([diary](2026-12-28-c2-night-porter-diary.md)); the engine drew every frame.
+
+**The owner, 2026-12-28:** "visually good, rigging still needs work, but I'm not sure if this is what we can or should defer for later of work now. I know that advanced rigging is for later deliberately." They named no moment.
+
+So the bold graphic look is carried, and the rigs are not through: this is the third figure of which the owner says it (the painted boy, "rigging is still awkward"; Hedda, "nearly"). What the maker had to do by hand is the best evidence of why there is:
+
+| What | How it was done here | Whose |
+|---|---|---|
+| Back and cheek on the crate | His measures typed in, a distance tried for each pose, and nothing that says when it is wrong. The first version leaned on the hips with an upright back and read as pushing with the head | `C2-rigs`: contact of any part of a body |
+| He takes hold of the keys on his belt | A second drawing of the hand with the keys in it, the hanging ones hidden meanwhile | `C2-rigs`: a hand that takes what hangs from its own figure |
+| Turns of head and body | A mirrored side drawn and typed by hand; an ear and the cap's band went missing in quick turns until the drawings were changed | `C2-rigs`: like parts by more than a fixed colour, the other half of a body |
+| Weight between the poses | 58 body poses, each placed by numbers read off the picture | Partly contact. Whether a body that finds its own balance is needed too shows when the pushes are written again |
+
+**Now or later** (this study's recommendation, told to the owner on their question): the three first rows now. Phase 1's Rigs line promises a character that acts with its whole body, and the solid figures are built on the same words, so a change of those costs more with every scene. Later, as the specs have it: motion that is generated or captured, subtle acting of the face, lips that speak (`PC`, `PA`), and wide cloth (`P3`'s solver).
+
+**Next:** the two pushes and the keys are written again in the new words as soon as these stand on a branch, on this same shot: a before and after for the builders. Then another new character is judged. This film is a development sample from now on.
