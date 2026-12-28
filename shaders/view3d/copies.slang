@@ -35,7 +35,7 @@ struct Draw {
     uint formWords;   // from a form's points to the next one's; 0: there is one form
     uint bends;       // bit 2 of its places' words
     Look look;
-    uint thins;       // far copies may be fewer and larger
+    uint thins, pad;  // far copies may be fewer and larger
 };
 struct Step {
     float4 clip[4];    // from the space its rows' matrices lead to, to clip space, by columns
