@@ -32,8 +32,8 @@ def make(job: Job) -> dict:
         g = Glb.read(job.input("mesh"))
         if not any(len(d.faces) for d in g.drawn()):
             raise Unread("draws nothing")
-        said = _turned(g, job.input("picture").read_bytes(), front, upright)
-        said |= thing.within(g, LIMITS, thing.asked({}))
+        said = thing.within(g, LIMITS, thing.asked({}))  # first: a speck that hangs loose, far off, would be of its size and its middle
+        said |= _turned(g, job.input("picture").read_bytes(), front, upright)
         g.compact()
     except Unread as e:
         raise NotMade(f"the mesh {e}") from None
@@ -46,7 +46,9 @@ def _turned(g: Glb, picture: bytes, front: str, upright: bool) -> dict[str, str]
     drawn = [d for d in g.drawn() if len(d.faces)]
     shift = np.cumsum([0, *(len(d.points) for d in drawn)])
     points, faces = np.concatenate([d.points for d in drawn]), np.concatenate([(d.faces[:, ::-1] if d.mirrored else d.faces) + s for d, s in zip(drawn, shift)])
-    low, high = points[faces.ravel()].min(0), points[faces.ravel()].max(0)
+    used, faces = np.unique(faces, return_inverse=True)  # a point that no triangle has is nowhere to be seen
+    points, faces = points[used], faces.reshape(-1, 3)
+    low, high = points.min(0), points.max(0)
     if not (high - low).max() > 0:
         raise Unread("has no size")
     middle, own = (low + high) / 2, stand.about_up(FRONTS[front])
@@ -55,7 +57,7 @@ def _turned(g: Glb, picture: bytes, front: str, upright: bool) -> dict[str, str]
         turn, said = _found(points, faces, _worn(g, drawn), picture, upright)
     except likeness.Unsure as e:
         turn, said = np.eye(3), f"stands as the service had it: {e}"
-    ends = points[faces.ravel()] @ turn.T
+    ends = points @ turn.T
     ends = ends.min(0), ends.max(0)
     scale = 1 / (ends[1] - ends[0]).max()
     back = turn @ own
@@ -70,10 +72,11 @@ def _worn(g: Glb, drawn: list) -> tuple[np.ndarray, np.ndarray] | None:
     worn = {d.primitive.get("material") for d in drawn}
     uses = dict(textures(g.doc["materials"][worn.pop()])) if len(worn) == 1 and None not in worn else {}
     use = uses.get("baseColorTexture")
-    at = [d.primitive["attributes"].get(f"TEXCOORD_{use.get('texCoord', 0)}") for d in drawn] if use else [None]
-    if None in at or (image := shown(g.doc["textures"][use["index"]])) is None:
+    at = [thin._uv(g, d, use) for d in drawn] if use else [None]
+    if any(a is None for a in at) or (image := shown(g.doc["textures"][use["index"]])) is None:
         return None
-    return likeness.opened(g.picture(image))[..., :3], np.concatenate([g.table(a).astype(float)[d.faces[:, ::-1] if d.mirrored else d.faces] for a, d in zip(at, drawn)])
+    corners = np.concatenate([a[d.faces[:, ::-1] if d.mirrored else d.faces] for a, d in zip(at, drawn)])
+    return likeness.opened(g.picture(image))[..., :3], corners - np.floor(corners.mean(1, keepdims=True))  # one that was moved off the picture is on its next tile
 
 
 def _found(points: np.ndarray, faces: np.ndarray, worn: tuple | None, picture: bytes, upright: bool) -> tuple[np.ndarray, str]:

@@ -162,6 +162,10 @@ def _dull(s: Surface, tone: head.Skin) -> Surface:
 
 
 def _as_figure(job: Job, why: str) -> dict:
+    """What it is without a face that acts. Its colours are still those that were asked for: only ``picture`` has one laid on them. (``led`` goes by a face,
+    of which there is none, so it paints nothing either.)"""
+    if job.parameters.get("colours", "picture") != "picture":
+        job = replace(job, inputs=tuple((r, p) for r, p in job.inputs if r not in ("picture", "unlit")))
     made = figure.make(job)
     return {**made, "tools": {**made["tools"], "face": f"it has none that acts: {why}"}}
 

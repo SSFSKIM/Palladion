@@ -71,6 +71,8 @@ class ModelCapabilities:
     # say. A script tells its author this before anything is bought (``price``). Empty: nothing, or it isn't known before.
     priced_by: str = ""
     prices: Mapping[str, str] = field(default_factory=dict)
+    # The other spec fields that the adapter can't make a call without: a request says them, or is refused before anything is sent.
+    needs: tuple[str, ...] = ()
 
 
 SPEECH_RENDITIONS = MappingProxyType({"final": MappingProxyType({"output_format": "pcm_24000"})})
@@ -150,7 +152,7 @@ SERVICES: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
         spec_fields={**_BASE_FIELDS, "resolution": "one:2048flash,2048quality,2048master", "faces": "integer:100000:5000000"}),
     # Its form and its colours are two models, each named.
     ("tripo", "v3.5-20261108"): ModelCapabilities(
-        **_SERVICE, takes=("png", "jpeg"), priced_by="texture_quality", prices={"standard": "0.40", "detailed": "0.50", "extreme": "0.60"},
+        **_SERVICE, takes=("png", "jpeg"), priced_by="texture_quality", prices={"standard": "0.40", "detailed": "0.50", "extreme": "0.60"}, needs=("texture_model",),
         spec_fields={**_BASE_FIELDS, "texture_model": "one:v3.5-20260815", "texture_quality": "one:standard,detailed,extreme", "faces": "integer:20000:2000000"}),
 })
 

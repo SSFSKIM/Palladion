@@ -43,6 +43,7 @@ RECOVERY_NONE = "none"
 class Cost:
     amount: str  # a decimal string
     unit: str
+    listed: bool = False  # by the provider's list: the finished call never said what it took, and what it gave isn't kept back for that
 
     def as_json(self) -> dict:
         return {"amount": self.amount, "unit": self.unit}
@@ -224,6 +225,8 @@ class Unusable(Exception):
 
 
 UNUSABLE = "unusable"  # provider_ids marker of an attempt whose delivery was ruled unusable
+COST = "cost"  # provider_ids marker of an attempt whose cost is ``LISTED``; it goes into the lock entry and the receipt with them
+LISTED = "the listed price, not measured"
 
 
 class OutcomeUnknown(Exception):
@@ -231,8 +234,8 @@ class OutcomeUnknown(Exception):
 
 
 class Adapter(Protocol):
-    """An adapter may have two more for a call that ``recover`` can't find: ``lost(view) -> str``, what a person does about it; and ``named(job) -> ids``,
-    those of a job that a person found at the provider (``ValueError`` where it knows none)."""
+    """An adapter may have two more for a call that ``recover`` can't find: ``lost(view) -> str``, what a person does about it; and ``named(job, view) -> ids``,
+    those of a job that a person found at the provider (``ValueError`` where it knows none, or knows it for another call's)."""
 
     provider: str
     account: str  # the ledger's spend account: the configured label, else a key fingerprint

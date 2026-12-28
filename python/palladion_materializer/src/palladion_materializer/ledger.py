@@ -28,12 +28,14 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
 from . import faults
+from .adapters.base import COST
 from .codes import (
     ATTEMPT_CAP_EXCEEDED,
     ATTEMPT_IN_FLIGHT,
     GO_AHEAD_REQUIRED,
     UNKNOWN_PENDING_RECONCILE,
 )
+from .formats.capabilities import SERVICES
 from .formats.jsonio import canonical_bytes
 from .formats.status import ON_DELIVERY
 
@@ -57,6 +59,11 @@ OPEN = (RESERVED, SUBMITTING, SUBMITTED, UNKNOWN, FETCHED, DELIVERED)
 # the fault is likelier in what they were made from, and the cap still has some for what comes in its place.
 REFUSED_PER_INPUT = 4
 
+# A job that was paid for at a service is one attempt's, however it is bound: read from the reply, found again, or named by a person. An index for each,
+# so that an older ledger gains that of a service that came later. (A library's piece is no such job: several attempts may fetch one.)
+_ONE_JOB = "".join(f"""
+CREATE UNIQUE INDEX IF NOT EXISTS attempts_job_{p} ON attempts (json_extract(provider_ids, '$.job'))
+  WHERE provider = '{p}' AND json_extract(provider_ids, '$.job') IS NOT NULL;""" for p in sorted({p for p, _ in SERVICES}))
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS attempts (
   id INTEGER PRIMARY KEY,
@@ -134,7 +141,7 @@ CREATE TABLE IF NOT EXISTS declared (
   project TEXT NOT NULL, scene TEXT NOT NULL, script TEXT NOT NULL, asset TEXT NOT NULL,
   said TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY (project, scene, script, asset)
 );
-"""
+""" + _ONE_JOB
 
 _JSON_COLUMNS = ("identity", "call", "go_ahead", "provider_ids", "media", "speech", "approval", "rejection", "resolution", "extra")
 PENDING, DONE, BLOCKED, REPLACED = "pending", "done", "blocked", "replaced"
@@ -439,10 +446,12 @@ class Ledger:
             try:
                 self._set(db, attempt_id, to, release, fields)
             except sqlite3.IntegrityError as e:
-                if "attempts_history_item" not in str(e) and "provider_ids" not in str(e):
+                if not any(n in str(e) for n in ("attempts_history_item", "attempts_job_", "provider_ids")):
                     raise
-                raise ProviderIdBound(f"attempt {row.client_request_id}: {fields.get('provider_ids')} is already "
-                                      "bound to another attempt of this account") from None
+                ids = fields.get("provider_ids") or {}
+                whose = [o.client_request_id for o in self.find("provider = ? AND id != ?", (row.provider, attempt_id)) if "job" in ids and o.provider_ids.get("job") == ids["job"]]
+                raise ProviderIdBound(f"{row.provider}'s job {ids['job']} is that of attempt {whose[0]} already" if whose else
+                                      f"attempt {row.client_request_id}: {ids} is already bound to another attempt of this account") from None
             self._event(db, attempt_id, row.state, to, by, note)
             faults.point(f"{to}:before-commit")
         faults.point(f"{to}:after-commit")
@@ -775,7 +784,8 @@ class Ledger:
     # --- reporting ------------------------------------------------------------------
 
     def report(self) -> list[dict]:
-        """Per (provider, account, period): attempts by state, settled cost and open estimates per unit."""
+        """Per (provider, account, period): attempts by state, settled cost and open estimates per unit; and under ``listed``, where there is any,
+        the cost that was booked by the provider's list since the call never said what it took."""
         groups: dict[tuple[str, str, str], dict] = {}
         for row in self.find():
             g = groups.setdefault(
@@ -784,7 +794,8 @@ class Ledger:
             )
             g["states"][row.state] = g["states"].get(row.state, 0) + 1
             if row.cost_amount is not None and row.state != ABANDONED:
-                g["settled"][row.cost_unit] = str(Decimal(g["settled"].get(row.cost_unit, "0")) + Decimal(row.cost_amount))
+                kind = g.setdefault("listed", {}) if COST in row.provider_ids else g["settled"]
+                kind[row.cost_unit] = str(Decimal(kind.get(row.cost_unit, "0")) + Decimal(row.cost_amount))
             elif row.state in (SUBMITTING, SUBMITTED, UNKNOWN):
                 g["reserved"][row.estimate_unit] = str(Decimal(g["reserved"].get(row.estimate_unit, "0")) + Decimal(row.estimate_amount))
         return [groups[k] for k in sorted(groups)]

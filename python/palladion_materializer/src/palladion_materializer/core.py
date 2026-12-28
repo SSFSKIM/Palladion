@@ -23,10 +23,12 @@ from . import faults
 from .adapters.base import (
     Adapter,
     Ambiguous,
+    COST,
     Call,
     Failed,
     Found,
     Input,
+    LISTED,
     NotCreated,
     Running,
     UNUSABLE,
@@ -307,7 +309,8 @@ class Materializer:
         self.chain: list[dict] = []  # the requests at hand, in order: what a step waits for is there
         self._waits: dict[int, tuple[str, float, float]] = {}  # an attempt that is waited for: what was said last, when, since when
         self._to_choose: set[tuple[str, str, str]] = set()
-        self.once_chosen: dict[str, str] = {}  # of a picture that waits to be picked: what is bought then, and for how much
+        self.chain_of: tuple[str, str] | None = None  # whose they are: project and scene
+        self.once_chosen: dict[tuple[str, str, str], str] = {}  # of a picture (project, scene, asset) that waits to be picked: what is bought then, and for how much
 
     def close(self) -> None:
         self.ledger.close()
@@ -445,14 +448,19 @@ class Materializer:
     def _chosen_by(self, row: L.Row) -> str:
         """How it is chosen, once for all takes of one thing: nobody need wait for the rest to be made."""
         which = row.project, row.scene, row.asset
+        self._priced(row)
         first = which not in self._to_choose
         self._to_choose.add(which)
-        if costs := self.then_bought(row.asset):
-            self.once_chosen[row.asset] = costs
         return f"; to choose while the rest goes on: {look}" if first and (look := self.where_to_look(row.project)) else ""
+
+    def _priced(self, row: L.Row) -> None:
+        """Notes what choosing it buys, by the requests of its own scene: another may have a thing of the same name, made by somebody else."""
+        if self.chain_of == (row.project, row.scene) and (costs := self.then_bought(row.asset)):
+            self.once_chosen[row.project, row.scene, row.asset] = costs
 
     def _awaits(self, row: L.Row, note: str) -> Outcome:
         """The outcome of a candidate that was there before: nothing is made for it."""
+        self._priced(row)
         if (row.project, row.scene, row.asset) not in self._to_choose:
             self.say(f"{row.asset} waits to be chosen{self._chosen_by(row)}")
         return self._outcome(row, note)
@@ -541,10 +549,10 @@ class Materializer:
         raise AssertionError(s)
 
     def _submit(self, row: L.Row, adapter: Adapter) -> tuple[bool, str]:
-        row = self.ledger.transition(row.id, L.RESERVED, L.SUBMITTING, submitted_at=L.now())
         call = Call.from_json(row.call)
         costs = self._price(call.spec) if row.kind != made.KIND else None
         self.say(f"{_called(row)} is {'being made here' if row.kind == made.KIND else 'asked for'}" + (f" of {row.provider}, for {costs} USD" if costs else ""))
+        row = self.ledger.transition(row.id, L.RESERVED, L.SUBMITTING, submitted_at=L.now())  # the last before it: an error of ours from here on is an unknown purchase
         try:
             reply = adapter.submit(call)
         except NotCreated as e:
@@ -574,12 +582,18 @@ class Materializer:
             self.ledger.transition(row.id, L.SUBMITTING, L.FAILED, note=res.reason, **_failure(row, res))
             return False, res.reason
         if self.models[(row.provider, row.model)].asynchronous:
-            self.ledger.transition(row.id, L.SUBMITTING, L.SUBMITTED, provider_ids={**row.provider_ids, **res.provider_ids})
+            try:
+                self.ledger.transition(row.id, L.SUBMITTING, L.SUBMITTED, provider_ids={**row.provider_ids, **res.provider_ids})
+            except L.ProviderIdBound as e:  # one of the two was bound wrongly: a person decides, and nothing is sent again
+                self.ledger.transition(row.id, L.SUBMITTING, L.UNKNOWN, note=f"its reply names a job that is taken: {e}")
+                return False, f"its reply names a job that another attempt holds ({e}): which is whose is a person's to say; nothing is sent again"
             return True, ""
         return self._fetch(row, adapter, res.provider_ids)
 
     def _fetch(self, row: L.Row, adapter: Adapter, provider_ids: Mapping[str, str]) -> tuple[bool, str]:
         ids = {**row.provider_ids, **provider_ids}
+        if row.state == L.SUBMITTED and ids != row.provider_ids:  # what the finished job said of itself is kept: the next to ask may be told less
+            self.ledger.update(row.id, provider_ids=ids)
         view = View(Call.from_json(row.call), ids, self._read_journal(row.id), row.submitted_at)
         try:
             d = adapter.fetch(view)  # a failure parks the row as a retryable error: fetching never charges
@@ -596,11 +610,15 @@ class Materializer:
         if d.alignment is not None:
             speech = dict(d.speech, alignment_blob=self.store.put_bytes(d.alignment))
         faults.point("fetch:after-put")
+        more = {}
+        if d.cost.listed:
+            more = {COST: LISTED}
+            self.say(f"{_called(row)}: {row.provider} didn't say what it took. {d.cost.amount} {d.cost.unit} is {LISTED}")
         self.ledger.transition(
             row.id, (L.SUBMITTING, L.SUBMITTED), L.FETCHED,
             blob=blob, size=self.store.get(blob).stat().st_size, media=media, speech=speech,
-            cost_amount=d.cost.amount, cost_unit=d.cost.unit, provider_ids={**ids, **d.provider_ids},
-            delivered_at=L.now(), **({"extra": {**(row.extra or {}), **extra}} if extra else {}),
+            cost_amount=d.cost.amount, cost_unit=d.cost.unit, provider_ids={**ids, **d.provider_ids, **more},
+            note=f"cost: {LISTED}" if more else None, delivered_at=L.now(), **({"extra": {**(row.extra or {}), **extra}} if extra else {}),
         )
         return True, ""
 
@@ -1067,6 +1085,7 @@ class Materializer:
         self.conditioner.declared = kind_of
         lock = LockDirectory.create(lock_dir, project, scene)
         order = self.chain = topo_order(manifest, shows)
+        self.chain_of = project, scene
         deps = depends_on(manifest, shows)
         renewed = {x for i in ids or () for x in (i, *(s for s in under(i, deps) if _step_of(manifest, s) == i))} if renew else set()
         standing = {} if renew else self._standing(order, lock, project, scene, report, ids, kinds, regenerate)
@@ -1397,6 +1416,7 @@ class Materializer:
         out = []
         self.conditioner.declared = kinds
         order = self.chain = topo_order(manifest, {} if ring else shows)
+        self.chain_of = manifest["project"], manifest["scene"]
         standing = self._standing_ids(order, lock, manifest["project"], manifest["scene"]) if exists or self.ledger.find() else set()
         lent = self._lent(order, lock, lambda r: r["id"] not in standing and r.get("for") not in standing)
         for request in order:
@@ -1610,20 +1630,11 @@ class Materializer:
                 raise UsageError(lacks)
             if not hasattr(adapter, "named") or adapter.account != row.account or UNUSABLE in row.provider_ids:
                 raise UsageError(f"{row.asset}: a job of {row.provider} can't be bound by its name here")
-            ids = adapter.named(job or "")
-        except (UsageError, ValueError, OSError) as e:
+            ids = adapter.named(job or "", self._view(row))
+            self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids={**row.provider_ids, **ids}, by=by, note=note)
+        except Exception as e:  # noqa: BLE001 - it stays as it is, for the next word of whoever rules on it
             self.ledger.release(row.id)
             raise UsageError(str(e)) from None
-
-        def nobodys(fresh: L.Row) -> None:
-            if held := [o.client_request_id for o in self.ledger.find("provider = ? AND id != ?", (row.provider, row.id)) if o.provider_ids.get("job") == ids["job"]]:
-                raise UsageError(f"{ids['job']} is the job of attempt {held[0]} already")
-
-        try:
-            self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids={**row.provider_ids, **ids}, by=by, note=note, check=nobodys)
-        except UsageError:
-            self.ledger.release(row.id)
-            raise
         return self._drive(row.id, wait=True)
 
     def settle_lost(self, client_request_id: str, cost: str, by: str, note: str) -> L.Row:

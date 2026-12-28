@@ -3,6 +3,7 @@
 import json
 
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw
 
 from palladion_materializer import recipes
@@ -22,14 +23,16 @@ def animal(whiskers: bool, coat=FUR, ground=GROUND):
     return im
 
 
-def shorn(folder, im):
+def shorn(folder, im, kind="png"):
     folder.mkdir()
-    im.save(folder / "in.png")
+    im.save(folder / f"in.{kind}")
+    source = folder / f"in.{kind}"
     (folder / "job.json").write_text(json.dumps({"recipe": {"name": "shorn", "version": DEFAULT["shorn"].version, "parameters": {}}, "form": None,
-                                                 "inputs": [["picture", str(folder / "in.png")]]}))
+                                                 "inputs": [["picture", str(source)]]}))
     done = recipes.run(folder)
     assert done["ok"], done
-    return np.asarray(Image.open(folder / "out/shorn.png")).astype(int), done["tools"]["shorn"]
+    shorn.same = (folder / "out" / done["main"]).read_bytes() == source.read_bytes()
+    return np.asarray(Image.open(folder / "out" / done["main"])).astype(int), done["tools"]["shorn"]
 
 
 def test_whiskers_get_the_grounds_colour_and_the_body_is_as_it_was(tmp_path):
@@ -39,6 +42,35 @@ def test_whiskers_get_the_grounds_colour_and_the_body_is_as_it_was(tmp_path):
     hairs, left = (np.abs(x - bare).max(2) * beside > 12 for x in (was, new))
     assert hairs.sum() > 1000 and left.sum() < .03 * hairs.sum() and "were hairs" in said, left.sum()  # where they leave the body a stub may stay
     assert (new == was)[~beside].all()  # those before the body, too
+
+
+def cleared(im, *bare):
+    """Without its ground, as a drawer of cut-outs gives it."""
+    out = np.dstack([np.asarray(im), np.where((np.asarray(im) == GROUND).all(2), 0, 255).astype("u1")])
+    return Image.fromarray(out)
+
+
+@pytest.mark.parametrize("kind, im", [("png", cleared(animal(False, coat=(204, 204, 204)))), ("png", animal(False)), ("jpg", animal(False))])
+def test_a_picture_without_hairs_goes_on_as_the_file_that_it_was(tmp_path, kind, im):
+    """The first: a grey thing on a clear ground, which is laid on no grey."""
+    _, said = shorn(tmp_path / "a", im, kind)
+    assert shorn.same and "as it was" in said, said
+
+
+def test_whiskers_on_a_clear_ground_become_clear_and_no_other_point_changes(tmp_path):
+    im, bare = np.asarray(cleared(animal(True))).astype(int), np.asarray(cleared(animal(False))).astype(int)
+    new, said = shorn(tmp_path / "a", cleared(animal(True)))
+    hairs = (bare[..., 3] == 0) & (im[..., 3] > 0)
+    assert "were hairs" in said and hairs.sum() > 1000 and (new[..., 3][hairs] > 12).sum() < .03 * hairs.sum()
+    assert (new == im)[bare[..., 3] > 0].all()
+    from scipy.ndimage import binary_dilation
+
+    assert (new == im)[~binary_dilation(hairs, iterations=8)].all()
+
+
+def test_a_picture_that_a_service_would_not_take_is_written_anew(tmp_path):
+    new, _ = shorn(tmp_path / "a", animal(False), "webp")
+    assert not shorn.same and new.shape == (700, 900, 3) and (tmp_path / "a/out/shorn.png").exists()
 
 
 def test_grey_hair_before_a_grey_ground_is_no_loose_hair(tmp_path):

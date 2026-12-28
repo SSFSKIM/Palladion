@@ -329,7 +329,7 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
     if args.cmd == "ledger":
         rows = m.ledger.report()
         _out(args, rows, "\n".join(
-            f"{r['provider']:12} {r['account']:24} {r['period']} settled {r['settled']} reserved {r['reserved']} {r['states']}" for r in rows
+            f"{r['provider']:12} {r['account']:24} {r['period']} settled {r['settled']}" + (f" by the list, not measured {r['listed']}" if "listed" in r else "") + f" reserved {r['reserved']} {r['states']}" for r in rows
         ))
         return 0
     if args.cmd == "closure":
@@ -392,12 +392,12 @@ def _materialize_again(args: argparse.Namespace, lock_dir: Path, manifest: Path)
     return f"{_me(args)} materialize {where(Path(os.path.abspath(lock_dir)))} --manifest {shown(Path(os.path.abspath(manifest)))}"
 
 
-def _say_how_to_choose(args: argparse.Namespace, looks: list, then: Mapping[str, str] = {}) -> None:
+def _say_how_to_choose(args: argparse.Namespace, looks: list, then: Mapping[tuple, str] = {}) -> None:
     for look in looks:
         for line in look.to_choose(_me(args)):
             _say(line)
-        if look.asset in then:
-            _say(f"  {then[look.asset]}")
+        if look.of in then:
+            _say(f"  {then[look.of]}")
 
 
 def _engine_env(args: argparse.Namespace, m: Materializer) -> dict:

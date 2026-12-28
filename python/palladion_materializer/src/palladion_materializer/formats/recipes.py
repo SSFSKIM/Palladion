@@ -69,10 +69,10 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     # that is done to one, before bones and before any other recipe.
     #   front "+z"      which way the service's front looks: "+z" or "+x";
     #   upright false   it was drawn from its own height and stands straight: it is turned about up alone.
-    "posed": RecipeSpec(1, "solid", {"mesh": ("solid", 1, 1), "picture": ("picture", 1, 1)}, {"front": "string", "upright": "boolean"}, form=False),
-    # A picture without the whiskers and loose hairs that stand off its thing, for a service that would make sticks of them (``recipes.shorn``). ``thin``: what
-    # is thinner goes, as a share of the picture's longer side.
-    "shorn": RecipeSpec(1, "picture", {"picture": ("picture", 1, 1)}, {"thin": "decimal"}, form=False),
+    "posed": RecipeSpec(2, "solid", {"mesh": ("solid", 1, 1), "picture": ("picture", 1, 1)}, {"front": "string", "upright": "boolean"}, form=False),
+    # A picture without the whiskers and loose hairs that stand off its thing, for a service that would make sticks of them (``recipes.shorn``); the very file
+    # where there are none. ``thin``: what is thinner goes, as a share of the picture's longer side.
+    "shorn": RecipeSpec(2, "picture", {"picture": ("picture", 1, 1)}, {"thin": "decimal"}, form=False),
     # The head with the shoulders cut out of a picture of a whole person, large, for a drawer that follows it. ``wide``: how many faces high the cut is.
     "near": RecipeSpec(1, "picture", {"picture": ("picture", 1, 1)}, {"wide": "decimal"}, form=False),
 })

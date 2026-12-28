@@ -28,11 +28,15 @@ def colour(p):
     return np.where(p[:, :1] < -.2, (200, 170, 60), np.where(p[:, 1:2] < 0, (150, 60, 40), (60, 90, 150)))
 
 
-def posed(folder, solid, own, seen, **parameters):
+def posed(folder, solid, own, seen, beside=None, use={}, wear=lambda uv: uv, **parameters):
+    """``beside``: points and faces that hang there, too. ``use``, ``wear``: how the material says that its picture lies, and how the file has it."""
     p, f, uv = solid
     folder.mkdir(exist_ok=True)
-    source = file(folder / "in.glb", {"points": p @ own.T * 1.7 + (3, 0, .85), "faces": f, "uv": uv, "material": 0}, pictures=[coat(solid, colour)],
-                  materials=[{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0}}])
+    it = {"points": p @ own.T * 1.7 + (3, 0, .85), "faces": f, "uv": wear(uv), "material": 0}
+    if beside is not None:
+        it |= {"points": np.concatenate([it["points"], beside[0]]), "faces": np.concatenate([f, beside[1] + len(p)]), "uv": np.concatenate([it["uv"], np.full((len(beside[0]), 2), .5)])}
+    source = file(folder / "in.glb", it, pictures=[coat(solid, colour)],
+                  materials=[{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, **use}, "metallicFactor": 0}}])
     (folder / "seen.png").write_bytes(png(seen))
     (folder / "job.json").write_text(json.dumps({"recipe": {"name": "posed", "version": DEFAULT["posed"].version, "parameters": parameters}, "form": None,
                                                  "inputs": [["mesh", str(source)], ["picture", str(folder / "seen.png")]]}))
@@ -51,6 +55,21 @@ def test_it_stands_as_the_picture_shows_it_and_has_the_generators_size(tmp_path,
     assert "as the picture has it" in said, said
     far = cKDTree(solid[0]).query(points)[0]
     assert np.median(far) < .012 and np.isclose(np.ptp(points, 0).max(), 1, atol=1e-3)  # of a thing 1 wide
+
+
+@pytest.mark.parametrize("what", ["a loose speck", "a point that no triangle has"])
+def test_what_hangs_far_off_makes_it_neither_small_nor_stand_aside(tmp_path, solid, what):
+    speck = ball(3, .003, (12, 4, -7))
+    said, points = posed(tmp_path, solid, stand.about_up(35), picture(solid, colour), beside=(speck[0], speck[1] if "speck" in what else np.zeros((0, 3), int)))
+    assert "as the picture has it" in said, said
+    assert np.median(cKDTree(solid[0]).query(points)[0]) < .012 and np.isclose(np.ptp(points, 0).max(), 1, atol=1e-3)
+
+
+def test_a_picture_that_is_moved_over_it_is_read_where_it_lies(tmp_path, solid):
+    """Its layout is stored small in a corner, turned over and a tile further on, and the material says how it is meant."""
+    use = {"extensions": {"KHR_texture_transform": {"offset": [1, 1], "scale": [2, -1]}}}
+    said, points = posed(tmp_path, solid, stand.about_up(200), picture(solid, colour), use=use, wear=lambda uv: np.stack([uv[:, 0] / 2, 1 - uv[:, 1]], 1))
+    assert "as the picture has it" in said and np.median(cKDTree(solid[0]).query(points)[0]) < .012, said
 
 
 def test_one_that_the_picture_doesn_t_show_keeps_the_front_that_its_service_gives(tmp_path, solid):

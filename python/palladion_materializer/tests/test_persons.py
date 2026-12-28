@@ -339,6 +339,15 @@ def test_without_a_face_a_person_is_a_figure_and_says_so(tmp_path):
     assert done["ok"] and "none that acts" in done["tools"]["face"]
 
 
+@pytest.mark.parametrize("colours, laid", [("picture", ["mesh", "picture", "unlit"]), ("own", ["mesh"]), ("led", ["mesh"])])
+def test_without_a_face_a_person_keeps_the_colours_that_were_asked_for(tmp_path, monkeypatch, colours, laid):
+    """The figure lays a picture on whatever is given one."""
+    given = []
+    monkeypatch.setattr(make.figure, "make", lambda job: given.extend(r for r, _ in job.inputs) or {"main": "x", "files": [], "tools": {}})
+    job = recipes.Job(tmp_path, {"colours": colours}, form("person"), tuple((r, tmp_path / r) for r in ("mesh", "picture", "unlit")))
+    assert "none that acts" in make.make(job)["tools"]["face"] and given == laid
+
+
 def test_the_head_is_cut_out_of_a_picture_and_a_mask_is_refused(tmp_path, monkeypatch):
     im = np.full((600, 400, 3), 200, "u1")
     im[60:160, 160:240] = (180, 120, 100)

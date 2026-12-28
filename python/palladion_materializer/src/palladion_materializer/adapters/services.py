@@ -12,9 +12,11 @@ What their documents promise (read 2026-12-28) and what the comparison of 2026-1
   ``task_id``: there is one for a whole account, and nothing in it says which of our calls it is of.
 - The links to a file last an hour or so, and asking for the job gives new ones; the files stay seven days at Tripo, and Hi3D doesn't say how
   long. So a mesh is fetched as soon as it is there, and kept as it came.
-- What a call cost is what the answer says: credits, of a listed price each. That is what is booked.
+- What a call cost is what the finished job says: credits, of a listed price each. That is what is booked. One that says none is delivered all the
+  same, and its price is marked as the listed one (``Cost.listed``).
 
-A key is read by its name when it is used (``Config.secret``), never logged and never stored."""
+A key is read by its name when it is used (``Config.secret``), never logged and never stored. All that leaves an adapter for a person, the ledger or
+the journal, an answer that failed included, goes through one gate (``_told``), which takes keys and signed addresses out of it."""
 
 from __future__ import annotations
 
@@ -26,9 +28,11 @@ import re
 import struct
 import time
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
-from typing import Any, Callable, Mapping
+from decimal import Decimal, InvalidOperation
+from functools import wraps
+from typing import Any, Callable, Iterator, Mapping
 from urllib.parse import quote, urlencode, urljoin
 
 from .. import faults
@@ -40,9 +44,14 @@ from .base import (
 )
 from .http import NeverOpened, ReplyLost, Response, journal_bytes, parse_journal, request
 
-JOB = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
+JOB = re.compile(r"[A-Za-z0-9._-]{8,200}")
+KEY = re.compile(r"[!-~]+")  # what may stand in a header, and has neither a space nor a line's end in it
 LONGEST_S = 3600  # Hi3D gives a job up after so long; Tripo names no such time
-_URL = re.compile(r"https?://[^\s,;)\"]*")
+_SECRET = (  # what is one whoever's it is: an address with all that is asked of it, what follows a "?", and what names itself a key
+    (re.compile(r"(?:\bhttps?:)?//[^\s\"'<>]+|\bhttps?:[^\s\"'<>]+", re.I), "<url>"),
+    (re.compile(r"\?[^\s\"'<>?]*=[^\s\"'<>]*"), "?<signed>"),
+    (re.compile(r"\b(bearer|basic)\s+[\w.~+/=-]{16,}", re.I), r"\1 <key>"),
+)
 
 
 def _json(body: bytes) -> dict:
@@ -54,6 +63,17 @@ def _json(body: bytes) -> dict:
 
 def _amount(value: Decimal) -> str:
     return format(value.normalize(), "f")
+
+
+def _credits(value: Any) -> str | None:
+    """What a job says it took, as a whole number, one with a fraction or a string of either; ``None``: it doesn't say."""
+    if isinstance(value, bool) or not isinstance(value, (int, Decimal, str)):
+        return None
+    try:
+        n = Decimal(value)
+    except InvalidOperation:
+        return None
+    return _amount(n) if n.is_finite() and 0 <= n < 10**6 and n.normalize().as_tuple().exponent > -30 else None
 
 
 def multipart(fields: Mapping[str, Any], name: str, data: bytes, kind: str) -> tuple[bytes, str]:
@@ -68,6 +88,22 @@ class _Asked(OSError):
     """The service couldn't be asked, or said nothing of use, about something that costs nothing: it is asked again later."""
 
 
+def _told(method: Callable) -> Callable:
+    """The gate of an adapter's calls: whatever one says, by an answer or by an exception of any kind, is without keys and signed addresses."""
+    @wraps(method)
+    def told(self, *a):
+        try:
+            out = method(self, *a)
+        except Exception as e:  # noqa: BLE001 - what it says goes into messages and into the ledger
+            kind = next((k for k in (NotCreated, OutcomeUnknown, Unusable, _Asked, ValueError) if type(e) is k), None)
+            raise (kind or OSError)(self._clean(str(e) if kind else f"{type(e).__name__}: {e}")) from None
+        for k in ("reason", "said"):
+            if text := getattr(out, k, ""):
+                out = replace(out, **{k: self._clean(text)})
+        return self._clean(out) if isinstance(out, str) else out
+    return told
+
+
 class _Service:
     provider: str
     API: str
@@ -79,27 +115,63 @@ class _Service:
     def __init__(self, store: BlobStore, secret: Callable[[str], str | None], account_label: str | None):
         self.store, self.secret = store, secret
         self._label = account_label
+        self._tokens: list[str] = []  # what was bought with the keys, and is as secret
         self.account_label = account_label or f"{self.provider}:unnamed"  # a lock entry's, which is public
 
     @property
     def account(self) -> str:
         """The ledger's: the label that was given, else a fingerprint of the key, which only the local ledger holds. Without a key it is nobody's."""
-        held = [self.secret(k) for k in self.KEYS]
-        if not all(held):
+        if self.lacks(""):
             return f"{self.provider}:no key"
-        return self._label or f"{self.provider}:{hashlib.sha256(chr(10).join(held).encode()).hexdigest()[:12]}"
+        return self._label or f"{self.provider}:{hashlib.sha256(chr(10).join(self.secret(k) for k in self.KEYS).encode()).hexdigest()[:12]}"
 
     def lacks(self, model: str) -> str | None:
-        """Which key is missing here, by its name, and how it is given."""
+        """Which key is missing here or can't be one, by its name, and how it is given."""
         if names := [k for k in self.KEYS if not self.secret(k)]:
             return (f"{' and '.join(names)} {'are' if len(names) > 1 else 'is'} not set here: in the environment, or as a file of that name in the folder "
                     "that PALLADION_SECRETS or \"secrets\" in config.json says")
+        if names := [k for k in self.KEYS if not KEY.fullmatch(self.secret(k) or "")]:
+            return f"{' and '.join(names)} can't be a key: it has a space, a line break or another sign within it that none has. Give it anew"
         return None
 
+    def _keys(self) -> list[str]:
+        if why := self.lacks(""):  # before a header is made of them
+            raise _Asked(why)
+        return [self.secret(k) for k in self.KEYS]
+
+    def _clean(self, text: str) -> str:
+        """A text without the keys that are held here, however they are written in it, without other secrets, and on one line."""
+        held = [*filter(None, map(self.secret, self.KEYS)), *self._tokens]
+        for one in sorted({w for k in held for w in (k, json.dumps(k)[1:-1], k.replace("/", "\\/"), quote(k), quote(k, safe=""), repr(k)[1:-1])}, key=len, reverse=True):
+            text = text.replace(one, "<key>")
+        text = text.replace("\\/", "/")
+        for what, instead in _SECRET:
+            text = what.sub(instead, text)
+        return " ".join(text.split())[:2000]
+
+    def _kept(self, r: Response) -> bytes:
+        """A reply for the journal: as it came, but that every word in it is ``_clean``."""
+        def of(said: Any) -> Any:
+            if isinstance(said, dict):
+                return {self._clean(k): of(v) for k, v in said.items()}
+            return [of(v) for v in said] if isinstance(said, list) else self._clean(said) if isinstance(said, str) else said
+
+        try:
+            body = json.dumps(of(json.loads(r.body)))
+        except (ValueError, RecursionError):
+            body = self._clean(r.body.decode("utf-8", "replace"))
+        return journal_bytes(replace(r, headers={k: self._clean(v) for k, v in r.headers.items()}, body=body.encode()))
+
+    def _formed(self, value: Any) -> str | None:
+        """A name that a service gave, a job's or a model's, where it is formed like one: it goes into the ledger and the lock."""
+        return value if isinstance(value, str) and JOB.fullmatch(value) and self._clean(value) == value else None
+
     def capabilities(self) -> Mapping[tuple[str, str], ModelSpec]:
-        every = self.poll_s if self._base() == self.API else .05  # a stand-in on this machine is there at once
-        return {k: ModelSpec(v, self.recovery, asynchronous=True, max_in_flight=10, max_processing_s=LONGEST_S, poll_interval_s=every,
+        return {k: ModelSpec(v, self.recovery, asynchronous=True, max_in_flight=10, max_processing_s=LONGEST_S, poll_interval_s=self._every(),
                              one_by_one=self.recovery == RECOVERY_NONE) for k, v in SERVICES.items() if k[0] == self.provider}
+
+    def _every(self) -> float:
+        return self.poll_s if self._base() == self.API else .05  # a stand-in on this machine is there at once
 
     def reserve_estimate(self, call: Call) -> Cost:
         return Cost(price(SERVICES[self.provider, call.model], call.spec), "USD")
@@ -121,6 +193,20 @@ class _Service:
         return data, "png" if data[:4] == b"\x89PNG" else "webp" if data[:4] == b"RIFF" else "jpeg"
 
     # -- the one call that is paid for
+    @_told
+    def submit(self, call: Call) -> bytes:
+        try:
+            ready = self._ready(call)
+        except NotCreated:
+            raise
+        except Exception as e:  # noqa: BLE001 - whatever it is, a fault of ours too: the call that is paid for wasn't made
+            raise NotCreated(f"it wasn't asked for: {e if isinstance(e, _Asked) else f'{type(e).__name__}: {e}'}") from None
+        return self._buy(*ready)
+
+    def _ready(self, call: Call) -> tuple[str, Mapping[str, str], bytes]:
+        """All that comes before that call and costs nothing: its path, its head with the keys, and its body."""
+        raise NotImplementedError
+
     def _buy(self, path: str, head: Mapping[str, str], body: bytes) -> bytes:
         """Sends it once. Whatever leaves open whether a job exists is unknown, and is never sent again."""
         try:
@@ -136,26 +222,25 @@ class _Service:
             raise OutcomeUnknown(f"{self.provider}: {self._said(r)}")
         try:
             refused = self._refused(_json(r.body))
-        except ValueError:
+        except (ValueError, RecursionError):
             refused = False  # it is kept, and whoever reads it finds that it names no job
         if refused:
             raise NotCreated(f"{self.provider} refused it: {self._said(r)}")
-        return journal_bytes(r)
+        return self._kept(r)
 
     def _refused(self, said: Mapping[str, Any]) -> bool:
         """Whether an answer that came as a success says that nothing was created."""
         return False
 
-    @staticmethod
-    def _said(r: Response) -> str:
-        """What an answer says, without the addresses in it: a signed one is a key."""
+    def _said(self, r: Response) -> str:
+        """What an answer says, in short: clean before it is cut, since half a key isn't known for one."""
         try:
             said = _json(r.body)
             text = " ".join(str(said[k]) for k in ("code", "msg", "message", "suggestion") if said.get(k))
         except ValueError:
-            text = r.body[:200].decode("utf-8", "replace")
-        wait = f" (again in {r.headers['retry-after']} s)" if r.headers.get("retry-after") else ""
-        return _URL.sub("<url>", f"HTTP {r.status} {text}"[:300]) + wait
+            text = r.body.decode("utf-8", "replace")
+        wait = f" (again in {r.headers['retry-after'][:40]} s)" if r.headers.get("retry-after") else ""
+        return self._clean(f"HTTP {r.status} {text}")[:300] + wait
 
     # -- what costs nothing
     def _get(self, path: str) -> dict:
@@ -172,10 +257,11 @@ class _Service:
     def _head(self) -> dict[str, str]:
         raise NotImplementedError
 
-    def _job(self, job: str) -> tuple[Running | Ready | Failed | Ambiguous, str | None]:
-        """Where a job is, and the address of its mesh once there is one."""
+    def _job(self, job: str) -> tuple[Running | Ready | Failed | Ambiguous, str | Exception | None]:
+        """Where a job is, and once it is finished the address of its mesh, or why there is none (which is for ``fetch`` to raise)."""
         raise NotImplementedError
 
+    @_told
     def poll(self, view: View) -> Running | Ready | Failed | Ambiguous:
         job = view.provider_ids.get("job")
         if job is None:  # the journaled reply of the submit
@@ -183,14 +269,15 @@ class _Service:
                 job = _json(parse_journal(view.journal)[2])["data"]["task_id"]
             except (ValueError, KeyError, TypeError, IndexError):
                 return Ambiguous("the reply names no job")
-            if not isinstance(job, str) or not JOB.match(job):
+            if self._formed(job) is None:
                 return Ambiguous(f"the reply's task_id is malformed: {job!r}")
             return Running({"job": job})
         try:
             return self._job(job)[0]
         except _Asked as e:  # a hiccup of theirs or of the line is no reason to end a run that waits for minutes
-            return Running({"job": job}, f"is being made ({self.provider} can't be asked just now: {' '.join(str(e).split())[:120]})")
+            return Running({"job": job}, f"is being made ({self.provider} can't be asked just now: {self._clean(str(e))[:120]})")
 
+    @_told
     def fetch(self, view: View) -> Delivery:
         from ..recipes.measure import measure_bytes
 
@@ -199,14 +286,20 @@ class _Service:
             state, url = self._job(job)
             if not isinstance(state, Ready):
                 raise OSError(f"{self.provider}'s job {job} has no mesh to fetch now")
+            if isinstance(url, _Asked):
+                why = str(url)
+                time.sleep(self._every())
+                continue
+            if isinstance(url, Exception):
+                raise url
             faults.point(f"{self.provider}:fetch")
             try:
                 r = self._file(url)
             except (NeverOpened, ReplyLost, ValueError) as e:
-                why = _URL.sub("<url>", str(e))
+                why = str(e)
                 continue
             if r.status == 200 and r.body[:4] == b"glTF" and len(r.body) >= 12 and struct.unpack_from("<I", r.body, 8)[0] == len(r.body):
-                return Delivery(media=measure_bytes({"mesh.glb": r.body}, "mesh.glb"), cost=self._cost(state, view.call), provider_ids=dict(state.provider_ids), data=r.body)
+                return Delivery(media=measure_bytes({"mesh.glb": r.body}, "mesh.glb"), cost=self._cost(ids := {**view.provider_ids, **state.provider_ids}, view.call), provider_ids=ids, data=r.body)
             why = f"HTTP {r.status}" if r.status != 200 else f"{len(r.body)} bytes that are no whole GLB"
         raise OSError(f"the mesh of {self.provider}'s job {job} could not be fetched: {why}")
 
@@ -220,17 +313,41 @@ class _Service:
             url = urljoin(url, r.headers["location"])
         return r
 
-    def _cost(self, state: Ready, call: Call) -> Cost:
-        said = state.provider_ids.get("credits")
-        return Cost(_amount(Decimal(said) * self.USD), "USD") if said is not None else self.reserve_estimate(call)
+    def _cost(self, ids: Mapping[str, str], call: Call) -> Cost:
+        """By the credits that the job said, now or when it was asked before; by the list, and marked so, where it never did: a mesh that is paid for
+        doesn't wait for that."""
+        said = ids.get("credits")
+        return Cost(_amount(Decimal(said) * self.USD), "USD") if said is not None else replace(self.reserve_estimate(call), listed=True)
 
-    def named(self, job: str) -> dict[str, str]:
-        """The ids of a job that a person found at the service (``resolve --found``), once the service knows it."""
-        if not JOB.match(job):
+    @_told
+    def named(self, job: str, view: View) -> dict[str, str]:
+        """The ids of a job that a person found at the service (``resolve --found``), once the service knows it and says nothing against it."""
+        if self._formed(job) is None:
             raise ValueError(f"{job!r} is no task_id of {self.provider}")
         if isinstance(state := self._job(job)[0], Ambiguous):
             raise ValueError(state.reason)
+        if why := self._another(job, state, view):
+            raise ValueError(why)
         return {"job": job}
+
+    def _another(self, job: str, state: Running | Ready | Failed, view: View) -> str | None:
+        """Why a job can't be this call's, or not yet be taken for it, by what the service itself keeps of whose it is."""
+        return None
+
+    @_told
+    def recover(self, view: View) -> Found | NotCreated | None:
+        return Found({"job": job}) if (job := view.provider_ids.get("job") or self._search(view)) else None
+
+    def _search(self, view: View) -> str | None:
+        """A call's job by what the service keeps of ours, where it keeps anything."""
+        return None
+
+    @_told
+    def lost(self, view: View) -> str:
+        return self._lost(view)
+
+    def _lost(self, view: View) -> str:
+        raise NotImplementedError
 
 
 class Tripo(_Service):
@@ -241,15 +358,16 @@ class Tripo(_Service):
     ENDED = {"failed": "failed", "cancelled": "was cancelled", "banned": "was refused for what it shows", "expired": "expired"}
 
     def _head(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.secret('TRIPO_API_KEY')}"}
+        return {"Authorization": f"Bearer {self._keys()[0]}"}
 
     def body(self, call: Call) -> dict:
         spec = call.spec
         return {"model": call.model, "texture_version": spec["texture_model"], "texture_quality": spec["texture_quality"], "texture": True, "pbr": True, "delight": True,
                 "orientation": "align_image", "auto_size": True, **({"face_limit": spec["faces"]} if "faces" in spec else {}), "external_task_id": call.client_request_id}
 
-    def submit(self, call: Call) -> bytes:
+    def _ready(self, call: Call) -> tuple[str, Mapping[str, str], bytes]:
         data, kind = self._picture(call)
+        body = self.body(call)
         form, its = multipart({}, "file", data, kind)
         try:  # an upload is no job and costs nothing, so whatever goes wrong with it leaves nothing behind
             r = request("POST", self._base() + "/files", headers={**self._head(), "Content-Type": its}, body=form, timeout=300)
@@ -261,51 +379,62 @@ class Tripo(_Service):
         if not isinstance(token, str):
             raise NotCreated(f"tripo did not take the picture: {self._said(r)}")
         faults.point("tripo:uploaded")
-        return self._buy("/generation/image-to-model", {**self._head(), "Content-Type": "application/json"}, json.dumps({"input": token, **self.body(call)}).encode())
+        return "/generation/image-to-model", {**self._head(), "Content-Type": "application/json"}, json.dumps({"input": token, **body}).encode()
 
     def _refused(self, said: Mapping[str, Any]) -> bool:
         return said.get("code") not in (0, None) and not said.get("data")
 
-    def _job(self, job: str) -> tuple[Running | Ready | Failed | Ambiguous, str | None]:
+    def _job(self, job: str) -> tuple[Running | Ready | Failed | Ambiguous, str | Exception | None]:
         said = self._get(f"/tasks/{quote(job)}")
         if said["status_"] == 404:
             return Ambiguous(f"tripo knows no job {job}"), None
         if said["status_"] != 200 or not isinstance(its := said.get("data"), dict):
             raise _Asked(f"tripo: {said['said_']}")
-        ids = {"job": job, **({"credits": _amount(c)} if isinstance(c := its.get("credits_consumed"), (int, Decimal)) else {}),
-               **({"model": m} if isinstance(m := (its.get("input") or {}).get("model_version"), str) else {})}
+        its_input = its.get("input") if isinstance(its.get("input"), dict) else {}
+        took = _credits(its.get("credits_consumed"))
+        if took is None and its.get("currency") == "USD" and (usd := _credits(its.get("cost_amount"))) is not None:  # it says the same in dollars
+            took = _amount(Decimal(usd) / self.USD)
+        ids = {"job": job, **({"credits": took} if took is not None else {}), **({"model": m} if (m := self._formed(its_input.get("model_version"))) else {})}
         if (state := its.get("status")) in self.ENDED:
-            return Failed(f"tripo: the job {self.ENDED[state]}: {_URL.sub('<url>', str(its.get('error_message') or its.get('error_code') or 'no reason given'))}", {"job": job}), None
+            return Failed(f"tripo: the job {self.ENDED[state]}: {self._clean(str(its.get('error_message') or its.get('error_code') or 'no reason given'))[:300]}", {"job": job}), None
         if state != "success":
             at = its.get("progress")
             return Running({"job": job}, f"is being made: {at} %" if state == "running" and isinstance(at, int) else ""), None
         if its.get("files_expired") is True:
-            raise Unusable(f"the job {job} was done and paid for, and its files are gone since {its.get('files_expire_at')}")
-        if not isinstance(url := (its.get("output") or {}).get("model_url"), str):
-            raise _Asked(f"tripo's job {job} is done and names no mesh")
-        return Ready(ids), url
+            return Ready(ids), Unusable(f"the job {job} was done and paid for, and its files are gone since {its.get('files_expire_at')}")
+        url = its["output"].get("model_url") if isinstance(its.get("output"), dict) else None
+        return Ready(ids), url if isinstance(url, str) else _Asked(f"tripo's job {job} is done and names no mesh yet")
 
-    def recover(self, view: View) -> Found | NotCreated | None:
-        if view.provider_ids.get("job"):
-            return Found({"job": view.provider_ids["job"]})
+    def _listed(self, view: View) -> Iterator[Mapping[str, Any]]:
+        """The jobs that have succeeded since about when a call was sent, as Tripo's history has them."""
         if view.submitted_at is None:
-            return None
+            return
         began = datetime.strptime(view.submitted_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         query = {"start_time": f"{began - timedelta(minutes=10):%Y-%m-%dT%H:%M:%SZ}", "end_time": f"{began + timedelta(days=1):%Y-%m-%dT%H:%M:%SZ}", "page_size": 100}
         for _ in range(50):
             said = self._get("/account/usage/history?" + urlencode(query))
             page = said.get("data")
             if said["status_"] != 200 or not isinstance(page, dict):
-                return None  # nothing is known now; the next run asks again
-            for item in page.get("items") or ():
-                if item.get("external_task_id") == view.call.client_request_id and JOB.match(str(item.get("task_id"))):
-                    return Found({"job": item["task_id"]})
-            if not page.get("has_more"):
-                return None
+                raise _Asked(f"tripo's history: {said['said_']}")
+            yield from (item for item in page.get("items") or () if isinstance(item, dict))
+            if not page.get("has_more") or not page.get("next_cursor"):
+                return
             query["cursor"] = page["next_cursor"]
-        return None
 
-    def lost(self, view: View) -> str:
+    def _search(self, view: View) -> str | None:
+        try:
+            return next((job for item in self._listed(view) if item.get("external_task_id") == view.call.client_request_id and (job := self._formed(item.get("task_id")))), None)
+        except _Asked:
+            return None  # nothing is known now; the next run asks again
+
+    def _another(self, job: str, state: Running | Ready | Failed, view: View) -> str | None:
+        if isinstance(state, Running):
+            return f"tripo's job {job} is still being made, and whose it is tripo says once it is done: again then, or just run again, since it is found by itself"
+        its = next((item.get("external_task_id") for item in self._listed(view) if item.get("task_id") == job), None)
+        mine = view.call.client_request_id
+        return None if its in (None, "", mine) else f"tripo's job {job} is of the external task id {its}, and this attempt's is {mine}"
+
+    def _lost(self, view: View) -> str:
         return (f"its answer was lost, and tripo lists a job only once it has succeeded, 2 to 3 minutes after: run again then. If it stays so, the console's "
                 f"Task History finds external task id {view.call.client_request_id}: `resolve --found <its task_id>`, or `resolve --not-created` if it isn't there")
 
@@ -325,12 +454,18 @@ class Hi3D(_Service):
 
     def _head(self) -> dict[str, str]:
         """The two keys buy a token for a while; how long it holds isn't said."""
+        keys = self._keys()
         if self._token is None or time.monotonic() - self._token[0] > self.TOKEN_S:
-            both = base64.b64encode(":".join(self.secret(k) for k in self.KEYS).encode()).decode()
+            both = base64.b64encode(":".join(keys).encode()).decode()
+            self._tokens.append(both)
             try:
                 r = request("POST", self._base() + "/auth/token", headers={"Authorization": f"Basic {both}", "Content-Type": "application/json"}, body=b"{}", timeout=60)
                 said = _json(r.body)
-                self._token = time.monotonic(), str(said["data"]["accessToken"])
+                token = said["data"]["accessToken"]
+                if not isinstance(token, str) or not KEY.fullmatch(token):
+                    raise ValueError("no token")
+                self._tokens.append(token)
+                self._token = time.monotonic(), token
             except (NeverOpened, ReplyLost) as e:
                 raise _Asked(str(e)) from None
             except (ValueError, KeyError, TypeError):
@@ -342,41 +477,33 @@ class Hi3D(_Service):
         return {"request_type": 3, "model": call.model, "resolution": call.spec["resolution"], "format": 2, "pbr": 1, "rmbg": 1, "shading": "0.5",
                 "face": call.spec.get("faces", {"2048flash": 1_000_000, "2048quality": 2_000_000, "2048master": 5_000_000}[call.spec["resolution"]])}
 
-    def submit(self, call: Call) -> bytes:
+    def _ready(self, call: Call) -> tuple[str, Mapping[str, str], bytes]:
         data, kind = self._picture(call)
-        try:
-            head = self._head()
-        except _Asked as e:
-            raise NotCreated(str(e)) from None
         form, its = multipart(self.fields(call), "images", data, kind)
-        return self._buy("/submit-task", {**head, "Content-Type": its}, form)
+        return "/submit-task", {**self._head(), "Content-Type": its}, form
 
     def _refused(self, said: Mapping[str, Any]) -> bool:
-        if (code := str(said.get("code"))) == "200":
+        if (code := str(said.get("code"))) == "200" or isinstance(its := said.get("data"), dict) and its.get("task_id"):  # a job that is named is there
             return False
         if code.startswith(self.REFUSED) and len(code) == 8:
             return True
-        raise OutcomeUnknown(f"hi3d answered {code} {_URL.sub('<url>', str(said.get('msg')))[:200]}, which doesn't say whether a job was created")
+        raise OutcomeUnknown(f"hi3d answered {code} {self._clean(str(said.get('msg')))[:200]}, which doesn't say whether a job was created")
 
-    def _job(self, job: str) -> tuple[Running | Ready | Failed | Ambiguous, str | None]:
+    def _job(self, job: str) -> tuple[Running | Ready | Failed | Ambiguous, str | Exception | None]:
         said = self._get(f"/query-task?task_id={quote(job)}")
         code, its = str(said.get("code")), said.get("data") if isinstance(said.get("data"), dict) else {}
         if code == "50010001" or code == "200" and its.get("state") == "failed":
-            return Failed(f"hi3d: the job failed ({said.get('msg')}); what it took is given back, as its records show", {"job": job}), None
+            return Failed(f"hi3d: the job failed ({self._clean(str(said.get('msg')))[:200]}); what it took is given back, as its records show", {"job": job}), None
         if code != "200" or not its:
             if said["status_"] == 401 or code.startswith("4001"):
                 self._token = None  # it has run out: the next question buys another
             raise _Asked(f"hi3d: {said['said_']}")
         if (state := its.get("state")) != "success":
             return Running({"job": job}, "waits at hi3d" if state in ("created", "queueing") else ""), None
-        if not isinstance(url := its.get("url"), str):
-            raise _Asked(f"hi3d's job {job} is done and names no mesh")
-        return Ready({"job": job, **({"credits": _amount(c)} if isinstance(c := its.get("credits_consumed"), (int, Decimal)) else {})}), url
+        ids = {"job": job, **({"credits": c} if (c := _credits(its.get("credits_consumed"))) is not None else {})}
+        return Ready(ids), url if isinstance(url := its.get("url"), str) else _Asked(f"hi3d's job {job} is done and names no mesh yet")
 
-    def recover(self, view: View) -> Found | NotCreated | None:
-        return Found({"job": view.provider_ids["job"]}) if view.provider_ids.get("job") else None
-
-    def lost(self, view: View) -> str:
+    def _lost(self, view: View) -> str:
         known = sorted(o.provider_ids["job"] for o in view.others if o.provider_ids.get("job") and abs(_apart(o, view)) < 900)
         return (f"its answer was lost, and hi3d can't be asked for a job without its task_id. Look into the task records of its console (platform.hi3d.ai) for one "
                 f"that began at {view.submitted_at} (UTC)" + (f" and is none of {', '.join(known)}, which are known" if known else "")
