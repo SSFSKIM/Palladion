@@ -8,16 +8,30 @@ time**; the gate is about a tenth.
 
 This branch is a measurement. Nothing on it is meant for `main`.
 
-## State
+## Verdict: `O` is not built
+
+- **Worded as it is, the gate is passed over in all four films**: the output pass with storing and reading back is 19 to 36 % of a new
+  frame at 4K. But most of that is the output pass's own work, turning colours into the encoder's planes, and `O` would still do it.
+- **What `O` can win is the time without the store and the read.** That is the better figure to decide by, and the arm
+  `none+no_read` is its bound: about 6 % of a new frame in painted and illustration, nothing in linearity_native, and about 10 % in raindrop.
+- **raindrop lies at the tenth and not under it**, and it stores its opaque tiles at twice the size they need (below). By the bytes,
+  about half of its 10 % would come from the opaque form alone, without `O`. That part is reckoned and not measured.
+- **Whole films agree as far as they go**: illustration gains at most about 6 %, painted nothing outside the spread from not storing, and
+  linearity_native runs at the encoder's pace.
+
+**The evidence is weak.** The pass times are one lap of each film's first 60 frames, on a card that other jobs used, at its own clocks.
+raindrop's lap of `today` was disturbed, so its bound rests on one quiet lap of each arm; painted's laps differ among themselves by
+more than what is measured. Neither has a whole film with reading left out. `none` may also drop packing that only the store needed, so
+the bound is generous there; that a merged pass has a dispatch and a barrier less is not in it.
+
+**What would reopen it:** a clean row of raindrop well over a tenth, once its opaque tiles are stored as opaque; or an encoder that no longer
+sets the pace of films such as illustration, together with a new frame cheap enough that 6 % of it counts.
+
+The six rows that would have firmed this up were cancelled on 28 December 2026, since they decided nothing for a landing: passes of the four
+films on a card alone at held clocks, and the files of raindrop and painted. "Running a row again" says how each is run. Laying flat
+tiles once ("stage 2"), other films and other sizes were not begun, on purpose; `flat_free` shows nothing for the first to win.
 
 Base `68cb353532` (the 54th landing's branch). Each table names the program's commit.
-
-| | |
-|---|---|
-| tile counts, 1080p and 4K | done |
-| passes at 4K, four films | queued: 60 frames of each as a proof, then one job a film |
-| whole films into a file at 4K | illustration done; raindrop queued, and painted again for its `no_read` arms; linearity_native has `real` alone, and needs no more (below) |
-| flat tiles laid once ("stage 2"), other films or sizes | not begun, on purpose |
 
 ## The arms
 
@@ -35,7 +49,7 @@ Every arm draws with the same program; an environment switch picks other kernels
 The storing arms reach a step's own passes and the stack of the kept layers. Making a layer's own part is the same in all of them.
 
 In the files, every arm but `real` gives the encoder the same sixteen pictures of the film's middle in turns, and codes as many
-pictures, so that the encoder's work does not depend on what an arm draws.
+pictures (from `e184000603` on), so that the encoder's work does not depend on what an arm draws.
 
 ## Running a row again
 
@@ -45,8 +59,44 @@ pictures, so that the encoder's work does not depend on what an arm draws.
 
 On an NVIDIA L4 that runs nothing else. `rows.py` holds the clocks for the passes itself (`perf/tools/hold_clocks.sh`), says so
 when the machine does not let it, and records clocks and power beside every run. `counts.py` counts the tiles. Frames: linearity_native
-2394 (1266 differ from the one before), illustration 360 (286), painted 600 (600), raindrop 1800 (1800). A pass run needs a program of
-`HEAD`: before it, a list kept 64 timestamps, and a painted frame has more dispatches than that.
+2394 (1266 differ from the one before), illustration 360 (286), painted 600 (600), raindrop 1800 (1800). A pass run needs the program
+of `HEAD`: before it, a list kept 64 timestamps, and a painted frame has more dispatches than that.
+
+`results/` holds what the tables here rest on: `tiles.json`, a `files-*.json` a film, and `passes.tar.gz`, every pass run with each frame's
+time. `pairs.py` prints the arms from that archive, frame by frame against today's run.
+
+## Passes at 4K
+
+Program of `HEAD`, an NVIDIA L4 (72 W) that other jobs used, its own clocks (a run's median 1,770 to 2,040 MHz, painted's
+lowest 1,425; 32 to 72 W), the encoder's 10-bit form, the film's first 60 frames. ms of a new frame. "By frame" is the median of what each frame saves
+against today's run of it, one lap, every dispatch by itself. "Quiet lap" is the lower of two laps without the graph's stamps.
+
+| film | a new frame | output pass (share) | output, storing and reading (share) | `none+no_read` saves, by frame | quiet lap, today → `none+no_read` |
+|---|---|---|---|---|---|
+| painted | 3.27 | .46 (14 %) | .61 (19 %) | .20 (6 %) | 3.44 → 3.18, noise: `flat_free`, which changes nothing here, has 2.85 |
+| illustration | 1.49 | .30 (20 %) | .33 (22 %) | .09 (6 %) | 1.28 → 1.20 (6 %) |
+| raindrop | 2.64 (quiet lap; the lap by passes was disturbed) | .45 (17 %) | .56 (21 %) | disturbed | 2.64 → 2.38 (10 %) |
+| linearity_native | .300 | .107 (36 %) | .107 (36 %) | .001 (0) | .322 → .330 (0) |
+
+The third column takes the output pass, which reads, and adds what `none` saves. Means mislead here: painted's first frame makes the kept layers and takes
+116 ms, which lifts the mean of 60 frames to 5.00 ms; and a few disturbed frames move the others.
+
+What each part saves, ms by the better of the two measures:
+
+| film | reading (`no_read`) | storing (`small` … `none`) | flat tiles (`flat_free`) |
+|---|---|---|---|
+| painted | disturbed; .06 in the output pass | .11 … .15 | 0 |
+| illustration | .05 | .025 … .03 | 0 |
+| raindrop | .16 | .09 … .11 | .01 |
+| linearity_native | 0 | 0 | .006 |
+
+The store stays live in `small`, which writes every pixel's words. In `none` the pixels are still computed, but the compiler may drop the packing of the
+two words that the test does not look at.
+
+**RGBA8 is another matter**: there the output pass takes 2.5 ms in every film, whatever is drawn, and leaving out the read changes nothing. Its
+slot is host memory: the node writes `gpu::Memory::Readback` (`cpp/render/loop/src/outputs.cpp`), which the Vulkan backend allocates as host-visible,
+coherent and cached (`VkBackend::bufferType`), on this card outside its own memory. 33 MB in 2.5 ms are 13 GB a second, a bus's rate. The encoder's surface is in
+the card's memory and does not pay this.
 
 ## Tiles of a new frame
 
@@ -76,7 +126,7 @@ win less than its share of the tiles suggests.
 
 **raindrop's store is twice as large as it need be.** A step of solid colours alone never names a tile opaque, so its opaque tiles
 are stored in 16 bytes a pixel and not 8. Naming them would save about half of the 60 MB written and of the 60 MB read a new frame
-at 4K. That is a small change of its own, whatever becomes of `O`.
+at 4K. That is a small change of its own, and worth making without `O`.
 
 ## Whole films at 4K
 
