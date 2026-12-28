@@ -391,7 +391,7 @@ static std::vector<float> points_of(const exprnodes::Package& formulas, const sc
 
 OverlayStores OverlayStores::make() {
   return {std::make_shared<coverage2d::OutlineStore>(), std::make_shared<coverage2d::bin::PathStore>(),
-          std::make_shared<coverage2d::SoftStore>(), std::make_shared<coverage2d::LayerStore>(), std::make_shared<cuts::Faced>(), nullptr};
+          std::make_shared<coverage2d::SoftStore>(), std::make_shared<coverage2d::LayerStore>(), std::make_shared<cuts::Faced>(), nullptr, 0, std::make_shared<traced::Shutters>()};
 }
 
 std::size_t OverlayStores::bytes() const { return outlines->bytes() + paths->bytes() + soft->bytes() + soft->images().bytes() + cuts->bytes(); }
@@ -643,7 +643,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
       roots_(std::move(roots)), bounds_(bounds), whose_(whose == Kept::All && preset_ && !keeps_layers(*preset_) ? Kept::Worlds : whose),
       layer_bytes_(kept.layer_bytes), in_steps_(std::move(in_steps)), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()),
       sizes_(std::make_shared<Sizes>()), key_views_(std::make_shared<sky::KeptViews>()), draw_sets_(std::make_shared<view3d::DrawSets>()),
-      cuts_(kept.cuts ? kept.cuts : std::make_shared<cuts::Faced>()), spreads_(std::make_shared<MeshSpreads>()) {
+      cuts_(kept.cuts ? kept.cuts : std::make_shared<cuts::Faced>()), shutters_(kept.shutters ? kept.shutters : std::make_shared<traced::Shutters>()), spreads_(std::make_shared<MeshSpreads>()) {
   if (!registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("a frame is made with a registry, preset settings and a resident store");
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
@@ -681,7 +681,7 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
     out->table.settings->output_transform = ir::name(ir::OutputTransform::Srgb);
     return out;
   };
-  auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_, nullptr, layer_bytes_}, plans_, as(flat_), whose_);
+  auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_, nullptr, layer_bytes_, shutters_}, plans_, as(flat_), whose_);
   made->key_views_ = key_views_, made->draw_sets_ = draw_sets_, made->spreads_ = spreads_;
   all.emplace_back(nth, made);
   if (all.size() > 16) all.pop_front();
@@ -825,11 +825,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // and the job says so (the daemon's tell_shadows).
   std::optional<sky::Lit> lit;
   std::optional<traced::Things> things;
+  const std::array<std::uint32_t, 2> size{settings.output_width, settings.output_height};
+  std::shared_ptr<const traced::Shutters::Of> shutter;
   if (roots.sums && has_3d(*description)) {
-    things = traced::Things::of(description, mesh_bytes);
+    shutter = shutters_->find(description->digest, size);
+    things = shutter ? shutter->things : traced::Things::of(description, mesh_bytes);
     if (things->seen.empty()) things.reset();
     else roots.traced = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, const std::vector<graph::Input>& textures) {
-      return traced::add_view(b, *description, *things, formulas, textures, {std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)}, settings.view_transform, roots.sums);
+      return traced::add_view(b, *description, *things, formulas, textures, size, settings.view_transform, roots.sums);
     };
   }
   if (!roots.sums && description->around && registry_->kind(sky::kSkyLight)) {
@@ -1100,15 +1103,18 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Into how many moments its shutter is divided: known once its meshes are, and before its nodes.
   if (things) {
     try {
-      const traced::Fineness fine = traced::fineness(*description, {settings.output_width, settings.output_height}, [&](std::uint32_t draw) -> std::optional<std::array<float, 6>> {
-        const scene::Draw3& w = description->scene3->draw(draw);
-        if (w.kind == scene::Draw3::Kind::Kernel) return brought.formulas ? exprnodes::about(*brought.formulas, w.kernel, 0) : std::nullopt;
-        if (w.kind == scene::Draw3::Kind::Shape) return samples ? samples->about(*w.shape) : std::nullopt;
-        const auto& b = view_of()->mesh(draw).bounds;
-        return std::array{b.lo[0], b.lo[1], b.lo[2], b.hi[0], b.hi[1], b.hi[2]};
-      });
-      if (fine.sets > 1) things = traced::Things::of(description, mesh_bytes, fine);
-      if (in_steps_ && things->sets() < fine.sets)
+      if (!shutter) {
+        const traced::Fineness fine = traced::fineness(*description, size, [&](std::uint32_t draw) -> std::optional<std::array<float, 6>> {
+          const scene::Draw3& w = description->scene3->draw(draw);
+          if (w.kind == scene::Draw3::Kind::Kernel) return brought.formulas ? exprnodes::about(*brought.formulas, w.kernel, 0) : std::nullopt;
+          if (w.kind == scene::Draw3::Kind::Shape) return samples ? samples->about(*w.shape) : std::nullopt;
+          const auto& b = view_of()->mesh(draw).bounds;
+          return std::array{b.lo[0], b.lo[1], b.lo[2], b.hi[0], b.hi[1], b.hi[2]};
+        });
+        if (fine.sets > 1) things = traced::Things::of(description, mesh_bytes, fine);
+        shutter = shutters_->keep(description->digest, size, {*things, fine.sets});
+      }
+      if (in_steps_ && things->sets() < shutter->asked)
         in_steps_->add("a frame of so many things has room for no more of them, and what goes across much of the picture in it may show as so many copies",
                        things->sets() * rays::kMoments, result->name);
     } catch (const std::exception& e) {

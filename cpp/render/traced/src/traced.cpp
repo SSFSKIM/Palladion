@@ -651,6 +651,18 @@ Things Things::of(const std::shared_ptr<const scene::FrameDescription>& d, const
   }
   return out;
 }
+std::shared_ptr<const Shutters::Of> Shutters::find(const ir::Hash& description, std::array<U, 2> size) const {
+  const std::lock_guard l(mutex_);
+  const auto it = std::ranges::find_if(kept_, [&](const Kept& k) { return k.description == description && k.size == size; });
+  return it == kept_.end() ? nullptr : it->of;
+}
+std::shared_ptr<const Shutters::Of> Shutters::keep(const ir::Hash& description, std::array<U, 2> size, Of of) {
+  auto kept = std::make_shared<const Of>(std::move(of));
+  const std::lock_guard l(mutex_);
+  if (kept_.size() == 3) kept_.erase(kept_.begin());  // those of a frame that ends and of the next one, and of one that somebody looks at meanwhile
+  kept_.push_back({description, size, kept});
+  return kept;
+}
 std::vector<std::shared_ptr<const rays::Casters>> Things::all() const {
   std::vector<std::shared_ptr<const rays::Casters>> out;
   for (std::size_t set = 0; set < seen.size(); ++set) {

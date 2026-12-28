@@ -40,6 +40,7 @@ namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky { struct KeptViews; }
 namespace palladion::render::view3d { class DrawSets; }
 namespace palladion::render::package { class Package; }
+namespace palladion::render::traced { class Shutters; }
 namespace palladion::render::rows { class Package; }
 
 namespace palladion::render::source {
@@ -172,6 +173,7 @@ struct OverlayStores {
   std::shared_ptr<cuts::Faced> cuts;
   std::shared_ptr<coverage2d::ProcessorTally> refused = {};  // not kept but told: one job's, or null
   std::uint64_t layer_bytes = 0;  // that a frame's overlay may read of kept pictures; 0: coverage2d::most_layer_bytes, less what the world's layers take
+  std::shared_ptr<traced::Shutters> shutters = {};  // of the last frames with all their light
   static OverlayStores make();
   std::size_t bytes() const;  // held now
 };
@@ -268,6 +270,7 @@ class FrameMaker final {
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
   std::shared_ptr<view3d::DrawSets> draw_sets_;
   std::shared_ptr<cuts::Faced> cuts_;
+  std::shared_ptr<traced::Shutters> shutters_;
   std::shared_ptr<MeshSpreads> spreads_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures

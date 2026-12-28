@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -107,6 +108,28 @@ struct Things {
   std::vector<std::shared_ptr<const rays::Casters>> all() const;  // the first set's `seen` and then its casters first: of a regions::Producers' rays
 };
 inline constexpr std::uint64_t kMostInstances = 12'000'000;
+
+/// The shutters of the last few frames that were asked for, as they were divided: a frame is one sum after another, each of which begins with its
+/// description alone, and to look at how far everything goes and to place it at every moment would take a processor longer than the rest of a sum. Any thread.
+class Shutters {
+ public:
+  struct Of {
+    Things things;
+    std::uint32_t asked = 1;  // Fineness::sets, of which `things` may have fewer
+  };
+  /// By a description's digest and the picture's size; null: none is kept.
+  std::shared_ptr<const Of> find(const ir::Hash& description, std::array<std::uint32_t, 2> size) const;
+  std::shared_ptr<const Of> keep(const ir::Hash& description, std::array<std::uint32_t, 2> size, Of);
+
+ private:
+  struct Kept {
+    ir::Hash description;
+    std::array<std::uint32_t, 2> size;
+    std::shared_ptr<const Of> of;
+  };
+  mutable std::mutex mutex_;
+  std::vector<Kept> kept_;  // the last one last
+};
 /// The view of the first so many of a frame's sums, one at least. `formulas`: the surfaces given as a formula, as graph::formula_surfaces adds
 /// them; `textures`: those that the surfaces' shaders make (graph::made_textures), one shader's after another's. `size`: the picture's. `view_transform`: the preset's, which may show the frame by another look than its own (ir::shown_by): grain is judged as that
 /// shows it. A finish's exposure is not in it: pictures that differ in that alone share their sums. The frame must show some surface.
