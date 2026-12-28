@@ -77,6 +77,8 @@ struct UnitPlan {
   bool judged = true;  // a verdict of its own can still end or repeat what it wrote (graph::Unit::judged); `overflow` needs it
   std::uint32_t overflowAt = ~0u;  // the segment that overflows; else the last
   std::uint32_t readsFrom = 0;     // the first segment that binds what the unit reads
+  std::uint32_t further = 0;       // so many of its retries overflow too, each by one byte more
+  bool anew = false;               // each overflow is of a size that no round before found too small (Event::anew)
 };
 
 struct PositionPlan {
@@ -188,6 +190,7 @@ struct WorldConfig {
   std::map<Key, std::vector<Key>> productInputs;  // inputs visited only when their consumer misses
   bool unitReads = false;  // a producer's unit binds those inputs, after the units that make them; else the frame's unit alone does
   std::map<Key, std::uint64_t> retrySizes;  // ... as a retry asks for it: what no first round learns
+  bool retriesInVain = false;               // a job has to end by its retry limit
   bool overflowsAnew = false;               // a cold attempt's first round overflows as a warm one's
   bool waitsBesideOwn = false;  // a layer that answers "wait" for ever to an admission beside a frame of the same attempt
   // A description names the products of `reads`, and what they are made of (Event::wants). False: it names none, so
@@ -469,6 +472,7 @@ class World {
     std::vector<Generation> writes;
     std::vector<Generation> reads;  // ... of what it does not write itself
     bool overflow = false;
+    bool anew = false;
     std::uint32_t overflowAt = 0, readsFrom = 0;
     std::uint64_t demand = 0;
     std::uint64_t holdChunk = 0;

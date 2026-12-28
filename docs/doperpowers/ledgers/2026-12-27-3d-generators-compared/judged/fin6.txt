@@ -1,0 +1,21 @@
+000, B, 3, A's whiskers are thick grey tubes covering the face and eyes
+001, B, 1, A's body is melted and patchy; B lumpy but coherent
+002, A, 3, A well-formed with clear eyes; B's coat melted, body misshapen
+003, B, 2, A's bib and back look like broken slabs; B coherent
+004, A, 3, B has holes, torn flank, a lost eye; A believable fur
+005, B, 3, A full of holes and rags; B whole, though eyes buried
+006, B, 2, A decayed with holes and one eye; B's face reads properly
+007, A, 3, A clean natural fur and form; B rotted and torn
+008, B, 2, A's nose and mouth are deformed; B's face reads correctly
+009, B, 1, B's muzzle and coat cleaner, despite dark seam and odd tail
+010, A, 2, A has fine real whiskers, crisp eye, cleaner sculpted form
+011, B, 1, B's mouth and chin cleaner, paws better; A's chin broken
+012, B, 3, B convincing face, eyes and fur; A holed and ragged
+013, A, 1, A's muzzle, eye and paws cleaner, despite clumped whiskers
+014, A, 3, A well-formed, natural face; B's coat melted, body patchy
+015, A, 2, A has real soft fur; B looks like carved clay
+016, A, 3, B's whiskers are thick furry spikes across face and eyes
+017, B, 3, B clean anatomy and lively eyes; A melted, patchy, hunched
+Bears: the commonest fault was a melted, patchy or holed coat with a hunched, misshapen body, and eyes lost or buried in fur.
+Rabbits: whiskers made as thick tubes, spikes or clumps, broken chins or mouths, and ragged pale flat edges under the paws.
+Both: versions without hair strands look like carved clay or resin figurines; those with fine fur look far more real when the form beneath is sound.
