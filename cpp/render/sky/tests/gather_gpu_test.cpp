@@ -67,7 +67,7 @@ TEST(GatherGpu, FewRaysShowWhatManyDo) {
 TEST(GatherGpu, ASkyThatCastsNothingArrivesWhole) {
   PLD_MIRROR_OPEN(dev);
   const auto floor_under = [&](bool block, bool casts) {
-    Room room(0, std::atan(1), false);
+    Room room(false);
     const auto sky = room.light(0, S::LightKind::Sky);
     for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) room.base(sky, p, constant({.5, .5, .5}));
     room.base(sky, P::Illuminance, constant({1})), room.pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = casts;
