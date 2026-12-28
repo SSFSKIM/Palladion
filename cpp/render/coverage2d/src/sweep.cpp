@@ -21,10 +21,17 @@ const PathWords& path_of(std::span<const Path> paths, U offset) {
   if (at == paths.end() || at->offset != offset) throw std::logic_error("coverage2d: a draw's path is not in its step");
   return *at->words;
 }
-// Whether two paths have the same verbs of the same points, wherever those are.
+// Whether two paths have the same verbs of the same points, wherever those are. A stroke's side may take more chords in one
+// than in the other: the kernel cuts it into the most of them at every time.
 bool alike(const PathWords& a, const PathWords& b) {
-  return &a == &b || (a.words[1] == b.words[1] && a.words[0] == b.words[0] &&
-                      std::ranges::equal(a.words.subspan(G2_HEADER,a.words[1]-G2_HEADER),b.words.subspan(G2_HEADER,b.words[1]-G2_HEADER)));
+  if (&a == &b) return true;
+  if (a.words[1] != b.words[1] || a.words[0] != b.words[0] || (a.sides != 0) != (b.sides != 0)) return false;
+  for (U v=0; v<a.words[0]; ++v) {
+    const U *x = a.words.data()+G2_HEADER+v*G2_VERB_WORDS, *y = b.words.data()+G2_HEADER+v*G2_VERB_WORDS;
+    const U kind = x[0]&G2_SIDE ? 255 : UINT32_MAX;
+    if ((x[0]&kind) != (y[0]&kind) || x[1] != y[1] || x[2] != y[2]) return false;
+  }
+  return true;
 }
 // A packed path's outline where a map takes it, each contour closed.
 scene::Path32 outline_of(const PathWords& path, const LastMap& map) {
@@ -42,6 +49,15 @@ scene::Path32 outline_of(const PathWords& path, const LastMap& map) {
       close();
       out.verbs.push_back(0);
       point(start = verb[1]);
+    }
+    if (verb[0]&G2_SIDE) {
+      const Side side = side_of(path,map,verb);
+      std::vector<Point> ends(side.chords-1);
+      if (!ends.empty()) sides::sides_ends(side.curve,side.half,side.chords,ends.data());
+      for (const Point& p : ends) out.verbs.push_back(1), out.points.push_back({p.x,p.y});
+      out.verbs.push_back(1);
+      point(at = verb[1]+1);
+      continue;
     }
     if (verb[0] == 2 && verb[2] == start) {
       at = UINT32_MAX;
@@ -97,15 +113,25 @@ bool moves(const std::array<const Draw*,3>& of, const std::array<const PathWords
   return false;
 }
 
+// How many points of a path are places, and from which on they are those of its strokes' cubics.
+std::pair<U,U> places(const PathWords& path) {
+  const auto w = path.words;
+  const U all = U(w.size()-w[1])/2;
+  if (!path.sides) return {all,all};
+  U first = all;
+  for (U v=0; v<w[0]; ++v) if (const U* verb = w.data()+G2_HEADER+v*G2_VERB_WORDS; verb[0]&G2_SIDE) first = std::min(first,verb[2]&~G2_SIDE_BACK);
+  return {all-w[w[1]-2],first};
+}
+
 // The tiles that a draw sweeps.
-Rect swept_tiles(const std::array<const Draw*,3>& of, const std::array<const PathWords*,3>& paths, Rect frame) {
+Rect swept_tiles(const std::array<const Draw*,3>& of, const std::array<const PathWords*,3>& paths, Rect frame, float tolerance) {
   if (!moves(of,paths)) return drawn_tiles(*of[1],*paths[1],frame);
   Box a;
   float mag = 0;
   for (const Draw* d : of) mag = std::max({mag,std::abs(d->map.at.x),std::abs(d->map.at.y)});
-  const auto put = [&](Point p, Point q, Point r) {
+  const auto put = [&](Point p, Point q, Point r, float grow = 0) {
     const Reach x(p.x,q.x,r.x), y(p.y,q.y,r.y);
-    a.point({x.lo,y.lo}), a.point({x.hi,y.hi});
+    a.point({x.lo-grow,y.lo-grow}), a.point({x.hi+grow,y.hi+grow});
   };
   if (paths[0] == paths[1] && paths[2] == paths[1]) {
     const auto w = paths[1]->words;
@@ -118,8 +144,17 @@ Rect swept_tiles(const std::array<const Draw*,3>& of, const std::array<const Pat
       const auto w = paths[k]->words;
       return of[k]->map.apply({real(w[w[1]+2*i]),real(w[w[1]+2*i+1])});
     };
-    const auto w = paths[1]->words;
-    for (U i=0, n=U(w.size()-w[1])/2; i<n; ++i) put(point(0,i),point(1,i),point(2,i));
+    const auto [n,curves] = places(*paths[1]);
+    // What is cut from a side lies half the width off its cubic and no farther than this from there. The weights of three places
+    // on the way through them come to 5/4 at most, by their sizes.
+    float beside = 0;
+    if (paths[1]->sides)
+      for (size_t k=0; k<3; ++k) {
+        const auto w = paths[k]->words;
+        const float scale = sides::sides_scale(of[k]->map.a,of[k]->map.b);
+        beside = std::max(beside,1.25f*(real(w[w[1]-1])*scale+tolerance+2*paths[k]->rounding()*scale));
+      }
+    for (U i=0; i<n; ++i) put(point(0,i),point(1,i),point(2,i),i < curves ? 0 : beside);
   }
   mag = std::max(mag,a.mag());
   return tiles(a,1+mag*0x1p-16f,frame);
@@ -287,7 +322,7 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
     for (size_t d=0; d<u.draws.size(); ++d) {
       const auto of_ = placed.draws(d);
       const auto paths = placed.paths(d);
-      const Rect box = swept_tiles(of_,paths,whole);
+      const Rect box = swept_tiles(of_,paths,whole,tolerance);
       boxes[p].push_back(box);
       if (all_move) continue;
       const Draw &a = u.draws[d], &b = first.draws[d];

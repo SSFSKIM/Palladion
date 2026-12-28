@@ -76,6 +76,7 @@ class Chunks {
   const PathEntry* finish(Layout&, size_t verbs, uint32_t lines);  // `lines`: without a break
   std::shared_ptr<ChunkPool> pool_;
   std::vector<std::shared_ptr<Chunk>> chunks_;
+  std::vector<uint32_t> curves_;  // of the outline at hand, by curve, where its points begin
   size_t next_ = size_t(1) << 12;
 };
 

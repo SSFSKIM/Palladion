@@ -13,8 +13,7 @@ Curve points_at(uint* draw, uint* path, uint vb, uint np) {
   c.q[2] = c.q[3] = float2(0,0);
   for (uint i=0; i<np; ++i) {
     const uint p = path[1]+2u*(i==0u ? path[vb+1] : path[vb+2]+i-1u);
-    const float x = asfloat(path[p])-asfloat(draw[6]), y = asfloat(path[p+1])-asfloat(draw[7]);
-    c.q[i] = float2(asfloat(draw[2])*x+asfloat(draw[4])*y+asfloat(draw[8]),asfloat(draw[3])*x+asfloat(draw[5])*y+asfloat(draw[9]));
+    c.q[i] = apply(draw,float2(asfloat(path[p]),asfloat(path[p+1])));
   }
   return c;
 }
@@ -29,7 +28,18 @@ void binCurves(uint3 tid : SV_DispatchThreadID) {
   const uint d = draw_of(g,4u), vb = G2_HEADER+G2_VERB_WORDS*(g-gWork[at(R_DRAWX,G2_DX_WORDS,d,4u)]);
   const uint np = path_of(d*G2_DRAW_WORDS)[vb];
   uint chords = 1u, rev = 0u;
-  if (np > 2u) {
+  if ((np&G2_SIDE) != 0u) {
+    bool away = true;
+    uint most = 1u;
+    for (uint k=0; k<3u; ++k) {
+      uint* draw = draw_at(d,k);
+      uint* path = pc.paths+draw[1];
+      const Side s = side_of(draw,path,vb);
+      away = away && sides_away(s.curve,s.half_width,-1.0f,-1.0f,float(cU(C_WA)+1u),float(cU(C_HA)+1u));
+      most = max(most,path[vb]>>8);
+    }
+    if (!away) chords = most;
+  } else if (np > 2u) {
     bool away = true;
     float most = 1.0f;
     for (uint k=0; k<3u; ++k) {
@@ -183,6 +193,11 @@ void binCount(uint3 tid : SV_DispatchThreadID) {
     uint* draw = draw_at(d,k);
     uint* path = pc.paths+draw[1];
     const uint np = path[vb];
+    if ((np&G2_SIDE) != 0u) {
+      const Side s = side_of(draw,path,vb);
+      whole.at[k] = float4(side_end(s,j,chords),side_end(s,j+1u,chords));
+      continue;
+    }
     const Curve q = points_at(draw,path,vb,np);
     whole.at[k] = float4(end_of(q,np,j,chords,rev),end_of(q,np,j+1u,chords,rev));
   }
