@@ -25,6 +25,9 @@ constexpr std::chrono::seconds kGuardedStallBound{10 * kStallBound};
 // A processor's driver translates a program while it runs it first, a large one in half a minute, draws a frame in minutes beside
 // others of its kind, and has no watchdog. Whether anything checks it changes that little.
 constexpr std::chrono::seconds kProcessorStallBound{30 * kStallBound};
+// That bound for this process: PALLADION_GPU_PROCESSOR_STALL_S's whole seconds where it is set, so that a test of the watchdog itself
+// doesn't wait ten minutes. A GPU's bound is never set from outside.
+std::chrono::seconds processorStallBound();
 
 // The CPU time this process has consumed, all its threads (ns).
 uint64_t processCpuNs();
@@ -164,9 +167,11 @@ public:
     // last.
     explicit DeliveryWatch(RunWaitSource runWait = runWaitSource()) : runWait_(runWait) {}
     // One observation. `deviceEnded`: the newest serial the device has ended. True once the bound is reached (for a
-    // stall that reads starved, kStarvedBoundFactor times the bound), with the abort's line written to `line`.
+    // stall that reads starved, kStarvedBoundFactor times the bound), with the abort's line written to `line`. `parts`: how
+    // many parts of submissions the device has ended, where the backend is told of each: a long submission that gets on is
+    // no stall.
     bool observe(const DeliveryProgress& p, uint64_t deviceEnded, Clock::time_point now, char* line, size_t size,
-                 const char* api, Clock::duration bound = kStallBound, uint64_t cpuNs = processCpuNs());
+                 const char* api, Clock::duration bound = kStallBound, uint64_t cpuNs = processCpuNs(), uint64_t parts = 0);
     // Delivered in the last whole window of kRateWindow before now (delivery's rate), and since that window ended.
     uint64_t lastWindow() const { return lastWindow_; }
     // The periodic line, from the same wake (only where deliveryLinesAsked()): once `every` has passed since the last
@@ -178,7 +183,7 @@ public:
 
 private:
     RunWaitSource runWait_;
-    uint64_t lastDelivered_ = 0;
+    uint64_t lastMoved_ = 0;
     StallClock stall_;
     bool marked_ = false;
     Clock::time_point markAt_{};
