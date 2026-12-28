@@ -16,6 +16,7 @@ from palladion import expr as X
 
 FLAT = dict(fill_opacity=1, stroke_width=0)
 DEG = P.DEGREES
+LOOKS = Path(__file__).parent / "looks.slang"
 MAC = sys.platform == "darwin"  # where the engine draws tubes and as yet no lines (docs/authoring.md, Curves)
 
 
@@ -163,6 +164,23 @@ def desk(s: P.Scene) -> None:
     s.play(s.camera.animate.orbit(10 * DEG))
 
 
+def looks(s: P.Scene) -> None:
+    """Shaders of the author's own: on a ball and on copies of a box, painted in marks that have a light each, in a log that is sawn through,
+    and in the space (looks.slang)."""
+    lamp = P.Lamp((-3, -4, 5), size=(1, 1), aim=(0, 0, .6))
+    marble = P.ShaderMaterial(LOOKS, "Marble", grain=.7, stone="#e8e4dc", vein="#39424f")
+    board = P.ShaderMaterial(LOOKS, "Board", paint="#28527a")
+    marks = P.ShaderMaterial(LOOKS, "Marks", lamps=lamp, size=.25, light="#f0a07a", shade="#c2584f", deep="#5f2f4a")
+    log = P.Cylinder(radius=.5, height=1.4, color="#4b3626", inside=P.ShaderMatter(LOOKS, "Rings", early="#d9b27c", late="#9a6a3c", year=.08))
+    nebula = P.ShaderVolume(LOOKS, "Nebula", size=2, density=7, drift=0, glow="#ff8a4a", edge="#4a5bd6").move_to((1.9, 1.2, 1.1))
+    ball = P.Sphere(radius=.6, material=marble).move_to((-1.9, 0, .6))
+    s.add(P.Box(9, 7, .1, color=P.GREY_B).shift(.05 * P.IN), ball, P.Sphere(radius=.6, material=marks).move_to((-.5, 0, .6)),
+          log.move_to((.9, -.2, .7)).cut_by(P.HalfSpace(P.DOWN)), P.Copies(P.Box(.5, .5, .5, material=board), P.Rows(place=[(-2.4 + .9 * k, -1.6, .25) for k in range(6)])),
+          nebula, lamp)
+    s.camera.set(look_at=(0, 0, .6), distance=7.5, azimuth=-80 * DEG, elevation=24 * DEG)
+    s.play(ball.animate.shift(.6 * P.UP), nebula.animate.set(drift=.5), s.camera.animate.orbit(10 * DEG))
+
+
 # One kind of thing in the space, and nothing else there: no floor, no solid that would have its light or its depth made anyway.
 # Before a plain background, so that a frame without the thing is empty.
 
@@ -204,7 +222,7 @@ def lone_points(s: P.Scene) -> None:
     around(s, 12)
 
 
-KINDS = {f.__name__: f for f in (default, formula, figure, view, globe, copies, flat_footage, footage, signs, finished, glass, water, cut, desk,
+KINDS = {f.__name__: f for f in (default, formula, figure, view, globe, copies, flat_footage, footage, signs, finished, glass, water, cut, desk, looks,
                                  lone_lines, lone_words, lone_cloud, lone_surface, lone_water, lone_points)}
 
 if __name__ == "__main__":

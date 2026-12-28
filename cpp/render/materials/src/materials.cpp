@@ -121,8 +121,9 @@ static_assert(sizeof(FindPush) == view3d::shaders::push::find_materials::g::size
 struct GatherPush {
   Bytes shaded, tables, points, runs, slab, view, looks, fit, fits, entries;
   Bytes places, shares, changes, earlier, middle;
+  U from = 0, pad = 0;
 };
-static_assert(sizeof(GatherPush) == view3d::shaders::push::gather_painted::g::size && sizeof(GatherPush) == view3d::shaders::push::gather_through::g::size);
+static_assert(sizeof(GatherPush) <= gpu::kPushBytes && sizeof(GatherPush) == view3d::shaders::push::gather_painted::g::size && sizeof(GatherPush) == view3d::shaders::push::gather_through::g::size);
 // merge_places.slang's.
 struct MergePush {
   Bytes shaded, tables, points, runs, slab, looks, places, counts, entries;
@@ -165,8 +166,12 @@ template <class N>
 bool changes_in(const N& node) { return lit(node) && !tiled(node) && !changes(node).empty(); }
 constexpr U kViewAt = 2 * sizeof(gpu::BumpCounterWords), kHead = kViewAt + sizeof(View);
 
-constexpr U kMostSlabs = 128;  // and so the most dispatches of a pass
-static_assert(kMostSlabs >= kMostCodes);
+/// And so the most dispatches of a pass. A slab is a dispatch, which a Mac holds to some milliseconds whatever its frame wears.
+constexpr U most_slabs(gpu::DeviceClass c) { return c == gpu::DeviceClass::AppleTile ? 512 : 128; }
+static_assert(most_slabs(gpu::DeviceClass::VulkanCore) >= kMostCodes);
+/// What a painted surface's point takes on a Mac beside its shader, in picoseconds: provisional. What arrives there; the same fitted to what is
+/// round it; and the place that it states made one with others'.
+constexpr Bytes kGatherPs = 5'000, kFitPs = 10'000, kMergePs = 3'000;
 constexpr Bytes align(Bytes v, Bytes to) { return (v + to - 1) / to * to; }
 
 bool painted(const FrameData& d, U code) { return row_of(d, code).point() == S::ShaderPoint::PaintedSurface; }
@@ -327,9 +332,9 @@ Bytes rest_room(const SizeContext& c) {
 }
 
 // The least shift of a slab with which `runs` of each of so many codes make no more slabs than there are.
-U least_shift(Bytes runs, std::size_t codes) {
+U least_shift(Bytes runs, std::size_t codes, gpu::DeviceClass cls) {
   U shift = 6;
-  while ((Bytes(1) << shift) < runs && (runs >> shift) + 1 > std::max<Bytes>(kMostSlabs / std::max<std::size_t>(codes, 1), 1)) ++shift;
+  while ((Bytes(1) << shift) < runs && (runs >> shift) + 1 > std::max<Bytes>(most_slabs(cls) / std::max<std::size_t>(codes, 1), 1)) ++shift;
   return shift;
 }
 
@@ -339,8 +344,9 @@ Layout layout(const FrameData& d, Bytes pixels, U places, Bytes blocks, Bytes ru
   const U codes = U(d.codes().size());
   l.run_room = U(runs), l.point_room = U(blocks), l.rest_room = U(rest), l.further_room = U(further), l.list_room = U(list_room);
   for (U k = 0; k < codes; ++k) {
-    U shift = least_shift(runs, codes);
-    const Bytes run_ps = kRunPoints * point_ps(d, k, cls) * (again && !(told(row_of(d, k)) & kAskedOnce) ? 2 : 1);  // asked at a second place too
+    U shift = least_shift(runs, codes, cls);
+    Bytes run_ps = kRunPoints * point_ps(d, k, cls) * (again && !(told(row_of(d, k)) & kAskedOnce) ? 2 : 1);  // asked at a second place too
+    if (cls == gpu::DeviceClass::AppleTile && painted(d, k)) run_ps = std::max(run_ps, kRunPoints * kGatherPs);
     // As few as the bound on a dispatch allows.
     while ((Bytes(1) << shift) < runs && (!bound_ps || (run_ps << (shift + 1)) <= bound_ps)) ++shift;
     l.codes.push_back({told(row_of(d, k)), shift, k * l.run_room, l.slab_count});
@@ -348,11 +354,11 @@ Layout layout(const FrameData& d, Bytes pixels, U places, Bytes blocks, Bytes ru
   }
   l.again_room = U(again), l.again_run_room = U((again + kAgainRun - 1) / kAgainRun);
   for (U k = 0; k < codes && again; ++k) {
-    U shift = least_shift(l.again_run_room, codes);
+    U shift = least_shift(l.again_run_room, codes, cls);
     const Bytes run_ps = kAgainPlaces * kAgainRun * point_ps(d, k, cls);
     while ((Bytes(1) << shift) < l.again_run_room && (!bound_ps || (run_ps << (shift + 1)) <= bound_ps)) ++shift;
     // By its price where every pixel is listed, and not by the room that earlier frames made it have: or a picture hung on them.
-    const bool asks = !(l.codes[k].reads & kAskedOnce) && (!bound_ps || (run_ps << least_shift(pixels / kAgainRun + 1, codes)) <= bound_ps);
+    const bool asks = !(l.codes[k].reads & kAskedOnce) && (!bound_ps || (run_ps << least_shift(pixels / kAgainRun + 1, codes, cls)) <= bound_ps);
     l.twice.push_back({shift, l.again_slab_count, k * l.again_run_room, asks ? U((l.again_run_room + (Bytes(1) << shift) - 1) >> shift) : 0});
     l.again_slab_count += l.twice.back().count;
   }
@@ -548,6 +554,17 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   s.counts = {{listed ? "batches" : "rows", listed ? groups : c.height, 1}, {"pixels", listed ? rest : pixels, listed ? kBatch : c.width}, {"slabs", l.slab_count, 1}, {"operations", operations, most_operations}, {"reads", reads, most_reads},
               {"blocks", blocks, std::nullopt}, {"runs", runs, std::nullopt}, {"rest", rest, std::nullopt}, {"further", further, std::nullopt}, {"lists", list_room, std::nullopt}, {"again", again, std::nullopt}, {"bound", c.dispatch_bound_ps, std::nullopt},
               {"places", std::max<Bytes>(l.places, 1), std::nullopt}, {"copies", l.places, std::nullopt}};
+  if (lit && cls == gpu::DeviceClass::AppleTile) {
+    std::array<std::array<Bytes, 2>, 3> ps{};  // of all slabs, and of the dearest
+    for (U k = 0; k < l.codes.size(); ++k) {
+      if (!(l.codes[k].reads & kPainted)) continue;
+      const Bytes slabs = (runs + (Bytes(1) << l.codes[k].shift) - 1) >> l.codes[k].shift, points = std::min<Bytes>(runs, Bytes(1) << l.codes[k].shift) * kRunPoints;
+      const std::array<Bytes, 3> each{l.codes[k].reads & eval::kStatesPlace ? std::min(point_ps(d, k, cls), (Bytes(1) << 56) / points / slabs) : 0, l.codes[k].reads & eval::kStatesPlace ? kMergePs : 0, kGatherPs};
+      for (std::size_t i = 0; i < 3; ++i) ps[i][0] += slabs * points * each[i], ps[i][1] = std::max(ps[i][1], points * each[i]);
+    }
+    const Bytes fits = std::max<Bytes>(((l.points - l.fits) / sizeof(U) + 63) / 64, 1);
+    s.counts.insert(s.counts.end(), {{"place ps", ps[0][0], ps[0][1]}, {"merge ps", ps[1][0], ps[1][1]}, {"gather ps", ps[2][0], ps[2][1]}, {"fit groups", fits, 1}, {"fit ps", fits * 64 * kFitPs, 64 * kFitPs}});
+  }
   if (asks_again(node)) {
     s.counts.push_back({"again slabs", std::max(l.again_slab_count, 1u), 1});
     s.counts.push_back({"again operations", twice_operations, twice_most_operations});
@@ -569,7 +586,7 @@ bool fits(const FitContext& c, gpu::DeviceClass cls) {
   const FrameData* d = regions::FrameContext::from(c.frame).producers.materials.get();
   if (!d) return true;  // sizes() says so
   const Bytes most_runs = 4 * Bytes((c.width + 7) / 8) * ((c.height + 7) / 8) + 1;  // of a code, in any attempt; one lies half in its list and half in the pool
-  const U shift = least_shift(most_runs, d->codes().size());
+  const U shift = least_shift(most_runs, d->codes().size(), cls);
   for (U k = 0; k < d->codes().size(); ++k)
     if (const Bytes ps = Bytes(std::min<long double>((long double)(kRunPoints << shift) * point_ps(*d, k, cls), 1e18L)); ps > c.hard_ceiling_ps) {
       c.misfit = {too_dear(*d, k), Shade, ps, c.hard_ceiling_ps, false};
@@ -720,7 +737,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   for (std::size_t e = 0; e < textures(n).size(); ++e) shade.uses.push_back({SlotRef::input(textures_port(n), std::int32_t(e)), Read, cs});
   shade.uses.push_back({own(Reported), Read, cs});
   shade.cut = CutAxis{"slabs", 1, std::nullopt};
-  shade.cost = Cost{Cost::Fs::fs(500'000), {}, {{"operations", package::operation_price(pc.device_class)}, {"reads", package::read_price()}}, kMostSlabs};
+  shade.cost = Cost{Cost::Fs::fs(500'000), {}, {{"operations", package::operation_price(pc.device_class)}, {"reads", package::read_price()}}, most_slabs(pc.device_class)};
   // The answers beside each other; and those that bend are worked out again.
   PassTemplate bend{"where answers bend", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}, {own(Again), ReadWrite, cs}, {SlotRef::output(), Read, cs}}, {}, {}};
   for (const U k : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) bend.uses.push_back({SlotRef::input(Seen, 0, k), Read, cs});
@@ -735,7 +752,13 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   repeat.name = "materials' edges";
   repeat.uses[2].slot = own(Again);
   repeat.cut = CutAxis{"again slabs", 1, std::nullopt};
-  repeat.cost = Cost{Cost::Fs::fs(500'000), {}, {{"again operations", package::operation_price(pc.device_class)}, {"again reads", package::read_price()}}, kMostSlabs};
+  repeat.cost = Cost{Cost::Fs::fs(500'000), {}, {{"again operations", package::operation_price(pc.device_class)}, {"again reads", package::read_price()}}, most_slabs(pc.device_class)};
+  if (pc.device_class == gpu::DeviceClass::AppleTile) {  // which holds each dispatch to a time: those of what is painted, too
+    for (const auto& [pass, ps] : {std::pair{&place, "place ps"}, {&merge, "merge ps"}, {&gather, "gather ps"}})
+      pass->cut = CutAxis{"slabs", 1, std::nullopt}, pass->cost = Cost{Cost::Fs::fs(500'000), {}, {{ps, Cost::Fs::fs(1'000)}}, most_slabs(pc.device_class)};
+    fitted.cut = CutAxis{"fit groups", 1, std::nullopt}, fitted.cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"fit ps", Cost::Fs::fs(1'000)}}};
+    if (lit(n)) std::ranges::find(fitted.uses, SlotRef::own(Fit), &UseTemplate::slot)->stages = cs;
+  }
   f.passes = {std::move(addresses),
               {"initialize", gpu::PassKind::Copy, 0, Axis::None, {{own(Initial), Read, copy}, {own(Work), Write, copy}}, {}, {}},
               {"initialize counts", gpu::PassKind::Copy, 0, Axis::None, {{own(Initial), Read, copy}, {own(Reported), Write, copy}}, {}, {}},
@@ -955,6 +978,8 @@ void record(RecordContext& c, const Impl& im) {
     }
     return row.address;
   };
+  // Of a painted surface's passes, which a Mac cuts by slabs.
+  const auto mine = [&](U slab) { return !c.tmpl.cut || (slab >= c.chunk.begin && slab < c.chunk.end); };
   if (at == Handles) {
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return;  // the recording has stopped
@@ -1029,6 +1054,7 @@ void record(RecordContext& c, const Impl& im) {
       const std::int64_t of = im.package->find(d.shaders().package().shaders()[d.codes()[k]]);
       if (of < 0 || im.place[std::size_t(of)] < 0) continue;
       for (U slab = l.codes[k].slabs; slab < (k + 1 < l.codes.size() ? l.codes[k + 1].slabs : l.slab_count); ++slab) {
+        if (!mine(slab)) continue;
         const Bytes record = slab * sizeof(Slab), runs = work + l.runs + (l.codes[k].runs + ((slab - l.codes[k].slabs) << l.codes[k].shift)) * sizeof(Run);
         if (at == Merge) {
           push.slab = slabs + record, push.runs = runs;
@@ -1081,11 +1107,13 @@ void record(RecordContext& c, const Impl& im) {
       push.changes = row.address;
     }
     if (at == Fitted) {
-      e->dispatchIndirect(c.pipelines[CsFitted], &push, sizeof push, c.uses[1][0], 0);
+      if (c.tmpl.cut) push.from = U(c.chunk.begin), e->dispatch(c.pipelines[CsFitted], &push, sizeof push, U(c.chunk.end - c.chunk.begin));
+      else e->dispatchIndirect(c.pipelines[CsFitted], &push, sizeof push, c.uses[1][0], 0);
     } else {
       const Bytes slabs = e->address(c.uses[1][0]);
       for (std::size_t k = 0; k < l.codes.size(); ++k)
         for (U slab = l.codes[k].slabs; (l.codes[k].reads & kPainted) && slab < (k + 1 < l.codes.size() ? l.codes[k + 1].slabs : l.slab_count); ++slab) {
+          if (!mine(slab)) continue;
           push.slab = slabs + slab * sizeof(Slab), push.runs = work + l.runs + (l.codes[k].runs + ((slab - l.codes[k].slabs) << l.codes[k].shift)) * sizeof(Run);
           e->dispatchIndirect(c.pipelines[CsGather], &push, sizeof push, c.uses[1][0], slab * sizeof(Slab));
         }

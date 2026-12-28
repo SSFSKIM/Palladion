@@ -55,6 +55,7 @@ SCENES = {
     "water": (OWN, ["water"], 24, 12),  # a sea, and a film's blur
     "cut": (OWN, ["cut"], 24, 12),  # cut bodies, and lamps with shadows
     "desk": (OWN, ["desk"], 24, 12),  # solids that stand on something, their shadows and the light from all round at their feet
+    "looks": (OWN, ["looks"], 24, 12),  # shaders of the author's own on solids and copies, in marks, inside a log and in the space
     # One kind of thing in the space and nothing else, before a plain background.
     **{name: (OWN, [name], 24, 12) for name in ("lone_lines", "lone_words", "lone_cloud", "lone_surface", "lone_water", "lone_points")},
 }

@@ -1,9 +1,9 @@
 // Every pipeline that the frame loop can make on this machine's GPU, each once, and all that it refuses by name, with why: the
 // limit of the device that each broke. A frame loop whose set has one refused draws nothing, so one such kernel stops every
 // picture on the machine, and a gate's other jobs then say so a job at a time (ci/jobs.d/c4.toml, `pipelines`).
-//   pld-source-pipelines [THREADS]
-// Not here: a scene's own shaders, and the kernels generated of its formulas and tables, which come with the scene
-// (tests/landing/first.py draws some).
+//   pld-source-pipelines [THREADS [PACKAGE...]]
+// A scene's own shaders and what reads them come with the scene: of each PACKAGE they are made beside the rest. Not here: the kernels
+// generated of formulas and tables (tests/landing/first.py draws some).
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -23,14 +24,16 @@
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
+#include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/scene/frame_program.h"
 
 namespace {
 using namespace palladion;
 using Snapshot = std::shared_ptr<const graph::RegistrySnapshot>;
 
 // Those that a daemon makes for the scenes there are (cpp/daemon/jobs/src/loop_request.cpp, drawing_of).
-std::vector<Snapshot> registries(const gpu::Device& device) {
+std::vector<Snapshot> registries(const gpu::Device& device, std::span<char* const> packages) {
   namespace source = render::source;
   const bool vulkan = device.deviceClass() == gpu::DeviceClass::VulkanCore;
   std::vector<Snapshot> out;
@@ -51,6 +54,12 @@ std::vector<Snapshot> registries(const gpu::Device& device) {
       if (vulkan) add(source::add_kept_layers(*base));
       const Snapshot world = add(source::add_world(*base)), planes = add(source::add_planes(*world));
       add(source::add_two_views(*world)), add(source::add_two_views(*planes));
+      for (const char* file : packages) {
+        ir::Diagnostics d;
+        const auto scene = scene::OpenedScene::open_file(file, d);
+        if (!scene) throw std::runtime_error(std::string(file) + " is no package");
+        if (const auto shaders = source::brought_by(scene).shaders) add(source::add_shaders(*base, shaders));
+      }
     }
   return out;
 }
@@ -77,7 +86,7 @@ int run(int argc, char** argv) {
     for (const auto& d : e.pipelines)
       if (std::ranges::none_of(all, [&](const Asked& a) { return *a.desc == d; })) all.push_back({item, &d, of});
   };
-  const auto held = registries(*device);  // so that no item's address is another's
+  const auto held = registries(*device, {argv + std::min(argc, 2), argv + argc});  // so that no item's address is another's
   for (const Snapshot& r : held) {
     for (const auto& i : r->implementations())
       if (i->runs_on(device->deviceClass()) && std::ranges::all_of(i->needs, [&](const auto& n) { return n.holds(device->facts()); }))

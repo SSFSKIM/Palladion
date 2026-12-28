@@ -39,6 +39,7 @@ struct Gather {
     [MayBeNull] uint* changes;       // ShareChanges, of a blurred frame, else 0
     [MayBeNull] Earlier* earlier;        // the places that the view's other steps have made, where they are shared
     [MayBeNull] SurfaceCamera* middle;   // where a frame's marks are lit at the middle of its shutter
+    uint from, pad;                      // of a part of csFitted: its first group. A Mac's are such parts, of one row each
 };
 [[vk::push_constant]] ConstantBuffer<Gather> g;
 
@@ -105,9 +106,15 @@ void csGather(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     if ((place & 4095u) == 0u) g.fit->y.add(1u);  // 64 groups to a row
 }
 
+uint firstGroup() {
+    __target_switch {
+    case metal: return g.from;
+    default: return 0u;
+    }
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFitted(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
-    const uint n = 64u * (group.x + 64u * group.y) + i;
+    const uint n = 64u * (firstGroup() + group.x + 64u * group.y) + i;
     if (n < g.fit->runs.load()) gathered<true>(g.points + g.fits[n]);
 }
