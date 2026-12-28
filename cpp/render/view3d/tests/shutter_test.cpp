@@ -519,13 +519,14 @@ TEST(Shutter, ACardInTheCamerasPlaneLeavesTheOthersInOrder) {
 // Light on a card is asked for once in the shutter, and not at each of its moments, where the card, the lamps and all that may stand between the two rest,
 // wherever the camera goes; and as many tiles then as its picture has, not as the frame has.
 TEST(Shutter, LightThatRestsIsAskedOnce) {
-  struct Case { const char* what; U moments; float card = 0, lamp = 0, power = 0; bool caster = false; float x = 0, z = 0; };
+  struct Case { const char* what; U moments; float card = 0, lamp = 0, power = 0; bool caster = false; float x = 0, z = 0, goes = 0, eye = .2f; };
   for (const Case& c : {Case{"the camera alone", 1}, Case{"the card", 8, .5f}, Case{"the lamp", 8, 0, .5f}, Case{"a lamp that comes on", 8, 0, 0, 1}, Case{"a lamp that grows a little brighter", 1, 0, 0, .02f},
-                        Case{"what stands between the two", 8, 0, 0, 0, true, 0, 4}, Case{"what stands beside them", 1, 0, 0, 0, true, 9, 4}, Case{"what stands behind the card", 1, 0, 0, 0, true, 0, -4}}) {
+                        Case{"what stands between the two", 8, 0, 0, 0, true, 0, 4}, Case{"what stands beside them", 1, 0, 0, 0, true, 9, 4}, Case{"what stands behind the card", 1, 0, 0, 0, true, 0, -4},
+                        Case{"what is between the two at the shutter's start alone, before the first moment that is known", 8, 0, 0, 0, true, 1.7f, 4, 1.2f}, Case{"a camera that goes by fast", 8, 0, 0, 0, false, 0, 0, 0, 22}}) {
     scene::DescriptionBuilder b;
     scene::View v;
     v.frame_size = {960, 540};
-    for (const float x : {0.f, .2f}) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, -14, 1}, schema::Projection::Perspective, .8f, 1, .1f, 100});
+    for (const float x : {-.5f * c.eye, .5f * c.eye}) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, -14, 1}, schema::Projection::Perspective, .8f, 1, .1f, 100});
     b.view(v);
     scene::Lamp lamp;
     lamp.kind = schema::LightKind::Rectangle, lamp.width = lamp.height = 1;
@@ -543,7 +544,7 @@ TEST(Shutter, LightThatRestsIsAskedOnce) {
     if (c.caster) {
       scene::Draw3 cube;
       cube.mesh = meshes.cube, cube.material = {{1, 1, 1, 1}, 0, .5f, {}}, cube.domain = schema::RadiometricDomain::SceneReferred, cube.casts_shadows = true;
-      for (const float y : {0.f, .2f}) cube.model.push_back(scene::Mat4{.3f, 0, 0, 0, 0, .3f, 0, 0, 0, 0, .3f, 0, c.x, y, c.z, 1});
+      for (const float k : {0.f, 1.f}) cube.model.push_back(scene::Mat4{.3f, 0, 0, 0, 0, .3f, 0, 0, 0, 0, .3f, 0, c.x + k * c.goes, .2f * k, c.z, 1});
       b.draw3(cube);
     }
     const auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
@@ -554,7 +555,7 @@ TEST(Shutter, LightThatRestsIsAskedOnce) {
     const auto& s = cards->swept[0];
     EXPECT_EQ(s.moments, c.moments) << c.what;
     EXPECT_EQ(cards->thens.size(), s.moments) << c.what;
-    EXPECT_LT(s.across() * s.down(), 960u * 540 / 64 / 4) << c.what;
+    if (c.eye < 1) EXPECT_LT(s.across() * s.down(), 960u * 540 / 64 / 4) << c.what;
   }
 }
 
