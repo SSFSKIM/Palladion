@@ -839,7 +839,7 @@ struct CardLayer {
   bool operator==(const CardLayer&) const = default;
 };
 
-/// An in-world card (InWorldCard), or a layer on a plane, whose content is taken at one instant, the middle of the shutter.
+/// An in-world card (InWorldCard), or a layer on a plane, whose content is taken at one instant: a card's at the shutter's opening.
 struct Card {
   /// Per shutter step, from the content's (x, y, 0, 1) to the scene. Of a layer the last row need not be 0, 0, 0, 1: a place
   /// where it gives nothing above 0 isn't shown. No such map takes the content to a line or a point; seen by the camera it

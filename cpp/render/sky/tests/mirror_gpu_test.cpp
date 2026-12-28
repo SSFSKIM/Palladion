@@ -379,8 +379,62 @@ TEST(MirrorGpu, TheSameBytesWhoeverDraws) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// A card that throws a shadow stands among what the lamps' rays ask, and those of mirrored light go past it: it is in no mirror yet, nor takes it
-// anything from what is there.
+// The floor before a mirror that stands across the view: its nearest strip is in the picture itself, and all beyond that, under and behind the camera, in the
+// mirror alone. A card's shadow lies across the border of the two, and is there on both sides what a mesh's in its place is, by few lamps or many.
+TEST(MirrorGpu, ACardsShadowLiesOnWhatAMirrorShows) {
+  PLD_MIRROR_OPEN(dev);
+  enum Caster { None, Card, Mesh };
+  const auto of = [&](Caster caster, bool many) {
+    Room room;
+    room.block({0, Room::kFloor - .5, 5}, {6, .5, 6}, {.7, .7, .7}, 0, 1), room.block({0, 1, 2.9}, {3, 2, .1}, {1, 1, 1}, 1, .02);
+    constexpr double kUp = 1.2;  // the lamp, over the horizon, behind the camera
+    const std::vector<double> turn{-std::sin(kUp / 2), 0, 0, std::cos(kUp / 2)};
+    const auto sun = room.light();
+    room.base(sun, P::Illuminance, constant({3})), room.base(sun, P::Rotation, constant(turn));
+    for (int k = 0; many && k < 11; ++k) {
+      const auto n = room.light();
+      room.base(n, P::Illuminance, constant({.01})), room.base(n, P::Rotation, constant({-std::sin(.3 + .02 * k), 0, 0, std::cos(.3 + .02 * k)}));
+    }
+    const V at{0, Room::kFloor + 7 * std::sin(kUp), 4.1 + 7 * std::cos(kUp)}, half{.6, .9 * std::sin(kUp), 1};
+    std::uint32_t n = 0;
+    if (caster == Card) {
+      n = room.path(0, eval::test::unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
+      room.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      room.base(n, P::FillOpacity, constant({1})), room.base(n, P::StrokeOpacity, constant({0}));
+      room.base(n, P::Translation, constant({at[0], at[1], at[2]})), room.base(n, P::Scale, constant({half[0], half[1], half[2]}));
+    } else if (caster == Mesh) {
+      n = room.thing(eval::test::mesh_data({-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, {0, 1, 2, 0, 2, 3}), at, half, {.4, .4, .4}, 0, 1, {}, 0);
+    }
+    if (caster) room.base(n, P::Rotation, constant(turn));
+    Picture out;
+    FramesAsk ask{.width = kWide, .height = kHigh, .deliver = [&](std::uint32_t, std::span<const std::uint8_t> b) { out.assign(b.begin(), b.end()); }, .pictures = true};
+    const auto scene = room.open();
+    if (scene) EXPECT_EQ(make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask).failure, "");
+    if (const char* keep = std::getenv("PLD_KEEP"))
+      if (std::FILE* f = std::fopen((std::string(keep) + "/mirrored-" + std::to_string(caster) + (many ? "-many" : "") + ".rgba").c_str(), "wb")) std::fwrite(out.data(), 1, out.size(), f), std::fclose(f);
+    return out;
+  };
+  for (const bool many : {false, true}) {
+    const Picture bare = of(None, many), card = of(Card, many), mesh = of(Mesh, many);
+    ASSERT_EQ(bare.size(), std::size_t(kWide) * kHigh * 4);
+    ASSERT_TRUE(card.size() == bare.size() && mesh.size() == bare.size());
+    // Rows of the mirror: 3.4 to 3.5 m along the floor, which the picture has, and 4 to 4.8 m, which it doesn't.
+    for (const auto& [name, from, to] : {std::tuple{"in the picture too", 153u, 155u}, {"in the mirror alone", 136u, 143u}}) {
+      const auto apart = [&](const Picture& a, const Picture& b) {
+        double sum = 0;
+        for (std::uint32_t y = from; y < to; ++y)
+          for (std::uint32_t x = kWide / 2 - 20; x < kWide / 2 + 20; ++x) sum += std::abs(int(a[4 * (y * kWide + x) + 1]) - int(b[4 * (y * kWide + x) + 1]));
+        return sum / (40. * (to - from));
+      };
+      std::printf("[mirror] a card's shadow %s, %s: %.2f codes from a mesh's, which is %.2f\n", name, many ? "of many lamps" : "of one lamp", apart(card, mesh), apart(bare, mesh));
+      EXPECT_GT(apart(bare, mesh), 20) << name;
+      EXPECT_LT(apart(card, mesh), .2 * apart(bare, mesh)) << name;  // the mesh keeps a little of the sky off as well, which a card doesn't yet
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The card itself is in no mirror yet, nor takes it anything from what is there.
 TEST(MirrorGpu, ACardThatThrowsAShadowIsInNoMirror) {
   PLD_MIRROR_OPEN(dev);
   const auto of = [&](S::CardShadow word) {

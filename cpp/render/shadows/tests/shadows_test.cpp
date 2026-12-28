@@ -23,6 +23,14 @@ TEST(Shadows, OnlyAFrameWithALampAndASurfaceThatCastHasAny) {
   auto ink = box(thing);
   ink.domain = schema::RadiometricDomain::DisplayReferred;
   EXPECT_FALSE(casts(*above({ink}, {sun({0, 0, 1}, .01f)})));
+  // A drawing on an unseen sheet is enough, with no solid anywhere.
+  auto sheet = box(thing);
+  sheet.mesh = scene::unit_sheet(), sheet.translucent = sheet.unseen = true;
+  const auto drawn = above({sheet}, {sun({0, 0, 1}, .01f)});
+  EXPECT_TRUE(casts(*drawn));
+  const auto of_it = scenes_of(drawn, 1, {});
+  ASSERT_EQ(of_it.size(), 1u);
+  EXPECT_TRUE(of_it[0].translucent && !of_it[0].opaque);
 
   const auto d = above({box(thing)}, {still, sun({0, 0, 1}, .01f), panel(2, 1, 1), still, panel(3, 1, 1), sun({1, 0, 1}, .01f)});
   EXPECT_EQ(casting_lamps(*d->scene3), (std::vector<U>{1, 2, 4, 5}));

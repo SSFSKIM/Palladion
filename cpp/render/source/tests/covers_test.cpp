@@ -62,12 +62,13 @@ std::shared_ptr<const scene::FrameDescription> frame(const Of& o) {
   if (!o.lamps_of.empty()) b.draw_lamps({{0, 1}, {1, 0}}, o.lamps_of);
   return b.finish();
 }
-PlacedViews placed(const Of& o, bool boxes = true) {
+using Box = std::array<double, 4>;
+PlacedViews placed(const Of& o, bool boxes = true, const Box& box = {1, 2, 3, 2.5}, U width = kWide, U height = kHigh) {
   static MeshSpreads meshes;
   static const regions::ResourceFn none = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
   OnSurfaces on{none, meshes, {}};
-  if (boxes) on.box = [](const scene::PictureContent&) { return std::optional(std::array{1., 2., 3., 2.5}); };
-  return place_views(frame(o), kWide, kHigh, on);
+  if (boxes) on.box = [&](const scene::PictureContent&) { return std::optional(box); };
+  return place_views(frame(o), width, height, on);
 }
 
 TEST(Covers, AFrameIsAsItWasWithoutACardWhoseShadowFallsOnSomething) {
@@ -81,17 +82,19 @@ TEST(Covers, AFrameIsAsItWasWithoutACardWhoseShadowFallsOnSomething) {
   EXPECT_TRUE(same({.cards = {card(true)}, .casts = false}));
   EXPECT_TRUE(same({.cards = {card(true, 0, Domain::DisplayReferred)}, .floor = false}));
   EXPECT_TRUE(same({.cards = {card(true)}}, false));
+  EXPECT_TRUE(same({.cards = {card(true)}, .lamps_of = {0, 2}}));  // in no lamp's way, by its row
+  EXPECT_FALSE(same({.cards = {card(true)}, .lamps_of = {0, 1}}));
   EXPECT_FALSE(same({.cards = {card(true)}, .floor = false}));  // on another card, or none
   EXPECT_FALSE(same({.cards = {card(true, 0, Domain::DisplayReferred)}}));
 }
 
 TEST(Covers, ACardIsASheetThatNoViewShows) {
-  const Of o{.cards = {card(true), card(false), card(true, 4)}, .ball = true, .lamps_of = {0, 1, 0, 2}};
+  const Of o{.cards = {card(true), card(false), card(true, 4)}, .ball = true, .lamps_of = {0, 1, 0, 0}};
   const auto got = placed(o);
   const scene::FrameDescription& d = *got.frame;
   EXPECT_NE(d.digest, frame(o)->digest);
   ASSERT_EQ(d.scene3->draw_count, 3u);
-  EXPECT_EQ(d.scene3->lamps_of, (std::vector<std::uint16_t>{0, 1, 2, 1, 0, 2}));
+  EXPECT_EQ(d.scene3->lamps_of, (std::vector<std::uint16_t>{0, 1, 0, 1, 0, 0}));
   EXPECT_EQ(d.scene3->lamps[0].stands_in, (std::vector<U>{2}));
   ASSERT_EQ(d.covers.size(), got.covers.size());
   for (U k = 1; k < 3; ++k) {
@@ -141,6 +144,27 @@ TEST(Covers, CardsWithOneDrawingShareItsMap) {
   const auto got = placed({.cards = {card(true), card(true, .01f), card(true, 0, Domain::DisplayReferred)}});
   EXPECT_EQ(got.covers.size(), 1u);
   EXPECT_EQ(got.frame->scene3->draw_count, 4u);
+}
+// Which has as many pixels as it was asked for: here the drawing with its clear pixels is as large to a float's last bit at two sizes.
+TEST(Covers, OneDrawingAtTwoSizesHasTwoMaps) {
+  const double wide = 2 * 145. / 129, high = 140.3 / 256;
+  const auto got = placed({.cards = {card(true, 1), card(true, -900)}}, true, {1, 2, 1 + wide, 2 + high});
+  ASSERT_EQ(got.covers.size(), 2u);
+  EXPECT_EQ(got.covers[0].seen->digest, got.covers[1].seen->digest);
+  EXPECT_EQ((std::array{got.covers[0].width, got.covers[1].width}), (std::array{580u, 516u}));
+  EXPECT_NE(got.frame->scene3->draw(1).maps[0].image, got.frame->scene3->draw(2).maps[0].image);
+}
+TEST(Covers, NoMapIsLargerThanATexture) {
+  bool full = false;
+  for (int k = 10; k < 40; ++k) {
+    const double wide = k / 10.;
+    Of near{.cards = {card(true)}, .eye = .001f};
+    near.cards[0].plane[0][12] = float(-1 - .5 * wide), near.cards[0].plane[0][13] = -2.05f;
+    const U across = placed(near, true, {1, 2, 1 + wide, 2.1}, 8192, 4608).covers.at(0).width;
+    EXPECT_LE(across, 16384u) << wide;
+    full = full || across == 16384;
+  }
+  EXPECT_TRUE(full);
 }
 
 }  // namespace

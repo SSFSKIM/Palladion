@@ -671,6 +671,17 @@ TEST_P(Drawings, ThrowTheShadowOfAMeshInTheirPlace) {
   EXPECT_GT(none.mean, 4 * f.mean) << "no shadow falls there to speak of";
   EXPECT_TRUE(tk::noErrors(*dev));
 }
+// Whoever draws what is flat: "tier0" has no picture of a card, and a map of its cover as well.
+TEST_F(Sheets, ThrowTheirShadowUnderTheOldPresetToo) {
+  Shot s;
+  const auto of = [&](Drawn::As as) { return s.drawn.as = as, draw(s, Room::Mesh, false, "tier0-" + std::to_string(as)); };
+  const auto bare = of(Drawn::Nothing), card = of(Drawn::Lit), mesh = of(Drawn::Mesh);
+  const Apart off = apart(card, mesh), none = apart(bare, mesh);
+  std::printf("[sheets] drawn by tier0: %.3f codes in the mean, and %.3f without its shadow\n", off.mean, none.mean);
+  EXPECT_LE(off.mean, .15);
+  EXPECT_GT(none.mean, .6);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
 INSTANTIATE_TEST_SUITE_P(Shots, Drawings, testing::ValuesIn(falls()), [](const auto& i) { return i.param.name; });
 TEST_F(Sheets, ThrowAShadowAsTheirAuthorSays) {
   for (const Room::Sheet on : {Room::Mesh, Room::Card}) {

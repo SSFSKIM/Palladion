@@ -519,9 +519,10 @@ TEST(Shutter, ACardInTheCamerasPlaneLeavesTheOthersInOrder) {
 // Light on a card is asked for once in the shutter, and not at each of its moments, where the card, the lamps and all that may stand between the two rest,
 // wherever the camera goes; and as many tiles then as its picture has, not as the frame has.
 TEST(Shutter, LightThatRestsIsAskedOnce) {
-  struct Case { const char* what; U moments; float card = 0, lamp = 0, power = 0; bool caster = false; float x = 0, z = 0; };
+  struct Case { const char* what; U moments; float card = 0, lamp = 0, power = 0; bool caster = false; float x = 0, z = 0; float drawn = -1; };
   for (const Case& c : {Case{"the camera alone", 1}, Case{"the card", 8, .5f}, Case{"the lamp", 8, 0, .5f}, Case{"a lamp that comes on", 8, 0, 0, 1}, Case{"a lamp that grows a little brighter", 1, 0, 0, .02f},
-                        Case{"what stands between the two", 8, 0, 0, 0, true, 0, 4}, Case{"what stands beside them", 1, 0, 0, 0, true, 9, 4}, Case{"what stands behind the card", 1, 0, 0, 0, true, 0, -4}}) {
+                        Case{"what stands between the two", 8, 0, 0, 0, true, 0, 4}, Case{"what stands beside them", 1, 0, 0, 0, true, 9, 4}, Case{"what stands behind the card", 1, 0, 0, 0, true, 0, -4},
+                        Case{"a drawing that throws its shadow there", 8, 0, 0, 0, false, 0, 4, .2f}, Case{"one that rests", 1, 0, 0, 0, false, 0, 4, 0}}) {
     scene::DescriptionBuilder b;
     scene::View v;
     v.frame_size = {960, 540};
@@ -545,6 +546,13 @@ TEST(Shutter, LightThatRestsIsAskedOnce) {
       cube.mesh = meshes.cube, cube.material = {{1, 1, 1, 1}, 0, .5f, {}}, cube.domain = schema::RadiometricDomain::SceneReferred, cube.casts_shadows = true;
       for (const float y : {0.f, .2f}) cube.model.push_back(scene::Mat4{.3f, 0, 0, 0, 0, .3f, 0, 0, 0, 0, .3f, 0, c.x, y, c.z, 1});
       b.draw3(cube);
+    }
+    if (c.drawn >= 0) {  // as render/source's place_covers has it
+      scene::Draw3 sheet;
+      sheet.mesh = scene::unit_sheet(), sheet.domain = schema::RadiometricDomain::SceneReferred;
+      sheet.translucent = sheet.double_sided = sheet.casts_shadows = sheet.unseen = true;
+      for (const float y : {0.f, c.drawn}) sheet.model.push_back(scene::Mat4{.6f, 0, 0, 0, 0, .6f, 0, 0, 0, 0, .6f, 0, c.x - .3f, y - .3f, c.z, 1});
+      b.draw3(sheet);
     }
     const auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
     TestStore store(*device);

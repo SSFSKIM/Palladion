@@ -195,13 +195,16 @@ void place_covers(PlacedViews& out, std::uint32_t width, std::uint32_t height, c
   const auto lit = [](const scene::Card& c) { return c.domain == schema::RadiometricDomain::SceneReferred; };
   if (std::ranges::none_of(s.lamps, &scene::Lamp::casts_shadows) || (std::ranges::none_of(s.runs, [](const auto& p) { return p.run->lit; }) && std::ranges::none_of(s.cards, lit))) return;
   const scene::CameraStep& eye = own->view->steps[own->view->steps.size() / 2];
-  constexpr std::uint32_t kMargin = 2;  // clear pixels round the drawing
+  constexpr std::uint32_t kMargin = 2, kMost = 16384;  // clear pixels round the drawing; and of a texture
+  std::uint64_t casting = 0;
+  for (std::size_t l = 0; l < std::min(s.lamps.size(), ir::kMostLampBits); ++l) casting |= std::uint64_t(s.lamps[l].casts_shadows) << l;
   scene::BlockArray<scene::Draw3> sheets;
   std::vector<std::uint32_t> of;  // the card of each
   auto frame = std::make_shared<scene::FrameDescription>(*own);
   for (std::uint32_t k = 0; k < s.cards.size(); ++k) {
     const scene::Card& card = s.cards[k];
     if (!card.casts_shadows || card.layer || card.content->draws.empty() || card.plane.empty()) continue;
+    if (!s.lamps_of.empty() && !(s.lamps_at(s.draw_count + k).casts & casting)) continue;
     const auto box = on.box({card.content->draws, card.content->groups, card.content->hash});
     if (!box) continue;
     const double w = (*box)[2] - (*box)[0], h = (*box)[3] - (*box)[1], longer = std::max(w, h);
@@ -215,8 +218,9 @@ void place_covers(PlacedViews& out, std::uint32_t width, std::uint32_t height, c
                                                                                       : 2 * std::tan(double(eye.vertical_fov) / 2) * std::max({distance_to(eye.view_from_world, there, *box), double(eye.near), 1e-6}));
     double unit = std::exp2(std::ceil(2 * std::log2(2 * metres * a_metre) - 1e-3) / 2);
     unit = std::max(std::min({unit, 2. * width / w, 2. * height / h}), 512 / longer);
-    unit = std::min(unit, (16384. - 2 * kMargin) / longer);
-    const std::uint32_t across = std::uint32_t(std::ceil(w * unit)) + 2 * kMargin, down = std::uint32_t(std::ceil(h * unit)) + 2 * kMargin;
+    unit = std::min(unit, (kMost - 2. * kMargin) / longer);
+    const auto pixels = [&](double side) { return std::min(std::uint32_t(std::ceil(side * unit)) + 2 * kMargin, kMost); };  // where rounding goes past
+    const std::uint32_t across = pixels(w), down = pixels(h);
     const double wide = across / unit, high = down / unit, x0 = .5 * ((*box)[0] + (*box)[2] - wide), y0 = .5 * ((*box)[1] + (*box)[3] - high);
 
     scene::DescriptionBuilder b;
@@ -227,8 +231,10 @@ void place_covers(PlacedViews& out, std::uint32_t width, std::uint32_t height, c
     b.pin(own);  // its outlines may lie in what that holds
     auto use = std::make_shared<scene::ViewUse>();
     use->frame = b.finish(), use->size = {float(wide), float(high)}, use->width = across, use->height = down;
-    if (std::ranges::find(frame->covers, use->frame->digest, &scene::ViewMap::image) == frame->covers.end()) {
-      frame->covers.push_back({use->frame->digest, false, across, down, use});
+    // One picture can be asked for at two sizes: a map is named by both.
+    const ir::Hash name = scene::Encoder("palladion.source.cover.v1").hash(use->frame->digest).u32(across).u32(down).done();
+    if (std::ranges::find(frame->covers, name, &scene::ViewMap::image) == frame->covers.end()) {
+      frame->covers.push_back({name, false, across, down, use});
       out.covers.push_back({use->frame, across, down});
     }
 
@@ -245,7 +251,7 @@ void place_covers(PlacedViews& out, std::uint32_t width, std::uint32_t height, c
     }
     d.pivot = {float(-x0 / wide), float(-y0 / high), 0};
     d.material.base_color = {1, 1, 1, 1};
-    d.maps = {{.kind = schema::SurfaceMapKind::Color, .image = use->frame->digest, .to_image = {1, 0, 0, 1, 0, 0}, .alpha = true, .view = use}};
+    d.maps = {{.kind = schema::SurfaceMapKind::Color, .image = name, .to_image = {1, 0, 0, 1, 0, 0}, .alpha = true, .view = use}};
     d.translucent = d.double_sided = d.casts_shadows = d.unseen = true;
     d.domain = schema::RadiometricDomain::SceneReferred;
     d.entity = card.entity;

@@ -445,7 +445,7 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
   const auto ink = [&](const schema::Node& of) {
     const schema::Node* n = &of;
     while (n->domain() == schema::RadiometricDomain::Inherit && n->parent() >= 0) n = nodes->Get(std::uint32_t(n->parent()));
-    return n->domain() == schema::RadiometricDomain::DisplayReferred;
+    return n->domain() == schema::RadiometricDomain::DisplayReferred || (n->domain() == schema::RadiometricDomain::Inherit && !of.kind_as_Surface());  // a card that nobody says it of is ink
   };
   bool surface = false, caster = false;
   for (std::uint32_t i = 0; nodes && i < nodes->size() && !(surface && caster); ++i)

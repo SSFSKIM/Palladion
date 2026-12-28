@@ -940,7 +940,22 @@ TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
   EXPECT_EQ(the_loops_alone(facts([](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->kind.AsSurface()->casts_shadows = false; }), device(true)), "");
   EXPECT_EQ(the_loops_alone(facts([](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->domain = S::RadiometricDomain::DisplayReferred; }), device(true)), "");
   EXPECT_EQ(the_loops_alone(facts([](et::Package& p, S::LightT&) { p.pkg->composition->nodes[0]->domain = S::RadiometricDomain::DisplayReferred; }), device(true)), "");
+  // A card is ink where nobody says otherwise, and throws a shadow by its light or its author's word.
+  const auto cards = [&](std::vector<std::pair<S::RadiometricDomain, S::CardShadow>> of) {
+    return the_loops_alone(facts([&](et::Package& p, S::LightT&) {
+      for (const auto& [domain, word] : of) {
+        auto& n = *p.pkg->composition->nodes[p.path(0, et::unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld)];
+        n.domain = domain, n.card_shadow = word;
+      }
+    }, false), device(true));
+  };
+  using enum S::RadiometricDomain;
+  EXPECT_EQ(cards({{Inherit, S::CardShadow::ByLight}, {Inherit, S::CardShadow::Throws}}), "");
+  EXPECT_EQ(cards({{SceneReferred, S::CardShadow::None}, {Inherit, S::CardShadow::ByLight}}), "");
   EXPECT_EQ(asked, 2);
+  EXPECT_NE(cards({{SceneReferred, S::CardShadow::ByLight}}), "");
+  EXPECT_NE(cards({{SceneReferred, S::CardShadow::None}, {Inherit, S::CardShadow::Throws}}), "");
+  asked = 2;
   const auto wide = [](et::Package&, S::LightT& l) { l.casts_shadows = false, l.angular_size = .1; };
   EXPECT_NE(the_loops_alone(facts(wide), device(true)).find("a sun of a stated width"), std::string::npos);
   // Light from all round, whether the lamp beside it casts or not.

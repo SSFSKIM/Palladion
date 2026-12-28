@@ -46,7 +46,6 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
         ++out.images;
         images.hash(m.image).u32(U(m.kind)).raw(m.to_image.data(), sizeof m.to_image).u32(U(m.wrap_u)).u32(U(m.wrap_v));
         images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1).f32(d.shape ? d.shape->uv_area : 0);
-        if (m.view) images.u32(m.view->width).u32(m.view->height);  // of an unseen draw's: a reader of its map has no other word of how fine that is
       }
     const U word = !open(d) ? 0 : out.images > first ? kImaged | first : d.translucent ? takes(d.material.base_color[3]) : kAll;
     if (!open(d) || d.cut_by.empty()) return out.words.push_back(word);

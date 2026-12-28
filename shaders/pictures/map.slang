@@ -1,6 +1,7 @@
 // engine.map (cpp/render/pictures/include/palladion/render/pictures/map.h): a finished picture as a texture with every
 // smaller copy of it. csLay writes the texture itself; csHalve makes one copy from the one before, into bytes, which a copy
 // pass puts into the texture. csCover writes the texture of engine.map.cover: a drawing by itself, with what it covers.
+import palladion.gpu.push;
 #include "../regions/overlay_record.slang"
 #include "../tier1/half16.slang"
 
@@ -14,7 +15,7 @@ struct MapPush {
     uint fromWidth;
     uint fromHeight;
     uint2* texels;  // of csHalve: the copy, row after row, four halves each; of csCover: motion.overlay's pixels
-    uint4* tiles;   // and its tiles, null where it has none
+    [MayBeNull] uint4* tiles;  // and its tiles, null where it has none
     DescriptorHandle<Texture2D<float4>> from;
     DescriptorHandle<RWTexture2D<float4>> to;
 };

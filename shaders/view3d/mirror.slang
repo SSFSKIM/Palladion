@@ -495,9 +495,11 @@ float lampOpen(Lamp l, uint lamp, uint part, Met m, Scattering s, float matte, i
     if ((table()->has >> 16 + part & 1u) != 0u) {
         RayQuery<RAY_FLAG_NONE> q;
         q.TraceRayInline(nonuniform(table()->veils[part]), RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
-        while (q.Proceed())
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !standsIn(lamp, q.CandidateInstanceID() + q.CandidateGeometryIndex()))
-                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), .01), kTakesAll);
+        while (q.Proceed()) {
+            const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex();
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !standsIn(lamp, draw) && !startsOn(uint64_t(words()), words()[g.frame->takes + draw], q.CandidateObjectToWorld3x4(), m.from))
+                took = min(took + takes(draw, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), .01), kTakesAll);
+        }
         if (took >= kTakesAll) return 0.0;
     }
 #endif

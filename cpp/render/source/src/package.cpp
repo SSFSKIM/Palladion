@@ -752,7 +752,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   // The views that it shows, each made as a frame of its own size is; before anything is found by the description.
   OnSurfaces on{resources, *spreads_, [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; }};
-  if (!roots_.samples && !roots_.ids_alone && outlines_ && registry_->kind(shadows::kLampSharesKind) && registry_->kind(pictures::kCoverMap))
+  if (!roots_.sums && !roots_.ids_alone && registry_->kind(shadows::kLampSharesKind) && registry_->kind(pictures::kCoverMap))
     on.box = [&](const scene::PictureContent& c) { return soft_ ? soft_->box(c, resources) : coverage2d::content_box(c, resources); };
   std::vector<std::shared_ptr<loop::Described>> views, covers;
   std::vector<std::uint32_t> maps;  // which of them is on surfaces, by FrameDescription::maps
@@ -870,7 +870,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                            const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
         std::vector<std::array<std::optional<graph::NodeRef>, 2>> by_node;
         for (const shadows::CastScenes& s : add_casters(b)) by_node.push_back({s.opaque, s.translucent});
-        return lit->mirror(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node);
+        return lit->mirror(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node, scenes.empty() ? std::vector<graph::NodeRef>{} : scenes[0].covers);
       };
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
