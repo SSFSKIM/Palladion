@@ -2028,16 +2028,20 @@ struct Seen {
   }
 };
 
-/// `points` of them, evenly over the picture of `eye`; those from `first` on of a sequence that never repeats itself.
-Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uint32_t points, std::uint32_t rays, unsigned threads) {
+struct Receiver {
+  bool any = false;
+  V3 x, n;
+  Matter is;
+  float scale = 1;
+};
+
+/// What comes to each receiver. The caller chooses the points, with the same random stream
+/// as the rays from each so that any draws for a partly open surface count as before.
+template <class Find>
+Seen at_receivers(const Instant& in, float exposure, std::uint32_t first, std::uint32_t points, std::uint32_t rays, unsigned threads, Find find) {
   const Tracer tracer(in);
   const std::size_t L = in.lamps.size(), lights = in.much.size();
-  struct One {
-    bool any = false;
-    V3 x, n;
-    Matter is;
-  };
-  std::vector<One> got(points);
+  std::vector<Receiver> got(points);
   std::vector<float> free(std::size_t(points) * rays);
   std::vector<V3> ways(std::size_t(points) * rays);
   std::vector<V3> sent(std::size_t(points) * lights);
@@ -2045,13 +2049,9 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
   each((points + kBatch - 1) / kBatch, threads, [&](std::size_t batch) {
     for (std::uint32_t i = std::uint32_t(batch) * kBatch; i < std::min(points, (std::uint32_t(batch) + 1) * kBatch); ++i) {
       Random r(first + i);
-      const double fx = (first + i) * .7548776662466927, fy = (first + i) * .5698402909980532;
-      const V3 aside = eye.across * (float(fx - std::floor(fx)) - .5f) + eye.down * (float(fy - std::floor(fy)) - .5f);
-      const V3 way = unit(eye.lens ? eye.ahead + aside : eye.ahead), from = eye.lens ? eye.from : eye.from + aside;
-      const Hit seen = tracer.meet(from, way, Extent::kFar, Tracer::Of::Seen, r);
-      if (!seen.any() || tracer.unlit(seen)) continue;
-      One& p = got[i];
-      p = {true, from + way * seen.t, tracer.normal(seen, way), tracer.matter(seen, way, from + way * seen.t)};
+      Receiver& p = got[i];
+      p = find(tracer, i, r);
+      if (!p.any) continue;
       V3* e = &sent[std::size_t(i) * lights];
       const auto off = [](V3 at) { return 2e-5f + 5e-6f * std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}); };
       const auto evenly_about = [](V3 n, float u, float v) {  // by the cosine
@@ -2177,14 +2177,27 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
   Seen out;
   for (std::uint32_t i = 0; i < points; ++i) {
     if (!got[i].any) continue;
-    out.x.push_back(got[i].x), out.n.push_back(got[i].n), out.matte.push_back(got[i].is.matte), out.mirror.push_back(got[i].is.mirror), out.open.push_back(1), out.toward.push_back(got[i].n), out.exposure.push_back(eye.exposure);
-    const V3 off = got[i].x - eye.from;
-    out.scale.push_back(eye.lens ? std::sqrt(dot(off, off) * dot(eye.down, eye.down)) : std::sqrt(dot(eye.down, eye.down)));
+    out.x.push_back(got[i].x), out.n.push_back(got[i].n), out.matte.push_back(got[i].is.matte), out.mirror.push_back(got[i].is.mirror), out.open.push_back(1), out.toward.push_back(got[i].n), out.exposure.push_back(exposure);
+    out.scale.push_back(got[i].scale);
     out.free.insert(out.free.end(), free.begin() + std::ptrdiff_t(i * rays), free.begin() + std::ptrdiff_t((i + 1) * rays));
     out.ways.insert(out.ways.end(), ways.begin() + std::ptrdiff_t(i * rays), ways.begin() + std::ptrdiff_t((i + 1) * rays));
     out.sent.insert(out.sent.end(), sent.begin() + std::ptrdiff_t(i * lights), sent.begin() + std::ptrdiff_t((i + 1) * lights));
   }
   return out;
+}
+
+/// `points` receivers evenly over the picture of `eye`, from `first` on of a sequence that never repeats itself.
+Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uint32_t points, std::uint32_t rays, unsigned threads) {
+  return at_receivers(in, eye.exposure, first, points, rays, threads, [&](const Tracer& tracer, std::uint32_t i, Random& r) -> Receiver {
+    const double fx = (first + i) * .7548776662466927, fy = (first + i) * .5698402909980532;
+    const V3 aside = eye.across * (float(fx - std::floor(fx)) - .5f) + eye.down * (float(fy - std::floor(fy)) - .5f);
+    const V3 way = unit(eye.lens ? eye.ahead + aside : eye.ahead), from = eye.lens ? eye.from : eye.from + aside;
+    const Hit seen = tracer.meet(from, way, Extent::kFar, Tracer::Of::Seen, r);
+    if (!seen.any() || tracer.unlit(seen)) return {};
+    const V3 x = from + way * seen.t, off = x - eye.from;
+    return {true, x, tracer.normal(seen, way), tracer.matter(seen, way, x),
+            eye.lens ? std::sqrt(dot(off, off) * dot(eye.down, eye.down)) : std::sqrt(dot(eye.down, eye.down))};
+  });
 }
 
 // -- the places -------------------------------------------------------------------------------------------------------------
