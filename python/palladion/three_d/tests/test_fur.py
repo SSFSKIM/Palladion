@@ -69,6 +69,47 @@ def test_colours_and_lengths_come_from_the_skin():
     assert p[:, -1, 2] == pytest.approx(.1 + .1 * p[:, 0, 1], abs=1e-4)
 
 
+def test_a_picture_lies_as_it_does_on_the_skin():
+    stripe = np.zeros((4, 4, 3), np.uint8)
+    stripe[:, :2] = 255
+    said = dict(length=.01, uneven=0, varied=0, messy=0)
+
+    def light(**how):
+        f = P.Fur(floor(uvs=True), 4_000, color=P.ImagePaint(stripe, pixelated=True, **how), **said)
+        p, c = grown(f)[:, 0], column(f, "color").reshape(-1, f.node.strand, 3)[:, 0, 0]
+        return lambda x0, x1, up=0: c[(p[:, up] > x0) & (p[:, up] < x1)].mean()
+
+    once, twice, slid, turned = light(), light(repeat=2), light(offset=(.5, 0)), light(angle=P.PI / 2)
+    assert once(.05, .45) > .95 and once(.55, .95) < .05
+    assert twice(.05, .2) > .95 and twice(.3, .45) < .05 and twice(.55, .7) > .95 and twice(.8, .95) < .05
+    assert slid(.05, .45) < .05 and slid(.55, .95) > .95
+    assert turned(.05, .45, 1) > .95 and turned(.55, .95, 1) < .05
+    soft = P.Fur(floor(uvs=True), 4_000, color=P.ImagePaint(stripe), **said)  # its edges are its own, not those of its other side
+    at, c = grown(soft)[:, 0, 0], column(soft, "color").reshape(-1, soft.node.strand, 3)[:, 0, 0]
+    assert c[at < .1].min() > .99 and c[at > .9].max() < .01
+    for how in (dict(offset=(P.time(), 0)), dict(width=1)):
+        with pytest.raises(DiagnosticError, match="as the scene plays|flat shape"):
+            light(**how)
+
+
+def inwards() -> P.ParametricSurface:
+    return P.ParametricSurface(lambda u, v: (P.expr.cos(u) * P.expr.sin(v), P.expr.sin(u) * P.expr.sin(v), P.expr.cos(v)), u_range=(0, P.TAU), v_range=(0, P.PI), color=P.RED)
+
+
+def test_they_grow_out_of_a_solid_whichever_way_its_triangles_run():
+    for skin in (P.Sphere(radius=1), inwards(), P.Group(inwards(), P.Sphere((4, 0, 0), radius=1).stretch(-1, 0))):
+        f = P.Fur(skin, 2_000, length=.2, messy=0)
+        p, out = grown(f), column(f, "ground").reshape(-1, f.node.strand, 3)[:, 0]
+        middle = np.where(p[:, :1, 0] > 2, 4.0, 0.0) * np.array([1.0, 0, 0])
+        far = np.linalg.norm(p - middle[:, None], axis=2)
+        assert (np.diff(far, axis=1) > 0).all() and (out * (p[:, 0] - middle)).sum(1).min() > 0
+
+
+def test_a_weight_that_undoes_the_way_up_leaves_it():
+    p = grown(P.Fur(floor(), 50, length=.1, messy=0, uneven=0, lean=0, bend=0, points=4, droop=2 / 3))
+    assert np.isfinite(p).all() and np.diff(p[..., 2], axis=1).min() >= 0
+
+
 def test_the_same_seed_is_the_same_coat():
     a, b, c = (grown(P.Fur(floor(), 300, seed=s)) for s in (1, 1, 2))
     assert (a == b).all() and not (a == c).all()

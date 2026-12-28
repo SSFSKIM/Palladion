@@ -126,7 +126,7 @@ def moss():
         faces = faces[:, ::-1]
     stone = P.Mesh(at, faces, color="#6f6a62", roughness=.85)
     grows = lambda q: np.clip((q[:, 2] - .055 + .02 * np.sin(40 * q[:, 0]) * np.cos(33 * q[:, 1])) / .03, 0, 1)
-    green = P.Fur(stone, many=int(E("MANY", "260000")), where=grows, length=.011, radius=.00016, uneven=.5, lean=25 * P.DEGREES, bend=35 * P.DEGREES, messy=1.2, clump=.8, tufts=5000,
+    green = P.Fur(stone, many=int(E("MANY", "260000")), where=grows, length=.011, radius=.00016, uneven=.5, lean=25 * P.DEGREES, bend=35 * P.DEGREES, messy=1, clump=.8, tufts=5000,
                   color="#2f4a12", tip_color="#a4bf3c", varied=.2, points=5, roughness=.5)
     floor = P.Mesh(np.array([[-3, -3, -.01], [3, -3, -.01], [3, 3, -.01], [-3, 3, -.01]]), np.array([[0, 1, 2], [0, 2, 3]]), color="#2b241d", roughness=.9)
     camera = P.Camera(at=(.12, -.55, .26), look_at=(0, 0, .055), fov=30 * P.DEGREES)

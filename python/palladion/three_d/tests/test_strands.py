@@ -120,6 +120,8 @@ def test_a_sheet_is_a_cell_deep_and_a_part_of_it_no_deeper_than_that_part():
     sheet = P.Mesh([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [(0, 1, 2), (0, 2, 3)])
     points = np.array([[(.5, .5, 0), (.5, .5, 1)]], float)
     assert column(P.Strands(points, .001, ground=sheet), "ground")[0] == pytest.approx((0, 0, 1 / 96), rel=.01)
+    turned = P.Mesh([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [(0, 2, 1), (0, 3, 2)])  # what stands on it says which side is its front
+    assert column(P.Strands(points, .001, ground=turned), "ground")[0] == pytest.approx((0, 0, 1 / 96), rel=.01)
     two = P.Group(P.Sphere((0, 0, 0), 1), P.Sphere((3, 0, 0), .25))
     points = np.array([[(3, 0, .25), (3, 0, 1)], [(0, 0, 1), (0, 0, 2)]], float)
     out = column(P.Strands(points, .001, ground=two, shuffled=True), "ground")[::2]
@@ -161,6 +163,8 @@ def test_a_coat_of_another_tool_is_read(tmp_path):
     (dict(color=np.full((5, 3), 255)), "goes from 255 to 255"),
     (dict(color=np.ones((5, 4, 3)), tip_color=P.RED), "the tip has two colours"),
     (dict(tip_color=np.ones((5, 4, 3))), "tip_color=<5 by 4 by 3>"),
+    (dict(color=P.ImagePaint(np.zeros((2, 2, 3), np.uint8)), tip_color=P.RED), "a colour that is ImagePaint"),
+    (dict(tip_color=P.ImagePaint(np.zeros((2, 2, 3), np.uint8))), "a colour that is ImagePaint"),
     (dict(ground=np.zeros((5, 3))), "a length of 0"),
     (dict(ground=np.ones((4, 3))), "ground=<4 by 3>"),
     (dict(ground=P.VGroup()), "it holds no mesh"),
@@ -173,6 +177,13 @@ def test_a_coat_of_another_tool_is_read(tmp_path):
 def test_what_cannot_be_is_refused(said, why):
     with refused(why):
         P.Strands(**{"points": coat(), "radius": .01, **said})
+
+
+def test_a_part_of_each_is_not_drawn():
+    scene = P.Scene()
+    with refused("FadeIn"):
+        scene.play(P.Create(P.Strands(coat(), .01)), run_time=1)
+        scene.to_wire()
 
 
 def test_what_a_surface_alone_has_is_refused():
@@ -206,8 +217,6 @@ def test_their_look_changes(film):  # noqa: F811
     assert got[10, 1:3] == pytest.approx((.3, 1)) and got[15, 1:3] == pytest.approx((.55, .75)) and got[21, 1:3] == pytest.approx((.8, .5))
     assert got[31, 4:7] == pytest.approx(tuple(srgb_to_linear(color(P.BLUE))), abs=1e-6)
     assert got[35, 3] == pytest.approx(.5, abs=.15)
-    with refused("FadeIn"):
-        film.scene.play(P.Create(P.Strands(coat(), .01)), run_time=1)
 
 
 def test_a_value_is_followed_and_a_copy_is_its_own(film):  # noqa: F811

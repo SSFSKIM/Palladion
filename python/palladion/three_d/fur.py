@@ -13,8 +13,10 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping
 from palladion.mobject.values import fold, is_expr
 from palladion.paint.images import ImagePaint
+from palladion.paint.videos import VideoPaint
 from palladion.theme.colors import color as _color
 
+from .images import _place
 from .strands import MOST, Strands, _across, _surfaces
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -92,7 +94,8 @@ class Fur(Strands):
             if droop:
                 way = way + (3 * droop * s) * np.array([0, 0, -1.0])
                 way += normal * np.maximum(.04 * np.linalg.norm(way, axis=1) - (way * normal).sum(1), 0)[:, None]  # not into what it grows on
-                way /= np.linalg.norm(way, axis=1, keepdims=True)
+                long = np.linalg.norm(way, axis=1, keepdims=True)
+                way = np.where(long > 1e-6, way / long.clip(1e-6), normal)  # where the two undo each other
             at[:, i] = at[:, i - 1] + way * step[:, None]
         if clump:
             from scipy.spatial import cKDTree
@@ -126,9 +129,9 @@ class _Skin:
         held = _surfaces(on)
         if not held:
             _refuse(f"Fur({on!r}): it holds no mesh, no solid and no surface", "Give what they are to grow on.")
-        self.tris = np.concatenate([at[corners[:, ::-1] if turned else corners] for _, at, corners, turned in held])
-        self.node, _, corners, turned = held[0]
-        self.corners = (corners[:, ::-1] if turned else corners) if len(held) == 1 and self.node.mesh is not None else None
+        self.tris = np.concatenate([at[corners] for _, at, corners, _ in held])
+        self.node, _, corners, _ = held[0]
+        self.corners = corners if len(held) == 1 and self.node.mesh is not None else None
         self.tris[~np.isfinite(self.tris).all((1, 2))] = 0
         across = _across(self.tris)
         self.area = np.linalg.norm(across, axis=1)
@@ -181,7 +184,7 @@ def _told(value, name: str, told: _Told, wide: int) -> np.ndarray:
         if not told.vertices() or getattr(node, "uvs", None) is None:
             _refuse(f"Fur({name}={value!r}): a picture lies by the uvs of one mesh, and what they grow on has none", "Give a P.Mesh(..., uvs=...), or a function of the places.")
         uv = told.of_vertices(np.asarray(node.uvs, float).reshape(-1, 2))
-        out = _seen(value.pixels, uv)
+        out = _seen(value, name, uv)
         return out[:, :3] if wide == 3 else out[:, :3] @ np.array([.2126, .7152, .0722])
     if callable(value):
         try:
@@ -217,15 +220,37 @@ def _told(value, name: str, told: _Told, wide: int) -> np.ndarray:
     return np.broadcast_to(a, (n,) if wide == 1 else (n, 3))
 
 
-def _seen(pixels: np.ndarray, uv: np.ndarray) -> np.ndarray:
-    """A picture at places of its own square, v upwards, from 0 to 1 as it is written; it repeats beyond."""
-    a = pixels.astype(float) / (255 if pixels.dtype == np.uint8 else 65535 if pixels.dtype == np.uint16 else 1)
+def _seen(image: ImagePaint, name: str, uv: np.ndarray) -> np.ndarray:
+    """What a picture has at places u and v of what wears it, from 0 to 1 as it is written: laid there as a surface has it (`images._node`)."""
+    flat = {"width= or height=": image.sized == "units", "at=": image.at is not None, "across=": image.across is not None, "color=": image.color is not None}
+    scale, offset, angle, spread, pixelated = _place(image)
+    moves = isinstance(image, VideoPaint) or any(map(is_expr, map(fold, (*scale, *offset, angle))))
+    if moves or any(flat.values()):
+        _refuse(f"Fur({name}={image!r}): " + ("it changes as the scene plays" if moves else f"it has {' and '.join(k for k, v in flat.items() if v)}, which is for a flat shape"),
+                "What they grow by is a picture that stands still, laid by the mesh's uvs, by repeat=, offset= and angle= where it has them.")
+    n, o, turn = np.array(scale, float), np.array(offset, float), float(angle)
+    at = uv
+    if turn:  # about the middle
+        c, s = math.cos(turn), math.sin(turn)
+        at = (uv - .5) @ np.array([[c, -s], [s, c]]) + .5
+    at = at / n - o
+    a = image.pixels.astype(float) / (255 if image.pixels.dtype == np.uint8 else 65535 if image.pixels.dtype == np.uint16 else 1)
     a = a.reshape(*a.shape[:2], -1)
     high, wide = a.shape[:2]
-    x, y = uv[:, 0] % 1 * wide - .5, (1 - uv[:, 1]) % 1 * high - .5
+    how = [s or ("repeat" if turn or m != 1 or by else "pad") for s, m, by in zip(spread, n, o, strict=True)]
+
+    def on(i, many, how):
+        if how == "pad":
+            return i.clip(0, many - 1)
+        i = i % (2 * many if how == "reflect" else many)
+        return np.minimum(i, 2 * many - 1 - i) if how == "reflect" else i
+
+    x, y = at[:, 0] * wide - .5, (1 - at[:, 1]) * high - .5
+    if pixelated:
+        x, y = np.round(x), np.round(y)
     i, j = np.floor(x).astype(int), np.floor(y).astype(int)
     f, g = (x - i)[:, None], (y - j)[:, None]
-    at = lambda q, p: a[q % high, p % wide]  # noqa: E731
+    at = lambda q, p: a[on(q, high, how[1]), on(p, wide, how[0])]  # noqa: E731
     return np.clip((at(j, i) * (1 - f) + at(j, i + 1) * f) * (1 - g) + (at(j + 1, i) * (1 - f) + at(j + 1, i + 1) * f) * g, 0, 1)
 
 

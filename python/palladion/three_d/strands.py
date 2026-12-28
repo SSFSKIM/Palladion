@@ -65,7 +65,7 @@ class Strands(SurfaceHandle):
         n, k = points.shape[:2]
         width, thick = _radius(radius, n, k)
         colors = _colors(color, tip_color, n, k)
-        ground = None if ground is None else _given_ground(ground, points) if _numbers(ground) else _ground(ground, points[:, 0])
+        ground = None if ground is None else _given_ground(ground, points) if _numbers(ground) else _ground(ground, points)
         if not shuffled:
             order = np.random.default_rng(seed).permutation(n)
             points, thick, colors, ground = (a if a is None or len(a) != n else a[order] for a in (points, thick, colors, ground))
@@ -119,8 +119,7 @@ class Strands(SurfaceHandle):
 
     def _set_material(self, name: str, value) -> None:
         if isinstance(value, Paint):
-            _refuse(f"Strands: a colour that is {type(value).__name__}", "Strands have no places across them for a picture: give each one its "
-                    "own colour, color=, n by 3, taken from the picture where its root is.")
+            _no_paint(value)
         super()._set_material(name, value)
 
     def _share(self, name: str, value, most: float, why: str) -> None:
@@ -232,14 +231,19 @@ def _colors(color, tip, n: int, k: int) -> np.ndarray | None:
     return root + (end - root) * share
 
 
+def _no_paint(value) -> None:
+    _refuse(f"Strands: a colour that is {type(value).__name__}", "Strands have no places across them for a picture: give each one its "
+            "own colour, color=, n by 3, taken from the picture where its root is.")
+
+
 def _rgb(value, name: str, n: int, k: int) -> np.ndarray | None:
-    """One colour, 3 numbers, or n by 3, or where `k` isn't 0 n by k by 3; None for one that no number says, which follows a value."""
+    """One colour, 3 numbers, or n by 3, or where `k` isn't 0 n by k by 3; None for None."""
     if value is None:
         return None
     given = np.asarray(value, dtype=None if isinstance(value, np.ndarray) else object) if isinstance(value, (np.ndarray, list, tuple)) else None
     if given is None or given.shape[:1] == (3,) and given.ndim == 1 and not isinstance(given[0], str):
         if isinstance(value, Paint):
-            return None
+            _no_paint(value)
         c = np.array(_color(value), object)[:3]
         if any(map(is_expr, c)):
             _refuse(f"Strands({name}={value!r}): it follows a value", "Give a colour, and animate it: coat.animate.set_color(...).")
@@ -265,15 +269,19 @@ def _given_ground(value, points: np.ndarray) -> np.ndarray:
     return a
 
 
-def _ground(thing, roots: np.ndarray) -> np.ndarray:
-    """The normal of the triangle of `thing` that is nearest to each of `roots`, times how far it is through `thing` from there inwards."""
-    at, corners = _skin(thing)
+def _ground(thing, points: np.ndarray) -> np.ndarray:
+    """The normal of the triangle of `thing` that is nearest to each root, times how far it is through `thing` from there inwards."""
+    at, corners, sheet = _skin(thing)
     normals = _normals(at[corners])
-    if meshes.volume(at, corners) < 0:  # it faces inwards, as a function's surface may
-        normals = -normals
     low = at.min(0)
     cell = float(np.ptp(at, 0).max()) / CELLS
-    out = normals[_nearest(roots, at[corners], cell)]
+    roots = points[:, 0]
+    near = _nearest(roots, at[corners], cell)
+    out = normals[near]
+    # An open sheet has no inside to say which of its sides is the front: that is the one on which most of the strands stand.
+    leans = np.bincount(sheet[near], ((points[:, 1] - roots) * out).sum(1), sheet.max() + 1)
+    leans[0] = 1  # of what is closed
+    out = np.where((leans < 0)[sheet[near], None], -out, out)
     inside = _inside(at[corners], low, cell)
     # Inwards from the root by half a cell at a time till it leaves; from a cell on, for so coarse is where the skin lies.
     depth, on = np.full(len(roots), cell), np.arange(len(roots))
@@ -289,8 +297,9 @@ def _ground(thing, roots: np.ndarray) -> np.ndarray:
 
 
 def _surfaces(thing) -> list[tuple]:
-    """Of every surface that `thing` holds its node, and its triangles in the scene as it stands now: points, the numbers of three a row, and whether it
-    stands mirrored, so that they face the other way."""
+    """Of every surface that `thing` holds its node, and its triangles in the scene as it stands now: points, and the numbers of three a row, turned so that a
+    closed one faces outwards, as a function's surface may not, and an open one as it does where it isn't mirrored; and
+    whether it is closed."""
     held, many = [], thing if isinstance(thing, (list, tuple)) else [thing]
     for h in many:
         if not isinstance(h, Mobject):
@@ -311,26 +320,29 @@ def _surfaces(thing) -> list[tuple]:
                 M = frame.linear_of(node).astype(float)
                 at = at @ M.T + np.array(node.base("translation"), float)
                 turned, node = turned != (np.linalg.det(M) < 0), node.parent
-            held.append((m.node, at, corners, turned))
+            corners = corners[:, ::-1] if turned else corners
+            shut = meshes.closed(at, corners)
+            held.append((m.node, at, corners[:, ::-1] if shut and meshes.volume(at, corners) < 0 else corners, shut))
     return held
 
 
-def _skin(thing) -> tuple[np.ndarray, np.ndarray]:
-    """The triangles of all of them: points, and the numbers of three a row."""
+def _skin(thing) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The triangles of all of them: points, the numbers of three a row, and of each which of the open surfaces it is of, from 1 on, or 0."""
     held, first = [], 0
-    for _, at, corners, turned in _surfaces(thing):
-        held.append((at, (corners[:, ::-1] if turned else corners) + first))
+    for _, at, corners, shut in _surfaces(thing):
+        held.append((at, corners + first, 0 if shut else len(held) + 1))
         first += len(at)
     if not held:
         _refuse(f"Strands(ground={thing!r}): it holds no mesh, no solid and no surface", "Give what they grow out of, or an array of the way out at "
                 "each root, n by 3.")
-    at, corners = np.concatenate([a for a, _ in held]), np.concatenate([c for _, c in held])
-    corners = corners[np.isfinite(at[corners]).all((1, 2))]
-    corners = corners[np.linalg.norm(_across(at[corners]), axis=1) > 0]  # a triangle without an area faces no way
+    at, corners, sheet = np.concatenate([a for a, _, _ in held]), np.concatenate([c for _, c, _ in held]), np.repeat([k for _, _, k in held], [len(c) for _, c, _ in held])
+    whole = np.isfinite(at[corners]).all((1, 2))
+    whole[whole] = np.linalg.norm(_across(at[corners[whole]]), axis=1) > 0  # a triangle without an area faces no way
+    corners, sheet = corners[whole], sheet[whole]
     if not len(corners):
         _refuse(f"Strands(ground={thing!r}): it has no area", "Give what they grow out of as it is when they are made.")
     used, corners = np.unique(corners, return_inverse=True)
-    return at[used], corners.reshape(-1, 3)
+    return at[used], corners.reshape(-1, 3), sheet
 
 
 def _across(t: np.ndarray) -> np.ndarray:
