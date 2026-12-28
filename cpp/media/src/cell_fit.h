@@ -34,10 +34,13 @@ public:
 
     // Null hashes, or of another picture's length: everything.
     Moved moved(const render::loop::RowHashes* before, const render::loop::RowHashes* now) const;
-    // The cells that would have cost least, a key frame's and these pictures', in the order of hevc_cells.h.
+    // Among cuts with room around what moves, the cells that would have cost least, a key frame's and these
+    // pictures', in the order of hevc_cells.h.
     std::vector<HevcCell> cells(std::span<const Moved> pictures) const;
     // A bit for each cell that a picture changes, the first one's lowest.
     uint32_t changed(const Moved&, std::span<const HevcCell>) const;
+    // Places on either side of a cut. A change in any of them ends this part before it can show a seam.
+    Moved borders(std::span<const HevcCell>) const;
     // The least the changed places of a picture can cost in any cells; 0 where nothing changed.
     uint64_t least(const Moved&) const;
 

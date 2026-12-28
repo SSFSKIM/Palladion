@@ -65,6 +65,14 @@ CellFit::Side CellFit::side(std::span<const Moved> pictures, uint32_t left, uint
     out.cost[0] = 0;
     std::vector<uint64_t> last(n);
     for (uint32_t to = kLeastRows; to <= n; ++to) {
+        // Leave room for motion beyond the lookahead: about 1/16 of the picture above and below. On a later
+        // picture only the last block on either side must stay quiet. Without the extra room the next block
+        // of motion forces a key frame and often a whole part without cells.
+        if (to < n) {
+            const uint32_t space = std::max(1u, n / 16);
+            const auto a = moves.begin() + (to - std::min(to, space)), b = moves.begin() + std::min(n, to + space);
+            if (std::any_of(a, b, [](uint32_t m) { return m != 1; })) continue;
+        }
         const uint32_t end = to - kLeastRows + 1;
         uint32_t which = 0;
         for (uint32_t from = to; from-- > 0;) {
@@ -95,7 +103,14 @@ std::vector<HevcCell> CellFit::cells(std::span<const Moved> pictures) const {
             if (whole.of(m) < best) best = whole.of(m), first = m;
         left = std::move(whole);
     }
+    uint64_t moving = 0;
+    for (const Moved& picture : pictures)
+        for (uint64_t row : picture) moving |= row;
     for (const uint32_t at : cuts(width_)) {
+        const uint32_t x = at / kPlaceWidth;
+        // Across, places are 128 px wide and cuts at 4K are every two. Leave two places then, one at 1080p.
+        const uint32_t space = std::max(1u, places() / 12);
+        if (moving & bits(x - std::min(x, space), std::min(x + space, places()))) continue;
         Side a = side(pictures, 0, at, most_ - 1), b = side(pictures, at, width_, most_ - 1);
         bool better = false;
         for (uint32_t m = 1; m < most_; ++m)
@@ -124,6 +139,21 @@ uint32_t CellFit::changed(const Moved& moved, std::span<const HevcCell> cells) c
         uint64_t any = 0;
         for (uint32_t y = c.top / kBlock; y < (c.top + c.height + kBlock - 1) / kBlock; ++y) any |= moved[y] & in;
         out |= uint32_t(any != 0) << i;
+    }
+    return out;
+}
+
+Moved CellFit::borders(std::span<const HevcCell> cells) const {
+    Moved out(rows());
+    for (const HevcCell& c : cells) {
+        const uint32_t x = c.left / kPlaceWidth, y = c.top / kBlock;
+        if (x && !y)
+            for (uint64_t& row : out) row |= bits(x - 1, x + 1);
+        if (y) {
+            const uint64_t in = bits(x, (c.left + c.width + kPlaceWidth - 1) / kPlaceWidth);
+            out[y - 1] |= in;
+            out[y] |= in;
+        }
     }
     return out;
 }

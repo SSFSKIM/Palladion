@@ -22,60 +22,67 @@ public:
         bool key = false;
         Cells cells;           // those of its part; null: a whole picture
         uint32_t changed = 0;  // of a picture of cells: a bit for each one to encode, the first one's lowest
-        bool halves = false;   // its cells are the picture's halves: no cells were chosen
     };
 
     // `most` cells a picture. `ahead`: how many pictures behind a key frame the choice looks at, up to 31, which is also the
     // most it holds back beside the key frame. `under`: cells are chosen where they cost less than so many tenths of whole
-    // pictures. `halves`: a part for which none are chosen is made of the picture's upper and lower half in place of whole
-    // pictures, so that two engines share each picture.
-    CellRule(uint32_t width, uint32_t height, uint32_t most, uint32_t ahead, uint32_t under, bool halves = false)
-        : fit_(width, height, most), ahead_(ahead), under_(under), wholeCost_(encodingCost(width, height)) {
-        const uint32_t upper = (height / 2 + CellFit::kBlock - 1) / CellFit::kBlock * CellFit::kBlock;
-        if (halves) halves_ = std::make_shared<const std::vector<HevcCell>>(std::vector<HevcCell>{{0, 0, width, upper}, {0, upper, width, height - upper}});
-    }
-
-    // Whether the next picture must be a key frame although none is due: a part of cells in which nearly everything has
-    // begun to move.
-    bool restarts() const { return cells_ && cells_ != halves_ && full_ >= kFull; }
+    // pictures.
+    CellRule(uint32_t width, uint32_t height, uint32_t most, uint32_t ahead, uint32_t under)
+        : fit_(width, height, most), ahead_(ahead), under_(under), wholeCost_(encodingCost(width, height)) {}
 
     // The next picture, a key frame or not. `ends`: nothing after it belongs to its part, so there is no use in waiting.
-    // What is decided by then is appended to `out`.
-    void add(T picture, Rows rows, bool key, bool ends, std::vector<Planned>& out) {
-        if (key) decide(out);
+    // Appends what is decided to `out`. Returns whether this picture is a key frame, including an early cut.
+    bool add(T picture, Rows rows, bool key, bool ends, std::vector<Planned>& out) {
         Moved moved = fit_.moved(key ? nullptr : last_.get(), rows.get());
+        // The lookahead already excludes every border place. From then on, cut *before* encoding a change there.
+        // If the layout lasted barely longer than the lookahead, give the next part whole pictures rather than
+        // repeatedly paying for new key frames.
+        bool tooSoon = false;
+        if (!key && cells_) {
+            for (size_t i = 0; i < moved.size(); ++i)
+                if (moved[i] & borders_[i]) {
+                    tooSoon = length_ < 4 * ahead_;
+                    key = true;
+                    moved = fit_.moved(nullptr, nullptr);
+                    break;
+                }
+        }
+        if (key) decide(out);
         const bool known = bool(rows);
         last_ = std::move(rows);
         if (key) {
-            choosing_ = known && !refused_;  // without hashes nothing can speak for cells
-            cells_ = halves_;
-            full_ = 0;
+            choosing_ = known && !refused_ && !tooSoon;  // without hashes nothing can speak for cells
+            cells_.reset();
+            length_ = 0;
         }
+        ++length_;
         held_.push_back({{std::move(picture), key, nullptr, 0}, {}});
         if (!key && choosing_) seen_.push_back(moved);
         held_.back().moved = std::move(moved);
         if (!choosing_ || ends || seen_.size() >= ahead_) decide(out);
+        return key;
     }
     // How many cells the pictures seen since the key frame speak for so far, 0 for whole ones: time to have the sessions
     // opened, which takes longer than the choice. It opens none for a video whose pictures all move everywhere, and decides
     // nothing.
     uint32_t leans() const {
         const Cells c = choosing_ && !refused_ ? fitted() : nullptr;
-        return c ? uint32_t(c->size()) : halves_ && !refused_ ? 2 : 0;
+        return c ? uint32_t(c->size()) : 0;
     }
     // From now on every picture is whole, those still held included.
-    void refuse() { refused_ = true, cells_ = halves_ = nullptr; }
+    void refuse() { refused_ = true, cells_.reset(); }
     // Decides over what there is: at the stream's end.
     void decide(std::vector<Planned>& out) {
         if (std::exchange(choosing_, false) && !refused_)
-            if (Cells c = fitted()) cells_ = std::move(c);
+            if (Cells c = fitted()) {
+                cells_ = std::move(c);
+                borders_ = fit_.borders(*cells_);
+            }
         seen_.clear();
         for (Held& h : held_) {
             if (cells_) {
                 h.planned.cells = cells_;
-                h.planned.halves = cells_ == halves_;
                 h.planned.changed = fit_.changed(h.moved, *cells_);
-                if (!h.planned.halves) count(h.planned);
             }
             out.push_back(std::move(h.planned));
         }
@@ -90,7 +97,6 @@ private:
         Planned planned;
         Moved moved;
     };
-    static constexpr uint32_t kFull = 8;
 
     // The cells for the pictures seen, if they cost less than the limit's share of whole ones.
     Cells fitted() const {
@@ -108,22 +114,16 @@ private:
         for (size_t i = 0; i < cells.size(); ++i) c += changed >> i & 1 ? encodingCost(cells[i].width, cells[i].height) : 0;
         return c;
     }
-    // Pictures in a row that change nearly everything; one that changes nothing is passed over.
-    void count(const Planned& p) {
-        const uint64_t c = costOf(p.changed, *cells_), all = costOf(~0u, *cells_);
-        full_ = p.key ? 0 : 4 * c > 3 * all ? full_ + 1 : c ? 0 : full_;
-    }
-
     const CellFit fit_;
     const uint32_t ahead_, under_;
     const uint64_t wholeCost_;
     Rows last_;  // the last picture's
     std::vector<Held> held_;
     std::vector<Moved> seen_;  // of the pictures behind the key frame, while the choice is open
-    Cells halves_;             // the picture's, or null: then a part without cells is of whole pictures
+    Moved borders_;            // where a change ends this part
     Cells cells_;              // the part's, once chosen
     bool choosing_ = false, refused_ = false;
-    uint32_t full_ = 0;
+    uint32_t length_ = 0;
 };
 
 }  // namespace palladion::media
