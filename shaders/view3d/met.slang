@@ -134,8 +134,8 @@ struct MetTriangle {
     }
 };
 Chunk chunkOfHit(Hit h) {
-    const MetThing of = metThing(h.draw);
-    return of.first != 0u ? chunkOf(SHADED, of.first) : *(Chunk*)(MET_WORDS + MET_THINGS + of.chunk);
+    const MetThing thing = metThing(h.draw);
+    return thing.first != 0u ? chunkOf(SHADED, thing.first) : *(Chunk*)(MET_WORDS + MET_THINGS + thing.chunk);
 }
 // The look of a thing for who runs no shader.
 Look lookMet(Hit h, Chunk chunk) {
@@ -181,8 +181,8 @@ Met metAt(Hit h, float3 from, float3 way, float wide, bool holds = false) {
     const Chunk chunk = chunkOfHit(h);
     Look d = lookMet(h, chunk);
 #ifdef MET_ROWS
-    const MetThing of = metThing(h.draw);
-    if (of.first == 0u) wearOwn(d, (OwnLook*)(MET_WORDS + MET_THINGS + of.chunk + 7u), h.instance);
+    const MetThing thing = metThing(h.draw);
+    if (thing.first == 0u) wearOwn(d, (OwnLook*)(MET_WORDS + MET_THINGS + thing.chunk + 7u), h.instance);
 #endif
     const MetTriangle t = triangleOf(h, chunk);
     const Placed place = t.place;
