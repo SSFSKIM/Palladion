@@ -117,22 +117,18 @@ float sampledValue(uint h, float x, out float slope) {
     float free = (x - asfloat(gExpr.aux[h + 2u])) * scale;
     float s = 0.0 < free ? (free < last ? free : last) : 0.0;
     float whole = floor(s), low = whole < last ? whole : last - 1.0, f = s - low;
-    uint i = uint(low);
-    float a = asfloat(gExpr.aux[at + i]), b = asfloat(gExpr.aux[at + i + 1u]), rise = b - a;
+    uint stride = (word & 0x20000000u) != 0u ? 2u : 1u, i = uint(low) * stride;
+    float a = asfloat(gExpr.aux[at + i]), b = asfloat(gExpr.aux[at + i + stride]), rise = b - a;
     if ((word & 0x40000000u) != 0u) {
         slope = 0.0;
         return finite_(x) ? (f < 0.5 ? a : b) : kNaN;
     }
     bool inside = abs(free - s) <= 0x1p-20 * (last + abs(x) * scale);
     if ((word & 0x20000000u) != 0u) {
-        bool left = i > 0u, right = i + 2u < count;
-        float prev = left ? asfloat(gExpr.aux[at + i - 1u]) : a;
-        float next = right ? asfloat(gExpr.aux[at + i + 2u]) : b;
-        float before = left && finite_(prev) ? 0.5 * (b - prev) : rise;
-        float after = right && finite_(next) ? 0.5 * (next - a) : rise;
+        float before = asfloat(gExpr.aux[at + i + 1u]), after = asfloat(gExpr.aux[at + i + 3u]);
         float q = 3.0 * rise - 2.0 * before - after, r = before + after - 2.0 * rise;
-        slope = inside ? (before + f * (2.0 * q + f * (3.0 * r))) * scale : 0.0;
-        return finite_(x) ? (f < 1.0 ? a + f * (before + f * (q + f * r)) : b) : kNaN;
+        slope = inside ? (f == 0.0 ? before : f == 1.0 ? after : before + f * (2.0 * q + f * (3.0 * r))) * scale : 0.0;
+        return finite_(x) ? (f == 0.0 ? a : f == 1.0 ? b : a + f * (before + f * (q + f * r))) : kNaN;
     }
     slope = inside ? rise * scale : 0.0;
     return finite_(x) ? (f < 1.0 ? a + f * rise : b) : kNaN;

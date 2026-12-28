@@ -9,8 +9,12 @@ namespace palladion::render::expr {
 std::vector<std::uint32_t> samples_of(const Column& c) {
   const eval::SampledTable& t = *c.table;
   std::vector<std::uint32_t> out;
-  out.reserve(t.count());
-  for (std::size_t k = c.component; k < t.values.size(); k += t.dims) out.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(t.values[k])));
+  const bool curve = t.between == schema::SamplesBetween::Curve;
+  out.reserve(t.count() * (curve ? 2u : 1u));
+  for (std::uint32_t i = 0; i < t.count(); ++i) {
+    out.push_back(std::bit_cast<std::uint32_t>(float(t.values[std::size_t(i) * t.dims + c.component])));
+    if (curve) out.push_back(std::bit_cast<std::uint32_t>(float(t.slope(i, c.component))));
+  }
   return out;
 }
 
