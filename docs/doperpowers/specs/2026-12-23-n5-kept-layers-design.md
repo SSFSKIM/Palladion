@@ -523,6 +523,19 @@ Not there yet: which entity each cell shows (a second product, wanted by picks),
 | A plain shape that moves by itself over kept layers is drawn, and its run takes a third of the overlay (.15 of .35 ms, L40S 1080p) | only costly paints are looked for in a space of their own (`LayerTimes::own`); every shape there would be more runs to choose among, and more pictures |
 | When a zoom makes a film's layers again, no frame ends for 20 to 54 ms: 14 times in `orbits`, a third of a second of its four (L40S). Its products are 250 pieces of new memory, where the film without layers has 64 in all | memory for layers taken in few large pieces, or ahead of the frame that needs it |
 | A run that both multiplies and screens is drawn twice | the front passes could give both pictures from one binning and one coverage |
+| **Figures that move between painted planes: a run for each of them.** Seven planes that pan are kept with one figure among them; with three or six the rule keeps none, as each run takes six readings by itself. So the usual drawn shot, characters between parallax planes, gains nothing yet | the next step, "All runs in one round" below |
+
+## The next step: all runs in one round of the passes (not begun, 2026-12-28)
+
+What a run takes is mostly waits between its front passes, which `engine.layers2d` pays once for any number of pictures: 8 of 1920 x 1080 take 1.25 ms in one node and 2.55 in eight (L4). The runs of a cut step are such pictures.
+
+- **One node for the runs that change in a frame**, drawn by the member that draws `engine.layers2d`'s pictures. Today that finds its pictures as the frame's only list (`parts::drawn_layers`); it would find them by the node's hash, so that a frame can have both. The stack reads each run at its place in the one product.
+- **Each run only where it reaches**, as a window of the frame's tiles (`TileWindow`, `C_WINDOW`), so the bytes are those of the whole frame's run. Outside of it the stack takes nothing, or white for a shade drawn over white. A figure on a tenth of the frame then takes a tenth of the tiles, which is most of what a run takes at 4K.
+- **A run that holds still stays a node of its own**, or it would be drawn again in every frame. The bytes are the same either way, so what an earlier frame drew may decide it, as it does for blurred pictures (`PictureHistory`).
+- **Then the rule** counts six readings for the first run and far less for the next ones, to be measured, and `kMostRuns` (eight) can rise.
+- **After it** the eight steps of an open shutter, which are eight nodes today.
+
+The sample: figures of six shapes, limbs swinging, one between each two of seven planes. It is `actors_scene.py` in `docs/doperpowers/ledgers/2026-12-22-n5/samples/`, where the other samples of this page are too.
 
 ## Order of building
 
