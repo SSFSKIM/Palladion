@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <set>
+#include <string_view>
 #include <tuple>
 
 #include "palladion/graph/key.h"
@@ -776,17 +778,29 @@ Splice::Splice(const Graph& g) : g_(g) {
   by_hash_.reserve(2 * g.nodes_.size());
 }
 
-void Splice::met(std::uint32_t at, const std::string& place, std::int32_t frame, std::uint32_t context, const ir::Hash& was) {
+void Splice::met(std::uint32_t at, const Node& n, std::int32_t frame, std::uint32_t context, const ir::Hash& was, const std::vector<std::uint32_t>* here) {
   Node& kept = out_.nodes_[at];
-  if (!place.empty() && (place != kept.place || context != kept.context)) also_.push_back({at, {place, context}});
+  if (!n.place.empty() && (n.place != kept.place || context != kept.context)) also_.push_back({at, {n.place, context}});
+  for (std::size_t p = 0; p < n.inputs.size(); ++p)
+    if (n.kind->inputs[p].derived)
+      for (const Input& in : n.inputs[p])
+        if (const auto from = producer(in)) more_.push_back({at, here ? (*here)[*from] : *from});
   if (far(frame, context) < far(kept.frame, kept.context)) {
     if (!kept.place.empty() && context != kept.context) also_.push_back({at, {kept.place, kept.context}});
     kept.frame = frame, kept.context = context, kept.was = was;
   }
 }
 
+void Splice::note_reads(const Node& n, std::uint32_t context) {
+  for (const auto& port : n.inputs)
+    for (const Input& in : port)
+      if (in.from == Input::From::OtherFrame)
+        if (std::pair of(in.place, context); std::ranges::find(read_, of) == read_.end()) read_.push_back(std::move(of));
+}
+
 std::uint32_t Splice::put(Node n) {
-  if (const auto at = found(n.hash)) return met(*at, n.place, n.frame, n.context, n.was), *at;
+  note_reads(n, n.context);
+  if (const auto at = found(n.hash)) return met(*at, n, n.frame, n.context, n.was, nullptr), *at;
   const auto at = std::uint32_t(out_.nodes_.size());
   by_hash_.emplace(n.hash, at);
   out_.nodes_.push_back(std::move(n));
@@ -804,9 +818,19 @@ NodeRef Splice::again(const Node& n, Params params, std::vector<std::vector<Inpu
       same = a.from == b.from && a.offset == b.offset && a.present == b.present && hash_of(a, out_.nodes_) == hash_of(b, g_.nodes_);
     }
   }
-  for (const auto& port : inputs)
-    for (const Input& in : port)
-      if (std::pair of(in.place, n.context); in.from == Input::From::OtherFrame && std::ranges::find(read_, of) == read_.end()) read_.push_back(std::move(of));
+  // What it reads of another frame is judged by what it reads of its own, which its own graph was built with.
+  for (std::size_t p = 0; p < inputs.size(); ++p)
+    for (const Input& in : inputs[p]) {
+      if (in.from != Input::From::OtherFrame || !in.present) continue;
+      const PortDecl& to = n.kind->inputs[p];
+      bool like = false;
+      for (std::size_t q = 0; q < n.inputs.size() && !like; ++q) {
+        const PortDecl& port = n.kind->inputs[q];
+        if (port.domain != to.domain || port.structure != to.structure || port.coverage != to.coverage || port.resampled != to.resampled || port.tables != to.tables) continue;
+        like = std::ranges::any_of(n.inputs[q], [&](const Input& own) { return own.from == Input::From::Node && g_.nodes_[own.node.index].type == out_.nodes_[in.node.index].type; });
+      }
+      sure_ &= like && n.kind->conversion != Conversion::OutputEncode;
+    }
   Node made{n.kind, std::move(params), std::move(inputs), n.type, n.reach, std::move(place), n.frame, n.context, n.extent, false, n.hash, n.was};
   if (!same) { const probe::Span h("g: hash"); made.hash = hash_node(made, out_.nodes_, nullptr); }
   return {put(std::move(made))};
@@ -816,29 +840,26 @@ std::optional<NodeRef> Splice::graft(const Graph& from, const std::string& place
   const auto root = std::ranges::find_if(from.nodes_, [&](const Node& n) { return n.frame == 0 && n.context == 0 && n.place == place; });
   if (root == from.nodes_.end()) return std::nullopt;
   const auto node = std::uint32_t(root - from.nodes_.begin());
-  // What it reads and isn't here, from the last to the first: inputs come before their reader. One that is here for this frame itself stands
-  // for that of every other frame, and so does all that it reads.
+  // All that it reads, from the last to the first: inputs come before their reader. And under what is here already too, since two
+  // nodes of one hash may read other nodes on a derived port, and stand at other places.
   constexpr std::uint32_t kNot = ~0u, kRead = ~0u - 1;
   std::vector<std::uint32_t> at(node + 1, kNot);
   at[node] = kRead;
-  for (std::uint32_t i = node + 1; i-- > 0;) {
-    if (at[i] == kNot) continue;
-    const Node& n = from.nodes_[i];
-    if (i != node)
-      if (const auto here = found(n.hash); here && out_.nodes_[*here].frame == 0 && out_.nodes_[*here].context == 0) {
-        met(at[i] = *here, n.place, frame, context + n.context, n.hash);
-        continue;
-      }
-    for (const auto& port : n.inputs)
-      for (const Input& in : port)
-        if (producer(in) && at[in.node.index] == kNot) at[in.node.index] = kRead;
-  }
+  for (std::uint32_t i = node + 1; i-- > 0;)
+    if (at[i] == kRead) {
+      sure_ &= from.nodes_[i].frame == 0;  // else what it stands for is of several frames
+      for (const auto& port : from.nodes_[i].inputs)
+        for (const Input& in : port)
+          if (const auto read = producer(in)) at[*read] = kRead, sure_ &= in.from == Input::From::Node;
+    }
   for (std::uint32_t i = 0; i <= node; ++i) {
     if (at[i] != kRead) continue;
     const Node& n = from.nodes_[i];
     if (i != node)
       if (const auto here = found(n.hash)) {
-        met(at[i] = *here, n.place, frame, context + n.context, n.hash);
+        note_reads(n, context + n.context);
+        met(*here, n, frame, context + n.context, n.hash, &at);
+        at[i] = *here;
         continue;
       }
     Node made{n.kind, i == node ? std::move(params) : n.params, n.inputs, n.type, n.reach, n.place, frame, context + n.context, n.extent, false, n.hash, n.hash};
@@ -855,7 +876,48 @@ void Splice::root(RootKind kind, NodeRef n) {
   if (const Root r{kind, n.index}; std::ranges::find(out_.roots_, r) == out_.roots_.end()) out_.roots_.push_back(r);
 }
 
-Graph Splice::done() {
+bool Splice::cycle() const {
+  const auto count = std::uint32_t(out_.nodes_.size());
+  // One vertex for all at one place of one context: the first node there.
+  std::vector<std::uint32_t> of(count);
+  std::iota(of.begin(), of.end(), 0u);
+  const auto vertex = [&](std::uint32_t v) {
+    while (of[v] != v) v = of[v] = of[of[v]];
+    return v;
+  };
+  std::map<std::pair<std::string_view, std::uint32_t>, std::uint32_t> at;
+  const auto stands = [&](std::uint32_t i, std::string_view place, std::uint32_t context) {
+    if (place.empty()) return;
+    if (const auto [it, fresh] = at.emplace(std::pair(place, context), i); !fresh) of[vertex(i)] = vertex(it->second);
+  };
+  for (std::uint32_t i = 0; i < count; ++i) stands(i, out_.nodes_[i].place, out_.nodes_[i].context);
+  for (const auto& [i, where] : also_) stands(i, where.first, where.second);
+  std::vector<std::vector<std::uint32_t>> readers(count);
+  std::vector<std::uint32_t> reads(count, 0);
+  const auto edge = [&](std::uint32_t reader, std::uint32_t read) { readers[vertex(read)].push_back(vertex(reader)), ++reads[vertex(reader)]; };
+  for (std::uint32_t i = 0; i < count; ++i)
+    for (const auto& port : out_.nodes_[i].inputs)
+      for (const Input& in : port) {
+        if (const auto from = producer(in)) edge(i, *from);
+        else if (in.from == Input::From::OtherFrame)
+          if (const auto it = at.find({in.place, out_.nodes_[i].context}); it != at.end()) edge(i, it->second);
+      }
+  for (const auto& [reader, read] : more_) edge(reader, read);
+  std::vector<std::uint32_t> ready;
+  std::uint32_t vertices = 0, done = 0;
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (vertex(i) == i && (++vertices, !reads[i])) ready.push_back(i);
+  while (!ready.empty()) {
+    const std::uint32_t v = ready.back();
+    ready.pop_back(), ++done;
+    for (const std::uint32_t r : readers[v])
+      if (!--reads[r]) ready.push_back(r);
+  }
+  return done != vertices;
+}
+
+std::optional<Graph> Splice::done() {
+  if (!sure_ || cycle()) return std::nullopt;
   const auto is_read = [&](const std::string& place, std::uint32_t context) {
     return !place.empty() && std::ranges::any_of(read_, [&](const auto& r) { return r.first == place && r.second == context; });
   };

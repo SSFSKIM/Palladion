@@ -1,6 +1,8 @@
 #include "palladion/graph/neighbours.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdio>
 #include <map>
 #include <optional>
 #include <cstdlib>
@@ -133,14 +135,16 @@ BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<c
   lay(joined, g, beside, frame);
   BuildResult out;
   out.graph = joined.done();
-  if (ir::self_check() || compare) {
-    GraphBuilder b(registry);
-    lay(b, g, beside, frame);
-    BuildResult built = b.build();
-    if (!built.graph) return built;
-    if (const char* what = differs(*out.graph, *built.graph))
-      throw std::logic_error(std::string("a frame's graph with those beside it is not what a builder makes: ") + what);
-  }
+  static std::atomic<int> asked{0}, given_up{0};
+  ++asked;
+  if (!out.graph && !given_up++) std::fprintf(stderr, "BUILDER asked for a joined graph, the %dth\n", asked.load());
+  if (out.graph && !ir::self_check() && !compare) return out;
+  GraphBuilder b(registry);
+  lay(b, g, beside, frame);
+  BuildResult built = b.build();
+  if (!out.graph) return built;  // or why there is none
+  if (const char* what = built.graph ? differs(*out.graph, *built.graph) : "a builder refuses it")
+    throw std::logic_error(std::string("a frame's graph with those beside it is not what a builder makes: ") + what);
   return out;
 }
 
