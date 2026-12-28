@@ -98,6 +98,49 @@ V rgb(const Cells& c, uint32_t x, uint32_t y) {
 
 double thickness(const Sheet&,const Cells&,int,int,double,double);
 
+// One of a surface's two pictures: every lit form in it, those in the pictures that it paints with too (a drawing that a net
+// bends), as `mode` has it. Null: nothing in it is lit. `gives`: how much each draw returns.
+std::shared_ptr<const scene::PictureContent> returned(const scene::PictureContent& of, Return mode, const std::vector<double>& gives, double peak) {
+  auto draws = of.draws;
+  bool lit = false;
+  for (std::size_t j=0; j<draws.size(); ++j) {
+    if (gives[j] < 0) continue;  // a mask or a clip
+    auto& d = draws[j];
+    if (d.form) {
+      auto f = *d.form;
+      if (mode == Return::Material) {
+        // Its own colours do not depend on the lamps. Keep this picture when the sun moves.
+        f.lights.clear(), f.casters.clear();
+        f.shade = {1,1,1}, f.shade_sheen = 0;
+      }
+      f.returning = mode;
+      f.gives = mode == Return::Material ? f.wide_gain*std::min(1.,gives[j]) : gives[j]/peak;
+      d.form = scene::make_form_use(std::move(f));
+      lit = true;
+      continue;
+    }
+    if (d.picture && d.picture->soft && !d.picture->tinted) {
+      const auto& inside = *d.picture->soft->content;
+      std::vector<double> each(inside.draws.size(), gives[j]);
+      for (const auto& g : inside.groups) {
+        if (g.clipped) each[g.first] = -1;
+        if (g.mask != scene::MaskKind::None) std::fill(each.begin()+g.mask_first, each.begin()+g.last, -1.);
+      }
+      if (auto made = returned(inside, mode, each, peak)) {
+        auto use = std::make_shared<scene::PictureUse>(*d.picture);
+        auto soft = *use->soft;
+        soft.content = std::move(made);
+        use->soft = scene::with_blur(std::move(soft), d.picture->soft->sigma, d.picture->soft->light);
+        d.picture = std::move(use);
+        lit = true;
+        continue;
+      }
+    }
+    if (mode == Return::Emission) d.brightness = 0;
+  }
+  return lit ? scene::make_picture_content(std::move(draws),of.groups,{},true) : nullptr;
+}
+
 std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const CpuResources& resources, SoftStore& store) {
   const auto box = store.box(*source.picture, resources);
   if (!box) return {};
@@ -143,23 +186,12 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
   const auto picture = [&](Return mode) {
     auto content = source.picture;
     if (mode != Return::None) {
-      auto draws = content->draws;
-      for (std::size_t j=0; j<draws.size(); ++j) {
-        if (source.gives[j] < 0) continue;  // a mask or a clip
-        auto& d = draws[j];
-        if (d.form) {
-          auto f = *d.form;
-          if (mode == Return::Material) {
-            // Its own colours do not depend on the lamps. Keep this picture when the sun moves.
-            f.lights.clear(), f.casters.clear();
-            f.shade = {1,1,1}, f.shade_sheen = 0;
-          }
-          f.returning = mode;
-          f.gives = mode == Return::Material ? f.wide_gain*std::min(1.,source.gives[j]) : source.gives[j]/peak;
-          d.form = scene::make_form_use(std::move(f));
-        } else if (mode == Return::Emission) d.brightness = 0;
+      if (auto made = returned(*content, mode, source.gives, peak)) content = std::move(made);
+      else if (mode == Return::Emission) {  // nothing in it is lit: how much is there, and no light
+        auto draws = content->draws;
+        for (std::size_t j=0; j<draws.size(); ++j) if (source.gives[j] >= 0) draws[j].brightness = 0;
+        content = scene::make_picture_content(std::move(draws),content->groups,{},true);
       }
-      content = scene::make_picture_content(std::move(draws),content->groups,{},true);
     }
     CellsJob job{content,{co/s.dx,-sn/s.dy,-sn/s.dx,-co/s.dy,-x0/s.dx,top/s.dy},uint32_t(s.w),uint32_t(s.h),{true,true}};
     job.keep_linear=true;

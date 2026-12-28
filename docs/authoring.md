@@ -1378,6 +1378,7 @@ P.run(scene)
 - **`casts=`** names what throws its shadow, in whatever layer it stands: the shadow begins at the feet, goes over the floor and climbs the wall, and goes with whoever walks.
 - **Light from outside comes through a hole**: cut it, `wall = P.Difference(house, window)`, and say `floor.set_light(sun, casts=wall)`. Glass in it, `pane.set(clear=.8)`, colours the light, and a door that is turned open lets it in. Walls that nobody names stop no light. `through=` and `behind=` are for the light of a flat picture.
 - **Is the shadow of somebody near you not there?** By itself the lens sees a floor 1.6 below it from 8 ahead on; what stands nearer has its feet, and its shadow, under the frame. Take a wider `fov`, or go farther back.
+- **What a floor, a screen or the sky gives** (above) goes through one picture and not from one layer to another: a painted room keeps all of its light at any distance, `P.VGroup(wall, floor, tv, boy).at_distance(12)`, and a sky lights who stands anywhere. A floor or a table that lies in the world takes neither yet, and gives none; it says so.
 - `P.Lamp(soft=.015)` is how soft shadows get for each unit they come here, unless you say it.
 - A floor of many stones lit with shadows is drawn faster, and without a limit of about a thousand, as one shape for each colour, `P.Union(*stones)`.
 

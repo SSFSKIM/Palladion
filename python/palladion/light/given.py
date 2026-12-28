@@ -172,6 +172,7 @@ class Room:
 
     def __init__(self, root, floors: list[Floor], space: Space, closed: float = 0.0):
         self.root, self.floors, self.space, self.closed = root, floors, space, closed
+        self.landed: list = []  # what is drawn in the place of a surface once that has changed as one shape
         self.lights: dict = {}
         self._group = None
 
@@ -214,6 +215,9 @@ class Room:
         planes: dict = {}
         for f in self.floors:
             planes.setdefault(_plane_key(f), (f.surface.plane, []))[1].append(f.node)
+        for node in self.landed:
+            plane = node.lit.form.surface.plane
+            planes.setdefault(tuple(np.round(plane.row, 9)), (plane, []))[1].append(node)
         return list(planes.values())
 
     @functools.cached_property
@@ -230,11 +234,11 @@ def _rooms(root, floors: list[Floor], there: set) -> dict:
     """The rooms, by the ids of the nodes that are surfaces of them."""
     by: dict = {}
     walls: set = set()
-    of = lambda f: (id(f.surface.ground), id(depth._layer(f.node)))  # noqa: E731  (what stands in another layer of the world is in another picture)
+    room_at = lambda f: (id(f.surface.ground), id(depth._layer(f.node)))  # noqa: E731  (what stands in another layer of the world is in another picture)
     for f in floors:
-        by.setdefault((of(f), f.node.lit.home), []).append(f)
+        by.setdefault((room_at(f), f.node.lit.home), []).append(f)
         if not f.surface.is_level and id(f.node) in there:
-            walls.add(of(f))
+            walls.add(room_at(f))
     at_once: dict = {}
     for (ground, home), some in sorted(((k, v) for k, v in by.items() if k[1] is not None), key=lambda b: (b[0][1].made, _depth(b[0][1]))):
         at_once.setdefault((home.made, ground), []).append((home, some))
@@ -256,7 +260,7 @@ def _rooms(root, floors: list[Floor], there: set) -> dict:
     out: dict = {}
     for some in {id(v): v for v in by.values()}.values():
         ground = some[0].surface.ground
-        closed = ground.closed if ground.closed is not None else CLOSED if of(some[0]) in walls else 0.0
+        closed = ground.closed if ground.closed is not None else CLOSED if room_at(some[0]) in walls else 0.0
         room = Room(root, some, ground.space(), closed)
         out |= {id(f.node): room for f in some}
     return out
@@ -481,8 +485,20 @@ def stand(compiler, nodes: list, floors: list[Floor], at: dict, shown: dict, aft
         key = tuple(np.round((space.eye.x, space.eye.y, space.eye.k, *space.up), 9))
         return spaces.setdefault(key, Room(root, [], space))
 
+    copies = {}  # what a change as one shape draws in the place of a lit node, with that one: it is in the same room, and gives light by what holds it
     for node in nodes:
-        lit, paint = node.lit, _paint_of(node)
+        if (of := vars(node).get("light_of")) is None:
+            continue
+        copies[id(node)] = of
+        if not isinstance(node.lit.form, OnSurface):
+            continue
+        layer, ground = depth._layer(node), node.lit.form.surface.ground
+        if (room := room_of.get(id(of)) or next((r for r in rooms if r.floors[0].surface.ground is ground and depth._layer(r.floors[0].node) is layer), None)) is not None:
+            room_of[id(node)] = room
+            if id(node) in there and not _is_source(node):
+                room.landed.append(node)
+    for node in nodes:
+        lit, paint, like = node.lit, _paint_of(node), copies.get(id(node), node)
         if paint is None or id(node) not in there or isinstance(lit.form, OnSurface) and id(node) not in room_of:
             continue
         lamps = tuple({id(lamp): lamp for lamp in lit.wide}.values())
@@ -496,12 +512,12 @@ def stand(compiler, nodes: list, floors: list[Floor], at: dict, shown: dict, aft
                                   "Put in it what shines", stacklevel=2)
         lamps = tuple(lamp for lamp in lamps if lamp._kind == "sky" or pictures[id(lamp)])
         layer = depth._layer(node)
-        room = room_of.get(id(node)) or _room_of(node, at.get(id(node)), [r for r in rooms if depth._layer(r.floors[0].node) is layer])
+        room = room_of.get(id(node)) or _room_of(node, at.get(id(like)), [r for r in rooms if depth._layer(r.floors[0].node) is layer])
         _in_one_layer(node, layer, lamps, pictures, room)
         if room is None:
             if not lamps:
                 continue
-            sheet = at.get(id(node))
+            sheet = at.get(id(like))
             room = in_space(sheet.floor.space if sheet is not None else next((s for lamp in lamps if (s := _space_of(lamp, shown)) is not None), FLAT))
         if not lamps and (_gives_none(room) or id(node) in room_of and not room.closed and len(room.planes) == 1):
             continue
@@ -529,8 +545,15 @@ def _in_one_layer(node, layer, lamps: tuple, pictures: dict, room: Room | None) 
                                "yet: draw both in one group and give that the distance, or light it by a lamp that burns there, `P.Lamp(screen)`", node.site)
 
 
+def _is_source(node) -> bool:
+    """Whether it is drawn only as a picture that something else is painted with."""
+    while node is not None and node.group_part != fb.Part.Source:
+        node = node.parent
+    return node is not None
+
+
 def _gives_none(room: Room) -> bool:
-    return all(not is_expr(g := gives_of(f.node)) and g == 0 for f in room.floors)
+    return all(not is_expr(g := gives_of(n)) and g == 0 for n in (*(f.node for f in room.floors), *room.landed))
 
 
 def _room_of(node, sheet: Sheet | None, rooms: list[Room]) -> Room | None:

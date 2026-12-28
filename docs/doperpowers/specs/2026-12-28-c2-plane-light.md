@@ -87,7 +87,7 @@ A layered film without light costs what it did: 1.21 ms before and after at 1080
 - `through=` and `behind=` of a lamp are of the picture, and refused where it lights a plane, what stands on a ground of the world or what takes a shadow from another layer: cut the opening into the wall.
 - A painted room (`P.Ground(y, horizon=...)`) is one layer with all in it. What stands in another layer and it don't light one another.
 - Cards of a 3D scene (`P.InWorld`) get light and shadow from its lamps as surfaces do ([drawings in the light](2026-12-26-c12-drawings-in-the-light.md)), so nothing is built for them here.
-- No light is thrown back by what is lit.
+- No light is thrown back by what is lit in the world. A painted room at a distance keeps [the light that its surfaces, its screens and its sky give](2026-12-27-c2-given-light.md), within its one layer; a picture that shines at another distance, and a picture or a sky over what lies on a plane, are refused by name. **The next gain** is one WideLight for the whole layered world. The engine's sum asks no more of a sheet than its plane, where its places are drawn and its picture, and `space_between` has these for any two layers already; so what it takes is the room's space in the world, its sheets named by their layers (`WideGiver.on_layer` and `WideStopper.on_layer`, reserved in the package), a field that is kept while only the camera moves, and in the SDK rooms that go by a ground of the world. A sky over a floor there comes first: its light is one colour but for what stands on it.
 
 ## What must be true at the end
 

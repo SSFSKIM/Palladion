@@ -718,6 +718,30 @@ TEST(WideLight, AWallIsOneDrawingEvenInPiecesAndUnderAFade) {
   EXPECT_NEAR(draw(1,false,false,.5),whole*.5,.002);
 }
 
+// What a net bends is painted by a picture of itself: the same light comes from it, and none of what in it is not lit.
+TEST(WideLight, ASurfaceGivesTheSameThroughAPictureOfItself) {
+  const auto draw=[](bool carried,bool lit) {
+    Room s;
+    s.lit(s.card(-2,-2,2,2,{}),s.plane({0,0,1,0},false));
+    const auto shown=s.group(), inside=carried ? s.group() : shown;
+    s.pkg->composition->nodes[shown]->part=s.pkg->composition->nodes[inside]->part=S::Part::Source;
+    const auto shape=s.plane({0,.8,.6,.5},false);
+    auto n=s.card(-1,-2,1,-.6,{.55,.1,.1},inside);
+    if(lit) s.form_light(s.lit(n,shape),s.form_lamp({0,0,1},0,S::FormLampKind::Far),s.stop_list({{0,{.55,0,0}},{1,{.55,0,0}}}));
+    if(carried) {
+      n=s.card(-1,-2,1,-.6,{},shown);
+      s.paint_with(n,true,s.soft_picture(inside,{0,0}));
+    }
+    s.surface({n},{1},s.plane({0,.8,.6,.5},true));
+    s.finish_room();
+    return linear(shoot(s,128,72).at(64,36)[0]);
+  };
+  const double whole=draw(false,true);
+  EXPECT_GT(whole,.05);
+  EXPECT_NEAR(draw(true,true),whole,.002);
+  EXPECT_NEAR(draw(true,false),0,.001);
+}
+
 TEST(WideLight, TheUnseenRoomTakesTheAngleAndNotTheArea) {
   // Only the return through the unseen walls reaches a plane facing away
   // from the patch. A nearby square spans almost the whole hemisphere.

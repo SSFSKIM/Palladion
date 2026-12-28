@@ -1026,11 +1026,19 @@ def stand(compiler) -> None:
     from . import given
 
     floors, at, shown = compiler.__dict__.get("_spaces", ([], {}, {}))
-    if late := [n for n in nodes if "light_known" not in n.__dict__]:  # it came with the compile
+    late = [n for n in nodes if "light_known" not in n.__dict__]  # it came with the compile
+    for node in nodes:  # what a change as one shape draws in the place of a surface: the sheets of its light lie under that one, which may be on no scene
+        if "light_of" in node.__dict__ and isinstance(node.lit.form, OnSurface) and _paint_of(node) is not None:
+            _unmade(node)
+            for c in [c for c in node.children if isinstance(c, FormNode)]:
+                node.children.remove(c)
+                c.parent = None
+            late.append(node)
+    if late:
         for node in late:
             _made(node)
             node.light_known = True
-        more = _in_spaces(core, late, core.root)
+        more = _in_spaces(core, late, core.root, known=floors)
         floors, at, shown = floors + more[0], at | more[1], shown | more[2]
     after: dict = {}
     for n, source in compiler.shapes.in_place() if "shapes" in compiler.__dict__ else ():
@@ -1038,7 +1046,7 @@ def stand(compiler) -> None:
     order = _painted(core.root)
     nodes.sort(key=lambda n: order[id(n)])
     there = {id(n) for n in nodes}
-    given.stand(compiler, nodes, sorted((f for f in floors if id(f.node) in there), key=lambda f: order[id(f.node)]), at, shown, after)
+    given.stand(compiler, nodes, sorted((f for f in floors if id(f.node) in there and "light_of" not in f.node.__dict__), key=lambda f: order[id(f.node)]), at, shown, after)
 
 
 def _look(nodes: list, scene) -> float:
@@ -1458,9 +1466,10 @@ def _cast(core, nodes: list) -> None:
 _RAMP = 12 ** .5
 
 
-def _in_spaces(core, nodes: list, *tops) -> tuple[list, dict, dict]:
+def _in_spaces(core, nodes: list, *tops, known: Sequence = ()) -> tuple[list, dict, dict]:
     """Has what is lit in the space of a ground lie, stand and hang there, before the scene is compiled: what follows of it a value reads that, and the
-    one frame that is written keeps what it needs. `tops`: what holds the nodes, in the order in which it comes to be painted. Gives those that are surfaces, by
+    one frame that is written keeps what it needs. `tops`: what holds the nodes, in the order in which it comes to be painted; `known`: surfaces that were
+    laid before. Gives those that are surfaces, by
     their ids the sheets that others stand in, and by the lamps' those that a picture that shines stands in, as each surface sees it."""
     from palladion.rig.reads import beginning
 
@@ -1510,7 +1519,7 @@ def _in_spaces(core, nodes: list, *tops) -> tuple[list, dict, dict]:
                 light.shadowed = lit.said.shadow.value
         at, floor_of = {}, {id(floor.node): floor for floor in floors}
         for node in nodes:
-            if id(node) not in laid and (sheet := _stands_in(node, sheets, floors, stands)) is not None:
+            if id(node) not in laid and (sheet := _stands_in(node, sheets, [*known, *floors], stands)) is not None:
                 at[id(node)] = sheet
                 _paint_of(node).stands = sheet.stood(core.root)
         for lamp, some in by_lamp.values():
@@ -1580,7 +1589,7 @@ def _shine(core, lamp, nodes: list, floors: dict, at: dict, number: Callable) ->
             lights = [lit_places(floors[id(n)], _some(n)) if id(n) in floors else _as_it_lies(n, highs[id(n.lit.figure)], at.get(id(n)), eye, number) for n in those]
             write, of = shone(core.root, lamp, where, screen, away and room[0].began(away.plane), eye, points, soft * began, soft * grows, lights, plain, made)
             forms = {id(n): write(n, floors[id(n)].begins) for n in those if id(n) in floors}
-            shared = next(iter(forms.values()), None) or write(core.root, STILL)  # what isn't of the room doesn't take it along
+            shared = next((forms[id(n)] for n in those if id(n) in forms and _top(n) is core.root), None) or write(core.root, STILL)  # what isn't of the room doesn't take it along
             for n in those:
                 paint = _paint_of(n)
                 paint.comes = paint.casters = (*paint.comes, FormCaster(stands=forms.get(id(n), shared), **of))
@@ -1647,7 +1656,7 @@ def _stand(core, nodes: list) -> None:
                 shadows[key] = Shadow(core.root, sheet.thing, there, functools.partial(pictured, _outlined), functools.partial(_limbs, core))
             casters += shadows[key].on(sheet, lit.lamps, lambda lamp: lamp.spreads_most(_begun))
         paint.casters, used = tuple(casters), {id(c.stands) for c in casters}
-        for form in (form for sheet in paint.laid for form in sheet.forms.values() if id(form) not in used):
+        for form in (form for sheet in paint.laid for form in sheet.forms.values() if id(form) not in used and form.parent is node):  # else a copy of it is lit by the same
             node.children.remove(form)
             form.parent = None
         big = max(sheet.thing.size for sheet in paint.laid) / _size_of(paint.laid[0].floor.begins)

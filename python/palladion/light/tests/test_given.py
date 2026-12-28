@@ -546,3 +546,88 @@ def test_a_picture_on_a_wall_cannot_animate_a_second_front() -> None:
     lamp = P.Lamp(picture=pane(), away=P.Ground(-2.6, horizon=.9).wall(-1.1))
     with pytest.raises(ValueError, match="said once"):
         lamp.front.animate.set_value(1)
+
+
+def test_a_room_that_is_drawn_at_a_distance_has_its_own_light(given) -> None:
+    sun = P.Lamp(direction=(-.5, .6, .5))
+    wall, floor, rug, ground = a_room(sun)
+    girl, far = pane(.8, 2).set_light(sun), pane(.8, 2).set_light(sun)
+    near, scene = P.VGroup(wall, floor, rug, girl).at_distance(10), P.Scene()
+    scene.add(near, far.at_distance(14))
+    a, b, c = given(scene, wall, girl, far)
+    assert a is b and a is not None and c is None  # nothing goes from one layer to another, though the same sun lights both
+    (one, _, _, _), (two, other, _, _) = a_room(sun, ground=ground), a_room(sun, ground=ground)
+    scene = P.Scene()
+    scene.add(one.at_distance(10), P.VGroup(two, other).at_distance(12))
+    x, y, z = given(scene, one, two, other)
+    assert [by.nodes for by in x.gives] == [(one.node,)] and y is z and {by.nodes for by in y.gives} == {(two.node,), (other.node,)}
+
+
+def in_the_world() -> tuple:
+    ground = P.Ground(below=1.6)
+    floor, boy, tv = pane(16, 40).move_to((0, 20, 0)).lay_on(ground), pane(.5, 1.7).stand_on(ground, at=(1, 11)), pane(1, .6).stand_on(ground, at=(0, 9))
+    scene = P.Scene()
+    scene.add(floor, boy, tv)
+    return scene, ground, floor, boy, tv
+
+
+def test_wide_light_goes_through_one_picture_and_not_through_the_world(given) -> None:
+    sun, day = P.Lamp(direction=(.3, .8, .4)), P.Lamp(sky="#456")
+    for lit, why in ((lambda floor, boy, tv: floor.set_light(sun, day), "lies on a plane of the world, and a sky"),
+                     (lambda floor, boy, tv: floor.set_light(P.Lamp(picture=tv)), "lies on a plane of the world, and what a picture"),
+                     (lambda floor, boy, tv: boy.set_light(P.Lamp(picture=tv)), "at another distance"),
+                     (lambda floor, boy, tv: boy.set_light(day, casts=tv), "lit by a sky or a picture alone")):
+        scene, _, *them = in_the_world()
+        lit(*them)
+        with pytest.raises(SceneInvalid, match=why):
+            scene.to_wire()
+    scene, ground, _, boy, _ = in_the_world()
+    boy.set_light(day, sun)
+    both = P.VGroup(own := pane(.5, .5), man := pane(.5, 1.7).shift(P.RIGHT)).stand_on(ground, at=(2, 9))
+    man.set_light(P.Lamp(picture=own))
+    scene.add(both)
+    a, b = given(scene, boy, man)
+    assert of_kind(a, "sky") and of_kind(b, "picture")[0].nodes == (own.node,)
+
+
+def test_a_floor_of_the_world_gives_no_light_yet_and_says_so() -> None:
+    scene, _, floor, *_ = in_the_world()
+    floor.set_light(P.Lamp(direction=(.3, .8, .4)), casts=None).set_light(gives=.5)
+    with pytest.warns(UserWarning, match="lies in the world, and gives no light"):
+        scene.to_wire()
+
+
+def test_a_lamp_that_is_a_picture_stands_where_that_does() -> None:
+    ground, screen = P.Ground(below=1.6), pane()
+    lamp = P.Lamp(picture=screen).stand_on(ground, at=(1, 9), above=.5)
+    assert screen.__dict__.get("_on_plane") is not None and lamp.__dict__.get("_on_plane") is None
+    for wrong, why in ((lambda: lamp.at_distance(9), "give the drawing its distance"), (lambda: P.Lamp(sky="#fff").at_distance(9), "stands nowhere"),
+                       (lambda: P.Lamp((0, 0)).stand_on(P.Ground(-2, horizon=1)), "front=ground.under"), (lambda: P.Lamp(sky="#fff").stand_on(ground), "stand on nothing")):
+        with pytest.raises(ValueError, match=why):
+            wrong()
+
+
+def test_what_changes_as_one_shape_is_lit_by_its_room_and_lights_it(given, monkeypatch) -> None:
+    from palladion.timeline import as_one_picture
+
+    sun = P.Lamp(direction=(-.5, .6, .5))
+    wall, floor, rug, ground = a_room(sun)
+    other = pane(2, .5, color=RUG).move_to((2, -2.4, 0)).set_light(sun, form=ground)
+    vase, bowl = pane(.6, 1.6, color=P.BLUE).move_to((-2, -2, 0)).set_light(sun), pane(1.2, .6, color=P.BLUE).move_to((-1, -2.2, 0)).set_light(sun)
+    scene, copies, copied = P.Scene(), [], as_one_picture.light_on_copies
+
+    def also(them, originals) -> None:
+        originals = list(originals)
+        copied(them, originals)
+        copies.extend(them[id(a)] for a in originals if a.__dict__.get("lit") is not None)
+
+    monkeypatch.setattr(as_one_picture, "light_on_copies", also)
+    scene.add(wall, floor, rug, vase)
+    scene.play(P.Transform(rug, other, as_one=True), P.Transform(vase, bowl, as_one=True))
+    settle, seen = module.settle, []
+    monkeypatch.setattr(module, "settle", lambda *a: (settle(*a), seen.extend((n.fill_paint.node.wide, n) for n in copies), None)[-1])
+    scene.to_wire()
+    light, = {id(wide): wide for wide, _ in seen}.values()  # one room, and none is without its light
+    floors = next(by for by in light.gives if floor.node in by.nodes).nodes
+    drawn = [n for n in copies if n.lit.form is not None and n in floors]
+    assert len(copies) == 6 and rug.node in floors and len(drawn) == 1  # what lands on the floor gives by itself, and the picture that is bent by whom it is drawn under

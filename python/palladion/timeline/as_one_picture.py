@@ -31,6 +31,7 @@ def light_on_copies(copies, originals):
         if (lit := vars(a).get("lit")) is not None:
             b = copies[id(a)]
             b.lit = lit.under(memo)
+            b.light_of = vars(a).get("light_of", a)  # in whose place it is drawn: the light of its room is that one's (`light/given.py`)
             for child in b.children:
                 if isinstance(child, N.FormPaint) and hasattr(child, "by"):
                     child.by = b.lit
@@ -43,7 +44,8 @@ def refuse_cast_outside(one, tops):
     for n in _subtree(one.shapes.compiler.core.root):
         if id(n) in mine or (lit := vars(n).get("lit")) is None:
             continue
-        if any(id(c) in mine for c, _ in lit.others) or any(id(c) in mine for thing in lit.things for c, _ in thing.lies):
+        if any(id(c) in mine for c, _ in lit.others) or any(id(c) in mine for thing in lit.things for c, _ in thing.lies) or \
+                any(id(m.node) in mine for some in lit.named for m in some):
             raise CantLay(f"it throws a shadow on {n.type_name} by casts=", "Bend them as one drawing, or remove it from casts= first")
 
 

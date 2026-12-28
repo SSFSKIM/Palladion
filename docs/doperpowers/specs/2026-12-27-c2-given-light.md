@@ -133,8 +133,9 @@ The sheet raster turns with the vanishing line and clips there before laying out
 ## Left for later, and kept possible
 
 - A paint per row of `Copies`: the field a figure reads must follow its row's placement in the room. Today all rows share one prepared paint, so a receiver under `Copies` is refused. All rows can shine as one picture, with one share; selecting a prototype as a giver is refused. A scene view in a giver is refused too: a picture's own raster can read an image or a film but not what another camera draws.
+- A surface that changes as one shape gives its light on the way too: the picture that is bent has the same three pictures made of what is in it. Its places in the room are those of the drawing at rest, for what it takes as for lamps.
 - Figures as givers: a red dress on a white wall.
 - A form that isn't flat as a giver (a vault, a lampshade): it is cut into planes.
 - The haze that `set_glow` draws round a sign, in the light the sign gives: by itself that is the sign's own colours, and `strength=` says the rest.
 - Air: a shaft of light between the window and the patch, glow round a sign in fog. The field is worked out over surfaces; over sheets that stand in the air it is the same sum.
-- Drawings on C4's planes, and solids and drawings that light one another: a giver is a picture on a plane in space, whoever drew it.
+- Between layers of the world: a room is what is painted on one ground in one layer ([what is refused there](2026-12-28-c2-plane-light.md)). Drawings on C4's planes, and solids and drawings that light one another: a giver is a picture on a plane in space, whoever drew it.
