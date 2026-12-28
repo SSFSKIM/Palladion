@@ -444,7 +444,8 @@ static const uint kNeedHere = kNeed;
 static const float kHoldsEnough = 40.0;
 groupshared uint groupMeets, groupFew, groupAnswers;
 float windowOf(float width, float2 side, float2 part) {
-    const float2 v = clamp(width * part * .5 / max(side, 1e-9), 1.0, 8.0);
+    const float2 x = width * part * .5 / max(side, 1e-9), three = saturate(x - .5), five = saturate(x * .5 - 1.0), nine = saturate(x * .25 - 1.0);
+    const float2 v = 1.0 + three * (1.0 + five) + five * (1.0 + nine) + 3.0 * nine;  // weightAt's, over the middle one's
     return v.x * v.y;
 }
 
@@ -707,7 +708,7 @@ bool matching(Plane m, int2 p, out uint index, out float weight) {
 struct Reach { float3 three, five, nine; };
 Reach reachOf(float3 width, float side) {
     const float3 x = width / side * .5;
-    Reach r = { saturate(x - .5), saturate(x * .5 - 1.0), saturate(x * .125 - 1.0) };
+    Reach r = { saturate(x - .5), saturate(x * .5 - 1.0), saturate(x * .25 - 1.0) };
     return r;
 }
 float3 weightAt(Reach r, int a) {
