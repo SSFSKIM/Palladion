@@ -259,6 +259,7 @@ struct Instant {
   std::size_t stamp = 0;                                  // of all that the numbers follow
   std::vector<Worn> worn;
   std::vector<Pose> poses;
+  std::vector<V3> stands;  // while frames are only watched: where every surface is, those too that aren't gathered
 };
 
 std::size_t stir(std::size_t h, std::size_t v) { return (h ^ v) * 0x100000001b3ull + (h >> 29); }
@@ -334,23 +335,31 @@ class Gatherer {
   const std::set<std::uint32_t>& untold() const { return untold_; }
 
   /// Every frame beside the one before it (watch.h). No shape is made for it, and every thread does some of the frames.
-  SceneWatch watch(std::int64_t frames) const {
+  /// `whole`: with all of the scene worked out at every frame, for tests of the other way.
+  SceneWatch watch(std::int64_t frames, bool whole = false) const {
     SceneWatch out;
     if (frames < 2 || e_.camera < 0) return out;
     const std::size_t many = std::size_t(frames) - 1;
     out.moved.assign(std::size_t(frames), 0);
     std::vector<char> jumps(std::size_t(frames), 0);
     constexpr std::size_t kStretch = 32;
+    const std::vector<char> asked = followed();
     each((many + kStretch - 1) / kStretch, threads_, [&](std::size_t k) {
       Gatherer watch(*this, Watching{});
       // Of the frame before the stretch and the one after it, too.
       const std::size_t first = k * kStretch + 1, end = std::min(first + kStretch, std::size_t(frames)), from = std::max<std::size_t>(first, 2) - 1, to = std::min(end + 1, std::size_t(frames));
       std::vector<Change> changes;
-      Instant before = watch.at(std::int64_t(from) - 1);
-      for (std::size_t f = from; f < to; ++f) {
-        Instant now = watch.at(std::int64_t(f));
-        changes.push_back(change(before, now)), before = std::move(now);
-      }
+      std::vector<std::int64_t> times;
+      for (std::size_t f = from - 1; f < to; ++f) times.push_back(evaluator_.grid().frame_start(std::int64_t(f)));
+      Instant before;
+      const auto next = [&](std::size_t k, const EvaluatedScene& scene) {
+        Instant now = watch.at(std::int64_t(from + k) - 1, scene);
+        if (k) changes.push_back(change(before, now));
+        before = std::move(now);
+      };
+      if (whole || !e_.domains.empty())  // with time of their own what stands still is not known
+        for (std::size_t k = 0; k < times.size(); ++k) next(k, e_.evaluate(times[k]));
+      else e_.evaluate_stretch(times, asked, [&](std::span<const char> written) { watch.moving(written); }, next);
       for (std::size_t f = first; f < end; ++f) {
         const std::size_t c = f - from;
         out.moved[f] = changes[c].moved;
@@ -445,8 +454,11 @@ class Gatherer {
   void strong(std::vector<float> to) { strong_ = std::move(to); }
 
   /// All of it but the tree of its bodies (grow).
-  Instant at(std::int64_t frame) {
-    const EvaluatedScene now = evaluator_.evaluate(evaluator_.grid().frame_start(frame));
+  Instant at(std::int64_t frame) { return at(frame, evaluator_.evaluate(evaluator_.grid().frame_start(frame))); }
+
+ private:
+  /// The same of the scene as it is then.
+  Instant at(std::int64_t frame, const EvaluatedScene& now) {
     Instant out;
     out.frame = frame, out.reach = &e_.lamp_reach;
     if (e_.camera < 0) return out;
@@ -471,6 +483,7 @@ class Gatherer {
     out.much.insert(out.much.end(), sky.begin(), sky.end());
     out.much.push_back({1, 1, 1}), out.much.push_back({0, 0, 0});
     for (const std::uint32_t i : shines_) out.much.push_back(now.nodes[i].visible ? to_light(v3(now.nodes[i][P::Emission])) : V3{});
+    for (const std::uint32_t i : standing_) out.stands.push_back({float(now.nodes[i].world[12] - origin_[0]), float(now.nodes[i].world[13] - origin_[1]), float(now.nodes[i].world[14] - origin_[2])});
     bodies(now, out);
     for (const Lamp& l : out.lamps) out.stamp = stir(stir(stir(stir(stir(out.stamp, l.at), l.x), l.y), l.way), std::size_t(l.lit)), out.stamp = stir(out.stamp, V3{l.radius, l.angle, l.softness});
     for (const Look& l : out.looks)
@@ -498,6 +511,37 @@ class Gatherer {
       for (const std::uint32_t c : by) out.stamp = stir(out.stamp, std::size_t(c) + 1);
     return out;
   }
+  /// Of those that watch: which nodes a change in a surface, a lamp or the camera may come from. All but what draws flat things that
+  /// nothing reads and nothing solid lies below.
+  std::vector<char> followed() const {
+    const auto& nodes = *package_.package()->composition()->nodes();
+    std::vector<char> out(nodes.size(), 0), read(nodes.size(), 0);
+    for (const auto& r : e_.read_entries) read[r.node] = 1;  // and all below it, which its box holds
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+      const std::int32_t up = e_.nodes[i].parent;
+      read[i] = read[i] || (up >= 0 && read[std::size_t(up)]);
+      using K = S::NodeKind;
+      switch (nodes.Get(i)->kind_type()) {
+        case K::Path2D: case K::Text: case K::Equation: case K::Glyph: case K::GradientStop: case K::StopList: case K::LinearGradient: case K::RadialGradient: out[i] = read[i]; break;
+        default: out[i] = 1;
+      }
+    }
+    for (std::uint32_t i = std::uint32_t(nodes.size()); i-- > 0;)
+      if (const std::int32_t up = e_.nodes[i].parent; up >= 0 && out[i]) out[std::size_t(up)] = 1;
+    return out;
+  }
+  /// Of the surfaces only those are gathered from here on that something may change of while no more than `written` is another.
+  void moving(std::span<const char> written) {
+    std::erase_if(surfaces_, [&](std::uint32_t i) {
+      const NodePrep& p = e_.nodes[i];
+      if (written[i] || !p.cut_by.empty() || p.shader >= 0) return false;
+      for (std::int32_t j = p.copied >= 0 ? p.parent : -1; j >= 0; j = j == p.copied ? -1 : e_.nodes[std::size_t(j)].parent)
+        if (written[std::size_t(j)]) return false;
+      return true;
+    });
+  }
+
+ public:
   /// The points of the instant's poses, which `at` leaves out: a film has as many poses as frames, and rays are sent at few.
   void fill(const Instant& in) {
     for (const Pose& pose : in.poses) {
@@ -611,8 +655,8 @@ class Gatherer {
     for (const Body& x : a.bodies) bodies[x.node][0].push_back(&x);
     for (const Body& x : b.bodies) bodies[x.node][1].push_back(&x);
     double about = 0;
-    for (const Body& x : b.bodies) about += double(far({x.to_world.m[3], x.to_world.m[7], x.to_world.m[11]}));
-    about = b.bodies.empty() ? 1 : about / double(b.bodies.size());
+    for (const V3 at : b.stands) about += double(far(at));
+    about = b.stands.empty() ? 1 : about / double(b.stands.size());
     put(Change::kEye, 0, part(size(a.eye.from - b.eye.from), float(about)) + part(size(a.eye.ahead - b.eye.ahead) + size(a.eye.across - b.eye.across) + size(a.eye.down - b.eye.down), size(b.eye.across)), false);
     for (std::size_t l = 0; l < std::min(a.much.size(), b.much.size()); ++l)
       put(Change::kStrength, std::uint32_t(l), part(size(a.much[l] - b.much[l]), std::max(size(a.much[l]), size(b.much[l]))), false);
@@ -655,7 +699,7 @@ class Gatherer {
   /// Another that only watches, about the same origin.
   Gatherer(const Gatherer& of, Watching)
       : package_(of.package_), evaluator_(of.evaluator_), e_(of.e_), threads_(1), blobs_(of.blobs_), says_(of.says_), answers_(of.answers_), left_by_(of.left_by_), watching_(true), aspect_(of.aspect_), placed_(of.placed_), origin_(of.origin_),
-        surfaces_(of.surfaces_), lights_(of.lights_), lamps_(of.lamps_), shines_(of.shines_), strong_(of.strong_), bounding_(of.bounding_) {}
+        surfaces_(of.surfaces_), standing_(of.surfaces_), lights_(of.lights_), lamps_(of.lamps_), shines_(of.shines_), strong_(of.strong_), bounding_(of.bounding_) {}
 
   Move move(const Mat4& m) const {
     Move out;
@@ -1306,7 +1350,7 @@ class Gatherer {
   double aspect_ = 16. / 9;
   bool placed_ = false;
   std::array<double, 3> origin_{};
-  std::vector<std::uint32_t> surfaces_, lights_, lamps_, shines_;
+  std::vector<std::uint32_t> surfaces_, standing_, lights_, lamps_, shines_;
   std::vector<float> strong_;  // by node: the most that it shone so far
   std::map<ir::Hash, std::shared_ptr<const SentInside>> sends_;  // by all that one is made of
   std::set<std::uint32_t> untold_;
@@ -2828,12 +2872,54 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   return out;
 }
 
-SceneWatch watch_scene(const ir::Container& package, unsigned threads, const OpenSurfaceAnswers& answers, const OpensShaderSays* says) {
+/// Of all that a watch goes by: the package without what is one constant for the whole film and only told apart from itself, as the
+/// colours of most things. So a build in which such a one is another finds the watch of the one before.
+ir::Hash watched_by(const ir::Container& package, const SceneEvaluator& evaluator, bool answers, bool says) {
+  const auto& e = impl_of(evaluator);
+  const std::unique_ptr<S::ScenePackageT> p(package.package()->UnPack());
+  std::vector<std::vector<P>> used(e.nodes.size());  // by a track or a read
+  for (const TrackEval& t : e.tracks)
+    if (std::size_t(t.node) < used.size()) used[std::size_t(t.node)].push_back(t.property);
+  for (const auto& r : e.read_entries)
+    if (r.channel == S::ReadChannel::Property) used[r.node].push_back(r.property);
+  for (std::size_t i = 0; i < p->composition->nodes.size(); ++i) {
+    S::NodeT& n = *p->composition->nodes[i];
+    const NodePrep& prep = e.nodes[i];
+    S::SurfaceT* const surface = n.kind.AsSurface();
+    if (surface && (!prep.cut_by.empty() || prep.body_with != kNone || prep.shader >= 0)) continue;  // its cut faces mix them; its shader is asked with them
+    if (surface && surface->color_by) surface->color_by->palette.clear();
+    std::erase_if(n.properties, [&](const auto& x) {
+      switch (x->id) {
+        case P::BaseColor: case P::Emission: case P::Roughness: case P::Metalness: case P::Specular:
+          if (!surface) return false;
+          break;
+        case P::FillColor: case P::StrokeColor: break;
+        default: return false;
+      }
+      return !prep.base[std::size_t(x->id)].program && std::ranges::find(used[i], x->id) == used[i].end();
+    });
+  }
+  flatbuffers::FlatBufferBuilder out;
+  out.Finish(S::ScenePackage::Pack(out, p.get()));
+  Bytes to;
+  to.put(ir::canonical_hash(*flatbuffers::GetRoot<S::ScenePackage>(out.GetBufferPointer())).bytes), to.put(std::uint8_t(answers)), to.put(std::uint8_t(says));
+  for (const ir::ResourceSlot& r : package.resources) to.put(r.hash.bytes);
+  return ir::blake3(to.bytes);
+}
+
+SceneWatch watch_scene(const ir::Container& package, unsigned threads, const OpenSurfaceAnswers& answers, const OpensShaderSays* says, KeptSentLight* kept, bool whole) {
   ir::Diagnostics unsaid;
   const auto evaluator = SceneEvaluator::create(package, unsaid);
-  if (!evaluator) return {};
+  if (!evaluator || evaluator->duration() < 2) return {};
+  ir::Hash key;
+  if (kept) {
+    key = watched_by(package, *evaluator, bool(answers), says);
+    if (const auto had = kept->watched(key)) return *had;
+  }
   const auto asks = says ? says->of(*evaluator) : nullptr;
-  return Gatherer(package, *evaluator, threads ? threads : std::max(1u, std::thread::hardware_concurrency()), nullptr, answers, asks.get()).watch(evaluator->duration());
+  SceneWatch out = Gatherer(package, *evaluator, threads ? threads : std::max(1u, std::thread::hardware_concurrency()), nullptr, answers, asks.get()).watch(evaluator->duration(), whole);
+  if (kept) kept->keep(key, out);
+  return out;
 }
 
 SentLight::Between SentLight::between(const FrameGrid& grid, std::int64_t time) const {

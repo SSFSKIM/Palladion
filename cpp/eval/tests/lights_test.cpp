@@ -489,6 +489,9 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
     const SceneWatch by_one = watch_scene(*b->container, 1), by_more = watch_scene(*b->container, 5);
     EXPECT_EQ(by_one.moved, by_more.moved);
     EXPECT_EQ(by_one.jumps, by_more.jumps);
+    const SceneWatch whole = watch_scene(*b->container, 2, {}, nullptr, nullptr, true);
+    EXPECT_EQ(by_one.moved, whole.moved);
+    EXPECT_EQ(by_one.jumps, whole.jumps);
     ASSERT_EQ(by_one.moved.size(), 80u);
     EXPECT_EQ(std::ranges::any_of(by_one.moved, [](float x) { return x > 0; }), c.moves);
   }
@@ -498,6 +501,44 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
   EXPECT_FALSE(jumps_between(at, 4, 8));
   EXPECT_FALSE(jumps_between(at, 9, 9));
   EXPECT_FALSE(jumps_between(at, 9, 12));
+}
+
+// A scene in which only what stands still for the whole film is another finds the watch of the one before; one that moves otherwise doesn't.
+TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
+  struct Of {
+    std::array<double, 3> still{.5, .5, .5}, moves{.2, .4, .8};
+    double far = 2, glow = 0;
+    bool turns_red = false;
+  };
+  KeptSentLight kept;
+  const auto watch = [&](const Of& of, bool look = true) {
+    Package s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    const auto still = s.mesh(0), moves = s.mesh(0);
+    s.base(still, P::BaseColor, constant({of.still[0], of.still[1], of.still[2]}));
+    if (of.glow > 0) s.base(still, P::Emission, constant({of.glow, of.glow, of.glow}));
+    s.base(moves, P::BaseColor, constant({of.moves[0], of.moves[1], of.moves[2]}));
+    s.base(moves, P::Translation, expr({(s.b.time() * of.far).id, s.b.constant(0).id, s.b.constant(1).id}));
+    if (of.turns_red) s.tween(still, P::BaseColor, s.frames(40), constant({.5, .5, .5}), constant({1, 0, 0}));
+    s.t().root = s.frames(80);
+    const auto b = build(s);
+    EXPECT_TRUE(b) << refusal(s);
+    if (!b) return SceneWatch{};
+    const SceneWatch out = watch_scene(*b->container, 2, {}, nullptr, look ? &kept : nullptr), own = watch_scene(*b->container, 2);
+    EXPECT_EQ(out.moved, own.moved);
+    EXPECT_EQ(out.jumps, own.jumps);
+    return out;
+  };
+  const SceneWatch first = watch({});
+  EXPECT_EQ(kept.counts().watches, 1u);
+  EXPECT_EQ(watch({.still = {1, 0, 0}}).moved, first.moved);
+  watch({.moves = {0, 1, 0}}), watch({.glow = 2});
+  EXPECT_EQ(kept.counts().watches, 1u);
+  EXPECT_NE(watch({.far = 3}).moved, first.moved);
+  EXPECT_EQ(kept.counts().watches, 2u);
+  EXPECT_NE(watch({.turns_red = true}).moved, first.moved);
+  watch({.still = {0, 1, 0}, .turns_red = true});  // by its base before the clip that turns it
+  EXPECT_EQ(kept.counts().watches, 4u);
 }
 
 // A view through another camera goes by that camera's cuts and not by the film's, and the film not by its.

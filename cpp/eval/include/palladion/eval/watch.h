@@ -11,6 +11,7 @@
 
 namespace palladion::eval {
 
+class KeptSentLight;    // sent_light_kept.h
 class OpensShaderSays;  // shader_says.h
 
 struct SceneWatch {
@@ -24,8 +25,10 @@ struct SceneWatch {
   std::vector<std::int64_t> jumps;
 };
 /// Both empty for one frame, or where the scene has no camera. `answers`: of the shaders that surfaces wear; with them what one is asked
-/// with, its numbers, tables and images, counts as a part of its surface. `says`: of what bodies are made of, the same.
-SceneWatch watch_scene(const ir::Container& package, unsigned threads = 0, const OpenSurfaceAnswers& answers = {}, const OpensShaderSays* says = nullptr);
+/// with, its numbers, tables and images, counts as a part of its surface. `says`: of what bodies are made of, the same. `kept`: where
+/// one is looked for and left, so that a scene in which nothing but what stands still is another costs none of its frames. `whole`: with
+/// all of the scene worked out at every frame, which gives the same; for tests.
+SceneWatch watch_scene(const ir::Container& package, unsigned threads = 0, const OpenSurfaceAnswers& answers = {}, const OpensShaderSays* says = nullptr, KeptSentLight* kept = nullptr, bool whole = false);
 
 /// The jumps that a built package holds (package.fbs, Baked.jumps).
 inline std::span<const std::int64_t> jumps(const schema::ScenePackage& package) {
