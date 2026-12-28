@@ -119,6 +119,8 @@ OWABLE = ("l4", "mac")
 PAID_WITHIN = datetime.timedelta(hours=24)
 # A failed test as its runner names it: pytest's summary, ctest's list, a GoogleTest binary run by itself.
 FAILED_RE = re.compile(r"^FAILED (\S+::.*?)(?: - .*)?$|^\s+\d+ - (\S+) \([^()]+\)|^\[  FAILED  \] (\S+) \(\d+ ms\)")
+# A job that a signal ended, as the gate's node says it: SIGINT, SIGKILL or SIGTERM, to its shell or to what that ran.
+STOPPED_RE = re.compile(r"^=== fail exit (?:-2|-9|-15|130|137|143)\b", re.M)
 
 
 def config_at(sha: str, cwd: Path) -> gate.Config | None:
@@ -138,7 +140,8 @@ def some(names: list[str], most: int = 5) -> str:
 
 def debt(run_dir: Path, cfg: gate.Config, contexts: list[str], head: str) -> str:
     """What a landing without `contexts` owes, by the records of the gate's run in `run_dir`: of the premerge jobs of the hosts
-    that these are the contexts of, those that passed on `head`, those that were red there, with their tests, and the rest."""
+    that these are the contexts of, those that passed on `head`, those that were red there or stopped, with their tests, and
+    the rest."""
     try:
         tested = (run_dir / "tested").read_text().split()
     except OSError:
@@ -154,20 +157,24 @@ def debt(run_dir: Path, cfg: gate.Config, contexts: list[str], head: str) -> str
             rec = json.loads((d / "status.json").read_text())
         except (OSError, ValueError):
             rec = {}
-        at = rec.get("commit")
-        if at == head and rec.get("status") == "pass":
+        try:
+            log = (d / "log.txt").read_text(errors="replace").rsplit(gate.ARRIVED, 1)[-1]  # an attempt's follows the one's before
+        except OSError:
+            log = None
+        at, status = rec.get("commit"), rec.get("status")
+        if at != head:
+            seen = f"{'passed' if status == 'pass' else 'red'} at {at[:12]}" if at else "begun, not ended" if log is not None else ""
+            rest.append(f"{name} ({seen})" if seen else name)
+        elif status == "pass":
             passed.append(name)
-        elif at == head and rec.get("status") == "fail":
-            try:
-                log = (d / "log.txt").read_text(errors="replace").splitlines()
-            except OSError:
-                log = []
-            tests = dict.fromkeys(next(filter(None, m.groups())).lstrip("./") for x in log if (m := FAILED_RE.match(x)))
-            red.append(f"{name}: {some(list(tests), 20) or rec.get('reason') or 'no test named'}")
         else:
-            rest.append(f"{name} (passed at {at[:12]})" if at and rec.get("status") == "pass" else name)
-    lines = [*(f"- red: {x}" for x in red), *([f"- hadn't run: {', '.join(rest)}"] if rest else []),
-             *([f"- passed: {', '.join(passed)}"] if passed else [])]
+            tests = some(list(dict.fromkeys(next(filter(None, m.groups())).lstrip("./") for x in (log or "").splitlines()
+                                            if (m := FAILED_RE.match(x)))), 20)
+            if STOPPED_RE.search(log or ""):
+                red.append(f"- stopped before its end: {name} ({f'red by then: {tests}' if tests else 'nothing red by then'})")
+            else:
+                red.append(f"- red: {name}: {tests or rec.get('reason') or 'no test named'}")
+    lines = [*red, *([f"- hadn't run: {', '.join(rest)}"] if rest else []), *([f"- passed: {', '.join(passed)}"] if passed else [])]
     return "\n".join([f"By the gate's run {run_dir.name} at {head[:12]}:", *lines])
 
 
