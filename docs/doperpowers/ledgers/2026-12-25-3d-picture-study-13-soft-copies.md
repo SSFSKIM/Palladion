@@ -215,10 +215,10 @@ The bar was: no further than eight steps, whose own error in the same case is th
 | | 1080p | 4K | 4K at eight steps |
 | --- | --- | --- | --- |
 | 1,000 lit cards | 6.2 | 18.6 | 78 to 177 (five runs that didn't agree) |
-| 1,000 leaves | 5.9 | 17.3 | @@LEAVES4K@@ |
+| 1,000 leaves | 5.9 | 17.3 | refused: the frame needs 26.5 GB of the card, and an L4 gives frames 11.5 |
 | 400,000 cards | 54.7 | not timed | not timed |
 
-Of the 4K frames the card works 16.9 ms on the cards' (3.8 on the copies themselves) and 16.0 on the leaves' (3.6).
+That refusal isn't this head's: the build under it (c517ec1372) gives the same one. Of the 4K frames the card works 16.9 ms on the cards' (3.8 on the copies themselves) and 16.0 on the leaves' (3.6).
 
 - Earlier, on palladion-l4-spot alone with an older build (28 Dec, 1080p): 1,000 cards 6.5 against 19.6 at eight steps; 1,000 leaves 6.1 against 30.6; 400,000 cards 53 against 126.
 - *The next step for 400,000 cards:* 17.9 of their 53 ms are the raster of cards of a few pixels. A raster in a compute shader for those is the known way; it isn't built.
