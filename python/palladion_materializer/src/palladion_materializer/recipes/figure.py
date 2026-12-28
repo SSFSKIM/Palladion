@@ -18,6 +18,7 @@ from .glb import Glb, Unread
 from .rays import Rays, unit
 
 WINGED = ("bird", "four-legged")
+EYES = ("eye.l", "eye.r")
 OURS = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])  # glTF's axes (y up, front +z) to the engine's
 GLTF = OURS.T
 
@@ -55,13 +56,21 @@ def make(job: Job) -> dict:
             raise NotMade("the mesh has no bones: a figure comes from a skeleton step")
         thing.named(g, form)
         living = "of" not in form
-        found = thing.pictured(g, job, living) | thing.within(g, form["limits"], ask, living) | _stood(g, form, ask, body, has)
-        pieces, tree, called = _read(g)
+        # SkinTokens welds points only for its predictions. The card's writer keeps each original node, its
+        # material and its vertex tables. Ignore the weights it guessed for the balls, even in fitting the body.
+        eyes: dict[str, list[Piece]] = {}
+        if body != "person" and set(EYES) <= {n.get("name") for _, n, _ in g.nodes() if "mesh" in n}:
+            eyes = {name: [] for name in EYES}
+        found = {} if eyes else thing.pictured(g, job, living)
+        found |= thing.within(g, form["limits"], ask, living, apart=frozenset(eyes)) | _stood(g, form, ask, body, has)
+        pieces, tree, called = _read(g, eyes)
+        if eyes:  # on an upright body replace rather than duplicate any eye bones the file named
+            called = {k: i for k, i in called.items() if k not in ("leftEye", "rightEye")}
         try:
             its = bones.person(tree, called) if body in bodies.HUMAN_BODIES else bones.creature(tree, body, has)
             how = None
             if has:
-                lost, how, pieces = _winged(its, pieces, body, form)
+                lost, how, pieces = _winged(its, pieces, body, form, eyes)
         except bones.NotFound as e:
             raise NotMade(f"its bones can't be told apart: {e}", unfit="mesh") from None
         by = origin
@@ -73,6 +82,8 @@ def make(job: Job) -> dict:
         if not has:
             lost = _tidied(its, pieces, body)
         card = _card(its, pieces, body, how)
+        if eyes:
+            _eyes(its, pieces, eyes, by, body, card)
         _written(g, pieces, its, body, sockets, form)
         g.compact()
     except Unread as e:
@@ -82,7 +93,7 @@ def make(job: Job) -> dict:
     if card:
         (job.out / "card.toml").write_text(bodies.toml(card, "Measured on this body: a line in metres is where it is at rest, x to its left, y behind it, z up."))
         files.append({"path": "card.toml", "role": "card", "media_type": "application/toml"})
-    said = f"{len(its.names)} named of {len(tree.parents)}"
+    said = f"{len(its.names) - len(eyes)} named of {len(tree.parents)}" + (", two eye bones added" if eyes else "")
     return {"main": "figure.glb", "files": files,
             "tools": {**thing.tools(), **found, "bones": said + (f", weights of {lost} points taken from bones that are elsewhere" if lost else "")}}
 
@@ -105,7 +116,7 @@ def _stood(g: Glb, form: Mapping[str, Any], ask: Mapping[str, Any], body: str, h
 
 
 # -- reading -------------------------------------------------------------------------------------------------
-def _read(g: Glb) -> tuple[list[Piece], bones.Tree, dict[str, int]]:
+def _read(g: Glb, apart: dict[str, list[Piece]] | None = None) -> tuple[list[Piece], bones.Tree, dict[str, int]]:
     """What is drawn, on one skeleton; and the bones by VRM's names, where the file says them."""
     placed = {n: m for n, _, m in g.nodes()}
     nodes = g.doc["nodes"]
@@ -157,8 +168,11 @@ def _read(g: Glb) -> tuple[list[Piece], bones.Tree, dict[str, int]]:
             if over := "skin" not in node and bool(np.linalg.det(here[:3, :3]) < 0):
                 faces = faces[:, ::-1]
             posed = np.einsum("nij,nj->ni", m[:, :3, :3], points) + m[:, :3, 3]
-            pieces.append(Piece(n, p, posed @ OURS.T, m[:, :3, :3], faces, which, share, over))
+            where = apart.get(node.get("name"), pieces) if apart else pieces
+            where.append(Piece(n, p, posed @ OURS.T, m[:, :3, :3], faces, which, share, over))
     pieces = [p for p in pieces if len(p.faces)]
+    if not pieces:
+        raise Unread("has no body")
     points = np.concatenate([p.points for p in pieces])
     weights = np.zeros((len(points), len(joints)))
     first = 0
@@ -191,7 +205,7 @@ def _tidied(its: bones.Named, pieces: list[Piece], body: str) -> int:
     return lost
 
 
-def _winged(its: bones.Named, pieces: list[Piece], body: str, form: Mapping[str, Any]) -> tuple[int, dict, list[Piece]]:
+def _winged(its: bones.Named, pieces: list[Piece], body: str, form: Mapping[str, Any], eyes: dict[str, list[Piece]]) -> tuple[int, dict, list[Piece]]:
     """Its wings laid out on bones of their own, and all of it brought to its size again: what counts is how high and long the body is and how wide the
     wings are when they are open, and the picture had them raised."""
     lost = _tidied(its, pieces, body)
@@ -212,11 +226,41 @@ def _winged(its: bones.Named, pieces: list[Piece], body: str, form: Mapping[str,
     if form["origin"] != "middle":
         middle[2] = high[2] if form["origin"] == "top" else low[2]
     its.places = (its.places - middle) * by
+    for name, parts in eyes.items():  # fixed in the head: only the final fitting applies
+        eyes[name] = [p._replace(points=(p.points - middle) * by, turns=p.turns * by) for p in parts]
     points, turns, out, at = (points - middle) * by, new.turns[one] * by, [], 0
     for p in pieces:
         some = slice(at, at := at + len(p.points))
         out.append(p._replace(points=points[some], turns=np.einsum("ij,njk,kl,nlm->nim", GLTF, turns[some], OURS, p.turns)))
     return lost, new.how, out
+
+
+def _eyes(its: bones.Named, pieces: list[Piece], eyes: dict[str, list[Piece]], origin: np.ndarray, body: str, card: dict) -> None:
+    """Bind each ball rigidly *after* all joining and smoothing. A seam may give the iris more points on one side
+    than the other, so fit the sphere rather than taking their mean."""
+    pattern = "*Eye" if body == "upright" else "* eye"
+    card["eyes"] = {"bone": pattern, "reach": [25, 17, 20], "moves": 1.0}
+    head = its.names.index("head")
+    rows = len(its.weights)
+    its.weights = np.pad(its.weights, ((0, sum(len(p.points) for parts in eyes.values() for p in parts)), (0, 2)))
+    for node, (side, _) in zip(EYES, bones.SIDES):
+        parts = eyes[node]
+        if len({p.node for p in parts}) != 1:
+            raise Unread(f"needs one ball named {node!r}")
+        points = np.concatenate([p.points[np.unique(p.faces)] for p in parts]) - origin
+        middle = (points.min(0) + points.max(0)) / 2
+        q = points - middle
+        offset, _, rank, _ = np.linalg.lstsq(np.c_[2 * q, np.ones(len(q))], (q * q).sum(1), rcond=None)
+        if rank == 4:
+            middle += offset[:3]
+        its.places = np.vstack([its.places, middle])
+        its.parents.append(head)
+        for p in parts:
+            pieces.append(p._replace(points=p.points - origin))
+            its.weights[rows:rows + len(p.points), len(its.names)] = 1.0
+            rows += len(p.points)
+        its.names.append(pattern.replace("*", side))
+    card["face_middle"] = its.places[-2:].mean(0).round(6).tolist()
 
 
 # -- the card -------------------------------------------------------------------------------------------------
@@ -380,6 +424,16 @@ def _spots(skin: Skin, body: str) -> dict[str, np.ndarray | None]:
 
 
 # -- writing --------------------------------------------------------------------------------------------------
+def _coat(value: Any, scale: float) -> Any:
+    """The coat and its whiskers, in the same units as the positions. Counts and shares don't change."""
+    if isinstance(value, dict):
+        return {k: v * scale if k in ("radius", "length", "curl") and type(v) in (int, float) else _coat(v, scale)
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [_coat(v, scale) for v in value]
+    return value
+
+
 def _written(g: Glb, pieces: list[Piece], its: bones.Named, body: str, sockets: Mapping[str, Any], form: Mapping[str, Any]) -> None:
     """The file anew: every point where it stands, in metres, on bones that stand straight, each by its name."""
     doc = g.doc
@@ -403,7 +457,7 @@ def _written(g: Glb, pieces: list[Piece], its: bones.Named, body: str, sockets: 
     share[share < 0.004] = 0
     share /= np.maximum(share.sum(1, keepdims=True), 1e-12)
     order = np.where(share > 0, order, 0)
-    first, by_node = 0, {}
+    first, by_node, scales = 0, {}, {}
     for p in pieces:
         some = slice(first, first + len(p.points))
         first += len(p.points)
@@ -414,16 +468,31 @@ def _written(g: Glb, pieces: list[Piece], its: bones.Named, body: str, sockets: 
         side = -1.0 if p.over else 1.0
         if p.over:
             p.primitive["indices"] = g.put(p.faces.ravel().astype("<u4"), corners=True)
-        if "NORMAL" in a:  # by the cofactors, so that it stays upright on what is stretched, and on the front of its triangles
+        if "_COAT_COMB" in a:
+            comb = doc["accessors"][a["_COAT_COMB"]]
+            if comb["type"] != "VEC3" or not (comb["componentType"] == 5126 or comb["componentType"] in (5120, 5122) and comb.get("normalized")):
+                raise Unread("needs _COAT_COMB as three floats or signed normalized bytes or shorts")
+        if "NORMAL" in a or "_COAT_COMB" in a:  # by the cofactors, so that it stays upright on what is stretched, and on the front of its triangles
             m = p.turns
             across = np.stack([np.cross(m[:, i - 2], m[:, i - 1]) for i in range(3)], 1)
-            a["NORMAL"] = g.put((up := unit(side * turned(g.table(a["NORMAL"]).astype(float), across))).astype("<f4"))
-            if "TANGENT" in a:
+            normal = lambda k: unit(side * turned(g.table(a[k]).astype(float), across))  # noqa: E731
+            if "_COAT_COMB" in a:
+                a["_COAT_COMB"] = g.put(normal("_COAT_COMB").astype("<f4"))
+            if "NORMAL" in a:
+                a["NORMAL"] = g.put((up := normal("NORMAL")).astype("<f4"))
+            if "NORMAL" in a and "TANGENT" in a:
                 v = g.table(a["TANGENT"]).astype(float)
                 along = turned(v[:, :3])
                 a["TANGENT"] = g.put(np.concatenate([unit(along - up * (along * up).sum(1, keepdims=True)), side * v[:, 3:]], 1).astype("<f4"))
-        else:
+        if "NORMAL" not in a:
             a.pop("TANGENT", None)  # which mean nothing then
+        extras = doc["meshes"][doc["nodes"][p.node]["mesh"]].get("extras")
+        if "_COAT_LENGTH" in a or isinstance(extras, dict) and "coat" in extras:
+            # This includes the node's scale, both fittings, and the opening of a wing. Rotations cost no length.
+            scale = np.cbrt(np.abs(np.linalg.det(p.turns)))
+            scales.setdefault(p.node, float(np.median(scale)))
+            if "_COAT_LENGTH" in a:
+                a["_COAT_LENGTH"] = g.put((g.table(a["_COAT_LENGTH"]) * scale[:, None]).astype("<f4"))
         a["POSITION"] = g.put((p.points @ GLTF.T).astype("<f4"))
         a["JOINTS_0"], a["WEIGHTS_0"] = g.put(order[some].astype("<u2")), g.put(share[some].astype("<f4"))
         if targets:
@@ -435,6 +504,8 @@ def _written(g: Glb, pieces: list[Piece], its: bones.Named, body: str, sockets: 
         old = doc["meshes"][was["mesh"]]
         name = was.get("name") or form["parts"][0]["name"]
         meshes.append({"name": name, "primitives": primitives, **{k: old[k] for k in ("extras", "weights") if k in old and "targets" in primitives[0]}})
+        if isinstance(old.get("extras"), dict) and "coat" in old["extras"]:
+            meshes[-1]["extras"] = {**old["extras"], "coat": _coat(old["extras"]["coat"], scales[n])}
         roots.append(len(nodes))
         nodes.append({"name": name, "mesh": len(meshes) - 1, "skin": 0})
     for name, p in sockets.items():

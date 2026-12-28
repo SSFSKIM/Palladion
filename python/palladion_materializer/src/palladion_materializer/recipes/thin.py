@@ -124,8 +124,24 @@ def _move(use: dict) -> np.ndarray:
     return np.array([[c * w, s * h, x], [-s * w, c * h, y]])
 
 
-def fewer(g: Glb, all_: list[Piece], faces: list[np.ndarray], own: list[bool], most: int) -> tuple[list[np.ndarray], float]:
+def fewer(g: Glb, all_: list[Piece], faces: list[np.ndarray], own: list[bool], most: int, apart: frozenset[str] = frozenset()) -> tuple[list[np.ndarray], float]:
     """Each piece's triangles over its own points, ``most`` in all, counted as often as they are drawn; and how far they stray."""
+    if apart:
+        # An eye is tiny beside the body but fills the frame in a close-up. Give each its own measure and keep it
+        # whole when it fits in a tenth of the budget. What it doesn't take goes to the rest of the body.
+        groups = [[i for i, p in enumerate(all_) if p.drawn.part == name] for name in sorted(apart)]
+        body = [i for i, p in enumerate(all_) if p.drawn.part not in apart]
+        room = max(most // 10, (most - sum(len(faces[i]) for i in body)) // len(groups))
+        out, far = faces.copy(), 0.0
+        for group in [*groups, body]:
+            limit = most if group is body else room
+            if sum(len(faces[i]) for i in group) > limit:
+                reduced, stray = fewer(g, *([v[i] for i in group] for v in (all_, faces, own)), limit)
+                far = max(far, stray)
+                for i, f in zip(group, reduced):
+                    out[i] = f
+            most -= sum(len(out[i]) for i in group)
+        return out, far
     points, tris, extra, back, shift = [], [], [], [], 0
     whole_size = float(np.linalg.norm(np.ptp(np.concatenate([p.drawn.points for p in all_]), axis=0)))
     for p, f, keep in zip(all_, faces, own):
@@ -392,7 +408,8 @@ def write(g: Glb, p: Piece, source: np.ndarray, faces: np.ndarray, *, normals=No
     q = p.drawn.primitive
     old = q["attributes"]
     anew = normals is not None
-    at = {k: g.put(_as_stored(g, a)[source]) for k, a in old.items() if not (anew and k.startswith(LAID[1:])) }
+    at = {k: g.selected(a, source) if k.startswith("_") else g.put(_as_stored(g, a)[source])
+          for k, a in old.items() if not (anew and k.startswith(LAID[1:]))}
     if anew:
         at["NORMAL"] = g.put(normals.astype("f4"))
     if tangents is not None:

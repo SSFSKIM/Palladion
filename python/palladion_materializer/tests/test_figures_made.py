@@ -238,6 +238,147 @@ def test_what_is_made_and_its_stand_in_have_one_card_with_its_own_places(tmp_pat
             assert (card[table][name][0] == bone or name in ("back", "belly")) and np.linalg.norm(np.subtract(card[table][name][1:], at)) < 0.09 * size, name
 
 
+def _animal(tmp_path, body, winged=False):
+    """An author's file, through the card's GLB reader and writer. The rigger guesses both eyes go with a foot."""
+    from palladion_materializer.card.bones import Solid, welded
+
+    b = held_out(body) if winged else standin_figures.standing(form(body))
+    b.skins.pop("eyes", None)
+    b.skins.pop("iris", None)
+    g = Glb.read(_written(tmp_path / "rig.glb", rig(body, of=b, stray=False)))
+    a = g.doc["meshes"][0]["primitives"][0]["attributes"]
+    names = [n["name"] for n in g.doc["nodes"][:-1]]
+    above = {c: i for i, n in enumerate(g.doc["nodes"]) for c in n.get("children", ())}
+    parents = [above.get(i, -1) for i in range(len(names))]
+    at = {i: m[:3, 3] for i, _, m in g.nodes()}
+    joints = [at[i] for i in range(len(names))]
+    indexes, shares = (g.table(a.pop(k)) for k in ("JOINTS_0", "WEIGHTS_0"))
+    g.doc.pop("skins")
+    g.doc["nodes"] = [{"name": "body", "mesh": 0}]
+    g.doc["scenes"] = [{"nodes": [0, 1, 2]}]
+    # Small enough to be specks, inside the skull, and with a seam (the last point repeats the first).
+    p = np.array([[1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1], [1, 0, 0]], "f4")
+    f = np.array([[i, (i + 1) % 4, 4] for i in range(4)] + [[(i + 1) % 4, i or 6, 5] for i in range(4)], "u2")
+    for i, (name, sign) in enumerate((("eye.l", 1), ("eye.r", -1)), 1):
+        g.doc["nodes"].append({"name": name, "mesh": i, "scale": [0.002] * 3, "translation": [sign * 0.02, 0.9, 0.18 if winged else 0.5]})
+        g.doc["materials"].append({"name": f"iris {i}", "pbrMetallicRoughness": {"baseColorFactor": [0.4 * i, 0.1, 0.3, 1]}})
+        eyes = {"POSITION": g.put(p), "TEXCOORD_0": g.put((p[:, :2] + 1) / 2)}
+        g.doc["meshes"].append({"primitives": [{"attributes": eyes, "indices": g.put(f.ravel(), corners=True), "material": i}]})
+    g.compact()
+    solid = Solid(g.bytes())
+    _, _, source = welded(solid.points, solid.faces)
+    w = np.zeros((len(solid.points), len(names)))
+    for node, _, _, rows in solid.parts:
+        if node:
+            w[rows, int(indexes[g.table(a["POSITION"])[:, 1].argmin(), 0])] = 1
+        else:
+            np.add.at(w[rows], (np.arange(len(indexes))[:, None], indexes), shares)
+    _, first = np.unique(source, return_index=True)
+    return solid.boned(names, parents, joints, w[first][source], None)
+
+
+@pytest.mark.parametrize("body", ["four-legged", "bird", "upright"])
+def test_a_pair_of_eyes_has_its_own_turn_even_after_thinning_and_opening_wings(tmp_path, body):
+    winged = body == "bird"
+    data = _animal(tmp_path, body, winged)
+    before = list(Glb.read(_written(tmp_path / "boned.glb", data)).drawn())
+    limit = sum(len(d.faces) for d in before) * 3 // 4
+    more = dict(extent=list(WINGED[body]), wings=2, parameters={"wings": 2}) if winged else {}
+    done = run(tmp_path, data, body, limits={"triangles": limit, "picture": 128}, **more)
+    assert done["ok"] and done["media"]["triangles"] <= limit, done
+    card = tomllib.loads((tmp_path / "out/card.toml").read_text())
+    path = tmp_path / "out/figure.glb"
+    g = Glb.read(path)
+    at = places(path)
+    assert {d.part for d in g.drawn()} == {"body", "eye.l", "eye.r"}
+    head = next(n for n in g.doc["nodes"] if n.get("name") == "head")
+    for i, side in enumerate(("left", "right"), 1):
+        name = card["eyes"]["bone"].replace("*", side)
+        assert 15 <= card["eyes"]["reach"][0] <= 35
+        eye = next(d for d in g.drawn() if d.part == "eye." + side[0])
+        a = eye.primitive["attributes"]
+        joint = g.table(a["JOINTS_0"])[:, 0]
+        assert (joint == joint[0]).all() and (g.table(a["WEIGHTS_0"]) == [1, 0, 0, 0]).all()
+        bone = g.doc["skins"][0]["joints"][joint[0]]
+        assert bone in head["children"] and g.doc["nodes"][bone]["name"] == name
+        assert at[name] == pytest.approx((eye.points.max(0) + eye.points.min(0)) / 2 @ made.OURS.T, abs=3e-6)
+        assert len(eye.faces) == 8 and g.table(a["TEXCOORD_0"]).shape == (7, 2)
+        assert g.doc["materials"][eye.primitive["material"]]["name"] == f"iris {i}"
+    if winged:
+        assert "wings open" in card["own"]
+
+
+@pytest.mark.parametrize("winged", [False, True])
+def test_a_coat_follows_the_points_and_their_units(tmp_path, winged):
+    body = "bird" if winged else "four-legged"
+    data = _animal(tmp_path, body, winged)
+    g = Glb.read(_written(tmp_path / "boned.glb", data))
+    mesh = g.doc["meshes"][0]
+    a = mesh["primitives"][0]["attributes"]
+    p = g.table(a["POSITION"])
+    index = np.arange(len(p))
+    a["NORMAL"] = g.put(np.tile(np.array([0, 0, -1], "f4"), (len(p), 1)))
+    a["_COAT_COMB"] = g.put(np.tile(np.array([0, 0, -127], "i1"), (len(p), 1)))
+    a["_COAT_LENGTH"] = g.put((0.03 + p[:, 1] * 0.01).astype("f4"))
+    a["_COAT_LEAN"] = g.put((p[:, 1] * 0.3).astype("f4"))
+    a["_COAT_WHERE"] = g.put((index % 256).astype("u1"))
+    a["_COAT_COLOR"] = g.put(np.c_[index % 256, index % 7, index % 13].astype("u1"))
+    a["_COAT_TIP"] = g.put(np.abs(p))
+    a["_SOURCE"] = g.put(index.astype("u2"))
+    for name in ("_COAT_WHERE", "_COAT_COLOR", "_COAT_COMB"):
+        g.doc["accessors"][a[name]]["normalized"] = True
+    mesh["extras"] = {"coat": {"many": 99000, "radius": 0.002, "whiskers": [{"length": 0.07, "curl": 0.03, "curls": 4}]}}
+    limit = sum(len(d.faces) for d in g.drawn()) * 3 // 4
+    more = dict(wings=2, parameters={"wings": 2}) if winged else {"parameters": {"turned": "15"}}
+    done = run(tmp_path, g.bytes(), body, extent=["1", "1", "0.24"], limits={"triangles": limit, "picture": 128}, **more)
+    assert done["ok"], done
+    out = Glb.read(tmp_path / "out/figure.glb")
+    m = next(m for m in out.doc["meshes"] if m["name"] == "body")
+    table = {k: out.table(v) for k, v in m["primitives"][0]["attributes"].items()}
+    source = table["_SOURCE"].ravel()
+    assert len(np.unique(source)) < len(p)
+    for k in ("_COAT_WHERE", "_COAT_COLOR", "_COAT_LEAN", "_COAT_TIP"):
+        np.testing.assert_allclose(table[k], g.table(a[k])[source], atol=1e-7)
+    np.testing.assert_allclose(table["_COAT_COMB"], table["NORMAL"], atol=1e-6)
+    # The eyes and body have the same scale, even when the wings have been laid flat and all of it fitted twice.
+    eye = next(d for d in out.drawn() if d.part == "eye.l")
+    scale = np.linalg.norm(eye.points[0] - eye.points[2]) / 0.004
+    np.testing.assert_allclose(table["_COAT_LENGTH"], scale * g.table(a["_COAT_LENGTH"])[source], rtol=2e-5)
+    coat = m["extras"]["coat"]
+    assert coat["many"] == 99000 and coat["radius"] == pytest.approx(0.002 * scale, rel=2e-5)
+    assert coat["whiskers"][0] == pytest.approx({"length": 0.07 * scale, "curl": 0.03 * scale, "curls": 4}, rel=2e-5)
+
+
+def test_a_new_layout_keeps_an_unknown_attribute_and_turns_the_comb_without_eye_nodes(tmp_path):
+    g = Glb.read(_written(tmp_path / "rig.glb", rig("bird")))
+    a = g.doc["meshes"][0]["primitives"][0]["attributes"]
+    count = len(g.table(a["POSITION"]))
+    a["_COAT_COMB"] = g.put(np.tile(np.array([0, 0, 1], "f4"), (count, 1)))
+    a["_MARK"] = g.put((np.arange(count) % 256).astype("u1"))
+    g.doc["accessors"][a["_MARK"]]["normalized"] = True
+    a["_SOURCE"] = g.put(np.arange(count, dtype="u2"))
+    done = run(tmp_path, g.bytes(), "bird", parameters={"turned": "15"}, limits={"triangles": 5000, "picture": 128})
+    assert done["ok"] and "thinned" in done["tools"], done
+    out = Glb.read(tmp_path / "out/figure.glb")
+    attrs = out.doc["meshes"][0]["primitives"][0]["attributes"]
+    mark = out.doc["accessors"][attrs["_MARK"]]
+    assert mark["componentType"] == 5121 and mark["normalized"]
+    np.testing.assert_allclose(out.table(attrs["_MARK"]), out.table(attrs["_SOURCE"]) % 256 / 255)
+    angle = np.radians(15)
+    expected = np.array([-np.sin(angle), 0, np.cos(angle)])
+    assert np.max(np.abs(out.table(attrs["_COAT_COMB"]) - expected)) < 1e-6
+    assert tomllib.loads((tmp_path / "out/card.toml").read_text())["eyes"]["left"][0] == "head"
+
+
+def test_a_comb_with_no_negative_direction_is_refused_by_name(tmp_path):
+    g = Glb.read(_written(tmp_path / "rig.glb", rig("bird")))
+    a = g.doc["meshes"][0]["primitives"][0]["attributes"]
+    a["_COAT_COMB"] = g.put(np.zeros_like(g.table(a["POSITION"]), "u1"))
+    g.doc["accessors"][a["_COAT_COMB"]]["normalized"] = True
+    done = run(tmp_path, g.bytes(), "bird")
+    assert not done["ok"] and "_COAT_COMB" in done["reason"] and not done["unfit"]
+
+
 def test_a_face_that_is_only_painted_is_found_by_its_profile(tmp_path):
     run(tmp_path, rig("person"), "person")
     card = tomllib.loads((tmp_path / "out/card.toml").read_text())

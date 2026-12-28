@@ -107,7 +107,7 @@ class Glb:
             raise Unread(f"bufferView {i} lies outside the file")
         return self.data[at:at + size]
 
-    def table(self, i: int) -> np.ndarray:
+    def table(self, i: int, *, raw: bool = False) -> np.ndarray:
         a = self.doc["accessors"][i]
         kind, wide, count = np.dtype(_TYPES[a["componentType"]]).newbyteorder("<"), _WIDE[a["type"]], a["count"]
         if "bufferView" in a:
@@ -125,9 +125,28 @@ class Glb:
                 raise Unread(f"accessor {i} names a row that it hasn't")
             out = out.copy()
             out[at] = by
-        if a.get("normalized") and kind.kind in "iu":
+        if not raw and a.get("normalized") and kind.kind in "iu":
             out = np.maximum(out / np.iinfo(kind).max, -1.0)
         return out
+
+    def selected(self, i: int, source: np.ndarray) -> int:
+        """A custom attribute at the points that remain. Keep its type and units, including normalized integers."""
+        old = self.doc["accessors"][i]
+        rows = self.table(i, raw=True)[source]
+        a = {k: v for k, v in old.items() if k not in ("sparse", "byteOffset")}
+        # A vertex starts on a four-byte boundary even when its attribute is just one byte.
+        raw = np.ascontiguousarray(rows).view("u1").reshape(len(rows), -1)
+        pad = -raw.shape[1] % 4
+        if pad:
+            raw = np.pad(raw, ((0, 0), (0, pad)))
+        a["count"], a["bufferView"] = len(rows), self.hold(raw.tobytes(), 34962)
+        if pad:
+            self.doc["bufferViews"][a["bufferView"]]["byteStride"] = raw.shape[1]
+        for key, f in (("min", np.min), ("max", np.max)):
+            if key in a:
+                a[key] = f(rows, axis=0).tolist()
+        self.doc["accessors"].append(a)
+        return len(self.doc["accessors"]) - 1
 
     def _rows(self, view: int, at: int, kind: np.dtype, wide: int, count: int, what: str) -> np.ndarray:
         raw = self.view(view)
