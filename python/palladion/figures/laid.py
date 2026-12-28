@@ -25,6 +25,12 @@ AROUND, NEAR, MEETS, GIVES, OFF = .45, 2.6, 1.3, .22, .45
 #: How far a hand goes round about its place so that it is over neither an eye nor the mouth, in radians; how much of the lower arm counts for that, and how far from the hand's middle line one of them is wholly hidden and wholly free,
 #: by hands' lengths; and how much counts, against all of that way round: an eye that is hidden, a mouth, and an elbow that is an arm's length over its shoulder.
 ROUND, REACHES_BACK, CLEAR, OVER_EYE, OVER_MOUTH, RAISED = 1.9, .6, (.32, .75), 1.5, .7, .8
+#: Where in a hand its place may be, along it and across it, by hands' lengths from the middle of it, and what the farthest of them costs; and what it costs to be held off its place, by something that stands out beside it: from how far on, and a hand's length of it.
+SLIDES, SLIDES_FAR, STANDS_OFF = (numpy.linspace(-.24, .56, 11), numpy.linspace(-.48, .48, 13)), .5, (.1, 2.5)
+
+#: On somebody else: how far from a joint its skin is looked for, by hands' lengths, and in how many directions; how much it counts that it looks another way than it best would; and how far a wrist bends easily, in to the palm
+#: and back, in radians.
+OUT, DIRECTIONS, PREFERS, BENDS_IN = 2.2, 200, .8, (.95, .8)
 
 #: How near a wrist comes to its shoulder, by the arm's length, and what it costs to be all that nearer.
 FOLDS = .5, 5.0
@@ -82,7 +88,8 @@ def _found(figure, side, place, drawing):
     tris = skin_there(figure, bone, p, NEAR * long)
     if tris is None or not (near := numpy.linalg.norm(tris - p, axis=2).min(1) < MEETS * long).any():  # nothing is drawn there
         return None
-    n = _looks(tris, p, AROUND * long, numpy.asarray(B[bone]["rest"], float)[:3, 3])
+    inside = numpy.asarray(B[bone]["rest"], float)[:3, 3]
+    n = _looks(tris, p, AROUND * long, inside)
     shoulder, wrist = (numpy.asarray(B[c.side(c.body[k], side)]["rest"], float)[:3, 3] for k in ("arm", "hand"))
     arm = float(numpy.linalg.norm(wrist - shoulder))
     elbow = shoulder + arm * numpy.array([ELBOW[0] * x, -ELBOW[1], ELBOW[2] + GOES_UP * max(p[2] - shoulder[2], 0.0) / arm])
@@ -93,6 +100,16 @@ def _found(figure, side, place, drawing):
     palm = palm / numpy.linalg.norm(palm)
     way = way - (way @ palm) * palm
     way = way / numpy.linalg.norm(way)
+    if drawing == "point" and "index" in hand.bones:  # that finger alone is on it, upright: at the lips
+        palm, way = -n, numpy.array([.12 * -x, 0.0, 1.0])
+        way = way - (way @ palm) * palm
+        way = way / numpy.linalg.norm(way)
+    return _laid_so(hand, tris, p, palm, way, (far, aside), _face(figure, place), shoulder, arm, inside, drawing, place not in STAND_OUT)
+
+
+def _laid_so(hand, tris, p, palm, way, covers, face, shoulder, arm: float, inside, drawing: str, slides: bool) -> tuple:
+    """A hand on a place of a skin, its palm and its fingers about so: what of it `covers` that, and that it `slides` and goes round to where it lies best."""
+    long, near, (far, aside) = grasp._long(hand), numpy.linalg.norm(tris - p, axis=2).min(1) < MEETS * grasp._long(hand), covers
     of = lambda q: (numpy.asarray(q, float) - hand.wrist) @ hand.frame  # noqa: E731
     fingers = [f for f in hand.bones if f != "thumb"]
     middle, first = fingers[len(fingers) // 2 - (len(fingers) > 3)], fingers[0]
@@ -100,13 +117,17 @@ def _found(figure, side, place, drawing):
     if "thumb" in hand.bones:
         at[1] += aside * ((of(hand.joints[first][0]) + of(hand.flesh["thumb"][0])) / 2 - at)[1]
     if drawing == "point" and "index" in hand.bones:  # that finger alone is on it, upright: at the lips
-        at, up = of(hand.joints["index"][0]) + POINTS * (of(hand.flesh["index"][0]) - of(hand.joints["index"][0])), numpy.array([.12 * -x, 0.0, 1.0])
-        palm = -n
-        way = up - (up @ palm) * palm
-        way = way / numpy.linalg.norm(way)
+        at = of(hand.joints["index"][0]) + POINTS * (of(hand.flesh["index"][0]) - of(hand.joints["index"][0]))
     at[2] = 0.0
-    if place not in STAND_OUT and drawing != "point":
-        way = _leaves_free(_face(figure, place), p, palm, way, at, float(of(hand.flesh[middle][0])[0]), long, (p[2] - shoulder[2]) / arm, shoulder - p, arm)
+    if slides and drawing != "point":
+        flat = [hand.inside, *(numpy.concatenate([q[0] for q in grasp._spots(grasp.places(hand, f, grasp.row("flat", f, hand)[None]))]) + [0.0, 0.0, (1.0 - GIVES) * hand.flesh[f][1]] for f in fingers)]
+        middle_of = at
+        way, at = _lies_best(face, tris - p, palm, way, at, numpy.concatenate(flat), float(of(hand.flesh[middle][0])[0]), long, (p[2] - shoulder[2]) / arm, shoulder - p, arm, p)
+        c = p + (middle_of - at)[0] * way + (middle_of - at)[1] * numpy.cross(palm, way)  # the palm looks as the skin does at the place and under the middle of it
+        palm = palm - _looks(tris, c + _under(tris - c, palm, .04 * long) * palm, AROUND * long, inside)
+        palm = palm / numpy.linalg.norm(palm)
+        way = way - (way @ palm) * palm
+        way = way / numpy.linalg.norm(way)
     F = numpy.stack([way, numpy.cross(palm, way), palm], 1)
     task = grasp.Task(_field((tris - p) @ F, NEAR * long, .04 * long), at, at, numpy.array([0.0, 0.0, -1.0]) @ F)
     held = {f: grasp.row("flat" if drawing == "relaxed" and f != "thumb" else drawing, f, hand) for f in hand.bones}
@@ -125,6 +146,50 @@ def _found(figure, side, place, drawing):
     return F, at, joints
 
 
+def on_somebody(hand, tris, place, inside: bool, prefers, shoulder, elbow, arm: float) -> tuple | None:
+    """How a hand lies on somebody else, as `lies` has it on its own body: its frame, where in it the place is, and its fingers' joints. `tris`: the skin about there, `place`: a place on it, or `inside` it, a joint: then it lies
+    where on the skin round that it comes easily and, as far as may be, where the skin looks as `prefers` says. All in the space of the one whose hand it is, whose `shoulder` and `elbow` are there, `arm` apart from its wrist."""
+    long, p = grasp._long(hand), numpy.asarray(place, float)
+    if tris is None or not len(tris):
+        return None
+    if inside:
+        q = _round_about(tris, p, OUT * long)
+        if not len(q):
+            return None
+        n = numpy.stack([_looks(tris, one, AROUND * long, p) for one in q])
+        bends = numpy.arcsin(numpy.clip((T.unit(q - elbow) * n).sum(1), -1.0, 1.0))  # how far the wrist does, in to the palm
+        cost = PREFERS * (1.0 - n @ prefers) + 3 * numpy.maximum(bends - BENDS_IN[0], 0.0) ** 2 + 3 * numpy.maximum(-bends - BENDS_IN[1], 0.0) ** 2 + 6 * numpy.maximum(numpy.linalg.norm(q - shoulder, axis=1) / arm - 1.0, 0.0)
+        best = int(cost.argmin())
+        q, n = q[best], n[best]
+    else:
+        q, n = p, _looks(tris, p, AROUND * long, p + .5 * (p - shoulder))
+        n = n if n @ (shoulder - p) > -.3 * numpy.linalg.norm(shoulder - p) else -n
+    if not (numpy.linalg.norm(tris - q, axis=2).min(1) < MEETS * long).any():  # told to be somewhere beside it
+        return None
+    way = q - elbow
+    way = way - (way @ n) * n
+    if not numpy.linalg.norm(way) > 1e-6:
+        return None
+    F, at, joints = _laid_so(hand, tris, q, -n, way / numpy.linalg.norm(way), COVERS, [], shoulder, arm, q - 2 * long * n, "relaxed", True)
+    return F, at + (p - q) @ F, joints
+
+
+def _round_about(tris, p, reach: float) -> numpy.ndarray:
+    """The places at which one that looks from a place in a body in every direction leaves its skin for good."""
+    k = numpy.arange(DIRECTIONS) + .5
+    up, by = 1 - 2 * k / DIRECTIONS, numpy.pi * (1 + 5 ** .5) * k
+    d = numpy.stack([numpy.sqrt(1 - up * up) * numpy.cos(by), numpy.sqrt(1 - up * up) * numpy.sin(by), up], 1)
+    a, e, f = tris[:, 0] - p, tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+    n = numpy.cross(e, f)
+    far = (a * n).sum(1) / numpy.where(numpy.abs(across := d @ n.T) > 1e-12, across, numpy.inf)
+    at = far[..., None] * d[:, None] - a
+    size = (n * n).sum(1)
+    u, v = (numpy.cross(at, f) * n).sum(-1) / size, (numpy.cross(e, at) * n).sum(-1) / size
+    far = numpy.where((u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (far > 0) & (far < reach), far, -numpy.inf).max(1)
+    there = far > 0
+    return p + far[there, None] * d[there]
+
+
 def _face(figure, place) -> list:
     """What of a face a hand at a place leaves free, where that is at rest, and how much it counts: the eyes, and the mouth if that isn't what it is on."""
     out = [(numpy.asarray(figure.eye(figure._at_rest, s), float)[0], OVER_EYE) for s in ("left", "right")] if figure.sees else []
@@ -132,23 +197,47 @@ def _face(figure, place) -> list:
     return out + ([(numpy.asarray(figure.own_places["mouth"](figure._at_rest), float)[0], OVER_MOUTH)] if mouth and place != "mouth" else [])
 
 
-def _leaves_free(face, p, palm, way, at, tip: float, long: float, high: float, shoulder, arm: float) -> numpy.ndarray:
-    """Which way the fingers go so that the hand is over as little of a face as may be, about as they come by themselves: it goes round about the place. `at`: where that is in the hand, `tip`: how far its longest finger
-    goes, `high`: how far over the shoulder the place is, by the arm's length, `shoulder`: where that is from the place. A wrist isn't nearer to its shoulder than an arm folds, `FOLDS`."""
-    round_ = numpy.linspace(-ROUND, ROUND, 41)
+def _heights(tris, palm, way, fine: float):
+    """How far behind a palm at a place its skin is, by where across it: a function of places across it, and infinite where there is none. `tris`: about the place."""
+    F = numpy.stack([way, numpy.cross(palm, way), palm], 1)
+    at, z = _seen(tris @ F, fine)
+    cell = numpy.round(at / fine).astype(int)
+    low = cell.min(0) - 1
+    grid = numpy.full(tuple(cell.max(0) - low + 2), numpy.inf)
+    grid[tuple((cell - low).T)] = z
+    top = numpy.array(grid.shape) - 1
+    return lambda q: grid[tuple(numpy.moveaxis(numpy.clip(numpy.round(q / fine).astype(int) - low, 0, top), -1, 0))]
+
+
+def _under(tris, palm, fine: float) -> float:
+    """How far before a palm the skin is, right under the middle of it."""
+    side = numpy.eye(3)[numpy.argmin(numpy.abs(palm))]
+    side = side - (side @ palm) * palm
+    z = _heights(tris, palm, side / numpy.linalg.norm(side), fine)(numpy.stack(numpy.meshgrid(*2 * [numpy.arange(-1, 2) * fine]), -1)).min()
+    return float(z) if numpy.isfinite(z) else 0.0
+
+
+def _lies_best(face, tris, palm, way, at, spots, tip: float, long: float, high: float, shoulder, arm: float, p) -> tuple:
+    """Which way the fingers go and what of the hand is on the place, so that it is over as little of a face as may be and nothing that stands out, a nose, a collar, holds it off: about as it comes by itself, for which it goes
+    round about the place and slides on it. `tris`: the skin about the place, `at`: where that is in the hand by itself, `spots`: of the inside of a flat hand, `tip`: how far its longest finger goes, `high`: how far over the
+    shoulder the place `p` is, by the arm's length, `shoulder`: where that is from the place. A wrist isn't nearer to its shoulder than an arm folds, `FOLDS`."""
+    by, u, v = (a.ravel() for a in numpy.meshgrid(numpy.linspace(-ROUND, ROUND, 41), *SLIDES, indexing="ij"))
     side = numpy.cross(palm, way)
-    best, out = numpy.inf, way
-    for by in round_:
-        f = numpy.cos(by) * way + numpy.sin(by) * side
-        a = numpy.cross(palm, f)
-        cost = (by / ROUND) ** 2 + RAISED * max(high - .5 * f[2], 0.0) + FOLDS[1] * max(FOLDS[0] - float(numpy.linalg.norm(at[0] * f + at[1] * a + shoulder)) / arm, 0.0)
-        for e, much in face:
-            x, y = (e - p) @ f + at[0], (e - p) @ a + at[1]
-            off = numpy.hypot(x - numpy.clip(x, -REACHES_BACK * long, tip), y) / long  # from a line along the hand and what is next to it of the arm
-            cost += much * numpy.clip((CLEAR[1] - off) / (CLEAR[1] - CLEAR[0]), 0.0, 1.0)
-        if cost < best:
-            best, out = cost, f
-    return out
+    f = numpy.cos(by)[:, None] * way + numpy.sin(by)[:, None] * side
+    a = numpy.cross(palm, f)
+    x, y = at[0] + u * long, at[1] + v * long
+    cost = (by / ROUND) ** 2 + SLIDES_FAR * ((u / SLIDES[0][-1]) ** 2 + (v / SLIDES[1][-1]) ** 2)
+    cost += RAISED * numpy.maximum(high - .5 * f[:, 2], 0.0) + FOLDS[1] * numpy.maximum(FOLDS[0] - numpy.linalg.norm(x[:, None] * f + y[:, None] * a + shoulder, axis=1) / arm, 0.0)
+    for e, much in face:
+        ex, ey = (f @ (e - p)) + x, (a @ (e - p)) + y
+        off = numpy.hypot(ex - numpy.clip(ex, -REACHES_BACK * long, tip), ey) / long  # from a line along the hand and what is next to it of the arm
+        cost += much * numpy.clip((CLEAR[1] - off) / (CLEAR[1] - CLEAR[0]), 0.0, 1.0)
+    sx, sy = spots[None, :, 0] - x[:, None], spots[None, :, 1] - y[:, None]
+    c, s = numpy.cos(by)[:, None], numpy.sin(by)[:, None]
+    before = spots[:, 2] - _heights(tris, palm, way, .04 * long)(numpy.stack([c * sx - s * sy, s * sx + c * sy], -1))
+    cost += STANDS_OFF[1] * numpy.maximum(before.max(1) / long - STANDS_OFF[0], 0.0)
+    best = int(numpy.argmin(cost))
+    return f[best], numpy.array([x[best], y[best], 0.0])
 
 
 def _rests(task, hand) -> dict:

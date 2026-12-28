@@ -607,6 +607,8 @@ class Walk(Animation):
             raise TypeError(f"along: the walk of another figure that this one goes along with, `go = P.Walk(mom, to=door)` and `P.Walk(girl, along=go)`, not {along!r}")
         if along is not None and (to is not None or by is not None or through or before is not None or run_time is not None):
             raise ValueError("a walk `along` another's goes where that one does and takes as long: `to`, `by`, `through`, `before` and `run_time` are that one's")
+        if along is not None and flies:
+            raise ValueError("flies: a walk `along` another's is on the ground: tell one that flies beside another its own way, `to=` and `through=`")
         if along is None and (to is not None and by is not None or to is None and by is None and facing is None):
             raise ValueError("a walk goes `to` a place or a thing, or `by` a distance, or turns on the spot to what it is `facing`: say one of them")
         through = tuple(through)  # what is read more than once
@@ -847,10 +849,21 @@ class Walk(Animation):
         """The script has come to the play of it (`Act._in_play`)."""
         self.__dict__["_during"] = play, later
 
+    @property
+    def lasts(self) -> float:
+        """How many seconds of its play it takes."""
+        return self.length[1] if self.length[0] == "fixed" else self.seconds
+
+    def does(self, name, seconds) -> np.ndarray:
+        """What it has one part of the body do, `(the part, its way)` of its rows, so many seconds after it begins, and after its end (`changes`)."""
+        row, last = self._way.rows[name], name[0] == "bone" or not self._lands
+        share = [float(self.alpha(min(max(float(s) / self.lasts, 0.0), 1.0))) for s in seconds]
+        out = np.interp(share, np.linspace(0.0, 1.0, len(row)), row)
+        return out if last else np.where(np.asarray(seconds) > self.lasts, 0.0, out)
+
     def stands(self, second: float) -> tuple:
         """The figure's size and turn, and its place in the scene, so many seconds after the walk begins."""
-        whole = self.length[1] if self.length[0] == "fixed" else self.seconds
-        share, rows = float(self.alpha(min(max(second / whole, 0.0), 1.0))), self._way.rows
+        share, rows = float(self.alpha(min(max(second / self.lasts, 0.0), 1.0))), self._way.rows
         at = lambda k: float(np.interp(share, np.linspace(0.0, 1.0, len(v)), v)) if (v := rows.get(("place", k))) is not None else 0.0  # noqa: E731
         (A, b), turn = self.stood, at("turn")
         return A @ np.array([[math.cos(turn), -math.sin(turn), 0], [math.sin(turn), math.cos(turn), 0], [0, 0, 1.0]]), A @ np.array([at("x"), at("y"), at("z")]) + b

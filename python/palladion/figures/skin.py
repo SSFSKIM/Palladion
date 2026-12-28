@@ -6,6 +6,7 @@ of it by itself, so that a cup with its handle, or dough with its icing, is all 
 from __future__ import annotations
 
 import copy
+import math
 
 import numpy as np
 
@@ -38,6 +39,15 @@ def _cut(tris, middle, reach, fine):
         fine *= 1.6
 
 
+def _as_one(rows) -> np.ndarray:
+    """Each row of small whole numbers as one number, in the same order: `np.unique` of those is some ten times as fast."""
+    rows = rows - rows.min(0) if len(rows) else rows
+    out = np.zeros(len(rows), np.int64)
+    for k in range(rows.shape[1]):
+        out = out * (int(rows[:, k].max()) + 1 if len(rows) else 1) + rows[:, k]
+    return out
+
+
 def _bodies(tris) -> list:
     """The triangles by the bodies they are of, those that share corners, and whether each is closed: `[(triangles, closed)]`, the open ones as one. A closed
     one's go round the way that has its inside inside, whatever mirrors it is seen through."""
@@ -45,14 +55,14 @@ def _bodies(tris) -> list:
     from scipy.sparse.csgraph import connected_components
 
     size = max(float(np.ptp(tris.reshape(-1, 3), 0).max()), 1e-12)
-    _, one = np.unique(np.round(tris.reshape(-1, 3) / (SAME * size)).astype(np.int64), axis=0, return_inverse=True)
+    _, one = np.unique(_as_one(np.round(tris.reshape(-1, 3) / (SAME * size)).astype(np.int64)), return_inverse=True)
     f = one.reshape(-1, 3)
     good = (f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])
     f, tris, n = f[good], tris[good], int(one.max()) + 1
     edges = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
     _, body = connected_components(coo_matrix((np.ones(len(edges)), edges.T), (n, n)), directed=False)
     body = body[f[:, 0]]
-    _, which, many = np.unique(np.sort(edges, 1), axis=0, return_inverse=True, return_counts=True)
+    _, which, many = np.unique(_as_one(np.sort(edges, 1)), return_inverse=True, return_counts=True)
     alone = np.bincount(np.tile(body, 3), (many[which.ravel()] < 2).astype(float), body.max() + 1 if len(body) else 0)
     all_ = np.bincount(body, minlength=len(alone))
     closed = alone <= .02 * all_
@@ -79,11 +89,11 @@ def capped(tris) -> np.ndarray:
     if not len(tris):
         return tris
     size = max(float(np.ptp(tris.reshape(-1, 3), 0).max()), 1e-12)
-    _, first, one = np.unique(np.round(tris.reshape(-1, 3) / (SAME * size)).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    _, first, one = np.unique(_as_one(np.round(tris.reshape(-1, 3) / (SAME * size)).astype(np.int64)), return_index=True, return_inverse=True)
     f, at, n = one.reshape(-1, 3), tris.reshape(-1, 3)[first], len(first)
     f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
     edges = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
-    _, which, many = np.unique(np.sort(edges, 1), axis=0, return_inverse=True, return_counts=True)
+    _, which, many = np.unique(_as_one(np.sort(edges, 1)), return_inverse=True, return_counts=True)
     rim = edges[many[which.ravel()] < 2]
     if not len(rim):
         return tris
@@ -372,23 +382,61 @@ def nearest(tris, place) -> np.ndarray:
     return at[far.argmin(0), np.arange(len(tris))] + place
 
 
+#: The most triangles that the copies of one thing (`P.Copies`) are looked at in: a wood, a lawn, is nobody's to go round.
+COPIES = 400_000
+
+
+def _in_copies(node, top) -> list:
+    """What a node is a copied thing of, the innermost first: `[(the node of the copies, which of their children it is in)]`, up to `top`."""
+    from palladion.core.tables import Copies
+
+    out = []
+    while node is not top and node.parent is not None:
+        if isinstance(node.parent, Copies):
+            out.append((node.parent, node))
+        node = node.parent
+    return out
+
+
 def of_one(h, seen=None, threads=False) -> np.ndarray | None:
     """The triangles in the scene of one member of a thing, as this line of the script has it, and not of those in it."""
     from palladion.core.nodes import Surface
+    from palladion.core.tables import Copies
     from palladion.mobject.membership import scene_affine
     from palladion.rig.reads import now
+    from palladion.three_d.copies import stand
 
-    from .made import _nodes, _placed, _threads
+    from .made import _nodes, _placed, _threads, _world
 
-    seen, got = set() if seen is None else seen, []
+    seen, got, copies = set() if seen is None else seen, [], {}
+    if h.node is not None and _in_copies(h.node, None):
+        return None  # it is drawn where its copies are, which are of what copies it
     try:
         for n in _nodes(h.node) if h.node is not None else ():
             if isinstance(n, Surface) and id(n) not in seen:
                 seen.add(id(n))
-                P, _, tris, _ = _placed(n, h.node)
-                got.append(P[tris])
+                copied = _in_copies(n, h.node)
+                try:  # copies that go by the time are nowhere, and what stands beside them is where it is
+                    stands = [stand(node, node.children.index(child) if len(node.children) > 1 else None) for node, child in copied]
+                except TypeError:
+                    continue
+                P, _, tris, _ = _placed(n, copied[0][1] if copied else h.node)
+                if copied:
+                    copies.setdefault(id(copied[-1][0]), []).append((P[tris], copied, stands))
+                else:
+                    got.append(P[tris])
+        for those in copies.values():
+            if sum(len(many) * math.prod(len(M) for M, _ in stands) for many, _, stands in those) > COPIES:
+                continue
+            for many, copied, stands in those:
+                for k, ((node, _), (M, at)) in enumerate(zip(copied, stands)):
+                    many = (np.einsum("nij,tkj->ntki", M, many) + at[:, None, None]).reshape(-1, 3, 3)
+                    A = _world(node, copied[k + 1][1] if k + 1 < len(copied) else h.node)
+                    many = many @ A[:3, :3].T + A[:3, 3]
+                if len(many):
+                    got.append(many)
         above = scene_affine(h) if got or threads else None
-        if threads:
+        if threads and not isinstance(h.node, Copies):
             got += [P[tris] for P, _, tris, _ in _threads(h, above is None)]
         if not got:
             return None

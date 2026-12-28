@@ -38,7 +38,9 @@ SIDED = ("eyeBlink", "eyeWide", "eyeSquint", "eyeLookUp", "eyeLookDown", "eyeLoo
          "mouthSmile", "mouthFrown", "mouthDimple", "mouthStretch", "mouthPress", "mouthUpperUp", "mouthLowerDown",
          # the upper lid's line and the lower one's, falling to the outside; the brow drawn in, its outer end down, its inner end up alone;
          # a cheek alone; the corner of the mouth drawn in
-         "eyeLidFall", "eyeLidLowFall", "browIn", "browOuterDown", "browInnerLift", "cheekPuffOne", "mouthNarrow")
+         "eyeLidFall", "eyeLidLowFall", "browIn", "browOuterDown", "browInnerLift", "cheekPuffOne", "mouthNarrow",
+         # how far the tears of an eye are: at .2 it is full, each whole number is one that has run down (`tears.py`)
+         "tears")
 WHOLE = ("browInnerUp", "cheekPuff", "jawOpen", "jawForward", "jawLeft", "jawRight", "mouthClose", "mouthFunnel", "mouthPucker", "mouthLeft", "mouthRight",
          "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper", "tongueOut",
          # the lips rolled out; the mouth turned as a whole, up at her left; pupils wide (1) or small (-1)
@@ -236,10 +238,10 @@ class SolidControls(Controls):
 
     def names(self):
         n = self.numbers["face"]
-        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *self.more, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, "startled", *_FEELS, *(k for k in n if " " not in k), *SIDED, "look"]
+        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *self.more, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, "startled", "greets", *_FEELS, *(k for k in n if " " not in k), *SIDED, "look"]
 
     def named(self, name):
-        if name in ("face", "gaze", "startled", breath.BREATH, *_FEELS):
+        if name in ("face", "gaze", "startled", "greets", breath.BREATH, *_FEELS):
             return (*self.parts["face"], "face") if name == "face" else (name,)
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
@@ -315,8 +317,8 @@ class SolidControls(Controls):
                 out["head", name] = number(name, v)
             elif name == "gaze":
                 out["gaze", "at"] = self._gaze(v if says.get("blink") is not False else {**(v if isinstance(v, Mapping) else {"at": v}), "blink": False})
-            elif name == "startled":  # no state but something that happens, at the pose's moment (`looks.startled`)
-                out["gaze", "startled"] = number(name, v)
+            elif name in ("startled", "greets"):  # no state but something that happens, at the pose's moment (`looks.happens`)
+                out["gaze", name] = number(name, v)
             elif name in _FEELS:  # and how one comes to a feeling (`rig.feels`)
                 if name == "hides" and "feels" not in says:
                     raise ValueError("hides: how much of what it feels it keeps to itself is said with that, {'feels': 'sad', 'hides': .7}")
