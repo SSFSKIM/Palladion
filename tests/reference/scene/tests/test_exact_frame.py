@@ -1491,7 +1491,7 @@ def test_the_finish(tmp_path):
     a, z = encoded(2 * light), encoded(.18)
     odds = (a / (1 - a)) ** 1.3 * (z / (1 - z)) ** -.3
     assert np.allclose(seen, odds / (1 + odds), atol=1e-4)
-    assert record["finish"]["is"] == "finish-2" and record["finish"]["exposure"] == 2 and "finish" not in record["left_out"]
+    assert record["finish"]["is"] == "finish-3" and record["finish"]["exposure"] == 2 and "finish" not in record["left_out"]
     given, record, _ = drawn(saturation=0, options=("--finish", "exposure=2,contrast=1.3"))  # in place of the scene's own
     assert np.array_equal(given, seen) and record["finish"]["given"] == "--finish"
     seen, record, _ = drawn(exposure=1, contrast=1.3, options=("--leave-out", "finish"))
@@ -1499,7 +1499,7 @@ def test_the_finish(tmp_path):
     assert drawn()[1]["finish"]["is"] == "none"
     # One that begins within the shutter: this frame has it at rest.
     seen, record, _ = drawn(options=("--shutter", "4"), comes={"exposure": 3})
-    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "finish-2" and record["finish"]["exposure"] == 1
+    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "finish-3" and record["finish"]["exposure"] == 1
     # On PQ what is above white bends by the page's numbers, and where no finish is said it is cut off at the peak.
     pq = ("--output", "pq")
     seen, record, out = drawn(exposure=math.log2(3 / light), options=pq)
@@ -1659,7 +1659,7 @@ def test_the_finish_of_a_frame_without_3d(tmp_path):
         seen, record, error = drawn(content(), **words)
         off = 255 * np.abs(seen - finished(lights, words, size))
         assert off.max() < .2, (words, off.max(), np.unravel_index(off.argmax(), off.shape))
-        assert record["finish"]["is"] == "finish-2" and record["flat"] and error.max() < .5, (words, error.max())
+        assert record["finish"]["is"] == "finish-3" and record["flat"] and error.max() < .5, (words, error.max())
     # A caption lies over it as it is, in a frame of several instants too.
     caption = lambda: square((0.2, 0.6, 0.4), key="caption").move_to((-4.2, .3, 0)).fix_in_frame()
     seen = drawn([*content(), caption()], bloom=1, bloom_from=.6, options=("--shutter", "4"))[0]
