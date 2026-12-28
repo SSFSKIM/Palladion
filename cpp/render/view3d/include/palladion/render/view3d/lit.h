@@ -60,7 +60,7 @@ inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
 ///   rest   8 bytes      the other surfaces', three halves, by Surface::index
 /// Both are times glow_scale, a power of two near the exposure, so that halves hold them.
 inline constexpr char kGlowLightForm[] = "glow_light.v1";
-enum GlowLightComponent : std::uint32_t { GlowLightPart, GlowLightRest };
+enum GlowLightComponent : std::uint32_t { GlowLightPart, GlowLightRest, GlowLightGlints };
 inline constexpr std::uint32_t kGlowLightBytes = 8;
 float glow_scale(const scene::View&);
 /// What the things about a surface send to it where it mirrors them, less what they keep out of the sky and of a fill, as a light

@@ -146,7 +146,7 @@ struct Glow {
   Bytes rest = 0, light = 0;  // an address, a handle
   U room = 0;                 // records of the first
   float scale = 0;            // from what is kept to light as it is exposed
-  Bytes pad = 0;
+  Bytes glints = 0;           // an address
 };
 struct Lit {
   Bytes camera = 0;
@@ -176,6 +176,7 @@ constexpr U kCone = 1u << 7;   // of Lit::kinds: a ball is held to a cone
 constexpr U kFront = 1u << 8;  // of Lit::kinds: its class 0, and the next bit its class 1
 constexpr U kDrawn = 1u << 11;  // of Lit::kinds: a surface's gloss is drawn out
 constexpr U kApart = 1u << 10;  // of Lit::kinds: what is mirrored of the light from all round is another than the matte parts get
+constexpr U kShaped = 1u << 14;  // of Lit::kinds: the lobes' table is there for what a gloss sees of what glows
 constexpr U kMany = 1u << 12;  // of Lit::kinds: `many` has the lamps' shares, and not `shares`; and the next bit of the FrontLit's
 
 // The classes whose nearest surfaces the frame has, in order: a product each in the port.
@@ -192,7 +193,7 @@ void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> 
   if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no sixth
   for (U e = 0; e < node.inputs[port].size(); ++e) {
     if (node.inputs[port][e].form == kGlowLightForm) {  // among those of the light from all round
-      for (const U component : {GlowLightPart, GlowLightRest}) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), component), gpu::Access::Read, stage});
+      for (const U component : {GlowLightPart, GlowLightRest, GlowLightGlints}) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), component), gpu::Access::Read, stage});
       continue;
     }
     for (const U component : components) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), component), gpu::Access::Read, stage});
@@ -314,7 +315,7 @@ struct SeenThrough {
     return in ? in->draw + 1 : 0;
   }
 };
-bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3d.around.empty(); }
+bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3d.around.empty() || f.source->scene3->glow.any(); }
 }  // namespace
 
 namespace {
@@ -391,6 +392,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     lit.kinds |= kCone;
   if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
   if (!f.view3d.glints.empty()) lit.kinds |= kApart;
+  if (f.source->scene3->glow.any()) lit.kinds |= kShaped;
   if (drawn_out(*f.source->scene3)) lit.kinds |= kDrawn;
   if (reach_bytes(*f.source->scene3)) lit.reach = U(plain_bytes(f));
   const auto& in = c.nodes.front()->inputs;
@@ -441,7 +443,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     const std::vector<U> all = elements(c.tmpl.uses, port, true);
     if (nth >= all.size()) return Glow{};
     const U rest = use(port, all[nth], GlowLightRest);
-    return Glow{e.address(rest), e.handle(use(port, all[nth], GlowLightPart)), U(bytes_of(rest) / kGlowLightBytes), f.view3d.steps.at(0).exposure / glow_scale(*f.source->view)};
+    return Glow{e.address(rest), e.handle(use(port, all[nth], GlowLightPart)), U(bytes_of(rest) / kGlowLightBytes), f.view3d.steps.at(0).exposure / glow_scale(*f.source->view), e.address(use(port, all[nth], GlowLightGlints))};
   };
   if (const std::vector<U> all = elements(c.tmpl.uses, AllRound, false); !all.empty()) lit.around = round(AllRound, all[0]);
   lit.glow = glow(AllRound, 0);
@@ -516,7 +518,9 @@ void register_lit_kind(Registry& r) {
   require(r.add_form({.id = kAroundForm, .components = {first, a, b, others}, .rounding = "", .lies_as_inputs = true}, &error));
   Component glows = first, others_glow = others;
   others_glow.record_bytes = kGlowLightBytes;
-  require(r.add_form({.id = kGlowLightForm, .components = {glows, others_glow}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component glints = others_glow;
+  glints.name = "glints", glints.record_bytes = 4;
+  require(r.add_form({.id = kGlowLightForm, .components = {glows, others_glow, glints}, .rounding = "", .lies_as_inputs = true}, &error));
   Component knots;
   knots.name = "knots", knots.kind = gpu::SlotKind::Bytes, knots.record_bytes = 16;
   first.defined_by = a.defined_by = b.defined_by = others.defined_by = "knots";

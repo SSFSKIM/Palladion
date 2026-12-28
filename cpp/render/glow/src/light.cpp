@@ -30,10 +30,10 @@ struct View {
   view3d::SurfaceCamera camera;
   float shift[3], scale;
   Bytes head, lit, walk, pairs, leaves, cells, pieces, running, kept, maps, owners;
-  Bytes dots, starts, others, rest, tiles, listed, fields, blocks, list, own, sums, counts, textures;
-  U room, listed_room, list_room, rest_room, rays, rays_own;
+  Bytes dots, starts, others, rest, glints, tiles, listed, fields, blocks, list, own, sums, counts, textures;
+  U room, listed_room, list_room, rest_room, glint_room, pad = 0, rays, rays_own;
 };
-static_assert(sizeof(View) == 296);
+static_assert(sizeof(View) == 312);
 struct Push {
   Bytes view;
   U asks = 0, pad = 0;
@@ -44,21 +44,21 @@ static_assert(sizeof(Push) == shaders::push::light::g::size && offsetof(Push, sc
 enum Ports : U { Seen, CellsOf, Scene };
 enum Slot : U { Values, Table, Counts, Tiles, Listed, Fields, Blocks, List, Own, Sums, Report, Whole, Way, Asked, SeenBy, Spread, Bend, Wide, RowsAsked, RowsSeen, Share, Index, Squares, kSlots };
 constexpr U kTextures = 16;  // light.slang's: K, S, More, then those from Whole on, and the light
-constexpr Bytes kCounts = 64, kListedBytes = 12, kFieldBytes = 416;  // light.slang's Listed and Field
-constexpr U kListed = 8, kList = 9, kRest = 10;  // words of it
+constexpr Bytes kCounts = 64, kListedBytes = 12, kFieldBytes = 416, kGlintBytes = 24;  // light.slang's Listed and Field, lamps_of.slang's Glint
+constexpr U kListed = 8, kList = 9, kRest = 10, kGlinting = 11;  // words of it
 constexpr const char* kNames[] = {"tiles", "fields", "places", "blocks", "bend", "wide", "across", "down", "read", "all", "own", "own_across", "own_down"};
 constexpr const char* kEntries[] = {"csTiles", "csFields", "csPlaces", "csBlocks", "csBend", "csWide", "csAcross", "csDown", "csRead", "csAll", "csOwn", "csOwnAcross", "csOwnDown"};
 enum Pass : U { PTiles, PFields, PPlaces, PBlocks, PBend, PWide, PAcross, PDown, PRead, PAll, POwn, POwnAcross, POwnDown, kPasses };
 
 /// What a pass uses beside the values, its row, the surfaces and the cells: slots by their numbers, the light and its `rest` after them.
-constexpr U kLight = kSlots, kOthers = kSlots + 1;
+constexpr U kLight = kSlots, kOthers = kSlots + 1, kGlints = kSlots + 2;
 struct Used {
   U what;
   gpu::Access access;
 };
 const std::vector<Used>& used_by(U pass) {
   static const std::vector<Used> all[kPasses] = {
-      {{Counts, ReadWrite}, {Tiles, Write}, {Listed, Write}, {Fields, Write}},
+      {{Counts, ReadWrite}, {Tiles, Write}, {Listed, Write}, {Fields, Write}, {kGlints, Write}},
       {{Tiles, Read}, {Listed, ReadWrite}, {Fields, ReadWrite}},
       {{Tiles, Read}, {Listed, Read}, {Fields, Read}, {Whole, Write}, {Way, Write}, {Asked, Write}, {SeenBy, Write}, {Spread, Write}, {Squares, Write}},
       {{Whole, Read}, {Way, Read}, {Asked, Read}, {SeenBy, Read}, {Squares, Read}, {Blocks, Write}},
@@ -76,7 +76,7 @@ const std::vector<Used>& used_by(U pass) {
 constexpr bool by_list(U pass) { return pass >= POwn; }
 constexpr bool asks(U pass) { return pass == PPlaces || pass == POwn; }
 
-SlotRef slot(U what) { return what == kLight ? SlotRef::output(Port::Main, view3d::GlowLightPart) : what == kOthers ? SlotRef::output(Port::Main, view3d::GlowLightRest) : SlotRef::own(what); }
+SlotRef slot(U what) { return what == kLight ? SlotRef::output(Port::Main, view3d::GlowLightPart) : what == kOthers ? SlotRef::output(Port::Main, view3d::GlowLightRest) : what == kGlints ? SlotRef::output(Port::Main, view3d::GlowLightGlints) : SlotRef::own(what); }
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   constexpr U on = gpu::kStageCompute;
@@ -110,16 +110,17 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   report.uses = {{SlotRef::own(Counts), Read, gpu::kStageCopy}, {SlotRef::own(Report), Write, gpu::kStageCopy}};
   f.passes.push_back(std::move(report));
   f.judged = {{"glow_light", {Report}}};
-  f.capacities = {"cells", "own", "rest"};
+  f.capacities = {"cells", "own", "rest", "glints"};
   return f;
 }
 
+Bytes tiles_of(U width, U height) { return Bytes((width + kTile - 1) / kTile) * ((height + kTile - 1) / kTile); }
 struct Rooms {
-  Bytes listed, list, rest;
+  Bytes listed, list, rest, glints;
 };
 Rooms rooms(const SizeContext& c) {
   const Bytes pixels = Bytes(c.width) * c.height, tiles = Bytes((c.width + kTile - 1) / kTile) * ((c.height + kTile - 1) / kTile);
-  return {c.learned[0].value_or(128 * tiles), (std::min(4 * pixels, c.learned[1].value_or(view3d::first_room(pixels, 4, 360))) + 63) / 64 * 64, std::max<Bytes>(1, std::min(3 * pixels, c.learned[2].value_or(view3d::first_rest(pixels))))};
+  return {c.learned[0].value_or(128 * tiles), (std::min(4 * pixels, c.learned[1].value_or(view3d::first_room(pixels, 4, 360))) + 63) / 64 * 64, std::max<Bytes>(1, std::min(3 * pixels, c.learned[2].value_or(view3d::first_rest(pixels)))), c.learned[3].value_or(16 * tiles)};
 }
 const FrameData& data_of(const void* frame) {
   const auto& data = regions::FrameContext::from(frame).producers.glow;
@@ -138,7 +139,7 @@ Sizes sizes(const SizeContext& c) {
   const std::array<U, 2> half{(c.width + 1) / 2, (c.height + 1) / 2};
   for (const U k : {Whole, Way, Asked, SeenBy, Spread, Wide, RowsAsked, RowsSeen, Share, Squares}) s.extents[k] = half;
   s.extents[Bend] = {(c.width + 3) / 4, (c.height + 3) / 4};
-  if (r.listed > UINT32_MAX || r.list > UINT32_MAX || r.rest > UINT32_MAX) s.error = "engine.glow_light: more than 32 bits count";
+  if (r.listed > UINT32_MAX || r.list > UINT32_MAX || r.rest > UINT32_MAX || r.glints >= 1u << 25) s.error = "engine.glow_light: more than 32 bits count";
   return s;
 }
 
@@ -217,6 +218,7 @@ void record(RecordContext& c) {
       case List: v.list = e->address(its); break;
       case Own: v.own = e->address(its); break;
       case Sums: v.sums = e->address(its); break;
+      case kGlints: v.glints = e->address(its); break;
       case kOthers: v.rest = e->address(its); break;
       default: textures[u.what == kLight ? kTextures - 1 : 3 + u.what - Whole] = e->handle(its);
     }
@@ -224,6 +226,7 @@ void record(RecordContext& c) {
   v.textures = row.address + sizeof v;
   v.room = g.room.cells, v.listed_room = U(c.sizes.slots[Listed] / kListedBytes), v.list_room = U(c.sizes.slots[List] / 16);
   v.rest_room = U(c.sizes.output_bytes[0][view3d::GlowLightRest] / view3d::kGlowLightBytes);
+  v.glint_room = U((c.sizes.output_bytes[0][view3d::GlowLightGlints] - 16ull * tiles_of(c.width, c.height)) / kGlintBytes);
   v.rays = kRays, v.rays_own = kRaysOwn;
   std::memcpy(row.bytes.data(), &v, sizeof v);
   std::memcpy(row.bytes.data() + sizeof v, textures.data(), sizeof textures);
@@ -252,7 +255,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
     if (demand > given) j.overflowed(capacity, demand);
     else j.needed(capacity, demand);
   };
-  hold(0, w[kListed], w[12]), hold(1, w[kList], w[13]), hold(2, w[kRest], w[14]);
+  hold(0, w[kListed], w[12]), hold(1, w[kList], w[13]), hold(2, w[kRest], w[14]), hold(3, w[kGlinting], w[15]);
   return j;
 }
 
@@ -297,7 +300,7 @@ void register_glow_light(Registry& r) {
   i.exec.modules = {module};
   for (U j = 0; j < kPasses; ++j) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, kEntries[j], std::string("glow_light.") + kNames[j]});
   i.exec.plan = plan, i.exec.sizes = sizes, i.exec.cpu = cpu, i.exec.record = record, i.exec.judge = judge;
-  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, rooms(c).rest * view3d::kGlowLightBytes}}; };
+  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, rooms(c).rest * view3d::kGlowLightBytes, 16 * tiles_of(c.width, c.height) + rooms(c).glints * kGlintBytes}}; };
   require(r.add_implementation(std::move(i), &error));
   for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(kGlowLight, cls, {"glow_light"}, &error));
 }
