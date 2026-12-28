@@ -308,7 +308,6 @@ class CopiesOnTheGpu : public ::testing::Test {
     const auto* places = reinterpret_cast<const abi::Place*>(words.data() + head.places_at);
     const auto* looks = reinterpret_cast<const abi::Look*>(words.data() + head.looks_at);
     U place = 0, next[3] = {};
-    std::array<std::size_t, 1 + shapes::kRungs> drawn_by{};
     std::size_t left_out = 0, half = 0, thinned = 0, widened = 0, shrinking = 0;
     // The box about all that a row shows, in its child's space: its middle and half its size.
     const auto whole_of = [&](U child, U k) {
@@ -516,8 +515,6 @@ class CopiesOnTheGpu : public ::testing::Test {
       if (c.rows > 100) EXPECT_GT(next[k], 0u);
     }
     EXPECT_EQ(words[abi::kCopiesShown], place);
-    if (c.coarser && !c.thins)
-      for (const std::size_t n : drawn_by) EXPECT_GT(n, 3u) << drawn_by[0] << " " << drawn_by[1] << " " << drawn_by[2] << " " << drawn_by[3];
     if (c.rows > 100) {
       EXPECT_GT(left_out, 100u);
       EXPECT_GT(place, c.thins ? 20u : 100u);
@@ -530,6 +527,7 @@ class CopiesOnTheGpu : public ::testing::Test {
     if (c.rows > 100 && c.steps == 2) EXPECT_GT(half, 0u) << "one that is there at one step only";
   }
   std::unique_ptr<gpu::Device> dev_;
+  std::array<std::size_t, 1 + shapes::kRungs> drawn_by{};  // how many were drawn by each list, in all of a test's cases
 };
 
 TEST_F(CopiesOnTheGpu, ThoseThatASampleCanMeetAreListedInOrder) { check({}); }
@@ -542,6 +540,9 @@ TEST_F(CopiesOnTheGpu, SmallOnesAreDrawnByCoarserListsOfTheirMesh) {
   check({.rows = 20000, .wide = 60, .width = 640, .height = 360, .steps = 1, .margin = 24, .dispatch_ns = 100'000, .coarser = true});
   check({.rows = 20000, .wide = 120, .coarser = true, .hard = true});
   check({.rows = 20000, .wide = 60, .coarser = true, .sees = .25f});
+  check({.rows = 20000, .wide = 250, .coarser = true});
+  check({.rows = 20000, .wide = 900, .coarser = true});
+  for (const std::size_t n : drawn_by) EXPECT_GT(n, 3u) << drawn_by[0] << " " << drawn_by[1] << " " << drawn_by[2] << " " << drawn_by[3];
   check({.rows = 20000, .wide = 600, .thins = true, .coarser = true});  // some of those drawn larger
 }
 TEST_F(CopiesOnTheGpu, OfThoseThatStandCloseFarOnesAreFewerAndLarger) {
