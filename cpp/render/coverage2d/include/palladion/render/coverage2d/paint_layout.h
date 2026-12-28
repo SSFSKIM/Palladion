@@ -63,6 +63,19 @@
 #define FORM_EVEN 0x40000u    // an unshadowed plane under far lamps: a single colour over its entire extent
 #define EVEN_PAINT(what) (((what) & 15u) == PAINT_SOLID || ((what) & (15u | FORM_EVEN | PAINT_EDGE)) == (PAINT_FORM | FORM_EVEN))
 #define DIRECT_FORM(what) (((what) & (15u | PAINT_OPAQUE)) == (PAINT_FORM | PAINT_OPAQUE) ? (what) & (FORM_SIMPLE | FORM_BRUSH | FORM_EVEN) : 0u)
+// What stands in a loop costs, whether or not it runs: so no kernel that lays a tile's levels holds the code of a dear paint where it need
+// not. A pass before it makes the colours of these, one paint of one tile at a time, by a kernel for each class (MADE_BY), and the tile's
+// record names them in place of their rows. A tile that has a draw that is PAINT_HERE is drawn by the kernels that know all paints.
+#define PAINT_DEAR(what) (((what) & PAINT_RARE) != 0u || PAINT_DRAWN(what))
+#define PAINT_HERE(what) (((what) & 15u) == PAINT_LAYER || ((what) & 15u) == PAINT_VIEW || ((what) & (15u | PICTURE_POINTS)) == (PAINT_PICTURE | PICTURE_POINTS) || BLEND_FURTHER(PAINT_BLEND(what)))
+#define MADE_BY(what) (((what) & PAINT_EDGE) != 0u ? MADE_PAINT : (DIRECT_FORM(what) & FORM_SIMPLE) != 0u ? MADE_FORM : (DIRECT_FORM(what) & FORM_BRUSH) != 0u ? MADE_BRUSH : ((what) & 15u) == PAINT_IMAGE ? MADE_IMAGE : MADE_PAINT)
+#define MADE_FORM 0u
+#define MADE_BRUSH 1u
+#define MADE_PAINT 2u  // whatever has no class of its own
+#define MADE_IMAGE 3u
+#define MADE_CLASSES 4
+#define MADE_ENTRY 0x20000000u  // in a record's entry, the lower bits the number of what was made; its row lies there (bin_layout.h, V_JOBS)
+#define MADE_WORDS 512          // 256 pixels of sixteen bits a channel
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
 // PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor

@@ -300,6 +300,8 @@ void put_steps(uint tile, uint first, Folding f) {
   const uint word = at(R_TCNT,1u,tile,0u), tail = gWork[word]&0xffffu;
   uint n = 0u, now = 1u, levels = 1u, deep = 0u, edged = 0u, own = 0u;
   uint all = 0u;  // A_*; held: also of a level or a clip
+  uint dear = 0u;  // draws whose paint can be made before the tile is laid
+  bool here = cU(C_ABOVE) != 0u;  // whether something keeps the tile to the kernels that know all paints
   for (uint i=0u; i<f.steps; ++i) {
     const uint s = sStep[STEP(i)];
     if (s == G2_NONE) continue;
@@ -316,10 +318,13 @@ void put_steps(uint tile, uint first, Folding f) {
     if (kind == S_END) {
       const uint blend = gDraws[tEnds+4u*(group_of(k)[GF_END]+(more>>16))+2u]&255u;
       all |= (linear(blend) ? 0u : A_SAMPLED)|(BLEND_FURTHER(blend) ? A_DRAWN : 0u);
+      here = here || BLEND_FURTHER(blend);
     }
     if (kind != S_DRAW) continue;
     const uint flags = (more>>16) == 0u ? sFlags[ENT(k)] : gDraws[G2_DRAW_WORDS*row_of(sDraw[ENT(k)],more>>16)+10u];
     all |= asks(flags,tRows+row_of(sDraw[ENT(k)],more>>16),tile);
+    if (PAINT_DEAR(G2_WHAT(flags))) ++dear;
+    here = here || PAINT_HERE(G2_WHAT(flags));
     if ((sWhat[ENT(k)]&E_EDGED) != 0u) ++own;
     if ((sWhat[ENT(k)]&E_EDGED) != 0u || (more&0xffffu) != 0u) ++edged;
     for (uint c = more&0xffffu; c != 0u && !clip_used(c); c = clip_around(c)) sClip[ENT(c-1u)] |= C_USED;
@@ -347,7 +352,9 @@ void put_steps(uint tile, uint first, Folding f) {
   gWork[h] = tile;
   gWork[h+1u] = steps;
   const uint lit = !value && n == 1u && edged == 0u ? ((all&FORM_SIMPLE) != 0u ? H_LIT : (all&FORM_BRUSH) != 0u ? H_BRUSH : 0u) : 0u;
-  gWork[h+2u] = n|kind<<28|lit|((all&A_SAMPLED) != 0u ? H_SAMPLED : 0u)|(value ? H_VALUE : 0u);
+  const bool made = kind >= 2u && !value && lit == 0u && !here;
+  if (made) InterlockedAdd(gCtr[found(B_MADE)],dear);
+  gWork[h+2u] = n|kind<<28|lit|(made ? H_MADE : 0u)|((all&A_SAMPLED) != 0u ? H_SAMPLED : 0u)|(value ? H_VALUE : 0u);
   gWork[h+3u] = edged|clips<<16;
   const uint args = regOff(R_ARGS);
   const uint rows = (covers+own+clips+63u)/64u;

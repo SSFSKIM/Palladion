@@ -21,7 +21,7 @@ struct Compose {
     uint4* pixels;   // the overlay's: a stored tile's 256 places are together (an opaque one's, by halves)
     uint4* records;  // the overlay's: one a tile
     uint4* places;   // the pictures' (coverage2d_places.slang)
-    uint* found;     // the check build: eight words a tile
+    uint* found;     // the check build: eight words a tile. Else the colours of the paints that were made before (coverage2d_levels.slang)
     uint width;
     uint height;
     uint begin;      // the chunk's first tile, in its list
@@ -42,7 +42,7 @@ struct Compose {
                      // no paint is taken from a few of its points (coverage2d_lean.slang)
     uint ends;       // the groups' ends' first word in `paints`
     uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
-                     // a group; and this is the word of `tiles` that says how many
+                     // a group; and this is the word of `tiles` that says how many. The others': the first word there of the made paints' tiles and rows
     [MayBeNull] uint64_t* products;  // of a step that reads kept layers: where each of them is, for a row of PAINT_LAYER
     DescriptorHandle<WTexture2D<uint>> ids;
 };

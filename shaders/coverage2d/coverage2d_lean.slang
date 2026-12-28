@@ -11,13 +11,14 @@ static const uint SOFT_ROOM = 105u;  // 25 points, at pixels 0, 4, 8, 12 and 16,
 // An image's: by the tile's rows, the weights; its columns' the same; the first of each row's four texel rows; the first of each
 // column's four texels; its tint; and its flags, how many texel rows there are, and where in the group's memory.
 static const uint IMAGE_ACROSS = 16u, IMAGE_FIRSTS = 32u, IMAGE_TINT = 40u, IMAGE_MORE = 41u, IMAGE_HEAD = 42u;
-static const uint P_PLAIN = 0u, P_SOFT = 1u, P_IMAGE = 2u, P_OWN = 3u, P_OPEN = 4u, P_MASK = 5u, P_CLOSE = 6u;
+static const uint P_PLAIN = 0u, P_SOFT = 1u, P_IMAGE = 2u, P_OWN = 3u, P_OPEN = 4u, P_MASK = 5u, P_CLOSE = 6u, P_MADE = 7u;
 //   P_PLAIN  its colour, then what it lets through
 //   P_CLOSE  the end's words
+//   P_MADE   nothing: its number is in sRows
 static const float kSoftOff = 0.0009765625f;
 groupshared uint4 sPool[kPool];
 groupshared uint sRoom[kBatch];
-groupshared uint4 sRows[kBatch];  // an image's: low0, low1, until | first << 8 | rows << 16
+groupshared uint4 sRows[kBatch];  // an image's: low0, low1, until | first << 8 | rows << 16; P_MADE: its number
 groupshared uint sPaint[kBatch];  // P_* | blend << 4 | opaque << 8 | edged << 9 | place in the pool << 16
 groupshared uint sSoft, sImages, sOwn, sStop;  // by entry
 
@@ -103,9 +104,13 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
         const uint entry = list[q];
         uint paint = P_PLAIN, room = 0u;
         if ((entry >> 30) != 3u) {
-            let row = rowOf(entry);
-            const uint what = row.what(), kind = what & 15u, mode = PAINT_BLEND(what);
-            if (kind == PAINT_IMAGE) {
+            const bool made = isMade(entry);
+            let row = made ? madeRow(entry) : rowOf(entry);
+            const uint what = row.what(), kind = made ? PAINT_SOLID : what & 15u, mode = PAINT_BLEND(what);
+            if (made) {
+                sRows[q].x = numberOf(entry);
+                paint = P_MADE;
+            } else if (kind == PAINT_IMAGE) {
                 const ImageRows rows = ImageRows(ImageLine(g.places + row.at(), 1u), corner.y);
                 sRows[q] = uint4(uint(rows.low0), uint(rows.low1), rows.until | rows.first << 8 | rows.rows << 16, 0u);
                 paint = P_IMAGE, room = IMAGE_HEAD + 16u * rows.rows;
@@ -120,7 +125,7 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
                 }
             }
             paint |= mode << 4 | ((what & PAINT_OPAQUE) != 0u ? 256u : 0u) | (entry >> 31) << 9;
-            if (kind == PAINT_SOLID) room = 2u;
+            if (kind == PAINT_SOLID && !made) room = 2u;
         } else {
             const uint kind = (entry >> 28) & 3u;
             paint = kind == 0u ? P_OPEN : kind == 1u ? P_MASK : P_CLOSE;
@@ -346,12 +351,16 @@ void leanTile<let FLAT : bool>(uint3 group, uint q) {
 #endif
                 if (kind == P_SOFT) c = softAt(at + 25u + 5u * (q >> 4) + 2u * ((q >> 3) & 1u), softWeights(q & 7u), (paint & 256u) != 0u);
                 else if (kind == P_IMAGE) c = imageIn(at, q);
+                else if (kind == P_MADE) c = madeAt(sRows[j].x, q, (paint & 256u) != 0u);
                 else c = asfloat(sPool[kind == P_PLAIN ? at : at + q]);
                 if (!FLAT) {
                     const float keep = kind == P_PLAIN ? asfloat(sPool[at + 1u].x) : BLEND_KEEPS(mode) ? 1.0f : 1.0f - c.w;
                     const uint bits = hit != 1u ? w.record[hit] >> 17 : 15u;
                     if (kind == P_PLAIN || any(c != 0.0f)) {
-                        if (bits != 0u && (g.base >> 31) != 0u) on.at.entity = rowOf(w.record[w.first + from + j]).entity();
+                        if (bits != 0u && (g.base >> 31) != 0u) {
+                            const uint entry = w.record[w.first + from + j];
+                            on.at.entity = (kind == P_MADE ? madeRow(entry) : rowOf(entry)).entity();
+                        }
                         on.at.keep *= select(bool4((bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 8u) != 0u), float4(keep), float4(1.0f));
                     }
                 }

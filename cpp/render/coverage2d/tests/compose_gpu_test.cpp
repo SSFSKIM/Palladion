@@ -501,7 +501,8 @@ TEST(CoverageCompose, ListsDrawnInPartsGiveTheSameBytes) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
-// Without Options::exact a paint that is even in a tile is taken from 25 of its points: what that changes no eye sees, no
+// Without Options::exact a paint that is even in a tile is taken from 25 of its points, and what is dear is made before its tile is laid, in
+// sixteen bits a channel (paint_layout.h, MADE_BY): what that changes no eye sees, no
 // alpha at a point, and no id but where such a paint begins, a few pixels off; and it is the same to the bit whether ids are asked for or not.
 TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
   PLD_GPU_OPEN(d, tk::options());
@@ -518,11 +519,13 @@ TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
     arm.ids = false;
     Bench without(*d, arm);
     size_t differ = 0, all = 0;
+    uint64_t dear = 0;
     double most = 0;
     for (const Input& in : made())
       bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
         const auto want = finished(f);
         ASSERT_EQ(got.y5.size(), want.y5.size()) << in.name;
+        dear += got.dear;
         double off = 0;
         for (size_t i = 0; i < got.y5.size(); ++i)
           for (const uint32_t at : {0u, 16u}) {
@@ -536,8 +539,9 @@ TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
         EXPECT_LE(others, in.name == "groups, pools of light" ? got.ids.size() / 50 : 0) << in.name;
         without.frame(in, [&](const NodeFrame&, const graph::Instance&, const Pixels& other) { EXPECT_TRUE(other.y5 == got.y5) << in.name << ", without ids"; });
       });
-    std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f}\n", options.members == Options::Members::Both ? "front" : "records", all, differ, most);
+    std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f, \"made\": %llu}\n", options.members == Options::Members::Both ? "front" : "records", all, differ, most, (unsigned long long)dear);
     if (!std::getenv("PLD_N5_ONLY")) EXPECT_GT(differ, 1000u);  // it was tried
+    if (!std::getenv("PLD_N5_ONLY") && options.members == Options::Members::Both && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(dear, 1000u);
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }

@@ -35,6 +35,9 @@ constexpr U kMostSeenWords = 1u<<26;  // of a step with the walk, whose deepest 
 // anyway: a drawing's deepest tile has four to six times the average, and that form ends at 512.
 constexpr U kDeepFrame = 100;
 constexpr U kMostRoughWords = 1u<<28;  // of the cover slot, where part of it is sized by what frames need
+// Paints that are made before their tiles are laid: so many of a tile that can be held, over the step, and so many of a step (a
+// dispatch of as many groups is every device's).
+constexpr U kMadeOfTile = 2, kMostMade = 65535;
 constexpr U kMostCoverWords = 1u<<27;  // of the slot that groups add, which scratch memory backs only while a step has some
 static_assert(G2_MOST_LEVELS == kMostLevels);
 // Rectangle differences for candidate counts; sum of segment bounds
@@ -639,6 +642,7 @@ struct Summary {
       return n;
     };
     U layers = 0, masks = 0, entries = 0;
+    const auto dear = [](const Paint& p) { return PAINT_DEAR(p.what); };
     for (U d=0; d<of.size(); ++d) {
       const U all = held_of(d), own = std::min(all,of[d].edges), pixels = std::min(of[d].pixels,times(256,own));
       add(b.covers,own,"P5 covers");
@@ -647,10 +651,12 @@ struct Summary {
       const U g = t.of_draw[d];
       const U edges = seen ? std::min(all,seen->of[d].layers) : g == kNoGroup ? own : U(std::min<Wide>(all,own+in[g].edges));
       add(entries,all,"P5 steps");
+      if (dear(paints[d]) || std::any_of(paints.begin()+t.paint[d],d+1 < of.size() ? paints.begin()+t.paint[d+1] : paints.end(),dear)) b.dear = U(std::min<Wide>(~0u,Wide(b.dear)+all));
       add(layers,edges,"P5 layers");
       add(masks,seen ? std::min(times(256,edges),seen->of[d].laid) : g == kNoGroup ? pixels : U(std::min<Wide>(256ull*edges,pixels+in[g].pixels)),"P5 masks");
     }
     b.held = held.back();
+    b.made = std::min({b.dear,times(kMadeOfTile,b.held),kMostMade});
     // After a tile's steps, two words an edged one and two a clip.
     b.step_words = plus(plus(entries,border_words),times(2,plus(layers,b.covers)));
     b.heads = plus(plus(times(10,b.held),entries),plus(border_words,times(8,layers)));
@@ -781,7 +787,7 @@ struct Summary {
     p[B_MAX_ENT] = b.max_entries; p[B_PAIRS] = b.rank_pairs;
     p[B_LIVE] = nt; p[B_ENTRY_CURSOR] = b.path_tiles; p[B_SEG_CURSOR] = b.incidences;
     p[B_STEP_WORDS] = b.step_words; p[B_HELD] = b.held; p[B_COVERS] = b.covers;
-    p[B_HEADS] = b.heads;
+    p[B_HEADS] = b.heads; p[B_MADE] = b.dear;
     p[B_ROUGH] = out.rough;  // B_PIXELS and B_CHUNK_WORDS: lay_cover
   }
 };
@@ -918,6 +924,7 @@ uint32_t lay_cover(std::span<uint32_t> c, const Bounds& b, uint32_t pixels, uint
     at = plus(at,words);
   };
   part(V_LISTS,times(2*(V_VALUES+1),times(c[C_TX],c[C_TY])));
+  part(V_JOBS,times(2+MADE_CLASSES,b.made));
   part(V_RAW,times(G2_RAW_WORDS,b.covers));
   part(V_PIXELS,times(3,pixels));
   part(V_HEADS,b.heads);
