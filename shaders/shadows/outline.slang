@@ -134,6 +134,51 @@ uint unpackTold(uint v, uint2 p, uint lamp, uint turn, out Told o) {
     o.weight = float(v >> 28), o.moment = (float(v >> 3 & 7u) + .5) / float(kMoments) - .5, o.lit = (v & 4u) != 0u;
     return v & 3u;
 }
+// A first look at each knot, by 64 rays about it. A lamp stays among its claims where enough of them are on its surface, and glass has not
+// taken a part of too many: an outline tells what is opaque alone. And where few find one of the two, light or none, it says so.
+static const uint kFewOn = 6u, kRare = 8u;  // the latter by a lamp's own bit, as claims() has it
+groupshared uint knotOn, knotLit[kNodeLamps], knotVeiled[kNodeLamps];
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csKnots(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+    if (!inList(group.x, kKnots, g.between)) return;
+    if (at == 0u) {
+        knotOn = 0u;
+        [ForceUnroll] for (uint j = 0; j < kNodeLamps; ++j) knotLit[j] = knotVeiled[j] = 0u;
+    }
+    const uint2 knot = tileAt(kKnots, group.x);
+    GroupMemoryBarrierWithGroupSync();
+    ShadowFrame* f = g.frame;
+    int2 p;
+    uint2 key;
+    if (knotAt(knot, p, key)) {
+        float2 side;
+        float3 part[2];
+        const Plane m = planeOf(uint2(p), key, side, part);
+        const int2 q = p + int2(lane.xy) * 4 - 14;
+        if (all(q >= 0) && all(q < int2(size())) && onPlane(m, q, g.k.Load(int3(q, 0)))) {
+            InterlockedAdd(knotOn, 1u);
+            const bool again = (read(width, q) & kWeighs) != 0u;
+            const uint marks = again ? g.spare[marksAt(uint2(q))] : 0u;
+            const float3 light = lightOf(read(light, q));
+            for (uint j = 0; j < f->lamps; ++j) {
+                if (again ? (marks >> (8u * j) & 17u) == 17u : light[j] >= .999) InterlockedAdd(knotLit[j], 1u);
+                if (again ? (marks >> (8u * j) & 1u) == 0u && light[j] > 0.0 : light[j] > 0.0 && light[j] < .999) InterlockedAdd(knotVeiled[j], 1u);
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (at != 0u) return;
+    uint claimed = g.own[claimAt(knot)];
+    for (uint j = 0; j < kNodeLamps; ++j) {
+        if (j >= f->lamps || knotOn < kFewOn || knotVeiled[j] * 6u > knotOn) claimed &= ~((1u | kRare) << j);
+        else if (10u * min(knotLit[j], knotOn - knotLit[j]) < knotOn) claimed |= kRare << j;
+        Outline o = {};
+        *outlineAt(knot, j) = o;
+    }
+    g.own[claimAt(knot)] = claimed;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csTold(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
@@ -141,7 +186,11 @@ void csTold(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     sCopies = g.rest;
 #endif
     if (!inList(group.x, kNear, g.seen)) return;
-    const uint2 id = tileAt(kNear, group.x) * 8u + lane.xy;
+    uint apart, claimed = 0u;
+    const uint2 tile = tileAt(kNear, group.x, apart), id = tile * 8u + lane.xy;
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) claimed |= g.own[claimAt(knotOf(tile, apart, k))];
+    if ((claimed & 7u) == 0u) return;
+    if (all(lane.xy == 0u)) g.own[toldOf(tile)] = 1u;
     if (any(id >= size())) return;
     const int2 p = int2(id);
     ShadowFrame* f = g.frame;
@@ -271,7 +320,7 @@ uint rayAt(Window v, Plane m, uint lamp, uint set, uint n, out Ray o) {
     const uint2 of = g.k.Load(int3(q, 0));
     if (!onPlane(m, q, of)) return kUntold;
     Told t;
-    if (g.tiles[nearAt(uint2(q) / 8u)] >= kIsNear) {
+    if (g.own[toldOf(uint2(q) / 8u)] != 0u) {
         const uint told = unpackTold(g.own[toldAt(uint2(q), lamp, turn)], uint2(q), lamp, turn, t);
         if (told != kTold) return told == kVeiled ? kVeiled : kUntold;
         o.at = float4((t.at - (float2(v.p) + .5)) / v.reach, t.on), o.moment = t.moment, o.given = true, o.lit = t.lit;
@@ -307,8 +356,8 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
 #endif
     if (!inList(group.x, kKnots, g.seen)) return;
     const uint2 knot = tileAt(kKnots, group.x);
-    const uint lamps = g.own[claimAt(knot)];
-    GroupMemoryBarrierWithGroupSync();
+    const uint lamps = g.own[claimAt(knot)], told = g.own[toldOf(knot)];
+    if ((lamps & 7u) == 0u) return;
     ShadowFrame* f = g.frame;
     int2 p;
     uint2 key;
@@ -336,52 +385,39 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     for (uint j = 0; j < f->lamps; ++j) {
         const CastLamp l = castLamp(f, kMoments / 2u, j);
         Outline o = {};
-        if (j == 0u) o.claimed = lamps;  // where the others of the group may still read it
-        if ((lamps >> j & 1u) == 0u || !some || !(widths[j] > 0.0) || !hasOutline(l) || !everFaces(f, j, middle)) {
-            if (at == 0u) *outlineAt(knot, j) = o;
-            continue;
-        }
+        o.claimed = j == 0u ? lamps : j == 1u ? told : 0u;  // these words of the record others may still read
+        if ((lamps >> j & 1u) == 0u || !some || !(widths[j] > 0.0) || !hasOutline(l) || !everFaces(f, j, middle)) continue;
         const float2 wide = widths[j] * float2(part[0][j], part[1][j]) / side;
         const bool both = min(wide.x, wide.y) < 10.0;  // a narrow edge by both rays of the pixels near it
         const float2 mx = movesBy(l, middle.at, middle.across, widths[j]), my = movesBy(l, middle.at, middle.down, widths[j]);
         // Where one kind of rays is rare, at an edge's two ends and past where first rays differ, few say where the edge is: there the window
         // is as wide a part of the edge as elsewhere, whatever pixels that is.
         const float2 full = clamp(wide * .3, 14.0, 72.0);
-        bool most = both || (lamps >> j & 8u) != 0u || all(full <= 30.0);
-        float2 reach = both ? float2(10.0) : most ? full : min(full, 24.0);
-        uint all = 0u, shone = 0u, veiledRays = 0u;
-        float clear = 0.0;
-        uint sets = 1u;  // of 784 rays, that it can look at: where one kind is rare, more
+        float2 reach = both ? float2(10.0) : (lamps >> j & kRare) != 0u ? full : min(full, 24.0);
         Window at0 = { p, reach, 20u, true, false };
-        uint have = 0u;
-        for (;;) {
-            if (!both) {
-                // Of a wide window the pixels are the same for the knots about it, or what one missed and the next met would show as clouds.
-                at0.row = 28u, at0.both = false;
-                const int2 apart = 2 * int2(reach / float(at0.row)) + 1;
-                at0.same = apart.x >= 3 || apart.y >= 3;
-                at0.reach = reach = at0.same ? float2(apart) * (.5 * float(at0.row)) : reach;
-            }
-            if (at == 0u) groupCount = 0u, groupLit = 0u, groupWrong = 0u, groupVeiled = 0u;
-            GroupMemoryBarrierWithGroupSync();
-            uint count = 0u, lit = 0u, veiled = 0u;
-            have = 0u;
-            for (uint n = at; n < at0.all(); n += 64u, ++have) {
-                Ray r;
-                veiled += rayAt(at0, m, j, 0u, n, r) == kVeiled ? 1u : 0u;
-                keepRay(at, have, r);
-                if (r.given) ++count, lit += r.lit ? 1u : 0u;
-            }
-            InterlockedAdd(groupCount, count), InterlockedAdd(groupLit, lit), InterlockedAdd(groupVeiled, veiled);
-            GroupMemoryBarrierWithGroupSync();
-            all = groupCount, shone = groupLit;
-            veiledRays = groupVeiled;
-            GroupMemoryBarrierWithGroupSync();  // the next turn, or the next lamp, clears them
-            // An outline tells what is opaque alone.
-            clear = saturate(1.0 - 8.0 * float(veiledRays) / float(max(all, 1u)));
-            if (most || 10u * min(shone, all - shone) >= all) break;
-            most = true, reach = full;
+        if (!both) {
+            // Of a wide window the pixels are the same for the knots about it, or what one missed and the next met would show as clouds.
+            at0.row = 28u, at0.both = false;
+            const int2 apart = 2 * int2(reach / float(at0.row)) + 1;
+            at0.same = apart.x >= 3 || apart.y >= 3;
+            at0.reach = reach = at0.same ? float2(apart) * (.5 * float(at0.row)) : reach;
         }
+        if (at == 0u) groupCount = 0u, groupLit = 0u, groupWrong = 0u, groupVeiled = 0u;
+        GroupMemoryBarrierWithGroupSync();
+        uint count = 0u, lit = 0u, veiled = 0u, have = 0u;
+        for (uint n = at; n < at0.all(); n += 64u, ++have) {
+            Ray r;
+            veiled += rayAt(at0, m, j, 0u, n, r) == kVeiled ? 1u : 0u;
+            keepRay(at, have, r);
+            if (r.given) ++count, lit += r.lit ? 1u : 0u;
+        }
+        InterlockedAdd(groupCount, count), InterlockedAdd(groupLit, lit), InterlockedAdd(groupVeiled, veiled);
+        GroupMemoryBarrierWithGroupSync();
+        uint all = groupCount, shone = groupLit;
+        const uint veiledRays = groupVeiled;
+        GroupMemoryBarrierWithGroupSync();  // the next lamp clears them
+        // An outline tells what is opaque alone.
+        const float clear = saturate(1.0 - 8.0 * float(veiledRays) / float(max(all, 1u)));
         const float4 by = float4(mx * reach.x, my * reach.y);
         o.m[0] = mx.x, o.m[1] = mx.y, o.m[2] = my.x, o.m[3] = my.y;
         if (all < 64u || shone == 0u || shone == all) {
@@ -391,7 +427,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             }
             continue;
         }
-        sets = at0.same && 5u * min(shone, all - shone) < all ? kSetsRare : 1u;
+        const uint sets = at0.same && 5u * min(shone, all - shone) < all ? kSetsRare : 1u;
         float less = max(float(min(shone, all - shone)) / float(all), .1);  // of few, what an outline misses is little light, which csLess mends
         bool hopeless = false;
         for (uint step = 0; step <= kSteps && !hopeless; ++step) {  // the first is a plain fit to -1 and 1
@@ -402,7 +438,8 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             if (step == kBlunt && sets > 1u) {
                 // Of the rays not looked at yet those near the outline alone say more of where it runs. The first ones all stay: without them the
                 // outline could grow another side where nothing holds against it.
-                uint kept = have, count = 0u, lit = 0u;
+                uint kept = have;
+                count = lit = 0u;
                 for (uint set = 1u; set < sets; ++set)
                     for (uint n = at; n < at0.all(); n += 64u) {
                         Ray r;

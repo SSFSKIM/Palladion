@@ -13,7 +13,7 @@
 //   csRest    the other rays there, and how wide the edges are, by 4 x 4
 //   csEdges   the tiles near an edge; and a second list one step taller, for the pass across that feeds the pass down; and the
 //             knots about them that want an outline
-//   csTold, csFit, csLess   what each ray by an edge tells; the outlines of what stands before the lamps, fitted to that; and what the
+//   csKnots, csTold, csFit, csLess   which of the knots can have an outline; what each ray about those tells; the outlines of what stands before the lamps, fitted to that; and what the
 //             rays say otherwise (outline.slang)
 //   csAlone   the surfaces that too few neighbours lie on, or whose edge is too narrow to share. It only lists: writing
 //             here would make the answer hang on which thread came first
@@ -381,6 +381,8 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
 static const uint kKnots = 5u, kOutlineWords = 16u;  // of the lists; of a record
 static const uint kListed = 1u << 6;  // in that word: a knot is listed once, whoever comes first and whatever it asks for
 uint claimAt(uint2 knot) { return kOutlineWords * kNodeLamps * (knot.y * tilesOf().x + knot.x) + 15u; }
+// Beside a tile's claims as a knot, whether csTold wrote what its own rays tell.
+uint toldOf(uint2 tile) { return claimAt(tile) + kOutlineWords; }
 // The four about a tile near an edge: 1, 2 or 4 tiles apart (0 to 2), by how wide the narrowest of its edges is, for where edges are wide
 // their outlines change little.
 static const float kSparse = 0.0, kWideEdge = 90.0;  // pixels
@@ -412,7 +414,7 @@ uint claims(uint2 tile, float3 pixels, bool3 past) {
 void csNeed(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= tilesOf())) return;
     const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
-    g.own[claimAt(id.xy)] = 0u;
+    g.own[claimAt(id.xy)] = g.own[toldOf(id.xy)] = 0u;
     for (uint q = 0; q < 4; ++q)  // what csRest finds none in
         if (all(b + int2(q & 1u, q >> 1) <= last)) setEdge(b + int2(q & 1u, q >> 1), 0.0);
     uint3 low = kNone, high = 0u;

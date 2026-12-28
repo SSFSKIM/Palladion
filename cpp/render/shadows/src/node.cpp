@@ -73,6 +73,7 @@ const std::vector<Step>& steps() {
         {"rest", "csRest", kList, rest, false, false, Seen},
         {"rest_through", "csRest", kList + 12, rest, true, true, Seen},
         {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {K, Read}, {Tiles, ReadWrite}, {Outlines, ReadWrite}}},
+        {"knots", "csKnots", kList + 20, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, ReadWrite}})},
         {"told", "csTold", kList + 8, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, ReadWrite}}), false, false, Seen},
         {"outline", "csFit", kList + 20, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, ReadWrite}}), false, false, Seen},
         {"less", "csLess", kList + 8, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Write}, {Outlines, Read}, {Less, Write}}), false, false, Seen},
@@ -242,7 +243,7 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
     for (const char* pass : {"own", "own_through"}) say(pass, own / 64, 64 * (kPixel + rays.own * ray));
     say("through", tiles, 64 * (kPixel + ray));
     say("alone", tiles, 64 * kFiltered), say("across", tiles, 64 * kFiltered), say("down", tiles, 64 * kFiltered);
-    say("told", tiles, 64 * 2 * kFiltered), say("outline", tiles, 64 * 12 * kFiltered), say("less", tiles, 64 * kFiltered), say("less_across", tiles, 64 * kFiltered), say("less_down", tiles, 64 * 4 * kFiltered);
+    say("knots", tiles, 64 * kFiltered), say("told", tiles, 64 * 2 * kFiltered), say("outline", tiles, 64 * 12 * kFiltered), say("less", tiles, 64 * kFiltered), say("less_across", tiles, 64 * kFiltered), say("less_down", tiles, 64 * 4 * kFiltered);
   }
   for (const Of quarter : {Of::Seen, Of::Edge}) s.extents[U(quarter)] = {(c.width + 3) / 4, (c.height + 3) / 4};
   if (c.dispatch_limit && tiles > c.dispatch_limit)
