@@ -80,6 +80,12 @@ struct Outline {
   float half = 0;
 };
 Outline build_sides(const OutlineKey& key, const scene::Path32& path);
+// How far rounding can move a part of a cubic that the executors take from the whole one after the last map, over the map's
+// scale: fewer than sixteen operations on what is no larger than that. 0 for a whole one, whose points alone are mapped.
+float part_loose(const curve::Contours::Curve&);
+// The box (x0, y0, x1, y1), in the outline's space, of both sides of a curve and of their ends as they were rounded. Of what
+// is cut from them all but a tolerance lies in it.
+std::array<float, 4> sides_box(const curve::Contours::Curve&, float half);
 
 // The smallest power of sqrt 2 not below k (> 0, finite), by comparison
 // with one constant, so that every machine picks the same.

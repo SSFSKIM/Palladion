@@ -1,4 +1,5 @@
 #include "../src/paths.h"
+#include "../src/tiles.h"
 #include "palladion/render/coverage2d/bin.h"
 
 #include "groups_fixture.h"
@@ -10,8 +11,10 @@
 #include <barrier>
 #include <bit>
 #include <cstring>
+#include <cmath>
 #include <functional>
 #include <map>
+#include <random>
 #include <set>
 #include <thread>
 #include <utility>
@@ -31,7 +34,7 @@ Draw2 box() {
 }
 
 std::shared_ptr<const FrameDescription> frame(std::vector<Draw2> draws) {
-  View v;
+  scene::View v;
   v.frame_size = {64,64};
   DescriptionBuilder b;
   b.view(v);
@@ -237,6 +240,18 @@ TEST(Bin, AStrokeItsMakerLeavesIsMadeByTheOthers) {
 
 float real(uint32_t v) { return std::bit_cast<float>(v); }
 
+curve::Contours contours_of(const Path32& path) {
+  curve::Contours same;
+  for (size_t i = 0, at = 0; i < path.verbs.size(); ++i) {
+    if (path.verbs[i] == 4) same.ends.push_back(uint32_t(at));
+    else for (uint8_t left = std::max<uint8_t>(path.verbs[i], 1); left; --left, ++at) {
+      same.points.push_back({path.points[at][0], path.points[at][1]});
+      same.controls.push_back(left > 1);
+    }
+  }
+  return same;
+}
+
 TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
   // Two contours a ring, a ring that closes by its ends alone, one that stays open, and points a
   // Metal device would read as zero.
@@ -259,14 +274,7 @@ TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
   auto outline = build_sides(plan.key, *path);
   ASSERT_EQ(outline.sides.size(), 2*outline.curves.size());
   const float first_y = std::exchange(outline.path.points[0][1], -0x1p-140f);
-  curve::Contours same;
-  for (size_t i = 0, at = 0; i < outline.path.verbs.size(); ++i) {
-    if (outline.path.verbs[i] == 4) same.ends.push_back(uint32_t(at));
-    else for (uint8_t left = std::max<uint8_t>(outline.path.verbs[i], 1); left; --left, ++at) {
-      same.points.push_back({outline.path.points[at][0], outline.path.points[at][1]});
-      same.controls.push_back(left > 1);
-    }
-  }
+  curve::Contours same = contours_of(outline.path);
   ASSERT_EQ(same.ends.size(), 5u);
   // Without its sides both forms are the same words.
   Chunks chunks;
@@ -293,14 +301,17 @@ TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
     if (!(v[0]&G2_SIDE)) continue;
     const auto& s = outline.sides.at(side++);
     const auto& cubic = outline.curves[s.curve];
-    EXPECT_EQ(v[0], 2u|G2_SIDE|cubic.chords<<8);
+    EXPECT_EQ(v[0], 2u|G2_SIDE|cubic.chords<<8|cubic.depth<<20|cubic.index<<23);
+    EXPECT_EQ(G2_SIDE_CHORDS(v[0]), cubic.chords);
+    EXPECT_EQ(G2_SIDE_DEPTH(v[0]), cubic.depth);
+    EXPECT_EQ(G2_SIDE_INDEX(v[0]), cubic.index);
     EXPECT_EQ(v[1]+1, s.end);
     EXPECT_EQ((v[2]&G2_SIDE_BACK) != 0, s.back);
     for (size_t k = 0; k < 4; ++k) {
       const auto p = point((v[2]&~G2_SIDE_BACK)+k);
       EXPECT_EQ(p, cubic.p[k]);
-      EXPECT_LE(real(c.words[2]), p.x-outline.half);
-      EXPECT_GE(real(c.words[5]), p.y+outline.half);
+      EXPECT_LE(real(c.words[2]), cubic.part()[k].x-outline.half);
+      EXPECT_GE(real(c.words[5]), cubic.part()[k].y+outline.half);
     }
     EXPECT_LE(cubic.chords, c.chords);
   }
@@ -437,6 +448,86 @@ TEST(Bin, EightCurvesAtOnceAreBoundedNoCloserThanEachByItself) {
   }
 }
 
+// Every chord of a side, its first and last end too, which were rounded before the zoom. And eight sides at once, and their
+// groups, are bounded no closer than each by itself.
+TEST(Bin, ASideLiesWithinItsBoundsFarIntoAZoom) {
+  std::mt19937 random(29);
+  const auto in = [&](double a, double b) { return a + (b-a)*double(random())/4294967296.; };
+  constexpr float px = 10;  // a unit, in a frame of 640 px
+  for (const double zoom : {1., 100., 1000., 10000., 30000.}) {
+    SCOPED_TRACE(zoom);
+    size_t sides = 0, parts = 0, out = 0;
+    for (int i = 0; i < 150; ++i) {
+      std::vector<Draw2> draws;
+      for (int k = 0; k < 12; ++k) {
+        const double size = std::exp2(in(1, 9)), ox = in(-1000, 1000), oy = in(-1000, 1000);
+        std::vector<uint8_t> verbs{0};
+        std::vector<Vec2> points{{float(ox), float(oy)}};
+        double x = ox, y = oy, heading = in(0, 6.28);
+        for (int n = 1+int(in(0, 9)); n; --n) {
+          verbs.push_back(uint8_t(2+(random()&1)));
+          for (int j = 0; j < verbs.back(); ++j) {
+            x += .4*size*std::cos(heading)/zoom, y += .4*size*std::sin(heading)/zoom, heading += in(-1.4, 1.4);
+            points.push_back({float(x), float(y)});
+          }
+        }
+        auto d = box();
+        d.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
+        d.transform = {float(zoom/px), 0, 0, float(zoom/px), float(-zoom/px*ox+in(-30, 30)), float(-zoom/px*oy+in(-30, 30))};
+        d.stroke = Stroke{float(std::exp2(in(0, 6))/zoom), schema::LineJoin(random()%3), schema::LineCap(random()%3)};
+        draws.push_back(d);
+      }
+      const auto f = frame(draws);
+      const auto lanes = build(*f, 0, 640, 640), each = build(*f, 0, 640, 640, {}, kCurveTolerance, nullptr, false);
+      EXPECT_EQ(lanes.refusal, each.refusal);
+      const auto &a = lanes.bounds, &b = each.bounds;
+      for (const auto of : {&Bounds::chords, &Bounds::max_chords, &Bounds::steps, &Bounds::row_visits, &Bounds::incidences, &Bounds::max_tile_segments,
+                            &Bounds::max_path_segments, &Bounds::max_row_visits, &Bounds::max_incidences}) EXPECT_GE(a.*of, b.*of);
+
+      Chunks chunks;
+      const auto view = view_of(640, 640, kCurveTolerance);
+      for (const auto& d : draws) {
+        StrokePlan plan;
+        plan_stroke(d, f->overlay[0]->header, *d.geometry.path, px, 640, 640, kCurveTolerance, plan);
+        std::vector<uint32_t> name;
+        append_name(plan.key, name);
+        const auto cut = build_sides(plan.key, *d.geometry.path);
+        curve::Contours same = contours_of(cut.path);
+        same.sides = cut.sides, same.curves = cut.curves, same.half = cut.half;
+        const PathWords& p = chunks.pack({name_hash(name), name}, same)->path;
+        for (uint32_t v = 0; v < p.words[0]; ++v) {
+          const uint32_t* w = p.words.data()+G2_HEADER+G2_VERB_WORDS*v;
+          if (!(w[0]&G2_SIDE)) continue;
+          const Side s = side_of(p, plan.to_px, w);
+          Measured m;
+          try { m = measure(s, view); }
+          catch (const Refused&) { ++out; continue; }
+          if (m.away) { ++out; continue; }
+          ASSERT_EQ(m.chords, s.chords);
+          const auto& group = p.groups[v/64];
+          const float scale = sides::sides_scale(plan.to_px.a, plan.to_px.b), reach = group.reach[v/8%8]*scale+2*m.margin;
+          const curve::Point box[] = {plan.to_px.apply({real(p.words[2]), real(p.words[3])}), plan.to_px.apply({real(p.words[4]), real(p.words[5])})};
+          const float over = kCurveTolerance+m.margin+s.ends;
+          curve::Point last = s.from;
+          for (uint32_t j = 0; j <= s.chords; ++j) {
+            const auto q = j == 0 ? s.from : j == s.chords ? s.to : sides::sides_end(s.curve, s.half, s.chords, j);
+            ASSERT_TRUE(q.x >= m.x0-m.margin && q.x <= m.x1+m.margin && q.y >= m.y0-m.margin && q.y <= m.y1+m.margin) << j << " of " << s.chords;
+            ASSERT_TRUE(q.x >= box[0].x-over && q.x <= box[1].x+over && q.y >= box[0].y-over && q.y <= box[1].y+over) << j << " of " << s.chords;
+            if (!j) continue;
+            const float dx = q.x-last.x, dy = q.y-last.y, slack = 2*m.margin, n = float(s.chords);
+            ASSERT_TRUE(dx <= 3*m.dx1/n+slack && -dx <= -3*m.dx0/n+slack && dy <= 3*m.dy1/n+slack && -dy <= -3*m.dy0/n+slack) << j << " of " << n;
+            ASSERT_LE(std::hypot(dx, dy), reach+2*kCurveTolerance) << j << " of " << n;
+            last = q;
+          }
+          ++sides, parts += G2_SIDE_DEPTH(w[0]) > 0;
+        }
+      }
+    }
+    std::printf("zoom %g: %zu sides, %zu of parts; %zu out of view or refused\n", zoom, sides, parts, out);
+    EXPECT_GT(parts, 100u);
+  }
+}
+
 TEST(Bin, AKeptResourceIsNotReadAgain) {
   const auto a = box();
   auto r = a;
@@ -460,7 +551,7 @@ TEST(Bin, AKeptResourceIsNotReadAgain) {
 
 TEST(Bin, GroupsKeepWhatCanShow) {
   const auto laid = [](std::vector<Draw2> draws, std::vector<DrawGroup> groups) {
-    View v;
+    scene::View v;
     v.frame_size = {64,64};
     DescriptionBuilder b;
     b.view(v);

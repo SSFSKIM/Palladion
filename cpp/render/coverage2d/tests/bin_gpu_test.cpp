@@ -428,10 +428,11 @@ TEST(Front, Fixtures) {
     check(320,320,{b});
   }
   // Strokes whose sides the kernels cut: of every bend, width, cap and join, some of them partly or wholly out of view, turned
-  // and grown, and a few that go on far beyond it.
+  // and grown, and a few that go on far beyond it. The last are as large on the screen far into a zoom, away from the origin.
   std::mt19937 random(11);
   const auto in = [&](double from, double to) { return float(from + (to-from)*double(random())/4294967296.); };
-  for (int frame_ = 0; frame_ < 60; ++frame_) {
+  for (int frame_ = 0; frame_ < 90; ++frame_) {
+    const float zoom = frame_ < 60 ? 1 : frame_ < 70 ? 100 : frame_ < 80 ? 1000 : 10000;
     std::vector<Draw2> draws;
     for (int k = 0; k < 9; ++k) {
       const float size = std::exp2(in(1,frame_%10 == 9 ? 14 : 9)), bend = std::exp2(in(-4,1));
@@ -443,17 +444,21 @@ TEST(Front, Fixtures) {
         at = {at.x+.3f*size*std::cos(heading),at.y+.3f*size*std::sin(heading)};
         return at;
       };
-      path.move_to(at);
+      const curve::Point place = frame_ < 60 ? curve::Point{} : curve::Point{in(-1000,1000),in(-1000,1000)};
+      const auto far = [&](curve::Point q) { return curve::Point{place.x+q.x/zoom,place.y+q.y/zoom}; };
+      path.move_to(far(at));
       for (int n = int(in(1,6)); n > 0; --n) {
         const auto a = step(n%3 ? 0 : 2), b = step(bend), c = step(bend);
-        if (n%4 == 1) path.quad_to(a,b);
-        else path.cubic_to(a,b,c);
+        if (n%4 == 1) path.quad_to(far(a),far(b));
+        else path.cubic_to(far(a),far(b),far(c));
       }
       if (k%4 == 3) path.close();
       auto a = draw(path);
-      const float turn = in(0,6.28), grow = std::exp2(in(-1,1));
+      const float turn = in(0,6.28), grow = zoom*std::exp2(in(-1,1));
       a.transform = {grow*std::cos(turn),grow*std::sin(turn),-grow*std::sin(turn),grow*std::cos(turn),in(-30,30),in(-30,30)};
-      a.stroke = Stroke{std::exp2(in(-1,6)),schema::LineJoin(k%3),schema::LineCap(frame_%3)};
+      a.transform[4] -= a.transform[0]*place.x+a.transform[2]*place.y;
+      a.transform[5] -= a.transform[1]*place.x+a.transform[3]*place.y;
+      a.stroke = Stroke{std::exp2(in(-1,6))/zoom,schema::LineJoin(k%3),schema::LineCap(frame_%3)};
       draws.push_back(a);
     }
     SCOPED_TRACE(::testing::Message() << "strokes " << frame_);

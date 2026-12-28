@@ -1188,14 +1188,15 @@ class Sides {
   Sides(double r, double tol) : r_(r), tol_(tol) {}
   struct Piece {
     V2 p[4];
-    double t0, t1;    // of the cubic. Its tangent there says how the piece goes: next to a hairpin the points tell too little
+    double t0, t1;    // of the cubic, equal halves of halves of it. Its tangent there says how the piece goes: next to a hairpin the points tell too little
     uint32_t chords;  // 1: a line; 0: cut it as CurveFlattener does
+    uint32_t depth;   // how often it was halved
   };
   // The cubic's pieces, in order, to `to`.
   void cut(const V2* q, std::vector<Piece>& to, double t0 = 0, double t1 = 1, int depth = 0) const {
     const V2 h[3] = {q[1] - q[0], q[2] - q[1], q[3] - q[2]}, way = q[3] - q[0];
     const double l = std::sqrt(dot(way, way)), least = std::min({dot(h[0], way), dot(h[1], way), dot(h[2], way)}) / l;
-    Piece out{{q[0], q[1], q[2], q[3]}, t0, t1, 0};
+    Piece out{{q[0], q[1], q[2], q[3]}, t0, t1, 0, uint32_t(depth)};
     int most = 6;
     if (least > 0x1p-12 * tol_) {  // false where l is 0
       const V2 a = h[1] - h[0], b = h[2] - h[1];
@@ -1400,7 +1401,7 @@ void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& s
           }
           const V2 t = last ? t_in : CurveFlattener::sample(cubic, 4, p.t1).t_in;
           poly.v.push_back(Vertex{p.p[3], t, t, true, false, false, {}, uint32_t(out.curves.size() + 1)});
-          out.curves.push_back({{point(p.p[0]), point(p.p[1]), point(p.p[2]), point(p.p[3])}, p.chords});
+          out.curves.push_back({{point(cubic[0]), point(cubic[1]), point(cubic[2]), point(cubic[3])}, p.chords, p.depth, uint32_t(p.t0 * double(1u << p.depth))});
         }
         else lines(cp, n);
       }
@@ -1757,6 +1758,19 @@ const Contours& Stroker::outline(std::span<const uint8_t> verbs, std::span<const
                                  const StrokeStyle& style, float tolerance) {
   return impl_->make(verbs, points, linear, closed, closing, style, tolerance, With::Quads);
 }
+std::array<Point, 4> Contours::Curve::part() const {
+  if (!depth) return p;
+  const double w = 1. / double(1u << depth), at[2] = {index * w, (index + 1) * w};
+  std::array<Point, 4> out;
+  for (int k = 0; k < 4; ++k) {  // by the polar form: at the first end 3 - k times, at the other k times
+    V2 q[4] = {v2(p[0]), v2(p[1]), v2(p[2]), v2(p[3])};
+    for (int j = 0; j < 3; ++j)
+      for (int i = 0; i < 3 - j; ++i) q[i] = q[i] + (q[i + 1] - q[i]) * at[j < k];
+    out[size_t(k)] = {float(q[0].x), float(q[0].y)};
+  }
+  return out;
+}
+
 const Contours& Stroker::sides(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points,
                                const std::array<float, 4>& linear, std::span<const uint32_t> closed, float closing,
                                const StrokeStyle& style, float tolerance) {

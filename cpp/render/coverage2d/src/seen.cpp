@@ -46,34 +46,48 @@ Side side_of(const PathWords& path, const LastMap& m, const U* v) {
   const U* points = path.words.data()+path.words[1];
   const auto point = [&](U i) { return m.apply({real(points[2*i]),real(points[2*i+1])}); };
   Side s;
-  const U c = v[2]&~G2_SIDE_BACK;
-  for (U k=0; k<4; ++k) s.curve.p[k] = point(c+(v[2]&G2_SIDE_BACK ? 3-k : k));
+  const U c = v[2]&~G2_SIDE_BACK, back = v[2]&G2_SIDE_BACK, depth = G2_SIDE_DEPTH(v[0]), index = G2_SIDE_INDEX(v[0]);
+  sides::SidesCurve whole;
+  Point at = whole.from = point(c+(back ? 3 : 0));
+  s.whole = std::max(std::abs(at.x),std::abs(at.y));
+  for (U k=1; k<4; ++k) {
+    const Point to = point(c+(back ? 3-k : k));
+    whole.leg[k-1] = {to.x-at.x,to.y-at.y};
+    at = to, s.whole = std::max({s.whole,std::abs(at.x),std::abs(at.y)});
+  }
+  if (!depth) s.whole = 0;
+  s.curve = sides::sides_part(whole,depth,back ? (1u<<depth)-1-index : index);
   s.from = point(v[1]), s.to = point(v[1]+1);
-  s.half = real(points[-1])*sides::sides_scale(m.a,m.b);
-  s.chords = v[0]>>8;
+  const float scale = sides::sides_scale(m.a,m.b);
+  s.half = real(points[-1])*scale;
+  s.chords = G2_SIDE_CHORDS(v[0]);
+  s.ends = path.rounding()*scale;
   return s;
 }
 Measured measure(const Side& s, const View& v) {
-  const Point* q = s.curve.p;
+  Point q[4]{s.curve.from};
+  for (int k=0; k<3; ++k) q[k+1] = {q[k].x+s.curve.leg[k].x,q[k].y+s.curve.leg[k].y};
   Measured m = extent(q,4);
   m.away = sides::sides_away(s.curve,s.half,v.view.x0,v.view.y0,v.view.x1,v.view.y1);
   if (m.away) return m;
   // As in paths.cpp's group_lanes: how far the tangent turns in a step, by the legs' largest difference and the least way
-  // that one of them goes. An inner end lies off the side by less than the tolerance.
-  const float wx = q[3].x-q[0].x, wy = q[3].y-q[0].y;
+  // that one of them goes. An inner end lies off the side by less than the tolerance, and the first and the last as they
+  // were rounded.
+  const Point* leg = s.curve.leg;
+  const float wx = leg[0].x+leg[1].x+leg[2].x, wy = leg[0].y+leg[1].y+leg[2].y;
   float least = 1e30f, d = 0;
-  for (int k=0; k<3; ++k) least = std::min(least,(q[k+1].x-q[k].x)*wx+(q[k+1].y-q[k].y)*wy);
+  for (int k=0; k<3; ++k) least = std::min(least,leg[k].x*wx+leg[k].y*wy);
   for (int k=0; k<2; ++k) {
-    const float x = q[k].x-2*q[k+1].x+q[k+2].x, y = q[k].y-2*q[k+1].y+q[k+2].y;
+    const float x = leg[k+1].x-leg[k].x, y = leg[k+1].y-leg[k].y;
     d = std::max(d,x*x+y*y);
   }
-  const float turn = least > 0 ? std::min(std::sqrt(d*(wx*wx+wy*wy))/least,2.f)*(1+0x1p-10f) : 2, grow = s.half+v.tol;
-  const float more = (2*s.half*turn+2*v.tol*float(s.chords))*(1/3.f);
+  const float turn = least > 0 ? std::min(std::sqrt(d*(wx*wx+wy*wy))/least,2.f)*(1+0x1p-10f) : 2, loose = v.tol+s.ends, grow = s.half+loose;
+  const float more = (2*s.half*turn+2*loose*float(s.chords))*(1/3.f);
   m.dx0 -= more, m.dy0 -= more, m.dx1 += more, m.dy1 += more;
   m.x0 -= grow, m.y0 -= grow, m.x1 += grow, m.y1 += grow;
   m.chords = m.least = s.chords;
   const float mag = largest(m);
-  clipped(m,4,0x1p-16f*mag+.001f,mag,v);
+  clipped(m,4,0x1p-16f*mag+.001f+0x1p-20f*s.whole,mag,v);
   return m;
 }
 Measured measure(const Point* q, int n, const View& v) {

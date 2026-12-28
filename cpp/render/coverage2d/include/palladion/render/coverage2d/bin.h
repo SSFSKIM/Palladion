@@ -6,8 +6,11 @@
 #include "palladion/render/coverage2d/bin_layout.h"
 #include "palladion/render/coverage2d/cpu.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -30,7 +33,8 @@ struct PathWords {
   struct alignas(32) Curves {
     float x[4][kLanes], y[4][kLanes];
     int32_t lines[kLanes], quads[kLanes];  // -1 or 0
-    int32_t chords[kLanes];                // of a side (G2_SIDE), whose points are its cubic's; else 0
+    int32_t chords[kLanes];                // of a side (G2_SIDE), whose points are its cubic's, or its part's; else 0
+    float loose[kLanes];                   // how far the kernels' rounding can move such a part, over the map's scale
   };
   struct alignas(32) Groups {
     float x[kLanes], y[kLanes], w[kLanes], h[kLanes], reach[kLanes], count[kLanes], bent[kLanes], sum[kLanes], most[kLanes], roots[kLanes];
@@ -44,6 +48,12 @@ struct PathWords {
   uint32_t sides = 0, chords = 0;  // of a stroke, how many sides are cut from a cubic, and the most chords of one
   uint32_t blocks() const { return (words[0]+kLanes-1)/kLanes; }
   bool curves(size_t block, Curves&) const;  // whether they are all lines
+  // How far a point of an outline lies from where it should: it was rounded to binary32 before the last map.
+  float rounding() const {
+    float most = 0;
+    for (size_t i = 2; i < 6; ++i) most = std::max(most, std::abs(std::bit_cast<float>(words[i])));
+    return 0x1p-22f*most;
+  }
 };
 
 // Paths' words kept across frames, shared by every worker of a render.

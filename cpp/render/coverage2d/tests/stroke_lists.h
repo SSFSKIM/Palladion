@@ -77,7 +77,12 @@ inline void tier0_lists(const scene::FrameDescription& f, int width, int height,
 
 // The end of chord j of n of a curve's side at distance r on its left. This is X1's own copy of what stroke_sides.h says
 // for the executors, the same operations in the same order, a coordinate at a time.
-inline curve::Point chord_of_side(const std::array<curve::Point, 4>& p, float r, uint32_t n, uint32_t j) {
+// `leg`: from one control point to the next; `on`: where the curve starts.
+struct SideCurve {
+  curve::Point on;
+  std::array<curve::Point, 3> leg;
+};
+inline curve::Point chord_of_side(const SideCurve& q, float r, uint32_t n, uint32_t j) {
   const auto over_root = [](float x) {
     float y = std::bit_cast<float>(0x5f375a86u - std::bit_cast<uint32_t>(x) / 2);
     for (int i = 0; i < 3; ++i) {
@@ -88,16 +93,31 @@ inline curve::Point chord_of_side(const std::array<curve::Point, 4>& p, float r,
   };
   const float k = float(n), t = float(j) * over_root(k * k);
   struct Of { float at, once, twice; };  // the curve, a third of its derivative, and a third of its second
-  const auto of = [&](float p0, float p1, float p2, float p3) {
-    const float c = p1 - p0, h = p2 - p1, g = p3 - p2, e = h - c, a = (g - h) - e, b = e + e;
+  const auto of = [&](float p0, float c, float h, float g) {
+    const float e = h - c, a = (g - h) - e, b = e + e;
     return Of{p0 + ((a * t + 1.5f * b) * t + 3.f * c) * t, (a * t + b) * t + c, (a + a) * t + b};
   };
-  const Of x = of(p[0].x, p[1].x, p[2].x, p[3].x), y = of(p[0].y, p[1].y, p[2].y, p[3].y);
+  const Of x = of(q.on.x, q.leg[0].x, q.leg[1].x, q.leg[2].x), y = of(q.on.y, q.leg[0].y, q.leg[1].y, q.leg[2].y);
   const float o = over_root(x.once * x.once + y.once * y.once), ux = x.once * o, uy = y.once * o;
   const float turns = (ux * y.twice - uy * x.twice) * o, goes = 3.f * (ux * x.once + uy * y.once);
   const float m = n < 4 ? (8.f * k) * k : (12.f * k) * (k - 1.f);
-  const float off = r - (turns * (goes - r * turns)) * over_root(m * m);
+  const float off = r - std::clamp((turns * (goes - r * turns)) * over_root(m * m), -1.f, 1.f);
   return {x.at - uy * off, y.at + ux * off};
+}
+// Part `index` of 2^depth equal ones of it.
+inline SideCurve part_of(const SideCurve& q, uint32_t depth, uint32_t index) {
+  if (depth == 0) return q;
+  const float w = std::ldexp(1.f, -int(depth)), s = float(index) * w, t = float(index + 1) * w;
+  const auto each = [&](float at, float c, float h, float g) {
+    const float e = h - c, a = (g - h) - e, b = e + e;
+    const auto leg = [&](float from, float to) {
+      const float u = c + (h - c) * from, v = h + (g - h) * from;
+      return w * (u + (v - u) * to);
+    };
+    return std::array{at + ((a * s + 1.5f * b) * s + 3.f * c) * s, leg(s, s), leg(s, t), leg(t, t)};
+  };
+  const auto x = each(q.on.x, q.leg[0].x, q.leg[1].x, q.leg[2].x), y = each(q.on.y, q.leg[0].y, q.leg[1].y, q.leg[2].y);
+  return {{x[0], y[0]}, {{{x[1], y[1]}, {x[2], y[2]}, {x[3], y[3]}}}};
 }
 // A stroke's outline in px, every side cut into its chords; but one that lies beyond an edge of a frame of width by height
 // (0: none), with its padding, is one chord.
@@ -117,9 +137,16 @@ inline curve::Path cut_sides(const Outline& from, const LastMap& m, int width = 
       if (verb != curve::Verb::Line) throw std::logic_error("a side is no line");
       const auto& by = from.sides[side++];
       const auto& c = from.curves.at(by.curve);
-      std::array<curve::Point, 4> q;
-      for (size_t k = 0; k < 4; ++k) q[k] = m.apply(c.p[by.back ? 3 - k : k]);
-      const auto all = [&](auto&& of) { return std::ranges::all_of(q, of); };
+      SideCurve whole;
+      curve::Point last = whole.on = m.apply(c.p[by.back ? 3 : 0]);
+      for (size_t k = 1; k < 4; ++k) {
+        const curve::Point p = m.apply(c.p[by.back ? 3 - k : k]);
+        whole.leg[k - 1] = {p.x - last.x, p.y - last.y}, last = p;
+      }
+      const SideCurve q = part_of(whole, c.depth, by.back ? (1u << c.depth) - 1 - c.index : c.index);
+      std::array<curve::Point, 4> hull{q.on};
+      for (size_t k = 0; k < 3; ++k) hull[k + 1] = {hull[k].x + q.leg[k].x, hull[k].y + q.leg[k].y};
+      const auto all = [&](auto&& of) { return std::ranges::all_of(hull, of); };
       const bool away = width && (all([&](auto p) { return p.x + r < -1; }) || all([&](auto p) { return p.y + r < -1; }) ||
                         all([&](auto p) { return p.x - r > right; }) || all([&](auto p) { return p.y - r > bottom; }));
       for (uint32_t j = 1; j < c.chords && !away; ++j) {

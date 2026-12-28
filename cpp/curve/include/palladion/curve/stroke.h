@@ -165,15 +165,20 @@ struct Contours {
   std::vector<Point> points;
   std::vector<uint8_t> controls;
   std::vector<uint32_t> ends;
-  // From Stroker::sides only. The line to point `end` stands for the side of a cubic of the centre line: of `chords`, or that
-  // turned round where `back`, at distance `half` on its left. Both ends lie on the curve's own normals. In the points' order.
+  // From Stroker::sides only. The line to point `end` stands for the side of a cubic of the centre line, or of a part of one:
+  // of `curve`, or that turned round where `back`, at distance `half` on its left. Both ends lie on the curve's own normals.
+  // In the points' order.
   struct Side {
     uint32_t end, curve;
     bool back;
   };
+  // A cubic as the path has it, and which part of it: number `index` of 2^depth equal ones by the parameter. A part's own points
+  // are rounded, which a zoom shows, so who draws it takes them after the last map.
   struct Curve {
     std::array<Point, 4> p;
     uint32_t chords;  // equal steps of the parameter that keep the side within the tolerance: two or more
+    uint32_t depth = 0, index = 0;
+    std::array<Point, 4> part() const;  // the part's points, each rounded once
   };
   std::vector<Side> sides;
   std::vector<Curve> curves;

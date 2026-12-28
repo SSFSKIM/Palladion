@@ -500,12 +500,10 @@ struct CpuExecutor::Impl {
         lx0 = std::min(lx0, p.x), lx1 = std::max(lx1, p.x), ly0 = std::min(ly0, p.y), ly1 = std::max(ly1, p.y);
       }
       if (stroke)  // a side lies within half the width of the hull of its curve, and an inner end a tolerance outside that
-        for (const auto& c : stroke->curves)
-          for (const curve::Point& p0 : c.p) {
-            const curve::Point p = fl::flushed(p0);
-            const float h = stroke->half;
-            lx0 = std::min(lx0, p.x - h), lx1 = std::max(lx1, p.x + h), ly0 = std::min(ly0, p.y - h), ly1 = std::max(ly1, p.y + h);
-          }
+        for (const auto& c : stroke->curves) {
+          const auto box = sides_box(c, stroke->half);
+          lx0 = std::min(lx0, box[0]), ly0 = std::min(ly0, box[1]), lx1 = std::max(lx1, box[2]), ly1 = std::max(ly1, box[3]);
+        }
       const LastMap m = fl::flushed(map);
       float xs[4], ys[4];
       const curve::Point cs[4] = {{lx0, ly0}, {lx1, ly0}, {lx0, ly1}, {lx1, ly1}};

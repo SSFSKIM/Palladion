@@ -521,10 +521,16 @@ Side side_of(uint db, uint* path, uint vb) {
   Side s;
   uint* points = path+path[1];
   const uint from = path[vb+1], back = path[vb+2]&G2_SIDE_BACK, first = path[vb+2]&~G2_SIDE_BACK;
+  float2 q[4];
   [ForceUnroll] for (uint i=0; i<4u; ++i) {
     const uint p = 2u*(first+(back != 0u ? 3u-i : i));
-    s.curve.p[i] = apply(db,float2(asfloat(points[p]),asfloat(points[p+1u])));
+    q[i] = apply(db,float2(asfloat(points[p]),asfloat(points[p+1u])));
   }
+  SidesCurve whole;
+  whole.from = q[0];
+  [ForceUnroll] for (uint i=0; i<3u; ++i) whole.leg[i] = q[i+1u]-q[i];
+  const uint depth = G2_SIDE_DEPTH(path[vb]), index = G2_SIDE_INDEX(path[vb]);
+  s.curve = sides_part(whole,depth,back != 0u ? (1u<<depth)-1u-index : index);
   s.from = apply(db,float2(asfloat(points[2u*from]),asfloat(points[2u*from+1u])));
   s.to = apply(db,float2(asfloat(points[2u*from+2u]),asfloat(points[2u*from+3u])));
   s.half_width = asfloat(path[path[1]-1u])*sides_scale(asfloat(gDraws[db+2]),asfloat(gDraws[db+3]));
@@ -553,7 +559,7 @@ void binCurves(uint3 tid : SV_DispatchThreadID) {
   uint chords = 1u, rev = 0u;
   if ((np&G2_SIDE) != 0u) {
     const Side s = side_of(db,path,vb);
-    if (!sides_away(s.curve,s.half_width,-1.0f,-1.0f,float(cU(C_WA)+1u),float(cU(C_HA)+1u))) chords = np>>8;
+    if (!sides_away(s.curve,s.half_width,-1.0f,-1.0f,float(cU(C_WA)+1u),float(cU(C_HA)+1u))) chords = G2_SIDE_CHORDS(np);
   } else if (np > 2u) {
     const Curve cp = points_of(db,path,vb,np);
     if (!outside_view(cp,np)) {

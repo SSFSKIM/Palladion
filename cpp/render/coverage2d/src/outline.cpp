@@ -195,6 +195,20 @@ Outline build_sides(const OutlineKey& key, const scene::Path32& path) {
   return {path_of(made), made.sides, made.curves, made.half};
 }
 
+float part_loose(const curve::Contours::Curve& c) {
+  float far = 0;
+  for (size_t k = 1; k < 4 && c.depth; ++k) far = std::max({far, std::fabs(c.p[k].x - c.p[0].x), std::fabs(c.p[k].y - c.p[0].y)});
+  return 0x1p-20f * far;
+}
+std::array<float, 4> sides_box(const curve::Contours::Curve& c, float half) {
+  std::array<float, 4> box{1e30f, 1e30f, -1e30f, -1e30f};
+  for (const curve::Point p : c.part()) box = {std::min(box[0], p.x), std::min(box[1], p.y), std::max(box[2], p.x), std::max(box[3], p.y)};
+  float most = 0;
+  for (const float v : box) most = std::max(most, std::fabs(v));
+  const float grow = half + 0x1p-22f * (most + half) + part_loose(c);
+  return {box[0] - grow, box[1] - grow, box[2] + grow, box[3] + grow};
+}
+
 // ------------------------------------------------------------------ the store
 struct OutlineStore::Entry {
   OutlineKey key;

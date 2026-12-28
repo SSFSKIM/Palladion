@@ -79,6 +79,8 @@ struct Side {
   Point from, to;
   float half;
   U chords;
+  float whole;  // the largest coordinate of a cubic of which this is a part, which is rounded by it; else 0
+  float ends;   // how far `from` and `to` lie from where they should: they were rounded before the last map
 };
 Side side_of(const PathWords&, const LastMap&, const U* verb);
 // `longest` and the differences of points are then the side's: no chord goes farther than three of those over the chords.

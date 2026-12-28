@@ -53,7 +53,7 @@ StrokePlan plan(const Draw2& d, std::optional<OverlayHeader> h, float px = 135) 
 bool same(const Path32& a, const Path32& b) { return a.verbs == b.verbs && a.points == b.points; }
 bool same(const Outline& a, const Outline& b) {
   const auto side = [](const auto& x, const auto& y) { return x.end == y.end && x.curve == y.curve && x.back == y.back; };
-  const auto curve = [](const auto& x, const auto& y) { return x.p == y.p && x.chords == y.chords; };
+  const auto curve = [](const auto& x, const auto& y) { return x.p == y.p && x.chords == y.chords && x.depth == y.depth && x.index == y.index; };
   return same(a.path, b.path) && a.half == b.half && std::ranges::equal(a.sides, b.sides, side) && std::ranges::equal(a.curves, b.curves, curve);
 }
 
@@ -515,6 +515,29 @@ TEST(DrawnEdges, SidesCutFromAnyCurveAreItsStrokes) {
   std::printf("%zu sides of %zu chords and %zu verbs beside, for %zu verbs with quadratics; of %zu points %zu wrong with those\n", sides, chords, lines - sides, quads, probes, wrong_before);
 }
 
+// What a side's inner end is made from: the curve in px, in the side's order, and the part of it.
+sides::SidesCurve mapped(const curve::Contours::Curve& c, bool back, const LastMap& map) {
+  curve::Point p[4];
+  for (size_t k = 0; k < 4; ++k) p[k] = map.apply(c.p[back ? 3 - k : k]);
+  const sides::SidesCurve whole{p[0], {{p[1].x - p[0].x, p[1].y - p[0].y}, {p[2].x - p[1].x, p[2].y - p[1].y}, {p[3].x - p[2].x, p[3].y - p[2].y}}};
+  return sides::sides_part(whole, c.depth, back ? (1u << c.depth) - 1 - c.index : c.index);
+}
+// Where that end is, by the cubic `e` in binary64, in the side's order too.
+std::array<double, 2> exact_end(const std::array<std::array<double, 2>, 4>& e, const curve::Contours::Curve& c, bool back, double r, uint32_t j) {
+  const uint32_t all = 1u << c.depth;
+  const double t = ((back ? all - 1 - c.index : c.index) + double(j) / c.chords) / all, u = 1 - t, n = c.chords;
+  double at[2], d1[2], d2[2];
+  for (size_t a : {0, 1}) {
+    at[a] = u * u * u * e[0][a] + 3 * u * u * t * e[1][a] + 3 * u * t * t * e[2][a] + t * t * t * e[3][a];
+    d1[a] = 3 * (u * u * (e[1][a] - e[0][a]) + 2 * u * t * (e[2][a] - e[1][a]) + t * t * (e[3][a] - e[2][a])) / all;
+    d2[a] = 6 * (u * (e[2][a] - 2 * e[1][a] + e[0][a]) + t * (e[3][a] - 2 * e[2][a] + e[1][a])) / all / all;
+  }
+  // The normal turns by w a unit of the parameter, so across it the side's second derivative is (|d1| - r w) w.
+  const double l = std::hypot(d1[0], d1[1]), w = (d1[0] * d2[1] - d1[1] * d2[0]) / (l * l);
+  const double side = r - (l - r * w) * w / (n < 4 ? 8 * n * n : 12 * n * (n - 1));
+  return {at[0] - side * d1[1] / l, at[1] + side * d1[0] / l};
+}
+
 // Far into a zoom, a fill's vertex and an outline's land where binary64 puts
 // them, though the translation alone is rounded by up to 1/64 px there.
 TEST(LastMapOfADraw, HoldsItsPlaceFarIntoAZoom) {
@@ -557,31 +580,22 @@ TEST(LastMapOfADraw, HoldsItsPlaceFarIntoAZoom) {
     double off = 0;
     for (const auto& s : cut.sides) {
       const auto& c = cut.curves[s.curve];
-      sides::SidesCurve q;
-      double e[4][2];
+      std::array<std::array<double, 2>, 4> e;
       for (size_t i = 0; i < 4; ++i) {
         const auto at = c.p[s.back ? 3 - i : i];
-        q.p[i] = p.to_px.apply(at);
-        std::tie(e[i][0], e[i][1]) = stroke(double(at.x), double(at.y));
+        const auto [x, y] = stroke(double(at.x), double(at.y));
+        e[i] = {x, y};
       }
+      const auto q = mapped(c, s.back, p.to_px);
       const double r = cut.half * std::hypot(h.transform[0], h.transform[1]);
       for (uint32_t j = 1; j < c.chords; ++j) {
-        const double t = double(j) / c.chords, u = 1 - t, n = c.chords;
-        double at[2], d1[2], d2[2];
-        for (int i : {0, 1}) {
-          at[i] = u * u * u * e[0][i] + 3 * u * u * t * e[1][i] + 3 * u * t * t * e[2][i] + t * t * t * e[3][i];
-          d1[i] = 3 * (u * u * (e[1][i] - e[0][i]) + 2 * u * t * (e[2][i] - e[1][i]) + t * t * (e[3][i] - e[2][i]));
-          d2[i] = 6 * (u * (e[2][i] - 2 * e[1][i] + e[0][i]) + t * (e[3][i] - 2 * e[2][i] + e[1][i]));
-        }
-        // The normal turns by w a unit of the parameter, so across it the side's second derivative is (|d1| - r w) w.
-        const double l = std::hypot(d1[0], d1[1]), w = (d1[0] * d2[1] - d1[1] * d2[0]) / (l * l);
-        const double side = r - (l - r * w) * w / (n < 4 ? 8 * n * n : 12 * n * (n - 1));
+        const auto want = exact_end(e, c, s.back, r, j);
         const auto got = sides::sides_end(q, float(cut.half) * sides::sides_scale(p.to_px.a, p.to_px.b), c.chords, j);
-        off = std::max({off, std::fabs(got.x - (at[0] - side * d1[1] / l)), std::fabs(got.y - (at[1] + side * d1[0] / l))});
+        off = std::max({off, std::fabs(got.x - want[0]), std::fabs(got.y - want[1])});
       }
     }
     std::printf("zoom %g: a side's inner end off by %.6f px at most\n", k, off);
-    EXPECT_LT(off, 5e-4);
+    EXPECT_LT(off, 1e-3);
     if (k == 2000) {
       const auto t = composed_transform(d, h);
       EXPECT_GT(worst(*d.geometry.path, plain_map(curve::Affine{135, 0, 0, -135, 960, 540} *
@@ -626,6 +640,66 @@ TEST(StrokeOutline, ClosedSubpathsFollowThePosition) {
   EXPECT_EQ(closed.key.closed, std::vector<uint32_t>{1});
   EXPECT_FALSE(open.key == closed.key);
   EXPECT_FALSE(same(build_outline(open.key, *d.geometry.path), build_outline(closed.key, *d.geometry.path)));
+}
+
+// Every inner end, also of a part of a curve, against the path's own curve in binary64. A cubic that the outline has as the
+// path does is exact at any zoom. A quadratic's cubic and a turned curve were rounded once each point, as every point of an
+// outline is, and that shows by a fifth of a px where the drawing goes on for a million.
+TEST(LastMapOfADraw, HoldsThePartsOfACurveFarIntoAZoom) {
+  std::mt19937 random(23);
+  const auto in = [&](double a, double b) { return a + (b - a) * double(random()) / 4294967296.; };
+  for (const double zoom : {1., 100., 1000., 10000.}) {
+    size_t ends = 0, parts = 0;
+    double most[2] = {0, 0};
+    for (int i = 0; i < 20000; ++i) {
+      const double size = std::exp2(in(2, 8.6)), wide = std::exp2(in(1, 5.3)), ox = in(-1000, 1000), oy = in(-1000, 1000);
+      const bool quad = i % 4 == 0, turned = i % 4 == 1;
+      std::vector<Vec2> points{{float(ox), float(oy)}};
+      double heading = in(0, 6.28), x = ox, y = oy;
+      for (int k = 0; k < (quad ? 2 : 3); ++k) {
+        heading += k ? in(-1.5, 1.5) : 0, x += .4 * size * std::cos(heading) / zoom, y += .4 * size * std::sin(heading) / zoom;
+        points.push_back({float(x), float(y)});
+      }
+      const auto path = make_path32({0, uint8_t(quad ? 2 : 3)}, points);
+      auto key = in_px(*path, float(wide / zoom));
+      key.shape.tolerance = float(.05 / zoom);
+      if (turned) key.shape.linear = {.6f, .8f, -.8f, .6f};
+      const auto cut = build_sides(key, *path);
+      const auto& l = key.shape.linear;
+      const auto placed = [&](size_t k) {
+        return std::array{double(l[0]) * points[k][0] + double(l[2]) * points[k][1], double(l[1]) * points[k][0] + double(l[3]) * points[k][1]};
+      };
+      const Vec2 about{float(placed(0)[0]), float(placed(0)[1])};
+      const LastMap map{float(zoom), 0, 0, float(zoom), {about[0], about[1]}, {500, 300}};
+      const auto px = [&](size_t k) {
+        const auto p = placed(k);
+        return std::array{zoom * (p[0] - about[0]) + 500, zoom * (p[1] - about[1]) + 300};
+      };
+      std::array<std::array<double, 2>, 4> e;
+      for (size_t k = 0; k < 4; ++k) {
+        e[k] = px(!quad ? k : k < 2 ? 0 : 2);
+        if (quad && (k == 1 || k == 2)) for (size_t a : {0, 1}) e[k][a] += (px(1)[a] - e[k][a]) * 2 / 3;
+      }
+      for (const auto& s : cut.sides) {
+        const auto& c = cut.curves[s.curve];
+        auto w = e;
+        if (s.back) std::ranges::reverse(w);
+        const auto q = mapped(c, s.back, map);
+        parts += c.depth > 0;
+        for (uint32_t j = 1; j < c.chords; ++j, ++ends) {
+          const auto want = exact_end(w, c, s.back, cut.half * zoom, j);
+          const auto got = sides::sides_end(q, float(cut.half) * sides::sides_scale(map.a, map.b), c.chords, j);
+          const double off = std::hypot(got.x - want[0], got.y - want[1]);
+          ASSERT_TRUE(std::isfinite(off));
+          most[quad || turned] = std::max(most[quad || turned], off);
+        }
+      }
+    }
+    std::printf("zoom %g: %zu inner ends, %zu sides of parts: off by %.5f px at most, of rounded curves %.5f\n", zoom, ends, parts, most[0], most[1]);
+    EXPECT_GT(parts, 1000u);
+    EXPECT_LT(most[0], .001);
+    EXPECT_LT(most[1], .001 + .0003 * zoom);
+  }
 }
 
 TEST(StrokeOutline, InvalidPathsAreRefused) {
