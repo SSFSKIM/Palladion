@@ -388,12 +388,14 @@ class _Generated:
     """What an image and a video share: the request, and its binding read back."""
 
     def _request(self, scene, asset_id: str, kind: str, spec: dict, *, tier, conditioning, renditions,
-                 attempt_cap) -> tuple[str, int]:
+                 attempt_cap, takes=1) -> tuple[str, int]:
         """The request, its strings checked encodable and the whole checked by C6's validator:
         the last of a declaration's checks, all made before anything of the scene is changed.
         Returns the author's (file, line)."""
         self.scene, self.asset_id = scene, asset_id
-        request = {"id": asset_id, "kind": kind, "tier": tier, "spec": spec}
+        request = {"id": asset_id, "kind": kind, **({"tier": tier} if tier is not None else {}), "spec": spec}
+        if takes != 1:
+            request["takes"] = takes
         if conditioning:
             request["conditioning"] = conditioning
         if renditions:
@@ -417,15 +419,8 @@ class _Generated:
         declaration refused anywhere before leaves every attribute of the scene as it was and
         its id free. (A placeholder plate written into the store stays: the store is content
         addressed, so an orphan plate is inert.)"""
-        from palladion_materializer.plates import declared_size, plate
-
         scene = self.scene
         lock_dir, store = scene._lock_sources()
-        # The final rendition's declared output size, whatever the tier: a draft is the same
-        # request rendered smaller, scaled to it, so nothing moves when an asset binds, when a
-        # final replaces a bound draft, or when the author switches tier. Never the delivered
-        # media's size.
-        self.size = declared_size(self.request)
         # An entry of another kind at the id is C6's binding status's (LOCK_KIND_MISMATCH).
         entry, self.malformed = read_lock_entry(scene, self.asset_id, lock_dir)
         if self.malformed is not None:
@@ -433,7 +428,7 @@ class _Generated:
         else:
             self.status = _status(self.request, entry, lock_dir, store)
             self.entry = entry if self.status.bound else None
-        self.plate = None if self.bound else plate(self.request, store)
+        self._stand_in(store)
         if self.status.status == "STALE_CONDITIONING":
             self._warn("STALE_CONDITIONING", f"bound to an asset made before {self.status.reason}; the build "
                        "keeps using it", file, line)
@@ -443,6 +438,17 @@ class _Generated:
         scene._lock_sources_read(lock_dir, store)
         scene.generated.append(self)
         scene._declared.append(self)
+
+    def _stand_in(self, store) -> None:
+        """What it is laid out as, and what is shown until it is bound."""
+        from palladion_materializer.plates import declared_size, plate
+
+        # The final rendition's declared output size, whatever the tier: a draft is the same
+        # request rendered smaller, scaled to it, so nothing moves when an asset binds, when a
+        # final replaces a bound draft, or when the author switches tier. Never the delivered
+        # media's size.
+        self.size = declared_size(self.request)
+        self.plate = None if self.bound else plate(self.request, store)
 
     def _warn(self, code: str, message: str, file: str, line: int) -> None:
         """Warns at the author's line, and keeps the warning for the runner (`check_requests`)."""

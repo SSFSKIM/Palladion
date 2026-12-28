@@ -64,7 +64,7 @@ def main(argv: list[str]) -> int:
 
 
 #: What is asked for by words goes by a name of the author's own, and a text is a text: a name said to these is no ready one's.
-_OTHERS = {"person", "creature", "thing", "image", "video", "Text", "MarkupText", "Tex", "MathTex"}
+_OTHERS = {"person", "creature", "thing", "image", "video", "sound", "music", "Text", "MarkupText", "Tex", "MathTex"}
 
 
 def _named_in(text: str) -> set[str]:

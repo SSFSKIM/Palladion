@@ -24,6 +24,8 @@ class SoundFiles:
         """In hex. OSError, or a MaterializerError, for a file that is not to be had: `why` says it."""
         from palladion_materializer.blobstore.resolve import resolve_asset
 
+        if not isinstance(path, str):  # one made from words
+            return path.as_sound(self.store).removeprefix("sha256:")
         path = os.path.join(self.directory, path)
         if path not in self._found:
             self._found[path] = resolve_asset(path, self.root, self._lock(path), self.store).removeprefix("sha256:")
@@ -39,9 +41,12 @@ def why(path: str, e: Exception) -> str:
     return f"{path}: {e.strerror or e}" if isinstance(e, OSError) else str(e)
 
 
-def sound_path(file, what: str) -> str:
+def sound_path(file, what: str):
+    """A sound file's path, or what `scene.sound` and `scene.music` give, as it is."""
+    if hasattr(file, "as_sound"):
+        return file.used()
     if not isinstance(file, (str, os.PathLike)):
-        raise TypeError(f"{what} is a sound file's path, not {file!r}")
+        raise TypeError(f"{what} is a sound file's path, or a sound of scene.sound or scene.music, not {file!r}")
     return os.path.normpath(os.path.expanduser(os.fspath(file)))
 
 
@@ -81,7 +86,7 @@ class Sound:
 
     @property
     def name(self) -> str:
-        return os.path.basename(self.path)
+        return os.path.basename(self.path) if isinstance(self.path, str) else self.path.name
 
 
 def write_sounds(compiler) -> None:

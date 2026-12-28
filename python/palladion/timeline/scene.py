@@ -195,7 +195,7 @@ class Scene:
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()
-        self.generated: list = _ScoreList()  # images and videos (`image`, `video`), in declaration order
+        self.generated: list = _ScoreList()  # images, videos and sounds, in declaration order
         self._sounds: list = _ScoreList()  # `add_sound`, in script order
         self._claims: list = _ScoreList()  # `claim`, in script order
         self._declared: list = []  # narrations and generated assets, in declaration order
@@ -845,6 +845,42 @@ class Scene:
                               reference_video=reference_video, tier=tier, resolution=resolution,
                               attempt_cap=attempt_cap, **extra)
 
+    def sound(self, asset_id: str, words: str, *, seconds, loop=False, influence=None, model="eleven_text_to_sound_v3", takes=1, attempt_cap=None,
+              **extra):
+        """Asks for a sound by what is heard, an effect or a place's own sound, and gives what goes where a sound file goes:
+
+            door = scene.sound("door", "a heavy oak door slams in a stone hall, a long echo", seconds=3)
+            scene.add_sound(door, at=shut.end)
+
+        Say the source, what happens and in what order, how near it is and the room around it. `seconds`, .5 to 30, is how long it lasts;
+        until one is there it is silent for so long, and nothing moves when it comes. `loop=True` makes one whose end meets its start:
+        `scene.add_sound(rain, loop=True, until=storm.end)`. `influence`, 0 to 1 (.3 when nothing is said): the higher, the closer it keeps to the
+        words and the less two takes differ.
+
+        `takes`: how many to choose from by ear (`palladion-materializer candidates --look`), which are then approved by name as pictures are.
+        Another wording asks for another sound; one that is there stays until that is taken again or the old one accepted. A second costs
+        about 40 of ElevenLabs' credits. One that several scenes play is the project's: `P.project.sound(...)`."""
+        from palladion.generation.sounds import GeneratedSound
+
+        return GeneratedSound(self, asset_id, words, seconds=seconds, loop=loop, influence=influence, model=model, takes=takes,
+                              attempt_cap=attempt_cap, **extra)
+
+    def music(self, asset_id: str, words, *, seconds=None, sung=False, model="music_v2_5", takes=1, attempt_cap=None, **extra):
+        """Asks for a piece of music by what it is like: mood, instruments, tempo, how it goes on.
+
+            theme = scene.music("theme", "a slow piano waltz, melancholy, 70 BPM, one cello joins halfway", seconds=60)
+            theme = scene.music("theme", [("sparse piano, uneasy, 80 BPM", 12), ("low strings enter, building", 8), ("full orchestra, bright", 16)])
+
+        In parts, each with its seconds (3 to 120), it turns where the picture does; the first part's words set the tone of all. Names of
+        bands, players or songs are refused. Nobody sings in it, unless `sung=True`, or a part has a third entry, its lyrics.
+
+        `scene.add_sound(theme)` plays it in a scene, where it goes quieter by itself while somebody speaks, and a film's music is
+        the project's: `P.project.music("theme", ...)` in its assets script and `P.Music(P.project["theme"])` in the film. The rest is as in `sound`;
+        a minute costs about 1,000 of ElevenLabs' credits."""
+        from palladion.generation.sounds import GeneratedSound
+
+        return GeneratedSound(self, asset_id, words, seconds=seconds, music=True, sung=sung, model=model, takes=takes, attempt_cap=attempt_cap, **extra)
+
     def person(self, asset_id: str, words: str | None = None, **more):
         """Asks for a person by what they are: `scene.person("clerk", "a tall clerk of thirty in a grey suit", height=1.85)`, who
         acts as `P.Figure(clerk)`. One who returns in other scenes is declared for the whole film: `P.project.person(...)`.
@@ -906,8 +942,8 @@ class Scene:
         return ConditioningFrame(self, anchor, edge, offset)
 
     def add_sound(self, sound_file, time_offset=0, gain=None, *, at=None, until=None, loop=False, fade_in=0, fade_out=0,
-                  under_speech=False, speech=False) -> None:
-        """A sound effect: `sound_file`, a path from the script's directory, is heard from the current point of the
+                  under_speech=None, speech=False) -> None:
+        """A sound: `sound_file`, a path from the script's directory or one of `scene.sound` and `scene.music`, is heard from the current point of the
         script, or from `at`, plus `time_offset` seconds, which may be negative (so that a sound's hit, not its first
         sample, meets the event). `gain` is in dB, from -100 to 40, as `P.Music`'s `gain_db`, or a value of the scene,
         which it follows: `gain=-40 + 40 * door.value` lets the rain in as the door opens. -100 and less is silence.
@@ -917,8 +953,8 @@ class Scene:
         for half a second, for a file whose ends don't meet. `fade_in` and `fade_out` are seconds, the latter up to
         where it is over: `scene.add_sound("rain.wav", at=storm, until=storm.end, loop=1, fade_in=2, fade_out=3)`.
 
-        For music, `under_speech=True` keeps it quieter than speech while someone speaks, as `P.Music` is by itself, and a
-        number says by how many dB. `speech=True` says that the file is somebody speaking, a recording of your own: music
+        For music, `under_speech=True` keeps it quieter than speech while someone speaks, as `P.Music` and what `scene.music`
+        made are by themselves, and a number says by how many dB. `speech=True` says that the file is somebody speaking, a recording of your own: music
         makes way for it as for a narration, and the film's loudness is set by it.
 
         `at` is what an item's `.at()` takes, `fade.start`, `fade.end - .1`, `voice.cue("falls")`, seconds of the
@@ -955,6 +991,10 @@ class Scene:
         loop = loop_of(loop, f"add_sound({path!r})")
         for name, fade in (("fade_in", fade_in), ("fade_out", fade_out)):
             _seconds(fade, f"add_sound({path!r}): {name}")
+        if (owner := getattr(path, "scene", self)) is not self and not hasattr(owner, "_used"):
+            raise ValueError(f"add_sound({path!r}): a sound of another scene: one that several scenes play is the project's, P.project.sound(...)")
+        if under_speech is None:
+            under_speech = getattr(path, "is_music", False) and not speech
         under = under_speech_of(under_speech, f"add_sound({path!r})")
         if not isinstance(speech, bool) or speech and under is not None:
             raise ValueError(f"add_sound({path!r}): speech is True or False, and what is speech doesn't stay under it: speech={speech!r}, "
@@ -1004,7 +1044,7 @@ class Scene:
 
     @property
     def requests(self) -> list[dict]:
-        """The scene's requests of every kind (speech, image, video), in declaration order,
+        """The scene's requests of every kind (speech, sound, image, video), in declaration order,
         for the request manifest (C1 FD3; C6-D6)."""
         return [d.request for d in self._declared]
 

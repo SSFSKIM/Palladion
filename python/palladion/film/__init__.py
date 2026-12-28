@@ -153,7 +153,8 @@ class FadeThrough(Passage):
 class Music:
     """A sound file that plays under the film, mixed with what the shots say.
 
-    `file` is its path, from the film's own directory. It plays from `start` to `end`: seconds of the
+    `file` is its path, from the film's own directory, or music made from words that the film's assets script declares,
+    `P.Music(P.project["theme"])` (`P.project.music`), which is silence until one is picked. It plays from `start` to `end`: seconds of the
     film, or a place of a shot in it (`formula.start`, `formula.end - 1`); the whole film when neither
     is given. A file that is shorter than that is over earlier, with a warning at `--encode`. `offset`
     is where in the file it begins, in seconds. `gain_db` is its level beside the speech; the film's
@@ -171,7 +172,7 @@ class Music:
                  under_speech=True):
         self.site = call_site()
         self.path = sound_path(file, "music")
-        self.name = Path(self.path).stem
+        self.name = Path(self.path).stem if isinstance(self.path, str) else self.path.name
         self.levels = list(gain_db) if isinstance(gain_db, (list, tuple)) else []
         if isinstance(gain_db, (list, tuple)) and not (gain_db and all(isinstance(x, (list, tuple)) and len(x) == 2 for x in gain_db)):
             raise TypeError(f"music {self.name}: gain_db as a list has pairs of a place of the film and decibels, [(0, -18), (12.5, -30)]")
