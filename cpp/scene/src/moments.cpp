@@ -317,7 +317,7 @@ double largest_side(const std::array<double, 16>& m) {
   return most;
 }
 
-bool rows_come_or_go(const Lines& l) {
+static bool membership_changes(const Lines* line, const Copied* copied) {
   // Of each value of a work's plan, whether it may be another at another step, and whether a row may have it at one and not at another.
   struct Changes { std::vector<char> values, rows; };
   const auto of = [](const eval::RowWork& w) {
@@ -347,16 +347,20 @@ bool rows_come_or_go(const Lines& l) {
     return to;
   };
   const auto any = [](const std::vector<char>& in, std::uint32_t value) { return value != eval::kNone && in[value]; };
-  if (l.places && l.places->steps > 1) {
+  if (line && line->places && line->places->steps > 1) {
+    const auto& l = *line;
     const Changes its = of(*l.places);
     const auto& wanted = l.places->ask->plan.wanted;
     if (any(its.rows, wanted[l.values[Lines::Place]]) || (l.values[Lines::Shown] != Lines::kNone && any(its.values, wanted[l.values[Lines::Shown]]))) return true;
   }
-  if (!l.copied || !l.copied->places || l.copied->places->steps < 2 || !l.copied->places->ask->placing) return false;
-  const Changes its = of(*l.copied->places);
-  const eval::Placing& p = *l.copied->places->ask->placing;
+  if (!copied || !copied->places || copied->places->steps < 2 || !copied->places->ask->placing) return false;
+  // As for a draw, a row present or absent only between the two quarters is not seen
+  // changing membership. A size formula grows continuously here, even out of zero.
+  const Changes its = of(*copied->places);
+  const eval::Placing& p = *copied->places->ask->placing;
   return any(its.values, p.shown) || any(its.values, p.which) || any(its.values, p.itself) || any(its.rows, p.place) || any(its.rows, p.turn) || any(its.rows, p.size);
 }
+bool rows_come_or_go(const Lines& l) { return membership_changes(&l, l.copied.get()); }
 bool comes_or_goes(const Scene3& s) {
   const auto one = [](const auto& places, const auto& turn) {
     double least = INFINITY, most = 0;
@@ -369,7 +373,10 @@ bool comes_or_goes(const Scene3& s) {
     return most > 0 && least <= kNoSide * most;
   };
   return std::ranges::any_of(s.runs, [&](const Scene3::Placed& placed) {
-           return placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [&](const Draw3& d) { return one(d.model, [](const Pose& p) -> const auto& { return p.turn; }); });
+           return placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [&](const Draw3& d) {
+             return one(d.model, [](const Pose& p) -> const auto& { return p.turn; }) ||
+                    (d.copied && (one(d.copied->below, [](const Mat4& m) -> const auto& { return m; }) || membership_changes(nullptr, d.copied.get())));
+           });
          }) || std::ranges::any_of(s.cards, [&](const Card& c) { return one(c.plane, [](const Mat4& m) -> const auto& { return m; }); }) ||
          std::ranges::any_of(s.lines, rows_come_or_go);
 }
@@ -549,7 +556,7 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
         }
       }
       run.leaves = from.leaves, run.meshes = from.meshes;
-      run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
+      run.opaque = from.opaque, run.steps = run.places = 3, run.reach = from.reach;
       run.shaded = from.shaded, run.layers = from.layers;
       run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.sampled = from.sampled, run.coloured = from.coloured, run.images = from.images, run.cut = from.cut;
       run.hash = named(from.hash);
@@ -667,7 +674,17 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
       return v;
     });
   });
-  hold(scene->sent.light, std::max(from.sent.light.values.size(), scene->sent.light.values.size()), [&] { return mean(from.sent.light, as_said); });
+  hold(scene->sent.light, std::max(from.sent.light.values.size(), scene->sent.light.values.size()), [&] {
+    ir::SentValue is{std::vector<ir::SentValue::Place>(from.sent.places.size())};
+    for (std::size_t p = 0; p < is.at.size(); ++p)
+      for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t x = 0; x < ir::SentValue::kNumbers; ++x) {
+          double sum = 0;
+          for (std::size_t k = 0; k < *all; ++k) sum += from.sent.light.at(k).at[p][c][x];
+          is.at[p][c][x] = float(sum / double(*all));
+        }
+    return is;
+  });
   if (from.picture && (from.picture->value.values.size() > 1 || scene->picture->value.values.size() > 1)) {
     const auto there = [](const PictureValue& v) { return v.turn != std::array<float, 9>{}; };
     const Within<PictureValue>& value = from.picture->value;

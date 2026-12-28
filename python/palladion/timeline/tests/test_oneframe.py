@@ -5,17 +5,22 @@ scene of the suite to this test."""
 from __future__ import annotations
 
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
 import palladion as P
 from palladion.core import Camera
 from palladion.expr import time
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 from palladion.mobject.typeset import using_measure_provider
 from palladion.runner import DaemonMeasure
 
 from .oneframe_plugin import Builder, compare, wire as _wire
 from .test_camera_emitters import daemon  # noqa: F401 (private build runtime)
+
+STONE = Path(__file__).resolve().parents[2] / "shader/tests/look/stone.slang"
 
 
 def _folded(s):
@@ -173,6 +178,55 @@ def _under_lamps(s):
     s.play(P.FadeOut(panel))
 
 
+def _in_a_lit_room(s, *moves):
+    """What the surfaces send on is measured from all that ever moves in the light, whatever of it the frame shows moving. The dot
+    makes each frame another one."""
+    dot, ball, floor = P.Dot(3 * P.UP), P.Sphere(radius=.5, color=P.RED).shift(P.OUT), P.Box(6, 6, .1)
+    s.camera.set(azimuth=.5, elevation=.5)
+    s.add(floor, ball, dot.fix_in_frame())
+    for move in moves:
+        s.play(move(ball) if move else P.Wait(.4), dot.animate(run_time=.4).shift(.1 * P.RIGHT))
+
+
+def _at_rest_by_then(s):
+    _in_a_lit_room(s, lambda b: b.animate(run_time=.4).shift(P.RIGHT), None, None)
+
+
+def _moved_later(s):
+    _in_a_lit_room(s, None, None, lambda b: b.animate(run_time=.4).shift(P.RIGHT), lambda b: P.FadeOut(b, run_time=.4))
+
+
+def _coloured_later(s):
+    _in_a_lit_room(s, None, None, lambda b: b.animate(run_time=.4).set_color(P.BLUE))
+
+
+def _glows_for_a_while(s):
+    """By a value that its material reads, over by the end."""
+    heat = P.ValueTracker(0.)
+    lamp = P.Sphere(radius=.3, emission=P.ORANGE, emission_strength=heat.value).shift(P.UP + P.OUT)
+    s.add(heat, lamp)
+    _in_a_lit_room(s, None, lambda _: heat.animate(run_time=.4).set_value(3), None)
+
+
+def _cut_later(s):
+    whole, knife = P.Sphere(radius=.6).shift(P.UP + P.OUT), P.Box(1, 1, 1).shift(2 * P.UP + P.OUT)
+    s.add(whole.cut_by(knife))
+    _in_a_lit_room(s, None, None, lambda _: knife.animate(run_time=.4).shift(.6 * P.DOWN))
+
+
+def _glows_inside(s):
+    """With no lamp at all: its light is what a shader says."""
+    s.add(P.Sphere(radius=.4, color=P.BLUE, material=P.ShaderMatter(STONE.with_name("inside.slang"), "Pulse", glow=P.RED)).shift(P.UP + P.OUT))
+    _in_a_lit_room(s, None, None, lambda b: b.animate(run_time=.4).shift(P.RIGHT))
+
+
+def _shaded_by_a_value(s):
+    grain = P.ValueTracker(.2)
+    stone = P.ShaderMaterial(STONE, "Marble", grain=grain.value, stone=P.WHITE, vein=P.BLUE, polish=.5)
+    s.add(grain, P.Sphere(radius=.4, material=stone).shift(P.UP + P.OUT))
+    _in_a_lit_room(s, lambda _: grain.animate(run_time=.4).set_value(.6), None, None)
+
+
 def _plot_that_values_move(s, lead=.5):
     """A curve that moves is cut once for several frames, which say nothing of what comes before or after its move."""
     from palladion import expr as X
@@ -194,16 +248,33 @@ def _plot_that_values_move(s, lead=.5):
 @pytest.mark.parametrize("make", [_folded, _moved_binding, _traced, _zoomed, _letters, _updaters, _captured, _morphs,
                                   _camera, _warp_of_a_moved_shape, _starts_from_anothers,
                                   _morph_into_what_a_spring_moves, _reads_a_moment_ago, _coloured_by_height,
-                                  _plot_that_values_move, _under_lamps])
+                                  _plot_that_values_move, _under_lamps, _at_rest_by_then, _moved_later, _coloured_later,
+                                  _glows_for_a_while, _cut_later])
 def test_one_frame_alone_is_the_whole_scenes(tmp_path, make) -> None:
-    # What things send on of the light is measured at some moments of all that is built, so a frame alone has it from its own
-    # (cpp/eval/src/sent_light.cpp), and it is drawn again when the whole is there.
-    s = P.Scene(fps=10, fill_light=0 if make is _under_lamps else None)
+    s = P.Scene(fps=10)
     builder = Builder(tmp_path.resolve())
     with using_measure_provider(DaemonMeasure(builder.runner.connect)):
         make(s)
         got = compare(s, builder, 12)
     assert got["moves"] > 3 and not got["wrong"] and got["whole_same"], got
+
+
+@pytest.mark.usefixtures("needs_solver", "daemon")
+@pytest.mark.parametrize("make, lamps", [(_shaded_by_a_value, True), (_glows_inside, False)])
+def test_one_frame_alone_has_the_light_of_all_that_a_shader_is_given(tmp_path, make, lamps) -> None:
+    """`pld-ir keys` asks no shader, so the measured light itself is compared."""
+    s, builder = P.Scene(fps=10, default_lights=lamps), Builder(tmp_path.resolve())
+    make(s)
+
+    def sent(wire) -> tuple:
+        file = builder.folder / "lit.pldn"
+        assert builder.runner.build(wire, file, show=False), builder.runner.report["jobs"][-1]["diagnostics"]
+        package = container.read(file.read_bytes())
+        light = fb.ScenePackage.GetRootAs(package.ir).Baked().SentLight()
+        return light.FramesAsNumpy().tolist(), light.PlacesLength(), light.LightsLength(), package.resources[light.Numbers().Index()]
+
+    whole = sent(_wire(s))
+    assert whole[1] and all(sent(_wire(s, Fraction(f, 10))) == whole for f in (0, 5, 11))
 
 
 @pytest.mark.usefixtures("needs_solver", "daemon")
