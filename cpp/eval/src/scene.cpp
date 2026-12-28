@@ -4503,7 +4503,7 @@ bool Preparer::rig(std::uint32_t i) {
   if (!from) return false;
   static std::atomic<std::uint64_t> ids{0};
   auto out = std::make_shared<RigPrep>();
-  out->id = ++ids;
+  out->id = ++ids, out->reads = comp_->reads() ? comp_->reads()->size() : 0;
   std::string problem;
   out->program = read_rig(*from, problem);
   if (!problem.empty()) return invalid(node_name(i) + ": its program " + problem, std::int32_t(i));

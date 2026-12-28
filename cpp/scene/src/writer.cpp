@@ -504,12 +504,12 @@ void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& 
 }
 
 /// A mesh whose points are data over time, where it stands along its samples at each step.
-static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<const double> along) {
+static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<const double> along, std::size_t rest) {
   const eval::NodePrep::ShapePrep& of = *p.shape;
   Shape out;
   out.mesh = p.geometry.resource, out.step = f32(double(of.step) / double(eval::kFlicksPerSecond)), out.carried = of.carried, out.uv_area = of.uv_area;
   if (p.shader >= 0) out.value = p.shape_value;
-  out.rest = of.blocks.front();
+  out.rest = of.blocks[rest];
   out.points = of.points, out.vertices = of.vertices, out.triangles = of.triangles;
   std::vector<std::size_t> which;  // of `samples`
   const auto place = [&](std::size_t k) {
@@ -532,10 +532,10 @@ static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<
 }
 
 /// One that a rig bends, by what its skin takes at each step.
-static std::shared_ptr<const Shape> bent_at(const eval::NodePrep& p, std::span<const std::shared_ptr<const std::vector<float>>> bent) {
+static std::shared_ptr<const Shape> bent_at(const eval::NodePrep& p, std::span<const std::shared_ptr<const std::vector<float>>> bent, std::shared_ptr<const std::vector<float>> rest) {
   const eval::SkinPrep& of = *p.skin;
   Shape out;
-  out.mesh = p.geometry.resource, out.skin = of.skin, out.bent_rest = p.geometry.bent;
+  out.mesh = p.geometry.resource, out.skin = of.skin, out.bent_rest = std::move(rest);
   out.points = of.points, out.vertices = of.vertices, out.triangles = of.triangles;
   const bool held = std::ranges::all_of(bent, [&](const auto& b) { return b == bent[0] || std::memcmp(b->data(), bent[0]->data(), b->size() * sizeof(float)) == 0; });
   for (const auto& b : held ? bent.first(1) : bent) {
@@ -544,6 +544,20 @@ static std::shared_ptr<const Shape> bent_at(const eval::NodePrep& p, std::span<c
   }
   out.middle = out.at.size() == 2 ? Shape::At{0, 1, .5f} : out.at[0];
   return std::make_shared<const Shape>(std::move(out));
+}
+
+Writer::Rest Writer::rest_of(const Scene& sc, std::uint32_t i) const {
+  const eval::NodePrep& p = prep(i);
+  // Small ones are kept many in one product, which is made anew when any of them goes on: they go on together.
+  const auto by = [](std::uint32_t triangles, std::uint32_t whose) { return triangles < kKeyAlone ? 0 : whose; };
+  if (p.skin) {
+    auto near = eval::bent_near(*p.skin, eval::key_time(e_.instant_of(sc, i), e_.duration, by(p.skin->triangles, p.skin->rig_node)));
+    return {0, near ? std::move(near) : p.geometry.bent};
+  }
+  const auto& of = *p.shape;
+  const std::int64_t step = std::max<std::int64_t>(of.step, 1), last = std::int64_t(of.blocks.size()) - 1;
+  const std::int64_t at = eval::key_time(std::llround(node(sc, i).geometry.along * double(step)), last * step, by(of.triangles, i));
+  return {std::size_t(std::min((at + step / 2) / step, last)), nullptr};
 }
 
 static void hold(eval::Bounds& box, const eval::Bounds& at) {
@@ -574,6 +588,7 @@ void Writer::sections_at(const Scene& sc, std::size_t moment) {
   for (Shape3& s : shapes3_) {
     const auto& g = node(sc, s.node).geometry;
     g.bent ? s.bent.push_back(g.bent) : s.along.push_back(g.along);
+    if (moment == 0) s.rest = rest_of(sc, s.node);
   }
   for (Rows3& r : rows3_) r.places.step(rows_at(sc, r.node));
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
@@ -3809,7 +3824,8 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
       d->model.push_back(pose(sc, i));
       if (!d->cut_by.empty()) d->exact.push_back(exact_of(placed(sc, i)));
       if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params, d->kernel.textures);
-      if (const auto& g = node(sc, i).geometry; d->kind == Draw3::Kind::Shape) d->shape = g.bent ? bent_at(prep(i), {&g.bent, 1}) : shape_at(prep(i), {&g.along, 1});
+      // It stands as it is in every frame that shares it, whichever comes first: so one that a rig bends is its own rest.
+      if (const auto& g = node(sc, i).geometry; d->kind == Draw3::Kind::Shape) d->shape = g.bent ? bent_at(prep(i), {&g.bent, 1}, g.bent) : shape_at(prep(i), {&g.along, 1}, rest_of(sc, i).sample);
       if (const std::int32_t over = prep(i).copied; over >= 0) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {
@@ -4110,7 +4126,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     if (held) params.resize(leaves), kd.textures.resize(reads);
     to.params = std::move(params), to.textures = std::move(kd.textures);
   }
-  for (const Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = s.bent.empty() ? shape_at(prep(s.node), s.along) : bent_at(prep(s.node), s.bent);
+  for (const Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = s.bent.empty() ? shape_at(prep(s.node), s.along, s.rest.sample) : bent_at(prep(s.node), s.bent, s.rest.bent);
   std::vector<std::shared_ptr<const eval::RowWork>> places;
   for (Rows3& r : rows3_) places.push_back(std::make_shared<const eval::RowWork>(r.places.done()));
   for (Copied3& c : copied3_) {

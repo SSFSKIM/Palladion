@@ -38,7 +38,7 @@ inline constexpr char kSharesLayout[] = "shapes.shares";  // a skin's last stage
 std::string refusal(const scene::FrameDescription&, bool blobs);
 
 /// What the node reads of the device's kept memory for some scenes that a frame draws or lights by: the faces of their
-/// meshes and the blocks, in one set. `rest`: their first samples too, for rays (groups.h, at_rest).
+/// meshes and the blocks, in one set. `rest`: the samples that they rest at too, for rays (groups.h, at_rest).
 class Residents {
  public:
   /// Null where there are none. Throws std::runtime_error, naming it, for a mesh or a block that is none.
