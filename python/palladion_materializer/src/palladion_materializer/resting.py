@@ -511,7 +511,7 @@ class Plan:
         return self.through(trunk, k, (hang, knee, end)[: len(leg.joints)], end, turn, (1.0,) * len(leg.longs), way, 1.0)
 
     def props(self, trunk, k: int) -> Foot:
-        """A front leg that stays where it stands under a trunk that is raised before: what lies above its upper arm goes with the trunk as far as the rest then reaches the ground."""
+        """A front leg that stays where it stands under a trunk that is raised or lowered before: what lies above its upper arm goes with the trunk as far as the rest then reaches the ground."""
         leg, rest = self.b.legs[k], self.rest[k]
         e = leg.elbow
         if e is None or e < 2 or len(leg.longs) - e + 1 < 2:
@@ -758,7 +758,8 @@ def _paws(plan: Plan, lies: bool):
         end = (plan.folded, .96 * b.withers[2], 0.0, .30, 0.0, 0.0)
         for _ in range(4):  # over its front feet, and no higher than its legs are long; one whose haunches are down as it stands rises before
             end, feet = plan.settled(end, legs)
-            end = (end[0], min(max(end[0] + .7 * _long(_sub(b.withers, b.hang)), .96 * b.withers[2]), 1.3 * b.withers[2]), *end[2:])
+            back = _long(_sub(b.withers, b.hang))  # and its back no steeper than such a one sits
+            end = (end[0], min(max(end[0] + .7 * back, .96 * b.withers[2]), 1.3 * b.withers[2], end[0] + .78 * back), *end[2:])
             trunk = plan.trunk(*end)
             back = plan._hang(_trunk(b, Pose(*trunk, ())), b.front)[1] - b.withers[1] - .04 * high
             room = min(math.sqrt(max((.985 * leg.long) ** 2 - (plan.hung(trunk, k)[1] - leg.rest[-1][1]) ** 2, 0.0)) + leg.rest[-1][2] - plan.hung(trunk, k)[2] for k, leg in enumerate(b.front))
@@ -828,7 +829,7 @@ def _eats(plan: Plan, mouth: Vec, by: str):
         lean = trunk[1][0] + trunk[2][0]
         steep = min(-math.radians(55 + 25 * k) - lean_of_face, 0.0)
         over = [by / max(len(b.neck), 1)] * len(b.neck) + [-much * steep - lean - (by if b.neck else 0.0)]
-        pose = Pose(*trunk, tuple(plan.rest))
+        pose = Pose(*trunk, (*(plan.props(trunk, k) for k in (0, 1)), *plan.rest[2:]))  # its shoulder blades keep to the trunk
         longer = much * .15 * min(3 * k, 1.0)
         return pose, over, _made(b, pose, (), over, longer), longer
 
