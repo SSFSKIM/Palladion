@@ -362,7 +362,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
       // Of a frame of two moments, where a copy is follows from where it is at both: with all that it stands in, as that of a thing alone.
       // What changes its shape stands at the nearer one, in the shape that it has there (Places), where the light on it is asked for.
-      const bool between = choice.between && of_leaves < 2 && std::max({std::size_t(l.steps), draw.model.size(), c.below.size()}) == 2;
+      const bool between = choice.between && choice.copies && of_leaves < 2 && std::max({std::size_t(l.steps), draw.model.size(), c.below.size()}) == 2;
       const auto part = [&](std::uint32_t m) { return m * moments / kMoments; };
       const auto shows = [&](std::uint32_t m) {
         return between ? std::array{part(m), 0u, 0u, 0u} : std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size()), moment_step(m, of_leaves, moments)};

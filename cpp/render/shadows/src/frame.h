@@ -69,6 +69,8 @@ struct Movers {
   bool cuts = false;                  // a cutter moves relative to the surface, even if the surface itself is still
 };
 Movers movers(const scene::FrameDescription&, std::uint32_t step);
+/// Of each of its `draws` and each of kMoments moments the three rows that take a point of it there from where it is at `step`.
+void put_rows(const scene::FrameDescription&, const Movers&, std::uint32_t step, std::byte* to);
 /// What follows Frame, as trace.slang has it: `taken` (taken_by's, or empty), and where `m.any` how each mover moves and
 /// whose each of view3d::chunk_draws' chunks is. put_after sets Frame::moves, writes past the Frame that will be at `base`,
 /// and gives the bytes, a multiple of 16. The view's data is read for `taken`'s images and, where `m.copies`, with `copies`.
