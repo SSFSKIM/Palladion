@@ -404,7 +404,7 @@ TEST(Rest, WhereADrawingLiesOverItselfAPixelHasItsPartOfEach) {
   EXPECT_GT(hosed, 150);
   EXPECT_GT(shared, 1200);
   EXPECT_LT(worst, 16) << sheet;  // of 255: with each pixel whole of the one part or the other it was 126, and 53 at the root
-  EXPECT_LT(std::sqrt(sum / shared), 5) << sheet;
+  EXPECT_LT(std::sqrt(sum / shared), sheet ? 6 : 5) << sheet;  // a sheet's cells are the image's, drawn once more
   }
 }
 
