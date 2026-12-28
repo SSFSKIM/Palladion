@@ -2,8 +2,8 @@
 
     python3 -B -m perf.c11.landed BEFORE NOW OUT [--films SET/SHOT ...] [--explained SET/SHOT="why" ...]
 
-BEFORE and NOW are checkouts with their programs in build/release. Each draws the same scripts, NOW's, as finished 1080p videos by the
-palladiond of its own, and OUT/landed.json has what each took. It ends with 1 where a film takes more than MOST times as long as
+BEFORE and NOW are checkouts with their programs in build/release. Each draws the same films as finished 1080p videos by a palladiond
+of its own, from its own copy of the script (a landing that renames a word writes the scripts anew) or, where it has none, from this one's, and OUT/landed.json has what each took. It ends with 1 where a film takes more than MOST times as long as
 before and nobody says why. Needs the card and the processors for itself (tools/measure --quiet-gpu); a few minutes with pipelines that were
 compiled before (OUT/../pipelines keeps them), a quarter of an hour without."""
 import argparse
@@ -84,10 +84,10 @@ class Tree:
         require(done.returncode == 0, f"{' '.join(map(str, command[:3]))}: {done.stderr[-1500:]}")
         return done.stdout
 
-    def package(self, source, film):
-        """The film's package, built by this tree's own Python from the script as its author left it."""
-        at = self.scratch/film
-        shutil.copytree(source/film, at)
+    def package(self, film):
+        """The film's package, built by this tree's own Python."""
+        at, own = self.scratch/film, self.root/"perf/c11"/film
+        shutil.copytree(own if own.exists() else HERE/film, at)
         self.run("python3", "-B", "scene.py", "--build", "--rehearse", "--out", at/"out", cwd=at)
         return next(p for p in (at/"out/scene.film.json", at/"out/scene.pldn") if p.exists())
 
@@ -110,14 +110,14 @@ class Tree:
         return {k: round(said[k], 3) for k in METER if k in said}
 
 
-def read(root, films, scripts, pipelines, videos=3):
+def read(root, films, pipelines, videos=3):
     """What each film takes by one tree: `first` by a daemon that has made another film, with whatever it has still to compile, and `later`."""
     rows = {}
     with tempfile.TemporaryDirectory(prefix="c11-landed-", dir="/tmp", ignore_cleanup_errors=True) as at, Tree(root, Path(at), pipelines) as tree:
-        tree.video(tree.package(scripts, WARM))
+        tree.video(tree.package(WARM))
         for film in films:
             try:
-                package = tree.package(scripts, film)
+                package = tree.package(film)
                 made = [tree.video(package) for _ in range(videos)]
                 rows[film] = dict(first=made[0], later=made[1:], meter=tree.meter(package))
             except (ValueError, subprocess.SubprocessError, OSError) as e:
@@ -172,7 +172,7 @@ def main():
     gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"], capture_output=True, text=True).stdout.strip()
     record = dict(gpu=gpu, cpus=os.cpu_count(), commits=commits, explained=explained)
     for name, tree in trees.items():
-        record[name] = read(tree, films, HERE, a.out.resolve().parent/"pipelines")
+        record[name] = read(tree, films, a.out.resolve().parent/"pipelines")
     record["slower"] = slower(record["before"], record["now"], explained)
     (a.out/"landed.json").write_text(json.dumps(record, indent=1) + "\n")
     print(table(record), flush=True)
