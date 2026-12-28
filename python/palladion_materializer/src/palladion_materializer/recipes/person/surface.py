@@ -370,6 +370,36 @@ def finer(s: Surface, where: np.ndarray, long: float, rounds: int = 6) -> tuple[
     return s, where
 
 
+def met(s: Surface, rim: np.ndarray, other: Surface, wide: float, reach: float = .05) -> Surface:
+    """A surface that ends on another one, which goes on under it: its edge (``rim``, points) lies on that, goes with the same bones and is moved the same
+    by every shape, so that no pose parts them; what is beside the edge is led there."""
+    from scipy.spatial import cKDTree
+
+    rim = np.flatnonzero(rim)
+    if not len(rim):
+        return s
+    near = Near(other.points, other.faces)
+    found = near(s.points[rim], among=8)
+    there = near.at(other.points, found)
+    ok = np.linalg.norm(there - s.points[rim], axis=1) < reach * wide
+    rim, found, there = rim[ok], (found[0][ok], found[1][ok]), there[ok]
+    if not len(rim):
+        return s
+    far = cKDTree(s.points[rim]).query(s.points, distance_upper_bound=1.2 * reach * wide)[0]
+    loose = np.isfinite(far)
+    loose[rim] = False
+    move, mean = np.zeros_like(s.points), mean_of(s.faces, len(s.points))
+    move[rim] = there - s.points[rim]
+    out = replace(s, points=s.points + filled(move, loose, mean))
+    if s.bones is not None and other.bones is not None:
+        out.bones = s.bones.copy()
+        out.bones[rim] = near.at(other.bones, found)
+    out.shapes = {n: d.copy() for n, d in s.shapes.items()}
+    for n, d in out.shapes.items():
+        d[rim] = near.at(other.shapes[n], found) if n in other.shapes else 0
+    return out
+
+
 def sliced(s: Surface, level: np.ndarray, *values: np.ndarray):
     """A surface cut along the line where ``level``, a number for each point, is 0, so that the line is smooth and not one of its old edges.
     New points come after the old ones. Also ``level`` and other values of its points, as far as the new ones have them."""

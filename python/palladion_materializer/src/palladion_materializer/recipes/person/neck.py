@@ -16,7 +16,7 @@ from .marks import Marks
 from .head import along
 from .plain import OVAL
 from .stuffs import CLOTH, HAIR, SKIN, around, told
-from .surface import Near, Surface, filled, mean_of, normals, outside, painted, sliced, smoothed
+from .surface import Near, Surface, filled, mean_of, met, normals, outside, painted, sliced, smoothed
 
 JAW = [i for i in OVAL if i not in (10, 338, 297, 332, 284, 251, 389, 356, 127, 162, 21, 54, 103, 67, 109)]
 AROUND, HIGH = 288, 224
@@ -183,6 +183,7 @@ class Neck:
     line: np.ndarray  # (AROUND,): how high the head's own skin ends, under the jaw
     cloth: np.ndarray  # how far out the clothes lie, nan where there are none
     top: np.ndarray  # (AROUND,): how high they come
+    into: np.ndarray  # how far under them each place is
 
     def at(self, values: np.ndarray, way: np.ndarray, high: np.ndarray) -> np.ndarray:
         """Values of the grid at places by their way round and height."""
@@ -301,7 +302,7 @@ def made(fan: Fan, marks: Marks, head: Surface, of_head: np.ndarray, body: Surfa
     has = np.isfinite(top) & ~(b.is_(HAIR) & (high < np.where(np.isfinite(top), top, 9)[:, None] + .25 * wide) & (high > np.where(np.isfinite(top), top, 9)[:, None])).any(1)
     has = has if has.sum() > 8 else np.isfinite(top)
     rim = np.interp(way_, way_[has], top[has], period=2 * np.pi) if has.any() else np.zeros(AROUND)
-    return Neck(fan, way_, high_, far, keep, line, np.where(cloth, b.far, np.nan), gaussian_filter1d(rim, 6, mode="wrap")), h, b
+    return Neck(fan, way_, high_, far, keep, line, np.where(cloth, b.far, np.nan), gaussian_filter1d(rim, 6, mode="wrap"), into * wide), h, b
 
 
 def surface(neck: Neck, wide: float) -> Surface:
@@ -702,12 +703,12 @@ def joined(h, body: Surface, tree, shots: tuple, log=lambda *_: None) -> tuple[S
     top, throat = tree.names.index("head"), tree.names.index("neck" if "neck" in tree.names else "head")
     beside, soft = Near(h.face.points, h.face.faces), _under(neck, body, wide)
 
-    def held(s: Surface, hangs: np.ndarray | float = 0.0) -> Surface:
+    def held(s: Surface, hangs: np.ndarray | float = 0.0, under: np.ndarray | float = 0.0) -> Surface:
         far = np.linalg.norm(beside.at(h.face.points, beside(s.points)) - s.points, axis=1) / wide
         over, low = neck.over(s.points) / wide, (s.points[:, 2] - chin[2]) / wide
         out = soft(s.points)
         for bone, skin, hair in ((throat, step(over, -.36, -.10), step(low, -.6, -.1)), (top, step(over, -.16, .14), step(low, -.4, .2))):  # half of a turn is the neck's
-            k = np.maximum(skin, 1 - step(far, 0, .05)) * (1 - hangs) + np.maximum(hair, 1 - step(far, .05, .3)) * hangs
+            k = np.maximum(skin * (1 - under), 1 - step(far, 0, .05)) * (1 - hangs) + np.maximum(hair, 1 - step(far, .05, .3)) * hangs
             out = out * (1 - k)[:, None]
             out[:, bone] += k
         return replace(s, bones=out)
@@ -716,8 +717,12 @@ def joined(h, body: Surface, tree, shots: tuple, log=lambda *_: None) -> tuple[S
     rest = held(rest, hangs)
     # Our skin moves with the face as the head's own does at the line, and under it less and less.
     fade = step(neck.over(ours.points) / wide, -.34, -.02)[:, None]
-    ours = held(replace(ours, shapes={n: d * fade for n, d in along(h.room, h.face, ours, marks).items()}))
-    return face, rest, ours, b, neck
+    way, high, _ = neck.fan.of(ours.points)
+    ours = held(replace(ours, shapes={n: d * fade for n, d in along(h.room, h.face, ours, marks).items()}), under=step(neck.at(neck.into, way, high) / wide, .0, .14))
+    rim = np.zeros(len(rest.points), bool)
+    rim[_open(rest)] = True
+    over = neck.over(rest.points) / wide
+    return face, met(rest, rim & (hangs < .5) & (np.abs(over) < .02), ours, wide, .03), ours, b, neck
 
 
 def _loosely(body: Surface, tree, neck: Neck, chin: np.ndarray, wide: float) -> np.ndarray:

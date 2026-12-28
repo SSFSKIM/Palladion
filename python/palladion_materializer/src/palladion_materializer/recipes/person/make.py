@@ -84,6 +84,8 @@ def make(job: Job) -> dict:
         shots[1] = Shot(v, to, p, 1.0)
         if leads:
             body = paint.as_in_picture(body, v, own["picture"], to, lambda t: log(f"of the body, {t}"))
+    body, tree, there, was = _upright(body, tree, there, log)
+    shots[1] = None if shots[1] is None else replace(shots[1], back=was)
     k, r, t = whole.laid_over(close, its, body, there, log)
     go = lambda x: k * x @ r.T + t  # noqa: E731
     close, its = replace(close, points=go(close.points)), its.moved(go, lambda y: (y - t) @ r / k)
@@ -213,6 +215,42 @@ def _body(g: Glb) -> tuple[Surface, bones.Named]:
     faces = one[faces]
     s = Surface(points[first], faces, uv, pictures(g, pieces[0].primitive.get("material")), weights)
     return s.only((faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])), its
+
+
+def _upright(body: Surface, tree: bones.Named, there: marks.Marks, log) -> tuple:
+    """Somebody whose soles lie flat on the ground: a generator may give one who leans, stiff, on the toes. All of it is turned about the line from side to
+    side, with its bones, and what bends in it stays bent; also what brings its places back to where they were. Where no soles are seen it stays."""
+    if (lean := _lean(body, tree)) is None or abs(lean) < np.radians(1.5):
+        return body, tree, there, lambda x: x
+    c, s = np.cos(lean), np.sin(lean)
+    r = np.array([[1, 0, 0], [0, c, s], [0, -s, c]])
+    turned = body.points @ r.T
+    by = np.array([0, *(-tree.places[tree.names.index("hips")] @ r.T)[1:2], body.points[:, 2].min() - turned[:, 2].min()])
+    go = lambda x: x @ r.T + by  # noqa: E731
+    back = lambda x: (x - by) @ r  # noqa: E731
+    tree.places = go(tree.places)
+    log(f"it leaned by {abs(np.degrees(lean)):.0f} degrees {'forward' if lean > 0 else 'back'}, soles and all, and was turned upright")
+    return replace(body, points=go(body.points)), tree, there.moved(go, back), back
+
+
+def _lean(body: Surface, tree: bones.Named) -> float | None:
+    """How far somebody's soles lean forward: the way from under the heel to under the ball of each foot, whatever is between, as an angle."""
+    from scipy.spatial import ConvexHull
+
+    out, tall = [], float(np.ptp(body.points[:, 2]))
+    for side in plain.SIDES:
+        its = [tree.names.index(n) for n in (f"{side}Foot", f"{side}Toes") if n in tree.names]
+        x = body.points[body.bones[:, its].sum(1) > .5][:, 1:]
+        if len(x) < 30 or np.ptp(x[:, 0]) < .06 * tall:  # none, or under a skirt
+            return None
+        p = x[ConvexHull(x).vertices]
+        d = np.roll(p, -1, 0) - p
+        under = d[:, 0] > 0  # the hull goes round against the clock: its lower side from before to behind
+        i = np.flatnonzero(under)[np.argmax(d[under, 0])]
+        if d[i, 0] < .45 * np.ptp(x[:, 0]):  # no two places far enough apart that touch the ground
+            return None
+        out.append(np.arctan2(d[i, 1], d[i, 0]))
+    return float(np.mean(out)) if abs(out[0] - out[1]) < np.radians(8) and max(map(abs, out)) < np.radians(35) else None
 
 
 def _about(body: Surface, tree: bones.Named) -> tuple:
@@ -360,7 +398,7 @@ def _placed(g: Glb, name: str, s: Surface) -> np.ndarray:
         m["pbrMetallicRoughness"] |= {"metallicRoughnessTexture": {"index": _picture_of(g, np.stack([rough * 0, rough, rough * 0], -1), name + " rough")}, "roughnessFactor": 1.0}
     if "relief" in s.pictures and name in ("body", "head"):  # what a generator has beyond its own triangles: a weave; pores, by half, for the face beside them has none
         m["normalTexture"] = {"index": _picture_of(g, trued(s.pictures["relief"]), name + " relief"), "scale": 1.0 if name == "body" else .5}
-    if name in ("lashes", "body", "neck", "head"):  # and nobody sees through a sleeve, a collar or a lock of hair from behind
+    if name == "lashes" or name in SKINS:  # and nobody sees through a sleeve, a collar or a lock of hair from behind
         m["doubleSided"] = True
     if name in CLEAR:
         m |= {"alphaMode": "BLEND"}

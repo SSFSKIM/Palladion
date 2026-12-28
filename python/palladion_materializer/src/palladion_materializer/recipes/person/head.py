@@ -3,6 +3,7 @@ hair, ears, a hat stay as they were made and go along with what moves beside the
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -15,10 +16,14 @@ from . import plain, wears
 from .fit import Room
 from .marks import Marks, apart
 from .plain import BROWS, LIPS_IN, SIDES
-from .surface import Near, Surface, filled, finer, laid, mean_of, normals, seen, sliced, smoothed
+from .surface import Near, Surface, edges, filled, finer, laid, mean_of, met, normals, seen, sliced, smoothed
 
 #: Of the face's width: how far within the edge of our skin the generated one ends, how far ours goes on under that, and how deep.
-EDGE, UNDER, DIP = .012, .010, .0008
+EDGE, UNDER, DIP = .035, .033, .010
+#: How far beside that edge the two are brought together.
+MEET = .07
+#: How many times as far as the plain face's artists had them go some shapes are made, so that a word of feeling is at 1 all that a face can show of it.
+FULL = {"mouthFrown": 1.7, "mouthSmile": 1.2, "browInnerUp": 1.7, "browOuterUp": 1.35, "browDown": 1.15, "mouthShrugLower": 1.2, "cheekSquint": 1.2}
 #: Of a ball: how far from its middle the skin hangs from the lids of a drawn eye.
 AROUND = 3.8
 
@@ -66,10 +71,11 @@ def headed(plain_face: plain.Face, h: Surface, marks: Marks, log=lambda *_: None
     for e, its in zip(f.eyes, room.eyes):
         rest[e.on] = e.posed(its.high, its.low)
     tone = Skin(h, marks)
-    at_rest = _onto(f, room, _hung(f, room, rest), h, tone, marks, log)
-    shapes = _shapes(f, room, rest, at_rest)
+    at_rest, nose = _nose(f, _beside(f, room, _onto(f, room, _hung(f, room, rest), h, tone, marks, log), h, tone, marks), h, marks, log)
+    inside = _nostrils(f)
+    shapes = {n: filled(d, inside, f.mean) if np.abs(d[inside]).max(initial=0) > 1e-6 else d for n, d in _shapes(f, room, rest, at_rest).items()}
     skin = Surface(at_rest, f.three, _layout(f), shapes=shapes)
-    skin.pictures["colour"] = _painted(f, room, skin, h, tone, marks, shown, frame)
+    skin.pictures["colour"] = _painted(f, room, skin, h, tone, marks, shown, frame, nose)
     skin = _lined(f, room, skin)
     left = _left(f, room, skin, h, tone, marks, log)
     left.shapes = along(room, skin, left, marks)
@@ -80,7 +86,37 @@ def headed(plain_face: plain.Face, h: Surface, marks: Marks, log=lambda *_: None
     lids[np.concatenate([e.lip(f, np.linspace(.02, .98, 49), upper)[0].ravel() for e in f.eyes for upper in (True, False)])] = True
     skin, level, lids = sliced(skin, by - (EDGE - UNDER), lids)
     skin, lids = skin.only(level[skin.faces].max(1) > 1e-12, lids)
+    much = _smiles(f, at_rest, shapes, wide)
+    if much > .05:
+        log(f"the picture smiles by {much:.0%} of all it can: at rest it doesn't, and at 1 its smile is as wide as it would have been")
+        for s in (skin, left):
+            s.points, s.shapes = _straight(s.points, s.shapes, much)
+        at_rest, shapes = _straight(at_rest, shapes, much)
     return Head(marks, room, skin, left, h, at_rest, shapes, lids)
+
+
+SMILES = ("mouthSmileLeft", "mouthSmileRight")
+
+
+def _smiles(f, at_rest: np.ndarray, shapes: dict[str, np.ndarray], wide: float) -> float:
+    """How far a face smiles where it is said to be at rest, 1 for all that its shapes can: by how much higher the corners of its mouth are than the middle."""
+    from scipy.spatial import cKDTree
+
+    i = cKDTree(f.points).query(f.marks_of([78, 308, 13, 14]))[1]
+    up = lambda x: float(x[i[:2], 2].mean() - x[i[2:], 2].mean())  # noqa: E731
+    most = up(sum(shapes[n] for n in SMILES if n in shapes) + np.zeros_like(at_rest))
+    if most < .01 * wide:
+        return 0.0
+    return float(np.clip((up(at_rest) - .002 * wide) / most, 0, .85))
+
+
+def _straight(points: np.ndarray, shapes: dict[str, np.ndarray], much: float) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """A face without the smile that it was made with: that is in its shapes instead."""
+    out = dict(shapes)
+    for n in SMILES:
+        if n in shapes:
+            points, out[n] = points - much * shapes[n], shapes[n] * (1 + much)
+    return points, out
 
 
 def _lined(f, room, skin: Surface) -> Surface:
@@ -208,6 +244,84 @@ def _onto(f, room, q, h, tone, marks, log) -> np.ndarray:
     return q
 
 
+def _beside(f, room, q, h, tone, marks) -> np.ndarray:
+    """Our skin near its edge brought onto theirs, which goes on there, wherever that is skin: from here on it is the one or the other that one sees."""
+    wide, by = marks.wide, f.edge * room.size
+    some = np.flatnonzero((by < (EDGE + MEET) * wide) & ~f.inner)
+    n, near = normals(q, f.three), Near(h.points, h.faces, unit(across(h.points, h.faces)))
+    found = near(q[some], facing=n[some])
+    there = near.at(h.points, found)
+    ok = (near.at(tone.much, found) > .5) & (np.linalg.norm(there - q[some], axis=1) < .06 * wide)
+    move, known = np.zeros_like(q), np.ones(len(q), bool)
+    move[some[ok]], known[some[~ok]] = (there - q[some])[ok], False
+    move = smoothed(filled(move, ~known, f.mean), f.mean, 3)
+    return q + move * (1 - step(by / wide, EDGE, EDGE + MEET))[:, None]
+
+
+@functools.cache
+def _nostrils(f: plain.Face) -> np.ndarray:
+    """The skin inside the nose."""
+    its = f.inner & (f.lining == 0)
+    on = f.three[its[f.three].all(1)]
+    of = groups(len(f.points), on[:, [0, 1]].ravel(), on[:, [1, 2]].ravel())
+    out = np.zeros(len(f.points), bool)
+    for i in np.unique(of[its]):
+        piece = its & (of == i)
+        out |= piece & (f.deep[piece].max() == 0) & (f.points[piece, 2].mean() > f.marks_of([0])[0, 2])
+    return out
+
+
+def _nose(f, q, h, marks, log) -> tuple[np.ndarray, bool]:
+    """A nose's inside as a smooth cup in each nostril: the plain one's, laid on another nose, would come out through it. A nose that has no nostrils, as a
+    drawn one may be a mere ball, gets none; also whether it has."""
+    its = _nostrils(f)
+    if not its.any():
+        return q, False
+    flat = filled(q, its, f.mean)
+    n = normals(flat, f.three)
+    front = Near(h.points, h.faces)
+    on = f.three[its[f.three].any(1)]
+    of = groups(len(q), on[:, [0, 1]].ravel(), on[:, [1, 2]].ravel())
+    out, has, c = flat.copy(), 0, lab(h.colours)
+    for i in np.unique(of[its]):
+        piece, ring = its & (of == i), ~its & (of == i)
+        ring_ = ring & ~f.inner
+        size = float(np.sqrt(np.linalg.norm(across(flat, on[of[on[:, 0]] == i]), axis=1).sum() / 2 / np.pi))
+        way = -unit(n[piece].mean(0))
+        x = flat[piece]
+        hit = Rays(h.points, h.faces).cast(x - way * .5 * size, np.broadcast_to(way, x.shape), 4 * size)
+        deep = float(np.median(np.where(hit.face >= 0, hit.far - .5 * size, 0))) / size
+        at = lambda v: near_at(front, c, v)  # noqa: E731
+        dark = float(np.median(at(flat[ring_ if ring_.any() else ring])[:, 0]) - np.percentile(at(x)[:, 0], 25))
+        real = deep > .25 or dark > 9
+        has += real
+        if not real:  # then its rim is none either
+            wider = _wider(f, piece, 4) & (np.linalg.norm(flat - x.mean(0), axis=1) < 4 * size)
+            out[wider] = near_at(front, h.points, smoothed(filled(out, wider, f.mean), f.mean, 3)[wider])
+            continue
+        u = _inward(f, piece)  # from its rim on it goes in, steeply first, then round
+        out[piece] = x + way * (1.0 * size * np.sin(np.clip(u[piece], 0, 1) * np.pi / 2))[:, None]
+    log(f"its nose has {['no nostrils', 'one nostril', 'two nostrils'][min(has, 2)]}")
+    return out, has > 0
+
+
+def near_at(near: Near, values: np.ndarray, x: np.ndarray) -> np.ndarray:
+    return near.at(values, near(x, among=6))
+
+
+def _inward(f, piece: np.ndarray) -> np.ndarray:
+    """How far each point of a piece of skin is from its rim, 1 at the furthest."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    e = edges(f.three)
+    n = len(f.points)
+    g = coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n)).tocsr()
+    rings = dijkstra(g, indices=np.flatnonzero((f.mean @ piece.astype(float) > 0) & ~piece), min_only=True, limit=60)
+    rings = np.where(piece & np.isfinite(rings), rings, 0)
+    return rings / max(rings.max(), 1)
+
+
 def _unfolded(f, room, q, still) -> np.ndarray:
     """What the warp would lay over itself, about eyes much larger than the plain ones, drawn flat between what is around it."""
     before = unit(across(f.points, f.three)) @ room.turn.T
@@ -310,12 +424,14 @@ def _shapes(f, room, rest, at_rest) -> dict[str, np.ndarray]:
         out["eyeWide" + side] = goes(lids(its.high + np.minimum(.30 * tall, .22) * bell, its.low - .05 * tall))
         out["eyeLookUp" + side] = goes(lids(its.high + np.minimum(.22 * tall, .16) * bell, its.low + .04 * tall))
         out["eyeLookDown" + side] = goes(lids(its.high - .42 * tall, its.low - .10 * tall * bell))
-        squint = lids(its.high - .10 * tall, its.low + .26 * tall)
+        squint = lids(its.high - .06 * tall, its.low + .17 * tall)  # a glad eye, more than half shut and squinting by 1.6, is still open by a slit
         out["eyeSquint" + side] = goes(squint, f.shape("eyeSquint" + side) * .6)
         for n in ("eyeLookIn", "eyeLookOut"):
             out[n + side] = goes(rest, f.shape(n + side))
         for n in (f"eyeSquint{side}", f"eyeLookIn{side}", f"eyeLookOut{side}", f"cheekSquint{side}", f"browDown{side}"):  # nothing goes through the ball
             out[n] = _clear(f, room, e, its, at_rest, out[n])
+    for n, d in out.items():
+        out[n] = d * next((k for name, k in FULL.items() if n.startswith(name)), 1.0)
     return {n: d for n, d in out.items() if np.abs(d).max() > 1e-6}
 
 
@@ -354,7 +470,7 @@ def _layout(f: plain.Face) -> np.ndarray:
     return out
 
 
-def _painted(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, shown=None, frame=None, size: int = 2048) -> np.ndarray:
+def _painted(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, shown=None, frame=None, nostrils: bool = True, size: int = 2048) -> np.ndarray:
     from scipy.ndimage import distance_transform_edt
 
     q, wide, theirs = skin.points, marks.wide, h.pictures["colour"]
@@ -401,8 +517,8 @@ def _painted(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, shown
     bad = np.clip(smoothed((bad | f.inner) * 1.0, f.mean, 6) * 1.4, 0, 1)
     lips = own[[np.linalg.norm(q - (marks.at[i] + marks.at[j]) / 2, axis=1).argmin() for i, j in ((87, 84), (14, 17), (317, 314))]]  # the lower one, which no hair covers
     whole = np.where((f.inner & (lining == 0) & (seam < .4))[:, None], np.median(lips, 0) * (.86, .74, .74), whole)
-    behind, nose = step(f.deep, 0, .6)[:, None], (f.inner & (f.deep == 0) & (lining == 0))[:, None]
-    lip = np.where(nose, whole * .45, whole * (1 - behind) + np.array([.60, .23, .21]) * behind)
+    behind, nose = step(f.deep, 0, .6)[:, None], _nostrils(f)[:, None]
+    lip = np.where(nose, whole * (.40 if nostrils else 1.0), whole * (1 - behind) + np.array([.60, .23, .21]) * behind)
     lip = lip * (1 - .5 * lining)[:, None] + (rgb(skin_there) * (.95, .62, .58)) * .5 * lining[:, None]
     whole = whole * (1 - .5 * lining)[:, None] + (rgb(skin_there) * (1, .68, .64)) * .5 * lining[:, None]
     inside, light = f.inner * 1.0, lab(whole)[:, 0]
@@ -454,11 +570,15 @@ def _left(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, log) -> 
     level = np.where((eyes < 1.5) & (over < .10) & (over > -.2) | (eyes < 2.6) & (over < .03) & (over > -.05), np.maximum(level, .01), level)  # lashes that were modelled
     whole = np.full(len(h.points), -.02)
     whole[some] = level
-    s, level = sliced(h, smoothed(whole, mean_of(h.faces, len(h.points)), 1))[:2]
-    s = s.only(level[s.faces].min(1) < -1e-12)
+    beyond = np.full(len(h.points), -1.0)
+    beyond[some] = np.where(far < .10, edge - EDGE, -1.0)
+    s, level, beyond = sliced(h, smoothed(whole, mean_of(h.faces, len(h.points)), 1), beyond)
+    s, level, beyond = s.only(level[s.faces].min(1) < -1e-12, level, beyond)
+    # Nothing stands on our skin that doesn't hang together with what is beside it: a brow's upper hairs do not.
     of = groups(len(s.points), s.faces[:, [0, 1]].ravel(), s.faces[:, [1, 2]].ravel())
-    many = np.bincount(of[s.faces[:, 0]], minlength=of.max() + 1)
-    s = s.only(many[of[s.faces[:, 0]]] > 150)
+    many, off = np.bincount(of[s.faces[:, 0]], minlength=of.max() + 1), np.bincount(of, beyond < -.003, minlength=of.max() + 1)
+    s, level = s.only((many[of[s.faces[:, 0]]] > 150) & (off[of[s.faces[:, 0]]] > 40), level)
+    s = met(s, np.abs(level) < 1e-12, Surface(q, front, np.zeros((len(front), 3, 2))), wide)
     log(f"{count - len(s.faces)} of its {count} triangles make place for our skin")
     return s
 

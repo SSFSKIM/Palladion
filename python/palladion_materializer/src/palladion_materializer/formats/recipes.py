@@ -62,7 +62,7 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     #   turned "0"      degrees about up that the file stands turned;
     #   colours "picture"  the near picture is painted on the head, and the rest led to its tones; "led" leads the tones and paints nothing; "own" keeps
     #                   those that the meshes came with: the near picture then says only where a face's marks are and what its eyes look like.
-    "person": RecipeSpec(3, "solid", {"mesh": ("solid", 1, 1), "near": ("solid", 0, 1), "picture": ("picture", 0, 1), "near_picture": ("picture", 0, 1),
+    "person": RecipeSpec(4, "solid", {"mesh": ("solid", 1, 1), "near": ("solid", 0, 1), "picture": ("picture", 0, 1), "near_picture": ("picture", 0, 1),
                                       "unlit": ("picture", 0, 1), "near_unlit": ("picture", 0, 1)},
                          {"turned": "decimal", "colours": "string"}),
     # A mesh that a service made of ``picture``, turned, sized and thinned to what our own generator would have given (``recipes.posed``): the first thing
