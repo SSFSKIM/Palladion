@@ -22,6 +22,7 @@ namespace j = palladion::daemon::jobs;
 namespace S = palladion::schema;
 namespace ir = palladion::ir;
 namespace sim = palladion::sim;
+using palladion::eval::test::axis;
 using palladion::eval::test::constant;
 using palladion::eval::test::expr;
 using palladion::eval::test::Blocks;
@@ -1407,7 +1408,7 @@ TEST(Loose, TheBuildPutsInWhereTheyAre) {
   S::NodeKindUnion follows;
   follows.Set(S::TrackerT{});
   const std::uint32_t goes = blocks.add(std::move(follows), 0, "Tracker");
-  blocks.base(goes, S::PropertyId::Value, blocks.expr({blocks.read(blocks.blocks[1], S::ReadChannel::World, 12).id, blocks.b.constant(0).id}));
+  blocks.base(goes, S::PropertyId::Value, expr({blocks.read(blocks.blocks[1], S::ReadChannel::World, 12).id, blocks.b.constant(0).id}));
   const std::uint32_t went = blocks.grid({axis(1, 0, 1. / 120), axis(1)});
   {
     std::vector<float> one(1);
