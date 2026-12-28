@@ -536,9 +536,11 @@ def test_surfaces_send_light_on_in_every_scene_in_light_unless_its_author_says_o
     assert kinds(Light(kind="sky")) == [fb.LightKind.Sky, fb.LightKind.Fill]
     assert kinds(Light(kind="fill")) == [fb.LightKind.Fill]  # which says what comes from all round
     much = lambda lamp, s, **kw: [constants(n).get(Light.illuminance.pid, (1.0,))[0] for t, n in written(s, lamp, **kw) if t.Automatic()]
-    baked = surface()
-    baked.base_color = (30, 20, 10)  # light that the author has worked out himself, drawn as a colour that gives back more than it gets
-    assert much(Light(), surface()) == [1] and much(Light(), baked) == [] and much(Light(), baked, fill_light=1) == [1]
+    def baked():
+        out = surface()
+        out.base_color = (30, 20, 10)  # light that the author has worked out himself, drawn as a colour that gives back more than it gets
+        return out
+    assert much(Light(), surface()) == [1] and much(Light(), baked()) == [] and much(Light(), baked(), fill_light=1) == [1]
 
 
 def test_lines_and_the_shadow_a_surface_throws():
