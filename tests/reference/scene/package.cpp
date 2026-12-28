@@ -798,7 +798,24 @@ struct Reader::Kept {
     facts = eval::validate(*graph, error);
     if (!error.empty()) throw std::runtime_error(error);
     eval::find_made(*graph, facts);
+    // What the package says of samples between two of them. Of numbers that a shader makes it says nothing.
+    const auto* reads = package.package()->composition()->column_reads();
+    const auto* nodes = package.package()->composition()->nodes();
+    says.of_field = [reads, nodes](std::uint32_t entry, std::uint32_t column) {
+      return nodes->Get(reads->Get(entry)->table())->kind_as_SampledField()->columns()->Get(column)->between();
+    };
+    says.of_table = [resources = resources_of(package)](std::uint32_t resource) {
+      return flatbuffers::GetRoot<schema::SampledFunction>(resources.bytes(resource).data())->between();
+    };
+    for (const auto& [entry, reading] : graph->fields) curves += says.of_field(entry, reading->column) == schema::SamplesBetween::Curve;
+    for (const auto& [resource, table] : graph->tables) {
+      const auto between = says.of_table(resource);
+      curves += between == schema::SamplesBetween::Curve, steps += between == schema::SamplesBetween::Nearest;
+    }
+    if (const std::string which = read_otherwise(*graph, says); !which.empty()) throw Refused(which + ", which cpp/eval of this build does not read as the package says it is between its samples");
   }
+  SaysBetween says;
+  std::size_t curves = 0, steps = 0;  // how many readings of samples are of a curve, and tables of steps
   std::optional<eval::RowTables> rows;
   std::map<std::pair<ir::Hash, std::uint32_t>, std::shared_ptr<const Shape>> meshes;  // the node where a colour reads its numbers, else ~0
   struct Traced {
@@ -907,7 +924,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   const ir::Container& package = package_;
   const eval::SceneEvaluator& evaluator = evaluator_;
   const Choices& choices = choices_;
+  if (!kept_->graph) kept_->open(package);
   Reading out;
+  out.curves = kept_->curves, out.steps = kept_->steps;
   World& world = out.world;
   const schema::Composition& scene = *package.package()->composition();
   const auto& nodes = *scene.nodes();
@@ -968,7 +987,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     }
     const bool lined = std::any_of(nodes.begin(), nodes.end(), [](const auto* n) { return n->kind_type() == schema::NodeKind::Lines; });
     if ((lined || !children.empty()) && !kept_->rows) {
-      if (!kept_->graph) kept_->open(package);
       std::string error;
       kept_->rows = eval::RowTables::open(*package.package(), *kept_->graph, resources_of(package), error);
       if (!kept_->rows) throw std::runtime_error(error);
@@ -1745,7 +1763,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
     const schema::ParametricSurface& p = *surface.source_as_ParametricSurface();
     const schema::ColorBy* by = surface.color_by();
-    if (!kept_->graph) kept_->open(package);
     const bool numbered = by && by->value() == schema::SurfaceValue::Formula;
     std::vector<std::uint32_t> outputs{p.x(), p.y(), p.z()};
     if (numbered) outputs.push_back(by->formula());
@@ -1764,6 +1781,14 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         world.bodies[at].shape = std::make_shared<Shape>();
         continue;
       }
+    // And samples that are a curve or steps are read as the page has it.
+    const WrittenOut written(*graph, outputs, {.of_field = [&](std::uint32_t entry, std::uint32_t column) {
+                                                 return graph->fields.at(entry) == kept_->graph->fields.at(entry) ? kept_->says.of_field(entry, column) : schema::SamplesBetween::Straight;
+                                               },
+                                               .of_table = [&](std::uint32_t resource) {
+                                                 return kept_->graph->tables.contains(resource) ? kept_->says.of_table(resource) : schema::SamplesBetween::Straight;
+                                               }});
+    if (!written.outputs.empty()) graph = &written.graph, facts = written.facts, outputs = written.outputs;
     Reader::Kept::Traced& kept = kept_->formulas[node];
     std::vector<double> inputs = evaluator.surface_inputs(node, now);
     if (kept.shape && inputs == kept.inputs && made == kept.made && !(numbered && (kept_->facts[by->formula()].has_time || kept_->facts[by->formula()].has_read))) {
@@ -1780,7 +1805,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (!program) throw std::runtime_error(world.bodies[at].name + ": " + error);
     auto shape = std::make_shared<Shape>();
     std::optional<Expression::Lit> lit;
-    if (const Smoothed smooth(*graph, facts, std::span(outputs).first(3), std::uint32_t(now.reads.size())); !smooth.outputs.empty()) {
+    if (const Smoothed smooth(*graph, facts, std::span(outputs).first(3), std::uint32_t(now.reads.size()), written.own); !smooth.outputs.empty()) {
       auto held = eval::Program::compile(smooth.graph, smooth.held, 2, error, smooth.facts), with = eval::Program::compile(smooth.graph, smooth.outputs, 2, error, smooth.facts);
       if (!held || !with) throw std::runtime_error(world.bodies[at].name + ": " + error);
       lit.emplace(Expression::Lit{std::move(*held), std::move(*with)});

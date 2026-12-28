@@ -39,7 +39,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 42";
+constexpr const char* kRenderer = "exact-3d 43";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -603,7 +603,7 @@ int run(int argc, char** argv) {
       told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
       told.stated_fills = one.stated_fills, told.says_what_surfaces_send = one.says_what_surfaces_send, sends.insert(one.world.surfaces_send);
       if (!one.shaders.types.empty()) told.shaders = one.shaders;
-      told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.formulas = one.formulas;
+      told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.formulas = one.formulas, told.curves = one.curves, told.steps = one.steps;
       for (auto& [kind, nodes] : one.undrawn) told.undrawn[kind] = nodes;
     }
     std::string refused;
@@ -1039,6 +1039,7 @@ int run(int argc, char** argv) {
     for (const Change& c : changes[l]) j.kv(c.name, c.rms).kv(c.name + "_largest", c.largest).kv(c.name + "_noise", c.noise);
     j.end();
     j.kv("formula_surfaces", reading.formulas).kv("formula_departure_pixels", reading.departure).kv("formula_finer", choices.finer);
+    j.kv("samples_read_as_curves", reading.curves).kv("tables_read_as_steps", reading.steps);
     j.kv("flat", flat).kv("traced_curves", reading.traced).kv("traced_departure_pixels", reading.traced_departure);
     j.kv("overlay", flat || std::any_of(all.overlays.begin(), all.overlays.end(), [](const auto& p) { return p != nullptr; }));
     if (!all.stages.empty()) j.kv("camera_exposure", all.stages[0]->world().camera.exposure());

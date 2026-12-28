@@ -69,7 +69,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"Things", {"only", "but"}},
       {"SampledField", {"axes", "columns", "samples", "sample_step", "flow"}},
       {"Column", {"name", "kind", "width", "source", "data", "formula", "rate",
-                  "maker", "least", "greatest"}},  // refused
+                  "maker", "least", "greatest", "between"}},
       {"SkyCap", {"direction", "half_angle", "level"}},
   };
   // A schema that has clear bodies, and one from before them.
@@ -86,6 +86,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
       {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh", "SkinnedMesh"}},
       {"ShapeBetween", {"Carried", "Mixed"}},
+      {"SamplesBetween", {"Straight", "Curve", "Nearest"}},
       {"ScaleSpacing", {"Even", "Ratio"}},
       {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen", "Inside"}},
       {"SurfaceValue", {"X", "Y", "Z", "Formula", "Vertex"}},

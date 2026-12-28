@@ -22,6 +22,9 @@ struct Reading {
   /// Of the formula surfaces: how far their triangles lie from them at the most, in pixels; and how many there are.
   double departure = 0;
   std::size_t formulas = 0;
+  /// Of the package's formulas: how many readings of samples (common.fbs SamplesBetween) are of a curve, and how many tables of steps. All
+  /// others are mixed straight.
+  std::size_t curves = 0, steps = 0;
   /// The 2D over the view, or none; the same one as an instant before that shows the same.
   std::shared_ptr<const Over> overlay;
   /// And with Choices::finished what of it is fixed to the frame, over the finished picture.
