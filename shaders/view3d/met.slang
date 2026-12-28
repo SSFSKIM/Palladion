@@ -85,6 +85,74 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     return o;
 }
 
+// What a way meets that has light of its own, the nearest first: the see-through layers, and what blocks it.
+struct Crossed {
+    uint what;     // whose it is, the copy too; 0: none
+    float3 normal; // its triangle's, to the side that it is seen from
+    float far;
+    float gives;   // so much of what it sends comes past what lies before it
+};
+static const uint kCrossed = 4u;
+float3 sideMet(uint draw, uint triangle, float3x4 placed, float3 way) {
+    uint* things = MET_WORDS + MET_THINGS;
+    const uint id = things[3u * draw];
+    const Chunk chunk = id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[3u * draw + 1u]);
+    const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
+    uint* corners = mesh.indices + chunk.indices + 3u * triangle;
+    const float3 a = words3(mesh.vertices + 6u * corners[0]), b = words3(mesh.vertices + 6u * corners[1]) - a, c = words3(mesh.vertices + 6u * corners[2]) - a;
+    const float3 n = cross(mul(float3x3(placed), b), mul(float3x3(placed), c));
+    return n * ((dot(n, way) > 0.0 ? -1.0 : 1.0) / max(length(n), 1e-20));
+}
+uint nameOf(uint draw, uint instance) { return (draw * 0x9e3779b1u ^ instance * 0x85ebca77u) | 1u; }
+// How many. `o`: what hitOf says of the way; its thing becomes the one that `which` numbers, if any, and `before` 1.
+uint crossedOn(RaytracingAccelerationStructure scene, float reach, float3 from, float3 way, uint moment, float width, uint which, inout Hit o, out Crossed all[kCrossed]) {
+    for (uint k = 0u; k < kCrossed; ++k) all[k] = (Crossed)0;
+    uint count = 0u;
+    const Hit last = o;
+#ifdef GLASS
+    if (last.before < 1.0) {
+        float takesOf[kCrossed];
+        for (uint k = 0u; k < kCrossed; ++k) takesOf[k] = 0.0;
+        RayQuery<RAY_FLAG_CULL_OPAQUE> l;
+        l.TraceRayInline(scene, RAY_FLAG_NONE, moment, rayOf(from, way, min(last.far, 1e6)));
+        while (l.Proceed())
+            if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < last.far) {
+                const float at = l.CandidateTriangleRayT();
+                const uint draw = l.CandidateInstanceID() + l.CandidateGeometryIndex();
+                const uint take = takes(draw, l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + at * l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at);
+                if (take == 0u || take >= kTakesAll) continue;
+                uint to = count;
+                while (to > 0u && all[to - 1u].far > at) --to;
+                if (to >= kCrossed - 1u) continue;  // the last is for what blocks
+                for (uint k = min(count, kCrossed - 2u); k > to; --k) all[k] = all[k - 1u], takesOf[k] = takesOf[k - 1u];
+                all[to].what = nameOf(draw, l.CandidateInstanceIndex()), all[to].far = at, takesOf[to] = 1.0 - lets(take);
+                all[to].normal = sideMet(draw, l.CandidatePrimitiveIndex(), l.CandidateObjectToWorld3x4(), way);
+                count = min(count + 1u, kCrossed - 1u);
+            }
+        float left = 1.0;
+        for (uint k = 0u; k < count; ++k) all[k].gives = left * takesOf[k], left *= 1.0 - takesOf[k];
+        if (which < count) {
+            RayQuery<RAY_FLAG_CULL_OPAQUE> again;
+            again.TraceRayInline(scene, RAY_FLAG_NONE, moment, rayOf(from, way, min(last.far, 1e6)));
+            while (again.Proceed()) {
+                const float at = again.CandidateTriangleRayT();
+                const uint draw = again.CandidateInstanceID() + again.CandidateGeometryIndex();
+                if (again.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE || at != all[which].far || nameOf(draw, again.CandidateInstanceIndex()) != all[which].what) continue;
+                o.far = at, o.draw = draw, o.triangle = again.CandidatePrimitiveIndex(), o.corner = again.CandidateTriangleBarycentrics();
+                o.placed = again.CandidateObjectToWorld3x4(), o.instance = again.CandidateInstanceIndex(), o.fill = leaves(at, reach);
+            }
+        }
+    }
+#endif
+    if (last.far < 1e6) {
+        all[count].what = nameOf(last.draw, last.instance), all[count].far = last.far, all[count].gives = last.before;
+        all[count].normal = sideMet(last.draw, last.triangle, last.placed, way);
+        ++count;
+    }
+    o.before = 1.0;
+    return count;
+}
+
 #ifdef MET_ROWS
 struct OwnLook {
     uint first, rows;   // the first instance of its copies: one for each row, and as many again for each further place in the shutter

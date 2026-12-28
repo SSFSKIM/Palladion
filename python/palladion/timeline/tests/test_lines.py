@@ -3,7 +3,10 @@ script can make before the first play it can make after one, and `Do(x.method, .
 Each is held against the same edit made before the film, which is drawn the same from the line on."""
 
 import random
+import runpy
+import time
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -940,3 +943,24 @@ def test_a_copy_that_an_instant_keeps_has_an_outline_of_its_own():
         _redraw(copy, lambda values: tuple(other if v is t else v for v in values))
         assert any(v is t for v in mine) and all(a is b for a, b in zip(node.points, mine, strict=True))
         assert [v is other for v in copy.points] == [v is t for v in mine]
+
+
+def test_a_group_moved_at_lines_is_written_in_a_size_and_a_time_that_grow_with_its_members() -> None:
+    """Each member's step goes by the box of them all, which is written once for each line. Once for each member, the 300 of the
+    workload took 51 MB and 84 s, and 1.3 MB and 16 s where they follow a value afterwards."""
+    film = runpy.run_path(str(Path(P.__file__).parents[2] / "perf/workloads/group_lines/scene.py"))["scene"]
+    start = time.process_time()
+    sizes = [len(film(300, followed).to_wire()) for followed in (False, True)]
+    took = time.process_time() - start
+    assert sizes[0] < 1.5e6 and sizes[1] < 2.5e6 and took < 40, (sizes, took)
+
+
+def test_what_is_left_of_a_value_is_written_the_same_whatever_was_asked_before() -> None:
+    from palladion import expr as X
+    from palladion.timeline.mapped import _Sum
+
+    a, b, c = (P.ValueTracker(k).node.read("value", captured=True) for k in range(3))
+    one, two = a * b * c + X.minimum(b * a, c), c * a
+    fresh, asked = _Sum(), _Sum()
+    asked.left(two), asked.left(b * c)
+    assert X.lift(asked.left(one)) is X.lift(fresh.left(one))

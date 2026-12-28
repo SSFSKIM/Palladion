@@ -1,0 +1,21 @@
+000, B, 2, A's muzzle is overgrown and malformed; B's nose, mouth, whiskers read true
+001, B, 3, A looks rotted, holed, one eye lost; B is a convincing bear
+002, A, 1, Cleaner face, chest and mouth; B has ragged chin and cracked ear
+003, A, 2, B's chest is a cut block, coat clashes; A is coherent
+004, B, 2, A's face is ruined, one eye missing; B's face is well formed
+005, A, 2, A clean and well proportioned; B's coat is patchy, melted, lumpy
+006, B, 1, Tidier muzzle and chest, though dark seam and odd tail behind
+007, B, 3, Real soft fur against A's carved, clay-like coat
+008, B, 1, A's brow is ridged and ears chipped; B's face more natural
+009, B, 3, A's whiskers are thick grey rods covering the face
+010, A, 2, Fine whiskers, clean face and ears; B's chest and muzzle ragged
+011, B, 3, A decayed with missing eye and holes; B whole, natural fur
+012, A, 2, Even coat and sound body; B blotchy, melted, with torn legs
+013, A, 2, A's eyes are poor, but B's body is holed and decayed
+014, B, 3, A's whiskers are clumped, furry sticks across the face
+015, B, 2, Cleaner mouth, chin and chest; A has ragged bits under muzzle
+016, B, 3, A rotted and one-eyed; B has sound body and both eyes
+017, A, 2, Clean, expressive face and sound form; B's coat patchy and melted
+Most common: fur carved as solid clay-like flakes, so the animal reads as a figurine.
+Bears: blotchy, melted or holed coats, and eyes lost, sunken or buried in fur.
+Rabbits: whiskers as thick rods or clumps, ragged chins and chests, hard seams at neck and shoulder.

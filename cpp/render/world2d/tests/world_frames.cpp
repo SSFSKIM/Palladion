@@ -122,6 +122,22 @@ int check(int H, const std::string& only) {
     smear("a slanted one", marks, moved(v * .8, v * .6));
   }
   smear("a nearly level one of 20 px", marks, moved(20, .7));
+  const auto bent = [&](double dx, double sag, double turn = 0) {
+    auto m = moved(dx, 0, 1, turn);
+    m[1][5] += sag * double(px);
+    return m;
+  };
+  for (const auto& [c, what] : {std::pair{ground, "ground, "}, {marks, "marks, "}}) {
+    const std::string w = what;
+    smear(w + "a turn of 6 degrees", c, moved(0, 0, 1, .105));
+    smear(w + "a turn of 20 degrees", c, moved(0, 0, 1, .35));
+    smear(w + "a turn of 20 degrees and 90 px", c, moved(90, 0, 1, .35));
+    smear(w + "a dolly of 3%", c, moved(0, 0, 1.03));
+    smear(w + "a dolly of 20%", c, moved(0, 0, 1.2));
+    smear(w + "40 px, bent by .5", c, bent(40, .5));
+    smear(w + "40 px, bent by 2", c, bent(40, 2));
+    smear(w + "150 px, 6%, 4 degrees", c, moved(150, 40, 1.06, .07));
+  }
   smear("a zoom of 5%", ground, moved(0, 0, 1.05));
   smear("a turn of 2 degrees", ground, moved(0, 0, 1, .035));
   smear("a pan of 25 px of a layer 5 px out of focus", marks, moved(25, 4), 5);
@@ -190,6 +206,23 @@ int show(const std::string& name, int H, int frames, const std::string& dir) {
   for (int f = 0; f < frames; ++f) {
     const std::string number = std::to_string(f);
     write(s.draw(scene(f), W, H), stem + std::string(3 - std::min<std::size_t>(number.size(), 3), '0') + number + ".ppm");
+  }
+  return 0;
+}
+
+/// Frames as the pass lays them, beside every pixel by itself at many instants.
+int pairs(const std::string& name, int H, const std::string& frames, const std::string& dir) {
+  Stage s;
+  if (dir != "-") std::filesystem::create_directories(dir);
+  const int W = (H * 16 / 9 + 1) / 2 * 2;
+  const auto scene = scene_named(name, s, 8.f / float(H));
+  std::stringstream all(frames);
+  for (std::string f; std::getline(all, f, ',');) {
+    const auto a = s.draw(scene(std::stoi(f)), W, H), b = s.draw(scene(std::stoi(f)), W, H, true);
+    const Off o = apart(a, b);
+    std::printf("frame %s: mean %.3f 99.9%% %.2f most %.1f\n", f.c_str(), o.mean, o.high, o.most);
+    std::fflush(stdout);
+    if (dir != "-") write(a, dir + "/" + f + "-now.ppm"), write(b, dir + "/" + f + "-exact.ppm");
   }
   return 0;
 }
@@ -270,8 +303,9 @@ int main(int argc, char** argv) try {
   if (what == "show" && argc == 6) return show(argv[2], std::stoi(argv[3]), std::stoi(argv[4]), argv[5]);
   if (what == "edge" && argc >= 4) return edge(std::stoi(argv[2]), std::stod(argv[3]), argc > 4 ? argv[4] : "");
   if (what == "times" && argc >= 5) return times(std::stoi(argv[2]), std::stoi(argv[3]), argv[4], argc > 5 ? std::stoi(argv[5]) : 10);
+  if (what == "pairs" && argc == 6) return pairs(argv[2], std::stoi(argv[3]), argv[4], argv[5]);
   if (what == "drive" && argc == 6) return drive(argv[2], std::stoi(argv[3]), std::stoi(argv[4]), std::stoi(argv[5]));
-  std::fprintf(stderr, "usage: check [HEIGHT [ONLY]] | show SCENE HEIGHT FRAMES DIR | edge HEIGHT TILT [DIR] | times LAPS HEIGHT SCENE [FRAME] | drive SCENE HEIGHT FIRST FRAMES\n");
+  std::fprintf(stderr, "usage: check [HEIGHT [ONLY]] | show SCENE HEIGHT FRAMES DIR | edge HEIGHT TILT [DIR] | times LAPS HEIGHT SCENE [FRAME] | drive SCENE HEIGHT FIRST FRAMES | pairs SCENE HEIGHT FRAME,FRAME.. DIR|-\n");
   return 2;
 } catch (const std::exception& e) {
   std::fprintf(stderr, "%s\n", e.what());

@@ -128,6 +128,15 @@ def assets_script(root: str | os.PathLike[str]) -> Path | None:
     return script
 
 
+def made_by(root: str | os.PathLike[str]) -> str | None:
+    """Who makes the solids of the project's persons and creatures where an asset itself says nothing: the project file's
+    ``"made_by"``, one short word; ``None`` when it has none."""
+    path = Path(root) / PROJECT_FILE
+    ck = Checker(PROJECT_NOT_FOUND, str(path))
+    doc = ck.open_obj(loads(path.read_bytes(), PROJECT_NOT_FOUND, str(path)), "$")
+    return ck.string(doc["made_by"], "$.made_by") if "made_by" in doc else None
+
+
 def refuse_shadowed(ids: Iterable[str], script: Path, root: str | os.PathLike[str]) -> None:
     """``ASSET_SCOPE_CONFLICT`` when a scene has one of ``ids`` and the project's own lock has it too: neither is
     silently preferred. ``script`` is the scene's; the project's own script shares nothing with itself."""
