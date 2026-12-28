@@ -564,10 +564,10 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   EXPECT_EQ(recycled, 8u) << declined;
 }
 
-// Frame 0's refusal, and the kinds of its graph's nodes and of what each reads ("kind < kind"), by a source on a device with rays or without. `blurred`: under a shutter, where
+// Frame 0's refusal, and the kinds of its graph's nodes (in `reads` also of what each reads, "kind < kind"), by a source on a device with rays or without. `blurred`: under a shutter, where
 // one view may be enough for all of it.
 std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, gpu::DeviceClass c, bool rays,
-                                                       const std::function<void(schema::PresetT&)>& change = {}, bool blurred = false) {
+                                                       const std::function<void(schema::PresetT&)>& change = {}, bool blurred = false, std::set<std::string>* reads = nullptr) {
   p.t().root = p.frames(1);
   auto package = eval::test::build(p);
   if (!package) return {"no package", {}};
@@ -596,7 +596,7 @@ std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, g
       kinds.insert(node.kind->id);
       for (const auto& port : node.inputs)
         for (const auto& in : port)
-          if (in.from == graph::Input::From::Node) kinds.insert(node.kind->id + " < " + frame->graph->nodes()[in.node.index].kind->id);
+          if (reads && in.from == graph::Input::From::Node) reads->insert(node.kind->id + " < " + frame->graph->nodes()[in.node.index].kind->id);
     }
   return {frame->refusal, kinds};
 }
@@ -894,15 +894,18 @@ TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
   // What the scene's surfaces send on lights them as it does the rest, from one grid.
   for (const bool sends : {false, true}) {
     Leaves p(true, false, false, schema::Projection::Perspective, 0);
+    for (auto& n : p.pkg->composition->nodes) n->domain = schema::RadiometricDomain::SceneReferred;
     p.light(0, schema::LightKind::Directional);
     if (sends) {
       auto& fill = *p.pkg->composition->nodes[p.light(0, schema::LightKind::Fill)]->kind.AsLight();
       fill.automatic = true, fill.mean_color = std::make_unique<schema::Vec3>(.5, .5, .5), fill.area = 20, fill.middle = std::make_unique<schema::Vec3>(0, 0, 0), fill.reach = 3;
     }
-    const auto [refusal, nodes] = graph_of(p, cls, false, {}, true);
+    std::set<std::string> reads;
+    const auto [refusal, nodes] = graph_of(p, cls, false, {}, true, &reads);
     EXPECT_EQ(refusal, "") << sends;
     EXPECT_TRUE(nodes.contains(view3d::kCrowdLight)) << sends;
-    EXPECT_EQ(nodes.contains(std::string(view3d::kCrowdLight) + " < " + view3d::kSentGrid), sends);
+    EXPECT_EQ(nodes.contains(view3d::kSentGrid), sends);
+    EXPECT_EQ(reads.contains(std::string(view3d::kCrowdLight) + " < " + view3d::kSentGrid), sends);
   }
   // A sharp frame; an orthographic camera; opaque ones that rest, or are few.
   for (const auto& nodes : {of(true, false, false, false), of(true, false, false, true, schema::Projection::Orthographic), of(false, false, false, true, schema::Projection::Perspective, 100),
