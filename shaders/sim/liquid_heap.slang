@@ -427,7 +427,7 @@ void lqHeapMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     for (uint t = 0; t < 6; t++) was += g.s[t] * g.s[t], st[t] = G.stress[cell * 6 + t] * units, is_ += st[t] * st[t];
     for (uint a = 0; a < 3; a++) wasBy += g.push[a] * g.push[a];
     // The next step begins with this one's stress, but not with a blow's: that is gone by then, and what is left of it would throw things up.
-    const float least = 100 * G.h, keeps = min(1, (3 * sqrt(was) + least) / max(sqrt(is_), 1e-9));
+    const float least = 40 * G.h, keeps = min(1, (1.5 * sqrt(was) + least) / max(sqrt(is_), 1e-9));
     for (uint t = 0; t < 6; t++) g.s[t] = st[t] * keeps;
     // And what the wall pushes it with: that of the place in its cell whose way out is most like its own.
     float3 push = 0;
@@ -441,7 +441,7 @@ void lqHeapMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             if (a > best) best = a, push = of(s->by) * units;
         }
     }
-    push *= min(1, (3 * sqrt(wasBy) + least) / max(length(push), 1e-9));
+    push *= min(1, (1.5 * sqrt(wasBy) + least) / max(length(push), 1e-9));
     for (uint a = 0; a < 3; a++) g.push[a] = push[a];
     const float div = slope[0].x + slope[1].y + slope[2].z, full = G.moment[cell * 8] / max(G.w[cell], .1), press = -(st[0] + st[1] + st[2]) / 3;
     const float cap = min(G.cap * exp(clamp(G.hard * (1 - g.J), 0, 20)), 1e9);

@@ -54,10 +54,8 @@ constexpr std::uint32_t kAcross = 65535;
 constexpr std::uint32_t kNone = ~0u;
 // Of what keeps its shape (docs/doperpowers/specs/2026-12-28-heaps.md): steps by the time in which it falls through a cell, and cells that the fastest goes in one;
 // how often each brick is solved, and goes over its cells; how full it is when it begins to push; and the speed below which it lies still, by the same time.
-// TRY
-double tried(int i, double v) { const char* s = std::getenv("PLD_HEAP"); for (; s && i > 0; --i) { s = std::strchr(s, ','); if (s) ++s; } return s && *s && *s != ',' ? std::atof(s) : v; }
-const double kHeapStep = tried(0, .15), kHeapCfl = tried(1, 2), kClose = tried(2, .7), kLies = tried(3, .02), kCrowd = tried(7, 1.02);
-const std::uint32_t kHeapRounds = std::uint32_t(tried(4, 10)), kHeapSweeps = std::uint32_t(tried(5, 2)), kApartRounds = std::uint32_t(tried(6, 3));
+constexpr double kHeapStep = .15, kHeapCfl = 2, kClose = .7, kLies = .02, kCrowd = 1.02;
+constexpr std::uint32_t kHeapRounds = 10, kHeapSweeps = 2, kApartRounds = 3;
 constexpr double kOne = 1048576;
 
 struct Fixed : Shapes {
