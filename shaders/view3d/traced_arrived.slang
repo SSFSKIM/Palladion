@@ -85,6 +85,7 @@ void csArrived(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
 
     AskedPlace v = {};
     v.from = at + lifted(sees, f.flat, off), v.axis = f.normal, v.flat = f.flat, v.moment = g.moment, v.seed = seedOf(g.frame->seed, p.x | p.y << 16);
+    v.least = cellWidth(&eye, g.cell, f.depth);
     withLobe(v, s, lobeOf(s, LobeTableAt((uint4*)(MET_WORDS + g.frame->lobes))));
     packArrived(arrivedAt(v, g.ways), 1u + pixel, words);
     for (uint k = 0u; k < kArrivedWords; ++k) to[k] = words[k];

@@ -4,7 +4,7 @@
 //
 //   csGather  a place in each cell of n x n pixels sends its rays: some by the cosine, some along its own lobe. Each counts for both by
 //             how likely the two together were to take it, so that the matte part has the lobe's too and a bright spot in one is no dot.
-//   csJoin    and takes what those about it have found, as far as they stand for it
+//   csJoin    and takes what those about it have found, as far as they stand for it, in three passes that ask further and further off
 //
 // Of a view whose light is known at most places from elsewhere (engine.arrived_kept) the first asks the others alone, by a list, and the
 // second leaves the known ones as they are: these too lend theirs.
@@ -23,6 +23,7 @@ struct Asker {
     Start from;
     uint moment;    // of the shutter; 0: each ray has its own
     float lobed;    // how likely a ray goes along the lobe
+    float least;    // nothing counts as nearer: arrived.slang's cellWidth
 };
 // The place of a view's surface `f`, about its smooth normal.
 Asker askerOf(uint2 p, Surface f) {
@@ -39,6 +40,7 @@ Asker askerOf(uint2 p, Surface f) {
     o.moment = g.frame->moves != 0u && (words()[g.frame->moves + (thing >> 5)] >> (thing & 31u) & 1u) != 0u ? g.frame->alone : 0u;
     // A lobe that is narrower has rays of its own in the frame.
     const float mirrors = dot(o.lobe.reflected * o.lobe.bounces, float3(1)), share = mirrors / max(mirrors + dot(o.lobe.matte, float3(1)), 1e-6);
+    o.least = cellWidth(camera(), g.frame->grid, f.depth);
     o.lobed = o.s.width >= .8 * kArrivedGlossy ? clamp(share, .2, .8) : 0.0;
     return o;
 }
@@ -78,7 +80,9 @@ void bring(inout Brought o, Asker v, uint count, uint first, uint seed, uint tot
         // What a way that got out stands for: the more of them there are the less of the sky each.
         const float part = sqrt(by / (3.14159265 * float(total)));
         const float3 light = sent + skyBy(seen.picture, c.overhead.rgb, c.horizon.rgb, c.ground.rgb, to, part) * skyThrough(h);
-        o.matte += light * (cosine * by), o.ways += cosine * by, o.close += cosine * by / clamp(h.far, 1e-4, 1e9);
+        o.matte += light * (cosine * by), o.ways += cosine * by;
+        // How near things stand, a see-through layer by what it takes: the ground under the edge of a pond isn't out in the open.
+        o.close += cosine * by * (h.before / clamp(h.far, v.least, 1e9) + (1.0 - h.before) / clamp(h.layer, v.least, 1e9));
         const uint k = arrivedCell(mul(v.axes, to));
         o.way[k] += light * by, o.all[k] += by;
         if (v.lobed <= 0.0) continue;
@@ -129,8 +133,10 @@ void gatherAt(uint2 cell) {
         return;
     }
     const uint2 p = uint2(pixelIn(cell, pixel));
+    // The same numbers in every frame, though mirrors take others where a camera goes: what a mirror's rays leave is a pixel's grain, and
+    // new grain in each frame is less seen; what is left here is as wide as places share, and would flicker as a whole.
     const uint count = g.frame->first, turn = spreadBits(cell.x) | spreadBits(cell.y) << 1;
-    keepAt((uint*)g.rays, cell, nearBy(askerOf(p, surfaceAt(surfaces(), int2(p), 0u)), count, turn * count, seedOf(g.frame->set, 0x6a09u)), pixel);
+    keepAt((uint*)g.rays, cell, nearBy(askerOf(p, surfaceAt(surfaces(), int2(p), 0u)), count, turn * count, seedOf(1u, 0x6a09u)), pixel);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -155,9 +161,12 @@ void csGatherAsked(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
 void csJoin(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= places())) return;
     uint pixel;
-    const Arrived a = joinedAt(found(false), id.xy, pixel);
-    if (pixel != 0u) keepAt((uint*)g.more, id.xy, a, pixel);
-    else wordsOf((uint*)g.more, id.xy)[3] = 0u;
+    ArrivedCells of = found(false);
+    if ((g.pass & 1u) != 0u) of.found = (uint*)g.more;  // each pass reads what the one before it wrote
+    uint* to = (g.pass & 1u) != 0u ? (uint*)g.rays : (uint*)g.more;
+    const Arrived a = joinedAt(of, id.xy, pixel, uint(g.pass));
+    if (pixel != 0u) keepAt(to, id.xy, a, pixel);
+    else wordsOf(to, id.xy)[3] = 0u;
 }
 // `pass`: 1: what was asked is left as it was found.
 [shader("compute")]
@@ -178,8 +187,9 @@ void csJoinAsked(uint3 id : SV_DispatchThreadID) {
 // ---- for a view's pixels ------------------------------------------------------------------------------------------------------------
 // What each surface of a pixel has of the places about it, by its own normal and eye: two words, `matte` and `gloss` (packRadiance), of
 // the pixels' first surfaces by rows and then of the others by Surface::index. One that no place stands for, an edge's or a thin thing's,
-// sends rays of its own.
-static const uint kOwnRays = 16u;
+// takes those that nearly do; and where none does, kNotCome: it has the light that the build measured, which is a little wrong and smooth.
+// Rays of its own would be right in the mean, and a speck.
+static const float kNearly = .9;  // kArrivedApart of those: a wall never lends to one that stands square to it
 groupshared uint groupRest;
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -210,26 +220,27 @@ void csSeen(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             const float3 here = surfacePoint(camera(), int2(p), f);
             float3 matte = 0.0, gloss = 0.0;
             float sum = 0.0;
-            // Of the four cells about it, and where none of these stands for it of the ring about them.
-            for (int i = 0; i < 16; ++i) {
+            // Of the four cells about it; where none of these stands for it, of the ring about them; and then of all those that nearly do.
+            for (int i = 0; i < 32; ++i) {
                 static const int kTurn[16] = { 5, 6, 9, 10, 1, 2, 4, 7, 8, 11, 13, 14, 0, 3, 12, 15 };
-                if (i == 4 && sum > 1e-3) break;
-                const int2 q = low - 1 + int2(kTurn[i] % 4, kTurn[i] / 4);
+                if ((i == 4 && sum > 1e-3) || (i == 16 && sum > 1e-7)) break;
+                const int2 q = low - 1 + int2(kTurn[i % 16] % 4, kTurn[i % 16] / 4);
                 if (any(q < 0) || any(q >= int2(places()))) continue;
                 uint pixel;
-                const Arrived a = of.one(uint2(q), pixel);
+                Arrived a = of.one(uint2(q), pixel);
                 if (pixel == 0u) continue;
                 const int2 there = pixelIn(uint2(q), pixel);
                 const Surface other = surfaceAt(surfaces(), there, 0u);
                 const float2 part = saturate(1.0 - abs(middle - float2(q)));
-                const float by = max(part.x * part.y, 1e-3) * standsFor(a, surfacePoint(camera(), there, other) - here, f.normal, other.normal, kArrivedApart);
+                float3 apart = surfacePoint(camera(), there, other) - here;
+                if (i >= 16) a.close *= kAlong, apart += f.normal * (dot(apart, f.normal) * kStepsOut);  // as far as the join shares
+                const float by = max(part.x * part.y, 1e-3) * standsFor(a, apart, f.normal, other.normal, i < 16 ? kArrivedApart : kNearly);
                 if (by <= 0.0) continue;
                 sum += by, matte += by * matteAt(a, other.normal, s.normal), gloss += by * glossAt(a, other.normal, float4(lobe.way, lobe.sharp));
             }
-            if (sum <= 1e-4) {
-                const uint turn = spreadBits(p.x) | spreadBits(p.y) << 1;
-                const Arrived a = nearBy(askerOf(p, f), kOwnRays, turn * kOwnRays, seedOf(g.frame->set, 0xbb67u));
-                matte = matteAt(a, f.normal, s.normal), gloss = glossAt(a, f.normal, float4(lobe.way, lobe.sharp)), sum = 1.0;
+            if (sum <= 1e-7) {
+                to[into] = kNotCome;
+                continue;
             }
             to[into] = uint2(packRadiance(matte / sum), packRadiance(gloss / sum));
         }
