@@ -3,7 +3,6 @@
 // does it (regions/compose_step.slang): the look sees the light by that, and gives it back without, for the finish multiplies the whole picture.
 #pragma once
 #include "../common/palladion/looks.slang"
-#include "../tier1/half16.slang"
 static const uint DEVELOP_VIVID = 1u, DEVELOP_SOFT = 2u, DEVELOP_FILM = 3u, DEVELOP_ON_PQ = 3u;  // air.cpp's air_look; the last is added to the others
 float3 developedAs(uint by, float3 light) {
     switch (by) {
@@ -16,6 +15,7 @@ float3 developedAs(uint by, float3 light) {
     }
 }
 float3 developed(uint by, float3 light) {  // `by`: AirHead::look, with the exposure in its upper half where there is one
-    const float exposed = by >> 16u != 0u ? unpackHalf2(by >> 16u).x : 1.0;
+    // The half's bits as a float's. One under 2^-14, which is no such number, comes out larger: no light shows by either.
+    const float exposed = by >> 16u != 0u ? asfloat((by >> 16u << 13u) + 0x38000000u) : 1.0;
     return developedAs(by & 0xffffu, light * exposed) / exposed;
 }
