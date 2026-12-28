@@ -189,7 +189,7 @@ TEST(Fields, WhatDoesNotHoldTogetherIsRefusedByName) {
        }},
       {"in an unknown way", [](Package& s, U f) { s.grid_of(f).columns[0]->between = S::SamplesBetween(3); }},
       {"that is a Whole", [](Package& s, U f) { s.grid_of(f).columns[0]->between = S::SamplesBetween::Nearest; }},
-      {"a Whole that is a curve", [](Package& s, U f) { s.grid_column(f, "w", 1, four(), Kind::Whole).between = S::SamplesBetween::Curve; }},
+      {"a Whole that is a curve", [&](Package& s, U f) { s.grid_column(f, "w", 1, four(), Kind::Whole).between = S::SamplesBetween::Curve; }},
       {"a Color that is a curve", [](Package& s, U f) { s.grid_column(f, "c", 3, column_data(std::vector<float>(12)), Kind::Color).between = S::SamplesBetween::Curve; }},
       {"made by a shader, and a curve", [](Package& s, U f) { made(s, f, 2, 2)->between = S::SamplesBetween::Curve; }},
       {"no sampled Number 2 wide", [](Package& s, U f) { s.grid_of(f).flow = 0; }},
