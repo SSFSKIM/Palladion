@@ -165,6 +165,20 @@ def test_a_formula_over_samples_in_time(tmp_path):
     assert np.allclose(middle, encoded((1 + 1 + 1 / math.sqrt(2) + 1 / math.sqrt(5)) / 4 / math.pi), atol=2e-3), middle
 
 
+def test_a_formula_over_given_numbers_is_lit_as_they_say(tmp_path):
+    # A valley of three samples: folded in the middle where they are straight between, and level there where they are a curve.
+    from palladion.core.fields import Axis, SampledField
+    for between, slopes in {"straight": (.5, .5), "curve": (0, None)}.items():
+        valley = SampledField(Axis(3, -9, 9))
+        valley.constant("h", np.array([4.5, 0, 4.5]), between=between)
+        s = Surface(lambda u, v: (u, v, valley.column("h").at(u)), u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula")
+        s.base_color, s.roughness = (0.5, 0.5, 0.5), 1.0
+        _, picture, _ = draw(tmp_path, valley, s, sun(), camera(), options=("--unchecked",))
+        near, far = picture[1:3, 3:5], picture[1:3, (0, -1)]
+        assert np.allclose(near, encoded(1 / math.sqrt(1 + slopes[0] ** 2) / math.pi), atol=5e-3), (between, near)
+        assert (np.allclose(far, near, atol=2e-3) if slopes[1] else (far < near - 5e-3).all()), (between, far)
+
+
 def test_a_flip_book(tmp_path, monkeypatch):
     # Samples a tenth of a second apart, each with faces of its own: a small square that slides along x, a larger one along y, nothing.
     import palladion as P
@@ -203,6 +217,12 @@ def square(color=(1.0, 0.0, 0.0), opacity=1.0, key="square"):
     s.set_fill(color, opacity=opacity)
     s.set_stroke(width=0)
     return s
+
+
+def test_a_drawing_alone_by_all_the_light(tmp_path):
+    # Without 3D no light is there, and the word changes nothing.
+    pictures = [draw(tmp_path, square(), size=WIDE, options=o)[1] for o in ((), ("--light", "all"))]
+    assert np.array_equal(*pictures)
 
 
 def test_an_overlay(tmp_path):

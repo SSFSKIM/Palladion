@@ -2579,6 +2579,105 @@ struct Reads : ISurfaceMaterial {
   EXPECT_LT(largest(told(4, {9, 1, 0}) - Vec{3, 4, 5}), 1e-6);
 }
 
+TEST(ExactScene, ReadingsOfAGrid) {
+  using Past = Grid::Axis::Past;
+  using Way = Grid::Way;
+  using Between = Grid::Between;
+  const auto numbers = [](std::vector<double> v) -> Grid::Of { return [v = std::move(v)](std::size_t i) { return v.at(i); }; };
+  const auto read = [](const Grid& g, double x, double y = 0, int around = 0) { return GridReading(std::make_shared<const Grid>(g), around).at({x, y}); };
+  // By hand. A round top at two equal samples between steps up and down; a hold where the numbers go on; straight, and by steps.
+  Grid line{.axes = {{6, Past::Pad}}, .now = numbers({0, 0, 1, 1, 0, 0}), .way = Way::Curve};
+  EXPECT_EQ(read(line, 2.5), (std::array{1.125, 0.0, 0.0}));
+  EXPECT_EQ(read(line, 2), (std::array{1.0, 0.5, 0.0}));
+  line.now = numbers({0, 0, 1, 1, 2, 2});
+  EXPECT_EQ(read(line, 2.5), (std::array{1.0, 0.0, 0.0}));
+  line.now = numbers({0, 2, 3, 3, 3, 7});  // its ends are held: the slope of the one step there is, and beyond them none
+  EXPECT_EQ(read(line, 0), (std::array{0.0, 2.0, 0.0}));
+  EXPECT_EQ(read(line, 5), (std::array{7.0, 4.0, 0.0}));
+  EXPECT_EQ((std::array{read(line, -0.1), read(line, 5.1)}), (std::array{std::array{0.0, 0.0, 0.0}, std::array{7.0, 0.0, 0.0}}));
+  line.way = Way::Straight;
+  EXPECT_EQ(read(line, 0.25), (std::array{0.5, 2.0, 0.0}));
+  line.way = Way::Nearest;
+  EXPECT_EQ((std::array{read(line, 0.49), read(line, 0.5)}), (std::array{std::array{0.0, 0.0, 0.0}, std::array{2.0, 0.0, 0.0}}));
+
+  std::mt19937 random(5);
+  const auto any = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(random); };
+  const auto some = [&](std::size_t n) {
+    std::vector<double> v(n);
+    for (double& x : v) x = std::floor(any(-3, 4)) * (any(0, 1) < 0.7 ? 1 : 0.37);
+    return v;
+  };
+  // Its slopes are those of its numbers, on every kind of axis, between all kinds of moments, and where a period is given.
+  for (int k = 0; k < 400; ++k) {
+    const auto axis = [&](std::int64_t n) { return Grid::Axis{n, Past(k / (n == 5 ? 1 : 3) % 3), any(-2, 2), any(0, 1) < 0.5 ? any(0.3, 2) : any(-2, -0.3)}; };
+    const bool two = k % 4 != 3;
+    Grid g{.axes = {axis(5)}, .way = k % 5 ? Way::Curve : Way::Straight, .change_way = k % 7 ? Way::Curve : Way::Straight};
+    if (two) g.axes.push_back(axis(4));
+    const std::size_t places = two ? 20 : 5;
+    g.between = Between(k % 4), g.share = any(0, 1), g.seconds = 0.4;
+    g.now = numbers(some(places)), g.next = numbers(some(places)), g.from = numbers(some(2 * places)), g.to = numbers(some(2 * places));
+    const int around = k % 11 == 0 ? 5 : k % 11 == 1 ? 3 : 0;
+    const auto held = std::make_shared<const Grid>(g);
+    const GridReading of(held, around);
+    const double x = any(-6, 10), y = any(-6, 10), h = 1e-6;
+    const auto v = of.at({x, y});
+    // Where a fold or an end lies between the two places a slope is no difference; for a flow such places are moved, so there most must agree.
+    EXPECT_NEAR((of.at({x + h, y})[0] - of.at({x - h, y})[0]) / (2 * h), v[1], 1e-4 * (1 + std::abs(v[1]))) << k;
+    if (two) EXPECT_NEAR((of.at({x, y + h})[0] - of.at({x, y - h})[0]) / (2 * h), v[2], 1e-4 * (1 + std::abs(v[2]))) << k;
+    // At a sample it is the sample, and a period of all of them is an axis that begins again.
+    if (g.between == Between::Still) {
+      const int i = int(any(0, 5)), j = two ? int(any(0, 4)) : 0;
+      EXPECT_EQ(GridReading(held, 0).at({double(i), double(j)})[0], g.now(std::size_t(i + 5 * j))) << k;
+      EXPECT_EQ(GridReading(held, 0).at({double(i), double(j)})[0], GridReading(held, 5).at({double(i - 5), double(j)})[0]) << k;
+    }
+    Grid again = g;
+    again.axes[0].past = Past::Repeat;
+    EXPECT_EQ(GridReading(held, 5).at({x, y}), read(again, x, y)) << k;
+  }
+  // No axis goes first: the grid the other way round has the same numbers.
+  for (int k = 0; k < 50; ++k) {
+    const auto v = some(20);
+    std::vector<double> w(20);
+    for (std::size_t i = 0; i < 20; ++i) w[i / 5 + 4 * (i % 5)] = v[i];
+    const Grid g{.axes = {{5}, {4, Past::Reflect}}, .now = numbers(v), .way = Way::Curve}, t{.axes = {{4, Past::Reflect}, {5}}, .now = numbers(w), .way = Way::Curve};
+    const double x = any(-1, 5), y = any(-3, 8);
+    const auto a = read(g, x, y), b = read(t, y, x);
+    EXPECT_LT(std::abs(a[0] - b[0]) + std::abs(a[1] - b[2]) + std::abs(a[2] - b[1]), 1e-12) << k;
+  }
+
+  // And as a shader asks for them.
+  std::string module = shader_module();
+  if (module.find("reading<") == std::string::npos) {  // of a module before it had them
+    const auto add = [&](const std::string& after, const std::string& line) {
+      const std::size_t at = module.find(after);
+      ASSERT_NE(at, std::string::npos);
+      module.insert(module.find('\n', at) + 1, line);
+    };
+    add("public T sample(int index)", "    public float2 reading(float index) { return grid.reading<1>(float2(index, 0.0), 0).xy; }\n");
+    add("public T sample(int2 index)", "    public float3 reading(float2 index, int around = 0) { return grid.reading<2>(index, around); }\n");
+  }
+  using Type = Code::Field::Type;
+  const Code code(module, {{"r.slang", R"(import palladion.shader;
+struct Reads : ISurfaceMaterial {
+    struct Params { Field1<float> line; float k; Field2<float> sheet; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        if (p.k < 0.5) return Material.lightOnly(float3(p.line.reading(at.position.x), p.line.sample(1)));
+        return Material.lightOnly(p.sheet.reading(at.position.xy, int(at.position.z)));
+    }
+};)"}}, "Reads", {{Type::Grid, "line", 1, 1, 1}, {Type::Float, "k", 1, 1}, {Type::Grid, "sheet", 1, 1, 2}});
+  line.way = Way::Curve;
+  const Grid sheet{.axes = {{5, Past::Pad, 3, 7}, {4, Past::Pad, 1, -1}}, .now = numbers(some(20)), .way = Way::Curve};
+  const std::vector<std::shared_ptr<const Grid>> grids = {std::make_shared<const Grid>(line), std::make_shared<const Grid>(sheet)};
+  const auto told = [&](double k, const Vec& place) { return code.with({{k}, {}, {}, grids})->at({.at = place}).light; };
+  const auto one = read(line, 0.625);
+  EXPECT_LT(largest(told(0, {0.625, 0, 0}) - Vec{one[0], one[1], 2}), 1e-6);
+  for (const int around : {0, 5, 4}) {
+    const auto v = read(sheet, 4.375, 1.25, around);
+    EXPECT_LT(largest(told(1, {4.375, 1.25, double(around)}) - Vec{v[0], v[1], v[2]}), 1e-5) << around;
+  }
+}
+
 TEST(ExactScene, TheAirWithAllTheLight) {
   // In a closed room whose walls glow by e and send c of what they get on, all is e / (1 - c); a mist of just that colour, thick or
   // thin, in a ball or everywhere, takes as much on every way as it gives.

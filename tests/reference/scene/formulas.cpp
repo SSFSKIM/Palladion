@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <optional>
 #include <random>
@@ -210,20 +212,24 @@ struct Means {
   }
 };
 
-/// A field of the slopes that `field`'s samples have along each axis, in the axes' units: of its column `of.column` those of component
-/// `component`, `weighed`: times the alpha. Its column 0 is as wide as there are axes, and is mixed as the numbers are, but that no
-/// flow carries it.
-std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, std::uint32_t column, std::uint32_t component, bool weighed) {
+/// Of each axis of a field, how many places of it a turn has: an axis that runs back at its ends is one that starts again after there and back.
+std::array<std::size_t, 3> turns(const eval::GridField& field) {
+  std::array<std::size_t, 3> count{1, 1, 1};
+  for (std::uint32_t a = 0; a < field.axes(); ++a) {
+    const auto& own = field.axis(a);
+    count[a] = own.past == schema::Spread::Reflect && own.count > 1 ? 2 * (own.count - 1) : own.count;
+  }
+  return count;
+}
+
+/// A field on the places of `field`, those of `turns`, with `wide` numbers at each, four to a column: what `make` makes of a column's sample
+/// k, the first axis' places the fastest. It is mixed over time as `column` is, along its rate too, but that no flow carries it.
+std::shared_ptr<const eval::GridField> made_of(const eval::GridField& field, std::uint32_t column, std::uint32_t wide, const std::function<std::vector<double>(std::uint32_t of, std::uint32_t k)>& make) {
   const std::uint32_t axes = field.axes(), rate = field.rate(column);
   const eval::RowTable& rows = field.rows();
-  // An axis that runs back at its ends is one that starts again after there and back, where on the way back the slopes are turned round.
-  std::array<std::size_t, 3> had{1, 1, 1}, count{1, 1, 1};
-  for (std::uint32_t a = 0; a < axes; ++a) {
-    const auto& own = field.axis(a);
-    had[a] = own.count, count[a] = own.past == schema::Spread::Reflect && own.count > 1 ? 2 * (own.count - 1) : own.count;
-  }
-  const std::size_t places = count[0] * count[1] * count[2], samples = rows.sampled(column) ? rows.samples() : 1;
-  if (places * samples * axes > std::size_t(1) << 27) throw Refused("a surface lit by the slopes of samples on a grid of more than 134 million numbers");
+  const auto count = turns(field);
+  const std::size_t samples = rows.sampled(column) ? rows.samples() : 1;
+  if (count[0] * count[1] * count[2] * samples * wide > std::size_t(1) << 27) throw Refused("a surface lit by the slopes of samples on a grid of more than 134 million numbers");
   struct Held {
     std::vector<flatbuffers::DetachedBuffer> data;
     flatbuffers::DetachedBuffer field;
@@ -238,15 +244,62 @@ std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, s
     held->data.push_back(b.Release());
     return std::uint32_t(held->data.size() - 1);
   };
-  const auto slopes = [&](std::uint32_t of, std::uint32_t k) {
-    const auto numbers = rows.sample(of, k);
+  schema::SampledFieldT f;
+  for (std::uint32_t a = 0; a < axes; ++a) {
+    auto& to = *f.axes.emplace_back(std::make_unique<schema::FieldAxisT>());
+    to.count = std::uint32_t(count[a]), to.past = field.axis(a).past == schema::Spread::Pad ? schema::Spread::Pad : schema::Spread::Repeat, to.first = field.axis(a).first, to.step = field.axis(a).step;
+  }
+  const std::uint32_t columns = (wide + 3) / 4;
+  const bool sampled = rows.sampled(column);
+  const auto parts = [&](std::uint32_t of, std::uint32_t k, std::vector<schema::ResourceRef>& to) {
+    const std::vector<double> all = make(of, k);
+    for (std::uint32_t c = 0; c < columns; ++c) {
+      std::vector<double> own;
+      for (std::size_t p = 0; p < all.size(); p += wide)
+        for (std::uint32_t j = 4 * c; j < std::min(4 * c + 4, wide); ++j) own.push_back(all[p + j]);
+      to.push_back(schema::ResourceRef(keep(std::move(own))));
+    }
+  };
+  for (std::uint32_t c = 0; c < columns * (sampled && rate != kNone ? 2 : 1); ++c) {
+    auto& to = *f.columns.emplace_back(std::make_unique<schema::ColumnT>());
+    to.name = "made" + std::to_string(c), to.kind = schema::ColumnKind::Number, to.width = std::uint8_t(std::min(wide - 4 * (c % columns), 4u));
+    to.source = sampled ? schema::ColumnSource::Sampled : schema::ColumnSource::Constant;
+    if (sampled && rate != kNone && c < columns) to.rate = columns + c;
+  }
+  if (sampled) {
+    f.sample_step = std::llround(rows.seconds() * double(eval::kFlicksPerSecond));
+    for (std::uint32_t k = 0; k < samples; ++k) {
+      auto& s = *f.samples.emplace_back(std::make_unique<schema::TableSamplesT>());
+      parts(column, k, s.values);
+      if (rate != kNone) parts(rate, k, s.values);
+    }
+  } else {
+    std::vector<schema::ResourceRef> data;
+    parts(column, 0, data);
+    for (std::uint32_t c = 0; c < columns; ++c) f.columns[c]->data = std::make_unique<schema::ResourceRef>(data[c]);
+  }
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(schema::SampledField::Pack(b, &f));
+  held->field = b.Release();
+  const auto bytes = [&d = held->data](std::uint32_t i) { return std::span<const std::uint8_t>(d[i].data(), d[i].size()); };
+  held->grid.emplace(*flatbuffers::GetRoot<schema::SampledField>(held->field.data()), eval::PackageResources{.bytes = bytes, .count = std::uint32_t(held->data.size())});
+  return {held, &*held->grid};
+}
+
+/// A field of the slopes that `field`'s samples have along each axis, in the axes' units: of its column `of.column` those of component
+/// `component`, `weighed`: times the alpha. Its column 0 is as wide as there are axes, and is mixed as the numbers are, but that no
+/// flow carries it.
+std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, std::uint32_t column, std::uint32_t component, bool weighed) {
+  const std::uint32_t axes = field.axes();
+  const auto count = turns(field);
+  return made_of(field, column, axes, [&](std::uint32_t of, std::uint32_t k) {
+    const auto numbers = field.rows().sample(of, k);
     const std::size_t wide = field.width(of);
-    std::vector<double> out(places * axes);
-    const auto at = [&](std::array<double, 3> i) {
-      std::array<std::size_t, 3> k{};
-      for (std::uint32_t a = 0; a < axes; ++a) k[a] = field.axis(a).within(i[a]);
-      const std::size_t first = (k[0] + had[0] * (k[1] + had[1] * k[2])) * wide;
-      return double(numbers[first + component]) * (weighed ? double(numbers[first + 3]) : 1);
+    std::vector<double> out(count[0] * count[1] * count[2] * axes);
+    const auto at = [&](const std::array<double, 3>& i) {
+      std::size_t place = 0, size = 1;
+      for (std::uint32_t a = 0; a < axes; ++a) place += size * field.axis(a).within(i[a]), size *= field.axis(a).count;
+      return double(numbers[place * wide + component]) * (weighed ? double(numbers[place * wide + 3]) : 1);
     };
     std::array<std::size_t, 3> i{};
     for (i[2] = 0; i[2] < count[2]; ++i[2])
@@ -261,35 +314,78 @@ std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, s
             out[(i[0] + count[0] * (i[1] + count[1] * i[2])) * axes + a] = (at(high) - at(low)) / (apart * own.step);
           }
     return out;
-  };
-  schema::SampledFieldT f;
-  for (std::uint32_t a = 0; a < axes; ++a) {
-    auto& to = *f.axes.emplace_back(std::make_unique<schema::FieldAxisT>());
-    to.count = std::uint32_t(count[a]), to.past = field.axis(a).past == schema::Spread::Pad ? schema::Spread::Pad : schema::Spread::Repeat, to.first = field.axis(a).first, to.step = field.axis(a).step;
-  }
-  const auto add = [&](const char* name) -> schema::ColumnT& {
-    auto& c = *f.columns.emplace_back(std::make_unique<schema::ColumnT>());
-    c.name = name, c.kind = schema::ColumnKind::Number, c.width = std::uint8_t(axes);
-    return c;
-  };
-  auto& slope = add("slope");
-  if (!rows.sampled(column)) slope.source = schema::ColumnSource::Constant, slope.data = std::make_unique<schema::ResourceRef>(keep(slopes(column, 0)));
-  else {
-    slope.source = schema::ColumnSource::Sampled;
-    if (rate != kNone) slope.rate = 1, add("rate").source = schema::ColumnSource::Sampled;
-    f.sample_step = std::llround(rows.seconds() * double(eval::kFlicksPerSecond));
-    for (std::uint32_t k = 0; k < samples; ++k) {
-      auto& s = *f.samples.emplace_back(std::make_unique<schema::TableSamplesT>());
-      s.values.push_back(schema::ResourceRef(keep(slopes(column, k))));
-      if (rate != kNone) s.values.push_back(schema::ResourceRef(keep(slopes(rate, k))));
+  });
+}
+
+/// The slope of a curve at a sample, for each step, by the two steps before it and the two after it, the nearer first; one past a held end is
+/// not finite (the light page, "What a grid or a table is between its samples").
+double curve_slope(std::array<double, 2> before, std::array<double, 2> after) {
+  const bool left = std::isfinite(before[0]), right = std::isfinite(after[0]);
+  if (!left && !right) return 0;
+  const auto bound = [](const std::array<double, 2>& own, double other) { return (own[1] < 0 && other > 0 && std::isfinite(own[1])) || (own[1] > 0 && other < 0 && std::isfinite(own[1])) ? std::max(std::fabs(own[0]), std::fabs(own[1])) : std::fabs(own[0]); };
+  if (!left) return after[0];  // the bound of its own side never holds it
+  if (!right) return before[0];
+  const double most = 3 * std::min(bound(before, after[0]), bound(after, before[0]));
+  return std::clamp((before[0] + after[0]) / 2, -most, most);
+}
+
+}  // namespace
+
+std::vector<double> curve_numbers(const std::vector<double>& values, std::span<const eval::GridField::Axis> axes) {
+  const std::size_t places = values.size(), many = std::size_t(1) << axes.size();
+  constexpr double none = std::numeric_limits<double>::quiet_NaN();
+  const auto along = [&](const std::vector<double>& of, std::size_t axis) {
+    std::vector<double> out(places);
+    std::size_t next = 1;
+    for (std::size_t a = 0; a < axis; ++a) next *= axes[a].count;
+    const auto& own = axes[axis];
+    for (std::size_t p = 0; p < places; ++p) {
+      const std::int64_t i = std::int64_t(p / next % own.count);
+      const auto at = [&](std::int64_t k) { return own.past == schema::Spread::Pad && (k < 0 || k >= std::int64_t(own.count)) ? none : of[p + own.within(double(k)) * next - std::size_t(i) * next]; };
+      out[p] = curve_slope({at(i) - at(i - 1), at(i - 1) - at(i - 2)}, {at(i + 1) - at(i), at(i + 2) - at(i + 1)});
     }
-  }
-  flatbuffers::FlatBufferBuilder b;
-  b.Finish(schema::SampledField::Pack(b, &f));
-  held->field = b.Release();
-  const auto bytes = [&d = held->data](std::uint32_t i) { return std::span<const std::uint8_t>(d[i].data(), d[i].size()); };
-  held->grid.emplace(*flatbuffers::GetRoot<schema::SampledField>(held->field.data()), eval::PackageResources{.bytes = bytes, .count = std::uint32_t(held->data.size())});
-  return {held, &*held->grid};
+    return out;
+  };
+  std::vector<double> out(places * many);
+  std::vector<double> orders(many);
+  const std::function<void(const std::vector<double>&, std::size_t)> add = [&](const std::vector<double>& of, std::size_t set) {
+    ++orders[set];
+    for (std::size_t p = 0; p < places; ++p) out[p * many + set] += of[p];
+    for (std::size_t a = 0; a < axes.size(); ++a)
+      if (!(set >> a & 1)) add(along(of, a), set | std::size_t(1) << a);
+  };
+  add(values, 0);
+  for (std::size_t k = 0; k < out.size(); ++k) out[k] /= orders[k % many];
+  return out;
+}
+
+namespace {
+/// `curve_numbers` of a component of a field's column, as a field of its own.
+std::shared_ptr<const eval::GridField> curve_field(const eval::GridField& field, std::uint32_t column, std::uint32_t component) {
+  std::vector<eval::GridField::Axis> axes;
+  for (std::uint32_t a = 0; a < field.axes(); ++a) axes.push_back(field.axis(a));
+  const auto count = turns(field);
+  const std::size_t many = std::size_t(1) << axes.size();
+  return made_of(field, column, std::uint32_t(many), [&](std::uint32_t of, std::uint32_t k) {
+    const auto numbers = field.rows().sample(of, k);
+    const std::size_t wide = field.width(of);
+    std::size_t places = 1;
+    for (const auto& axis : axes) places *= axis.count;
+    std::vector<double> values(places);
+    for (std::size_t p = 0; p < values.size(); ++p) values[p] = double(numbers[p * wide + component]);
+    const std::vector<double> own = curve_numbers(values, axes);
+    std::vector<double> out(count[0] * count[1] * count[2] * many);
+    for (std::size_t p = 0; p < out.size() / many; ++p) {
+      std::size_t place = 0, size = 1, rest = p, back = 0;  // on the way back the slopes along an axis are turned round
+      for (std::size_t a = 0; a < axes.size(); ++a) {
+        const std::size_t i = rest % count[a];
+        rest /= count[a], back |= std::size_t(i >= axes[a].count) << a;
+        place += size * axes[a].within(double(i)), size *= axes[a].count;
+      }
+      for (std::size_t set = 0; set < many; ++set) out[p * many + set] = own[place * many + set] * (std::popcount(set & back) % 2 ? -1 : 1);
+    }
+    return out;
+  });
 }
 
 /// Readings of samples as formulas over their numbers at whole places.
@@ -299,28 +395,35 @@ struct Curves {
   std::uint32_t next_field, next_table;
   Pen pen{graph};
   std::map<std::tuple<const eval::GridField*, std::uint32_t, std::uint32_t>, std::uint32_t> fields{};
-  std::map<const eval::SampledTable*, std::uint32_t> tables{};
+  std::map<std::pair<const eval::SampledTable*, bool>, std::uint32_t> tables{};  // and whether with slopes
+  std::map<std::tuple<const eval::GridField*, std::uint32_t, std::uint32_t>, std::shared_ptr<const eval::GridField>> patches{};
+  std::set<std::pair<const eval::GridField*, std::uint32_t>> whole{};  // the columns that miss no number
 
   std::uint32_t least(std::uint32_t a, std::uint32_t b) { return pen.op(Op::Min, a, b); }
-  std::uint32_t most(std::uint32_t a, std::uint32_t b) { return pen.op(Op::Max, a, b); }
 
-  /// The curve at `q`, counted in steps from sample 0, through what `at` gives at whole places. With `count` it is held at its two ends.
-  std::uint32_t curve(std::uint32_t q, std::optional<double> count, const std::function<std::uint32_t(std::uint32_t)>& at) {
-    if (count == 1) return at(pen.number(0));
+  /// The curve at `q`, counted in steps from sample 0, by what `at` gives at whole places: the samples, and their slopes for each step. With
+  /// `count` it is held at its two ends.
+  std::uint32_t curve(std::uint32_t q, std::optional<double> count, const std::function<std::uint32_t(std::uint32_t, bool slope)>& at) {
+    if (count == 1) return at(pen.number(0), false);
     if (count) q = pen.held(q, 0, *count - 1);
     std::uint32_t k = pen.op(Op::Floor, q);
     if (count) k = least(k, pen.number(*count - 2));
     const std::uint32_t one = pen.number(1), f = pen.sub(q, k), after = pen.add(k, one);
-    std::uint32_t before = pen.sub(k, one), beyond = pen.add(after, one);
-    if (count) before = most(before, pen.number(0)), beyond = least(beyond, pen.number(*count - 1));
-    const std::uint32_t a = at(k), b = at(after), first = at(before), last = at(beyond);
-    const std::uint32_t half = pen.number(.5);  // samples two apart, but at a held end
-    const std::uint32_t m = pen.mul(pen.sub(b, first), count ? pen.op(Op::Div, one, pen.sub(after, before)) : half);
-    const std::uint32_t n = pen.mul(pen.sub(last, a), count ? pen.op(Op::Div, one, pen.sub(beyond, k)) : half);
-    // By the slopes at both ends: what the straight line lacks is f (1 - f) ((m - d) (1 - f) - (n - d) f).
+    const std::uint32_t a = at(k, false), b = at(after, false), m = at(k, true), n = at(after, true);
+    // What the straight line lacks is f (1 - f) ((m - d) (1 - f) - (n - d) f).
     const std::uint32_t left = pen.sub(one, f), d = pen.sub(b, a);
     const std::uint32_t bends = pen.sub(pen.mul(pen.sub(m, d), left), pen.mul(pen.sub(n, d), f));
     return pen.add(pen.add(a, pen.mul(f, d)), pen.mul(pen.mul(f, left), bends));
+  }
+
+  /// The straight line at `q` between the two samples about it, as `curve`.
+  std::uint32_t line(std::uint32_t q, std::optional<double> count, const std::function<std::uint32_t(std::uint32_t)>& at) {
+    if (count == 1) return at(pen.number(0));
+    if (count) q = pen.held(q, 0, *count - 1);
+    std::uint32_t k = pen.op(Op::Floor, q);
+    if (count) k = least(k, pen.number(*count - 2));
+    const std::uint32_t a = at(k), b = at(pen.add(k, pen.number(1)));
+    return pen.add(a, pen.mul(pen.sub(q, k), pen.sub(b, a)));
   }
 
   std::uint32_t entry(const eval::FieldReading& of, std::uint32_t column, std::uint32_t component) {
@@ -332,34 +435,53 @@ struct Curves {
     place.push_back(when);
     return pen.put({.op = Op::Field, .index = entry(of, column, component), .args = std::move(place)});
   }
-  /// Along the axes from the first to the last.
-  std::uint32_t curved(const eval::FieldReading& of, std::uint32_t column, std::uint32_t component, const std::vector<std::uint32_t>& place, std::uint32_t when) {
+  /// Along the axes from the first to the last, by curves or by straight lines.
+  std::uint32_t written(const eval::FieldReading& of, std::uint32_t column, std::uint32_t component, const std::vector<std::uint32_t>& place, std::uint32_t when, bool curves) {
     const eval::GridField& field = *of.field;
+    if (whole.insert({&field, column}).second) {
+      std::size_t many = field.width(column);
+      for (std::uint32_t a = 0; a < field.axes(); ++a) many *= field.axis(a).count;
+      for (std::uint32_t k = 0; k < (field.rows().sampled(column) ? field.rows().samples() : 1); ++k) {
+        const auto numbers = field.rows().sample(column, k);
+        for (std::size_t i = 0; i < many; ++i)
+          if (!std::isfinite(double(numbers[i]))) throw Refused("a formula over numbers on a grid of which some are missing (not finite)");
+      }
+    }
+    std::shared_ptr<const eval::GridField> read = of.field;
+    if (curves) {
+      const auto [at, fresh] = patches.try_emplace({&field, column, component});
+      if (fresh) at->second = curve_field(field, column, component);
+      read = at->second;
+    }
     std::vector<std::uint32_t> at(field.axes());
-    const std::function<std::uint32_t(std::uint32_t)> from = [&](std::uint32_t axes) {  // over the first `axes`, the others at whole places
+    // Over the first `axes`, the others at whole places; of `slopes`, the slopes along those others.
+    const std::function<std::uint32_t(std::uint32_t, std::uint32_t)> from = [&](std::uint32_t axes, std::uint32_t slopes) {
       if (!axes) {
-        const std::uint32_t read = plain(of, column, component, at, when);
-        own.resize(graph.nodes.size()), own[read] = 1;
-        return read;
+        const std::uint32_t node = plain({read, 0, 0}, curves ? slopes / 4 : column, curves ? slopes % 4 : component, at, when);
+        own.resize(graph.nodes.size()), own[node] = 1;
+        return node;
       }
       const auto& axis = field.axis(axes - 1);
       const std::uint32_t first = pen.number(axis.first), step = pen.number(axis.step);
       const std::uint32_t q = pen.op(Op::Div, pen.sub(place[axes - 1], first), step);
-      return curve(q, axis.past == schema::Spread::Pad ? std::optional<double>(axis.count) : std::nullopt, [&](std::uint32_t k) {
+      const auto there = [&](std::uint32_t k, bool slope) {
         at[axes - 1] = pen.add(first, pen.mul(k, step));
-        return from(axes - 1);
-      });
+        return from(axes - 1, slopes | std::uint32_t(slope) << (axes - 1));
+      };
+      const std::optional<double> held = axis.past == schema::Spread::Pad ? std::optional<double>(axis.count) : std::nullopt;
+      return curves ? curve(q, held, there) : line(q, held, [&](std::uint32_t k) { return there(k, false); });
     };
-    return from(field.axes());
+    return from(field.axes(), 0);
   }
 
-  std::uint32_t of(const eval::FieldReading& reading, const eval::ExprNode& n, const std::function<schema::SamplesBetween(std::uint32_t)>& between) {
+  std::uint32_t of(const eval::FieldReading& reading, const eval::ExprNode& n, const std::function<std::optional<schema::SamplesBetween>(std::uint32_t)>& between) {
     const eval::GridField& field = *reading.field;
     const std::uint32_t axes = field.axes(), column = reading.column, component = reading.component;
     const std::vector<std::uint32_t> place(n.args.begin(), n.args.begin() + axes);
     const std::uint32_t seconds = n.args[axes];
     const auto at = [&](std::uint32_t which, std::uint32_t j, const std::vector<std::uint32_t>& where, std::uint32_t when) {
-      return between(which) == schema::SamplesBetween::Curve ? curved(reading, which, j, where, when) : plain(reading, which, j, where, when);
+      const bool curves = between(which) == schema::SamplesBetween::Curve;
+      return curves || field.kind(which) == schema::ColumnKind::Number ? written(reading, which, j, where, when, curves) : plain(reading, which, j, where, when);
     };
     const bool moves = field.moves(column) && field.rows().samples() > 1;
     const std::uint32_t rate = field.rate(column), flow = moves ? field.flow() : kNone;
@@ -388,12 +510,28 @@ struct Curves {
 
   std::uint32_t of(const eval::SampledTable& t, const eval::ExprNode& n, schema::SamplesBetween between) {
     const double last = t.count() - 1.;
-    const auto [entry, fresh] = tables.try_emplace(&t, next_table);
-    if (fresh) graph.tables[next_table++] = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = last, .dims = t.dims, .values = t.values});
-    const auto at = [&](std::uint32_t k) { return pen.put({.op = Op::Sampled, .a = k, .index = n.index, .resource = entry->second}); };
+    // Its numbers at whole places; of a curve each component's slope after it.
+    const bool curves = between == schema::SamplesBetween::Curve;
+    const auto [entry, fresh] = tables.try_emplace({&t, curves}, next_table);
+    if (fresh) {
+      eval::SampledTable own{.domain_min = 0, .domain_max = last, .dims = t.dims, .values = t.values};
+      if (curves) {
+        const std::array axis{eval::GridField::Axis{std::uint32_t(t.count()), schema::Spread::Pad, 0, 1}};
+        own.dims = 2 * t.dims, own.values.assign(2 * t.values.size(), 0);
+        for (std::size_t c = 0; c < t.dims; ++c) {
+          std::vector<double> values(t.count());
+          for (std::size_t k = 0; k < values.size(); ++k) values[k] = t.values[k * t.dims + c];
+          const auto numbers = curve_numbers(values, axis);
+          for (std::size_t k = 0; k < values.size(); ++k) own.values[k * own.dims + 2 * c] = numbers[2 * k], own.values[k * own.dims + 2 * c + 1] = numbers[2 * k + 1];
+        }
+      }
+      graph.tables[next_table++] = std::make_shared<eval::SampledTable>(std::move(own));
+    }
+    const auto at = [&](std::uint32_t k, bool slope) { return pen.put({.op = Op::Sampled, .a = k, .index = curves ? 2 * n.index + slope : n.index, .resource = entry->second}); };
+    const auto sample = [&](std::uint32_t k) { return at(k, false); };
     const std::uint32_t q = pen.held(pen.mul(pen.op(Op::Div, pen.sub(n.a, pen.number(t.domain_min)), pen.number(t.domain_max - t.domain_min)), pen.number(last)), 0, last);
-    if (between == schema::SamplesBetween::Nearest) return at(least(pen.op(Op::Floor, pen.add(q, pen.number(.5))), pen.number(last)));
-    return curve(q, last + 1, at);
+    if (between == schema::SamplesBetween::Nearest) return sample(least(pen.op(Op::Floor, pen.add(q, pen.number(.5))), pen.number(last)));
+    return curves ? curve(q, last + 1, at) : line(q, last + 1, sample);
   }
 };
 
@@ -406,17 +544,18 @@ WrittenOut::WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> w
   for (std::size_t i = from.nodes.size(); i-- > 0;)
     if (reached[i])
       for (const std::uint32_t o : from.nodes[i].operands()) reached[o] = 1;
-  const auto curved = [&](const eval::ExprNode& n) {
-    if (n.op == Op::Sampled) return says.of_table(n.resource) != Between::Straight;
+  const auto to_write = [&](const eval::ExprNode& n) {
+    if (n.op == Op::Sampled) return says.of_table(n.resource).has_value();
     if (n.op != Op::Field) return false;
     const eval::FieldReading& reading = *from.fields.at(n.index);
     const auto of = [&](std::uint32_t column) { return column != kNone && says.of_field(n.index, column) == Between::Curve; };
     const bool is = of(reading.column) || (reading.field->moves(reading.column) && (of(reading.field->flow()) || of(reading.field->rate(reading.column))));
-    if (is && n.args.size() > reading.field->axes() + 1) throw Refused("a formula that asks the mean over a width of samples that are a curve");
-    return is;
+    const bool mean = n.args.size() > reading.field->axes() + 1;
+    if (is && mean) throw Refused("a formula that asks the mean over a width of samples that are a curve");
+    return is || (!mean && reading.field->kind(reading.column) == schema::ColumnKind::Number && says.of_field(n.index, reading.column) == Between::Straight);
   };
   bool any = false;
-  for (std::uint32_t i = 0; i < from.nodes.size(); ++i) any |= reached[i] && curved(from.nodes[i]);
+  for (std::uint32_t i = 0; i < from.nodes.size(); ++i) any |= reached[i] && to_write(from.nodes[i]);
   if (!any) return;
   graph.tables = from.tables, graph.scales = from.scales, graph.contents = from.contents, graph.fields = from.fields;
   Curves curves{graph, own, from.fields.empty() ? 0 : from.fields.rbegin()->first + 1, from.tables.empty() ? 0 : from.tables.rbegin()->first + 1};
@@ -427,10 +566,10 @@ WrittenOut::WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> w
     for (std::uint32_t* o : {&n.a, &n.b, &n.c})
       if (*o != kNone) *o = to[*o];
     for (std::uint32_t& o : n.args) o = to[o];
-    if (!curved(from.nodes[i])) {
+    if (!to_write(from.nodes[i])) {
       to[i] = std::uint32_t(graph.nodes.size());
       graph.nodes.push_back(std::move(n));
-    } else if (n.op == Op::Sampled) to[i] = curves.of(*from.tables.at(n.resource), n, says.of_table(n.resource));
+    } else if (n.op == Op::Sampled) to[i] = curves.of(*from.tables.at(n.resource), n, *says.of_table(n.resource));
     else to[i] = curves.of(*from.fields.at(n.index), n, [&](std::uint32_t column) { return says.of_field(n.index, column); });
   }
   own.resize(graph.nodes.size());
@@ -529,7 +668,7 @@ std::string read_otherwise(const eval::Graph& graph, const SaysBetween& says) {
     const eval::GridField& field = *reading->field;
     if (field.made(reading->column) || !asked.insert({&field, reading->column, reading->component}).second) continue;
     for (const std::uint32_t c : {reading->column, field.flow(), field.rate(reading->column)})
-      if (c != kNone) kinds.insert(says.of_field(entry, c));
+      if (c != kNone && says.of_field(entry, c)) kinds.insert(*says.of_field(entry, c));
     std::vector<std::vector<double>> places(40);
     for (auto& p : places) {
       for (std::uint32_t a = 0; a < field.axes(); ++a) p.push_back(field.axis(a).first + field.axis(a).step * any(-1.5, field.axis(a).count + .5));
@@ -538,7 +677,7 @@ std::string read_otherwise(const eval::Graph& graph, const SaysBetween& says) {
     if (field_differs(entry, reading, says, places)) return "column " + std::to_string(reading->column) + " of numbers on a grid";
   }
   for (const auto& [resource, table] : graph.tables) {
-    kinds.insert(says.of_table(resource));
+    if (const auto between = says.of_table(resource)) kinds.insert(*between);
     std::vector<std::vector<double>> places(40);
     for (auto& p : places) p = {table->domain_min + (table->domain_max - table->domain_min) * any(-.1, 1.1)};
     for (std::uint32_t c = 0; c < table->dims; ++c)

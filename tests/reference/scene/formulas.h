@@ -2,18 +2,20 @@
 // Numbers on a grid that a shader makes: the evaluator bounds such numbers and knows none of them. Here they are made
 // for one instant, and a formula's graph then reads them as numbers that were given; where it asks the mean over a width about a
 // place, that is the exact one of what lies between the grid's places, by running sums.
-// What samples are between two of them, where a package says that they are a curve or steps: written out from their numbers at whole places.
-// Samples along the surface that are mixed straight, a table's or a grid's: they stand for a smooth thing, and the surface is lit by another slope of them.
+// What given numbers are between two of their samples, where a package says a curve, straight or steps: written out from them at whole places.
+// What a shader makes on a grid, and colours and light there: mixed straight, but they stand for a smooth thing, and the surface is lit by another slope of them.
 #pragma once
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/fields.h"
 
 namespace palladion::reference::scene {
 
@@ -36,15 +38,21 @@ struct GridsMade {
 /// alpha is by it.
 std::uint32_t put_mean(eval::Graph& graph, std::uint32_t& next, const eval::FieldReading& reading, std::span<const std::uint32_t> place, std::uint32_t width);
 
+/// What the patches of a curve go by, of numbers on places along `axes`, the first the fastest: at every place 2^axes, bit a of whose
+/// index says that it is a slope along axis a, for each step: the number, its slopes, and the mixed ones, the mean over every order of the axes.
+std::vector<double> curve_numbers(const std::vector<double>& values, std::span<const eval::GridField::Axis> axes);
+
 /// What a package says of the samples that a graph reads (common.fbs SamplesBetween): of column `column` of the field that the entry
-/// `entry` of `Graph::fields` reads, and of the table `resource`. Of a table of this renderer's own, straight.
+/// `entry` of `Graph::fields` reads, and of the table `resource`. Nothing of what a shader made and of this renderer's own tables.
 struct SaysBetween {
-  std::function<schema::SamplesBetween(std::uint32_t entry, std::uint32_t column)> of_field;
-  std::function<schema::SamplesBetween(std::uint32_t resource)> of_table;
+  std::function<std::optional<schema::SamplesBetween>(std::uint32_t entry, std::uint32_t column)> of_field;
+  std::function<std::optional<schema::SamplesBetween>(std::uint32_t resource)> of_table;
 };
 
-/// The part of a graph that `outputs` reach, with every reading of samples that are a curve or steps, or that a flow carries which is a
-/// curve, as a formula over their numbers at whole places alone. So it goes by the page and not by how eval reads such samples.
+/// The part of a graph that `outputs` reach, with every reading of a table or of numbers on a grid that the package says something of,
+/// and of what a flow carries which is a curve, as a formula over the numbers at whole places alone. So values and slopes go by the
+/// page and not by how eval reads such samples: straight ones are folded where they meet, and lit so. Colours and light on a grid stay
+/// eval's to read where they are straight (Smoothed), and so does a mean over a width.
 struct WrittenOut {
   eval::Graph graph;
   std::vector<eval::NodeFacts> facts;
@@ -66,8 +74,9 @@ TakesOf takes_of(const eval::Graph& graph, std::span<const std::uint32_t> output
 std::string read_otherwise(const eval::Graph& graph, const SaysBetween& says);
 
 /// The graph whose slopes give the normal that a surface is lit by (the light page, "A formula that reads samples along the surface"):
-/// the same values, but where one that depends on the surface's place reads a column on a grid that is mixed straight between its places,
-/// its slope is mixed between the samples' own. (A table that is straight is folded at its samples.) A sample's own slope along an axis is the difference of its two
+/// the same values, but where one that depends on the surface's place reads a column on a grid that is mixed between its places, its slope
+/// is mixed between the samples' own. Given numbers are none of these any more once they are written out (WrittenOut). A sample's own
+/// slope along an axis is the difference of its two
 /// neighbours by the reading's rule for its ends over how far apart they are; past an end that is held it is 0. Between two samples of
 /// time the slopes are mixed as the values are, along a rate too; what a flow carries has those of the place that it comes from, by the
 /// chain rule through its way, the flow's own slopes mixed as any reading's.

@@ -14,10 +14,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <mutex>
 #include <regex>
 #include <sstream>
 #include <thread>
 
+#include "formulas.h"
 #include "palladion/reference/picture.h"
 #include "world.h"
 
@@ -99,15 +102,17 @@ Arriving arriving(ArrivingWords* w) {
 }
 )";
 constexpr const char* kGiven = "struct Given { uint* words; Tex2D* textures; Sampler* samplers; void* beside; };\n";
-// In place of the module's: our own two textures, one that is asked by a place, in its bits, and one by a sample's number.
+// In place of the module's: our own three textures, one that is asked by a place, in its bits, one by a sample's number, and one by a place
+// in samples, in its bits, and after how many of them they begin again.
 constexpr const char* kGrid = R"(public struct FieldGrid {
-    internal Tex2D places, samples;
+    internal Tex2D places, samples, readings;
     internal int3 count;
     internal float3 first, step;
     internal bool open;  // its fourth number is an alpha, by which the others count
-    public __init(Tex2D places, Tex2D samples, int3 count, float3 first, float3 step, bool open) { this.places = places; this.samples = samples; this.count = count; this.first = first; this.step = step; this.open = open; }
+    public __init(Tex2D places, Tex2D samples, Tex2D readings, int3 count, float3 first, float3 step, bool open) { this.places = places; this.samples = samples; this.readings = readings; this.count = count; this.first = first; this.step = step; this.open = open; }
     float4 at<let D : int>(float3 place) { return places.Load(int3(asint(place.x), asint(place.y), asint(place.z))); }
     float4 sample<let D : int>(int3 index) { return samples.Load(index); }
+    public float3 reading<let D : int>(float2 q, int around) { return readings.Load(int3(asint(q.x), asint(q.y), around)).xyz; }
     // Over the whole cell, by places two to a sample, up to 128 along a side.
     float4 mean<let D : int>(float2 place, float2 right, float2 down) {
         const float2 grain = abs(step.xy);
@@ -310,6 +315,38 @@ struct Gridded : Read {
   }
 };
 
+/// `Field1.reading` and `Field2.reading`: a place in samples, whose numbers come as their bits, and after how many places they begin again.
+struct Readings : Read {
+  struct One {
+    int around;
+    GridReading reading;
+    const One* before;
+  };
+  std::shared_ptr<const Grid> grid;
+  mutable std::atomic<const One*> last{nullptr};
+  mutable std::mutex making;
+  explicit Readings(std::shared_ptr<const Grid> g) : grid(std::move(g)) {}
+  ~Readings() override {
+    for (const One* k = last; k;) delete std::exchange(k, k->before);
+  }
+  const One* find(int around) const {
+    const One* k = last.load(std::memory_order_acquire);
+    while (k && k->around != around) k = k->before;
+    return k;
+  }
+  void load(int x, int y, int z, float* out) const override {
+    const int around = std::max(z, 0);
+    const One* of = find(around);
+    if (!of) {
+      const std::lock_guard one(making);
+      of = find(around);
+      if (!of) last.store(of = new One{around, GridReading(grid, around), last.load()}, std::memory_order_release);
+    }
+    const auto v = of->reading.at({std::bit_cast<float>(x), grid->axes.size() > 1 ? double(std::bit_cast<float>(y)) : 0});
+    for (std::size_t k = 0; k < 4; ++k) out[k] = k < 3 ? float(v[k]) : 0;
+  }
+};
+
 /// A float as 16 bits hold it: to the nearest, ties to even.
 float halved(float v) {
   if (v == 0 || !std::isfinite(v)) return v;
@@ -380,6 +417,132 @@ std::array<double, 4> Grid::at(std::array<double, 3> q) const {
     for (std::size_t j = 0; j < 3; ++j) v[j] = v[3] > 0 ? v[j] / v[3] : 0;
   if (encoded)
     for (std::size_t j = 0; j < 3; ++j) v[j] = std::copysign(decode(std::abs(v[j])), v[j]);
+  return v;
+}
+
+GridReading::GridReading(std::shared_ptr<const Grid> grid, int around) : grid_(std::move(grid)) {
+  const Grid& g = *grid_;
+  if (g.axes.empty() || g.axes.size() > 2) throw std::runtime_error("a reading of numbers on a grid of three axes");
+  std::vector<eval::GridField::Axis> own, turned;
+  for (const Grid::Axis& a : g.axes)
+    own.push_back({std::uint32_t(a.count), a.past == Grid::Axis::Past::Pad ? schema::Spread::Pad : a.past == Grid::Axis::Past::Repeat ? schema::Spread::Repeat : schema::Spread::Reflect, a.first, a.step});
+  turned = own;
+  if (around > 0) turned[0].count = std::uint32_t(around), turned[0].past = schema::Spread::Repeat;
+  for (std::size_t a = 0; a < own.size(); ++a) axes_[a] = g.axes[a];
+  if (around > 0) axes_[0].count = around, axes_[0].past = Grid::Axis::Past::Repeat;
+  const auto moment = [&](unsigned which, unsigned component, unsigned wide, Grid::Way way) {
+    const Grid::Of& of = std::array{&g.now, &g.next, &g.from, &g.to}[which][0];
+    const auto make = [&] {
+      std::vector<double> values;
+      for (std::uint32_t y = 0; y < (turned.size() > 1 ? turned[1].count : 1); ++y)
+        for (std::uint32_t x = 0; x < turned[0].count; ++x) values.push_back(of((own[0].within(x) + std::size_t(own[0].count) * y) * wide + component));
+      if (way == Grid::Way::Curve) values = curve_numbers(values, turned);
+      return std::make_shared<const std::vector<double>>(std::move(values));
+    };
+    return Moment{way, g.kept ? g.kept(which, component, std::max(around, 0), make) : make()};
+  };
+  const Grid::Way way = g.nearest ? Grid::Way::Nearest : g.way;
+  values_[0] = moment(0, 0, g.width, way);
+  if (g.between == Grid::Between::Still) return;
+  values_[1] = moment(1, 0, g.width, way);
+  if (g.between == Grid::Between::Mixed) return;
+  const unsigned axes = unsigned(own.size());
+  for (unsigned k = 0; k < 2; ++k) {
+    if (g.between == Grid::Between::Cubic) changes_[k] = moment(2 + k, 0, g.width, g.change_way);
+    else {
+      changes_[k] = moment(2 + k, 0, axes, g.change_way);
+      if (axes > 1) flows_[k] = moment(2 + k, 1, axes, g.change_way);
+    }
+  }
+}
+
+std::array<double, 3> GridReading::of(const Moment& moment, const std::array<double, 2>& samples) const {
+  const std::size_t axes = grid_->axes.size(), many = moment.way == Grid::Way::Curve ? std::size_t(1) << axes : 1;
+  struct Along {
+    std::array<std::size_t, 2> at{};      // the two samples about it
+    std::array<double, 2> turned{1, 1};   // -1 on the way back
+    double f = 0;
+    bool still = true;  // past an end, or of a single sample
+  };
+  std::array<Along, 2> along;
+  for (std::size_t a = 0; a < axes; ++a) {
+    const Grid::Axis& axis = axes_[a];
+    const std::int64_t n = axis.count;
+    double q = samples[a];
+    if (!std::isfinite(q)) return {std::numeric_limits<double>::quiet_NaN(), 0, 0};
+    q = std::clamp(q, -1e9, 1e9);
+    const bool held = axis.past == Grid::Axis::Past::Pad;
+    Along& to = along[a];
+    to.still = n == 1 || (held && (q < 0 || q > double(n - 1)));
+    if (held) q = std::clamp(q, 0.0, double(n - 1));
+    std::int64_t low = std::int64_t(std::floor(moment.way == Grid::Way::Nearest ? q + 0.5 : q));
+    if (held && moment.way != Grid::Way::Nearest) low = std::min(low, std::max<std::int64_t>(n - 2, 0));
+    to.f = moment.way == Grid::Way::Nearest ? 0 : q - double(low);
+    for (std::int64_t e = 0; e < 2; ++e) {
+      const std::int64_t i = low + e, round = axis.past == Grid::Axis::Past::Reflect ? std::max<std::int64_t>(2 * (n - 1), 1) : n, r = ((i % round) + round) % round;
+      const bool back = axis.past == Grid::Axis::Past::Reflect && r >= n;
+      to.at[std::size_t(e)] = std::size_t(held ? std::clamp<std::int64_t>(i, 0, n - 1) : back ? round - r : r), to.turned[std::size_t(e)] = back ? -1 : 1;
+    }
+  }
+  const std::vector<double>& numbers = *moment.numbers;
+  const auto number = [&](std::size_t x, std::size_t y, std::size_t set) {
+    return numbers[(along[0].at[x] + std::size_t(axes_[0].count) * along[1].at[y]) * many + set] * (set & 1 ? along[0].turned[x] : 1) * (set & 2 ? along[1].turned[y] : 1);
+  };
+  if (moment.way == Grid::Way::Nearest) return {number(0, 0, 0), 0, 0};
+  // Between a and b, with the slopes m and n there: the number and what it changes by.
+  const auto between = [&](double a, double b, double m, double n, double f) -> std::array<double, 2> {
+    const double d = b - a;
+    if (f == 1) return {b, moment.way == Grid::Way::Straight ? d : n};  // the last sample itself
+    if (moment.way == Grid::Way::Straight) return {a + f * d, d};
+    return {a + f * (m + f * (3 * d - 2 * m - n + f * (m + n - 2 * d))), m + f * (2 * (3 * d - 2 * m - n) + f * 3 * (m + n - 2 * d))};
+  };
+  const bool curves = moment.way == Grid::Way::Curve;
+  const auto row = [&](std::size_t y, std::size_t set) {  // along x, of the numbers or of their slopes along y
+    return between(number(0, y, set), number(1, y, set), curves ? number(0, y, set | 1) : 0, curves ? number(1, y, set | 1) : 0, along[0].f);
+  };
+  std::array<double, 3> out{};
+  const auto low = row(0, 0);
+  if (axes == 1) out = {low[0], low[1], 0};
+  else {
+    const auto high = row(1, 0), m = curves ? row(0, 2) : std::array<double, 2>{}, n = curves ? row(1, 2) : std::array<double, 2>{};
+    const auto v = between(low[0], high[0], m[0], n[0], along[1].f), dx = between(low[1], high[1], m[1], n[1], along[1].f);
+    out = {v[0], dx[0], v[1]};
+  }
+  if (along[0].still) out[1] = 0;
+  if (along[1].still) out[2] = 0;
+  return out;
+}
+
+std::array<double, 3> GridReading::at(std::array<double, 2> q) const {
+  const Grid& g = *grid_;
+  std::array<double, 3> v{};
+  if (g.between == Grid::Between::Still) return of(values_[0], q);
+  if (g.between != Grid::Between::Followed) {
+    const auto x = of(values_[0], q), y = of(values_[1], q);
+    const double w = g.share;
+    if (g.between == Grid::Between::Mixed) {
+      for (std::size_t j = 0; j < 3; ++j) v[j] = x[j] * (1 - w) + y[j] * w;
+      return v;
+    }
+    const auto a = of(changes_[0], q), b = of(changes_[1], q);
+    for (std::size_t j = 0; j < 3; ++j) v[j] = x[j] * (1 + 2 * w) * (1 - w) * (1 - w) + y[j] * w * w * (3 - 2 * w) + g.seconds * (a[j] * w * (1 - w) * (1 - w) - b[j] * w * w * (1 - w));
+    return v;
+  }
+  // Carried: from where it was at the one moment, and to where it will be at the other. The place it comes from changes with this one.
+  for (std::size_t k = 0; k < 2; ++k) {
+    const double way = k ? (1 - g.share) * g.seconds : -g.share * g.seconds;
+    std::array<double, 2> from = q;
+    std::array<std::array<double, 2>, 2> turns{{{1, 0}, {0, 1}}};  // of `from`, by each step of q
+    for (std::size_t a = 0; a < g.axes.size(); ++a) {
+      const auto flow = of(a ? flows_[k] : changes_[k], q);
+      from[a] += flow[0] * way / g.axes[a].step;
+      for (std::size_t j = 0; j < 2; ++j) turns[a][j] += flow[1 + j] * way / g.axes[a].step;
+    }
+    const auto x = of(values_[k], from);
+    const double much = k ? g.share : 1 - g.share;
+    v[0] += x[0] * much;
+    for (std::size_t j = 0; j < 2; ++j) v[1 + j] += (x[1] * turns[0][j] + x[2] * turns[1][j]) * much;
+  }
   return v;
 }
 
@@ -554,8 +717,8 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
       };
       const std::string count = three("int3", "int"), first = three("float3", "asfloat"), step = three("float3", "asfloat");
       caller += "    p." + f.name + " = Field" + std::to_string(f.axes) + "<float" + (f.size > 1 ? std::to_string(f.size) : "") + ">(FieldGrid(g.textures[" + std::to_string(textures) + "], g.textures[" +
-                std::to_string(textures + 1) + "], " + count + ", " + first + ", " + step + ", g.words[" + std::to_string(word++) + "] != 0u));\n";
-      textures += 2;
+                std::to_string(textures + 1) + "], g.textures[" + std::to_string(textures + 2) + "], " + count + ", " + first + ", " + step + ", g.words[" + std::to_string(word++) + "] != 0u));\n";
+      textures += 3;
       continue;
     }
     if (f.type == Field::Type::Whole) {
@@ -675,7 +838,7 @@ void Code::hold(Held& out, Values values) const {
       for (std::size_t k = 0; k < 3; ++k) word(float(axis(k).first));
       for (std::size_t k = 0; k < 3; ++k) word(float(axis(k).step));
       out.words.push_back(grid->weighed);
-      out.reads_by(std::make_unique<const Gridded>(grid, true)), out.reads_by(std::make_unique<const Gridded>(grid, false));
+      out.reads_by(std::make_unique<const Gridded>(grid, true)), out.reads_by(std::make_unique<const Gridded>(grid, false)), out.reads_by(std::make_unique<const Readings>(grid));
     } else if (f.type == Field::Type::Sampler) samplers += f.elements;
     else
       for (unsigned k = 0; k < f.size * f.elements; ++k) {
