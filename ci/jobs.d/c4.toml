@@ -23,8 +23,12 @@ name = "loop-closedform"
 hosts = ["mac", "l4"]
 needs = ["build"]
 run = '''
-export MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert
 rc=0
+if [ "$(uname)" = Darwin ]; then  # Metal's two tools one after the other: together they refuse the larger kernels (closedform.cpp)
+  echo "== the shader checks"
+  MTL_SHADER_VALIDATION=1 build/release/bin/pld-loop-closedform --out "$PALLADION_ARTIFACTS/loop-closedform-shaders" || rc=$?
+  export MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert
+fi
 build/release/bin/pld-loop-closedform --out "$PALLADION_ARTIFACTS/loop-closedform" || rc=$?
 echo "== PALLADION_2D=tier0"
 PALLADION_2D=tier0 build/release/bin/pld-loop-closedform --out "$PALLADION_ARTIFACTS/loop-closedform-tier0" || rc=$?
