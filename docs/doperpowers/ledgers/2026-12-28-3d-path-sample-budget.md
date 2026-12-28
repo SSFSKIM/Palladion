@@ -232,6 +232,35 @@ For ordinary paths the full frame cost per path per pixel is 25.16 / 41.51 / 28.
 
 These are before the sharing passes themselves. **50 ms per frame is an allowance suggested by the tracer owner, not a measurement.** The ideal-base piano sum is 4.53 s against 15.94 s for one of each frame (4.68 vs 15.94 with that allowance). It clears a third in aggregate but only frame 250 does individually. This column buys an ideal base at the *price* of 64 looks, not the *quality* of 64 looks. A nested low-count trial compared against a reference containing those same samples had overstated the power law for primary detail. Do not use that rate. The decision rests on **64 genuinely distinct, independent looks** and on **four consecutive frames** with no history reuse.
 
+### Does following both rays help?
+
+**No.** The paired diagnostic (`c12/mirror-always`, `594661f262`) takes a matte and a reflected continuation from each primary look. They carry twice their own term, so one pair counts as **two** paths with one primary sample. This is the unit used below. Each pair's unfiltered cost is worse than the ordinary control after pricing its shared look. Do not use the paired raw counts as today's baseline.
+
+The [same calculation](../../../perf/tools/fine/fit_maps.py) now uses two seeds at 16, 32 and 64 paths, then their two 64-path sums combined as a real 128-path measurement, against two separate high-count references. The first column of fit counts is the control that shares reflections along the first surface. The next one also uses the surface the reflected ray hit. Both have the primary base given for free. The fourth gives away the reflected hit's material and unblocked lamps as well. The two time columns refer to the **second-surface** fit, at its own traced base and its ideal primary base charged for 64 looks. As above they exclude the fit's unmeasured GPU cost.
+
+| Frame | Paired raw | First only | Second as well | Also know reflected base | Traced base paths | Traced seconds | Ideal + looks, seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Piano 157 | 408 | 129 | 163 | 89 | 206 | 4.06 | 3.50 |
+| Piano 250 | 527 | 70 | 79 | 62 | 335 | 6.59 | 1.84 |
+| Piano 400 | 137 | 33 | 37 | 29 | 94 | 1.85 | 1.02 |
+| Rabbit 200 | 285 | 208 | 198 | 194 | 257 | 9.32 | 7.62 |
+| Port 700 | 267 | 23 | 24 | 25 | 33 | .76 | .83 |
+
+A reflection's own shading is not enough to explain what changes. On piano 157, knowing **what** the reflection sees cuts 163 paths to 89, while fitting the lighting there actually loses to borrowing along the first surface. None of the 25 paired counts differs by .03 paths or more when calculated again from half-precision brightness. That agreement does not validate the extrapolation. For example, on 157 the 64-path estimate was 133 before the 128-path point raised it to 163; 89% of the new work is still in tiles beyond 128. Across the five shots, the 128/64 MSE ratio for this ideal-base fit is .62 / .57 / .67 / .68 / .67, not the .50 that simple extrapolation assumes.
+
+### Four consecutive frames
+
+[Piano 155–158](2026-12-28-3d-path-sample-budget/music_ne.mp4) and [port 698–701](2026-12-28-3d-path-sample-budget/container_port_ne.mp4), slowed to two frames a second. These are the measured brightness planes at 64 paired paths. Reading order: raw, fit with its own base, fit with ideal primary base, reference. Use the **64-path** records here: at 32 the central frame had a 16-path prefix while its neighbours did not, so they skipped the final first-surface pass. The cleaner third instant at 32 is not evidence of normal flicker in a consistent implementation.
+
+[Difference consecutive signed 8 × 8 mean errors](../../../perf/tools/fine/fit_change.py) and pool the three transitions. Values are RMS / 99th percentile of absolute change, in codes. One high-count reference is available on the outer frames, two in the centre. No neighbouring picture enters the estimator.
+
+| Shot | Paired raw | Own base | Ideal base |
+|---|---:|---:|---:|
+| Piano | 1.25 / 4.11 | 1.14 / 4.06 | 1.07 / 3.80 |
+| Port | 1.05 / 3.22 | .75 / 2.42 | .73 / 2.37 |
+
+At native size, both reduce grain without broad travelling patches. In the piano, narrow strings still shimmer and reflected stripes on the smaller black dampers break up. The central three strings brighten and the nearer black faces gain stripes **in the reference too**. On the port the hoist, road and fine container edges retain some sparkle; the large pale uprights are quieter. The ideal base shows no obvious temporal advantage over the fit's own base in either clip. **These are paired runs**, not motion evidence for the ordinary wide fit with an independent 64-look base; the latter has only stills. Four frames cannot establish longer-term stability.
+
 ### Reproduction
 
 The [CPU programs](../../../perf/tools/fine/fit_batch.py) require NumPy, SciPy and, for motion, Pillow. Use the `.told` files from the diagnostic branch above with their matching `.frame` files. Under `ROOT`, `t/` has piano 157, `tB/` the other four, `tC/` the adjacent piano/rabbit frames, `tE/` the adjacent port frames and `tD/` the second references. Names are `SCENE-FRAME-s1-16.told` and similarly for s2, `ref-4096`, `s10-4096` or `ref-2048` or `ref-1024`. For the component bounds, place the separate diagnostic's five `-s1-1024.told` files under `tP/`. The data themselves are not checked in. From `perf/tools/fine`, with `OPENBLAS_NUM_THREADS=1`:
@@ -248,6 +277,8 @@ python fit_play.py ROOT drawn_and_strange_ne 200 64
 python fit_play.py ROOT container_port_ne 700 64
 python fit_maps.py MAPS
 python fit_review.py MAPS1 OUTPUT_DIRECTORY
+python fit_change.py PAIRED_PICTURES music_ne 155 4 64 PIANO_PANELS
+python fit_change.py PAIRED_PICTURES container_port_ne 698 4 64 PORT_PANELS
 ```
 
-`MAPS` is the tracer owner's archive of ordinary or paired 8 × 8 error maps and picture planes; `MAPS1` is the ordinary archive. The review script uses Pillow 10.1 or newer. After frame, seed, count and method the score columns are raw 99th and 99.9th, adjusted 99th and 99.9th, signed mean, standard deviation and ideal adaptive count. On the outer motion frames there is only one reference, so no adjustment. The final motion argument writes comparison panels for inspection.
+`MAPS` is the tracer owner's archive of ordinary or paired 8 × 8 error maps and picture planes; `MAPS1` is the ordinary archive. In `PAIRED_PICTURES`, combine the centre frame's paired maps and the other three frames' corresponding picture planes. The review script uses Pillow 10.1 or newer. After frame, seed, count and method the score columns are raw 99th and 99.9th, adjusted 99th and 99.9th, signed mean, standard deviation and ideal adaptive count. On the outer motion frames there is only one reference, so no adjustment. The final motion argument writes comparison panels for inspection.
