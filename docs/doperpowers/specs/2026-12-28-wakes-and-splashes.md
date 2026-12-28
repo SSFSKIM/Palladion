@@ -1,7 +1,7 @@
 # Wakes, rings and splashes in a sea
 
 The design of step 6 of [liquids](2026-12-27-liquids.md), by `P3-simulation`, 2026-12-28. For reading by `C5-water` (whose tiles, foam and material this
-adds to), `C3-Manim-Advisor` (words), `C5-cinematic-3d` (who asked for it). Status: **designed, nothing built.**
+adds to), `C3-Manim-Advisor` (words), `C5-cinematic-3d` (who asked for it). Status: **steps 1 and 2 are written; of step 3 the solver is** (`cpp/sim/src/liquid`, `shaders/sim/liquid_sea.slang`, `sim::LiquidSea`); what is still to come is under [The splash, as it is being built](#the-splash-as-it-is-being-built).
 
 ## What it is for
 
@@ -71,6 +71,32 @@ what the splash sends out leaves without an echo. What it takes:
 
 It is a bake as every liquid's, seconds long and metres wide, for the shots that are near. The far view has the first part alone, and the two agree at the
 rim since the first is what the second tends to where it is calm.
+
+## The splash, as it is being built
+
+*The solver.* A box of whole cells goes along with the thing (`LiquidSeaAt.at`).
+- Two cells at its sides and at its bottom are the sea's anew in every step: surface, speeds, particles. Each particle lies anywhere in its eighth of a cell, elsewhere in every step: at the same places
+  again and again, a slow flow brings none over at all, and a wave lost two fifths of its height in a second.
+- Inwards from there a rim (.16 of the box) is drawn towards the sea, by the square of how near the side is.
+- The pressure beyond the box is the sea's (Gerstner's: along each layer of water at rest it is even) and of the rest what a splash's pressure is in water without an end: it dies away by the square
+  of the distance and more, so 2.5 / (distance to the middle) of it goes by a metre. No wall anywhere, and no surface held at a pressure: either sends the splash back.
+- What the sea does under each second cell at eight depths is summed from its strongest waves once a step.
+- A hull that is open above begins dry inside: water stands where it comes to under the level.
+- What is drawn is a mesh without sides and bottom, cut in the middle of the rim (`seen0`, `seen1`), and a sheet of heights over the cells of the box that comes round as the box goes
+  (a cell lies by its number in the scene, modulo the box), so that two moments of it can be mixed.
+
+*The picture.* The sea's own sheet goes over into what was worked out, not the other way: between the box's side and the mesh's rim its height goes from the formula's, wake and all, to that sheet's; beneath
+the mesh it sinks. So the two surfaces are one at the rim without the mesh having to know the sea, and the wake that ends in the solver's rim goes on as the formula's.
+The mesh wears the sea's material: the water at a place is the one that is at rest where `x = rest + moved(rest)`; its normal is the mesh's with those waves added that are too short for the solver's cells
+(as `shaped` seas have it).
+
+*Foam* is a second sheet over the same cells, a part of the run's state: it goes with the surface's speed, is born where drops fall back and where the surface is torn or drawn together, and goes within seconds. The sheet's material and the
+mesh's both read it by their place, and the band of `wakes.slang` takes over in the rim.
+
+*The words.* `P.Liquid(sea, touches=[ball], finest=.015)`: the vessel is the sea. Its box is laid about what it touches, where that comes to the water; `around=` and `size=` say it otherwise. What is loose in a `P.Loose` floats in it.
+
+*In the package.* `LiquidSolver.sea: LiquidSea {level, depth, high, wide, waves (six numbers each), lots (how many waves each), of (Trackers: the box's middle x, y; how far the sea has gone as a whole x, y;
+then of each lot its amount and its seconds), top (the SampledField that it gives)}`.
 
 ## Judged by
 
