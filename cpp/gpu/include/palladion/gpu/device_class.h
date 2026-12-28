@@ -155,6 +155,13 @@ struct DeviceFacts {
     bool deviceLocalMapped = false;
     uint64_t deviceLocalMappedBytes = 0;
     bool transferQueue = false;
+    // How far from a buffer's bytes a shader may read or write by a pointer into it, though nothing is there: a read gives 0 and
+    // a write is dropped. 32 GiB is any index of 32 bits, which SPIR-V takes with its sign, of elements of 16 bytes. 0: such an
+    // access is not defined, and can hold the GPU for seconds or lose the device. Exported surfaces and textures are not meant,
+    // nor is what is made once a process holds more than the card has. Nobody is told of an access that is let through, and the
+    // picture is wrong: what finds it is the guard (DeviceOptions::guard) on the software driver, so the suites under it stay.
+    // The addresses are the process's: a device open beside the first may have none.
+    uint64_t strayReach = 0;
     uint32_t subgroupSize = 0;
     uint32_t sampleCounts = 1;  // bit n: 2^n samples per pixel supported for a colour target (by format and use: msaa)
     MsaaFacts msaa;

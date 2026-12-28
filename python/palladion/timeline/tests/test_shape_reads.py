@@ -11,6 +11,7 @@ from palladion import rate as R
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.golden import Evaluated
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.plot.regions import at_script
 
 
 class Cast:
@@ -131,6 +132,54 @@ def test_a_group_sized_between_two_changes_on_one_line_goes_by_the_first(pld_ir,
     np.testing.assert_allclose(drawn_box(ev, [b]), (4.5, -.5, 5.5, .5), atol=1e-6)
 
 
+def triangle(name, x, y):
+    return P.Polygon((x, y, 0), (x + 1, y, 0), (x, y + .6, 0), key=name)
+
+
+def middle(p) -> np.ndarray:
+    return (p[:, :2].min(0) + p[:, :2].max(0)) / 2
+
+
+@pytest.mark.parametrize("layer", [False, True])
+def test_a_line_after_a_change_of_shape_on_its_frame_finds_the_new_one(layer, pld_ir, tmp_path) -> None:  # noqa: F811
+    """`become`, a turn and another change, all on one frame: the turn is about the middle that the first gave."""
+    s, a, b = P.Scene(fps=10), triangle("a", -2, 0), triangle("b", 1, 1)
+    whole = P.Layer(a, b) if layer else a
+    s.add(whole)
+    s.wait(.1)
+    a.become(a.copy().shift(P.RIGHT))
+    whole.rotate(1.)
+    at = [np.asarray(x.get_center())[:2] for x in (a, b)]
+    s.play(P.Transform(a, a.copy().shift(P.UP)), run_time=.2)
+    s.wait(.1)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    assert np.allclose(middle(ev.points("a", 1)), at[0], atol=1e-3)
+    assert np.allclose(middle(ev.points("a", 3)), at[0] + [0, 1], atol=1e-3)
+    if layer:
+        assert np.allclose(middle(ev.points("b", 3)), at[1], atol=1e-3)
+
+
+@pytest.mark.parametrize("change", ["become", "Transform", "another outline"])
+def test_a_part_that_changed_its_shape_goes_on_with_its_layer(change, pld_ir, tmp_path) -> None:  # noqa: F811
+    s, a, b = P.Scene(fps=10), triangle("a", -2, 0), triangle("b", 1, 1)
+    whole = P.Layer(a, b)
+    s.add(whole)
+    s.wait(.1)
+    whole.scale(.5)  # the layer was moved before
+    if change == "become":
+        a.become(triangle("n", 2, 1.5))
+    else:
+        s.play(P.Transform(a, triangle("n", 2, 1.5) if change == "Transform" else P.Circle(.4).shift((2, 1, 0))), run_time=.1)
+    whole.rotate(1.).shift(P.UP)
+    s.wait(.1)
+    whole.scale(2.)
+    s.wait(.1)
+    said = [np.asarray(x.get_center())[:2] for x in (a, b)]
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for x, at in zip("ab", said):
+        assert np.allclose(at, middle(ev.points(x, len(ev.frames) - 1)), atol=2e-3)
+
+
 # -- where the script and the film would have to work out the same twice -------------------------------
 LAYERS = {
     "moved": lambda a: P.Layer(a).shift(2 * P.UP),
@@ -171,14 +220,13 @@ def of_values():
     yield P.Square(), P.Circle().shift((k, 0, 0))
 
 
-@pytest.mark.parametrize("case", range(4))
-def test_an_end_that_follows_a_value_leaves_the_object_unread(case) -> None:
+@pytest.mark.parametrize("case, at", enumerate((.5, 0, 0, .2)))  # the source goes on by its value, the target is taken as it begins
+def test_an_end_that_follows_a_value_is_read_as_it_is_drawn(case, at) -> None:
     a, b = [*of_values()][case]
     s = P.Scene(fps=10)
     s.add(a, b)
     s.play(P.Transform(a, b))
-    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN.*follows a value"):
-        a.get_center()
+    np.testing.assert_allclose(at_script(a.get_center()), (at, 0, 0), atol=1e-9)
     s.to_wire()
 
 
@@ -191,32 +239,32 @@ def test_a_change_in_a_layer_with_a_time_of_its_own_leaves_it_unread() -> None:
             x.get_center()
 
 
-def test_a_paint_that_goes_by_the_one_before_leaves_it_unread_beside_a_change() -> None:
-    for edit, known in ((lambda a: a.animate.scale(2, scale_stroke=True), False), (lambda a: a.animate.fade(.5), False),
-                        (lambda a: a.animate.fade_to(P.GREEN, .5), False), (lambda a: a.animate.scale(2), True),
-                        (lambda a: a.animate.set_color(P.GREEN), True)):
+def test_a_paint_that_goes_by_the_one_before_goes_by_the_targets_beside_a_change() -> None:
+    for edit, width in ((lambda a: a.animate.scale(2, scale_stroke=True), 20), (lambda a: a.animate.fade(.5), 10), (lambda a: a.animate.fade_to(P.GREEN, .5), 10),
+                        (lambda a: a.animate.scale(2), 10), (lambda a: a.animate.set_color(P.GREEN), 10)):
         s = P.Scene(fps=10)
         s.add(a := P.Square(stroke_width=2))
         s.play(P.Transform(a, P.Circle(stroke_width=10)), edit(a))
-        if known:
-            assert a.get_stroke_width() == 10
-        else:
-            with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
-                a.get_stroke_width()
+        assert a.get_stroke_width() == width
 
 
-def test_a_part_that_an_earlier_change_took_is_not_known_again() -> None:
+def test_a_part_that_became_nothing_is_not_known_until_a_change_takes_it_up_again(tmp_path, pld_ir) -> None:
+    from palladion.animation.tests.ink import ink, middle, run
+
     a, b = P.Square().shift(P.LEFT), P.Square().shift(P.RIGHT)
     s, h = P.Scene(fps=10), P.VGroup(a, b)
     s.add(h)
-    s.play(P.Transform(h, P.VGroup(P.Circle())))
-    s.play(P.Transform(h, P.VGroup(P.Square().shift(3 * P.LEFT), P.Square().shift(4 * P.RIGHT))))
-    assert np.allclose(h.get_center(), [.5, 0, 0])
-    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+    s.play(P.Transform(h, P.VGroup(P.Circle())), run_time=.2)
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN.*leaves nothing of"):
         b.get_center()
-    s.play(b.animate.shift(P.UP))
-    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
-        h.get_center()
+    s.play(P.Transform(h, P.VGroup(P.Square().shift(3 * P.LEFT), P.Square().shift(4 * P.RIGHT))), run_time=.2)
+    assert np.allclose(h.get_center(), [.5, 0, 0]) and np.allclose(b.get_center(), [4, 0, 0])
+    s.play(b.animate.shift(P.UP), run_time=.2)
+    assert np.allclose(h.get_center(), [.5, .5, 0]) and np.allclose(b.get_center(), [4, 1, 0])
+    s.wait(.1)
+    ev = run(s, tmp_path, pld_ir)
+    assert [len(ink(ev, f, b)) for f in (0, 1, 2, 3)] == [1, 1, 0, 1]
+    assert np.allclose(middle(ev, 6, b)[:2], [4, 1]) and np.allclose(middle(ev, 6, a)[:2], [-3, 0])
 
 
 @pytest.mark.parametrize("n", (1, 2))
