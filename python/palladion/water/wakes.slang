@@ -5,7 +5,7 @@
 // lift runs out as rings, every length at its own speed. So a wave of number k and frequency w is, with S(k) the thing's form under
 // water, X(s) where it was, tau how long ago that is and T how long such a wave lasts,
 //     c(k) = integral of exp(-(i w + 1/T) tau) d/ds [S(k) exp(-i k.X(s))] ds,        height = Re sum c(k) exp(i k.x),
-// a sum over pieces of the way in which it goes evenly, each worked out exactly. Three tiles of waves go with a thing: a small one for
+// a sum over pieces of the way in which it goes evenly, each worked out exactly; a thing that lies still makes none. Three tiles of waves go with a thing: a small one for
 // what is short and near it, a large one for the far end of its wake, one between. Of each wave its group is followed: a tile has
 // it for as long as that is in the tile, so nothing comes round, and what leaves a smaller tile goes on in the next.
 import palladion.shader;
@@ -152,6 +152,14 @@ struct Sums : IDataTexel {
         return (longest ? 1.0 : smoothstep(1.6, 3.2, k * side / kTau)) * smoothstep(0.92, 0.72, k / most);
     }
 
+    // S(k) at a moment (Way's two rows). From how deep its top lies to how deep its lower end does: what is deep lifts long waves alone.
+    static float form(float4 at, float4 more, float4 body, float2 k, float q) {
+        if (at.z <= 0.0) return 0.0;
+        const float top = max(at.z - body.z, 0.0), thick = min(at.z, body.z), a = q * thick;
+        const float down = exp(-q * top) * (a < 0.02 ? thick : (1.0 - exp(-a)) / q);
+        return body.w * down * body.x * body.y * lines((k.x * more.x + k.y * more.y) * body.x) * lines((k.y * more.x - k.x * more.y) * body.y);
+    }
+
     static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) {
         const int b = int(xy.y) / kTile, scale = int(xy.x) / kTile;
         const float4 body = p.bodies[b];
@@ -177,9 +185,11 @@ struct Sums : IDataTexel {
         }
 
         const int row = 2 * (kScales * b + scale);
-        float2 sum = 0.0, was = 0.0, is = 0.0;  // is, was: the form at a moment, from the newest
-        float2 turnedWas = 0.0;
-        float phase = 0.0, before = 0.0;
+        // From the newest moment back; of the one before (the newer): its two rows, its form, how much of the wave counts here, and its turn.
+        float2 sum = 0.0, turnedWas = 0.0;
+        float4 atWas = 0.0, moreWas = 0.0;
+        float was = 0.0, muchWas = 0.0, phase = 0.0;
+        bool known = false;
         for (int j = 0; j < kMarks; ++j) {
             const float4 at = p.way.sample(int2(kHead + j, row)), more = p.way.sample(int2(kHead + j, row + 1));
             const float tau = at.w;
@@ -190,35 +200,36 @@ struct Sums : IDataTexel {
                 const float2 d = abs(group + own.middle - inner[s].middle);
                 much *= 1.0 - has[s] * rim(max(d.x, d.y) / (0.5 * inner[s].side));
             }
-            float form = 0.0;
-            if (much > 0.0 && at.z > 0.0) {
-                // From how deep its top lies to how deep its lower end does: what is deep lifts long waves alone.
-                const float top = max(at.z - body.z, 0.0), thick = min(at.z, body.z), a = q * thick;
-                const float down = exp(-q * top) * (a < 0.02 ? thick : (1.0 - exp(-a)) / q);
-                form = much * body.w * down * body.x * body.y * lines((k.x * more.x + k.y * more.y) * body.x) * lines((k.y * more.x - k.x * more.y) * body.y);
-            }
             const float turn = -dot(k, at.xy) - w * tau;  // of exp(-i k.X - i w tau)
-            const float2 here = float2(form, 0.0);
-            if (j == 0) sum = turnedBy(turn) * form;
-            else if (form != 0.0 || was.x != 0.0) {
-                // From the older end (here) to the newer (was): the form runs evenly, and so does the exponent, by `rises`.
-                const float h = tau - before;
-                const float2 rises = float2(dies * h, phase - turn);
-                const float2 start = turnedBy(turn) * exp(-dies * tau), end = turnedWas;
-                float2 whole, half;  // the integral of exp over the piece, and that of its share u times it
-                if (dot(rises, rises) < 0.01) {
-                    const float2 two = times(rises, rises);
-                    whole = times(start, float2(1.0, 0.0) + 0.5 * rises + two / 6.0);
-                    half = times(start, float2(0.5, 0.0) + rises / 3.0 + two / 8.0);
+            const float2 turned = turnedBy(turn) * exp(-dies * tau);
+            // Only what changes lifts water: d/ds [S exp(-i k.X)], in which neither how much of the wave counts here nor how it dies has a part.
+            const bool counts = much > 0.0 || muchWas > 0.0, lies = counts && (at.z > 0.0 || atWas.z > 0.0);
+            float is = 0.0;
+            if (j > 0 && lies) {
+                if (!known) was = form(atWas, moreWas, body, k, q);
+                is = form(at, more, body, k, q);
+                // From the older end (here) to the newer (was): the form, the place and how much counts run evenly, and so does the exponent, by `rises`.
+                const float h = tau - atWas.w;
+                const float2 rises = float2(dies * h, phase - turn), start = turned, end = turnedWas;
+                float2 whole, half, third;  // the integrals of exp over the piece, of its share u times it, and of u u times it
+                if (dot(rises, rises) < 0.04) {
+                    const float2 two = times(rises, rises), three = times(two, rises);
+                    whole = times(start, float2(1.0, 0.0) + 0.5 * rises + two / 6.0 + three / 24.0);
+                    half = times(start, float2(0.5, 0.0) + rises / 3.0 + two / 8.0 + three / 30.0);
+                    third = times(start, float2(1.0 / 3.0, 0.0) + rises / 4.0 + two / 10.0 + three / 36.0);
                 } else {
                     const float2 by = float2(rises.x, -rises.y) / dot(rises, rises);  // 1 / rises
                     whole = times(end - start, by);
                     half = times(end - whole, by);
+                    third = times(end - 2.0 * half, by);
                 }
-                sum -= times(float2(dies, w), whole * form + half * (was.x - form)) * h;
+                const float grows = was - is, more_ = muchWas - much;
+                const float2 goes = float2(0.0, -dot(k, atWas.xy - at.xy));  // -i k.(how far it goes)
+                const float2 first = float2(grows, 0.0) + goes * is, then = goes * grows;
+                sum += much * times(first, whole) + times(much * then + more_ * first, half) + more_ * times(then, third);
             }
-            was = here; phase = turn; before = tau;
-            turnedWas = turnedBy(turn) * exp(-dies * tau);
+            known = j > 0 && lies;
+            was = is; muchWas = much; atWas = at; moreWas = more; phase = turn; turnedWas = turned;
         }
         // Over the lattice's cell; and the tile's middle stands in the middle of its picture.
         return sum * (((i.x + i.y) & 1) != 0 ? -1.0 : 1.0) / (own.side * own.side);
@@ -306,7 +317,7 @@ struct Band : IDataTexel {
                 const float u = clamp(dot(x - newer.xy, piece) / (far * far), first ? -reach / far : 0.0, 1.0);
                 const float fast = far / h, gone = (newer.w + u * h) * fast, off = length(x - newer.xy - u * piece);
                 // A hull that goes fast for its length throws up much; and a small slow one none.
-                const float froude = fast / sqrt(2.0 * kG * reach), wet = ends * smoothstep(0.0, 0.2 * body.z, newer.z);
+                const float froude = fast / sqrt(2.0 * kG * reach), wet = ends * smoothstep(0.0, 0.2 * body.z, newer.z) * exp(-max(newer.z - body.z, 0.0) / beam);  // and one that is under water altogether throws up less, the deeper it goes
                 const float behind = gone - 0.8 * reach, since = gone + reach;
                 if (behind > 0.0) {
                     const float wide = beam * (0.8 + 0.4 * pow(behind / (2.0 * reach), 0.45));

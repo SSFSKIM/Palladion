@@ -519,12 +519,13 @@ bool uprights(PackageBuild& build, Diagnostics& diagnostics, bool before_layout,
 
 /// What fields hold of how values go over the film (followed.h), of those not worked out yet for which all that they follow is there.
 /// `last`: it has to be.
-bool followed(PackageBuild& build, Diagnostics& diagnostics, bool before_layout, bool last = false) {
-  const std::vector<std::uint32_t> nodes = eval::plan_followed(build.view());
+/// `by_runs`: those that go by what simulations gave, made or not.
+bool followed(PackageBuild& build, Diagnostics& diagnostics, bool before_layout, bool last = false, bool by_runs = false) {
+  const std::vector<std::uint32_t> nodes = eval::plan_followed(build.view(), by_runs);
   if (nodes.empty()) return true;
   const auto so_far = build.standing(diagnostics);
   if (!so_far) return false;
-  auto made = eval::bake_followed(so_far->container, nodes, before_layout, diagnostics);
+  auto made = eval::bake_followed(so_far->container, nodes, before_layout, diagnostics, by_runs);
   if (!made) return false;
   for (eval::FollowedBaked& m : *made) {
     schema::SampledFieldT& f = *build.object().composition->nodes[m.node]->kind.AsSampledField();
@@ -886,6 +887,8 @@ bool moving_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned thread
   }
   return true;
 }
+
+bool follow_runs(PackageBuild& build, Diagnostics& diagnostics) { return followed(build, diagnostics, false, false, /*by_runs=*/true); }
 
 bool light_stage(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options) {
   glows(build, diagnostics);

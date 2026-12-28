@@ -92,7 +92,8 @@ The mesh wears the sea's material: the water at a place is the one that is at re
 (as `shaped` seas have it).
 
 *What is thin is clear.* A sea is dark because it is deep; a crown, a jet and drops are clear water, and drawn as dark as the sea they looked like plastic. So the run gives two bodies. Of each cell it is
-known what share of all about it is water, by a bell some six cells wide (seven rounds of a short sum along x, y and z): a half where a calm surface goes through it, a quarter in a sheet four cells thick. Where it is little
+known what share of all about it is water, by one bell that reaches sixteen cells to each side, taken along z, x and y: a half where a calm surface goes through it, a quarter in a sheet four cells thick. Many rounds of a short sum came to
+the same in still water and lost at every brick that isn't there, so that what was beside a hole in the bricks looked thin. Where it is little
 the surface sinks by up to six cells: what is thin is gone, what is thick has a round top instead, and that body wears the sea's material. The surface itself is drawn a second time where it has sunk, as clear water that bends
 what is seen through it. The two are one where nothing is thin, so a jet rises clear out of dark water and nobody sees where the one ends. With a bell of two cells a crate's sheets, a hand's breadth thick, stayed as dark as the deep.
 
@@ -111,6 +112,19 @@ then of each lot its amount and its seconds), top (the SampledField that it give
 the sheet (`Water`) and that for the skin of a part (`Splash`) are two.
 
 *More than eight things* in one sea: the eight largest make waves, and the script is told so.
+
+*What a wake is not made of.* A tile has a wave only while its group is in it, and that window opens and shuts as time goes on. It weighs what each piece of the way lifts and is no part of what is lifted: with the two in one derivative a
+hull that lay still made waves.
+
+*What a loose thing leaves.* Where it goes is known after its run alone. So the field that holds how it went (`Followed`) is worked out a second time, by the build, once the run's rows are there (`ir::follow_runs`); up to then it lies where it begins.
+
+## Left, in this order
+
+1. Finer spray: drops smaller than a cell that are born where the surface is torn, as points of their own; and of one cell only a narrow band by particles, the deep by the grid alone.
+2. A hull that is open above takes in water at high speed; what lies dry in it is known as it begins.
+3. The wakes of `P.Copies` of a thing that floats haven't been looked at. More than eight things: a field that adds sources in place.
+4. A part of a sea that fades, and one under a sea with `shape_by=`.
+5. A camera that is led by a loose thing and looks straight down has its picture's upright from where that began (`Upright` is made before the runs, as `Followed` was).
 
 ## Judged by
 

@@ -2746,6 +2746,7 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
     object.blobs = std::move(sorted);
     each_blob(object, [&](std::uint32_t& at) { at = place.at(at); });
   }
+  if (std::ranges::any_of(runs, [](const BakeRun& run) { return run.state.done > 0; }) && !ir::follow_runs(build, d)) return false;
   if (states)
     for (const BakeRun& run : runs) states->push_back(run.state);
   return true;

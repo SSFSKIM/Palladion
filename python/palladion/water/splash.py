@@ -31,6 +31,7 @@ class Part:
     draft: bool
     thin: object = None  # the surface of what of it is thin, which is seen through
     middle: list = field(default_factory=lambda: [N.Tracker(type_name="Splash") for _ in range(2)])
+    there: N.Tracker = field(default_factory=lambda: N.Tracker(type_name="Splash"))  # 1 while it is seen, else 0: the sheet is whole then
     drift: list = field(default_factory=lambda: [N.Tracker(type_name="Splash") for _ in range(2)])
     lots: list = field(default_factory=list)
     made: tuple = ()  # (what it was made from, the core's record of it)
@@ -104,10 +105,17 @@ class Part:
         inner = far - ends
         stands = self.made[1].top.column("top").at(x, y, component=0) - .3 * own * X.maximum(inner - 3.0, 0.0)
         gone = -(self.made[1].wide[2] + 4 * own)
-        return [x, y, X.where(far > begins, X.where(inner > 4.0 + 1.5 * cell / own, gone, z + (stands - z) * s), z)]
+        return [x, y, X.where(X.logical_and(far > begins, self.there.read("value", 0) > .5), X.where(inner > 4.0 + 1.5 * cell / own, gone, z + (stands - z) * s), z)]
 
-    def settled(self) -> None:
-        """Says where it goes, when the whole tree stands."""
+    def settled(self, node) -> None:
+        """Says where it goes and when it is seen, when the whole tree stands; `node`: the liquid's."""
+        there = 1.0
+        for n in _above(node):
+            if n.clips("opacity") or n.base("opacity") != 1:
+                raise NotImplementedError("P.Liquid(sea): it is a part of the sea, whose sheet is open where it lies, and doesn't fade by itself yet. "
+                                          "Add it or take it away at once, or give the sea another look")
+            there = there * n.read("visible")
+        self.there.value = there, 0.0
         x, y = self._middle()
         for node, v in zip(self.middle, (x, y), strict=True):
             node.value = v, 0.0
@@ -126,7 +134,7 @@ class Part:
         return .5 * (box[0] + box[2]), .5 * (box[1] + box[3])
 
     def taken_away(self) -> None:
-        for node in (*self.middle, *self.drift, *self.lots):
+        for node in (*self.middle, self.there, *self.drift, *self.lots):
             node.value = 0.0, 0.0
 
 
@@ -135,7 +143,8 @@ def told(parts: list, story) -> dict:
     boxes, rims, tops = [(0.0,) * 4] * MOST, [(1.0, 0.0, 1.0)] * MOST, [story.once("no splash", _nothing).column("top")] * MOST
     for k, part in enumerate(parts):
         hx, hy, cell, begins, ends = part._rim()
-        boxes[k] = (*(m.read("value", 0) for m in part.middle), hx, hy)
+        there = part.there.read("value", 0)
+        boxes[k] = (*(m.read("value", 0) for m in part.middle), hx * there, hy * there)
         rims[k], tops[k] = (cell, begins, ends), part.made[1].top.column("top")
     return dict(splashes=len(parts), boxes=boxes, rims=rims, **{f"top{k}": t for k, t in enumerate(tops)})
 

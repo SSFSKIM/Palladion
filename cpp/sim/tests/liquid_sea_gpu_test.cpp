@@ -32,6 +32,7 @@ struct Told {
   double high = 0;                                            // of a wave as long as the box
   double goes = 0, current = 0;                               // its box, and the sea as a whole, metres a second along x
   std::function<double(double)> ball = {};                    // how high a ball's middle is
+  double grows = 0;                                           // the current, metres a second in a second
 };
 constexpr double kK = 2 * std::numbers::pi / kAcross;
 double turns() { return std::sqrt(9.81 * kK); }
@@ -45,9 +46,10 @@ std::unique_ptr<Plan> plan_of(const Told& t) {
   return liquid_plan(l, [t](std::uint32_t n) {
     LiquidGiven g;
     const double s0 = (n - 1) / 24., s1 = n / 24.;
-    for (const double s : {s0, s1}) {
+    const auto gone = [&](double s) { return t.current * s + t.grows * s * s / 2; };
+    for (const double s : {s0, s1}) {  // how fast it goes is the step's mean at both its ends, as a scene says it
       LiquidSeaAt a;
-      a.at = {middle_at(t, s), 0}, a.drift = {t.current * s, 0}, a.drift_by = {t.current, 0}, a.amount[0] = 1, a.seconds[0] = s;
+      a.at = {middle_at(t, s), 0}, a.drift = {gone(s), 0}, a.drift_by = {t.current + t.grows * (s0 + s1) / 2, 0}, a.amount[0] = 1, a.seconds[0] = s;
       g.sea.push_back(a);
     }
     if (t.ball) {
@@ -143,7 +145,7 @@ TEST(LiquidSea, WavesGoThroughItAsTheyGoRoundIt) {
 }
 TEST(LiquidSea, WhatFallsIntoItIsTheSameInOneGoAndStopped) {
   PLD_GPU_OPEN(d, gpu::testkit::options());
-  const Told t{.steps = 10, .high = .03, .goes = 2, .ball = [](double s) { return kLevel + .2 - 2 * s; }};
+  const Told t{.steps = 10, .high = .03, .goes = 2, .ball = [](double s) { return kLevel + .2 - 2 * s; }, .grows = 3};
   const Folder whole, parts;
   const auto plan = plan_of(t);
   EXPECT_TRUE(go(whole.at, *plan, *d).whole);

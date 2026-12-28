@@ -86,9 +86,9 @@ class ValuesOver {
     for (const std::uint32_t s : steps_) scene.nodes[e_.order[s].node] = e_.blank;
     std::ranges::fill(scene.has_read, 0);
     scene.in_frame.clear();
-    scene.time = t;
-    const StepScene view(scene);
     const Activation activation = left ? Activation{t, nullptr, true} : Activation{};
+    e_.stand_at(scene, t, activation);  // in every time that some of it is in
+    const StepScene view(scene);
     for (const std::uint32_t s : steps_) e_.run_step(view, s, t, activation);
     for (std::size_t k = 0; k < of_.size(); ++k) out[k] = scene.nodes[of_[k]][schema::PropertyId::Value][0];
   }

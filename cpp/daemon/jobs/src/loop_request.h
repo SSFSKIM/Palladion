@@ -136,7 +136,7 @@ class Computing {
 };
 
 /// Solvers that a `bake` left on the device for the next one, where nobody asks now (bake.cpp).
-void let_go_of_bakes();
+bool let_go_of_bakes();  // whether there was one
 
 class LoopRequest {
  public:

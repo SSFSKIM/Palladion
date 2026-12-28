@@ -46,6 +46,7 @@ struct LiquidSeaAt {                 // at a moment
   std::array<double, 2> at{};        // the box's middle
   std::array<double, 2> drift{}, drift_by{};  // how far the sea has gone as a whole, and how fast it does
   std::array<double, 12> amount{}, seconds{};  // of each lot how much there is of it, and its own time
+  bool operator==(const LiquidSeaAt&) const = default;
 };
 
 struct Liquid {

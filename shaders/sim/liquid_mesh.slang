@@ -124,7 +124,7 @@ void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
 // Water that has been thrown up is clear, and a sea is as dark as it is deep. So it is drawn as two bodies: `work` with what is thin sunk away, crowns, jets,
 // drops, which is as opaque as the sea's sheet; and the surface itself where that has sunk, which is seen through. Where both are one the first is drawn alone, so
 // that a jet rises clear out of dark water and nothing shows where the one ends. Thin is what has little water about it: `push` holds, 64 a brick and twice,
-// what share of all about each cell is water, 1 all of it: by a bell some six cells wide, so that a sheet five cells thick, a hand's breadth beside a crate,
+// what share of all about each cell is water, 1 all of it: by a bell that reaches sixteen cells to each side, so that a sheet five cells thick, a hand's breadth beside a crate,
 // is as clear as its rim.
 
 /// P.a 0: of each cell by itself. 1, 2, 3: with those along z, x, y, out of one half into the other, up and down first: there is no room for what a bell brings
@@ -422,6 +422,10 @@ bool before(uint i, uint j) {
     if (a.x.x != b.x.x) return a.x.x < b.x.x;
     if (a.x.y != b.x.y) return a.x.y < b.x.y;
     if (a.x.z != b.x.z) return a.x.z < b.x.z;
+    // Two at one place, as where a tap's layers meet: by all else that is drawn of them, since their numbers hang on which came first on the card.
+    const uint p[6] = { asuint(a.v.x), asuint(a.v.y), asuint(a.v.z), asuint(a.free), asuint(a.c[0]), asuint(a.c[1]) };
+    const uint q[6] = { asuint(b.v.x), asuint(b.v.y), asuint(b.v.z), asuint(b.free), asuint(b.c[0]), asuint(b.c[1]) };
+    [ForceUnroll] for (int k = 0; k < 6; k++) if (p[k] != q[k]) return p[k] < q[k];
     return i < j;
 }
 /// Lone drops, each a ball, in an order that hangs on where they are alone. What is larger than a drop of water can be, since the cells are, flies as so many: the

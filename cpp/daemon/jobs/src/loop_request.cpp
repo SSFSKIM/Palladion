@@ -675,13 +675,13 @@ loop::Engine& LoopRequest::engine() {
 }
 
 bool LoopRequest::let_go() {
-  let_go_of_bakes();
+  const bool bakes = let_go_of_bakes();
   bool left = false;
   g.presence.alone([&] {
     if (!empty(g)) end_daemon(q, "the frame loop did not settle; the daemon ends");
     left = std::exchange(g.last_request, {}) != std::chrono::steady_clock::time_point{};
   });
-  return left;
+  return left || bakes;
 }
 
 void LoopRequest::note(const std::string& what) const {
