@@ -6,10 +6,12 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <numbers>
 #include <numeric>
 #include <set>
 #include <gtest/gtest.h>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "palladion/daemon/jobs/build.h"
@@ -1251,6 +1253,45 @@ TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
       ASSERT_TRUE(d->overlay[0]->draws[0]->picture && d->overlay[0]->draws[0]->picture->soft);
       for (const scene::Draw2& in : d->overlay[0]->draws[0]->picture->soft->content->draws) EXPECT_EQ(in.brightness, dim ? 0.5f : 1.f) << soft;
     }
+}
+
+// How far the arc bends in pixels counts, not the angle alone. The description must have all the poses that the
+// graph asks for, and the graph must not look up just two of them again.
+TEST_F(PackageTest, ALongBladeNeedsStepsBeforeATinyScrewDoes) {
+  using P = schema::PropertyId;
+  using eval::test::constant;
+  auto device = gpu::trace::TraceDevice::running(cls);
+  loop::Engine engine(*device, {});
+  const auto both = add_two_views(*registry);
+  const auto settings = make_preset("preview", *both, *device, [](schema::PresetT& x) {
+    x.settings->shutter_steps = 8, x.settings->shutter_angle = 180;
+    x.settings->output_width = 1920, x.settings->output_height = 1080;
+  });
+  for (const auto& [radius, angle, steps] : {std::tuple{1., 120., 2u}, {20., 15., 2u}, {600., 25., 2u}, {8., 100., 2u}, {60., 100., 8u}}) {
+    SCOPED_TRACE(::testing::Message() << radius << " px, " << angle << " degrees");
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    const auto camera = p.camera(0, schema::Projection::Orthographic);
+    p.base(camera, P::OrthoHeight, constant({1080}));
+    const auto blade = p.mesh(0);  // a unit triangle with one corner at its pivot
+    p.base(blade, P::Translation, constant({0, 0, -8}));
+    p.base(blade, P::Scale, constant({radius, radius, radius}));
+    const auto zero = p.b.constant(0), half = p.b.time() * (120 * angle * std::numbers::pi / 180);
+    p.base(blade, P::Rotation, eval::test::expr({zero.id, zero.id, sin(half).id, cos(half).id}));
+    const auto built = eval::test::build(p);
+    ASSERT_TRUE(built);
+    ir::Diagnostics diag;
+    const auto of = scene::OpenedScene::open(built->file, diag);
+    ASSERT_TRUE(of) << eval::test::messages(diag);
+    const auto why = std::make_shared<InSteps>();
+    PackageSource source(std::make_shared<SceneWorkers>(of), {0}, both, settings, engine.residents(),
+                         {{graph::OutputKind::Rgba8}, false, false, true}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::All, why);
+    const auto frame = source.describe(0, 0);
+    ASSERT_TRUE(frame->refusal.empty()) << frame->refusal;
+    EXPECT_EQ(scene::scene3_steps(*frame->contexts[0]->description), steps);
+    why->tell(diag);
+    EXPECT_EQ(eval::test::messages(diag).contains("degrees"), steps == 8u) << eval::test::messages(diag);
+  }
 }
 
 // Neither quarter sees the pulse, but the requested shutter does. In the next frame the control really is still.
