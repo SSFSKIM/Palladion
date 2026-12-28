@@ -8,7 +8,7 @@
 #include "../view3d/air.slang"
 #include "../view3d/air_knots.slang"
 BodyAt* viewBodies(AirHead* air) { return (BodyAt*)((uint64_t*)g.bodies + air->bodies); }
-static const uint AIR_NARROW = 8u;  // something in the tile's air is no haze, and its light may lie within a hand's breadth of a lamp
+static const uint AIR_NARROW = 128u;  // something in the tile's air is no haze, and its light may lie within a hand's breadth of a lamp
 static const uint kAirQueue = 8u;  // words before the tiles: a dispatch's three, for how many records there is room, how many were asked for (each by 256)
 
 // Where a line of sight comes nearest to a layer's middle, in its own radii.
@@ -164,7 +164,7 @@ bool nodesOff(uint first, uint cell, float exposed) {
 [numthreads(16, 16, 1)]
 void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread : SV_GroupIndex) {
     const uint2 size = g.p->size - 2u * g.p->margin;
-    const uint entry = g.queue[kAirQueue + gid.x], tile = entry & 0xffffffu, often = 1u << (entry >> 24u & 7u), across = (size.x + kSolidTile - 1u) / kSolidTile;
+    const uint entry = g.queue[kAirQueue + gid.x], tile = entry & 0xffffffu, often = 1u << (entry >> 24u & (AIR_NARROW - 1u)), across = (size.x + kSolidTile - 1u) / kSolidTile;
     const uint word = g.words[tile];
     const uint2 corner = uint2(tile % across, tile / across) * kSolidTile, out = corner + lid.xy, xy = min(out, size - 1u) + g.p->margin;
     const uint kind = g.kinds[xy.y / kTile * g.p->tiles.x + xy.x / kTile];
@@ -192,7 +192,8 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread
         if (fars != 1u) near.x = stands.most, near.w = stands.least;
     }
     const uint look = airMoment(g.air, 0u)->look, two = fars == 1u ? 1u : 2u;
-    const float same = (entry >> 24u & AIR_NARROW) != 0u ? 0.0005 : 0.003;  // what stands so near one of the tile's ends, by its distance, has that one's nodes
+    const float2 ends = float2(stands.most / 1.001, stands.least / 0.999);  // the tile's nearest and farthest themselves: csReach takes a thousandth more
+    const float same = (entry >> 24u & AIR_NARROW) != 0u ? 0.0005 : 0.003;  // what stands so near one of them, by its distance, has that one's nodes
     bool smooth = (word & AIR_SMOOTH) != 0u;
     gNears[thread] = near.x;
     GroupMemoryBarrierWithGroupSync();
@@ -214,7 +215,7 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread
             const uint2 node = i < kCorners ? uint2(i % (kCells + 1u), i / (kCells + 1u)) * kCell : uint2((i - kCorners) % kCells, (i - kCorners) / kCells) * kCell + kCell / 2u;
             place = float2(corner + node) + 0.5;
             const uint2 pixel = min(node, min(uint2(15u), size - 1u - corner));
-            n = fars != 1u ? (thread < kNodes ? stands.most : stands.least) : gNears[pixel.y * 16u + pixel.x];
+            n = fars != 1u ? (thread < kNodes ? ends.x : ends.y) : gNears[pixel.y * 16u + pixel.x];
         } else {
             if (several && far == 1u) {
                 float2 its = float2(0.0, 1e30);
@@ -231,12 +232,12 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread
                 if (still && !one) {
                     [ForceUnroll] for (uint i = 1u; i < 4u; ++i) up[i] = up[i - 1u] - near[i] <= 0.01 * up[i - 1u] ? up[i - 1u] : near[i];
                 } else if (!still) {
-                    up.x = near.x - own.x <= 0.01 * near.x ? up.y : near.x;
-                    up.w = own.y - near.w <= 0.01 * own.y ? up.z : near.w;
+                    up.x = near.x - own.x <= 0.01 * near.x ? up.y : ends.x;
+                    up.w = own.y - near.w <= 0.01 * own.y ? up.z : ends.y;
                 }
             }
             n = up[far - 1u];
-            if (smooth) from = fars == 1u || abs(n - stands.most) <= same * stands.most ? 0u : abs(n - stands.least) <= same * stands.least ? kNodes : ~0u;
+            if (smooth) from = fars == 1u || abs(n - ends.x) <= same * ends.x ? 0u : abs(n - ends.y) <= same * ends.y ? kNodes : ~0u;
             asks = shows && from == ~0u && (far == 1u || n != last_up);
             last_up = n;
         }
