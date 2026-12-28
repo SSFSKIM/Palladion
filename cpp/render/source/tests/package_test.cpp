@@ -2066,7 +2066,7 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
     PackageSource source(std::make_shared<SceneWorkers>(scene), {kFrame}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), engine.residents(),
                          {{graph::OutputKind::Rgba8}, false, false, with.two_views}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds, in_steps);
     EXPECT_EQ(source.describe(0, 0)->refusal, "");
-    out = in_steps->of({"", kFrame}, 0);
+    for (const auto& s : in_steps->of({"", kFrame}, 0)) media::addSteps(out, s);
     for (auto& s : out) media::nameThings(s, std::array{scene->container().package()});
     return out;
   };
