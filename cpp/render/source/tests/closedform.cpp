@@ -15,8 +15,10 @@
 // By a video's preset, so without edges by area (view3d/view.h, kClean), which `areas` judges by what the fixtures state for them.
 // One fixture is known to miss, by a bound that nothing else fits in (known_miss, below).
 // Writes DIR/frames/<name>.png, for the comparison between hosts, and DIR/results.json. On the device that
-// $PALLADION_GPU_ADAPTER names, or the host's GPU, always under its validation: on Metal export MTL_DEBUG_LAYER=1
-// MTL_SHADER_VALIDATION=1. Exit 0 when every fixture passes, 1 when one doesn't, 2 where nothing could be judged.
+// $PALLADION_GPU_ADAPTER names, or the host's GPU, always under its validation: on Metal export MTL_DEBUG_LAYER=1 or
+// MTL_SHADER_VALIDATION=1, one a run. Beside the shader checks the API's count every kernel's group memory twice and
+// refuse the clouds' and the front's, which take more than half of what Metal allows. Exit 0 when every fixture passes, 1
+// when one doesn't, 2 where nothing could be judged.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -144,7 +146,9 @@ struct Loop {
   explicit Loop(const char* self) {
     std::string why;
     gpu::DeviceOptions o;
+#ifndef __APPLE__  // a device on Metal asked for its validation wants both of its tools at once
     o.validation = true;
+#endif
     if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = asked;
     device = gpu::Device::create(o, &why);
     require(device != nullptr, why);

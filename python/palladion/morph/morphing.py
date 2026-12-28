@@ -85,6 +85,8 @@ class Morphing(ManimAnimation):
     _moves = True  # whether its place goes the way there, as one move (`shapes.Shapes._way`)
     _repaints = True  # whether it takes the target's paint too
     _stays_there = False  # whether the object changes where it stands, wherever it goes meanwhile (`become(b, match_center=True)`)
+    as_one: bool | None = False  # whether the two go as one shape; None: where one of them is a picture, which has no parts
+    same: tuple = ()
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
                  path_arc_centers=None, **kwargs):
@@ -171,6 +173,8 @@ class Morphing(ManimAnimation):
 
     def _plan_as(self, compiler, item) -> None:
         """Gives the nodes their drawings, for the timeline's `item`: this animation, or the one that holds it."""
+        if self._goes_as_one():
+            return self._plan_as_one(compiler, item)
         what = type(item).__name__
         if not self._stays and not self._keeps_source() and (n := self.mobject.node) is not None and n.group_part != fb.Part.Content:
             at, how = ("what a layer shows inside", "clip") if n.group_part == fb.Part.Clip else ("what a layer shows through", "mask")
@@ -184,6 +188,39 @@ class Morphing(ManimAnimation):
         self._shape = compiler.shapes.plan(
             item, self, ends, stays=self._stays, drawer="source" if self._stays or beside else "target",
             handle=self.mobject if beside else self._drawn_by(), tree=None if beside else self._aligned)
+
+    def _goes_as_one(self) -> bool:
+        if self.as_one is not None:
+            return self.as_one
+        from palladion.mobject.picture import ImageMobject
+
+        stack = [self.mobject, self.target_mobject]  # (a text that has not declared its letters has none that is a picture)
+        while stack and not isinstance(stack[-1], ImageMobject):
+            stack += vars(stack.pop()).get("_submobjects", ())
+        self.as_one = bool(stack)  # for good: what a later line puts into one of the two changes nothing of this
+        return self.as_one
+
+    def _plan_as_one(self, compiler, item) -> None:
+        from palladion.core import Tracker
+        from palladion.timeline.as_one import One
+
+        if self.lag_ratio:
+            raise ValueError(f"{type(self).__name__}: one shape has no parts that go one after the other: leave out lag_ratio=, or as_one=")
+        root = compiler.core.root
+        for role, h in (("source", self.mobject), ("target", self.target_mobject)):
+            for n in (m.node for m in h._carriers()):
+                if (top := _top(n)) is not root and _is_root(top):
+                    self._refuse_elsewhere(item, role, End(h))
+        beside = not self._stays and compiler.shapes.beside(item)
+        clock = compiler.clock(item)
+        item._moved = {}  # `animation.moved` of what it writes
+        compiler.item_of.setdefault(id(clock.interval), compiler.lens.played(item))
+        progress = Tracker(type_name="Progress")
+        progress.site, progress.value = item.site, (0.0, 0.0)
+        source = self._stays or beside
+        self._shape = One(item, self, clock, self._stays, "source" if source else "target", progress, shapes=compiler.shapes,
+                          handle=self.mobject if source else self.target_mobject)
+        self._shape.plan()
 
     def _check_ends(self, compiler, item, ends) -> None:
         for pair in ends:
@@ -200,7 +237,7 @@ class Morphing(ManimAnimation):
 
                     raise NoOutline(
                         NO_GEOMETRY, f"{type(item).__name__}: {end.handle!r} draws its members' geometry through its own "
-                        "node, which holds no control points to move: fade it into the target (FadeTransform), or make "
+                        "node, which holds no control points to move: take the two over as one shape (as_one=True), fade it into the target (FadeTransform), or make "
                         "its members a VGroup, which goes member by member", *item.site[:2])
                 if (top := _top(node)) is not root and _is_root(top):
                     self._refuse_elsewhere(item, role, end)

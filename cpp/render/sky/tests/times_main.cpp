@@ -64,7 +64,6 @@ TEST(Package, Times) {
   source::Parts parts;
   const source::Brought brought = source::brought_by(scene);
   const U steps = number(4, 1);
-  parts.overlay = "coverage2d";  // as a film has it
   parts.mirrors = !std::getenv("QUICK");  // as --light quick
   parts.overlay = "coverage2d", parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.middle = std::getenv("PLD_ONE_VIEW"), parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
   if (!scene->views().empty()) parts.overlay = "coverage2d.front", parts.layers = true;  // which show pictures, as the daemon's do

@@ -35,7 +35,6 @@ struct FramesAsk {
   std::string group{};  // choose.h's; or "exact.<rays>" (exact.h)
   std::uint32_t workers = 0, window = 0;        // 0: the engine's
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
-  bool one_view = false;  // and from one in the middle of the shutter
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver{};
   std::optional<float> edges{};  // one of view.h's kEdgeContrasts; else the engine's
   float angle = 180;  // of a film's shutter
@@ -43,6 +42,7 @@ struct FramesAsk {
   bool pictures = false;  // cards in the world are read as pictures, by N5's 2D function
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
+  bool one_view = false;  // of a film: from one view, in the middle of the shutter
   bool measured = false;  // engine.meter's numbers in the pictures' place (view3d/meter.h)
   std::function<void(loop::EngineOptions&)> engine{};  // what else to set
 };

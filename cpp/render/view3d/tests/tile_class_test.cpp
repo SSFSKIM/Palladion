@@ -13,6 +13,7 @@ struct uint2 {
   uint x, y;
   uint2(uint x, uint y) : x(x), y(y) {}
 };
+uint min(uint a, uint b) { return a < b ? a : b; }
 void InterlockedAdd(uint& to, uint n, uint& before) { before = to, to += n; }
 #include "palladion/tile_list.slang"
 #include "tile_class.slang"
