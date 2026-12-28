@@ -98,6 +98,8 @@ const char* kUsage =
     "  --without LIGHTS      as if these gave no light: sent (the light that surfaces send on, by the page or all of it), fill, sky, lamps, glow,\n"
     "                        lamp:NAME; what the picture then lacks is theirs. The daylight of an automatic fill is in sent where\n"
     "                        something is measured, else in fill, and with all the light in the sky\n"
+    "  --hide A,B            as if the surfaces of these names weren't there, for the eye, in mirrors and in light's way; shader:TYPE: all that wear\n"
+    "                        that shader. What the page's rules measure beforehand of what is sent on still counts them\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
     "  --mirror-steps N      so many times over: what stands in a mirror shows its own neighbours with one step less (1)\n"
@@ -365,6 +367,9 @@ int run(int argc, char** argv) {
         if (w != "sent" && w != "fill" && w != "glow" && w != "sky" && w != "lamps" && !(w.starts_with("lamp:") && w.size() > 5)) throw std::invalid_argument("--without takes sent, fill, glow, sky, lamps and lamp:NAME");
         unlit.insert(w);
       }
+    } else if (a == "--hide") {
+      std::istringstream all(next());
+      for (std::string w; std::getline(all, w, ',');) choices.hidden.insert(w);
     } else if (a == "--mirror") {
       const std::string m = next();
       if (m != "neighbours" && m != "sky") throw std::invalid_argument("--mirror takes neighbours or sky");
@@ -453,7 +458,7 @@ int run(int argc, char** argv) {
   std::vector<std::string> as_asked;
   for (int i = 0; i < argc; ++i) {
     const std::string a = argv[i];
-    static const std::set<std::string> with_value{"--frame", "--size", "--out", "--finish", "--output", "--tolerance", "--crop", "--only", "--view", "--laid", "--threads", "--leave-out"};
+    static const std::set<std::string> with_value{"--frame", "--size", "--out", "--finish", "--output", "--tolerance", "--crop", "--only", "--view", "--laid", "--threads", "--leave-out", "--hide"};
     if (with_value.contains(a)) ++i;
     else if (a != "--linear" && a != "--fronts") as_asked.push_back(a);
   }
@@ -603,13 +608,15 @@ int run(int argc, char** argv) {
       told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
       told.stated_fills = one.stated_fills, told.says_what_surfaces_send = one.says_what_surfaces_send, sends.insert(one.world.surfaces_send);
       if (!one.shaders.types.empty()) told.shaders = one.shaders;
-      told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.formulas = one.formulas;
+      told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.hidden = one.hidden, told.formulas = one.formulas;
       for (auto& [kind, nodes] : one.undrawn) told.undrawn[kind] = nodes;
     }
     std::string refused;
     for (const auto& [kind, nodes] : told.undrawn)
       if (!choices.leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
     if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
+    for (const std::string& one : choices.hidden)
+      if (!told.hidden.contains(one)) throw std::invalid_argument("--hide " + one + ": no surface that shows is called so or wears such a shader");
     if (choices.all_light && !choices.surfaces_send && !told.says_what_surfaces_send && !unlit.contains("sent"))
       throw Refused("the package doesn't say how much of what surfaces send on it wants (no automatic fill): --fill-light 1 where its script says nothing of fill_light, else that number");
     if (look.empty()) look = worlds[0].look;
@@ -1057,6 +1064,11 @@ int run(int argc, char** argv) {
         return all;
       };
       j.key("shaders").obj().kv("types", list(own.types)).kv("compiler", scene::Code::compiler()).kv("module", own.module).kv("shared", list(own.shared)).end();
+    }
+    if (!reading.hidden.empty()) {
+      std::string all;
+      for (const auto& [one, many] : reading.hidden) all += (all.empty() ? "" : ",") + one + " " + std::to_string(many);
+      j.kv("hidden", all);
     }
     if (!unlit.empty()) {
       std::string all;

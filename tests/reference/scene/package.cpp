@@ -1190,7 +1190,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         // Copies may each have an opacity of their own, beside that of what they stand in.
         const std::uint32_t faint = below[i].copies != ~0u ? kept_->rows->own(i, PropertyId::Opacity) : eval::kNone;
         const double around = node.parent() >= 0 ? then[std::size_t(node.parent())].opacity : 1;
-        const bool gone = !eval::opacity_shows(surface.lines() ? fade : faint != eval::kNone ? around : m.opacity);
+        bool hidden = false;
+        for (const std::string& one : choices.hidden) {
+          const schema::Shader* worn = one.starts_with("shader:") && surface.shader() < nodes.size() ? nodes.Get(surface.shader())->kind_as_Shader() : nullptr;
+          if (one == name || (worn && worn->type_name()->str() == one.substr(7))) hidden = true, ++out.hidden[one];
+        }
+        const bool gone = hidden || !eval::opacity_shows(surface.lines() ? fade : faint != eval::kNone ? around : m.opacity);
         // The first of those that bound a body together; the first of them that is drawn stands for it.
         const std::uint32_t leader = surface.body() ? i : surface.body_with();
         if (gone && (cut_by[i].empty() || !together.contains(leader))) break;

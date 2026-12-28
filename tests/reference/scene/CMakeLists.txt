@@ -16,7 +16,7 @@ add_executable(pld-exact-frame pld_exact_frame.cpp)
 target_compile_options(pld-exact-frame PRIVATE -Wall -Wextra)
 target_link_libraries(pld-exact-frame PRIVATE pld_reference_scene pld_reference_paint_scene pld_eval pld_reference)
 # The look film as it was: data, read through OpenColorIO.
-target_compile_definitions(pld-exact-frame PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
+target_compile_definitions(pld-exact-frame PRIVATE PALLADION_AGX_OCIO="/tmp/exact3d-colour/agx.ocio")
 set_target_properties(pld-exact-frame PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 # One binary, run by ctest as shards: gtest's own sharding deals its cases in turn (cpp/scene/CMakeLists.txt has the same). In
