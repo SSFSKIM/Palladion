@@ -7,3 +7,11 @@
 #     "pld_view3d_shaders/gather_through csFitted" = 2.61
 #
 # The list only gets shorter: a kernel that grew past its size here fails, and so does one that is under the limit again and still named.
+
+[[group]]
+why = "The lines' laying (shutter.slang, linesOver) with the walk through the cards before them is written out at three places of csAmong: over the light of all places, and twice over the four places by themselves. Laid at one place it is under the limit again (c4/first-pass-size)."
+[group.mb]
+"pld_shutter_shaders/shutter_given csAmong" = 3.28
+"pld_shutter_shaders/shutter_given_one csAmong" = 3.28
+"pld_shutter_shaders/shutter_given_one_upright csAmong" = 3.24
+"pld_shutter_shaders/shutter_given_upright csAmong" = 3.24

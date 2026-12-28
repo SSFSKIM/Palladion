@@ -461,6 +461,8 @@ bool lit_evenly(const scene::Scene3& s, std::span<const Density* const> of, U fi
   return true;
 }
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
+  // Of a formula that doesn't say where along a ray its light lies nobody knows how far that goes in the picture.
+  if (first < last && std::ranges::any_of(of, [](const Density* a) { return a->shader && a->shader->without_place; })) return {};
   // A change of coordinates can carry a walk to another view, not to another shader input.
   for (const Density* a : of)
     if (a->shader && a->shader->moments() > 1)
