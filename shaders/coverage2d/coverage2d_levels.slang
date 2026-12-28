@@ -222,6 +222,7 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool, let MADE
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
     const uint tile = pair[0];
     let record = g.words + pair[1];
+    if (MADE && (record[1] & 1u) == 0u) return;  // of a list of all tiles that aren't joined, one that has no such pixels
     const ComplexPixels pixels = ComplexPixels(record);
     const uint2 part = pixels.part(group.z);
     if (part.x >= part.y) return;
