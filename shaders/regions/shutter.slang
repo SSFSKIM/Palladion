@@ -1249,9 +1249,9 @@ void linesOver(LinesHere lines, inout Parts p) {
     linesOver(lines, p, none, 1.0);
 }
 #ifndef NO_LIGHT
-void linesOver(inout Exposure e, float m, uint2 xy) {
+void linesOver(LinesHere lines, inout Exposure e, float m) {
     sentAllAlong(e, m);  // what a line leaves of the light is no part of the time
-    const float left = linesOver(linesHere(m, xy), e.all, e.front, m);
+    const float left = linesOver(lines, e.all, e.front, m);
     e.across *= left, e.down *= left;
 }
 // The places of a pixel over which nothing moves, which ask for its lines before all else: again for each part of the shutter.
@@ -1905,9 +1905,12 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         hide(xy);
         return;
     }
+    LinesHere lines;
+    // Asked for in one place of the kernel, whether something moves here or nothing.
+    if (lined() && (moved || kind == AMONG_CARDS || kind == AMONG_STILL)) lines = linesHere(1.0, xy);
     if (!moved && (kind == AMONG_CARDS || kind == AMONG_STILL)) {
         AmongPlaces still = amongPlaces(tile, xy);
-        still.begin();
+        still.lines = lines;
         leave(out, closeRun(still, 1.0, ov, meanOf(still, sampleShares(ov), 1.0)));
         return;
     }
@@ -1920,7 +1923,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         sum.front = frontOf<kind>(tile, xy);
         sum.missed = !nearEnough(mean, 1.0);
     }
-    else if (lined()) linesOver(sum, 1.0, xy);
+    else if (lined()) linesOver(lines, sum, 1.0);
     bool near;
     const float3 picture = onePicture(sum, 1.0, near);
     if (near) leave(out, underOverlay(picture, ov));
@@ -1986,7 +1989,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
                     Exposure sum = unexposed();
                     if (kind == AMONG_CARDS) for (uint j = first; j < end; ++j) gather(sum.all, each.at[j]);
                     else sum = exposed<kind, again, places>(tile, xy, place, first, end, starts, moved, hidden);
-                    if (lined()) linesOver(sum, m, xy);
+                    if (lined()) linesOver(linesHere(m, xy), sum, m);
                     bool is;
                     const float3 shown = onePicture(sum, m, is);
                     near = near && is;

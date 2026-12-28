@@ -369,6 +369,7 @@ class Item:
     def _mark_played(self, site) -> None:
         # Freeze in place: a saved list or bound list method is still this score's.
         self._play_site = site
+        vars(self)["_play_seq"] = next(SEQ)
         for name in _SCORE_LISTS:
             values = self.__dict__.get(name)
             if isinstance(values, _ScoreList):

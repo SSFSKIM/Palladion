@@ -1422,6 +1422,30 @@ std::vector<Strand> plane(U pieces) {
   return {over, grid, axes, ticks, curve, under};
 }
 
+/// Axes that lie on lines of the grid itself, whose pieces end elsewhere than theirs.
+TEST_F(LinesOnTheGpu, AnAxisLiesOverTheLineOfAGridThatItLiesOn) {
+  const D3 at{0, 0, 0}, right{.985, -.117, .05}, on{.12, .72, -.684};
+  const auto line = [&](Strand& l, D2 a, D2 b, U many) {
+    const double id = l.ids.empty() ? 0 : l.ids.back() + 1;
+    for (U k = 0; k <= many; ++k) {
+      const double t = double(k) / many;
+      l.from.push_back(at + (a[0] + t * (b[0] - a[0])) * right + (a[1] + t * (b[1] - a[1])) * on), l.ids.push_back(id);
+    }
+  };
+  Strand grid{.px = 1.5}, axes{.px = 3};
+  for (int k = -9; k <= 9; ++k) line(grid, {.36 * k, -3.24}, {.36 * k, 3.24}, 6), line(grid, {-3.24, .36 * k}, {3.24, .36 * k}, 6);
+  line(axes, {-3.24, 0}, {3.24, 0}, 8), line(axes, {0, -3.24}, {0, 3.24}, 8);
+  grid.colour = {.8, .08, .04}, axes.colour = {.05, .5, .9}, grid.cap = axes.cap = S::LineCap::Butt;
+  Shot s;
+  s.strands = {grid, axes};
+  const Off o = against(s, "axes-on-grid");
+  EXPECT_LT(o.mean, 4);
+  EXPECT_LT(o.bad, o.pixels / 20);
+  s.steps = 8, s.camera = {.6, .2, 0};
+  const Off m = against(s, "axes-on-grid-motion");
+  EXPECT_LT(m.mean, 4);
+  EXPECT_LT(m.bad, m.pixels / 20);
+}
 TEST_F(LinesOnTheGpu, OfTwoThatTouchTheLaterLiesOver) {
   for (const U pieces : {16u, 1u}) {
     Shot s;

@@ -30,7 +30,8 @@ class Made:
     """What an object is made of once the change `by` has begun: whether it draws an outline `itself`, while that runs and after it, and
     `parts`, `(what is there, whether it still is when that is over)` each, None of a part of the object's own that has become nothing.
     `nothing`, of such a part: what drew it. `edits`, which replacements had changed its members by then; `shows`, whose outline it draws
-    then; `text`, at a line of the script: the text that it is drawn as, whose letters nothing asked for."""
+    then; `text`, at a line of the script: the text that it is drawn as, whose letters nothing asked for. `whole`: it was taken over as one
+    shape (`Makeup.take_over`)."""
 
     by: object
     itself: tuple
@@ -39,6 +40,7 @@ class Made:
     shows: object = None
     nothing: object = None
     text: object = None
+    whole: bool = False
 
 
 class Makeup:
@@ -79,11 +81,18 @@ class Makeup:
 
         go(tree)
 
+    def take_over(self, h, by, whole: tuple, members, edits=frozenset(), itself: bool = False) -> None:
+        """What `h` is made of once `by` has taken it over as one shape: of `whole`, none of which a name of the script's means, and of none of the
+        `members` it had. `itself`: it draws an outline too."""
+        self.more.update((id(x), x) for x in whole)
+        had = {id(m): (m, False) for m in (*h._submobjects, *members)}
+        self.of.setdefault(id(h), []).append(Made(by, (itself, itself), (*had.values(), *((x, True) for x in whole)), edits, whole=True))
+
     def parts(self, made: Made, now=None, *, over: bool = True, gone: bool = False) -> tuple:
         """The parts of an object that is `made` so, with the members `now` where these are not those it had then: what a change drew
         beside a member stays, over what it lay over. `over`: whether the change is; `gone`: also those of its own that it left as nothing."""
         its = made.parts if now is None else self.regrouped(made, now)
-        return tuple(m for m, there in its if there or gone and there is None or not over)
+        return tuple(m for m, there in its if there or gone and there is None or not over and not made.whole)
 
     def regrouped(self, made: Made, now) -> tuple:
         there = {id(m): x for m, x in made.parts}

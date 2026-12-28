@@ -1034,7 +1034,12 @@ struct Impl {
   U asking = 0;  // Often's, as kLooksTwice and the rest say
 };
 // Of one shader, of whose `told` that is: one look is enough for what draws no line of its own.
-U asking_of(const Impl& im, U told) { return im.asking & (told & eval::kDrawsByPlace ? ~0u : ~(kLooksTwice | kLooksAll)); }
+/// Marks of one light each (kStatesPlace) are wider than a pixel, or are so many that no line of theirs stands alone: in a film the second place
+/// changed nothing that is seen of three scenes painted with them, and took 1.7 to 4 ms of each frame.
+U asking_of(const Impl& im, U told) {
+  if (im.asking == kLooksTwice && told & eval::kStatesPlace) return kFewPlaces;
+  return im.asking & (told & eval::kDrawsByPlace ? ~0u : ~(kLooksTwice | kLooksAll));
+}
 // The words of where the view's hits were moved to (moved_place.slang), or 0: what is seen through keeps its triangles' places, and
 // a view that moved none has a word alone.
 Bytes moved_of(gpu::PassEncoder& e, const RecordContext& c) {
