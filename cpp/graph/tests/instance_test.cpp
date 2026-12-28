@@ -4267,6 +4267,51 @@ TEST(Beside, WhatNobodyAsksForIsLetGoOfWithItsSetThoughSomebodyDraws) {
   EXPECT_EQ(device.created, plain->size()) << "one was made for nobody";
 }
 
+TEST(Beside, WhatAPackageHadMadeIsThereWhenItIsOpenedAgain) {
+  World w;
+  HoldingDevice device(w.td->device());
+  device.let_all();
+  std::string e;
+  const auto plain = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1, nullptr, [] { return false; });
+  ASSERT_TRUE(plain) << e;
+  std::weak_ptr<const gpu::ShaderModule> beside;  // another module of the last request's item
+  // Each request's own item and module; `code`: what is in it.
+  const auto request = [&](std::uint8_t code, bool empty = false, std::uint32_t constant = 0) {
+    Registry more(*w.snapshot());
+    fused(more, "t.fuse.offset_tint", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}}, true, nullptr, false, false,
+          [&](const std::string&, Executable& x) {
+            auto& desc = std::get<gpu::ComputePipelineDesc>(x.pipelines.at(0));
+            auto its = std::make_shared<gpu::ShaderModule>(*desc.module);
+            its->spirv.assign(empty ? 0 : 8, code), its->msl = empty ? "" : std::string(4, char('a' + code));
+            if (constant) its->constants.push_back({"kOf", constant});
+            std::ranges::replace(x.modules, desc.module, std::shared_ptr<const gpu::ShaderModule>(its));
+            desc.module = its;
+            auto other = std::make_shared<gpu::ShaderModule>(*its);
+            other->id += ".other";
+            beside = other, x.modules.push_back(other);
+          });
+    const auto registry = more.freeze();
+    const auto set = Pipelines::begin(*registry, device, plain.get(), &e, 1);
+    EXPECT_FALSE(beside.expired());
+    EXPECT_TRUE(set) << e;
+    const auto* const of = set->of("", "t.fuse.offset_tint");
+    EXPECT_EQ(set->await(*of), "");
+    std::vector<gpu::Pipeline*> now = *of;
+    EXPECT_TRUE(Pipelines::fill(now));
+    return std::pair(now.at(0), set->created());
+  };
+  const auto first = request(1);
+  EXPECT_EQ(first.second, 1u);
+  EXPECT_TRUE(beside.expired()) << "a pipeline is kept, and not all that its package brought";
+  EXPECT_EQ(request(1), std::pair(first.first, std::size_t(0))) << "the same code, in a module of its own";
+  EXPECT_EQ(request(2).second, 1u) << "other code by the same name";
+  EXPECT_EQ(request(1), std::pair(first.first, std::size_t(0))) << "still there";
+  EXPECT_EQ(request(1, false, 1).second, 1u);
+  EXPECT_EQ(request(1, false, 2).second, 1u) << "the same code, whose constant is another";
+  EXPECT_EQ(request(0, true).second, 1u);
+  EXPECT_EQ(request(0, true).second, 1u) << "without code nothing says that they are the same";
+}
+
 TEST(Beside, WhoWaitsForAllGetsThemHoweverLongOthersDraw) {
   World w;
   HoldingDevice device(w.td->device());
