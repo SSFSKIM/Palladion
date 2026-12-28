@@ -900,7 +900,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       };
   }
   std::shared_ptr<const clear::Solids> solids;
-  if (!roots.samples && !roots.ids_alone && registry_->kind(clear::kClear)) {
+  if (!roots.sums && !roots.ids_alone && registry_->kind(clear::kClear)) {
     try {
       solids = clear::Solids::of(description, resources, mesh_bytes);
     } catch (const std::invalid_argument& e) {
