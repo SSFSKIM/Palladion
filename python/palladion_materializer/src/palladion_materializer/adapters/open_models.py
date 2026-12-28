@@ -113,6 +113,7 @@ class OpenModels:
 
     def __init__(self, store: BlobStore, config: Card, account_label: str | None):
         self.store, self.config, self.machine = store, config, Machine(config)
+        self._there: set[str] = set()  # the models that the machine has
         self.account_label = account_label or f"{PROVIDER}:card"
         # A job is known only where it was sent, so another folder is another account to the ledger: what was sent to the
         # first is then left alone, and not taken for something that never arrived.
@@ -128,6 +129,14 @@ class OpenModels:
 
     def _price(self) -> dict[str, str]:
         return {"per_hour": self.config.per_hour, "unit": self.config.unit}
+
+    def lacks(self, model: str) -> str | None:
+        """Whether the machine lacks what a model needs: its worker would find out only in the queue, and that is a failure that costs an attempt."""
+        if model not in self._there:
+            if (why := self.machine.job("has", model)["lacks"]) is not None:
+                return why
+            self._there.add(model)
+        return None
 
     def reserve_estimate(self, call: Call) -> Cost:
         return self._cost(MODELS[call.model].usual_s, self._price())

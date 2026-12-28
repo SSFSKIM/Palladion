@@ -448,6 +448,21 @@ TEST(Turns, AClientGoneBeforeItsJobEndedHoldsNoneUp) {
   q.do_at_once(kMaster, "chunk", "a2");
 }
 
+// A master whose client hung up hears of it, also where others wait, and leaves.
+TEST(Turns, AChunkHearsThatItsOwnClientHungUp) {
+  Queue q({.quiet = kNever, .grace = 0ms, .bound = kNever});
+  q.ask(kMaster, "chunk", "a1");
+  q.wait_started("a1");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
+  q.ask(kEditor, "edit", "e1");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+  q.hang_up(kMaster);
+  EXPECT_EQ(q.waiting(), pd::Waiting::Gone);
+  q.end("a1");
+  q.wait_started("e1");
+  q.end("e1");
+}
+
 // A session's client computes for as long as it likes beside the worker, which is free meanwhile.
 TEST(Turns, AParkedSessionHoldsAChunkUpOnlyAsAQuietClientDoes) {
   Queue q({.quiet = 100ms, .grace = 0ms, .bound = kNever});
