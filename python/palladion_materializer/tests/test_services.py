@@ -131,7 +131,7 @@ def test_what_is_lost_at_tripo_and_not_done_yet_is_waited_for(env, shop):
 
 @both
 @pytest.mark.parametrize("fault, value", [("poll", (429, {"code": 1007, "message": "slow down"}, [("Retry-After", "1")])), ("poll", (502, b"<html>bad gateway</html>")),
-                                          ("expired", 2), ("cut", 1), ("short", 2)])
+                                          ("expired", 2), ("cut", 2), ("short", 2)])  # cut: as Hi3D's fifth file was, twice, on 2026-12-28
 def test_a_hiccup_after_the_purchase_costs_nothing(env, shop, who, fault, value):
     shop.once[fault] = value
     m, lock = env.checkout("a", chain(solid(env, who)))
