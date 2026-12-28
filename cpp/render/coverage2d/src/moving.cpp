@@ -168,7 +168,12 @@ Sizes sizes(const SizeContext& c) {
       uint64_t room = 0;
       for (const auto& part : swept.parts) room = std::max<uint64_t>(room, part.first[k]);
       if (by_frame(k)) room *= parts;
-      if (k < c.learned.size() && c.learned[k]) room = c.demanded(U(k)) ? *c.learned[k] : *c.learned[k] + *c.learned[k] / 4 + 256 * parts;
+      if (k < c.learned.size() && c.learned[k]) {
+        // One pass after the other says what it lacks, so a frame that needs more than those before it would be drawn again for each: it
+        // has what such parts take at the least, but for the looks, which are the most of it.
+        const uint64_t before = c.demanded(U(k)) ? *c.learned[k] : *c.learned[k] + *c.learned[k] / 4 + 256 * parts;
+        room = k == size_t(bin::Room::Looks) || k == size_t(bin::Room::DrawnLooks) || c.demanded(U(k)) ? before : std::max(room, before);
+      }
       s.counts.push_back({kMovingRooms[k], std::min<uint64_t>(UINT32_MAX / 32, room), std::nullopt});
     }
     const Laid laid = lay(swept, rooms_of(s, parts));

@@ -434,7 +434,7 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
     r[size_t(Room::Chords)] = r[size_t(Room::Pieces)] = plus(now.verbs,plus(times(5,b.chords)/4,1024));
     r[size_t(Room::Segments)] = plus(times(3,b.incidences),4096);
     r[size_t(Room::Covers)] = std::min(plus(times(2,edges),1024),plus(now.path_tiles,1));
-    r[size_t(Room::Near)] = plus(times(256,edges),65536);
+    r[size_t(Room::Near)] = plus(times(1024/std::max(U(out.parts.size()),4u),edges),65536);
     const U tiles_ = p ? U(nt)-out.still : U(nt);
     const bool drawn = std::ranges::any_of(u.draws,[](const Draw& d) { return (d.flags&(G2_PAINTED|G2_GROUPED)) != 0; });
     r[size_t(Room::Looks)] = plus(times(1024/U(out.parts.size()),tiles_),65536);
