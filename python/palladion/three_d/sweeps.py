@@ -233,9 +233,13 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
             pairs = np.stack([ends, np.append(starts[1:], last)], 1)
             q = one.points[of]
             p, held = placed(q)
-            back = ((np.einsum("rmk,rk->rm", p[joins + 1] - p[joins], middle) < -1e-6 * whole) & ~held[joins] & ~held[joins + 1]).any(1)
-            if back.any():
-                raise Folds(at[ring[joins[np.argmax(back)]]])
+            # Where the way bends more sharply than the shape is wide its inner side would run back through itself: it stays where it is instead.
+            for r, ahead in zip(joins, middle):
+                back = np.minimum((p[r + 1] - p[r]) @ ahead, 0)
+                if back.any():
+                    if -back.min() > .5 * np.ptp(q, 0).max() * s[ring[r]]:
+                        raise Folds(at[ring[r]])
+                    p[r + 1] -= np.where(held[r] | held[r + 1], 0, back)[:, None] * ahead
             # As it grows or turns along the way its skin leans.
             lean = slope[0][ring][:, None, None] * q[None] + (s * slope[1])[ring][:, None, None] * np.stack([-q[:, 1], q[:, 0]], 1)[None]
             n = normal[None, :, :1] * right[:, None] + normal[None, :, 1:] * u[:, None] - (lean * normal[None]).sum(2)[..., None] * way[:, None]
