@@ -63,6 +63,33 @@ TEST(GatherGpu, FewRaysShowWhatManyDo) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A sky that casts nothing comes to a matte floor whole, whatever stands over it; one that casts doesn't.
+TEST(GatherGpu, ASkyThatCastsNothingArrivesWhole) {
+  PLD_MIRROR_OPEN(dev);
+  const auto floor_under = [&](bool block, bool casts) {
+    Room room(0, std::atan(1), false);
+    const auto sky = room.light(0, S::LightKind::Sky);
+    for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) room.base(sky, p, constant({.5, .5, .5}));
+    room.base(sky, P::Illuminance, constant({1})), room.pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = casts;
+    room.block({0, Room::kFloor - .5, 0}, {6, .5, 6}, {.8, .8, .8}, 0, 1);
+    room.block({4, 0, -3}, {.2, .2, .2}, {.9, .9, .9}, 1, .1);  // polished, so that the light from all round is asked for
+    if (block) room.block({0, .3, 1}, {2, .3, 1.5}, {0, 0, 0}, 0, 1);
+    const auto scene = room.open();
+    if (!scene) return 0.;
+    const Picture p = picture(*dev, scene, {}, kWide, kHigh, "256.alone");
+    double sum = 0;
+    std::uint32_t n = 0;
+    for (std::size_t y = kHigh * 7 / 8; y < kHigh; ++y)
+      for (std::size_t x = kWide * 3 / 8; x < kWide * 5 / 8; ++x, ++n) sum += p.at(4 * (y * kWide + x) + 1);
+    return sum / n;
+  };
+  const double whole = floor_under(false, false), under = floor_under(true, false), shut = floor_under(true, true);
+  std::printf("[gather] the floor: %.1f, with a block over it %.1f, and in its shadow %.1f\n", whole, under, shut);
+  EXPECT_NEAR(under, whole, 3);
+  EXPECT_LT(shut, whole - 8);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(GatherGpu, TheSameBytesWhoeverDraws) {
   PLD_MIRROR_OPEN(dev);
   Room room;
