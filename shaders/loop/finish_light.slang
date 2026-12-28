@@ -140,7 +140,7 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, f
         const uint2 pixel = uint2(clamp(int2(at) - int(gLight.margin), int2(0), int2(int(width), int(gLight.extent >> 16)) - 1));
         const uint word = airWordAt(pixel);
         uint4* its = gLight.samples + 4u * (gLight.edge.Load(int3(at, 0)) - 1u);
-        const float near = places.apart ? 0.0 : gLight.s.Load(int3(at, 0)).w;
+        const float near = places.apart ? 0.0 : abs(gLight.s.Load(int3(at, 0)).w);
         for (uint j = 0; j < (places.apart ? 4u : 1u); ++j) {
             Parts p = places.at[j];
             throughAir(p, pixel, word, places.apart ? unpackHalf2(its[j].w).y : near, air);

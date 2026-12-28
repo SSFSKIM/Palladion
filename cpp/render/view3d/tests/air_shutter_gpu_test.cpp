@@ -294,6 +294,20 @@ std::vector<Shot> shots() {
   Shot late{"a halo goes, first behind an overlay", kRoom, {halo({2, 1.6f, .8f}, 1, .1f, 1, goes({0, .3, 1}, {4, .4, 0}))}};
   late.covered = true;
   out.push_back(late);
+  // Specks of half a pixel to two before thick mist: each has the mist before itself, however little of a pixel it fills.
+  {
+    std::vector<Box> flakes{{still({0, 0, -8}), {30, 20, .1}, {.05f, .05f, .06f}}};
+    for (int k = 0; k < 160; ++k) {
+      const auto lot = [k](int n) { return std::fmod((k + 1) * std::array{.7548777, .5698403, .6180340, .3247180}[n], 1.); };
+      flakes.push_back({goes({7 * lot(0) - 3.5, 4.4 * lot(1) - 2.2, 7 * lot(2)}, {.12, -.3, .1}), {.004 + .012 * lot(3), .004 + .012 * lot(3), .004}, {1.4f, 1.1f, .7f}});
+    }
+    out.push_back({"specks go in thick mist", flakes, {haze({.12f, .16f, .25f}, .35f)}});
+  }
+  // Light in the air behind a pane that is lit itself, and a cloud behind one.
+  Box lit = kPane;
+  lit.sends = true, lit.colour = {.3f, .4f, .45f}, lit.alpha = .25f;
+  out.push_back({"a bright beam behind a lit pane, the camera goes by", all(kRoom, std::vector{lit}), {{density(Kind::Cone, false, kScene, {8, 7, 5}, .5f, {.05f, 0}), [](double) { return down({.3, 4, 1.6}, {1.6, 1.6, 8}, .2); }}}, 0, {.4, 0, 0}});
+  out.push_back({"a cloud behind a pane, the camera goes by", all(kRoom, std::vector{kPane}), {cloud({.9f, .92f, .95f}, .9f, {{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}}, still({0, .2, 0}))}, 0, {.3, 0, 0}});
   out.push_back({"light between two walls of one colour", all({kFar}, posts(0)), {ball(false, kScene, {.5f, .6f, .9f}, 1, 1.6, goes({-.5, .2, -3}, {.4, 0, 0}))}});
   Shot rods{"rods in haze, by a cone and a halo", {kFar},
             {mist(), halo({1.5f, .5f, .1f}, 1, .15f, 1.4, still({-1, .3, 0})),

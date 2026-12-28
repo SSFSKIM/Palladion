@@ -243,9 +243,11 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 l
     combineSamples(words[0], words[1], words[2], words[3], ow, sm, differ);
 #if defined(VIEW_IDS) && defined(VIEW_AIR) && defined(VIEW_LIT)
     // Two things of one colour are two all the same where the air between them is laid over them later.
+    bool distances = false;
     if (gBare) {
         const float2 ends = float2(max(max(gNear.x, gNear.y), max(gNear.z, gNear.w)), min(min(gNear.x, gNear.y), min(gNear.z, gNear.w)));
-        differ = differ || ends.x - ends.y > 0.05 * ends.x;
+        distances = ends.x - ends.y > 0.05 * ends.x;
+        differ = differ || distances;
     }
 #endif
     uint edge = 0;
@@ -277,7 +279,9 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 l
         if (edge != 0u)
             [ForceUnroll] for (uint s = 0; s < 4; ++s) gRes.store[16u * (edge - 1u) + 4u * s + 3u] = (words[s].w & 0xffffu) | packHalf2(gNear[s], 0.0) << 16u;
         gRes.outOW.Store(p, ow);
-        gRes.outS.Store(p, float4(sm, dot(gNear, float4(0.25))));
+        // Below 0 where its samples have airs of their own, and are there to say so: a snowflake's is not a quarter of all the mist behind it.
+        const float mean = dot(gNear, float4(0.25));
+        gRes.outS.Store(p, float4(sm, distances && edge != 0u ? -mean : mean));
         gRes.outEdge.Store(p, edge);
         raiseLight(gRes.store, uint2(p), gScene.step[0].size.x, bright);
         if (gRes.entities != nullptr) ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
