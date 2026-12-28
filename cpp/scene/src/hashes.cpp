@@ -609,4 +609,19 @@ Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage) {
   return e.done();
 }
 
+Hash walked_hash(const Walked& w, Bytes* preimage) {
+  Encoder e(kWalkedDomain, preimage);
+  e.count(w.at);
+  for (const auto& d : w.at) e.hash(d->digest);
+  e.count(w.on);
+  for (const float v : w.on) e.f32(v);
+  return e.done();
+}
+
+Hash digest_with(const Hash& sections, const Walked& w, Bytes* preimage) {
+  Encoder e(kSectionsWalkedDomain, preimage);
+  e.hash(sections).hash(w.hash);
+  return e.done();
+}
+
 }  // namespace palladion::scene

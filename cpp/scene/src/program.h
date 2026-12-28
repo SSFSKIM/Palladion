@@ -835,6 +835,8 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> view_depth;
   /// The key views of the light from all round (around.h), found when a frame first needs them.
   std::shared_ptr<const detail::AroundCache> around;
+  /// And the moments at which its clouds are walked through (walked.h).
+  std::shared_ptr<const detail::WalkCache> walked;
   /// Per node a SoftPicture names: its place among them, by which a worker keeps its picture's content; else -1. Empty in
   /// a package without one.
   std::vector<std::int32_t> picture_slot;

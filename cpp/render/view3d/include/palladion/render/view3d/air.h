@@ -88,11 +88,24 @@ struct BodyArea {
 /// Of a frame, an element for each of a view's bodies; of the clouds, those that are light in the scene before those that are
 /// shown as they are, each kind apart by how much of its clouds' picture shows, and then each thing that a shader draws.
 std::uint32_t body_count(const scene::Scene3&);
-/// Of a body, by its place among them: the step whose walk this one reads.
+/// Of a body, by its place among them: the step whose walk this one reads. Clouds of a frame that has a scene::Walked are read at each step
+/// for itself.
 std::uint32_t walk_of(const scene::FrameDescription&, std::uint32_t body, std::uint32_t step);
 /// Null in a frame without a 3D scene. It is asked for many times a frame, and a sky takes a while to go through: what the last few
 /// frames got is kept, by their view's and their scene's hashes.
 std::shared_ptr<const std::vector<BodyArea>> body_areas(const scene::FrameDescription&, const AirPicture&, std::uint32_t step);
+
+/// How the lines of sight of a step lie in the picture of a walk that was made at another moment of the scene (scene::Walked): a place of the
+/// picture q (-1 to 1 and up, as if the lens weren't moved) and a distance s are h = (s q, s, 1) together, or (q, s, 1) where the lines
+/// are parallel; of one of them the same place of the body is for the other at rows h.
+struct WalkedWay {
+  double to[3][4], back[3][4];  // from the step's to the moment's
+};
+/// `body`: by its place among the frame's, which the moment has as well. `picture`: the walk's, which sees `margin` px more than the view on
+/// each side.
+WalkedWay walked_way(const scene::FrameDescription&, const AirPicture&, std::uint32_t body, std::uint32_t step, const scene::FrameDescription& at, const AirPicture& picture);
+/// How many px that is: what a texel's neighbours need, and a little for a camera that shakes between two moments (scene/src/walked.h, WalkRules::rim).
+constexpr std::uint32_t walk_margin(std::uint32_t height) { return (height * 12 / 1000 + 8 + 3) / 4 * 4; }
 
 /// The lines of sight of a step's camera, in the view's own world: at the distance s along the view and the place q of the
 /// picture, -1 to 1 and up, at eye + s (ahead + q.x across + q.y up) in perspective, and eye + s ahead + q.x across + q.y up else.

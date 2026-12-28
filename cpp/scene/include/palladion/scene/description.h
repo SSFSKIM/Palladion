@@ -1187,6 +1187,18 @@ struct Around {
   Hash hash;
 };
 
+/// The moments at which a frame's clouds are walked through, where they are not for the frame itself: a line of sight finds what
+/// lies on it in the picture that a walk made at another moment, by where the clouds and the camera were then
+/// (view3d/kept_walks.h), and frames near one another share those walks. Which moments they are follows from the whole scene
+/// (cpp/scene's walked.h), never from the frames asked for.
+struct Walked {
+  /// One; or the one before the frame and the one after. A frame that has only the view, the clouds and what lights them, as many
+  /// clouds in the same order as this one has.
+  std::vector<std::shared_ptr<const FrameDescription>> at;
+  std::vector<float> on;  // per shutter step, or one: how far it stands from the first to the second
+  Hash hash;
+};
+
 /// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
 struct ShaderCall {
   schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
@@ -1299,6 +1311,8 @@ struct FrameDescription {
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
   /// Null where nothing scene-referred is lit from all round, or by a sky or an environment alone that casts no shadows.
   std::shared_ptr<const Around> around;
+  /// Null where its clouds are walked through as they are in the frame, or it has none.
+  std::shared_ptr<const Walked> walked;
   /// What is done to the whole frame then, in order, at its first instant. One that changes nothing is not here.
   std::vector<std::shared_ptr<const ShaderCall>> effects;
   std::shared_ptr<const Finish> finish;

@@ -30,6 +30,7 @@
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
 #include "around.h"
+#include "walked.h"
 #include "compare.h"
 #include "layers.h"
 #include "program.h"
@@ -501,6 +502,7 @@ struct Worker::State {
     return by->describe(frame, shutter, d, layers);
   }
   bool bare = false;  // it describes the key views' scenes (OpenedScene::Impl::key_scenes), which have none themselves
+  bool halfway = false;  // and that at the frame's middle, not its start: a bare one alone, for the clouds (walked.h)
   std::vector<detail::Drawn3> drew;  // of the last frame described: its 3D draws, where a light from all round asks
   std::array<double, 3> origin{};    // and where its space's origin is in the world
   std::shared_ptr<const OpenedScene> scene;
@@ -623,6 +625,18 @@ struct Worker::State {
   std::int64_t first_alike(std::int64_t frame, const eval::Shutter& shutter) const;
   /// The light from all round of a frame `d` whose 3D draws are `drawn` and whose origin is at `at` in the world; null
   /// where a key view cannot be described.
+  // The bare scene of a frame, by the one worker that describes these; null where it is refused. The lock is the caller's.
+  std::shared_ptr<State> bare_state() const {
+    auto keys = std::static_pointer_cast<State>(o.key_scenes);
+    if (!keys) {
+      // Of the scene that holds it, so it does not hold that itself.
+      o.key_scenes = keys = std::make_shared<State>(std::shared_ptr<const OpenedScene>(std::shared_ptr<const OpenedScene>(), scene.get()), WorkerOptions{});
+      keys->bare = true;
+    }
+    return keys;
+  }
+  // Which moments its clouds are walked through at (walked.h); null: at its own. `times`: its steps', of the frame `frame`.
+  std::shared_ptr<const Walked> walked_at(const FrameDescription& d, std::int64_t frame, std::span<const std::int64_t> times, std::int64_t first) const;
   std::shared_ptr<const Around> around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
                                           const std::array<double, 3>& at, std::int64_t frame);
 
@@ -1018,7 +1032,8 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
   const eval::SceneEvaluator& ev = *o.evaluator;
   if (!shutter.fault().empty() || !ev.grid().frame_in_range(frame)) return nullptr;
   eval::FrameLayers stand(*o.e, frame, shutter, true);
-  const std::vector<std::int64_t>& times = stand.times();
+  std::vector<std::int64_t> times = stand.times();
+  if (halfway && times.size() == 1) times[0] = eval::step_time(ev.grid(), frame, {3, 360}, 1);
   const std::int64_t opens = stand.opens();
   std::vector<EvaluatedScene> full;
   full.reserve(times.size());
@@ -1052,6 +1067,8 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
     if (!d->around) return nullptr;
     d->digest = digest_with(d->digest, *d->around);
   }
+  if (d && !bare && d->scene3->clouds()) d->walked = walked_at(*d, frame, times, first_alike(frame, shutter));
+  if (d && d->walked) d->digest = digest_with(d->digest, *d->walked);
   return d;
 }
 
@@ -1098,12 +1115,7 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
       // One describes for all, and who comes for a scene that is being described waits for it.
       const std::lock_guard lock(o.key_scenes_mutex);
       if (auto held = o.around->find(which, frame)) return held;
-      auto keys = std::static_pointer_cast<State>(o.key_scenes);
-      if (!keys) {
-        // Of the scene that holds it, so it does not hold that itself.
-        o.key_scenes = keys = std::make_shared<State>(std::shared_ptr<const OpenedScene>(std::shared_ptr<const OpenedScene>(), scene.get()), WorkerOptions{});
-        keys->bare = true;
-      }
+      const auto keys = bare_state();
       ir::Diagnostics none;
       const auto seen = describe_in(*keys, frame, {}, none, false);
       if (!seen) return std::shared_ptr<const detail::KeyScene>();
@@ -1127,6 +1139,27 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   }
   out->hash = around_hash(*out);
   return out;
+}
+
+std::shared_ptr<const Walked> Worker::State::walked_at(const FrameDescription& d, std::int64_t frame, std::span<const std::int64_t> times, std::int64_t first) const {
+  // Things that keep a time of their own stand still between two of its ticks, and go on at one: so does what is walked through.
+  if (!o.e->layers.empty()) return nullptr;
+  const eval::FrameGrid& grid = o.evaluator->grid();
+  const double begins = double(grid.frame_start(frame)), lasts = double(grid.frame_start(frame + 1)) - begins;
+  std::vector<double> at;
+  for (const std::int64_t t : times) at.push_back(double(first) + (double(t) - begins) / lasts);
+  const auto clouds_at = [&](std::int64_t of) {
+    if (auto held = o.walked->find(of)) return held;
+    const std::lock_guard lock(o.key_scenes_mutex);
+    if (auto held = o.walked->find(of)) return held;
+    const auto keys = bare_state();
+    ir::Diagnostics none;
+    keys->halfway = true;
+    const auto seen = describe_in(*keys, of, {}, none, false);
+    keys->halfway = false;
+    return seen ? o.walked->keep(of, detail::only_clouds(*seen)) : nullptr;
+  };
+  return detail::walked_of(d, first, std::max<std::int64_t>(o.evaluator->duration(), 1), at, clouds_at);
 }
 
 bool Worker::shading_varies(std::int64_t frame, const eval::Shutter& shutter) {
@@ -1173,6 +1206,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     std::optional<eval::FrameLayers> stand;
     if (!o.e->layers.empty()) stand.emplace(*o.e, frame, shutter, false, &s.layers_kept);
     times = stand ? stand->times() : ev.step_times(frame, shutter);
+    if (s.halfway && times.size() == 1) times[0] = eval::step_time(ev.grid(), frame, {3, 360}, 1);
     const bool held = !s.plan_within(frame, times);
     const std::size_t m = held ? 1 : times.size();
     // Per step the records it keeps; the one scene is moved to each step's instant as the writer
@@ -1330,6 +1364,8 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);
       }
+      if (!s.bare && d->scene3->clouds()) d->walked = s.walked_at(*d, frame, times, s.first_alike(frame, shutter));
+      if (d->walked) d->digest = digest_with(d->digest, *d->walked);
       d->keeps_none = !w.keeps_overlay();
       if (!own.has_errors()) out = std::move(d);
     }
@@ -1338,7 +1374,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
   if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
     // A package with pictures or shaders has no snapshots: the description's oracle alone.
-    const bool alone = !o.has_snapshots();
+    const bool alone = !o.has_snapshots() || s.halfway;  // no snapshot stands at a frame's middle
     ir::Diagnostics want_d;
     auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
     if (s.all_light && want) want = detail::with_all_light(*want);

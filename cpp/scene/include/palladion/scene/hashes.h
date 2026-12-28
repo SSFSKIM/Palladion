@@ -63,6 +63,8 @@ inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-
 inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
 inline constexpr std::string_view kAroundDomain = "palladion.scene.around.v1";
 inline constexpr std::string_view kLitAroundDomain = "palladion.scene.sections-around.v1";
+inline constexpr std::string_view kWalkedDomain = "palladion.scene.walked.v1";
+inline constexpr std::string_view kSectionsWalkedDomain = "palladion.scene.sections-walked.v1";
 inline constexpr std::string_view kSeenLayerDomain = "palladion.scene.seen-layer.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
 inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader-program.v1";
@@ -286,5 +288,9 @@ Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash>
 Hash around_hash(const Around& a, Bytes* preimage = nullptr);
 /// Of a frame with an Around: H("palladion.scene.sections-around.v1", sections_digest, around_hash).
 Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage = nullptr);
+/// H("palladion.scene.walked.v1", vec(a moment's digest), vec(f32 how far on)).
+Hash walked_hash(const Walked& w, Bytes* preimage = nullptr);
+/// Of a frame with a Walked, after the light from all round: H("palladion.scene.sections-walked.v1", what the digest was, walked_hash).
+Hash digest_with(const Hash& sections, const Walked& w, Bytes* preimage = nullptr);
 
 }  // namespace palladion::scene

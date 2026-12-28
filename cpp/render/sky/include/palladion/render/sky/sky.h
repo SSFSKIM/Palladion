@@ -150,7 +150,7 @@ struct KeptViews {
   }
 
  private:
-  static constexpr std::size_t kKept = 6;
+  static constexpr std::size_t kKept = 8;  // two for its clouds' moments among them (view3d/kept_walks.h)
   std::size_t most_ = kKept;
   struct Entry {
     ir::Hash what;

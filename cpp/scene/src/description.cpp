@@ -113,6 +113,7 @@ void seal(FrameDescription& d) {
   for (const auto& s : d.overlay) steps.push_back(s->hash);
   d.digest = sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects, d.world, d.finish.get(), d.above_white);
   if (d.around) d.digest = digest_with(d.digest, *d.around);
+  if (d.walked) d.digest = digest_with(d.digest, *d.walked);
 }
 
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,

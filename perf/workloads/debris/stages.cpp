@@ -29,7 +29,8 @@
 // object on standard output. With PATHS in the environment the cards are drawn from their paths, and not read as pictures
 // (view3d/card_pictures.h); with TAPE the preset is `preview`, whose formulas the interpreter works out and not kernels of
 // their own; with TIER0 the 2D is drawn by today's function; DUMP names a file that gets the frames' RGBA; EDGES is from how much
-// on a sharp frame's edges are cleaned (view3d's kEdgeContrasts, 0 none, as a video has them; else the engine's).
+// on a sharp frame's edges are cleaned (view3d's kEdgeContrasts, 0 none, as a video has them; else the engine's); with OWN_WALKS each
+// frame walks through its clouds itself and reads none from another moment (view3d/kept_walks.h).
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -117,6 +118,7 @@ struct Given {
 graph::TodayRoots roots_of(const Given& g, graph::OutputKind output) {
   graph::TodayRoots roots{{output}, false, false, g.two_views};
   roots.cards = cards_read();
+  roots.kept_walks = std::getenv("OWN_WALKS") == nullptr;
   return roots;
 }
 

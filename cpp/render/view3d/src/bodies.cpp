@@ -13,6 +13,7 @@
 #include "palladion/ir/light_colour.h"
 #include "cloud_record.h"
 #include "palladion/render/view3d/cloud_shade.h"
+#include "palladion/render/view3d/kept_walks.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/view3d/view.h"
@@ -448,13 +449,16 @@ struct WalkPush {
 };
 static_assert(sizeof(WalkPush) == shaders::push::bodies::g::size);
 
-enum Param : U { View, Clouds, Step, Set, Divide, Light };
+enum Param : U { View, Clouds, Step, Set, Divide, Light, Margin, Width, Height };  // the last three of a moment's (kept_walks.h)
 enum WalkPort : U { Shapes, Noise, Sent, InClouds };
-AirPicture picture_of(const FrameData& f) { return {f.width, f.height, 0}; }
+AirPicture picture_of(const FrameData& f, const Node& n) {
+  const U more = n.params.size() > Margin ? n.params[Margin].u : 0;
+  return {f.width + 2 * more, f.height + 2 * more, more};
+}
 template <class Context>
 std::shared_ptr<const BodyArea> area_of(const Context& c) {
   const Node& n = *c.nodes.front();
-  const auto all = body_areas(*data_of(c.frame).source, picture_of(data_of(c.frame)), n.params[Step].u);
+  const auto all = body_areas(*data_of(c.frame).source, picture_of(data_of(c.frame), n), n.params[Step].u);
   return {all, &all->at(n.params[Set].u)};
 }
 // Which clouds of a frame stand between those of a walk and the suns.
@@ -575,17 +579,18 @@ void walk_cpu(const CpuContext& c) {
   const auto area = area_of(c);
   const BodyArea& a = *area;
   const U step = c.nodes.front()->params[Step].u;
-  const AirSight e = walk_sight(*f.source, picture_of(f), a);
+  const AirPicture p = picture_of(f, *c.nodes.front());
+  const AirSight e = walk_sight(*f.source, p, a);
   WalkHead h{};
   const auto put3 = [](float (&to)[3], const std::array<double, 3>& v) { std::ranges::transform(v, to, [](double x) { return float(x); }); };
   put3(h.eye, e.eye), put3(h.across, e.across), put3(h.up, e.up), put3(h.ahead, e.ahead);
   h.perspective = e.perspective;
   h.tiles_across = a.across, h.tiles = a.tiles;
-  h.scale[0] = 2.f * float(a.divide) / float(f.width), h.scale[1] = -2.f * float(a.divide) / float(f.height);
+  h.scale[0] = 2.f * float(a.divide) / float(p.width), h.scale[1] = -2.f * float(a.divide) / float(p.height);
   h.first[0] = float(-1 + h.scale[0] / 2 - e.moved[0]), h.first[1] = float(1 + h.scale[1] / 2 - e.moved[1]);
   h.least = a.near, h.per = a.octaves();
   h.size[0] = a.width, h.size[1] = a.height, h.walked = a.walked;
-  h.wide = float(2. * a.divide / f.width * std::hypot(e.across[0], e.across[1], e.across[2])), h.shown = a.shown;
+  h.wide = float(2. * a.divide / p.width * std::hypot(e.across[0], e.across[1], e.across[2])), h.shown = a.shown;
   h.clouds = U(a.clouds.size()), h.clouds_at = U((sizeof h + listed(a.list.size())) / sizeof(U));
   const CloudAtlas atlas = cloud_atlas(scene);
   const CloudLights lit = cloud_lights(scene, atlas, step);
@@ -803,9 +808,44 @@ std::array<Input, 2> add_cloud_shapes(GraphBuilder& b, const scene::Scene3& s, c
   return {Input::of(b.add(grows ? kCloudsGrown : kCloudShapes, {Value::of(scene::cloud_shapes_hash(s)), Value::u32(atlas.width), Value::u32(atlas.height)}, {{noise}})), noise};
 }
 
-std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& d, U step) {
+std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& d, U step, KeptWalks* kept) {
   const scene::Scene3& s = *d.scene3;
   std::vector<NodeRef> out;
+  if (kept && d.walked) {
+    const U more = walk_margin(kept->height);
+    const auto all_of = body_areas(d, {16, 16, 0}, step);  // whose size no kind asks
+    struct Moment { std::vector<NodeRef> walks, fars; };
+    std::vector<Moment> moments;
+    for (U k = 0; k < d.walked->at.size(); ++k) {
+      const scene::FrameDescription& at = *d.walked->at[k];
+      const CloudAtlas atlas = cloud_atlas(*at.scene3);
+      const auto [shapes, noise] = add_cloud_shapes(b, *at.scene3, atlas);
+      const Input sent = Input::of(b.add(kCloudSent, {}));
+      ir::Hash hash{};
+      Input light = Input::absent();
+      if (lights(*at.scene3)) {
+        hash = scene::clouds_light_hash(*at.scene3, 0);
+        const CloudLights all = cloud_lights(*at.scene3, atlas, 0);
+        const NodeRef of = b.add(kCloudLight, {Value::of(hash), Value::u32(0), Value::u32(all.width), Value::u32(all.height())}, {{shapes}, {noise}});
+        kept->nodes.emplace_back(shapes.node, k), kept->nodes.emplace_back(of, k), light = Input::of(of);
+      }
+      Moment& to = moments.emplace_back();
+      for (U n = 0; n < all_of->size() && !(*all_of)[n].drawn(); ++n) {
+        const U divide = (*all_of)[n].divide;
+        const std::vector<Value> params{Value::of(at.view->hash), Value::of(scene::clouds_hash(*at.scene3)), Value::u32(0), Value::u32(n), Value::u32(divide), Value::of(hash),
+                                        Value::u32(more), Value::u32((kept->width + 2 * more + divide - 1) / divide), Value::u32((kept->height + 2 * more + divide - 1) / divide)};
+        to.walks.push_back(b.add(kBodiesKept, params, {{shapes}, {noise}, {sent}, {light}}));
+        to.fars.push_back(b.add(kBodiesFar, params, {{Input::of(to.walks.back())}}));
+        kept->nodes.emplace_back(to.walks.back(), k), kept->nodes.emplace_back(to.fars.back(), k);
+      }
+    }
+    for (U n = 0; n < all_of->size() && !(*all_of)[n].drawn(); ++n) {
+      std::vector<Input> walks, fars;
+      for (const Moment& m : moments) walks.push_back(Input::of(m.walks[n])), fars.push_back(Input::of(m.fars[n]));
+      out.push_back(b.add(kBodiesRead, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(step), Value::u32(n), Value::u32((*all_of)[n].divide), Value::of(d.walked->hash)}, {walks, fars}));
+    }
+    return out;
+  }
   const auto all_of = body_areas(d, {16, 16, 0}, step);  // whose size no kind asks
   const auto& areas = *all_of;
   if (areas.empty() || areas[0].drawn()) return out;  // clouds come first
@@ -986,7 +1026,16 @@ void register_bodies(Registry& r) {
   const BodyArea& a = *area;
     return std::vector<std::vector<Bytes>>{{0, a.places() + a.walked * kBodyTileBytes}};
   };
+  // And of a moment that no frame stands at, in a picture of its own size.
+  NodeKind apart = walk;
+  apart.id = kBodiesKept;
+  apart.params.push_back(param("margin", ParamType::U32)), apart.params.push_back(param("width", ParamType::U32, true)), apart.params.push_back(param("height", ParamType::U32, true));
+  apart.output = [data](const TypeArgs& a) { return data(Grid::extent(a.params[Width].u, a.params[Height].u)); };
+  Implementation again = w;
+  again.id = "clouds.walk.kept";
   add(r, std::move(walk), std::move(w));
+  add(r, std::move(apart), std::move(again));
+  register_kept_walks(r);
 
   register_cloud_shades(r);
 

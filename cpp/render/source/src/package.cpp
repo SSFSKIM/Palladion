@@ -44,6 +44,7 @@
 #include "palladion/render/traced/traced.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/bodies.h"
+#include "palladion/render/view3d/kept_walks.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
@@ -704,6 +705,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const auto drawn_as = [&](std::shared_ptr<const scene::FrameDescription> d) {
     cuts::Faced::Frame faced = cuts_->of(std::move(d), resources, preset_->table.settings->output_height,
                                          [&](const scene::Kernel& k, std::size_t step) { return points_of(*brought.formulas, k, step); });
+    if (!roots_.kept_walks) faced.description = scene::without_walked(std::move(faced.description));
     if (roots_.ids_alone) faced.description = scene::without_light(scene::laid_flat(std::move(faced.description)));
     // Metal's lit view runs no shader of a package yet: such a surface has its plain look there, and the job says so (the
     // daemon's tell_looks). The day it does, its preset has the group and this line goes.
@@ -1099,7 +1101,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   };
   const bool whole = view3d::has_lines(*description) && graph::views_of(*description, roots) == graph::Views::Two;  // no view has its lines then
   roots.lines = [&](graph::GraphBuilder& b) { return view3d::add_lines(b, *description, settings.output_width, settings.output_height, 0, whole); };
-  roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
+  view3d::KeptWalks walks{settings.output_width, settings.output_height, {}};
+  roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step, &walks); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return view3d::walk_of(*description, body, step); };
   try {
     auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn, passes, in_world ? &*in_world : nullptr, finish, soft);
@@ -1187,6 +1190,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     const std::array read_by{first, data.coverage ? data.coverage->residents() : nullptr, data.layers ? data.layers->residents() : nullptr, samples ? samples->set() : nullptr};
     result->residents = store_->join(read_by);
     if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, data.shaders, samples, *key_views_);
+    for (const auto& [node, moment] : walks.nodes) {
+      const auto& at = description->walked->at[moment];
+      struct {
+        ir::Hash seen;
+        const void* residents;
+        std::uint32_t width, height;
+      } what{at->digest, data.view->residents().get(), settings.output_width, settings.output_height};
+      const auto of = key_views_->get(ir::blake3({reinterpret_cast<const std::uint8_t*>(&what), sizeof what}), [&] { return view3d::moment_context(at, settings, resources, *data.view); });
+      result->others.emplace(result->graph->nodes()[result->graph->resolved(node)].hash, of);
+    }
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->contexts = {std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),

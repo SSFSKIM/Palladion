@@ -808,12 +808,12 @@ namespace {
 // What was worked out of the bodies of the last few frames.
 struct Kept {
   struct Frame {
-    std::array<ir::Hash, 2> of;                   // the view's and the scene's
+    std::array<ir::Hash, 3> of;                   // the view's and the scene's, and that of the moments its clouds are read from
     std::vector<std::vector<U>> bodies;           // of the scene's densities
     std::vector<std::vector<Served>> steps;       // of each of these
     std::map<std::array<U, 4>, std::shared_ptr<const std::vector<BodyArea>>> areas;  // by the picture and the step
   };
-  static constexpr std::size_t kFrames = 4;
+  static constexpr std::size_t kFrames = 12;  // these moments among them
   std::mutex mutex;
   std::deque<Frame> frames;  // the one asked for last stands first
 };
@@ -827,9 +827,14 @@ std::vector<const Density*> among(const scene::Scene3& s, const std::vector<U>& 
   return out;
 }
 Kept::Frame bodies_and_steps(const scene::FrameDescription& d) {
-  Kept::Frame out{{d.view->hash, d.scene3->hash}, {}, {}, {}};
+  Kept::Frame out{{d.view->hash, d.scene3->hash, d.walked ? d.walked->hash : ir::Hash{}}, {}, {}, {}};
   for (const auto& of : bodies_of(*d.scene3, &d)) {
-    out.steps.push_back(served(d, of));
+    if (d.walked && !of.front()->shader) {
+      auto& own = out.steps.emplace_back();
+      for (U k = 0; k < U(scene::scene3_steps(d)); ++k) own.push_back({k});
+    } else {
+      out.steps.push_back(served(d, of));
+    }
     std::ranges::transform(of, std::back_inserter(out.bodies.emplace_back()), [&](const Density* a) { return U(a - d.scene3->densities.data()); });
   }
   return out;
@@ -842,7 +847,8 @@ auto with_frame(const scene::FrameDescription& d, F&& use) {
     return use(alone);
   }
   Kept& all = kept();
-  const auto find = [&] { return std::ranges::find_if(all.frames, [&](const auto& f) { return f.of[0] == d.view->hash && f.of[1] == d.scene3->hash; }); };
+  const std::array of{d.view->hash, d.scene3->hash, d.walked ? d.walked->hash : ir::Hash{}};
+  const auto find = [&] { return std::ranges::find_if(all.frames, [&](const auto& f) { return f.of == of; }); };
   {
     const std::lock_guard lock(all.mutex);
     if (const auto it = find(); it != all.frames.end()) return use(*it);
@@ -876,6 +882,24 @@ std::shared_ptr<const std::vector<BodyArea>> body_areas(const scene::FrameDescri
     out->push_back(area_of(d, p, step, among(*d.scene3, bodies[k]), steps[k]));
   }
   with_frame(d, [&](Kept::Frame& f) { f.areas.insert_or_assign(which, out); });
+  return out;
+}
+
+WalkedWay walked_way(const scene::FrameDescription& d, const AirPicture& p, U body, U step, const scene::FrameDescription& at, const AirPicture& picture) {
+  const auto first = [&](const scene::FrameDescription& of) {  // of the body's densities, as the scene has them
+    const std::vector<U> all = with_frame(of, [&](const Kept::Frame& f) { return f.bodies.at(body); });
+    return *std::ranges::min_element(all);
+  };
+  const Map now = placed(d.scene3->densities[first(d)], d.scene3->origin, step), then = placed(at.scene3->densities[first(at)], at.scene3->origin, 0);
+  const auto way = [](const Map& from, const Map& to) {
+    Map in;
+    if (!inverse(from, in)) throw std::invalid_argument("view3d: a cloud that is flat is read from another moment");
+    return Map{to.turn(in.x), to.turn(in.y), to.turn(in.z), to.turn(in.at) + to.at};
+  };
+  const Sight a = sight(at_step(d.view->steps, step), p), b = sight(at_step(at.view->steps, 0), picture);
+  WalkedWay out;
+  const Across to(a, b, way(now, then), 1), back(b, a, way(then, now), 1);
+  std::memcpy(out.to, to.row, sizeof out.to), std::memcpy(out.back, back.row, sizeof out.back);
   return out;
 }
 

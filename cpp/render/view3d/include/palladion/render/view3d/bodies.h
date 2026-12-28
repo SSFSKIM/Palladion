@@ -12,6 +12,8 @@
 //                         of sight of a picture as large as the view, or a half or a quarter of it a side, how light and
 //                         cover grow at eight places along it (shaders/view3d/body.slang)
 //
+//   engine.bodies.read    the same from walks that were made at other moments of the scene (kept_walks.h)
+//
 //   engine.space          one thing that a shader of the package draws, likewise (cpp/render/materials/src/space.cpp)
 //
 // A view's last port, "bodies", has a product of the form kBodiesForm for each of these: whoever makes another gives it the
@@ -87,8 +89,9 @@ CloudLights cloud_lights(const scene::Scene3&, const CloudAtlas&, std::uint32_t 
 
 /// The nodes that make the clouds' shapes and the noise: whoever reads the first reads the second.
 std::array<graph::Input, 2> add_cloud_shapes(graph::GraphBuilder&, const scene::Scene3&, const CloudAtlas&);
-/// Adds what makes the frame's bodies as a step sees them, for the port.
-std::vector<graph::NodeRef> add_bodies(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t step);
+struct KeptWalks;
+/// Adds what makes the frame's bodies as a step sees them, for the port. Null: walks of the frame's own.
+std::vector<graph::NodeRef> add_bodies(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t step, KeptWalks* = nullptr);
 /// Their form, where the registry has it not yet; whoever reads it asks for it first.
 void ensure_bodies_form(graph::Registry&);
 /// The kinds, their forms and what makes them; after register_today_kinds.

@@ -144,10 +144,18 @@ std::shared_ptr<const FrameDescription> without_materials(std::shared_ptr<const 
   return out;
 }
 
+std::shared_ptr<const FrameDescription> without_walked(std::shared_ptr<const FrameDescription> d) {
+  if (!d || !d->walked) return d;
+  auto out = std::make_shared<FrameDescription>(*d);
+  out->walked = nullptr;
+  seal(*out);
+  return out;
+}
+
 std::shared_ptr<const FrameDescription> without_light(std::shared_ptr<const FrameDescription> d) {
   if (!d || (!d->around && !(d->scene3 && (lit(*d->scene3) || std::ranges::any_of(d->scene3->runs, shaded))))) return d;
   auto out = std::make_shared<FrameDescription>(*d);
-  out->around = nullptr;
+  out->around = nullptr, out->walked = nullptr;
   auto dark = std::make_shared<Scene3>(*d->scene3);  // its draws' runs are shared
   dark->lamps.clear();
   dark->sky = {}, dark->fill = {};
