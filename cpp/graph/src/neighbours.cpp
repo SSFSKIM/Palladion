@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "palladion/eval/watch.h"
+
 namespace palladion::graph {
 
 namespace {
@@ -24,6 +26,15 @@ Params with_set(const Node& record, std::uint32_t set) {
   return out;
 }
 }  // namespace
+
+std::array<std::int64_t, kRecordOffsets.size()> frames_beside(std::int64_t frame, std::int64_t duration, std::span<const std::int64_t> jumps) {
+  std::array<std::int64_t, kRecordOffsets.size()> out;
+  for (std::size_t k = 0; k < out.size(); ++k) {
+    const std::int64_t at = frame + kRecordOffsets[k];
+    out[k] = at >= 0 && at < duration && !eval::jumps_between(jumps, frame, at) ? at : kNoFrame;
+  }
+  return out;
+}
 
 bool has_record(const Graph& g) { return record_of(g).has_value(); }
 

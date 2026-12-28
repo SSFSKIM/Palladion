@@ -590,9 +590,13 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
               (kind == Kind::Frame         ? "t.colour, "
                : kind == Kind::FrameFilter ? "FrameIn(((Tex2D*)g.beside)[1], int2(t.xy), int2(t.extent), t.reach), "
                                            : "Pass(int(t.index), int(t.count)), Picture(((Tex2D*)g.beside)[0], int2(t.before)), Picture(((Tex2D*)g.beside)[1], int2(t.frame)), ") + "t.seed));\n}\n";
-  } else if (paint)
-    caller += "    o.v = asuint(" + type + ".eval(p, PaintPoint(t.at, t.at_x, t.at_y, t.box, t.box_x, t.box_y), t.seed));\n}\n";
-  else if (painted)
+  } else if (paint) {
+    // A point that says how wide the whole pixel is has it from how many of its changes go to one; of an older one only the change is asked.
+    const std::size_t point = module.find("public struct PaintPoint {"), steps = module.find("public float steps;", point);
+    const bool counts = point != std::string::npos && steps < module.find("\n}", point);
+    caller += "    PaintPoint at = PaintPoint(t.at, t.at_x, t.at_y, t.box, t.box_x, t.box_y);\n" + (counts ? "    at.steps = " + std::to_string(PaintedPlace::kFiner) + ";\n" : std::string()) +
+              "    o.v = asuint(" + type + ".eval(p, at, t.seed));\n}\n";
+  } else if (painted)
     caller += "    const Answer a = " + type + ".eval(p, place(t), arriving((ArrivingWords*)g.beside));\n    const float4 c = a.exact_colour();\n    o.base = c.rgb; o.share = c.a; o.alone = a.exact_light() ? 1u : 0u;\n}\n";
   else if (kind == Kind::Matter)
     caller += "    InsidePoint at;\n    at.place = t.own; at.width = t.frame; at.seconds = t.value; at.depth = t.at.x;\n    const Matter m = " + type +
@@ -610,7 +614,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
     }
   } gone{name};
   const fs::path& where = gone.where;
-  for (const File& f : files) {
+  for (const File& f : texts) {
     const fs::path path = fs::path(f.path).lexically_normal();
     if (path.is_absolute() || path.empty() || *path.begin() == "..") throw std::runtime_error("a shader's file outside its own: " + f.path);
     write(where / "of" / path, f.text);

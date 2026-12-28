@@ -48,7 +48,7 @@ struct MotionPush {
     DescriptorHandle<WTexture2D<float4>> ow;
     DescriptorHandle<WTexture2D<float4>> s;  // bound where a pixel can have both lights alone (regions/shutter.slang's ONE_LIGHT and NO_LIGHT)
     DescriptorHandle<WTexture2D<float2>> motion;
-    DescriptorHandle<WTexture2D<float2>> near;  // the depth and the draw's code, 0 where there is none
+    DescriptorHandle<WTexture2D<float2>> near;  // the depth and the draw's code, 0 where there is none, below 0 where the samples differ
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
 #ifdef POSED
     DescriptorHandle<WTexture2D<uint2>> shown;  // poses.slang's keepShown
@@ -79,6 +79,7 @@ float2 resolve<let lights : uint>(int2 xy, uint i = 0u) {
             ow.w += 1.0;
         } else ow.rgb += c[k].rgb;
     }
+    const bool same = all(c[1] == c[0]) && all(c[2] == c[0]) && all(c[3] == c[0]);
     float near = loadMS(g.depth, xy, 0), code = c[0].w;
     // Inside a surface one sample's depth stands for the four.
     if (any(float3(c[1].w, c[2].w, c[3].w) != code))
@@ -106,7 +107,6 @@ float2 resolve<let lights : uint>(int2 xy, uint i = 0u) {
         if (any(float3(c[1].w, c[2].w, c[3].w) != c[0].w))
             for (int k = 0; k < 4; ++k)
                 if (c[k].w == 0.0 || (c[k].w != code && (setsOf(g.posed)[drawOf(c[k].w)] != set || !goesOn(keptDepth(near, rangeOf()), keptDepth(loadMS(g.depth, xy, k), rangeOf()))))) samples &= ~(1u << k);
-        if (samples != 15u) InterlockedOr(sharedSplit[i / 32u], 1u << (i % 32u));
         g.shown.Store(xy, keepShown(near, samples, set));
 #else
         const DrawMotion d = g.draws[drawOf(code)];
@@ -126,7 +126,7 @@ float2 resolve<let lights : uint>(int2 xy, uint i = 0u) {
     g.ow.Store(xy, roundHalf4(ow * 0.25));
     if (lights == kTwo) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
     g.motion.Store(xy, motion);
-    g.near.Store(xy, float2(code != 0.0 ? roundHalf(keptDepth(near, rangeOf())) : -1.0, abs(code)));  // -1: farther than any surface
+    g.near.Store(xy, float2(code != 0.0 ? roundHalf(keptDepth(near, rangeOf())) : -1.0, same ? abs(code) : -abs(code)));  // -1: farther than any surface
     return motion;
 }
 // A ticket for each pixel with transparent surfaces, in the queue of its list's length (tail_route.slang). A quarter of
@@ -183,7 +183,7 @@ void tile<let lights : uint, let glass : bool>(uint2 group, uint2 place, uint i)
     if (i == 0u) sharedFlags = 0u;
     sharedMotion[i] = 0u;
 #ifdef POSED
-    if (i < 8u) sharedBent[i] = sharedSplit[i] = 0u;
+    if (i < 8u) sharedBent[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
 #endif
     if (ours) sharedMotion[i] = packed(resolve<lights>(int2(xy), i));
@@ -191,7 +191,6 @@ void tile<let lights : uint, let glass : bool>(uint2 group, uint2 place, uint i)
     const uint at = group.y * tiles.x + group.x;
 #ifdef POSED
     listThings(i, ours, (sharedBent[i / 32u] >> (i % 32u) & 1u) != 0u, float2(group) * 16.0 + 8.0, g.posed, g.own + at);
-    keepBlocks(i, ours, (Block*)(g.own + 3u * tiles.x * tiles.y) + kBlocks * at);
     if (!glass) return;
     if (i == 0u) g.own[2u * tiles.x * tiles.y + at].n = 0u;  // csGlassMotion's
 #else

@@ -19,14 +19,25 @@ uint leapsAfter(float3 a, float3 b, float3 c, float size) {
     const float x = distance(a, b), y = distance(b, c), least = 2.0 * size;
     return x > max(4.0 * y, least) ? 1u : y > max(4.0 * x, least) ? 2u : 0u;
 }
+// In a row of zero thickness, recover the turn with the axis missing
+// from both moments restored at the geometric mean scale of the others.
+// The turn is applied to the original axes, leaving the thickness zero.
+float3 thirdAxis(float3 a, float3 b) {
+    const float3 n = cross(a, b);
+    return n * rsqrt(max(length(n), 1e-30));
+}
 // Between two of its places, or beyond them: it goes straight on, and turns evenly.
 Stands between(Stands a, Stands b, float f) {
     Stands o;
     o.at = lerp(a.at, b.at, f), o.x = lerp(a.x, b.x, f), o.y = lerp(a.y, b.y, f), o.z = lerp(a.z, b.z, f);
     // The turn from the one to the other, r, times how much it grows, s.
-    const float3 u = cross(a.y, a.z), v = cross(a.z, a.x), w = cross(a.x, a.y);
-    const float volume = dot(a.x, u);
-    const float large = length(a.x) * length(a.y) * length(a.z);
+    Stands start = a;
+    if (all(a.x == 0.0) && all(b.x == 0.0)) start.x = thirdAxis(a.y, a.z), b.x = thirdAxis(b.y, b.z);
+    else if (all(a.y == 0.0) && all(b.y == 0.0)) start.y = thirdAxis(a.z, a.x), b.y = thirdAxis(b.z, b.x);
+    else if (all(a.z == 0.0) && all(b.z == 0.0)) start.z = thirdAxis(a.x, a.y), b.z = thirdAxis(b.x, b.y);
+    const float3 u = cross(start.y, start.z), v = cross(start.z, start.x), w = cross(start.x, start.y);
+    const float volume = dot(start.x, u);
+    const float large = length(start.x) * length(start.y) * length(start.z);
     if (!(abs(volume) > 1e-6 * large)) return o;
     float3 r[3];  // rows
     [ForceUnroll] for (uint k = 0; k < 3; ++k) r[k] = (u * b.x[k] + v * b.y[k] + w * b.z[k]) / volume;
@@ -37,9 +48,19 @@ Stands between(Stands a, Stands b, float f) {
     if (abs(dot(r[0], r[1])) + abs(dot(r[1], r[2])) + abs(dot(r[2], r[0])) > 1e-2 || abs(dot(r[0], r[0]) - 1) + abs(dot(r[1], r[1]) - 1) > 1e-2) return o;  // it is no turn
     const float3 axis = 0.5 * float3(r[2].y - r[1].z, r[0].z - r[2].x, r[1].x - r[0].y);
     const float sine = length(axis), cosine = 0.5 * (r[0].x + r[1].y + r[2].z - 1);
-    if (sine < 1e-3) return o;  // straight is then within a millionth of its size
+    if (cosine > 0.0 && sine < 1e-3) return o;  // straight is then within a millionth of its size
     const float angle = atan2(sine, cosine) * f, si = sin(angle), co = cos(angle), by = pow(s, f);
-    const float3 n = axis / sine;
+    float3 n;
+    if (cosine >= 0.0) n = axis / sine;
+    else {
+        // As in scene::Between, the symmetric part minus cosine I is
+        // (1 - cosine) n nᵀ. Its longest column stays well conditioned
+        // near a half turn. At exactly half, choose its positive sign.
+        const uint k = r[0].x >= r[1].y && r[0].x >= r[2].z ? 0u : r[1].y >= r[2].z ? 1u : 2u;
+        float3 along = 0.5 * (r[k] + float3(r[0][k], r[1][k], r[2][k]));
+        along[k] -= cosine;
+        n = normalize(along) * (dot(along, axis) < 0.0 ? -1.0 : 1.0);
+    }
     o.x = by * (a.x * co + cross(n, a.x) * si + n * (dot(n, a.x) * (1 - co)));
     o.y = by * (a.y * co + cross(n, a.y) * si + n * (dot(n, a.y) * (1 - co)));
     o.z = by * (a.z * co + cross(n, a.z) * si + n * (dot(n, a.z) * (1 - co)));

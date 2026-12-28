@@ -38,7 +38,7 @@ struct ShapePush {
     // is between the two, and a corner is at the ends where the parabola through all three leads.
     float ahead;
     uint none;
-    DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw
+    DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw, below 0 where its samples differ
     DescriptorHandle<Texture2D<uint2>> given;     // in y, one more than its thingOf (moved.slang)
 };
 #endif
@@ -126,7 +126,7 @@ uint thingIn(Corner i, float code) { return drawOf(code); }
 bool shows(Corner i, bool front) {
     if (left(i, front)) return false;
     const float code = codeOf(i);
-    if (g.under == 1u && g.nearest.Load(int3(int2(i.pos.xy), 0)).y == code) return false;
+    if (g.under == 1u && abs(g.nearest.Load(int3(int2(i.pos.xy), 0)).y) == code) return false;
     return !(g.under == 2u && g.given.Load(int3(int2(i.pos.xy), 0)).y == thingIn(i, code) + 1u);
 }
 [shader("fragment")]

@@ -1,5 +1,9 @@
 // engine.shutter's pictures on a GPU.
+#include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <format>
+#include <fstream>
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/reference/closedform_kit.h"
@@ -29,7 +33,7 @@ struct Drawer {
   bool two_moments = false;  // a frame of eight steps that is drawn from two views is described at two, and its overlays at eight
   bool middle = false;       // and with a step in the middle, for one view there
   bool behind = false;       // which has the surfaces behind its nearest ones too, where other nodes draw it
-  U width = kWidth, height = kHeight;
+  U width = kWidth, height = kHeight, drawn = 0;
   std::vector<std::uint8_t> operator()(Shutter s, bool two_views = false) {
     std::vector<std::uint8_t> out;
     Frame f;
@@ -57,6 +61,11 @@ struct Drawer {
     }();
     EXPECT_EQ(out.size(), std::size_t(width) * height * 4);
     out.resize(std::size_t(width) * height * 4);
+    if (const char* to = std::getenv("PLD_SHUTTER_OUT")) {  // each picture that a test draws, to look at: rgba, in their order
+      std::string test = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+      std::ranges::replace(test, '/', '.');
+      std::ofstream(std::format("{}/{}.{}.{}x{}.rgba", to, test, drawn++, width, height), std::ios::binary).write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size()));
+    }
     return out;
   }
   std::vector<std::uint8_t> of(const std::shared_ptr<const scene::FrameDescription>& frame, U steps, bool two_views, const char* transform) {
@@ -603,10 +612,11 @@ TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
         Frame f;
         ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, shutter_frame(meshes, s, width, height), meshes, store, ask, f));
         ASSERT_EQ(f.ran().contains(member + ".codes" + std::to_string(bits)), on);
-        loop::RowHashes rows;
+        loop::FoldedRows rows;
         ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, bytes[on], nullptr, nullptr, &rows));
         const auto cells = loop::test::cells_of(bytes[on], width, height, bits);
-        EXPECT_EQ(rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), width, height)) << "fused " << on;
+        EXPECT_EQ(rows.rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), width, height).rows) << "fused " << on;
+        EXPECT_EQ(rows.small, loop::test::small_of(bytes[on], width, height, bits)) << "fused " << on;
         bytes[on] = tight(bytes[on], bits, width, height);
       }
       ASSERT_EQ(bytes[0].size(), bytes[1].size());

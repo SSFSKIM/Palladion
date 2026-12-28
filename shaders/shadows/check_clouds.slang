@@ -28,17 +28,18 @@ struct Push {
     DescriptorHandle<Texture2D<float2>> form;
     DescriptorHandle<Texture2D<float4>> mood, noise;
     DescriptorHandle<SamplerState> linear;
+    uint2 aloneRoom;  // lone surfaces that `tables` and `tablesBefore` hold
 };
 [[vk::push_constant]] ConstantBuffer<Push> gCheckClouds;
 
-float3 told(Look* l, DescriptorHandle<Texture2D<uint2>> shares, ManyTile* tables, int2 p, Surface s, float3 here) {
+float3 told(Look* l, DescriptorHandle<Texture2D<uint2>> shares, ManyTile* tables, uint aloneRoom, int2 p, Surface s, float3 here) {
     if (l->many == 0u) {
         const uint word = shares.Load(int3(p, 0)).x;
         return float3(word & 1023u, word >> 10u & 1023u, word >> 20u & 1023u) / 1023.0;
     }
     ManyShares of;
     of.across = (l->camera.width + 7u) / 8u, of.down = (l->camera.height + 7u) / 8u;
-    of.tiles = tables, of.rest = nullptr, of.first = shares, of.room = 0u, of.aloneRoom = ~0u;
+    of.tiles = tables, of.rest = nullptr, of.first = shares, of.room = 0u, of.aloneRoom = aloneRoom;
     of.blocks = uint(sizeof(ManyTile)) * of.across * of.down, of.alone = of.blocks + 4u * 4u * kLampBlockWords * of.across * of.down;
     const ManyKnown known = manyAt(of, l->camera, p, s, here);
     return float3(known.share(l->names & 255u).x, known.share(l->names >> 8u & 255u).x, known.share(l->names >> 16u & 255u).x);
@@ -57,8 +58,8 @@ void csCheckClouds(uint3 id : SV_DispatchThreadID) {
         const Surface s = unpackSurface(k, gCheckClouds.s.Load(int3(p, 0)), kFirstSurface);
         const float3 here = surfacePoint(&l->camera, p, s);
         o.picture = float4(here, 1.0), o.before = float4(1.0), o.arrived = float4(0.0, 0.0, 0.0, s.depth);
-        o.arrives = float4(told(l, gCheckClouds.shares, gCheckClouds.tables, p, s, here), s.depth);
-        if (gCheckClouds.had != 0u) o.before.xyz = told(l, gCheckClouds.before, gCheckClouds.tablesBefore, p, s, here);
+        o.arrives = float4(told(l, gCheckClouds.shares, gCheckClouds.tables, gCheckClouds.aloneRoom.x, p, s, here), s.depth);
+        if (gCheckClouds.had != 0u) o.before.xyz = told(l, gCheckClouds.before, gCheckClouds.tablesBefore, gCheckClouds.aloneRoom.y, p, s, here);
         float3 right, down;
         sides(l->camera, sight(l->camera, float2(p) + s.place), s.depth, s.flat, right, down);
         const CloudShapes shapes = {l->one, gCheckClouds.form, gCheckClouds.mood, gCheckClouds.noise, gCheckClouds.linear, gCheckClouds.mood};

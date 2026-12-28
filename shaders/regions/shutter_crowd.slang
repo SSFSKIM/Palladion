@@ -197,12 +197,6 @@ Film crowdFrom<let behind : bool>(float from, float to) {
     return sum;
 }
 
-// Before what one of the pixel's places sees from `from` to `to`.
-Film crowdAtPlace(uint place, float from, float to) {
-    if ((gCrowd.places >> (place & 3u) & 1u) == 0u) return kNoFilm;
-    return crowdFrom<false>(from, to);
-}
-
 // The exposure of the places that no card stands on, beside that of the others.
 static Exposure gOff;
 // lightAt() with the copies. What is behind the transparent layer is laid where that is read (Source).

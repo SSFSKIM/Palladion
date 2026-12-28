@@ -133,6 +133,7 @@ class Built:
     blobs: str | None  # the store the build read
     rehearsed: bool = False  # whether silence stands in for some of its speech
     still: bool = False  # whether its script plays and waits for nothing, so that it lasts 0 s
+    smeared: bool = False  # whether something in it alone has motion blur
 
 
 def _built(out: Path) -> Built | None:
@@ -155,7 +156,7 @@ def _built(out: Path) -> Built | None:
         speech = [((c.Key() or b"").decode(), baked.Solved(c.Interval()).Start()) for c in clips]
         shape = size.X(), size.Y()
     return Built(Path(job["package"]), job["package_hash"], job["frames"], Fraction(*job["rate"]), shape, speech, job,
-                 job.get("blob_root"), "rehearsal" in report, report.get("still", False))
+                 job.get("blob_root"), "rehearsal" in report, report.get("still", False), bool(report.get("shutter_angle")))
 
 
 def frame_of(seconds, rate: Fraction) -> int:
@@ -522,6 +523,9 @@ def _plan(film: Film, flags: argparse.Namespace, script: Path, out: Path, built:
             p.status, p.wrong, p.error = _find_music(film, p.blobs, script, music)
         p.text = json.dumps(film_file(film, built, p.reel, music, out), indent=1) + "\n"
     p.rehearsed = [place for b, place in zip(built, film.places) if b.rehearsed]
+    if not flags.shutter_angle and not flags.shutter_steps and (smeared := [place for b, place in zip(built, film.places) if b.smeared]):
+        _say(f"{', '.join(smeared)}: what has motion blur of its own there (`set_motion_blur`) is sharp in the film, which opens its shutter for all "
+             "of its scenes alike: `--shutter-angle 180` smears it, and whatever moves in the others")
     p.status = worst([p.status, EXIT_ERROR if p.wrong else EXIT_OK])
     return p
 
@@ -695,7 +699,7 @@ def _film(film: Film, flags: argparse.Namespace, runner: Runner, script: Path, f
         runner.needs_blobs = bool(film.music)
         try:
             R._write_atomic(file, plan.text)
-            return _pictures(film, flags, runner, of_shots, plan, size, file, held)
+            return _pictures(film, flags, runner, script, of_shots, plan, size, file, held)
         except BaseException:
             if held is not None:
                 held.refuse()
@@ -734,7 +738,7 @@ def _video(flags: argparse.Namespace, out: Path, stem: str, rehearsed: bool) -> 
     return out / f"{stem}{'.rehearsal' if rehearsed else ''}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
 
 
-def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list[Built], plan: _Plan,
+def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, script: Path, built: list[Built], plan: _Plan,
               size: tuple[int, int], file: Path, held: R.Held | None) -> int:
     """The frame of `--at`, the sheet of `--sheet` and the video of `--encode`, which `held` has begun: the run's
     status."""
@@ -752,6 +756,7 @@ def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list
                 ok = runner.encode(file, _video(flags, runner.out, runner.stem, bool(plan.rehearsed)), flags.preset, size,
                                    sink=flags.sink, bits=flags.bits, output_transform=flags.output_transform, cache=cache,
                                    cache_write=cache and flags.cache_write,
+                                   scripts=tuple(Path(_scene_command(film, s, script)[0]) for s in film.shots),
                                    narrated=True, held=held) and ok  # `master` in the report is the join of a silent film too
             finally:
                 if held is not None and held.failed:

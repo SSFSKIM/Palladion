@@ -38,6 +38,15 @@ def test_a_hand_is_at_its_places_on_their_moments(pld_ir, tmp_path) -> None:  # 
     assert 3.45 < max(y for _, y in palm[10:21]) < 3.7  # it goes in an arc, and not over the head
 
 
+def test_a_hand_is_at_the_one_place_of_an_act_from_its_start(pld_ir, tmp_path) -> None:  # noqa: F811
+    s, g = P.Scene(fps=20), girl()
+    s.add(g)
+    hand, = watched(s, g["left hand"])
+    s.play(P.Act(g, {0: {"left hand": {"at": (1.4, 2.6)}}, .5: {"left shoulder": .3}}))
+    s.wait(.5)
+    assert np.allclose([place(r, hand) for r in values(s, tmp_path, pld_ir)], (1.4, 2.6), atol=.02)
+
+
 def test_one_frame_of_it_is_the_films() -> None:
     g = girl()
     s = P.Scene(fps=10)
@@ -155,7 +164,7 @@ def test_between_two_places_that_move_a_hand_is_between_them(pld_ir, tmp_path) -
     s.add(g, a, b, slow)
     hand, = watched(s, g["left hand"])
     s.add(P.Dot(a.live.get_center(), key="a"), P.Dot(b.live.get_center(), key="b"))
-    s.play(P.Act(g, {.5: same[0], 1: same[1], 2: {"left hand": {"at": b.live.get_center()}}}), slow.animate(run_time=2).set_value(.02))
+    s.play(P.Act(g, {.5: same[0], 1: same[1], 2: {"left hand": {"at": b.live.get_center()}}}, within=float("inf")), slow.animate(run_time=2).set_value(.02))
     back = {"left hand": {"at": a.live.get_center()}}
     s.play(g.animate(run_time=1, rate_func=lambda t: t * (1 + 3 * (1 - t))).set_pose(back))  # and past it
     s.play(g["left hand"].animate.reach(b.live.get_center()))

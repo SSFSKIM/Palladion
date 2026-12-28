@@ -313,6 +313,7 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
     out->prepared_.push_back(std::move(p));
     for (const Member& m : g.members) {
       const scene::Shape& shape = *s.draw(m.draw).shape;
+      // One that is the same as an earlier now may have another rest, being told other things: who draws it takes either's.
       if (shape.triangles < kRestFrom || !rests(shape) || (!shape.skinned() && !residents->has(shape.rest))) continue;
       const scene::Shape still = at_rest(shape);
       Prepared rest;

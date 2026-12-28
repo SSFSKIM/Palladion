@@ -822,7 +822,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   s.slots[Queue] = tile_sort::queue_bytes(n);
   s.slots[Second] = 32 + n * 4;
   if (member.middle) {  // a list for each layer; the second one's own begins where the second view's would
-    s.slots[Own] = n * (3 * kThings + kBlocks), s.slots[Lists] = 2 * n * kThings;
+    s.slots[Own] = n * 3 * kThings, s.slots[Lists] = 2 * n * kThings;
     s.slots[Counts] = 2 * n * 4, s.slots[Given] = 2 * n * kGiven * 4;
   }
   s.slots[Meshes] = raster_step::addresses_bytes(*f.producers.view);
