@@ -226,11 +226,12 @@ struct Film : eval::test::Rows {
     t().root = par({frames(2)});
     return done();
   }
-  /// In the dark a pane that glows, of which an eighth is met, a plate that glows as much as is seen of the pane, and a line that glows, a fifth of a
+  /// Before a black wall a pane that glows, of which an eighth is met, a plate that glows as much as is seen of the pane, and a line that glows, a fifth of a
   /// pixel wide where a metre is ten.
   std::shared_ptr<const scene::OpenedScene> bright() {
     eye_above();
     const auto glows = [&](U n, double light) { base(n, P::Specular, constant({0})), base(n, P::Emission, constant({light, light, light})); };
+    glows(block({0, 0, -1.5}, {12, 9, .5}, {0, 0, 0}), 0);
     glows(block({-3, 0, 0}, {1, 1, .01}, {0, 0, 0}, .125), 6.4);
     glows(block({3, 0, 0}, {1, 1, .01}, {0, 0, 0}), .125 * 6.4 * (1 + .875));  // the pane has two sides
     glows(block({.05, 0, -.01}, {.01, 2, .01}, {0, 0, 0}), 50);
@@ -655,7 +656,7 @@ TEST(TracedFrames, ALineIsHeldToWhiteAndAPaneIsNot) {
   std::printf("[traced] a pane %.2f, a plate as bright %.2f, a line of white a fifth of a pixel wide %.2f\n", pane, plate, line);
   EXPECT_GT(plate, 150);
   EXPECT_NEAR(pane, plate, 1.5);
-  EXPECT_NEAR(line, 124, 5);  // .2 as sRGB encodes it
+  EXPECT_NEAR(line, 121, 2);  // a fifth of what the look makes of that light, .95, as sRGB encodes it
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -679,7 +680,7 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
     ASSERT_EQ(made.failure, "");
     bright.clear();
     for (U k = 0; k < steps; ++k) {
-      const double x = -6 + 6 * (k + .5) / steps;
+      const double x = steps == 1 ? -6 : -6 + 6 * (k + .5) / steps;  // with one step it stands where it is as the shutter opens
       bright.push_back(seen.bytes.at(std::size_t(45 * 160 + int(80 + 10 * x)) * 4 + 1));
     }
   };
