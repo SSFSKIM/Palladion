@@ -189,7 +189,9 @@ inline double sent_step(std::span<const float> reaches) {
 struct SentAround {
   std::vector<std::array<float, 3>> places;  // view-relative; none: nothing is known of it
   std::vector<float> reaches;                // of each
+  std::uint32_t beyond = 0;                  // the last so many are for the other sides of thin sheets alone
   float near = 1.2f;
+  std::size_t before() const { return places.size() - beyond; }  // how many are for all else
   Within<SentValue> light;
 };
 

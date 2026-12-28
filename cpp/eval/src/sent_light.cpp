@@ -1884,6 +1884,7 @@ bool Gatherer::shader_shines(Instant& in, std::uint32_t turn) {
 /// Points that the camera sees, and what comes to them.
 struct Seen {
   std::vector<V3> x, n, matte, mirror;
+  std::vector<char> past;  // whether it is a sheet's other side, whose light is measured by itself: the two sides of a cloth are as rooms with a wall between
   std::vector<V3> own;  // what it sends back of light: `matte`, but for a sheet's other side, of which that is what goes through
   std::vector<float> open, exposure, scale;  // `scale`: how large a thing there has to be to look so large
   std::vector<V3> sent;     // by point, then light
@@ -1893,7 +1894,7 @@ struct Seen {
   std::size_t size() const { return x.size(); }
   void add(const Seen& s) {
     const auto put = [](auto& to, const auto& from) { to.insert(to.end(), from.begin(), from.end()); };
-    put(x, s.x), put(n, s.n), put(matte, s.matte), put(own, s.own), put(mirror, s.mirror), put(open, s.open), put(exposure, s.exposure), put(scale, s.scale), put(sent, s.sent), put(free, s.free), put(ways, s.ways), put(toward, s.toward);
+    put(x, s.x), put(n, s.n), put(matte, s.matte), put(own, s.own), put(past, s.past), put(mirror, s.mirror), put(open, s.open), put(exposure, s.exposure), put(scale, s.scale), put(sent, s.sent), put(free, s.free), put(ways, s.ways), put(toward, s.toward);
   }
   /// How open each is where what stands nearer than `near` darkens (shaders/sky/around.slang leaves).
   void open_by(float near) {
@@ -1912,7 +1913,7 @@ struct Seen {
     if (step < 2) return;
     Seen out;
     for (std::size_t i = 0; i < size(); i += step) {
-      out.x.push_back(x[i]), out.n.push_back(n[i]), out.matte.push_back(matte[i]), out.own.push_back(own[i]), out.mirror.push_back(mirror[i]), out.open.push_back(open[i]), out.toward.push_back(toward[i]), out.exposure.push_back(exposure[i]), out.scale.push_back(scale[i]);
+      out.x.push_back(x[i]), out.n.push_back(n[i]), out.matte.push_back(matte[i]), out.own.push_back(own[i]), out.past.push_back(past[i]), out.mirror.push_back(mirror[i]), out.open.push_back(open[i]), out.toward.push_back(toward[i]), out.exposure.push_back(exposure[i]), out.scale.push_back(scale[i]);
       out.free.insert(out.free.end(), free.begin() + std::ptrdiff_t(i * rays), free.begin() + std::ptrdiff_t((i + 1) * rays));
       out.ways.insert(out.ways.end(), ways.begin() + std::ptrdiff_t(i * rays), ways.begin() + std::ptrdiff_t((i + 1) * rays));
       out.sent.insert(out.sent.end(), sent.begin() + std::ptrdiff_t(i * lights), sent.begin() + std::ptrdiff_t((i + 1) * lights));
@@ -1930,6 +1931,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
     V3 x, n;
     Matter is;
     V3 own;
+    bool past = false;
   };
   std::vector<One> got(points);
   std::vector<float> free(std::size_t(points) * rays);
@@ -1945,10 +1947,10 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
       const Hit seen = tracer.meet(from, way, Extent::kFar, Tracer::Of::Seen, r);
       if (!seen.any() || tracer.unlit(seen)) continue;
       One& p = got[i];
-      p = {true, from + way * seen.t, tracer.normal(seen, way), tracer.matter(seen, way, from + way * seen.t), {}};
+      p = {true, from + way * seen.t, tracer.normal(seen, way), tracer.matter(seen, way, from + way * seen.t), {}, false};
       p.own = p.is.matte;
       // A thin sheet shows what arrives at its other side too, which may be quite another light: some of its points are of that one.
-      if (const float past = luminance(p.is.past); past > 0 && r() * (past + luminance(p.is.matte)) < past) p.n = p.n * -1.f, p.is.matte = p.is.past, p.is.mirror = {};
+      if (const float past = luminance(p.is.past); past > 0 && r() * (past + luminance(p.is.matte)) < past) p.n = p.n * -1.f, p.is.matte = p.is.past, p.is.mirror = {}, p.past = true;
       V3* e = &sent[std::size_t(i) * lights];
       const auto off = [](V3 at) { return 2e-5f + 5e-6f * std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}); };
       const auto evenly_about = [](V3 n, float u, float v) {  // by the cosine
@@ -2080,7 +2082,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
   Seen out;
   for (std::uint32_t i = 0; i < points; ++i) {
     if (!got[i].any) continue;
-    out.x.push_back(got[i].x), out.n.push_back(got[i].n), out.matte.push_back(got[i].is.matte), out.own.push_back(got[i].own), out.mirror.push_back(got[i].is.mirror), out.open.push_back(1), out.toward.push_back(got[i].n), out.exposure.push_back(eye.exposure);
+    out.x.push_back(got[i].x), out.n.push_back(got[i].n), out.matte.push_back(got[i].is.matte), out.own.push_back(got[i].own), out.past.push_back(got[i].past), out.mirror.push_back(got[i].is.mirror), out.open.push_back(1), out.toward.push_back(got[i].n), out.exposure.push_back(eye.exposure);
     const V3 off = got[i].x - eye.from;
     out.scale.push_back(eye.lens ? std::sqrt(dot(off, off) * dot(eye.down, eye.down)) : std::sqrt(dot(eye.down, eye.down)));
     out.free.insert(out.free.end(), free.begin() + std::ptrdiff_t(i * rays), free.begin() + std::ptrdiff_t((i + 1) * rays));
@@ -2106,10 +2108,12 @@ float shown(float light);
 struct Places {
   std::vector<V3> at;
   std::vector<float> reach;  // how far each reaches
+  std::vector<char> past;    // whether it is of sheets' other sides (Seen::past); those come last
   std::vector<float> seen;  // by two of them: how much of the way between what lies about each is free
 
   /// Finds `seen`, of the points that they were made of.
-  void look(const Tracer& tracer, const std::vector<V3>& x, const std::vector<V3>& n, unsigned threads) {
+  void look(const Tracer& tracer, const Seen& all, unsigned threads) {
+    const std::vector<V3>&x = all.x, &n = all.n;
     const std::size_t K = at.size();
     std::vector<std::vector<std::uint32_t>> of(K);
     const std::size_t step = std::max<std::size_t>(1, x.size() / 2048);
@@ -2117,7 +2121,7 @@ struct Places {
       std::size_t best = 0;
       float least = Extent::kFar;
       for (std::size_t k = 0; k < K; ++k)
-        if (const V3 d = x[i] - at[k]; dot(d, d) < least) least = dot(d, d), best = k;
+        if (const V3 d = x[i] - at[k]; past[k] == all.past[i] && dot(d, d) < least) least = dot(d, d), best = k;
       of[best].push_back(i);
     }
     seen.assign(K * K, 0);
@@ -2138,7 +2142,7 @@ struct Places {
     std::vector<std::array<std::uint32_t, 2>> pairs;
     for (std::uint32_t a = 0; a < K; ++a)
       for (std::uint32_t b = 0; b < a; ++b)
-        if (!of[a].empty() && !of[b].empty()) pairs.push_back({a, b});
+        if (past[a] == past[b] && !of[a].empty() && !of[b].empty()) pairs.push_back({a, b});
     const auto tell = [&](std::size_t k, int many) { seen[pairs[k][0] * K + pairs[k][1]] = seen[pairs[k][1] * K + pairs[k][0]] = float(many) / float(kWays); };
     if (tracer.by_chance()) {  // then the rays take numbers of the same row
       for (std::size_t k = 0; k < pairs.size(); ++k) {
@@ -2161,23 +2165,27 @@ struct Places {
     });
   }
 
-  /// How much of the light at `x` is each place's (shaders/view3d/lamps_of.slang sentBack); together 1.
-  void weigh(V3 x, std::span<float> out) const {
+  /// How much of the light at `x`, or there at a sheet's other side, is each place's (shaders/view3d/lamps_of.slang sentBack); together 1.
+  void weigh(V3 x, bool other, std::span<float> out) const {
+    std::size_t from = 0, to = at.size();
+    while (from < to && bool(past[from]) != other) out[from++] = 0;
+    while (from < to && bool(past[to - 1]) != other) out[--to] = 0;
+    out = out.subspan(from, to - from);
     float all = 0;
-    for (std::size_t k = 0; k < at.size(); ++k) {
+    for (std::size_t k = from; k < to; ++k) {
       const V3 d = at[k] - x;
       const float p = 1 / (kFar * kFar * reach[k] * reach[k]), t = std::max(1 - dot(d, d) * p, 0.f);
-      all += out[k] = p * t * t * t;
+      all += out[k - from] = p * t * t * t;
     }
     if (all > 0) {
       for (float& w : out) w /= all;
       return;
     }
     // Beyond them all, where no camera looked when they were made.
-    for (std::size_t k = 0; k < at.size(); ++k) {
+    for (std::size_t k = from; k < to; ++k) {
       const V3 d = at[k] - x;
       const float p = 1 / (kFar * kFar * reach[k] * reach[k]), t = 1 / (1 + dot(d, d) * p);
-      all += out[k] = p * (t * t) * (t * t);
+      all += out[k - from] = p * (t * t) * (t * t);
     }
     for (float& w : out) w /= all;
   }
@@ -2185,13 +2193,23 @@ struct Places {
   /// `n` places among the points: far from each other to begin with, then each in the middle of the points it is the nearest of.
   /// Points whose light shows alike lie nearer to each other than their places do, so that a dark room beside a bright one has
   /// places of its own: `tones`, by point, is what it shows as, 0 to 1.
-  static Places among(const Seen& seen, const std::vector<float>& tones, std::size_t n, unsigned threads) {
+  /// Of sheets' other sides, where some are seen, by themselves: a quarter as many, within `most` with the rest.
+  static Places among(const Seen& seen, const std::vector<float>& tones, std::size_t n, std::size_t most, unsigned threads) {
+    if (std::ranges::find(seen.past, char(1)) == seen.past.end()) return among(seen, tones, n, false, threads);
+    const std::size_t others = std::max<std::size_t>(1, n / 4);
+    Places out = among(seen, tones, std::max<std::size_t>(1, std::min(n, most - std::min(others, most - 1))), false, threads);
+    const Places more = among(seen, tones, others, true, threads);
+    out.at.insert(out.at.end(), more.at.begin(), more.at.end()), out.reach.insert(out.reach.end(), more.reach.begin(), more.reach.end()), out.past.insert(out.past.end(), more.past.begin(), more.past.end());
+    return out;
+  }
+  static Places among(const Seen& seen, const std::vector<float>& tones, std::size_t n, bool other, unsigned threads) {
     const std::vector<V3>& points = seen.x;
     Places out;
-    const std::size_t step = std::max<std::size_t>(1, points.size() / 4096);
+    const std::size_t count = std::size_t(std::ranges::count(seen.past, char(other))), step = std::max<std::size_t>(1, count / 4096);
     std::vector<V3> p;
     std::vector<float> fine, tone;  // 1 / scale^2
-    for (std::size_t i = 0; i < points.size(); i += step) p.push_back(points[i]), fine.push_back(1 / std::max(seen.scale[i] * seen.scale[i], 1e-12f)), tone.push_back(tones[i]);
+    for (std::size_t i = 0, j = 0; i < points.size(); ++i)
+      if (bool(seen.past[i]) == other && j++ % step == 0) p.push_back(points[i]), fine.push_back(1 / std::max(seen.scale[i] * seen.scale[i], 1e-12f)), tone.push_back(tones[i]);
     std::vector<float> its;  // by place, its tone
     n = std::min(n, p.size());
     Random r(2);
@@ -2238,6 +2256,7 @@ struct Places {
         if (const V3 d = out.at[j] - out.at[k]; j != k) next = std::min(next, dot(d, d));
       out.reach.push_back(std::max({float(std::sqrt(square[k] / many[k])), out.at.size() > 1 ? .35f * std::sqrt(next) : 0, 1e-4f}));
     }
+    out.past.assign(out.at.size(), char(other));
     return out;
   }
 };
@@ -2282,7 +2301,7 @@ Numbers carried(const Places& places, const Numbers& numbers, const Places& to, 
   Numbers out(lights * to.at.size());
   std::vector<float> w(K);
   for (std::size_t j = 0; j < to.at.size(); ++j) {
-    places.weigh(to.at[j], w);
+    places.weigh(to.at[j], to.past[j], w);
     for (std::size_t l = 0; l < lights; ++l)
       for (std::size_t k = 0; k < K; ++k)
         for (std::size_t c = 0; c < 3; ++c)
@@ -2297,7 +2316,7 @@ Numbers carried(const Places& places, const Numbers& numbers, const Places& to, 
 class Fit {
  public:
   Fit(const Places& places, const Seen& seen, std::size_t lights, unsigned threads, const std::vector<V3>& much, const Numbers* known = nullptr)
-      : places_(places), K_(places.at.size()), q_(kNumbers * K_), lights_(lights), threads_(threads), towards_(known ? *known : whole(seen, K_, lights)) {
+      : places_(places), K_(places.at.size()), q_(kNumbers * K_), lights_(lights), threads_(threads), towards_(known ? *known : whole(seen, places, lights)) {
     // The squares, a colour and a part of the points at a time: what is added up does not depend on how many threads do it. Of two
     // parts that are neighbours one has the even points and one the odd.
     each(3 * kParts, threads_, [&](std::size_t job) {
@@ -2309,7 +2328,7 @@ class Fit {
       const float eye = float(ir::kLightWeights[c]);
       for (std::size_t i = part; i < seen.size(); i += kParts) {
         const auto one = counts(seen.toward[i], seen.open[i], seen.own[i][int(c)]);
-        places.weigh(seen.x[i], w);
+        places.weigh(seen.x[i], seen.past[i], w);
         there.clear();
         for (std::size_t k = 0; k < K_; ++k) {
           if (w[k] == 0) continue;
@@ -2438,12 +2457,18 @@ class Fit {
         for (std::size_t j = 0; j < kNumbers; ++j) out[wrong[w] * K_ + k][c][j] = from[wrong[w] * K_ + k][c][j] + float(z[(kNumbers * k + j) * W + w]);
   }
 
-  static Numbers whole(const Seen& seen, std::size_t K, std::size_t lights) {
+  /// The same four for all places of a kind.
+  static Numbers whole(const Seen& seen, const Places& places, std::size_t lights) {
+    const std::size_t K = places.at.size();
     Numbers out(lights * K);
-    for (std::size_t c = 0; c < 3; ++c) {
+    for (std::size_t job = 0; job < 6; ++job) {
+      const std::size_t c = job % 3;
+      const char other = char(job / 3);
+      if (std::ranges::find(places.past, other) == places.past.end()) continue;
       std::vector<double> a(16, 0), b(4 * lights, 0);
       double all = 0;
       for (std::size_t i = 0; i < seen.size(); ++i) {
+        if (seen.past[i] != other) continue;
         const V3 m = seen.n[i];
         const double g = lifted(seen.open[i], seen.own[i][int(c)]), row[4] = {g, g * m.x, g * m.y, g * m.z};
         all += g * g;
@@ -2456,7 +2481,7 @@ class Fit {
       solve(a, b, 4, lights);
       for (std::size_t l = 0; l < lights; ++l)
         for (std::size_t k = 0; k < K; ++k)
-          for (std::size_t x = 0; x < kNumbers; ++x) out[l * K + k][c][x] = float(b[x % 4 * lights + l]);
+          for (std::size_t x = 0; x < kNumbers && places.past[k] == other; ++x) out[l * K + k][c][x] = float(b[x % 4 * lights + l]);
     }
     return out;
   }
@@ -2479,7 +2504,7 @@ double lacks(const Places& places, const Numbers& numbers, const Seen& seen, con
     std::vector<std::size_t> there;
     for (std::size_t j = batch * kBatch; j < std::min(many, (batch + 1) * kBatch); ++j) {
       const std::size_t i = first + j * step;
-      places.weigh(seen.x[i], w);
+      places.weigh(seen.x[i], seen.past[i], w);
       there.clear();
       for (std::size_t k = 0; k < K; ++k)
         if (w[k] != 0) there.push_back(k);
@@ -2760,6 +2785,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   for (const Moment& m : looks) all.add(m.seen);
   if (!all.size()) return told(), tell(), out;
   all.thin(options.still);
+  if (std::ranges::find(all.past, char(0)) == all.past.end()) std::ranges::fill(all.past, char(0));  // nothing but sheets that send nothing back
   // How near things darken: a share of the way that light goes freely, which one hardly matters where how much is measured.
   {
     std::vector<float> met;
@@ -2786,8 +2812,8 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   double lacked = 0;
   gather.fill(looks[0].in);
   for (std::uint32_t n = 1; n <= options.most_places; n *= 4) {
-    Places more = Places::among(all, tones, n, threads);
-    if (n > 1) more.look(Tracer(looks[0].in), all.x, all.n, threads);
+    Places more = Places::among(all, tones, n, options.most_places, threads);
+    if (n > 1) more.look(Tracer(looks[0].in), all, threads);
     const Numbers held = n > 1 ? carried(places, one, more, lights) : Numbers{};
     const Fit of(more, all, lights, threads, much, n > 1 ? &held : nullptr);
     const double now = lacks(more, of.numbers(false), all, much, 1, 2, threads);
@@ -2869,7 +2895,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   }
 
   for (const V3& p : places.at) out.places.push_back({p.x + gather.origin()[0], p.y + gather.origin()[1], p.z + gather.origin()[2]});
-  out.reaches = places.reach;
+  out.reaches = places.reach, out.beyond = std::uint32_t(std::ranges::count(places.past, char(1)));
   for (Moment& m : kept) out.frames.push_back(m.in.frame), out.numbers.insert(out.numbers.end(), m.numbers.begin(), m.numbers.end());
   tell();
   took(times.fitted);
@@ -2921,7 +2947,8 @@ std::shared_ptr<const SentLight> held_sent_light(const ir::Container& package, s
     return wrong("has not a reach for each place that is finite and above 0");
   out->reaches.assign(s->reaches()->begin(), s->reaches()->end());
   if (!(s->near() > 0) || !std::isfinite(s->near())) return wrong("has a nearness that is not finite and above 0");
-  out->near = s->near();
+  out->near = s->near(), out->beyond = s->beyond();
+  if (out->beyond >= out->places.size()) return wrong("has no place but for the other sides of sheets");
   for (const S::SentLightKey* l : *s->lights()) {
     if (l->of() > S::SentLightOf::MAX || l->node() >= nodes) return wrong("is of a light that there is not");
     if (l->of() == S::SentLightOf::Lamp)

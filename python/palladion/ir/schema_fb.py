@@ -19507,8 +19507,17 @@ class SentLight(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         return o == 0
 
+    # The last so many places say what arrives at the other sides of thin sheets that light goes through (Translucency), and nobody
+    # else reads them; the rest, one at least, are for all other surfaces and for the sides that are seen. 0: those are for all.
+    # SentLight
+    def Beyond(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def SentLightStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def SentLightAddPlaces(builder, places):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(places), 0)
@@ -19545,6 +19554,9 @@ def SentLightAddGone(builder, gone):
 
 def SentLightStartGoneVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def SentLightAddBeyond(builder, beyond):
+    builder.PrependUint32Slot(7, beyond, 0)
 
 def SentLightEnd(builder):
     return builder.EndObject()
@@ -25759,8 +25771,15 @@ class SentAround(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 1.2
 
+    # SentAround
+    def Beyond(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def SentAroundStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def SentAroundAddPlaces(builder, places):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(places), 0)
@@ -25788,6 +25807,9 @@ def SentAroundStartStepsVector(builder, numElems):
 
 def SentAroundAddNear(builder, near):
     builder.PrependFloat32Slot(4, near, 1.2)
+
+def SentAroundAddBeyond(builder, beyond):
+    builder.PrependUint32Slot(5, beyond, 0)
 
 def SentAroundEnd(builder):
     return builder.EndObject()

@@ -14,7 +14,8 @@
 namespace palladion::render::view3d {
 
 /// One parameter, SentPlaces::hash; no inputs. Its product is one picture (sent_light.slang's kSentSide wide and high), read from anywhere.
-inline constexpr char kSentGrid[] = "engine.sent_grid", kSentGridForm[] = "sent_grid.v1";
+/// Of places of which some are for the other sides of thin sheets the second, whose picture has their grid below the others'.
+inline constexpr char kSentGrid[] = "engine.sent_grid", kSentGrids[] = "engine.sent_grid.sheets", kSentGridForm[] = "sent_grid.v1";
 graph::NodeRef add_sent_grid(graph::GraphBuilder&, const scene::Scene3&, std::uint32_t light);
 /// The kind, its form and what makes it: a part of register_lit_kind.
 void register_sent_grid(graph::Registry&);

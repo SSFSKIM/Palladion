@@ -3338,6 +3338,9 @@ table SentLight {
   /// 1: that far the numbers have gone on from the one's to the next's. Between two frames evenly, but where the second one is
   /// one of Baked.jumps: there not before it starts.
   gone:[float] (id: 6);
+  /// The last so many places say what arrives at the other sides of thin sheets that light goes through (Translucency), and nobody
+  /// else reads them; the rest, one at least, are for all other surfaces and for the sides that are seen. 0: those are for all.
+  beyond:uint (id: 7);
 }
 
 /// What a field of a shader's Params holds.

@@ -15,6 +15,7 @@ struct SentPlaces {
   // The knots, by axis, as sent_light.slang's AroundLight has them; `middle` view-relative.
   std::array<float, 3> middle{}, finer{}, first{}, knots{};
   float most = 0;                          // the largest of the numbers, unexposed: what `light` is over
+  std::uint32_t beyond = 0;                // the last so many of them are for the other sides of thin sheets, and have a grid of their own below the others'
   std::vector<std::array<float, 4>> at;    // from the middle; 1 over the square of how far a place counts
   std::vector<std::array<float, 16>> light;  // four numbers a colour, then the fifth of each, and 0
   ir::Hash hash;                           // of what the card is given: all but `middle` and `most`

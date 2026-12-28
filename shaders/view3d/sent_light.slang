@@ -6,7 +6,8 @@
 struct AroundLight {
     float4 overhead, horizon, ground, fill;  // overhead.w: how many places there are; fill.w: how far off things take from the fill
     // The grid's knots, finer about the middle of the places: knot (asinh((x - middle) finer) - first) knots, along x, y and z.
-    float4 middle, finer, first, knots;      // middle.w: what 1 in the grid stands for, pre-exposed
+    // Places that say what arrives at the other sides of thin sheets have a grid of their own below the others' in the picture.
+    float4 middle, finer, first, knots;      // middle.w: what 1 in the grid stands for, pre-exposed; first.w: 1 over the picture's height; knots.w: where the other sides' grid begins in it, 0 where the one is for all
 };
 // What arrives at a point on a surface that faces `way`: for a colour x + dot(yzw, way); and what of it a hollow lacks.
 struct SentSums {
@@ -21,7 +22,8 @@ struct SentGrid {
     DescriptorHandle<SamplerState> linear;  // stops at the edge
 };
 // Between the eight knots about the point. Beyond the grid it is as at its edge, which lies where no place counts for much any more.
-SentSums sentIn(SentGrid grid, AroundLight* c, float3 at) {
+// `beyond`: at a thin sheet's other side.
+SentSums sentIn(SentGrid grid, AroundLight* c, float3 at, bool beyond = false) {
     const float3 x = (at - c->middle.xyz) * c->finer.xyz, y = sign(x) * log(abs(x) + sqrt(x * x + 1.0));
     const float3 u = clamp((y - c->first.xyz) * c->knots.xyz, 0.0, float(kSentKnots - 1u));
     const float low = min(floor(u.z), float(kSentKnots - 2u)), f = u.z - low, high = low + 1.0;
@@ -30,7 +32,7 @@ SentSums sentIn(SentGrid grid, AroundLight* c, float3 at) {
     const float2 b = xy + float(kSentKnots) * float2(fmod(high, float(kSentAcross)), floor(high / float(kSentAcross)));
     float4 v[4];
     [ForceUnroll] for (uint k = 0; k < 4u; ++k) {
-        const float2 to = float(kSentTile) * float2(float(k & 1u), float(k >> 1)), over = 1.0 / float(kSentSide);
+        const float2 to = float(kSentTile) * float2(float(k & 1u), float(k >> 1)) + float2(0.0, beyond ? c->knots.w : 0.0), over = float2(1.0 / float(kSentSide), c->first.w);
         v[k] = lerp(grid.sums.SampleLevel(grid.linear, (a + to) * over, 0.0), grid.sums.SampleLevel(grid.linear, (b + to) * over, 0.0), f) * c->middle.w;
     }
     SentSums o;

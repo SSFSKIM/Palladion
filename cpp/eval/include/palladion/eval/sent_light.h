@@ -45,6 +45,7 @@ struct SentLight {
 
   std::vector<std::array<double, 3>> places;  // in the world
   std::vector<float> reaches;                 // how far each of them does, about
+  std::uint32_t beyond = 0;                   // the last so many are for the other sides of thin sheets (Translucency) alone, and the rest for all else
   double near = 1.2;                          // within which what stands near a surface keeps some of it off, in the world's units
   std::vector<Light> lights;
   std::vector<std::int64_t> frames;  // the moments, ascending

@@ -9,7 +9,8 @@ struct Push {
     SentPlaces* places;
     float4* at;          // of each, from the middle; w: 1 over the square of how far it counts
     SentPlace* light;    // and what it says
-    uint count, below;   // how many; the first group's place in z
+    uint count, before;  // how many; and of them for all but the other sides of thin sheets, whose grid is below: the groups past the first one's
+    uint below, pad;     // the first group's place in z
     DescriptorHandle<RWTexture2D<float4>> grid;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
@@ -21,12 +22,13 @@ groupshared uint sNear[kWords];
 [shader("compute")]
 [numthreads(kSide, kSide, kSide)]
 void csSentGrid(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
-    const uint3 first = kSide * uint3(group.xy, group.z + g.below), knot = first + local;
+    const uint layer = group.z + g.below, layers = kSentKnots / kSide, beyond = layer / layers;
+    const uint3 first = kSide * uint3(group.xy, layer % layers), knot = first + local;
     const float3 at = knotAt(float3(knot)), lo = knotAt(float3(first)), hi = knotAt(float3(first + kSide - 1u));
-    const uint count = g.count, threads = kSide * kSide * kSide;
+    const uint begin = beyond != 0u ? g.before : 0u, count = beyond != 0u ? g.count : g.before, threads = kSide * kSide * kSide;
     float all = 0.0;
     SentSums o = (SentSums)0;
-    [loop] for (uint from = 0u; from < count; from += kAtOnce) {
+    [loop] for (uint from = begin; from < count; from += kAtOnce) {
         if (index < kWords) sNear[index] = 0u;
         GroupMemoryBarrierWithGroupSync();
         [loop] for (uint k = from + index; k < min(from + kAtOnce, count); k += threads) {
@@ -49,7 +51,7 @@ void csSentGrid(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint i
         GroupMemoryBarrierWithGroupSync();
     }
     if (all == 0.0)  // beyond them all, where no camera looked when they were made
-        [loop] for (uint k = 0u; k < count; ++k) {
+        [loop] for (uint k = begin; k < count; ++k) {
             const float4 p = g.at[k];
             const float3 d = p.xyz - at;
             const float t = 1.0 / (1.0 + dot(d, d) * p.w), w = p.w * t * t * t * t;
@@ -57,7 +59,7 @@ void csSentGrid(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint i
             all += w, o.red += w * f.red, o.green += w * f.green, o.blue += w * f.blue, o.lacks += w * f.less.rgb;
         }
     const float one = 1.0 / all;
-    const uint2 p = kSentKnots * uint2(knot.z % kSentAcross, knot.z / kSentAcross) + knot.xy;
+    const uint2 p = kSentKnots * uint2(knot.z % kSentAcross, knot.z / kSentAcross) + knot.xy + uint2(0u, kSentSide * beyond);
     g.grid[p] = o.red * one;
     g.grid[p + uint2(kSentTile, 0u)] = o.green * one;
     g.grid[p + uint2(0u, kSentTile)] = o.blue * one;

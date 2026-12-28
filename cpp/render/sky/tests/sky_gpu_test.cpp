@@ -724,13 +724,13 @@ std::vector<std::array<float, 4>> sent_points() {  // in the world: most in the 
   }
   return out;
 }
-/// The places' mean at a point, as the build that measured them takes it: sixteen numbers, the last of them 0.
-std::array<double, 16> sent_mean(const ir::SentAround& s, const std::array<double, 3>& at) {
+/// The places' mean at a point, or there at a sheet's other side, as the build that measured them takes it: sixteen numbers, the last of them 0.
+std::array<double, 16> sent_mean(const ir::SentAround& s, const std::array<double, 3>& at, bool other) {
   std::array<double, 16> out{};
   double all = 0;
   for (const bool beyond : {false, true}) {
     if (beyond && all > 0) break;
-    for (std::size_t k = 0; k < s.places.size(); ++k) {
+    for (std::size_t k = other ? s.before() : 0; k < (other ? s.places.size() : s.before()); ++k) {
       double d2 = 0;
       for (int x = 0; x < 3; ++x) d2 += (s.places[k][x] - at[x]) * (s.places[k][x] - at[x]);
       const double by = 1 / std::pow(double(ir::kSentFar) * s.reaches[k], 2), t = beyond ? 1 / (1 + d2 * by) : 1 - d2 * by;
@@ -795,10 +795,12 @@ void register_sent_reader(Registry& r) {
     const view3d::SentPlaces& s = view.view3d.sent.at(0);
     view3d::AroundLight a{};
     std::ranges::copy(s.middle, a.middle), std::ranges::copy(s.finer, a.finer), std::ranges::copy(s.first, a.first), std::ranges::copy(s.knots, a.knots);
-    a.middle[3] = s.most;
+    a.middle[3] = s.most, a.first[3] = 1.f / float(view3d::kSentSide * (s.beyond ? 2 : 1)), a.knots[3] = s.beyond ? float(view3d::kSentSide) : 0;
     auto points = sent_points();
-    for (auto& p : points)
-      for (int x = 0; x < 3; ++x) p[x] = float(double(p[x]) - view.source->scene3->origin[x]);
+    for (std::size_t k = 0; k < points.size(); ++k) {
+      for (int x = 0; x < 3; ++x) points[k][x] = float(double(points[k][x]) - view.source->scene3->origin[x]);
+      points[k][3] = s.beyond ? float(k / 8 % 2) : 0;
+    }
     std::memcpy(c.stream[0].data(), &a, sizeof a), std::memcpy(c.stream[0].data() + sizeof a, points.data(), points.size() * 16);
   };
   i.exec.record = [](RecordContext& c) {
@@ -812,7 +814,8 @@ void register_sent_reader(Registry& r) {
   for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) ASSERT_TRUE(r.prefer("check.read_sent", cls, {"read"}, &why)) << why;
 }
 
-// Between the grid's knots a point is told what the places' own mean there is, and from wherever the camera counts the same grid.
+// Between the grid's knots a point is told what the places' own mean there is, and from wherever the camera counts the same grid. Where
+// some of them are for sheets' other sides alone those say it there, and the others everywhere else.
 TEST(SkyGpu, WhatSurfacesSendOnIsReadBetweenTheKnotsOfOneGrid) {
   PLD_SKY_OPEN(dev);
   view3d::TestStore store(*dev);
@@ -831,13 +834,13 @@ TEST(SkyGpu, WhatSurfacesSendOnIsReadBetweenTheKnotsOfOneGrid) {
   const auto preset = resolve_preset(*p, *registry, dev->deviceClass(), dev->facts(), &why);
   ASSERT_TRUE(preset) << why;
   std::vector<ir::Hash> hashes;
-  for (const std::array<double, 3>& origin : {std::array{0., 0., 0.}, std::array{1.37, -20.44, 5.123}}) {
+  for (const auto& [origin, beyond] : {std::pair{std::array{0., 0., 0.}, 0u}, {std::array{1.37, -20.44, 5.123}, 0u}, {std::array{0., 0., 0.}, 24u}}) {
     scene::DescriptionBuilder b;
     b.view(from(10, 2.5f)), b.draw3(draw_of(kFloor));
     auto desc = std::make_shared<scene::FrameDescription>(*b.finish());
     auto s = std::make_shared<scene::Scene3>(*desc->scene3);
     const scene::Scene3 of = sending(origin);
-    s->sent = of.sent, s->origin = of.origin;
+    s->sent = of.sent, s->sent.beyond = beyond, s->origin = of.origin;
     desc->scene3 = s;
     GraphBuilder g(*registry);
     const NodeRef grid = view3d::add_sent_grid(g, *s, 0);
@@ -871,7 +874,7 @@ TEST(SkyGpu, WhatSurfacesSendOnIsReadBetweenTheKnotsOfOneGrid) {
     const auto points = sent_points();
     double off[2]{}, all[2]{}, worst = 0;
     for (U k = 0; k < kSentPoints; ++k) {
-      const auto want = sent_mean(s->sent, {points[k][0] - origin[0], points[k][1] - origin[1], points[k][2] - origin[2]});
+      const auto want = sent_mean(s->sent, {points[k][0] - origin[0], points[k][1] - origin[1], points[k][2] - origin[2]}, beyond && k / 8 % 2);
       double by = 0, is = 0;
       for (U x = 0; x < 15; ++x) by += std::pow(got[16 * k + x] - want[x], 2), is += want[x] * want[x];
       off[k % 8 == 0] += by, all[k % 8 == 0] += is;
@@ -883,6 +886,7 @@ TEST(SkyGpu, WhatSurfacesSendOnIsReadBetweenTheKnotsOfOneGrid) {
     EXPECT_LT(std::sqrt(off[1] / all[1]), .15);  // where few places reach or none, and each says something else
   }
   EXPECT_EQ(hashes[0], hashes[1]);
+  EXPECT_NE(hashes[0], hashes[2]);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

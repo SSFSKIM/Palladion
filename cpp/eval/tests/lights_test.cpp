@@ -1469,10 +1469,11 @@ TEST(SentLight, TheOtherSideOfASheetIsMeasuredToo) {
   const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
   const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
   ASSERT_TRUE(out && !out->numbers.empty()) << messages(d);
-  const auto& one = out->numbers[0][1];
+  ASSERT_EQ(out->places.size(), 2u);
+  ASSERT_EQ(out->beyond, 1u);
   const double through = .5 * .96, back = .5 * .96 + .04;  // of what falls on it; the floor sends on all
-  EXPECT_NEAR(one[0] - one[3], through / std::numbers::pi / (1 - back), .02);
-  EXPECT_NEAR(one[0] + one[3], 0, .02);
+  EXPECT_NEAR(out->numbers[1][1][0] - out->numbers[1][1][3], through / std::numbers::pi / (1 - back), .02);
+  EXPECT_NEAR(out->numbers[0][1][0] + out->numbers[0][1][3], 0, .02);
 }
 
 }  // namespace

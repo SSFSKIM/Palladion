@@ -290,7 +290,7 @@ class LightSteps {
     if (!e_.sent || sent_.empty()) return out;
     out.sent.light = ir::Within<ir::SentValue>::of(sent_);
     if (out.sent.light.dark()) return out;
-    out.sent.reaches = e_.sent->reaches, out.sent.near = float(e_.sent->near);
+    out.sent.reaches = e_.sent->reaches, out.sent.near = float(e_.sent->near), out.sent.beyond = e_.sent->beyond;
     const double step = ir::sent_step(out.sent.reaches);
     for (const auto& p : e_.sent->places) {
       auto& at = out.sent.places.emplace_back();

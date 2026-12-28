@@ -183,8 +183,8 @@ static const float kLobeMost = 3.0;
 // The places' light at a point, by how near each is: on a surface of that normal to which even light comes from `toward`, the normal
 // where all is open, `open` of it, and `keeps` with what stands near sends on; and in a lobe about the way `r`. The rules
 // and their numbers hold the least error at thousands of points of six scenes against many rays a point.
-void sentBack(AroundLight* c, SentGrid grid, float3 at, float3 normal, float3 toward, float3 r, float open, float3 keeps, out float3 facing, out float3 from) {
-    const SentSums sums = sentIn(grid, c, at);
+void sentBack(AroundLight* c, SentGrid grid, float3 at, float3 normal, float3 toward, float3 r, float open, float3 keeps, out float3 facing, out float3 from, bool beyond = false) {
+    const SentSums sums = sentIn(grid, c, at, beyond);
     const float4 red = sums.red, green = sums.green, blue = sums.blue;
     const float3 lacks = sums.lacks;
     const float3 a = float3(red.x, green.x, blue.x), along = float3(dot(red.yzw, toward), dot(green.yzw, toward), dot(blue.yzw, toward));
@@ -216,11 +216,11 @@ NearBy nearBy(Round round, float3 normal) {
     }
     return o;
 }
-// What a matte surface of `color` gets of the fill and of what surfaces send on.
-float3 filled(AroundLight* c, SentGrid sent, Round round, float3 at, float3 normal, float3 color) {
+// What a matte surface of `color` gets of the fill and of what surfaces send on; `beyond`: a thin sheet at its other side.
+float3 filled(AroundLight* c, SentGrid sent, Round round, float3 at, float3 normal, float3 color, bool beyond = false) {
     const float3 keeps = openByBounces(round.part.w, color);
     float3 facing = 0.0, from;
-    if (c->overhead.w > 0.0) sentBack(c, sent, at, normal, nearBy(round, normal).toward, normal, round.part.w, keeps, facing, from);
+    if (c->overhead.w > 0.0) sentBack(c, sent, at, normal, nearBy(round, normal).toward, normal, round.part.w, keeps, facing, from, beyond);
     return c->fill.rgb * keeps + facing;
 }
 
@@ -335,7 +335,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #ifdef VIEW_ALL_ROUND
     if (round && sheet) {
         const Round other = arriving.behind(lit, -s.normal.z);
-        light += through * (around->overhead.rgb * other.part.x + around->horizon.rgb * other.part.y + around->ground.rgb * other.part.z + filled(around, lit->sent, other, s.position, -s.normal, s.diffuse)) * open;
+        light += through * (around->overhead.rgb * other.part.x + around->horizon.rgb * other.part.y + around->ground.rgb * other.part.z + filled(around, lit->sent, other, s.position, -s.normal, s.diffuse, true)) * open;
     }
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();

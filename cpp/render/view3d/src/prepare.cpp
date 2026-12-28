@@ -383,6 +383,7 @@ abi::Look& look_at(PreparedView& p, const scene::Scene3::Placed& run, size_t r, 
 void put_sent(AroundLight& a, const SentPlaces& s, double exposure) {
   std::ranges::copy(s.middle, a.middle), std::ranges::copy(s.finer, a.finer), std::ranges::copy(s.first, a.first), std::ranges::copy(s.knots, a.knots);
   a.middle[3] = float(double(s.most) * exposure), a.overhead[3] = float(s.at.size());
+  a.first[3] = 1.f / float(kSentSide * (s.beyond ? 2 : 1)), a.knots[3] = s.beyond ? float(kSentSide) : 0;
 }
 double exposure_of(const scene::View& view) { return 1.0 / (1.2 * std::exp2(double(view.exposure_ev100))); }
 
@@ -472,7 +473,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     p.around.push_back(a);
     if (!apart) continue;
     GlintLight g{};
-    const ir::OpenLight sent = ir::OpenLight::of({}, {}, s.sent.light.at(k), s.sent.places.size());
+    const ir::OpenLight sent = ir::OpenLight::of({}, {}, s.sent.light.at(k), s.sent.before());
     for (size_t c = 0; c < 3; ++c) {
       g.overhead[c] = a.overhead[c], g.horizon[c] = a.horizon[c], g.ground[c] = a.ground[c], g.fill[c] = a.fill[c];
       if (sky.apart != 0)

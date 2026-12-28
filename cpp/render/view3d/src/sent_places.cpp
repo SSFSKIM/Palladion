@@ -32,7 +32,7 @@ SentPlaces SentPlaces::of(const scene::Scene3& scene, std::uint32_t light) {
   const ir::SentAround& s = scene.sent;
   const std::size_t n = s.places.size();
   if (!n) return out;
-  out.at.resize(n), out.light.resize(n);
+  out.at.resize(n), out.light.resize(n), out.beyond = s.beyond;
   const double step = ir::sent_step(s.reaches);  // they are whole numbers of it already, but where the origin is none
   for (std::size_t x = 0; x < 3; ++x) {
     std::vector<double> at(n), sorted, off(n);
@@ -65,7 +65,7 @@ SentPlaces SentPlaces::of(const scene::Scene3& scene, std::uint32_t light) {
       out.light[i][12 + c] = value.at[i][c][4] * over;
     }
   }
-  std::vector<float> all;
+  std::vector<float> all{float(out.beyond)};
   for (const auto* v : {&out.finer, &out.first, &out.knots}) all.insert(all.end(), v->begin(), v->end());
   for (const auto& a : out.at) all.insert(all.end(), a.begin(), a.end());
   for (const auto& l : out.light) all.insert(all.end(), l.begin(), l.end());

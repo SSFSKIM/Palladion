@@ -710,7 +710,7 @@ bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, const Light
   if (eval::sends_nothing(*package->package(), *sent)) return true;
   auto out = std::make_unique<schema::SentLightT>();
   for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));
-  out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;
+  out->reaches = sent->reaches, out->near = sent->near, out->beyond = sent->beyond, out->frames = sent->frames;
   out->gone = sent->gone;
   for (const eval::SentLight::Light& l : sent->lights) out->lights.push_back(schema::SentLightKey(schema::SentLightOf(l.of), l.node));
   schema::ColumnDataT numbers;

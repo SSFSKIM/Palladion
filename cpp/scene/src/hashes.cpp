@@ -438,6 +438,7 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
   if (s.fill.at(step).apart != 0) e.raw("fill apart", 10).f32s(s.fill.at(step).mirrored);
   if (!s.sent.places.empty()) {
     e.count(s.sent.places).f32(s.sent.near);
+    if (s.sent.beyond) e.raw("beyond", 6).u32(s.sent.beyond);
     const ir::SentValue& v = s.sent.light.at(step);
     for (std::size_t k = 0; k < s.sent.places.size(); ++k) {
       e.f32s(s.sent.places[k]).f32(s.sent.reaches[k]);
