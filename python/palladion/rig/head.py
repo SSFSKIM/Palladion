@@ -42,6 +42,7 @@ from .bend import TOLERANCE, Bendable, bendables, cubics
 from .expressions import EXPRESSIONS
 from .face import BROWS, EYES, Drawn, Features, Ink, Line, Piece
 from .far import limits
+from .forces import ANSWERS, is_answer
 from .form import Alike, Form, Turn, leaning
 from .gaze import ABOUT, FOLLOWS, GAZE, LIDS, STEADY, is_share
 from .lining import lining
@@ -49,7 +50,7 @@ from .neck import ALONG, BENDS, LATE, Stand, UnderJaw
 from .parts import Bent, bend, bent_by, map_of, outline_of, outlines
 from .places import Follow
 from .points import Place
-from .pose import Controls, follows
+from .pose import Controls, Pose, follows
 from .posed import Posed
 from .reads import Pair, by_itself, now, place_of, write
 from .sees import Sees
@@ -313,6 +314,8 @@ class Acting(Sees):
         """The first shape of a feature has what the others leave, and whether its lids are steady is of one look. It has no joints, of which its `rest` says
         one."""
         name, what = control
+        if name == ANSWERS:
+            return True
         return control != STEADY if name == GAZE else what[0] == "number" or name in self._controls.drawings and what[1] != self._controls.drawings[name][0]
 
     def _whole_pose(self, says: dict) -> dict:
@@ -475,6 +478,39 @@ class Acting(Sees):
         if among is not None and (figure := among.rig) is not None:
             figure._settle()
         super()._settle()
+
+    # -- the body it is on ------------------------------------------------------------------
+    @property
+    def _whose(self):
+        """The figure whose head it is, where its body answers what the head does (`answering`)."""
+        among = self._itself.__dict__.get("_among")
+        rig = None if among is None else among.rig
+        return rig if rig is not None and rig._answers_now() else None
+
+    def _all_said(self) -> dict:
+        rig = self._whose
+        return super()._all_said() if rig is None else {**super()._all_said(), **{c: t for c, t in rig._said.items() if is_answer(c)}}
+
+    def _value(self, control) -> ValueTracker:
+        return self._whose._value(control) if control[0] == ANSWERS else super()._value(control)
+
+    def get_pose(self) -> Pose:
+        pose = super().get_pose()
+        return Pose({c: v for c, v in pose.items() if c[0] != ANSWERS}, pose.of, pose.figure)
+
+    def _starts(self, poses: Sequence[Pose]) -> Pose:
+        start = super()._starts(poses)
+        if self._whose is not None:
+            start._says.update(self._pose_of([c for c in self._all_said() if c[0] == ANSWERS])._says)
+        return start
+
+    def _acts_with(self, act, state):
+        rig = self._whose
+        return super()._acts_with(act, state) if rig is None else rig._with_its_head(act, state)
+
+    def _ways_through(self, keys: Mapping[float, Pose], start: Pose, *, beside=None, **how) -> dict:
+        out = super()._ways_through(keys, start, **how)
+        return out if beside is None else {**out, **beside.ways(out)}
 
     def _calls(self, name: str) -> str:
         """What a figure's poses call `name` of it, in its own."""
