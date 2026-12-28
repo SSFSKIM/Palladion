@@ -138,6 +138,21 @@ def test_a_line_of_the_script_reads_it_from_where_the_camera_is_by_then(laid, pl
     assert 1.9 < wide < 2.4
 
 
+def test_a_camera_that_goes_by_a_value_is_read_where_that_is_and_the_film_stays_as_it_was(pld_ir, tmp_path) -> None:  # noqa: F811
+    """What a line has read is gone from the head as the scene is handed over."""
+    def film(read: bool):
+        h, v, s = all_round(), P.ValueTracker(0), P.Scene(fps=10)
+        s.camera.azimuth = s.camera.azimuth + v.value
+        s.add(followed(h).at_distance(20))
+        s.play(v.animate(run_time=.2).set_value(.9))
+        was = h["mouth"].get_center()[0] if read else None
+        s.play(h.animate(run_time=.2).look_at((6, 1, 0), head=.8))
+        return was, seen(s, tmp_path, pld_ir)
+
+    (was, one), (_, other) = film(True), film(False)
+    assert abs(was - one[2, 1, 0]) < 1e-6 and was < -.5 and np.array_equal(one, other)
+
+
 def test_it_goes_on_turning_and_acting_by_itself(pld_ir, tmp_path) -> None:  # noqa: F811
     h, s = all_round(), P.Scene(fps=10)
     s.add(followed(h).at_distance(20))

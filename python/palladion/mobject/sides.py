@@ -80,17 +80,21 @@ def gone_round(thing, camera) -> tuple | None:
 
 def gone_by_now(thing) -> tuple[float, float] | None:
     """`gone_round` at the line of the script that asks, as numbers: None where the camera has gone nowhere by then, and where the script doesn't know where it is."""
-    if (camera := _of_script()) is None or (whole := world.stands_by(thing)) is None or not camera._own_moves():
+    if (camera := _of_script()) is None or (whole := world.stands_by(thing)) is None or not _moves(camera):
         return None
     first, kept = whole.__dict__.get("_stands"), thing.__dict__.get("_laid_now")
     if first is not None and first.at is None:
-        there = _pose_now(camera, [], 0.0)
+        there = _pose_now(camera, first=True)
         kept = None if there is None else [0.0, 0.0, 1.0, _far(whole, base=True), 0.0, *there]
-    if kept is None or (eye := _pose_now(camera, camera._own_moves(), camera._now())) is None:
+    if kept is None or (eye := _pose_now(camera)) is None:
         return None
+    from palladion.ir.diagnostics import DiagnosticError
     from palladion.rig.reads import now
 
-    return tuple(now(_gone(thing, camera, kept, eye[:3]), "how far the camera has gone round it").tolist())
+    try:
+        return tuple(now(_gone(thing, camera, kept, eye[:3]), "how far the camera has gone round it").tolist())
+    except DiagnosticError:  # nor where the thing is
+        return None
 
 
 def _of_script():
@@ -101,23 +105,37 @@ def _of_script():
     return None if state is None or (scene := state._scene()) is None or scene.core.is_compiling else scene.__dict__.get("_camera_handle")
 
 
-def _pose_now(camera, moves: list, at: float) -> list[float] | None:
-    """`_pose` after some of its moves, as numbers; None where the script doesn't know them."""
+def _pose_now(camera, first: bool = False) -> list[float] | None:
+    """`_pose` after its moves so far, or as the film opens, as numbers; None where the script doesn't know them."""
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.rig.reads import now
     from palladion.three_d import place
     from palladion.three_d.course import Course, camera_axes
+    from palladion.three_d.facing import starts
 
+    moves, at = ([], 0.0) if first else (camera._own_moves(), camera._now())
     by, kept = (at, *map(id, moves)), camera.__dict__.setdefault("_poses_now", {})
-    if len(moves) not in kept or kept[len(moves)][0] != by:  # each of a head's paths asks
-        s = Course(camera, camera._pose(camera._levelled_base), moves, None).settled()
-        axes = camera_axes(s) if s.aside is None else place.turned_aside(camera_axes(s), s.aside)
-        found = place.over_time([*s.stands, *(c for axis in axes for c in axis)], np.array([at]), camera._animated())
-        kept[len(moves)] = by, None if found is None else found.reshape(-1).tolist()
-    return kept[len(moves)][1]
+    if first in kept and kept[first][0] == by:  # each path of a head asks
+        return kept[first][1]
+    s = Course(camera, camera._pose(camera._levelled_base), moves, None).settled()
+    axes = camera_axes(s) if s.aside is None else place.turned_aside(camera_axes(s), s.aside)
+    pose = [*s.stands, *(c for axis in axes for c in axis)]
+    if first:
+        found = starts(pose)
+    elif (found := place.over_time(pose, np.array([at]), camera._animated())) is not None:
+        found = found.reshape(-1).tolist()
+    else:  # it goes by a value that a play has moved
+        try:
+            return now(pose, "where the camera stands").tolist()
+        except DiagnosticError:
+            return None
+    kept[first] = by, found
+    return found
 
 
 def _kept_now(thing, stands: float, distance, came: float) -> list | None:
     """What `Taken` keeps, as numbers, at the line that has it."""
-    if (camera := _of_script()) is None or (there := _pose_now(camera, camera._own_moves(), camera._now())) is None:
+    if (camera := _of_script()) is None or (there := _pose_now(camera)) is None:
         return None
     return [*(gone_by_now(thing) or (0.0, 0.0)), stands, add(distance, -came), came, *there]
 
