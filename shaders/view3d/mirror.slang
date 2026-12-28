@@ -119,7 +119,7 @@ struct MirrorFrame {
     float quiet;       // csEven leaves alone what is off by less than so much of itself
     uint stops;        // of a ray, how many things that it meets one after another mark cells; what it would meet after them sends what things there do
     float past;        // what has been measured of the light about a place comes past a thing near by, on a matte thing met, by how far off that stands over `reach`, to this power
-    uint pad0;
+    uint every;        // whether a surface asks however wide its lobe is; 0: up to `wide`, as what a ray has met
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -279,13 +279,12 @@ float3 evenAt(Round round, Scattering s) {
 
 // ---- who asks -----------------------------------------------------------------------------------------------------
 
-// The share of an even light that is mirrored: under the first it is not seen, from the second on it counts in full. However wide the
-// lobe is: what the eight numbers say of a wide one leaves out what stands beside the surface.
+// The share of an even light that is mirrored: under the first it is not seen, from the second on it counts in full.
 float mirroring(Lobe lobe) {
     const float mirrors = dot(lobe.reflected * lobe.bounces, float3(1)), share = mirrors / max(mirrors + dot(lobe.matte, float3(1)), 1e-6);
     return smoothstep(g.frame->little, 2.5 * g.frame->little, share);
 }
-// And of a thing that a ray has met: from the first width of a lobe (GGX's alpha) on the mean of what arrives there comes in, and at the
+// And with what its width lets it ask: from the first width of a lobe (GGX's alpha) on the mean of what arrives there comes in, and at the
 // second it is all there is; a metal's; what is none, whose matte light is most of it, ends before.
 float widest(float3 f0) { return lerp(g.frame->widePlain, g.frame->wide, saturate(5.0 * max(f0.r, max(f0.g, f0.b)) - .2)); }
 float polished(Scattering s, Lobe lobe) { return (1.0 - smoothstep(g.frame->narrow, widest(s.f0), s.width)) * mirroring(lobe); }
@@ -334,7 +333,8 @@ Asking askingOfOne(uint2 p, Surface f) {
 #else
     const Lobe lobe = lobeOf(s);
 #endif
-    o.weight = mirroring(lobe);
+    // What the eight numbers say of a wide lobe leaves out what stands beside the surface.
+    o.weight = g.frame->every != 0u ? mirroring(lobe) : polished(s, lobe);
     if (o.weight <= 0.0) return o;
     if (leans) round.part = leantSky(round.part, f.normal.z, s.normal.z);
     o.s = s, o.lobe = lobe, o.flat = f.flat, o.round = round;

@@ -14,7 +14,7 @@ import palladion.graph.material_points;
 #include "surfaces.slang"
 
 struct Slab { uint x; Atomic<uint> y; uint z; Atomic<uint> runs; };  // find_materials.slang's
-struct Twice { uint shift, slabs, runs, asks; };  // of a material what is asked again: 1 << shift runs to a slab, its first slab and run, and whether any is
+struct Twice { uint shift, slabs, runs, asks; };  // of a material what is asked again: 1 << shift runs to a slab, its first slab and run, and whether any is: 1, or 2 of a dear shader (materials.cpp's kDearPs)
 struct Bends {
     Shaded* shaded;
     uint* points;
@@ -71,6 +71,7 @@ bool beside(Surfaces surfaces, int2 p, uint2 mine, out float4 answer) {
 
 float most(float4 v) { return max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w))); }
 static const float kBend = 4.0;  // codes: less is nothing that anybody sees
+static const float kDearBend = 12.0;  // and of a dear shader in a film: rock, whose every pixel bends, is still rock where a pixel is one place of it; an edge stands out more
 // How far `here` is off the straight line between its two neighbours. One alone tells no slope from an edge.
 float bend(float4 here, bool hasA, float4 a, bool hasB, float4 b) {
     const float one = max(hasA ? most(a - here) : 0.0, hasB ? most(b - here) : 0.0);
@@ -131,12 +132,13 @@ bool onLine(uint2 t) {
     return false;
 }
 
-// `asked`: kAskedAt's of the surface `k` of the pixel. `all`: its answers part, or a line may pass between the places asked first.
-void list(uint of, int2 p, uint k, Surface s, bool all, float4 here) {
+// `asked`: kAskedAt's of the surface `k` of the pixel. `all`: its answers part, or a line may pass between the places asked first. `bent`: how
+// far its answer is off those beside it, in codes.
+void list(uint of, int2 p, uint k, Surface s, bool all, float bent, float4 here) {
     const bool byLook = (of & kByLook) != 0u;
     const uint word = (of & ~(kParts | kByLook)) - 1u, code = g.looks[byLook ? word : g.points[word + 1u] & 0x7fffffffu].code;
     const Twice twice = g.twice[code];
-    if (twice.asks == 0u) return;
+    if (twice.asks == 0u || (twice.asks == 2u && (g.asking & kLooksAll) == 0u && bent < kDearBend)) return;
     uint* counts = (uint*)g.view + (g.view->againListed + code);
     const uint place = ((Atomic<uint>*)counts)->add(1u), room = g.view->againRoom;
     if (place >= room) return;  // the frame is drawn again
@@ -223,6 +225,6 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
         const bool hasC = beside(surfaces, p - int2(0, 1), mine, c), hasD = beside(surfaces, p + int2(0, 1), mine, d);
         const bool sure = (k == 0u && line) || (!hasA && !hasB && !hasC && !hasD);  // or nothing tells of it
         const float bent = max(bend(here, hasA, a, hasB, b), bend(here, hasC, c, hasD, d));
-        if (sure || bent >= kBend) list(of, p, k, s, (of & kParts) != 0u || (k == 0u && line), here);
+        if (sure || bent >= kBend) list(of, p, k, s, (of & kParts) != 0u || (k == 0u && line), sure ? 255.0 : bent, here);
     }
 }

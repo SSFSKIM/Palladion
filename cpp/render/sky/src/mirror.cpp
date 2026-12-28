@@ -69,7 +69,7 @@ struct MirrorFrame {
   float quiet;
   U stops;
   float past;
-  U pad;
+  U every;
 };
 static_assert(sizeof(MirrorFrame) == 256);
 struct MirrorTable {
@@ -108,6 +108,8 @@ constexpr U kLit = 4;                                       // the word of it wh
 
 // From these widths of a lobe on, of a metal and of what is none, what a thing that a ray has met mirrors is the mean of what arrives there (mirror.slang's).
 constexpr float kNarrow = .15f, kWide = .3f, kWidePlain = .25f;
+// Whether a surface of any roughness asks; else those up to the same widths.
+constexpr bool kEvery = false;
 
 // Whether a record asks another view's before it sends rays.
 bool asks_first(const Node& n) { return n.kind->id == kMirrorRays && !n.inputs[Told].empty(); }
@@ -338,7 +340,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = U(kept_bytes(c) / kCell), f.cell_step = .5f, f.keeps = 4, f.cell_least = 1, f.quiet = .015f, f.stops = kStops, f.past = 1, f.asks = asks_first(n) ? 4.f : 0.f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
+  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = U(kept_bytes(c) / kCell), f.cell_step = .5f, f.keeps = 4, f.cell_least = 1, f.quiet = .015f, f.stops = kStops, f.past = 1, f.every = kEvery, f.asks = asks_first(n) ? 4.f : 0.f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
   f.overs = f.grid > 1 ? 4 : 5, f.turns = .5f, f.found = .5f, f.bent = .5f, f.dulls = .5f, f.chance = 2, f.far = .02f, f.slack = .5f, f.patches = 3, f.alike = 3;
   f.turn = makes_record(n) ? n.params[kSet].u : 0, f.records = makes_record(n) ? 0 : U(n.inputs[Told].size() + n.inputs[Others].size());
   f.set = set_of(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)]);
@@ -434,7 +436,9 @@ void record(RecordContext& c, bool own) {
     for (const U port : {U(Told), U(Others)})
       for (U e = 0; e < n.inputs[port].size(); ++e) to.of.at(k++) = address(SlotRef::input(port, std::int32_t(e)));
   }
-  const auto bytes_of = [&](U use) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + use].slot].bytes; };
+  // A pass's uses are fewer than its template's where two of those name one slot, as a lamp's scene and that of all things can.
+  const auto slot_of = [&](U use) -> const auto& { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[use].at(0)].slot]; };
+  const auto bytes_of = [&](U use) { return slot_of(use).bytes; };
   if (n.inputs.size() > Told)
     for (U e = 0; e < std::min(n.inputs[Told].size(), to.lit.size()); ++e) {
       const SlotRef cells = SlotRef::input(Told, std::int32_t(e), 1);
@@ -449,7 +453,7 @@ void record(RecordContext& c, bool own) {
   if (const U moved = find(seen(view3d::SurfacesMoved)); moved < c.tmpl.uses.size() && bytes_of(moved) > sizeof(U)) to.moved = address(seen(view3d::SurfacesMoved));  // else a word that says nothing
   if (lit) {
     to.round_room = U(bytes_of(find(round(view3d::AroundRest))) / view3d::kAroundBytes);
-    const auto& of = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + find(round(view3d::AroundLightPart))].slot].texture;
+    const auto& of = slot_of(find(round(view3d::AroundLightPart))).texture;
     to.round_size = of.width | of.height << 16;
   }
   if (const SlotRef tables = SlotRef::input(Shares, 0, view3d::ManyTables); find(tables) < c.tmpl.uses.size()) {
@@ -559,7 +563,11 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
       some = !materials.empty();
       return;
     }
-    some = things > 1 || !d.maps.empty() || d.material.metalness > 0;
+    const auto& m = d.material;
+    if (things == 1 && d.maps.empty() && m.metalness == 0) return;
+    // A map's own words, or a row's, are known on the GPU alone.
+    some = kEvery || m.roughness * m.roughness < (m.metalness > 0 ? kWide : kWidePlain) || std::ranges::any_of(d.maps, [](const scene::SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
+           (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
   });
   if (!some) return std::nullopt;
   if (seen_ && !seen_at_) seen_at_ = rays::add_scene(b, *seen_);

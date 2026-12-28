@@ -406,7 +406,7 @@ void record(RecordContext& c) {
   } p;
   const auto bytes_of = [&](const SlotRef& at) -> A {
     const U u = find(at);
-    return u < c.tmpl.uses.size() ? c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + u].slot].bytes : 0;
+    return u < c.tmpl.uses.size() ? c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[u].at(0)].slot].bytes : 0;
   };
   std::memset(&p, 0, sizeof p);
   std::size_t bytes = 0;
