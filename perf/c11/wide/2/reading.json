@@ -1,0 +1,467 @@
+{
+ "cpus": 16,
+ "gpu": "NVIDIA L4, 615.71.10, [Requested functionality has been deprecated]",
+ "commit": "8634724290ee3697d33a931c456b86ec6efb0481",
+ "set": "../wide/2",
+ "flags": [],
+ "shots": {
+  "animals_and_people": {
+   "family": "animals_and_people",
+   "topic": "ALL THE CATS, EXPLAINED",
+   "maker": "Claude Opus"
+  },
+  "astronomy": {
+   "family": "astronomy",
+   "topic": "Could Solar Storms Destroy Civilization? Solar Flares & Coronal Mass Ejections",
+   "maker": "Claude Opus"
+  },
+  "buildings_and_cities": {
+   "family": "buildings_and_cities",
+   "topic": "What's inside the Statue of Liberty?",
+   "maker": "Claude Opus"
+  },
+  "chemistry": {
+   "family": "chemistry",
+   "topic": "Displacement Reactions | Environmental Chemistry | FuseSchool",
+   "maker": "Claude Opus"
+  },
+  "drawn_and_strange": {
+   "family": "drawn_and_strange",
+   "topic": "2008 - Big Buck Bunny - by Blender Institute",
+   "maker": "Claude Opus"
+  },
+  "food": {
+   "family": "food",
+   "topic": "Why Some Fruits Won\u2019t Ripen On Your Counter",
+   "maker": "Claude Opus"
+  },
+  "history": {
+   "family": "history",
+   "topic": "The American Revolution  - OverSimplified (Part 1)",
+   "maker": "Claude Opus"
+  },
+  "language_and_letters": {
+   "family": "language_and_letters",
+   "topic": "Reliving the history of writing - History of Writing Systems #12 (Recap)",
+   "maker": "Claude Opus"
+  },
+  "life_and_the_body": {
+   "family": "life_and_the_body",
+   "topic": "This Virus Shouldn't Exist (But it Does)",
+   "maker": "Claude Opus"
+  },
+  "mathematics_in_space": {
+   "family": "mathematics_in_space",
+   "topic": "Unfolding The Dragon | Fractal Curve |",
+   "maker": "Claude Opus"
+  },
+  "medicine": {
+   "family": "medicine",
+   "topic": "Nasal Turbinate Reduction",
+   "maker": "Claude Opus"
+  },
+  "music": {
+   "family": "music",
+   "topic": "Brahms, Romanze (opus 118 no. 5)",
+   "maker": "Claude Opus"
+  }
+ },
+ "complete": true,
+ "sizes": {
+  "1920x1080": {
+   "animals_and_people": {
+    "package": "scene.pldn",
+    "first": {
+     "seconds": 614.141,
+     "others": 0.38,
+     "bytes": 140208832,
+     "fps": 60.0,
+     "frames": 480,
+     "rendered": 480,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "astronomy": {
+    "nothing": {
+     "wall_s": 230.46910711203236,
+     "plan_s": 0,
+     "draw_s": 184.161,
+     "join_s": 0.0544472,
+     "rendered": 480,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 179.559,
+      "others": 0.64,
+      "bytes": 37628291,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 179.338,
+      "others": 0.11,
+      "bytes": 37628291,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 99.9,
+     "encoder": 0.3,
+     "watts": 71.7,
+     "mhz": 1295.0,
+     "looks": 896,
+     "processors": 0.72,
+     "others": 1.14,
+     "thread": 0.6,
+     "seconds": 179.314
+    },
+    "first": {
+     "seconds": 183.721,
+     "others": 0.2,
+     "bytes": 37628291,
+     "fps": 60.0,
+     "frames": 480,
+     "rendered": 480,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "buildings_and_cities": {
+    "nothing": {
+     "wall_s": 151.67571305902675,
+     "plan_s": 0,
+     "draw_s": 128.119,
+     "join_s": 0.0489268,
+     "rendered": 480,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 134.875,
+      "others": 0.08,
+      "bytes": 37359210,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 126.971,
+      "others": 0.07,
+      "bytes": 37359210,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 50.1,
+     "encoder": 0.4,
+     "watts": 56.3,
+     "mhz": 1780.6,
+     "looks": 611,
+     "processors": 1.31,
+     "others": 0.09,
+     "thread": 0.17,
+     "seconds": 122.142
+    },
+    "first": {
+     "seconds": 131.879,
+     "others": 0.12,
+     "bytes": 37359210,
+     "fps": 60.0,
+     "frames": 480,
+     "rendered": 480,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "chemistry": {
+    "package": "scene.pldn",
+    "first": {
+     "seconds": 216.765,
+     "others": 0.2,
+     "bytes": 50405684,
+     "fps": 60.0,
+     "frames": 480,
+     "rendered": 480,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "drawn_and_strange": {
+    "package": "scene.pldn",
+    "failed": "no video: palladion: job chunk_encode: Failed: chunk_encode: the loop judged the instance final: position 0 of job 6 asks for 0 bytes of frame memory beside its own 11695947776, nobody else holds any, and it is refused every time (the frame limit: 12076449792 bytes)\n"
+   },
+   "food": {
+    "nothing": {
+     "wall_s": 35.7673168979818,
+     "plan_s": 0,
+     "draw_s": 21.3376,
+     "join_s": 0.0226233,
+     "rendered": 480,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 20.4,
+      "others": 0.06,
+      "bytes": 10977533,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 20.465,
+      "others": 0.06,
+      "bytes": 10979329,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 90.5,
+     "encoder": 2.2,
+     "watts": 71.2,
+     "mhz": 1429.5,
+     "looks": 101,
+     "processors": 1.58,
+     "others": 0.07,
+     "thread": 0.99,
+     "seconds": 20.204
+    },
+    "first": {
+     "seconds": 21.699,
+     "others": 0.06,
+     "bytes": 10978533,
+     "fps": 60.0,
+     "frames": 480,
+     "rendered": 480,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "history": {
+    "package": "scene.pldn",
+    "first": {
+     "seconds": 197.457,
+     "others": 0.17,
+     "bytes": 76666137,
+     "fps": 60.0,
+     "frames": 480,
+     "rendered": 480,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "language_and_letters": {
+    "nothing": {
+     "wall_s": 145.10656230000313,
+     "plan_s": 0,
+     "draw_s": 31.5921,
+     "join_s": 0.0456949,
+     "rendered": 480,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 30.788,
+      "others": 0.06,
+      "bytes": 33505732,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 30.182,
+      "others": 0.06,
+      "bytes": 33507189,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 85.9,
+     "encoder": 1.6,
+     "watts": 71.2,
+     "mhz": 1429.7,
+     "looks": 148,
+     "processors": 1.37,
+     "others": 0.08,
+     "thread": 0.54,
+     "seconds": 29.56
+    },
+    "first": {
+     "seconds": 32.32,
+     "others": 0.07,
+     "bytes": 33509348,
+     "fps": 60.0,
+     "frames": 480,
+     "rendered": 480,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "life_and_the_body": {
+    "package": "scene.pldn",
+    "first": {
+     "seconds": 575.195,
+     "others": 0.18,
+     "bytes": 73849928,
+     "fps": 60.0,
+     "frames": 480,
+     "rendered": 480,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "mathematics_in_space": {
+    "nothing": {
+     "wall_s": 121.42900055495556,
+     "plan_s": 0,
+     "draw_s": 111.075,
+     "join_s": 0.0469715,
+     "rendered": 480,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 101.399,
+      "others": 0.04,
+      "bytes": 32323155,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 101.477,
+      "others": 0.07,
+      "bytes": 32323155,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 94.9,
+     "encoder": 0.4,
+     "watts": 71.4,
+     "mhz": 1526.9,
+     "looks": 508,
+     "processors": 0.33,
+     "others": 0.08,
+     "thread": 0.03,
+     "seconds": 101.512
+    },
+    "first": {
+     "seconds": 105.244,
+     "others": 0.07,
+     "bytes": 32323155,
+     "fps": 60.0,
+     "frames": 480,
+     "rendered": 480,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "medicine": {
+    "package": "scene.pldn",
+    "first": {
+     "seconds": 74.642,
+     "others": 0.14,
+     "bytes": 12970759,
+     "fps": 60.0,
+     "frames": 480,
+     "rendered": 480,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "music": {
+    "nothing": {
+     "wall_s": 98.72610830195481,
+     "plan_s": 0,
+     "draw_s": 87.0205,
+     "join_s": 0.0301304,
+     "rendered": 480,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 80.579,
+      "others": 0.05,
+      "bytes": 19436754,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 80.327,
+      "others": 0.05,
+      "bytes": 19436754,
+      "fps": 60.0,
+      "frames": 480,
+      "rendered": 480,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 57.1,
+     "encoder": 0.5,
+     "watts": 60.6,
+     "mhz": 1685.6,
+     "looks": 402,
+     "processors": 1.19,
+     "others": 0.07,
+     "thread": 0.1,
+     "seconds": 80.365
+    },
+    "first": {
+     "seconds": 82.516,
+     "others": 0.05,
+     "bytes": 19436754,
+     "fps": 60.0,
+     "frames": 480,
+     "rendered": 480,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   }
+  }
+ }
+}

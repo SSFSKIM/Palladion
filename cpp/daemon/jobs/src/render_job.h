@@ -27,6 +27,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "palladion/render/traced/traced.h"
 #include "bake_progress.h"
 #include "opened_packages.h"
 
@@ -113,7 +114,9 @@ bool finished(const W::RenderSettings* s);
 /// Whether a video by these settings is blurred without being asked to: a finished one of whose shutter nothing is said.
 bool blurred_unasked(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
-std::uint32_t light_samples(const W::RenderSettings* s);  // 0: without all the light
+/// How good a picture with all of its light is to be; false: without that.
+render::traced::Enough all_light(const W::RenderSettings* s);
+inline constexpr std::uint32_t kMostLightSamples = 1 << 16;  // a pixel, in the mean, after which it is given out as it is
 bool quick_light(const W::RenderSettings* s);  // whether without what is mirrored; JobError for a word there is none of
 /// JobError for an output beside sRGB too, except of `video`: a video of 10 bits, whose job says itself what it can make.
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false, bool video = false);

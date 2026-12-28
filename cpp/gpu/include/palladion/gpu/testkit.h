@@ -326,11 +326,6 @@ std::vector<std::shared_ptr<Surface>> surfaces(Device&, Format, uint32_t width, 
 // Metal: the commits of a recently completed submission, in order, each its GPU start and end in host seconds (from its
 // commit feedback; 0 where Metal reported none). Empty elsewhere, and for a submission long done.
 std::vector<std::pair<double, double>> commitTimes(Device&, Serial);
-// Metal: a submission with structure builds that would wait longer than this many seconds, behind others or within itself, is
-// committed part by part, each once what its builds follow has ended. Of the process; zero: each such submission. The parts
-// so waited for by a device.
-void feedOver(double seconds = 2.0);
-uint64_t partsFed(Device&);
 // The submissions the device has recorded timing work of their own for (Vulkan: a submission's two timestamp writes,
 // their query set and command buffers; DeviceOptions::submissionTiming). Zero elsewhere.
 uint64_t submissionTimingWork(Device&);

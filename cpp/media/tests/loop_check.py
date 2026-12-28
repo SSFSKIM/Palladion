@@ -285,10 +285,9 @@ def main() -> int:
                  f"the bytes of the loop's own program ({result['encode']['seconds']:.2f} s){wrong}")
             measured[name] = result["encode"]
             begun = rows(listing, listing["chunks"])
-            # The clock's scene is still up to its one jump, at frame 270, and from there on. No frame takes light from across it
-            # (graph::frames_beside), so that each still is one picture, the first in both chunks: three drawn.
+            # The clock's box leaps once, at frame 270; frames share their mirrored rays with those up to three away (kRecordOffsets).
             hold(result["encode"]["rendered"] == len(begun) and
-                 (name != "clock" or (len(listing["chunks"]) == 2 and begun == [0, 180, 270])),
+                 (name != "clock" or (len(listing["chunks"]) == 2 and 270 in begun and all(k in (0, 180) or 267 <= k <= 273 for k in begun))),
                  f"{name}: one frame drawn for each row of one key in a chunk")
             before = pid(env)
             shutil.rmtree(b.store())

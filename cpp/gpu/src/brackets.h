@@ -14,7 +14,6 @@
 #pragma once
 
 #include <algorithm>
-#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -25,8 +24,6 @@ namespace palladion::gpu::detail::brackets {
 
 // About half the shortest release measured (3.9 s); cpp/rhi's gpu-hang job checks a queued wait still holds at 3 s.
 constexpr double kQueuedWaitHolds = 2.0;
-// How long work before a wait may take for the wait to be queued behind it (device_mtl.mm, keepsBack). A test lowers it.
-inline std::atomic<double> queuedBehind{kQueuedWaitHolds};
 
 struct Submission {
     uint64_t serial = 0;

@@ -981,6 +981,7 @@ public:
     virtual void draw(Pipeline&, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) = 0;
     virtual void drawIndirect(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& args,
                               uint64_t offset) = 0;
+    virtual void cull(CullFaces) {}  // in a Render pass alone
     // `count` uint32 indices at `offset` bytes into `indices` (its buffer, offset and extent as the core resolved them:
     // a pinned Index range's, checked to hold them), a triangle list, base vertex, first index and first instance 0.
     virtual void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& indices, uint64_t offset,
@@ -1268,8 +1269,6 @@ public:
     }
     // Metal: a recent completed submission's commits, each its GPU start and end in host seconds (its feedback).
     virtual std::vector<std::pair<double, double>> commitTimes(Serial) const { return {}; }
-    // Metal: the parts of long submissions that were waited for before the next was committed (testkit).
-    virtual uint64_t partsFed() const { return 0; }
     // The submissions it has recorded timing work for (Vulkan: a submission's own timestamp writes; testkit.h).
     virtual uint64_t submissionTimingWork() const { return 0; }
     // Objects removed from the residency set and still held by the backend (Metal, item G; testkit.h).

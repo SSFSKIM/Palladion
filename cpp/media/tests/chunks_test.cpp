@@ -221,4 +221,6 @@ TEST(Chunks, TheRuleFollowsTheRate) {
     EXPECT_EQ(CutRule::at({60, 1}).window, 120);
     EXPECT_EQ(CutRule::at({30000, 1001}).window, 60);
     EXPECT_EQ(CutRule::at({30000, 1001}).longest, 240);
+    EXPECT_EQ(CutRule::at({60, 1}, true).window, 30);
+    EXPECT_EQ(CutRule::at({60, 1}, true).longest, 60);
 }
