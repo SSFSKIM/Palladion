@@ -52,7 +52,8 @@ table RenderSettings {
   // By the frame loop on Vulkan with rays; a frame that has what isn't followed yet is refused by name. No video job takes it yet.
   light_samples: uint;
   // How much of its light 3D is drawn with otherwise: "full", as when empty, or "quick": what is polished mirrors none of the
-  // things about it, and shows the sky, the lamps and the light's mean at its place. The two are pictures of their own.
+  // things about it, and shows the sky, the lamps and the light's mean at its place, and a pixel takes
+  // fewer looks at planes that meet. The two are pictures of their own.
   light: string;
   // light_samples until the picture is good enough: no place of it, but one in a thousand, may be off by more than so many of 255 codes.
   // With light_samples too, whichever comes first. A frame ends after 65,536 samples a pixel in the mean, whatever it is off by then.
