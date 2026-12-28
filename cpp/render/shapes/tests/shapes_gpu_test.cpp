@@ -394,6 +394,74 @@ TEST_F(ShapesOnTheGpu, WhatARigBends) {
   check(s, [&](std::size_t) -> const Mesh& { return m; }, {2e-6, 2e-3, 1e-6}, 20'000);
 }
 
+// Keys and joints on the card, against the processor's: bones that bend in pieces, joints blended as matrices and as turns, keys that
+// are off, points that no key carries and points that nothing pulls.
+TEST_F(ShapesOnTheGpu, KeysAndJointsBendASkin) {
+  const U n = 14, joints = 6, keys = 5;
+  const Mesh m = grid(n, n);
+  std::mt19937 rng(5);
+  std::uniform_real_distribution<float> u(-1, 1);
+  Stand s;
+  for (const int form : {0, 1, 2, 3}) {  // matrices, turns, keys alone, nothing at all
+    SCOPED_TRACE(form);
+    schema::SkinDataT skin;
+    for (U i = 0; i < m.points; ++i) skin.rest.insert(skin.rest.end(), {float(i % (n + 1)) / n, float(i / (n + 1)) / n, .2f * u(rng)});
+    if (form < 2) skin.boxes.assign(6 * joints, 0);
+    if (form < 3) {
+      auto k = std::make_unique<schema::SkinStageT>();
+      k->keys = std::make_unique<schema::SkinKeysT>();
+      k->keys->first = 1, k->keys->begins = {0};
+      for (U key = 0; key < keys; ++key) {
+        for (U i = key; i < m.points; i += 2 + key) k->keys->points.push_back(i), k->keys->moves.insert(k->keys->moves.end(), {.1f * u(rng), .1f * u(rng), .1f * u(rng)});
+        k->keys->begins.push_back(U(k->keys->points.size()));
+      }
+      skin.stages.push_back(std::move(k));
+    }
+    if (form < 2) {
+      auto k = std::make_unique<schema::SkinStageT>();
+      k->joints = std::make_unique<schema::SkinJointsT>();
+      schema::SkinJointsT& j = *k->joints;
+      j.turns = form == 1, j.begins = {0};
+      j.bends = {schema::SkinBend(3, 2, 1, 0, 0, 0), schema::SkinBend(0, 1, 0, .5f, 0, .25f)};
+      for (U i = 0; i < m.points; ++i) {
+        const float w = .5f + .4f * u(rng);
+        if (i % 11 == 1) j.pulls.push_back(schema::SkinPull(i % joints, 1));
+        else if (i % 11) j.pulls.push_back(schema::SkinPull(i % joints, w)), j.pulls.push_back(schema::SkinPull(1u << 31 | i % 2, 1 - w));
+        j.begins.push_back(U(j.pulls.size()));
+      }
+      skin.stages.push_back(std::move(k));
+    }
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(schema::SkinData::Pack(fbb, &skin));
+    const std::vector<std::uint8_t> bytes(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+    scene::Shape b;
+    const auto faces = m.bytes();
+    b.mesh = ir::blake3(faces), s.resources[b.mesh] = faces;
+    b.skin = ir::blake3(bytes), s.resources[b.skin] = bytes;
+    b.points = m.points, b.vertices = m.vertex_count(), b.triangles = U(m.indices.size() / 3), b.step = 1;
+    b.at = {{0, 0, 0}, {0, 1, .3f}, {1, 1, 0}}, b.middle = b.at[0];
+    for (int k = 0; k < 2; ++k) {
+      std::vector<float> bent;
+      for (U j = 0; form < 2 && j < joints; ++j)
+        for (int i = 0; i < 12; ++i) bent.push_back((i < 9 && i % 4 == 0 ? (j % 2 && i < 8 ? -1.f : 1.f) : 0.f) + .2f * u(rng));  // half of them turned about z by two right angles
+      for (U key = 0; key <= keys; ++key) bent.push_back(key == 3 ? 0 : u(rng));
+      b.bent.push_back(std::make_shared<const std::vector<float>>(std::move(bent)));
+    }
+    std::vector<Sample> plain;
+    for (const auto& at : b.at) {
+      std::vector<float> bent = *b.bent[at.from], points;
+      for (std::size_t i = 0; i < bent.size(); ++i) bent[i] += ((*b.bent[at.to])[i] - bent[i]) * at.share;
+      eval::pose_skin(*flatbuffers::GetRoot<schema::SkinData>(bytes.data()), bent, points);
+      Sample& k = plain.emplace_back();
+      k.place_form = ir::PlaceForm::Floats;
+      for (U i = 0; i < m.points; ++i) k.places.push_back({points[3 * i], points[3 * i + 1], points[3 * i + 2]});
+    }
+    s.all.push_back({b, kNoValue, s.shape(m, plain, {{0, 0, 0}, {1, 1, 0}, {2, 2, 0}}, false)});
+  }
+  check(s, [&](std::size_t) -> const Mesh& { return m; }, {3e-6, 4e-3, 1e-6});
+  check(s, [&](std::size_t) -> const Mesh& { return m; }, {3e-6, 4e-3, 1e-6}, 20'000);
+}
+
 // Two of one figure stand alike for a moment, and are told by programs of their own: each one's rest is there, for rays' structure of them
 // goes from the one or the other's.
 TEST_F(ShapesOnTheGpu, TwoThatStandAlikeKeepARestEach) {

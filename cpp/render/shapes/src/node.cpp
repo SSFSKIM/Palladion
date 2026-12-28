@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
@@ -19,11 +20,11 @@ using Bytes = std::uint64_t;
 constexpr U kFold = 32768, kThreads = 64;  // shapes.slang's
 
 struct Posed {
-  Bytes from, to, faces, out;  // of kPoints: plain points, and the shares of them or 0
+  Bytes from, to, faces, out;  // of kPoints: plain points, and the shares of them or 0; of kBent: what bends it, and the skin
   float share, seconds;
   U vertices, first, of_point, of_share, starts, corners, value, way;
 };
-enum : U { kStraight = 0, kCarried = 1, kPoints = 2 };
+enum : U { kStraight = 0, kCarried = 1, kPoints = 2, kBent = 3 };
 static_assert(sizeof(Posed) == 72);
 struct Push {
   Bytes records;
@@ -101,6 +102,110 @@ class SharesLoader final : public loop::ResidentLoader {
   const regions::ResourceFn resources_;
 };
 
+// Whether the card bends it: keys, then joints, and nothing else. Lattices and smoothing are a few figures' own.
+bool bends_here(const schema::SkinData& skin) {
+  bool joints = false;
+  for (U k = 0; skin.stages() && k < skin.stages()->size(); ++k) {
+    const schema::SkinStage& s = *skin.stages()->Get(k);
+    if (!(s.keys() && !joints) && !(s.joints() && !joints)) return false;
+    joints = joints || s.joints();
+  }
+  return true;
+}
+// Such a skin in words, as shapes.slang's bentAt reads it: eight that say where the parts lie, the points at rest, each point's keys (in
+// the file each key has its points), its pulls, and the bones that bend.
+class SkinLoader final : public loop::ResidentLoader {
+ public:
+  explicit SkinLoader(regions::ResourceFn resources) : resources_(std::move(resources)) {}
+  loop::ResidentLayout measure(const ir::Hash& id) const override {
+    const Parts p = parts(skin(id));
+    loop::ResidentLayout out;
+    out.bytes = 4 * p.words;
+    if (out.bytes >> 32) throw std::runtime_error("SURFACE_MESH_INVALID: the skin " + id.hex() + " takes " + std::to_string(out.bytes) + " bytes, over 4 GiB");
+    return out;
+  }
+  void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
+    const schema::SkinData& s = skin(id);
+    const Parts p = parts(s);
+    if (to.size() != layout.bytes || layout.bytes != 4 * p.words) throw std::invalid_argument("shapes.skin " + id.hex() + ": invalid destination");
+    std::vector<U> out(p.words);
+    std::ranges::copy(p.head, out.begin());
+    std::memcpy(out.data() + p.head[1], s.rest()->data(), 4ull * s.rest()->size());
+    if (p.head[2]) {
+      U* const begins = out.data() + p.head[2];
+      const auto each = [&](auto f) {
+        for (const schema::SkinStage* stage : *s.stages())
+          if (const auto* q = stage->keys())
+            for (U k = 0; k + 1 < q->begins()->size(); ++k)
+              for (U i = q->begins()->Get(k); i < q->begins()->Get(k + 1); ++i) f(q->points()->Get(i), q->first() + k, q->moves()->data() + 3 * i);
+      };
+      each([&](U point, U, const float*) { ++begins[point + 1]; });
+      for (U i = 0; i < p.points; ++i) begins[i + 1] += begins[i];
+      std::vector<U> next(begins, begins + p.points);
+      each([&](U point, U number, const float* move) {
+        U* const at = out.data() + p.head[3] + 4ull * next[point]++;
+        at[0] = number, std::memcpy(at + 1, move, 12);
+      });
+    }
+    if (p.joints) {
+      static_assert(sizeof(schema::SkinPull) == 8 && sizeof(schema::SkinBend) == 24);
+      std::memcpy(out.data() + p.head[4], p.joints->begins()->data(), 4ull * p.joints->begins()->size());
+      std::memcpy(out.data() + p.head[5], p.joints->pulls()->Data(), 8ull * p.joints->pulls()->size());
+      if (p.joints->bends()) std::memcpy(out.data() + p.head[6], p.joints->bends()->Data(), 24ull * p.joints->bends()->size());
+    }
+    std::memcpy(to.data(), out.data(), to.size());
+  }
+  std::string name(const ir::Hash& id) const override { return "shapes.skin " + id.hex(); }
+
+ private:
+  struct Parts {
+    std::array<U, 8> head{};
+    const schema::SkinJoints* joints = nullptr;
+    U points = 0;
+    Bytes words = 0;
+  };
+  static Parts parts(const schema::SkinData& s) {
+    Parts p;
+    p.points = s.rest()->size() / 3, p.words = p.head.size();
+    const auto take = [&](U part, Bytes words) { p.head[part] = U(p.words), p.words += words; };
+    Bytes moves = 0;
+    for (U k = 0; s.stages() && k < s.stages()->size(); ++k) {
+      if (const auto* q = s.stages()->Get(k)->keys()) moves += q->points()->size();
+      if (const auto* j = s.stages()->Get(k)->joints()) p.joints = j;
+    }
+    p.head[0] = p.joints && p.joints->turns() ? sizeof(eval::JointTurn) / 4 : 12;
+    p.head[7] = p.head[0] * (s.boxes() ? s.boxes()->size() / 6 : 0);
+    take(1, s.rest()->size());
+    if (moves) take(2, p.points + 1), take(3, 4 * moves);
+    if (p.joints && p.joints->pulls() && p.joints->pulls()->size()) {
+      take(4, p.joints->begins()->size()), take(5, 2ull * p.joints->pulls()->size());
+      if (p.joints->bends()) take(6, 6ull * p.joints->bends()->size());
+    } else {
+      p.joints = nullptr;
+    }
+    return p;
+  }
+  const schema::SkinData& skin(const ir::Hash& id) const { return *flatbuffers::GetRoot<schema::SkinData>(resources_(id).data()); }  // Residents::of has looked at it
+  const regions::ResourceFn resources_;
+};
+// What the card bends such a skin by: `bent` (NodeGeometry::bent), with each joint as the skin blends it.
+std::vector<float> told_of(const schema::SkinData& skin, std::vector<float> bent) {
+  bool turns = false;
+  for (U k = 0; skin.stages() && k < skin.stages()->size(); ++k)
+    if (const auto* j = skin.stages()->Get(k)->joints()) turns = j->turns();
+  if (!turns) return bent;
+  constexpr std::size_t kTurn = sizeof(eval::JointTurn) / sizeof(float);
+  static_assert(kTurn == 17);
+  const std::size_t joints = skin.boxes() ? skin.boxes()->size() / 6 : 0;
+  std::vector<float> out(joints * kTurn + bent.size() - 12 * joints);
+  for (std::size_t j = 0; j < joints; ++j) {
+    const eval::JointTurn t = eval::joint_turn(bent.data() + 12 * j);
+    std::memcpy(out.data() + kTurn * j, &t, sizeof t);
+  }
+  std::copy(bent.begin() + std::ptrdiff_t(12 * joints), bent.end(), out.begin() + std::ptrdiff_t(kTurn * joints));
+  return out;
+}
+
 const FrameData& frame_data(const void* frame) {
   const auto& data = regions::FrameContext::from(frame).producers.shapes;
   if (!data) throw std::invalid_argument("the frame context holds no shapes (shapes::FrameData)");
@@ -117,7 +222,7 @@ Fragment plan() {
   constexpr U cs = gpu::kStageCompute;
   using Fs = Cost::Fs;
   Fragment f;
-  // The second has the points of the skins behind its records.
+  // The second has behind its records what each skin is bent by, or its points.
   f.slots = {{"records", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"points", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   // A pass's fixed term is engine.rows'; a unit is 64 vertices: on an L4 20 and 27 ns, and room for a slower device, of which
   // none is measured yet.
@@ -165,16 +270,16 @@ void record(RecordContext& c) {
   U records = 0, units = 0;
   const bool places = c.template_index == 0;
   Bytes floats = 0;
-  for (const auto& of : p.entries) floats += of.layout.steps * sizeof(Posed);  // the points begin behind the records
+  for (const auto& of : p.entries) floats += of.layout.steps * sizeof(Posed);  // these begin behind the records
   for (const auto& of : p.entries) {
     const U place = r.faces(of.shape.mesh);
     const Faces f = faces_of(r.set()->layout(place));
     for (U k = 0; k < of.layout.steps; ++k) {
       const auto& at = of.shape.at[k];
       if (of.shape.skinned()) {
-        const auto shares = r.shares(of.shape.skin);
-        const Posed to{places ? row.address + floats : 0, shares ? pins[*shares] : 0, pins[place], out + of.offset + of.layout.vertices_at(k),
-                       0, 0, f.vertices, units, f.of_point, f.share, f.starts, f.corners, f.points, kPoints};
+        const auto shares = r.shares(of.shape.skin), bends = r.bends(of.shape.skin);
+        const Posed to{places ? row.address + floats : 0, bends ? pins[*bends] : shares ? pins[*shares] : 0, pins[place], out + of.offset + of.layout.vertices_at(k),
+                       0, 0, f.vertices, units, f.of_point, f.share, f.starts, f.corners, f.points, bends ? kBent : kPoints};
         std::memcpy(row.bytes.data() + records++ * sizeof to, &to, sizeof to);
         if (places) std::memcpy(row.bytes.data() + floats, of.points[k]->data(), of.points[k]->size() * sizeof(float)), floats += of.points[k]->size() * sizeof(float);
         units += (f.vertices + kThreads - 1) / kThreads;
@@ -217,9 +322,14 @@ std::optional<std::uint32_t> Residents::shares(const ir::Hash& skin) const {
   return at == shares_.end() ? std::nullopt : std::optional(at->second);
 }
 
+std::optional<std::uint32_t> Residents::bends(const ir::Hash& skin) const {
+  const auto at = bends_.find(skin);
+  return at == bends_.end() ? std::nullopt : std::optional(at->second);
+}
+
 std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::span<const scene::Scene3* const> scenes, const regions::ResourceFn& resources,
                                                std::shared_ptr<const ir::Blobs> blobs, bool rest) {
-  std::vector<ir::Hash> meshes, samples, shares;
+  std::vector<ir::Hash> meshes, samples, shares, bends;
   auto out = std::make_shared<Residents>();
   for (const scene::Scene3* s : scenes) {
     const auto named = faces_named(*s);
@@ -232,7 +342,8 @@ std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::
               const auto bytes = resources ? resources(d.shape->skin) : std::span<const std::uint8_t>{};
               if (bytes.empty()) throw std::runtime_error("SURFACE_MESH_INVALID: the skin " + d.shape->skin.hex() + " is missing");
               at->second = flatbuffers::GetRoot<schema::SkinData>(bytes.data());  // the evaluator has looked at it, or made it
-              if (shares_of(*at->second)) shares.push_back(d.shape->skin);
+              if (bends_here(*at->second)) bends.push_back(d.shape->skin);
+              else if (shares_of(*at->second)) shares.push_back(d.shape->skin);
             }
             continue;
           }
@@ -242,7 +353,7 @@ std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::
   }
   if (meshes.empty()) return nullptr;
   if (!blobs && !samples.empty()) throw std::invalid_argument("shapes: the samples of a mesh lie in the blob store, and none was given");
-  for (auto* all : {&meshes, &samples, &shares}) std::ranges::sort(*all), all->erase(std::ranges::unique(*all).begin(), all->end());
+  for (auto* all : {&meshes, &samples, &shares, &bends}) std::ranges::sort(*all), all->erase(std::ranges::unique(*all).begin(), all->end());
   loop::ResidentRequest blocks;
   blocks.layout = kBlockLayout, blocks.version = 1;
   blocks.contents = samples;
@@ -255,10 +366,16 @@ std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::
     r.layout = kSharesLayout, r.version = 1, r.contents = shares, r.loader = std::make_shared<SharesLoader>(resources);
     asked.push_back(std::move(r));
   }
+  if (!bends.empty()) {
+    loop::ResidentRequest r;
+    r.layout = kSkinLayout, r.version = 1, r.contents = bends, r.loader = std::make_shared<SkinLoader>(resources);
+    asked.push_back(std::move(r));
+  }
   out->set_ = store.request(asked);
   for (std::size_t i = 0; i < meshes.size(); ++i) out->faces_.emplace(meshes[i], out->set_->place(i));
   for (std::size_t i = 0; i < samples.size(); ++i) out->blocks_.emplace(samples[i], out->set_->place(meshes.size() + i));
   for (std::size_t i = 0; i < shares.size(); ++i) out->shares_.emplace(shares[i], out->set_->place(meshes.size() + samples.size() + i));
+  for (std::size_t i = 0; i < bends.size(); ++i) out->bends_.emplace(bends[i], out->set_->place(meshes.size() + samples.size() + shares.size() + i));
   return out;
 }
 
@@ -277,6 +394,7 @@ struct Preparing {
     std::vector<float> bent = *s.bent.at(at.from);
     if (at.share > 0)
       for (std::size_t k = 0; k < bent.size(); ++k) bent[k] += ((*s.bent.at(at.to))[k] - bent[k]) * at.share;
+    if (residents.bends(s.skin)) return std::make_shared<const std::vector<float>>(told_of(residents.skin(s.skin), std::move(bent)));
     for (const Pose& p : poses)
       if (p.skin == s.skin && p.bent.size() == bent.size() && std::memcmp(p.bent.data(), bent.data(), bent.size() * sizeof(float)) == 0) return p.points;
     const schema::SkinData& skin = residents.skin(s.skin);
