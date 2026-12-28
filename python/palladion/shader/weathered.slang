@@ -1,0 +1,96 @@
+// P.Weathered (three_d/weathered.py): a surface that has been used. Its mesh says four numbers at each point: how far it stands out
+// there as an edge, how far it lies in a hollow, how open it is to what is all round, and how thick what gathers there is. Noise
+// finer than the mesh breaks them up, so that nothing ends where another thing of its kind does.
+import palladion.shader;
+// advice: off
+
+struct Look {
+    [Color] float3 tint;      // what the colour goes over into, in patches
+    [Color] float3 under;     // what comes out where the skin is worn through
+    [Color] float3 rim;       // the border round that: primer, rust that creeps under paint
+    [Color] float3 grime;     // what gathers in the hollows and runs down
+    [Color] float3 dust;      // what falls on what faces up
+    [Color] float3 growth;    // what grows or eats in patches: rust, patina, lichen
+    float patchy;             // how much of the tint
+    float metal, rough;       // the skin's own
+    float underMetal, underRough;
+    float growthRough;
+    float wear, dirt, dusty, grown;  // how much of each, 0 to 1
+    float size;               // metres: the largest of the patches
+    float relief;             // metres: how uneven the skin is
+    float thick;              // metres: how thick a skin the wear goes through
+    float3 grain;             // how many times as often along each axis
+    float scratched;          // 0 to 1: fine lines in the skin
+    uint draw;
+}
+
+struct Weathered : ISurfaceMaterial {
+    typealias Params = Look;
+    static const uint reads = kReadsColor;
+
+    // How far the skin is worn through, about 0 where it begins to be.
+    static float bared(Look p, MaterialPoint at, float3 shift) {
+        const float3 often = p.grain / p.size;
+        const float large = at.noise(often, 3, shift * often, p.draw + 1u) - 0.5, fine = at.noise(often * 9.0, 5, shift * often * 9.0, p.draw + 2u) - 0.5;
+        const float edge = at.color.r;
+        // An edge goes first, and where it is touched most; then patches of the flat.
+        return 1.15 * edge + 0.9 * large * (0.5 + edge) + 0.75 * fine - lerp(1.55, 0.12, pow(p.wear, 0.65));
+    }
+
+    static Material eval(Look p, MaterialPoint at) {
+        const float3 often = p.grain / p.size;
+        const float edge = at.color.r, hollow = at.color.g, open = at.color.b;
+        const float a = at.noise(often, 4, 0.0, p.draw + 3u), b = at.noise(often * 3.3, 5, 0.0, p.draw + 4u), c = at.noise(often * 21.0, 4, 0.0, p.draw + 5u);
+
+        // The skin: never one colour, nor one gloss.
+        float3 color = lerp(at.base, p.tint, p.patchy * smoothstep(0.32, 0.72, 0.6 * a + 0.4 * b));
+        color *= 1.0 + 0.16 * (b - 0.5) + 0.10 * (c - 0.5);
+        float metal = p.metal, rough = p.rough + 0.22 * (b - 0.5) + 0.16 * (a - 0.5);
+
+        // Fine lines, all ways, where hands and tools go: they show in the gloss.
+        if (p.scratched > 0.0) {
+            const float one = at.noise(often * float3(2.0, 130.0, 60.0), 2, 0.0, p.draw + 6u), two = at.noise(often * float3(110.0, 3.0, 75.0), 2, 0.0, p.draw + 7u);
+            const float line = smoothstep(0.70, 0.84, max(one, two)) * smoothstep(0.35, 0.7, a + 0.4 * edge);
+            rough += 0.28 * p.scratched * line;
+            color *= 1.0 + 0.25 * p.scratched * line;
+        }
+
+        // Patches that grow, away from where things rub, and more where it stays wet.
+        const float far = 0.60 * a + 0.40 * b + 0.10 * (c - 0.5) + 0.22 * hollow + 0.14 * (1.0 - open) - 0.25 * edge;
+        const float there = p.grown > 0.0 ? smoothstep(0.0, 0.13, far - lerp(0.92, 0.30, p.grown)) : 0.0;
+        color = lerp(color, p.growth * (0.72 + 0.56 * c), there);
+        rough = lerp(rough, p.growthRough + 0.1 * (c - 0.5), there), metal *= 1.0 - there;
+
+        // Worn through.
+        SpreadNormal bent = at.uneven(often * 7.0, p.relief, 5, 0.0, p.draw + 8u);
+        if (p.wear > 0.0) {
+            const float bare = bared(p, at, 0.0), soft = 0.045;
+            const float gone = smoothstep(-soft, soft, bare), border = smoothstep(-0.16, -0.02, bare) * (1.0 - gone);
+            color = lerp(color, p.rim * (0.75 + 0.5 * c), 0.75 * border);
+            color = lerp(color, p.under * (0.86 + 0.28 * b), gone);
+            metal = lerp(metal, p.underMetal, gone), rough = lerp(rough + 0.15 * border, p.underRough + 0.25 * (c - 0.5), gone);
+            if (p.thick > 0.0 && bare > -0.2 && bare < 0.2) {  // the step down from the skin to what is under it
+                const float right = smoothstep(-soft, soft, bared(p, at, at.ownX)), down = smoothstep(-soft, soft, bared(p, at, at.ownY));
+                const SpreadNormal step = at.raised(Amount(-p.thick * gone, -p.thick * float2(right - gone, down - gone)));
+                bent.direction = normalize(normalize(bent.direction) + normalize(step.direction) - at.normal);
+            }
+        }
+
+        // Dirt: in the hollows, where little comes by, and in streaks below what sticks out.
+        if (p.dirt > 0.0) {
+            const float3 along = float3(6.0, 6.0, 0.55) / p.size;
+            const float streak = at.noise(along, 4, 0.0, p.draw + 9u), upright = 1.0 - abs(at.normal.z);
+            const float held = 1.1 * hollow + 0.9 * (1.0 - open) + 0.55 * upright * smoothstep(0.45, 0.8, streak) + 0.5 * (b - 0.5) - 0.8 * edge;
+            const float much = saturate(1.25 * p.dirt * smoothstep(0.10, 0.95, held));
+            color = lerp(color, p.grime * (0.8 + 0.4 * c), much);
+            rough = lerp(rough, 0.92, much), metal *= 1.0 - 0.9 * much;
+        }
+        if (p.dusty > 0.0) {
+            const float lies = smoothstep(0.35, 0.95, at.normal.z * (at.front ? 1.0 : -1.0)) * open * (1.0 - 0.7 * edge);
+            const float much = saturate(p.dusty * lies * (0.45 + 1.1 * b));
+            color = lerp(color, p.dust, 0.85 * much);
+            rough = lerp(rough, 0.95, much), metal *= 1.0 - much;
+        }
+        return metalRough(color, saturate(metal), clamp(rough, 0.06, 1.0)).withNormal(bent).occluded(lerp(1.0, open, 0.8));
+    }
+};
