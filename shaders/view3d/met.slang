@@ -81,7 +81,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
             if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < o.far) {
                 const float at = l.CandidateTriangleRayT();
                 const uint take = takes(l.CandidateInstanceID() + l.CandidateGeometryIndex(), l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + l.CandidateTriangleRayT() * l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at);
-                took = min(took + take, kTakesAll), layer = min(layer, at);
+                took = min(took + take, kTakesAll), layer = take != 0u ? min(layer, at) : layer;
                 filled += uint(-log2(max(1.0 - (1.0 - lets(take)) * (1.0 - leaves(at, reach)), 1e-6)) * float(kTakes) + .5);
             }
         o.before = lets(took), o.through *= o.before, o.fill *= lets(filled);

@@ -115,6 +115,7 @@ TEST(GatherGpu, ThinThingsHaveNoSpecks) {
   };
   const std::size_t without = specks(picture(*dev, scene)), few = specks(picture(*dev, scene, {}, kWide, kHigh, "16")), many = specks(picture(*dev, scene, {}, kWide, kHigh, "1024.alone"));
   std::printf("[gather] specks on thin rods: %zu without rays, %zu by 16, %zu by 1024\n", without, few, many);
+  EXPECT_LE(few, without + 2);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

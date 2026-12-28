@@ -101,7 +101,7 @@ Fragment plan(const NodeShape& n, bool joins) {
   constexpr const char* kJoinNames[kJoins] = {"arrived.join", "arrived.join2", "arrived.join3"};
   for (U k = 0; joins && k < kJoins; ++k) {
     PassTemplate p = pass(kJoinNames[k]);
-    p.uses.push_back({SlotRef::own(Found), k & 1 ? ReadWrite : Read, cs}), p.uses.push_back({SlotRef::output(), k ? ReadWrite : Write, cs});
+    p.uses.push_back({SlotRef::own(Found), k & 1 ? Write : Read, cs}), p.uses.push_back({SlotRef::output(), k & 1 ? Read : Write, cs});
     f.passes.push_back(std::move(p));
   }
   return f;
