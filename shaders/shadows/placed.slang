@@ -119,7 +119,7 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
     if (i >= min(min(gPlaced.places->count, gPlaced.places->room), gPlaced.room)) return;
     ShadowFrame* f = gPlaced.frame;
     const LightPlace place = placeList(gPlaced.places)[i];
-    if (place.whose == kNotAsked) {
+    if (place.whose == kNoPlace) {
         gPlaced.shares[2u * i] = gPlaced.shares[2u * i + 1u] = 0u;
         return;
     }

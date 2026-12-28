@@ -4,6 +4,7 @@
 import palladion.gpu.push;
 #define VIEW_LIT_THROUGH
 struct Shaded { uint pad; };  // a view's, which nothing here has
+#include "half16.slang"
 #include "lamps_of.slang"
 #include "sheet.slang"
 
@@ -36,6 +37,7 @@ struct PlaceArrives : IArriving {
     }
     bool own(out float3 normal) { normal = 0.0; return false; }  // shaded by the normal it was asked by
     Round around(Lit* lit, float up) { return allArrives(up); }
+    float3 thrown(Lit* lit) { return 0.0; }  // what clear solids throw is known of the view's surfaces alone
     float4 mirrored(Lit* lit) { return 0.0; }
 }
 
@@ -52,7 +54,7 @@ void csPaper(uint3 id : SV_DispatchThreadID) {
     if (i == 0u) g.said[0] = g.places->count, g.said[1] = g.room;
     if (i >= min(min(g.places->count, g.places->room), g.held)) return;
     const LightPlace p = placeList(g.places)[i];
-    if (p.whose == kNotAsked) {
+    if (p.whose == kNoPlace) {
         g.to[i] = 0u;
         return;
     }

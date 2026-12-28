@@ -1988,7 +1988,8 @@ void World::execPool(Core& core, const Effect& e) {
           const std::uint64_t growth =
               rec->overflow ? (up.carryGrowth ? up.carryGrowth : (up.demand > up.bytes ? up.demand - up.bytes : 0)) : 0;
           up.bytes = growth;
-          up.overflow = false;
+          up.overflow = rec->overflow && up.further;
+          if (up.overflow) up.demand = growth + 1, --up.further;
           // The retry asks the resolver again: a product now another attempt's is read, not produced here.
           Inst::Made made{prev.units[u].producer, {}};
           for (const Generation& g : prev.units[u].writes)
@@ -2366,6 +2367,7 @@ void World::execPool(Core& core, const Effect& e) {
       rec.segments = e.unit < inst.plans.size() ? inst.plans[e.unit].segments : 1;
       rec.overflow = e.unit < inst.plans.size() && inst.plans[e.unit].overflow;
       rec.demand = e.unit < inst.plans.size() ? inst.plans[e.unit].demand : 0;
+      rec.anew = e.unit < inst.plans.size() && inst.plans[e.unit].anew;
       rec.overflowAt = std::min(e.unit < inst.plans.size() ? inst.plans[e.unit].overflowAt : ~0u, rec.segments - 1);
       rec.readsFrom = e.unit < inst.plans.size() ? inst.plans[e.unit].readsFrom : 0;
       rec.holdChunk = e.unit < inst.plans.size() && !carried ? inst.plans[e.unit].holdChunk : 0;
@@ -2867,6 +2869,7 @@ void World::deliver(Core& core) {
       if (o == Outcome::Completed && sg.segment == r.overflowAt && r.overflow) {
         d.retry = true;
         d.demand = r.demand;
+        d.anew = r.anew;
         if (!r.writes.empty()) {
           d.reject = true;
           s.rejected = true;
@@ -4578,7 +4581,11 @@ std::string World::checkFinal(const Core& core) const {
     const JobId j = jp.spec.id;
     if (!core.jobDone(j)) return "progress: job " + std::to_string(j) + " never finished (a wait with no exit)";
     const Failure f = core.failure(j);
+    if (cfg.retriesInVain != (f == Failure::RetryLimit))
+      return cfg.retriesInVain ? "progress: a frame that asks for one size again and again is never given up"
+                               : "progress: a job failed by " + std::string(name(f)) + ": " + core.failureText(j);
     switch (f) {
+      case Failure::RetryLimit: break;
       case Failure::None:
         for (std::uint32_t s = 0; s < jp.spec.streams.size(); ++s) {
         const auto o = open.find({j, s});
@@ -4888,7 +4895,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.answer) << 8 | std::uint64_t(e.refusal) << 12 |
                 std::uint64_t(e.outcome) << 16 | std::uint64_t(e.commit) << 20 | std::uint64_t(e.flag) << 24 |
                 std::uint64_t(e.retry) << 25 | std::uint64_t(e.reject) << 26 | std::uint64_t(e.holdRefused) << 27 |
-                std::uint64_t(e.over) << 28);
+                std::uint64_t(e.over) << 28 | std::uint64_t(e.anew) << 29);
     R(e.req);
     w.push_back(std::uint64_t(e.att) << 32 | e.unit << 16 | e.round);
     w.push_back(e.serial);
@@ -5127,7 +5134,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     w.push_back(a | std::uint64_t(i.cold) << 60 | std::uint64_t(i.learned) << 61);
     for (const auto& [k, g] : i.reads) w.push_back(k << 32 | g);
     for (const auto& [k, g] : i.ahead) w.push_back((k << 32 | g) ^ 0xa4ead00000000000ull);
-    for (const UnitPlan& p : i.plans) w.push_back(p.bytes | std::uint64_t(p.overflow) << 60);
+    for (const UnitPlan& p : i.plans) w.push_back(p.bytes | std::uint64_t(p.further) << 48 | std::uint64_t(p.overflow) << 60);
     if (!i.units.empty() && !i.units.back().producer)
       for (const Generation& g : i.units.back().writes) w.push_back((g.first << 32 | g.second) ^ 0x4057000000000000ull);
   }

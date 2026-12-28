@@ -18,6 +18,7 @@ struct SheetArrives : IArriving {
     }
     bool own(out float3 normal) { normal = 0.0; return false; }  // shaded by the normal it was asked by
     Round around(Lit* lit, float up) { return allArrives(up); }
+    float3 thrown(Lit* lit) { return 0.0; }  // what clear solids throw is known of the view's surfaces alone
     float4 mirrored(Lit* lit) { return 0.0; }
 }
 Sheet sheetOf(Lit* lit, uint card) { return ((Sheet*)lit->sheets.sheets)[card]; }

@@ -6,11 +6,11 @@ struct LightPlace {
     uint clear;    // a float: metres along the normal, towards the lamp, from where rays start; or, of a place with `sides`, which starts on its
                    // plane, any number that is its own whatever else a frame asks (placeTurn), by which its rays lie another way than its neighbours'
     uint whose;    // what it moves with over the shutter: 0 nothing; 1 + a draw; or kCopied | a copy, by its place in engine.copies; or
-                   // kNotAsked; or a sheet's, ofSheet
+                   // kNoPlace; or a sheet's, ofSheet
     uint2 sides;   // 0, or the two sides of what it stands for: its rays then start all over that, about `at`; or, for a node that asks by
                    // groups of three lamps (placed.slang's Push), a point's, and in x a bit for each lamp whose share nobody reads
 };
-static const uint kNotAsked = 0xffffffffu;  // nobody reads it: its shares are 0
+static const uint kNoPlace = 0xffffffffu;  // nobody reads it: its shares are 0
 // A place on a sheet of a frame with a shutter (view3d/sheet.slang) is where the sheet is at one of the shutter's eight moments, and all of
 // its rays are of that one. `thing`: the card's number behind the draws', for which lamps light it.
 static const uint kSheetPlace = 0xff000000u;

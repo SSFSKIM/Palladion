@@ -3,14 +3,16 @@
 // every frame of the move (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
 //
 // A layer is a run of neighbouring draws, in paint order, of nodes that hold still for more than kReach frames about this
-// one in the space of the same moving node, which is worth more to read than to draw again. The choice follows from the
+// one in the space of the same moving node, which is worth more to read than to draw again. A node that moves by itself is
+// one where it has a soft edge, a blurred picture or a form under lights. The choice follows from the
 // frame, and from what the package holds within kReach frames of it: whoever draws the frame, alone or in a video, makes the
 // same one, and a change of the scene farther off changes no frame.
 //
 // Drawn in every frame as before: what is fixed to the frame or to a scene at rest; a draw whose shape depends on where it
 // stands (a lattice, a curve sampled by its size or that a frame may cut to the view, one past K5.d's switch); a stroke
 // whose width does not grow with its space; what lies off the plane of a space that leans out of the frame's; and a draw
-// that blends otherwise than normally with what is below its layer.
+// that blends otherwise than normally with what is below its layer. But one draw, or a group, that lies in no other group
+// and multiplies or screens is a layer of its own, whose draw does so (Found::blend).
 //
 // A group (groups.h) goes whole into a picture where all of it holds still. Where that is still in the group's own space,
 // as the group moves or fades, its fade is no part of the picture but the opacity of the one draw. Of any other group what
@@ -45,6 +47,9 @@ namespace palladion::scene::detail {
 struct LayerTimes {
   explicit LayerTimes(const OpenedScene::Impl& o);
   std::vector<StillTimes> links, sizes;
+  // Of a node that moves by itself, and whose paint may take long to draw, when what it draws changes in its own space.
+  std::vector<std::int32_t> own_of;  // by node, in `own`; -1: none
+  std::vector<StillTimes> own;
   std::vector<StillTimes> masks;  // by Impl::grouped, when it changes whether its mask is shown
   /// Of a layer in the world, by Impl::layers: what it shows in its own space, and the size of that space (StillFinder).
   struct World {
@@ -67,6 +72,7 @@ struct LayerPictures {
   std::vector<SoftPaint> paints;
   std::vector<Draw> draws;  // of all of them
   static double worth(std::span<const Draw> draws, double grown);  // `grown`: what a unit's square covers of the frame
+  static double share(std::span<const Draw> draws, double grown);  // of the frame that they cover, at most
 };
 
 /// Those made for a scene's frames lately, by what they are made from. Any thread.
@@ -179,9 +185,10 @@ class LayerRule {
     Standing at;
     std::int32_t around;  // in Impl::grouped; -1: the frame
     std::int32_t whole;   // the one group that it is, where that is its space, or -1: what fades it is the draw's
+    schema::BlendMode blend = schema::BlendMode::Normal;  // the draw's, and no part of the picture
     std::vector<LayerPictures::Draw> draws;         // what they take, from the first frame that asks
     std::shared_ptr<const LayerPictures> pictures;  // made for the first that may read them
-    double grown = 0, worth = 0;                    // LayerPictures::worth, and of which size
+    double grown = 0, worth = 0, share = 0;         // LayerPictures::worth and share, and of which size
   };
   /// What the list is made of, in paint order: runs that may be layers; draws that are none; and a group that isn't whole,
   /// from where it starts to where it ends, with a step for its clip and one for its mask.
@@ -213,7 +220,7 @@ class LayerRule {
   /// Of draws [first, last) of the list, all that group `around` holds.
   void find_among(std::span<const Listed> all, std::size_t first, std::size_t last, std::int32_t around, const OverlayStep& step, std::int64_t frame);
   /// Which of the runs are kept (`keep_`), so that the frame takes least: reading what is kept, drawing what isn't, and what
-  /// each stretch of draws between two that are kept takes besides, whatever it holds. Of the steps from `at` on, to the end
+  /// each stretch of draws between two that are kept takes besides (run_costs), whatever it holds. Of the steps from `at` on, to the end
   /// of the group they are in; what they take. `run`: the next run, that is moved on as well.
   /// `deep`: how many groups they lie in.
   double choose(std::size_t& at, std::size_t& run, const Scene& sc, std::int64_t frame, std::size_t deep);
@@ -236,10 +243,11 @@ class LayerRule {
     std::vector<LayerPictures::Draw> draws;
   };
   /// Whose groups a picture has: those below group `around`, and where it is of one node, `source`, that one without its
-  /// fade and its blend. `alone`: of a layer in the world, whose own groups alone count.
+  /// fade and its blend. `alone`: of a layer in the world, whose own groups alone count. `blend`: Found's.
   struct Of {
     std::int32_t around = -1, source = -1;
     bool alone = false;
+    schema::BlendMode blend = schema::BlendMode::Normal;
   };
   Laid lay(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, bool alone) const;
   std::shared_ptr<const LayerPictures> pictures(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, Of of) const;
@@ -247,6 +255,9 @@ class LayerRule {
   std::shared_ptr<const LayerPictures> made_for(const SharedLayers::Key& key, std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, Of of, bool check);
   /// Whether any of them, or a group below `stop` that holds one, blends with what is below it otherwise than normally.
   bool blends(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
+  /// How the draw of a picture of them blends that is no more than they are: by the mode of the one draw that they are, or of
+  /// the group `top` that they are all of, where it multiplies or screens; else normally.
+  schema::BlendMode shades(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t top) const;
   /// Whether any of them, or such a group, adds its light to what lies below.
   bool adds(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
   /// What a group does in this frame: nothing, so that it is none; no more than to cut, mask and fade, so that a layer in it
@@ -267,9 +278,10 @@ class LayerRule {
   const LayerTimes& times() { return times_ ? *times_ : (o_.make_layers(), *(times_ = o_.layer_times_made.get())); }
   const LayerTimes* times_ = nullptr;
   double least_;
+  double run_costs() const { return least_ * 2 / 3; }  // a run of draws, its passes alone, where a layer has to be worth `least_`
   eval::Shutter shutter_;
   std::span<const Hash> drawn_;
-  std::vector<Held> links_, sizes_, masks_;
+  std::vector<Held> links_, sizes_, masks_, owns_;
   std::uint64_t instant_ = 0;
   std::vector<Above> above_;
   std::vector<Widens> widens_;
