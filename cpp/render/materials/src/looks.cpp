@@ -84,7 +84,7 @@ void put_looks(const FrameData& d, U k, const LooksAt& at, std::byte* to) {
     } else if (draw.kind == scene::Draw3::Kind::Shape) {
       const auto place = f.residence->faces.at(draw.shape->mesh);
       const shapes::Faces faces = shapes::faces_of(f.residents()->layout(place));
-      head.uv[0] = faces.uv, head.color = faces.color, head.skin = f.residents()->address(place);
+      head.uv[0] = faces.uv, head.color = faces.color, head.place[0] = faces.own, head.skin = f.residents()->address(place);
       if (const auto* posed = f.view3d.list->surface(look.draw)) head.value = posed->posed.values_at();
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;

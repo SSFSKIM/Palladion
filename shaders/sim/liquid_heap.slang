@@ -442,11 +442,15 @@ void lqHeapMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const bool packs = G.cap < 1e8;
     // What is pressed at its cap stays pressed: it takes the room that it has got.
     if (packs && full > 1 && press > .5 * cap) g.J = max(g.J / min(full, 1.5), .3);
-    if (G.brittle > 0) {
+    float sheared = 0;  // by this step
+    {
         const float e[6] = { slope[0].x - div / 3, slope[1].y - div / 3, slope[2].z - div / 3, .5 * (slope[0].y + slope[1].x), .5 * (slope[1].z + slope[2].y), .5 * (slope[0].z + slope[2].x) };
         float s2 = 0;
         for (int t = 0; t < 6; t++) s2 += (t < 3 ? 2 : 4) * e[t] * e[t];
-        g.D *= exp(-min(G.brittle * max((sqrt(s2) + 3 * max(div, 0)) * G.dt - 2e-4, 0), 30));
+        sheared = max((sqrt(s2) + 3 * max(div, 0)) * G.dt - 2e-4, 0);
+    }
+    if (G.brittle > 0) {
+        g.D *= exp(-min(G.brittle * sheared, 30));
         if (packs && press > .3 * cap && full > .9) g.D = min(g.D + 8 * G.dt, 1);
     }
     const float far = length(by);
@@ -473,6 +477,9 @@ void lqHeapMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         for (uint k = 0; k < 3; k++) g.push[k] = 0;
         if (!(dot(v, v) < 1e8)) { InterlockedAdd(G.count[WRONG], 1); v = 0, p.free = 3; }
     }
+    // Its pattern goes along with it, and turns with what goes as one piece. Where stuff flows it would be drawn out to threads: there it comes to lie where the stuff is.
+    const float loses = 1 - exp(-min(sheared, 30));
+    for (uint a = 0; a < 3; a++) g.from[a] += (x[a] - g.from[a]) * loses;
     p.x = to(x), p.v = to(v);
     const bool lost = any(x < of(G.low)) || any(x > of(G.high));
     if (lost) p.free = 2, InterlockedAdd(G.count[GONE], 1);

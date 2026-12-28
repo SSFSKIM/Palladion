@@ -21612,8 +21612,36 @@ class ShapeMesh(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Per vertex x, y, z: where the pattern that a material makes of places lies on it, so that it goes along with stuff that flows. Empty: where the vertex is.
+    # ShapeMesh
+    def Owns(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # ShapeMesh
+    def OwnsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # ShapeMesh
+    def OwnsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ShapeMesh
+    def OwnsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        return o == 0
+
 def ShapeMeshStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def ShapeMeshAddPoints(builder, points):
     builder.PrependUint32Slot(0, points, 0)
@@ -21656,6 +21684,12 @@ def ShapeMeshStartColorsVector(builder, numElems):
 
 def ShapeMeshAddBare(builder, bare):
     builder.PrependBoolSlot(7, bare, 0)
+
+def ShapeMeshAddOwns(builder, owns):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(owns), 0)
+
+def ShapeMeshStartOwnsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def ShapeMeshEnd(builder):
     return builder.EndObject()

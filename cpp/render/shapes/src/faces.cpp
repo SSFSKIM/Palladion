@@ -40,6 +40,7 @@ Faces measured(const schema::ShapeMesh& m, U& normals) {
   f.corners = part(f.index_count, !m.bare());
   f.uv = part(2ull * f.vertices, size_of(m.uvs()));
   f.color = part(4ull * f.vertices, size_of(m.colors()));
+  f.own = part(3ull * f.vertices, size_of(m.owns()));
   if (words > UINT32_MAX / 4) throw std::runtime_error("SHAPE_INVALID: a mesh whose triangles and what lies on them take " + std::to_string(4 * words) + " bytes, over 4 GiB");
   f.words = U(words);
   return f;
@@ -77,6 +78,7 @@ class Loader final : public loop::ResidentLoader {
         for (U k = 0; k < each; ++k) all[4ull * v + k] = m.colors()->Get(each * v + k);
       put(f.color, all.data(), all.size());
     }
+    if (f.own) put(f.own, m.owns()->data(), 3ull * f.vertices);
     if (m.bare()) return;
     // Every normal's corners, in the order of the triangles.
     const auto normal_of = [&](U corner) {

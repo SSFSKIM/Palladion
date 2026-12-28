@@ -35,10 +35,25 @@ void readMesh(inout MaterialPoint at, ImageHead* of, Corners t, Placed place, fl
         [ForceUnroll] for (uint r = 0u; r < 3u; ++r)
             at.own[r] = dot(float4(asfloat(rows[4u * r]), asfloat(rows[4u * r + 1u]), asfloat(rows[4u * r + 2u]), asfloat(rows[4u * r + 3u])), float4(at.position, 1.0));
         at.color = 1.0;
+        if ((reads & kReadsCarried) != 0u) {
+            const float3 x = place.way(t.point(wx)), y = place.way(t.point(wy));
+            [ForceUnroll] for (uint r = 0u; r < 3u; ++r) {
+                const float3 row = words3(rows + 4u * r);
+                at.ownX[r] = dot(row, x), at.ownY[r] = dot(row, y);
+            }
+        }
         return;
     }
-    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return;
+    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue | kReadsCarried)) == 0u) return;
     const ImageHead head = *of;
+    if ((reads & kReadsCarried) != 0u) {
+        at.ownX = t.point(wx), at.ownY = t.point(wy);
+        if (head.place[0] != 0u) {
+            uint* owns = head.skin + head.place[0];
+            const float3 a = words3(owns + 3u * t.at.x), b = words3(owns + 3u * t.at.y) - a, c = words3(owns + 3u * t.at.z) - a;
+            at.own = a + b * w.y + c * w.z, at.ownX = b * wx.y + c * wx.z, at.ownY = b * wy.y + c * wy.z;
+        }
+    }
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
         const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a, c = cornerUv(head, t.at.z, set) - a;

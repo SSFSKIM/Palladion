@@ -25,6 +25,7 @@ struct Faces {
   std::uint32_t share = 0;          // per vertex which normal it has
   std::uint32_t starts = 0, corners = 0;  // per normal where its corners begin, with the end; and those, corner / 3 being the triangle
   std::uint32_t uv = 0, color = 0;  // two floats a vertex; four: linear r, g, b and opacity
+  std::uint32_t own = 0;            // three: where the pattern on it lies
   std::uint32_t words = 0;
 };
 Faces faces_of(const loop::ResidentLayout&);

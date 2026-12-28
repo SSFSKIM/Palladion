@@ -263,11 +263,14 @@ Block points_block(const std::vector<Point>& p) {
   std::memcpy(out.bytes.data(), &h, sizeof h);
   return out;
 }
-Bytes faces_block(std::uint32_t points, const std::vector<std::uint32_t>& faces) {
-  flatbuffers::FlatBufferBuilder fbb(4 * faces.size() + 256);
+/// `owns`: of each point where the pattern on it lies, three floats, or none.
+Bytes faces_block(std::uint32_t points, const std::vector<std::uint32_t>& faces, const std::vector<float>& owns) {
+  flatbuffers::FlatBufferBuilder fbb(4 * (faces.size() + owns.size()) + 256);
   const auto indices = fbb.CreateVector(faces);
+  const flatbuffers::Offset<flatbuffers::Vector<float>> own = owns.empty() ? 0 : fbb.CreateVector(owns);
   schema::ShapeMeshBuilder b(fbb);
   b.add_points(points), b.add_indices(indices), b.add_bare(true);
+  if (!owns.empty()) b.add_owns(own);
   fbb.Finish(b.Finish());
   Bytes out(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
   out.resize((out.size() + 3) / 4 * 4);
@@ -396,7 +399,7 @@ std::uint64_t words_of(std::uint32_t a, const Room& r) {
     case Pulls: return std::max(r.floats, 1u) * 48;
     case Tied: return std::max(r.ties(), 1u);
     case Turns: return 1;  // these are the card's own
-    case Points: return std::uint64_t(r.points) * 9;
+    case Points: return std::uint64_t(r.points) * 12;
     case Sides: return std::uint64_t(r.sides) * 6;
     case SeaOf: return std::max<std::uint64_t>(r.columns, 1) * 5 * kDepths;
     case Grains0: case Grains1: return r.heap ? n * sizeof(Grain) / 4 : 1;
@@ -546,12 +549,15 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     if (all) back(Points, 0, std::uint64_t(all) * sizeof(Point), reinterpret_cast<std::uint8_t*>(dots.data()));
     if (twos) back(Sides, 0, std::uint64_t(twos) * 24, reinterpret_cast<std::uint8_t*>(faces.data()));
     if (!twos) {  // nothing is there: a face without a size
-      for (Point& p : dots) p = {{0, 0, 0}, {0, 0, 1}, {0, 0, 0}};
+      for (Point& p : dots) p = {{0, 0, 0}, {0, 0, 1}, {0, 0, 0}, {0, 0, 0}};
       faces = {0, 1, 2};
     }
     Block sides_;
     out.push_back(points_block(dots));
-    sides_.bytes = faces_block(std::uint32_t(dots.size()), faces), sides_.low = out.back().low, sides_.high = out.back().high;
+    std::vector<float> owns;
+    if (heap())
+      for (const Point& p : dots) owns.insert(owns.end(), p.from.begin(), p.from.end());
+    sides_.bytes = faces_block(std::uint32_t(dots.size()), faces, owns), sides_.low = out.back().low, sides_.high = out.back().high;
     out.push_back(std::move(sides_));
   }
 
@@ -1150,8 +1156,11 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     run(k_.solid, {.a = when}, lay_.flows * 8ull);
   }
   /// What is told of particles that begin: as they lie, whole, and in lumps of which one is stronger than another.
-  std::vector<Grain> grains_of(const std::vector<Particle>& p) const {
-    std::vector<Grain> out(heap() ? p.size() : 0, Grain{{}, 1, 1, 1, 0});
+  // What a tap gives has the pattern of a column that comes out of it.
+  std::vector<Grain> grains_of(const std::vector<Particle>& p, double t) const {
+    std::vector<Grain> out(heap() ? p.size() : 0, Grain{{}, 1, 1, 1, 0, {}, {}});
+    for (std::size_t i = 0; i < out.size(); ++i)
+      for (std::size_t a = 0; a < 3; ++a) out[i].from[a] = float(p[i].x[a] - p[i].v[a] * t);
     const double lump = f_.l.heap.lump;
     const auto one = [](std::int32_t a, std::int32_t b, std::int32_t c) {
       std::uint32_t q = std::uint32_t(a) * 73856093u ^ std::uint32_t(b) * 19349663u ^ std::uint32_t(c) * 83492791u;
@@ -1437,7 +1446,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
       make_room(r);
     }
     send(P0 + turn_, std::uint64_t(n_) * 64, raw(come));
-    if (heap()) send(Grains0 + turn_, grains(n_), raw(grains_of(come)));
+    if (heap()) send(Grains0 + turn_, grains(n_), raw(grains_of(come, n_ ? t_ + dt_ : 0)));
     n_ = std::uint32_t(all), came_ = std::uint32_t(come.size());
     bounds(come, came_low_, came_high_);
     for (std::size_t a = 0; a < 3; ++a) low_[a] = std::min(low_[a], came_low_[a]), high_[a] = std::max(high_[a], came_high_[a]);
@@ -1469,7 +1478,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     const std::uint32_t flows = std::max(n_ / 512 * 4, 2048u);
     make_room({std::max(n_, room_.particles), std::max(flows, room_.flows), std::max(flows * 3 / 2, room_.pool), std::max(lay_.table() * 3 / 2, room_.table), room_.points, room_.sides}, false);
     send(P0, 0, raw(p));
-    if (heap()) send(Grains0, 0, raw(grains_of(p)));
+    if (heap()) send(Grains0, 0, raw(grains_of(p, t_ > 0 ? t_ + dt_ : 0)));
     parts_ = 0;
     slots([&] { mark(); });
     std::vector<Brick> bricks(lay_.flows);

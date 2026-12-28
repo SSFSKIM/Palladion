@@ -15,7 +15,8 @@ struct ImageHead {
                          // the kinds of its images after Cut (furtherKinds). Of a shader's look another thing (found_point.slang)
     uint place[2];       // of the number, as floats: times the first and the second added is its place in the colours of it. Or, with
                          // kHeadScale, first the first record of a scale's colours (images.slang, ScaleColours); without a `value`
-                         // the stride is then the coordinate before the model that it takes for its number
+                         // the stride is then the coordinate before the model that it takes for its number. Of a shader's look
+                         // place[0] is where the pattern on it lies at each corner, three words, in words from `skin`; or 0
 };
 static const uint kHeadLines = 1u;  // SurfaceLines come after the images
 static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it

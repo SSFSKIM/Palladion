@@ -291,6 +291,41 @@ float3 goes(float3 x) {
     }
     return all > 0 ? float3(sum) / float(all) * G.toSpeed : 0;
 }
+/// Where the pattern of the grains about a place lies there: they are asked for how far they came, and the mean of that is told from one of them on, which is
+/// always the same one, so that whole numbers have room for the rest.
+bool sooner(uint i, uint j) {
+    const uint a = asuint(grains(0)[i].name), b = asuint(grains(0)[j].name);
+    if (a != b) return a < b;
+    const float3 x = of(parts(0)[i].x), y = of(parts(0)[j].x);
+    return x.x != y.x ? x.x < y.x : x.y != y.y ? x.y < y.y : x.z < y.z;
+}
+float3 cameBy(uint i) { const Grain g = grains(0)[i]; return float3(g.from[0], g.from[1], g.from[2]) - of(parts(0)[i].x); }
+float3 cameFrom(float3 x) {
+    const int3 c0 = int3(floor(x / G.h - .5));
+    uint one = NONE;
+    int3 sum = 0;
+    int all = 0;
+    float3 base = 0;
+    [ForceUnroll] for (uint turn = 0; turn < 2; turn++) {
+        for (int i = 0; i < 64; i++) {
+            const int3 c = c0 + int3(i & 3, i >> 2 & 3, i >> 4) - 1;
+            const uint q = slotAt(0, 0, c >> 2);
+            if (q >= G.flows) continue;
+            const uint e = q * 64 + in4(c);
+            for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
+                const float3 d = of(parts(0)[j].x) - x;
+                const float g = 1 - dot(d, d) / (2.25 * G.h * G.h);
+                if (g <= 0) continue;
+                if (turn == 0) { if (one == NONE || sooner(j, one)) one = j; continue; }
+                const float s = g * g * g;
+                sum += int3(round(clamp((cameBy(j) - base) / G.h, -256, 256) * (s * 512))), all += int(round(s * 131072));
+            }
+        }
+        if (one == NONE) return x;
+        if (turn == 0) base = cameBy(one);
+    }
+    return x + base + (all > 0 ? float3(sum) / float(all) * (256 * G.h) : 0);
+}
 /// The points.
 [shader("compute")]
 [numthreads(4, 4, 4)]
@@ -366,7 +401,7 @@ void lqPoints(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
     const float len = length(n);
     n = len > 1e-9 ? n / len : float3(0, 0, 1);
     Point p;
-    p.x = to(y), p.n = to(n), p.v = to(goes(y));
+    p.x = to(y), p.n = to(n), p.v = to(goes(y)), p.from = to(G.heap != 0 ? cameFrom(y) : y);
     G.point[pointOf(slot, cube)] = p;
 }
 /// The faces.
@@ -448,6 +483,7 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         const uint mask = nearOf(0, of(p.x));
         const float age = p.free >= 1 ? max(p.c[1], 0) : 0, fast = length(of(p.v)), slow = smoothstep(.6, .15, fast);
         const float3 middle = grains_ ? settled(of(p.x), r, mask, slow) : of(p.x);
+        const float3 came = grains_ ? cameBy(i) : 0;
         const uint first = P.a + (kBall + 6 * (parts_ - 1)) * n;
         for (uint k = 0; k < kBall; k++) {
             float3 d = 0;
@@ -458,7 +494,7 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
                 if (pair == 0) d.x = s, d.y = t; else if (pair == 1) d.x = s, d.z = t; else d.y = s, d.z = t;
             }
             Point o;
-            o.x = to(middle + r * d), o.n = to(d), o.v = p.v;
+            o.x = to(middle + r * d), o.n = to(d), o.v = p.v, o.from = to(middle + r * d + came);
             G.point[first + k] = o;
         }
         // Each place is worked out from its number: a pointer that goes along with two loops, one in the other, was compiled to one that stood still.
@@ -489,7 +525,7 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
                 float3 d = 0;
                 d[k / 2] = (k & 1) != 0 ? -1 : 1;
                 Point o;
-                o.x = to(x + s * d), o.n = to(d), o.v = to(v);
+                o.x = to(x + s * d), o.n = to(d), o.v = to(v), o.from = to(x + s * d + came);
                 G.point[p0 + k] = o;
             }
             for (uint o = 0; o < 8; o++) {
