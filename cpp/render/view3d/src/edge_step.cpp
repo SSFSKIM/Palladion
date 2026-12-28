@@ -15,6 +15,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/sample_layout.h"
 #include "palladion/render/regions/composite_step.h"
+#include "palladion/render/shapes/faces.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -67,6 +68,7 @@ std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3& s, const R
   out.push_back({kHalfLayout, 1, gpu::ResidentUsage::Bytes, {ir::blake3({reinterpret_cast<const std::uint8_t*>(kHalfLayout), sizeof kHalfLayout - 1})},
                  std::make_shared<HalfPlanes>()});
   if (!meshes.empty()) out.push_back(mesh_rings(std::move(meshes), resources));
+  if (auto posed = shapes::faces_named(s); !posed.empty()) out.push_back(shape_rings(std::move(posed), resources));
   return out;
 }
 
@@ -203,11 +205,12 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   const auto depth = raster_depth(eye);
   const auto& residents = *f.residents();
   std::uint64_t half = 0;
-  std::map<ir::Hash, std::uint64_t> sides;
+  std::map<ir::Hash, std::uint64_t> sides, posed;
   for (std::size_t i = f.first_also(); i < f.first_also() + f.residence->also; ++i) {
     const U p = residents.place(i);
     if (residents.key(p).layout == kHalfLayout) half = residents.address(p);
     else if (residents.key(p).layout == kRingLayout) sides.emplace(residents.key(p).content, residents.address(p));
+    else if (residents.key(p).layout == kShapeRingLayout) posed.emplace(residents.key(p).content, residents.address(p));
   }
   if (!half) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
@@ -219,7 +222,12 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});
   Bytes patches = before_patches(f, look);
   for (const auto& s : f.view3d.list->surfaces) {
-    const scene::Kernel& k = f.source->scene3->draw(s.draw).kernel;
+    const scene::Draw3& draw = f.source->scene3->draw(s.draw);
+    if (draw.kind == scene::Draw3::Kind::Shape) {
+      put({posed.at(draw.shape->mesh), 0, 0});
+      continue;
+    }
+    const scene::Kernel& k = draw.kernel;
     const auto* p = patches_of(f, s.draw);
     put(p ? abi::EdgeRing{0, 0, U(patches / 4)} : abi::EdgeRing{0, k.u_samples - 1, 2 * s.layout.cells + ((k.domain[1] < k.domain[0]) != (k.domain[3] < k.domain[2]))});
     if (p) put_patches(*p, from + patches), patches += patches_bytes(*p);
