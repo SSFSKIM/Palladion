@@ -55,12 +55,13 @@ SCENES = {
     "water": (OWN, ["water"], 24, 12),  # a sea, and a film's blur
     "cut": (OWN, ["cut"], 24, 12),  # cut bodies, and lamps with shadows
     "desk": (OWN, ["desk"], 24, 12),  # solids that stand on something, their shadows and the light from all round at their feet
+    "worked": (OWN, ["worked"], 24, 12),  # solids made of solids and worn, on land with trees
     # One kind of thing in the space and nothing else, before a plain background.
     **{name: (OWN, [name], 24, 12) for name in ("lone_lines", "lone_words", "lone_cloud", "lone_surface", "lone_water", "lone_points")},
 }
 # What the frame loop doesn't draw on Metal yet: light and mist in the air, a package's own shaders, clouds. There they are asked for as an
 # author asks, without naming a renderer, and either may draw them.
-METAL, NOT_ON_METAL = sys.platform == "darwin", {"signs", "finished", "water", "lone_water", "lone_cloud", "lone_points"}
+METAL, NOT_ON_METAL = sys.platform == "darwin", {"signs", "finished", "water", "lone_water", "lone_cloud", "lone_points", "worked"}
 SIZE, PRESET, FILM = "1920x1080", frames.PRESET, 12  # frames of a film
 # Seconds: a package's; the first picture's, for which a driver that has kept nothing may compile for minutes; and each other one's.
 PACKAGE_S, FIRST_S, LIMIT_S = 240, 600, 120
