@@ -213,8 +213,10 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         sRef[i] = ref;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (sNot == 0u && lane < kPoints) [loop] for (uint i = 0u; i < sEvenCount; ++i)
-        sEvens[kPoints * i + lane] = packed16(unitOf(leanAt(rowOf(sRef[sEvenAt[i]]), corner + 4u * uint2(lane % 5u, lane / 5u))));
+    if (sNot == 0u && lane < kPoints && sEvenCount != 0u) [loop] for (uint i = 0u; i < sEvenCount; ++i) {
+        const uint of = min(i, sEvenCount - 1u);  // for lavapipe, as in paintsOf
+        sEvens[kPoints * of + lane] = packed16(unitOf(leanAt(rowOf(sRef[sEvenAt[of]]), corner + 4u * uint2(lane % 5u, lane / 5u))));
+    }
     GroupMemoryBarrierWithGroupSync();
     uint images = 0u;
     if (sNot == 0u && lane < kPoints) {
